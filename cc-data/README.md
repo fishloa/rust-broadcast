@@ -132,7 +132,7 @@ Examples: `parse_cc_data`, `build_cc_data`, `decode_cea608`, `decode_cea708`
 
 ## Related crates
 
-Depends only on `broadcast-common`. Used by `timed-metadata` (cue extraction),
+Depends only on `broadcast-core`. Used by `timed-metadata` (cue extraction),
 and `caption-convert`. `dvb-vbi` carries VBI data units (Teletext, Closed Captioning)
 separately.
 

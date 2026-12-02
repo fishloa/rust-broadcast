@@ -160,7 +160,7 @@ None. The crate is a std-only binary with no optional features.
 
 ## Related crates
 
-Depends on `dvb-si`, `dvb-t2mi`, `mpeg-ts`, `broadcast-common`. Versioned in
+Depends on `dvb-si`, `dvb-t2mi` and `mpeg-ts`. Versioned in
 lockstep with `dvb-si`, `dvb-t2mi`, `dvb-bbframe` and `dvb-conformance`.
 
 ## MSRV and licence

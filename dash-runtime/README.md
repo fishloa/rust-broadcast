@@ -136,7 +136,7 @@ let limits = dash_runtime::client::PullLimits {
 };
 
 
-// Every instant is the host's own monotonic clock, in microseconds.
+// Every instant is the host's own monotonic clock (`Instant` counts nanoseconds).
 let at = |us: u64| Instant::from_micros(us);
 let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/vod/manifest.mpd").unwrap(), core::num::NonZeroUsize::MAX, dash, limits));
 let Some(Action::FetchMpd { url, .. }) = client.poll(at(0)) else { unreachable!() };

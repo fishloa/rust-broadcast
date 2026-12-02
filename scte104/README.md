@@ -111,7 +111,7 @@ Runnable examples: `cargo run -p scte104 --example build_splice` and
 
 ## Related crates
 
-Depends only on `broadcast-common`. Downstream of this protocol sits `scte35-splice`
+Depends only on `broadcast-core`. Downstream of this protocol sits `scte35-splice`
 (the SCTE 35 message the compression system emits); `playout-runtime` builds SCTE 35
 emission points on that crate.
 

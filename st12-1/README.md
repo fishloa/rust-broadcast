@@ -99,7 +99,7 @@ More: `cargo run -p st12-1 --example build_frame`, `--example parse_frame`.
 
 ## Related crates
 
-Depends only on `broadcast-common`. Timecode inside ANC packets would sit on
+Depends only on `broadcast-common` and `broadcast-core`. Timecode inside ANC packets would sit on
 top of `st291`.
 
 ## Minimum Supported Rust Version

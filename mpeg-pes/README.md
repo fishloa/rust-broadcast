@@ -36,7 +36,7 @@ consumer's job), does not do TS framing (see `mpeg-ts`) or network transport
 | `std` | yes | Links `std` (`std::error::Error`); off gives `#![no_std]` + `alloc` |
 | `serde` | no | `serde::Serialize` on the public types |
 
-Depends only on `broadcast-common`; WASM-clean.
+Depends only on `broadcast-common` and `broadcast-core`; WASM-clean.
 
 ```toml
 [dependencies]

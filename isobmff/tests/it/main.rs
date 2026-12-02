@@ -50,6 +50,7 @@ mod quicktime_write;
 mod reader_fragmented;
 mod reader_progressive;
 mod registry;
+mod reserved_bits;
 mod sample_bytes_budget;
 mod sample_entry_audit;
 mod sample_table;

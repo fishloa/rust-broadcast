@@ -25,42 +25,12 @@
 - `sdp`: the media-section model of an SDP document (`SdpMedia`, `SdpMediaType`, `SdpAttribute`), the vocabulary the RTP crates exchange so that no SDP library's type is in a public API.
 - `crc32_mpeg2::{seal, verify, verify_trailer, TRAILER_LEN}`: the one CRC-32 trailer seal and check that `scte35-splice` and `dvb-t2mi` repeated beside the primitive (#4408).
 - `clock33::PTS_SPACE` is public: the one 33-bit `Modulus` a stateful `modular::Unwrapper` over PTS/DTS is built on (#4417).
-- `abr`: the one protocol-neutral rendition-selection model the HLS, DASH and
-  Smooth clients share — `Variant` (declared bandwidth, average bandwidth,
-  resolution and codecs), `Policy` (the caller's bandwidth/height/codec
-  limits, unlimited by default) and `choose_variant` (the highest-bandwidth
-  variant the policy admits, else the lowest, ties keeping playlist order),
-  plus `allowed`. No limit has a library-chosen default (issue #4244).
-- `backoff::ConnectionState`: the workspace's one reconnect state (the attempt counter, the instant the current connection came up, the caller's healthy span, and the next wait), with `connected`/`disconnected`/`reset`/`attempts`, `set_attempts` and `backoff::Retry` (the wait and the attempt it is for). The origin supervisor, the push engine, the client adapters and the file reader each carried their own copy of this rule and each chose its own healthy span; the span is now always the caller's (issue #4243).
 - `clock33::Clock33::from_ticks_wrapping`: the 33-bit field position a raw clock sample names (`ticks mod 2^33`), so a muxer stamping a value from an unrolled timeline writes the same field a reader on the wire sees.
 - `stage::Demand::at(offset, want_bytes)` and its `Demand::offset` field name the absolute input offset a stage wants next, so one driver loop can serve a seekable stage that asks for a range as well as a forward-only one.
-- `bounded` (feature `std`): `read_bounded`, `read_file_bounded` and `read_file_bounded_string` read one whole document (a config, a playlist, an MPD, a key file) under a named `Limit` and fail with a typed `BoundedReadError::TooLarge { limit_name, limit_bytes }` rather than allocating past it. Replaces the unreleased `capped` module: one capped whole-document read, with the limit named in the error.
+- `bounded` (feature `std`): `read_bounded`, `read_file_bounded` and `read_file_bounded_string` read one whole document (a config, a playlist, an MPD, a key file) under a named `Limit` and fail with a typed `BoundedReadError::TooLarge { limit_name, limit_bytes }` rather than allocating past it.
 - The length constants the public signatures already name are now public and documented: `cenc::FOURCC_LEN` (ISOBMFF `schm.scheme_type` four-CC, ISO/IEC 23001-7 §4), `clock33::MARKED_FIELD_LEN` (the 5-byte marker-bit PTS/DTS field, ISO/IEC 13818-1 §2.4.3.7), and `time::MJD_BCD_LEN` / `time::BCD_DURATION_LEN` (the DVB UTC-time and BCD-duration widths, EN 300 468 Annex C), so rustdoc shows the width a caller must supply instead of an unresolved private name.
-
-### Changed
-
-- `stage` and `units` are defined in `broadcast-core` (`stage::Timestamp` is
-  `broadcast_core::stage::Instant` there). `broadcast_common::stage` and
-  `broadcast_common::units` are a temporary re-export bridge, with `Timestamp`
-  an alias of `Instant`, so existing imports compile unchanged; the bridge is
-  removed by the import sweep of #4485 before broadcast-core is released.
-- `modular`: wrap-safe arithmetic on 1..=63-bit counters (`Modulus`:
-  `forward`, `signed` with the half-range rule and a forward tie, `add`,
-  `add_signed`, the ordering predicates, `in_closed_range`, `extend_near`;
-  `Unwrapper`: `new`, `seeded`, `position`, `unwrap`). `clock33`'s 33-bit
-  functions and `seq::SeqSpace` are built on it, with unchanged results for
-  in-range values; `clock33::unwrap_delta` now reduces its raw inputs modulo
-  2^33 first.
+- `modular`: wrap-safe arithmetic on 1..=63-bit counters (`Modulus`: `forward`, `signed` with the half-range rule and a forward tie, `add`, `add_signed`, the ordering predicates, `in_closed_range`, `extend_near`; `Unwrapper`: `new`, `seeded`, `position`, `unwrap`). `clock33`'s 33-bit functions are built on it, with unchanged results for in-range values; `clock33::unwrap_delta` now reduces its raw inputs modulo 2^33 first.
 - `clock33::pcr_ticks_from_duration` and `PCR_TICKS_PER_MICRO`: a `Duration` as 27 MHz ticks (whole microseconds, saturating), the one home of the conversion `broadcast-client` carried twice.
-- `range_request::select`: the byte range an HTTP `GET` selects (RFC 9110
-  §13.1.5, §14.1-14.4, §15.3.7, §15.5.17) — `Range`/`If-Range` field values
-  and a representation length in, a `Selection` (`Full` / `Partial(ByteSpan)` /
-  `Unsatisfiable`) out, with `RangeStatus` and `Selection::bytes`. Sans-IO: an
-  HTTP adapter renders the answer. `ByteSpan::from_inclusive` builds a span
-  from its two ends. `Selection::bytes` answers `Option<&[u8]>` (`None` when a
-  partial span does not lie inside the representation it is asked about, never
-  an empty slice), and `Selection::over` resolves a selection against the
-  representation actually being served.
 
 ## [14.0.0] - 2026-11-22
 ### Breaking

@@ -11,10 +11,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The `tls` feature names no TLS library type: `AsyncRtspClient::connect_tls` takes `&tls::TlsClientConfig`, `AsyncRtspServer::accept_tls` takes `&tls::TlsServerConfig`, both over the crate's own `tls::{TlsRoots, TlsIdentity}` (roots, client identity, ALPN; certificates and the PKCS#8 key as DER), and the connected types are `AsyncRtspClient<tls::TlsClientStream<TcpStream>>` and `AsyncRtspServer<tls::TlsServerStream<TcpStream>>`. `io::default_tls_client_config` is `TlsClientConfig::platform_roots()`; `tls::connect` and `tls::accept` run a handshake over any stream. A configuration the TLS library refuses is `Error::TlsConfig` when the handshake starts, not when the value is built.
 - `ClientSession::poll_timeout` is `next_deadline` and `handle_timeout` is `on_deadline`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
-
 - The `auth` module and the `Authenticator`/`Credentials`/`RequestContext` re-exports of `broadcast-auth` are deleted: import them from `broadcast_auth`.
 - No `sdp-types` type is in the public API: `sdp::session_description` takes a `sdp::SessionOrigin`, the connection address and `&[broadcast_common::sdp::SdpMedia]`; `sdp::MediaDescription` is deleted (build a `SdpMedia`); `PlayPlan::from_describe_selecting`'s closure receives a `&SdpMedia`; `sdp::SdpDescription::parse` reads a session description into its attributes and media sections.
-
 - `Method` and `StatusCode` are this crate's own enums (the RFC 2326 names, with an `Extension` catch-all, `name()` and `Display`) instead of a re-export of `rtsp_types`'; `Method::as_str` gives the request-line token and `StatusCode::code`/`from_code` the number. A match on the old variants keeps its names.
 - `Error::MessageWrite`, `Error::Tls`, `Error::TlsConfig` and `MessageParseError::Codec` carry no third-party error type: the writer's, TLS library's or codec's error is a boxed `dyn Error` source (or, for the codec, its message), so a release of `rtsp-types` or `rustls` is not a release of this crate. All four are `#[non_exhaustive]` struct variants.
 - `PlayPlan::from_describe` and `AsyncRtspClient::start_play` take `max_setups` (the number of media sections set up), which `from_describe` used to fill with `usize::MAX`.
@@ -33,9 +31,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `sdp::MediaDescription`: one media description (RFC 4566 §5.14) built from a
-  payload format crate's own `a=rtpmap`/`a=control` attributes, as the
-  `sdp-types` section `sdp::session_description` writes.
 - `PlayPlan::refuse_setup` and `PlaySession::damage`: a media section whose
   `SETUP` the server refuses is left out of the plan, reported as
   `TrackDropped`, and the remaining sections still play. `start_play` now does

@@ -92,7 +92,7 @@ assert_eq!(seqs, [101, 102]);
 
 ## Related crates
 
-Depends on `broadcast-common` (traits) and `rtp-packet` (generic RTCP, via its `rtcp` module; also the media packets). `srt-runtime::arq` is the architectural sibling for SRT.
+Depends on `broadcast-core` (traits), `broadcast-common` and `rtp-packet` (generic RTCP, via its `rtcp` module; also the media packets). `srt-runtime::arq` is the architectural sibling for SRT.
 
 ## MSRV and licence
 
