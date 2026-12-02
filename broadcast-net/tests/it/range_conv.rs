@@ -34,7 +34,7 @@ fn an_empty_range_has_no_dash_form() {
 
     assert_eq!(
         spec_from_byte_range(ByteRange::new(5, 0)),
-        Err(InclusiveRangeError::Empty { offset: 5 })
+        Err(InclusiveRangeError::new(5, 0))
     );
 }
 

@@ -11,33 +11,33 @@ use alloc::string::String;
 
 use broadcast_core::range::ByteRange;
 
-/// Why a [`ByteRange`] has no inclusive `first-last` form (the `Range` header, a DASH range).
+/// A [`ByteRange`] with no inclusive `first-last` form (the `Range` header, a
+/// DASH range): it covers no bytes (`len` is 0), or its last position does not
+/// fit a `u64`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum InclusiveRangeError {
-    /// The range covers no bytes, which `Range: bytes=` cannot name.
-    #[error("an empty byte range at offset {offset} cannot be requested")]
-    Empty {
-        /// Where the empty range sits.
-        offset: u64,
-    },
-    /// The last byte position does not fit a `u64`.
-    #[error("byte range at offset {offset} for {len} bytes ends past the largest position")]
-    EndOverflow {
-        /// Offset of the first byte.
-        offset: u64,
-        /// Number of bytes.
-        len: u64,
-    },
+#[error("byte range at offset {offset} for {len} bytes has no last byte")]
+pub struct InclusiveRangeError {
+    /// Offset of the first byte.
+    pub offset: u64,
+    /// Number of bytes.
+    pub len: u64,
+}
+
+impl InclusiveRangeError {
+    /// The error for the range of `len` bytes at `offset`.
+    #[must_use]
+    pub const fn new(offset: u64, len: u64) -> Self {
+        Self { offset, len }
+    }
 }
 
 /// The `Range: bytes=<first>-<last>` field value for `range`, first and last
 /// inclusive.
 ///
 /// # Errors
-/// [`InclusiveRangeError::Empty`] for a range covering no bytes;
-/// [`InclusiveRangeError::EndOverflow`] when its last position does not fit a
-/// `u64`.
+/// [`InclusiveRangeError`] for a range covering no bytes or one whose last
+/// position does not fit a `u64`.
 pub fn range_header(range: ByteRange) -> Result<String, InclusiveRangeError> {
     let last = last_position(range)?;
     Ok(alloc::format!("bytes={}-{last}", range.offset()))
@@ -49,15 +49,9 @@ pub fn range_header(range: ByteRange) -> Result<String, InclusiveRangeError> {
 /// [`InclusiveRangeError`] for an empty range or one whose last position does
 /// not fit a `u64`.
 pub(crate) fn last_position(range: ByteRange) -> Result<u64, InclusiveRangeError> {
-    if range.is_empty() {
-        return Err(InclusiveRangeError::Empty {
-            offset: range.offset(),
-        });
-    }
-    range.last().ok_or(InclusiveRangeError::EndOverflow {
-        offset: range.offset(),
-        len: range.len(),
-    })
+    range
+        .last()
+        .ok_or(InclusiveRangeError::new(range.offset(), range.len()))
 }
 
 #[cfg(test)]
@@ -84,7 +78,7 @@ mod tests {
     fn an_empty_range_has_no_header() {
         assert_eq!(
             range_header(ByteRange::new(42, 0)),
-            Err(InclusiveRangeError::Empty { offset: 42 })
+            Err(InclusiveRangeError::new(42, 0))
         );
     }
 
@@ -92,10 +86,7 @@ mod tests {
     fn a_range_ending_past_u64_has_no_header() {
         assert_eq!(
             range_header(ByteRange::new(u64::MAX, 2)),
-            Err(InclusiveRangeError::EndOverflow {
-                offset: u64::MAX,
-                len: 2
-            })
+            Err(InclusiveRangeError::new(u64::MAX, 2))
         );
         assert_eq!(
             range_header(ByteRange::new(u64::MAX, 1)).as_deref(),
