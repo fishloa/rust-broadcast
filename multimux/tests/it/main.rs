@@ -101,6 +101,8 @@ mod url_builders;
 #[cfg(all(feature = "whep", feature = "test-hooks"))]
 mod whep_http;
 #[cfg(all(feature = "whep", feature = "test-hooks"))]
+mod whep_mediamtx;
+#[cfg(all(feature = "whep", feature = "test-hooks"))]
 mod whep_sdp_golden;
 #[cfg(all(feature = "whep", feature = "test-hooks"))]
 mod whep_session_resource;

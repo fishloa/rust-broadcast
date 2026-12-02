@@ -82,8 +82,8 @@ fn what_a_route_refuses_is_a_typed_error() {
         Error::NoFingerprint
     );
     assert_eq!(err(&OFFER.replace("H264", "VP8")), Error::NoH264);
-    let with_audio = OFFER.replace("m=video 9", "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9");
-    assert_eq!(err(&with_audio), Error::sections(2, 1));
+    let audio_only = OFFER.replace("m=video 9", "m=audio 9");
+    assert_eq!(err(&audio_only), Error::sections(1, 0));
     assert!(matches!(err("not sdp"), Error::Parse(_)));
 }
 
@@ -99,4 +99,43 @@ fn the_role_chosen_is_the_complement_of_an_explicit_offer() {
 fn the_ice_password_never_renders_in_debug() {
     let parsed = ParsedOffer::parse(OFFER).expect("parse");
     assert!(!format!("{parsed:?}").contains("abcdefghijklmnopqrstuvwx"));
+}
+
+#[test]
+fn other_media_sections_are_kept_to_be_declined_in_place() {
+    let offer = format!(
+        "{}m=audio 9 UDP/TLS/RTP/SAVPF 111 9\r\na=mid:1\r\na=rtpmap:111 opus/48000/2\r\n\
+         a=rtpmap:9 G722/8000\r\n",
+        OFFER
+    );
+    let with_audio_first = OFFER.replace(
+        "m=video",
+        "m=audio 9 UDP/TLS/RTP/SAVPF 111 9\r\na=mid:1\r\na=rtpmap:111 opus/48000/2\r\n\
+         a=rtpmap:9 G722/8000\r\nm=video",
+    );
+    for text in [offer, with_audio_first] {
+        let parsed = ParsedOffer::parse(&text).expect("parse");
+        assert_eq!(parsed.payload_type, 96);
+        let [declined] = parsed.declined.as_slice() else {
+            panic!("one declined section expected: {:?}", parsed.declined);
+        };
+        assert_eq!(declined.media_type, "audio");
+        assert_eq!(declined.protocol, "UDP/TLS/RTP/SAVPF");
+        assert_eq!(declined.format, "111");
+        assert_eq!(declined.rtpmap.as_deref(), Some("111 opus/48000/2"));
+        assert_eq!(declined.mid.as_deref(), Some("1"));
+    }
+}
+
+#[test]
+fn an_offer_with_two_video_sections_is_refused() {
+    let two = format!("{OFFER}m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n");
+    assert!(matches!(
+        ParsedOffer::parse(&two),
+        Err(Error::Sections {
+            sections: 2,
+            video: 2,
+            ..
+        })
+    ));
 }

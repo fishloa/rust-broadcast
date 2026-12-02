@@ -18,9 +18,11 @@
 //! depayloads RFC 6184 (H.264) and RFC 3640 (AAC); there is no Opus RTP
 //! depacketiser anywhere in this workspace, and adding one is out of scope
 //! for this crate (`transmux` is not touched here). An offer containing no
-//! `m=video` section — or more than one `m=` section at all — is rejected
-//! with [`MultimuxError::Sdp`] rather than silently dropping the media it
-//! can't carry. Follow-up: an RFC 7587 Opus depacketiser in `transmux`.
+//! `m=video` section, or more than one, is rejected with
+//! [`MultimuxError::Sdp`]; its other sections (a publisher's audio) are
+//! answered with port zero in place (RFC 3264 section 6), so the publisher
+//! learns the media is not carried and sends the video alone. Follow-up: an
+//! RFC 7587 Opus depacketiser in `transmux`.
 //!
 //! # Why the `avcC` config is captured from the bitstream, not the SDP
 //!
@@ -762,6 +764,8 @@ struct ParsedOffer {
     candidates: Vec<String>,
     /// The offer's `a=setup` value, which decides this side's DTLS role.
     setup: Option<String>,
+    /// The offer's other media sections, which the answer declines in place.
+    declined: Vec<webrtc_runtime::sdp::DeclinedMedia>,
     payload_type: u8,
     clock_rate: Timescale,
     /// The chosen `m=video` media section, cloned so the answer reconstructs
@@ -772,8 +776,8 @@ struct ParsedOffer {
 
 /// Parses a WHIP offer for its single supported case: exactly one `m=video`
 /// section, H.264 payload types only (matched by SDP encoding name, not
-/// assumed) — see the module doc's "Scope" section for why audio (Opus) and
-/// multi-track offers are rejected rather than silently dropped.
+/// assumed) — see the module doc's "Scope" section for why audio (Opus) is
+/// declined in the answer and a second video section is rejected.
 fn parse_whip_offer(offer: &str) -> Result<ParsedOffer> {
     let parsed = webrtc_runtime::offer::ParsedOffer::parse(offer)
         .map_err(|e| MultimuxError::Sdp(format!("whip: {e}").into()))?;
@@ -787,6 +791,7 @@ fn parse_whip_offer(offer: &str) -> Result<ParsedOffer> {
         mid: parsed.mid,
         candidates: parsed.candidates,
         setup: parsed.setup,
+        declined: parsed.declined,
         payload_type: parsed.payload_type,
         clock_rate,
         media: parsed.media,
@@ -852,6 +857,7 @@ fn render_answer(
         webrtc_runtime::offer::negotiate_setup(offer.setup.as_deref()).name(),
         &codec,
         candidates,
+        &offer.declined,
     )
     .map_err(|e| MultimuxError::Sdp(format!("whip: render the answer: {e}").into()))
 }
@@ -2069,6 +2075,7 @@ mod tests {
     use crate::webrtc_session::Resource;
     use test_harness::values::timescale;
     use tokio::net::TcpStream;
+    use webrtc_runtime::media::SetupRole;
 
     /// A well-formed SHA-256 SDP fingerprint (RFC 8122 §5) — the shape
     /// `MediaTransport::new` validates and pins to its DTLS verify callback.
@@ -2477,11 +2484,17 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
     }
 
     #[test]
-    fn rejects_offer_with_audio_and_video() {
-        // Adds an `m=audio` section ahead of the existing `m=video` one;
-        // minimally well-formed is enough — the point under test is the
-        // section-count rejection, not full audio semantics.
+    fn an_offer_with_audio_and_video_declines_the_audio_in_place() {
         let offer = OFFER.replace("m=video 9", "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9");
+        let parsed = parse_whip_offer(&offer).expect("the video section is carried");
+        assert_eq!(parsed.declined.len(), 1);
+        assert_eq!(parsed.declined[0].position, 0);
+        assert_eq!(parsed.declined[0].media_type, "audio");
+    }
+
+    #[test]
+    fn an_offer_with_two_video_sections_is_rejected() {
+        let offer = OFFER.replace("m=video 9", "m=video 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9");
         assert!(matches!(
             parse_whip_offer(&offer),
             Err(crate::error::MultimuxError::Sdp(_))
@@ -2945,16 +2958,14 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                         "date: {date}".to_string()
                     } else if lower.starts_with("etag:") {
                         "etag: {etag}".to_string()
-                    } else if let Some(rest) =
-                        lower.strip_prefix("location: https://whip.invalid/whip/session/")
-                    {
+                    } else if let Some(rest) = lower.strip_prefix("location: /whip/session/") {
                         // The resource id is a fresh random token; pin its shape.
                         assert_eq!(
                             rest.len(),
                             crate::webrtc_session::new_resource_id().len(),
                             "the Location carries a full-length resource id: {l}"
                         );
-                        "location: https://whip.invalid/whip/session/{id}".to_string()
+                        "location: /whip/session/{id}".to_string()
                     } else {
                         l.to_string()
                     }

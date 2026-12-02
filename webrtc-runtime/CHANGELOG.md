@@ -6,6 +6,9 @@ All notable changes to this crate will be documented in this file.
 
 ### Breaking
 
+- `sdp::session_answer` takes a `declined: &[sdp::DeclinedMedia]` argument, and `offer::ParsedOffer` has a `declined` field: an offer with sections beside its one `m=video` (a viewer's or publisher's `m=audio`) is now parsed, and the answer carries each of those sections with port zero in the offer's order (RFC 3264 section 6) instead of the offer being refused. Pass `&[]` for a single-section offer. An offer with no video section, or two, is still `offer::Error::Sections`. Found by mediamtx's WHEP source, which always offers audio and video.
+- `sdp::CodecAttributeName` gains `Ssrc` (`a=ssrc`, RFC 5576 section 4.1), which a receiver with more than one media section needs to attribute the stream.
+
 - `media::MediaTransportBounds` gains `timer_floor`, the minimum between two `handle_timeout` calls; `MediaTransport::timer_floor` is no longer `const` and the 1 ms `MIN_TIMER_INTERVAL` is gone (#4583).
 
 - No `sdp-types` or `headers` type is in the public API: `ParsedOffer::media` and `sdp::AnswerTransport::offer` are a `broadcast_common::sdp::SdpMedia`, `sdp::offer_codec_attributes` and `sdp::offer_mid` take one, `AnswerTransport::media` is crate-private, and `HttpRequest::content_type` and `HttpRequest::if_match` return the header's text (`Option<String>`).

@@ -431,11 +431,15 @@ impl std::fmt::Debug for AppliedOps {
 /// order. A change the transport refuses (an unparsable or over-cap candidate,
 /// bad restart credentials) is logged and skipped, like the offer's own
 /// candidates.
+/// The top-level domain of the placeholder origin a resource URL is built on (RFC 6761 section 6.4:
+/// it never resolves, so a `Location` carrying it would be unusable).
+const PLACEHOLDER_TLD: &str = "invalid";
+
 /// The resource URL a WHIP/WHEP session answers at, on this host's own placeholder origin: the
 /// relative `Location` a peer gets must resolve back to this origin, and only the path identifies
 /// the resource.
 pub(crate) fn resource_url(kind: &str, resource_id: &str) -> url::Url {
-    let text = format!("https://{kind}.invalid/{kind}/session/{resource_id}");
+    let text = format!("https://{kind}.{PLACEHOLDER_TLD}/{kind}/session/{resource_id}");
     url::Url::parse(&text).unwrap_or_else(|_| {
         url::Url::parse("https://invalid.invalid/").unwrap_or_else(|_| unreachable!())
     })
@@ -718,7 +722,33 @@ pub(crate) fn to_axum(
     let mut out = axum::response::Response::new(axum::body::Body::from(resp.body));
     *out.status_mut() = resp.status;
     *out.headers_mut() = resp.headers;
+    relativise_location(out.headers_mut());
     out
+}
+
+/// Rewrites a `Location` on the placeholder origin to its path and query alone (RFC 9110 section
+/// 10.2.2 allows a relative reference, and RFC 9725 section 4.2 the same for the resource), so a
+/// client resolves it against the endpoint it posted to instead of dialling a host that does not
+/// exist.
+fn relativise_location(headers: &mut axum::http::HeaderMap) {
+    let Some(placeholder) = headers
+        .get(axum::http::header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|text| url::Url::parse(text).ok())
+        .filter(|url| {
+            url.host_str()
+                .is_some_and(|host| host.ends_with(&format!(".{PLACEHOLDER_TLD}")))
+        })
+    else {
+        return;
+    };
+    let relative = match placeholder.query() {
+        Some(query) => format!("{}?{query}", placeholder.path()),
+        None => placeholder.path().to_string(),
+    };
+    if let Ok(value) = axum::http::HeaderValue::from_str(&relative) {
+        headers.insert(axum::http::header::LOCATION, value);
+    }
 }
 
 #[cfg(test)]
