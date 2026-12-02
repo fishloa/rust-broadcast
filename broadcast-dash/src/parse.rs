@@ -679,7 +679,7 @@ fn operating_quality(q: &Elem<Ns>) -> Result<OperatingQuality, MpdError> {
         max: opt_u32(q, "max")?,
         target: opt_u32(q, "target")?,
         kind: opt_str(q, "type"),
-        quality_difference: opt_u32(q, "maxDifference")?,
+        max_difference: opt_u32(q, "maxDifference")?,
     })
 }
 

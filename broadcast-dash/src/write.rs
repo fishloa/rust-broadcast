@@ -578,7 +578,7 @@ fn write_service_description(
         push_num(&mut qe, "max", q.max);
         push_num(&mut qe, "target", q.target);
         push_opt(&mut qe, "type", q.kind.as_deref());
-        push_num(&mut qe, "maxDifference", q.quality_difference);
+        push_num(&mut qe, "maxDifference", q.max_difference);
         w.write_event(Event::Empty(qe)).map_err(io_err)?;
     }
     for b in &sd.operating_bandwidths {

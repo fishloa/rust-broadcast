@@ -134,7 +134,7 @@ fn every_child_and_attribute_the_schema_allows_is_modelled() {
     assert_eq!(quality[0].kind.as_deref(), Some("urn:example:quality"));
     assert_eq!(quality[1].values, [2000, 50]);
     assert_eq!(sd.playback_rates.len(), 2);
-    assert_eq!(sd.operating_qualities[0].quality_difference, Some(2));
+    assert_eq!(sd.operating_qualities[0].max_difference, Some(2));
     assert_eq!(sd.operating_qualities[1].target, Some(3));
     assert_eq!(
         sd.operating_bandwidths[0].media_type.as_deref(),

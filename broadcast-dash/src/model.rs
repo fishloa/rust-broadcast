@@ -1019,7 +1019,7 @@ pub struct OperatingQuality {
     /// scale.
     pub kind: Option<String>,
     /// `@maxDifference` (Table K.13): the recommended largest difference between the `@qualityRanking` of Representations played together.
-    pub quality_difference: Option<u32>,
+    pub max_difference: Option<u32>,
 }
 
 /// `OperatingBandwidth` child of `ServiceDescription` (Annex K.3.5, Table K.5).
