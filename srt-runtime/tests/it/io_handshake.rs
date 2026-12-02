@@ -257,12 +257,7 @@ async fn a_silent_peer_times_out_with_a_typed_error() {
     .await
     .expect("the retry budget must end the connect")
     .expect_err("nobody answered");
-    assert_eq!(
-        err,
-        Error::HandshakeTimedOut {
-            stage: "caller retransmit budget"
-        }
-    );
+    assert_eq!(err, Error::handshake_timed_out("caller retransmit budget"));
 }
 
 /// An INDUCTION first, then drive a [`CallerHandshake`] by hand against a

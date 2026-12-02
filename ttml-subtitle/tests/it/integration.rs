@@ -518,7 +518,7 @@ fn time_expression_malformed_rejected() {
 
     for (expr, expected) in bad_exprs {
         match time::parse_time_expression(expr, &ctx) {
-            Err(Error::InvalidTimeExpression { value, reason }) => {
+            Err(Error::InvalidTimeExpression { value, reason, .. }) => {
                 assert_eq!(value, expr);
                 assert_eq!(reason, expected, "expression '{expr}'");
             }

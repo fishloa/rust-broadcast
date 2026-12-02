@@ -240,7 +240,7 @@ fn config(codec: CodecId) -> EncoderConfig {
 
 fn unsupported_message(error: &CodecError) -> String {
     match error {
-        CodecError::Unsupported { what } => what.to_string(),
+        CodecError::Unsupported { what, .. } => what.to_string(),
         other => panic!("expected Unsupported, got {other}"),
     }
 }
@@ -545,12 +545,7 @@ fn duplicate_provider_name_is_refused() {
         .with(provider("alpha", ALPHA_OFFERS, Answer::Serve, &served))
         .expect("the first alpha registers")
         .with(provider("alpha", BETA_OFFERS, Answer::Serve, &served));
-    assert_eq!(
-        registry.error(),
-        RegistryError::DuplicateName {
-            name: "alpha".into()
-        }
-    );
+    assert_eq!(registry.error(), RegistryError::duplicate_name("alpha"));
 }
 
 #[test]
@@ -559,19 +554,10 @@ fn invalid_provider_name_is_refused() {
     let registry = Registry::new().with(provider("Alpha", ALPHA_OFFERS, Answer::Serve, &served));
     assert_eq!(
         registry.error(),
-        RegistryError::InvalidName {
-            name: "Alpha".into(),
-            character: Some('A'),
-        }
+        RegistryError::invalid_name("Alpha", Some('A'))
     );
     let registry = Registry::new().with(provider("", ALPHA_OFFERS, Answer::Serve, &served));
-    assert_eq!(
-        registry.error(),
-        RegistryError::InvalidName {
-            name: String::new(),
-            character: None,
-        }
-    );
+    assert_eq!(registry.error(), RegistryError::invalid_name("", None));
 }
 
 #[test]

@@ -59,7 +59,7 @@ fn the_chunk_stream_limit_is_the_callers() {
     a.push(&wire(&message(5, 1))).expect("second");
     let err = a.push(&wire(&message(6, 1))).expect_err("third");
     assert!(
-        matches!(err, RtmpError::TooManyChunkStreams { max: 2 }),
+        matches!(err, RtmpError::TooManyChunkStreams { max: 2, .. }),
         "{err:?}"
     );
 }
@@ -93,7 +93,7 @@ fn the_amf0_depth_limit_is_the_callers() {
     assert!(Amf0Value::parse_with(&nested(3), limits).is_ok());
     let err = Amf0Value::parse_with(&nested(4), limits).expect_err("too deep");
     assert!(
-        matches!(err, RtmpError::Amf0DepthExceeded { max: 3 }),
+        matches!(err, RtmpError::Amf0DepthExceeded { max: 3, .. }),
         "{err:?}"
     );
 }
@@ -113,7 +113,7 @@ fn the_amf0_value_limit_is_the_callers() {
     assert!(Amf0Value::parse_with(&array(4), limits).is_ok());
     let err = Amf0Value::parse_with(&array(5), limits).expect_err("too wide");
     assert!(
-        matches!(err, RtmpError::Amf0TooManyValues { max: 5 }),
+        matches!(err, RtmpError::Amf0TooManyValues { max: 5, .. }),
         "{err:?}"
     );
 
@@ -122,7 +122,7 @@ fn the_amf0_value_limit_is_the_callers() {
     command.extend(array(5));
     let err = Command::parse(&command, limits).expect_err("command too wide");
     assert!(
-        matches!(err, RtmpError::Amf0TooManyValues { max: 5 }),
+        matches!(err, RtmpError::Amf0TooManyValues { max: 5, .. }),
         "{err:?}"
     );
 }

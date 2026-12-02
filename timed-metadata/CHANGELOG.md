@@ -24,6 +24,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
   The `cc-data` and `teletext` features and the `cc-data` / `dvb-vbi`
   dependencies are removed with them.
 - `timed_metadata::daterange` and its `DateRange`/`Scte35Cue`/`Scte35Attr` are deleted: the one `EXT-X-DATERANGE` model is `broadcast_hls::DateRange`, which this crate re-exports as `timed_metadata::DateRange` with the same `parse_tag_line`/`to_tag_line` pair. `scte35_to_daterange` and `Timeline::to_daterange` return it, and the rendered tag lines are byte-identical (the DATERANGE golden is unchanged). Code that read or built the old public fields (`id`, `start_date`, `class`, `duration`, `planned_duration`, `scte35`, `extra_attrs`, `Scte35Attr { cue, raw }`) moves to that type's accessors — `id()`, `start()`, `scte35() -> Option<(Scte35Kind, Vec<u8>)>` and so on — and `Scte35Cue` becomes `broadcast_hls::Scte35Kind`. `Error::AttrParse`/`Error::InvalidDuration`/`Error::HlsAttrValue` are no longer produced by DATERANGE parsing or rendering, which report the tag model's own `broadcast_hls::Error` through `Error::HlsAttrValue` (issue #4227).
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Added
 

@@ -300,6 +300,7 @@ pub enum EpochError {
     #[error(
         "the successor starts at number {next_number}, below the presentation's first number {first_number}"
     )]
+    #[non_exhaustive]
     NumberingRegressed {
         /// The first public number the successor would serve.
         next_number: u64,
@@ -309,6 +310,17 @@ pub enum EpochError {
     /// The media timeline start does not fit a `u64` of nanoseconds.
     #[error("the media timeline start does not fit a u64 of nanoseconds")]
     MediaStartOverflow,
+}
+
+impl EpochError {
+    /// Builds [`Self::NumberingRegressed`].
+    #[must_use]
+    pub fn numbering_regressed(next_number: u64, first_number: u64) -> Self {
+        Self::NumberingRegressed {
+            next_number,
+            first_number,
+        }
+    }
 }
 
 impl PresentationEpoch {
@@ -1203,6 +1215,7 @@ pub enum DurationError {
     /// `secs` was NaN, infinite, negative, or too large to represent as a
     /// [`Duration`].
     #[error("invalid xs:duration input: {secs}")]
+    #[non_exhaustive]
     InvalidInput {
         /// The rejected value.
         secs: f64,

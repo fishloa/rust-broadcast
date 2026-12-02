@@ -272,6 +272,7 @@ struct ColdEntry {
 pub enum RetentionConfigError {
     /// `cold_window` is longer than the caller's `max_cold_window`.
     #[error("retention cold_window {cold_window:?} is past the {max:?} cap")]
+    #[non_exhaustive]
     ColdWindowTooLong {
         /// The configured window.
         cold_window: Duration,
@@ -281,6 +282,12 @@ pub enum RetentionConfigError {
 }
 
 impl RetentionConfigError {
+    /// Builds [`Self::ColdWindowTooLong`].
+    #[must_use]
+    pub fn cold_window_too_long(cold_window: Duration, max: Duration) -> Self {
+        Self::ColdWindowTooLong { cold_window, max }
+    }
+
     /// Stable label, for a metric or a log field.
     #[must_use]
     pub fn name(&self) -> &'static str {

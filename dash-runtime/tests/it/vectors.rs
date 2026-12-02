@@ -426,7 +426,11 @@ fn timeline_rejects_going_backwards_and_bounds_the_count() {
     );
     assert!(matches!(
         e,
-        Err(AddressError::TimelineNotIncreasing { t: 110, floor: 120 })
+        Err(AddressError::TimelineNotIncreasing {
+            t: 110,
+            floor: 120,
+            ..
+        })
     ));
     let e = TimelineIndex::build(
         &timeline(&[(Some(0), None, 10, 1), (None, Some(1), 10, 0)]),
@@ -867,7 +871,7 @@ fn two_periods_may_not_share_an_id() {
     assert!(period_ids(&["a", "b", "c"]).is_ok());
     let err = period_ids(&["a", "b", "a"]).unwrap_err();
     assert!(
-        matches!(&err, MpdError::Invalid { what: "Period@id", detail } if detail.contains('a')),
+        matches!(&err, MpdError::Invalid { what: "Period@id", detail, .. } if detail.contains('a')),
         "{err}"
     );
     let no_id = format!(r#"<?xml version="1.0"?><MPD xmlns="{NS}"><Period/><Period/></MPD>"#);

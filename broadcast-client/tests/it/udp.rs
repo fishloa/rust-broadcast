@@ -164,7 +164,9 @@ fn a_host_name_in_a_receive_url_is_a_typed_error_not_a_guess() {
             test_harness::client::config(),
             ts(0),
         ) {
-            Err(Error::DatagramHostNotIp { scheme: got, host }) => {
+            Err(Error::DatagramHostNotIp {
+                scheme: got, host, ..
+            }) => {
                 assert_eq!(got, scheme, "{url}");
                 assert_eq!(host, "camera.example.test", "{url}");
             }
@@ -982,9 +984,7 @@ fn a_bind_failure_backs_off_and_retries() {
     let conn = host.conn.unwrap();
     host.session.on_closed(
         conn,
-        Some(TransportError::Other {
-            reason: "address in use".to_string(),
-        }),
+        Some(TransportError::other("address in use".to_string())),
         ts(host.now),
     );
     host.settle();

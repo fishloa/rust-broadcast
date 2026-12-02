@@ -45,6 +45,7 @@ pub enum Error {
         "data_type {data_type} requires the six-word preamble (Pe/Pf) to be \
          {expected_extended}, but it was {found_extended}"
     )]
+    #[non_exhaustive]
     ExtendedPreambleMismatch {
         /// The `data_type` value that determines the required form.
         data_type: u8,
@@ -60,6 +61,7 @@ pub enum Error {
         "burst_payload of {payload_bits} bits ({extended_offset_bits} extended-preamble bits \
          included) exceeds the 16-bit-mode length_code maximum of 65535 bits"
     )]
+    #[non_exhaustive]
     PayloadTooLarge {
         /// Total bits that would need to be encoded in `length_code`.
         payload_bits: u32,

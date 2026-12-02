@@ -50,10 +50,7 @@ fn an_unclaimed_es_loop_byte_is_rejected_not_dropped() {
     wire[crc_at..].copy_from_slice(&crc.to_be_bytes());
     assert_eq!(
         ProgramStreamMap::parse(&wire).unwrap_err(),
-        Error::ElementaryStreamMapTrailingBytes {
-            declared: 5,
-            parsed: 4,
-        }
+        Error::elementary_stream_map_trailing_bytes(5, 4)
     );
 }
 

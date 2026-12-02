@@ -149,6 +149,7 @@ pub enum DriverError {
     /// A forward-only source cannot reach a sample whose data lies behind the
     /// bytes already consumed.
     #[error("sample at offset {offset} is behind the forward-only position {position}")]
+    #[non_exhaustive]
     SampleBehindPosition {
         /// Absolute file offset of the sample's data.
         offset: u64,
@@ -158,6 +159,7 @@ pub enum DriverError {
     /// The sample's data is in another file (a `url `/`urn ` data reference
     /// without the self-contained flag), which this driver does not open.
     #[error("sample at offset {offset} of track {track} is in another file")]
+    #[non_exhaustive]
     ExternalSample {
         /// The sample's track.
         track: crate::TrackId,

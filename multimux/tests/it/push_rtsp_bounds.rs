@@ -485,7 +485,7 @@ async fn a_non_success_options_reply_fails_connect_with_the_status() {
             .expect("connect must not hang")
             .expect_err("a non-2xx OPTIONS reply must fail connect");
         match err {
-            RtspPushError::Protocol(RtspProtocolError::Status { status }) => assert!(
+            RtspPushError::Protocol(RtspProtocolError::Status { status, .. }) => assert!(
                 status.contains("OPTIONS rejected"),
                 "the error must name the rejected OPTIONS: {status}"
             ),

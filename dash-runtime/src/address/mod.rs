@@ -25,6 +25,7 @@ pub enum AddressError {
     /// A template string is invalid (5.3.9.4.4); the Representation is
     /// dropped.
     #[error("invalid template `{template}`: {fault}")]
+    #[non_exhaustive]
     InvalidTemplate {
         /// The template text.
         template: String,
@@ -34,6 +35,7 @@ pub enum AddressError {
     /// A template names a `$Number$` or `$Time$` the Representation has no
     /// value for; rendering it would address the wrong segment.
     #[error("template `{template}` names {which} but there is no value for it")]
+    #[non_exhaustive]
     MissingTemplateValue {
         /// The template text.
         template: String,
@@ -51,6 +53,7 @@ pub enum AddressError {
     MissingDuration,
     /// `S@t` smaller than the end of the previous run.
     #[error("S@t {t} is before the end of the previous run ({floor})")]
+    #[non_exhaustive]
     TimelineNotIncreasing {
         /// The offending `@t`.
         t: u64,
@@ -59,6 +62,7 @@ pub enum AddressError {
     },
     /// `S@n` smaller than the next expected number.
     #[error("S@n {n} is below the expected next number {expected}")]
+    #[non_exhaustive]
     NumberNotIncreasing {
         /// The offending `@n`.
         n: u64,
@@ -70,12 +74,14 @@ pub enum AddressError {
     ZeroSegmentDuration,
     /// The timeline describes more segments than the bound allows.
     #[error("timeline describes at least {count_hint} segments")]
+    #[non_exhaustive]
     TimelineTooLong {
         /// Count reached.
         count_hint: u64,
     },
     /// A `SegmentList` whose URL count and timeline disagree.
     #[error("SegmentList has {urls} SegmentURL entries but its timeline describes {segments}")]
+    #[non_exhaustive]
     ListTimelineMismatch {
         /// `SegmentURL` entries.
         urls: usize,
@@ -101,4 +107,12 @@ pub enum AddressError {
     /// `broadcast-dash` variant), or a template fault it does not classify.
     #[error("unsupported segment addressing")]
     UnsupportedFeature,
+}
+
+impl AddressError {
+    /// Builds [`Self::ListTimelineMismatch`].
+    #[must_use]
+    pub fn list_timeline_mismatch(urls: usize, segments: u64) -> Self {
+        Self::ListTimelineMismatch { urls, segments }
+    }
 }

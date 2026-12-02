@@ -105,10 +105,10 @@ fn per_descriptor_error_continues() {
     assert_eq!(items.len(), 2);
     assert_eq!(
         items[0].as_ref().err(),
-        Some(&dvb_si::Error::InvalidDescriptor {
-            tag: 0x69,
-            reason: "PDC_descriptor length must be exactly 3"
-        })
+        Some(&dvb_si::Error::invalid_descriptor(
+            0x69,
+            "PDC_descriptor length must be exactly 3"
+        ))
     );
     assert!(matches!(items[1], Ok(AnyDescriptor::Stuffing(_))));
 }

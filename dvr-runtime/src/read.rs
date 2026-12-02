@@ -138,6 +138,7 @@ pub enum PlaylistError {
     NotAnArchive,
     /// The marker names a format version this reader does not know.
     #[error("unsupported archive format version {found}")]
+    #[non_exhaustive]
     UnsupportedVersion {
         /// The version the marker names.
         found: u64,
@@ -147,6 +148,7 @@ pub enum PlaylistError {
     ContainerMismatch,
     /// The marker's period number is not the file's.
     #[error("archive marker names period {tag}, but the file is period {file}")]
+    #[non_exhaustive]
     PeriodMismatch {
         /// The marker's period number.
         tag: u32,
@@ -155,12 +157,14 @@ pub enum PlaylistError {
     },
     /// A segment carries more than one timing tag.
     #[error("segment {index} has more than one timing tag")]
+    #[non_exhaustive]
     DuplicateTiming {
         /// The segment's playlist index.
         index: usize,
     },
     /// A segment's timing `SEQ` does not match its playlist position.
     #[error("segment {index}'s timing sequence number does not match its playlist position")]
+    #[non_exhaustive]
     SequenceMismatch {
         /// The segment's playlist index.
         index: usize,
@@ -168,36 +172,42 @@ pub enum PlaylistError {
     /// A segment's timing tag is present but malformed (a non-zero
     /// `TIMESCALE` is required).
     #[error("segment {index}'s timing tag is malformed")]
+    #[non_exhaustive]
     MalformedTiming {
         /// The segment's playlist index.
         index: usize,
     },
     /// A segment's URI is not the period's own media file.
     #[error("segment {index}'s URI is not this period's media file")]
+    #[non_exhaustive]
     ForeignUri {
         /// The segment's playlist index.
         index: usize,
     },
     /// A segment has no explicit byte-range offset (or a zero length).
     #[error("segment {index} has no explicit byte range")]
+    #[non_exhaustive]
     MissingOffset {
         /// The segment's playlist index.
         index: usize,
     },
     /// A segment's byte range is not after the previous one.
     #[error("segment {index}'s byte range overlaps or precedes the previous segment")]
+    #[non_exhaustive]
     Overlap {
         /// The segment's playlist index.
         index: usize,
     },
     /// An fMP4 segment carries no `EXT-X-MAP` byte range.
     #[error("segment {index} has no EXT-X-MAP byte range")]
+    #[non_exhaustive]
     MissingMap {
         /// The segment's playlist index.
         index: usize,
     },
     /// The playlist carries a tag the archive never writes.
     #[error("segment {index} carries an unsupported tag: {tag}")]
+    #[non_exhaustive]
     Unsupported {
         /// The segment's playlist index.
         index: usize,
@@ -217,12 +227,14 @@ pub enum PlaylistError {
     NotFound,
     /// Reading the playlist failed with an I/O error.
     #[error("io: {kind}")]
+    #[non_exhaustive]
     Io {
         /// The error kind.
         kind: std::io::ErrorKind,
     },
     /// The playlist file exceeded the named byte limit it is read under.
     #[error("{limit_name} exceeds the configured limit of {limit_bytes} bytes")]
+    #[non_exhaustive]
     TooLarge {
         /// Name of the document being read.
         limit_name: &'static str,
@@ -237,12 +249,14 @@ pub enum PlaylistError {
 pub enum ReadError {
     /// The period's media file no longer exists (retention evicted it).
     #[error("archived period {period} was evicted")]
+    #[non_exhaustive]
     Gone {
         /// The period.
         period: PeriodNum,
     },
     /// The recorded byte range is not backed by the media file.
     #[error("byte range {span} is beyond the {file_len}-byte period file")]
+    #[non_exhaustive]
     RangeBeyondFile {
         /// The recorded range.
         span: ByteSpan,
@@ -257,10 +271,25 @@ pub enum ReadError {
     Recover(#[from] crate::recover::RecoverError),
     /// An I/O error, by kind.
     #[error("io: {kind}")]
+    #[non_exhaustive]
     Io {
         /// The error kind.
         kind: std::io::ErrorKind,
     },
+}
+
+impl ReadError {
+    /// Builds [`Self::Gone`].
+    #[must_use]
+    pub fn gone(period: PeriodNum) -> Self {
+        Self::Gone { period }
+    }
+
+    /// Builds [`Self::RangeBeyondFile`].
+    #[must_use]
+    pub fn range_beyond_file(span: ByteSpan, file_len: u64) -> Self {
+        Self::RangeBeyondFile { span, file_len }
+    }
 }
 
 impl ArchivedSegment {

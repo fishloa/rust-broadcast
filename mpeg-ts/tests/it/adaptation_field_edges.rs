@@ -188,7 +188,11 @@ fn set_pcr_and_set_opcr_reject_a_field_one_byte_too_short() {
     raw[5] = AF_PCR_FLAG;
     assert!(matches!(
         OwnedTsPacket::set_pcr(&mut raw, Pcr::from_parts(1, 0).expect("in range")),
-        Err(mpeg_ts::Error::AdaptationFieldTooShort { need: 7, have: 6 })
+        Err(mpeg_ts::Error::AdaptationFieldTooShort {
+            need: 7,
+            have: 6,
+            ..
+        })
     ));
 
     let mut raw = packet_with_body(
@@ -199,7 +203,11 @@ fn set_pcr_and_set_opcr_reject_a_field_one_byte_too_short() {
     raw[5] = AF_PCR_FLAG | AF_OPCR_FLAG;
     assert!(matches!(
         OwnedTsPacket::set_opcr(&mut raw, Pcr::from_parts(1, 0).expect("in range")),
-        Err(mpeg_ts::Error::AdaptationFieldTooShort { need: 13, have: 12 })
+        Err(mpeg_ts::Error::AdaptationFieldTooShort {
+            need: 13,
+            have: 12,
+            ..
+        })
     ));
 }
 

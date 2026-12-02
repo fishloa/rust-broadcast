@@ -52,6 +52,7 @@ pub enum Error {
     /// `PackHeader::stuffing.len()` does not match `stuffing_length` — the
     /// two are independently-settable public fields (#1119 W8).
     #[error("pack_header stuffing_length ({declared}) does not match stuffing.len() ({actual})")]
+    #[non_exhaustive]
     StuffingLengthMismatch {
         /// The `stuffing_length` field value.
         declared: u8,
@@ -65,6 +66,7 @@ pub enum Error {
     InvalidField(#[from] broadcast_core::error::InvalidField),
     /// `header_length` overflows the available buffer.
     #[error("header_length {header_length} exceeds available bytes ({available})")]
+    #[non_exhaustive]
     HeaderLengthOverflow {
         /// The header_length value.
         header_length: usize,
@@ -73,6 +75,7 @@ pub enum Error {
     },
     /// `program_stream_map_length` overflows the available buffer.
     #[error("program_stream_map_length {map_length} exceeds available bytes ({available})")]
+    #[non_exhaustive]
     MapLengthOverflow {
         /// The program_stream_map_length value.
         map_length: usize,
@@ -85,6 +88,7 @@ pub enum Error {
     #[error(
         "elementary_stream_map_length {declared} is not covered by its entries ({parsed} bytes)"
     )]
+    #[non_exhaustive]
     ElementaryStreamMapTrailingBytes {
         /// The declared `elementary_stream_map_length` value.
         declared: usize,
@@ -102,6 +106,7 @@ pub enum Error {
     /// §2.4.3.7, Table 2-21), so a complete packet is at most
     /// `6 + 65535` bytes; a larger hold is a hostile or damaged input.
     #[error("PES packet declares {declared} payload bytes, past the cap of {max}")]
+    #[non_exhaustive]
     PesTooLarge {
         /// The declared `PES_packet_length`, or 0 for the unbounded form.
         declared: usize,
@@ -113,4 +118,21 @@ pub enum Error {
     /// (see `broadcast_core::len`, #1129).
     #[error(transparent)]
     FieldOverflow(#[from] broadcast_core::error::FieldOverflow),
+}
+
+impl Error {
+    /// Builds [`Self::ElementaryStreamMapTrailingBytes`].
+    #[must_use]
+    pub fn elementary_stream_map_trailing_bytes(declared: usize, parsed: usize) -> Self {
+        Self::ElementaryStreamMapTrailingBytes { declared, parsed }
+    }
+
+    /// Builds [`Self::MapLengthOverflow`].
+    #[must_use]
+    pub fn map_length_overflow(map_length: usize, available: usize) -> Self {
+        Self::MapLengthOverflow {
+            map_length,
+            available,
+        }
+    }
 }

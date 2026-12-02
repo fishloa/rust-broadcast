@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `avc_access_unit_parameter_sets` now comes from `broadcast-bitstream` and returns that crate's typed parameter-set wrappers; the RTSP path converts them into the `isobmff` newtypes. The NAL/Annex B helpers move there too, and the crate gains the `broadcast-bitstream` dependency.
 - The wire-format contract types now come from `broadcast-core`.
 - `Config`, `TsHttpConfig`, `UdpConfig`, `PlayoutConfig`, `SrtCallerConfig` and `DashConfig` have no `Default` (and `Config::default`, `UdpConfig::default` and `PlayoutConfig::default` are deleted): every limit and timing is a required argument built from the plain `bounds` structs (`SessionLimits`, `SessionTimings`, `TsHttpBounds`, `TsHttpTimings`, `UdpReorderLimits`, `SrtTimings`, `DashBounds`, `DashTimings`, `PlayoutLeads`), and `UdpConfig::new(options, reorder)` takes the reorder bounds. The `DEFAULT_*` constants that held the old values are no longer part of the library; `multimux::client_defaults` holds the numbers multimux passes (#4509).
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Added
 

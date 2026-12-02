@@ -50,10 +50,7 @@ fn a_two_byte_nack_is_a_missing_common_header() {
 fn a_nack_with_a_receiver_report_packet_type_is_an_invalid_packet_type() {
     assert_eq!(
         GenericNack::parse(&[0x81, 0xC9, 0x00, 0x03]).unwrap_err(),
-        rtp_packet::rtcp::Error::InvalidPacketType {
-            expected: 205,
-            got: 0xC9,
-        }
+        rtp_packet::rtcp::Error::invalid_packet_type(205, 0xC9)
     );
 }
 

@@ -13,6 +13,7 @@ pub enum ConfigError {
     Bitrate(u64),
     /// The allocation range is empty or reaches into the reserved PID space.
     #[error("PID allocation range {first:#06x}..={last:#06x} is empty or reserved")]
+    #[non_exhaustive]
     PidRange {
         /// First PID of the range.
         first: u16,
@@ -30,6 +31,7 @@ pub enum ConfigError {
     ProgrammeOverrideConflict(u16),
     /// A caller-supplied NIT section was refused by the section scheduler.
     #[error("NIT section {index} was refused: {reason}")]
+    #[non_exhaustive]
     NitSection {
         /// Index into the supplied list.
         index: usize,

@@ -24,6 +24,7 @@ fn assert_too_large(result: Result<Mpd, MpdError>, limit: Limit, max: usize) {
         Err(MpdError::TooLarge {
             limit: got,
             max: got_max,
+            ..
         }) => {
             assert_eq!((got, got_max), (limit, max));
         }
@@ -201,7 +202,7 @@ fn a_segment_sequence_is_flagged_only_above_k_one() {
 #[test]
 fn shared_xml_failures_map_to_their_typed_variants() {
     let utf8 = Mpd::parse(b"\xFF<MPD/>", &crate::support::limits()).unwrap_err();
-    assert_eq!(utf8, MpdError::InvalidUtf8 { valid_up_to: 0 });
+    assert_eq!(utf8, MpdError::invalid_utf8(0));
 
     let malformed = Mpd::parse(b"<MPD", &crate::support::limits()).unwrap_err();
     assert!(
@@ -210,22 +211,11 @@ fn shared_xml_failures_map_to_their_typed_variants() {
     );
 
     let wrong_root = Mpd::parse(b"<NotMpd/>", &crate::support::limits()).unwrap_err();
-    assert_eq!(
-        wrong_root,
-        MpdError::NotMpd {
-            found: "NotMpd".to_string()
-        }
-    );
+    assert_eq!(wrong_root, MpdError::not_mpd("NotMpd".to_string()));
 
     let mut l = crate::support::limits();
     l.max_depth = 1;
     let deep = format!("{OPEN}<Period/></MPD>");
     let limited = Mpd::parse(deep.as_bytes(), &l).unwrap_err();
-    assert_eq!(
-        limited,
-        MpdError::TooLarge {
-            limit: Limit::Depth,
-            max: 1
-        }
-    );
+    assert_eq!(limited, MpdError::too_large(Limit::Depth, 1));
 }

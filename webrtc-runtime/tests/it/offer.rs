@@ -83,13 +83,7 @@ fn what_a_route_refuses_is_a_typed_error() {
     );
     assert_eq!(err(&OFFER.replace("H264", "VP8")), Error::NoH264);
     let with_audio = OFFER.replace("m=video 9", "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9");
-    assert_eq!(
-        err(&with_audio),
-        Error::Sections {
-            sections: 2,
-            video: 1
-        }
-    );
+    assert_eq!(err(&with_audio), Error::sections(2, 1));
     assert!(matches!(err("not sdp"), Error::Parse(_)));
 }
 

@@ -18,6 +18,7 @@ pub enum Error {
     /// `Length` counts from the byte after the Type field up to and including
     /// the CRC (RFC 4326 §4.2).
     #[error("invalid SNDU length {length}: {reason}")]
+    #[non_exhaustive]
     InvalidLength {
         /// The `Length` field value.
         length: u16,
@@ -32,8 +33,17 @@ pub enum Error {
     FieldOverflow(#[from] broadcast_core::error::FieldOverflow),
     /// An extension header was malformed (bad H-LEN/H-Type or truncated body).
     #[error("invalid extension header: {reason}")]
+    #[non_exhaustive]
     InvalidExtensionHeader {
         /// Why the extension header is invalid.
         reason: &'static str,
     },
+}
+
+impl Error {
+    /// Builds [`Self::InvalidLength`].
+    #[must_use]
+    pub fn invalid_length(length: u16, reason: &'static str) -> Self {
+        Self::InvalidLength { length, reason }
+    }
 }

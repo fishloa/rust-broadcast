@@ -157,9 +157,7 @@ fn frame_payloads(media: &Media) -> Result<Vec<transmux::FlvPayload>, FlvError> 
             CodecConfig::Aac { .. } if audio.is_none() => audio = Some(track),
             CodecConfig::Avc { .. } | CodecConfig::Aac { .. } => {}
             other => {
-                return Err(FlvError::UnsupportedCodec {
-                    codec: other.name(),
-                });
+                return Err(FlvError::unsupported_codec(other.name()));
             }
         }
     }
@@ -381,7 +379,7 @@ fn an_unsupported_codec_is_named_in_the_mux_error() {
     let media = Media::new(vec![track], timescale(1000));
     assert_eq!(
         crate::mux_bytes::mux_result(&mut FlvMuxStage::new(), &media).unwrap_err(),
-        FlvError::UnsupportedCodec { codec: "AC-3" }
+        FlvError::unsupported_codec("AC-3")
     );
 }
 
@@ -453,9 +451,7 @@ fn a_header_data_offset_below_the_header_is_named() {
     let mut demux = transmux::StreamingFlvDemux::strict(test_harness::amf0_limits());
     assert_eq!(
         demux.feed(&bytes).unwrap_err(),
-        FlvError::Header(rtmp_runtime::RtmpError::Malformed {
-            what: "FLV header DataOffset"
-        })
+        FlvError::Header(rtmp_runtime::RtmpError::malformed("FLV header DataOffset"))
     );
 }
 

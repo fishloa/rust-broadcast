@@ -274,6 +274,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   path to break.
 - `frag_layout::RunLayout` gained `sample_flags` and `frag_layout::MfraTrackForm` gained `every_sync`, and `writer::Layout` gained `fragments_follow`; a `RunLayout` or `MfraTrackForm` literal needs the new field, and `Layout` is built with `Layout::new` (#4293).
 - `writer::SampleAux` gained `encryption_group` (the `seig` entry that replaces `tenc` for the sample); a literal needs the new field, and the reader fills it on `SampleRef::aux` (#4318).
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Added
 

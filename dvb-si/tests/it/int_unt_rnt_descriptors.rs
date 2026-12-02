@@ -123,10 +123,10 @@ fn walk_int(raw: &[u8], names: &mut BTreeSet<&'static str>) {
         if tag == 0x15 && full.len() == 2 + 7 {
             assert_eq!(
                 d.as_ref().err(),
-                Some(&dvb_si::Error::InvalidDescriptor {
-                    tag: 0x15,
-                    reason: "IP/MAC_generic_stream_location_descriptor body shorter than 8 bytes"
-                }),
+                Some(&dvb_si::Error::invalid_descriptor(
+                    0x15,
+                    "IP/MAC_generic_stream_location_descriptor body shorter than 8 bytes"
+                )),
                 "7-byte generic_stream_location must be rejected"
             );
             continue;

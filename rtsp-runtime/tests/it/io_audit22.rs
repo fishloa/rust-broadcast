@@ -110,6 +110,7 @@ async fn a_play_answered_with_an_error_fails_start_play() {
             Err(Error::UnexpectedResponse {
                 method,
                 status: got,
+                ..
             }) => {
                 assert_eq!(method, Method::Play);
                 assert_eq!(got, status);

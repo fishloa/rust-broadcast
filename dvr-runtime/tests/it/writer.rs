@@ -108,7 +108,7 @@ fn a_sequence_beyond_u32_is_refused_without_a_plan() {
         error,
         ArchiveError::SeqOverflow {
             trunk_seq,
-            offset
+            offset, ..
         } if trunk_seq == SegmentSeq::new(1) && offset == u64::from(u32::MAX)
     ));
     assert_eq!(writer.counters().segments, 0);
@@ -123,7 +123,7 @@ fn an_empty_segment_is_refused() {
         .expect_err("must refuse");
     assert!(matches!(
         error,
-        ArchiveError::EmptySegment { seq } if seq == SegmentSeq::new(0)
+        ArchiveError::EmptySegment { seq, .. } if seq == SegmentSeq::new(0)
     ));
 }
 

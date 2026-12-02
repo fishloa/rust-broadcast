@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Document::parse_str` and the free `parse` take the caller's `XmlLimits`; `parse_str_with_limits`, `default_limits` and the `MAX_TTML_*` constants are deleted (#4489).
 - The wire-format contract types now come from `broadcast-core`.
 - `Error::TooLarge` carries `broadcast_core::error::LimitExceeded` (`what` is the bound name) instead of `{ limit: XmlLimit, max }`.
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Added
 

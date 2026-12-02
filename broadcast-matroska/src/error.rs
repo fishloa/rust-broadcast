@@ -17,6 +17,7 @@ pub type Result<T> = core::result::Result<T, Error>;
 pub enum Error {
     /// A VINT declared or needs a width outside 1..=8 octets (RFC 8794 §4.3).
     #[error("VINT width {width} is outside 1..=8 octets")]
+    #[non_exhaustive]
     VintWidth {
         /// The offending width.
         width: usize,
@@ -29,6 +30,7 @@ pub enum Error {
     /// An Element ID is invalid: zero or all-one data bits, or not the
     /// shortest encoding (RFC 8794 §5).
     #[error("invalid Element ID 0x{value:X}")]
+    #[non_exhaustive]
     InvalidElementId {
         /// The offending raw id.
         value: u32,
@@ -36,6 +38,7 @@ pub enum Error {
 
     /// An Element ID needed more than the four octets this crate reads.
     #[error("Element ID width {width} exceeds 4 octets")]
+    #[non_exhaustive]
     ElementIdWidth {
         /// The offending width.
         width: usize,
@@ -47,6 +50,7 @@ pub enum Error {
 
     /// An element declared a size larger than the bytes available.
     #[error("element 0x{id:X} declares {declared} bytes, only {available} available")]
+    #[non_exhaustive]
     ElementOverruns {
         /// Element ID whose size overran its parent.
         id: u32,
@@ -58,6 +62,7 @@ pub enum Error {
 
     /// An element's declared size did not match its encoded payload.
     #[error("element 0x{id:X} declares {declared} bytes but encodes {encoded}")]
+    #[non_exhaustive]
     SizeMismatch {
         /// Element ID.
         id: u32,
@@ -70,6 +75,7 @@ pub enum Error {
     /// An unknown-sized element was not a master element, or not one of the
     /// two Matroska masters that may use an unknown size (§6.2).
     #[error("element 0x{id:X} may not use an unknown size")]
+    #[non_exhaustive]
     UnknownSizeNotAllowed {
         /// Element ID.
         id: u32,
@@ -77,6 +83,7 @@ pub enum Error {
 
     /// An integer payload was wider than eight octets.
     #[error("integer payload width {width} is outside 1..=8 octets")]
+    #[non_exhaustive]
     IntegerWidth {
         /// Payload width in octets.
         width: usize,
@@ -84,6 +91,7 @@ pub enum Error {
 
     /// A float payload was neither four nor eight octets (RFC 8794 §8).
     #[error("float payload width {width} is neither 4 nor 8 octets")]
+    #[non_exhaustive]
     FloatWidth {
         /// Payload width in octets.
         width: usize,
@@ -95,6 +103,7 @@ pub enum Error {
 
     /// A Block header was malformed (RFC 9559 §12).
     #[error("invalid Block: {what}")]
+    #[non_exhaustive]
     InvalidBlock {
         /// What was wrong.
         what: &'static str,
@@ -110,6 +119,7 @@ pub enum Error {
 
     /// The supplied range did not start where the reader asked.
     #[error("supplied offset {got} does not match the requested offset {expected}")]
+    #[non_exhaustive]
     SupplyMismatch {
         /// Offset the reader requested.
         expected: u64,
@@ -119,6 +129,7 @@ pub enum Error {
 
     /// A forward-only source was asked to move backwards.
     #[error("forward-only source cannot seek back from {position} to {offset}")]
+    #[non_exhaustive]
     BackwardSeek {
         /// Target offset.
         offset: u64,
@@ -132,6 +143,7 @@ pub enum Error {
 
     /// No Cues entry and no Cluster header names the requested track/time.
     #[error("no index entry for track {track}")]
+    #[non_exhaustive]
     NoIndex {
         /// Track number the seek named.
         track: u64,
@@ -139,6 +151,7 @@ pub enum Error {
 
     /// A parser required a particular element id and found another.
     #[error("expected element 0x{expected:X}, found 0x{found:X}")]
+    #[non_exhaustive]
     UnexpectedElement {
         /// Required id.
         expected: u32,
@@ -161,4 +174,12 @@ pub enum Error {
     /// A field was missing or structurally invalid.
     #[error(transparent)]
     InvalidField(#[from] broadcast_core::error::InvalidField),
+}
+
+impl Error {
+    /// Builds [`Self::ElementIdWidth`].
+    #[must_use]
+    pub fn element_id_width(width: usize) -> Self {
+        Self::ElementIdWidth { width }
+    }
 }

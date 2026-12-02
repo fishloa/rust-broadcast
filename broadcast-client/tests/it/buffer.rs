@@ -1025,9 +1025,7 @@ fn source_ended_and_error_hints() {
     failed.data(&bytes[..CHUNK * 4], 1_000);
     failed.session.on_closed(
         failed.conn,
-        Some(TransportError::Other {
-            reason: "connection reset".to_string(),
-        }),
+        Some(TransportError::other("connection reset".to_string())),
         ts(2_000),
     );
     assert_eq!(

@@ -133,11 +133,17 @@ fn malformed_structures_fail_closed_after_a_moof_and_open_before_one() {
 fn fragment_track_id_reports_a_missing_moof_or_traf() {
     assert!(matches!(
         fragment_track_id(&bx(b"mdat", &[0; 8])),
-        Err(isobmff::Error::UnexpectedBox { expected: "moof" })
+        Err(isobmff::Error::UnexpectedBox {
+            expected: "moof",
+            ..
+        })
     ));
     assert!(matches!(
         fragment_track_id(&[]),
-        Err(isobmff::Error::UnexpectedBox { expected: "moof" })
+        Err(isobmff::Error::UnexpectedBox {
+            expected: "moof",
+            ..
+        })
     ));
     let got = fragment_track_id(&bx(b"moof", &bx(b"mfhd", &[0, 0, 0, 0, 0, 0, 0, 1])));
     assert!(

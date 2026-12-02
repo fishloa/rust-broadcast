@@ -362,6 +362,7 @@ fn trick_mode_dangling_reference_errors() {
             transmux::Error::TrickModeMainAdaptationSetNotFound {
                 trick_adaptation_set_id: 7,
                 main_adaptation_set_id: 999,
+                ..
             }
         ),
         "got: {err:?}"

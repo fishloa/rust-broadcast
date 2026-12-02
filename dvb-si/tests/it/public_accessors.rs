@@ -74,20 +74,20 @@ fn set_utc_time_rejects_unrepresentable_date_and_keeps_the_field() {
     let mut tdt = TdtSection::new(original);
     assert_eq!(
         tdt.set_utc_time_decoded(utc(1900, 1, 1, 0, 0, 0)),
-        Err(dvb_si::Error::ValueOutOfRange {
-            field: "TdtSection::utc_time",
-            reason: "date not representable in 16-bit MJD",
-        })
+        Err(dvb_si::Error::value_out_of_range(
+            "TdtSection::utc_time",
+            "date not representable in 16-bit MJD"
+        ))
     );
     assert_eq!(tdt.utc_time_raw(), original);
 
     let mut tot = TotSection::new(original, DescriptorLoop::new(&[]));
     assert_eq!(
         tot.set_utc_time_decoded(utc(1900, 1, 1, 0, 0, 0)),
-        Err(dvb_si::Error::ValueOutOfRange {
-            field: "TotSection::utc_time",
-            reason: "date not representable in 16-bit MJD",
-        })
+        Err(dvb_si::Error::value_out_of_range(
+            "TotSection::utc_time",
+            "date not representable in 16-bit MJD"
+        ))
     );
     assert_eq!(tot.utc_time_raw(), original);
 }

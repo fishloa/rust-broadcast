@@ -175,11 +175,7 @@ fn the_shared_header_gate_rejects_each_truncation_shape() {
     // Declared length one more than the bytes present.
     assert_eq!(
         AvailDescriptor::parse(&[0x00, 0x08, 0x43, 0x55, 0x45, 0x49]),
-        Err(Error::LengthOverflow {
-            declared: 8,
-            available: 4,
-            what: "avail_descriptor",
-        })
+        Err(Error::length_overflow(8, 4, "avail_descriptor"))
     );
     // Declared length one short of the identifier.
     assert_eq!(

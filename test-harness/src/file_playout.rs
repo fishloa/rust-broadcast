@@ -243,18 +243,17 @@ impl ParsedFile {
 pub fn probe_and_demux(bytes: &[u8], limits: TsDemuxLimits) -> Result<ParsedFile, FileReaderError> {
     match container_probe::probe_with_budget(bytes, bytes.len()) {
         Probe::Identified { format, detail, .. } => demux_identified(bytes, format, detail, limits),
-        Probe::Ambiguous { candidates, .. } => Err(FileReaderError::AmbiguousProbe {
-            candidates: candidates
+        Probe::Ambiguous { candidates, .. } => Err(FileReaderError::ambiguous_probe(
+            candidates
                 .iter()
                 .map(|c| c.format.name().to_string())
                 .collect(),
-        }),
+        )),
         // The whole file was probed, so "supply more bytes" cannot be
         // satisfied: report the file as too short to identify.
-        Probe::Insufficient { need_at_least, .. } => Err(FileReaderError::FileTooShortToIdentify {
-            need_at_least,
-            file_bytes: bytes.len(),
-        }),
+        Probe::Insufficient { need_at_least, .. } => Err(
+            FileReaderError::file_too_short_to_identify(need_at_least, bytes.len()),
+        ),
         // Any other outcome cannot name a demuxer; fail rather than guess.
         _ => Err(FileReaderError::UnknownProbe),
     }
@@ -275,24 +274,16 @@ pub fn demux_identified(
         // An MP4 is streamed by `StreamingFileSession` over
         // `Mp4Demux::seekable`; the whole-buffer path has no arm for it.
         DemuxerKind::Fmp4 | DemuxerKind::Progressive | DemuxerKind::Mp4 => {
-            Err(FileReaderError::UnsupportedFormat {
-                format: Format::Isobmff.name(),
-            })
+            Err(FileReaderError::unsupported_format(Format::Isobmff.name()))
         }
         // A Matroska file streams through `MatroskaDemux` in
         // `StreamingFileSession`; this whole-buffer path has no arm for it.
-        DemuxerKind::Webm => Err(FileReaderError::UnsupportedFormat {
-            format: Format::Matroska.name(),
-        }),
+        DemuxerKind::Webm => Err(FileReaderError::unsupported_format(Format::Matroska.name())),
         // A Program Stream streams through `StreamingPsDemux` in
         // `StreamingFileSession`; this whole-buffer path has no arm for it.
-        DemuxerKind::Ps => Err(FileReaderError::UnsupportedFormat {
-            format: Format::MpegPs.name(),
-        }),
+        DemuxerKind::Ps => Err(FileReaderError::unsupported_format(Format::MpegPs.name())),
         DemuxerKind::StreamingFlv => demux_streaming_flv(bytes).map_err(map_demux_error),
-        other => Err(FileReaderError::UnsupportedFormat {
-            format: other.name(),
-        }),
+        other => Err(FileReaderError::unsupported_format(other.name())),
     }
 }
 
@@ -565,9 +556,9 @@ impl FileIngestSession {
         {
             *base = base
                 .checked_add(pass_duration)
-                .ok_or(FileReaderError::PacingOverflow {
-                    value: pass_duration.as_secs_f64(),
-                })?;
+                .ok_or(FileReaderError::pacing_overflow(
+                    pass_duration.as_secs_f64(),
+                ))?;
         }
         self.queue.clear();
         for item in &self.order {

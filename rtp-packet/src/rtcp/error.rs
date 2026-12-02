@@ -47,6 +47,7 @@ pub enum Error {
     InvalidPaddingCount(#[from] PaddingCountError),
     /// A feedback packet's `FMT` was not the one its type requires.
     #[error("invalid FMT: expected {expected}, got {got}")]
+    #[non_exhaustive]
     InvalidFmt {
         /// The `FMT` the packet type requires.
         expected: u8,
@@ -55,10 +56,19 @@ pub enum Error {
     },
     /// The packet type byte was not the one the type requires.
     #[error("invalid packet type: expected {expected}, got {got}")]
+    #[non_exhaustive]
     InvalidPacketType {
         /// The packet type required.
         expected: u8,
         /// The packet type found.
         got: u8,
     },
+}
+
+impl Error {
+    /// Builds [`Self::InvalidPacketType`].
+    #[must_use]
+    pub fn invalid_packet_type(expected: u8, got: u8) -> Self {
+        Self::InvalidPacketType { expected, got }
+    }
 }

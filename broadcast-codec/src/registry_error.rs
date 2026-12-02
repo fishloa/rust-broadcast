@@ -8,12 +8,14 @@ use core::fmt;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RegistryError {
     /// A provider with this name is already registered.
+    #[non_exhaustive]
     DuplicateName {
         /// The name both providers use.
         name: String,
     },
     /// A provider name breaks the naming rule
     /// [`CodecProvider::name`](crate::CodecProvider::name) states.
+    #[non_exhaustive]
     InvalidName {
         /// The name the provider reported.
         name: String,
@@ -24,11 +26,15 @@ pub enum RegistryError {
 }
 
 impl RegistryError {
-    pub(crate) fn duplicate_name(name: &str) -> Self {
+    /// Builds [`Self::DuplicateName`].
+    #[must_use]
+    pub fn duplicate_name(name: &str) -> Self {
         Self::DuplicateName { name: name.into() }
     }
 
-    pub(crate) fn invalid_name(name: &str, character: Option<char>) -> Self {
+    /// Builds [`Self::InvalidName`].
+    #[must_use]
+    pub fn invalid_name(name: &str, character: Option<char>) -> Self {
         Self::InvalidName {
             name: name.into(),
             character,

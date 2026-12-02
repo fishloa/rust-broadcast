@@ -117,10 +117,7 @@ fn downloadable_font_info_minimum_section_is_an_empty_loop() {
     let one_short = declare_one_short(&raw);
     assert_eq!(
         DownloadableFontInfoSection::parse(&one_short).unwrap_err(),
-        Error::SectionLengthOverflow {
-            declared: 8,
-            available: 9,
-        }
+        Error::section_length_overflow(8, 9)
     );
 }
 
@@ -131,76 +128,31 @@ fn downloadable_font_info_rejects_entries_past_the_loop_end() {
     use dvb_si::tables::downloadable_font_info::DownloadableFontInfoSection;
     let header = [0x12, 0x34, 0xF5, 0x07, 0x02];
     let cases: &[(&[u8], Error)] = &[
-        (
-            &[0x00],
-            Error::SectionLengthOverflow {
-                declared: 1,
-                available: 0,
-            },
-        ),
-        (
-            &[0x01],
-            Error::SectionLengthOverflow {
-                declared: 2,
-                available: 0,
-            },
-        ),
+        (&[0x00], Error::section_length_overflow(1, 0)),
+        (&[0x01], Error::section_length_overflow(2, 0)),
         (
             &[0x01, 0x00, 0x03, b'a'],
-            Error::SectionLengthOverflow {
-                declared: 3,
-                available: 1,
-            },
+            Error::section_length_overflow(3, 1),
         ),
         (
             &[0x01, 0x00, 0x05, b'a', b'b', b'c', b'd'],
-            Error::SectionLengthOverflow {
-                declared: 5,
-                available: 4,
-            },
+            Error::section_length_overflow(5, 4),
         ),
-        (
-            &[0x02, 0x01, 0x20],
-            Error::SectionLengthOverflow {
-                declared: 3,
-                available: 2,
-            },
-        ),
+        (&[0x02, 0x01, 0x20], Error::section_length_overflow(3, 2)),
         (
             &[0x02, 0x01, 0x20, 0x02, b'x'],
-            Error::SectionLengthOverflow {
-                declared: 2,
-                available: 1,
-            },
+            Error::section_length_overflow(2, 1),
         ),
         (
             &[0x02, 0x01, 0x20, 0x05, b'x', b'y', b'z'],
-            Error::SectionLengthOverflow {
-                declared: 5,
-                available: 3,
-            },
+            Error::section_length_overflow(5, 3),
         ),
-        (
-            &[0x03],
-            Error::SectionLengthOverflow {
-                declared: 1,
-                available: 0,
-            },
-        ),
+        (&[0x03], Error::section_length_overflow(1, 0)),
         (
             &[0x03, 0x05, b'x', b'y', b'z'],
-            Error::SectionLengthOverflow {
-                declared: 5,
-                available: 3,
-            },
+            Error::section_length_overflow(5, 3),
         ),
-        (
-            &[0x03, 0x02, b'x'],
-            Error::SectionLengthOverflow {
-                declared: 2,
-                available: 1,
-            },
-        ),
+        (&[0x03, 0x02, b'x'], Error::section_length_overflow(2, 1)),
     ];
     for (entries, expected) in cases {
         let mut body = header.to_vec();
@@ -295,10 +247,7 @@ fn downloadable_font_info_serializer_rejects_a_256_byte_uri() {
     let mut buf = vec![0u8; section.serialized_len()];
     assert_eq!(
         section.serialize_into(&mut buf).unwrap_err(),
-        Error::SectionLengthOverflow {
-            declared: 256,
-            available: 255,
-        }
+        Error::section_length_overflow(256, 255)
     );
 }
 
@@ -350,10 +299,7 @@ fn eit_exact_minimum_section_has_no_events() {
     let one_short = declare_one_short(&raw);
     assert_eq!(
         EitSection::parse(&one_short).unwrap_err(),
-        Error::SectionLengthOverflow {
-            declared: 14,
-            available: 15,
-        }
+        Error::section_length_overflow(14, 15)
     );
 }
 
@@ -427,10 +373,7 @@ fn int_exact_minimum_section_has_no_loops() {
     let one_short = declare_one_short(&raw);
     assert_eq!(
         IntSection::parse(&one_short).unwrap_err(),
-        Error::SectionLengthOverflow {
-            declared: 14,
-            available: 15,
-        }
+        Error::section_length_overflow(14, 15)
     );
 }
 
@@ -441,10 +384,7 @@ fn int_rejects_loop_lengths_that_run_past_the_payload() {
     platform.extend_from_slice(&[0xF0, 0x05, 0xAA]);
     assert_eq!(
         IntSection::parse(&section(0x4C, &platform)).unwrap_err(),
-        Error::SectionLengthOverflow {
-            declared: 5,
-            available: 1,
-        }
+        Error::section_length_overflow(5, 1)
     );
 
     let mut target_field = INT_FIXED.to_vec();
@@ -462,10 +402,7 @@ fn int_rejects_loop_lengths_that_run_past_the_payload() {
     target_len.extend_from_slice(&[0xF0, 0x00, 0xF0, 0x05, 0xAA]);
     assert_eq!(
         IntSection::parse(&section(0x4C, &target_len)).unwrap_err(),
-        Error::SectionLengthOverflow {
-            declared: 5,
-            available: 1,
-        }
+        Error::section_length_overflow(5, 1)
     );
 
     let mut op_field = INT_FIXED.to_vec();
@@ -483,10 +420,7 @@ fn int_rejects_loop_lengths_that_run_past_the_payload() {
     op_len.extend_from_slice(&[0xF0, 0x00, 0xF0, 0x05, 0xAA]);
     assert_eq!(
         IntSection::parse(&section(0x4C, &op_len)).unwrap_err(),
-        Error::SectionLengthOverflow {
-            declared: 5,
-            available: 1,
-        }
+        Error::section_length_overflow(5, 1)
     );
 }
 
@@ -592,10 +526,7 @@ fn container_minimum_and_maximal_sections() {
     let one_short = declare_one_short(&raw);
     assert_eq!(
         ContainerSection::parse(&one_short).unwrap_err(),
-        Error::SectionLengthOverflow {
-            declared: 8,
-            available: 9,
-        }
+        Error::section_length_overflow(8, 9)
     );
 
     let mut body = CONTAINER_FIXED.to_vec();
@@ -628,10 +559,7 @@ fn dsmcc_minimum_and_maximal_sections() {
     let one_short = declare_one_short(&raw);
     assert_eq!(
         DsmccSection::parse(&one_short).unwrap_err(),
-        Error::SectionLengthOverflow {
-            declared: 8,
-            available: 9,
-        }
+        Error::section_length_overflow(8, 9)
     );
 
     let mut body = DSMCC_FIXED.to_vec();

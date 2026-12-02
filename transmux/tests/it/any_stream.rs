@@ -635,7 +635,9 @@ fn ts_to_fmp4_errors_naming_data_track_then_succeeds_once_filtered() {
     let err = crate::cmaf::package(&mixed)
         .expect_err("CmafMuxStage must reject a Media containing a CodecConfig::Data track");
     match err {
-        transmux::Error::DataIdentityMismatch { track, have, want } => {
+        transmux::Error::DataIdentityMismatch {
+            track, have, want, ..
+        } => {
             assert_eq!(track, data_track_id, "error must name the Data track");
             assert_eq!(have, "ts", "error must name the track's container family");
             assert_eq!(want, "mp4", "error must name the muxer's container family");

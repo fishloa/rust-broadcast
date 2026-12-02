@@ -399,9 +399,7 @@ fn unknown_conn_callbacks_ignored() {
     session.on_closed(unknown, None, ts(1_000));
     session.on_closed(
         unknown,
-        Some(TransportError::Other {
-            reason: "reset".to_string(),
-        }),
+        Some(TransportError::other("reset".to_string())),
         ts(2_000),
     );
     let mut actions = Vec::new();

@@ -428,7 +428,10 @@ fn a_chain_that_never_settles_is_bounded_by_its_callers_cap() {
     }
     let err = err.expect("the chain refuses to hold more than its caller allows");
     assert!(
-        matches!(err, transmux::Error::TransformHoldExceeded { limit: 16 }),
+        matches!(
+            err,
+            transmux::Error::TransformHoldExceeded { limit: 16, .. }
+        ),
         "the cap is the caller's, got {err:?}"
     );
 }

@@ -42,6 +42,7 @@ pub enum RangeError {
     FetchOutstanding,
     /// The returned range is not the one requested.
     #[error("range response {got:?} does not match the requested {expected:?}")]
+    #[non_exhaustive]
     UnexpectedRange {
         /// The range this driver asked for.
         expected: ByteRange,

@@ -90,6 +90,7 @@ pub enum SmoothParseError {
     /// The root element (or an expected child) was not the element name the
     /// grammar requires at that position.
     #[error("expected element <{expected}>, found {}", FoundName(.found))]
+    #[non_exhaustive]
     UnexpectedElement {
         /// The element name required at this position.
         expected: &'static str,
@@ -98,6 +99,7 @@ pub enum SmoothParseError {
     },
     /// A required attribute was absent from an element.
     #[error("<{element}> is missing required attribute @{attr}")]
+    #[non_exhaustive]
     MissingAttribute {
         /// The element's name.
         element: &'static str,
@@ -107,6 +109,7 @@ pub enum SmoothParseError {
     /// An attribute's value could not be parsed as the type it must carry
     /// (or, for `StreamIndex@Type`, was not one of the known tokens).
     #[error("<{element}>@{attr} has invalid value {value:?}")]
+    #[non_exhaustive]
     InvalidAttributeValue {
         /// The element's name.
         element: &'static str,
@@ -119,6 +122,7 @@ pub enum SmoothParseError {
     /// (remote alloc-DoS defense — an untrusted Manifest specifying an
     /// unbounded `<c r="...">`).
     #[error("c@r repeat run exceeded max chunk count ({count_hint} > {max})")]
+    #[non_exhaustive]
     ChunkRunTooLong {
         /// The chunk count (or a hint of it) that breached the cap.
         count_hint: u64,
@@ -128,6 +132,7 @@ pub enum SmoothParseError {
     /// A `c@r` repeat count of zero, which would stand for zero fragments
     /// (MS-SSTR §2.2.2.6: `r` is one-based).
     #[error("<c>@r has invalid value {r} (must be >= 1)")]
+    #[non_exhaustive]
     InvalidRepeatCount {
         /// The offending value.
         r: u32,
@@ -136,6 +141,7 @@ pub enum SmoothParseError {
     /// following `c` carrying an explicit `@t`, and no manifest `Duration`
     /// to take it from (MS-SSTR §2.2.2.6 start-time coding).
     #[error("<c> at index {index} duration cannot be derived")]
+    #[non_exhaustive]
     MissingDuration {
         /// Index of the offending `c` entry.
         index: usize,
@@ -143,6 +149,7 @@ pub enum SmoothParseError {
     /// A `c` entry whose derived duration would be negative: the following
     /// entry's `@t` is not after this entry's `t` (MS-SSTR §2.2.2.6).
     #[error("<c> at index {index} has non-monotonic time")]
+    #[non_exhaustive]
     NonMonotonicTime {
         /// Index of the offending `c` entry.
         index: usize,
@@ -151,6 +158,7 @@ pub enum SmoothParseError {
     /// `@t` is not a whole multiple of `r` ticks, so its `r` fragments cannot
     /// share one duration (MS-SSTR §2.2.2.6).
     #[error("<c> at index {index} run does not divide evenly")]
+    #[non_exhaustive]
     IndivisibleRun {
         /// Index of the offending `c` entry.
         index: usize,
@@ -159,6 +167,7 @@ pub enum SmoothParseError {
     /// [`SmoothLimits::max_codec_private_data_hex_len`] (remote alloc-DoS defense), checked
     /// before any decode allocation.
     #[error("CodecPrivateData hex length {len} exceeds max {max}")]
+    #[non_exhaustive]
     CodecPrivateDataTooLong {
         /// The hex string's length in bytes.
         len: usize,
@@ -168,6 +177,7 @@ pub enum SmoothParseError {
     /// A `CodecPrivateData` value was not valid hex (odd length, or a
     /// non-hex-digit byte).
     #[error("invalid CodecPrivateData hex {value:?}")]
+    #[non_exhaustive]
     InvalidHex {
         /// The offending raw value.
         value: String,
@@ -180,12 +190,89 @@ pub enum SmoothParseError {
     /// entity or character reference, mismatched nesting detected by the
     /// reader, invalid encoding, …).
     #[error("XML error at byte offset {pos}: {message}")]
+    #[non_exhaustive]
     Xml {
         /// Byte offset (into the input) where the reader stopped.
         pos: usize,
         /// `quick-xml`'s description of the problem.
         message: String,
     },
+}
+
+impl SmoothParseError {
+    /// Builds [`Self::ChunkRunTooLong`].
+    #[must_use]
+    pub fn chunk_run_too_long(count_hint: u64, max: usize) -> Self {
+        Self::ChunkRunTooLong { count_hint, max }
+    }
+
+    /// Builds [`Self::CodecPrivateDataTooLong`].
+    #[must_use]
+    pub fn codec_private_data_too_long(len: usize, max: usize) -> Self {
+        Self::CodecPrivateDataTooLong { len, max }
+    }
+
+    /// Builds [`Self::IndivisibleRun`].
+    #[must_use]
+    pub fn indivisible_run(index: usize) -> Self {
+        Self::IndivisibleRun { index }
+    }
+
+    /// Builds [`Self::InvalidAttributeValue`].
+    #[must_use]
+    pub fn invalid_attribute_value(
+        element: &'static str,
+        attr: &'static str,
+        value: String,
+    ) -> Self {
+        Self::InvalidAttributeValue {
+            element,
+            attr,
+            value,
+        }
+    }
+
+    /// Builds [`Self::InvalidHex`].
+    #[must_use]
+    pub fn invalid_hex(value: String) -> Self {
+        Self::InvalidHex { value }
+    }
+
+    /// Builds [`Self::InvalidRepeatCount`].
+    #[must_use]
+    pub fn invalid_repeat_count(r: u32) -> Self {
+        Self::InvalidRepeatCount { r }
+    }
+
+    /// Builds [`Self::MissingAttribute`].
+    #[must_use]
+    pub fn missing_attribute(element: &'static str, attr: &'static str) -> Self {
+        Self::MissingAttribute { element, attr }
+    }
+
+    /// Builds [`Self::MissingDuration`].
+    #[must_use]
+    pub fn missing_duration(index: usize) -> Self {
+        Self::MissingDuration { index }
+    }
+
+    /// Builds [`Self::NonMonotonicTime`].
+    #[must_use]
+    pub fn non_monotonic_time(index: usize) -> Self {
+        Self::NonMonotonicTime { index }
+    }
+
+    /// Builds [`Self::UnexpectedElement`].
+    #[must_use]
+    pub fn unexpected_element(expected: &'static str, found: String) -> Self {
+        Self::UnexpectedElement { expected, found }
+    }
+
+    /// Builds [`Self::Xml`].
+    #[must_use]
+    pub fn xml(pos: usize, message: String) -> Self {
+        Self::Xml { pos, message }
+    }
 }
 
 /// Crate-local result alias for this module.
@@ -222,16 +309,18 @@ impl From<broadcast_common::xml_chars::XmlCharError> for SmoothParseError {
 impl From<XmlError> for SmoothParseError {
     fn from(e: XmlError) -> Self {
         match e {
-            XmlError::NotWellFormed { position, message } => Self::Xml {
+            XmlError::NotWellFormed {
+                position, message, ..
+            } => Self::Xml {
                 pos: position,
                 message,
             },
-            XmlError::WrongRoot { found } => Self::UnexpectedElement {
+            XmlError::WrongRoot { found, .. } => Self::UnexpectedElement {
                 expected: ELEMENT_ROOT,
                 found,
             },
             XmlError::Limit(exceeded) => Self::TooLarge(exceeded),
-            XmlError::InvalidUtf8 { valid_up_to } => Self::Xml {
+            XmlError::InvalidUtf8 { valid_up_to, .. } => Self::Xml {
                 pos: valid_up_to,
                 message: String::from("invalid UTF-8"),
             },
@@ -1715,17 +1804,17 @@ mod tests {
     #[test]
     fn xml_reader_errors_keep_their_position_and_message() {
         assert_eq!(
-            SmoothParseError::from(XmlError::NotWellFormed {
-                position: 42,
-                message: String::from("mismatched end tag"),
-            }),
+            SmoothParseError::from(XmlError::not_well_formed(
+                42,
+                String::from("mismatched end tag")
+            )),
             SmoothParseError::Xml {
                 pos: 42,
                 message: String::from("mismatched end tag"),
             }
         );
         assert_eq!(
-            SmoothParseError::from(XmlError::InvalidUtf8 { valid_up_to: 1 }),
+            SmoothParseError::from(XmlError::invalid_utf8(1)),
             SmoothParseError::Xml {
                 pos: 1,
                 message: String::from("invalid UTF-8"),

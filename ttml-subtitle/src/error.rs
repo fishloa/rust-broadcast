@@ -29,6 +29,7 @@ pub enum Error {
 
     /// A `time-expression` could not be parsed.
     #[error("invalid time expression '{value}': {reason}")]
+    #[non_exhaustive]
     InvalidTimeExpression {
         /// The raw time expression text.
         value: String,
@@ -38,6 +39,7 @@ pub enum Error {
 
     /// A generic constraint violation.
     #[error("{constraint}: {detail}")]
+    #[non_exhaustive]
     ConstraintViolation {
         /// The constraint that was violated.
         constraint: String,

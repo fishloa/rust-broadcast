@@ -54,6 +54,7 @@ impl Limit {
 pub enum BoundedReadError {
     /// The document was longer than its [`Limit`].
     #[error("{limit_name} exceeds the configured limit of {limit_bytes} bytes")]
+    #[non_exhaustive]
     TooLarge {
         /// Name of the document being read.
         limit_name: &'static str,

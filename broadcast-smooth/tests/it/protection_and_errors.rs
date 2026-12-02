@@ -45,43 +45,29 @@ fn malformed_xml_reports_the_reader_position_and_message() {
     .unwrap_err();
     assert_eq!(
         err,
-        SmoothParseError::Xml {
-            pos: 48,
-            message:
-                "ill-formed document: expected `</a>`, but `</SmoothStreamingMedia>` was found"
-                    .into(),
-        }
+        SmoothParseError::xml(
+            48,
+            "ill-formed document: expected `</a>`, but `</SmoothStreamingMedia>` was found".into(),
+        )
     );
 }
 
 #[test]
 fn parse_error_display_is_exact() {
     assert_eq!(
-        SmoothParseError::UnexpectedElement {
-            expected: "SmoothStreamingMedia",
-            found: "x".into(),
-        }
-        .to_string(),
+        SmoothParseError::unexpected_element("SmoothStreamingMedia", "x".into()).to_string(),
         "expected element <SmoothStreamingMedia>, found <x>"
     );
     assert_eq!(
-        SmoothParseError::UnexpectedElement {
-            expected: "SmoothStreamingMedia",
-            found: String::new(),
-        }
-        .to_string(),
+        SmoothParseError::unexpected_element("SmoothStreamingMedia", String::new()).to_string(),
         "expected element <SmoothStreamingMedia>, found none"
     );
     assert_eq!(
-        SmoothParseError::InvalidHex { value: "zz".into() }.to_string(),
+        SmoothParseError::invalid_hex("zz".into()).to_string(),
         "invalid CodecPrivateData hex \"zz\""
     );
     assert_eq!(
-        SmoothParseError::Xml {
-            pos: 7,
-            message: "boom".into(),
-        }
-        .to_string(),
+        SmoothParseError::xml(7, "boom".into()).to_string(),
         "XML error at byte offset 7: boom"
     );
 }
@@ -89,52 +75,35 @@ fn parse_error_display_is_exact() {
 #[test]
 fn parse_error_display_pins_every_remaining_variant() {
     assert_eq!(
-        SmoothParseError::MissingAttribute {
-            element: "QualityLevel",
-            attr: "Bitrate",
-        }
-        .to_string(),
+        SmoothParseError::missing_attribute("QualityLevel", "Bitrate").to_string(),
         "<QualityLevel> is missing required attribute @Bitrate"
     );
     assert_eq!(
-        SmoothParseError::InvalidAttributeValue {
-            element: "StreamIndex",
-            attr: "Type",
-            value: "x".into(),
-        }
-        .to_string(),
+        SmoothParseError::invalid_attribute_value("StreamIndex", "Type", "x".into()).to_string(),
         "<StreamIndex>@Type has invalid value \"x\""
     );
     assert_eq!(
-        SmoothParseError::InvalidRepeatCount { r: 0 }.to_string(),
+        SmoothParseError::invalid_repeat_count(0).to_string(),
         "<c>@r has invalid value 0 (must be >= 1)"
     );
     assert_eq!(
-        SmoothParseError::MissingDuration { index: 3 }.to_string(),
+        SmoothParseError::missing_duration(3).to_string(),
         "<c> at index 3 duration cannot be derived"
     );
     assert_eq!(
-        SmoothParseError::IndivisibleRun { index: 4 }.to_string(),
+        SmoothParseError::indivisible_run(4).to_string(),
         "<c> at index 4 run does not divide evenly"
     );
     assert_eq!(
-        SmoothParseError::NonMonotonicTime { index: 5 }.to_string(),
+        SmoothParseError::non_monotonic_time(5).to_string(),
         "<c> at index 5 has non-monotonic time"
     );
     assert_eq!(
-        SmoothParseError::ChunkRunTooLong {
-            count_hint: 100_001,
-            max: 100_000
-        }
-        .to_string(),
+        SmoothParseError::chunk_run_too_long(100_001, 100_000).to_string(),
         "c@r repeat run exceeded max chunk count (100001 > 100000)"
     );
     assert_eq!(
-        SmoothParseError::CodecPrivateDataTooLong {
-            len: 70_000,
-            max: 65_536
-        }
-        .to_string(),
+        SmoothParseError::codec_private_data_too_long(70_000, 65_536).to_string(),
         "CodecPrivateData hex length 70000 exceeds max 65536"
     );
     assert_eq!(

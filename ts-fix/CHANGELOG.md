@@ -6,6 +6,7 @@
 
 - The wire-format contract types now come from `broadcast-core`.
 - The `pes` and `discontinuity` modules (`pes::reconstruct_access_units`, `pes::AccessUnit`, `discontinuity::detect_pcr_discontinuities`, `discontinuity::PcrDiscontinuity`), `Error::UnalignedInput` and the `mpeg-pes` dependency: whole-capture APIs with no workspace consumer (#4406, #4496).
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Changed
 

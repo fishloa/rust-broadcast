@@ -71,7 +71,7 @@ fn the_resource_body_cap_is_an_inclusive_boundary() {
             Error::ResourceTooLarge {
                 id,
                 len: 401,
-                max: 400
+                max: 400, ..
             } if id == over_cap
         ),
         "{err:?}"

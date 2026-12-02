@@ -30,6 +30,7 @@ pub enum Error {
     /// permanent failure: a caller must not retry it (audit 20 finding 41,
     /// #2852).
     #[error("playlist {what} is {len}, over the limit of {max}")]
+    #[non_exhaustive]
     PlaylistTooLarge {
         /// What exceeded the bound (e.g. `"playlist bytes"`).
         what: &'static str,
@@ -44,6 +45,7 @@ pub enum Error {
     /// caller/driver bug, or a stale/duplicate delivery after the client
     /// already moved past it).
     #[error("resource delivered for an id the client did not request: {id:?}")]
+    #[non_exhaustive]
     UnrequestedResource {
         /// The unexpected id.
         id: super::action::ResourceId,
@@ -55,6 +57,7 @@ pub enum Error {
     /// that arrives before the init segment and replays it once the init is
     /// delivered, so callers may complete fetches in any order.
     #[error("resource {id:?} delivered before the init segment was available")]
+    #[non_exhaustive]
     InitNotYetAvailable {
         /// The id that could not be demuxed yet.
         id: super::action::ResourceId,
@@ -63,6 +66,7 @@ pub enum Error {
     /// The streaming MP4 stage failed on a fetched Part/Segment resource (or
     /// on the init it was fed).
     #[error("demux of resource {id:?} failed: {source}")]
+    #[non_exhaustive]
     Demux {
         /// The id whose bytes failed to demux.
         id: super::action::ResourceId,
@@ -75,6 +79,7 @@ pub enum Error {
     /// `moof`): HLS fMP4 segments carry movie fragments (RFC 8216 §3.3), so no
     /// sample can be taken from it.
     #[error("resource {id:?} is a non-fragmented MP4: HLS fMP4 segments carry movie fragments")]
+    #[non_exhaustive]
     NotFragmented {
         /// The id whose bytes are a progressive MP4.
         id: super::action::ResourceId,
@@ -87,6 +92,7 @@ pub enum Error {
     /// playlist) fetches it again. Structurally valid media that yields no
     /// samples is not this error.
     #[error("resource {id:?} is not media for its container")]
+    #[non_exhaustive]
     NotMedia {
         /// The id whose bytes are not media.
         id: super::action::ResourceId,
@@ -97,6 +103,7 @@ pub enum Error {
     /// `max_segment_bytes`. The body is refused before it is buffered or
     /// demuxed, and is not requested again (audit 20 finding 41, issue #2852).
     #[error("resource {id:?} is {len} bytes, over the limit of {max}")]
+    #[non_exhaustive]
     ResourceTooLarge {
         /// The resource whose body was too large.
         id: super::action::ResourceId,
@@ -126,6 +133,7 @@ pub enum Error {
     /// client would demux whatever bytes the origin happened to return for
     /// it — a worse outcome than simply failing this one fetch.
     #[error("byte range for {url:?} overflows u64: offset {offset} + length {length}")]
+    #[non_exhaustive]
     ByteRangeOverflow {
         /// The resolved resource URL the range applies to.
         url: String,
@@ -142,6 +150,7 @@ pub enum Error {
     /// samples are never emitted twice and the outstanding-fetch count never
     /// drifts (the `Output` exactly-once contract).
     #[error("resource {id:?} was already delivered")]
+    #[non_exhaustive]
     DuplicateResource {
         /// The id delivered twice.
         id: super::action::ResourceId,
@@ -152,6 +161,7 @@ pub enum Error {
     /// hostile or corrupt origin can advertise one). Rejected outright
     /// rather than wrapping the derived Media Sequence Numbers.
     #[error("media sequence {msn} + {segments} segments overflows u64")]
+    #[non_exhaustive]
     MediaSequenceOverflow {
         /// The playlist's `EXT-X-MEDIA-SEQUENCE`.
         msn: broadcast_hls::MediaSequence,
@@ -172,6 +182,7 @@ pub enum Error {
     /// never sanitised and never requested; playback carries on with the rest
     /// of the playlist.
     #[error("unresolvable playlist reference {uri:?}: {source}")]
+    #[non_exhaustive]
     UnresolvableReference {
         /// The reference exactly as the playlist wrote it.
         uri: String,
@@ -186,6 +197,7 @@ pub enum Error {
     /// number of bad references cannot grow the queue without bound (audit 20
     /// finding 33, issue #2844).
     #[error("{count} further unresolvable playlist references")]
+    #[non_exhaustive]
     UnresolvableReferences {
         /// How many further references were refused.
         count: usize,
@@ -194,6 +206,7 @@ pub enum Error {
     /// [`crate::client::HlsClient::select_variant`] named a variant index that
     /// does not exist, or was called before any master playlist had been seen.
     #[error("no such variant: {index}")]
+    #[non_exhaustive]
     NoSuchVariant {
         /// The requested index.
         index: usize,
@@ -202,6 +215,7 @@ pub enum Error {
     /// [`crate::client::HlsClient::on_key`] was fed bytes that are not exactly
     /// one AES-128 key (RFC 8216 §5.1: a key file is 16 octets).
     #[error("key {id:?} is {len} bytes, an AES-128 key is exactly 16")]
+    #[non_exhaustive]
     BadKeyLength {
         /// The key whose response was the wrong size.
         id: super::action::KeyId,
@@ -212,6 +226,7 @@ pub enum Error {
     /// [`crate::client::HlsClient::on_key`] was fed a [`super::action::KeyId`]
     /// the client never assigned, or one whose key it already holds.
     #[error("key delivered for an id the client did not request: {id:?}")]
+    #[non_exhaustive]
     UnrequestedKey {
         /// The unexpected id.
         id: super::action::KeyId,
@@ -220,6 +235,7 @@ pub enum Error {
     /// A segment could not be AES-128 decrypted (ciphertext not a positive
     /// multiple of 16 bytes, or invalid PKCS7 padding — e.g. the wrong key).
     #[error("segment {id:?} could not be decrypted with key {key_id:?}")]
+    #[non_exhaustive]
     DecryptFailed {
         /// The segment that failed to decrypt.
         id: super::action::ResourceId,
@@ -230,6 +246,7 @@ pub enum Error {
     /// The playlist uses an encryption this client does not decrypt. The
     /// segment is never passed through as plaintext.
     #[error("unsupported encryption ({method}): {what}")]
+    #[non_exhaustive]
     UnsupportedEncryption {
         /// The `METHOD` of the key that applies.
         method: broadcast_hls::EncryptionMethod,
@@ -240,6 +257,7 @@ pub enum Error {
     /// Encrypted segments waiting for their key exceeded the buffering cap;
     /// the oldest was dropped and will be requested again by a later reload.
     #[error("encrypted segments waiting for a key exceed the buffer cap; dropped {dropped:?}")]
+    #[non_exhaustive]
     PendingKeyedOverflow {
         /// The ciphertext that was dropped.
         dropped: super::action::ResourceId,
@@ -249,6 +267,7 @@ pub enum Error {
     /// buffering cap; the oldest was dropped and will be requested again by a
     /// later reload (audit 20 finding 3, issue #2814).
     #[error("segments waiting for an init segment exceed the buffer cap; dropped {dropped:?}")]
+    #[non_exhaustive]
     PendingDemuxOverflow {
         /// The body that was dropped.
         dropped: super::action::ResourceId,
@@ -260,6 +279,7 @@ pub enum Error {
     #[error(
         "delta playlist at media sequence {msn} skipping {skipped_segments} segments cannot be merged"
     )]
+    #[non_exhaustive]
     DeltaNotMergeable {
         /// The delta's `EXT-X-MEDIA-SEQUENCE`.
         msn: broadcast_hls::MediaSequence,

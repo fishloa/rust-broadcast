@@ -18,6 +18,7 @@ use thiserror::Error;
 pub enum MultimuxError {
     /// The config file could not be read from disk.
     #[error("failed to read config file {path:?}: {source}")]
+    #[non_exhaustive]
     ConfigRead {
         /// The config file path that failed to read.
         path: PathBuf,
@@ -28,6 +29,7 @@ pub enum MultimuxError {
 
     /// The config file's bytes could not be parsed as JSON.
     #[error("failed to parse config file {path:?}: {reason}")]
+    #[non_exhaustive]
     ConfigParse {
         /// The config file path that failed to parse.
         path: PathBuf,
@@ -37,6 +39,7 @@ pub enum MultimuxError {
 
     /// A parsed config (or CLI-built config) failed semantic validation.
     #[error("invalid config field {field:?}: {reason}")]
+    #[non_exhaustive]
     ConfigInvalid {
         /// The offending field.
         field: ConfigField,
@@ -46,6 +49,7 @@ pub enum MultimuxError {
 
     /// Transport-level connect failure: DNS, TCP connect, or TLS handshake.
     #[error("connect failed: {reason}")]
+    #[non_exhaustive]
     Connect {
         /// What went wrong. Never includes URL userinfo.
         reason: String,
@@ -54,6 +58,7 @@ pub enum MultimuxError {
     /// An RTSP/HTTP protocol exchange failed (e.g. DESCRIBE/SETUP/PLAY returned a
     /// non-2xx status, or the server's response was unusable).
     #[error("{phase} failed: {kind}")]
+    #[non_exhaustive]
     Protocol {
         /// Which phase failed.
         phase: Phase,
@@ -100,6 +105,7 @@ pub enum MultimuxError {
     /// A `broadcast_client::Session` reported an error that retrying cannot fix (undecryptable
     /// or unsupported content, a bad key) or that ended the session.
     #[error("{what}: {kind:?}")]
+    #[non_exhaustive]
     Session {
         /// Which source reported it.
         what: &'static str,
@@ -120,6 +126,7 @@ pub enum MultimuxError {
     /// instead of silently demuxing garbage (encrypted) sample bytes into
     /// the pipeline.
     #[error("{reason}")]
+    #[non_exhaustive]
     Encrypted {
         /// Names the specific limitation/signal that triggered this error.
         reason: String,
@@ -132,6 +139,7 @@ pub enum MultimuxError {
     /// [`crate::Server`] (or in the empty registry
     /// [`crate::Server`] uses).
     #[error("unknown {kind} scheme {tag:?} — no factory registered")]
+    #[non_exhaustive]
     UnknownScheme {
         /// Which registry this was: `"input"`, `"output"`, or `"auth"`.
         kind: &'static str,
@@ -154,6 +162,7 @@ pub enum MultimuxError {
     /// Authoring Spec 1.5: HEVC and AV1 are not allowed in MPEG-TS HLS
     /// segments). Known only once the program's tracks arrive.
     #[error("{output} output cannot carry {codec}: {reason}")]
+    #[non_exhaustive]
     UnsupportedCodec {
         /// The output kind that rejected the program (`"ts_hls"`).
         output: &'static str,
@@ -169,6 +178,7 @@ pub enum MultimuxError {
     /// existing route is left completely untouched; adding a route never
     /// implicitly replaces one already live.
     #[error("route {name:?} already exists")]
+    #[non_exhaustive]
     RouteExists {
         /// The duplicate route name.
         name: String,
@@ -178,6 +188,7 @@ pub enum MultimuxError {
     /// (`crate::origin::admin::RouteRegistry`) named a route not present in
     /// the registry — mapped to `404 Not Found`.
     #[error("route {name:?} not found")]
+    #[non_exhaustive]
     RouteNotFound {
         /// The unknown route name.
         name: String,
@@ -185,6 +196,7 @@ pub enum MultimuxError {
     /// An [`crate::output::OutputKind`] that has no [`crate::output::Output`]
     /// trait object (push outputs, WHEP, or a `Custom` needing a registry).
     #[error("{kind} output cannot be built into an Output trait object")]
+    #[non_exhaustive]
     OutputNotBuildable {
         /// The output kind's name.
         kind: String,
@@ -201,6 +213,7 @@ pub enum MultimuxError {
     /// A route's DVR archive root exists but could not be listed, so the
     /// sequence floors of its program archives are unknown.
     #[error("archive root {root} cannot be listed: {source}")]
+    #[non_exhaustive]
     ArchiveList {
         /// The archive root.
         root: String,
@@ -211,6 +224,7 @@ pub enum MultimuxError {
     /// A program archive, or one of its period playlists, exists but could
     /// not be read, so its sequence floor is unknown.
     #[error("archive {archive} cannot be read: {source}")]
+    #[non_exhaustive]
     ArchiveRead {
         /// The program archive's directory name.
         archive: String,
@@ -218,6 +232,20 @@ pub enum MultimuxError {
         #[source]
         source: dvr_runtime::read::ReadError,
     },
+}
+
+impl MultimuxError {
+    /// Builds [`Self::ConfigInvalid`].
+    #[must_use]
+    pub fn config_invalid(field: ConfigField, reason: String) -> Self {
+        Self::ConfigInvalid { field, reason }
+    }
+
+    /// Builds [`Self::UnknownScheme`].
+    #[must_use]
+    pub fn unknown_scheme(kind: &'static str, tag: String) -> Self {
+        Self::UnknownScheme { kind, tag }
+    }
 }
 
 /// Which config field failed validation.

@@ -618,9 +618,7 @@ fn backoff_2_4_8_then_10_forever() {
         assert_eq!(url, TS_PLAYLIST_URL);
         s.on_closed(
             conn,
-            Some(TransportError::Other {
-                reason: "reset".to_string(),
-            }),
+            Some(TransportError::other("reset".to_string())),
             ts(now),
         );
         let after = drain_actions(&mut s, now);
@@ -653,9 +651,7 @@ fn a_sub_millisecond_backoff_step_is_waited_exactly() {
     let (conn, _) = single_http_request(&actions);
     s.on_closed(
         conn,
-        Some(TransportError::Other {
-            reason: "reset".to_string(),
-        }),
+        Some(TransportError::other("reset".to_string())),
         ts(0),
     );
     let after = drain_actions(&mut s, 0);
@@ -1251,13 +1247,7 @@ fn late_callbacks_after_close_ignored() {
         ts(1),
     );
     o.on_closed(conn, None, ts(0));
-    o.on_closed(
-        conn,
-        Some(TransportError::Other {
-            reason: "late".to_string(),
-        }),
-        ts(0),
-    );
+    o.on_closed(conn, Some(TransportError::other("late".to_string())), ts(0));
     assert!(
         drain_events(&mut o).is_empty(),
         "late callbacks add no events"

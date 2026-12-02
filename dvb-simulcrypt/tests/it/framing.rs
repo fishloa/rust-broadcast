@@ -760,11 +760,7 @@ fn truncated_parameter_value_is_reported_with_the_remaining_bytes() {
     ];
     assert_eq!(
         SimulcryptMessage::parse_on(Interface::EcmgScs, wire).unwrap_err(),
-        dvb_simulcrypt::Error::TruncatedParameter {
-            ptype: 0x000E,
-            need: 10,
-            have: 3,
-        }
+        dvb_simulcrypt::Error::truncated_parameter(0x000E, 10, 3)
     );
 }
 

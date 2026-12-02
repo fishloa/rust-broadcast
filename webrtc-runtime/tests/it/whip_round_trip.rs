@@ -402,7 +402,10 @@ fn whip_client_missing_location_on_201() {
     );
     assert!(matches!(
         err.unwrap_err(),
-        Error::MissingHeader { header: "Location" }
+        Error::MissingHeader {
+            header: "Location",
+            ..
+        }
     ));
 }
 
@@ -415,7 +418,7 @@ fn whip_client_http_error_propagated() {
     let _ = client.offer(SDP_OFFER.to_vec()).unwrap();
 
     let err = client.on_response(client::HttpResponse::new(StatusCode::SERVICE_UNAVAILABLE));
-    assert!(matches!(err.unwrap_err(), Error::Http { status: 503 }));
+    assert!(matches!(err.unwrap_err(), Error::Http { status: 503, .. }));
 }
 
 // ---------------------------------------------------------------------------
@@ -517,7 +520,7 @@ fn whip_server_etag_mismatch() {
     let err = session.on_patch(ICE_FRAG.to_vec(), &if_match("\"wrong\""));
     assert!(matches!(
         err.unwrap_err(),
-        Error::ETagMismatch { expected, got } if expected == "correct" && got == "\"wrong\""
+        Error::ETagMismatch { expected, got, .. } if expected == "correct" && got == "\"wrong\""
     ));
 }
 
@@ -583,7 +586,10 @@ fn whip_client_406_is_a_plain_http_error_not_a_counter_offer() {
                 .with_body(SDP_ANSWER.to_vec()),
         )
         .unwrap_err();
-    assert!(matches!(err, Error::Http { status: 406 }), "got {err:?}");
+    assert!(
+        matches!(err, Error::Http { status: 406, .. }),
+        "got {err:?}"
+    );
     assert_eq!(*client.state(), client::State::Idle);
 }
 
@@ -597,7 +603,10 @@ fn whip_client_409_is_a_plain_http_error_not_no_publisher() {
     let err = client
         .on_response(client::HttpResponse::new(StatusCode::CONFLICT))
         .unwrap_err();
-    assert!(matches!(err, Error::Http { status: 409 }), "got {err:?}");
+    assert!(
+        matches!(err, Error::Http { status: 409, .. }),
+        "got {err:?}"
+    );
 }
 
 fn established_client() -> WhipClient {
@@ -632,7 +641,7 @@ fn whip_client_trickle_412_with_a_current_etag_refreshes_it_for_the_retry() {
                 .unwrap(),
         )
         .unwrap_err();
-    assert!(matches!(err, Error::Http { status: 412 }), "{err:?}");
+    assert!(matches!(err, Error::Http { status: 412, .. }), "{err:?}");
     assert!(matches!(
         client.state(),
         client::State::Established { etag: Some(e), .. } if e == "etag-v3"
@@ -651,7 +660,7 @@ fn whip_client_failed_delete_can_be_retried_and_still_terminates() {
     let err = client
         .on_response(client::HttpResponse::new(StatusCode::SERVICE_UNAVAILABLE))
         .unwrap_err();
-    assert!(matches!(err, Error::Http { status: 503 }), "{err:?}");
+    assert!(matches!(err, Error::Http { status: 503, .. }), "{err:?}");
     let _ = client.terminate().unwrap();
     let event = client
         .on_response(client::HttpResponse::new(StatusCode::NO_CONTENT))

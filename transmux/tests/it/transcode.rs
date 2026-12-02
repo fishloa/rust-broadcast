@@ -619,7 +619,7 @@ fn a_source_update_that_restates_the_decoder_is_absorbed_and_a_change_is_refused
     assert!(
         matches!(
             err,
-            transmux::Error::TranscodeSourceChanged { track } if track == spec.track_id
+            transmux::Error::TranscodeSourceChanged { track, .. } if track == spec.track_id
         ),
         "the refusal names the track, got {err:?}"
     );
@@ -727,7 +727,7 @@ fn an_encoder_error_carries_the_track() {
         }
     }
     let err = err.expect("the encoder refuses every frame");
-    let transmux::Error::Transcode { track, source } = err else {
+    let transmux::Error::Transcode { track, source, .. } = err else {
         panic!("a codec error is `Transcode`, got {err:?}");
     };
     assert_eq!(track, spec.track_id, "the error names the track");
@@ -821,7 +821,7 @@ fn the_pre_announcement_window_is_the_callers_cap() {
     }
     let err = err.expect("the cap is hit before the encoder reports parameters");
     assert!(
-        matches!(err, transmux::Error::TranscodePendingLimit { limit: 1 }),
+        matches!(err, transmux::Error::TranscodePendingLimit { limit: 1, .. }),
         "the cap is the caller's, got {err:?}"
     );
 }

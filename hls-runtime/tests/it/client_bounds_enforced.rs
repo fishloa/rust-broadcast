@@ -113,7 +113,8 @@ fn an_init_over_the_callers_size_is_refused() {
             Some(Error::ResourceTooLarge {
                 id: ResourceId::Init,
                 len: 17,
-                max: 16
+                max: 16,
+                ..
             })
         ),
         "{refused:?}"

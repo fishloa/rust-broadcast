@@ -444,7 +444,7 @@ fn oversized_audio_sample_is_rejected_not_clamped() {
 
     let err = ts_mux_stage::try_mux_with(&media, Some(transmux::DEFAULT_PSI_INTERVAL)).unwrap_err();
     match err {
-        transmux::Error::BufferCapExceeded { what, cap } => {
+        transmux::Error::BufferCapExceeded { what, cap, .. } => {
             assert_eq!(what, "PES_packet_length");
             assert_eq!(cap, 65_535);
         }
@@ -641,7 +641,7 @@ fn too_many_elementary_streams_is_refused() {
     )
     .unwrap_err();
     match err {
-        transmux::Error::TooManyElementaryStreams { family, max } => {
+        transmux::Error::TooManyElementaryStreams { family, max, .. } => {
             assert_eq!(family, "video");
             assert_eq!(max, 16);
         }
@@ -657,7 +657,7 @@ fn too_many_elementary_streams_is_refused() {
     )
     .unwrap_err();
     match err {
-        transmux::Error::TooManyElementaryStreams { family, max } => {
+        transmux::Error::TooManyElementaryStreams { family, max, .. } => {
             assert_eq!(family, "audio");
             assert_eq!(max, 32);
         }

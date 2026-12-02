@@ -27,7 +27,11 @@ fn archive_name_length_boundary_is_exact() {
     let over = "a".repeat(MAX_ARCHIVE_NAME_LEN + 1);
     assert!(matches!(
         ArchiveName::new(&over),
-        Err(ConfigError::NameTooLong { len: 256, max: 255 })
+        Err(ConfigError::NameTooLong {
+            len: 256,
+            max: 255,
+            ..
+        })
     ));
 }
 
@@ -146,13 +150,11 @@ fn retention_limits_and_budget_are_exact() {
 
 #[test]
 fn read_error_display_names_the_failure() {
-    let gone = ReadError::Gone {
-        period: dvr_runtime::PeriodNum::new(7),
-    };
+    let gone = ReadError::gone(dvr_runtime::PeriodNum::new(7));
     assert!(gone.to_string().contains("period 7"), "{gone}");
     assert!(gone.to_string().contains("evicted"), "{gone}");
     let span = ByteSpan::new(10, NonZeroU64::new(5).expect("nonzero"));
-    let beyond = ReadError::RangeBeyondFile { span, file_len: 12 };
+    let beyond = ReadError::range_beyond_file(span, 12);
     assert!(beyond.to_string().contains("10-14"), "{beyond}");
     assert!(beyond.to_string().contains("12"), "{beyond}");
 }

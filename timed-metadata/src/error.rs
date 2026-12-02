@@ -12,6 +12,7 @@ pub enum Error {
     /// An emsg presented to [`crate::convert::emsg_to_scte35`] is not a
     /// SCTE-35 carriage scheme.
     #[error("emsg scheme {scheme:?} is not a SCTE-35 carriage scheme")]
+    #[non_exhaustive]
     UnsupportedScheme { scheme: String },
     /// SCTE-35 parse failure.
     #[error("SCTE-35: {0}")]
@@ -30,6 +31,7 @@ pub enum Error {
     MissingEventId,
     /// emsg ↔ SegmentTiming `timescale` mismatch.
     #[error("emsg timescale ({emsg}) does not match SegmentTiming timescale ({timing})")]
+    #[non_exhaustive]
     EmsgTimescaleMismatch { emsg: Timescale, timing: Timescale },
     /// The emsg states a `timescale` of 0, which no time can be read in.
     #[error("emsg timescale is 0")]
@@ -61,6 +63,7 @@ pub enum Error {
     /// #1140 / audit r13-BH-W4-class). RFC 8216 decimal-floating-point is
     /// non-negative and finite.
     #[error("{what} must be a finite, non-negative number of seconds, got {value}")]
+    #[non_exhaustive]
     InvalidDuration {
         /// Which attribute failed (`"DURATION"` or `"PLANNED-DURATION"`).
         what: &'static str,

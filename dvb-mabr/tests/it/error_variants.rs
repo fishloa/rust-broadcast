@@ -34,6 +34,7 @@ fn a_component_identifier_without_its_manifest_ref_is_a_missing_attribute() {
         Error::MissingAttribute {
             element: "ServiceComponentIdentifier",
             attr: "manifestIdRef",
+            ..
         }
     ));
 }
@@ -49,6 +50,7 @@ fn a_transport_session_without_a_bit_rate_is_a_missing_element() {
         Error::MissingElement {
             parent: "MulticastTransportSession",
             child: "BitRate",
+            ..
         }
     ));
 }

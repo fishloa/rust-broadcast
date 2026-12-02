@@ -588,6 +588,7 @@ fn probe_and_demux_reports_a_too_short_file() {
         FileReaderError::FileTooShortToIdentify {
             need_at_least,
             file_bytes,
+            ..
         } => {
             assert_eq!(file_bytes, 3);
             assert!(need_at_least > 3, "need {need_at_least} must exceed 3");
@@ -619,7 +620,7 @@ fn probe_and_demux_reports_an_ambiguous_probe() {
         .err()
         .expect("the tie cannot demux")
     {
-        FileReaderError::AmbiguousProbe { candidates } => {
+        FileReaderError::AmbiguousProbe { candidates, .. } => {
             assert!(
                 candidates.iter().any(|c| c == "MpegTs"),
                 "the TS candidate must be named, got {candidates:?}"

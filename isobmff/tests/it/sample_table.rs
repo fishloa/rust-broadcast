@@ -576,7 +576,7 @@ fn overlapping_chunks_past_the_byte_budget_are_a_typed_error() {
     }
     assert!(matches!(
         last,
-        Some(Err(Error::SampleDataBudgetExceeded { limit: 100 }))
+        Some(Err(Error::SampleDataBudgetExceeded { limit: 100, .. }))
     ));
 }
 

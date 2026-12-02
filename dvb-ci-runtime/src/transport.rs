@@ -99,6 +99,7 @@ pub enum TransportError {
     ReplyTimeout,
     /// A reply arrived for a different `t_c_id` than ours.
     #[error("unexpected t_c_id {got} (expected {expected})")]
+    #[non_exhaustive]
     WrongTcId {
         /// The `t_c_id` received.
         got: u8,
@@ -118,6 +119,7 @@ pub enum TransportError {
     /// number of fragments; this guards a stuck or hostile one from growing
     /// host memory without limit).
     #[error("chained TPDU reassembly exceeded {max} bytes without a T_Data_Last")]
+    #[non_exhaustive]
     ReassemblyOverflow {
         /// The reassembly cap that was exceeded.
         max: usize,
@@ -128,6 +130,7 @@ pub enum TransportError {
     /// grow unboundedly. The new SPDU is dropped; the caller should retry
     /// once earlier sends have drained.
     #[error("outbound queue is full ({max} SPDUs already queued)")]
+    #[non_exhaustive]
     OutboundQueueFull {
         /// The queue depth cap that was reached.
         max: usize,
@@ -140,6 +143,7 @@ pub enum TransportError {
     #[error(
         "SPDU of {len} bytes exceeds the {MAX_SPDU_LEN}-byte maximum a single T_Data_Last can carry"
     )]
+    #[non_exhaustive]
     SpduTooLarge {
         /// The SPDU's actual length.
         len: usize,

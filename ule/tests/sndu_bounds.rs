@@ -16,10 +16,7 @@ fn a_length_one_past_the_available_bytes_is_rejected_without_panicking() {
     let data = [0x80u8, 0x05, 0x08, 0x00, 0xAA, 0xBB, 0xCC, 0xDD];
     assert_eq!(
         Sndu::parse(&data).unwrap_err(),
-        Error::InvalidLength {
-            length: 5,
-            reason: "Length field exceeds available bytes",
-        }
+        Error::invalid_length(5, "Length field exceeds available bytes")
     );
 }
 
@@ -52,10 +49,7 @@ fn a_d0_length_that_cannot_hold_the_npa_and_crc_is_rejected() {
     let data = [0x00u8, 0x04, 0x08, 0x00, 0, 1, 2, 3];
     assert_eq!(
         Sndu::parse(&data).unwrap_err(),
-        Error::InvalidLength {
-            length: 4,
-            reason: "Length cannot hold the NPA address + CRC",
-        }
+        Error::invalid_length(4, "Length cannot hold the NPA address + CRC")
     );
 }
 
@@ -65,10 +59,7 @@ fn a_d0_length_boundary_at_the_npa_and_crc_size_is_rejected() {
     let data = [0x00u8, 0x06, 0x08, 0x00, 0, 1, 2, 3, 4, 5];
     assert_eq!(
         Sndu::parse(&data).unwrap_err(),
-        Error::InvalidLength {
-            length: 6,
-            reason: "Length leaves no room for the payload",
-        }
+        Error::invalid_length(6, "Length leaves no room for the payload")
     );
 }
 
@@ -77,10 +68,7 @@ fn a_d0_length_shorter_than_npa_plus_crc_is_rejected() {
     let data = [0x00u8, 0x09, 0x08, 0x00, 0, 1, 2, 3, 4, 5, 6, 7, 8];
     assert_eq!(
         Sndu::parse(&data).unwrap_err(),
-        Error::InvalidLength {
-            length: 9,
-            reason: "Length leaves no room for the payload",
-        }
+        Error::invalid_length(9, "Length leaves no room for the payload")
     );
 }
 
@@ -89,9 +77,6 @@ fn a_length_shorter_than_the_crc_trailer_is_rejected() {
     let data = [0x80u8, 0x03, 0x08, 0x00, 0xAA, 0xBB, 0xCC];
     assert_eq!(
         Sndu::parse(&data).unwrap_err(),
-        Error::InvalidLength {
-            length: 3,
-            reason: "Length shorter than the CRC trailer",
-        }
+        Error::invalid_length(3, "Length shorter than the CRC trailer")
     );
 }

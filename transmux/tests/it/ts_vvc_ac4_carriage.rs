@@ -465,6 +465,7 @@ fn av1_opus_and_vp9_are_refused_with_the_reason_and_never_emitted() {
             Err(transmux::Error::UnsupportedTsCodec {
                 codec: named,
                 reason,
+                ..
             }) => {
                 assert_eq!(named, codec);
                 assert!(!reason.is_empty());

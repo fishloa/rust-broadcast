@@ -6,20 +6,15 @@ use transmux::{Error, FlvError, MkvMuxStage, RtmpFlvError, RtmpMuxStage};
 #[test]
 fn rtmp_flv_error_display_names_the_failure_and_its_numbers() {
     assert_eq!(
-        RtmpFlvError::Truncated {
-            what: "x",
-            need: 5,
-            have: 2
-        }
-        .to_string(),
+        RtmpFlvError::truncated("x", 5, 2).to_string(),
         "RTMP truncated while parsing x: need 5, have 2"
     );
 
-    let chunk = RtmpFlvError::ChunkSizeTooLarge { size: usize::MAX }.to_string();
+    let chunk = RtmpFlvError::chunk_size_too_large(usize::MAX).to_string();
     assert!(chunk.contains("chunk size"), "{chunk}");
     assert!(chunk.contains(&usize::MAX.to_string()), "{chunk}");
 
-    let message = RtmpFlvError::MessageTooLarge { len: 10, max: 4 }.to_string();
+    let message = RtmpFlvError::message_too_large(10, 4).to_string();
     assert!(message.contains("10"), "{message}");
     assert!(message.contains('4'), "{message}");
 
@@ -43,7 +38,7 @@ fn an_rtmp_chunk_size_beyond_the_u32_field_is_reported_not_wrapped() {
         &media,
     )
     .unwrap_err();
-    assert_eq!(err, RtmpFlvError::ChunkSizeTooLarge { size: usize::MAX });
+    assert_eq!(err, RtmpFlvError::chunk_size_too_large(usize::MAX));
 }
 
 #[test]
@@ -63,7 +58,7 @@ fn a_codec_matroska_cannot_carry_is_named_in_the_error() {
     let media = test_harness::collect::media_from_ts(&ts).expect("demux");
     let mut stage = MkvMuxStage::new(core::time::Duration::from_millis(1_000));
     match crate::mux_bytes::mux_result(&mut stage, &media).unwrap_err() {
-        transmux::Error::UnsupportedMkvCodec { codec } => assert_eq!(codec, "MPEG-2 Video"),
+        transmux::Error::UnsupportedMkvCodec { codec, .. } => assert_eq!(codec, "MPEG-2 Video"),
         other => panic!("expected UnsupportedMkvCodec, got {other:?}"),
     }
 }
@@ -78,11 +73,7 @@ fn flv_error_display_is_exact_for_every_variant() {
             "bad FLV signature: [41, 42, 43] (expected \"FLV\")",
         ),
         (
-            FlvError::TagOverrun {
-                offset: 13,
-                need: 20,
-                have: 4,
-            },
+            FlvError::tag_overrun(13, 20, 4),
             "FLV tag at offset 13 overruns buffer: need 20, have 4",
         ),
         (
@@ -90,42 +81,31 @@ fn flv_error_display_is_exact_for_every_variant() {
             "FLV carried no supported track (need AVC video or AAC audio)",
         ),
         (
-            FlvError::HeaderTooLarge {
-                declared: 99,
-                max: 64,
-            },
+            FlvError::header_too_large(99, 64),
             "FLV header DataOffset 99 exceeds the maximum accepted 64 bytes",
         ),
         (
-            FlvError::UnsupportedCodec { codec: "HEVC" },
+            FlvError::unsupported_codec("HEVC"),
             "codec HEVC has no FLV carriage in this crate (only AVC + AAC)",
         ),
         (
-            FlvError::Codec(Error::BoxSizeUnderflow {
-                size: 4,
-                header_size: 8,
-            }),
+            FlvError::Codec(Error::box_size_underflow(4, 8)),
             "FLV codec config: box size 4 is smaller than header (8 bytes)",
         ),
         (
-            FlvError::TimestampBackwards {
-                previous: Some(90),
-                next: None,
-            },
+            FlvError::timestamp_backwards(Some(90), None),
             "FLV tag timestamp went backwards: None follows Some(90)",
         ),
         (
-            FlvError::SampleDurationTooLarge {
-                ticks: 5_000_000_000,
-            },
+            FlvError::sample_duration_too_large(5_000_000_000),
             "FLV sample span 5000000000 ticks exceeds a 32-bit duration",
         ),
         (
-            FlvError::Header(RtmpError::Malformed { what: "header" }),
+            FlvError::Header(RtmpError::malformed("header")),
             "FLV header: malformed header",
         ),
         (
-            FlvError::Tag(RtmpError::Malformed { what: "tag" }),
+            FlvError::Tag(RtmpError::malformed("tag")),
             "FLV tag: malformed tag",
         ),
     ];
@@ -145,15 +125,15 @@ fn rtmp_flv_error_display_is_exact_for_every_variant() {
             "RTMP FLV routing: FLV carried no supported track (need AVC video or AAC audio)",
         ),
         (
-            RtmpFlvError::ChunkSizeTooLarge { size: 0 },
+            RtmpFlvError::chunk_size_too_large(0),
             "RTMP chunk size 0 is outside the allowed range",
         ),
         (
-            RtmpFlvError::MessageTooLarge { len: 10, max: 4 },
+            RtmpFlvError::message_too_large(10, 4),
             "RTMP message body 10 bytes exceeds the 4-byte message limit",
         ),
         (
-            RtmpFlvError::Rtmp(RtmpError::Malformed { what: "chunk" }),
+            RtmpFlvError::Rtmp(RtmpError::malformed("chunk")),
             "RTMP wire: malformed chunk",
         ),
         (

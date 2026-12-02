@@ -422,9 +422,7 @@ impl SessionStep {
                         self.transport_error = Some(e.to_string());
                         self.session.on_closed(
                             conn,
-                            Some(TransportError::Other {
-                                reason: e.to_string(),
-                            }),
+                            Some(TransportError::other(e.to_string())),
                             self.now(),
                         );
                     }
@@ -485,13 +483,8 @@ impl SessionStep {
     fn fail_connection(&mut self, conn: ConnId, error: String) {
         self.transport_error = Some(error.clone());
         self.writers.remove(&conn);
-        self.session.on_closed(
-            conn,
-            Some(TransportError::Other {
-                reason: error.clone(),
-            }),
-            self.now(),
-        );
+        self.session
+            .on_closed(conn, Some(TransportError::other(error.clone())), self.now());
     }
 
     fn register_socket(&mut self, conn: ConnId, socket: UdpSocket) {

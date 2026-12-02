@@ -851,18 +851,10 @@ mod tests {
     #[test]
     fn patch_error_status_maps_every_state_machine_error() {
         use webrtc_runtime::Error;
-        let etag = Error::ETagMismatch {
-            expected: "\"a\"".to_string(),
-            got: "\"b\"".to_string(),
-        };
-        let precondition = Error::PreconditionRequired { operation: "PATCH" };
-        let wrong_state = Error::WrongState {
-            operation: "PATCH",
-            state: "closed",
-        };
-        let other = Error::InvalidSdpFragment {
-            reason: "x".to_string(),
-        };
+        let etag = Error::etag_mismatch("\"a\"".to_string(), "\"b\"".to_string());
+        let precondition = Error::precondition_required("PATCH");
+        let wrong_state = Error::wrong_state("PATCH", "closed");
+        let other = Error::invalid_sdp_fragment("x".to_string());
         assert_eq!(patch_error_status(&etag).as_u16(), 412);
         assert_eq!(patch_error_status(&precondition).as_u16(), 428);
         assert_eq!(patch_error_status(&wrong_state).as_u16(), 409);
