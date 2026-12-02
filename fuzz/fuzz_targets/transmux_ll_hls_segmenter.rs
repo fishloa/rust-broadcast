@@ -1,0 +1,174 @@
+#![no_main]
+
+#[path = "../support/segmenter_script.rs"]
+mod segmenter_script;
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use broadcast_core::stage::{Instant, Stage};
+use broadcast_core::timescale::Timescale;
+use libfuzzer_sys::fuzz_target;
+use segmenter_script::{Op, Script, Sent};
+use transmux::ll_hls::{LlHlsSegmenter, LlHlsStageOutput};
+use transmux::mux_stage::MuxInput;
+
+const TARGETS_MS: [u64; 4] = [500, 1_000, 2_000, 6_000];
+const PART_TARGETS_MS: [u64; 5] = [1, 100, 200, 334, 500];
+const NANOS_PER_SEC: u128 = 1_000_000_000;
+
+fn ticks_nanos(ticks: u64, timescale: u32) -> u128 {
+    let ts = u128::from(timescale);
+    (u128::from(ticks) * NANOS_PER_SEC + ts / 2) / ts
+}
+
+fn run_ids<'a>(script: &'a Script, ids: &[u32]) -> Vec<&'a Sent> {
+    ids.iter().map(|id| &script.sent[id]).collect()
+}
+
+fuzz_target!(|data: &[u8]| {
+    let Some(script) = Script::parse(data) else { return };
+    let target = Duration::from_millis(TARGETS_MS[usize::from(script.flags & 3)]);
+    let part_target =
+        Duration::from_millis(PART_TARGETS_MS[usize::from(script.flags >> 2) % PART_TARGETS_MS.len()]);
+    let Ok(movie) = Timescale::try_new(1_000) else { return };
+    let Ok(mut stage) = LlHlsSegmenter::with_part_target(
+        script.specs.clone(),
+        movie,
+        target,
+        part_target,
+        script.limits,
+    ) else {
+        return;
+    };
+    let anchor = script.video_index.unwrap_or(0);
+    let anchor_scale = script.specs[anchor].timescale.get();
+
+    let mut tainted = false;
+    let mut fed: BTreeSet<u32> = BTreeSet::new();
+    let mut next_id = 0u32;
+    let mut out: Vec<LlHlsStageOutput> = Vec::new();
+    for op in &script.ops {
+        let result = match op {
+            Op::Sample { track, sample } => {
+                let id = u32::from_be_bytes(sample.data[..4].try_into().expect("id"));
+                debug_assert_eq!(id, next_id);
+                next_id += 1;
+                let r = stage.feed(
+                    MuxInput::Sample { track: script.specs[*track].track_id, sample: sample.clone() },
+                    Instant::ZERO,
+                );
+                if r.is_ok() {
+                    fed.insert(id);
+                }
+                r
+            }
+            Op::Flush => stage.feed(MuxInput::Flush, Instant::ZERO),
+            Op::Discontinuity(track) => stage.feed(
+                MuxInput::Discontinuity { track: track.map(|t| script.specs[t].track_id) },
+                Instant::ZERO,
+            ),
+            Op::Announce(track) => {
+                assert!(
+                    stage
+                        .feed(MuxInput::Track(Box::new(script.specs[*track].clone())), Instant::ZERO)
+                        .is_err(),
+                    "a track announcement must be refused by a fixed-track stage"
+                );
+                continue;
+            }
+            Op::Remove(track) => {
+                assert!(
+                    stage
+                        .feed(MuxInput::TrackRemoved { track: script.specs[*track].track_id }, Instant::ZERO)
+                        .is_err(),
+                    "a track removal must be refused"
+                );
+                continue;
+            }
+        };
+        if result.is_err() {
+            tainted = true;
+        }
+        while let Some(item) = stage.poll() {
+            out.push(item);
+        }
+    }
+    if stage.finish().is_err() {
+        tainted = true;
+    }
+    while let Some(item) = stage.poll() {
+        out.push(item);
+    }
+
+    let mut expected_segment = 1u32;
+    let mut parts: Vec<(Vec<u32>, Duration, bool, bool)> = Vec::new();
+    let mut seen: BTreeSet<u32> = BTreeSet::new();
+    let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
+    for item in &out {
+        match item {
+            LlHlsStageOutput::Part(part) => {
+                assert_eq!(part.segment_seq, expected_segment, "part names the wrong segment");
+                assert_eq!(part.part_index.value(), parts.len() as u32, "part index not contiguous");
+                let ids = script.ids_in_mdat(&part.bytes);
+                assert!(!ids.is_empty(), "an empty part");
+                let anchor_samples: Vec<&Sent> =
+                    run_ids(&script, &ids).into_iter().filter(|s| s.track == anchor).collect();
+                let has_sync = anchor_samples.iter().any(|s| s.sync);
+                assert_eq!(part.independent, has_sync, "INDEPENDENT disagrees with the anchor's sync samples");
+                if script.clean && !tainted && !anchor_samples.is_empty() {
+                    let mut pts: Vec<(i64, u32)> = anchor_samples
+                        .iter()
+                        .map(|s| (s.pts, s.duration.unwrap_or(0)))
+                        .collect();
+                    pts.sort_unstable();
+                    let contiguous = pts
+                        .windows(2)
+                        .all(|w| i128::from(w[0].0) + i128::from(w[0].1) == i128::from(w[1].0));
+                    if contiguous {
+                        let span: u64 = pts.iter().map(|p| u64::from(p.1)).sum();
+                        assert_eq!(
+                            part.duration.as_nanos(),
+                            ticks_nanos(span, anchor_scale),
+                            "part states {:?}, presents {span} ticks at {anchor_scale}",
+                            part.duration
+                        );
+                    }
+                }
+                parts.push((ids, part.duration, part.independent, part.finding.is_some()));
+            }
+            LlHlsStageOutput::Segment(segment) => {
+                assert_eq!(segment.segment_seq, expected_segment, "segment numbers not contiguous");
+                assert!(!parts.is_empty(), "a segment with no parts");
+                assert_eq!(segment.part_count as usize, parts.len(), "part_count disagrees");
+                let seg_ids = script.ids_in_mdat(&segment.bytes);
+                let mut part_ids: Vec<u32> = parts.iter().flat_map(|p| p.0.iter().copied()).collect();
+                let mut sorted_seg = seg_ids.clone();
+                part_ids.sort_unstable();
+                sorted_seg.sort_unstable();
+                assert_eq!(part_ids, sorted_seg, "parts do not tile the segment");
+                let sum: u128 = parts.iter().map(|p| p.1.as_nanos()).sum();
+                let whole = segment.duration.as_nanos();
+                let tolerance = parts.len() as u128;
+                assert!(
+                    sum.abs_diff(whole) <= tolerance,
+                    "parts sum to {sum} ns, segment states {whole} ns over {} parts",
+                    parts.len()
+                );
+                for id in &seg_ids {
+                    assert!(seen.insert(*id), "sample {id} emitted twice");
+                    let track = script.sent[id].track;
+                    assert!(last_per_track[track].is_none_or(|l| l < *id), "decode order broken");
+                    last_per_track[track] = Some(*id);
+                }
+                parts.clear();
+                expected_segment += 1;
+            }
+            _ => {}
+        }
+    }
+    assert!(parts.is_empty(), "parts left without a segment after finish");
+    if !tainted {
+        assert_eq!(seen, fed, "samples fed and not refused did not each appear exactly once");
+    }
+});
