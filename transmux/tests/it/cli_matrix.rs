@@ -296,7 +296,6 @@ const ROWS: &[Row] = &[
 const PER_TRACK_ZERO: u32 = 4569;
 const MKV_DTS: u32 = 4570;
 const MKV_AC3: u32 = 4571;
-const PS_AUDIO: u32 = 4572;
 const FRAG_PROGRESSIVE: u32 = 4573;
 
 /// Cells whose row says `Ok` but which are known to fail, with the issue.
@@ -425,51 +424,39 @@ const DEFECTS: &[(&str, &str, u32, &str)] = &[
     ),
     (
         "ps/ffmpeg-mpeg2video-mp2.ps",
-        "cmaf",
-        PS_AUDIO,
-        "the PS demux drops the MP2 audio stream",
-    ),
-    (
-        "ps/ffmpeg-mpeg2video-mp2.ps",
         "dash",
-        PS_AUDIO,
-        "the PS demux drops the MP2 audio stream",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "ps/ffmpeg-mpeg2video-mp2.ps",
         "dash-ll",
-        PS_AUDIO,
-        "the PS demux drops the MP2 audio stream",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "ps/ffmpeg-mpeg2video-mp2.ps",
         "hls",
-        PS_AUDIO,
-        "the PS demux drops the MP2 audio stream",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "ps/ffmpeg-mpeg2video-mp2.ps",
         "ll-hls",
-        PS_AUDIO,
-        "the PS demux drops the MP2 audio stream",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "ps/ffmpeg-mpeg2video-mp2.ps",
         "progressive",
-        PS_AUDIO,
-        "the PS demux drops the MP2 audio stream",
-    ),
-    (
-        "ps/ffmpeg-mpeg2video-mp2.ps",
-        "ts",
-        PS_AUDIO,
-        "the PS demux drops the MP2 audio stream",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "ps/ffmpeg-mpeg2video-mp2.ps",
         "ts-hls",
-        PS_AUDIO,
-        "the PS demux drops the MP2 audio stream",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "ps/h264-ac3.ps",

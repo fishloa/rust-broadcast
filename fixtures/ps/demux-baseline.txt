@@ -2,7 +2,10 @@
 # count, FNV-1a 64 of the concatenated coded sample bytes, and FNV-1a 64 of
 # the per-sample (dts,pts,duration) sequence (missing = i64::MIN/u32::MAX).
 # Produced by transmux origin/main (b6baa2955) `PsDemux` over each
-# fixtures/ps/* file; see fixtures/ps/PROVENANCE.md.
+# fixtures/ps/* file; see fixtures/ps/PROVENANCE.md. The two MPEG-1 audio
+# tracks (track=1 of ffmpeg-mpeg2-ps.mpg and ffmpeg-mpeg2video-mp2.ps) were
+# added for #4572: the 0xC0 stream_id was skipped before; every other line is
+# unchanged.
 file=ffmpeg-ac3-dts-with-fake-ac3-sync.ps
 movie_timescale=90000
 track=0 codec=MPEG-2-Video timescale=90000 samples=50 first_dts=45000 first_pts=48600 last_dts=221400 last_pts=225000 syncs=5 bytes_fnv=9bcc8cfa4ae58f3b timing_fnv=677ec06cf2354f08
@@ -18,6 +21,7 @@ track=1 codec=AC-3 timescale=44100 samples=88 first_dts=25578 first_pts=25578 la
 file=ffmpeg-mpeg2-ps.mpg
 movie_timescale=90000
 track=0 codec=MPEG-2-Video timescale=90000 samples=5 first_dts=45000 first_pts=63000 last_dts=117000 last_pts=117000 syncs=1 bytes_fnv=0d41d91a44fe52aa timing_fnv=d6f290b3db2417de
+track=1 codec=MPEG-1/2-Audio timescale=44100 samples=39 first_dts=30388 first_pts=30388 last_dts=74164 last_pts=74164 syncs=39 bytes_fnv=582052bcb68ef947 timing_fnv=dc5225cb43c95c69
 file=ffmpeg-mpeg2video-2xac3.ps
 movie_timescale=90000
 track=0 codec=MPEG-2-Video timescale=90000 samples=50 first_dts=45000 first_pts=48600 last_dts=221400 last_pts=225000 syncs=5 bytes_fnv=9bcc8cfa4ae58f3b timing_fnv=677ec06cf2354f08
@@ -26,6 +30,7 @@ track=2 codec=AC-3 timescale=44100 samples=58 first_dts=23558 first_pts=23558 la
 file=ffmpeg-mpeg2video-mp2.ps
 movie_timescale=90000
 track=0 codec=MPEG-2-Video timescale=90000 samples=25 first_dts=45000 first_pts=48600 last_dts=131400 last_pts=131400 syncs=3 bytes_fnv=f5342a8133c2f43d timing_fnv=35ed30c9820a895e
+track=1 codec=MPEG-1/2-Audio timescale=44100 samples=39 first_dts=23332 first_pts=23332 last_dts=67108 last_pts=67108 syncs=39 bytes_fnv=3c872954273906ab timing_fnv=1f469a86bb934439
 file=h264-ac3.ps
 movie_timescale=90000
 track=0 codec=AVC timescale=90000 samples=75 first_dts=45000 first_pts=52200 last_dts=311400 last_pts=311400 syncs=3 bytes_fnv=0659e3918d988f9a timing_fnv=2fcc940db60a66bc

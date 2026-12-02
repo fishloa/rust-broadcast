@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Error::UnsupportedSmoothCodec { codec }` and `CliError::Flv`: Smooth and FLV refusals are typed, where Smooth's was `Error::InvalidInput` with a message.
 - `tests/it/cli_matrix.rs`: every CLI input container against every CLI output on real fixtures, read back through the output's own demuxer and by `ffprobe` (and `mediastreamvalidator` where installed); known defects are marked with their issues (#4569 to #4573).
 
+### Fixed
+
+- `StreamingPsDemux` carries the MPEG-1/2 audio streams of a Program Stream (`stream_id` 0xC0 to 0xDF) as `CodecConfig::MpegAudio` tracks, with the frames cut by their own length and stamped from the PES timestamps; they were dropped without a report, so every output of a Program Stream with MP2 audio had no audio (#4572). The `ts_demux` MPEG audio configuration is now `ts_demux::mpeg_audio_config`, one function for both demuxers.
+
 ### Changed
 
 - The sample-description builder spells its box, sample-entry, handler and brand four-CCs through `isobmff::codes` and `isobmff::registered`, not byte literals (#4560); no output byte changes.

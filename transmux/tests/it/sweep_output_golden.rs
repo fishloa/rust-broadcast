@@ -409,13 +409,18 @@ fn check(bad: &mut Vec<String>, name: &str, got: u64, want: u64) {
     }
 }
 
+// Re-pinned for #4572 (0x8310cf8cecaa56f7 and 0x008239034562de4c before): ONLY
+// the two Program Streams that carry an MPEG-1 audio stream (`stream_id` 0xC0)
+// move, because the demuxer now announces it as a track of its own (39 layer II
+// frames each, ffprobe's packet count); their video track is unchanged
+// (`fixtures/ps/demux-baseline.txt` keeps its track=0 lines).
 const PS_FIXTURES: &[(&str, u64)] = &[
     ("ps/h264-ac3.ps", 0xe24863d1ee914de7),
     ("ps/ffmpeg-h264-noaud.ps", 0x0f41a64caef35ce5),
-    ("ps/ffmpeg-mpeg2video-mp2.ps", 0x8310cf8cecaa56f7),
+    ("ps/ffmpeg-mpeg2video-mp2.ps", 0xb0f9410ba2c09a1f),
     ("ps/ffmpeg-mpeg2video-2xac3.ps", 0xa7dbc0815658589c),
     ("ps/ffmpeg-ac3-dts.ps", 0x4f5d8d8a7f521ba2),
-    ("ps/ffmpeg-mpeg2-ps.mpg", 0x008239034562de4c),
+    ("ps/ffmpeg-mpeg2-ps.mpg", 0xbbbb1ffc08889707),
 ];
 
 #[test]
