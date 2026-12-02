@@ -9,7 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `avcC` (`AVCConfigurationBox::reserved`, `AvcCReserved`), `vvcC` (`VvcConfigurationBox::reserved`, `VvcCReserved`, covering the record, each NAL array and the `VvcPTLRecord` padding), `chnl`, `dmix` and the loudness boxes (`tlou`, `alou`) carry their reserved bits as read, so a file whose writer left them other than the clause's value is rewritten byte for byte; a built box writes the clause's value (#4642).
+- `esds`: `DecoderConfigDescriptor::reserved` carries the reserved bit after `upStream` as read (#4642).
+- `vpcC` and `dOps` have no reserved bits inside the layout their specifications define, so there is nothing to carry (#4642).
+- Refusal tests cover the remaining sites #4635 changed from masking to refusing: `avcC` and `tran`, every `vvcC` field, `esds` and `iods`, `iloc` field sizes, `padb`, the hint boxes and RTP packet fields (#4622). `iloc`, `tssy` reserved bits and the sample-group `subs` reserved byte cannot hold an over-range value through the public API, so they have no refusal case.
 - Tests cover the checked-width refusal of `hvcC` `bit_depth_chroma_minus8`, `tenc` crypt/skip blocks, Dolby Vision profile and level, and `ddts` fields (#4622).
+
+### Breaking
+
+- `dvb_file::Accuracy::ApplicationNoMaximum` carries an `ApplicationNoMaximumValue` (4 to 7) and `ApplicationWithMaximum` an `ApplicationWithMaximumValue` (10 to 15), both `ApplicationValue` with a checked `new`, so an arm cannot hold a value of the other class; `Accuracy::from_value` still builds either (#4642).
+- `esds::DecoderConfigDescriptor` gains a public `reserved` field; a literal needs `reserved: ReservedOnes::FILL`, or use `DecoderConfigDescriptor::new` (#4642).
 
 ### Added
 

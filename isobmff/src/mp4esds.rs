@@ -43,6 +43,7 @@ use crate::sample_entries::SAMPLE_ENTRY_RESERVED_LEN;
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{fit_mask, need_in, need_out};
+use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::wire::{Reader, U24_LEN, Writer};
 use broadcast_core::{Parse, Serialize};
 use core::fmt;
@@ -603,6 +604,8 @@ pub struct DecoderConfigDescriptor {
     pub stream_type: StreamType,
     /// `upStream` flag.
     pub up_stream: bool,
+    /// The `reserved` bit after `upStream`, as read (the clause fixes it at 1).
+    pub reserved: ReservedOnes<1>,
     /// `bufferSizeDB` — buffer size (24 bits).
     pub buffer_size_db: u32,
     /// Maximum bitrate (bits/sec) over any 1-second window.
@@ -637,6 +640,7 @@ impl DecoderConfigDescriptor {
             object_type_indication: ObjectTypeIndication(object_type_indication),
             stream_type: StreamType::new(stream_type),
             up_stream,
+            reserved: ReservedOnes::FILL,
             buffer_size_db,
             max_bitrate,
             avg_bitrate,
@@ -660,7 +664,7 @@ impl<'a> Parse<'a> for DecoderConfigDescriptor {
         let st_byte = cursor.u8("streamType/upStream")?;
         let stream_type_val = (st_byte >> STREAM_TYPE_SHIFT) & STREAM_TYPE_MASK;
         let up_stream = ((st_byte >> UP_STREAM_SHIFT) & UP_STREAM_MASK) != 0;
-        let _reserved = (st_byte & RESERVED_FLAG) != 0;
+        let reserved = ReservedOnes::from_bits(u64::from(st_byte & RESERVED_FLAG));
 
         // bufferSizeDB (24)
         let buffer_size_db = cursor.u24("bufferSizeDB")?;
@@ -703,6 +707,7 @@ impl<'a> Parse<'a> for DecoderConfigDescriptor {
             object_type_indication: oti,
             stream_type: StreamType::new(stream_type_val),
             up_stream,
+            reserved,
             buffer_size_db,
             max_bitrate,
             avg_bitrate,
@@ -747,11 +752,11 @@ impl Serialize for DecoderConfigDescriptor {
         write_varint_width(buf, &mut cursor, body_size, self.size_width)?;
         buf[cursor] = self.object_type_indication.0;
         cursor += 1;
-        // streamType(6) + upStream(1) + reserved=1(1) — one byte (14496-1 §7.2.6.6)
+        // streamType(6) + upStream(1) + reserved(1) — one byte (14496-1 §7.2.6.6)
         buf[cursor] = (fit_mask(self.stream_type.0, STREAM_TYPE_MASK, "streamType")?
             << STREAM_TYPE_SHIFT)
             | ((self.up_stream as u8) << UP_STREAM_SHIFT)
-            | RESERVED_FLAG;
+            | self.reserved.get() as u8;
         cursor += 1;
         Writer::at(buf, cursor).u24::<Error>(self.buffer_size_db, "bufferSizeDB")?;
         cursor += U24_LEN;
@@ -3150,6 +3155,21 @@ mod tests {
         let mut buf = vec![0u8; esds.serialized_len()];
         let n = esds.serialize_into(&mut buf).expect("serialize");
         assert_eq!(&buf[..n], REAL_ESDS_BOX_AAC, "real esds must round-trip");
+    }
+
+    #[test]
+    fn a_clear_decoder_config_reserved_bit_round_trips() {
+        let mut wire = REAL_ESDS_BOX_AAC.to_vec();
+        let stream_type_byte = wire
+            .windows(2)
+            .position(|pair| pair == [0x40, 0x15])
+            .expect("objectTypeIndication then the AudioStream byte")
+            + 1;
+        wire[stream_type_byte] &= !0x01;
+        let esds = EsdsBox::parse_box(&wire).expect("parse");
+        let dc = esds.es_descriptor.decoder_config.as_ref().expect("dc");
+        assert_eq!(dc.reserved.get(), 0);
+        assert_eq!(esds.try_to_bytes().expect("serialise"), wire);
     }
 
     /// r04-W24: an `esds` authored with *minimal* 1-byte descriptor sizes
