@@ -85,11 +85,70 @@ struct Relay {
     /// relay: how far libsrt has got reading the feed.
     chunks_seen: Arc<AtomicU32>,
     trace: Arc<Mutex<Vec<String>>>,
+    journal: Arc<Mutex<Journal>>,
     stop: Arc<AtomicBool>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
 
 const TRACE_LIMIT: usize = 400;
+
+#[derive(Default)]
+struct Journal {
+    chunk_seqs: std::collections::HashMap<u32, u32>,
+    events: Vec<JournalEvent>,
+    last_data_ms: f64,
+    last_control_ms: f64,
+    last_nak_ms: f64,
+}
+
+struct JournalEvent {
+    ms: f64,
+    what: &'static str,
+    first: u32,
+    last: u32,
+    dropped: bool,
+}
+
+impl Journal {
+    fn record(&mut self, ms: f64, what: &'static str, first: u32, last: u32, dropped: bool) {
+        self.events.push(JournalEvent {
+            ms,
+            what,
+            first,
+            last,
+            dropped,
+        });
+    }
+
+    fn report(&self, chunk: u32) -> String {
+        let Some(&seq) = self.chunk_seqs.get(&chunk) else {
+            return format!("chunk {chunk} was never sent by libsrt");
+        };
+        let mut out = format!(
+            "chunk {chunk} is sequence {seq:#X}; last packet from libsrt at {:.3} ms, last control packet from us at {:.3} ms, last NAK from us at {:.3} ms\n",
+            self.last_data_ms, self.last_control_ms, self.last_nak_ms
+        );
+        for e in self
+            .events
+            .iter()
+            .filter(|e| e.first <= seq && seq <= e.last)
+        {
+            out.push_str(&format!(
+                "{:>9.3} ms {} {:#X}..{:#X}{}\n",
+                e.ms,
+                e.what,
+                e.first,
+                e.last,
+                if e.dropped {
+                    " (dropped by the relay)"
+                } else {
+                    ""
+                }
+            ));
+        }
+        out
+    }
+}
 
 fn push_trace(trace: &Mutex<Vec<String>>, started: std::time::Instant, line: &str) {
     let mut lines = trace.lock().unwrap_or_else(PoisonError::into_inner);
@@ -102,6 +161,30 @@ fn push_trace(trace: &Mutex<Vec<String>>, started: std::time::Instant, line: &st
 }
 
 impl Relay {
+    fn kernel_udp_drops() -> String {
+        std::fs::read_to_string("/proc/net/udp").map_or_else(
+            |_| "no /proc/net/udp".to_owned(),
+            |table| {
+                table
+                    .lines()
+                    .enumerate()
+                    .filter(|(row, line)| {
+                        *row == 0 || line.split_whitespace().last().is_some_and(|d| d != "0")
+                    })
+                    .map(|(_, line)| line.to_owned())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            },
+        )
+    }
+
+    fn journal(&self, chunk: u32) -> String {
+        self.journal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .report(chunk)
+    }
+
     fn trace(&self) -> String {
         self.trace
             .lock()
@@ -129,6 +212,7 @@ impl Relay {
         let stop = Arc::new(AtomicBool::new(false));
         let chunks_seen = Arc::new(AtomicU32::new(0));
         let trace = Arc::new(Mutex::new(Vec::new()));
+        let journal = Arc::new(Mutex::new(Journal::default()));
         let started = std::time::Instant::now();
         // A read that merely woke up to check `stop`, or reported the ICMP
         // "port unreachable" of an earlier datagram (the server process may
@@ -141,7 +225,7 @@ impl Relay {
         };
 
         let forward = {
-            let (front, back, client, stop, dropped, oversize, trace, seen) = (
+            let (front, back, client, stop, dropped, oversize, trace, seen, journal) = (
                 Arc::clone(&front),
                 Arc::clone(&back),
                 Arc::clone(&client),
@@ -150,6 +234,7 @@ impl Relay {
                 Arc::clone(&oversize_dropped),
                 Arc::clone(&trace),
                 Arc::clone(&chunks_seen),
+                Arc::clone(&journal),
             );
             std::thread::spawn(move || {
                 let mut buf = [0u8; 2048];
@@ -161,31 +246,49 @@ impl Relay {
                                 oversize.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
-                            if let Ok(SrtPacket::Data(d)) = SrtPacket::parse(&buf[..n])
-                                && d.retransmitted
-                            {
-                                push_trace(
-                                    &trace,
-                                    started,
-                                    &format!("fwd retransmission seq {:?}", d.seq_number),
+                            let packet = SrtPacket::parse(&buf[..n]);
+                            let ms = started.elapsed().as_secs_f64() * 1e3;
+                            let mut drop_it = false;
+                            if let Ok(SrtPacket::Data(d)) = &packet {
+                                if let Some(index) = chunk_index(d.data) {
+                                    seen.fetch_max(index + 1, Ordering::Relaxed);
+                                    drop_it = (!d.retransmitted && forward_drop(index))
+                                        || blackhole == Some(index);
+                                    if !d.retransmitted {
+                                        let mut j =
+                                            journal.lock().unwrap_or_else(PoisonError::into_inner);
+                                        j.chunk_seqs.insert(index, d.seq_number);
+                                    }
+                                }
+                                let mut j = journal.lock().unwrap_or_else(PoisonError::into_inner);
+                                j.last_data_ms = ms;
+                                j.record(
+                                    ms,
+                                    if d.retransmitted {
+                                        "retransmission"
+                                    } else {
+                                        "data"
+                                    },
+                                    d.seq_number,
+                                    d.seq_number,
+                                    drop_it,
                                 );
+                                if d.retransmitted {
+                                    drop(j);
+                                    push_trace(
+                                        &trace,
+                                        started,
+                                        &format!("fwd retransmission seq {:?}", d.seq_number),
+                                    );
+                                }
                             }
-                            if let Ok(SrtPacket::Data(d)) = SrtPacket::parse(&buf[..n])
-                                && let Some(index) = chunk_index(d.data)
-                            {
-                                seen.fetch_max(index + 1, Ordering::Relaxed);
-                            }
-                            if let Ok(SrtPacket::Data(d)) = SrtPacket::parse(&buf[..n])
-                                && let Some(index) = chunk_index(d.data)
-                                && ((!d.retransmitted && forward_drop(index))
-                                    // A blackholed chunk never gets through,
-                                    // retransmissions included.
-                                    || blackhole == Some(index))
-                            {
+                            if drop_it {
                                 dropped.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
-                            let _ = back.send(&buf[..n]);
+                            if let Err(e) = back.send(&buf[..n]) {
+                                push_trace(&trace, started, &format!("relay send failed: {e}"));
+                            }
                         }
                         Err(e) if transient(&e) => {}
                         Err(e) => {
@@ -201,7 +304,7 @@ impl Relay {
             })
         };
         let backward = {
-            let (front, back, client, stop, dropped, oversize, trace) = (
+            let (front, back, client, stop, dropped, oversize, trace, journal) = (
                 Arc::clone(&front),
                 Arc::clone(&back),
                 Arc::clone(&client),
@@ -209,6 +312,7 @@ impl Relay {
                 Arc::clone(&backward_dropped),
                 Arc::clone(&oversize_dropped),
                 Arc::clone(&trace),
+                Arc::clone(&journal),
             );
             std::thread::spawn(move || {
                 let mut buf = [0u8; 2048];
@@ -219,15 +323,36 @@ impl Relay {
                                 oversize.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
-                            if let Ok(SrtPacket::Control(control)) = SrtPacket::parse(&buf[..n])
-                                && !matches!(
+                            let packet = SrtPacket::parse(&buf[..n]);
+                            let ms = started.elapsed().as_secs_f64() * 1e3;
+                            let drop_it = packet.as_ref().is_ok_and(&backward_drop);
+                            if let Ok(SrtPacket::Control(control)) = &packet {
+                                let mut j = journal.lock().unwrap_or_else(PoisonError::into_inner);
+                                j.last_control_ms = ms;
+                                if let ControlPacket::Nak(nak) = control {
+                                    j.last_nak_ms = ms;
+                                    for entry in &nak.entries {
+                                        let (first, last) = match entry {
+                                            srt_runtime::packet::LossListEntry::Single(a) => {
+                                                (a.value(), a.value())
+                                            }
+                                            srt_runtime::packet::LossListEntry::Range(a, b) => {
+                                                (a.value(), b.value())
+                                            }
+                                            _ => continue,
+                                        };
+                                        j.record(ms, "NAK", first, last, drop_it);
+                                    }
+                                }
+                                drop(j);
+                                if !matches!(
                                     control,
                                     ControlPacket::Ack(_) | ControlPacket::AckAck(_)
-                                )
-                            {
-                                push_trace(&trace, started, &format!("back {control:?}"));
+                                ) {
+                                    push_trace(&trace, started, &format!("back {control:?}"));
+                                }
                             }
-                            if SrtPacket::parse(&buf[..n]).is_ok_and(|p| backward_drop(&p)) {
+                            if drop_it {
                                 dropped.fetch_add(1, Ordering::Relaxed);
                                 continue;
                             }
@@ -256,6 +381,7 @@ impl Relay {
             oversize_dropped,
             chunks_seen,
             trace,
+            journal,
             stop,
             threads: vec![forward, backward],
         }
@@ -407,13 +533,15 @@ async fn feed_and_collect(
             let received = tokio::time::timeout(Duration::from_secs(20), receiver.recv()).await;
             let diagnostics = || {
                 format!(
-                    "our stats {:?}; libsrt sent chunks up to {}; relay dropped fwd {} back {}; libsrt stderr:\n{}\nrelay trace:\n{}",
+                    "our stats {:?}; libsrt sent chunks up to {}; relay dropped fwd {} back {}; libsrt stderr:\n{}\nrelay trace:\n{}\nper-sequence record:\n{}\nsockets that dropped datagrams in the kernel:\n{}",
                     receiver.stats(),
                     relay.chunks_seen.load(Ordering::Relaxed),
                     relay.forward_dropped.load(Ordering::Relaxed),
                     relay.backward_dropped.load(Ordering::Relaxed),
                     libsrt_stderr(src_port),
                     relay.trace(),
+                    relay.journal(expected),
+                    Relay::kernel_udp_drops(),
                 )
             };
             let payload = match received {
