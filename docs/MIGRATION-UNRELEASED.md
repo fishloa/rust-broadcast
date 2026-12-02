@@ -369,3 +369,9 @@ is read whole; a multimux config no longer has `max_file_bytes`.
 transport frames sample by sample through its `media_muxer`, and a transport
 with none is `MuxError::NoMuxer`); the default public API carries no test seam
 (`test-seams` feature).
+
+`transmux`: `TsMuxStage::new(psi_interval, held_limit_bytes, max_pcr_fill)` and
+`StreamingTsHlsSegmenter::new`/`with_start_sequence(.., pending_limits,
+max_pcr_fill)` take the largest PCR gap filled with PCR-only packets (a
+`Duration`; there is no default). `media-plane`'s `SegmenterLimits` gains the
+same value as `ts_max_pcr_fill`.

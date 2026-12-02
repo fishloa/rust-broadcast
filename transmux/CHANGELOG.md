@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- `TsMuxStage::new` takes a third argument, `max_pcr_fill: Duration`, and `StreamingTsHlsSegmenter::new`/`with_start_sequence` take a last one: the largest gap between two PCR stamps the muxer fills with PCR-only packets. A decode-time jump or sample duration past it is no longer filled (a 2^36-tick jump asked for about 3.6 GB inside one segment); the packet after the gap carries `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5) and `take_damage()` on either type reports a `DamageKind::LimitReached` (#4668). The `transmux` binary uses 600 s.
+
 ### Added
 
 - The `cens` and `cbc1` protection schemes, in `CencDecryptStage` and `CencEncryptStage`. `cens` is AES-CTR over a crypt:skip pattern that restarts at each subsample's protected range, the counter consuming only encrypted blocks; `cbc1` is AES-CBC over whole blocks with the chain running on across subsamples and a 16-byte IV. Verified against GPAC and FFmpeg output, MPEG's conformance files (`video_cens_64iv`, `video_cens_128iv`, `video_cbc1`) and Bento4 (`cbc1`); Bento4's `cens` runs the pattern on across subsamples, which GPAC, FFmpeg and the conformance files do not, and is recorded as a divergence. Multi-key `cens`/`cbc1`, `cbc1` with an 8-byte IV and `sve1` stay typed refusals. The encryptor writes whole-block protected ranges for `cens` and `cbc1`; HLS has no method for them (`cenc_ext_x_key` returns `None`) and DASH `mp4protection` carries the four-CC (#4529).
