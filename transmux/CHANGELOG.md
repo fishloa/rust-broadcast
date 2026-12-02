@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `MatroskaDemux` reads `A_AC3` and `A_EAC3` tracks as `CodecConfig::Ac3` / `Eac3` (they were opaque `Data`, so an AC-3 Matroska file could not be repackaged): the `dac3` / `dec3` come from the first Block, as the TS and PS demuxers build them from the first syncframe, through `ts_demux::{ac3_config, eac3_config}`, now the one home of that construction (#4571).
 
+- The `transmux` binary's file sink appends each write at the end of the file: after a progressive MP4's first patch of an earlier box it wrote the following sample data at the patched offset, so the file's sample tables pointed at the wrong bytes and ffmpeg could not decode it (#4576).
+
 ### Changed
 
 - The sample-description builder spells its box, sample-entry, handler and brand four-CCs through `isobmff::codes` and `isobmff::registered`, not byte literals (#4560); no output byte changes.

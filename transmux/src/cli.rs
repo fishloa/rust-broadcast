@@ -864,7 +864,9 @@ impl FileEmit {
 
 impl Emit for FileEmit {
     fn append(&mut self, bytes: &[u8]) -> CliResult<()> {
-        self.main()?.write_all(bytes)?;
+        let file = self.main()?;
+        file.seek(SeekFrom::End(0))?;
+        file.write_all(bytes)?;
         Ok(())
     }
 

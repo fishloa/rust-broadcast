@@ -799,3 +799,27 @@ fn stdin_is_a_working_input_for_a_single_pass_output() {
     let bytes = std::fs::read(&out).expect("read the cmaf output");
     assert_eq!(&bytes[4..8], b"ftyp", "the output is an ISOBMFF file");
 }
+
+/// The progressive writer patches boxes it has already written (`BytesAt`)
+/// between the appends of the sample data, so a file sink must append at the
+/// end of the file, not at the cursor the patch left behind. The binary's file
+/// is byte for byte the output `run_bytes` returns for the same input.
+#[test]
+fn progressive_file_output_is_byte_identical_to_the_in_memory_output() {
+    let dir = scratch("progressive-file");
+    let input = fixtures().join("mp4/progressive/av-prog.mp4");
+    let out = dir.join("out.mp4");
+    run_cli(&input, &out, "progressive", &[]);
+    let written = std::fs::read(&out).expect("read the output file");
+    let opts = transmux::cli::Opts {
+        format: transmux::cli::OutputFormat::Progressive,
+        ..transmux::cli::Opts::default()
+    };
+    let test_harness::cli_run::Output::Bytes(in_memory) =
+        test_harness::cli_run::run_bytes(&std::fs::read(&input).expect("read input"), &opts)
+            .expect("run in memory")
+    else {
+        panic!("progressive writes one file");
+    };
+    assert!(written == in_memory, "the file sink wrote different bytes");
+}
