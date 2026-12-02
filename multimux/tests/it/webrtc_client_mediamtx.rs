@@ -202,20 +202,20 @@ impl Peer {
         let now = tokio::time::Instant::now();
         let wake = self
             .media
-            .poll_timeout()
+            .next_deadline()
             .map(tokio::time::Instant::from_std)
             .map_or(now + max_wait, |t| t.min(now + max_wait));
         tokio::select! {
             received = self.socket.recv_from(&mut self.buf) => match received {
                 Ok((n, from)) => self
                     .media
-                    .handle_datagram(self.media.stamp_of(std::time::Instant::now()), from, &self.buf[..n])
+                    .handle_datagram(from, &self.buf[..n], self.media.stamp_of(std::time::Instant::now()))
                     .unwrap_or_default(),
                 Err(_) => Vec::new(),
             },
             () = tokio::time::sleep_until(wake) => self
                 .media
-                .handle_timeout(self.media.stamp_of(std::time::Instant::now())),
+                .on_deadline(self.media.stamp_of(std::time::Instant::now())),
         }
     }
 
