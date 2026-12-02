@@ -1,11 +1,10 @@
 use crate::support::replay::{TS_PACKET, bitrate_bps, open_live};
 use url::Url;
 
-use broadcast_client::{
-    BufferEvent, BufferInput, Config, ErrorKind, Event, InputLog, PauseReason, Session,
-};
+use broadcast_client::{BufferEvent, Config, ErrorKind, Event, PauseReason, Session};
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
+use buffering_runtime::input_log::{Input as BufferInput, InputLog};
 use buffering_runtime::{Event as RtEvent, micros_as_duration};
 
 /// The harness's microsecond clock as the session's `now`.

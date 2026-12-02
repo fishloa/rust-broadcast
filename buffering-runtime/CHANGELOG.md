@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+
+- The root re-exports of `broadcast_common::clock33::Clock27` (`buffering_runtime::Clock27` and `time::Clock27`) are deleted: import it from `broadcast_common::clock33`.
 - The caps are the caller's (audit 25): `ControllerConfig::new` takes `event_queue_cap` and `max_tracks`, and a serialised configuration must state both (the serde defaults are gone). `Default` for `JitterConfig`, `PolicyConfig` and `ControllerConfig`, `ControllerConfig::DEFAULT`, `DEFAULT_EVENT_QUEUE_CAP`, `DEFAULT_MAX_TRACKS` and `MAX_TRACKS` are removed; `JitterConfig::DEFAULT` and `PolicyConfig::DEFAULT` stay as the owner-approved policy values a caller may pass. `InputLog::parse(text, fallback)` takes the configuration under any key a log does not state.
 - The wire-format contract types now come from `broadcast-core`.
 - `US_PER_S` is removed; use `broadcast_common::units::MICROS_PER_SEC`, the workspace's one microseconds-per-second constant.

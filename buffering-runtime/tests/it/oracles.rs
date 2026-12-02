@@ -14,11 +14,10 @@ const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use crate::support::*;
+use broadcast_common::clock33::Clock27;
 use buffering_runtime::histogram::ForgettingHistogram;
 use buffering_runtime::window::MinWindow;
-use buffering_runtime::{
-    Clock27, DeliveryJitter, JitterConfig, SampleOutcome, StallMemorySnapshot,
-};
+use buffering_runtime::{DeliveryJitter, JitterConfig, SampleOutcome, StallMemorySnapshot};
 use core::time::Duration;
 
 fn t(v: u64) -> Clock27 {

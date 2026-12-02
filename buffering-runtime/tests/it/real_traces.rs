@@ -35,7 +35,8 @@ const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use crate::support::*;
-use buffering_runtime::{Clock27, Event};
+use broadcast_common::clock33::Clock27;
+use buffering_runtime::Event;
 use core::time::Duration;
 
 fn trace(name: &str) -> Option<Vec<Chunk>> {

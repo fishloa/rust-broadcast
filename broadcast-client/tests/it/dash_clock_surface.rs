@@ -21,9 +21,9 @@ fn ts(us: u64) -> Instant {
     Instant::from_micros(us)
 }
 
-use broadcast_client::{
-    Action, ClockSource, Config, DashClockPolicy, DashConfig, Error, ErrorKind, Event, Session,
-};
+use broadcast_client::{Action, Config, Error, ErrorKind, Event, Session};
+use dash_runtime::client::config::{DashClockPolicy, DashConfig};
+use dash_runtime::timing::clock::ClockSource;
 use support::hls_host::{
     BASE_DATE, Host, PLUS_1H, PLUS_30S, Reply, SEC, TS_PLAYLIST_URL, TS_SEG0_URL, TS_SEG1_URL,
     hls_config, is_ended, ts_playlist, ts_segment,

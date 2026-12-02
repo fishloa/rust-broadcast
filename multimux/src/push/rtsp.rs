@@ -35,8 +35,8 @@
 //! clock is read — and nothing else.
 
 use crate::push::PushTransport;
+use broadcast_auth::Credentials;
 use broadcast_common::sdp::{SdpMedia, SdpMediaType};
-use rtsp_runtime::Credentials;
 use rtsp_runtime::client::{ClientEvent, ClientSession};
 use rtsp_runtime::sdp::session_description;
 

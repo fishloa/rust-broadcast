@@ -37,10 +37,10 @@ use crate::objects::ca_pmt_reply::{
     CaEnable, CaPmtReplyStream, decode_enable_byte, encode_enable_byte, parse_reply_streams,
     reply_streams_len, write_reply_streams,
 };
-use crate::reserved::ReservedOnes;
 use crate::tag::{CA_PMT, CA_PMT_REPLY};
 use alloc::vec::Vec;
 use broadcast_core::len::need_in;
+use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 use mpeg_ts::pid::Pid;
 
@@ -381,7 +381,7 @@ crate::dispatch::declare_resource_apdus! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::objects::ca_pmt::CA_DESCRIPTOR_TAG;
+    use dvb_si::descriptors::ca::TAG as CA_DESCRIPTOR_TAG;
 
     fn sample_ca_descriptor(ca_system_id: u16, pid: u16) -> [u8; 6] {
         [

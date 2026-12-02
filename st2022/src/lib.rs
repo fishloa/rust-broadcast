@@ -9,6 +9,5 @@ extern crate alloc;
 mod error;
 mod header;
 
-pub use broadcast_core::stage::Instant;
 pub use error::*;
 pub use header::*;

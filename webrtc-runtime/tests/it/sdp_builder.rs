@@ -101,10 +101,7 @@ fn whip_session_answer_matches_golden() {
 fn whep_session_answer_matches_golden() {
     let codec = AnswerCodec {
         direction: Direction::Send,
-        transport: transport(
-            hold_media(SdpMediaType::Video),
-            96,
-        ),
+        transport: transport(hold_media(SdpMediaType::Video), 96),
         codec_attributes: vec![
             CodecAttribute::new(CodecAttributeName::Rtpmap, String::from("96 H264/90000")),
             CodecAttribute::new(

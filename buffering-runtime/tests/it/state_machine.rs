@@ -11,9 +11,10 @@ const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use crate::support::*;
+use broadcast_common::clock33::Clock27;
 use buffering_runtime::policy::Policy;
 use buffering_runtime::{
-    BufferController, Clock27, ConfigField, ControllerConfig, Error, Event, Hint, JitterConfig,
+    BufferController, ConfigField, ControllerConfig, Error, Event, Hint, JitterConfig,
     PolicyConfig, Reason, StallMemorySnapshot, State, pts90k_to_clock27,
 };
 use core::time::Duration;

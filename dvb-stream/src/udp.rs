@@ -39,8 +39,18 @@ use crate::ts_codec::TsDecoder;
 /// other family than the group, or the source is not a usable source); any
 /// socket option or bind failure; any multicast-join failure. A source-specific
 /// IPv6 join is [`io::ErrorKind::Unsupported`].
-pub fn bind_udp(addr: SocketAddr, options: &UdpOptions) -> io::Result<Socket> {
-    bind_udp_with(addr, options, open)
+pub fn bind_udp(addr: SocketAddr, options: &UdpOptions) -> io::Result<std::net::UdpSocket> {
+    bind_udp_with(addr, options, open).map(std::net::UdpSocket::from)
+}
+
+/// The kernel's receive-buffer size for `socket` (`SO_RCVBUF`): what a bind's
+/// requested [`UdpOptions::recv_buffer_bytes`] became after the OS clamped it.
+///
+/// # Errors
+///
+/// The socket option read failed.
+pub fn recv_buffer_size(socket: &std::net::UdpSocket) -> io::Result<usize> {
+    socket2::SockRef::from(socket).recv_buffer_size()
 }
 
 /// [`bind_udp`]'s body with the socket factory as a parameter, so the

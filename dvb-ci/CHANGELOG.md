@@ -8,6 +8,8 @@ versioning.
 
 ### Breaking
 
+- The `reserved` module (a re-export of `broadcast_core::reserved`) and `objects::ca_pmt::CA_DESCRIPTOR_TAG` (a re-export of `dvb_si::descriptors::ca::TAG`) are deleted: import them from their owners.
+
 - The wire-format contract types now come from `broadcast-core`.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.

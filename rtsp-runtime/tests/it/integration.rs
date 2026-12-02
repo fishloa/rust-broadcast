@@ -139,7 +139,7 @@ fn gate2_illegal_method_in_state_bites() {
 
 #[test]
 fn gate3_digest_auth_bites() {
-    use rtsp_runtime::Credentials;
+    use broadcast_auth::Credentials;
 
     let uri = "rtsp://camera.example.com/live";
     let mut c = crate::support::session().with_credentials(Credentials::new("admin", "12345"));
@@ -198,7 +198,7 @@ fn gate3_digest_auth_bites() {
 
 #[test]
 fn gate3b_stale_rechallenge_refreshes_nonce() {
-    use rtsp_runtime::Credentials;
+    use broadcast_auth::Credentials;
 
     let uri = "rtsp://camera.example.com/live";
     let mut c = crate::support::session().with_credentials(Credentials::new("admin", "12345"));

@@ -867,6 +867,7 @@ dependencies = [
  "broadcast-bitstream",
  "broadcast-core",
  "isobmff",
+ "mpeg-pes",
  "mpeg-ps",
  "mpeg-ts",
  "st377-1",

@@ -4,8 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use broadcast_client::{Event, Sample, TrackId};
+use broadcast_client::Event;
 use broadcast_common::clock33::{Clock27, PCR_HZ};
+use transmux::{Sample, TrackId};
 
 /// A playback position from 27 MHz ticks.
 pub fn clock(ticks: u64) -> Clock27 {

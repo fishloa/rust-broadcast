@@ -271,7 +271,7 @@ fn run_ts_stream(
     path: &Path,
     stride: usize,
     phase: usize,
-    registry: &media_doctor::payload::PayloadRegistry,
+    registry: &transmux::payload::PayloadRegistry,
     report: &mut Report,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -320,7 +320,7 @@ fn run_container_input(
     file: &mut File,
     len: u64,
     prefix: &[u8],
-    registry: &media_doctor::payload::PayloadRegistry,
+    registry: &transmux::payload::PayloadRegistry,
     report: &mut Report,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -342,7 +342,7 @@ fn run_container_input(
 
 fn run_check(
     args: &CheckArgs,
-    registry: &media_doctor::payload::PayloadRegistry,
+    registry: &transmux::payload::PayloadRegistry,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut file = File::open(&args.input)?;
     let len = file.metadata()?.len();
@@ -608,7 +608,13 @@ fn run_watch(args: &WatchArgs) -> Result<(), Box<dyn std::error::Error>> {
             runtime.block_on(async move {
                 match tokio::net::TcpListener::from_std(listener) {
                     Ok(listener) => {
-                        metrics_server::serve(listener, receiver, config, server_token).await;
+                        metrics_server::serve(
+                            listener,
+                            receiver,
+                            config,
+                            server_token.cancelled_owned(),
+                        )
+                        .await;
                     }
                     Err(e) => eprintln!("media-doctor watch: metrics listener unavailable: {e}"),
                 }

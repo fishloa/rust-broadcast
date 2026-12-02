@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use dvb_ci_runtime::dvb_ci::tpdu::tags;
+use dvb_ci::tpdu::tags;
 use dvb_ci_runtime::{
     Driver, DriverBounds, MockCaDevice, Notification, StackBounds, TransportBounds,
 };

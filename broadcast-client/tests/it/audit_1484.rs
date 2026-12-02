@@ -3,7 +3,8 @@ use url::Url;
 
 use std::collections::BTreeSet;
 
-use broadcast_client::{Action, ConnId, Credentials, Event, Session, Status};
+use broadcast_auth::Credentials;
+use broadcast_client::{Action, ConnId, Event, Session, Status};
 use broadcast_core::stage::Instant;
 use support::ts_probe::{TS_URL, location, one, open, requests, respond, set_cookies};
 

@@ -5,7 +5,8 @@
 use crate::support::dash_common;
 use crate::support::dash_sim;
 
-use broadcast_client::{Config, ConnId, Credentials, ErrorKind, Event, Status};
+use broadcast_auth::Credentials;
+use broadcast_client::{Config, ConnId, ErrorKind, Event, Status};
 use broadcast_core::stage::Instant;
 use dash_common::loopback::{Origin, Sig, oracle};
 use dash_common::synth::{Addressing, MPD_URL, Synth};

@@ -24,9 +24,10 @@ fn clock27(ticks: u64) -> Clock27 {
 }
 use core::time::Duration;
 
+use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 use buffering_runtime::input_log::{Input, InputLog};
-use buffering_runtime::{Clock27, ControllerConfig, Event, PolicyConfig, Reason};
+use buffering_runtime::{ControllerConfig, Event, PolicyConfig, Reason};
 
 const VIDEO: u32 = 1;
 const AUDIO: u32 = 2;

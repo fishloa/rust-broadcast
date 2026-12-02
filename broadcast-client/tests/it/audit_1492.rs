@@ -1,6 +1,7 @@
 use crate::support;
 
-use broadcast_client::{Action, ConnId, Credentials, Event, Session};
+use broadcast_auth::Credentials;
+use broadcast_client::{Action, ConnId, Event, Session};
 use broadcast_core::stage::Instant;
 use support::ts_probe::{Req, TS_URL, location, one, open, respond, set_cookies};
 

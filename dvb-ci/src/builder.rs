@@ -16,13 +16,12 @@
 //!
 //! [`CaPmt`]: crate::objects::ca_pmt::CaPmt
 
-use crate::objects::ca_pmt::{
-    CA_DESCRIPTOR_TAG, CaPmt, CaPmtCmdId, CaPmtListManagement, CaPmtStream,
-};
+use crate::objects::ca_pmt::{CaPmt, CaPmtCmdId, CaPmtListManagement, CaPmtStream};
 use alloc::vec::Vec;
 use broadcast_core::Serialize;
 use dvb_si::descriptors::DescriptorLoop;
 use dvb_si::descriptors::ca::CaDescriptor;
+use dvb_si::descriptors::ca::TAG as CA_DESCRIPTOR_TAG;
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
 

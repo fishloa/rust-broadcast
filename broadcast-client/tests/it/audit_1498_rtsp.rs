@@ -2,8 +2,9 @@ use crate::support;
 
 use std::sync::OnceLock;
 
+use broadcast_auth::Credentials;
 use broadcast_auth::{Credentials as AuthCredentials, Verifier};
-use broadcast_client::{Action, Credentials, Event, Status};
+use broadcast_client::{Action, Event, Status};
 use broadcast_core::stage::Instant;
 
 /// The harness's microsecond clock as the session's `now`.

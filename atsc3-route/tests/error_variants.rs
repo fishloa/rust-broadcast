@@ -1,11 +1,11 @@
 //! Every `Error` variant `RoutePacket::parse` can return, produced from a real
 //! ROUTE capture truncated at the two framing boundaries.
 
-use atsc3_route::rmt_flute::LctHeader;
 use atsc3_route::{Error, ROUTE_FEC_PAYLOAD_ID_LEN, RoutePacket};
 use broadcast_core::Parse;
 use broadcast_core::ParsePrefix;
 use broadcast_core::error::BufferTooShort;
+use rmt_flute::LctHeader;
 
 const FIXTURE: &str = "atsc3/route-media-video-fragment-2020-11-05.bin";
 

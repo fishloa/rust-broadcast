@@ -29,9 +29,3 @@ pub use fec::{
 pub use packet::{
     ROUTE_CCI_LEN, ROUTE_PSI_SOURCE, ROUTE_TOI_LEN, ROUTE_TSI_LEN, ROUTE_VERSION, RoutePacket,
 };
-
-// Re-export the underlying `rmt-flute` types this crate's public API is
-// expressed in terms of, so a consumer of `RoutePacket` (which embeds an
-// `rmt_flute::LctHeader`) never needs an explicit `rmt-flute` dependency of
-// its own to build one.
-pub use rmt_flute;

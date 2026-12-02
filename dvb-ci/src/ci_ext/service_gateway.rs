@@ -21,9 +21,9 @@
 
 use crate::error::{Error, Result};
 use crate::objects;
-use crate::reserved::{ReservedOnes, ReservedZero};
 use alloc::vec::Vec;
 use broadcast_core::len::need_in;
+use broadcast_core::reserved::{ReservedOnes, ReservedZero};
 use broadcast_core::{Parse, Serialize};
 
 /// Resource-scoped `apdu_tag`s for the Generic Service Gateway (Tables 22-30).

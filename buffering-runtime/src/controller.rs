@@ -33,8 +33,9 @@ use crate::events::{Event, EventQueue, Hint, Reason, State, Stats};
 use crate::jitter::{DeliveryJitter, SampleOutcome};
 use crate::policy::Policy;
 use crate::stall_memory::StallMemorySnapshot;
-use crate::time::{Clock27, duration_between, instant_micros, micros_as_duration, window_micros};
+use crate::time::{duration_between, instant_micros, micros_as_duration, window_micros};
 use crate::tracks::{DEFAULT_TRACK, Effective, StepRules, TrackSet};
+use broadcast_common::clock33::Clock27;
 
 fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
@@ -716,9 +717,9 @@ mod tests {
     use crate::events::{Event, Hint, Reason, State};
     use crate::jitter::DeliveryJitter;
     use crate::stall_memory::StallMemorySnapshot;
-    use crate::time::Clock27;
     use crate::tracks::DEFAULT_TRACK;
     use alloc::vec::Vec;
+    use broadcast_common::clock33::Clock27;
     use core::time::Duration;
 
     fn ms(n: u64) -> Duration {

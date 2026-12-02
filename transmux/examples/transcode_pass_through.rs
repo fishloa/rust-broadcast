@@ -92,7 +92,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     collect(&mut stage, &mut announced, &mut rest);
 
     let mut mux = CmafMuxStage::new(
-        broadcast_codec::Timescale::try_new(OUTPUT_TIMESCALE)?,
+        broadcast_core::timescale::Timescale::try_new(OUTPUT_TIMESCALE)?,
         FragmentCut::AnchorKeyframe {
             track: video.track_id,
             target: Duration::from_secs(1),
@@ -245,7 +245,7 @@ impl Encoder for OpaqueEncoder {
         self.parameters = Some(
             CodecParameters::new(
                 CodecId::Aac,
-                broadcast_codec::Timescale::try_new(OUTPUT_TIMESCALE)
+                broadcast_core::timescale::Timescale::try_new(OUTPUT_TIMESCALE)
                     .map_err(|_| CodecError::failed("timescale"))?,
             )
             .with_extradata(OUTPUT_ASC.to_vec())

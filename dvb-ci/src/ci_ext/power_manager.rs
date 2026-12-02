@@ -10,8 +10,8 @@
 
 use crate::error::{Error, Result};
 use crate::objects;
-use crate::reserved::ReservedZero;
 use broadcast_core::len::need_in;
+use broadcast_core::reserved::ReservedZero;
 use broadcast_core::{Parse, Serialize};
 
 /// Resource-scoped `apdu_tag`s for the Power Manager (Tables 52, 54).

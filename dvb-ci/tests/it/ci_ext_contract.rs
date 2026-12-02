@@ -3,6 +3,7 @@
 //! and the Resource Manager v2 module-id objects).
 
 use broadcast_core::error::LengthMismatch;
+use broadcast_core::reserved::{ReservedOnes, ReservedZero};
 use broadcast_core::{Parse, Serialize};
 use dvb_ci::Error;
 use dvb_ci::ci_ext::copy_protection::{CpCommand, CpQuery, CpReply, CpStatus};
@@ -15,7 +16,6 @@ use dvb_ci::ci_ext::status_query::{
     ActivationState, InPortDescription, OutputSignal, PortDescription, PortProfile,
     SelectionInformation, ViewedService,
 };
-use dvb_ci::reserved::{ReservedOnes, ReservedZero};
 
 fn serialize_len<T: Serialize<Error = Error>>(value: &T) -> (usize, Vec<u8>) {
     let mut buf = vec![0u8; value.serialized_len()];

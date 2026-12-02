@@ -3,9 +3,9 @@ use url::Url;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use broadcast_auth::Credentials;
 use broadcast_client::{
-    AUDIO_TRACK_ID_OFFSET, Config, ConnId, Credentials, Error, ErrorKind, Event, Session,
-    SourceKind, Status,
+    AUDIO_TRACK_ID_OFFSET, Config, ConnId, Error, ErrorKind, Event, Session, SourceKind, Status,
 };
 use broadcast_core::stage::Instant;
 use support::hls_host::*;

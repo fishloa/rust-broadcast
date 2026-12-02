@@ -30,12 +30,12 @@ use broadcast_core::damage::Damage;
 use broadcast_core::stage::Instant;
 use rtsp_types::{Message, Request, Version, headers};
 
-use crate::auth::{Authenticator, Credentials, RequestContext};
 use crate::error::{Error, MessageKind, MessageParseError, Result};
 use crate::interleaved::{self, MAGIC};
 use crate::session_id::SessionId;
 use crate::state::{SessionState, client_next_state};
 use crate::transport::Transport;
+use broadcast_auth::{Authenticator, Credentials, RequestContext};
 
 /// A message body type: owned bytes.
 type Body = Vec<u8>;

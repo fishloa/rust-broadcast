@@ -226,7 +226,7 @@ fn udp_options_apply_the_socket_options() {
                 s.reuse_address().unwrap(),
                 "SO_REUSEADDR applied when requested"
             );
-            assert!(sock.local_addr().unwrap().as_socket().unwrap().port() != 0);
+            assert!(sock.local_addr().unwrap().port() != 0);
         }
         Err(e) => eprintln!("skipping udp_options_apply_the_socket_options: {e}"),
     }

@@ -19,7 +19,7 @@ use scte35_splice::commands::AnyCommand;
 use scte35_splice::commands::{ProgramSplice, SpliceInsert, SpliceMode};
 use scte35_splice::descriptor_loop::SpliceDescriptorLoop;
 use scte35_splice::time::{BreakDuration, SpliceTime, duration_to_ticks};
-pub use ssai_runtime::splice::ConditionedSplicePoint;
+use ssai_runtime::splice::ConditionedSplicePoint;
 
 /// Which edge of an ad break a transition represents.
 ///

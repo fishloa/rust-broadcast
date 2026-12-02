@@ -1,7 +1,8 @@
 use crate::support;
 use url::Url;
 
-use broadcast_client::{Config, Credentials, Error, Session};
+use broadcast_auth::Credentials;
+use broadcast_client::{Config, Error, Session};
 use broadcast_core::stage::Instant;
 use support::hls_host::*;
 use support::ts_probe::{self, *};

@@ -113,7 +113,7 @@ fn redirect_without_location_is_connect_error() {
 
 #[test]
 fn cross_origin_redirect_drops_authorization() {
-    use broadcast_client::Credentials;
+    use broadcast_auth::Credentials;
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
         test_harness::client::config(),

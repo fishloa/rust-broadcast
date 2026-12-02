@@ -10,10 +10,11 @@
 const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
+use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 use broadcast_common::clock33::{PCR_EXT_MODULUS, PCR_HZ};
 use buffering_runtime::{
-    BufferController, Clock27, ControllerConfig, DEFAULT_TRACK, Event, EventRecord, State,
+    BufferController, ControllerConfig, DEFAULT_TRACK, Event, EventRecord, State,
 };
 use core::time::Duration;
 

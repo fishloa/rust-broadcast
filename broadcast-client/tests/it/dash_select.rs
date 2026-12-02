@@ -8,12 +8,13 @@ use crate::support::dash_common;
 use crate::support::dash_sim;
 use url::Url;
 
-use broadcast_client::{Config, Error, Event, Session, Status, TrackId};
+use broadcast_client::{Config, Error, Event, Session, Status};
 use broadcast_core::stage::Instant;
 use dash_common::loopback::{Origin, oracle};
 use dash_common::world::World;
 use dash_sim::{Backend, DashSim, Logged, SEC, StaticBackend};
 use hls_runtime::client::MasterSelection;
+use transmux::TrackId;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {
@@ -498,7 +499,7 @@ fn audio_can_be_stopped_and_started_again() {
     sim.run_to_terminal(60 * SEC);
     assert!(sim.ended(), "{:?}", sim.errors());
     let tail = &sim.events[stop_at..];
-    let tracks: Vec<&Vec<broadcast_client::TrackSpec>> = tail
+    let tracks: Vec<&Vec<transmux::TrackSpec>> = tail
         .iter()
         .filter_map(|e| match e {
             Event::Tracks(t) => Some(t),

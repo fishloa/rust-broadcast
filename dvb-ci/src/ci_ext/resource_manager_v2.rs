@@ -14,10 +14,10 @@
 
 use crate::error::{Error, Result};
 use crate::objects;
-use crate::reserved::ReservedZero;
 use crate::resource::ResourceId;
 use alloc::vec::Vec;
 use broadcast_core::len::need_in;
+use broadcast_core::reserved::ReservedZero;
 use broadcast_core::{Parse, Serialize};
 
 /// Reserved bits in front of `module_id`.

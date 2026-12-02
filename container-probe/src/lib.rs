@@ -27,7 +27,7 @@ mod ts;
 
 use alloc::vec::Vec;
 
-pub use isobmff::BRAND_LEN;
+use isobmff::BRAND_LEN;
 
 /// Divisor of the geometric growth a need estimate takes when no structural
 /// need can be named.

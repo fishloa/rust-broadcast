@@ -1,8 +1,9 @@
 use crate::support;
 
-use broadcast_client::{Config, Event, TrackId};
+use broadcast_client::{Config, Event};
 use broadcast_core::stage::Instant;
 use support::ts_host::Host;
+use transmux::TrackId;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {
@@ -65,13 +66,15 @@ fn registrations(host: &Host) -> Vec<String> {
         .filter(|i| {
             matches!(
                 i,
-                broadcast_client::BufferInput::Register { .. }
-                    | broadcast_client::BufferInput::Unregister { .. }
+                buffering_runtime::input_log::Input::Register { .. }
+                    | buffering_runtime::input_log::Input::Unregister { .. }
             )
         })
         .map(|i| match i {
-            broadcast_client::BufferInput::Register { track, .. } => format!("Register({track})"),
-            broadcast_client::BufferInput::Unregister { track, .. } => {
+            buffering_runtime::input_log::Input::Register { track, .. } => {
+                format!("Register({track})")
+            }
+            buffering_runtime::input_log::Input::Unregister { track, .. } => {
                 format!("Unregister({track})")
             }
             other => format!("{other:?}"),

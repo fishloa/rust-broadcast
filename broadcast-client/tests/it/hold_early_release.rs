@@ -3,10 +3,11 @@ use crate::support::video_run::VideoRun;
 
 use std::time::Duration;
 
-use broadcast_client::{Action, Config, Event, Session, TrackId};
+use broadcast_client::{Action, Config, Event, Session};
 use broadcast_core::stage::Instant;
 use buffering_runtime::instant_micros;
 use support::replay::{TS_PACKET, bitrate_bps, open_live, replay_paced};
+use transmux::TrackId;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {
@@ -232,7 +233,7 @@ fn the_settle_is_armed_on_the_session_clock_when_the_source_goes_quiet() {
 /// controller must learn their ends in that same `poll`, not at the next chunk.
 #[test]
 fn samples_released_by_a_wake_up_reach_the_controller_in_the_same_poll() {
-    use broadcast_client::BufferInput;
+    use buffering_runtime::input_log::Input as BufferInput;
     use std::collections::BTreeMap;
 
     let bytes = without_pid(&test_fixtures::read(FRANCE2), FRANCE2_SILENT);

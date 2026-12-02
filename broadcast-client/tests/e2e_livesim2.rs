@@ -16,8 +16,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 
-use broadcast_client::{Action, Config, ConnId, DashClockPolicy, Event, Session, TransportError};
+use broadcast_client::{Action, Config, ConnId, Event, Session, TransportError};
 use broadcast_core::stage;
+use dash_runtime::client::config::DashClockPolicy;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> stage::Instant {

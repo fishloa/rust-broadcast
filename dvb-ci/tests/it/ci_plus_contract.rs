@@ -1,6 +1,7 @@
 //! CI Plus (TS 103 205) serialized-length contracts, parse offsets, ceilings,
 //! descriptor headers and enum labels (audit 23).
 
+use broadcast_core::reserved::{ReservedOnes, ReservedZero};
 use broadcast_core::{Parse, Serialize};
 use dvb_ci::Error;
 use dvb_ci::ci_plus::cicam_player::{
@@ -9,7 +10,6 @@ use dvb_ci::ci_plus::cicam_player::{
     PlayerStartReq, PlayerStatusError, PlayerStop, PlayerUpdateReply, PlayerUpdateReq,
     PlayerVerifyReply, PlayerVerifyReq, PlayerVerifyStatus, SeekMode, UpdateStatus,
 };
-use dvb_ci::reserved::{ReservedOnes, ReservedZero};
 
 const MIN: dvb_ci::length::LengthForm = dvb_ci::length::LengthForm::Minimal;
 

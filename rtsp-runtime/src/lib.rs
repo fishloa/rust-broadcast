@@ -2,7 +2,8 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-pub mod auth;
+#[cfg(test)]
+mod auth;
 pub mod client;
 #[cfg(feature = "tokio")]
 mod codec;
@@ -30,7 +31,6 @@ mod status;
 mod test_support;
 pub mod transport;
 
-pub use auth::{Authenticator, Credentials};
 pub use client::{ClientEvent, ClientSession, HandleOutcome, RtpInfoEntry};
 #[cfg(feature = "tokio")]
 pub use config::RtspClientIoConfig;

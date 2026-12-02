@@ -1,8 +1,7 @@
 #![no_main]
 
-use buffering_runtime::{
-    BufferController, Clock27, Event, Hint, StallMemorySnapshot, micros_as_duration,
-};
+use broadcast_common::clock33::Clock27;
+use buffering_runtime::{BufferController, Event, Hint, StallMemorySnapshot, micros_as_duration};
 use libfuzzer_sys::fuzz_target;
 
 /// A 27 MHz tick count as a validated playback position, or "not on the clock"

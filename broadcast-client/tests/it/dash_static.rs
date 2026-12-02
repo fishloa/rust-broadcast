@@ -508,7 +508,7 @@ fn bltrackid_dash_period_change_emits_tracks_with_unique_ids() {
     );
     sim.run_to_terminal(60 * dash_sim::SEC);
 
-    let tracks_events: Vec<&Vec<broadcast_client::TrackSpec>> = sim
+    let tracks_events: Vec<&Vec<transmux::TrackSpec>> = sim
         .events
         .iter()
         .filter_map(|e| match e {

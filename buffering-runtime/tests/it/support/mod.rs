@@ -15,7 +15,8 @@ fn clock27(ticks: u64) -> Clock27 {
 const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
-use buffering_runtime::{BufferController, Clock27, ControllerConfig, Event, Hint, State};
+use broadcast_common::clock33::Clock27;
+use buffering_runtime::{BufferController, ControllerConfig, Event, Hint, State};
 use core::time::Duration;
 use std::path::Path;
 

@@ -8,6 +8,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+
+- The `auth` module and the `Authenticator`/`Credentials`/`RequestContext` re-exports of `broadcast-auth` are deleted: import them from `broadcast_auth`.
 - No `sdp-types` type is in the public API: `sdp::session_description` takes a `sdp::SessionOrigin`, the connection address and `&[broadcast_common::sdp::SdpMedia]`; `sdp::MediaDescription` is deleted (build a `SdpMedia`); `PlayPlan::from_describe_selecting`'s closure receives a `&SdpMedia`; `sdp::SdpDescription::parse` reads a session description into its attributes and media sections.
 
 - `Method` and `StatusCode` are this crate's own enums (the RFC 2326 names, with an `Extension` catch-all, `name()` and `Display`) instead of a re-export of `rtsp_types`'; `Method::as_str` gives the request-line token and `StatusCode::code`/`from_code` the number. A match on the old variants keeps its names.
@@ -375,7 +377,7 @@ clients you do not control.
 
 ### Changed
 - **Internal:** `auth` now delegates to the new shared [`broadcast-auth`](../broadcast-auth)
-  crate instead of wrapping `http-auth` directly. `rtsp_runtime::Credentials`/
+  crate instead of wrapping `http-auth` directly. `broadcast_auth::Credentials`/
   `Authenticator` are re-exported unchanged (same `Credentials::new(user, pass)`
   API, same transparent-401-retry behaviour) — this is a refactor with no
   behaviour change, extracted so RTSP and (future) HTTP clients share one auth

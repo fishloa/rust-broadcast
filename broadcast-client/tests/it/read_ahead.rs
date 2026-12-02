@@ -116,7 +116,7 @@ impl Media {
         }
     }
 
-    fn sample_end(&self, track: u32, sample: &broadcast_client::Sample) -> Option<i128> {
+    fn sample_end(&self, track: u32, sample: &transmux::Sample) -> Option<i128> {
         let timescale = self.timescales.get(&track).copied()?;
         let pts = sample.timing.and_then(|t| t.pts())?;
         let duration = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));

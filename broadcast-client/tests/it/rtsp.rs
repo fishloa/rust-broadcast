@@ -3,9 +3,10 @@ use crate::support;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use broadcast_auth::Credentials;
 use broadcast_auth::{Credentials as AuthCredentials, Scheme as AuthScheme, Verifier};
 use broadcast_client::{
-    Action, Config, ConnId, Credentials, Error, Event, Session, SourceKind, Status, TransportError,
+    Action, Config, ConnId, Error, Event, Session, SourceKind, Status, TransportError,
 };
 use broadcast_core::stage::Instant;
 use rtsp_runtime::transport::{LowerTransport, Transport};
@@ -1339,7 +1340,8 @@ fn garbage_after_play_reconnects_at_once() {
 /// arriving: the close is hinted as `SourceEnded` / `SourceError`.
 #[test]
 fn a_closed_connection_is_hinted_to_the_buffer() {
-    use broadcast_client::{BufferHint, BufferInput};
+    use buffering_runtime::Hint as BufferHint;
+    use buffering_runtime::input_log::Input as BufferInput;
 
     for (error, want) in [
         (None, BufferHint::SourceEnded),
@@ -1369,7 +1371,8 @@ fn a_closed_connection_is_hinted_to_the_buffer() {
 /// controller must still learn it was a source outage.
 #[test]
 fn a_protocol_error_inside_on_data_is_hinted_to_the_buffer() {
-    use broadcast_client::{BufferHint, BufferInput};
+    use buffering_runtime::Hint as BufferHint;
+    use buffering_runtime::input_log::Input as BufferInput;
 
     let mut config = test_harness::client::config();
     config.record_buffer_inputs = true;

@@ -47,11 +47,12 @@ use std::time::Duration;
 use dvb_si::tables::cat::CatSection;
 use dvb_si::tables::pmt::PmtSection;
 
-use crate::dataplane::{CiDataDevice, TS_PACKET_LEN, partial_write_progress};
+use crate::dataplane::{CiDataDevice, partial_write_progress};
 use crate::device::CaDevice;
 use crate::driver::Driver;
 use crate::event::Notification;
 use crate::managed::CaError;
+use mpeg_ts::ts::TS_PACKET_SIZE;
 
 use mpeg_ts::ts::TS_SYNC_BYTE;
 /// Mask for the PID's upper byte within a TS packet header (byte 1): the top
@@ -90,11 +91,11 @@ fn packet_pid(packet: &[u8]) -> u16 {
 ///
 /// # Errors
 /// [`io::ErrorKind::InvalidInput`] if `scrambled` is not a whole number of
-/// [`TS_PACKET_LEN`]-byte packets — that is a caller framing bug (the input
+/// [`TS_PACKET_SIZE`]-byte packets — that is a caller framing bug (the input
 /// itself isn't packet-aligned), distinct from one packet's payload being
 /// corrupted.
 fn filter_ts(scrambled: &[u8], allow: &BTreeSet<Pid>) -> io::Result<(Vec<u8>, usize)> {
-    if !scrambled.len().is_multiple_of(TS_PACKET_LEN) {
+    if !scrambled.len().is_multiple_of(TS_PACKET_SIZE) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "scrambled TS is not a whole number of 188-byte packets",
@@ -102,7 +103,7 @@ fn filter_ts(scrambled: &[u8], allow: &BTreeSet<Pid>) -> io::Result<(Vec<u8>, us
     }
     let mut out = Vec::new();
     let mut bad_sync_count = 0usize;
-    for packet in scrambled.chunks_exact(TS_PACKET_LEN) {
+    for packet in scrambled.chunks_exact(TS_PACKET_SIZE) {
         if packet[0] != TS_SYNC_BYTE {
             bad_sync_count += 1;
             continue;
@@ -211,7 +212,7 @@ impl<D: CaDevice, C: CiDataDevice> CaDescrambler<D, C> {
     ///
     /// # Errors
     /// [`io::ErrorKind::InvalidInput`] if `scrambled` is not a whole number
-    /// of [`TS_PACKET_LEN`]-byte packets; otherwise any I/O error from the
+    /// of [`TS_PACKET_SIZE`]-byte packets; otherwise any I/O error from the
     /// underlying [`CiDataDevice`].
     pub fn feed_ts(&mut self, scrambled: &[u8]) -> io::Result<Vec<u8>> {
         let allow: BTreeSet<Pid> = self.required_pids().into_iter().collect();
@@ -242,7 +243,7 @@ impl<D: CaDevice, C: CiDataDevice> CaDescrambler<D, C> {
                     let Some(written) = partial_write_progress(&e) else {
                         return Err(e);
                     };
-                    let written = written.min(pending.len()) / TS_PACKET_LEN * TS_PACKET_LEN;
+                    let written = written.min(pending.len()) / TS_PACKET_SIZE * TS_PACKET_SIZE;
                     pending = &pending[written..];
                     stalled = if written == 0 { stalled + 1 } else { 0 };
                     if stalled > self.max_stalled_writes {
@@ -257,7 +258,7 @@ impl<D: CaDevice, C: CiDataDevice> CaDescrambler<D, C> {
 
     /// Read everything the module has descrambled so far into `out`.
     fn drain_into(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
-        let mut buf = [0u8; READ_BATCH_PACKETS * TS_PACKET_LEN];
+        let mut buf = [0u8; READ_BATCH_PACKETS * TS_PACKET_SIZE];
         loop {
             let n = self.ci.read(&mut buf)?;
             if n == 0 {
@@ -331,7 +332,7 @@ mod tests {
     use mpeg_ts::pid::well_known::CAT as CAT_PID;
 
     fn packet(pid: Pid, fill: u8) -> Vec<u8> {
-        let mut p = vec![fill; TS_PACKET_LEN];
+        let mut p = vec![fill; TS_PACKET_SIZE];
         p[0] = TS_SYNC_BYTE;
         // Set the reserved top bits (transport_error/pusi/priority) to
         // exercise the mask, per the brief's `hi = 0x40 | (pid>>8)`.
@@ -535,7 +536,7 @@ mod tests {
     impl CiDataDevice for SmallBufferDevice {
         fn write(&mut self, ts: &[u8]) -> io::Result<()> {
             self.write_calls += 1;
-            let free = self.room * TS_PACKET_LEN - self.buffered.len();
+            let free = self.room * TS_PACKET_SIZE - self.buffered.len();
             let take = ts.len().min(free);
             self.buffered.extend_from_slice(&ts[..take]);
             self.accepted.extend_from_slice(&ts[..take]);
@@ -810,7 +811,7 @@ mod tests {
     #[test]
     fn ci_mut_reaches_the_data_plane_device() {
         let mut d = descrambler_with(driver_with_sessions(), std::iter::empty());
-        let packet = [0u8; TS_PACKET_LEN];
+        let packet = [0u8; TS_PACKET_SIZE];
         d.ci_mut().write(&packet).unwrap();
         assert_eq!(d.ci().written_ts(), packet);
     }

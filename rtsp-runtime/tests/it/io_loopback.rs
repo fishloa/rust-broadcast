@@ -5,11 +5,11 @@
 //! [`AsyncRtspClient`]/[`AsyncRtspServer`] — no mocks, no in-memory pipes.
 #![cfg(feature = "tokio")]
 
+use broadcast_auth::Credentials;
 use rtsp_runtime::client::ClientEvent;
 use rtsp_runtime::server::ServerEvent;
 use rtsp_runtime::{
-    AsyncRtspClient, AsyncRtspServer, Credentials, SessionState, StatusCode, Transport,
-    TransportSpec,
+    AsyncRtspClient, AsyncRtspServer, SessionState, StatusCode, Transport, TransportSpec,
 };
 use tokio::net::{TcpListener, TcpStream};
 

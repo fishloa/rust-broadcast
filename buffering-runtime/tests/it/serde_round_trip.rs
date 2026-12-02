@@ -12,7 +12,8 @@ const fn dur(us: u64) -> Duration {
 }
 use core::time::Duration;
 
-use buffering_runtime::{Clock27, ControllerConfig, Event, Reason, StallMemorySnapshot};
+use broadcast_common::clock33::Clock27;
+use buffering_runtime::{ControllerConfig, Event, Reason, StallMemorySnapshot};
 
 #[test]
 fn config_and_snapshot_round_trip() {

@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use dvb_ci_runtime::dvb_ci::tpdu::tags;
+use dvb_ci::tpdu::tags;
 use dvb_ci_runtime::{Action, CiStack, Event, HostRequest, StackBounds, TransportBounds};
 
 fn show(label: &str, actions: &[Action]) {

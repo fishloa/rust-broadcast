@@ -22,7 +22,6 @@ mod dispatch;
 pub mod error;
 pub mod length;
 pub mod objects;
-pub mod reserved;
 pub mod resource;
 #[cfg(test)]
 mod roundtrip_property;

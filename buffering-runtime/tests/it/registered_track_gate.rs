@@ -15,9 +15,10 @@
 const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
+use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 use broadcast_common::clock33::{PCR_EXT_MODULUS, PCR_HZ};
-use buffering_runtime::{BufferController, Clock27, ControllerConfig, Event, PolicyConfig};
+use buffering_runtime::{BufferController, ControllerConfig, Event, PolicyConfig};
 use core::time::Duration;
 
 const AUDIO: u32 = 1;

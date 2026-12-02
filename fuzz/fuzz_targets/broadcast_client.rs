@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use url::Url;
 
-use broadcast_client::{
-    Action, BufferHint, ClientIdentity, Config, ConnId, Credentials, DashClockPolicy, Event,
-    Session, SourceKind, SrtEntropySeed, TrackId, TransportError,
-};
+use broadcast_auth::Credentials;
+use dash_runtime::client::config::DashClockPolicy;
+use transmux::TrackId;
+use buffering_runtime::Hint as BufferHint;
+use broadcast_client::{Action, ClientIdentity, Config, ConnId, Event, Session, SourceKind, SrtEntropySeed, TransportError};
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
 use libfuzzer_sys::fuzz_target;
@@ -705,7 +706,7 @@ fn config_from(header: &[u8]) -> Config {
     config.timeline_jump = match knob(header, 12, &[0u8, 1, 2, 3]) {
         0 => None,
         _ => Some(
-            broadcast_client::TimelineJumpConfig::new(
+            transmux::TimelineJumpConfig::new(
                 span_us(knob(header, 13, &JUMP_US)),
                 span_us(knob(header, 14, &JUMP_US)),
             ),

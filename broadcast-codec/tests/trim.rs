@@ -4,8 +4,9 @@ use std::num::NonZeroU32;
 
 use broadcast_codec::{
     AudioFrame, AudioParameters, AudioSamples, ChannelLayout, CodecId, CodecParameters,
-    PaddingError, SampleLayout, Timescale, TrimStage, VideoParameters,
+    PaddingError, SampleLayout, TrimStage, VideoParameters,
 };
+use broadcast_core::timescale::Timescale;
 
 /// The sample rate every frame uses.
 const RATE: u32 = 48_000;

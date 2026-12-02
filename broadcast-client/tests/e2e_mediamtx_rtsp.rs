@@ -21,7 +21,8 @@ use broadcast_core::stage;
 fn ts(us: u64) -> stage::Instant {
     stage::Instant::from_micros(us)
 }
-use broadcast_client::{Action, AvSync, BufferEvent, ConnId, Event, Session, Status};
+use broadcast_client::{Action, BufferEvent, ConnId, Event, Session, Status};
+use transmux::AvSync;
 use transmux::CodecConfig;
 
 #[path = "support/truth.rs"]
@@ -933,8 +934,8 @@ fn run_case(label: &str, reencode_video: Option<&[&str]>, expect_reorder: bool) 
 
 #[cfg(feature = "test-seams")]
 fn print_lead_series(label: &str, session: &Session) {
-    use broadcast_client::BufferInput;
-    use buffering_runtime::Clock27;
+    use broadcast_common::clock33::Clock27;
+    use buffering_runtime::input_log::Input as BufferInput;
     use std::collections::BTreeMap;
     let mut end: BTreeMap<u32, Clock27> = BTreeMap::new();
     let mut origin: Option<Clock27> = None;

@@ -1,8 +1,9 @@
 use crate::support;
 
-use broadcast_client::{Event, TrackId};
+use broadcast_client::Event;
 use support::ts_host::Host;
 use transmux::JoinDecision;
+use transmux::TrackId;
 
 const CHUNK: usize = 8192;
 

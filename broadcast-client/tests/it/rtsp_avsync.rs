@@ -2,13 +2,14 @@ use crate::support;
 
 use std::collections::BTreeMap;
 
-use broadcast_client::{AvSync, Event};
+use broadcast_client::Event;
 use std::path::PathBuf;
 use std::process::Command;
 use support::rtsp_host::{
     BASE_URL, Host, MediaFixture, Server, channel_of, interleaved, sender_report_at,
 };
 use support::truth::Truth;
+use transmux::AvSync;
 
 use transmux::CodecConfig;
 use transmux::rtp::RtpMediaKind;

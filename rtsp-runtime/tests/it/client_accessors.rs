@@ -3,7 +3,8 @@
 //! sent, and the capture conditions must never fire on an unsuccessful
 //! response.
 
-use rtsp_runtime::{ClientEvent, ClientSession, Credentials, Method, SessionState, StatusCode};
+use broadcast_auth::Credentials;
+use rtsp_runtime::{ClientEvent, ClientSession, Method, SessionState, StatusCode};
 use rtsp_runtime::{Transport, TransportSpec};
 
 const BASE: &str = "rtsp://h/s";

@@ -156,7 +156,7 @@ pub async fn bind_udp(
             reason: format!("udp bind {addr}: {e}"),
         })?;
     if let Some(requested) = wanted_recv {
-        match std_socket.recv_buffer_size() {
+        match dvb_stream::udp::recv_buffer_size(&std_socket) {
             Ok(actual) if actual < usize::try_from(requested.get()).unwrap_or(usize::MAX) => {
                 tracing::debug!(requested, actual, "SO_RCVBUF clamped by the kernel")
             }
@@ -168,7 +168,7 @@ pub async fn bind_udp(
             ),
         }
     }
-    UdpSocket::from_std(std_socket.into()).map_err(|e| MultimuxError::Connect {
+    UdpSocket::from_std(std_socket).map_err(|e| MultimuxError::Connect {
         reason: format!("udp async: {e}"),
     })
 }

@@ -487,7 +487,7 @@ fn smooth_fragment_transport_failure_is_fatal_after_max_static() {
 
 #[test]
 fn smooth_manifest_redirect_and_basic_auth_are_followed() {
-    use broadcast_client::Credentials;
+    use broadcast_auth::Credentials;
     let cfg = smooth_config();
     let mut h = Host::new("http://origin.test/Manifest", cfg.clone());
     // redirect then 401 then 200
@@ -1015,7 +1015,7 @@ fn a_fragment_is_aborted_only_after_the_inactivity_timeout_from_its_start() {
 
 #[test]
 fn a_401_without_credentials_asks_and_resumes_after_set_credentials() {
-    use broadcast_client::Credentials;
+    use broadcast_auth::Credentials;
 
     let mut h = Host::new(manifest_url(), smooth_config());
     h.route(
@@ -1053,7 +1053,7 @@ fn a_401_without_credentials_asks_and_resumes_after_set_credentials() {
 
 #[test]
 fn a_stale_digest_401_after_an_authenticated_request_is_replayed_once() {
-    use broadcast_client::Credentials;
+    use broadcast_auth::Credentials;
 
     let stale = "Digest realm=\"cam\", nonce=\"n2\", qop=\"auth\", stale=true";
     let mut h = Host::new(manifest_url(), smooth_config());

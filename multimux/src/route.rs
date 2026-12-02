@@ -257,7 +257,7 @@ impl HealthState {
 
 broadcast_core::impl_spec_display!(HealthState);
 
-pub use media_plane::segmenter::program::TsHlsIdrStatus;
+use media_plane::segmenter::program::TsHlsIdrStatus;
 
 /// The outcome of resolving one [`ProgramId`] against a route's
 /// [`RouteHandle::resolve_program`] registry.
@@ -309,9 +309,7 @@ pub(crate) enum ProgramResolution {
     NotFound,
 }
 
-/// Re-exported from `dash_runtime::server`: one closed segment's identity, as
-/// DASH/LL-DASH's `Representation` rendering needs it.
-pub use dash_runtime::server::DashWindowSegment;
+use dash_runtime::server::DashWindowSegment;
 /// Re-exported from `dash_runtime::server`: the identity of one DASH Period.
 pub(crate) use dash_runtime::server::PeriodAnchor;
 
