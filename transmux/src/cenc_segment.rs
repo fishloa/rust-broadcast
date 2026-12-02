@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use broadcast_core::ids::TrackId;
 use broadcast_core::{ParseWith, Serialize};
 use isobmff::BoxIter;
-use isobmff::init_segment::{MOOV, MovieBox, StblChild, protect_sample_entry};
+use isobmff::init_segment::{MOOV, MovieBox, SampleEntryVariant, StblChild, protect_sample_entry};
 
 /// Rewrite an already-built CMAF/fMP4 init segment (`ftyp` + `moov`) so the
 /// given track's sample entry becomes CENC-protected (issue #564 Task 3):
@@ -37,6 +37,41 @@ pub fn protect_init_segment(
     track_id: TrackId,
     protection: &TrackProtection,
     limits: &isobmff::Limits,
+) -> Result<Vec<u8>> {
+    wrap_track_entry(init_segment, track_id, limits, |original| {
+        Ok(protect_sample_entry(
+            original,
+            protection.scheme,
+            &protection.tenc,
+        )?)
+    })
+}
+
+/// State a protection this crate does not implement exactly as the source
+/// stated it: the track's `sample entry` is wrapped as `encv`/`enca` around the
+/// source's own `sinf` box, byte for byte
+/// ([`UnrecognisedProtection::sinf`](crate::ir::UnrecognisedProtection::sinf)),
+/// so a repackage without keys carries the protection through untouched. Same
+/// shape as [`protect_init_segment`].
+pub fn carry_unrecognised_protection(
+    init_segment: &[u8],
+    track_id: TrackId,
+    protection: &crate::ir::UnrecognisedProtection,
+    limits: &isobmff::Limits,
+) -> Result<Vec<u8>> {
+    wrap_track_entry(init_segment, track_id, limits, |original| {
+        Ok(isobmff::init_segment::protect_sample_entry_with_sinf(
+            original,
+            &protection.sinf,
+        )?)
+    })
+}
+
+fn wrap_track_entry(
+    init_segment: &[u8],
+    track_id: TrackId,
+    limits: &isobmff::Limits,
+    wrap: impl FnOnce(&SampleEntryVariant) -> Result<SampleEntryVariant>,
 ) -> Result<Vec<u8>> {
     let mut prefix_len = 0usize;
     let mut moov_len = None;
@@ -85,7 +120,7 @@ pub fn protect_init_segment(
                 expected: "stsd sample entry",
             })?
             .clone();
-        stsd.entries[0] = protect_sample_entry(&original, protection.scheme, &protection.tenc)?;
+        stsd.entries[0] = wrap(&original)?;
     }
 
     let mut new_moov = alloc::vec![0u8; moov.serialized_len()];

@@ -114,7 +114,7 @@ const FILE_READ_CHUNK: usize = 64 << 10;
 /// The program a standalone [`FileReader`] names in the session events it
 /// consumes itself — the caller-supplied [`Trunk`] carries the tracks and
 /// samples, so the id never reaches an output.
-const STANDALONE_PROGRAM: media_plane::ingress::ProgramId = media_plane::ingress::ProgramId(0);
+const STANDALONE_PROGRAM: media_plane::ingress::ProgramId = media_plane::ingress::ProgramId::new(0);
 
 use broadcast_core::stage;
 use broadcast_core::stage::Stage as _;

@@ -222,8 +222,8 @@ fn ts_to_cmaf_end_to_end() {
         profile_compatibility: sps[2],
         level_indication: sps[3],
         length_size_minus_one: 3,
-        sps: vec![isobmff::nalu_types::AvcSps(sps.clone())],
-        pps: vec![isobmff::nalu_types::AvcPps(pps.clone())],
+        sps: vec![isobmff::nalu_types::AvcSps::new(sps.clone())],
+        pps: vec![isobmff::nalu_types::AvcPps::new(pps.clone())],
         chroma_format: None,
         bit_depth_luma_minus8: None,
         bit_depth_chroma_minus8: None,
@@ -379,12 +379,12 @@ fn ts_to_cmaf_end_to_end() {
 
     // avcC config fidelity checks
     assert_eq!(
-        vid_avcc.sps[0].0.as_slice(),
+        vid_avcc.sps[0].get(),
         sps.as_slice(),
         "SPS must be byte-identical to the stream SPS"
     );
     assert_eq!(
-        vid_avcc.pps[0].0.as_slice(),
+        vid_avcc.pps[0].get(),
         pps.as_slice(),
         "PPS must be byte-identical to the stream PPS"
     );
@@ -447,12 +447,12 @@ fn ts_to_cmaf_end_to_end() {
         .expect("esds must have DecoderConfigDescriptor");
     assert_eq!(
         dc.object_type_indication,
-        ObjectTypeIndication(0x40),
+        ObjectTypeIndication::new(0x40),
         "OTI must be 0x40 (MPEG-4 Audio)"
     );
     assert_eq!(
         dc.stream_type,
-        StreamType(0x05),
+        StreamType::new(0x05),
         "stream_type must be 0x05 (AudioStream)"
     );
     let dsi = dc

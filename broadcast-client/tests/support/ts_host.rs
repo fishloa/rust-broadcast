@@ -102,7 +102,7 @@ impl Host {
     }
 
     pub fn tick(&mut self, pts_27mhz: Option<Clock27>) {
-        self.session.on_playback_position(ts(self.now), pts_27mhz);
+        self.session.on_playback_position(pts_27mhz, ts(self.now));
         self.settle();
     }
 

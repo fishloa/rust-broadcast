@@ -9,10 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `EmsgBox::is_update` and `is_repetition` with `EMSG_FLAG_UPDATE`/`EMSG_FLAG_REPETITION`: the sixth edition of ISO/IEC 23009-1 (5.10.3.3.4) gives `emsg` `flags` bits 0 and 1 meanings; the docs called the field mandated zero.
+- The DASH brands `miss`, `dums` and `cari` (ISO/IEC 23009-1:2026 Table 1); the DASH brand labels cite the 2026 edition.
+- `init_segment::protect_sample_entry_with_sinf` wraps a sample entry around a `sinf` box carried as given, for a protection scheme this crate does not implement (#4599).
+
+### Added
+
 - `edit_timeline`: `resolve_edit_list` and `resolve_movie_edits` turn a track's `elst` (ISO/IEC 14496-12:2026 §8.6.6) into one presentation shift in media ticks (leading empty edits, less the media time the first media edit starts at), measured across a movie's tracks so no track starts before the stored origin. What the shift cannot express is an `EditFinding` (convertible to a `Damage`), never a refusal (#4577).
 
 ### Breaking
 
+- `BoxType`, `ObjectTypeIndication`, `StreamType`, `AvcSps`, `AvcPps`, `AvcSpsExt`, `AvcNalUnit` and `HevcNalUnit` keep their field private: `BoxType::from_bytes` / `get()`, `ObjectTypeIndication::new` / `get()`, `StreamType::new` / `get()`, and for the NAL unit types `new(Vec<u8>)`, `get() -> &[u8]`, `into_inner()` and `From<Vec<u8>>` replace the tuple constructor and `.0`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `TrackId` and `ByteRange` are deleted: use `broadcast_core::ids::TrackId` and `broadcast_core::range::ByteRange` (`offset()`, `len()`, checked `end()`). A box whose declared range ends past the largest 64-bit offset is an `InvalidValue` error. Writing a PTL into a short buffer is `OutputBufferTooSmall`.
 - `plan::MovieShell` gained `media_lead` (the `mdat` bytes before the first chunk any track addresses, as a source range) and `plan::BoxPosition` gained `BeforeMoov` (a box between the progressive `mdat` and the `moov` of a movie with `mvex`, which the reader used to attach to the first fragment); a `MovieShell` literal needs the new field. `writer::Layout` gained `media_lead` with `Layout::with_media_lead(len)`, and `ProgressiveWriter::media_lead(bytes)` writes the slack back: a layout that reserves a lead and never writes it fails `finish` (#4526).

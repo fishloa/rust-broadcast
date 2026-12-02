@@ -314,7 +314,160 @@ impl From<&SampleProtection> for isobmff::writer::SampleAux {
     }
 }
 
+/// The NAL units of a sample a reader may interpret, from
+/// [`Sample::readable_nals`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadableNals<'a> {
+    /// Each NAL unit whose header byte is in the clear, cut to the leading run
+    /// of bytes that are.
+    pub nals: Vec<&'a [u8]>,
+    /// Every NAL unit's header was readable, so the list names every NAL
+    /// type the sample holds.
+    pub headers_known: bool,
+    /// Every byte of every NAL unit was readable.
+    pub complete: bool,
+}
+
+impl SampleProtection {
+    fn clear_ranges(&self, len: usize) -> Vec<core::ops::Range<usize>> {
+        let entries: Vec<(usize, usize)> = match &self.keyed_entry {
+            Some(keyed) => keyed
+                .subsamples
+                .iter()
+                .map(|s| {
+                    (
+                        usize::from(s.bytes_of_clear_data),
+                        usize::try_from(s.bytes_of_protected_data).unwrap_or(usize::MAX),
+                    )
+                })
+                .collect(),
+            None => self
+                .subsamples
+                .iter()
+                .map(|s| {
+                    (
+                        usize::from(s.bytes_of_clear_data),
+                        usize::try_from(s.bytes_of_protected_data).unwrap_or(usize::MAX),
+                    )
+                })
+                .collect(),
+        };
+        if self.keyed_entry.is_none()
+            && self
+                .key_group
+                .as_deref()
+                .is_some_and(|group| group.is_protected() == 0)
+        {
+            return alloc::vec![0..len];
+        }
+        let mut ranges: Vec<core::ops::Range<usize>> = Vec::new();
+        let mut position = 0usize;
+        for (clear, protected) in entries {
+            if position >= len {
+                break;
+            }
+            let end = position.saturating_add(clear).min(len);
+            if end > position {
+                match ranges.last_mut() {
+                    Some(last) if last.end == position => last.end = end,
+                    _ => ranges.push(position..end),
+                }
+            }
+            position = end.saturating_add(protected);
+        }
+        ranges
+    }
+}
+
 impl Sample {
+    /// The bytes of this sample a reader may interpret as coded syntax: all of
+    /// them for a clear sample, and for a protected one only the leading run
+    /// its subsample map leaves in the clear (nothing when the whole sample is
+    /// protected). Bytes the map marks protected are ciphertext, and a fact
+    /// parsed from them is not a fact.
+    #[must_use]
+    pub fn readable_prefix(&self) -> &[u8] {
+        let Some(protection) = self.protection.as_deref() else {
+            return &self.data;
+        };
+        match protection.clear_ranges(self.data.len()).first() {
+            Some(range) if range.start == 0 => &self.data[..range.end],
+            _ => &[],
+        }
+    }
+
+    /// The length-prefixed NAL units of this sample a reader may interpret
+    /// ([`Sample::readable_prefix`]'s rule per NAL unit), or `None` when the
+    /// first length prefix is not readable or the framing is malformed.
+    #[must_use]
+    pub fn readable_nals(&self, length_size: usize) -> Option<ReadableNals<'_>> {
+        let Some(protection) = self.protection.as_deref() else {
+            return broadcast_bitstream::annexb::iter_length_prefixed_nals_with(
+                &self.data,
+                length_size,
+            )
+            .ok()
+            .map(|nals| ReadableNals {
+                nals,
+                headers_known: true,
+                complete: true,
+            });
+        };
+        let len = self.data.len();
+        let ranges = protection.clear_ranges(len);
+        let run_end = |at: usize| ranges.iter().find(|r| r.contains(&at)).map(|r| r.end);
+        let mut readable = ReadableNals {
+            nals: Vec::new(),
+            headers_known: true,
+            complete: true,
+        };
+        let mut offset = 0usize;
+        while offset < len {
+            let prefix_end = offset.checked_add(length_size)?;
+            if run_end(offset).is_none_or(|end| end < prefix_end) {
+                return None;
+            }
+            let nal_len = self.data[offset..prefix_end]
+                .iter()
+                .fold(0usize, |acc, &b| (acc << u8::BITS) | usize::from(b));
+            let nal_end = prefix_end.checked_add(nal_len).filter(|&end| end <= len)?;
+            match run_end(prefix_end).filter(|_| prefix_end < nal_end) {
+                Some(end) => {
+                    let readable_end = end.min(nal_end);
+                    readable.complete &= readable_end == nal_end;
+                    readable.nals.push(&self.data[prefix_end..readable_end]);
+                }
+                None => {
+                    readable.headers_known = false;
+                    readable.complete = false;
+                }
+            }
+            offset = nal_end;
+        }
+        Some(readable)
+    }
+
+    /// Whether this sample opens a picture sequence an independent decoder can
+    /// start at: an IDR NAL unit where the NAL headers are readable, else the
+    /// container's own sync-sample statement ([`SampleFlags::is_sync`]), which
+    /// a protected sample keeps from the file's tables.
+    #[must_use]
+    pub fn opens_idr(&self, codec: broadcast_bitstream::nal::NalCodec, length_size: usize) -> bool {
+        match self.readable_nals(length_size) {
+            Some(readable)
+                if readable
+                    .nals
+                    .iter()
+                    .any(|nal| broadcast_bitstream::nal::is_idr_nal(codec, nal)) =>
+            {
+                true
+            }
+            Some(readable) if readable.headers_known => false,
+            None if self.protection.is_none() => false,
+            _ => self.flags.is_sync,
+        }
+    }
+
     /// Refuse a sample that names a `seig` key group, for a stage that cannot
     /// state a key per sample ([`Error::KeyRotationNotCarried`]).
     pub(crate) fn require_no_key_group(

@@ -245,7 +245,7 @@ async fn dynamic_file(
 /// `file` from a replaced program whose segments the DASH window still lists (see
 /// `ProgramServing::dash_window_segments`): its segments and init segment stay available while
 /// they are inside the advertised time-shift buffer (ISO/IEC 23009-1 §5.3.9.5.3,
-/// `private/specs-verified/dash/23009-1/05-3-9-5-segment-information-derivation.md`). Only what
+/// `private/specs-verified/dash/23009-1-2026/05-3-9-5-segment-information-derivation.md`). Only what
 /// such a program already holds is served; it is never waited on.
 async fn retained_resource(
     serving: &ProgramServing,
@@ -995,13 +995,19 @@ mod tests {
         let ev = timeline.push_scte35(&splice_bytes).unwrap();
         writer.publish_event(
             ev.clone(),
-            EventAnchor::Media(ev.at.unwrap_or(MediaTime(0))),
+            EventAnchor::Media(ev.at.unwrap_or(MediaTime::from_90khz_ticks(0))),
         );
 
         // Segment boundaries: segment 1 spans [0, 4_000_000), segment 2 from
         // 4_000_000 on. The event at pts 0 falls inside segment 1.
-        seg_writer.note_segment_start(media_plane::ids::SegmentSeq::new(1), MediaTime(0));
-        seg_writer.note_segment_start(media_plane::ids::SegmentSeq::new(2), MediaTime(4_000_000));
+        seg_writer.note_segment_start(
+            media_plane::ids::SegmentSeq::new(1),
+            MediaTime::from_90khz_ticks(0),
+        );
+        seg_writer.note_segment_start(
+            media_plane::ids::SegmentSeq::new(2),
+            MediaTime::from_90khz_ticks(4_000_000),
+        );
         trunk
     }
 
@@ -1118,10 +1124,19 @@ mod tests {
         a.id = None;
         let mut b = ev.clone();
         b.id = None;
-        writer.publish_event(a, EventAnchor::Media(MediaTime(0)));
-        writer.publish_event(b, EventAnchor::Media(MediaTime(1_000_000)));
-        seg_writer.note_segment_start(media_plane::ids::SegmentSeq::new(1), MediaTime(0));
-        seg_writer.note_segment_start(media_plane::ids::SegmentSeq::new(2), MediaTime(4_000_000));
+        writer.publish_event(a, EventAnchor::Media(MediaTime::from_90khz_ticks(0)));
+        writer.publish_event(
+            b,
+            EventAnchor::Media(MediaTime::from_90khz_ticks(1_000_000)),
+        );
+        seg_writer.note_segment_start(
+            media_plane::ids::SegmentSeq::new(1),
+            MediaTime::from_90khz_ticks(0),
+        );
+        seg_writer.note_segment_start(
+            media_plane::ids::SegmentSeq::new(2),
+            MediaTime::from_90khz_ticks(4_000_000),
+        );
 
         let styp: [u8; 12] = [0, 0, 0, 12, b's', b't', b'y', b'p', b'm', b's', b'd', b'h'];
         let mut seg_bytes = Vec::new();
@@ -1597,10 +1612,16 @@ mod tests {
         let ev = timeline.push_scte35(&splice_bytes).unwrap();
         writer.publish_event(
             ev.clone(),
-            EventAnchor::Media(ev.at.unwrap_or(MediaTime(0))),
+            EventAnchor::Media(ev.at.unwrap_or(MediaTime::from_90khz_ticks(0))),
         );
-        seg_writer.note_segment_start(media_plane::ids::SegmentSeq::new(1), MediaTime(0));
-        seg_writer.note_segment_start(media_plane::ids::SegmentSeq::new(2), MediaTime(4_000_000));
+        seg_writer.note_segment_start(
+            media_plane::ids::SegmentSeq::new(1),
+            MediaTime::from_90khz_ticks(0),
+        );
+        seg_writer.note_segment_start(
+            media_plane::ids::SegmentSeq::new(2),
+            MediaTime::from_90khz_ticks(4_000_000),
+        );
 
         let duration = std::time::Duration::from_secs(4);
         seg_writer

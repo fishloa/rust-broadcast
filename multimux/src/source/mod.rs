@@ -684,7 +684,7 @@ mod driver_progress_tests {
     }
 
     /// A session that queues `Established` at construction, then a single
-    /// `NewProgram { program: ProgramId(0), tracks: vec![] }` on its
+    /// `NewProgram { program: ProgramId::new(0), tracks: vec![] }` on its
     /// *second* `feed` call (not its first, which only drains `Established`)
     /// — enough to drive `report_driver_progress` through both of its jobs
     /// (health flip, then program publish) as two separate, observable
@@ -713,7 +713,7 @@ mod driver_progress_tests {
             self.feed_count += 1;
             if self.feed_count == 2 {
                 self.pending.push_back(SessionEvent::NewProgram {
-                    program: ProgramId(0),
+                    program: ProgramId::new(0),
                     tracks: Vec::new(),
                 });
             }
@@ -820,7 +820,9 @@ mod driver_progress_tests {
         driver.feed(&[], broadcast_core::stage::Instant::from_nanos(2)); // NewProgram(0)
         report_driver_progress(&mut driver, &route, &mut published);
 
-        let expected = driver.trunk(ProgramId(0)).expect("driver minted a Trunk");
+        let expected = driver
+            .trunk(ProgramId::new(0))
+            .expect("driver minted a Trunk");
         match route.resolve_program(crate::route::SPTS_PROGRAM_ID) {
             crate::route::ProgramResolution::Found(resolved) => {
                 assert_eq!(
@@ -905,14 +907,14 @@ mod driver_progress_tests {
                 self.feed_count += 1;
                 if self.feed_count == 2 {
                     self.pending.push_back(SessionEvent::NewProgram {
-                        program: ProgramId(0),
+                        program: ProgramId::new(0),
                         tracks: vec![media_plane::ts_session::test_support::track_spec(
                             TrackId::new(1),
                         )],
                     });
                 } else if self.feed_count == 3 {
                     self.pending.push_back(SessionEvent::TracksChanged {
-                        program: ProgramId(0),
+                        program: ProgramId::new(0),
                         tracks: Vec::new(),
                     });
                 }
@@ -962,24 +964,24 @@ mod driver_progress_tests {
         driver.feed(&[], broadcast_core::stage::Instant::from_nanos(2));
         report_driver_progress(&mut driver, &route, &mut published);
         segment::drive_program_segmenters(&driver, &route, &mut segmenters);
-        let specs = route.track_specs(ProgramId(0));
+        let specs = route.track_specs(ProgramId::new(0));
         assert_eq!(
             specs.len(),
             1,
             "track specs must reflect the announced track"
         );
 
-        assert!(route.has_active_tracks(ProgramId(0)));
+        assert!(route.has_active_tracks(ProgramId::new(0)));
 
         driver.feed(&[], broadcast_core::stage::Instant::from_nanos(3));
         report_driver_progress(&mut driver, &route, &mut published);
         segment::drive_program_segmenters(&driver, &route, &mut segmenters);
         assert!(
-            !route.has_active_tracks(ProgramId(0)),
+            !route.has_active_tracks(ProgramId::new(0)),
             "an empty TracksChanged leaves the route with no active tracks"
         );
         assert_eq!(
-            route.track_specs(ProgramId(0)).len(),
+            route.track_specs(ProgramId::new(0)).len(),
             1,
             "the specs describing the segments still in the window are unchanged"
         );

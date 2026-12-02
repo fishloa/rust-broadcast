@@ -68,7 +68,7 @@ mod tests {
         let bytes = [TAG, 5, b'e', b'n', b'g', (1 << 3) | 2, 0x10];
         let d = VbiTeletextDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 1);
-        assert_eq!(d.entries[0].language_code, LangCode(*b"eng"));
+        assert_eq!(d.entries[0].language_code, LangCode::new(*b"eng"));
         assert_eq!(d.entries[0].teletext_type, TeletextType::InitialPage);
         assert_eq!(d.entries[0].magazine_number, 2);
         assert_eq!(d.entries[0].page_number, 0x10);
@@ -93,7 +93,7 @@ mod tests {
         let d = VbiTeletextDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 2);
         assert_eq!(d.entries[1].teletext_type, TeletextType::SubtitlePage);
-        assert_eq!(d.entries[1].language_code, LangCode(*b"fra"));
+        assert_eq!(d.entries[1].language_code, LangCode::new(*b"fra"));
     }
 
     #[test]
@@ -132,7 +132,7 @@ mod tests {
     fn serialize_round_trip() {
         let d = VbiTeletextDescriptor {
             entries: vec![VbiTeletextEntry {
-                language_code: LangCode(*b"fra"),
+                language_code: LangCode::new(*b"fra"),
                 teletext_type: TeletextType::SubtitlePage,
                 magazine_number: 8 & 0x07,
                 page_number: 0x88,
@@ -149,7 +149,7 @@ mod tests {
         let d = VbiTeletextDescriptor {
             entries: vec![
                 VbiTeletextEntry {
-                    language_code: LangCode(*b"eng"),
+                    language_code: LangCode::new(*b"eng"),
                     teletext_type: TeletextType::Reserved(1),
                     magazine_number: 1,
                     page_number: 0,

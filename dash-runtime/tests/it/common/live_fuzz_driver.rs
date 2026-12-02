@@ -128,8 +128,8 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
             .saturating_add(skew);
         let read = unix.max(0);
         client.set_wall_clock(
-            Instant::from_micros(now_us),
             jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
+            Instant::from_micros(now_us),
         );
     };
     match host_mode {
@@ -167,7 +167,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
         let Some((mode, aux, jump)) = chunks.pop() else {
             break;
         };
-        let wake = client.next_wake();
+        let wake = client.next_deadline();
         let step = STEPS_US[usize::from(jump) % STEPS_US.len()];
         let previous = now_us;
         now_us = if jump.is_multiple_of(7) {
@@ -212,15 +212,15 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
                 }
                 match reply {
                     Answer::Body(b) => {
-                        if let Err(Error::Mpd(_)) = client.on_mpd_with(received, &b, &meta) {
+                        if let Err(Error::Mpd(_)) = client.on_mpd_with(&b, &meta, received) {
                             client.retry_mpd(received);
                         }
                     }
                     Answer::NotModified => {
-                        let _ = client.on_mpd_unchanged(received, &meta);
+                        let _ = client.on_mpd_unchanged(&meta, received);
                     }
                     Answer::Fail(f) => {
-                        client.on_mpd_failure(received, f);
+                        client.on_mpd_failure(f, received);
                         client.retry_mpd(received);
                     }
                 }
@@ -229,7 +229,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
                 let reply = answer(None, mode, aux, &mut tail_data, None);
                 match reply {
                     Answer::Fail(f) => {
-                        let _ = client.on_utc_failure(received, id, f);
+                        let _ = client.on_utc_failure(id, f, received);
                     }
                     _ => {
                         let body =
@@ -240,7 +240,7 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
                         {
                             resp = resp.with_date(date);
                         }
-                        let _ = client.on_utc_response(received, id, &resp);
+                        let _ = client.on_utc_response(id, &resp, received);
                     }
                 }
             }
@@ -252,8 +252,8 @@ pub fn run(data: &[u8], load: &dyn Fn(&str) -> Vec<u8>) -> bool {
                 );
                 match answer(real, mode, aux, &mut tail_data, None) {
                     Answer::Fail(f) => {
-                        if let Ok(FailureClass::Retry { .. }) = client.on_failure(received, id, f) {
-                            client.retry(received, id);
+                        if let Ok(FailureClass::Retry { .. }) = client.on_failure(id, f, received) {
+                            client.retry(id, received);
                         }
                     }
                     Answer::Body(b) => deliver_resource(&mut client, received, id, &b),

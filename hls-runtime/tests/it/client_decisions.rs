@@ -169,7 +169,7 @@ fn a_reload_updates_a_failed_inits_re_signed_url() {
         "the first init URL is fetched: {:?}",
         fetch_urls(&actions)
     );
-    client.on_error(Some(ResourceId::Init));
+    client.on_abandoned(Some(ResourceId::Init));
 
     client
         .on_playlist(map_playlist("i.mp4?t=2", &["s0.ts", "s1.ts"]).as_bytes())

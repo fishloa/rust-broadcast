@@ -1,10 +1,10 @@
 //! The sans-IO DASH client for static (VOD) presentations
 //! (`docs/dash-runtime/DESIGN.md` sections 1, 5 and 7).
 //!
-//! **Spec:** ISO/IEC 23009-1:2022 5.3.2 (Periods, continuity 5.3.2.4), 5.3.9
+//! **Spec:** ISO/IEC 23009-1:2026 5.3.2 (Periods, continuity 5.3.2.4), 5.3.9
 //! (segment addressing, `sidx` 5.3.9.5.4), 5.6 (BaseURL), Annex A.9 (playback
 //! across Periods); ISO/IEC 14496-12:2026 8.8.4 / 8.14.3 (`moof`/`mdat`, `sidx`).
-//! Verbatim text: `private/specs-verified/dash/23009-1/`.
+//! Verbatim text: `private/specs-verified/dash/23009-1-2026/`.
 //!
 //! [`DashClient`] is the `hls_runtime::client::HlsClient` analogue. The caller
 //! drains [`Action`]s, performs the I/O, feeds the answers back and drains
@@ -20,7 +20,7 @@
 //!   ([`DashClient::set_wall_clock`], `UTCTiming` through
 //!   [`Action::FetchUtcTiming`], or the response `Date` in [`ResponseMeta`]),
 //!   gates every request on the segment's availability, refreshes the MPD
-//!   and reports [`Output::ClockSynced`]; see `next_wake` for timers.
+//!   and reports [`Output::ClockSynced`]; see `next_deadline` for timers.
 //! * fMP4/CMAF segments only; encrypted, MPEG-2 TS, WebM, subtitle and
 //!   trick-mode sets are reported as [`Output::TrackDropped`], never
 //!   misplayed.

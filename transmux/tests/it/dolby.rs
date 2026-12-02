@@ -70,14 +70,14 @@ fn find_child_box_body<'a>(data: &'a [u8], child_tag: &[u8; 4]) -> Option<&'a [u
             Err(_) => continue,
         };
         // If this is an audio sample entry, skip fixed prefix and iterate config boxes.
-        if AUDIO_FOURCCS.contains(&bx.header.box_type.0) {
+        if AUDIO_FOURCCS.contains(&bx.header.box_type.get()) {
             let config_region = &bx.body[AUDIO_ENTRY_FIXED.min(bx.body.len())..];
             for ch in BoxIter::new(config_region) {
                 let cb_bx = match ch {
                     Ok(v) => v,
                     Err(_) => continue,
                 };
-                if &cb_bx.header.box_type.0 == child_tag {
+                if &cb_bx.header.box_type.get() == child_tag {
                     return Some(cb_bx.body);
                 }
             }

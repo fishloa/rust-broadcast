@@ -36,11 +36,11 @@ fn parses_real_structure_not_just_without_error() {
     assert_eq!(cues[0].text, "This blade has a dark past.");
     assert_eq!(
         cues[0].start,
-        timed_metadata::MediaTime(90_000 * 107 + 90 * 250)
+        timed_metadata::MediaTime::from_90khz_ticks(90_000 * 107 + 90 * 250)
     ); // 00:01:47.250
     assert_eq!(
         cues[0].end,
-        timed_metadata::MediaTime(90_000 * 110 + 90 * 500)
+        timed_metadata::MediaTime::from_90khz_ticks(90_000 * 110 + 90 * 500)
     ); // 00:01:50.500
 
     // Cue 3 is a genuine multi-line payload (the exact case

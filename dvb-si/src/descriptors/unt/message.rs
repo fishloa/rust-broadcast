@@ -54,7 +54,7 @@ impl<'a> Parse<'a> for MessageDescriptor<'a> {
         Ok(Self {
             descriptor_number: f[0] >> NUMBER_SHIFT,
             last_descriptor_number: f[0] & NIBBLE_MASK,
-            language_code: LangCode(
+            language_code: LangCode::new(
                 f[LANGUAGE_CODE_OFFSET..LANGUAGE_CODE_OFFSET + LANG_CODE_LEN]
                     .try_into()
                     .unwrap_or_default(),
@@ -84,7 +84,7 @@ impl Serialize for MessageDescriptor<'_> {
         )?;
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         buf[HEADER_LEN] = (number << NUMBER_SHIFT) | last;
-        buf[3..6].copy_from_slice(&self.language_code.0);
+        buf[3..6].copy_from_slice(&self.language_code.get());
         buf[6..len].copy_from_slice(self.text.raw());
         Ok(len)
     }
@@ -108,7 +108,7 @@ mod tests {
         let d = MessageDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.descriptor_number, 0);
         assert_eq!(d.last_descriptor_number, 1);
-        assert_eq!(d.language_code, LangCode(*b"fre"));
+        assert_eq!(d.language_code, LangCode::new(*b"fre"));
         assert_eq!(d.text.raw(), b"Mise a jour");
         let mut out = vec![0u8; d.serialized_len()];
         d.serialize_into(&mut out).unwrap();
@@ -128,7 +128,7 @@ mod tests {
         let d = MessageDescriptor {
             descriptor_number: 16,
             last_descriptor_number: 0,
-            language_code: LangCode(*b"eng"),
+            language_code: LangCode::new(*b"eng"),
             text: DvbText::new(b""),
         };
         assert!(matches!(

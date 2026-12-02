@@ -313,8 +313,8 @@ mod tests {
             profile_compatibility: 0,
             level_indication: 30,
             length_size_minus_one: 3,
-            sps: vec![AvcSps(vec![0x67, 66, 0, 30, 0x00])],
-            pps: vec![AvcPps(vec![0x68, 0xCE, 0x3C, 0x80])],
+            sps: vec![AvcSps::new(vec![0x67, 66, 0, 30, 0x00])],
+            pps: vec![AvcPps::new(vec![0x68, 0xCE, 0x3C, 0x80])],
             chroma_format: None,
             bit_depth_luma_minus8: None,
             bit_depth_chroma_minus8: None,
@@ -524,7 +524,7 @@ mod tests {
         let trunk = route_handle.await_first_trunk().await;
         let specs = tokio::time::timeout(Duration::from_secs(10), async {
             loop {
-                let specs = route_handle.track_specs(ProgramId(0));
+                let specs = route_handle.track_specs(ProgramId::new(0));
                 if !specs.is_empty() {
                     return specs;
                 }

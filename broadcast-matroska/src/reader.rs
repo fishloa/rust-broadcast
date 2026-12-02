@@ -214,9 +214,18 @@ pub struct TrackInfo {
     pixel_height: Option<u64>,
     channels: Option<u64>,
     sampling_frequency: Option<f64>,
+    content_encrypted: bool,
 }
 
 impl TrackInfo {
+    /// Whether the track's `ContentEncodings` hold a `ContentEncryption`
+    /// (RFC 9559 §5.1.4.1.31): its frames are ciphertext until the reader's
+    /// caller removes that encryption, and nothing in this reader does.
+    #[must_use]
+    pub const fn is_content_encrypted(&self) -> bool {
+        self.content_encrypted
+    }
+
     /// The 1-based `TrackNumber` that Blocks name.
     #[must_use]
     pub const fn track_number(&self) -> u64 {
@@ -1802,6 +1811,11 @@ impl Reader {
                 pixel_height: video.and_then(crate::matroska::Video::pixel_height),
                 channels: audio.and_then(crate::matroska::Audio::channels),
                 sampling_frequency: audio.and_then(crate::matroska::Audio::sampling_frequency),
+                content_encrypted: entry.content_encodings().is_some_and(|encodings| {
+                    encodings
+                        .encodings()
+                        .any(|encoding| encoding.encryption().is_some())
+                }),
             });
         }
         self.tracks_element = Some(ByteRange::new(offset, end_of(body)?.saturating_sub(offset)));

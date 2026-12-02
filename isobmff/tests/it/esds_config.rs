@@ -63,12 +63,12 @@ fn esds_real_fixture_round_trip() {
         .expect("should have DecoderConfigDescriptor");
     assert_eq!(
         dc.object_type_indication,
-        ObjectTypeIndication(0x40),
+        ObjectTypeIndication::new(0x40),
         "OTI should be 0x40 (AAC)"
     );
     assert_eq!(
         dc.stream_type,
-        StreamType(0x05),
+        StreamType::new(0x05),
         "streamType should be 5 (AudioStream)"
     );
     assert!(!dc.up_stream, "upStream should be false");
@@ -129,7 +129,7 @@ fn esds_oti_mutation_changes_bytes() {
         .decoder_config
         .as_mut()
         .expect("should have DecoderConfigDescriptor");
-    dc.object_type_indication = ObjectTypeIndication(0x21); // AVC
+    dc.object_type_indication = ObjectTypeIndication::new(0x21); // AVC
 
     let mutated = esds.try_to_bytes().unwrap();
     assert_ne!(

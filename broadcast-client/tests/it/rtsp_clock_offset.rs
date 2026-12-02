@@ -69,13 +69,13 @@ fn start_time(fixture: &MediaFixture, video_offset: u32, audio_offset: u32) -> O
         host.now += FRAME_STEP_US;
         let conn = host.conn.expect("conn");
         host.session.on_data(conn, &frame, ts(host.now));
-        host.session.on_playback_position(ts(host.now), None);
+        host.session.on_playback_position(None, ts(host.now));
         host.drain();
         note(&mut host);
     }
     for _ in 0..IDLE_STEPS {
         host.now += FRAME_STEP_US;
-        host.session.on_playback_position(ts(host.now), None);
+        host.session.on_playback_position(None, ts(host.now));
         host.drain();
         note(&mut host);
     }

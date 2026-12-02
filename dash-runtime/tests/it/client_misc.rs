@@ -334,7 +334,7 @@ fn the_pin_follows_the_base_set_after_a_redirect() {
     let Some(Action::FetchMpd { .. }) = client.poll(now(0)) else {
         panic!("mpd")
     };
-    client.on_mpd(now(0), base_text().as_bytes()).unwrap();
+    client.on_mpd(base_text().as_bytes(), now(0)).unwrap();
     let urls: Vec<String> = std::iter::from_fn(|| client.poll(now(0)))
         .map(|a| a.url().to_string())
         .collect();
@@ -565,7 +565,7 @@ fn switching_to_an_unknown_variant_or_before_the_start_is_an_error() {
     let Some(Action::FetchMpd { .. }) = c.poll(now(0)) else {
         panic!()
     };
-    c.on_mpd(now(0), base_text().as_bytes()).unwrap();
+    c.on_mpd(base_text().as_bytes(), now(0)).unwrap();
     assert_eq!(c.select_representation(0), Err(Error::NotSwitchable));
 }
 
@@ -578,7 +578,7 @@ fn protocol_misuse_is_a_typed_error_and_changes_nothing() {
         test_harness::dash::pull_limits(),
     ));
     let mpd = base_text();
-    assert_eq!(c.on_mpd(now(0), mpd.as_bytes()), Err(Error::MpdNotAwaited));
+    assert_eq!(c.on_mpd(mpd.as_bytes(), now(0)), Err(Error::MpdNotAwaited));
     let Some(Action::FetchMpd { url, .. }) = c.poll(now(0)) else {
         panic!()
     };
@@ -587,8 +587,8 @@ fn protocol_misuse_is_a_typed_error_and_changes_nothing() {
         c.poll(now(0)).is_none(),
         "the MPD is requested once until retried"
     );
-    c.on_mpd(now(0), mpd.as_bytes()).unwrap();
-    assert_eq!(c.on_mpd(now(0), mpd.as_bytes()), Err(Error::MpdNotAwaited));
+    c.on_mpd(mpd.as_bytes(), now(0)).unwrap();
+    assert_eq!(c.on_mpd(mpd.as_bytes(), now(0)), Err(Error::MpdNotAwaited));
     let init = loop {
         match c.poll(now(0)) {
             Some(Action::FetchInit { id, .. }) => break id,
@@ -601,17 +601,17 @@ fn protocol_misuse_is_a_typed_error_and_changes_nothing() {
         number: 999,
     };
     assert_eq!(
-        c.on_segment(now(0), seg, b"x"),
+        c.on_segment(seg, b"x", now(0)),
         Err(Error::unrequested_resource(seg))
     );
     let data = test_fixtures::read("dash/timeline-ffmpeg-quirk/init-stream0.m4s");
-    c.on_init(now(0), init, &data).unwrap();
+    c.on_init(init, &data, now(0)).unwrap();
     assert_eq!(
-        c.on_init(now(0), init, &data),
+        c.on_init(init, &data, now(0)),
         Err(Error::duplicate_resource(init))
     );
-    assert!(!c.retry(now(0), init));
-    assert!(!c.skip(now(0), init));
+    assert!(!c.retry(init, now(0)));
+    assert!(!c.skip(init, now(0)));
 }
 
 #[test]
@@ -625,21 +625,21 @@ fn after_a_fatal_everything_is_ignored() {
         cfg,
     ));
     let _ = c.poll(now(0));
-    c.on_mpd(now(0), base_text().as_bytes()).unwrap();
+    c.on_mpd(base_text().as_bytes(), now(0)).unwrap();
     let Some(Action::FetchInit { id, .. }) = c.poll(now(0)) else {
         panic!()
     };
     let class = c
-        .on_failure(now(0), id, broadcast_net::failures::Failure::Transport)
+        .on_failure(id, broadcast_net::failures::Failure::Transport, now(0))
         .unwrap();
     assert_eq!(class, dash_runtime::client::FailureClass::GiveUp);
     assert!(c.poll(now(0)).is_none());
-    assert_eq!(c.on_init(now(0), id, b"x"), Err(Error::Stopped));
+    assert_eq!(c.on_init(id, b"x", now(0)), Err(Error::Stopped));
     assert_eq!(
-        c.on_failure(now(0), id, broadcast_net::failures::Failure::Transport),
+        c.on_failure(id, broadcast_net::failures::Failure::Transport, now(0)),
         Err(Error::Stopped)
     );
-    assert!(!c.retry(now(0), id));
+    assert!(!c.retry(id, now(0)));
 }
 
 #[test]
@@ -654,7 +654,7 @@ fn accessors_report_the_presentation() {
     assert_eq!(c.is_static(), None);
     assert_eq!(c.max_segment_duration_secs(), None);
     let _ = c.poll(now(0));
-    c.on_mpd(now(0), base_text().as_bytes()).unwrap();
+    c.on_mpd(base_text().as_bytes(), now(0)).unwrap();
     assert_eq!(c.is_static(), Some(true));
     assert_eq!(c.max_segment_duration_secs(), Some(1));
     assert!(!c.presentation_ended());
@@ -774,12 +774,12 @@ fn a_retried_resource_is_requested_before_anything_queued_behind_it() {
         test_harness::dash::pull_limits(),
     ));
     let _ = c.poll(now(0));
-    c.on_mpd(now(0), base_text().as_bytes()).unwrap();
+    c.on_mpd(base_text().as_bytes(), now(0)).unwrap();
     let Some(Action::FetchInit { id: first, .. }) = c.poll(now(0)) else {
         panic!("first init")
     };
-    c.on_failure(now(0), first, Failure::Status(503)).unwrap();
-    assert!(c.retry(now(0), first));
+    c.on_failure(first, Failure::Status(503), now(0)).unwrap();
+    assert!(c.retry(first, now(0)));
     let Some(Action::FetchInit { id, .. }) = c.poll(now(0)) else {
         panic!("init again")
     };

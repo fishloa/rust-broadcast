@@ -58,14 +58,28 @@ const RANDOM_OFFSET: usize = 2 * FIELD_LEN;
 /// C0 (client→server) or S0 (server→client): the 1-byte RTMP version
 /// (§5.2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Version(pub u8);
+pub struct Version(u8);
+
+impl Version {
+    /// The version byte `value`.
+    #[must_use]
+    pub const fn new(value: u8) -> Self {
+        Self(value)
+    }
+
+    /// The wrapped value.
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
 
 impl<'a> Parse<'a> for Version {
     type Error = RtmpError;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         need_in(bytes, VERSION_LEN, "C0/S0 version")?;
-        Ok(Version(bytes[0]))
+        Ok(Version::new(bytes[0]))
     }
 }
 
@@ -318,7 +332,7 @@ impl Handshake {
                 }
                 let c1 = HandshakePacket::parse(&input[VERSION_LEN..need])?;
 
-                let s0 = Version(RTMP_VERSION);
+                let s0 = Version::new(RTMP_VERSION);
                 let s1 = HandshakePacket {
                     time: self.local_time,
                     zero: 0,
@@ -368,7 +382,7 @@ mod tests {
 
     #[test]
     fn version_round_trip_build_serialize_parse() {
-        let v = Version(RTMP_VERSION);
+        let v = Version::new(RTMP_VERSION);
         let mut buf = [0u8; VERSION_LEN];
         let n = v.serialize_into(&mut buf).unwrap();
         assert_eq!(n, VERSION_LEN);
@@ -388,7 +402,7 @@ mod tests {
     #[test]
     fn version_to_bytes_matches_the_serializer() {
         for byte in [RTMP_VERSION, 0, 0xFF] {
-            let v = Version(byte);
+            let v = Version::new(byte);
             let mut buf = [0u8; VERSION_LEN];
             v.serialize_into(&mut buf).unwrap();
             assert_eq!(v.to_bytes(), buf);
@@ -677,7 +691,7 @@ mod tests {
     /// wire lengths §5.2.2 (`1`) and §5.2.3/§5.2.4 (`1536`).
     #[test]
     fn serialized_len_sizes_exactly_what_serialize_into_writes() {
-        let version = Version(RTMP_VERSION);
+        let version = Version::new(RTMP_VERSION);
         assert_eq!(version.serialized_len(), 1);
         let mut buf = vec![0u8; version.serialized_len()];
         assert_eq!(version.serialize_into(&mut buf).unwrap(), 1);

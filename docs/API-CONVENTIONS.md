@@ -8,6 +8,7 @@ Binding for every public API in the workspace. New code follows them; a lane tha
 - Monotonic "now" in sans-IO engines: `broadcast_core::stage::Instant` (nanoseconds; every constructor and accessor names its unit), passed by the caller; engines never read a clock. An engine that keeps its own microsecond clock rounds a deadline up to the whole microsecond, so a timer never fires before it.
 - Spans and timeouts: `std::time::Duration`; all timeouts through `broadcast_net::timeouts::Timeouts`. No `*_ms`/`*_us` integers in public signatures or config.
 - Deadlines are `Instant::checked_add(Duration)`; `None` means the timer never fires; never `saturating_add` a deadline (`saturating_*` only clamps a "now" reading).
+- A sans-IO engine's clock argument is a `broadcast_core::stage::Instant` (never a `now_us`/`now_ms` integer, never a `Duration` since an origin; `buffering-runtime` is the one exception, its readings are `Duration`s because its plain-data surface mirrors a C ABI). An engine that keeps a microsecond clock inside converts at its public boundary (`Instant::as_micros` in, `Instant::from_micros` out). Wire-unit fields that mirror a specification (an SRT ACK's RTT in microseconds, a Smooth `d` in timescale ticks) keep the specification's unit.
 - Media time: a timestamp travels with its timescale; zero timescale is an error. 33-bit PTS/DTS and 27 MHz PCR arithmetic only via `broadcast_common::clock33`; any other counter wrap (16-bit RTP sequence numbers, 32-bit RTP/FLV timestamps) only via `broadcast_common::modular`.
 
 ## Types
@@ -16,6 +17,21 @@ Binding for every public API in the workspace. New code follows them; a lane tha
 - Byte ranges: an absolute range of the input is `broadcast_core::range::ByteRange` (its end is checked); an HTTP byte span is one `ByteSpan`; never `(u64, u64)`.
 - URLs as `url::Url`; HTTP method/headers as `http` types.
 - Units of one quantity are the same across crates.
+
+## Engine verbs
+
+One name per job across `hls-runtime`, `dash-runtime`, `smooth-runtime`, `rtsp-runtime`, `rtmp-runtime`, `srt-runtime`, `webrtc-runtime` and `broadcast-client`, as `Stage` names them:
+
+- Deadline query: `next_deadline(&self) -> Option<Instant>` (`None`: nothing is waiting). Deadline input: `on_deadline(now)`. Not `next_wake`, `poll_timeout`, `handle_timeout`, `next_timeout` or a `_us` integer. `hls-runtime`'s `next_wait` is the queued wait as a `Duration`, a different job, and stays.
+- Event inputs take the clock **last**: `on_data(conn, bytes, now)`, `on_mpd(bytes, now)`, `on_failure(id, failure, now)`, `select_variant(index, now)`. The clock is never the first argument of an input. A query (`utc_at(now)`, `poll(now)`) has one argument and is unaffected.
+- Failure input: `on_failure` for the engine's main fetch; `on_<kind>_failure` where a kind has its own bookkeeping or verdict (`on_mpd_failure`, `on_utc_failure`, `on_key_failure`). `on_abandoned` ends a fetch's bookkeeping without counting a failure; `on_closed` / `on_eof` report a transport ending.
+- Output drain: one item at a time is `poll` (an action for the host to perform), `next_output` (a media or manifest output) or `next_event` (a status event); a whole queue at once is `take_*` (`take_sent`, `take_damage`). `poll_event` stays the name of `transmux`'s demux stages, which are `Stage`s.
+
+One type per concept:
+
+- A byte range of the input is `broadcast_core::range::ByteRange`; an HTTP byte span is `broadcast_net::range::ByteSpan` (non-empty, `Range:` header form). `broadcast_hls::ByteRange` (`<n>[@<o>]`, the offset optional) and `broadcast_dash::ByteRange` (`first-last`, open-ended allowed) are manifest grammars the two types above cannot hold; they convert at the parser edge through `broadcast_net::span_conv` and are never used by an engine.
+- `media_plane::ingress::SessionId` is a numeric ingest session; `rtsp_runtime::SessionId` is the RTSP `Session` protocol token. They are different concepts and are not merged; no consumer imports both unqualified.
+- A newtype over a wire number or byte string keeps its field private and has `new` (or the type's existing named constructor) and `get`; key material (`dvb_csa::ControlWord`) has a constructor and no accessor and prints no bytes in `Debug`.
 
 ## Wire formats
 

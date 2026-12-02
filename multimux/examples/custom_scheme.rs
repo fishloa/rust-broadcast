@@ -147,7 +147,7 @@ impl Stage for DemoSession {
         if !self.sent {
             self.sent = true;
             self.pending.push_back(SessionEvent::NewProgram {
-                program: ProgramId(0),
+                program: ProgramId::new(0),
                 tracks: vec![track_spec()],
             });
             for i in 0..FRAME_COUNT {
@@ -162,7 +162,7 @@ impl Stage for DemoSession {
                 )
                 .expect("valid timing");
                 self.pending.push_back(SessionEvent::Sample {
-                    program: ProgramId(0),
+                    program: ProgramId::new(0),
                     track_id: TrackId::new(1),
                     retention: RetentionClass::Timed,
                     sample,
@@ -354,8 +354,8 @@ async fn main() {
     // timing claim.
     let landed = tokio::time::timeout(Duration::from_secs(60), async {
         loop {
-            if store.init_bytes(ProgramId(0)).is_some()
-                && !store.window_segments(ProgramId(0)).is_empty()
+            if store.init_bytes(ProgramId::new(0)).is_some()
+                && !store.window_segments(ProgramId::new(0)).is_empty()
             {
                 break;
             }

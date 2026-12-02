@@ -445,10 +445,10 @@ fn player(session: &mut Session, now: u64, chunk: &[u8]) {
                 _ => u64::from(byte(4)) * POSITION_UNIT,
             };
             if let Ok(position) = Clock27::from_27mhz(ticks) {
-                session.on_playback_position(at, Some(position));
+                session.on_playback_position(Some(position), at);
             }
         }
-        1 => session.on_playback_position(at, None),
+        1 => session.on_playback_position(None, at),
         2 => {
             let ids: Vec<TrackId> = RENDERED_IDS
                 .iter()
@@ -456,10 +456,10 @@ fn player(session: &mut Session, now: u64, chunk: &[u8]) {
                 .filter(|(n, _)| byte(3) >> (n % 8) & 1 == 1)
                 .map(|(_, id)| TrackId::new(*id))
                 .collect();
-            session.set_rendered_tracks(at, &ids);
+            session.set_rendered_tracks(&ids, at);
         }
         3 => session.rejoin(at),
-        _ => session.hint(at, PLAYER_HINTS[usize::from(byte(3)) % PLAYER_HINTS.len()]),
+        _ => session.hint(PLAYER_HINTS[usize::from(byte(3)) % PLAYER_HINTS.len()], at),
     }
 }
 
@@ -467,7 +467,7 @@ fn storm(session: &mut Session, watch: &mut Watch, now: u64, chunk: &[u8]) {
     let byte = |i: usize| usize::from(chunk.get(i).copied().unwrap_or(0));
     if byte(3) % 3 != 0 {
         let _ =
-            session.set_credentials(Instant::from_micros(now), Credentials::new("user", "pass"));
+            session.set_credentials(Credentials::new("user", "pass"), Instant::from_micros(now));
     }
     let first = STORM_FIRST_STATUSES[byte(1) % STORM_FIRST_STATUSES.len()];
     let then = STORM_THEN_STATUSES[byte(4) % STORM_THEN_STATUSES.len()];
@@ -747,10 +747,7 @@ fn wall_clock(session: &mut Session, now: u64, chunk: &[u8]) {
     };
     let unix = WALL_UNIX_US[byte(4) % WALL_UNIX_US.len()];
     let read = i64::try_from(unix).unwrap_or(i64::MAX);
-    session.set_wall_clock(
-        Instant::from_micros(mono),
-        jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
-    );
+    session.set_wall_clock(jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH), Instant::from_micros(mono),);
 }
 
 fn split_header(data: &[u8]) -> (&[u8], &[u8]) {
@@ -797,7 +794,7 @@ fn drive(url: &str, data: &[u8]) {
                 } else {
                     Credentials::new("user", "pass")
                 };
-                let _ = session.set_credentials(Instant::from_micros(now), creds);
+                let _ = session.set_credentials(creds, Instant::from_micros(now));
             }
             4 => session.reconnect(Instant::from_micros(now)),
             5 => {
@@ -846,20 +843,17 @@ fn drive(url: &str, data: &[u8]) {
                 }
             }
             7 => {
-                let _ = session.select_variant(Instant::from_micros(now), second);
+                let _ = session.select_variant(second, Instant::from_micros(now));
             }
             8 => serve(&mut session, &mut watch, now, true, chunk),
             10 => player(&mut session, now, chunk),
             11 => storm(&mut session, &mut watch, now, chunk),
             _ => {
-                let _ = session.select_audio_rendition(
-                    Instant::from_micros(now),
-                    chunk
+                let _ = session.select_audio_rendition(chunk
                         .get(1)
                         .copied()
                         .filter(|b| b % 4 != 0)
-                        .map(|b| usize::from(b % 4)),
-                );
+                        .map(|b| usize::from(b % 4)), Instant::from_micros(now),);
             }
         }
         if pick == u8::MAX {
@@ -995,7 +989,7 @@ fn drive_rtsp(url: &str, data: &[u8]) {
             }
             5 => {
                 let _ =
-                    session.set_credentials(Instant::from_micros(now), Credentials::new("u", "p"));
+                    session.set_credentials(Credentials::new("u", "p"), Instant::from_micros(now));
             }
             6 => session.reconnect(Instant::from_micros(now)),
             7 => now = now.saturating_add(TIMER_JUMP_US),

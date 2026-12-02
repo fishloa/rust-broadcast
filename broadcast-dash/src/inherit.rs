@@ -4,7 +4,7 @@
 //! three levels; an element inherits the attributes and children of the same
 //! element above it, and the lower level wins attribute by attribute.
 //! `@duration` and `SegmentTimeline` are exclusive (5.3.9.2.1,
-//! `private/specs-verified/dash/23009-1/05-3-9-segment-information.md`) in the
+//! `private/specs-verified/dash/23009-1-2026/05-3-9-segment-information.md`) in the
 //! Representation's *effective* Segment information, so a child timeline and a
 //! parent `@duration` conflict exactly as two attributes on one level do. A
 //! SegmentTemplate and a SegmentList may not both appear along one chain.
@@ -37,7 +37,7 @@ pub enum InheritError {
     TemplateAndList,
     /// `@duration` and `SegmentTimeline` in one Representation's effective
     /// Segment information, on one level or across inherited levels
-    /// (5.3.9.2.1, `private/specs-verified/dash/23009-1/05-3-9-segment-information.md`).
+    /// (5.3.9.2.1, `private/specs-verified/dash/23009-1-2026/05-3-9-segment-information.md`).
     #[error("both @duration and SegmentTimeline are present (on one level or across inheritance)")]
     DurationAndTimeline,
 }
@@ -46,7 +46,7 @@ pub enum InheritError {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ResolvedMulti {
-    /// Merged Table 16 fields (raw, defaults not applied).
+    /// Merged Table 18 fields (raw, defaults not applied).
     pub base: BaseInfo,
     /// `@timescale`, default 1.
     pub timescale: Timescale,
@@ -58,6 +58,8 @@ pub struct ResolvedMulti {
     pub start_number: u64,
     /// `@endNumber`.
     pub end_number: Option<u64>,
+    /// `@k`: above 1 the Representation uses Segment Sequences (5.3.9.7).
+    pub k: Option<u64>,
     /// The effective `SegmentTimeline`.
     pub timeline: Option<SegmentTimeline>,
 }
@@ -170,6 +172,9 @@ fn merge_multi(parent: &MultiInfo, child: &MultiInfo) -> Result<MultiInfo, Inher
         duration,
         start_number: child.start_number.or(parent.start_number),
         end_number: child.end_number.or(parent.end_number),
+        k: child.k.or(parent.k),
+        end_sub_number: child.end_sub_number.or(parent.end_sub_number),
+        tolerance: child.tolerance.or(parent.tolerance),
         timeline,
         bitstream_switching: child
             .bitstream_switching
@@ -192,6 +197,7 @@ fn finish_multi(m: MultiInfo) -> Result<ResolvedMulti, InheritError> {
         duration: m.duration,
         start_number: m.start_number.unwrap_or(DEFAULT_START_NUMBER),
         end_number: m.end_number,
+        k: m.k,
         timeline: m.timeline,
     })
 }

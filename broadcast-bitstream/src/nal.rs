@@ -714,14 +714,14 @@ impl AvcPictureParameterSet {
 #[cfg(feature = "isobmff")]
 impl From<AvcSequenceParameterSet> for isobmff::AvcSps {
     fn from(v: AvcSequenceParameterSet) -> Self {
-        isobmff::AvcSps(v.bytes)
+        isobmff::AvcSps::new(v.bytes)
     }
 }
 
 #[cfg(feature = "isobmff")]
 impl From<AvcPictureParameterSet> for isobmff::AvcPps {
     fn from(v: AvcPictureParameterSet) -> Self {
-        isobmff::AvcPps(v.bytes)
+        isobmff::AvcPps::new(v.bytes)
     }
 }
 

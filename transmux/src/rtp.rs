@@ -638,10 +638,10 @@ fn stap_a_packet(
 ) -> Result<Option<RtpPacket>> {
     let mut param_nals: Vec<Vec<u8>> = Vec::new();
     for sps in &config.config.sps {
-        param_nals.push(sps.0.clone());
+        param_nals.push(sps.get().to_vec());
     }
     for pps in &config.config.pps {
-        param_nals.push(pps.0.clone());
+        param_nals.push(pps.get().to_vec());
     }
     if param_nals.is_empty() {
         return Ok(None);
@@ -902,12 +902,12 @@ fn sdp_video(pt: u8, config: &isobmff::avc_config::AVCDecoderConfigurationRecord
     let sprop = config
         .sps
         .iter()
-        .map(|n| broadcast_common::base64::base64_encode(&n.0))
+        .map(|n| broadcast_common::base64::base64_encode(n.get()))
         .chain(
             config
                 .pps
                 .iter()
-                .map(|n| broadcast_common::base64::base64_encode(&n.0)),
+                .map(|n| broadcast_common::base64::base64_encode(n.get())),
         )
         .collect::<Vec<_>>()
         .join(",");

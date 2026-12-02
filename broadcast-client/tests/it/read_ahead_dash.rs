@@ -221,7 +221,7 @@ fn drive(
         host.collect();
         let position = pace(media);
         let lead = position.map(|position| media.end_ticks().saturating_sub(position.ticks()));
-        host.session.on_playback_position(ts(0), position);
+        host.session.on_playback_position(position, ts(0));
         host.collect();
         drain_events(host, media);
         match host.inflight.pop_front() {

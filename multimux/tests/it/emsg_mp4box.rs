@@ -118,7 +118,7 @@ fn build_real_trunk(pts_origin: i64, frames: u32) -> (Arc<RouteHandle>, Arc<Trun
     // segmenter below produces — otherwise its live-edge cursor starts after
     // the segments already written and serves them via the in-progress
     // (chunked) path instead of the resource path that injects emsg.
-    route.publish_program(ProgramId(0), Arc::clone(&trunk));
+    route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
 
     let mut segmenter =
         ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), route.as_ref())
@@ -133,7 +133,7 @@ fn build_real_trunk(pts_origin: i64, frames: u32) -> (Arc<RouteHandle>, Arc<Trun
             sample_at(pts, i % SYNC_INTERVAL == 0),
         );
     }
-    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId(0), &trunk, &route);
+    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
     segmenter.flush();
     (Arc::new(route), trunk)
 }
@@ -204,7 +204,10 @@ async fn served_segment_carries_a_decodable_emsg_with_a_nonzero_pts_origin() {
         .push_scte35(&splice_insert())
         .expect("parse splice");
     let declared_id = ev.id.expect("a splice_insert has an event id");
-    writer.publish_event(ev, EventAnchor::Media(MediaTime(PTS_ORIGIN as u64)));
+    writer.publish_event(
+        ev,
+        EventAnchor::Media(MediaTime::from_90khz_ticks(PTS_ORIGIN as u64)),
+    );
     let last = trunk.last_closed_segment().expect("a segment closed");
 
     let attributed: Vec<u32> = (1..=last.value())

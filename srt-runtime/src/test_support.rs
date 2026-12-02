@@ -64,3 +64,7 @@ pub(crate) const ARQ_BOUNDS: crate::arq::ArqBounds = crate::arq::ArqBounds {
         pacing_burst_packets: 16,
     },
 };
+
+pub(crate) fn at(micros: u64) -> broadcast_core::stage::Instant {
+    broadcast_core::stage::Instant::from_micros(micros)
+}

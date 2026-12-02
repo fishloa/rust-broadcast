@@ -125,19 +125,22 @@ fn a_fragment_is_never_concatenated_with_the_init_segment() {
         while let Some(action) = client.poll(Instant::from_micros(now)) {
             match action {
                 Action::FetchManifest { id, .. } => {
-                    client.on_manifest(Instant::from_micros(now), id, text.as_bytes());
+                    client.on_manifest(id, text.as_bytes(), Instant::from_micros(now));
                 }
                 Action::FetchFragment { id, .. } => {
                     served += 1;
                     ALLOC.reset_largest();
-                    client.on_fragment(Instant::from_micros(now), id, &large);
+                    client.on_fragment(id, &large, Instant::from_micros(now));
                     largest = ALLOC.largest();
                 }
                 _ => {}
             }
         }
         while client.next_output().is_some() {}
-        match client.next_deadline() {
+        match client
+            .next_deadline()
+            .map(broadcast_core::stage::Instant::as_micros)
+        {
             Some(t) if t > now => now = t,
             Some(_) => {}
             None => break,

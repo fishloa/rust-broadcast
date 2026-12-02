@@ -349,7 +349,7 @@ fn parse_as_mpe_datagram_for_0x3e() {
     // MAC is reassembled network-order: MAC_1..MAC_6
     assert_eq!(
         mpe.mac_address,
-        MacAddress([0x44, 0x33, 0x22, 0x11, 0xBB, 0xAA])
+        MacAddress::new([0x44, 0x33, 0x22, 0x11, 0xBB, 0xAA])
     );
     assert!(mpe.payload.is_empty());
 }

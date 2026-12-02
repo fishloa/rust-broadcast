@@ -1,11 +1,12 @@
 //! `emsg` — MPEG-DASH Event Message Box.
 //!
 //! Field semantics: DASH-IF IOP Part 10 §6.1 / Table 6-2 (free). Box syntax
-//! (the `aligned(8) class EventMessageBox extends FullBox('emsg', version,
-//! flags = 0)` declaration, field ordering, and the null-terminated-string
-//! layout): ISO/IEC 23009-1 §5.10.3.3 (paid, **not vendored**). Both the field
-//! set/types and the v0/v1 ordering difference are
-//! transcribed in `private/specs-verified/mpeg/mp4-emsg/emsg.md`.
+//! (the `DASHEventMessageBox` declaration, field ordering, the
+//! null-terminated-string layout and the `flags` bits): ISO/IEC 23009-1:2026
+//! §5.10.3.3, transcribed in
+//! `private/specs-verified/dash/23009-1-2026/05-9_to_5-10.md`. Both the field
+//! set/types and the v0/v1 ordering difference are also in
+//! `private/specs-verified/mpeg/mp4-emsg/emsg.md`.
 //!
 //! Wire layout (ISOBMFF `FullBox`):
 //!
@@ -50,8 +51,14 @@ pub const EMSG_BOX_TYPE: [u8; 4] = *b"emsg";
 /// Size in bytes of the `FullBox` header: `size`(4) + `type`(4) + `version`(1)
 /// + `flags`(3).
 pub const FULLBOX_HEADER_LEN: usize = 12;
-/// `flags` value mandated for `emsg` (DASH-IF Part 10 / ISO box syntax: 0).
+/// `flags` of an `emsg` that is neither an update nor a repetition.
 pub const EMSG_FLAGS: u32 = 0;
+/// `flags & 1`: the box updates an earlier `emsg` with the same `scheme_id_uri`,
+/// `value` and `id` (ISO/IEC 23009-1:2026 §5.10.3.3.4).
+pub const EMSG_FLAG_UPDATE: u32 = 1;
+/// `flags & 2`: the box repeats an earlier `emsg` with the same `scheme_id_uri`,
+/// `value` and `id`, to be dispatched even if the first was (§5.10.3.3.4).
+pub const EMSG_FLAG_REPETITION: u32 = 2;
 /// The single string terminator byte for the null-terminated UTF-8 fields.
 pub const STRING_TERMINATOR: u8 = 0x00;
 
@@ -143,14 +150,14 @@ broadcast_core::impl_spec_display!(PresentationTime, Delta, Absolute);
 /// and `version` are *not* stored: `size` is recomputed on serialize and
 /// `version` is derived from [`PresentationTime`], so the round-trip is driven
 /// entirely from the typed fields (no raw passthrough). The 24-bit `flags`
-/// (mandated 0, but parsed permissively) *is* stored so a non-conformant box
-/// round-trips byte-exactly.
+/// (bit 0 update, bit 1 repetition, the rest undefined) *is* stored so a box with
+/// other bits set round-trips byte-exactly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct EmsgBox<'a> {
-    /// The `FullBox` 24-bit `flags` (mandated [`EMSG_FLAGS`] = 0 for `emsg`;
-    /// preserved as parsed so a non-conformant box round-trips, EM-W2 / #1104).
-    /// Serialize rejects a value above 24 bits.
+    /// The `FullBox` 24-bit `flags` ([`EMSG_FLAG_UPDATE`] and [`EMSG_FLAG_REPETITION`]
+    /// are defined; preserved as parsed so a box with other bits round-trips,
+    /// EM-W2 / #1104). Serialize rejects a value above 24 bits.
     pub flags: u32,
     /// `scheme_id_uri` (Table 6-2): the URI defining the event scheme. Stored
     /// without the wire `0x00` terminator.
@@ -183,6 +190,20 @@ impl<'a> EmsgBox<'a> {
     #[must_use]
     pub fn raw_timescale(&self) -> u32 {
         self.timescale.map_or(0, Timescale::get)
+    }
+
+    /// Whether `flags` marks this box as an update of an earlier one
+    /// ([`EMSG_FLAG_UPDATE`]).
+    #[must_use]
+    pub fn is_update(&self) -> bool {
+        self.flags & EMSG_FLAG_UPDATE != 0
+    }
+
+    /// Whether `flags` marks this box as a repetition of an earlier one
+    /// ([`EMSG_FLAG_REPETITION`]).
+    #[must_use]
+    pub fn is_repetition(&self) -> bool {
+        self.flags & EMSG_FLAG_REPETITION != 0
     }
 
     /// The `version` of this box, derived from [`Self::presentation_time`].
@@ -226,7 +247,7 @@ impl<'a> EmsgBox<'a> {
     /// Parse an `emsg` box from the start of `data`. Requires the full box
     /// (`size` bytes) to be present; trailing bytes beyond `size` are ignored.
     ///
-    /// The box's `flags` (mandated 0, parsed permissively) are kept in
+    /// The box's `flags` (parsed permissively) are kept in
     /// [`Self::flags`] so [`Self::serialize_into`] reproduces them (EM-W2 /
     /// #1104).
     pub fn parse(data: &'a [u8]) -> Result<Self> {
@@ -475,6 +496,32 @@ mod tests {
 
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn the_update_and_repetition_flags_are_read_from_the_wire() {
+        let mut b = EmsgBox {
+            flags: EMSG_FLAGS,
+            scheme_id_uri: "urn:example:scheme",
+            value: "",
+            timescale: timescale(1000),
+            presentation_time: PresentationTime::Delta(0),
+            event_duration: 0,
+            id: 7,
+            message_data: &[],
+        };
+        assert!(!b.is_update() && !b.is_repetition());
+        for (flags, update, repetition) in [(1, true, false), (2, false, true), (3, true, true)] {
+            b.flags = flags;
+            let wire = b.to_vec().unwrap();
+            assert_eq!(&wire[9..12], &flags.to_be_bytes()[1..]);
+            let back = EmsgBox::parse(&wire).unwrap();
+            assert_eq!(
+                (back.is_update(), back.is_repetition()),
+                (update, repetition)
+            );
+            assert_eq!(back, b);
+        }
+    }
 
     // v0: construct → serialize → exact wire bytes → reparse → equal.
     #[test]

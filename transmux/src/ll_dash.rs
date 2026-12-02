@@ -64,7 +64,7 @@
 //! the chunk stream, but the DASH presentation states it as a new `Period`
 //! (ISO/IEC 23009-1 §5.3.2) whose `SegmentTemplate@presentationTimeOffset`
 //! maps the continuing media clock onto the presentation timeline
-//! (`private/specs/iso_iec_23009-1_dash_2022_ed5.pdf`).
+//! (`private/specs-verified/dash/23009-1-2026/05-3-2-period.md`).
 //!
 //! A break therefore closes the open segment and records the following one's
 //! period opening in [`LlSegmenter::segment_log`], the same timing an MPD
@@ -131,8 +131,8 @@ struct TrackState {
 /// #         profile_compatibility: 0,
 /// #         level_indication: 30,
 /// #         length_size_minus_one: 3,
-/// #         sps: vec![AvcSps(vec![0x67, 0x42, 0xc0, 0x1e, 0xd9, 0x00, 0x80, 0x1e, 0x24])],
-/// #         pps: vec![AvcPps(vec![0x68, 0xce, 0x3c, 0x80])],
+/// #         sps: vec![AvcSps::new(vec![0x67, 0x42, 0xc0, 0x1e, 0xd9, 0x00, 0x80, 0x1e, 0x24])],
+/// #         pps: vec![AvcPps::new(vec![0x68, 0xce, 0x3c, 0x80])],
 /// #         chroma_format: None,
 /// #         bit_depth_luma_minus8: None,
 /// #         bit_depth_chroma_minus8: None,

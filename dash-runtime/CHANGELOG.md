@@ -6,6 +6,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Breaking
 
+- `DashClient::next_wake` is `next_deadline`. Every input takes the clock last, as `Stage::feed` does: `on_mpd(bytes, now)`, `on_mpd_with(bytes, meta, now)`, `on_mpd_unchanged(meta, now)`, `on_mpd_failure(failure, now)`, `on_init`/`on_index`/`on_segment(id, bytes, now)`, `on_failure(id, failure, now)`, `on_utc_response(id, response, now)`, `on_utc_failure(id, failure, now)`, `retry(id, now)`, `skip(id, now)`, `set_wall_clock(unix, now)`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - The DASH-IF ingest session reports a track past the largest track id as `TrackDropped` instead of wrapping; a UTC sample's mid-point is exact to the nanosecond.
 - `timing::utc_timing::HTTP_NTP_RESOLUTION` is deleted: `DashTimings` and `DashConfig` gain `http_ntp_resolution`, and `sample_from_body` takes it as its last argument (#4583).
@@ -66,6 +67,8 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Added
 
+- `SegmentTimeline` duration patterns (ISO/IEC 23009-1:2026 5.3.9.6.5): an `S` with `@p`/`@pE` is planned from its `Pattern` (the pattern wraps, as the standard's example G.27 requires), with a negative `@r` and a caller-bounded segment count; `AddressError::{UnknownPattern, PatternEntryOutOfRange}`.
+
 - `AddressError::SidxZeroTimescale`: a `sidx` stating `timescale` 0 (which `isobmff` now carries as read) is refused when its segments are addressed (#4318).
 - `server::PresentationEpoch::successor` and `EpochError`: `startNumber`, the presentation start and the media timeline start of a programme that continues another, moved out of multimux; overflow or a regressing numbering is a typed error, never a saturation (#4441).
 - `server`: the live-origin engine an HTTP origin serves a dynamic MPD from,
@@ -121,6 +124,9 @@ All notable changes to dash-runtime will be documented in this file.
 - The client demuxes each Representation through one long-lived streaming MP4 stage (`transmux::mp4_demux::Mp4Demux`) that is fed the Initialization Segment once and then each media segment in turn, instead of a fresh whole-input demux of `init ++ segment` per segment. The init is parsed once and no init-plus-segment buffer is allocated per segment; a damaged segment costs only itself, and a segment the reader refuses leaves the following segments playable. The `ingest` session (`DashifIngestSession`) demuxes through the same per-Representation stage. Outputs are unchanged.
 
 ### Fixed
+
+- A SegmentTemplate or SegmentList with `@k` above 1 (a Segment Sequence) is refused with `Unsupported::SegmentSequence` instead of being addressed as whole Segments of `@duration`.
+- Citations and the `@type="list"` refusal point at ISO/IEC 23009-1:2026 and `private/specs-verified/dash/23009-1-2026/`.
 
 - The reported `SegmentTimeline` gaps are forgotten once a representation's plan no longer carries them, so a standing gap in a sliding live window keeps one key instead of adding one per refresh (#4373).
 - A damaged media segment reaches the player as exactly one report: the

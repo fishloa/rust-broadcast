@@ -325,7 +325,7 @@ fn a_failed_init_never_ends_the_stream_cleanly_and_can_be_retried() {
             EMPTY_FRAGMENT,
         )
         .unwrap();
-    client.on_error(Some(ResourceId::Init));
+    client.on_abandoned(Some(ResourceId::Init));
     let outputs = drain_outputs(&mut client);
     assert!(
         !outputs.iter().any(|o| matches!(o, Output::EndOfStream)),

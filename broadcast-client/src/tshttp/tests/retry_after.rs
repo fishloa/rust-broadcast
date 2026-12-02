@@ -34,7 +34,7 @@ fn a_requested_delay_raises_the_next_reconnect_and_is_consumed_by_it() {
     c.set_retry_after(Duration::from_millis(REQUESTED_MS));
     c.on_response(503, &[], ts(0));
     assert_eq!(reconnect_after(&mut c), Duration::from_millis(REQUESTED_MS));
-    c.poll_timeout(ts(REQUESTED_MS * MICROS_PER_MILLI));
+    c.on_deadline(ts(REQUESTED_MS * MICROS_PER_MILLI));
     while c.poll().is_some() {}
     c.on_response(503, &[], ts(REQUESTED_MS * MICROS_PER_MILLI));
     assert!(reconnect_after(&mut c) < Duration::from_millis(REQUESTED_MS));

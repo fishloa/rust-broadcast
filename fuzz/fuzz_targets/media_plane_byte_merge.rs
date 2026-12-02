@@ -25,8 +25,8 @@ fuzz_target!(|data: &[u8]| {
         MergePolicy::FirstArrival
     } else {
         MergePolicy::Failover {
-            primary: SourceId(0),
-            secondary: SourceId((data[3] as usize) % num_sources),
+            primary: SourceId::new(0),
+            secondary: SourceId::new((data[3] as usize) % num_sources),
             silence_timeout: Duration::from_millis(data[3] as u64 + 1),
         }
     };
@@ -41,7 +41,7 @@ fuzz_target!(|data: &[u8]| {
         // Deliberately allow `source` to land one past `num_sources - 1` so
         // `MergeError::UnknownSource` is exercised too, not just in-range
         // sources.
-        let source = SourceId((rec[1] as usize) % (num_sources + 1));
+        let source = SourceId::new((rec[1] as usize) % (num_sources + 1));
         ts = ts.wrapping_add(1 + rec.get(2).copied().unwrap_or(0) as u64);
         match rec[0] % 3 {
             0 => {

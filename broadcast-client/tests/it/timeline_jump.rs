@@ -147,7 +147,7 @@ impl Host {
         while self.next_tick <= now {
             let t = self.next_tick;
             let p = self.clock.position(t);
-            self.session.on_playback_position(ts(t), p);
+            self.session.on_playback_position(p, ts(t));
             self.drain(t);
             self.next_tick += TICK_US;
         }
@@ -1064,7 +1064,7 @@ fn hint_pcr_discontinuity_from_player_still_works() {
         })
         .count();
     let resumed_at = ts(realtime(n)[n / 2 - 1]);
-    h.session.hint(resumed_at, BufferHint::PcrDiscontinuity);
+    h.session.hint(BufferHint::PcrDiscontinuity, resumed_at);
     h.drain(realtime(n)[n / 2 - 1]);
     let after = h
         .log()
@@ -1271,7 +1271,7 @@ fn play_rtsp_rendering(
     let mut host = rtsp_host::Host::new(BASE_URL, config, Server::new(&fix.sdp));
     host.connect();
     if let Some(r) = rendered {
-        host.session.set_rendered_tracks(ts(host.now), r);
+        host.session.set_rendered_tracks(r, ts(host.now));
     }
     let mut trace = Trace {
         events: Vec::new(),

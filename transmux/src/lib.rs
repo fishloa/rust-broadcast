@@ -289,8 +289,8 @@ pub use ir::{
     ActiveFormat, AfdPersistence, AudioLanguage, AudioMetadata, AudioRole, AudioType,
     DecoderPreRoll, DisplayChangeSet, DisplayGeometry, DisplayInfo, EditorialClassification,
     GaplessSignal, GaplessTrim, GaplessTrimFinding, INFERRED_COLOUR_CODE, INFERRED_FULL_RANGE,
-    INFERRED_VIDEO_FORMAT, MPEG2_INFERRED_COLOUR_CODE, MixType, ProgramNumber, SampleTrim,
-    SupplementaryAudio, UserDataCarriage,
+    INFERRED_VIDEO_FORMAT, MPEG2_INFERRED_COLOUR_CODE, MixType, ProgramNumber, ReadableNals,
+    SampleTrim, SupplementaryAudio, UnrecognisedProtection, UserDataCarriage,
 };
 pub use live_join::{DropReason, JoinDecision, JoinPolicy, JoinState, LiveJoin};
 #[cfg(feature = "std")]

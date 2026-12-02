@@ -88,7 +88,9 @@ fn a_model_with_every_field_set_round_trips() {
     mpd.max_segment_duration = Some(Duration::from_secs(5));
     mpd.max_subsegment_duration = Some(Duration::from_secs(6));
     mpd.base_urls = vec![bu.clone()];
-    mpd.locations = vec!["l1".to_string(), "l2".to_string()];
+    let mut labelled = Location::new("l1");
+    labelled.service_location = Some("cdn-a".to_string());
+    mpd.locations = vec![labelled, Location::new("l2")];
     let mut lat = Latency::default();
     lat.target = Some(1000);
     lat.min = Some(500);
@@ -457,7 +459,7 @@ fn an_event_with_an_xml_payload_is_flagged_and_refused_on_write() {
 #[test]
 fn a_control_character_in_a_stored_string_is_refused_on_write() {
     let mut text = Mpd::default();
-    text.locations = vec!["http://cdn.example/\u{1}".to_string()];
+    text.locations = vec![Location::new("http://cdn.example/\u{1}")];
     let err = text.to_xml().expect_err("a text node outside Char");
     assert!(
         matches!(&err, MpdError::Invalid { detail, .. } if detail.contains("U+0001")),
@@ -592,7 +594,6 @@ fn a_preselection_child_the_model_lacks_is_flagged_and_refused_on_write() {
         r#"<Switching interval="2"/>"#,
         r#"<RandomAccess interval="2"/>"#,
         r#"<ContentPopularityRate source="1" type="PR"/>"#,
-        r#"<SegmentSequenceProperties/>"#,
     ] {
         let xml = format!(
             r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S"><Period id="0"><Preselection preselectionComponents="1">{child}</Preselection></Period></MPD>"#

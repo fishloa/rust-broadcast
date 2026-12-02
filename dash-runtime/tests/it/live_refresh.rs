@@ -375,7 +375,7 @@ fn a_304_nobody_asked_for_is_an_error() {
     ));
     let meta = dash_runtime::client::ResponseMeta::at(now(0));
     assert!(matches!(
-        c.on_mpd_unchanged(now(0), &meta),
+        c.on_mpd_unchanged(&meta, now(0)),
         Err(dash_runtime::client::Error::MpdNotAwaited)
     ));
 }

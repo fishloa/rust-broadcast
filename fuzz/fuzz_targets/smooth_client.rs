@@ -93,28 +93,24 @@ fuzz_target!(|data: &[u8]| {
         while let Some(action) = client.poll(Instant::from_micros(now)) {
             match action {
                 Action::FetchManifest { id, .. } => {
-                    client.on_manifest(Instant::from_micros(now), id, &manifest)
+                    client.on_manifest(id, &manifest, Instant::from_micros(now))
                 }
                 Action::FetchFragment { id, stream, .. } => {
-                    let base = if stream.0 == 0 {
+                    let base = if stream.get() == 0 {
                         &corpus.video
                     } else {
                         &corpus.audio
                     };
                     match (mode >> BODY_SHIFT) % BODY_MODES {
-                        0 => client.on_fragment(Instant::from_micros(now), id, base),
-                        1 => client.on_fragment(Instant::from_micros(now), id, noise),
-                        2 => client.on_failure(
-                            Instant::from_micros(now),
-                            id,
-                            FetchFailure {
+                        0 => client.on_fragment(id, base, Instant::from_micros(now)),
+                        1 => client.on_fragment(id, noise, Instant::from_micros(now)),
+                        2 => client.on_failure(id, FetchFailure {
                                 status: Some(http::StatusCode::NOT_FOUND),
                                 ..FetchFailure::default()
-                            },
-                        ),
+                            }, Instant::from_micros(now),),
                         _ => {
                             let keep = noise.first().map_or(0, |&b| usize::from(b)).min(base.len());
-                            client.on_fragment(Instant::from_micros(now), id, &base[..keep]);
+                            client.on_fragment(id, &base[..keep], Instant::from_micros(now));
                         }
                     }
                 }
@@ -125,7 +121,7 @@ fuzz_target!(|data: &[u8]| {
         if client.is_fatal() || client.is_ended() {
             return;
         }
-        match client.next_deadline() {
+        match client.next_deadline().map(broadcast_core::stage::Instant::as_micros) {
             Some(t) => now = now.max(t),
             None => return,
         }

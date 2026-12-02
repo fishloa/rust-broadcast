@@ -83,14 +83,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 read_file_bounded(&path, FRAGMENT_LIMIT).map_err(|_| ())
             };
             match body {
-                Ok(body) if is_manifest => client.on_manifest(now(now_us), id, &body),
-                Ok(body) => client.on_fragment(now(now_us), id, &body),
+                Ok(body) if is_manifest => client.on_manifest(id, &body, now(now_us)),
+                Ok(body) => client.on_fragment(id, &body, now(now_us)),
                 Err(()) => client.on_failure(
-                    now(now_us),
                     id,
                     FetchFailure {
                         status: Some(http::StatusCode::NOT_FOUND),
                     },
+                    now(now_us),
                 ),
             }
         }
@@ -121,7 +121,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if retried {
             continue;
         }
-        match client.next_deadline() {
+        match client
+            .next_deadline()
+            .map(broadcast_core::stage::Instant::as_micros)
+        {
             Some(t) => now_us = now_us.max(t),
             None => break,
         }

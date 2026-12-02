@@ -93,8 +93,8 @@ fn genuinely_malformed_stsd_names_the_real_reason() {
         profile_compatibility: 0,
         level_indication: 30,
         length_size_minus_one: 3,
-        sps: vec![AvcSps(vec![0x67, 0x42, 0x00, 0x1e])],
-        pps: vec![AvcPps(vec![0x68, 0xce, 0x3c, 0x80])],
+        sps: vec![AvcSps::new(vec![0x67, 0x42, 0x00, 0x1e])],
+        pps: vec![AvcPps::new(vec![0x68, 0xce, 0x3c, 0x80])],
         chroma_format: None,
         bit_depth_luma_minus8: None,
         bit_depth_chroma_minus8: None,
@@ -156,10 +156,10 @@ fn avc3_spec() -> TrackSpec {
         profile_compatibility: 0,
         level_indication: 30,
         length_size_minus_one: 3,
-        sps: vec![AvcSps(vec![
+        sps: vec![AvcSps::new(vec![
             0x67, 0x42, 0xc0, 0x1e, 0xd9, 0x00, 0x80, 0x1e, 0x24,
         ])],
-        pps: vec![AvcPps(vec![0x68, 0xce, 0x3c, 0x80])],
+        pps: vec![AvcPps::new(vec![0x68, 0xce, 0x3c, 0x80])],
         sps_ext: vec![],
         chroma_format: None,
         bit_depth_luma_minus8: None,

@@ -164,7 +164,7 @@ pub(crate) const TTML_FIXED_LEN: usize = ISO_639_LEN + 2; // ISO_639(3) + 2 pack
 pub(crate) fn decode_lang_code(bytes: &[u8], offset: usize) -> LangCode {
     let mut code = [0u8; ISO_639_LEN];
     code.copy_from_slice(&bytes[offset..offset + ISO_639_LEN]);
-    LangCode(code)
+    LangCode::new(code)
 }
 /// Minimum T2MI selector length (Table 158 §6.4.14): 3 fixed bytes before the reserved tail.
 pub(crate) const T2MI_MIN_LEN: usize = 3;
@@ -707,7 +707,7 @@ mod tests {
             tag_extension: 0x08,
             body: ExtensionBody::Message(Message {
                 message_id: 1,
-                iso_639_language_code: LangCode(*b"eng"),
+                iso_639_language_code: LangCode::new(*b"eng"),
                 text: DvbText::new(b"hello"),
             }),
         };
@@ -756,7 +756,7 @@ mod tests {
             tag_extension: 0x08,
             body: ExtensionBody::Message(Message {
                 message_id: 7,
-                iso_639_language_code: LangCode(*b"eng"),
+                iso_639_language_code: LangCode::new(*b"eng"),
                 text: DvbText::new(b"hi"),
             }),
         };

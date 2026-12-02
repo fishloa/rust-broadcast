@@ -24,14 +24,14 @@ fn finite_after(status: u16, headers: &[(String, String)]) -> Option<u64> {
     let mut p = TsHttpPolicy::new("u", crate::test_support::ts_http_config(), ts(0));
     let _ = p.poll();
     p.on_response(status, headers, ts(0));
-    std::iter::from_fn(|| p.poll_event()).find_map(|e| match e {
+    std::iter::from_fn(|| p.next_event()).find_map(|e| match e {
         Event::Finite { expected_bytes } => Some(expected_bytes),
         _ => None,
     })
 }
 
 fn events(c: &mut TsHttpClient) -> Vec<Event> {
-    std::iter::from_fn(|| c.poll_event()).collect()
+    std::iter::from_fn(|| c.next_event()).collect()
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn a_declared_finite_body_keeps_its_start_timeout() {
     let _ = c.poll();
     c.on_response(200, &hdr("Content-Length", "1000000"), ts(0));
     assert_eq!(c.next_deadline(), Some(ts(15_000)));
-    c.poll_timeout(ts(15_000));
+    c.on_deadline(ts(15_000));
     let actions: Vec<Action> = std::iter::from_fn(|| c.poll()).collect();
     assert!(actions.contains(&Action::Abort), "{actions:?}");
 }
@@ -86,7 +86,7 @@ fn a_partly_received_finite_body_still_stalls() {
     let _ = c.poll();
     c.on_response(200, &hdr("Content-Length", "1000000"), ts(0));
     c.feed(D.as_slice(), ts(0));
-    c.poll_timeout(ts(30_000));
+    c.on_deadline(ts(30_000));
     let actions: Vec<Action> = std::iter::from_fn(|| c.poll()).collect();
     assert!(actions.contains(&Action::Abort), "{actions:?}");
 }
@@ -107,7 +107,7 @@ fn feeding_after_ended_emits_nothing() {
     c.on_eof(ts(1));
     let _ = events(&mut c);
     c.feed(D.as_slice(), ts(2));
-    c.on_error(ts(3));
+    c.on_failure(ts(3));
     c.on_eof(ts(3));
     assert!(events(&mut c).is_empty());
     assert!(c.poll().is_none());
@@ -122,7 +122,7 @@ fn feeding_while_backing_off_emits_nothing() {
         ts(0).as_millis(),
     );
     let _ = c.poll();
-    c.on_error(ts(0));
+    c.on_failure(ts(0));
     let _ = events(&mut c);
     while c.poll().is_some() {}
     let deadline = c.next_deadline();
@@ -172,7 +172,7 @@ fn stall_reconnect_flushes_held_samples_before_aborting() {
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
     c.feed(held_prefix(), ts(0));
-    c.poll_timeout(ts(30_000));
+    c.on_deadline(ts(30_000));
     let flushed = events(&mut c)
         .iter()
         .any(|e| matches!(e, Event::Demux(ev) if matches!(ev.as_ref(), transmux::DemuxEvent::Sample { .. })));

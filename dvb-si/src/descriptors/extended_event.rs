@@ -71,7 +71,7 @@ impl<'a> Parse<'a> for ExtendedEventDescriptor<'a> {
         let last_descriptor_number = numbers_byte & NUMBER_MASK;
         let mut language_bytes = [0u8; LANG_LEN];
         language_bytes.copy_from_slice(&body[NUMBERS_LEN..ITEMS_LEN_OFFSET]);
-        let language_code = LangCode(language_bytes);
+        let language_code = LangCode::new(language_bytes);
 
         let items_len_pos = ITEMS_LEN_OFFSET;
         let items_length = body[items_len_pos] as usize;
@@ -173,7 +173,7 @@ impl Serialize for ExtendedEventDescriptor<'_> {
                 "last_descriptor_number",
             )?;
         buf[HEADER_LEN + NUMBERS_LEN..HEADER_LEN + ITEMS_LEN_OFFSET]
-            .copy_from_slice(&self.language_code.0);
+            .copy_from_slice(&self.language_code.get());
 
         let items_bytes: usize = self
             .items
@@ -253,7 +253,7 @@ mod tests {
         let d = ExtendedEventDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.descriptor_number, 2);
         assert_eq!(d.last_descriptor_number, 3);
-        assert_eq!(d.language_code, LangCode(*b"fra"));
+        assert_eq!(d.language_code, LangCode::new(*b"fra"));
         assert_eq!(d.text.raw(), b"Hello");
         assert_eq!(d.items.len(), 0);
     }

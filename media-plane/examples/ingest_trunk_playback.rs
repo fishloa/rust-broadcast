@@ -43,7 +43,7 @@ const FIXTURE: &str = "ts/h264-aac.ts";
 
 /// Adapts [`StreamingTsDemux`]'s [`DemuxEvent`] stream into the
 /// [`IngestSession`] shape: everything demuxed from this real single-program
-/// capture lands on one program ([`ProgramId(0)`]), matching how a real SPTS
+/// capture lands on one program ([`ProgramId::new(0)`]), matching how a real SPTS
 /// ingest session would report it -- see the module doc for why this exists
 /// (no concrete `IngestSession` ships in `media-plane` itself; that is
 /// sibling crates' job, e.g. `rtmp-runtime`).
@@ -97,13 +97,13 @@ impl TsIngestSession {
                 } => {
                     if !self.announced {
                         self.pending.push_back(SessionEvent::NewProgram {
-                            program: ProgramId(0),
+                            program: ProgramId::new(0),
                             tracks: std::mem::take(&mut new_tracks),
                         });
                         self.announced = true;
                     }
                     self.pending.push_back(SessionEvent::Sample {
-                        program: ProgramId(0),
+                        program: ProgramId::new(0),
                         track_id,
                         retention: RetentionClass::Timed,
                         sample,
@@ -206,7 +206,7 @@ fn main() {
         total_bytes += read;
         driver.feed(&chunk[..read], Instant::from_nanos(chunk_index));
         if cursor.is_none()
-            && let Some(trunk) = driver.trunk(ProgramId(0))
+            && let Some(trunk) = driver.trunk(ProgramId::new(0))
         {
             cursor = Some(trunk.subscribe());
         }

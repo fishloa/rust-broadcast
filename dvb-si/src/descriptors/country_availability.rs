@@ -88,7 +88,7 @@ impl<'a> Parse<'a> for CountryAvailabilityDescriptor {
         for chunk in loop_body.chunks_exact(COUNTRY_CODE_LEN) {
             let mut code = [0u8; COUNTRY_CODE_LEN];
             code.copy_from_slice(chunk);
-            country_codes.push(LangCode(code));
+            country_codes.push(LangCode::new(code));
         }
         Ok(Self {
             reserved_future_use: ReservedOnes::from_bits(u64::from(flags)),
@@ -125,7 +125,7 @@ impl Serialize for CountryAvailabilityDescriptor {
         buf[HEADER_LEN] = flag_bit | self.reserved_future_use.get() as u8;
         let mut pos = HEADER_LEN + FLAG_LEN;
         for code in &self.country_codes {
-            buf[pos..pos + COUNTRY_CODE_LEN].copy_from_slice(&code.0);
+            buf[pos..pos + COUNTRY_CODE_LEN].copy_from_slice(&code.get());
             pos += COUNTRY_CODE_LEN;
         }
         Ok(len)
@@ -147,7 +147,10 @@ mod tests {
         let bytes = [TAG, 7, 0xFF, b'G', b'B', b'R', b'F', b'R', b'A'];
         let d = CountryAvailabilityDescriptor::parse(&bytes).unwrap();
         assert!(d.country_availability_flag);
-        assert_eq!(d.country_codes, vec![LangCode(*b"GBR"), LangCode(*b"FRA")]);
+        assert_eq!(
+            d.country_codes,
+            vec![LangCode::new(*b"GBR"), LangCode::new(*b"FRA")]
+        );
     }
 
     #[test]
@@ -155,7 +158,7 @@ mod tests {
         let bytes = [TAG, 4, 0x7F, b'D', b'E', b'U'];
         let d = CountryAvailabilityDescriptor::parse(&bytes).unwrap();
         assert!(!d.country_availability_flag);
-        assert_eq!(d.country_codes, vec![LangCode(*b"DEU")]);
+        assert_eq!(d.country_codes, vec![LangCode::new(*b"DEU")]);
     }
 
     #[test]
@@ -205,8 +208,10 @@ mod tests {
 
     #[test]
     fn serialize_round_trip() {
-        let d =
-            CountryAvailabilityDescriptor::new(true, vec![LangCode(*b"GBR"), LangCode(*b"IRL")]);
+        let d = CountryAvailabilityDescriptor::new(
+            true,
+            vec![LangCode::new(*b"GBR"), LangCode::new(*b"IRL")],
+        );
         let mut buf = vec![0u8; d.serialized_len()];
         d.serialize_into(&mut buf).unwrap();
         assert_eq!(CountryAvailabilityDescriptor::parse(&buf).unwrap(), d);

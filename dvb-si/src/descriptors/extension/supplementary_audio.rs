@@ -93,7 +93,7 @@ impl<'a> Parse<'a> for SupplementaryAudio<'a> {
             pos += ISO_639_LEN;
             let mut language_code = [0u8; ISO_639_LEN];
             language_code.copy_from_slice(lc);
-            Some(LangCode(language_code))
+            Some(LangCode::new(language_code))
         } else {
             None
         };
@@ -127,7 +127,7 @@ impl Serialize for SupplementaryAudio<'_> {
             | u8::from(self.iso_639_language_code.is_some());
         let mut p = 1;
         if let Some(lc) = self.iso_639_language_code {
-            buf[p..p + ISO_639_LEN].copy_from_slice(&lc.0);
+            buf[p..p + ISO_639_LEN].copy_from_slice(&lc.get());
             p += ISO_639_LEN;
         }
         buf[p..p + self.private_data.len()].copy_from_slice(self.private_data);
@@ -156,7 +156,7 @@ mod tests {
                 assert!(b.mix_type);
                 assert_eq!(b.editorial_classification, 0x17);
                 assert!(b.language_code_present);
-                assert_eq!(b.iso_639_language_code, Some(LangCode(*b"fre")));
+                assert_eq!(b.iso_639_language_code, Some(LangCode::new(*b"fre")));
                 assert_eq!(b.private_data, &[0xAA]);
             }
             other => panic!("expected SupplementaryAudio, got {other:?}"),
@@ -178,12 +178,12 @@ mod tests {
         assert_eq!(re.private_data, &[0x55]);
 
         d.language_code_present = false; // lies: code present
-        d.iso_639_language_code = Some(LangCode(*b"fre"));
+        d.iso_639_language_code = Some(LangCode::new(*b"fre"));
         let mut buf = vec![0u8; d.serialized_len()];
         d.serialize_into(&mut buf).unwrap();
         let re = SupplementaryAudio::parse(&buf).unwrap();
         assert!(re.language_code_present);
-        assert_eq!(re.iso_639_language_code, Some(LangCode(*b"fre")));
+        assert_eq!(re.iso_639_language_code, Some(LangCode::new(*b"fre")));
         assert_eq!(re.private_data, &[0x55]);
     }
 

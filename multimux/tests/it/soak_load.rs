@@ -112,7 +112,7 @@ async fn soak_blocking_reload_viewers_and_sample_consumers() {
         test_harness::pending_limits(),
     )
     .expect("segmenter builds");
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     let trunk = route.publish_new_program(program);
     route.set_init(program, segmenter.init_segment().expect("init segment"));
     let sample_writer = trunk.writer().expect("sample writer");

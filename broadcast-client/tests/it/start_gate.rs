@@ -223,7 +223,7 @@ pub fn run_until(bytes: &[u8], cfg: Config, declare: Declare, stop: Stop) -> Out
     if declare == Declare::Explicit {
         let set = [TrackId::new(1), TrackId::new(2)];
         out.rendered = set.iter().map(|t| t.value()).collect();
-        s.set_rendered_tracks(ts(0), &set);
+        s.set_rendered_tracks(&set, ts(0));
     }
     let mut timescale: BTreeMap<u32, u32> = BTreeMap::new();
     let mut video: BTreeMap<u32, bool> = BTreeMap::new();
@@ -342,7 +342,7 @@ pub fn run_until(bytes: &[u8], cfg: Config, declare: Declare, stop: Stop) -> Out
             wake = None;
             step(&mut s, now, &mut wake, &mut host, &mut out);
         } else if t == next_tick && next_tick <= next_chunk_at {
-            s.on_playback_position(ts(now), host.as_ref().and_then(|h| h.position(now)));
+            s.on_playback_position(host.as_ref().and_then(|h| h.position(now)), ts(now));
             step(&mut s, now, &mut wake, &mut host, &mut out);
             next_tick += TICK_US;
         } else {
@@ -812,7 +812,7 @@ fn a_pending_declaration_does_not_expect_a_kind_that_is_not_missing() {
     }
     while s.next_event().is_some() {}
     while s.poll(ts(0)).is_some() {}
-    s.set_rendered_tracks(ts(1), &[TrackId::new(999)]);
+    s.set_rendered_tracks(&[TrackId::new(999)], ts(1));
     let mut events = Vec::new();
     while let Some(e) = s.next_event() {
         events.push(e);

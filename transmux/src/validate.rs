@@ -230,7 +230,7 @@ impl ConformanceIssue {
 fn children(body: &[u8]) -> Vec<([u8; BOX_TYPE_SIZE], BoxItem<'_>)> {
     BoxIter::new(body)
         .map_while(|step| step.ok())
-        .map(|bx| (bx.header.box_type.0, bx))
+        .map(|bx| (bx.header.box_type.get(), bx))
         .collect()
 }
 

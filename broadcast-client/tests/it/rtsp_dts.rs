@@ -70,13 +70,13 @@ fn play(sdp: &str, packets: &[Vec<u8>]) -> Vec<Stamp> {
     for packet in packets {
         host.now += FRAME_STEP_US;
         host.deliver(&interleaved(VIDEO_CHANNEL, packet));
-        host.session.on_playback_position(ts(host.now), None);
+        host.session.on_playback_position(None, ts(host.now));
         host.drain();
         collect(&mut host);
     }
     for _ in 0..IDLE_STEPS {
         host.now += FRAME_STEP_US;
-        host.session.on_playback_position(ts(host.now), None);
+        host.session.on_playback_position(None, ts(host.now));
         host.drain();
         collect(&mut host);
     }

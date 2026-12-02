@@ -395,14 +395,14 @@ async fn drive_client_until_srtp_ready(
             client.send_to(&d.bytes, d.peer).unwrap();
         }
         let wake = media
-            .poll_timeout()
+            .next_deadline()
             .map(tokio::time::Instant::from_std)
             .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_millis(10));
         loop {
             match client.recv_from(&mut buf) {
                 Ok((n, peer)) => {
                     media
-                        .handle_datagram(media.stamp_of(std::time::Instant::now()), peer, &buf[..n])
+                        .handle_datagram(peer, &buf[..n], media.stamp_of(std::time::Instant::now()))
                         .unwrap();
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
@@ -410,7 +410,7 @@ async fn drive_client_until_srtp_ready(
             }
         }
         tokio::time::sleep_until(wake).await;
-        media.handle_timeout(media.stamp_of(std::time::Instant::now()));
+        media.on_deadline(media.stamp_of(std::time::Instant::now()));
     }
 }
 
@@ -438,7 +438,7 @@ async fn drive_client_until_ice_connected(
             client.send_to(&d.bytes, d.peer).unwrap();
         }
         let wake = media
-            .poll_timeout()
+            .next_deadline()
             .map(tokio::time::Instant::from_std)
             .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_millis(10));
         loop {
@@ -447,9 +447,9 @@ async fn drive_client_until_ice_connected(
                     // A datagram the server sent under the pre-restart
                     // credentials is rejected (a stray, as on the server side).
                     if let Ok(events) = media.handle_datagram(
-                        media.stamp_of(std::time::Instant::now()),
                         peer,
                         &buf[..n],
+                        media.stamp_of(std::time::Instant::now()),
                     ) {
                         seen |= connected(&events);
                     }
@@ -463,7 +463,7 @@ async fn drive_client_until_ice_connected(
         }
         tokio::time::sleep_until(wake.min(tokio::time::Instant::now() + Duration::from_millis(20)))
             .await;
-        seen |= connected(&media.handle_timeout(media.stamp_of(std::time::Instant::now())));
+        seen |= connected(&media.on_deadline(media.stamp_of(std::time::Instant::now())));
     }
 }
 
@@ -637,11 +637,11 @@ async fn a_real_peer_session_is_trickled_and_deleted() {
     // The client follows with its own side of the restart and re-connects ICE.
     client_media
         .restart_ice(
-            client_media.stamp_of(std::time::Instant::now()),
             new_ufrag,
             new_pwd,
             &answer.ufrag,
             &answer.pwd,
+            client_media.stamp_of(std::time::Instant::now()),
         )
         .unwrap();
     client_media

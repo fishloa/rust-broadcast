@@ -396,16 +396,16 @@ fn hls_vod_mutators_after_ended_are_no_ops() {
     let now = h.now + SEC;
 
     h.session
-        .select_variant(ts(0), 0)
+        .select_variant(0, ts(0))
         .expect("known variant is accepted");
     h.session.reconnect(ts(now));
-    h.session.select_audio_rendition(ts(h.now), None).ok();
+    h.session.select_audio_rendition(None, ts(h.now)).ok();
     let actions = drain_actions(&mut h.session, now);
     assert!(actions.is_empty(), "{actions:?}");
     let events = drain_events(&mut h.session);
     assert!(events.is_empty(), "{events:?}");
     assert!(matches!(
-        h.session.select_variant(ts(h.now), 9),
+        h.session.select_variant(9, ts(h.now)),
         Err(broadcast_client::Error::NoSuchVariant(9))
     ));
     assert!(drain_actions(&mut h.session, now + SEC).is_empty());
@@ -435,7 +435,7 @@ fn live_hls_reconnect_and_select_variant_still_restart_the_playlist() {
         "reconnect refetches the playlist: {reconnect:?} (hits before {hits})"
     );
 
-    h.session.select_variant(ts(h.now), 0).expect("variant");
+    h.session.select_variant(0, ts(h.now)).expect("variant");
     let switched = http_requests(&drain_actions(&mut h.session, h.now));
     assert!(
         switched.iter().any(|(_, u)| u.starts_with(live)),
@@ -575,7 +575,7 @@ fn the_strongest_challenge_among_all_www_authenticate_lines_is_chosen() {
 fn bearer_credentials_answer_with_bearer_whatever_the_challenge_lines() {
     let mut h = Host::new(TS_PLAYLIST_URL, hls_config());
     h.session
-        .set_credentials(ts(0), Credentials::bearer("tok"))
+        .set_credentials(Credentials::bearer("tok"), ts(0))
         .expect("credentials");
     h.route(
         TS_PLAYLIST_URL,

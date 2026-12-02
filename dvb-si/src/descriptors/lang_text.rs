@@ -61,7 +61,7 @@ impl<'a> EntryReader<'a> {
         self.pos += LANG_LEN;
         let mut code = [0u8; LANG_LEN];
         code.copy_from_slice(&b[p..p + LANG_LEN]);
-        Ok(LangCode(code))
+        Ok(LangCode::new(code))
     }
 
     /// Read one length-prefixed text. `reserve` is the number of bytes that
@@ -94,7 +94,7 @@ impl<'a> EntryReader<'a> {
 
 /// Write `lang` at `pos`, returning the position after it.
 pub(super) fn write_lang(buf: &mut [u8], pos: usize, lang: &LangCode) -> usize {
-    buf[pos..pos + LANG_LEN].copy_from_slice(&lang.0);
+    buf[pos..pos + LANG_LEN].copy_from_slice(&lang.get());
     pos + LANG_LEN
 }
 
@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn lang_accepts_the_exact_fit_and_rejects_a_missing_length_byte() {
         let mut r = EntryReader::new(b"eng\x00", 0, 0x5C);
-        assert_eq!(r.lang().unwrap(), LangCode(*b"eng"));
+        assert_eq!(r.lang().unwrap(), LangCode::new(*b"eng"));
         assert!(r.text("overrun", 0).unwrap().raw().is_empty());
         assert!(!r.has_more());
 
@@ -162,18 +162,18 @@ mod tests {
         let body = b"eng\x01afra\x01b";
         assert_eq!(body.len(), 10);
         let mut r = EntryReader::new(body, 0, 0x5C);
-        assert_eq!(r.lang().unwrap(), LangCode(*b"eng"));
+        assert_eq!(r.lang().unwrap(), LangCode::new(*b"eng"));
         assert_eq!(r.text("overrun", 0).unwrap().raw(), b"a");
-        assert_eq!(r.lang().unwrap(), LangCode(*b"fra"));
+        assert_eq!(r.lang().unwrap(), LangCode::new(*b"fra"));
         assert_eq!(r.text("overrun", 0).unwrap().raw(), b"b");
         assert!(!r.has_more());
 
         for keep in 7..10 {
             let mut r = EntryReader::new(&body[..keep], 0, 0x5C);
-            assert_eq!(r.lang().unwrap(), LangCode(*b"eng"));
+            assert_eq!(r.lang().unwrap(), LangCode::new(*b"eng"));
             assert_eq!(r.text("overrun", 0).unwrap().raw(), b"a");
             let truncated = r.lang().and_then(|l| {
-                assert_eq!(l, LangCode(*b"fra"));
+                assert_eq!(l, LangCode::new(*b"fra"));
                 r.text("overrun", 0)
             });
             assert!(

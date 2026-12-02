@@ -89,7 +89,7 @@ impl<'a> Parse<'a> for DataBroadcastDescriptor<'a> {
 
         let mut language_code_bytes = [0u8; LANG_LEN];
         language_code_bytes.copy_from_slice(&body[pos..pos + LANG_LEN]);
-        let language_code = LangCode(language_code_bytes);
+        let language_code = LangCode::new(language_code_bytes);
         pos += LANG_LEN;
 
         let text_length = body[pos] as usize;
@@ -148,7 +148,7 @@ impl Serialize for DataBroadcastDescriptor<'_> {
         pos += SELECTOR_LEN_FIELD;
         buf[pos..pos + self.selector.len()].copy_from_slice(self.selector);
         pos += self.selector.len();
-        buf[pos..pos + LANG_LEN].copy_from_slice(&self.language_code.0);
+        buf[pos..pos + LANG_LEN].copy_from_slice(&self.language_code.get());
         pos += LANG_LEN;
         buf[pos] = broadcast_core::len::fit_u8(self.text.len(), "text_length")?;
         pos += TEXT_LEN_FIELD;
@@ -194,7 +194,7 @@ mod tests {
         assert_eq!(d.data_broadcast_id, 0x000B);
         assert_eq!(d.component_tag, 0x12);
         assert_eq!(d.selector, &[0xAA, 0xBB]);
-        assert_eq!(d.language_code, LangCode(*b"eng"));
+        assert_eq!(d.language_code, LangCode::new(*b"eng"));
         assert_eq!(d.text.raw(), b"Hello");
     }
 
@@ -224,7 +224,7 @@ mod tests {
         let d = DataBroadcastDescriptor::parse(&bytes).unwrap();
         assert!(d.selector.is_empty());
         assert!(d.text.raw().is_empty());
-        assert_eq!(d.language_code, LangCode(*b"fra"));
+        assert_eq!(d.language_code, LangCode::new(*b"fra"));
     }
 
     #[test]
@@ -281,7 +281,7 @@ mod tests {
             data_broadcast_id: 0x0001,
             component_tag: 0x00,
             selector: &[],
-            language_code: LangCode(*b"eng"),
+            language_code: LangCode::new(*b"eng"),
             text: DvbText::new(&[]),
         };
         let mut tiny = [0u8; 4];
@@ -296,7 +296,7 @@ mod tests {
             data_broadcast_id: 0x0001,
             component_tag: 0x00,
             selector: &sel,
-            language_code: LangCode(*b"eng"),
+            language_code: LangCode::new(*b"eng"),
             text: DvbText::new(&[]),
         };
         let mut buf = vec![0u8; d.serialized_len()];
@@ -313,7 +313,7 @@ mod tests {
             data_broadcast_id: 0x0001,
             component_tag: 0x00,
             selector: &sel,
-            language_code: LangCode(*b"eng"),
+            language_code: LangCode::new(*b"eng"),
             text: DvbText::new(&txt),
         };
         let mut buf = vec![0u8; d.serialized_len()];
@@ -328,7 +328,7 @@ mod tests {
             data_broadcast_id: 0x000B,
             component_tag: 0x09,
             selector: &[0x01, 0x02],
-            language_code: LangCode(*b"eng"),
+            language_code: LangCode::new(*b"eng"),
             text: DvbText::new(b"Text"),
         };
         let json = serde_json::to_string(&d).unwrap();

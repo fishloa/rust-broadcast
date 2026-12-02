@@ -236,7 +236,7 @@ fn display_none_with_pasp_creates_display() {
     if let CodecConfig::Avc { config, .. } = &mut spec.config
         && let Some(sps) = config.config.sps.first_mut()
     {
-        sps.0.fill(0);
+        *sps = isobmff::AvcSps::new(vec![0; sps.get().len()]);
     }
     let (w, h) = dims(&spec);
     let g = DisplayGeometry::new(w, h, Some(AspectRatioIdc::from_wire(255, Some((64, 45)))));
@@ -481,8 +481,8 @@ fn avc_fixture_sets(spec: &TrackSpec) -> Option<(Vec<u8>, Vec<u8>)> {
     let CodecConfig::Avc { config, .. } = &spec.config else {
         return None;
     };
-    let sps = config.config.sps.first()?.0.to_vec();
-    let pps = config.config.pps.first()?.0.to_vec();
+    let sps = config.config.sps.first()?.get().to_vec();
+    let pps = config.config.pps.first()?.get().to_vec();
     Some((sps, pps))
 }
 

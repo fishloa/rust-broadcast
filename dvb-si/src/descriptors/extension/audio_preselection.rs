@@ -381,7 +381,7 @@ impl Serialize for AudioPreselection<'_> {
                 | u8::from(s.future_extension.is_some());
             p += PRESELECTION_HEADER_LEN;
             if let Some(ref lc) = s.language_code {
-                buf[p..p + ISO_639_LEN].copy_from_slice(&lc.0);
+                buf[p..p + ISO_639_LEN].copy_from_slice(&lc.get());
                 p += ISO_639_LEN;
             }
             if let Some(id) = s.message_id {
@@ -490,7 +490,7 @@ mod tests {
                 assert!(!p1.spoken_subtitles);
                 assert!(p1.dialogue_enhancement);
                 assert!(!p1.interactivity_enabled);
-                assert_eq!(p1.language_code, Some(LangCode(*b"foo")));
+                assert_eq!(p1.language_code, Some(LangCode::new(*b"foo")));
                 assert_eq!(p1.message_id, Some(0xAB));
                 assert_eq!(p1.aux_component_tags, Some(aux_tags as &[u8]));
                 assert_eq!(p1.future_extension, Some(fut_ext as &[u8]));
@@ -541,7 +541,7 @@ mod tests {
                 assert!(!p1.spoken_subtitles);
                 assert!(p1.dialogue_enhancement);
                 assert!(!p1.interactivity_enabled);
-                assert_eq!(p1.language_code, Some(LangCode(*b"foo")));
+                assert_eq!(p1.language_code, Some(LangCode::new(*b"foo")));
                 assert_eq!(p1.message_id, Some(0xAB));
                 assert_eq!(p1.aux_component_tags, Some(&[0x01u8, 0x02u8][..]));
                 assert_eq!(
@@ -656,7 +656,7 @@ mod tests {
                     p.audio_rendering_indication,
                     AudioRenderingIndication::TwoDimensional
                 );
-                assert_eq!(p.language_code, Some(LangCode(*b"chi")));
+                assert_eq!(p.language_code, Some(LangCode::new(*b"chi")));
                 assert_eq!(p.aux_component_tags, Some(&[0x11u8, 0x12][..]));
                 assert_eq!(p.future_extension, None);
                 assert!(p.is_gy_t_422_profile());

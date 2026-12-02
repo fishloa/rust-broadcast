@@ -116,7 +116,7 @@ fn play(segments: u64) -> u64 {
             }
         }
         position = position.saturating_add(POSITION_STEP);
-        session.on_playback_position(ts(now_us), Some(clock(position)));
+        session.on_playback_position(Some(clock(position)), ts(now_us));
         now_us = now_us.saturating_add(STEP_US);
         if ended {
             break;

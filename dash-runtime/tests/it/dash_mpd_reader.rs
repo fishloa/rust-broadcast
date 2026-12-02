@@ -92,7 +92,7 @@ fn real_fixture_structure() {
     let v_tl = v_st.multi.timeline.expect("video SegmentTimeline");
     assert_eq!(v_tl.entries.len(), 1, "one S run, t=2070 d=90000 r=2");
     assert_eq!(v_tl.entries[0].t, Some(2070));
-    assert_eq!(v_tl.entries[0].d, 90000);
+    assert_eq!(v_tl.entries[0].d, Some(90000));
     assert_eq!(v_tl.entries[0].r, 2);
 
     let a = &audio_set.representations[0];
@@ -109,7 +109,11 @@ fn real_fixture_structure() {
         Some("chunk-stream$RepresentationID$-$Number%05d$.m4s")
     );
     let a_tl = a_st.multi.timeline.expect("audio SegmentTimeline");
-    let runs: Vec<(Option<u64>, u64, i64)> = a_tl.entries.iter().map(|e| (e.t, e.d, e.r)).collect();
+    let runs: Vec<(Option<u64>, u64, i64)> = a_tl
+        .entries
+        .iter()
+        .map(|e| (e.t, e.d.expect("S@d"), e.r))
+        .collect();
     assert_eq!(
         runs,
         vec![
@@ -158,7 +162,7 @@ fn inheritance_fixture_merges_every_level_in_order() {
     let v_tl = v_st.multi.timeline.expect("from the Period");
     assert_eq!(v_tl.entries.len(), 1);
     assert_eq!(v_tl.entries[0].t, Some(2070));
-    assert_eq!(v_tl.entries[0].d, 90000);
+    assert_eq!(v_tl.entries[0].d, Some(90000));
     assert_eq!(v_tl.entries[0].r, 2);
 
     let a = &audio.representations[0];
@@ -185,7 +189,7 @@ fn inheritance_fixture_merges_every_level_in_order() {
         "the Representation's own SegmentTimeline wins over the Period's"
     );
     assert_eq!(a_tl.entries[0].t, Some(0));
-    assert_eq!(a_tl.entries[3].d, 3072);
+    assert_eq!(a_tl.entries[3].d, Some(3072));
 
     let v_effective = effective_common(video, v);
     assert_eq!(v_effective.codecs.as_deref(), Some("avc1.4d400d"));

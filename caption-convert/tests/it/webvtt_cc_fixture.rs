@@ -88,8 +88,16 @@ fn decode_to_expected_cues() {
     ];
     assert_eq!(cues.len(), expected.len(), "cues: {cues:?}");
     for (cue, (start, end, text)) in cues.iter().zip(expected.iter()) {
-        assert_eq!(cue.start, MediaTime(*start), "cue {text:?} start");
-        assert_eq!(cue.end, MediaTime(*end), "cue {text:?} end");
+        assert_eq!(
+            cue.start,
+            MediaTime::from_90khz_ticks(*start),
+            "cue {text:?} start"
+        );
+        assert_eq!(
+            cue.end,
+            MediaTime::from_90khz_ticks(*end),
+            "cue {text:?} end"
+        );
         assert_eq!(cue.text, *text);
     }
 }
@@ -221,10 +229,10 @@ fn x_timestamp_map_on_segment_boundary() {
     // Split at the roll-up/paint-on boundary: segment 2 starts at the first
     // roll-up cue's PES PTS (15_000 ticks), matching a segmenter that cut a
     // media segment there.
-    let segment_start = MediaTime(15_000);
+    let segment_start = MediaTime::from_90khz_ticks(15_000);
     let seg2: Vec<Cue> = cues
         .iter()
-        .filter(|c| c.start.0 >= segment_start.0)
+        .filter(|c| c.start.ticks_90khz() >= segment_start.ticks_90khz())
         .cloned()
         .collect();
     assert_eq!(seg2.len(), 4);
@@ -250,6 +258,6 @@ fn x_timestamp_map_on_segment_boundary() {
 #[test]
 fn x_timestamp_map_wraps_at_33_bits() {
     use timed_metadata::timeline::PTS_WRAP;
-    let doc = write_segment(&[], MediaTime(PTS_WRAP));
+    let doc = write_segment(&[], MediaTime::from_90khz_ticks(PTS_WRAP));
     assert!(doc.contains("X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0"));
 }

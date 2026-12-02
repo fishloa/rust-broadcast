@@ -276,7 +276,7 @@ impl<'a> Parse<'a> for LocalTimeOffsetDescriptor {
         for chunk in body.chunks_exact(ENTRY_LEN) {
             let mut country_code_bytes = [0u8; COUNTRY_CODE_LEN];
             country_code_bytes.copy_from_slice(&chunk[..COUNTRY_CODE_LEN]);
-            let country_code = LangCode(country_code_bytes);
+            let country_code = LangCode::new(country_code_bytes);
             let flags = chunk[FLAGS_OFFSET];
             let country_region_id = (flags & REGION_ID_MASK) >> REGION_ID_SHIFT;
             let local_time_offset_negative = flags & POLARITY_MASK != 0;
@@ -315,7 +315,7 @@ impl Serialize for LocalTimeOffsetDescriptor {
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         let mut offset = HEADER_LEN;
         for entry in &self.entries {
-            buf[offset..offset + COUNTRY_CODE_LEN].copy_from_slice(&entry.country_code.0);
+            buf[offset..offset + COUNTRY_CODE_LEN].copy_from_slice(&entry.country_code.get());
             let region_id = broadcast_core::len::fit_bits(
                 u64::from(entry.country_region_id),
                 REGION_ID_BITS,
@@ -361,7 +361,7 @@ mod tests {
         ];
         let d = LocalTimeOffsetDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 1);
-        assert_eq!(d.entries[0].country_code, LangCode([0x46, 0x52, 0x41]));
+        assert_eq!(d.entries[0].country_code, LangCode::new([0x46, 0x52, 0x41]));
         assert_eq!(d.entries[0].country_region_id, 0);
         assert!(!d.entries[0].local_time_offset_negative);
         assert_eq!(d.entries[0].local_time_offset_bcd, 0x0100);
@@ -389,7 +389,7 @@ mod tests {
     fn time_of_change_parts_valid_bcd() {
         let entry = LocalTimeOffsetEntry {
             reserved_future_use: RESERVED_FUTURE_USE_DEFAULT,
-            country_code: LangCode([0x47, 0x42, 0x52]),
+            country_code: LangCode::new([0x47, 0x42, 0x52]),
             country_region_id: 0,
             local_time_offset_negative: false,
             local_time_offset_bcd: 0x0000,
@@ -411,8 +411,8 @@ mod tests {
         ];
         let d = LocalTimeOffsetDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 2);
-        assert_eq!(d.entries[0].country_code, LangCode([0x46, 0x52, 0x41]));
-        assert_eq!(d.entries[1].country_code, LangCode([0x47, 0x42, 0x52]));
+        assert_eq!(d.entries[0].country_code, LangCode::new([0x46, 0x52, 0x41]));
+        assert_eq!(d.entries[1].country_code, LangCode::new([0x47, 0x42, 0x52]));
     }
 
     #[test]
@@ -473,7 +473,7 @@ mod tests {
 
     #[test]
     fn default_is_spec_value() {
-        let e = LocalTimeOffsetEntry::new(LangCode(*b"FRA"), 0, false, 0x0100, [0; 5], 0x0200);
+        let e = LocalTimeOffsetEntry::new(LangCode::new(*b"FRA"), 0, false, 0x0100, [0; 5], 0x0200);
         let d = LocalTimeOffsetDescriptor { entries: vec![e] };
         let mut buf = vec![0u8; d.serialized_len()];
         d.serialize_into(&mut buf).unwrap();
@@ -494,7 +494,7 @@ mod tests {
     fn serialize_round_trip() {
         let e = LocalTimeOffsetEntry {
             reserved_future_use: RESERVED_FUTURE_USE_DEFAULT,
-            country_code: LangCode([0x46, 0x52, 0x41]),
+            country_code: LangCode::new([0x46, 0x52, 0x41]),
             country_region_id: 0,
             local_time_offset_negative: false,
             local_time_offset_bcd: 0x0100,
@@ -512,7 +512,7 @@ mod tests {
     fn set_time_of_change_raw_updates_field() {
         let mut e = LocalTimeOffsetEntry {
             reserved_future_use: RESERVED_FUTURE_USE_DEFAULT,
-            country_code: LangCode([0x46, 0x52, 0x41]),
+            country_code: LangCode::new([0x46, 0x52, 0x41]),
             country_region_id: 0,
             local_time_offset_negative: false,
             local_time_offset_bcd: 0x0100,
@@ -536,7 +536,7 @@ mod tests {
         let d = LocalTimeOffsetDescriptor {
             entries: alloc::vec![LocalTimeOffsetEntry {
                 reserved_future_use: RESERVED_FUTURE_USE_DEFAULT,
-                country_code: LangCode([0x46, 0x52, 0x41]),
+                country_code: LangCode::new([0x46, 0x52, 0x41]),
                 country_region_id: 0x40,
                 local_time_offset_negative: false,
                 local_time_offset_bcd: 0x0100,
@@ -554,7 +554,7 @@ mod tests {
     #[cfg(feature = "jiff")]
     #[test]
     fn set_offsets_keeps_negative_polarity_beside_zero() {
-        let mut e = LocalTimeOffsetEntry::new(LangCode(*b"FRA"), 0, false, 0, [0; 5], 0);
+        let mut e = LocalTimeOffsetEntry::new(LangCode::new(*b"FRA"), 0, false, 0, [0; 5], 0);
         e.set_offsets(
             jiff::SignedDuration::from_mins(-60),
             jiff::SignedDuration::from_mins(0),
@@ -567,7 +567,7 @@ mod tests {
             Some(jiff::SignedDuration::from_mins(-60))
         );
 
-        let mut e = LocalTimeOffsetEntry::new(LangCode(*b"FRA"), 0, false, 0, [0; 5], 0);
+        let mut e = LocalTimeOffsetEntry::new(LangCode::new(*b"FRA"), 0, false, 0, [0; 5], 0);
         e.set_offsets(
             jiff::SignedDuration::from_mins(0),
             jiff::SignedDuration::from_mins(-60),
@@ -581,7 +581,7 @@ mod tests {
     #[test]
     fn set_offsets_accepts_99_59_and_rejects_100_hours() {
         let max = jiff::SignedDuration::from_mins(99 * 60 + 59);
-        let mut e = LocalTimeOffsetEntry::new(LangCode(*b"FRA"), 0, false, 0, [0; 5], 0);
+        let mut e = LocalTimeOffsetEntry::new(LangCode::new(*b"FRA"), 0, false, 0, [0; 5], 0);
         e.set_offsets(max, max).unwrap();
         assert_eq!(e.local_time_offset_bcd, 0x9959);
         assert_eq!(e.next_time_offset_bcd, 0x9959);

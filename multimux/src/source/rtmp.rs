@@ -712,9 +712,10 @@ impl Stage for RtmpIngestSession {
                 // the same channel every other source uses, so a host sees
                 // one vocabulary whatever the input protocol.
                 ServerEvent::Damage(damage) => {
-                    self.events
-                        .pending
-                        .push_back(SessionEvent::damage(Some(ProgramId(0)), (**damage).clone()));
+                    self.events.pending.push_back(SessionEvent::damage(
+                        Some(ProgramId::new(0)),
+                        (**damage).clone(),
+                    ));
                 }
                 // `ServerEvent` is `#[non_exhaustive]`; `Publish`/`Eof` need
                 // no reaction here — `Eof` is observed at the transport
@@ -1293,7 +1294,7 @@ mod tests {
         ));
         match flv.pending.pop_front() {
             Some(SessionEvent::TracksChanged { program, tracks }) => {
-                assert_eq!(program, ProgramId(0));
+                assert_eq!(program, ProgramId::new(0));
                 assert_eq!(tracks.len(), 1);
                 assert_eq!(flv_size(&tracks[0]), (1920, 1080));
             }
@@ -1804,7 +1805,7 @@ mod tests {
                 ),
             );
             readers.spawn(read_session(
-                SessionId(id),
+                SessionId::new(id),
                 conn,
                 Duration::from_secs(30),
                 tx.clone(),
@@ -2106,7 +2107,7 @@ mod tests {
         drop(client);
         let (tx, mut rx) = mpsc::channel(8);
         let task = tokio::spawn(read_session(
-            SessionId(0),
+            SessionId::new(0),
             conn,
             Duration::from_millis(100),
             tx,

@@ -24,7 +24,7 @@ fn llhls_route_declared(declared: u64) -> Arc<RouteHandle> {
         )
         .with_declared_bandwidth_bps(declared),
     );
-    route.publish_new_program(media_plane::ProgramId(0));
+    route.publish_new_program(media_plane::ProgramId::new(0));
     route
 }
 
@@ -44,10 +44,10 @@ fn llhls_route_with_segment() -> Arc<RouteHandle> {
             .with_part_target(std::time::Duration::from_millis(500))
             .with_window_segments(4),
     ));
-    route.publish_new_program(media_plane::ProgramId(0));
+    route.publish_new_program(media_plane::ProgramId::new(0));
     route
         .add_segment(
-            media_plane::ProgramId(0),
+            media_plane::ProgramId::new(0),
             transmux::ll_hls::SegmentInfo::new(vec![0x21; 8], Duration::from_secs(4), 1),
         )
         .expect("add_segment");
@@ -167,7 +167,7 @@ fn published_without_segment(output: &Arc<dyn Output>) -> Arc<RouteHandle> {
         route = route.with_container(Container::MpegTs);
     }
     let route = Arc::new(route);
-    route.publish_new_program(media_plane::ProgramId(0));
+    route.publish_new_program(media_plane::ProgramId::new(0));
     route
 }
 
@@ -205,7 +205,7 @@ async fn master_ratchets_bandwidth_over_http() {
             .with_part_target(std::time::Duration::from_millis(500))
             .with_window_segments(4),
     ));
-    route.publish_new_program(media_plane::ProgramId(0));
+    route.publish_new_program(media_plane::ProgramId::new(0));
     let app = app_for(route.clone(), Arc::new(HlsOutput::default()));
 
     // No measured segment yet -> 503 + Retry-After, never a placeholder.
@@ -225,7 +225,7 @@ async fn master_ratchets_bandwidth_over_http() {
     // First segment -> 200, BANDWIDTH derived from it.
     route
         .add_segment(
-            media_plane::ProgramId(0),
+            media_plane::ProgramId::new(0),
             transmux::ll_hls::SegmentInfo::new(vec![0x21; 8], Duration::from_secs(4), 1),
         )
         .expect("add_segment");
@@ -251,7 +251,7 @@ async fn master_ratchets_bandwidth_over_http() {
     // Larger later segment -> ratchets up.
     route
         .add_segment(
-            media_plane::ProgramId(0),
+            media_plane::ProgramId::new(0),
             transmux::ll_hls::SegmentInfo::new(vec![0x21; 1_500_000], Duration::from_secs(1), 2),
         )
         .expect("add_segment");
@@ -277,7 +277,7 @@ async fn master_ratchets_bandwidth_over_http() {
     // Smaller later segment -> does not drop.
     route
         .add_segment(
-            media_plane::ProgramId(0),
+            media_plane::ProgramId::new(0),
             transmux::ll_hls::SegmentInfo::new(vec![0x21; 10], Duration::from_secs(3), 3),
         )
         .expect("add_segment");

@@ -1,4 +1,4 @@
-//! `SegmentList` entries (ISO/IEC 23009-1 5.3.9.3, Table 19).
+//! `SegmentList` entries (ISO/IEC 23009-1 5.3.9.3, Table 21).
 
 use super::AddressError;
 use super::timeline::TimelineIndex;

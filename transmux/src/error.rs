@@ -424,6 +424,22 @@ pub enum Error {
         scheme: broadcast_core::cenc::CencScheme,
     },
 
+    /// The decrypt or encrypt path was handed a track protected under a scheme
+    /// this workspace does not name ([`TrackSpec::unrecognised_protection`](crate::TrackSpec)).
+    /// Repackaging such a track is untouched; only a pass that must read or
+    /// write its ciphertext refuses.
+    #[error(
+        "cenc: track {track}: protection scheme '{}' is not one this crate decrypts or applies",
+        scheme_type.escape_ascii()
+    )]
+    #[non_exhaustive]
+    UnrecognisedProtectionScheme {
+        /// The track that carries the protection.
+        track: broadcast_core::ids::TrackId,
+        /// The `schm.scheme_type` four-CC.
+        scheme_type: [u8; broadcast_core::wire::FOURCC_LEN],
+    },
+
     /// A [`CencEncryptStage`](crate::cenc_encrypt::CencEncryptStage) or
     /// [`CencDecryptStage`](crate::cenc_decrypt::CencDecryptStage) was fed a
     /// sample of a track it has not been told about.
@@ -670,7 +686,7 @@ pub enum Error {
 
     /// A trick-mode `AdaptationSet` (DASH-IF IOP §3.2.9) references a main
     /// `AdaptationSet@id` that is not present in the rendered MPD Period
-    /// (ISO/IEC 23009-1:2022 Table 5, printed p. 41 — `@id` is an unsigned
+    /// (ISO/IEC 23009-1:2026 Table 6 — `@id` is an unsigned
     /// integer unique within the Period).
     #[error(
         "trick-mode AdaptationSet {trick_adaptation_set_id} references \

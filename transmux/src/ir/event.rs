@@ -130,6 +130,10 @@ pub enum AbandonReason {
     /// [`CodecConfig`](crate::pipeline::CodecConfig) reconstruction for, so
     /// there is no single four-CC to name (the whole entry is unsupported).
     UnsupportedCodec,
+    /// The container encrypts the track's frames under a scheme the IR does not
+    /// carry (Matroska `ContentEncryption`): its bytes are ciphertext, and
+    /// announcing the track would pass them on as clear coded data.
+    ContentEncrypted,
     /// The `trak` was too structurally malformed to reach its sample entry
     /// (it lacked the named box).
     MalformedTrack {
@@ -146,6 +150,7 @@ impl AbandonReason {
             AbandonReason::BudgetExceeded => "budget exceeded",
             AbandonReason::UnsupportedSampleEntry { .. } => "unsupported sample entry",
             AbandonReason::UnsupportedCodec => "unsupported codec",
+            AbandonReason::ContentEncrypted => "content encrypted",
             AbandonReason::MalformedTrack { .. } => "malformed track",
         }
     }

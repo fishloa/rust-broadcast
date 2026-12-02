@@ -163,7 +163,7 @@ impl RtmpSource {
         let demux = &mut self.demux;
         let mut finish_error = None;
         self.policy
-            .poll_timeout_with(Instant::from_micros(now_us), |events| {
+            .on_deadline_with(Instant::from_micros(now_us), |events| {
                 if let Err(error) = demux.finish() {
                     finish_error = Some(error.to_string());
                 }
@@ -273,7 +273,7 @@ impl RtmpSource {
         self.client = None;
         self.flush_demux(now_us);
         if error.is_some() {
-            self.policy.on_error(Instant::from_micros(now_us));
+            self.policy.on_failure(Instant::from_micros(now_us));
         } else {
             self.policy.on_eof(Instant::from_micros(now_us));
         }
@@ -374,7 +374,7 @@ impl RtmpSource {
         self.drop_connection();
         self.flush_demux(now_us);
         if error {
-            self.policy.on_error(Instant::from_micros(now_us));
+            self.policy.on_failure(Instant::from_micros(now_us));
         } else {
             self.policy.on_eof(Instant::from_micros(now_us));
         }
@@ -423,7 +423,7 @@ impl RtmpSource {
     fn pump_policy(&mut self, now_us: u64) {
         loop {
             let mut progressed = false;
-            while let Some(event) = self.policy.poll_event() {
+            while let Some(event) = self.policy.next_event() {
                 progressed = true;
                 self.map_event(event);
             }

@@ -1053,7 +1053,7 @@ fn selecting_audio_on_an_mpd_without_audio_is_no_such_rendition() {
     sim.run_to_terminal(60 * SEC);
     assert!(matches!(
         sim.session
-            .select_audio_rendition(ts(sim.world.mono()), None),
+            .select_audio_rendition(None, ts(sim.world.mono())),
         Err(Error::NoSuchRendition)
     ));
 }
@@ -1067,10 +1067,10 @@ fn a_selection_after_the_end_is_accepted_and_ignored() {
     while sim.session.poll(now).is_some() {}
     while sim.session.next_event().is_some() {}
     sim.session
-        .select_variant(now, 0)
+        .select_variant(0, now)
         .expect("the known variant is accepted");
     sim.session
-        .select_audio_rendition(now, Some(0))
+        .select_audio_rendition(Some(0), now)
         .expect("the known rendition is accepted");
     let events: Vec<Event> = std::iter::from_fn(|| sim.session.next_event()).collect();
     assert!(

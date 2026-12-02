@@ -26,10 +26,10 @@ fn make_app() -> (axum::Router, Arc<RouteHandle>) {
             .with_part_target(std::time::Duration::from_millis(500))
             .with_window_segments(16),
     ));
-    store.publish_new_program(ProgramId(0));
-    store.set_init(ProgramId(0), vec![0xAA; 4]);
+    store.publish_new_program(ProgramId::new(0));
+    store.set_init(ProgramId::new(0), vec![0xAA; 4]);
     store.set_track_specs(
-        ProgramId(0),
+        ProgramId::new(0),
         vec![TrackSpec::new(
             broadcast_core::ids::TrackId::new(1),
             timescale(90_000),
@@ -43,7 +43,7 @@ fn make_app() -> (axum::Router, Arc<RouteHandle>) {
     for seq in 1..=8u32 {
         store
             .add_segment(
-                ProgramId(0),
+                ProgramId::new(0),
                 SegmentInfo::new(vec![0x33; 16], Duration::from_secs(4), seq).with_part_count(1),
             )
             .expect("add_segment");

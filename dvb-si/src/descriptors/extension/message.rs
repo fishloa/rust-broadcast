@@ -27,7 +27,7 @@ impl<'a> Parse<'a> for Message<'a> {
         language_code.copy_from_slice(&sel[1..1 + ISO_639_LEN]);
         Ok(Message {
             message_id: sel[0],
-            iso_639_language_code: LangCode(language_code),
+            iso_639_language_code: LangCode::new(language_code),
             text: DvbText::new(&sel[1 + ISO_639_LEN..]),
         })
     }
@@ -42,7 +42,7 @@ impl Serialize for Message<'_> {
         let len = self.serialized_len();
         need_out(buf, len, "Message")?;
         buf[0] = self.message_id;
-        buf[1..1 + ISO_639_LEN].copy_from_slice(&self.iso_639_language_code.0);
+        buf[1..1 + ISO_639_LEN].copy_from_slice(&self.iso_639_language_code.get());
         buf[1 + ISO_639_LEN..len].copy_from_slice(self.text.raw());
         Ok(len)
     }
@@ -63,7 +63,7 @@ mod tests {
         match &d.body {
             ExtensionBody::Message(b) => {
                 assert_eq!(b.message_id, 0x07);
-                assert_eq!(b.iso_639_language_code, LangCode(*b"eng"));
+                assert_eq!(b.iso_639_language_code, LangCode::new(*b"eng"));
                 assert_eq!(b.text.raw(), b"Hi");
             }
             other => panic!("expected Message, got {other:?}"),

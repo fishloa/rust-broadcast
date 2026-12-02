@@ -110,7 +110,7 @@ async fn slide(output: Arc<dyn Output>, manifest_path: &str) {
             .with_part_target(std::time::Duration::from_millis(u64::from(PART_MS)))
             .with_window_segments(WINDOW),
     ));
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
     let mut seg = LlHlsSegmenter::with_part_target(
         specs.clone(),

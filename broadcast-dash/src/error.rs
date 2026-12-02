@@ -109,7 +109,8 @@ impl From<broadcast_common::xml::XmlError> for MpdError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Unsupported {
-    /// `MPD@type="list"` (ISO/IEC 23009-1 Ed.6).
+    /// `MPD@type="list"` (ISO/IEC 23009-1:2026 5.3.1.4): its Periods are Linked Periods
+    /// resolved through `ImportedMPD` (5.3.2.6.3), which the read-only core does not do.
     PresentationTypeList,
     /// Segment sequences: `S@k` above 1 or a `$SubNumber$` template.
     SegmentSequence,

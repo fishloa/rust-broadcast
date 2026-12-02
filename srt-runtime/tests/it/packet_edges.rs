@@ -132,7 +132,7 @@ fn handshake_extension_flags_read_only_their_own_bit() {
             true,
         ),
     ] {
-        let flags = HandshakeExtensionFlags(bits);
+        let flags = HandshakeExtensionFlags::new(bits);
         assert_eq!(flags.hsreq(), hsreq, "HSREQ for {bits:#06x}");
         assert_eq!(flags.kmreq(), kmreq, "KMREQ for {bits:#06x}");
         assert_eq!(flags.config(), config, "CONFIG for {bits:#06x}");
@@ -189,7 +189,7 @@ fn group_membership_serialize_requires_eight_bytes() {
     let group = GroupMembershipExtension {
         group_id: 42,
         group_type: GroupType::Broadcast,
-        flags: GroupFlags(0x01),
+        flags: GroupFlags::new(0x01),
         weight: 3,
     };
     let mut ok = [0u8; 8];
@@ -207,9 +207,9 @@ fn group_membership_serialize_requires_eight_bytes() {
 /// Only the `M` bit means message-number sync.
 #[test]
 fn group_flags_message_number_sync_reads_the_m_bit() {
-    assert!(GroupFlags(0x01).message_number_sync());
-    assert!(!GroupFlags(0x00).message_number_sync());
-    assert!(!GroupFlags(0x02).message_number_sync());
+    assert!(GroupFlags::new(0x01).message_number_sync());
+    assert!(!GroupFlags::new(0x00).message_number_sync());
+    assert!(!GroupFlags::new(0x02).message_number_sync());
 }
 
 /// A data packet decodes every field: the 31-bit sequence number, all four
@@ -279,7 +279,7 @@ fn non_zero_reserved_control_fields_are_rejected() {
 fn hs_ext_message_serialize_length_is_twelve() {
     let msg = HsExtMessage {
         srt_version: 0x0105_0000,
-        srt_flags: HandshakeExtensionMessageFlags(0x11),
+        srt_flags: HandshakeExtensionMessageFlags::new(0x11),
         receiver_tsbpd_delay: Duration::from_millis(120),
         sender_tsbpd_delay: Duration::from_millis(250),
     };

@@ -62,14 +62,14 @@ impl Feeder {
             test_harness::pending_limits(),
         )
         .expect("segmenter builds");
-        let program = media_plane::ProgramId(0);
+        let program = media_plane::ProgramId::new(0);
         store.publish_new_program(program);
         store.set_init(program, seg.init_segment().expect("init segment builds"));
         Self { store, seg }
     }
 
     fn frames(&mut self, range: std::ops::Range<u32>) {
-        let program = media_plane::ProgramId(0);
+        let program = media_plane::ProgramId::new(0);
         for i in range {
             let pts = i64::from(i) * i64::from(FRAME_DUR);
             let sample = Sample::new(

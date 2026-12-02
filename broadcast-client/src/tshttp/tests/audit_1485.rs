@@ -26,7 +26,7 @@ fn actions(c: &mut TsHttpClient) -> Vec<Action> {
 
 fn events(c: &mut TsHttpClient) -> Vec<Event> {
     let mut v = Vec::new();
-    while let Some(e) = c.poll_event() {
+    while let Some(e) = c.next_event() {
         v.push(e);
     }
     v
@@ -73,7 +73,7 @@ fn run_host_loop(config: Config, silent_server: bool) -> u32 {
             Some(d) => now = now.max(d.as_millis()),
             None => break,
         }
-        c.poll_timeout(ts(now));
+        c.on_deadline(ts(now));
     }
     iterations
 }
@@ -81,7 +81,7 @@ fn run_host_loop(config: Config, silent_server: bool) -> u32 {
 #[test]
 fn next_deadline_is_in_the_future_after_the_first_stall_notice() {
     let mut c = playing(crate::test_support::ts_http_config());
-    c.poll_timeout(ts(5_000));
+    c.on_deadline(ts(5_000));
     assert_eq!(stall_notices(&events(&mut c)), vec![5]);
     let d = c.next_deadline().expect("playing has a deadline");
     assert!(d > ts(5_000), "deadline {d:?} is not after now=5000");
@@ -113,9 +113,9 @@ fn opening_has_a_deadline_and_it_fires_the_failure_path() {
     );
     let _ = actions(&mut c);
     assert_eq!(c.next_deadline(), Some(Instant::from_millis(15_000)));
-    c.poll_timeout(ts(14_999));
+    c.on_deadline(ts(14_999));
     assert!(actions(&mut c).is_empty());
-    c.poll_timeout(ts(15_000));
+    c.on_deadline(ts(15_000));
     assert_eq!(
         actions(&mut c),
         vec![
@@ -130,7 +130,7 @@ fn opening_has_a_deadline_and_it_fires_the_failure_path() {
         [Event::Reconnecting { attempt: 1 }]
     ));
     assert_eq!(c.next_deadline(), Some(Instant::from_millis(17_000)));
-    c.poll_timeout(ts(17_000));
+    c.on_deadline(ts(17_000));
     assert_eq!(actions(&mut c), vec![Action::Open { url: "u".into() }]);
     assert_eq!(c.next_deadline(), Some(Instant::from_millis(32_000)));
 }
@@ -145,7 +145,7 @@ fn opening_response_in_time_cancels_the_opening_deadline() {
     );
     let _ = actions(&mut c);
     c.on_response(200, &[], ts(10_000));
-    c.poll_timeout(ts(15_000));
+    c.on_deadline(ts(15_000));
     assert!(actions(&mut c).contains(&Action::Abort));
 }
 
@@ -160,9 +160,9 @@ fn short_played_connection_cannot_spin() {
         }]
     );
     assert_eq!(c.next_deadline(), Some(Instant::from_millis(1_000)));
-    c.poll_timeout(ts(999));
+    c.on_deadline(ts(999));
     assert!(actions(&mut c).is_empty());
-    c.poll_timeout(ts(1_000));
+    c.on_deadline(ts(1_000));
     assert_eq!(actions(&mut c), vec![Action::Open { url: "u".into() }]);
 }
 
@@ -183,7 +183,7 @@ fn short_played_connection_keeps_attempt_reset() {
     let mut c = playing(crate::test_support::ts_http_config());
     c.on_eof(ts(0));
     let _ = actions(&mut c);
-    c.poll_timeout(ts(1_000));
+    c.on_deadline(ts(1_000));
     let _ = actions(&mut c);
     c.on_response(500, &[], ts(1_000));
     assert_eq!(
@@ -249,7 +249,7 @@ fn one_sample_then_close_server_spaces_opens_by_the_floor() {
             Some(d) => now = now.max(d.as_millis()),
             None => break,
         }
-        c.poll_timeout(ts(now));
+        c.on_deadline(ts(now));
     }
     assert!(opens <= 11, "{opens} opens in 10 s");
     assert!(opens >= 9, "{opens} opens in 10 s");
@@ -260,9 +260,9 @@ fn stall_catch_up_after_one_hour_jump_emits_one_notice() {
     let config =
         crate::test_support::ts_http_config().with_stall_reconnect(Duration::from_secs(10_000));
     let mut c = playing(config);
-    c.poll_timeout(ts(5_000));
+    c.on_deadline(ts(5_000));
     assert_eq!(stall_notices(&events(&mut c)), vec![5]);
-    c.poll_timeout(ts(3_605_000));
+    c.on_deadline(ts(3_605_000));
     assert_eq!(stall_notices(&events(&mut c)), vec![3_605]);
     let d = c.next_deadline().expect("deadline");
     assert_eq!(d, ts(8_000), "the repeat schedule doubles: 6 s plus 2 s");
@@ -270,7 +270,7 @@ fn stall_catch_up_after_one_hour_jump_emits_one_notice() {
     while c.next_deadline().is_some_and(|d| d <= ts(3_605_999)) {
         catch_up += 1;
         assert!(catch_up <= 32, "the catch-up doubles towards the clock");
-        c.poll_timeout(ts(3_605_999));
+        c.on_deadline(ts(3_605_999));
         assert_eq!(
             stall_notices(&events(&mut c)).len(),
             1,
@@ -286,9 +286,9 @@ fn stall_notice_arithmetic_does_not_overflow_near_u64_max() {
     let config =
         crate::test_support::ts_http_config().with_stall_reconnect(Duration::from_nanos(u64::MAX));
     let mut c = playing(config);
-    c.poll_timeout(ts(u64::MAX - 1));
+    c.on_deadline(ts(u64::MAX - 1));
     assert_eq!(stall_notices(&events(&mut c)).len(), 1);
-    c.poll_timeout(ts(u64::MAX - 1));
+    c.on_deadline(ts(u64::MAX - 1));
     assert!(stall_notices(&events(&mut c)).is_empty());
     assert!(
         c.next_deadline().is_none(),
@@ -369,7 +369,7 @@ fn content_encoding_other_than_identity_is_not_finite() {
 #[test]
 fn bytes_after_a_stall_notice_restart_the_notice_schedule() {
     let mut c = playing(crate::test_support::ts_http_config());
-    c.poll_timeout(ts(5_000));
+    c.on_deadline(ts(5_000));
     let _ = events(&mut c);
     c.feed(&[0u8; 188], ts(6_000));
     let _ = events(&mut c);
@@ -506,7 +506,7 @@ fn empty_backoff_and_zero_timeouts_do_not_spin_the_client() {
         .with_min_reconnect_interval(Duration::ZERO);
     let mut c = TsHttpClient::with_seed("u", config, ts(0), ts(0).as_millis());
     let _ = actions(&mut c);
-    c.poll_timeout(ts(1));
+    c.on_deadline(ts(1));
     assert_eq!(
         actions(&mut c),
         vec![

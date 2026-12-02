@@ -24,7 +24,7 @@ fn check(line: &str, expect_id: &str) {
 
     let section = SpliceInfoSection::parse(&raw).expect("hex decodes to splice");
     let ev = TimedEvent::from_scte35(&section, &raw).unwrap();
-    assert_eq!(ev.duration.unwrap().0, 2_160_000);
+    assert_eq!(ev.duration.unwrap().ticks_90khz(), 2_160_000);
 
     let anchor = TimeAnchor {
         pts_90k: 0,

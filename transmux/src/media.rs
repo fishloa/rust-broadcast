@@ -47,6 +47,7 @@ use crate::error::{Error, Result};
 use crate::ir::{
     CodecConfig, DataIdentity, DecoderPreRoll, DisplayGeometry, DisplayInfo, GaplessSignal,
     GaplessTrim, GaplessTrimFinding, Sample, SubtitleFormat, SubtitleSampleEntry, TrackSpec,
+    UnrecognisedProtection,
 };
 use broadcast_bitstream::facts::{
     AspectRatioIdc, ColourDescription, EXTENDED_SAR_IDC, PictureRect, VideoFormat, VideoSignalType,
@@ -764,11 +765,12 @@ pub(crate) fn track_spec_from_track_info(
         });
     }
     let protection = track_protection_from_entry(entry)?;
+    let protected = !matches!(protection, EntryProtection::Cleartext);
     // A protected `encv`/`enca` entry is its cleartext sample entry behind a
     // `sinf` (ISO/IEC 14496-12:2026 §13.4.1): recover the wrapped entry so the
     // track keeps its real codec, and the clear bytes so a data track re-muxes
     // without the protection boxes.
-    let clear_entry = if protection.is_some() {
+    let clear_entry = if protected {
         isobmff::cenc::clear_sample_entry(&entry.body)
     } else {
         None
@@ -799,8 +801,12 @@ pub(crate) fn track_spec_from_track_info(
     let mut spec = TrackSpec::new(info.track_id, info.timescale, config)
         .with_padding(padding)
         .with_pre_roll(info.pre_roll.and_then(DecoderPreRoll::from_samples));
-    if let Some(protection) = protection {
-        spec = spec.with_protection(protection);
+    match protection {
+        EntryProtection::Cleartext => {}
+        EntryProtection::Known(protection) => spec = spec.with_protection(protection),
+        EntryProtection::Unrecognised(protection) => {
+            spec = spec.with_unrecognised_protection(protection);
+        }
     }
     // Overlay container-level display geometry (pasp / colr nclx) from the
     // sample entry onto the SPS-derived display — ISO/IEC 14496-12:2026
@@ -924,27 +930,36 @@ fn itunsmpb_trim(itunsmpb: Option<&isobmff::metadata::Itunsmpb>) -> Option<Gaple
 /// and the scheme.
 fn track_protection_from_entry(
     entry: &isobmff::reader::SampleEntryInfo,
-) -> Result<Option<TrackProtection>> {
+) -> Result<EntryProtection> {
     let Some(sinf) = isobmff::cenc::sinf_of_sample_entry(&entry.body) else {
-        return Ok(None);
+        return Ok(EntryProtection::Cleartext);
     };
     let parsed = isobmff::cenc::ProtectionSchemeInfoBox::parse(sinf)?;
-    let Some(scheme) = parsed
-        .scheme_type
-        .as_ref()
-        .and_then(|ty| broadcast_core::cenc::CencScheme::from_four_cc(&ty.scheme_type))
+    let scheme_type = parsed.scheme_type.as_ref().map(|ty| ty.scheme_type);
+    let Some(scheme) =
+        scheme_type.and_then(|ty| broadcast_core::cenc::CencScheme::from_four_cc(&ty))
     else {
-        return Ok(None);
+        return Ok(EntryProtection::Unrecognised(UnrecognisedProtection::new(
+            scheme_type.unwrap_or_default(),
+            Bytes::copy_from_slice(sinf),
+        )));
     };
     let tenc = parsed
         .scheme_info
         .and_then(|info| info.tenc)
         .unwrap_or_else(unprotected_by_default);
-    Ok(Some(TrackProtection::new(
+    Ok(EntryProtection::Known(TrackProtection::new(
         scheme,
         tenc,
         crate::ir::ConstantIvSenc::default(),
     )))
+}
+
+/// What a sample entry's `sinf` says about the track.
+enum EntryProtection {
+    Cleartext,
+    Known(TrackProtection),
+    Unrecognised(UnrecognisedProtection),
 }
 
 /// The `tenc` defaults of a protected track whose `sinf` states none: nothing
@@ -1352,7 +1367,7 @@ fn codec_config_from_entry(entry: &SampleEntryVariant) -> Result<CodecConfig> {
                 .es_descriptor
                 .decoder_config
                 .as_ref()
-                .map(|dc| dc.object_type_indication.0);
+                .map(|dc| dc.object_type_indication.get());
             // OTI 0x69 (MPEG-2 audio) / 0x6B (MPEG-1 audio) → legacy MPEG audio;
             // otherwise the mp4a carries AAC (ISO/IEC 14496-1 §7.2.6.6 Table 5).
             if oti == Some(OTI_MPEG2_AUDIO) || oti == Some(OTI_MPEG1_AUDIO) {
@@ -1505,16 +1520,16 @@ pub(crate) fn lame_padding(frame: &[u8]) -> Option<GaplessTrim> {
 /// Only the **first** sample of a track is consulted; pass exactly that one.
 ///
 /// `pub(crate)`: used by [`crate::mp4_demux::Mp4Demux`].
-pub(crate) fn refine_legacy_config(config: &mut CodecConfig, first: &Sample) {
+pub(crate) fn refine_legacy_config(config: &mut CodecConfig, first: &[u8]) {
     match config {
         CodecConfig::Mpeg2Video { width, height, .. }
-            if let Ok(sh) = Mpeg2SeqHeader::find(&first.data) =>
+            if let Ok(sh) = Mpeg2SeqHeader::find(first) =>
         {
             *width = sh.width();
             *height = sh.height();
         }
         CodecConfig::MpegAudio { layer, .. }
-            if let Ok(hdr) = MpegAudioFrameHeader::parse(&first.data) =>
+            if let Ok(hdr) = MpegAudioFrameHeader::parse(first) =>
         {
             *layer = hdr.layer();
         }
@@ -1696,8 +1711,8 @@ mod tests {
                 profile_compatibility: 0,
                 level_indication: 0x1E,
                 length_size_minus_one: 3,
-                sps: vec![AvcSps(vec![0x67, 0x42, 0x00, 0x1E, 0xAB, 0x40])],
-                pps: vec![AvcPps(vec![0x68, 0xCE, 0x3C, 0x80])],
+                sps: vec![AvcSps::new(vec![0x67, 0x42, 0x00, 0x1E, 0xAB, 0x40])],
+                pps: vec![AvcPps::new(vec![0x68, 0xCE, 0x3C, 0x80])],
                 chroma_format: None,
                 bit_depth_luma_minus8: None,
                 bit_depth_chroma_minus8: None,

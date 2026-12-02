@@ -209,6 +209,13 @@ impl LiveJoin {
 
     /// Decide one sample. Samples must be fed in decode order.
     pub fn push(&mut self, sample: &Sample) -> JoinDecision {
+        if sample.protection.is_some()
+            && !sample
+                .readable_nals(self.length_size)
+                .is_some_and(|readable| readable.complete)
+        {
+            return self.push_protected(sample);
+        }
         let Some(au) = self.canonical(&sample.data) else {
             // A malformed access unit is never a random-access point and
             // cannot be proven decodable.
@@ -251,6 +258,26 @@ impl LiveJoin {
                     JoinDecision::Keep
                 }
             }
+            JoinState::Joined { .. } => JoinDecision::Keep,
+        }
+    }
+
+    /// A sample whose slice headers or SEI are partly ciphertext: no recovery
+    /// point, I slice or leading picture is read from it. It joins only where
+    /// its readable NAL headers (or, when they are not readable, the
+    /// container's sync-sample statement) say IDR, and once joined every
+    /// sample is kept.
+    fn push_protected(&mut self, sample: &Sample) -> JoinDecision {
+        match self.state {
+            JoinState::Waiting if sample.opens_idr(self.codec, self.length_size) => {
+                self.state = JoinState::Joined {
+                    kind: RapKind::Idr,
+                    pts: sample.timing.and_then(|t| t.pts()),
+                    in_leading_run: false,
+                };
+                JoinDecision::JoinPoint(RapKind::Idr)
+            }
+            JoinState::Waiting => JoinDecision::Drop(DropReason::BeforeRandomAccessPoint),
             JoinState::Joined { .. } => JoinDecision::Keep,
         }
     }
@@ -498,6 +525,29 @@ mod tests {
             JoinDecision::Drop(DropReason::LeadingPicture)
         );
         assert_eq!(j.push(&sample(au(4, &[vvc(1)]), 60)), JoinDecision::Keep);
+    }
+
+    #[test]
+    fn a_fully_protected_sample_joins_on_the_container_flag_never_on_ciphertext() {
+        let protection = alloc::sync::Arc::new(crate::ir::SampleProtection {
+            iv: bytes::Bytes::new(),
+            subsamples: Vec::new(),
+            key_group: None,
+            keyed_entry: None,
+        });
+        let mut idr_looking = sample(au(4, &[IDR_SLICE.to_vec()]), 0);
+        idr_looking.protection = Some(protection.clone());
+        idr_looking.flags = crate::ir::SampleFlags::new(false);
+        let mut join = LiveJoin::new(NalCodec::Avc, 4);
+        assert_eq!(
+            join.push(&idr_looking),
+            JoinDecision::Drop(DropReason::BeforeRandomAccessPoint)
+        );
+        let mut sync = sample(au(4, &[P_SLICE.to_vec()]), 1);
+        sync.protection = Some(protection);
+        sync.flags = crate::ir::SampleFlags::new(true);
+        assert_eq!(join.push(&sync), JoinDecision::JoinPoint(RapKind::Idr));
+        assert_eq!(join.push(&sync), JoinDecision::Keep);
     }
 
     #[test]

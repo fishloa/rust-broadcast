@@ -1609,6 +1609,14 @@ fn protect_init(mut init: Vec<u8>, specs: &[TrackSpec]) -> crate::Result<Vec<u8>
                 &ISOBMFF_LIMITS,
             )?;
         }
+        if let Some(protection) = &spec.unrecognised_protection {
+            init = crate::cenc_segment::carry_unrecognised_protection(
+                &init,
+                spec.track_id,
+                protection,
+                &ISOBMFF_LIMITS,
+            )?;
+        }
     }
     Ok(init)
 }

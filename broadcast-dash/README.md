@@ -1,6 +1,6 @@
 # broadcast-dash
 
-MPEG-DASH (ISO/IEC 23009-1) manifest syntax: the MPD model, its bounded parser, the `SegmentTemplate` substitution grammar and the `xs:duration` reader.
+MPEG-DASH (ISO/IEC 23009-1:2026, sixth edition) manifest syntax: the MPD model, its bounded parser, the `SegmentTemplate` substitution grammar and the `xs:duration` reader.
 
 ```toml
 [dependencies]

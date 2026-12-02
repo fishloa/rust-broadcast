@@ -132,8 +132,8 @@ fn styled_cue(p: Paragraph, report: &mut ConversionReport) -> Option<StyledCue> 
         return None;
     }
     Some(StyledCue {
-        start: MediaTime(start),
-        end: MediaTime(end),
+        start: MediaTime::from_90khz_ticks(start),
+        end: MediaTime::from_90khz_ticks(end),
         id: p.xml_id,
         lines: p.lines.into_iter().filter(|l| !l.is_empty()).collect(),
         text_align: p.text_align,
