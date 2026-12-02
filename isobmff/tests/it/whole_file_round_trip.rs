@@ -206,10 +206,11 @@ fn mfra_numbers_second_traf_one(bytes: &[u8]) -> bool {
         .iter()
         .filter(|span| &span.fourcc == b"moof")
         .filter_map(|moof| {
-            let trafs: Vec<Span> = children(bytes, moof.start + moof.header, moof.start + moof.size)
-                .into_iter()
-                .filter(|span| &span.fourcc == b"traf")
-                .collect();
+            let trafs: Vec<Span> =
+                children(bytes, moof.start + moof.header, moof.start + moof.size)
+                    .into_iter()
+                    .filter(|span| &span.fourcc == b"traf")
+                    .collect();
             let second = trafs.get(1)?;
             let tfhd = find_child(bytes, second, b"tfhd")?;
             let at = tfhd.start + tfhd.header + 4;

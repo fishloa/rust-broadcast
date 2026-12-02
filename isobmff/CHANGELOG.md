@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- The CMAF brand view no longer checks anything and no longer cites ISO/IEC 23000-19: `cmaf_brands::CmafBrandFinding`, `CmafBrands::findings` and its `Damage` conversion are removed (no held document states where `cmfs`/`cmfl`/`cmff`/`cmfr` sit or what `minor_version` a structural major brand carries, and no tested writer writes either shape); `CmafBrandKind::is_segment_type_only` is `identifies_addressable_media_object` (#4548, #4649).
+
+### Changed
+
+- The CMAF brand roles and `registered::Brand` descriptions cite the MP4RA brand table, CTA-5001-E Tables 1 to 3 and the held ISO/IEC 23000-19 previews (Amd 1:2021 Table B.2 and B.7, Amd 1:2024 Annex O) instead of clause and table numbers of a committee draft (Annex O is a 2024 amendment, not part of the third edition; its brand table number is not held) (#4548, #4649).
+
+### Added
+
+- Tool-written CMAF and fragmented MP4 fixtures (`fixtures/mp4/cmaf-tools/`: GPAC, FFmpeg, Bento4) round-trip through the reader and writer; the two FFmpeg `mfra` files are listed with the reason (FFmpeg numbers the second track's `traf` 1, 14496-12:2026 8.8.10 numbers it 2) (#4548).
+
 ### Fixed
 
 - Tests cover the checked-width refusal of `hvcC` `bit_depth_chroma_minus8`, `tenc` crypt/skip blocks, Dolby Vision profile and level, and `ddts` fields (#4622).

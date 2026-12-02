@@ -2,7 +2,7 @@
 
 CMAF and fragmented-MP4 output of three independent writers from two-second synthetic sources
 generated locally with ffmpeg (testsrc2 + sine): own work, no third-party media, released under the
-repository's licence. They are the evidence that `private/specs-verified/defacto/cmaf.md` records
+repository's licence. They are the evidence that `private/specs-verified/de-facto/isobmff/cmaf.md` records
 and that `transmux`'s validator, the `isobmff` reader and `media-doctor`'s Apple
 `mediastreamvalidator` oracle are tested against.
 

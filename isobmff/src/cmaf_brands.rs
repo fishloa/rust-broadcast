@@ -11,7 +11,7 @@
 //! `chdf`, `chh1`, `cud1`, `chd1`, `clg1`, `cvvc`, `caac`, `caaa`, `camc`, `cmhs`, `casu`, `im1t`, `im1i`, `im2t`,
 //! `im2i` and `ccea` with the role given here; the held previews of Amd 1:2021 (Table B.2, B.7) name `cud9`,
 //! `cud2`, `chd2`, `clg2` and `cint`. The per-brand sources and the evidence for every CMAF rule are the table in
-//! `private/specs-verified/defacto/cmaf.md`. No brand carries a constraint here: where a brand is placed
+//! `private/specs-verified/de-facto/isobmff/cmaf.md`. No brand carries a constraint here: where a brand is placed
 //! (a `ftyp` or a `styp`), and which `minor_version` it carries, is not stated by a held document and no CMAF
 //! writer tested writes the shapes a check would need, so none is checked.
 

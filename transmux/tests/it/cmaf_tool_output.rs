@@ -2,7 +2,7 @@
 //! (`fixtures/mp4/cmaf-tools/PROVENANCE.md`) through this crate's reader and
 //! validator. A rule the validator keeps as an error or a warning must accept
 //! what all three writers produce; the shapes the writers differ on are pinned
-//! here as the facts `private/specs-verified/defacto/cmaf.md` records.
+//! here as the facts `private/specs-verified/de-facto/isobmff/cmaf.md` records.
 
 use isobmff::box_types::{BoxItem, BoxIter};
 use test_harness::collect::{CollectMode, media_from_mp4};
@@ -267,7 +267,7 @@ fn first_fragment_facts(bytes: &[u8]) -> Facts {
     }
 }
 
-/// Where the writers differ (`private/specs-verified/defacto/cmaf.md`): a rule
+/// Where the writers differ (`private/specs-verified/de-facto/isobmff/cmaf.md`): a rule
 /// only one of them follows is not a rule.
 #[test]
 fn the_three_writers_agree_on_default_base_is_moof_and_differ_on_the_rest() {

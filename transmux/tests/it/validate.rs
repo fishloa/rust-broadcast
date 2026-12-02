@@ -1672,8 +1672,7 @@ fn no_brand_placement_or_minor_version_rule_is_checked() {
         assert!(
             validate_init_segment(init)
                 .iter()
-                .all(|issue| issue.severity != Severity::Error
-                    && !issue.code.contains("cmaf-")),
+                .all(|issue| issue.severity != Severity::Error && !issue.code.contains("cmaf-")),
             "{:?}",
             validate_init_segment(init)
         );

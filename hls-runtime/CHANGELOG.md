@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- README describes the fMP4/CMAF segments as accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg; no ISO/IEC 23000-19 clause is claimed (#4548).
+
 ### Fixed
 
 - A segment, part and init resource name has one spelling: a track, instance, generation, number or part index with a sign or a leading zero (`seg-1-+7.m4s`, `seg-1-07.m4s`) names nothing and no longer aliases the canonical name (#4622).

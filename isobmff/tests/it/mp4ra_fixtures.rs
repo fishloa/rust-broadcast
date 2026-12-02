@@ -905,11 +905,7 @@ fn cmaf_brands_carry_their_roles() {
         None,
         "cmf1 is not typed"
     );
-    assert_eq!(
-        Brand::Ceac.cmaf_kind(),
-        None,
-        "an ETSI brand is not CMAF's"
-    );
+    assert_eq!(Brand::Ceac.cmaf_kind(), None, "an ETSI brand is not CMAF's");
 }
 
 /// The structural CMAF brands GPAC writes in its `cmaf=cmf2` and `cmaf=cmfc`

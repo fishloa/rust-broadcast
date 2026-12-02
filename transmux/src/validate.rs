@@ -9,7 +9,7 @@
 //! `Warning` only where a held document states it (DASH-IF IOP 4.3, CTA-5001-E) or
 //! GPAC, FFmpeg and Bento4 all write it, and what only some writers do is an
 //! `Info` worded as the validator's reading. Every rule, its class and its
-//! evidence is the table in `private/specs-verified/defacto/cmaf.md`. It never
+//! evidence is the table in `private/specs-verified/de-facto/isobmff/cmaf.md`. It never
 //! decodes media — it only inspects box structure, presence, ordering, and
 //! the sample-size / `data_offset` arithmetic.
 //!
@@ -58,7 +58,7 @@
 //! - **`media.traf.missing`** (ERROR) — `moof` must contain ≥1 `traf` (§8.8.6).
 //! - **`media.tfhd.missing`** (ERROR) — each `traf` needs a `tfhd` (§8.8.7).
 //! - **`media.tfdt.missing`** (ERROR) — each `traf` needs a `tfdt`: all three
-//!   writers tested write it and DASH-IF IOP 4.3 6.2.5.1 relies on it, though
+//!   writers tested write it and DASH-IF IOP 4.3 6.2.5.2 relies on it, though
 //!   §8.8.12 makes it optional.
 //! - **`media.tfhd.default-base-is-moof`** (ERROR) — `default-base-is-moof` set
 //!   (DASH-IF IOP 4.3 3.2.1; all three writers).
@@ -285,7 +285,7 @@ pub fn validate_init_segment(bytes: &[u8]) -> Vec<ConformanceIssue> {
                 issues.push(ConformanceIssue::info(
                     "init.cmf2.edit-list",
                     format!(
-                        "cmf2 CMAF header: video track {id} carries an edts. GPAC's cmf2 writer omits it and DASH-IF IOP 4.3 6.2.5.1 keeps edit lists out of video segments of live content; no held document states a cmf2 rule (the validator's reading)"
+                        "cmf2 CMAF header: video track {id} carries an edts. GPAC's cmf2 writer omits it and DASH-IF IOP 4.3 6.2.5.2 keeps edit lists out of the video of bitstream-switching sets; no held document states a cmf2 rule (the validator's reading)"
                     ),
                 ));
             }
@@ -483,7 +483,7 @@ fn validate_media_inner(
     let top = children(bytes);
     let mut cmf2_video = cmf2_video;
 
-    // styp (CMAF §7.3.2.3 / §8.14.2).
+    // styp (§8.14.2); GPAC and FFmpeg write one.
     match top.iter().find(|(t, _)| t == &STYP) {
         None => issues.push(ConformanceIssue::info(
             "media.styp.missing",
@@ -767,7 +767,7 @@ fn validate_moof(
             format!("moof #{moof_no} has no traf (ISO/IEC 14496-12:2026 §8.8.6)"),
         ));
     }
-    // Writers differ on a multi-track fragment (private/specs-verified/defacto/cmaf.md).
+    // Writers differ on a multi-track fragment (private/specs-verified/de-facto/isobmff/cmaf.md).
     if trafs.len() > 1 {
         issues.push(ConformanceIssue::info(
             "media.moof.multi-traf",
@@ -802,7 +802,12 @@ fn validate_moof(
             origin,
             is_video,
             cmf2_is_video,
-            traf_track.and_then(|id| trex_durations.iter().find(|(t, _)| *t == id).map(|(_, d)| *d)),
+            traf_track.and_then(|id| {
+                trex_durations
+                    .iter()
+                    .find(|(t, _)| *t == id)
+                    .map(|(_, d)| *d)
+            }),
             limits,
             issues,
         ));
@@ -856,7 +861,7 @@ fn validate_traf(
             issues.push(ConformanceIssue::error(
                 "media.tfdt.missing",
                 format!(
-                    "moof #{moof_no}, traf #{traf_no} has no tfdt: GPAC, FFmpeg and Bento4 all write the baseMediaDecodeTime and DASH-IF IOP 4.3 6.2.5.1 relies on it (ISO/IEC 14496-12:2026 §8.8.12 makes it optional)"
+                    "moof #{moof_no}, traf #{traf_no} has no tfdt: GPAC, FFmpeg and Bento4 all write the baseMediaDecodeTime and DASH-IF IOP 4.3 6.2.5.2 relies on it (ISO/IEC 14496-12:2026 §8.8.12 makes it optional)"
                 ),
             ));
             None
@@ -1013,8 +1018,8 @@ fn validate_traf(
 }
 
 /// What GPAC's `cmf2` writer does with one `traf`: a video `trun` is version 1
-/// (DASH-IF IOP 4.3 6.2.5.1 asks for version 1 with negative composition
-/// offsets), and every sample's duration, size and flags are stated by the
+/// (DASH-IF IOP 4.3 6.2.5.2 asks for version 1 with negative composition
+/// offsets in bitstream-switching sets), and every sample's duration, size and flags are stated by the
 /// fragment's own `tfhd` or `trun`, never left to the `trex` defaults. No held
 /// document states these as `cmf2` rules, so each is an `Info`.
 fn cmf2_traf_issues(
