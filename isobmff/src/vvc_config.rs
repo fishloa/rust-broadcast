@@ -358,10 +358,9 @@ impl<'a> ParsePrefix<'a> for VvcDecoderConfigurationRecord {
 impl VvcDecoderConfigurationRecord {
     pub(crate) fn parse_with_reserved(bytes: &[u8]) -> Result<(Self, VvcCReserved, usize)> {
         let mut r = VvcBitReader::new(bytes);
-        let mut reserved = VvcCReserved::default();
 
         // reserved(5) + LengthSizeMinusOne(2) + ptl_present_flag(1)
-        reserved.head = r.bits(U5_BITS, "vvcC reserved")? as u8;
+        let mut reserved = VvcCReserved::with_head(r.bits(U5_BITS, "vvcC reserved")? as u8);
         let length_size_minus_one = r.bits(U2_BITS, "LengthSizeMinusOne")? as u8;
         if !Self::is_valid_length_size(length_size_minus_one) {
             return Err(Error::InvalidValue(InvalidValue::new(
@@ -649,6 +648,13 @@ impl Default for VvcCReserved {
 }
 
 impl VvcCReserved {
+    fn with_head(head: u8) -> Self {
+        Self {
+            head,
+            ..Self::default()
+        }
+    }
+
     /// The 5 reserved bits before `LengthSizeMinusOne`.
     #[must_use]
     pub const fn head(&self) -> ReservedOnes<U5_WIDTH> {

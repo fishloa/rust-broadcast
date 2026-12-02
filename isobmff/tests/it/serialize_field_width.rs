@@ -317,12 +317,12 @@ fn iloc_refuses_a_field_size_the_nibble_cannot_name() {
 fn padb_refuses_a_padding_count_wider_than_three_bits() {
     let max = isobmff::sample_tables_extra::PaddingBitsBox::new(vec![7, 7, 0]);
     round_trips(&max);
-    assert!(refused(
-        &isobmff::sample_tables_extra::PaddingBitsBox::new(vec![8])
-    ));
-    assert!(refused(
-        &isobmff::sample_tables_extra::PaddingBitsBox::new(vec![1, 8])
-    ));
+    assert!(refused(&isobmff::sample_tables_extra::PaddingBitsBox::new(
+        vec![8]
+    )));
+    assert!(refused(&isobmff::sample_tables_extra::PaddingBitsBox::new(
+        vec![1, 8]
+    )));
 }
 
 #[test]

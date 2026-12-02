@@ -20,8 +20,8 @@
 use alloc::vec::Vec;
 
 use broadcast_core::bits::{BitReader, BitWriter};
-use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_out};
 use broadcast_core::error::InvalidValue;
+use broadcast_core::len::{fit_u8, fit_u16, fit_u32, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 
