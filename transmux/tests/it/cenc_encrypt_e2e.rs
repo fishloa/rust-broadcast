@@ -301,7 +301,7 @@ fn cbcs_end_to_end_round_trip_and_mp4decrypt_interop() {
 /// **F4**: the `senc`/`saiz`/`saio`-omission path (constant IV +
 /// [`SubsamplePolicy::WholeSample`] — `movie_fragment.rs`'s private
 /// `build_cenc_fragment_boxes` returns `None`, so the `traf` gets none of
-/// those three boxes appended at all — ISO/IEC 23001-7 §12.2/§12.3). Both
+/// those three boxes appended at all — Common Encryption (de facto)). Both
 /// cases above use [`SubsamplePolicy::Video`] (a real per-NAL subsample map),
 /// so `use_subsamples` is always `true` there and this branch was previously
 /// exercised only by this crate's own parser (`tests/it/cenc_mux.rs`'s

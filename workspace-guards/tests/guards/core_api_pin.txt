@@ -46,8 +46,10 @@ bits::impl | impl core::fmt::Display for BitError
 bits::impl | impl<'a> BitReader<'a>
 bits::impl | impl<'a> BitWriter<'a>
 cenc::CencScheme | #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[non_exhaustive] #[cfg_attr(feature = "serde", derive(serde::Serialize))] pub enum CencScheme
+cenc::CencScheme::Cbc1 | Cbc1
 cenc::CencScheme::Cbcs | Cbcs
 cenc::CencScheme::Cenc | Cenc
+cenc::CencScheme::Cens | Cens
 cenc::CencScheme::from_four_cc | pub fn from_four_cc(four_cc: &[u8; FOURCC_LEN]) -> Option<Self>
 cenc::CencScheme::name | pub fn name(&self) -> &'static str
 cenc::CencScheme::to_four_cc | pub fn to_four_cc(&self) -> [u8; FOURCC_LEN]

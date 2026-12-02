@@ -70,7 +70,7 @@ pub const CENC_KEYFORMATVERSIONS: &str = "1";
 ///
 /// `key_uri` is caller-supplied (a key-server URL, `skd://`, or `data:`
 /// URI — no DRM logic lives here) and `kid` is the track's Track Encryption
-/// Box default KID (`tenc.default_kid`, ISO/IEC 23001-7 §12.2 — the
+/// Box default KID (`tenc.default_kid`, Common Encryption (de facto) — the
 /// `transmux` crate's `cenc::TrackEncryptionBox::default_kid` /
 /// `media::TrackProtection::tenc::default_kid`).
 ///
@@ -3253,7 +3253,7 @@ pub fn render_attribute_list(s: &mut String, attrs: &[(String, AttrValue)]) {
 /// issue #1111).
 const QUOTED_STRING_FORBIDDEN: &[char] = &['"', '\r', '\n'];
 
-/// Bytes in a CENC key id (ISO/IEC 23001-7 §8.1) and an `#EXT-X-KEY` `IV` (RFC 8216 §4.3.2.4): both are 128-bit.
+/// Bytes in a CENC key id (Common Encryption, de facto) and an `#EXT-X-KEY` `IV` (RFC 8216 §4.3.2.4): both are 128-bit.
 pub const KEY_MATERIAL_LEN: usize = 16;
 
 /// Fields of the serde struct `AttrValue` renders: `value` and `quoted`.

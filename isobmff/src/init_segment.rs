@@ -6733,7 +6733,7 @@ impl Serialize for MovieBox {
 
 // ---------------------------------------------------------------------------
 // CENC init-segment protection (`encv`/`enca` + `sinf`) — ISO/IEC
-// 14496-12:2026 §13.4 (sinf/frma/schm/schi), ISO/IEC 23001-7 §12.2 (tenc) —
+// 14496-12:2026 §13.4 (sinf/frma/schm/schi), Common Encryption (de facto) (tenc) —
 // issue #564 Task 3 (muxer emission).
 // ---------------------------------------------------------------------------
 

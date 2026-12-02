@@ -410,10 +410,11 @@ pub enum Error {
     /// this crate has no cipher implementation for was handed to the encrypt
     /// or decrypt path.
     ///
-    /// `CencScheme` is `#[non_exhaustive]` and defined in `broadcast-common`
-    /// (issue #878), so a scheme ISO/IEC 23001-7 defines but this crate does
-    /// not implement (`cens`, `cbc1`) can reach a cipher-dispatch site here.
-    /// Those sites reject rather than fall back to a different cipher:
+    /// `CencScheme` is `#[non_exhaustive]` and defined in `broadcast-core`, so
+    /// a scheme added later, or a scheme in a form this crate has no evidence
+    /// for (`cens` or `cbc1` over a multi-key group), can reach a
+    /// cipher-dispatch site here. Those sites reject rather than fall back to a
+    /// different cipher:
     /// guessing would silently produce garbage plaintext (decrypt) or
     /// content protected under a scheme the manifest does not advertise
     /// (encrypt).
@@ -683,7 +684,7 @@ pub enum Error {
     /// all): this variant is for a *partially* supported wire feature where
     /// silently ignoring the unimplemented part would produce a plausible but
     /// wrong result rather than an obvious failure. E.g. CENC 'seig' sample-group
-    /// key rotation (ISO/IEC 23001-7 §4.1/Annex A: per-sample-group KID
+    /// key rotation (Common Encryption (de facto)/Annex A: per-sample-group KID
     /// override via `sgpd`/`sbgp`) — decrypting such content with only the
     /// track's default `tenc.default_KID` produces garbage for every sample
     /// whose group overrides the key, with no structural signal that anything

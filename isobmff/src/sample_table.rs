@@ -52,7 +52,7 @@ pub struct SampleRef {
     /// One-based `stsd` entry that describes this sample (§8.7.4).
     pub description_index: u32,
     /// CENC per-sample auxiliary information from the track's `senc` box
-    /// (ISO/IEC 23001-7 §12.3): a `stbl`-level box for a progressive track, a
+    /// (Common Encryption, de facto): a `stbl`-level box for a progressive track, a
     /// `traf`-level one for a fragmented track. `None` for a cleartext track
     /// and for a constant-IV track, whose IV is in `tenc` rather than per
     /// sample.
@@ -635,6 +635,9 @@ pub(crate) enum SampleTableDefectKind {
     SamplesDropped,
     /// No table can address a sample of this track at all.
     Unusable,
+    /// The multi-key `senc` entries fit neither key index width; the 16-bit
+    /// form was read.
+    KeyIndexWidthUnsettled,
 }
 
 /// The first sample index whose size exceeds `cap`, when one does.
@@ -750,7 +753,15 @@ impl CursorState {
             None => None,
         };
         let aux = match aux_input {
-            Some(input) => progressive_aux(stbl, input, keys.as_ref(), total_samples)?,
+            Some(input) => {
+                let aux = progressive_aux(stbl, input, keys.as_ref(), total_samples)?;
+                if aux.as_ref().is_some_and(|aux| !aux.key_index_settled) {
+                    return Err(Error::InvalidInput(
+                        "multi-key senc entries fit neither an 8-bit nor a 16-bit key index",
+                    ));
+                }
+                aux
+            }
             None => None,
         };
         let mut state = Self {
@@ -878,7 +889,16 @@ impl CursorState {
         };
         let aux = match aux_input {
             Some(input) => match progressive_aux(stbl, input, keys.as_ref(), total) {
-                Ok(aux) => aux,
+                Ok(aux) => {
+                    if aux.as_ref().is_some_and(|aux| !aux.key_index_settled) {
+                        defects.push(SampleTableDefect {
+                            fourcc: *b"senc",
+                            kind: SampleTableDefectKind::KeyIndexWidthUnsettled,
+                            dropped: 0,
+                        });
+                    }
+                    aux
+                }
                 Err(_) => {
                     defects.push(SampleTableDefect {
                         fourcc: *b"senc",
@@ -1166,6 +1186,7 @@ impl CursorState {
         Ok(crate::cenc::SencLayout::of(
             group.map(|entry| &**entry),
             aux.default_iv_size,
+            aux.key_index_width,
         ))
     }
 
@@ -1626,11 +1647,13 @@ pub(crate) fn stbl_key_groups(stbl: &SampleTableBox) -> Result<Option<crate::sei
 }
 
 /// Where a progressive protected track's `senc` sits (in the `stbl`, or kept
-/// by the `trak`), read in place one entry at a time (ISO/IEC 23001-7 §12.3).
+/// by the `trak`), read in place one entry at a time (Common Encryption, de facto).
 #[derive(Debug, Clone)]
 struct ProgressiveAux {
     source: AuxSource,
     default_iv_size: u8,
+    key_index_width: crate::cenc::KeyIndexWidth,
+    key_index_settled: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1676,9 +1699,11 @@ fn progressive_aux(
         (None, Some(body)) => AuxSource::Track(body.into()),
         (None, None) => return Ok(None),
     };
-    let aux = ProgressiveAux {
+    let mut aux = ProgressiveAux {
         source,
         default_iv_size: per_sample_iv_size,
+        key_index_width: crate::cenc::KeyIndexWidth::Wide,
+        key_index_settled: true,
     };
     let senc = aux.senc(stbl)?;
     if senc.count() != total_samples {
@@ -1691,12 +1716,19 @@ fn progressive_aux(
             "senc declares samples but carries no per-sample data",
         ));
     }
-    let mut offset = crate::cenc::SencEntries::FIRST_ENTRY;
-    for sample in 0..total_samples {
-        let group = crate::seig::entry_for(sample, keys)?;
-        let layout = crate::cenc::SencLayout::of(group.map(|entry| &**entry), per_sample_iv_size);
-        offset = senc.skip(offset, layout)?;
-    }
+    let walk = |width: crate::cenc::KeyIndexWidth| -> Result<usize> {
+        let mut offset = crate::cenc::SencEntries::FIRST_ENTRY;
+        for sample in 0..total_samples {
+            let group = crate::seig::entry_for(sample, keys)?;
+            let layout =
+                crate::cenc::SencLayout::of(group.map(|entry| &**entry), per_sample_iv_size, width);
+            offset = senc.skip(offset, layout)?;
+        }
+        Ok(offset)
+    };
+    let (width, settled) = crate::cenc::detect_key_index_width(senc.body_len(), walk)?;
+    aux.key_index_width = width;
+    aux.key_index_settled = settled;
     Ok(Some(aux))
 }
 

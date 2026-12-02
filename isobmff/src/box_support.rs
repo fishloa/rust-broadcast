@@ -39,7 +39,7 @@ pub const FLAT_TABLE_COUNT_OFFSET: usize = BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_S
 /// records the bytes remaining after the count field could actually hold,
 /// **before** it drives an allocation — the same discipline
 /// [`crate::cenc::SampleEncryptionBox::parse_body`] applies against `senc`'s
-/// `sample_count` (ISO/IEC 23001-7 §12.3). Without this, a 16-byte `co64`
+/// `sample_count` (Common Encryption, de facto). Without this, a 16-byte `co64`
 /// declaring `count = 0xFFFFFFFF` reaches `Vec::with_capacity` asking for
 /// ~32 GB up front — a remote denial of service, since every one of these
 /// boxes is untrusted wire data (audit finding #4).
