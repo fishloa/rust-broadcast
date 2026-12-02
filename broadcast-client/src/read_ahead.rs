@@ -30,9 +30,9 @@ struct Slice {
 /// The read-ahead measure and its hysteresis state.
 pub(crate) struct ReadAheadTracker {
     /// Time cap in 27 MHz ticks; `None` leaves the time measure uncapped.
-    max_time: Option<u64>,
+    time_bound: Option<u64>,
     /// Byte cap on bytes still ahead of the playback position.
-    max_bytes: Option<u64>,
+    byte_bound: Option<u64>,
     /// Presentation-time width of one queued entry, in 27 MHz ticks.
     slice_ticks: u64,
     /// Most entries the queue may hold.
@@ -59,9 +59,9 @@ impl ReadAheadTracker {
     /// in one slice share an entry, so the queue is the media-time window over this slice, never
     /// the sample or file count) and at most `max_slices_ceiling` entries.
     pub(crate) fn new(read_ahead: ReadAhead, slice: Duration, max_slices_ceiling: usize) -> Self {
-        let (max_time, max_bytes) = read_ahead.bounds();
+        let (time_bound, byte_bound) = read_ahead.bounds();
         let slice_ticks = pcr_ticks_from_duration(slice);
-        let max_slices = match max_time {
+        let max_slices = match time_bound {
             Some(cap) => usize::try_from(pcr_ticks_from_duration(cap) / slice_ticks)
                 .unwrap_or(max_slices_ceiling)
                 .saturating_add(1)
@@ -69,8 +69,8 @@ impl ReadAheadTracker {
             None => max_slices_ceiling,
         };
         Self {
-            max_time: max_time.map(pcr_ticks_from_duration),
-            max_bytes,
+            time_bound: time_bound.map(pcr_ticks_from_duration),
+            byte_bound,
             slice_ticks,
             max_slices,
             origin: None,
@@ -85,7 +85,7 @@ impl ReadAheadTracker {
     }
 
     pub(crate) fn enabled(&self) -> bool {
-        self.max_time.is_some() || self.max_bytes.is_some()
+        self.time_bound.is_some() || self.byte_bound.is_some()
     }
 
     pub(crate) fn is_paused(&self) -> bool {
@@ -211,9 +211,9 @@ impl ReadAheadTracker {
             return false;
         }
         let time = self
-            .max_time
+            .time_bound
             .is_some_and(|cap| self.time_lead().is_some_and(|lead| lead >= cap));
-        let bytes = self.max_bytes.is_some_and(|cap| self.bytes_ahead >= cap);
+        let bytes = self.byte_bound.is_some_and(|cap| self.bytes_ahead >= cap);
         time || bytes
     }
 
@@ -221,12 +221,12 @@ impl ReadAheadTracker {
         if !self.paused {
             return false;
         }
-        let time = self.max_time.is_none_or(|cap| {
+        let time = self.time_bound.is_none_or(|cap| {
             self.time_lead()
                 .is_none_or(|lead| lead < cap / u64::from(RESUME_DIVISOR))
         });
         let bytes = self
-            .max_bytes
+            .byte_bound
             .is_none_or(|cap| self.bytes_ahead < cap / u64::from(RESUME_DIVISOR));
         time && bytes
     }

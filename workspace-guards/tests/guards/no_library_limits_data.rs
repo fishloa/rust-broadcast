@@ -50,8 +50,6 @@ const SENTINEL: &str =
     "sentinel or width clamp: names an unknown or saturated value and bounds nothing";
 const OPTIONAL_ATTRIBUTE: &str = "optional filter or specification attribute whose absence is the document's own state, not a growth bound";
 const PROTOCOL_VALUE: &str = "protocol-derived value; the specification citation is in the crate or module docs rather than on the item";
-const DEBT: &str =
-    "debt (#4583): library-chosen number, to become caller-supplied or cited per audit 25";
 const OWNER_APPROVED_POLICY: &str = "implementation-defined timing policy of the controller, approved by the owner (docs/buffering-runtime/DESIGN.md); the numbers stay library defaults until the owner revisits them";
 
 const fn library(name: &'static str) -> Crate {
@@ -773,13 +771,6 @@ pub const TABLE: &[Crate] = &[
                 SENTINEL,
             ),
             (
-                "src/events.rs",
-                "pub const MAX_SERVER_REFUSED_REASON_BYTES: usize = 256;",
-                DEBT,
-            ),
-            ("src/read_ahead.rs", "max_time: Option<u64>,", DEBT),
-            ("src/read_ahead.rs", "max_bytes: Option<u64>,", DEBT),
-            (
                 "src/source/dash.rs",
                 "const MAX_ADVANCE_ROUNDS: usize = 64;",
                 ALGORITHMIC_BOUND,
@@ -788,26 +779,6 @@ pub const TABLE: &[Crate] = &[
                 "src/source/fetch/retry.rs",
                 "let secs = value.parse::<u64>().unwrap_or(u64::MAX);",
                 SENTINEL,
-            ),
-            (
-                "src/source/ts_http_hold.rs",
-                "pub(crate) max_media: Option<Duration>,",
-                DEBT,
-            ),
-            (
-                "src/source/ts_http_hold.rs",
-                "pub(crate) max_wall: Option<Duration>,",
-                DEBT,
-            ),
-            (
-                "src/tshttp/config.rs",
-                "const MIN_START_TIMEOUT: Duration = Duration::from_millis(1);",
-                DEBT,
-            ),
-            (
-                "src/tshttp/config.rs",
-                "const MIN_STALL_RECONNECT: Duration = Duration::from_millis(2);",
-                DEBT,
             ),
             (
                 "src/udp.rs",

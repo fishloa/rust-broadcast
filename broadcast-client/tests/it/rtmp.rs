@@ -325,10 +325,7 @@ fn a_status_code_is_stripped_of_control_characters_and_capped() {
         .expect("error");
     assert!(code.chars().all(|c| !c.is_control()));
     assert!(code.starts_with("NetStream.[31m"));
-    assert_eq!(
-        code.len(),
-        broadcast_client::MAX_SERVER_REFUSED_REASON_BYTES
-    );
+    assert_eq!(code.len(), MAX_SERVER_REFUSED_REASON_BYTES);
 }
 
 #[test]
@@ -665,3 +662,5 @@ fn a_closed_connection_is_hinted_to_the_buffer_and_cleared_on_reconnect() {
         );
     }
 }
+
+const MAX_SERVER_REFUSED_REASON_BYTES: usize = 256;

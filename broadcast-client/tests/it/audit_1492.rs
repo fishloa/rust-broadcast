@@ -222,7 +222,7 @@ fn a_refused_text_plain_response_without_a_length_closes_when_the_host_ends_it()
 
 #[test]
 fn a_refused_text_plain_body_longer_than_the_cap_closes_when_the_cap_is_reached() {
-    let cap = broadcast_client::MAX_SERVER_REFUSED_REASON_BYTES;
+    let cap = MAX_SERVER_REFUSED_REASON_BYTES;
     let mut session = open(TS_URL, test_harness::client::config());
     let (first, at_response) = refused_with_body(&mut session, 503, &text_plain(cap * 10));
     assert!(closes(&at_response).is_empty());
@@ -351,3 +351,5 @@ fn explicit_credentials_win_over_url_userinfo() {
     let replay = one(&mut session, 0);
     assert_eq!(replay.header("authorization"), Some(BASIC_OTHER_PW));
 }
+
+const MAX_SERVER_REFUSED_REASON_BYTES: usize = 256;

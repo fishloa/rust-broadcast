@@ -295,6 +295,7 @@ pub fn ts_http_config() -> TsHttpConfig {
             max_retry_after: DEFAULT_MAX_RETRY_AFTER,
             stall_notice_repeat: DEFAULT_STALL_NOTICE_REPEAT,
             read_ahead_slice: DEFAULT_READ_AHEAD_SLICE,
+            min_span: Duration::from_millis(1),
         },
         crate::bounds::TsHttpBounds {
             backoff: BackoffSteps {
@@ -309,6 +310,7 @@ pub fn ts_http_config() -> TsHttpConfig {
             stall_notice_growth: DEFAULT_STALL_NOTICE_GROWTH,
             max_stall_notices_per_poll: DEFAULT_MAX_STALL_NOTICES_PER_POLL,
             max_reconnect_attempts: broadcast_net::backoff::RetryLimit::Forever,
+            max_refused_reason_bytes: 256,
         },
         ReadAhead::Unlimited,
     )
