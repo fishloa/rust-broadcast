@@ -14,6 +14,8 @@ const LIBSRT_BOUND_LINE: &str = "Bound to local address";
 /// and exits instead. libsrt does not set `SO_REUSEADDR` on that source.
 const LIBSRT_UDP_SOURCE_BOUND_LINE: &str = "Opening SRT target";
 
+static LIBSRT_STDERR: std::sync::Mutex<Vec<(u16, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+
 /// Spawns `srt-live-transmit` with the arguments `args(port)` for a port picked
 /// here, and returns once its stderr has shown every line of `ready`. The port
 /// is released before the external process binds it, so another process can
@@ -43,6 +45,14 @@ fn spawn_libsrt_ready(
                 .lines()
                 .map_while(Result::ok)
             {
+                let mut logs = LIBSRT_STDERR
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                match logs.iter_mut().find(|(p, _)| *p == port) {
+                    Some((_, lines)) => lines.push(line.clone()),
+                    None => logs.push((port, vec![line.clone()])),
+                }
+                drop(logs);
                 let _ = tx.send(line);
             }
         });
