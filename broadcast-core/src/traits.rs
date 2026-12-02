@@ -1,4 +1,4 @@
-//! Canonical `Parse` and `Serialize` traits for the DVB crate family.
+//! Canonical `Parse`, `ParsePrefix`, `ParseWith` and `Serialize` traits for the DVB crate family.
 //!
 //! Each implementer picks its own error type via `type Error`, so
 //! domain-specific error variants stay visible to the caller.
@@ -39,6 +39,24 @@ pub trait ParsePrefix<'a>: Sized {
     fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize), Self::Error>;
 }
 
+/// Parse a structure whose work or nesting the caller must bound.
+///
+/// A type implements [`Parse`] when its work and allocation are bounded by
+/// `bytes.len()` and its recursion depth is fixed by the format; otherwise it
+/// implements `ParseWith` and not `Parse`, so a limit is never invented by the
+/// library. The limits are a plain `*Limits` literal struct the caller builds
+/// and passes by reference; there is no default and no unlimited value.
+pub trait ParseWith<'a>: Sized {
+    /// The caller's bounds.
+    type Limits: ?Sized;
+
+    /// The error type this implementer returns.
+    type Error;
+
+    /// Parse `bytes` as `Self`, refusing or reporting what exceeds `limits`.
+    fn parse_with(bytes: &'a [u8], limits: &Self::Limits) -> Result<Self, Self::Error>;
+}
+
 /// Serialize a DVB structure back to bytes. Split from [`Parse`] so owned
 /// and borrowed variants of the same type can implement `Serialize`
 /// without carrying a lifetime.
@@ -69,6 +87,23 @@ pub trait Serialize {
         }
         Ok(v)
     }
+
+    /// Append the serialised form to `out`, returning the number of bytes
+    /// appended. `out` is left unchanged when the serializer fails.
+    fn serialize_append(&self, out: &mut Vec<u8>) -> Result<usize, Self::Error> {
+        let start = out.len();
+        out.resize(start + self.serialized_len(), 0);
+        match self.serialize_into(&mut out[start..]) {
+            Ok(written) => {
+                out.truncate(start + written);
+                Ok(written)
+            }
+            Err(e) => {
+                out.truncate(start);
+                Err(e)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -90,6 +125,31 @@ mod tests {
             let body = rest.get(..usize::from(len)).ok_or(TestError)?;
             Ok((LengthPrefixed(body), 1 + body.len()))
         }
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Bounded<'a>(&'a [u8]);
+
+    struct MaxLen {
+        max: usize,
+    }
+
+    impl<'a> ParseWith<'a> for Bounded<'a> {
+        type Limits = MaxLen;
+        type Error = TestError;
+        fn parse_with(bytes: &'a [u8], limits: &MaxLen) -> Result<Self, TestError> {
+            if bytes.len() > limits.max {
+                return Err(TestError);
+            }
+            Ok(Bounded(bytes))
+        }
+    }
+
+    #[test]
+    fn parse_with_takes_the_callers_limits() {
+        let limits = MaxLen { max: 2 };
+        assert_eq!(Bounded::parse_with(&[1, 2], &limits), Ok(Bounded(&[1, 2])));
+        assert_eq!(Bounded::parse_with(&[1, 2, 3], &limits), Err(TestError));
     }
 
     #[test]
@@ -141,6 +201,23 @@ mod tests {
             buf[..n].copy_from_slice(&[1, 2, 3, 4][..n]);
             Ok(n)
         }
+    }
+
+    #[test]
+    fn serialize_append_extends_and_leaves_out_untouched_on_error() {
+        let mut out = vec![9u8];
+        let ok = Flagged {
+            fail: false,
+            written: 4,
+        };
+        assert_eq!(ok.serialize_append(&mut out), Ok(4));
+        assert_eq!(out, [9, 1, 2, 3, 4]);
+        let bad = Flagged {
+            fail: true,
+            written: 4,
+        };
+        assert_eq!(bad.serialize_append(&mut out), Err(TestError));
+        assert_eq!(out, [9, 1, 2, 3, 4]);
     }
 
     #[test]
