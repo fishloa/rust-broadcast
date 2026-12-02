@@ -151,12 +151,8 @@ fn the_all_ones_signed_delta_is_the_largest_positive_delta_at_every_width() {
     for width in 1..=4usize {
         let largest = 1i64 << (7 * width - 1);
         let table = ebml_lace_table(largest as u64, 8, &[(largest, width)]);
-        let header = broadcast_matroska::matroska::LaceHeader::parse(
-            &table,
-            LacingKind::Ebml,
-            256,
-        )
-        .unwrap();
+        let header =
+            broadcast_matroska::matroska::LaceHeader::parse(&table, LacingKind::Ebml, 256).unwrap();
         let total = u64::try_from(table.len()).unwrap() + 3 * largest as u64 + 5;
         assert_eq!(
             header.frame_sizes(total).unwrap(),
@@ -172,12 +168,8 @@ fn the_smallest_signed_delta_of_every_width_is_read() {
         let smallest = -((1i64 << (7 * width - 1)) - 1);
         let first = (-smallest) as u64 + 1;
         let table = ebml_lace_table(first, 8, &[(smallest, width)]);
-        let header = broadcast_matroska::matroska::LaceHeader::parse(
-            &table,
-            LacingKind::Ebml,
-            256,
-        )
-        .unwrap();
+        let header =
+            broadcast_matroska::matroska::LaceHeader::parse(&table, LacingKind::Ebml, 256).unwrap();
         let total = u64::try_from(table.len()).unwrap() + first + 1 + 1;
         assert_eq!(
             header.frame_sizes(total).unwrap(),
@@ -244,10 +236,7 @@ fn a_mkv_fixture_lace_survives_when_the_fixtures_carry_any() {
                 let block = block.unwrap();
                 if block.lacing().kind() == LacingKind::Ebml {
                     ebml_laced += 1;
-                    assert_eq!(
-                        block.try_to_bytes().unwrap().len(),
-                        block.serialized_len()
-                    );
+                    assert_eq!(block.try_to_bytes().unwrap().len(), block.serialized_len());
                 }
             }
         }

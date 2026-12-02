@@ -102,7 +102,14 @@ fn id_survives_write_then_parse(raw: u32) -> bool {
 
 #[test]
 fn an_id_whose_marker_is_not_its_width_is_refused() {
-    for raw in [0x8123u32, 0x0100, 0x2123, 0x4001_0000, 0x8000_0000, 0x0000_0000] {
+    for raw in [
+        0x8123u32,
+        0x0100,
+        0x2123,
+        0x4001_0000,
+        0x8000_0000,
+        0x0000_0000,
+    ] {
         assert!(
             matches!(
                 ElementId::try_from_raw(raw),
@@ -118,7 +125,11 @@ fn id_width_boundaries_are_accepted_and_one_past_is_refused() {
     for (low, high) in ID_WIDTH_BOUNDS {
         assert_eq!(ElementId::try_from_raw(low).unwrap().value(), low);
         assert_eq!(ElementId::try_from_raw(high).unwrap().value(), high);
-        assert!(ElementId::try_from_raw(high + 1).is_err(), "0x{:X}", high + 1);
+        assert!(
+            ElementId::try_from_raw(high + 1).is_err(),
+            "0x{:X}",
+            high + 1
+        );
     }
 }
 
@@ -168,7 +179,10 @@ fn the_widest_marker_value_and_beyond_have_no_known_encoding() {
     let marker_value = (1u64 << 56) - 1;
     assert!(VintSize::minimal(marker_value - 1).is_ok());
     assert_eq!(VintSize::minimal(marker_value), Err(Error::SizeOverflow));
-    assert_eq!(VintSize::minimal(marker_value + 1), Err(Error::SizeOverflow));
+    assert_eq!(
+        VintSize::minimal(marker_value + 1),
+        Err(Error::SizeOverflow)
+    );
     assert_eq!(VintSize::minimal(u64::MAX), Err(Error::SizeOverflow));
 }
 
@@ -180,7 +194,11 @@ fn a_known_size_equal_to_its_widths_marker_value_is_not_written() {
             value: (1u64 << (7 * width)) - 1,
             width: VintWidth::try_new(width).unwrap(),
         };
-        assert_eq!(size.write(&mut out), Err(Error::SizeOverflow), "width {width}");
+        assert_eq!(
+            size.write(&mut out),
+            Err(Error::SizeOverflow),
+            "width {width}"
+        );
     }
 }
 
@@ -191,7 +209,12 @@ fn every_known_size_round_trips_and_never_reads_back_unknown() {
     }
     for width in 1..=8u32 {
         let marker_value = (1u64 << (7 * width)) - 1;
-        for value in [marker_value - 2, marker_value - 1, marker_value, marker_value + 1] {
+        for value in [
+            marker_value - 2,
+            marker_value - 1,
+            marker_value,
+            marker_value + 1,
+        ] {
             assert!(size_survives_write_then_parse(value), "{value}");
         }
     }

@@ -253,7 +253,9 @@ impl<'a> Parse<'a> for ProgramStreamMap<'a> {
             single_extension_stream_flag,
             reserved_flag: ReservedOnes::from_bits(u64::from((flags >> RESERVED_FLAG_SHIFT) & 1)),
             version,
-            reserved_bits: ReservedOnes::from_bits(u64::from(b[RESERVED_OFFSET] >> RESERVED_BITS_SHIFT)),
+            reserved_bits: ReservedOnes::from_bits(u64::from(
+                b[RESERVED_OFFSET] >> RESERVED_BITS_SHIFT,
+            )),
             program_stream_info,
             elementary_stream_map,
             crc: stored_crc,
