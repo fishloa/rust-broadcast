@@ -1266,13 +1266,15 @@ impl Driver {
             // fills and `SrtSocket::send` waits, instead of the send buffer
             // growing without bound behind a stalled or dead peer.
             let accept_app_data = app_open && self.link.send_window_open();
-            let now = self.link_now(Instant::now());
 
             tokio::select! {
                 // Application handed us a payload to send.
                 maybe = app_out.recv(), if accept_app_data => {
                     match maybe {
-                        Some(payload) => self.link.send(&payload, now),
+                        Some(payload) => {
+                            let handed_over_at = self.link_now(Instant::now());
+                            self.link.send(&payload, handed_over_at);
+                        }
                         None => {
                             // Handle dropped its sender — no more app data
                             // will ever arrive. Stop polling this (now
@@ -3127,6 +3129,43 @@ mod adapter_tests {
             "expected ~10 wake-ups in 100 ms (10 ms ACK cadence), got {n}"
         );
         handle.abort();
+    }
+
+    /// A payload handed over while the loop sits in its wait is stamped with the time it
+    /// arrived, not the time the wait began (the field stores the packet send time,
+    /// `private/specs-verified/ietf/specs/ietf_draft_sharabayko_srt_01.txt` §3): a stale
+    /// stamp makes the receiver's TSBPD release the packet early, or drop it as too late.
+    #[tokio::test(start_paused = true)]
+    async fn a_payload_is_stamped_with_the_time_it_was_handed_over() {
+        const HANDED_OVER_AFTER: Duration = Duration::from_millis(7);
+        let (mut driver, _rx, _tx) = test_driver_with_ingress(8192).await;
+        let peer = UdpSocket::bind("127.0.0.1:0").await.expect("peer bind");
+        driver.peer_addr = peer.local_addr().expect("peer addr");
+        let (app_tx, app_rx) = mpsc::channel(8);
+        let handle = tokio::spawn(driver.run(app_rx));
+        for _ in 0..HANDED_OVER_AFTER.as_millis() {
+            tokio::time::advance(Duration::from_millis(1)).await;
+            tokio::task::yield_now().await;
+        }
+        app_tx
+            .send(Bytes::from_static(b"payload"))
+            .await
+            .expect("hand over");
+        let mut buf = [0u8; 2048];
+        let stamp = loop {
+            peer.readable().await.expect("readable");
+            let Ok((n, _)) = peer.try_recv_from(&mut buf) else {
+                continue;
+            };
+            if let Ok(SrtPacket::Data(data)) = SrtPacket::parse(&buf[..n]) {
+                break Duration::from_micros(u64::from(data.timestamp.value()));
+            }
+        };
+        handle.abort();
+        assert!(
+            stamp >= HANDED_OVER_AFTER,
+            "the payload handed over {HANDED_OVER_AFTER:?} into the connection is stamped {stamp:?}"
+        );
     }
 
     /// A [`ListenerCore`] over a throwaway socket, never spawned: tests drive

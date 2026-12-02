@@ -22,9 +22,10 @@ const NUM_PAYLOADS: usize = 40;
 /// relay never forwards.
 const DROPPED_RUN: core::ops::Range<usize> = 10..14;
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// TSBPD latency: long enough that a retransmission could have made it, short
-/// enough that skipping the gap does not make the test slow.
-const LATENCY_MS: u64 = 120;
+/// TSBPD latency: the gap is skipped one latency after it opens, and any other
+/// packet a stalled host delivers later than that is dropped as well, which
+/// would add a report and leave the test waiting for a payload that is gone.
+const LATENCY_MS: u64 = 1_000;
 
 /// A relay that drops the whole `DROPPED_RUN` (first transmissions and every
 /// retransmission) and forwards everything else both ways.
@@ -255,10 +256,8 @@ async fn a_clean_session_reports_nothing() {
 /// A rig whose relay forwards every datagram.
 async fn connect_clean() -> Rig {
     let listener_bind: SocketAddr = "127.0.0.1:0".parse().expect("addr");
-    let listener_config = SrtSocketConfig::new(
-        crate::handshake_config().with_latency(Duration::from_millis(LATENCY_MS)),
-        crate::io_support::io_config(),
-    );
+    let listener_config =
+        SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config());
     let mut listener = SrtListener::bind(listener_bind, listener_config)
         .await
         .expect("listener bind");
@@ -293,10 +292,7 @@ async fn connect_clean() -> Rig {
     let accept = tokio::spawn(async move { listener.accept().await.expect("accept") });
     let caller = SrtSocket::connect(
         relay_addr,
-        SrtSocketConfig::new(
-            crate::handshake_config().with_latency(Duration::from_millis(LATENCY_MS)),
-            crate::io_support::io_config(),
-        ),
+        SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config()),
     )
     .await
     .expect("caller connect");

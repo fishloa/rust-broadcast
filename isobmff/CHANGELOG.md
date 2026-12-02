@@ -9,7 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `avcC` (`AVCConfigurationBox::reserved`, `AvcCReserved`), `vvcC` (`VvcConfigurationBox::reserved`, `VvcCReserved`, covering the record, each NAL array and the `VvcPTLRecord` padding), `chnl`, `dmix` and the loudness boxes (`tlou`, `alou`) carry their reserved bits as read, so a file whose writer left them other than the clause's value is rewritten byte for byte; a built box writes the clause's value (#4642).
+- `esds`: `DecoderConfigDescriptor::reserved` carries the reserved bit after `upStream` as read (#4642).
+- `vpcC` and `dOps` have no reserved bits inside the layout their specifications define, so there is nothing to carry (#4642).
+- Refusal tests cover the remaining sites #4635 changed from masking to refusing: `avcC` and `tran`, every `vvcC` field, `esds` and `iods`, `iloc` field sizes, `padb`, the hint boxes and RTP packet fields (#4622). `iloc`, `tssy` reserved bits and the sample-group `subs` reserved byte cannot hold an over-range value through the public API, so they have no refusal case.
 - Tests cover the checked-width refusal of `hvcC` `bit_depth_chroma_minus8`, `tenc` crypt/skip blocks, Dolby Vision profile and level, and `ddts` fields (#4622).
+
+### Breaking
+
+- `dvb_file::Accuracy::ApplicationNoMaximum` carries an `ApplicationNoMaximumValue` (4 to 7) and `ApplicationWithMaximum` an `ApplicationWithMaximumValue` (10 to 15), both `ApplicationValue` with a checked `new`, so an arm cannot hold a value of the other class; `Accuracy::from_value` still builds either (#4642).
+- `esds::DecoderConfigDescriptor` gains a public `reserved` field; a literal needs `reserved: ReservedOnes::FILL`, or use `DecoderConfigDescriptor::new` (#4642).
 
 ### Added
 
@@ -26,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `stsd` entry stating a 64-bit `largesize` the table cannot hold (`size == 1`) was read as a clean entry by a strict read and carried into the plan with a header the bytes do not match, so the progressive writer refused the plan (`isobmff_whole_file` crash). A strict read now refuses it; a permissive read reports it and carries the overrunning last entry as running to the end (`size == 0`).
 - `hvcC` (`HEVCDecoderConfigurationRecord`) refuses a field wider than its bits (`general_profile_space`, `general_profile_idc`, `min_spatial_segmentation_idc`, `parallelismType`, `chroma_format_idc`, both bit depths, `constantFrameRate`, `numTemporalLayers`, `NAL_unit_type`) and a `lengthSizeMinusOne` outside 0, 1 and 3 with a typed error instead of masking it, so a record `parse` refuses can no longer be written (#4615).
 - The same masking is removed from every other serializer that packed a field with `& MASK` or a bare shift: `av1C`, `avcC` (`lengthSizeMinusOne`, `tran`), `tenc`, `ddts`, `dvcC`/`dvvC` (`pack_config_word`), `dfLa`, `aedb`, `iloc`, `esds`/`iods` descriptors, the hint boxes (`tssy`, `tsti`, section and RTP packet fields), `padb`, `subs`, `vvcC` (its writer now relies on the checked bit writer), the multiview and `ster` reserved runs and the LCT header; an over-range value is `Error::FieldOverflow`.
 - The `hvcC` box keeps the bytes after its last NAL array (`HEVCConfigurationBox::trailing`) and writes them back (#4622).

@@ -138,13 +138,14 @@ fn no_hvcc_reserved_debug(s: &str) -> String {
 }
 
 /// `HEVCConfigurationBox::trailing`, `Ac3SpecificBox::reserved` and
-/// `Ec3Substream::reserved` (the bytes and reserved bits carried as read,
+/// `Ec3Substream::reserved` (the bytes and reserved bits carried as read, and the `avcC`, `vvcC` and `esds` reserved bits of #4642,
 /// #4615/#4619) render in `Debug`. The goldens were captured before they
 /// existed and every source file they read has no bytes after its `hvcC` and
 /// zero reserved bits in its `dac3`/`dec3`, so removing the empty or zero
 /// renderings keeps each hash proving the demux output itself is unchanged.
 fn no_carried_config_bits_debug(s: &str) -> String {
-    s.replace(", trailing: []", "")
+    test_fixtures::without_default_reserved_debug(s)
+        .replace(", trailing: []", "")
         .replace(", reserved: Reserved(0)", "")
         .replace(
             ", reserved: Ec3SubstreamReserved { after_bsid: Reserved(0), after_lfeon: Reserved(0), in_place_of_chan_loc: Reserved(0) }",
