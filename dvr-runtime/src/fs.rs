@@ -1473,7 +1473,7 @@ impl FsArchive {
                 Err(error) => match self.repaired_floor(period, error) {
                     Ok(SeqFloor { floor, repair }) => {
                         if let Some(repair) = repair
-                            && !floor.is_some_and(|bound| seq > bound)
+                            && floor.is_none_or(|bound| seq <= bound)
                         {
                             unreadable.get_or_insert(repair.cause.into());
                         }

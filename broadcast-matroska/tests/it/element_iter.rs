@@ -25,7 +25,7 @@ fn a_walk_collecting_until_none_ends_on_every_truncation_of_a_cluster() {
         let mut walker = ElementIter::new(&payload[..cut], limits());
         let mut items = 0usize;
         let mut errors = 0usize;
-        while let Some(item) = walker.next() {
+        for item in walker.by_ref() {
             items += 1;
             errors += usize::from(item.is_err());
             assert!(items <= cut + 1, "cut {cut}: the walk does not end");
