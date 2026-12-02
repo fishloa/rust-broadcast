@@ -267,7 +267,7 @@ impl ClientHandshake {
     }
 
     fn start(&mut self) -> Vec<u8> {
-        let c0 = Version(RTMP_VERSION);
+        let c0 = Version::new(RTMP_VERSION);
         let c1 = HandshakePacket {
             time: self.local_time,
             zero: 0,
@@ -288,9 +288,9 @@ impl ClientHandshake {
                 need_in(input, need, "S0+S1+S2")?;
                 let s0 = Version::parse(&input[..VERSION_LEN])?;
                 // #1108/RTMP-W11: see handshake.rs's identical C0 check.
-                if s0.0 != RTMP_VERSION {
+                if s0.get() != RTMP_VERSION {
                     return Err(RtmpError::HandshakeVersion {
-                        value: s0.0,
+                        value: s0.get(),
                         expected: RTMP_VERSION,
                     });
                 }

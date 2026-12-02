@@ -37,7 +37,7 @@ fn serve_until_quiet(client: &mut SmoothClient, fetches: &mut usize) {
             panic!("unexpected action {action:?}");
         };
         *fetches += 1;
-        client.on_fragment(now(0), id, &body(stream.0, start));
+        client.on_fragment(now(0), id, &body(stream.get(), start));
     }
 }
 

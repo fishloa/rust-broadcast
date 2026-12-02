@@ -450,7 +450,7 @@ fn ts_to_cmaf_end_to_end() {
     );
     assert_eq!(
         dc.stream_type,
-        StreamType(0x05),
+        StreamType::new(0x05),
         "stream_type must be 0x05 (AudioStream)"
     );
     let dsi = dc

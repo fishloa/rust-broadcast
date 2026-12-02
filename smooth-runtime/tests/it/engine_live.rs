@@ -224,7 +224,9 @@ fn held_fragments_are_bounded_by_abandoning_a_stream_that_never_announces() {
     }
     host.run_until(|o| o.iter().any(|o| matches!(o, Output::Tracks(_))));
     assert!(
-        host.has(|o| matches!(o, Output::Dropped(Dropped::StreamLost { stream }) if stream.0 == 1)),
+        host.has(
+            |o| matches!(o, Output::Dropped(Dropped::StreamLost { stream }) if stream.get() == 1)
+        ),
         "the stream that never announced its track id is abandoned"
     );
     assert!(
@@ -359,7 +361,7 @@ fn drain_fragment_actions(client: &mut smooth_runtime::SmoothClient, at: u64) {
             Action::FetchFragment {
                 id, stream, start, ..
             } => {
-                let body = fragment_body(stream.0, start);
+                let body = fragment_body(stream.get(), start);
                 client.on_fragment(now(at), id, &body);
             }
             other => panic!("unexpected action {other:?}"),
@@ -427,11 +429,8 @@ fn a_live_404_schedules_the_next_manifest_fetch_at_once() {
     client.on_manifest(now(0), id, &live_manifest(""));
     let mut video = None;
     while let Some(action) = client.poll(now(0)) {
-        if let Action::FetchFragment {
-            id,
-            stream: StreamId(0),
-            ..
-        } = action
+        if let Action::FetchFragment { id, stream, .. } = action
+            && stream == StreamId::new(0)
         {
             video = Some(id);
         }
@@ -586,7 +585,7 @@ fn a_stream_missing_from_five_refreshes_is_abandoned() {
     step_until_idle(&mut host);
     assert!(host.has(|o| matches!(
         o,
-        Output::Dropped(Dropped::StreamLost { stream }) if stream.0 == 2
+        Output::Dropped(Dropped::StreamLost { stream }) if stream.get() == 2
     )));
     assert_eq!(host.count_requests("Manifest"), 6);
     let fra_requests = host.count_requests("fra/");
@@ -611,11 +610,8 @@ fn held_bytes_at_the_cap_do_not_abandon_a_stream() {
     client.on_manifest(now(0), id, &live_manifest(""));
     let mut video = None;
     while let Some(action) = client.poll(now(0)) {
-        if let Action::FetchFragment {
-            id,
-            stream: StreamId(0),
-            ..
-        } = action
+        if let Action::FetchFragment { id, stream, .. } = action
+            && stream == StreamId::new(0)
         {
             video = Some(id);
         }
@@ -664,11 +660,8 @@ fn a_held_fragment_with_every_stream_abandoned_fails_without_announcing() {
     client.on_manifest(now(0), id, &live_manifest(""));
     let mut video = None;
     while let Some(action) = client.poll(now(0)) {
-        if let Action::FetchFragment {
-            id,
-            stream: StreamId(0),
-            ..
-        } = action
+        if let Action::FetchFragment { id, stream, .. } = action
+            && stream == StreamId::new(0)
         {
             video = Some(id);
         }

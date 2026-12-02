@@ -1609,7 +1609,7 @@ mod tests {
         let group = GroupMembershipExtension {
             group_id: 7,
             group_type: GroupType::from_bits(0),
-            flags: GroupFlags(0),
+            flags: GroupFlags::new(0),
             weight: 0,
         };
         let contents = ConclusionExtensionContents::new(example_hs_msg(), None, Some(group));

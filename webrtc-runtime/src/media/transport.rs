@@ -557,9 +557,15 @@ broadcast_core::impl_spec_display!(IceConnectionState);
 
 /// A gathered ICE candidate's marshalled attribute body.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IceCandidate(pub alloc::string::String);
+pub struct IceCandidate(alloc::string::String);
 
 impl IceCandidate {
+    /// The candidate from its marshalled attribute body.
+    #[must_use]
+    pub const fn new(body: alloc::string::String) -> Self {
+        Self(body)
+    }
+
     /// The marshalled candidate string.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -574,13 +580,13 @@ impl std::fmt::Display for IceCandidate {
 
 impl From<alloc::string::String> for IceCandidate {
     fn from(s: alloc::string::String) -> Self {
-        IceCandidate(s)
+        IceCandidate::new(s)
     }
 }
 
 impl From<&str> for IceCandidate {
     fn from(s: &str) -> Self {
-        IceCandidate(s.to_string())
+        IceCandidate::new(s.to_string())
     }
 }
 
@@ -1413,7 +1419,9 @@ impl MediaTransport {
                 .handle_datagram(now, self.local_addr, data)?;
             if let Some(mapped) = srflx {
                 let candidate = self.add_server_reflexive_candidate(mapped, peer)?;
-                events.push(MediaEvent::LocalCandidateGathered(IceCandidate(candidate)));
+                events.push(MediaEvent::LocalCandidateGathered(IceCandidate::new(
+                    candidate,
+                )));
             }
             return Ok(());
         }
@@ -2331,7 +2339,7 @@ mod tests {
     #[test]
     fn ice_candidate_as_str_and_display_are_the_marshalled_line() {
         let line = "0 1 udp 2130706431 127.0.0.1 54321 typ host";
-        let candidate = IceCandidate(line.to_string());
+        let candidate = IceCandidate::new(line.to_string());
         assert_eq!(candidate.as_str(), line);
         assert_eq!(candidate.to_string(), line);
         assert_eq!(IceCandidate::from(line).as_str(), line);

@@ -261,7 +261,7 @@ impl SmoothClient {
         };
         if bytes.len() > self.config.max_fragment_bytes {
             return self.fail(SmoothError::FragmentTooLarge {
-                stream: StreamId(si),
+                stream: StreamId::new(si),
                 bytes: bytes.len(),
                 max: self.config.max_fragment_bytes,
             });
@@ -312,9 +312,9 @@ impl SmoothClient {
             }
             Retry::Fragment { stream, .. } => {
                 if let Some(Cursor::RetryWait { chunk }) =
-                    self.streams.get(stream.0).map(|s| s.cursor)
+                    self.streams.get(stream.get()).map(|s| s.cursor)
                 {
-                    self.issue_fragment(stream.0, chunk);
+                    self.issue_fragment(stream.get(), chunk);
                 }
             }
         }
@@ -337,7 +337,7 @@ impl SmoothClient {
 
     fn mint(&mut self) -> RequestId {
         self.next_request += 1;
-        RequestId(self.next_request)
+        RequestId::new(self.next_request)
     }
 
     fn fail(&mut self, error: SmoothError) {
@@ -408,11 +408,11 @@ impl SmoothClient {
             self.streams[si].cursor = Cursor::Idle;
             self.outputs
                 .push_back(Output::Dropped(Dropped::FragmentUrl {
-                    stream: StreamId(si),
+                    stream: StreamId::new(si),
                 }));
             self.publish_damage(
                 Dropped::FragmentUrl {
-                    stream: StreamId(si),
+                    stream: StreamId::new(si),
                 }
                 .damage(),
             );
@@ -423,7 +423,7 @@ impl SmoothClient {
         self.streams[si].cursor = Cursor::InFlight { id, chunk };
         self.actions.push_back(Action::FetchFragment {
             id,
-            stream: StreamId(si),
+            stream: StreamId::new(si),
             start: chunk.0,
             duration: chunk.1,
             url,
@@ -457,7 +457,7 @@ impl SmoothClient {
             self.streams[si].failures.reset();
             self.streams[si].cursor = Cursor::Idle;
             if !self.dropped(Dropped::Fragment {
-                stream: StreamId(si),
+                stream: StreamId::new(si),
                 status,
             }) {
                 return;
@@ -471,7 +471,7 @@ impl SmoothClient {
         }
         self.streams[si].cursor = Cursor::RetryWait { chunk };
         self.outputs.push_back(Output::Retry(Retry::Fragment {
-            stream: StreamId(si),
+            stream: StreamId::new(si),
             attempt,
         }));
     }
@@ -600,7 +600,7 @@ impl SmoothClient {
                     self.streams[si].abandoned = true;
                     self.streams[si].plan.clear();
                     self.dropped(Dropped::StreamLost {
-                        stream: StreamId(si),
+                        stream: StreamId::new(si),
                     });
                 }
                 continue;
@@ -703,7 +703,7 @@ impl SmoothClient {
             self.streams[si].held.clear();
             abandoned = true;
             self.dropped(Dropped::StreamLost {
-                stream: StreamId(si),
+                stream: StreamId::new(si),
             });
         }
         if !abandoned || !self.streams.iter().any(|s| !s.abandoned) {
@@ -753,7 +753,7 @@ impl SmoothClient {
     ) {
         if self.streams[si].applied != *quality && !self.reconfigure(si, quality) {
             self.dropped(Dropped::Fragment {
-                stream: StreamId(si),
+                stream: StreamId::new(si),
                 status: None,
             });
             return;
@@ -796,12 +796,12 @@ impl SmoothClient {
                 }
             }
             Err(_) if reported => self.dropped_already_reported(Dropped::Fragment {
-                stream: StreamId(si),
+                stream: StreamId::new(si),
                 status: None,
             }),
             Err(_) => {
                 self.dropped(Dropped::Fragment {
-                    stream: StreamId(si),
+                    stream: StreamId::new(si),
                     status: None,
                 });
             }

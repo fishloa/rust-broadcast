@@ -189,7 +189,7 @@ fn group_membership_serialize_requires_eight_bytes() {
     let group = GroupMembershipExtension {
         group_id: 42,
         group_type: GroupType::Broadcast,
-        flags: GroupFlags(0x01),
+        flags: GroupFlags::new(0x01),
         weight: 3,
     };
     let mut ok = [0u8; 8];
@@ -207,9 +207,9 @@ fn group_membership_serialize_requires_eight_bytes() {
 /// Only the `M` bit means message-number sync.
 #[test]
 fn group_flags_message_number_sync_reads_the_m_bit() {
-    assert!(GroupFlags(0x01).message_number_sync());
-    assert!(!GroupFlags(0x00).message_number_sync());
-    assert!(!GroupFlags(0x02).message_number_sync());
+    assert!(GroupFlags::new(0x01).message_number_sync());
+    assert!(!GroupFlags::new(0x00).message_number_sync());
+    assert!(!GroupFlags::new(0x02).message_number_sync());
 }
 
 /// A data packet decodes every field: the 31-bit sequence number, all four

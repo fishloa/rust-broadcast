@@ -71,7 +71,7 @@ fn caller_and_listener_converge_on_connected_with_matching_params() {
     let group = GroupMembershipExtension {
         group_id: 7,
         group_type: GroupType::Broadcast,
-        flags: GroupFlags(0x01),
+        flags: GroupFlags::new(0x01),
         weight: 3,
     };
 

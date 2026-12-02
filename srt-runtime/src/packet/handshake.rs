@@ -599,7 +599,21 @@ broadcast_core::impl_spec_display!(GroupType, Reserved);
 /// is defined.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct GroupFlags(pub u8);
+pub struct GroupFlags(u8);
+
+impl GroupFlags {
+    /// The flags with the wire value `value`.
+    #[must_use]
+    pub const fn new(value: u8) -> Self {
+        Self(value)
+    }
+
+    /// The wrapped value.
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
 
 impl GroupFlags {
     const M_BIT: u8 = 0x01;
@@ -645,7 +659,7 @@ impl GroupMembershipExtension {
         Ok(GroupMembershipExtension {
             group_id,
             group_type: GroupType::from_bits((word1 >> GROUP_TYPE_SHIFT) as u8),
-            flags: GroupFlags((word1 >> GROUP_FLAGS_SHIFT) as u8),
+            flags: GroupFlags::new((word1 >> GROUP_FLAGS_SHIFT) as u8),
             weight: (word1 & GROUP_WEIGHT_MASK) as u16,
         })
     }
@@ -1096,7 +1110,7 @@ mod tests {
         let g = GroupMembershipExtension {
             group_id: 42,
             group_type: GroupType::MainBackup,
-            flags: GroupFlags(0x01),
+            flags: GroupFlags::new(0x01),
             weight: 7,
         };
         let bytes = g.to_bytes();

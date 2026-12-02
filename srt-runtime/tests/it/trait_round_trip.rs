@@ -102,7 +102,7 @@ fn group_membership_extension_round_trips() {
     let g = GroupMembershipExtension {
         group_id: 42,
         group_type: GroupType::MainBackup,
-        flags: GroupFlags(0x01),
+        flags: GroupFlags::new(0x01),
         weight: 7,
     };
     let mut wire = Vec::new();

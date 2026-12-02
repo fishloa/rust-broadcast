@@ -68,7 +68,7 @@ fn esds_real_fixture_round_trip() {
     );
     assert_eq!(
         dc.stream_type,
-        StreamType(0x05),
+        StreamType::new(0x05),
         "streamType should be 5 (AudioStream)"
     );
     assert!(!dc.up_stream, "upStream should be false");
