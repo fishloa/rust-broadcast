@@ -2592,7 +2592,6 @@ dependencies = [
  "dash-runtime",
  "dvb-conformance",
  "dvb-si",
- "dvb-stream",
  "dvr-runtime",
  "flate2",
  "futures-util",
