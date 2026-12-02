@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The tokio adapter stamped each payload with the time its driver loop last woke, not the time the application handed it over, so a payload sent while the loop waited carried a send time up to the wait (10 ms idle, far more on a stalled host) in the past. The receiver's TSBPD then released it early or, with TLPKTDROP negotiated, dropped it as too late (#4643).
+
 ### Breaking
 
 - `EncryptionKeyField::Reserved` carries a `broadcast_core::reserved::FieldValue<2>` instead of a `u8`: a value the field cannot hold is refused when the arm is built, and `to_bits` no longer masks one into a different value. Build the arm with `EncryptionKeyField::from_u8`/`from_bits` or `FieldValue::try_new` (#4632). The `serde` feature enables `broadcast-core/serde`.
