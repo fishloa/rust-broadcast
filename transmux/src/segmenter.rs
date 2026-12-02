@@ -597,9 +597,8 @@ impl Segmenter {
                 return Ok(());
             }
             let bytes = build_media_segment(self.next_seq, &frags)?;
-            let mut anchor_clock = MediaClock::resumed_at(Some(
-                i64::try_from(self.tracks[self.anchor].base_decode).unwrap_or(i64::MAX),
-            ));
+            let mut anchor_clock =
+                MediaClock::resumed_at(self.tracks[self.anchor].flush_clock.last_dts());
             let anchor_duration = self.tracks[self.anchor]
                 .pending
                 .iter()
@@ -624,8 +623,7 @@ impl Segmenter {
             .iter()
             .filter(|t| !t.pending.is_empty())
             .map(|t| {
-                let mut clock =
-                    MediaClock::resumed_at(Some(i64::try_from(t.base_decode).unwrap_or(i64::MAX)));
+                let mut clock = MediaClock::resumed_at(t.flush_clock.last_dts());
                 let duration: u64 = t.pending.iter().map(|s| clock.tick(s)).sum();
                 crate::mux_stage::TrackPart {
                     track: t.spec.track_id,

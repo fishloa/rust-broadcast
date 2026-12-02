@@ -858,3 +858,41 @@ fn a_backward_break_continues_the_fragment_timeline() {
         );
     }
 }
+
+/// Fuzz target `transmux_segmenters`: `SegmentSummary::bytes` is the size of
+/// the segment's bytes; the Smooth segmenter stated the coded sample bytes
+/// (22 of a 178-byte fragment), which is `TrackPart::bytes`.
+#[test]
+fn a_smooth_fragments_summary_states_the_size_of_its_bytes() {
+    use broadcast_core::stage::{Instant, Stage};
+    use transmux::SmoothOrigin;
+    use transmux::mux_stage::{MuxInput, MuxOutput};
+    use transmux::pipeline::Sample;
+    use transmux::smooth::SmoothSegmenter;
+
+    let spec = crate::hub_fixtures::video_track();
+    let track = spec.track_id;
+    let mut stage = SmoothSegmenter::new(
+        vec![spec],
+        SmoothOrigin::default(),
+        core::time::Duration::from_secs(2),
+        test_harness::pending_limits(),
+    )
+    .expect("Smooth segmenter");
+    for dts in [0, 3000] {
+        let sample =
+            Sample::new(vec![0u8; 11], Some(dts), Some(dts), Some(3000), true).expect("sample");
+        stage
+            .feed(MuxInput::Sample { track, sample }, Instant::ZERO)
+            .expect("feed");
+    }
+    stage.finish().expect("finish");
+    let Some(MuxOutput::Segment(segment)) = stage.poll() else {
+        panic!("a fragment");
+    };
+    assert_eq!(segment.summary.bytes, segment.bytes.len() as u64);
+    assert_eq!(
+        segment.tracks[0].bytes, 22,
+        "the track part states the coded bytes"
+    );
+}

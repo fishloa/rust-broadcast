@@ -1446,6 +1446,7 @@ impl LlHlsSegmenter {
             let dur: u64 = t.pending.iter().map(|s| clock.tick(s)).sum();
             t.seg_base_decode += dur;
             t.part_base_decode = t.seg_base_decode;
+            t.part_clock = t.seg_clock;
             t.pending.clear();
             t.part_start = 0;
         }
