@@ -1511,7 +1511,10 @@ impl LlHlsSegmenter {
     /// only final once no sample still to be pushed can present before the
     /// latest presentation time it puts in front (`PartEnd::Wait` until then),
     /// unless `sealed`: the next sample opens a new random-access segment, or
-    /// the stream ends. A window with no such boundary is cut at `limit`.
+    /// the stream ends. A boundary must also leave the part at least 85% of
+    /// the part target unless it holds a sync sample (RFC 8216bis §4.4.4.9);
+    /// a window with no boundary meeting both is cut at `limit`, keeping the
+    /// duration floor over the presentation tiling.
     fn part_end(&self, limit: usize, sealed: bool) -> PartEnd {
         let t = &self.tracks[self.anchor];
         let window = &t.pending[t.part_start..];
@@ -1529,7 +1532,12 @@ impl LlHlsSegmenter {
         }
         let mut max_before: Option<i64> = None;
         let mut best: Option<(usize, Option<i64>)> = None;
+        let mut clock = MediaClock::resumed_at(t.part_clock.last_dts());
+        let mut elapsed: u64 = 0;
+        let mut independent = false;
         for (i, s) in window.iter().take(span).enumerate() {
+            elapsed += clock.tick(s);
+            independent |= s.flags.is_sync;
             max_before = match (present(s), max_before) {
                 (Some(a), Some(b)) => Some(a.max(b)),
                 (a, b) => a.or(b),
@@ -1538,7 +1546,9 @@ impl LlHlsSegmenter {
                 (Some(before), Some(rest)) => before <= rest,
                 _ => true,
             };
-            if closed {
+            let long_enough =
+                independent || elapsed * PERCENT_SCALE >= self.part_target_ticks * PART_MIN_PERCENT;
+            if closed && long_enough {
                 best = Some((i + 1, max_before));
             }
         }

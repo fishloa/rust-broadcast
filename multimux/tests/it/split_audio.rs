@@ -1807,7 +1807,10 @@ async fn split_audio_blocking_reload_returns_when_the_matching_audio_part_exists
 // (the audio left at each cut), which is now merged into the part before it.
 const NON_SPLIT_PARTS: usize = 15;
 const NON_SPLIT_SEGMENTS: usize = 3;
-const NON_SPLIT_DIGEST: u32 = 1_674_747_859;
+// Re-pinned for #4651: `h264-aac.ts` carries B-frames, so its parts are now cut on
+// reorder-closed boundaries; the part and segment counts are those the old value
+// pinned, only the cut points moved.
+const NON_SPLIT_DIGEST: u32 = 105_179_666;
 
 #[tokio::test]
 async fn non_split_route_output_is_unchanged() {
