@@ -160,7 +160,8 @@ fn without_visibility(header: &str) -> &str {
     if is_public(h) {
         h["pub".len()..].trim_start()
     } else if let Some(rest) = h.strip_prefix("pub(") {
-        rest.split_once(')').map_or("", |(_, tail)| tail.trim_start())
+        rest.split_once(')')
+            .map_or("", |(_, tail)| tail.trim_start())
     } else {
         h
     }
@@ -225,11 +226,18 @@ fn imports(src: &str) -> BTreeMap<String, String> {
             None => (tree, tree.rsplit("::").next().unwrap_or(tree)),
         };
         let bound = if path.ends_with("self") {
-            path.trim_end_matches("::self").rsplit("::").next().unwrap_or("")
+            path.trim_end_matches("::self")
+                .rsplit("::")
+                .next()
+                .unwrap_or("")
         } else {
             alias
         };
-        let bound = if alias != bound && !tree.contains(" as ") { bound } else { alias };
+        let bound = if alias != bound && !tree.contains(" as ") {
+            bound
+        } else {
+            alias
+        };
         if !bound.is_empty() && bound != "*" && bound != "self" {
             out.insert(bound.to_string(), root_here.to_string());
         }
@@ -266,7 +274,9 @@ fn defined_names(src: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for line in src.lines() {
         let rest = without_visibility(line);
-        for kw in ["struct ", "enum ", "union ", "trait ", "type ", "fn ", "const ", "static "] {
+        for kw in [
+            "struct ", "enum ", "union ", "trait ", "type ", "fn ", "const ", "static ",
+        ] {
             if let Some(name) = rest.strip_prefix(kw) {
                 out.insert(name.chars().take_while(|&c| is_ident_char(c)).collect());
             }
@@ -302,7 +312,11 @@ impl Scan<'_> {
             } else {
                 continue;
             };
-            let root = if root == "crate" || root == "self" || root == "super" { continue } else { root };
+            let root = if root == "crate" || root == "self" || root == "super" {
+                continue;
+            } else {
+                root
+            };
             out.insert((root, token.to_string()));
         }
         out
@@ -310,7 +324,13 @@ impl Scan<'_> {
 
     fn classify(&self, text: &str, reexport: bool, out: &mut Vec<Finding>) {
         for (root, token) in self.roots_in(text) {
-            let shown: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(110).collect();
+            let shown: String = text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(110)
+                .collect();
             let token = format!("{token}` in `{shown}");
             if self.foreign.contains(&root) {
                 out.push(Finding::Foreign(root, token));
@@ -379,7 +399,9 @@ impl Scan<'_> {
             match kw.as_str() {
                 "fn" | "type" | "const" | "static" if visible => self.check_header(&header, out),
                 "use" if public => self.classify(&strip_attributes(&header), true, out),
-                "struct" | "union" if public => self.struct_item(&header, s, body0, body1, term, out),
+                "struct" | "union" if public => {
+                    self.struct_item(&header, s, body0, body1, term, out)
+                }
                 "enum" if public => {
                     self.check_header(&header, out);
                     for variant in split_top(&String::from_utf8_lossy(&s[body0..body1])) {
@@ -399,7 +421,11 @@ impl Scan<'_> {
                         if trait_impl {
                             self.check_header(&header, out);
                         }
-                        let inner = if trait_impl { Ctx::TraitImpl } else { Ctx::InherentImpl };
+                        let inner = if trait_impl {
+                            Ctx::TraitImpl
+                        } else {
+                            Ctx::InherentImpl
+                        };
                         self.items(s, body0, body1, inner, out);
                     }
                 }
@@ -444,7 +470,15 @@ impl Scan<'_> {
         (trait_impl, public)
     }
 
-    fn struct_item(&self, header: &str, s: &[u8], b0: usize, b1: usize, term: u8, out: &mut Vec<Finding>) {
+    fn struct_item(
+        &self,
+        header: &str,
+        s: &[u8],
+        b0: usize,
+        b1: usize,
+        term: u8,
+        out: &mut Vec<Finding>,
+    ) {
         if term == b'{' {
             self.check_header(header, out);
             for field in split_top(&String::from_utf8_lossy(&s[b0..b1])) {
@@ -588,7 +622,10 @@ fn no_third_party_type_in_a_public_api() {
 
 #[test]
 fn table_covers_every_member() {
-    let names: Vec<&str> = crate::foreign_types_data::TABLE.iter().map(|c| c.name).collect();
+    let names: Vec<&str> = crate::foreign_types_data::TABLE
+        .iter()
+        .map(|c| c.name)
+        .collect();
     crate::common::assert_table_covers_members(
         "foreign_types",
         &names,
@@ -659,7 +696,11 @@ fn passes_private_and_allowed_shapes() {
         "struct P;\nimpl From<rtsp_types::Method> for P { fn from(m: rtsp_types::Method) -> P { P } }",
         "pub struct S;\nimpl S { fn f(&self, m: rtsp_types::Method) {} }",
     ] {
-        assert!(scan_text(ok, f, &[]).is_empty(), "finding for: {ok}: {:?}", scan_text(ok, f, &[]));
+        assert!(
+            scan_text(ok, f, &[]).is_empty(),
+            "finding for: {ok}: {:?}",
+            scan_text(ok, f, &[])
+        );
     }
 }
 
@@ -668,7 +709,9 @@ fn sibling_reexport_is_found() {
     let found = scan_text("pub use other_crate::Thing;", &[], &["other_crate"]);
     assert_eq!(
         found,
-        vec![Finding::Sibling("other_crate".into(), "other_crate::Thing` in `pub use other_crate::Thing".into())]
+        vec![Finding::Sibling(
+            "other_crate".into(),
+            "other_crate::Thing` in `pub use other_crate::Thing".into()
+        )]
     );
 }
-

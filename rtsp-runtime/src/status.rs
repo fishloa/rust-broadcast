@@ -312,7 +312,6 @@ impl StatusCode {
     pub fn is_server_error(self) -> bool {
         SERVER_ERROR.contains(&self.code())
     }
-
 }
 
 impl From<u16> for StatusCode {

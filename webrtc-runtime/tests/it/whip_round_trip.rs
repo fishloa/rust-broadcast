@@ -58,7 +58,7 @@ fn whip_client_full_lifecycle() {
     let req = client.offer(SDP_OFFER.to_vec()).unwrap();
     assert_eq!(req.method, http::Method::POST);
     assert_eq!(req.url.as_str(), ENDPOINT);
-    assert_eq!(req.content_type().unwrap().to_string(), "application/sdp");
+    assert_eq!(req.content_type().unwrap(), "application/sdp");
     assert_eq!(req.body, SDP_OFFER);
     assert_eq!(*client.state(), client::State::OfferSent);
 
@@ -87,7 +87,7 @@ fn whip_client_full_lifecycle() {
     assert_eq!(req.method, http::Method::PATCH);
     assert_eq!(req.url.as_str(), SESSION);
     assert_eq!(
-        req.content_type().unwrap().to_string(),
+        req.content_type().unwrap(),
         "application/trickle-ice-sdpfrag"
     );
     // If-Match header should carry the ETag

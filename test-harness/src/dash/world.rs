@@ -99,15 +99,15 @@ pub struct HttpReq {
 pub struct HttpResp {
     pub status: u16,
     pub body: Vec<u8>,
-    pub date: Option<headers::Date>,
-    pub etag: Option<headers::ETag>,
-    pub last_modified: Option<headers::LastModified>,
+    pub date: Option<jiff::Timestamp>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
     pub final_url: Option<String>,
 }
 
 /// Parse an `ETag` field value (quotes included) as an origin would send it.
-pub fn etag(text: &str) -> headers::ETag {
-    text.parse().expect("a test writes a valid ETag")
+pub fn etag(text: &str) -> String {
+    text.to_owned()
 }
 
 impl HttpResp {
@@ -496,7 +496,7 @@ impl Sim {
                     if let Some(e) = r.etag.clone() {
                         meta = meta.with_etag(e);
                     }
-                    if let Some(m) = r.last_modified {
+                    if let Some(m) = r.last_modified.clone() {
                         meta = meta.with_last_modified(m);
                     }
                     if let Some(f) = r.final_url.as_deref() {
@@ -692,13 +692,8 @@ pub fn http_date(us: i64) -> String {
 }
 
 /// The same instant as the `Date` header type a client is handed.
-pub fn date_header(us: i64) -> headers::Date {
-    let seconds = us.div_euclid(1_000_000);
-    let unix = std::time::UNIX_EPOCH
-        + std::time::Duration::from_secs(
-            u64::try_from(seconds).expect("a test date is after the epoch"),
-        );
-    headers::Date::from(unix)
+pub fn date_header(us: i64) -> jiff::Timestamp {
+    jiff::Timestamp::from_second(us.div_euclid(1_000_000)).expect("a test date is in range")
 }
 
 pub fn xs_datetime_ms(us: i64) -> String {

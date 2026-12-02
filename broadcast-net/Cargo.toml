@@ -21,8 +21,8 @@ std = ["broadcast-core/std", "jiff?/std", "serde?/std"]
 # `mono_utc`: the monotonic-to-UTC anchor over `jiff::Timestamp`.
 jiff = ["dep:jiff"]
 serde = ["dep:serde", "broadcast-core/serde"]
-# `http_date`: HTTP-date parsing and the typed-Date instant (RFC 9110 §5.6.7).
-http-date = ["std", "dep:jiff", "dep:headers", "dep:http"]
+# `http_date`: HTTP-date parsing (RFC 9110 §5.6.7).
+http-date = ["std", "dep:jiff"]
 # `url_ref`: guarded RFC 3986 reference resolution over `url::Url::join`.
 url = ["dep:url"]
 # `ByteSpan` conversions to and from `broadcast_hls::ByteRange`.
@@ -34,8 +34,6 @@ dash = ["std", "dep:broadcast-dash"]
 broadcast-core   = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 broadcast-hls    = { path = "../broadcast-hls", version = "0.9.0", default-features = false, optional = true }
 broadcast-dash   = { path = "../broadcast-dash", version = "0.3.0", optional = true }
-headers   = { workspace = true, optional = true }
-http      = { workspace = true, optional = true }
 jiff      = { version = "1", default-features = false, optional = true }
 url       = { version = "2", default-features = false, optional = true }
 thiserror = { version = "2", default-features = false }

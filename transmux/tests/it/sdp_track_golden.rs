@@ -18,7 +18,10 @@ fn render(name: &str, sdp: &[u8]) -> String {
     match sdp_types::Session::parse(sdp) {
         Err(error) => writeln!(out, "unparsable: {error}").expect("write to a String"),
         Ok(session) => {
-            for (index, media) in session.medias.iter().enumerate() {
+            for (index, media) in crate::sdp_session::medias_of_wire(&session)
+                .iter()
+                .enumerate()
+            {
                 writeln!(out, "media {index}: {:?}", sdp_track(media)).expect("write to a String");
             }
         }

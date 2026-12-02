@@ -613,24 +613,11 @@ impl DashClient {
             return;
         };
         live.mpd_exchange = Exchange::new(meta.sent.min(meta.received), meta.received);
-        if let Some(e) = meta.etag.clone() {
-            use headers::HeaderMapExt;
-            let mut map = http::HeaderMap::new();
-            map.typed_insert(e);
-            if let Some(text) = map.get(http::header::ETAG).and_then(|v| v.to_str().ok()) {
-                live.refresh.validators.etag = Some(text.to_owned());
-            }
+        if let Some(etag) = meta.etag.clone() {
+            live.refresh.validators.etag = Some(etag);
         }
-        if let Some(m) = meta.last_modified {
-            use headers::HeaderMapExt;
-            let mut map = http::HeaderMap::new();
-            map.typed_insert(m);
-            if let Some(text) = map
-                .get(http::header::LAST_MODIFIED)
-                .and_then(|v| v.to_str().ok())
-            {
-                live.refresh.validators.last_modified = Some(text.to_owned());
-            }
+        if let Some(modified) = meta.last_modified.clone() {
+            live.refresh.validators.last_modified = Some(modified);
         }
         if let Some(u) = adopted {
             live.refresh.redirect_url = Some(u.to_string());

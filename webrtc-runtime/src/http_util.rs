@@ -57,14 +57,20 @@ impl HttpRequest {
         self
     }
 
-    /// The typed `Content-Type` header, if the request carries one.
-    pub fn content_type(&self) -> Option<ContentType> {
-        self.headers.typed_get()
+    /// The `Content-Type` header's media type, if the request carries one.
+    pub fn content_type(&self) -> Option<String> {
+        self.headers
+            .typed_get::<ContentType>()
+            .map(|content_type| content_type.to_string())
     }
 
-    /// The typed `If-Match` header, if the request carries one.
-    pub fn if_match(&self) -> Option<IfMatch> {
-        self.headers.typed_get()
+    /// The `If-Match` header's value as sent (`*` or the quoted entity-tags),
+    /// if the request carries one.
+    pub fn if_match(&self) -> Option<String> {
+        self.headers
+            .get(http::header::IF_MATCH)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
     }
 }
 
@@ -299,14 +305,11 @@ mod tests {
         assert!(req.if_match().is_none());
 
         req.headers.typed_insert(IfMatch::any());
-        let parsed = req.if_match().expect("the If-Match header is set");
-        assert!(parsed.is_any());
+        assert_eq!(req.if_match().as_deref(), Some("*"));
 
         req.headers
             .typed_insert(IfMatch::from(etag("v1").expect("a strong tag")));
-        let parsed = req.if_match().expect("the If-Match header is set");
-        assert!(!parsed.is_any());
-        assert!(parsed.precondition_passes(&etag("v1").expect("a strong tag")));
+        assert_eq!(req.if_match().as_deref(), Some("\"v1\""));
     }
 
     /// Audit-22 #3007: the `Content-Type` text an error message reports.

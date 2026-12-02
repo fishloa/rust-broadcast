@@ -7,13 +7,34 @@
 use crate::foreign_types::Crate;
 
 pub const GLOBAL_EXCEPTIONS: &[(&str, &str)] = &[
-    ("serde", "the `Serialize`/`Deserialize` traits behind the `serde` feature; 1.x"),
-    ("bytes", "`Bytes` is the suite's one shared payload type (`transmux::Sample::data` and the rings built on it); 1.x"),
-    ("jiff", "the wall-clock and duration types the API conventions name (`Time`); 1.x"),
-    ("url", "the URL type the API conventions name (`Types`: URLs as `url::Url`); 2.x"),
-    ("http", "`Method`/`StatusCode`/`HeaderMap` as the API conventions name them (`Types`); 1.x"),
-    ("thiserror", "a derive macro; its name never appears in a signature"),
-    ("tokio", "the explicitly async adapter APIs are about tokio's types; 1.x"),
+    (
+        "serde",
+        "the `Serialize`/`Deserialize` traits behind the `serde` feature; 1.x",
+    ),
+    (
+        "bytes",
+        "`Bytes` is the suite's one shared payload type (`transmux::Sample::data` and the rings built on it); 1.x",
+    ),
+    (
+        "jiff",
+        "the wall-clock and duration types the API conventions name (`Time`); 1.x",
+    ),
+    (
+        "url",
+        "the URL type the API conventions name (`Types`: URLs as `url::Url`); 2.x",
+    ),
+    (
+        "http",
+        "`Method`/`StatusCode`/`HeaderMap` as the API conventions name them (`Types`); 1.x",
+    ),
+    (
+        "thiserror",
+        "a derive macro; its name never appears in a signature",
+    ),
+    (
+        "tokio",
+        "the explicitly async adapter APIs are about tokio's types; 1.x",
+    ),
 ];
 
 pub const EXEMPT: &[&str] = &[

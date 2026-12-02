@@ -25,9 +25,9 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use crate::{Method, StatusCode};
 use broadcast_core::damage::Damage;
 use broadcast_core::stage::Instant;
-use crate::{Method, StatusCode};
 use rtsp_types::{Message, Request, Version, headers};
 
 use crate::auth::{Authenticator, Credentials, RequestContext};

@@ -30,8 +30,8 @@
 //! - **AAC** (RFC 3640, `AAC-hbr`): an AU-headers-length (16-bit, in bits)
 //!   prefix + one 2-byte AU-header (`sizeLength=13; indexLength=3`) + the raw
 //!   access unit.
-//! - **SDP** (RFC 4566 + `fmtp`; the media section is built with `sdp-types`,
-//!   so [`sdp_media`] is `std`-only): `sprop-parameter-sets` carries base64
+//! - **SDP** (RFC 4566 + `fmtp`; the media section is a
+//!   `broadcast_common::sdp::SdpMedia`, so [`sdp_media`] is `std`-only): `sprop-parameter-sets` carries base64
 //!   SPS,PPS for video; `config` carries the hex AudioSpecificConfig for audio.
 //! - **KLV** (RFC 6597, `smpte336m`): a SMPTE ST 336 KLV unit carried directly
 //!   after the fixed header — no payload header — fragmented across sequential
@@ -73,6 +73,8 @@ use alloc::format;
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
 
+#[cfg(feature = "std")]
+use broadcast_common::sdp::{SdpMedia, SdpMediaType};
 #[cfg(feature = "rtp")]
 use broadcast_core::stage::{self, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
@@ -891,7 +893,7 @@ fn asc_bytes(esds: &isobmff::mp4esds::EsdsBox) -> Result<&[u8]> {
 /// [`Error::InvalidInput`] for a codec RTP does not packetise, and for an
 /// `esds` without a DecoderSpecificInfo (the AAC-hbr `config`).
 #[cfg(feature = "std")]
-pub fn sdp_media(spec: &TrackSpec, pt: u8) -> Result<sdp_types::Media> {
+pub fn sdp_media(spec: &TrackSpec, pt: u8) -> Result<SdpMedia> {
     match &spec.config {
         CodecConfig::Avc { config, .. } => Ok(sdp_video(pt, &config.config)),
         CodecConfig::Aac {
@@ -910,10 +912,7 @@ pub fn sdp_media(spec: &TrackSpec, pt: u8) -> Result<sdp_types::Media> {
 
 /// SDP media section for an H.264 video stream (RFC 6184 §8.1).
 #[cfg(feature = "std")]
-fn sdp_video(
-    pt: u8,
-    config: &isobmff::avc_config::AVCDecoderConfigurationRecord,
-) -> sdp_types::Media {
+fn sdp_video(pt: u8, config: &isobmff::avc_config::AVCDecoderConfigurationRecord) -> SdpMedia {
     let profile_level_id = format!(
         "{:02X}{:02X}{:02X}",
         config.profile_indication, config.profile_compatibility, config.level_indication
@@ -930,13 +929,8 @@ fn sdp_video(
         )
         .collect::<Vec<_>>()
         .join(",");
-    let mut media = sdp_types::Media::new(
-        sdp_types::MediaType::Video,
-        0,
-        sdp_types::TransportProto::RtpAvp,
-        pt,
-    );
-    media.add_attribute(sdp_types::RtpMap::new(pt, "H264", VIDEO_CLOCK_RATE));
+    let mut media = SdpMedia::rtp_avp(SdpMediaType::Video, pt.to_string());
+    media.add_attribute_with_value("rtpmap", format!("{pt} H264/{VIDEO_CLOCK_RATE}"));
     media.add_attribute_with_value(
         "fmtp",
         rtp_packet::payload::h264::fmtp(pt, &profile_level_id, &sprop),
@@ -946,20 +940,10 @@ fn sdp_video(
 
 /// SDP media section for an AAC audio stream (`mpeg4-generic`, RFC 3640 §4.1).
 #[cfg(feature = "std")]
-fn sdp_audio(pt: u8, clock: u32, channels: u16, asc: &[u8]) -> sdp_types::Media {
+fn sdp_audio(pt: u8, clock: u32, channels: u16, asc: &[u8]) -> SdpMedia {
     let config = hex_encode(asc);
-    let mut media = sdp_types::Media::new(
-        sdp_types::MediaType::Audio,
-        0,
-        sdp_types::TransportProto::RtpAvp,
-        pt,
-    );
-    media.add_attribute(sdp_types::RtpMap::with_encoding_params(
-        pt,
-        "mpeg4-generic",
-        clock,
-        channels,
-    ));
+    let mut media = SdpMedia::rtp_avp(SdpMediaType::Audio, pt.to_string());
+    media.add_attribute_with_value("rtpmap", format!("{pt} mpeg4-generic/{clock}/{channels}"));
     media.add_attribute_with_value("fmtp", rtp_packet::payload::aac::fmtp(pt, &config));
     media
 }

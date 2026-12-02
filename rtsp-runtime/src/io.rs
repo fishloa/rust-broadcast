@@ -35,7 +35,6 @@ use broadcast_net::timeouts::Timeouts;
 use tokio::net::TcpStream;
 use tokio_util::codec::Framed;
 
-use crate::{Method, StatusCode};
 use crate::client::{ClientEvent, ClientSession};
 use crate::codec::{ClientCodec, ServerCodec, ServerFrame, bounded};
 use crate::config::RtspClientIoConfig;
@@ -43,6 +42,7 @@ use crate::error::{Error, IoContext, Result};
 use crate::server::{ServerEvent, ServerSession};
 use crate::server_config::RtspServerConfig;
 use crate::transport::{Transport, TransportSpec};
+use crate::{Method, StatusCode};
 
 /// The epoch [`now_us`] measures from: this process's first use of the clock.
 /// (An epoch is needed because tokio's paused-clock `Instant` has an arbitrary
@@ -743,9 +743,13 @@ pub fn default_tls_client_config() -> crate::Result<rustls::ClientConfig> {
             rustls::crypto::ring::default_provider(),
         ))
         .with_safe_default_protocol_versions()
-        .map_err(|e| Error::TlsConfig { source: Box::new(e) })?
+        .map_err(|e| Error::TlsConfig {
+            source: Box::new(e),
+        })?
         .with_platform_verifier()
-        .map_err(|e| Error::TlsConfig { source: Box::new(e) })?
+        .map_err(|e| Error::TlsConfig {
+            source: Box::new(e),
+        })?
         .with_no_client_auth(),
     )
 }

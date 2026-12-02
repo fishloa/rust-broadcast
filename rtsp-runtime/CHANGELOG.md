@@ -8,6 +8,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- No `sdp-types` type is in the public API: `sdp::session_description` takes a `sdp::SessionOrigin`, the connection address and `&[broadcast_common::sdp::SdpMedia]`; `sdp::MediaDescription` is deleted (build a `SdpMedia`); `PlayPlan::from_describe_selecting`'s closure receives a `&SdpMedia`; `sdp::SdpDescription::parse` reads a session description into its attributes and media sections.
+
 - `Method` and `StatusCode` are this crate's own enums (the RFC 2326 names, with an `Extension` catch-all, `name()` and `Display`) instead of a re-export of `rtsp_types`'; `Method::as_str` gives the request-line token and `StatusCode::code`/`from_code` the number. A match on the old variants keeps its names.
 - `Error::MessageWrite`, `Error::Tls`, `Error::TlsConfig` and `MessageParseError::Codec` carry no third-party error type: the writer's, TLS library's or codec's error is a boxed `dyn Error` source (or, for the codec, its message), so a release of `rtsp-types` or `rustls` is not a release of this crate. All four are `#[non_exhaustive]` struct variants.
 - `PlayPlan::from_describe` and `AsyncRtspClient::start_play` take `max_setups` (the number of media sections set up), which `from_describe` used to fill with `usize::MAX`.

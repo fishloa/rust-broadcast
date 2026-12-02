@@ -21,8 +21,6 @@ broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-featur
 thiserror  = { version = "2", default-features = false }
 # Calendar and duration handling (SP5): CLI availabilityStartTime, xs:duration parse/build. `std`-only, so the no_std core is unaffected.
 jiff       = { version = "1", default-features = false, features = ["std"], optional = true }
-# RTP SDP generation (SP4): `Session::write`. `sdp-types` 0.3 is `std`-only (no `no_std`/`alloc` feature), so SDP generation is `std`-only; tests/it/rtp.rs also uses its parser as an oracle.
-sdp-types  = { workspace = true, optional = true }
 serde      = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }
 # HLS (M3U8) playlist syntax (issue #878): the `ts_hls`/`ll_hls` segmenters
 # produce `broadcast_hls::MediaPlaylist`/`MediaSegment` values; the playlist
@@ -99,7 +97,7 @@ required-features = ["codec", "std"]
 
 [features]
 default = ["std", "cenc", "flv", "rtp", "ps", "matroska", "hls", "captions"]
-std    = ["broadcast-bitstream/std", "cc-data?/std", "dvb-si/std", "broadcast-common/std", "broadcast-core/std", "broadcast-common/xml", "broadcast-common/lang", "thiserror/std", "serde?/std", "broadcast-hls?/std", "isobmff/std", "broadcast-matroska?/std", "mpeg-ts/std", "mpeg-pes/std", "mpeg-ps?/std", "dep:rtp-packet", "rtp-packet/std", "dep:quick-xml", "dep:jiff", "dep:sdp-types", "dep:broadcast-smooth", "broadcast-smooth/manifest", "dep:broadcast-dash"]
+std    = ["broadcast-bitstream/std", "cc-data?/std", "dvb-si/std", "broadcast-common/std", "broadcast-core/std", "broadcast-common/xml", "broadcast-common/lang", "thiserror/std", "serde?/std", "broadcast-hls?/std", "isobmff/std", "broadcast-matroska?/std", "mpeg-ts/std", "mpeg-pes/std", "mpeg-ps?/std", "dep:rtp-packet", "rtp-packet/std", "dep:quick-xml", "dep:jiff", "dep:broadcast-smooth", "broadcast-smooth/manifest", "dep:broadcast-dash"]
 serde  = ["dep:serde", "broadcast-bitstream/serde", "broadcast-common/serde", "broadcast-core/serde", "broadcast-hls?/serde", "isobmff/serde", "mpeg-ts/serde", "mpeg-pes/serde", "mpeg-ps?/serde", "rtp-packet?/serde"]
 cenc   = ["dep:aes", "dep:ctr", "dep:cbc", "dep:zeroize", "dep:subtle"]
 # `flv` enables the Adobe FLV container spoke: the FLV muxer ([`FlvMuxStage`]), the
@@ -155,6 +153,8 @@ container-probe = { path = "../container-probe", version = "0.6.0" }
 # `rtp_run::RtpOutput::medias` with the one workspace builder (`rtsp-runtime::sdp`).
 # Dev-only: transmux itself never depends on the RTSP crate.
 rtsp-runtime   = { path = "../rtsp-runtime", default-features = false }
+# The parser the tests use as an oracle for the SDP the builders render.
+sdp-types      = { workspace = true }
 # `golden.rs` takes the guard lexer (`scan::non_test_source`) rather than a copy.
 workspace-guards = { path = "../workspace-guards" }
 # Counting/capping test allocator (path-only, publish = false; never published).

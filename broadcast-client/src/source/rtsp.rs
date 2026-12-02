@@ -1435,7 +1435,7 @@ mod tests {
     fn placeholder_avc() -> CodecConfig {
         let text = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
                     m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n";
-        let session = sdp_types::Session::parse(text.as_bytes()).expect("sdp");
+        let session = rtsp_runtime::sdp::SdpDescription::parse(text).expect("sdp");
         transmux::sdp_track(&session.medias[0])
             .expect("a placeholder track")
             .config

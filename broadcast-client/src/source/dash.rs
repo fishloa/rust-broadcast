@@ -120,18 +120,19 @@ struct BodyLimits {
 
 #[derive(Debug, Clone, Default)]
 struct Head {
-    date: Option<headers::Date>,
-    etag: Option<headers::ETag>,
-    last_modified: Option<headers::LastModified>,
+    date: Option<jiff::Timestamp>,
+    etag: Option<String>,
+    last_modified: Option<String>,
 }
 
 impl Head {
     fn of(headers: &HeaderMap) -> Self {
-        use headers::HeaderMapExt;
+        let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
         Self {
-            date: headers.typed_get::<headers::Date>(),
-            etag: headers.typed_get::<headers::ETag>(),
-            last_modified: headers.typed_get::<headers::LastModified>(),
+            date: text(http::header::DATE)
+                .and_then(|t| broadcast_net::http_date::parse_http_date(t).ok()),
+            etag: text(http::header::ETAG).map(str::to_owned),
+            last_modified: text(http::header::LAST_MODIFIED).map(str::to_owned),
         }
     }
 }
@@ -723,7 +724,7 @@ impl DashSource {
         if let Some(etag) = req.extra.head.etag.clone() {
             meta = meta.with_etag(etag);
         }
-        if let Some(last_modified) = req.extra.head.last_modified {
+        if let Some(last_modified) = req.extra.head.last_modified.clone() {
             meta = meta.with_last_modified(last_modified);
         }
         if let Some(url) = final_url {

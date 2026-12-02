@@ -35,7 +35,7 @@ fn rtp_session_sdp_matches_golden() {
     );
 }
 
-/// A parseable session whose only role is to give the test an `sdp_types::Media`.
+/// A parseable session whose only role is to give the test a media section.
 const MEDIA_BLOCK_SESSION: &str = concat!(
     "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=x\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n",
     "m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n",
@@ -44,9 +44,7 @@ const MEDIA_BLOCK_SESSION: &str = concat!(
 
 #[test]
 fn connection_address_sdp_matches_golden() {
-    let media: Vec<sdp_types::Media> = sdp_types::Session::parse(MEDIA_BLOCK_SESSION.as_bytes())
-        .expect("parse media block")
-        .medias;
+    let media = sdp_session::medias(MEDIA_BLOCK_SESSION);
     let v4 = sdp_session::session(media, IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)));
     let v6 = sdp_session::session(
         Vec::new(),

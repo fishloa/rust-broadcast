@@ -36,9 +36,14 @@ pub fn http_date(i: usize) -> Option<headers::Date> {
     map.typed_get::<headers::Date>()
 }
 
+/// [`http_date`] as the instant a driver reports to the DASH client.
+pub fn http_date_instant(i: usize) -> Option<jiff::Timestamp> {
+    jiff::Timestamp::try_from(std::time::SystemTime::from(http_date(i)?)).ok()
+}
+
 /// A quoted strong `ETag` for a driver's conditional request.
-pub fn http_etag(tag: &str) -> Option<headers::ETag> {
-    tag.parse().ok()
+pub fn http_etag(tag: &str) -> Option<String> {
+    tag.parse::<headers::ETag>().ok().map(|_| tag.to_owned())
 }
 
 pub const HTTP_DATES: [&str; 3] = [

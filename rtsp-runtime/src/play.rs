@@ -8,8 +8,10 @@
 //! negotiated `Transport` to [`PlayPlan::accept_setup`], then sends `PLAY` to
 //! [`PlayPlan::play_uri`].
 
+use crate::sdp::SdpDescription;
 use crate::transport::{LowerTransport, Transport, TransportSpec};
 use crate::{Error, Result};
+use broadcast_common::sdp::{SdpAttribute, SdpMedia};
 
 /// SDP attribute naming a track's or the session's control URL (RFC 2326 Appendix C.1.1).
 const CONTROL_ATTRIBUTE: &str = "control";
@@ -108,10 +110,10 @@ pub struct PlayPlan {
     channels: Vec<(u8, u8)>,
 }
 
-fn control_of(attributes: &[sdp_types::Attribute]) -> Option<&str> {
+fn control_of(attributes: &[SdpAttribute]) -> Option<&str> {
     attributes
         .iter()
-        .find(|a| a.attribute == CONTROL_ATTRIBUTE)
+        .find(|a| a.name == CONTROL_ATTRIBUTE)
         .and_then(|a| a.value.as_deref())
 }
 
@@ -171,12 +173,11 @@ impl PlayPlan {
         sdp: &str,
         first_channel: u8,
         max_setups: usize,
-        mut select: impl FnMut(usize, &sdp_types::Media) -> bool,
+        mut select: impl FnMut(usize, &SdpMedia) -> bool,
     ) -> Result<Self> {
         let request_url = broadcast_auth::strip_userinfo(request_url).map_err(Error::from)?;
 
-        let description = sdp_types::Session::parse(sdp.as_bytes())
-            .map_err(|e| Error::InvalidSdp(crate::error::SdpParseError::Parse(e.to_string())))?;
+        let description = SdpDescription::parse(sdp)?;
 
         let aggregate = content_base
             .or(content_location)

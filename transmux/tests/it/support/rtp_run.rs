@@ -26,7 +26,7 @@ pub struct RtpStream {
 #[derive(Debug)]
 pub struct RtpOutput {
     pub streams: Vec<RtpStream>,
-    pub medias: Vec<sdp_types::Media>,
+    pub medias: Vec<broadcast_common::sdp::SdpMedia>,
 }
 
 /// The stage configuration the RTP tests use.
@@ -46,7 +46,7 @@ pub fn packetise_result(
     mut stage: RtpPacketiserStage,
 ) -> Result<RtpOutput, transmux::Error> {
     let mut streams: Vec<RtpStream> = Vec::new();
-    let mut sections: Vec<Option<sdp_types::Media>> = Vec::new();
+    let mut sections: Vec<Option<broadcast_common::sdp::SdpMedia>> = Vec::new();
     for track in &media.tracks {
         let kind = match &track.spec.config {
             CodecConfig::Avc { .. } => RtpMediaKind::H264,
@@ -78,7 +78,7 @@ pub fn packetise_result(
     Ok(RtpOutput { streams, medias })
 }
 
-fn media_for(spec: &TrackSpec, pt: u8) -> Option<sdp_types::Media> {
+fn media_for(spec: &TrackSpec, pt: u8) -> Option<broadcast_common::sdp::SdpMedia> {
     transmux::sdp_media(spec, pt).ok()
 }
 
