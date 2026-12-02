@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `transmux` binary's file sink appends each write at the end of the file: after a progressive MP4's first patch of an earlier box it wrote the following sample data at the patched offset, so the file's sample tables pointed at the wrong bytes and ffmpeg could not decode it (#4576).
 
+- `MatroskaDemux` gives H.264 and H.265 video a decode timeline: `dts` was `pts`, so a stream with B-frames went backwards in decode order and broke every output that needs a monotonic one (FLV, Smooth, the HLS playlists against their segments, ffprobe durations). It is derived from the reorder depth (the SPS `max_num_reorder_frames`, else observed) as the RTP depacketiser already derived it, and a B-frame sample's duration is the step to the next decode time, not the gap to the next Block in storage order. The derivation moved out of the `rtp` feature to `dts_derive` (`rtp_dts` is gone; it had no public item), with the SPS frame period and reorder depth helpers; Matroska fixtures with B-frames change their demuxed `dts` and durations, and `MkvMuxStage` output for them (#4570).
+
 ### Changed
 
 - The sample-description builder spells its box, sample-entry, handler and brand four-CCs through `isobmff::codes` and `isobmff::registered`, not byte literals (#4560); no output byte changes.

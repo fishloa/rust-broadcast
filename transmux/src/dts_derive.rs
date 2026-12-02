@@ -357,6 +357,36 @@ impl DtsDeriver {
     }
 }
 
+/// Ticks of the VUI `time_scale` clock per frame: a frame spans two field
+/// ticks (ITU-T H.264 §E.2.1, `time_scale / (2 * num_units_in_tick)`).
+const VUI_UNITS_PER_FRAME: u64 = 2;
+
+/// The frame period, in ticks of `clock`, that an H.264 SPS declares in its VUI
+/// `timing_info` (`2 * num_units_in_tick / time_scale`, ITU-T H.264 §E.2.1).
+/// With `fixed_frame_rate_flag` 0 it is the stream's nominal period rather than
+/// a constraint, which is still its own declaration. `None` when the config is
+/// not H.264 or declares no timing.
+pub(crate) fn declared_frame_period(
+    config: &CodecConfig,
+    clock: broadcast_core::timescale::Timescale,
+) -> Option<u32> {
+    let CodecConfig::Avc { config, .. } = config else {
+        return None;
+    };
+    let sps = config.config.sps.first()?;
+    let timing = broadcast_bitstream::sps::decode_avc_vui_timing(&sps.0)
+        .ok()
+        .flatten()?;
+    if timing.num_units_in_tick() == 0 || timing.time_scale() == 0 {
+        return None;
+    }
+    let num = u64::from(clock) * VUI_UNITS_PER_FRAME * u64::from(timing.num_units_in_tick());
+    let den = u64::from(timing.time_scale());
+    u32::try_from((num + (den >> 1)) / den)
+        .ok()
+        .filter(|&ticks| ticks > 0)
+}
+
 /// The reorder depth, in frames, that the stream's own SPS fixes
 /// (`max_num_reorder_frames`, or the ITU-T H.264 §E.2.1 / §A.2.1 inference), or
 /// `None` when it must be observed: for H.264 only, the one codec whose SPS

@@ -879,18 +879,8 @@ fn declared_au_duration(
     clock_rate: Timescale,
 ) -> Option<u32> {
     let ticks = match (kind, config) {
-        (RtpMediaKind::H264, CodecConfig::Avc { config, .. }) => {
-            let sps = config.config.sps.first()?;
-            let timing = broadcast_bitstream::sps::decode_avc_vui_timing(&sps.0)
-                .ok()
-                .flatten()?;
-            if timing.num_units_in_tick() == 0 || timing.time_scale() == 0 {
-                return None;
-            }
-            let num =
-                u64::from(clock_rate) * VUI_UNITS_PER_FRAME * u64::from(timing.num_units_in_tick());
-            let den = u64::from(timing.time_scale());
-            (num + (den >> 1)) / den
+        (RtpMediaKind::H264, config) => {
+            return crate::dts_derive::declared_frame_period(config, clock_rate);
         }
         (RtpMediaKind::Aac, CodecConfig::Aac { esds, .. }) => {
             let asc = broadcast_bitstream::aac_asc::AudioSpecificConfig::parse(
@@ -984,9 +974,6 @@ fn derive_dts(
     }
 }
 
-/// Ticks of the VUI `time_scale` clock per frame: a frame spans two field
-/// ticks (ITU-T H.264 §E.2.1, `time_scale / (2 * num_units_in_tick)`).
-const VUI_UNITS_PER_FRAME: u64 = 2;
 /// Round-to-nearest bias for a truncating float-to-integer cast.
 const ROUND_TO_NEAREST_BIAS: f64 = 0.5;
 

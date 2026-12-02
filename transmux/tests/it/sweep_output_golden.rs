@@ -455,13 +455,21 @@ fn ps_demux_output_is_unchanged() {
 // version, which is 1; the Opus-in-ISOBMFF box is `Version` 0). The three
 // fixtures that carry Opus are the three that move; no sample byte, timestamp
 // or flag changed.
+// Re-pinned for #4570 (0x18e235bb7fa9ae0a and 0x218694e0ed89a90e before): ONLY
+// the two Matroska fixtures with B-frame video move (`h264-aac.mkv`,
+// `hevc-aac.mkv`, reorder depth 2). Their video samples now carry a decode
+// time (-57 ms, -17 ms, 23 ms, 63 ms ... for the first, where `dts` was `pts`)
+// and the 40 ms duration of the step to the next decode time (it was the gap to
+// the next Block in storage order: 160 ms, 0 ms ...); `pts`, sample bytes and
+// flags are unchanged, as are the audio tracks and the five fixtures without
+// reordering.
 const WEBM_FIXTURES: &[(&str, u64)] = &[
     ("mkv/vp9-opus.webm", 0xaf692e9df0eed1a4),
     ("mkv/vp8-opus.webm", 0x34aafe8bf142d9db),
     ("mkv/vorbis.webm", 0x67143f51c09cf65e),
-    ("mkv/h264-aac.mkv", 0x18e235bb7fa9ae0a),
+    ("mkv/h264-aac.mkv", 0xa70301442b8f932e),
     ("mkv/vp9-opus.mkv", 0xaf692e9df0eed1a4),
-    ("mkv/hevc-aac.mkv", 0x218694e0ed89a90e),
+    ("mkv/hevc-aac.mkv", 0xb6dc8a8e27e95983),
 ];
 
 #[test]

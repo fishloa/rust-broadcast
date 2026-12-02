@@ -294,7 +294,6 @@ const ROWS: &[Row] = &[
 ];
 
 const PER_TRACK_ZERO: u32 = 4569;
-const MKV_DTS: u32 = 4570;
 
 /// Cells whose row says `Ok` but which are known to fail, with the issue.
 /// Each must stop verifying before its mark is removed
@@ -339,56 +338,56 @@ const DEFECTS: &[(&str, &str, u32, &str)] = &[
     (
         "mkv/h264-aac.mkv",
         "cmaf",
-        MKV_DTS,
-        "Matroska demux gives DTS equal to PTS",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "mkv/h264-aac.mkv",
         "dash",
-        MKV_DTS,
-        "Matroska demux gives DTS equal to PTS",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "mkv/h264-aac.mkv",
         "dash-ll",
-        MKV_DTS,
-        "Matroska demux gives DTS equal to PTS",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "mkv/h264-aac.mkv",
         "flv",
-        MKV_DTS,
-        "Matroska demux gives DTS equal to PTS",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "mkv/h264-aac.mkv",
         "hls",
-        MKV_DTS,
-        "Matroska demux gives DTS equal to PTS",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "mkv/h264-aac.mkv",
         "ll-hls",
-        MKV_DTS,
-        "Matroska demux gives DTS equal to PTS",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "mkv/h264-aac.mkv",
         "progressive",
-        MKV_DTS,
-        "Matroska demux gives DTS equal to PTS",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "mkv/h264-aac.mkv",
         "smooth",
-        MKV_DTS,
-        "Matroska demux gives DTS equal to PTS",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "mkv/h264-aac.mkv",
         "ts-hls",
-        MKV_DTS,
-        "Matroska demux gives DTS equal to PTS",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
     ),
     (
         "mp4/cmaf/av-frag.mp4",

@@ -19,3 +19,16 @@ never re-pin these values to make a test pass.
 
 The fixture bytes themselves are unchanged (`fixtures/mkv/*`, six files across
 H.264/HEVC, VP8/VP9 and Opus/Vorbis; see `../PROVENANCE.md`).
+
+## Re-pinned for #4570
+
+The `mkv` line of `h264-aac.mkv.txt` (`len=60049 fnv=afacfadd19c265cf` before,
+now `len=60039 fnv=21a88382c0c6d568`) and of `hevc-aac.mkv.txt`
+(`fnv=87402685cde34c0b` before, now `fnv=582ff7e224f7284d`, same length) are
+re-recorded: `MatroskaDemux` now gives the B-frame video of those two fixtures a
+decode time (the reorder depth 2 timeline of `transmux/src/dts_derive.rs`) and
+the 40 ms duration of the step to the next decode time, so `MkvMuxStage`
+interleaves the two tracks by that decode time and writes the new durations.
+The `track` lines (Matroska CodecID, sample count, first and last `pts`, bytes
+hash) are unchanged. The other four fixtures carry no reordering and keep their
+lines.

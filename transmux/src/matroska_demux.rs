@@ -37,9 +37,29 @@
 //! replaces: Matroska times a Block (RFC 9559 §12), so a laced Block's frames
 //! are consecutive from the Block's own time at the track's frame cadence
 //! (`DefaultDuration`, else the interval to the next Block divided among the
-//! earlier Block's frames). Every laced frame becomes its own sample. `dts`
-//! equals `pts` (WebM's mapped codecs carry no reordering), and the codec
-//! mapping (CodecID to [`CodecConfig`], including AVC/HEVC NAL length
+//! earlier Block's frames). Every laced frame becomes its own sample.
+//!
+//! # Decode timeline
+//!
+//! A Block states its presentation time only (RFC 9559 §11.2) and the Blocks
+//! of a track are stored in decoding order, so a track without reordering has
+//! `dts == pts`. H.264 and H.265 video can reorder, and its `dts` is derived by
+//! [`crate::dts_derive`]: with reorder depth `N` (the `max_num_reorder_frames`
+//! of the H.264 SPS, else the largest count of earlier-stored frames that
+//! present later within the first eight, as H.265 carries no such fact here),
+//! the `k`-th stored frame takes the `(k - N)`-th smallest presentation time as
+//! its `dts`, and the first `N` step back from the smallest by one frame period
+//! (`DefaultDuration`, else the SPS VUI `timing_info`, else the smallest gap
+//! between the presentation times seen). The guarantee: `dts` is strictly
+//! increasing in storage order, `dts <= pts` for every sample and `pts` is the
+//! Block's own. A frame that reorders deeper than assumed keeps a strictly
+//! increasing `dts` above its `pts`, the depth grows, and a
+//! [`DamageKind::TimelineRepaired`] is reported for that track. The sample's
+//! duration is the step to the next decode time. At most the depth (16 at the
+//! most, ITU-T H.264 §A.3.1) samples of a track wait for the first
+//! presentation time that anchors the timeline, once, at the start.
+//!
+//! The codec mapping (CodecID to [`CodecConfig`], including AVC/HEVC NAL length
 //! normalisation) is the whole-input demuxer's, moved here unchanged; `A_AC3`
 //! and `A_EAC3` (no `CodecPrivate`, one syncframe or access unit per Block) take
 //! their configuration from the track's first Block, as VP8 does.
@@ -76,6 +96,7 @@ use bytes::{Bytes, BytesMut};
 
 use crate::TrackId;
 use crate::demux_damage;
+use crate::dts_derive::{DecodeStepDurations, DepthExceeded, DtsDeriver, MAX_REORDER_DEPTH};
 use crate::error::{Error, Result};
 use crate::ir::{
     AbandonReason, CodecConfig, DataIdentity, DecoderPreRoll, DemuxEvent, EventProvenance,
@@ -328,6 +349,24 @@ impl HeldBlock {
     }
 }
 
+/// The decode timeline of an H.264 or H.265 track: Matroska states a Block's
+/// presentation time only, and stores the Blocks in decoding order.
+struct Reorder {
+    dts: DtsDeriver,
+    steps: DecodeStepDurations,
+    period: Option<i64>,
+}
+
+impl Reorder {
+    fn new(declared: Option<usize>, period: Option<i64>) -> Self {
+        Self {
+            dts: DtsDeriver::new(declared),
+            steps: DecodeStepDurations::new(MAX_REORDER_DEPTH),
+            period,
+        }
+    }
+}
+
 /// One track's mapping and timing state.
 struct TrackState {
     id: Option<TrackId>,
@@ -350,6 +389,7 @@ struct TrackState {
     held_bytes: usize,
     total_frames: u64,
     last_pts: Option<i64>,
+    reorder: Option<Reorder>,
 }
 
 impl TrackState {
@@ -416,6 +456,9 @@ impl TrackState {
                 let successor = self.blocks.front().map(|next| next.pts);
                 self.emit_block(block, nominal, successor, out)?;
             }
+            if let Some(id) = self.id {
+                self.finish_reorder(id, out);
+            }
         }
         Ok(())
     }
@@ -479,20 +522,83 @@ impl TrackState {
             };
             self.last_pts = Some(pts);
             let trim = block_discard_trim(block.discard_padding, index, count, discard);
-            out.push_back(DemuxEvent::sample(
-                id,
-                Sample {
-                    data,
-                    timing: Some(SampleTiming::timed_with_duration(pts, pts, duration)),
-                    flags: SampleFlags::new(keyframe),
-                    provenance: None,
-                    display: None,
-                    protection: None,
-                    trim,
-                },
-            ));
+            let sample = Sample {
+                data,
+                timing: Some(SampleTiming::timed_with_duration(pts, pts, duration)),
+                flags: SampleFlags::new(keyframe),
+                provenance: None,
+                display: None,
+                protection: None,
+                trim,
+            };
+            self.deliver(id, sample, out);
         }
         Ok(())
+    }
+
+    /// Hand one sample to the output, through the track's decode timeline when
+    /// it has one: the samples leave with a `dts` at or below their `pts`,
+    /// strictly increasing in storage order, and the duration of the step to
+    /// the next decode time.
+    fn deliver(&mut self, id: TrackId, sample: Sample, out: &mut VecDeque<DemuxEvent>) {
+        let Some(reorder) = self.reorder.as_mut() else {
+            out.push_back(DemuxEvent::sample(id, sample));
+            return;
+        };
+        let mut derived = Vec::new();
+        let mut exceeded = Vec::new();
+        reorder
+            .dts
+            .feed(sample, reorder.period, &mut derived, &mut exceeded);
+        Self::release(id, reorder, derived, exceeded, out);
+    }
+
+    /// End of the track: release what the decode timeline still holds.
+    fn finish_reorder(&mut self, id: TrackId, out: &mut VecDeque<DemuxEvent>) {
+        let Some(reorder) = self.reorder.as_mut() else {
+            return;
+        };
+        let mut derived = Vec::new();
+        let mut exceeded = Vec::new();
+        reorder
+            .dts
+            .finish(reorder.period, &mut derived, &mut exceeded);
+        Self::release(id, reorder, derived, exceeded, out);
+        let mut timed = Vec::new();
+        reorder.steps.finish(&mut timed);
+        out.extend(
+            timed
+                .into_iter()
+                .map(|sample| DemuxEvent::sample(id, sample)),
+        );
+    }
+
+    fn release(
+        id: TrackId,
+        reorder: &mut Reorder,
+        derived: Vec<Sample>,
+        exceeded: Vec<DepthExceeded>,
+        out: &mut VecDeque<DemuxEvent>,
+    ) {
+        for _ in exceeded {
+            out.push_back(DemuxEvent::damage(
+                Damage::new(
+                    DamageKind::TimelineRepaired,
+                    Severity::Degraded,
+                    "video reorders deeper than its decode timeline assumed",
+                )
+                .for_track(id.value()),
+            ));
+        }
+        let mut timed = Vec::new();
+        for sample in derived {
+            reorder.steps.push(sample, &mut timed);
+        }
+        out.extend(
+            timed
+                .into_iter()
+                .map(|sample| DemuxEvent::sample(id, sample)),
+        );
     }
 }
 
@@ -689,6 +795,7 @@ impl MatroskaDemux {
                 held_bytes: 0,
                 total_frames: 0,
                 last_pts: None,
+                reorder: None,
             });
         }
         for index in 0..self.tracks.len() {
@@ -725,6 +832,21 @@ impl MatroskaDemux {
             .and_then(core::num::NonZeroU32::new)
             .map(Timescale::from_nonzero);
         track.nal_length_size = nal_length_size;
+        track.reorder =
+            matches!(config, CodecConfig::Avc { .. } | CodecConfig::Hevc { .. }).then(|| {
+                Reorder::new(
+                    crate::dts_derive::declared_reorder_depth(&config),
+                    track
+                        .info
+                        .default_duration_ns()
+                        .map(ns_to_ir_ticks)
+                        .and_then(|ticks| i64::try_from(ticks).ok())
+                        .or_else(|| {
+                            crate::dts_derive::declared_frame_period(&config, IR_TIMESCALE)
+                                .map(i64::from)
+                        }),
+                )
+            });
         track.config = Some((config, nal_length_size));
         track.announced = true;
         Ok(())
