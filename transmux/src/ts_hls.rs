@@ -300,7 +300,7 @@ struct StreamTrackState {
 /// #     max_samples: core::num::NonZeroUsize::MIN.saturating_add(7199),
 /// #     max_bytes: core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1),
 /// # };
-/// let mut seg = StreamingTsHlsSegmenter::new(vec![spec()], 2, 3, pending, core::time::Duration::from_secs(10), test_harness::limits::ts_max_pcr_fill()).unwrap();
+/// let mut seg = StreamingTsHlsSegmenter::new(vec![spec()], 2, 3, pending, core::time::Duration::from_secs(10)).unwrap();
 /// Stage::feed(
 ///     &mut seg,
 ///     MuxInput::Sample { track: broadcast_core::ids::TrackId::new(1), sample: au(true) },
