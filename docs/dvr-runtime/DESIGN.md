@@ -589,7 +589,13 @@ periods. It never creates an archive that does not exist.
 **`FsArchive`** is the blocking read half of one archive. It is opened with `open(root, name, container, limits:
 CacheLimits) -> Self`, which does no I/O, and its methods take `&self`. `period(period)` and `period_is_closed(period)`
 read a single period playlist, `period_init(period)` reads that period's init segment, and `read_init` and `read` fetch
-the bytes of a span or a segment. `find(seq)` searches the newest periods first. `scan()` lists every period, while
+the bytes of a span or a segment. `find(seq)` searches the newest periods first and answers one of three things (the
+lookup rule, stated once here and honoured by every caller): `Ok(Some(_))` found; `Ok(None)` the number is provably in
+no period (above every readable period and above the upper bound of every period whose playlist is rejected: the floor
+`SeqFloor::repair` rebuilds for it, since sequence numbers rise with the period number); `Err` some period whose
+playlist cannot be read, or whose damage leaves no provable bound, may hold it. A damaged period therefore never makes a
+number that was never in it unreachable: a caller serves `Ok(None)` from its live tail (multimux: the live trunk), maps
+`Err` to a 5xx with the cause logged and counted (never a 404, never the live tail), and serves `Some` from disk. `scan()` lists every period, while
 `scan_tail(window: Option<Duration>)` reads only the newest periods covering a trailing window. `seq_floor()` gives the
 highest archived sequence, and `recover_spans(period)` lists a period's boxes for recovery. `cached_periods()` reports the
 cache's size.

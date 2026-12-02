@@ -2326,8 +2326,10 @@ impl Reader {
     ///
     /// `timestamp` is in Matroska Ticks (RFC 9559 §11) and `track` is a
     /// `TrackNumber`. Cues are used when the file has them; otherwise the
-    /// Cluster index the walk recorded is binary-searched, which is bounded by
-    /// [`Limits::max_clusters`]. The walk then resumes at that Cluster header
+    /// Cluster index the walk recorded, bounded by [`Limits::max_clusters`], is
+    /// scanned for the Cluster with the latest timestamp not after the target
+    /// (RFC 9559 does not require Clusters to be stored in timestamp order, so
+    /// the scan does not stop at the first later one). The walk then resumes at that Cluster header
     /// and the caller steps forward: for a Cues seek the Cluster starts on the
     /// requested track's preceding keyframe (RFC 9559 §20).
     pub fn seek_to(&mut self, track: u64, timestamp: i64) -> Result<SeekOutcome> {
@@ -2360,10 +2362,10 @@ impl Reader {
         }
         let mut chosen: Option<ClusterIndexEntry> = None;
         for entry in &self.cluster_index {
-            if entry.timestamp <= timestamp {
+            if entry.timestamp <= timestamp
+                && chosen.is_none_or(|best| entry.timestamp >= best.timestamp)
+            {
                 chosen = Some(*entry);
-            } else {
-                break;
             }
         }
         let entry = chosen.unwrap_or(self.cluster_index[0]);

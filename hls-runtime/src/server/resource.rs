@@ -167,6 +167,10 @@ pub enum InitFile {
     },
 }
 
+fn canonical<T: core::str::FromStr>(text: &str) -> Option<T> {
+    broadcast_net::canonical::decimal(text)
+}
+
 impl InitFile {
     /// The wire name of `track`'s current init.
     #[must_use]
@@ -194,13 +198,13 @@ impl InitFile {
             .strip_suffix(INIT_EXTENSION)?
             .strip_suffix('.')?;
         let mut fields = rest.split('-');
-        let track = TrackId::new(fields.next()?.parse().ok()?);
+        let track = TrackId::new(canonical(fields.next()?)?);
         match (fields.next(), fields.next(), fields.next()) {
             (None, ..) => Some(Self::Current { track }),
             (Some(instance), Some(generation), None) => Some(Self::Versioned {
                 track,
-                instance: instance.parse().ok()?,
-                generation: Generation::new(generation.parse().ok()?),
+                instance: canonical(instance)?,
+                generation: Generation::new(canonical(generation)?),
             }),
             _ => None,
         }
@@ -298,7 +302,7 @@ impl PartFile {
             track,
             instance,
             number,
-            index: PartIndex::new(index.parse().ok()?),
+            index: PartIndex::new(canonical(index)?),
         })
     }
 }
@@ -306,15 +310,15 @@ impl PartFile {
 /// `{track}-{number}` or `{track}-{instance}-{number}` -> its three numbers.
 fn parse_track_numbers(names: &str) -> Option<(TrackId, Option<u64>, u64)> {
     let mut fields = names.split('-');
-    let track = TrackId::new(fields.next()?.parse().ok()?);
+    let track = TrackId::new(canonical(fields.next()?)?);
     let first = fields.next()?;
     match fields.next() {
-        None => Some((track, None, first.parse().ok()?)),
+        None => Some((track, None, canonical(first)?)),
         Some(number) => {
             if fields.next().is_some() {
                 return None;
             }
-            Some((track, Some(first.parse().ok()?), number.parse().ok()?))
+            Some((track, Some(canonical(first)?), canonical(number)?))
         }
     }
 }
@@ -322,6 +326,38 @@ fn parse_track_numbers(names: &str) -> Option<(TrackId, Option<u64>, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_has_one_spelling_in_every_resource_name() {
+        for name in [
+            "seg-1-+7.m4s",
+            "seg-1-07.m4s",
+            "seg-01-7.m4s",
+            "seg-1-007-7.m4s",
+            "seg-1-2-+3.m4s",
+        ] {
+            assert_eq!(
+                SegmentFile::parse(name, Container::Fmp4, SEGMENT_PREFIX),
+                None,
+                "{name}"
+            );
+        }
+        for name in [
+            "part-1-2-3.+0.m4s",
+            "part-1-2-3.00.m4s",
+            "part-1-2-03.0.m4s",
+        ] {
+            assert_eq!(PartFile::parse(name, Container::Fmp4), None, "{name}");
+        }
+        for name in [
+            "init-+1.mp4",
+            "init-01.mp4",
+            "init-1-+2-3.mp4",
+            "init-1-2-03.mp4",
+        ] {
+            assert_eq!(InitFile::parse(name, Container::Fmp4), None, "{name}");
+        }
+    }
 
     #[test]
     fn a_segment_name_parses_in_both_forms_and_refuses_every_other_family() {

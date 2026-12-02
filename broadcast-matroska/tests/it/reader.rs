@@ -225,6 +225,29 @@ fn a_cues_seek_before_the_first_point_falls_back_to_the_index() {
 }
 
 #[test]
+fn a_cue_less_seek_does_not_assume_clusters_are_stored_in_time_order() {
+    let keyframe = |index: i16| {
+        let header = BlockHeader::with_values(1, index, FLAG_KEYFRAME).unwrap();
+        let payload = Block::from_parts(header, Lacing::None { frame: b"f" })
+            .try_to_bytes()
+            .unwrap();
+        element_bytes(ids::SIMPLE_BLOCK, &payload)
+    };
+    let document = synthetic_clusters(&[
+        (0, vec![keyframe(0)]),
+        (20, vec![keyframe(0)]),
+        (10, vec![keyframe(0)]),
+    ]);
+    let mut slice = super::support::Slice::new(&document);
+    slice.walk().unwrap();
+    let outcome = slice.reader.seek_to(1, 15).unwrap();
+    assert_eq!(outcome.method, SeekMethod::ClusterScan);
+    assert_eq!(outcome.timestamp, 10, "the latest cluster not after 15");
+    let (timestamp, keyframe) = slice.next_block();
+    assert_eq!((timestamp, keyframe), (10, true));
+}
+
+#[test]
 fn a_forward_only_source_refuses_a_backwards_seek() {
     let bytes = writer_sample();
     let mut slice = super::support::Slice::forward(&bytes);
@@ -282,6 +305,12 @@ fn element_bytes(id: u32, payload: &[u8]) -> Vec<u8> {
 
 /// A minimal document: Info, one track, one Cluster carrying `blocks`.
 fn synthetic(blocks: &[Vec<u8>]) -> Vec<u8> {
+    synthetic_clusters(&[(0, blocks.to_vec())])
+}
+
+/// A minimal document: Info, one track, and one Cluster per `(timestamp,
+/// blocks)` in the order given.
+fn synthetic_clusters(clusters: &[(u8, Vec<Vec<u8>>)]) -> Vec<u8> {
     let info = info_element(&InfoSpec::new(1_000_000, 0.0)).unwrap();
     let specs = [TrackSpec {
         track_number: 1,
@@ -299,12 +328,14 @@ fn synthetic(blocks: &[Vec<u8>]) -> Vec<u8> {
     let mut segment = Vec::new();
     segment.extend_from_slice(&info.try_to_bytes().unwrap());
     segment.extend_from_slice(&tracks.try_to_bytes().unwrap());
-    let mut cluster = Vec::new();
-    cluster.extend_from_slice(&element_bytes(ids::TIMESTAMP, &[0]));
-    for block in blocks {
-        cluster.extend_from_slice(block);
+    for (timestamp, blocks) in clusters {
+        let mut cluster = Vec::new();
+        cluster.extend_from_slice(&element_bytes(ids::TIMESTAMP, &[*timestamp]));
+        for block in blocks {
+            cluster.extend_from_slice(block);
+        }
+        segment.extend_from_slice(&element_bytes(ids::CLUSTER, &cluster));
     }
-    segment.extend_from_slice(&element_bytes(ids::CLUSTER, &cluster));
     let mut document = Vec::new();
     document.extend_from_slice(&ebml_header());
     write_header(&mut document, ids::SEGMENT, VintSize::unknown_max());

@@ -9,7 +9,7 @@ use crate::descriptors::descriptor_body;
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::len::need_out;
-use broadcast_core::reserved::ReservedOnes;
+use broadcast_core::reserved::{FieldValue, ReservedOnes};
 use broadcast_core::{Parse, Serialize};
 
 /// Descriptor tag for application_descriptor (AIT namespace).
@@ -26,6 +26,8 @@ const VERSION_MINOR_OFFSET: usize = VERSION_MAJOR_OFFSET + 1;
 const VERSION_MICRO_OFFSET: usize = VERSION_MINOR_OFFSET + 1;
 /// Mask of the 2-bit `visibility` field.
 const VISIBILITY_MASK: u8 = 0x03;
+/// Width of the visibility field.
+const VISIBILITY_BITS: u32 = 2;
 /// Mask of `service_bound_flag` in the flags byte.
 const SERVICE_BOUND_FLAG_MASK: u8 = 0x80;
 const SERVICE_BOUND_FLAG_SHIFT: u8 = 7;
@@ -52,7 +54,7 @@ pub enum Visibility {
     /// 3 — visible to users and applications.
     VisibleAll,
     /// Catch-all for any other 2-bit value (should not occur).
-    Other(u8),
+    Other(FieldValue<VISIBILITY_BITS>),
 }
 
 impl Visibility {
@@ -64,7 +66,7 @@ impl Visibility {
             1 => Self::NotVisibleUsers,
             2 => Self::ReservedFutureUse,
             3 => Self::VisibleAll,
-            other => Self::Other(other),
+            other => Self::Other(FieldValue::from_bits(other)),
         }
     }
 
@@ -76,7 +78,7 @@ impl Visibility {
             Self::NotVisibleUsers => 1,
             Self::ReservedFutureUse => 2,
             Self::VisibleAll => 3,
-            Self::Other(v) => v & VISIBILITY_MASK,
+            Self::Other(v) => v.get(),
         }
     }
 
@@ -283,6 +285,13 @@ impl crate::traits::DescriptorDef<'_> for ApplicationDescriptor {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn visibility_encodes_exactly_the_two_bit_value_it_decodes() {
+        for byte in 0..=u8::MAX {
+            assert_eq!(Visibility::from_u8(byte).to_u8(), byte & VISIBILITY_MASK);
+        }
+    }
 
     /// Body layout: profiles_length(1) + 1 profile(5) + flags(1) + priority(1) + 2 labels(2) = 10.
     fn build_single_profile_two_labels() -> [u8; 12] {

@@ -69,12 +69,13 @@
 use crate::box_types::{BOX_HEADER_MIN_SIZE, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_OFFSET};
 use crate::error::{Error, Result};
 use crate::nalu_types::VALID_LENGTH_SIZES;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use broadcast_core::bits::BitWriter;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::wire::Reader;
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 use core::fmt;
 
 // ---------------------------------------------------------------------------
@@ -340,6 +341,14 @@ impl<'a> Parse<'a> for VvcDecoderConfigurationRecord {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
+        Self::parse_prefix(bytes).map(|(record, _)| record)
+    }
+}
+
+impl<'a> ParsePrefix<'a> for VvcDecoderConfigurationRecord {
+    type Error = Error;
+
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
         let mut r = VvcBitReader::new(bytes);
 
         // reserved(5) + LengthSizeMinusOne(2) + ptl_present_flag(1)
@@ -421,20 +430,24 @@ impl<'a> Parse<'a> for VvcDecoderConfigurationRecord {
             });
         }
 
-        Ok(Self {
-            length_size_minus_one,
-            ptl_present,
-            ols_idx,
-            num_sublayers,
-            constant_frame_rate,
-            chroma_format_idc,
-            bit_depth_minus8,
-            ptl,
-            max_picture_width,
-            max_picture_height,
-            avg_frame_rate,
-            arrays,
-        })
+        let consumed = r.consumed();
+        Ok((
+            Self {
+                length_size_minus_one,
+                ptl_present,
+                ols_idx,
+                num_sublayers,
+                constant_frame_rate,
+                chroma_format_idc,
+                bit_depth_minus8,
+                ptl,
+                max_picture_width,
+                max_picture_height,
+                avg_frame_rate,
+                arrays,
+            },
+            consumed,
+        ))
     }
 }
 
@@ -575,6 +588,8 @@ pub struct VvcConfigurationBox {
     pub flags: u32,
     /// The decoder configuration record.
     pub config: VvcDecoderConfigurationRecord,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    trailing: Box<[u8]>,
 }
 
 impl VvcConfigurationBox {
@@ -584,11 +599,13 @@ impl VvcConfigurationBox {
         need_in(body, FULLBOX_EXTRA_SIZE, "vvcC FullBox header")?;
         let version = body[0];
         let flags = Reader::at(body, FULLBOX_FLAGS_OFFSET).u24("u24 field")?;
-        let config = VvcDecoderConfigurationRecord::parse(&body[4..])?;
+        let record = &body[FULLBOX_EXTRA_SIZE..];
+        let (config, consumed) = VvcDecoderConfigurationRecord::parse_prefix(record)?;
         Ok(Self {
             version,
             flags,
             config,
+            trailing: record[consumed..].into(),
         })
     }
 
@@ -598,7 +615,15 @@ impl VvcConfigurationBox {
             version: VVCC_VERSION,
             flags: 0,
             config,
+            trailing: Box::default(),
         }
+    }
+
+    /// The bytes after the record, kept so a box a writer padded is written
+    /// back unchanged.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
     }
 }
 
@@ -608,7 +633,10 @@ impl Serialize for VvcConfigurationBox {
     fn serialized_len(&self) -> usize {
         // 8-byte box header + 4-byte FullBox header + record.
         crate::box_types::box_len(
-            BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE + self.config.serialized_len(),
+            BOX_HEADER_MIN_SIZE
+                + FULLBOX_EXTRA_SIZE
+                + self.config.serialized_len()
+                + self.trailing.len(),
         )
     }
 
@@ -626,6 +654,8 @@ impl Serialize for VvcConfigurationBox {
             false,
         )?;
         cursor += self.config.serialize_into(&mut buf[cursor..])?;
+        buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
+        cursor += self.trailing.len();
         Ok(cursor)
     }
 }
@@ -789,6 +819,11 @@ impl<'a> VvcBitReader<'a> {
         self.inner
             .read_bits(width, what)
             .map_err(|_| Error::BufferTooShort(BufferTooShort::new(need, self.data.len(), what)))
+    }
+
+    /// Whole bytes read so far.
+    fn consumed(&self) -> usize {
+        self.inner.bits_read().div_ceil(u8::BITS as usize)
     }
 
     fn flag(&mut self, what: &'static str) -> Result<bool> {

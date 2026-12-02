@@ -279,6 +279,11 @@ range::ByteRange::new | #[must_use] pub const fn new(offset: u64, len: u64) -> S
 range::ByteRange::offset | #[must_use] pub const fn offset(self) -> u64
 range::impl | impl ByteRange
 range::impl | impl fmt::Display for ByteRange
+reserved::FieldValue | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] #[cfg_attr(feature = "serde", serde(transparent))] pub struct FieldValue<const BITS: u32>(u8)
+reserved::FieldValue::MASK | pub const MASK: u8 =
+reserved::FieldValue::from_bits | #[must_use] pub const fn from_bits(byte: u8) -> Self
+reserved::FieldValue::get | #[must_use] pub const fn get(self) -> u8
+reserved::FieldValue::try_new | pub const fn try_new(value: u8, field: &'static str) -> Result<Self, FieldOverflow>
 reserved::Reserved | #[derive(Debug, Clone, Copy, PartialEq, Eq)] #[cfg_attr(feature = "serde", derive(serde::Serialize))] #[cfg_attr(feature = "serde", serde(transparent))] pub struct Reserved<const BITS: u32, const ONES: bool>(u64)
 reserved::Reserved::FILL | pub const FILL: Self = Self(if ONES { Self::MASK } else { 0 })
 reserved::Reserved::MASK | pub const MASK: u64 =
@@ -289,6 +294,8 @@ reserved::ReservedOnes | pub type ReservedOnes<const BITS: u32> = Reserved<BITS,
 reserved::ReservedZero | pub type ReservedZero<const BITS: u32> = Reserved<BITS, false>
 reserved::impl | impl<const BITS: u32, const ONES: bool> Default for Reserved<BITS, ONES>
 reserved::impl | impl<const BITS: u32, const ONES: bool> Reserved<BITS, ONES>
+reserved::impl | impl<const BITS: u32> FieldValue<BITS>
+reserved::impl | impl<const BITS: u32> core::fmt::UpperHex for FieldValue<BITS>
 stage::Demand | #[non_exhaustive] #[derive(Copy, Clone, PartialEq, Eq, Debug)] pub enum Demand
 stage::Demand::At | At { offset: u64, len: usize }
 stage::Demand::Next | Next { hint: usize }

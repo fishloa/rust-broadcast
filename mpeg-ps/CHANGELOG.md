@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `ProgramStreamMap::serialize_into` refuses a `stream_id_extension` wider than its 7 bits (it was masked) and refuses an entry whose extension form is not the one parse reads: the extension is present exactly when `elementary_stream_id` is `0xFD` and `single_extension_stream_flag` is 0, so a map that would not read back equal is no longer written (#4640).
+
 ### Breaking
 
 - `ProgramStreamMap` has two more public fields, `reserved_flag` and `reserved_bits` (#4620).

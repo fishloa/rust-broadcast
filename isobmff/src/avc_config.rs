@@ -41,11 +41,12 @@
 
 use crate::error::{Error, Result};
 use crate::nalu_types::{AvcPps, AvcSps, AvcSpsExt, VALID_LENGTH_SIZES};
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{fit_mask, need_out};
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParsePrefix, Serialize};
 use core::fmt;
 
 /// Largest permitted `bit_depth_luma_minus8` / `bit_depth_chroma_minus8`
@@ -183,6 +184,14 @@ impl<'a> Parse<'a> for AVCDecoderConfigurationRecord {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
+        Self::parse_prefix(bytes).map(|(record, _)| record)
+    }
+}
+
+impl<'a> ParsePrefix<'a> for AVCDecoderConfigurationRecord {
+    type Error = Error;
+
+    fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
         let mut cursor = broadcast_core::wire::Reader::at(bytes, 0);
 
         // configurationVersion (8)
@@ -276,19 +285,23 @@ impl<'a> Parse<'a> for AVCDecoderConfigurationRecord {
             }
         }
 
-        Ok(Self {
-            configuration_version,
-            profile_indication,
-            profile_compatibility,
-            level_indication,
-            length_size_minus_one,
-            sps,
-            pps,
-            chroma_format,
-            bit_depth_luma_minus8,
-            bit_depth_chroma_minus8,
-            sps_ext,
-        })
+        let consumed = cursor.position();
+        Ok((
+            Self {
+                configuration_version,
+                profile_indication,
+                profile_compatibility,
+                level_indication,
+                length_size_minus_one,
+                sps,
+                pps,
+                chroma_format,
+                bit_depth_luma_minus8,
+                bit_depth_chroma_minus8,
+                sps_ext,
+            },
+            consumed,
+        ))
     }
 }
 
@@ -447,18 +460,33 @@ impl fmt::Display for AVCDecoderConfigurationRecord {
 pub struct AVCConfigurationBox {
     /// The decoder configuration record.
     pub config: AVCDecoderConfigurationRecord,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    trailing: Box<[u8]>,
 }
 
 impl AVCConfigurationBox {
     /// Parse an avcC box from its body bytes (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let config = AVCDecoderConfigurationRecord::parse(body)?;
-        Ok(Self { config })
+        let (config, consumed) = AVCDecoderConfigurationRecord::parse_prefix(body)?;
+        Ok(Self {
+            config,
+            trailing: body[consumed..].into(),
+        })
     }
 
     /// Create from a pre-parsed record.
     pub fn new(config: AVCDecoderConfigurationRecord) -> Self {
-        Self { config }
+        Self {
+            config,
+            trailing: Box::default(),
+        }
+    }
+
+    /// The bytes after the record, kept so a box a writer padded is written
+    /// back unchanged.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
     }
 }
 
@@ -467,7 +495,9 @@ impl Serialize for AVCConfigurationBox {
 
     fn serialized_len(&self) -> usize {
         crate::box_types::box_len(
-            crate::box_types::BOX_HEADER_MIN_SIZE + self.config.serialized_len(),
+            crate::box_types::BOX_HEADER_MIN_SIZE
+                + self.config.serialized_len()
+                + self.trailing.len(),
         )
     }
 
@@ -477,6 +507,8 @@ impl Serialize for AVCConfigurationBox {
         let mut cursor = 0usize;
         cursor += crate::box_types::write_box_header(buf, b"avcC", need)?;
         cursor += self.config.serialize_into(&mut buf[cursor..])?;
+        buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
+        cursor += self.trailing.len();
         Ok(cursor)
     }
 }

@@ -7,6 +7,7 @@ mod captions;
 mod cenc;
 mod codec_config_boxes;
 mod codecs_4258;
+mod config_trailing;
 mod conformance_boxes;
 mod conformance_reader;
 mod container_child_order;

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Follows `isobmff`: `OpusSpecificBox` and `Vp9ConfigurationBox` literals carry the new `trailing` field (#4630).
+
 - `Error` gains `ProtectionNotCarried`; `ProgressiveMuxStage`/`PlanPass`, `TsMuxStage`, `StreamingTsHlsSegmenter`, `MkvMuxStage`, `FlvMuxStage`, `RtmpMuxStage`, `RtpPacketiserStage` and `SmoothSegmenter` refuse a protected track or sample with it instead of writing ciphertext labelled as clear media (`MuxInput::require_clear` is the one check). `TrickPlayStage` no longer clears `Sample::protection` (#4608).
 - `video_picture_facts` takes a `&Sample` instead of its bytes, so a protected sample is read only where its subsample map leaves bytes in the clear. `TrackSpec` gains `unrecognised_protection`; the `Error` enum gains `UnrecognisedProtectionScheme`; `AbandonReason` gains `ContentEncrypted` (#4599).
 

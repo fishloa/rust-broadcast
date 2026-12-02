@@ -8,6 +8,7 @@ extern crate alloc;
 
 pub mod abr;
 pub mod backoff;
+pub mod canonical;
 pub mod content_range;
 pub mod failures;
 #[cfg(feature = "http-date")]

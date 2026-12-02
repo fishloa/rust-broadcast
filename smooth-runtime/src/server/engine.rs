@@ -1052,9 +1052,9 @@ impl SmoothRequest {
             .take(TEMPLATE_PATH_SEGMENT_COUNT);
         let fragment = trailing.next()?;
         let quality = trailing.next()?.strip_prefix(QUALITY_LEVELS_PREFIX)?;
-        let bitrate = quality.strip_suffix(')')?.parse().ok()?;
+        let bitrate = broadcast_net::canonical::decimal(quality.strip_suffix(')')?)?;
         let (kind, start) = fragment.strip_prefix(FRAGMENTS_SEGMENT)?.split_once('=')?;
-        let start = start.strip_suffix(')')?.parse().ok()?;
+        let start = broadcast_net::canonical::decimal(start.strip_suffix(')')?)?;
         let stream = kinds
             .iter()
             .copied()
@@ -2042,6 +2042,14 @@ mod tests {
             })
         );
         assert_eq!(SmoothRequest::parse("/cam/nope", &kinds), None);
+        for alias in [
+            "QualityLevels(+2500000)/Fragments(video=0)",
+            "QualityLevels(02500000)/Fragments(video=0)",
+            "QualityLevels(2500000)/Fragments(video=+0)",
+            "QualityLevels(2500000)/Fragments(video=00)",
+        ] {
+            assert_eq!(SmoothRequest::parse(alias, &kinds), None, "{alias}");
+        }
         assert_eq!(
             SmoothRequest::parse("/cam/QualityLevels(1)/Fragments(text=0)", &kinds),
             None,

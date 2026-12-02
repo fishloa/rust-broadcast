@@ -164,6 +164,13 @@ impl<'a> RawElement<'a> {
 /// The slice is the parent's payload: the walker never reads past it, and an
 /// element that declares more than the slice holds is a typed
 /// [`Error::ElementOverruns`].
+///
+/// An error never repeats. An element whose size is known and whose bytes the
+/// slice holds, but whose payload exceeds `max_element_bytes`
+/// ([`Error::LimitExceeded`]), is skipped whole and the walk continues after
+/// it. Every other error leaves no trustworthy position to resume from (a
+/// header that does not parse, an unknown size, a size past the slice), so the
+/// walker is finished and returns `None` afterwards.
 #[derive(Debug, Clone)]
 pub struct ElementIter<'a> {
     bytes: &'a [u8],
@@ -200,7 +207,12 @@ impl<'a> ElementIter<'a> {
         if rest.is_empty() {
             return None;
         }
-        Some(self.read_element(rest))
+        let start = self.position;
+        let result = self.read_element(rest);
+        if result.is_err() && self.position == start {
+            self.position = self.bytes.len();
+        }
+        Some(result)
     }
 
     /// Read one element from `rest` and advance past it.
@@ -210,6 +222,13 @@ impl<'a> ElementIter<'a> {
             id: header.id().value(),
         })?;
         if payload_len > self.limits.max_element_bytes() {
+            let whole = usize::try_from(payload_len)
+                .ok()
+                .and_then(|declared| declared.checked_add(header_len))
+                .filter(|whole| *whole <= rest.len());
+            if let Some(whole) = whole {
+                self.position += whole;
+            }
             return Err(Error::LimitExceeded(
                 broadcast_core::error::LimitExceeded::new(
                     "max_element_bytes",
@@ -238,6 +257,8 @@ impl<'a> ElementIter<'a> {
         Ok(RawElement::new(header, data))
     }
 }
+
+impl core::iter::FusedIterator for ElementIter<'_> {}
 
 impl<'a> Iterator for ElementIter<'a> {
     type Item = Result<RawElement<'a>>;
@@ -326,5 +347,53 @@ mod tests {
                 broadcast_core::error::LimitExceeded::new("max_element_bytes", 4, 8)
             ))
         );
+    }
+
+    #[test]
+    fn an_error_ends_the_walk_and_never_repeats() {
+        let bytes = [0xECu8, 0x85, 0x00];
+        let mut walker = ElementIter::new(&bytes, crate::limits::test_limits());
+        assert!(matches!(
+            walker.next(),
+            Some(Err(Error::ElementOverruns { .. }))
+        ));
+        assert!(walker.next().is_none());
+        assert!(walker.next().is_none());
+        assert_eq!(
+            ElementIter::new(&bytes, crate::limits::test_limits())
+                .filter_map(Result::ok)
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn an_element_over_the_cap_is_skipped_whole_when_the_slice_holds_it() {
+        let mut bytes = header(0x4286, 8);
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(&header(0x4282, 1));
+        bytes.push(7);
+        let limits = crate::limits::test_limits().with_max_element_bytes(4);
+        let mut walker = ElementIter::new(&bytes, limits);
+        assert!(matches!(walker.next(), Some(Err(Error::LimitExceeded(_)))));
+        let next = walker.next().unwrap().unwrap();
+        assert_eq!(next.header().id().value(), 0x4282);
+        assert_eq!(next.data(), &[7]);
+        assert!(walker.next().is_none());
+    }
+
+    #[test]
+    fn a_walk_that_skips_errors_ends_on_every_truncation() {
+        let mut bytes = header(0x4286, 1);
+        bytes.push(1);
+        bytes.extend_from_slice(&header(0x4282, 4));
+        bytes.extend_from_slice(b"webm");
+        bytes.extend_from_slice(&header(0xEC, 9));
+        bytes.extend_from_slice(&[0; 9]);
+        for cut in 0..=bytes.len() {
+            let walker = ElementIter::new(&bytes[..cut], crate::limits::test_limits());
+            let seen = walker.take(bytes.len() + 1).count();
+            assert!(seen <= bytes.len(), "cut {cut}: the walk did not end");
+        }
     }
 }

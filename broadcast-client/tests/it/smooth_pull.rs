@@ -1310,3 +1310,129 @@ fn smooth_fragments_resolve_against_the_redirected_manifest() {
     );
     assert_eq!(h.hits(VIDEO_0), 0);
 }
+
+const FIRST_BACKOFF_SECS: u64 = 2;
+const MAX_RETRY_AFTER_SECS: u64 = 60;
+const TIGHT_MAX_RETRY_AFTER_SECS: u64 = 10;
+const BASE_UNIX_US: u64 = 1_793_003_944 * SECOND_US;
+const STEPS: usize = 40_000;
+
+fn retry_after_reply(status: u16, value: &str) -> hls_host::Reply {
+    hls_host::status_with(status, crate::support::headers(&[("Retry-After", value)]))
+}
+
+fn retry_gap_secs(h: &mut Host, url: &str) -> u64 {
+    h.run_until(
+        |events| {
+            events
+                .iter()
+                .any(|e| hls_host::is_ended(e) || matches!(e, Event::Error { fatal: true, .. }))
+        },
+        STEPS,
+    );
+    assert!(h.events.iter().any(hls_host::is_ended), "the stream ended");
+    let at: Vec<u64> = h.requests_to(url).iter().map(|s| s.at_us).collect();
+    assert!(at.len() >= 2, "{url} was retried: {at:?}");
+    (at[1] - at[0]) / SECOND_US
+}
+
+fn throttled_fragment(config: Config, reply: hls_host::Reply) -> Host {
+    let mut h = Host::new(manifest_url(), config);
+    h.ok(manifest_url(), body("smooth/av/Manifest"));
+    route_fragments(&mut h);
+    h.route(
+        VIDEO_0,
+        vec![
+            reply,
+            hls_host::Reply::Ok(body("smooth/av/QualityLevels(64528)/Fragments(video=0)")),
+        ],
+    );
+    h
+}
+
+fn throttled_manifest(config: Config, reply: hls_host::Reply) -> Host {
+    let mut h = Host::new(manifest_url(), config);
+    h.route(
+        manifest_url(),
+        vec![reply, hls_host::Reply::Ok(body("smooth/av/Manifest"))],
+    );
+    route_fragments(&mut h);
+    h
+}
+
+fn retry_after_cases() -> Vec<(&'static str, hls_host::Reply, u64)> {
+    let huge = u64::MAX.to_string();
+    vec![
+        ("429, 30 s", retry_after_reply(429, "30"), 30),
+        ("503, 7 s", retry_after_reply(503, "7"), 7),
+        ("padded", retry_after_reply(429, " 9 "), 9),
+        (
+            "below the first backoff step",
+            retry_after_reply(429, "1"),
+            FIRST_BACKOFF_SECS,
+        ),
+        ("zero", retry_after_reply(503, "0"), FIRST_BACKOFF_SECS),
+        (
+            "u64::MAX is clamped to the caller's maximum",
+            retry_after_reply(429, &huge),
+            MAX_RETRY_AFTER_SECS,
+        ),
+        (
+            "one second over the maximum",
+            retry_after_reply(503, "61"),
+            MAX_RETRY_AFTER_SECS,
+        ),
+        (
+            "garbage",
+            retry_after_reply(503, "soon"),
+            FIRST_BACKOFF_SECS,
+        ),
+        (
+            "a 500 ignores it",
+            retry_after_reply(500, "30"),
+            FIRST_BACKOFF_SECS,
+        ),
+    ]
+}
+
+#[test]
+fn a_smooth_fragment_retry_waits_out_retry_after() {
+    for (why, reply, want) in retry_after_cases() {
+        let mut h = throttled_fragment(smooth_config(), reply);
+        assert_eq!(retry_gap_secs(&mut h, VIDEO_0), want, "{why}");
+    }
+}
+
+#[test]
+fn a_smooth_manifest_retry_waits_out_retry_after() {
+    for (why, reply, want) in retry_after_cases() {
+        let mut h = throttled_manifest(smooth_config(), reply);
+        assert_eq!(retry_gap_secs(&mut h, manifest_url()), want, "{why}");
+    }
+}
+
+#[test]
+fn a_smooth_retry_after_beyond_the_configured_maximum_is_clamped_to_it() {
+    let mut config = smooth_config();
+    config.ts_http.max_retry_after = std::time::Duration::from_secs(TIGHT_MAX_RETRY_AFTER_SECS);
+    let mut fragment = throttled_fragment(config.clone(), retry_after_reply(503, "30"));
+    assert_eq!(
+        retry_gap_secs(&mut fragment, VIDEO_0),
+        TIGHT_MAX_RETRY_AFTER_SECS
+    );
+    let mut manifest = throttled_manifest(config, retry_after_reply(429, "30"));
+    assert_eq!(
+        retry_gap_secs(&mut manifest, manifest_url()),
+        TIGHT_MAX_RETRY_AFTER_SECS
+    );
+}
+
+#[test]
+fn a_smooth_http_date_retry_after_counts_from_the_wall_clock() {
+    let mut h = throttled_fragment(smooth_config(), retry_after_reply(503, hls_host::PLUS_30S));
+    h.session.set_wall_clock(
+        jiff::Timestamp::from_microsecond(i64::try_from(BASE_UNIX_US).unwrap()).unwrap(),
+        ts(0),
+    );
+    assert_eq!(retry_gap_secs(&mut h, VIDEO_0), 30);
+}
