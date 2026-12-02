@@ -108,9 +108,10 @@ pub struct TrackEncryptionBox {
     pub default_per_sample_iv_size: u8,
     pub default_kid: [u8; crate::box_types::KEY_ID_LEN],
     pub default_constant_iv: Option<Vec<u8>>,
-    /// The box's reserved bytes, flags and trailing bytes, carried as read.
+    /// The box's reserved bytes, flags and trailing bytes, carried as read;
+    /// `None` when they are all zero and there are none, as in a built box.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub wire: TencWire,
+    pub wire: Option<alloc::boxed::Box<TencWire>>,
 }
 
 /// What a `tenc` carries beyond its decoded fields, so a rewrite is byte-identical:
@@ -127,6 +128,12 @@ pub struct TencWire {
     pub flags: ReservedZero<TENC_FLAGS_BITS>,
     /// Bytes after the layout the box defines.
     pub trailing: Vec<u8>,
+}
+
+impl TencWire {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl TrackEncryptionBox {
@@ -183,12 +190,13 @@ impl TrackEncryptionBox {
             default_per_sample_iv_size: iv_size,
             default_kid: kid,
             default_constant_iv: constant_iv,
-            wire: TencWire {
+            wire: Some(alloc::boxed::Box::new(TencWire {
                 reserved_first,
                 reserved_second,
                 flags: ReservedZero::default(),
                 trailing: bytes[offset..].to_vec(),
-            },
+            }))
+            .filter(|wire| !wire.is_default()),
         })
     }
 
@@ -203,7 +211,9 @@ impl TrackEncryptionBox {
         let flags = fullbox_flags(&bytes[FULLBOX_VERSION_OFFSET..]);
         let mut parsed =
             Self::parse_body(&bytes[BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE..], version)?;
-        parsed.wire.flags = ReservedZero::from_bits(u64::from(flags));
+        if flags != 0 {
+            parsed.wire.get_or_insert_default().flags = ReservedZero::from_bits(u64::from(flags));
+        }
         Ok(parsed)
     }
 }
@@ -221,7 +231,7 @@ impl Serialize for TrackEncryptionBox {
         {
             n += 1 + iv.len();
         }
-        n + self.wire.trailing.len()
+        n + self.wire.as_ref().map_or(0, |wire| wire.trailing.len())
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -237,13 +247,15 @@ impl Serialize for TrackEncryptionBox {
             ));
         }
         let mut c = 0usize;
-        let flags = self.wire.flags.get() as u32;
+        let default = TencWire::default();
+        let wire = self.wire.as_deref().unwrap_or(&default);
+        let flags = wire.flags.get() as u32;
         c +=
             crate::box_types::write_full_box_header(buf, b"tenc", need, self.version, flags, true)?;
-        buf[c] = self.wire.reserved_first.get() as u8;
+        buf[c] = wire.reserved_first.get() as u8;
         c += 1;
         if self.version == 0 {
-            buf[c] = self.wire.reserved_second.get() as u8;
+            buf[c] = wire.reserved_second.get() as u8;
             c += 1;
         } else {
             buf[c] = (fit_mask(
@@ -272,8 +284,8 @@ impl Serialize for TrackEncryptionBox {
             buf[c..c + iv.len()].copy_from_slice(iv);
             c += iv.len();
         }
-        buf[c..c + self.wire.trailing.len()].copy_from_slice(&self.wire.trailing);
-        c += self.wire.trailing.len();
+        buf[c..c + wire.trailing.len()].copy_from_slice(&wire.trailing);
+        c += wire.trailing.len();
         Ok(c)
     }
 }
