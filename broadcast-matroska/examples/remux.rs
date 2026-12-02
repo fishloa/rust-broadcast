@@ -73,6 +73,8 @@ fn run(input: &str, output: &str) -> Result<(), Box<dyn std::error::Error>> {
                         codec_id: track.codec_id().to_string(),
                         codec_private: track.codec_private().to_vec(),
                         default_duration_ns: track.default_duration_ns(),
+                        codec_delay_ns: track.codec_delay_ns(),
+                        seek_pre_roll_ns: track.seek_pre_roll_ns(),
                         video: track.pixel_width().zip(track.pixel_height()),
                         audio: track.channels().zip(track.sampling_frequency()),
                     })
@@ -100,6 +102,8 @@ fn run(input: &str, output: &str) -> Result<(), Box<dyn std::error::Error>> {
             codec_private: (!track.codec_private.is_empty())
                 .then_some(track.codec_private.as_slice()),
             default_duration_ns: track.default_duration_ns,
+            codec_delay_ns: track.codec_delay_ns,
+            seek_pre_roll_ns: track.seek_pre_roll_ns,
             video: track.video,
             audio: track.audio,
         })
@@ -143,6 +147,8 @@ struct OwnedTrack {
     codec_id: String,
     codec_private: Vec<u8>,
     default_duration_ns: Option<u64>,
+    codec_delay_ns: Option<u64>,
+    seek_pre_roll_ns: Option<u64>,
     video: Option<(u64, u64)>,
     audio: Option<(u64, f64)>,
 }

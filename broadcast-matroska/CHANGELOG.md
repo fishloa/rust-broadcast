@@ -8,6 +8,8 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- `writer::TrackSpec` has two more fields, `codec_delay_ns` and `seek_pre_roll_ns` (`CodecDelay` and `SeekPreRoll`, RFC 9559 §5.1.4.1.6 and §5.1.4.1.7); a literal needs `None` for each. `tracks_element` writes them when set.
+
 - Every cap is the caller's: `Limits::new(LimitValues { .. })` takes all eleven numbers, and `Limits::default()`, `Limits::new()` and every `DEFAULT_MAX_*` constant are gone (#4385).
 - The typed `Parse` impls that injected default caps are replaced by `parse_with(bytes, &Limits)`: `Document`, `EbmlHeader`, `EbmlHeaderChild`, `DocTypeExtension` and every master type (`Segment`, `Tracks`, `Tags`, ...); `Element`'s is `Element::parse_at`, and `parse_document_start` takes the `Limits`.
 - `Error::LimitExceeded` carries the shared `broadcast_core::error::LimitExceeded { what, limit, value }` (the caller's limit is now in the error) instead of `{ limit: &str, value }`.

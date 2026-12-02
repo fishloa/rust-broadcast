@@ -89,6 +89,8 @@ fn generate(path: &str, target: u64) {
         codec_id: "V_VP9",
         codec_private: None,
         default_duration_ns: None,
+        codec_delay_ns: None,
+        seek_pre_roll_ns: None,
         video: Some((16, 16)),
         audio: None,
     }];
