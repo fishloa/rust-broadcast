@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The DASH `mediaPresentationDuration` the packager states is the longest track's total rounded up to the millisecond (it was rounded to the nearest tenth of a second, so `PT2S` for a 2.021 s Opus track, which a DASH-capable reader cut at 2 s, losing its last two packets), and the `transmux` binary's last chunk of each Representation states the track's real end, so the total is the presentation's true end (#4585).
 
+- `MkvMuxStage` writes `CodecDelay` and `SeekPreRoll` for a track that has a pre-skip or a pre-roll (Opus, Vorbis): it wrote neither, so an Opus track repackaged to Matroska lost its 312-sample pre-skip and a reader played decoder fill (ffprobe `initial_padding` 0 against the input's 312). The `cli_matrix` oracle reads FFmpeg's `dash` demuxer by the rule it follows (it ends at the first representation that runs out of segments; FFmpeg's own `dash` muxer output reads back 130 of 131 audio packets through it), proves the Representations exact one by one, requires the stated `mediaPresentationDuration` to cover every sample's presentation end (a reordered video track ends later than its last decode time), and clamps negative stream starts (a codec delay) at zero; the `transmux` binary's last DASH chunk of a Representation states its presentation end, so `mediaPresentationDuration` covers a B-frame track's last picture (`PT3.042S` -> `PT3.08S` for `fixtures/mp4/progressive/av-prog.mp4`).
+
 ### Changed
 
 - The sample-description builder spells its box, sample-entry, handler and brand four-CCs through `isobmff::codes` and `isobmff::registered`, not byte literals (#4560); no output byte changes.
