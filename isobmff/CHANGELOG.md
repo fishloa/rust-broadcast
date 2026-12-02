@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `stsd` entry stating a 64-bit `largesize` the table cannot hold (`size == 1`) was read as a clean entry by a strict read and carried into the plan with a header the bytes do not match, so the progressive writer refused the plan (`isobmff_whole_file` crash). A strict read now refuses it; a permissive read reports it and carries the overrunning last entry as running to the end (`size == 0`).
 - `hvcC` (`HEVCDecoderConfigurationRecord`) refuses a field wider than its bits (`general_profile_space`, `general_profile_idc`, `min_spatial_segmentation_idc`, `parallelismType`, `chroma_format_idc`, both bit depths, `constantFrameRate`, `numTemporalLayers`, `NAL_unit_type`) and a `lengthSizeMinusOne` outside 0, 1 and 3 with a typed error instead of masking it, so a record `parse` refuses can no longer be written (#4615).
 - The same masking is removed from every other serializer that packed a field with `& MASK` or a bare shift: `av1C`, `avcC` (`lengthSizeMinusOne`, `tran`), `tenc`, `ddts`, `dvcC`/`dvvC` (`pack_config_word`), `dfLa`, `aedb`, `iloc`, `esds`/`iods` descriptors, the hint boxes (`tssy`, `tsti`, section and RTP packet fields), `padb`, `subs`, `vvcC` (its writer now relies on the checked bit writer), the multiview and `ster` reserved runs and the LCT header; an over-range value is `Error::FieldOverflow`.
 - The `hvcC` box keeps the bytes after its last NAL array (`HEVCConfigurationBox::trailing`) and writes them back (#4622).
