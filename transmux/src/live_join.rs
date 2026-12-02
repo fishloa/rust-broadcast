@@ -528,6 +528,29 @@ mod tests {
     }
 
     #[test]
+    fn a_fully_protected_sample_joins_on_the_container_flag_never_on_ciphertext() {
+        let protection = alloc::sync::Arc::new(crate::ir::SampleProtection {
+            iv: bytes::Bytes::new(),
+            subsamples: Vec::new(),
+            key_group: None,
+            keyed_entry: None,
+        });
+        let mut idr_looking = sample(au(4, &[IDR_SLICE.to_vec()]), 0);
+        idr_looking.protection = Some(protection.clone());
+        idr_looking.flags = crate::ir::SampleFlags::new(false);
+        let mut join = LiveJoin::new(NalCodec::Avc, 4);
+        assert_eq!(
+            join.push(&idr_looking),
+            JoinDecision::Drop(DropReason::BeforeRandomAccessPoint)
+        );
+        let mut sync = sample(au(4, &[P_SLICE.to_vec()]), 1);
+        sync.protection = Some(protection);
+        sync.flags = crate::ir::SampleFlags::new(true);
+        assert_eq!(join.push(&sync), JoinDecision::JoinPoint(RapKind::Idr));
+        assert_eq!(join.push(&sync), JoinDecision::Keep);
+    }
+
+    #[test]
     fn labels() {
         assert_eq!(RapKind::Idr.to_string(), "IDR");
         assert_eq!(DropReason::LeadingPicture.to_string(), "leading picture");

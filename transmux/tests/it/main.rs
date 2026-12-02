@@ -26,7 +26,6 @@ mod cenc_fragmented_fixture;
 mod cenc_key_rotation;
 mod cenc_multi_key_decrypt;
 mod cenc_mux;
-mod protected_syntax;
 mod cenc_saiz_stsz_v1_boxes;
 #[path = "support/cenc.rs"]
 mod cenc_support;
@@ -185,6 +184,7 @@ mod progressive_demux;
 mod progressive_plan;
 #[path = "support/progressive.rs"]
 mod progressive_support;
+mod protected_syntax;
 #[cfg(feature = "ps")]
 mod ps_demux;
 #[cfg(feature = "ps")]

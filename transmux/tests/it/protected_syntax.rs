@@ -335,7 +335,12 @@ fn assert_unrecognised_passes_through(bytes: &[u8], scheme_type: [u8; 4]) {
     let after = &again.tracks[0];
     assert_eq!(after.spec.unrecognised_protection.as_ref(), Some(carried));
     assert_eq!(after.samples.len(), media.tracks[0].samples.len());
-    for (index, (have, want)) in after.samples.iter().zip(&media.tracks[0].samples).enumerate() {
+    for (index, (have, want)) in after
+        .samples
+        .iter()
+        .zip(&media.tracks[0].samples)
+        .enumerate()
+    {
         assert_eq!(have.data, want.data, "sample {index} bytes");
         assert_eq!(have.protection, want.protection, "sample {index} aux");
         assert_eq!(have.flags, want.flags, "sample {index} flags");
@@ -385,4 +390,52 @@ fn real_cens_and_cbc1_conformance_files_pass_through_untouched() {
         };
         assert_unrecognised_passes_through(&bytes, scheme);
     }
+}
+
+fn element(id: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut out = id.to_vec();
+    out.push(0x80 | u8::try_from(body.len()).expect("small element"));
+    out.extend_from_slice(body);
+    out
+}
+
+fn matroska_with_track_encoding(encoded: bool) -> Vec<u8> {
+    let mut entry = Vec::new();
+    entry.extend(element(&[0xD7], &[1]));
+    entry.extend(element(&[0x73, 0xC5], &[1]));
+    entry.extend(element(&[0x83], &[1]));
+    entry.extend(element(&[0x86], b"V_UNKNOWN"));
+    if encoded {
+        let encryption = element(&[0x50, 0x35], &element(&[0x47, 0xE1], &[5]));
+        let mut encoding = element(&[0x50, 0x31], &[0]);
+        encoding.extend(element(&[0x50, 0x32], &[1]));
+        encoding.extend(element(&[0x50, 0x33], &[1]));
+        encoding.extend(encryption);
+        entry.extend(element(&[0x6D, 0x80], &element(&[0x62, 0x40], &encoding)));
+    }
+    let tracks = element(&[0x16, 0x54, 0xAE, 0x6B], &element(&[0xAE], &entry));
+    let mut cluster = element(&[0xE7], &[0]);
+    cluster.extend(element(&[0xA3], &[0x81, 0, 0, 0x80, 1, 2, 3]));
+    let mut segment = tracks;
+    segment.extend(element(&[0x1F, 0x43, 0xB6, 0x75], &cluster));
+    let mut file = element(&[0x1A, 0x45, 0xDF, 0xA3], &element(&[0x42, 0x82], b"webm"));
+    file.extend(element(&[0x18, 0x53, 0x80, 0x67], &segment));
+    file
+}
+
+#[test]
+fn a_matroska_track_with_content_encryption_is_not_announced_as_clear() {
+    let clear = test_harness::collect::media_from_matroska(
+        &matroska_with_track_encoding(false),
+        CollectMode::Seekable,
+    )
+    .expect("demux");
+    assert_eq!(clear.tracks.len(), 1);
+    let encrypted = test_harness::collect::media_from_matroska(
+        &matroska_with_track_encoding(true),
+        CollectMode::Seekable,
+    )
+    .expect("demux");
+    assert!(encrypted.tracks.is_empty());
+    assert_eq!(encrypted.skipped.len(), 1);
 }
