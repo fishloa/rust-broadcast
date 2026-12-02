@@ -13,7 +13,7 @@ It never knows the media IR or a codec bitstream.
 
 ## Coverage
 
-Typed 168 of 167 registry box types: all 167 ISO/IEC 14496-12:2026 types plus
+Typed 168 of 167 registry box types (the 168 count `iods`, which is not one of the 167): all 167 ISO/IEC 14496-12:2026 types plus
 `iods` (ISO/IEC 14496-14:2003 §5.1). The `tests/it/coverage.rs` test loads
 `private/specs-verified/mpeg/isobmff/box-registry-14496-12-2026.tsv` and pins
 every remaining type under its issue tier, so these counts cannot drift; the

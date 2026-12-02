@@ -68,7 +68,7 @@ nocap=(--nocapture)
 
 suite transmux -p transmux "${common[@]}" --test it -- "${nocap[@]}" \
   cenc_ ts_mux ts_hls audio_srat opus_isobmff vp8_isobmff ts_vvc_ac4_carriage \
-  ffmpeg_oracle timeline_oracle cli_binary cli_discontinuity damage_matrix \
+  ffmpeg_oracle timeline_oracle cli_binary cli_discontinuity cli_matrix damage_matrix \
   display_demux display_mux paff_pairing progressive uuid_child_roundtrip \
   dash_mpd fmp4_frag_layouts hdr10plus
 suite isobmff -p isobmff "${common[@]}" --test it -- "${nocap[@]}" \

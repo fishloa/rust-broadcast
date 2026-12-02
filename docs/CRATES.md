@@ -636,7 +636,7 @@ Wire codecs for the RIST Simple Profile RTCP messages on top of `rtp-packet`'s `
 Server-side publish session engine (`connect` -> `createStream` -> `publish`) over the handshake, chunk-stream and message layers, with an optional tokio adapter. Publish/ingest only; playback is not implemented. Requires `std`.
 
 - **Standards:** Adobe RTMP 1.0 (Dec 2012); AMF0
-- **Cargo description:** Sans-IO RTMP 1.0 (Adobe Real-Time Messaging Protocol) ingest session engine — a driveable server-side publish state machine over the handshake, chunk stream, AMF0, and message layers; optional tokio socket adapter.
+- **Cargo description:** Sans-IO RTMP 1.0 (Adobe Real-Time Messaging Protocol) publish engine for both ends: a driveable ingest server state machine and a publish client over the handshake, chunk stream, AMF0, and message layers; optional tokio socket adapter.
 - **Version (in-tree):** 0.12.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core), [`broadcast-net`](#broadcast-net)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`media-plane`](#media-plane), [`multimux`](#multimux), [`test-harness`](#test-harness), [`transmux`](#transmux)

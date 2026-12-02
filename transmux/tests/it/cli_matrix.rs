@@ -1,0 +1,1585 @@
+//! The CLI matrix: every input container the `transmux` binary demuxes against
+//! every output it writes, on real committed fixtures.
+//!
+//! Each cell is one of three things, stated in [`ROWS`]:
+//!
+//! - [`Cell::Ok`]: the run succeeds and the output is READ BACK through the
+//!   demuxer of its own container and compared with the input's samples (track
+//!   count and codecs, sample count, coded payloads once parameter-set and
+//!   access-unit-delimiter NAL units are set aside, sync flags, and timestamps
+//!   within the coarsest timescale either side uses).
+//! - [`Cell::Refused`]: the run fails with the typed error the cell names, for
+//!   the reason the cell states.
+//! - [`Cell::Defect`]: a known defect with its issue number. The cell is run
+//!   and must still fail, so a fixed defect cannot stay marked.
+//!
+//! The table is exhaustive over [`Container::ALL`] and [`OutputFormat::ALL`]:
+//! `every_container_has_a_row` and `every_output_format_has_a_column` fail when
+//! either enum grows without a row or a column here.
+//!
+//! RTP and RTMP are not inputs of the `transmux` binary (they are network
+//! sessions, `rtp-packet` and `rtmp-runtime`); they are out of this matrix and
+//! are proved through their session rigs (`rtmp_spoke_equivalence`,
+//! `rtmp_ingest_fixture`, `rtp_stream`). RTMP is likewise not an output: a push
+//! is a connection to a server, not a file, so it stays `transmux::RtmpMuxStage`
+//! and `multimux`'s RTMP push.
+//!
+//! The second test, `cli_matrix_outside_tools_agree`, has an independent
+//! reader (`ffprobe`, plus Apple's `mediastreamvalidator` for the HLS outputs
+//! where it is installed) read every successful output and agree with
+//! `ffprobe`'s reading of the input. It skips loudly without the tool and
+//! hard-fails under `REQUIRE_FFPROBE=1` (or `REQUIRE_EXTERNAL_TOOLS=1`).
+#![cfg(feature = "cli")]
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+use test_harness::cli_run::{Output, run_bytes};
+use test_harness::collect::{self, CollectMode, Collected, CollectedTrack};
+use transmux::cli::{CliError, Container, Opts, OutputFormat, detect_container};
+use transmux::error::Error;
+use transmux::flv::FlvError;
+use transmux::{CodecConfig, TrackId};
+
+#[derive(Clone, Copy)]
+struct OutputKind {
+    name: &'static str,
+    format: OutputFormat,
+    low_latency: bool,
+}
+
+const fn out(name: &'static str, format: OutputFormat) -> OutputKind {
+    OutputKind {
+        name,
+        format,
+        low_latency: false,
+    }
+}
+
+const OUTPUTS: [OutputKind; 11] = [
+    out("cmaf", OutputFormat::Cmaf),
+    out("hls", OutputFormat::Hls),
+    out("ts-hls", OutputFormat::TsHls),
+    out("dash", OutputFormat::Dash),
+    OutputKind {
+        name: "dash-ll",
+        format: OutputFormat::Dash,
+        low_latency: true,
+    },
+    out("ts", OutputFormat::Ts),
+    out("progressive", OutputFormat::Progressive),
+    out("mkv", OutputFormat::Mkv),
+    out("flv", OutputFormat::Flv),
+    out("smooth", OutputFormat::Smooth),
+    out("ll-hls", OutputFormat::LlHls),
+];
+
+#[derive(Clone, Copy)]
+enum Refusal {
+    Ts(&'static str),
+    Mkv(&'static str),
+    Flv(&'static str),
+    Smooth(&'static str),
+}
+
+impl Refusal {
+    fn matches(&self, error: &CliError) -> bool {
+        match (self, error) {
+            (Refusal::Ts(want), CliError::Transmux(Error::UnsupportedTsCodec { codec, .. })) => {
+                codec == want
+            }
+            (Refusal::Mkv(want), CliError::Transmux(Error::UnsupportedMkvCodec { codec, .. })) => {
+                codec == want
+            }
+            (Refusal::Flv(want), CliError::Flv(FlvError::UnsupportedCodec { codec, .. })) => {
+                codec == want
+            }
+            (
+                Refusal::Smooth(want),
+                CliError::Transmux(Error::UnsupportedSmoothCodec { codec, .. }),
+            ) => codec == want,
+            _ => false,
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Refusal::Ts(codec) => format!("{codec} has no MPEG-2 TS carriage"),
+            Refusal::Mkv(codec) => format!("{codec} has no Matroska CodecID in this crate"),
+            Refusal::Flv(codec) => format!("FLV carries AVC and AAC only, not {codec}"),
+            Refusal::Smooth(codec) => {
+                format!("Smooth Streaming carries H.264, AAC-LC and stpp/wvtt only, not {codec}")
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Cell {
+    Ok,
+    Refused(Refusal),
+    Defect(u32, &'static str),
+}
+
+use Cell::Ok as OK;
+
+const fn ts(codec: &'static str) -> Cell {
+    Cell::Refused(Refusal::Ts(codec))
+}
+const fn mkv(codec: &'static str) -> Cell {
+    Cell::Refused(Refusal::Mkv(codec))
+}
+const fn flv(codec: &'static str) -> Cell {
+    Cell::Refused(Refusal::Flv(codec))
+}
+const fn smooth(codec: &'static str) -> Cell {
+    Cell::Refused(Refusal::Smooth(codec))
+}
+
+struct Row {
+    fixture: &'static str,
+    container: Container,
+    cells: [Cell; OUTPUTS.len()],
+}
+
+/// Cells are in [`OUTPUTS`] order: cmaf, hls, ts-hls, dash, dash-ll, ts,
+/// progressive, mkv, flv, smooth, ll-hls.
+const ROWS: &[Row] = &[
+    Row {
+        fixture: "ts/h264-aac.ts",
+        container: Container::MpegTs,
+        cells: [OK, OK, OK, OK, OK, OK, OK, OK, OK, OK, OK],
+    },
+    Row {
+        fixture: "ts/dolby/ac3.ts",
+        container: Container::MpegTs,
+        cells: [
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            flv("AC-3"),
+            smooth("AC-3"),
+            OK,
+        ],
+    },
+    Row {
+        fixture: "ts/hevc/main.ts",
+        container: Container::MpegTs,
+        cells: [
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            flv("HEVC"),
+            smooth("HEVC"),
+            OK,
+        ],
+    },
+    Row {
+        fixture: "ts/legacy/mpeg2-mp2.ts",
+        container: Container::MpegTs,
+        cells: [
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            mkv("MPEG-2 Video"),
+            flv("MPEG-2 Video"),
+            smooth("MPEG-2 Video"),
+            OK,
+        ],
+    },
+    Row {
+        fixture: "mp4/cmaf/av-frag.mp4",
+        container: Container::Mp4,
+        cells: [OK, OK, OK, OK, OK, OK, OK, OK, OK, OK, OK],
+    },
+    Row {
+        fixture: "mp4/progressive/av-prog.mp4",
+        container: Container::Mp4,
+        cells: [OK, OK, OK, OK, OK, OK, OK, OK, OK, OK, OK],
+    },
+    Row {
+        fixture: "mp4/frag/vp9.frag.mp4",
+        container: Container::Mp4,
+        cells: [
+            OK,
+            OK,
+            ts("VP9"),
+            OK,
+            OK,
+            ts("VP9"),
+            OK,
+            OK,
+            flv("VP9"),
+            smooth("VP9"),
+            OK,
+        ],
+    },
+    Row {
+        fixture: "ps/h264-ac3.ps",
+        container: Container::MpegPs,
+        cells: [
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            flv("AC-3"),
+            smooth("AC-3"),
+            OK,
+        ],
+    },
+    Row {
+        fixture: "ps/ffmpeg-mpeg2video-mp2.ps",
+        container: Container::MpegPs,
+        cells: [
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            mkv("MPEG-2 Video"),
+            flv("MPEG-2 Video"),
+            smooth("MPEG-2 Video"),
+            OK,
+        ],
+    },
+    Row {
+        fixture: "mkv/h264-aac.mkv",
+        container: Container::WebM,
+        cells: [OK, OK, OK, OK, OK, OK, OK, OK, OK, OK, OK],
+    },
+    Row {
+        fixture: "mkv/vp9-opus.webm",
+        container: Container::WebM,
+        cells: [
+            OK,
+            OK,
+            ts("VP9"),
+            OK,
+            OK,
+            ts("VP9"),
+            OK,
+            OK,
+            flv("VP9"),
+            smooth("VP9"),
+            OK,
+        ],
+    },
+    Row {
+        fixture: "flv/av.flv",
+        container: Container::Flv,
+        cells: [OK, OK, OK, OK, OK, OK, OK, OK, OK, OK, OK],
+    },
+];
+
+const PER_TRACK_ZERO: u32 = 4569;
+const MKV_DTS: u32 = 4570;
+const MKV_AC3: u32 = 4571;
+const PS_AUDIO: u32 = 4572;
+const FRAG_PROGRESSIVE: u32 = 4573;
+
+/// Cells whose row says `Ok` but which are known to fail, with the issue.
+/// Each must stop verifying before its mark is removed
+/// (`cli_matrix_outside_tools_agree` fails on a mark that no longer bites).
+const DEFECTS: &[(&str, &str, u32, &str)] = &[
+    (
+        "flv/av.flv",
+        "dash",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "flv/av.flv",
+        "dash-ll",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "flv/av.flv",
+        "hls",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "flv/av.flv",
+        "ll-hls",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "flv/av.flv",
+        "progressive",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "flv/av.flv",
+        "ts-hls",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "mkv/h264-aac.mkv",
+        "cmaf",
+        MKV_DTS,
+        "Matroska demux gives DTS equal to PTS",
+    ),
+    (
+        "mkv/h264-aac.mkv",
+        "dash",
+        MKV_DTS,
+        "Matroska demux gives DTS equal to PTS",
+    ),
+    (
+        "mkv/h264-aac.mkv",
+        "dash-ll",
+        MKV_DTS,
+        "Matroska demux gives DTS equal to PTS",
+    ),
+    (
+        "mkv/h264-aac.mkv",
+        "flv",
+        MKV_DTS,
+        "Matroska demux gives DTS equal to PTS",
+    ),
+    (
+        "mkv/h264-aac.mkv",
+        "hls",
+        MKV_DTS,
+        "Matroska demux gives DTS equal to PTS",
+    ),
+    (
+        "mkv/h264-aac.mkv",
+        "ll-hls",
+        MKV_DTS,
+        "Matroska demux gives DTS equal to PTS",
+    ),
+    (
+        "mkv/h264-aac.mkv",
+        "progressive",
+        MKV_DTS,
+        "Matroska demux gives DTS equal to PTS",
+    ),
+    (
+        "mkv/h264-aac.mkv",
+        "smooth",
+        MKV_DTS,
+        "Matroska demux gives DTS equal to PTS",
+    ),
+    (
+        "mkv/h264-aac.mkv",
+        "ts-hls",
+        MKV_DTS,
+        "Matroska demux gives DTS equal to PTS",
+    ),
+    (
+        "mp4/cmaf/av-frag.mp4",
+        "dash",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "mp4/cmaf/av-frag.mp4",
+        "dash-ll",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "mp4/cmaf/av-frag.mp4",
+        "progressive",
+        FRAG_PROGRESSIVE,
+        "the audio track is dropped",
+    ),
+    (
+        "mp4/progressive/av-prog.mp4",
+        "dash",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "mp4/progressive/av-prog.mp4",
+        "dash-ll",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ps/ffmpeg-mpeg2video-mp2.ps",
+        "cmaf",
+        PS_AUDIO,
+        "the PS demux drops the MP2 audio stream",
+    ),
+    (
+        "ps/ffmpeg-mpeg2video-mp2.ps",
+        "dash",
+        PS_AUDIO,
+        "the PS demux drops the MP2 audio stream",
+    ),
+    (
+        "ps/ffmpeg-mpeg2video-mp2.ps",
+        "dash-ll",
+        PS_AUDIO,
+        "the PS demux drops the MP2 audio stream",
+    ),
+    (
+        "ps/ffmpeg-mpeg2video-mp2.ps",
+        "hls",
+        PS_AUDIO,
+        "the PS demux drops the MP2 audio stream",
+    ),
+    (
+        "ps/ffmpeg-mpeg2video-mp2.ps",
+        "ll-hls",
+        PS_AUDIO,
+        "the PS demux drops the MP2 audio stream",
+    ),
+    (
+        "ps/ffmpeg-mpeg2video-mp2.ps",
+        "progressive",
+        PS_AUDIO,
+        "the PS demux drops the MP2 audio stream",
+    ),
+    (
+        "ps/ffmpeg-mpeg2video-mp2.ps",
+        "ts",
+        PS_AUDIO,
+        "the PS demux drops the MP2 audio stream",
+    ),
+    (
+        "ps/ffmpeg-mpeg2video-mp2.ps",
+        "ts-hls",
+        PS_AUDIO,
+        "the PS demux drops the MP2 audio stream",
+    ),
+    (
+        "ps/h264-ac3.ps",
+        "cmaf",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ps/h264-ac3.ps",
+        "dash",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ps/h264-ac3.ps",
+        "dash-ll",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ps/h264-ac3.ps",
+        "hls",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ps/h264-ac3.ps",
+        "ll-hls",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ps/h264-ac3.ps",
+        "mkv",
+        MKV_AC3,
+        "the Matroska demux reads A_AC3 as opaque data",
+    ),
+    (
+        "ps/h264-ac3.ps",
+        "progressive",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ps/h264-ac3.ps",
+        "ts",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ps/h264-ac3.ps",
+        "ts-hls",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ts/dolby/ac3.ts",
+        "mkv",
+        MKV_AC3,
+        "the Matroska demux reads A_AC3 as opaque data",
+    ),
+    (
+        "ts/h264-aac.ts",
+        "dash",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ts/h264-aac.ts",
+        "dash-ll",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ts/h264-aac.ts",
+        "hls",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ts/h264-aac.ts",
+        "ll-hls",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ts/h264-aac.ts",
+        "progressive",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ts/h264-aac.ts",
+        "ts-hls",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ts/legacy/mpeg2-mp2.ts",
+        "dash",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ts/legacy/mpeg2-mp2.ts",
+        "dash-ll",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ts/legacy/mpeg2-mp2.ts",
+        "hls",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ts/legacy/mpeg2-mp2.ts",
+        "ll-hls",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ts/legacy/mpeg2-mp2.ts",
+        "progressive",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+    (
+        "ts/legacy/mpeg2-mp2.ts",
+        "ts-hls",
+        PER_TRACK_ZERO,
+        "each track is rebased to its own zero",
+    ),
+];
+
+fn read(fixture: &str) -> Vec<u8> {
+    std::fs::read(test_fixtures::path(fixture))
+        .unwrap_or_else(|error| panic!("read fixture {fixture}: {error}"))
+}
+
+fn opts(kind: OutputKind) -> Opts {
+    Opts {
+        format: kind.format,
+        segment_duration: 1,
+        low_latency: kind.low_latency,
+        ..Opts::default()
+    }
+}
+
+#[test]
+fn every_container_has_a_row() {
+    for container in Container::ALL {
+        assert!(
+            ROWS.iter().any(|row| row.container == *container),
+            "no matrix row for the {container} input"
+        );
+    }
+    for row in ROWS {
+        let bytes = read(row.fixture);
+        assert_eq!(
+            detect_container(&bytes).expect("detect"),
+            row.container,
+            "{} is declared as {}",
+            row.fixture,
+            row.container
+        );
+    }
+}
+
+#[test]
+fn every_output_format_has_a_column() {
+    for format in OutputFormat::ALL {
+        assert!(
+            OUTPUTS.iter().any(|kind| kind.format == *format),
+            "no matrix column for the {format} output"
+        );
+    }
+}
+
+fn is_av(track: &&CollectedTrack) -> bool {
+    track.spec.config.is_video() || track.spec.config.is_audio()
+}
+
+fn collect_input(container: Container, bytes: &[u8]) -> Collected {
+    match container {
+        Container::MpegTs => collect::media_from_ts(bytes).expect("demux TS"),
+        Container::Mp4 => collect::media_from_mp4(bytes, CollectMode::Seekable).expect("demux MP4"),
+        Container::MpegPs => collect::media_from_ps(bytes, 1 << 16).expect("demux PS"),
+        Container::WebM => {
+            collect::media_from_matroska(bytes, CollectMode::Seekable).expect("demux Matroska")
+        }
+        Container::Flv => collect::media_from_flv(bytes).expect("demux FLV"),
+        other => panic!("{other} is a new input container: give collect_input a reader"),
+    }
+}
+
+struct Back {
+    media: Collected,
+    offsets_secs: Vec<f64>,
+}
+
+impl Back {
+    fn plain(media: Collected) -> Self {
+        let offsets_secs = vec![0.0; media.tracks.len()];
+        Self {
+            media,
+            offsets_secs,
+        }
+    }
+}
+
+type Files = [(String, Vec<u8>)];
+
+fn file<'a>(segments: &'a Files, name: &str) -> Result<&'a [u8], String> {
+    segments
+        .iter()
+        .find(|(candidate, _)| candidate == name)
+        .map(|(_, bytes)| bytes.as_slice())
+        .ok_or_else(|| format!("the output names {name} but did not write it"))
+}
+
+fn parse_playlist(text: &str) -> Result<broadcast_hls::MediaPlaylist, String> {
+    let playlist = broadcast_hls::MediaPlaylist::parse(text, &test_harness::limits::hls())
+        .map_err(|error| format!("the playlist does not parse: {error}"))?;
+    if !playlist.endlist || playlist.segments.is_empty() {
+        return Err("the playlist has no segments or no ENDLIST".into());
+    }
+    Ok(playlist)
+}
+
+fn playlist_secs(playlist: &broadcast_hls::MediaPlaylist) -> f64 {
+    playlist
+        .segments
+        .iter()
+        .map(|segment| segment.duration.get())
+        .sum()
+}
+
+fn mp4_of(init: &[u8], pieces: &[&[u8]]) -> Result<Collected, String> {
+    let mut joined = init.to_vec();
+    for piece in pieces {
+        joined.extend_from_slice(piece);
+    }
+    collect::media_from_mp4(&joined, CollectMode::Seekable)
+        .map_err(|error| format!("the fragments do not demux: {error}"))
+}
+
+fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
+    match (kind.format, output) {
+        (OutputFormat::Cmaf | OutputFormat::Progressive, Output::Bytes(bytes)) => {
+            collect::media_from_mp4(bytes, CollectMode::Seekable)
+                .map(Back::plain)
+                .map_err(|error| format!("MP4 read-back: {error}"))
+        }
+        (OutputFormat::Ts, Output::Bytes(bytes)) => collect::media_from_ts(bytes)
+            .map(Back::plain)
+            .map_err(|error| format!("TS read-back: {error}")),
+        (OutputFormat::Mkv, Output::Bytes(bytes)) => {
+            collect::media_from_matroska(bytes, CollectMode::Seekable)
+                .map(Back::plain)
+                .map_err(|error| format!("Matroska read-back: {error}"))
+        }
+        (OutputFormat::Flv, Output::Bytes(bytes)) => collect::media_from_flv(bytes)
+            .map(Back::plain)
+            .map_err(|error| format!("FLV read-back: {error}")),
+        (OutputFormat::Hls, Output::Manifest { text, segments }) => {
+            let playlist = parse_playlist(text)?;
+            let init = file(segments, "init.mp4")?;
+            let pieces = playlist
+                .segments
+                .iter()
+                .map(|segment| file(segments, &segment.uri))
+                .collect::<Result<Vec<_>, _>>()?;
+            let media = mp4_of(init, &pieces)?;
+            check_playlist_span(&media, playlist_secs(&playlist))?;
+            Ok(Back::plain(media))
+        }
+        (OutputFormat::TsHls, Output::Manifest { text, segments }) => {
+            let playlist = parse_playlist(text)?;
+            let mut joined = Vec::new();
+            for segment in &playlist.segments {
+                joined.extend_from_slice(file(segments, &segment.uri)?);
+            }
+            let media = collect::media_from_ts(&joined)
+                .map_err(|error| format!("TS segment read-back: {error}"))?;
+            check_playlist_span(&media, playlist_secs(&playlist))?;
+            Ok(Back::plain(media))
+        }
+        (OutputFormat::LlHls, Output::Manifest { text, segments }) => {
+            read_back_ll_hls(text, segments)
+        }
+        (OutputFormat::Dash, Output::Manifest { text, segments }) => {
+            broadcast_dash::Mpd::parse(text.as_bytes(), &test_harness::limits::dash())
+                .map_err(|error| format!("the MPD does not parse: {error}"))?;
+            read_back_streams(dash_streams(segments)?)
+        }
+        (OutputFormat::Smooth, Output::Manifest { text, segments }) => {
+            read_back_streams(smooth_streams(text, segments)?)
+        }
+        _ => Err(format!(
+            "{} produced an output of the wrong shape",
+            kind.name
+        )),
+    }
+}
+
+fn track_times(track: &CollectedTrack, offset: f64) -> Vec<f64> {
+    let scale = f64::from(track.spec.timescale.get());
+    track
+        .samples
+        .iter()
+        .map(|sample| {
+            let timing = sample.timing;
+            let ticks = timing
+                .and_then(|timing| timing.pts().or(timing.dts()))
+                .unwrap_or(0);
+            ticks as f64 / scale + offset
+        })
+        .collect()
+}
+
+fn track_end_times(track: &CollectedTrack) -> Vec<f64> {
+    let scale = f64::from(track.spec.timescale.get());
+    track
+        .samples
+        .iter()
+        .map(|sample| {
+            let timing = sample.timing;
+            let start = timing
+                .and_then(|timing| timing.pts().or(timing.dts()))
+                .unwrap_or(0) as f64;
+            let duration = timing
+                .and_then(|timing| timing.duration())
+                .map_or(0.0, f64::from);
+            (start + duration) / scale
+        })
+        .collect()
+}
+
+fn span_secs(media: &Collected) -> f64 {
+    let first = media
+        .tracks
+        .iter()
+        .filter(is_av)
+        .flat_map(|track| track_times(track, 0.0))
+        .fold(f64::INFINITY, f64::min);
+    let last = media
+        .tracks
+        .iter()
+        .filter(is_av)
+        .flat_map(track_end_times)
+        .fold(f64::NEG_INFINITY, f64::max);
+    last - first
+}
+
+const PLAYLIST_SPAN_TOLERANCE_SECS: f64 = 0.1;
+
+fn check_playlist_span(media: &Collected, playlist_secs: f64) -> Result<(), String> {
+    let span = span_secs(media);
+    if (span - playlist_secs).abs() > PLAYLIST_SPAN_TOLERANCE_SECS {
+        return Err(format!(
+            "the playlist's EXTINF total is {playlist_secs:.3} s but its media spans {span:.3} s"
+        ));
+    }
+    Ok(())
+}
+
+fn read_back_ll_hls(text: &str, segments: &Files) -> Result<Back, String> {
+    let playlist = parse_playlist(text)?;
+    if playlist.low_latency.is_none() {
+        return Err("the playlist carries no EXT-X-PART-INF / SERVER-CONTROL".into());
+    }
+    let init = file(segments, "init.mp4")?;
+    let mut whole = Vec::new();
+    let mut parts = Vec::new();
+    for segment in &playlist.segments {
+        if segment.parts.is_empty() {
+            return Err(format!("{} lists no parts", segment.uri));
+        }
+        whole.push(file(segments, &segment.uri)?);
+        for part in &segment.parts {
+            parts.push(file(segments, &part.uri)?);
+        }
+    }
+    let from_segments = mp4_of(init, &whole)?;
+    let from_parts = mp4_of(init, &parts)?;
+    let zeros = |media: &Collected| vec![0.0; media.tracks.len()];
+    compare(
+        &from_parts,
+        &zeros(&from_parts),
+        &from_segments,
+        &zeros(&from_segments),
+        "the parts",
+        "the whole segments",
+    )?;
+    check_playlist_span(&from_segments, playlist_secs(&playlist))?;
+    Ok(Back::plain(from_segments))
+}
+
+struct Stream {
+    init: Vec<u8>,
+    fragments: Vec<Vec<u8>>,
+    offset_secs: f64,
+}
+
+impl Stream {
+    fn joined(&self) -> Vec<u8> {
+        let mut bytes = self.init.clone();
+        for fragment in &self.fragments {
+            bytes.extend_from_slice(fragment);
+        }
+        bytes
+    }
+}
+
+fn dash_streams(segments: &Files) -> Result<Vec<Stream>, String> {
+    let mut ids: Vec<u32> = segments
+        .iter()
+        .filter_map(|(name, _)| {
+            name.strip_prefix("init-stream")?
+                .strip_suffix(".m4s")?
+                .parse()
+                .ok()
+        })
+        .collect();
+    ids.sort_unstable();
+    if ids.is_empty() {
+        return Err("the segments name no Representation".into());
+    }
+    ids.into_iter()
+        .map(|id| {
+            let mut chunks: Vec<(u32, Vec<u8>)> = segments
+                .iter()
+                .filter_map(|(name, bytes)| {
+                    let n = name
+                        .strip_prefix(&format!("chunk-stream{id}-"))?
+                        .strip_suffix(".m4s")?
+                        .parse()
+                        .ok()?;
+                    Some((n, bytes.clone()))
+                })
+                .collect();
+            chunks.sort_by_key(|(n, _)| *n);
+            Ok(Stream {
+                init: file(segments, &format!("init-stream{id}.m4s"))?.to_vec(),
+                fragments: chunks.into_iter().map(|(_, bytes)| bytes).collect(),
+                offset_secs: 0.0,
+            })
+        })
+        .collect()
+}
+
+fn smooth_streams(text: &str, segments: &Files) -> Result<Vec<Stream>, String> {
+    use broadcast_smooth::{SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE, SmoothManifest};
+
+    let limits = test_harness::limits::smooth_limits();
+    let manifest = SmoothManifest::parse(text, limits.clone())
+        .map_err(|error| format!("the manifest does not parse: {error}"))?;
+    let mut streams = Vec::new();
+    for (index, stream) in manifest.streams.iter().enumerate() {
+        let quality = stream
+            .qualities
+            .first()
+            .ok_or("a StreamIndex has no QualityLevel")?;
+        let name = stream
+            .name
+            .clone()
+            .unwrap_or_else(|| stream.stream_type.name().to_string());
+        let id = u32::try_from(index + 1).map_err(|error| error.to_string())?;
+        let spec = transmux::track_spec_from_quality_level(
+            TrackId::new(id),
+            SMOOTH_DEFAULT_TIMESCALE,
+            stream.stream_type,
+            quality,
+        )
+        .map_err(|error| format!("{name}: {error}"))?;
+        let init =
+            transmux::build_init_segment(core::slice::from_ref(&spec), SMOOTH_DEFAULT_TIMESCALE)
+                .map_err(|error| format!("{name}: {error}"))?;
+        let chunks = stream
+            .enumerate_chunks(limits.max_chunk_run)
+            .map_err(|error| format!("{name}: {error}"))?;
+        if stream.chunks.map(|advertised| advertised as usize) != Some(chunks.len()) {
+            return Err(format!("{name}: Chunks disagrees with the c list"));
+        }
+        let first = chunks.first().ok_or("a StreamIndex has no chunk")?.0;
+        let mut fragments = Vec::new();
+        for (start, _) in &chunks {
+            fragments.push(file(segments, &format!("{name}-{start}.m4s"))?.to_vec());
+        }
+        streams.push(Stream {
+            init,
+            fragments,
+            offset_secs: first as f64 / SMOOTH_TIMESCALE as f64,
+        });
+    }
+    Ok(streams)
+}
+
+fn read_back_streams(streams: Vec<Stream>) -> Result<Back, String> {
+    let mut tracks = Vec::new();
+    let mut offsets = Vec::new();
+    let mut movie = None;
+    for stream in &streams {
+        let pieces: Vec<&[u8]> = stream.fragments.iter().map(Vec::as_slice).collect();
+        let media = mp4_of(&stream.init, &pieces)?;
+        movie.get_or_insert(media.movie_timescale);
+        for track in media.tracks {
+            offsets.push(stream.offset_secs);
+            tracks.push(track);
+        }
+    }
+    Ok(Back {
+        media: Collected::new(tracks, movie.ok_or("no stream")?),
+        offsets_secs: offsets,
+    })
+}
+
+fn base_secs(media: &Collected, offsets: &[f64]) -> f64 {
+    media
+        .tracks
+        .iter()
+        .zip(offsets)
+        .filter(|(track, _)| is_av(track))
+        .flat_map(|(track, offset)| track_times(track, *offset))
+        .fold(f64::INFINITY, f64::min)
+}
+
+const AVC_NAL_SLICE: u8 = 1;
+const AVC_NAL_IDR: u8 = 5;
+const AVC_NAL_TYPE_MASK: u8 = 0x1f;
+const HEVC_NAL_TYPE_SHIFT: u8 = 1;
+const HEVC_NAL_TYPE_MASK: u8 = 0x3f;
+const HEVC_FIRST_NON_VCL: u8 = 32;
+const NAL_LENGTH_BYTES: usize = 4;
+
+fn nal_kept(config: &CodecConfig, header: u8) -> bool {
+    match config {
+        CodecConfig::Avc { .. } => {
+            matches!(header & AVC_NAL_TYPE_MASK, AVC_NAL_SLICE..=AVC_NAL_IDR)
+        }
+        CodecConfig::Hevc { .. } => {
+            (header >> HEVC_NAL_TYPE_SHIFT) & HEVC_NAL_TYPE_MASK < HEVC_FIRST_NON_VCL
+        }
+        _ => true,
+    }
+}
+
+fn slices_only(config: &CodecConfig, data: &[u8]) -> Result<Vec<u8>, String> {
+    if !matches!(config, CodecConfig::Avc { .. } | CodecConfig::Hevc { .. }) {
+        return Ok(data.to_vec());
+    }
+    let mut kept = Vec::new();
+    let mut rest = data;
+    while !rest.is_empty() {
+        let (length, tail) = rest
+            .split_at_checked(NAL_LENGTH_BYTES)
+            .ok_or("a length-prefixed NAL is truncated")?;
+        let length = u32::from_be_bytes([length[0], length[1], length[2], length[3]]) as usize;
+        let (nal, tail) = tail
+            .split_at_checked(length)
+            .ok_or("a NAL overruns its sample")?;
+        if nal.first().is_some_and(|header| nal_kept(config, *header)) {
+            kept.extend_from_slice(&(length as u32).to_be_bytes());
+            kept.extend_from_slice(nal);
+        }
+        rest = tail;
+    }
+    Ok(kept)
+}
+
+fn compare(
+    src: &Collected,
+    src_offsets: &[f64],
+    dst: &Collected,
+    dst_offsets: &[f64],
+    src_name: &str,
+    dst_name: &str,
+) -> Result<(), String> {
+    let pick = |media: &Collected, offsets: &[f64]| -> Vec<(CollectedTrack, f64)> {
+        media
+            .tracks
+            .iter()
+            .zip(offsets)
+            .filter(|(track, _)| is_av(track))
+            .map(|(track, offset)| (track.clone(), *offset))
+            .collect()
+    };
+    let a = pick(src, src_offsets);
+    let b = pick(dst, dst_offsets);
+    if a.len() != b.len() {
+        return Err(format!(
+            "{src_name} has {} audio/video tracks, {dst_name} has {}",
+            a.len(),
+            b.len()
+        ));
+    }
+    let a_base = base_secs(src, src_offsets);
+    let b_base = base_secs(dst, dst_offsets);
+    for (index, ((left, left_offset), (right, right_offset))) in a.iter().zip(&b).enumerate() {
+        let label = format!("track {index} ({})", left.spec.config.name());
+        if left.spec.config.name() != right.spec.config.name() {
+            return Err(format!(
+                "{label}: {src_name} is {}, {dst_name} is {}",
+                left.spec.config.name(),
+                right.spec.config.name()
+            ));
+        }
+        if left.samples.len() != right.samples.len() {
+            return Err(format!(
+                "{label}: {src_name} has {} samples, {dst_name} has {}",
+                left.samples.len(),
+                right.samples.len()
+            ));
+        }
+        let tolerance =
+            2.0 / f64::from(left.spec.timescale.get().min(right.spec.timescale.get())) + 1e-6;
+        let left_times = track_times(left, *left_offset);
+        let right_times = track_times(right, *right_offset);
+        for (n, (l, r)) in left.samples.iter().zip(&right.samples).enumerate() {
+            let left_data = slices_only(&left.spec.config, &l.data)?;
+            let right_data = slices_only(&right.spec.config, &r.data)?;
+            if left_data != right_data {
+                return Err(format!(
+                    "{label}: sample {n} payload differs ({} bytes vs {} bytes)",
+                    left_data.len(),
+                    right_data.len()
+                ));
+            }
+            if l.flags.is_sync != r.flags.is_sync {
+                return Err(format!(
+                    "{label}: sample {n} sync flag is {} in {src_name}, {} in {dst_name}",
+                    l.flags.is_sync, r.flags.is_sync
+                ));
+            }
+            let delta = ((left_times[n] - a_base) - (right_times[n] - b_base)).abs();
+            if delta > tolerance {
+                return Err(format!(
+                    "{label}: sample {n} is {:.6} s in {src_name}, {:.6} s in {dst_name} \
+                     (tolerance {tolerance:.6})",
+                    left_times[n] - a_base,
+                    right_times[n] - b_base
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn verify(row: &Row, kind: OutputKind, input: &[u8], output: &Output) -> Result<(), String> {
+    let src = collect_input(row.container, input);
+    let back = read_back(kind, output)?;
+    let src_offsets = vec![0.0; src.tracks.len()];
+    compare(
+        &src,
+        &src_offsets,
+        &back.media,
+        &back.offsets_secs,
+        "the input",
+        "the output",
+    )
+}
+
+fn expected_cell(row: &Row, kind: OutputKind) -> Cell {
+    if let Some((_, _, issue, why)) = DEFECTS
+        .iter()
+        .find(|(fixture, output, _, _)| *fixture == row.fixture && *output == kind.name)
+    {
+        return Cell::Defect(*issue, why);
+    }
+    let index = OUTPUTS
+        .iter()
+        .position(|candidate| candidate.name == kind.name)
+        .expect("kind is one of OUTPUTS");
+    row.cells[index]
+}
+
+#[test]
+fn cli_matrix_roundtrip_every_cell() {
+    let mut failures = Vec::new();
+    let mut cells = 0;
+    for row in ROWS {
+        let input = read(row.fixture);
+        for kind in OUTPUTS {
+            cells += 1;
+            let what = format!("{} -> {}", row.fixture, kind.name);
+            let result = run_bytes(&input, &opts(kind));
+            match (expected_cell(row, kind), result) {
+                (Cell::Ok, Ok(output)) => {
+                    if let Err(why) = verify(row, kind, &input, &output) {
+                        failures.push(format!("{what}: read-back disagrees: {why}"));
+                    }
+                }
+                (Cell::Ok, Err(error)) => failures.push(format!("{what}: refused: {error}")),
+                (Cell::Refused(refusal), Err(error)) => {
+                    if !refusal.matches(&error) {
+                        failures.push(format!(
+                            "{what}: expected a refusal ({}), got {error:?}",
+                            refusal.describe()
+                        ));
+                    }
+                }
+                (Cell::Refused(refusal), Ok(_)) => failures.push(format!(
+                    "{what}: succeeded, but the table says it is refused ({})",
+                    refusal.describe()
+                )),
+                (Cell::Defect(..), _) => {}
+            }
+        }
+    }
+    assert_eq!(cells, ROWS.len() * OUTPUTS.len());
+    assert!(
+        failures.is_empty(),
+        "{} of {cells} matrix cells failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+fn require_tools() -> bool {
+    ["REQUIRE_FFPROBE", "REQUIRE_EXTERNAL_TOOLS"]
+        .iter()
+        .any(|name| std::env::var(name).as_deref() == Ok("1"))
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/cli-matrix-tmp")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    dir
+}
+
+fn ffprobe(path: &Path) -> Result<Value, String> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-allowed_extensions",
+            "ALL",
+            "-show_format",
+            "-show_streams",
+            "-show_packets",
+            "-of",
+            "json",
+        ])
+        .arg(path)
+        .output()
+        .map_err(|error| format!("spawn ffprobe: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "ffprobe rejected {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    serde_json::from_slice(&output.stdout).map_err(|error| format!("ffprobe JSON: {error}"))
+}
+
+#[derive(Debug, PartialEq)]
+struct StreamFacts {
+    codec: String,
+    packets: usize,
+    keyframes: usize,
+    width: Option<u64>,
+    height: Option<u64>,
+    span_secs_millis: i64,
+}
+
+const MILLIS_PER_SEC: f64 = 1000.0;
+
+fn codec_alias(name: &str) -> String {
+    match name {
+        "mp2" => "mp3".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn packet_span_millis(packets: &[&Value]) -> i64 {
+    let times: Vec<f64> = packets
+        .iter()
+        .filter_map(|packet| packet["pts_time"].as_str()?.parse().ok())
+        .collect();
+    let first = times.iter().copied().fold(f64::INFINITY, f64::min);
+    let last = times.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    ((last - first) * MILLIS_PER_SEC) as i64
+}
+
+type Facts = BTreeMap<String, Vec<StreamFacts>>;
+
+fn facts(probe: &Value) -> Facts {
+    let streams = probe["streams"].as_array().cloned().unwrap_or_default();
+    let packets = probe["packets"].as_array().cloned().unwrap_or_default();
+    let mut by_type: Facts = BTreeMap::new();
+    for stream in &streams {
+        let kind = stream["codec_type"].as_str().unwrap_or("").to_string();
+        if kind != "video" && kind != "audio" {
+            continue;
+        }
+        let index = stream["index"].as_u64();
+        let mine: Vec<&Value> = packets
+            .iter()
+            .filter(|packet| packet["stream_index"].as_u64() == index)
+            .collect();
+        by_type.entry(kind).or_default().push(StreamFacts {
+            codec: codec_alias(stream["codec_name"].as_str().unwrap_or("")),
+            packets: mine.len(),
+            keyframes: mine
+                .iter()
+                .filter(|packet| packet["flags"].as_str().is_some_and(|f| f.starts_with('K')))
+                .count(),
+            width: stream["width"].as_u64(),
+            height: stream["height"].as_u64(),
+            span_secs_millis: packet_span_millis(&mine),
+        });
+    }
+    by_type
+}
+
+fn write_output(dir: &Path, kind: OutputKind, output: &Output) -> PathBuf {
+    match output {
+        Output::Bytes(bytes) => {
+            let path = dir.join(format!("out.{}", kind.name));
+            std::fs::write(&path, bytes).expect("write output");
+            path
+        }
+        Output::Manifest { text, segments } => {
+            let name = match kind.format {
+                OutputFormat::Dash => "out.mpd",
+                OutputFormat::Smooth => "out.ismc",
+                _ => "out.m3u8",
+            };
+            std::fs::write(dir.join(name), text).expect("write manifest");
+            for (segment, bytes) in segments {
+                std::fs::write(dir.join(segment), bytes).expect("write segment");
+            }
+            dir.join(name)
+        }
+        _ => panic!("unexpected output shape"),
+    }
+}
+
+fn ffprobe_has_demuxer(name: &str) -> bool {
+    Command::new("ffprobe")
+        .arg("-demuxers")
+        .output()
+        .is_ok_and(|out| {
+            String::from_utf8_lossy(&out.stdout).lines().any(|line| {
+                line.split_whitespace()
+                    .nth(1)
+                    .is_some_and(|names| names.split(',').any(|n| n == name))
+            })
+        })
+}
+
+type Shape = (String, usize, usize, Option<u64>, Option<u64>);
+
+const SPAN_TOLERANCE_MILLIS: i64 = 150;
+
+fn expect_facts(what: &str, src: &Facts, dst: &Facts) -> Result<(), String> {
+    let strip = |facts: &Facts| -> BTreeMap<String, Vec<Shape>> {
+        facts
+            .iter()
+            .map(|(kind, streams)| {
+                (
+                    kind.clone(),
+                    streams
+                        .iter()
+                        .map(|s| (s.codec.clone(), s.packets, s.keyframes, s.width, s.height))
+                        .collect(),
+                )
+            })
+            .collect()
+    };
+    if strip(src) != strip(dst) {
+        return Err(format!(
+            "{what}: ffprobe reads the output as {dst:?} but the input as {src:?}"
+        ));
+    }
+    for (kind, streams) in src {
+        for (index, stream) in streams.iter().enumerate() {
+            let other = dst[kind][index].span_secs_millis;
+            if (stream.span_secs_millis - other).abs() > SPAN_TOLERANCE_MILLIS {
+                return Err(format!(
+                    "{what}: {kind} stream {index} spans {other} ms to ffprobe, the input's spans {} ms",
+                    stream.span_secs_millis
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn streams_agree(what: &str, dir: &Path, streams: &[Stream], src: &Facts) -> Result<(), String> {
+    let mut merged: Facts = BTreeMap::new();
+    for (index, stream) in streams.iter().enumerate() {
+        let path = dir.join(format!("stream-{index}.mp4"));
+        std::fs::write(&path, stream.joined()).map_err(|error| error.to_string())?;
+        for (kind, found) in facts(&ffprobe(&path)?) {
+            merged.entry(kind).or_default().extend(found);
+        }
+    }
+    expect_facts(what, src, &merged)
+}
+
+struct Tools {
+    dash_demuxer: bool,
+    msv: bool,
+}
+
+const MSV_RENDITION_REPORT_COMMENT: &str = "No rendition reports in low-latency playlist";
+
+fn oracle_check(
+    what: &str,
+    kind: OutputKind,
+    source_facts: &Facts,
+    output: &Output,
+    tools: &Tools,
+) -> Result<(), String> {
+    let dir = scratch(&what.replace(['/', ' ', '>'], "_"));
+    let entry = write_output(&dir, kind, output);
+    match (output, kind.format) {
+        (Output::Manifest { text, segments }, OutputFormat::Smooth) => {
+            streams_agree(what, &dir, &smooth_streams(text, segments)?, source_facts)?;
+        }
+        (Output::Manifest { segments, .. }, OutputFormat::Dash) if !tools.dash_demuxer => {
+            streams_agree(what, &dir, &dash_streams(segments)?, source_facts)?;
+        }
+        _ => expect_facts(what, source_facts, &facts(&ffprobe(&entry)?))?,
+    }
+    if tools.msv
+        && matches!(
+            kind.format,
+            OutputFormat::Hls | OutputFormat::TsHls | OutputFormat::LlHls
+        )
+    {
+        let json = test_fixtures::process::msv::MsvRun::new(&dir, "out.m3u8")
+            .timeout(std::time::Duration::from_secs(60))
+            .deadline(std::time::Duration::from_secs(120))
+            .run();
+        let errors: Vec<_> = test_fixtures::process::msv::findings(&json)
+            .into_iter()
+            .filter(|(_, level, comment)| *level <= 1 && comment != MSV_RENDITION_REPORT_COMMENT)
+            .collect();
+        if !errors.is_empty() {
+            return Err(format!("{what}: mediastreamvalidator: {errors:?}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cli_matrix_outside_tools_agree() {
+    if !test_fixtures::process::tool_available("ffprobe", "-version") {
+        assert!(!require_tools(), "REQUIRE_FFPROBE=1 but ffprobe is missing");
+        eprintln!("SKIP cli_matrix_outside_tools_agree: ffprobe is not installed");
+        return;
+    }
+    let tools = Tools {
+        dash_demuxer: ffprobe_has_demuxer("dash"),
+        msv: test_fixtures::process::msv::available(),
+    };
+    if !tools.msv {
+        eprintln!(
+            "NOTE cli_matrix: mediastreamvalidator is not installed (macOS-only), so the HLS validator check is not run"
+        );
+    }
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    for row in ROWS {
+        let input = read(row.fixture);
+        let source_path = scratch("inputs").join(row.fixture.replace('/', "_"));
+        std::fs::write(&source_path, &input).expect("write input");
+        let source_facts = match ffprobe(&source_path) {
+            Ok(probe) => facts(&probe),
+            Err(why) => {
+                failures.push(format!("{}: {why}", row.fixture));
+                continue;
+            }
+        };
+        for kind in OUTPUTS {
+            let cell = expected_cell(row, kind);
+            if matches!(cell, Cell::Refused(_)) {
+                continue;
+            }
+            let what = format!("{} -> {}", row.fixture, kind.name);
+            let found = run_bytes(&input, &opts(kind))
+                .map_err(|error| format!("{what}: refused: {error}"))
+                .and_then(|output| {
+                    verify(row, kind, &input, &output)
+                        .map_err(|why| format!("{what}: read-back disagrees: {why}"))?;
+                    oracle_check(&what, kind, &source_facts, &output, &tools)
+                });
+            checked += 1;
+            match (cell, found) {
+                (Cell::Ok, Err(why)) => failures.push(why),
+                (Cell::Defect(issue, why), Ok(())) => failures.push(format!(
+                    "{what}: marked a known defect (#{issue}: {why}) but every check now passes; \
+                     remove the mark"
+                )),
+                _ => {}
+            }
+        }
+    }
+    assert!(checked > 0, "no cell was checked");
+    assert!(
+        failures.is_empty(),
+        "{} of {checked} outside-tool checks disagreed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn cli_matrix_stdout_carries_mkv_and_flv_and_refuses_manifests() {
+    let input = read("ts/h264-aac.ts");
+    let dir = scratch("stdout");
+    let source = dir.join("in.ts");
+    std::fs::write(&source, &input).expect("write input");
+    let binary = env!("CARGO_BIN_EXE_transmux");
+    let source_media = collect::media_from_ts(&input).expect("demux the input");
+    for (format, magic) in [("mkv", &[0x1A, 0x45, 0xDF, 0xA3][..]), ("flv", b"FLV")] {
+        let output = Command::new(binary)
+            .arg(&source)
+            .args(["-o", "-", "-f", format])
+            .output()
+            .expect("spawn transmux");
+        assert!(
+            output.status.success(),
+            "{format} to stdout failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            output.stdout.starts_with(magic),
+            "{format} to stdout opens with its magic"
+        );
+        let media = if format == "mkv" {
+            collect::media_from_matroska(&output.stdout, CollectMode::Seekable)
+                .expect("read the stdout Matroska")
+        } else {
+            collect::media_from_flv(&output.stdout).expect("read the stdout FLV")
+        };
+        assert_eq!(
+            media.tracks.iter().filter(is_av).count(),
+            source_media.tracks.iter().filter(is_av).count(),
+            "{format} to stdout keeps every track"
+        );
+    }
+    for format in ["smooth", "ll-hls"] {
+        let output = Command::new(binary)
+            .arg(&source)
+            .args(["-o", "-", "-f", format])
+            .output()
+            .expect("spawn transmux");
+        assert!(!output.status.success(), "{format} manifest to stdout");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("needs a file output path"),
+            "{format} names the typed refusal: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn cli_matrix_formats_are_chosen_by_extension_or_flag() {
+    let input = read("ts/h264-aac.ts");
+    let dir = scratch("extension");
+    let source = dir.join("in.ts");
+    std::fs::write(&source, &input).expect("write input");
+    let binary = env!("CARGO_BIN_EXE_transmux");
+    for (name, magic) in [
+        ("out.mkv", &[0x1A, 0x45, 0xDF, 0xA3][..]),
+        ("out.flv", b"FLV"),
+    ] {
+        let path = dir.join(name);
+        let status = Command::new(binary)
+            .arg(&source)
+            .arg("-o")
+            .arg(&path)
+            .status()
+            .expect("spawn transmux");
+        assert!(status.success(), "{name} by extension");
+        assert!(std::fs::read(&path).expect("output").starts_with(magic));
+    }
+    let manifest = dir.join("out.ismc");
+    let status = Command::new(binary)
+        .arg(&source)
+        .arg("-o")
+        .arg(&manifest)
+        .status()
+        .expect("spawn transmux");
+    assert!(status.success(), "out.ismc by extension");
+    assert!(
+        std::fs::read_to_string(&manifest)
+            .expect("manifest")
+            .contains("SmoothStreamingMedia")
+    );
+    let playlist = dir.join("ll.m3u8");
+    let status = Command::new(binary)
+        .arg(&source)
+        .arg("-o")
+        .arg(&playlist)
+        .args(["-f", "ll-hls", "--segment-duration", "1"])
+        .status()
+        .expect("spawn transmux");
+    assert!(status.success(), "ll-hls by flag");
+    assert!(
+        std::fs::read_to_string(&playlist)
+            .expect("playlist")
+            .contains("#EXT-X-PART:")
+    );
+}

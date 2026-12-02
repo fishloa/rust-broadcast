@@ -19,7 +19,7 @@ change a crate's coverage, update its row here in the same PR.
 
 | Status | Meaning |
 |---|---|
-| **Full** | Every syntax structure in the cited scope parses and serializes, typed, with round-trip tests. |
+| **Full** | Every syntax structure in the cited scope parses and serializes, typed, with round-trip tests. This states coverage, not depth of proof: whether real captures or an outside tool back it is in the crate README. |
 | **Partial** | Some of the standard's structures are implemented; the Notes column says which. |
 | **Typed-opaque** | The framing is typed, but a payload the standard defines is kept as bytes on purpose (for example an encrypted or codec payload). |
 | **Label-only** | Only identifiers (tags, type codes, names) are known; there is no parser for the structure. |
@@ -108,7 +108,7 @@ paths; every one of them is private-only now.
 | SMPTE ST 291-1 | Ancillary data packet and space formatting | 2011 | `st291` | Full (packet) | `private/specs-verified/smpte/st291/anc_packet_291.md` | |
 | SMPTE ST 2038 | ANC data in MPEG-2 TS | 2021 | `st291` (`ts`) | Full | `private/specs-verified/smpte/st291/st_2038.md` | |
 | SMPTE ST 2110-40 / RFC 8331 | ANC data over RTP | ST 2110-40:2023 / RFC 8331 (2018) | `st291` (`rtp`) | Full | `private/specs-verified/smpte/st291/anc_rtp_8331.md` | |
-| SMPTE ST 2110-10 / -20 / -21 / -30 | Professional media over IP | 2022 | — | Not implemented | `st2110/docs/` | Docs-only directory. |
+| SMPTE ST 2110-10 / -20 / -21 / -30 | Professional media over IP | 2022 | — | Not implemented | — | No transcription is held. |
 | SMPTE ST 2110-31 | AES3 transparent transport | 2022 | — | Reference | — | Context for `st337` over RTP. |
 | SMPTE ST 12-1 | Time and control code (LTC) | 2014 §9 | `st12-1` | Full (codeword) | `private/specs-verified/smpte/st12-1/st12-1.md` | ST 12-2 / 12-3 vendored for context only. |
 | SMPTE ST 337 | Non-PCM audio and data in AES3 | 2015 | `st337` | Full (burst framing; payload opaque) | `private/specs-verified/smpte/st337/st337.md` | |
@@ -157,7 +157,7 @@ paths; every one of them is private-only now.
 | Adobe FLV | Flash Video file format | v10.1 Annex E | `transmux`, `container-probe` | Partial | `private/specs-verified/mpeg/transmux/codec/flv.md` | |
 | Microsoft MS-SSTR | Smooth Streaming protocol | revision 11.0 (19 Nov 2024) per the vendored copy's revision summary | `transmux`, `multimux` | Partial | `private/specs-verified/mpeg/transmux/smooth/ms-sstr.md` | Manifest and fragments; PlayReady header via `private/specs-verified/mpeg/transmux/drm/public-notes/pssh.md`. |
 | DASH-IF IOP Part 10 | Events and timed metadata | V5.0.0 (2023-01) | `isobmff` | Reference | `private/specs-verified/mpeg/mp4-emsg/emsg.md` | |
-| DASH-IF CPIX | Content protection information exchange | 2.3 | — | Not implemented | `cpix/docs/` | Docs-only directory. |
+| DASH-IF CPIX | Content protection information exchange | 2.3 | — | Not implemented | — | No transcription is held. |
 | Apple HLS SAMPLE-AES | MPEG-2 stream encryption for HLS | version unverified | `transmux`, `broadcast-hls` | Partial | `private/specs-verified/mpeg/transmux/drm/hls-sample-aes.md` | |
 | AOMedia AV1-ISOBMFF, VP Codec ISO Media File Format Binding (VP8, VP9), Opus/FLAC-in-ISOBMFF | Codec bindings in ISOBMFF | as published (free) | `transmux` | Partial | `private/specs-verified/mpeg/transmux/codec/` | Sample entries and config records only. |
 

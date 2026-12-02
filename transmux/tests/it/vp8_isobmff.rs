@@ -190,7 +190,10 @@ fn carriages_without_a_vp8_mapping_refuse_with_a_typed_error() {
     assert!(crate::mux_bytes::mux_result(&mut flv, &video_only).is_err());
     let smooth = crate::packagers::smooth(&transmux::SmoothPackager, &video_only);
     assert!(
-        matches!(smooth, Err(transmux::Error::InvalidInput(_))),
+        matches!(
+            smooth,
+            Err(transmux::Error::UnsupportedSmoothCodec { codec: "VP8", .. })
+        ),
         "{smooth:?}"
     );
 }

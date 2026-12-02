@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/multimux.svg)](https://crates.io/crates/multimux)
 [![docs.rs](https://img.shields.io/docsrs/multimux)](https://docs.rs/multimux)
 
-Multi-input, multi-output just-in-time repackaging origin. It pulls or receives live media over any of eleven ingest transports and serves each stream as any combination of low-latency delivery protocols, from one in-process tokio + axum HTTP origin. Library crate; the `multimux` binary is `multimux-cli`.
+Multi-input, multi-output just-in-time repackaging origin. It pulls or receives live media over any of eleven network ingest transports (RTSP, RTP, TS over UDP, TS over HTTP, HLS pull, DASH pull, Smooth pull, RTMP, WHIP, DASH-IF ingest, SRT), a file, or a `Custom` plug-in, and serves each stream as any combination of low-latency delivery protocols, from one in-process tokio + axum HTTP origin. Library crate; the `multimux` binary is `multimux-cli`.
 
 ```text
   RTSP   ─┐                                          ┌─▶  LL-HLS   (media.m3u8 + parts, fMP4)
@@ -38,7 +38,7 @@ Multi-input, multi-output just-in-time repackaging origin. It pulls or receives 
 
 | Standard | Edition | Scope here | Status | Notes |
 |---|---|---|---|---|
-| IETF HLS 2nd edition `draft-pantos-hls-rfc8216bis` | `-22`, 1 May 2026 (vendored) | LL-HLS output: parts, preload hint, blocking reload (§6.2.5.2), server control; HLS pull input (incl. `METHOD=AES-128` segment decryption; other methods fail with a typed error) | Partial | No delta updates or rendition reports on output (see `hls-runtime`) |
+| IETF HLS 2nd edition `draft-pantos-hls-rfc8216bis` | `-22`, 1 May 2026 (vendored) | LL-HLS output: parts, preload hint, blocking reload (§6.2.5.2), server control; HLS pull input (incl. `METHOD=AES-128` segment decryption; other methods fail with a typed error) | Partial | Playlist Delta Updates (`_HLS_skip=YES`, proved by `origin_hls_skip::hls_skip_yes_returns_ext_x_skip`) and `EXT-X-RENDITION-REPORT` for the split-audio and I-frame playlists (`split_audio::split_audio_each_playlist_carries_rendition_reports`, `origin_iframe::iframe_rendition_report_uses_configured_playlist_name`) are served; see `hls-runtime` |
 | IETF RFC 8216 HLS | RFC 8216 (vendored) | Classic TS-segment HLS output (`ts_hls`), catch-up playlists | Full for the served shape | |
 | ISO/IEC 23009-1 MPEG-DASH, ETSI TS 103 285 | 23009-1 not vendored (edition unverified); TS 103 285 v1.4.1 vendored | `dash` and `ll_dash` output (live MPD, `availabilityStartTime`, `SegmentTemplate`), DASH pull incl. `SegmentTimeline` | Partial | Chunked-transfer LL-DASH |
 | Microsoft MS-SSTR Smooth Streaming | Vendored | Smooth output and pull | Partial | H.264 and AAC only |
