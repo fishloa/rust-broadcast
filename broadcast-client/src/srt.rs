@@ -143,7 +143,7 @@ pub struct SrtCallerConfig {
     pub arq: srt_runtime::arq::ArqBounds,
     /// The socket options for the datagram socket the host opens
     /// ([`crate::Action::UdpConnect`] carries them): `SO_RCVBUF` and the
-    /// reuse flags. Required: [`UdpOptions::new`] is the explicit "leave every
+    /// reuse flags. Required: [`UdpOptions::new`](broadcast_net::net::UdpOptions::new) is the explicit "leave every
     /// option at the system's value". A receive buffer smaller than the
     /// longest burst the host can be late reading drops datagrams in the
     /// kernel before the session sees them.
