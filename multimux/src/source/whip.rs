@@ -226,6 +226,7 @@ struct WhipInfra {
     accept_rx: Arc<Mutex<mpsc::Receiver<AdmittedWhip>>>,
     /// The live session resources (`/whip/session/<id>`), shared with the
     /// signalling handlers.
+    #[cfg(feature = "test-hooks")]
     resources: Arc<ResourceTable<WhipSession>>,
     /// Remote candidates a `PATCH` trickled in that the read loop has handed
     /// to a session's transport (test observable).
@@ -410,6 +411,7 @@ impl WhipRoute {
                 });
                 Ok::<Arc<WhipInfra>, MultimuxError>(Arc::new(WhipInfra {
                     accept_rx: Arc::new(Mutex::new(rx)),
+                    #[cfg(feature = "test-hooks")]
                     resources,
                     trickled_candidates: Arc::new(AtomicU64::new(0)),
                     ice_restarts: Arc::new(AtomicU64::new(0)),
@@ -433,11 +435,13 @@ impl WhipRoute {
 
 /// Test handle over a running `WhipRoute`: the live session count and the
 /// transport-timer fire counter, for bounded condition waits.
+#[cfg(feature = "test-hooks")]
 #[doc(hidden)]
 pub struct WhipRouteShared {
     infra: Arc<WhipInfra>,
 }
 
+#[cfg(feature = "test-hooks")]
 impl WhipRouteShared {
     /// The live admitted-session count: every slot `handle_whip_connection`
     /// reserved (issue r07-C11) that has not yet been released — which is a

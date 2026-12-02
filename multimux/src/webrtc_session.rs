@@ -306,6 +306,7 @@ impl<M> ResourceTable<M> {
 
     /// Number of live resources (observable through the `#[doc(hidden)]`
     /// test handles).
+    #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) fn len(&self) -> usize {
         self.map.lock().len()
     }
