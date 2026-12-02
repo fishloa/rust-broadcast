@@ -19,7 +19,7 @@ const NANOS_PER_SEC: u128 = 1_000_000_000;
 
 fn ticks_nanos(ticks: u64, timescale: u32) -> u128 {
     let ts = u128::from(timescale);
-    (u128::from(ticks) * NANOS_PER_SEC + ts / 2) / ts
+    ((u128::from(ticks) * NANOS_PER_SEC + ts / 2) / ts).min(u128::from(u64::MAX))
 }
 
 fn run_ids<'a>(script: &'a Script, ids: &[u32]) -> Vec<&'a Sent> {
@@ -47,7 +47,8 @@ fuzz_target!(|data: &[u8]| {
     let mut tainted = false;
     let mut fed: BTreeSet<u32> = BTreeSet::new();
     let mut next_id = 0u32;
-    let mut out: Vec<LlHlsStageOutput> = Vec::new();
+    let mut out: Vec<(LlHlsStageOutput, bool)> = Vec::new();
+    let mut reset_pending = false;
     for op in &script.ops {
         let result = match op {
             Op::Sample { track, sample } => {
@@ -91,21 +92,28 @@ fuzz_target!(|data: &[u8]| {
             tainted = true;
         }
         while let Some(item) = stage.poll() {
-            out.push(item);
+            out.push((item, std::mem::take(&mut reset_pending)));
         }
+        reset_pending |= matches!(op, Op::Discontinuity(_));
     }
     if stage.finish().is_err() {
         tainted = true;
     }
     while let Some(item) = stage.poll() {
-        out.push(item);
+        out.push((item, std::mem::take(&mut reset_pending)));
     }
 
+    let mut part_dts: Option<i64> = None;
+    let mut segment_dts: Option<i64> = None;
     let mut expected_segment = 1u32;
     let mut parts: Vec<(Vec<u32>, Duration, bool, bool)> = Vec::new();
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
-    for item in &out {
+    for (item, reset) in &out {
+        if *reset {
+            part_dts = None;
+            segment_dts = None;
+        }
         match item {
             LlHlsStageOutput::Part(part) => {
                 assert_eq!(part.segment_seq, expected_segment, "part names the wrong segment");
@@ -114,19 +122,18 @@ fuzz_target!(|data: &[u8]| {
                 assert!(!ids.is_empty(), "an empty part");
                 let anchor_samples: Vec<&Sent> =
                     run_ids(&script, &ids).into_iter().filter(|s| s.track == anchor).collect();
+                if !tainted {
+                    assert_eq!(
+                        part.duration.as_nanos(),
+                        ticks_nanos(segmenter_script::model_ticks(&anchor_samples, part_dts), anchor_scale),
+                        "part states a span other than its anchor samples' clock"
+                    );
+                }
+                part_dts = anchor_samples.last().map_or(part_dts, |s| Some(s.dts));
                 let has_sync = anchor_samples.iter().any(|s| s.sync);
                 assert_eq!(part.independent, has_sync, "INDEPENDENT disagrees with the anchor's sync samples");
                 if script.clean && !tainted && !anchor_samples.is_empty() {
-                    let mut pts: Vec<(i64, u32)> = anchor_samples
-                        .iter()
-                        .map(|s| (s.pts, s.duration.unwrap_or(0)))
-                        .collect();
-                    pts.sort_unstable();
-                    let contiguous = pts
-                        .windows(2)
-                        .all(|w| i128::from(w[0].0) + i128::from(w[0].1) == i128::from(w[1].0));
-                    if contiguous {
-                        let span: u64 = pts.iter().map(|p| u64::from(p.1)).sum();
+                    if let Some(span) = segmenter_script::presented_span(&anchor_samples) {
                         assert_eq!(
                             part.duration.as_nanos(),
                             ticks_nanos(span, anchor_scale),
@@ -161,11 +168,23 @@ fuzz_target!(|data: &[u8]| {
                     part_ids.iter().all(|id| sorted_seg.binary_search(id).is_ok()),
                     "a part holds a sample its segment does not"
                 );
+                if !tainted {
+                    let anchored: Vec<&Sent> = run_ids(&script, &seg_ids)
+                        .into_iter()
+                        .filter(|s| s.track == anchor)
+                        .collect();
+                    assert_eq!(
+                        segment.duration.as_nanos(),
+                        ticks_nanos(segmenter_script::model_ticks(&anchored, segment_dts), anchor_scale),
+                        "segment states a span other than its anchor samples' clock"
+                    );
+                    segment_dts = anchored.last().map_or(segment_dts, |s| Some(s.dts));
+                }
                 let sum: u128 = parts.iter().map(|p| p.1.as_nanos()).sum();
                 let whole = segment.duration.as_nanos();
                 let tolerance = parts.len() as u128;
                 assert!(
-                    sum.abs_diff(whole) <= tolerance,
+                    whole >= u128::from(u64::MAX) || sum.abs_diff(whole) <= tolerance,
                     "parts sum to {sum} ns, segment states {whole} ns over {} parts",
                     parts.len()
                 );

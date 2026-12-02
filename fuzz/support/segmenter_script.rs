@@ -100,7 +100,6 @@ pub struct Sent {
 pub struct Script {
     pub specs: Vec<TrackSpec>,
     pub video_index: Option<usize>,
-    pub reorder: bool,
     pub ops: Vec<Op>,
     pub sent: BTreeMap<u32, Sent>,
     pub clean: bool,
@@ -271,7 +270,7 @@ impl Script {
                 }
             }
         }
-        Some(Self { specs, video_index, reorder, clean, ops, sent, limits, flags })
+        Some(Self { specs, video_index, clean, ops, sent, limits, flags })
     }
 
     pub fn ids_in_mdat(&self, bytes: &[u8]) -> Vec<u32> {
@@ -295,4 +294,26 @@ impl Script {
         assert_eq!(at, bytes.len());
         ids
     }
+}
+
+pub fn model_ticks(samples: &[&Sent], mut previous_dts: Option<i64>) -> u64 {
+    let mut total = 0u64;
+    for s in samples {
+        total = total.saturating_add(match s.duration {
+            Some(d) if d > 0 => u64::from(d),
+            _ => previous_dts.map_or(0, |p| s.dts.saturating_sub(p).max(0) as u64),
+        });
+        previous_dts = Some(s.dts);
+    }
+    total
+}
+
+pub fn presented_span(samples: &[&Sent]) -> Option<u64> {
+    let mut run: Vec<(i64, u32)> =
+        samples.iter().map(|s| (s.pts, s.duration.unwrap_or(0))).collect();
+    run.sort_unstable();
+    let contiguous = run
+        .windows(2)
+        .all(|w| i128::from(w[0].0) + i128::from(w[0].1) == i128::from(w[1].0));
+    contiguous.then(|| run.iter().map(|p| u64::from(p.1)).sum())
 }

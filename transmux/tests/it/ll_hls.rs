@@ -2393,9 +2393,15 @@ fn a_part_carries_the_span_a_duration_less_sample_adds_after_a_flush() {
     .unwrap();
     let sample = |dts: i64| Sample::new(vec![0u8; 8], Some(dts), Some(dts), None, true).unwrap();
     for input in [
-        MuxInput::Sample { track, sample: sample(0) },
+        MuxInput::Sample {
+            track,
+            sample: sample(0),
+        },
         MuxInput::Flush,
-        MuxInput::Sample { track, sample: sample(3000) },
+        MuxInput::Sample {
+            track,
+            sample: sample(3000),
+        },
         MuxInput::Flush,
     ] {
         seg.feed(input, Instant::ZERO).unwrap();
@@ -2411,7 +2417,10 @@ fn a_part_carries_the_span_a_duration_less_sample_adds_after_a_flush() {
     }
     assert_eq!(segments.len(), 2);
     assert_eq!(segments[1].duration, Duration::from_nanos(33_333_333));
-    assert_eq!(segments[1].part_count, 1, "the second segment states a span and has a part");
+    assert_eq!(
+        segments[1].part_count, 1,
+        "the second segment states a span and has a part"
+    );
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].duration, segments[1].duration);
 }

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SmoothSegmenter` and `SmoothPackager::package_track_fragment` stated the coded sample bytes as `SegmentSummary::bytes`, which is the size of the segment's bytes (a 22-byte payload in a 190-byte fragment); it is now the fragment's size, and `TrackPart::bytes` keeps the coded bytes (#4660).
 - `LlHlsSegmenter` after a segment boundary (a `Flush`, `finish` or a keyframe cut): the part cutter's clock still stood at the sample before the previous segment's last drained part, so a duration-less sample's span after the boundary counted in the segment's stated duration but not in its parts, and a segment could state a span with no part and a sample in none. The part clock now resumes from the segment clock at the boundary (#4660).
 - With `IvGen::Constant` and the default `ConstantIvSenc::Emit` the encryptor wrote `tenc` with a `default_constant_IV` beside `default_Per_Sample_IV_Size` 16, which GPAC reports as extra bytes; the constant IV now rides only in the `senc` entries there.
 

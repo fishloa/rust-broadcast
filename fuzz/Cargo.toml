@@ -877,3 +877,9 @@ name = "transmux_ll_hls_segmenter"
 path = "fuzz_targets/transmux_ll_hls_segmenter.rs"
 test = false
 doc  = false
+
+[[bin]]
+name = "transmux_segmenters"
+path = "fuzz_targets/transmux_segmenters.rs"
+test = false
+doc  = false
