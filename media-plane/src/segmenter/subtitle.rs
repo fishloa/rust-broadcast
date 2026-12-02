@@ -639,7 +639,7 @@ mod tests {
     fn is_subtitle_classifies_only_the_two_subtitle_page_types() {
         assert_eq!(
             is_subtitle(&TeletextEntry {
-                language_code: dvb_si::text::LangCode(*b"eng"),
+                language_code: dvb_si::text::LangCode::new(*b"eng"),
                 teletext_type: TeletextType::SubtitlePage,
                 magazine_number: 8,
                 page_number: 0x88,
@@ -648,7 +648,7 @@ mod tests {
         );
         assert_eq!(
             is_subtitle(&TeletextEntry {
-                language_code: dvb_si::text::LangCode(*b"eng"),
+                language_code: dvb_si::text::LangCode::new(*b"eng"),
                 teletext_type: TeletextType::HearingImpairedSubtitlePage,
                 magazine_number: 8,
                 page_number: 0x89,
@@ -663,7 +663,7 @@ mod tests {
         ] {
             assert_eq!(
                 is_subtitle(&TeletextEntry {
-                    language_code: dvb_si::text::LangCode(*b"eng"),
+                    language_code: dvb_si::text::LangCode::new(*b"eng"),
                     teletext_type: non_subtitle,
                     magazine_number: 8,
                     page_number: 0x88,

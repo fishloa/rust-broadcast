@@ -66,7 +66,7 @@ impl<'a> Parse<'a> for ComponentDescriptor<'a> {
         let mut language_bytes = [0u8; LANG_CODE_LEN];
         language_bytes
             .copy_from_slice(&body[LANGUAGE_CODE_OFFSET..LANGUAGE_CODE_OFFSET + LANG_CODE_LEN]);
-        let language_code = LangCode(language_bytes);
+        let language_code = LangCode::new(language_bytes);
         let text = DvbText::new(&body[PRE_TEXT_LEN..]);
         Ok(Self {
             stream_content_ext,
@@ -105,7 +105,7 @@ impl Serialize for ComponentDescriptor<'_> {
         buf[HEADER_LEN + 1] = self.component_type;
         buf[HEADER_LEN + COMPONENT_TAG_OFFSET] = self.component_tag;
         buf[HEADER_LEN + LANGUAGE_CODE_OFFSET..HEADER_LEN + PRE_TEXT_LEN]
-            .copy_from_slice(&self.language_code.0);
+            .copy_from_slice(&self.language_code.get());
         buf[HEADER_LEN + PRE_TEXT_LEN..len].copy_from_slice(self.text.raw());
         Ok(len)
     }
@@ -129,7 +129,7 @@ mod tests {
         assert_eq!(d.stream_content, 2);
         assert_eq!(d.component_type, 0x01);
         assert_eq!(d.component_tag, 0x42);
-        assert_eq!(d.language_code, LangCode(*b"eng"));
+        assert_eq!(d.language_code, LangCode::new(*b"eng"));
         assert_eq!(d.text.raw(), b"STEREO");
     }
 
@@ -210,7 +210,7 @@ mod tests {
             stream_content: 0x03,
             component_type: 0x10,
             component_tag: 0x05,
-            language_code: LangCode(*b"fra"),
+            language_code: LangCode::new(*b"fra"),
             text: DvbText::new(b"Sous-titres"),
         };
         let mut buf = vec![0u8; d.serialized_len()];

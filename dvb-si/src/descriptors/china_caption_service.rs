@@ -219,7 +219,7 @@ impl<'a> Parse<'a> for ChinaCaptionServiceDescriptor {
             body[COUNT_BYTE_LEN..COUNT_BYTE_LEN + n * SERVICE_LEN].chunks_exact(SERVICE_LEN)
         {
             services.push(ChinaCaptionService {
-                language: LangCode({
+                language: LangCode::new({
                     let mut code = [0u8; LANG_CODE_LEN];
                     code.copy_from_slice(&chunk[..LANG_CODE_LEN]);
                     code
@@ -278,7 +278,7 @@ impl Serialize for ChinaCaptionServiceDescriptor {
             )? as u8;
             let rb = s.reserved_b.get() as u8;
             let cs = fit_bits(u64::from(s.char_set.to_u8()), CHAR_SET_BITS, "char_set")? as u8;
-            buf[i..i + LANG_CODE_LEN].copy_from_slice(&s.language.0);
+            buf[i..i + LANG_CODE_LEN].copy_from_slice(&s.language.get());
             buf[i + RESERVED_A_OFFSET] = (ra << RESERVED_A_SHIFT) | num;
             buf[i + RESERVED_B_OFFSET] =
                 (rb << RESERVED_B_SHIFT) | (u8::from(s.wide_aspect_ratio) << RESERVED_A_SHIFT) | cs;
@@ -321,7 +321,7 @@ mod tests {
         let d = round_trip(&bytes);
         assert_eq!(d.services.len(), 1);
         let s = d.services[0];
-        assert_eq!(s.language, LangCode(*b"chi"));
+        assert_eq!(s.language, LangCode::new(*b"chi"));
         assert_eq!(s.caption_service_number, 1);
         assert!(s.wide_aspect_ratio);
         assert_eq!(s.char_set, ChinaCaptionCharSet::Gb18030);
@@ -380,15 +380,19 @@ mod tests {
 
     #[test]
     fn serialize_rejects_overwide_fields() {
-        let svc =
-            ChinaCaptionService::new(LangCode(*b"chi"), 64, false, ChinaCaptionCharSet::Gb2312);
+        let svc = ChinaCaptionService::new(
+            LangCode::new(*b"chi"),
+            64,
+            false,
+            ChinaCaptionCharSet::Gb2312,
+        );
         let d = ChinaCaptionServiceDescriptor::new(vec![svc], Pid::from_const(0x100));
         assert!(matches!(
             &(d.serialize_into(&mut [0u8; 16])),
             Err(crate::error::Error::FieldOverflow(_))
         ));
         let svc = ChinaCaptionService::new(
-            LangCode(*b"chi"),
+            LangCode::new(*b"chi"),
             1,
             false,
             ChinaCaptionCharSet::Reserved(0x7F),
@@ -420,7 +424,7 @@ mod tests {
     fn built_defaults_are_all_ones() {
         let d = ChinaCaptionServiceDescriptor::new(
             vec![ChinaCaptionService::new(
-                LangCode(*b"chi"),
+                LangCode::new(*b"chi"),
                 1,
                 true,
                 ChinaCaptionCharSet::Gb18030,
@@ -441,7 +445,12 @@ mod tests {
     fn serialize_accepts_the_maximum_service_count() {
         let services = (1..=31u8)
             .map(|n| {
-                ChinaCaptionService::new(LangCode(*b"chi"), n, true, ChinaCaptionCharSet::Gb2312)
+                ChinaCaptionService::new(
+                    LangCode::new(*b"chi"),
+                    n,
+                    true,
+                    ChinaCaptionCharSet::Gb2312,
+                )
             })
             .collect::<Vec<_>>();
         let d = ChinaCaptionServiceDescriptor::new(services, Pid::from_const(0x100));

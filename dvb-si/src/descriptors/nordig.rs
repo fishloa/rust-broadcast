@@ -291,7 +291,7 @@ impl<'a> Parse<'a> for NordigLogicalChannelV2 {
             )?;
             let channel_list_name = body[name_start..name_end].to_vec();
             let cc_start = name_end;
-            let country_code = LangCode(
+            let country_code = LangCode::new(
                 body[cc_start..cc_start + COUNTRY_CODE_LEN]
                     .try_into()
                     .unwrap_or_default(),
@@ -364,7 +364,7 @@ impl Serialize for NordigLogicalChannelV2 {
             offset += CHANNEL_LIST_NAME_START;
             buf[offset..offset + cl.channel_list_name.len()].copy_from_slice(&cl.channel_list_name);
             offset += cl.channel_list_name.len();
-            buf[offset..offset + COUNTRY_CODE_LEN].copy_from_slice(&cl.country_code.0);
+            buf[offset..offset + COUNTRY_CODE_LEN].copy_from_slice(&cl.country_code.get());
             offset += COUNTRY_CODE_LEN;
             let desc_len = V2_SERVICE_ENTRY_LEN * cl.services.len();
             buf[offset] = broadcast_core::len::fit_u8(desc_len, "channel_list_descriptor_length")?;
@@ -569,7 +569,7 @@ mod tests {
         let cl = &d.channel_lists[0];
         assert_eq!(cl.channel_list_id, 0x01);
         assert_eq!(cl.channel_list_name, name);
-        assert_eq!(cl.country_code, LangCode(*b"GBR"));
+        assert_eq!(cl.country_code, LangCode::new(*b"GBR"));
         assert_eq!(cl.services.len(), 1);
         assert_eq!(cl.services[0].service_id, 1);
         assert!(cl.services[0].visible_service_flag);
@@ -603,7 +603,7 @@ mod tests {
         let cl1 = &d.channel_lists[0];
         assert_eq!(cl1.channel_list_id, 1);
         assert_eq!(cl1.channel_list_name, name1);
-        assert_eq!(cl1.country_code, LangCode(*b"GBR"));
+        assert_eq!(cl1.country_code, LangCode::new(*b"GBR"));
         assert_eq!(cl1.services.len(), 2);
         assert_eq!(cl1.services[0].service_id, 1);
         assert_eq!(cl1.services[0].logical_channel_number, 1);
@@ -613,7 +613,7 @@ mod tests {
         let cl2 = &d.channel_lists[1];
         assert_eq!(cl2.channel_list_id, 2);
         assert_eq!(cl2.channel_list_name, name2);
-        assert_eq!(cl2.country_code, LangCode(*b"DEU"));
+        assert_eq!(cl2.country_code, LangCode::new(*b"DEU"));
         assert_eq!(cl2.services.len(), 1);
         assert_eq!(cl2.services[0].service_id, 3);
         assert_eq!(cl2.services[0].logical_channel_number, 3);
@@ -675,7 +675,7 @@ mod tests {
             channel_lists: vec![NordigLogicalChannelV2ChannelList {
                 channel_list_id: 1,
                 channel_list_name: vec![],
-                country_code: LangCode(*b"GBR"),
+                country_code: LangCode::new(*b"GBR"),
                 services: vec![NordigLogicalChannelV2Service::new(1, true, 0x0400)],
             }],
         };
@@ -709,7 +709,7 @@ mod tests {
             channel_lists: vec![NordigLogicalChannelV2ChannelList {
                 channel_list_id: 1,
                 channel_list_name: b"A".to_vec(),
-                country_code: LangCode(*b"SWE"),
+                country_code: LangCode::new(*b"SWE"),
                 services: vec![NordigLogicalChannelV2Service::new(0x0102, true, 1)],
             }],
         };
@@ -730,7 +730,7 @@ mod tests {
                 NordigLogicalChannelV2ChannelList {
                     channel_list_id: 1,
                     channel_list_name: b"Terrestrial".to_vec(),
-                    country_code: LangCode(*b"GBR"),
+                    country_code: LangCode::new(*b"GBR"),
                     services: vec![
                         NordigLogicalChannelV2Service::new(1, true, 1),
                         NordigLogicalChannelV2Service::new(2, false, 1023),
@@ -739,7 +739,7 @@ mod tests {
                 NordigLogicalChannelV2ChannelList {
                     channel_list_id: 2,
                     channel_list_name: vec![],
-                    country_code: LangCode(*b"DEU"),
+                    country_code: LangCode::new(*b"DEU"),
                     services: vec![NordigLogicalChannelV2Service::new(3, true, 3)],
                 },
             ],
@@ -808,7 +808,7 @@ mod tests {
             channel_lists: vec![NordigLogicalChannelV2ChannelList {
                 channel_list_id: 1,
                 channel_list_name: vec![],
-                country_code: LangCode(*b"SWE"),
+                country_code: LangCode::new(*b"SWE"),
                 services: vec![NordigLogicalChannelV2Service::new(7, true, 0x123)],
             }],
         };

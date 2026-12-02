@@ -44,7 +44,7 @@ fn ser<T: Serialize<Error = dvb_si::error::Error>>(d: &T) -> Result<Vec<u8>, dvb
 #[test]
 fn iso_639_64_entries_is_rejected_not_wrapped() {
     let entry = || LanguageEntry {
-        language_code: LangCode(*b"eng"),
+        language_code: LangCode::new(*b"eng"),
         audio_type: AudioType::Undefined,
     };
     // 64 entries * 4 bytes = 256 > 255: the issue's scenario.

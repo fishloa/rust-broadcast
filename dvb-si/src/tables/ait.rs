@@ -898,7 +898,7 @@ mod tests {
                 assert_eq!(name.entries.len(), 1);
                 assert_eq!(
                     name.entries[0].language_code,
-                    crate::text::LangCode(*b"eng")
+                    crate::text::LangCode::new(*b"eng")
                 );
                 assert_eq!(&*name.entries[0].application_name.decode(), "HbbTV");
             }

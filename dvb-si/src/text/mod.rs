@@ -41,7 +41,7 @@
 //! assert_eq!(DvbText::new(&[0xC2, b'e']).decode(), "é");
 //!
 //! // LangCode is 3 raw bytes (ISO 639-2 / ISO 3166) decoded lossily on demand.
-//! assert_eq!(LangCode(*b"fre").as_str(), "fre");
+//! assert_eq!(LangCode::new(*b"fre").as_str(), "fre");
 //! ```
 
 mod iso8859;
@@ -323,9 +323,21 @@ impl serde::Serialize for DvbText<'_> {
 
 /// ISO 639-2 language code or ISO 3166 country code — 3 raw bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct LangCode(pub [u8; LANG_CODE_LEN]);
+pub struct LangCode([u8; LANG_CODE_LEN]);
 
 impl LangCode {
+    /// The code from its three bytes.
+    #[must_use]
+    pub const fn new(bytes: [u8; LANG_CODE_LEN]) -> Self {
+        Self(bytes)
+    }
+
+    /// The three bytes, by value.
+    #[must_use]
+    pub const fn get(self) -> [u8; LANG_CODE_LEN] {
+        self.0
+    }
+
     /// The code as a string; lossy (U+FFFD) for non-ASCII garbage.
     #[must_use]
     pub fn as_str(&self) -> Cow<'_, str> {
@@ -348,7 +360,7 @@ impl core::fmt::Display for LangCode {
 
 impl core::fmt::Debug for LangCode {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "LangCode({})", self.as_str())
+        write!(f, "LangCode::new({})", self.as_str())
     }
 }
 
@@ -1113,8 +1125,8 @@ mod tests {
 
     #[test]
     fn lang_code_as_str() {
-        assert_eq!(LangCode(*b"fre").as_str(), "fre");
-        assert_eq!(LangCode([0xFF, b'r', b'e']).as_str(), "\u{FFFD}re"); // lossy, no panic
+        assert_eq!(LangCode::new(*b"fre").as_str(), "fre");
+        assert_eq!(LangCode::new([0xFF, b'r', b'e']).as_str(), "\u{FFFD}re"); // lossy, no panic
     }
 
     #[cfg(feature = "serde")]
@@ -1129,7 +1141,7 @@ mod tests {
     fn lang_code_serializes_as_string() {
         // Serialize-only: LangCode renders as its decoded string. Parsing FROM
         // JSON is deliberately unsupported (re-parse from wire bytes instead).
-        let lc = LangCode(*b"FRA");
+        let lc = LangCode::new(*b"FRA");
         assert_eq!(serde_json::to_string(&lc).unwrap(), "\"FRA\"");
     }
 }

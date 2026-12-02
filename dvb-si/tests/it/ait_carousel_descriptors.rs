@@ -346,7 +346,7 @@ fn carousel_loop_with_every_descriptor_walks_typed_and_round_trips() {
         name: DvbText::new(b"index"),
     };
     let info = InfoDescriptor {
-        language_code: LangCode(*b"eng"),
+        language_code: LangCode::new(*b"eng"),
         text: DvbText::new(b"hello"),
     };
     let link = ModuleLinkDescriptor {
@@ -487,7 +487,7 @@ fn hand_written_spec_byte_vectors() {
     assert_eq!(n.name.raw(), b"index");
     // Table 52 info: 03 len=8 ISO_639 "eng" then "hello"
     let i: InfoDescriptor = rt(&[0x03, 0x08, 0x65, 0x6E, 0x67, 0x68, 0x65, 0x6C, 0x6C, 0x6F]);
-    assert_eq!(i.language_code, LangCode(*b"eng"));
+    assert_eq!(i.language_code, LangCode::new(*b"eng"));
     assert_eq!(i.text.raw(), b"hello");
     // Table 53 module_link: 04 len=3 position=0x01 (intermediate) module_id=0x0102
     let l: ModuleLinkDescriptor = rt(&[0x04, 0x03, 0x01, 0x01, 0x02]);

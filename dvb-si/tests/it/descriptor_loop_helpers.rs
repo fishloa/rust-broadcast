@@ -40,11 +40,11 @@ fn a_truncated_trailing_descriptor_does_not_panic() {
 /// ISO 639 audio/subtitle languages through all three).
 #[test]
 fn lang_code_renders_its_three_bytes() {
-    let lang = LangCode(*b"fra");
+    let lang = LangCode::new(*b"fra");
     assert_eq!(&*lang, b"fra");
     assert_eq!(lang.as_str(), "fra");
     assert_eq!(format!("{lang}"), "fra");
-    assert_eq!(format!("{lang:?}"), "LangCode(fra)");
+    assert_eq!(format!("{lang:?}"), "LangCode::new(fra)");
 }
 
 /// `DvbText`'s Debug is the decoded string, not the raw selector bytes.

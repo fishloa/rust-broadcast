@@ -1404,7 +1404,7 @@ mod tests {
         let frag1 = ExtendedEventDescriptor {
             descriptor_number: 2,
             last_descriptor_number: 3,
-            language_code: LangCode(*b"eng"),
+            language_code: LangCode::new(*b"eng"),
             items: vec![crate::descriptors::extended_event::ExtendedEventItem {
                 description: DvbText::new(b"Director"),
                 value: DvbText::new(b"Alice"),
@@ -1417,7 +1417,7 @@ mod tests {
         let frag2 = ExtendedEventDescriptor {
             descriptor_number: 0,
             last_descriptor_number: 3,
-            language_code: LangCode(*b"eng"),
+            language_code: LangCode::new(*b"eng"),
             items: vec![crate::descriptors::extended_event::ExtendedEventItem {
                 description: DvbText::new(b"Year"),
                 value: DvbText::new(b"2026"),
@@ -1430,7 +1430,7 @@ mod tests {
         let frag3 = ExtendedEventDescriptor {
             descriptor_number: 3,
             last_descriptor_number: 3,
-            language_code: LangCode(*b"eng"),
+            language_code: LangCode::new(*b"eng"),
             items: vec![],
             text: DvbText::new(b"jumps."),
         };
@@ -1441,7 +1441,7 @@ mod tests {
         let frag4 = ExtendedEventDescriptor {
             descriptor_number: 1,
             last_descriptor_number: 3,
-            language_code: LangCode(*b"eng"),
+            language_code: LangCode::new(*b"eng"),
             items: vec![crate::descriptors::extended_event::ExtendedEventItem {
                 description: DvbText::new(b"Genre"),
                 value: DvbText::new(b"Thriller"),
@@ -1460,7 +1460,7 @@ mod tests {
         let groups = extract_extended(&descriptors);
         assert_eq!(groups.len(), 1, "single language collapses to one group");
         let group = &groups[0];
-        assert_eq!(group.language_code, LangCode(*b"eng"));
+        assert_eq!(group.language_code, LangCode::new(*b"eng"));
         let (text, items) = (Some(group.text.as_str()), group.items.as_slice());
 
         // Text concatenated in descriptor_number order: 0,1,2,3
@@ -1512,7 +1512,7 @@ mod tests {
             ExtendedEventDescriptor {
                 descriptor_number: dn,
                 last_descriptor_number: last_dn,
-                language_code: LangCode(*lang),
+                language_code: LangCode::new(*lang),
                 items: vec![],
                 text: DvbText::new(text),
             }
@@ -1538,9 +1538,9 @@ mod tests {
 
         let groups = extract_extended(&descriptors);
         assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].language_code, LangCode(*b"fra"));
+        assert_eq!(groups[0].language_code, LangCode::new(*b"fra"));
         assert_eq!(groups[0].text, "Bonjour le monde");
-        assert_eq!(groups[1].language_code, LangCode(*b"eng"));
+        assert_eq!(groups[1].language_code, LangCode::new(*b"eng"));
         assert_eq!(groups[1].text, "Hello world");
     }
 
