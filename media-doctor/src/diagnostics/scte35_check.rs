@@ -28,7 +28,7 @@ use crate::diagnostics::codec_common::pids_with_stream_type;
 use crate::report::{Finding, Location, Severity};
 use crate::{Diagnostic, DiagnosticScan, PmtStreamIndex, Report};
 use mpeg_ts::ts::TsPacket;
-use scte35_splice::{NoCue, SpliceTracker};
+use scte35_splice::{NoCue, SpliceTracker, TrackerLimits};
 
 /// Checks SCTE-35 splice insertion consistency across the stream.
 ///
@@ -41,7 +41,18 @@ use scte35_splice::{NoCue, SpliceTracker};
 /// Balanced out→in pairs with the same splice_event_id produce no findings.
 /// Cancelled events (`splice_event_cancel_indicator == true`) are ignored.
 #[derive(Debug, Clone, Copy)]
-pub struct Scte35Check;
+pub struct Scte35Check {
+    limits: TrackerLimits,
+}
+
+impl Scte35Check {
+    /// A check whose per-PID trackers hold at most
+    /// `limits.max_open_events` open events.
+    #[must_use]
+    pub const fn new(limits: TrackerLimits) -> Self {
+        Self { limits }
+    }
+}
 
 /// Conventional PID SCTE-35 is *commonly* carried on — but never guaranteed:
 /// ANSI/SCTE 35 assigns no fixed PID, the PMT declares the real one with
@@ -65,6 +76,7 @@ impl Diagnostic for Scte35Check {
             scte35_pids.push(SCTE35_PID);
         }
         Box::new(Scte35Scan {
+            limits: self.limits,
             pid_states: BTreeMap::new(),
             scte35_pids,
             index: 0,
@@ -74,6 +86,7 @@ impl Diagnostic for Scte35Check {
 
 /// One streaming pass of [`Scte35Check`].
 struct Scte35Scan {
+    limits: TrackerLimits,
     pid_states: BTreeMap<Pid, SpliceTracker>,
     scte35_pids: Vec<Pid>,
     index: usize,
@@ -101,7 +114,10 @@ impl DiagnosticScan for Scte35Scan {
             None => return,
         };
 
-        let state = self.pid_states.entry(pid).or_default();
+        let state = self
+            .pid_states
+            .entry(pid)
+            .or_insert_with(|| SpliceTracker::new(self.limits));
         let outcome = state.feed(
             payload,
             pkt.header.pusi,
@@ -157,6 +173,12 @@ mod tests {
     use super::*;
     use crate::report::Report;
     use alloc::{vec, vec::Vec};
+
+    fn check() -> Scte35Check {
+        Scte35Check::new(TrackerLimits {
+            max_open_events: 1024,
+        })
+    }
 
     /// Build a TS packet with SCTE-35 sections on the given PID.
     /// PUSI is set in byte 1, payload starts at offset 4.
@@ -225,7 +247,7 @@ mod tests {
             ts.extend_from_slice(&pkt);
         }
         let mut report = Report::with_cap(10_000);
-        Scte35Check.run(&ts, &mut report);
+        check().run(&ts, &mut report);
         assert!(
             report.is_empty(),
             "expected no findings, got {:?}",
@@ -247,7 +269,7 @@ mod tests {
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
         let mut report = Report::with_cap(10_000);
-        Scte35Check.run(&ts, &mut report);
+        check().run(&ts, &mut report);
         assert!(
             report.is_empty(),
             "balanced pair should have no findings, got {:?}",
@@ -268,7 +290,7 @@ mod tests {
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
         let mut report = Report::with_cap(10_000);
-        Scte35Check.run(&ts, &mut report);
+        check().run(&ts, &mut report);
         let unbal: Vec<_> = report
             .findings()
             .iter()
@@ -302,7 +324,7 @@ mod tests {
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
         let mut report = Report::with_cap(10_000);
-        Scte35Check.run(&ts, &mut report);
+        check().run(&ts, &mut report);
         let dup: Vec<_> = report
             .findings()
             .iter()
@@ -332,7 +354,7 @@ mod tests {
         }
         let ts = make_packet(&payload, Pid::from_const(0x01F0), 0);
         let mut report = Report::with_cap(10_000);
-        Scte35Check.run(&ts, &mut report);
+        check().run(&ts, &mut report);
         assert!(
             report
                 .findings()
@@ -357,7 +379,7 @@ mod tests {
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
         let mut report = Report::with_cap(10_000);
-        Scte35Check.run(&ts, &mut report);
+        check().run(&ts, &mut report);
         let malformed: Vec<_> = report
             .findings()
             .iter()
@@ -386,7 +408,7 @@ mod tests {
         let mut ts = packet.clone();
         ts.extend_from_slice(&packet);
         let mut report = Report::with_cap(10_000);
-        Scte35Check.run(&ts, &mut report);
+        check().run(&ts, &mut report);
         assert!(
             report
                 .findings()
@@ -409,7 +431,7 @@ mod tests {
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
         let mut report = Report::with_cap(10_000);
-        Scte35Check.run(&ts, &mut report);
+        check().run(&ts, &mut report);
         assert!(
             report.is_empty(),
             "cancelled event should produce no findings, got {:?}",
@@ -432,7 +454,7 @@ mod tests {
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
         let mut report = Report::with_cap(10_000);
-        Scte35Check.run(&ts, &mut report);
+        check().run(&ts, &mut report);
         assert!(
             report.is_empty(),
             "an auto-return out closes at its own duration and must produce no findings, got {:?}",
@@ -456,7 +478,7 @@ mod tests {
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
         let mut report = Report::with_cap(10_000);
-        Scte35Check.run(&ts, &mut report);
+        check().run(&ts, &mut report);
         assert!(
             report.is_empty(),
             "auto-return out followed by its own return cue must be clean, got {:?}",
@@ -478,7 +500,7 @@ mod tests {
 
         let ts = make_packet(&payload, Pid::from_wire_masked(pid), 0);
         let mut report = Report::with_cap(10_000);
-        Scte35Check.run(&ts, &mut report);
+        check().run(&ts, &mut report);
         let unbal: Vec<_> = report
             .findings()
             .iter()

@@ -877,7 +877,9 @@ mod tests {
         // Feed up to the mis-cut packet's implied end: it extracts there
         // and CRC-fails, putting the pump into hunting.
         let mis_cut_len = 6 + (deflated as usize).div_ceil(8) + 4;
-        let mut pump = T2miPump::raw(RawLimits { hunt_bytes: RAW_HUNT_CAP });
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: RAW_HUNT_CAP,
+        });
         assert!(
             pump.feed_raw(&stream[..mis_cut_len]).next().is_none(),
             "nothing valid may be emitted yet"
@@ -926,7 +928,9 @@ mod tests {
             *b = 0x5A;
         }
 
-        let mut pump = T2miPump::raw(RawLimits { hunt_bytes: RAW_HUNT_CAP });
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: RAW_HUNT_CAP,
+        });
         // Feed the corrupt packet plus the first 5 bytes of the good one.
         let mut first = corrupt.clone();
         first.extend_from_slice(&good[..5]);
@@ -956,7 +960,9 @@ mod tests {
             }
         }
         let started = std::time::Instant::now();
-        let mut pump = T2miPump::raw(RawLimits { hunt_bytes: RAW_HUNT_CAP });
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: RAW_HUNT_CAP,
+        });
         let mut lcg = Lcg(0xCAFE_F00D_1234_5678u64);
         for _ in 0..10_000u32 {
             let len = 1 + (lcg.next_u8() as usize % 256);
@@ -1003,7 +1009,9 @@ mod tests {
 
     #[test]
     fn a_plausible_partial_header_at_the_hunt_tail_straddles() {
-        let mut pump = T2miPump::raw(RawLimits { hunt_bytes: RAW_HUNT_CAP });
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: RAW_HUNT_CAP,
+        });
         assert!(pump.feed_raw(&implausible_corrupt()).next().is_none());
         assert_eq!(pump.stats().raw_resyncs, 0);
 
@@ -1028,7 +1036,9 @@ mod tests {
     fn raw_hunt_buffer_is_trimmed_to_the_cap() {
         // A header-implausible, CRC-invalid 10-byte packet puts the pump into
         // hunting with a buffer that the scan can never resync from.
-        let mut pump = T2miPump::raw(RawLimits { hunt_bytes: RAW_HUNT_CAP });
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: RAW_HUNT_CAP,
+        });
         let mut corrupt = vec![0x42, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF];
         corrupt[9] ^= 0x01;
         assert!(pump.feed_raw(&corrupt).next().is_none());
@@ -1048,7 +1058,9 @@ mod tests {
     #[test]
     fn hunting_still_finds_three_valid_packets_after_cap_sized_garbage() {
         for garbage_len in [RAW_HUNT_CAP - 1, RAW_HUNT_CAP, RAW_HUNT_CAP + 1] {
-            let mut pump = T2miPump::raw(RawLimits { hunt_bytes: RAW_HUNT_CAP });
+            let mut pump = T2miPump::raw(RawLimits {
+                hunt_bytes: RAW_HUNT_CAP,
+            });
             let mut corrupt = vec![0x42, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF];
             corrupt[9] ^= 0x01;
             let _: Vec<_> = pump.feed_raw(&corrupt).collect();
@@ -1084,7 +1096,9 @@ mod tests {
         let first = &t2mi[..split];
         let second = &t2mi[split..];
 
-        let mut pump = T2miPump::raw(RawLimits { hunt_bytes: RAW_HUNT_CAP });
+        let mut pump = T2miPump::raw(RawLimits {
+            hunt_bytes: RAW_HUNT_CAP,
+        });
 
         let ev1: Vec<_> = pump.feed_raw(first).collect();
         assert_eq!(ev1.len(), 0, "no complete packet yet after first chunk");

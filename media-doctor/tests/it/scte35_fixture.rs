@@ -26,6 +26,12 @@ use std::fs;
 
 use media_doctor::{Diagnostic, Report, Scte35Check};
 
+fn scte35_check() -> Scte35Check {
+    Scte35Check::new(scte35_splice::TrackerLimits {
+        max_open_events: 1024,
+    })
+}
+
 fn read(rel: &str) -> Vec<u8> {
     let path = test_fixtures::path(rel);
     fs::read(&path).unwrap_or_else(|e| panic!("read fixture {}: {e}", path.display()))
@@ -53,7 +59,7 @@ fn scte35_dup_out(report: &Report) -> Vec<&media_doctor::Finding> {
 fn scte35_balanced_fixture() {
     let ts = read("ts/scte35-balanced.ts");
     let mut report = Report::with_cap(10_000);
-    Scte35Check.run(&ts, &mut report);
+    scte35_check().run(&ts, &mut report);
 
     let unbal = scte35_unbalanced(&report);
     let dup = scte35_dup_out(&report);
@@ -78,7 +84,7 @@ fn scte35_balanced_fixture() {
 fn scte35_unbalanced_fixture() {
     let ts = read("ts/scte35-unbalanced.ts");
     let mut report = Report::with_cap(10_000);
-    Scte35Check.run(&ts, &mut report);
+    scte35_check().run(&ts, &mut report);
 
     let unbal = scte35_unbalanced(&report);
 
@@ -148,7 +154,7 @@ fn real_canonical_splice_insert_parsed_and_not_unbalanced() {
 
     // The check itself: the cue is parsed and is NOT unbalanced.
     let mut report = Report::with_cap(10_000);
-    Scte35Check.run(&ts, &mut report);
+    scte35_check().run(&ts, &mut report);
     assert!(
         scte35_unbalanced(&report).is_empty(),
         "the real canonical splice_insert (0x4800008f) carries break_duration.auto_return = true, so it closes at its own duration and must not be flagged unbalanced; got {:?}",
@@ -196,7 +202,7 @@ fn real_canonical_splice_insert_parsed_and_not_unbalanced() {
     let control = control.expect("locate the auto_return bit by re-parsing candidates");
 
     let mut control_report = Report::with_cap(10_000);
-    Scte35Check.run(&control, &mut control_report);
+    scte35_check().run(&control, &mut control_report);
     let control_unbal = scte35_unbalanced(&control_report);
     assert!(
         !control_unbal.is_empty(),
@@ -220,7 +226,7 @@ fn real_canonical_splice_insert_parsed_and_not_unbalanced() {
 fn real_scte35_on_non_default_pid_is_found() {
     let ts = read("ts/scte35-other-pid.ts");
     let mut report = Report::with_cap(10_000);
-    Scte35Check.run(&ts, &mut report);
+    scte35_check().run(&ts, &mut report);
     let unbal = scte35_unbalanced(&report);
     assert!(
         !unbal.is_empty(),
@@ -240,7 +246,7 @@ fn real_scte35_on_non_default_pid_is_found() {
 fn scte35_retransmissions_do_not_flood_dup_out() {
     let ts = read("ts/scte35-other-pid.ts");
     let mut report = Report::with_cap(10_000);
-    Scte35Check.run(&ts, &mut report);
+    scte35_check().run(&ts, &mut report);
     let dup = scte35_dup_out(&report);
     assert!(
         dup.is_empty(),

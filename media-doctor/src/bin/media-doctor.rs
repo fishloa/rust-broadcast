@@ -63,7 +63,11 @@ const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::ne
     1 << 20,
 );
 
-/// Pause after a failed `accept()` on the metrics endpoint.
+/// Open splice events each SCTE-35 PID tracker holds.
+const SCTE35_LIMITS: scte35_splice::TrackerLimits = scte35_splice::TrackerLimits {
+    max_open_events: 1024,
+};
+
 /// Bounds of the `watch` accumulator: version gates the SI demultiplexer
 /// holds, and wire-keyed SI timers the conformance monitor keeps (this probe
 /// runs for weeks).
@@ -76,8 +80,10 @@ const WATCH_LIMITS: media_doctor::WatchLimits = media_doctor::WatchLimits {
         Some(n) => n,
         None => core::num::NonZeroUsize::MIN,
     },
+    scte35: SCTE35_LIMITS,
 };
 
+/// Pause after a failed `accept()` on the metrics endpoint.
 const METRICS_ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 
 /// Bytes of one HLS playlist this binary reads.
@@ -296,7 +302,7 @@ fn run_ts_stream(
         &CcAnomalyCheck,
         &PcrCheck,
         &PtsCheck,
-        &Scte35Check,
+        &Scte35Check::new(SCTE35_LIMITS),
         &CodecSignallingCheck,
         &FpsCadenceCheck::new(CLI_TS_DEMUX_LIMITS),
         &ParamSetsCheck,

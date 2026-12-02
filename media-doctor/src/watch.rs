@@ -98,6 +98,8 @@ pub struct WatchLimits {
     /// Wire-keyed SI timers and EIT P/F sub-tables the conformance monitor
     /// keeps.
     pub conformance_keys: core::num::NonZeroUsize,
+    /// Bound of each SCTE-35 PID's splice tracker.
+    pub scte35: scte35_splice::TrackerLimits,
 }
 
 /// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
@@ -238,6 +240,7 @@ pub struct WatchState {
     conformance: ConformanceMonitor,
     demux: SiDemux,
     es_tracks: BTreeMap<u16, EsTrack>,
+    scte35_limits: scte35_splice::TrackerLimits,
     scte35_tracks: BTreeMap<u16, SpliceTracker>,
     /// Each program's current declaration: `program_number ->
     /// (version_number, elementary_pid -> stream_type)`. A new
@@ -265,9 +268,12 @@ impl WatchState {
     pub fn new(limits: WatchLimits) -> Self {
         Self {
             resync: TsResync::new(RESYNC),
-            conformance: ConformanceMonitor::with_config(ConformanceConfig::new(limits.conformance_keys)),
+            conformance: ConformanceMonitor::with_config(ConformanceConfig::new(
+                limits.conformance_keys,
+            )),
             demux: SiDemux::new(SiDemuxConfig::new(limits.si_gate_capacity)),
             es_tracks: BTreeMap::new(),
+            scte35_limits: limits.scte35,
             scte35_tracks: BTreeMap::new(),
             pmt_generations: BTreeMap::new(),
             pid_declarers: BTreeMap::new(),
@@ -414,7 +420,9 @@ impl WatchState {
         match stream_type {
             StreamType::Scte35 => {
                 self.es_tracks.remove(&elem_pid.value());
-                self.scte35_tracks.entry(elem_pid.value()).or_default();
+                self.scte35_tracks
+                    .entry(elem_pid.value())
+                    .or_insert_with(|| SpliceTracker::new(self.scte35_limits));
             }
             StreamType::H264 | StreamType::Hevc => {
                 self.scte35_tracks.remove(&elem_pid.value());
@@ -697,6 +705,9 @@ pub(crate) mod tests {
         WatchLimits {
             si_gate_capacity: KEYS,
             conformance_keys: KEYS,
+            scte35: scte35_splice::TrackerLimits {
+                max_open_events: 1024,
+            },
         }
     };
     use super::*;

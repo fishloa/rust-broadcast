@@ -99,7 +99,9 @@ fn a_big_ts_checks_under_a_fixed_budget() {
         &CcAnomalyCheck,
         &PcrCheck,
         &PtsCheck,
-        &Scte35Check,
+        &Scte35Check::new(scte35_splice::TrackerLimits {
+            max_open_events: 1024,
+        }),
         &CodecSignallingCheck,
         &FpsCadenceCheck::new(test_harness::collect::ts_limits()),
         &ParamSetsCheck,

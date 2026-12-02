@@ -6,7 +6,13 @@ use broadcast_core::{Parse, Serialize};
 use scte35_splice::SpliceInfoSection;
 use scte35_splice::commands::{AnyCommand, ProgramSplice, SpliceInsert, SpliceMode};
 use scte35_splice::descriptor_loop::SpliceDescriptorLoop;
-use scte35_splice::tracker::{MAX_OPEN_EVENTS, NoCue, SpliceSanity, SpliceTracker};
+use scte35_splice::tracker::{NoCue, SpliceSanity, SpliceTracker, TrackerLimits};
+
+const MAX_OPEN_EVENTS: usize = 1024;
+
+fn new_tracker(max_open_events: usize) -> SpliceTracker {
+    SpliceTracker::new(TrackerLimits { max_open_events })
+}
 
 fn insert_section(event_id: u32, avail_num: u8) -> Vec<u8> {
     let insert = SpliceInsert {
@@ -23,7 +29,7 @@ fn insert_section(event_id: u32, avail_num: u8) -> Vec<u8> {
 
 #[test]
 fn closing_one_open_event_keeps_the_others_in_the_eviction_order() {
-    let mut tracker = SpliceTracker::default();
+    let mut tracker = new_tracker(MAX_OPEN_EVENTS);
     for id in 1..=3 {
         assert!(!tracker.observe(id, true, false));
     }
@@ -34,7 +40,7 @@ fn closing_one_open_event_keeps_the_others_in_the_eviction_order() {
 
     // Fill to the cap, close a middle event, then keep opening: the cap must
     // still hold, which requires every surviving id to stay in the order.
-    let mut tracker = SpliceTracker::default();
+    let mut tracker = new_tracker(MAX_OPEN_EVENTS);
     for id in 0..MAX_OPEN_EVENTS as u32 {
         tracker.observe(id, true, false);
     }
@@ -49,7 +55,7 @@ fn closing_one_open_event_keeps_the_others_in_the_eviction_order() {
 
 #[test]
 fn a_different_section_with_the_same_event_is_a_duplicate_open() {
-    let mut tracker = SpliceTracker::default();
+    let mut tracker = new_tracker(MAX_OPEN_EVENTS);
     let first_raw = insert_section(1, 1);
     let first = SpliceInfoSection::parse(&first_raw).unwrap();
     let observation = tracker.observe_section(&first, &first_raw).unwrap();
@@ -86,4 +92,13 @@ fn no_cue_and_sanity_labels_are_the_monitor_tokens() {
     assert_eq!(SpliceSanity::Cancelled.name(), "cancelled");
     assert_eq!(SpliceSanity::NotSpliceInsert.name(), "not_splice_insert");
     assert_eq!(std::format!("{}", SpliceSanity::Cancelled), "cancelled");
+}
+
+#[test]
+fn a_small_open_event_limit_evicts_the_oldest() {
+    let mut tracker = new_tracker(2);
+    for id in 1..=4 {
+        tracker.observe(id, true, false);
+    }
+    assert_eq!(tracker.open_events().collect::<Vec<_>>(), vec![3, 4]);
 }

@@ -373,11 +373,6 @@ pub const TABLE: &[Crate] = &[
                 "const SECTION_LENGTH_MAX: usize = 4093;",
                 WIRE_FIELD,
             ),
-            (
-                "src/tracker.rs",
-                "pub const MAX_OPEN_EVENTS: usize = 1024;",
-                DEBT,
-            ),
         ],
     },
     library("dvb-stream"),
