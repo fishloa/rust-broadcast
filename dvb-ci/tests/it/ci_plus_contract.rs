@@ -571,7 +571,7 @@ fn lsc_v4_enum_labels() {
     };
     assert_eq!(ConnectionState::Disconnected.name(), "disconnected");
     assert_eq!(ConnectionState::Connected.name(), "connected");
-    assert_eq!(ConnectionState::Reserved(2).name(), "reserved");
+    assert_eq!(ConnectionState::from_u8(2).name(), "reserved");
     assert_eq!(IpProtocolVersion::Ipv4.name(), "ipv4");
     assert_eq!(IpProtocolVersion::Ipv6.name(), "ipv6");
     assert_eq!(IpProtocolVersion::Reserved(0).name(), "reserved");

@@ -3995,7 +3995,7 @@ impl Mp4aSampleEntry {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub enum SampleEntryVariant {
-    Avc1(crate::sample_entries::AVCSampleEntry),
+    Avc1(Box<crate::sample_entries::AVCSampleEntry>),
     Hevc1(crate::sample_entries::HEVCSampleEntry),
     /// AVC parameter set stream entry (`avcp`) — ISO/IEC 14496-15:2017 §5.4.3.1.
     /// It parses and serializes; the IR has no track kind for it, so a demux
@@ -4427,9 +4427,11 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
     }
     let codec = &box_bytes[BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE];
     Ok(match codec {
-        b"avc1" | b"avc3" | b"avc2" | b"avc4" | b"dva1" | b"dvav" => SampleEntryVariant::Avc1(
-            crate::sample_entries::AVCSampleEntry::bare_parse(box_bytes)?,
-        ),
+        b"avc1" | b"avc3" | b"avc2" | b"avc4" | b"dva1" | b"dvav" => {
+            SampleEntryVariant::Avc1(Box::new(crate::sample_entries::AVCSampleEntry::bare_parse(
+                box_bytes,
+            )?))
+        }
         b"avcp" => SampleEntryVariant::AvcParameterSet(Box::new(
             crate::avc_parameter_set::AVCParameterSampleEntry::bare_parse(box_bytes)?,
         )),

@@ -98,7 +98,7 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
                 height: *height,
                 ..VisualSampleEntryFields::default()
             };
-            let entry = SampleEntryVariant::Avc1(AVCSampleEntry {
+            let entry = SampleEntryVariant::Avc1(Box::new(AVCSampleEntry {
                 codec_type: isobmff::codes::AVC1,
                 visual,
                 config: config.clone(),
@@ -108,7 +108,7 @@ pub(super) fn track_media(t: &TrackSpec) -> Result<TrackMedia> {
                     None,
                 )?,
                 config_position: 0,
-            });
+            }));
             TrackMedia::video(entry, tkhd_w_pre, tkhd_h_pre)
         }
         CodecConfig::Hevc {

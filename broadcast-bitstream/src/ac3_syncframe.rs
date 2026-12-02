@@ -386,6 +386,7 @@ impl Ac3SyncframeInfo {
             lfeon: self.lfeon,
             bit_rate_code: self.frmsizecod >> 1,
             reserved: Default::default(),
+            trailing: Vec::new(),
         }
     }
 

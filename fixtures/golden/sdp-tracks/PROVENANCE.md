@@ -27,3 +27,9 @@ Both `transmux.txt` and `broadcast-client.txt` were re-recorded by editing exact
 `es_id` from 0 to 1 (`isobmff::mp4esds::AUDIO_ES_ID`, the `ES_ID` every other audio `esds` the
 workspace builds already carried; owner decision 2026-12-01 to unify it). No other field of any
 row moved: the diff is the four `es_id` values in each file and nothing else.
+
+## Re-pinned for #4630
+
+Both files were re-recorded because `isobmff::AVCConfigurationBox` now carries the bytes after its
+record (`trailing`) and its `Debug` text gains `, trailing: []`. The diff is that insertion in each
+`AVCConfigurationBox` row and nothing else: with it removed, every old row equals its new row.

@@ -12,6 +12,8 @@ versioning.
 
 ### Breaking
 
+- `ConnectionState::Reserved`, `CaEnable::Rfu` and both `ActivationState::Reserved` (`ci_ext::status_query`, `ci_ext::power_manager`) carry a `broadcast_core::reserved::FieldValue` (2, 7, 3 and 4 bits) instead of a `u8`: an out-of-range value is refused when the arm is built and `to_u8` no longer masks one into a different value. Build the arm with `from_u8` (#4632).
+
 - `traits::ApduDef` is sealed: it is dispatch plumbing implemented by this crate's own APDU objects only, so an associated item can be added later without breaking an implementor.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - The `reserved` module (a re-export of `broadcast_core::reserved`) and `objects::ca_pmt::CA_DESCRIPTOR_TAG` (a re-export of `dvb_si::descriptors::ca::TAG`) are deleted: import them from their owners.

@@ -4,6 +4,8 @@
 
 ### Added
 
+- `reserved::FieldValue<BITS>` (1..=8 bits): the value a spec enum's catch-all arm carries for a field of that width, built from the wire with `from_bits` or by hand with `try_new` (`FieldOverflow` for a value the field cannot hold), so an encoder writes `get()` as it is (#4632).
+
 - `wire::Writer::{u48, u24_le, i24_le}` (each refuses a value wider than the
   field with `FieldOverflow`, like `u24`) and `Writer::zeros(n, what)` for
   reserved bytes written explicitly; `Writer::new` and `Writer::at` are

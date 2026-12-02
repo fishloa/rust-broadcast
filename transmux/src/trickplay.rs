@@ -52,8 +52,7 @@
 //!     TrackId::new(1),
 //!     broadcast_core::timescale::Timescale::try_new(90000).expect("non-zero timescale"),
 //!     CodecConfig::Avc {
-//!         config: AVCConfigurationBox {
-//!             config: AVCDecoderConfigurationRecord {
+//!         config: AVCConfigurationBox::new(AVCDecoderConfigurationRecord {
 //!                 configuration_version: 1,
 //!                 profile_indication: 66,
 //!                 profile_compatibility: 0,
@@ -65,8 +64,7 @@
 //!                 bit_depth_luma_minus8: None,
 //!                 bit_depth_chroma_minus8: None,
 //!                 sps_ext: vec![],
-//!             },
-//!         },
+//!         }),
 //!         width: 1920,
 //!         height: 1080,
 //!     },

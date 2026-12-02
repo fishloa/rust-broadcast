@@ -83,6 +83,8 @@ fn spec_vector() -> DtsSpecificBox {
         multi_asset_flag: false,
         lbr_duration_mod: false,
         reserved_box_present: false,
+        reserved: Default::default(),
+        trailing: Vec::new(),
     }
 }
 

@@ -11,7 +11,7 @@
 use crate::error::{Error, Result};
 use crate::objects;
 use broadcast_core::len::need_in;
-use broadcast_core::reserved::ReservedZero;
+use broadcast_core::reserved::{FieldValue, ReservedZero};
 use broadcast_core::{Parse, Serialize};
 
 /// Resource-scoped `apdu_tag`s for the Power Manager (Tables 52, 54).
@@ -25,6 +25,8 @@ pub mod tag {
 
 /// Mask of the `activation_state` field.
 const ACTIVATION_STATE_MASK: u8 = 0x0F;
+/// Width of `activation_state`.
+const ACTIVATION_STATE_BITS: u32 = 4;
 /// Reserved bits beside `activation_state`.
 pub const RESERVED_NIBBLE_BITS: u32 = 4;
 /// Shift placing the reserved bits above `activation_state`.
@@ -38,7 +40,7 @@ pub enum ActivationState {
     /// `0` — Standby-passive (the EACEM-defined power mode).
     StandbyPassive,
     /// `1`-`15` — reserved for future use.
-    Reserved(u8),
+    Reserved(FieldValue<ACTIVATION_STATE_BITS>),
 }
 
 impl ActivationState {
@@ -47,7 +49,7 @@ impl ActivationState {
     pub fn from_u8(v: u8) -> Self {
         match v & ACTIVATION_STATE_MASK {
             0 => Self::StandbyPassive,
-            other => Self::Reserved(other),
+            other => Self::Reserved(FieldValue::from_bits(other)),
         }
     }
     /// 4-bit wire value.
@@ -55,7 +57,7 @@ impl ActivationState {
     pub const fn to_u8(self) -> u8 {
         match self {
             Self::StandbyPassive => 0,
-            Self::Reserved(v) => v & 0x0F,
+            Self::Reserved(v) => v.get(),
         }
     }
     /// Spec token, or `"reserved"`.
@@ -184,8 +186,8 @@ impl Serialize for ActivationStateChangeRequest {
             buf,
         )?;
         // reserved(4), activation_state(4).
-        buf[pos] = ((self.reserved.get() << RESERVED_NIBBLE_SHIFT) as u8)
-            | (self.activation_state.to_u8() & ACTIVATION_STATE_MASK);
+        buf[pos] =
+            ((self.reserved.get() << RESERVED_NIBBLE_SHIFT) as u8) | self.activation_state.to_u8();
         Ok(pos + REQUEST_BODY)
     }
 }
@@ -254,7 +256,7 @@ mod tests {
         let other = ActivationStateChangeRequest {
             reserved: Default::default(),
             length_form: crate::length::LengthForm::Minimal,
-            activation_state: ActivationState::Reserved(5),
+            activation_state: ActivationState::from_u8(5),
         };
         assert_ne!(bytes, other.try_to_bytes().unwrap());
         assert_eq!(other.try_to_bytes().unwrap()[4], 0x05);

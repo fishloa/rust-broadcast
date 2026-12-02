@@ -370,6 +370,7 @@ fn an_unsupported_codec_is_named_in_the_mux_error() {
                     lfeon: false,
                     bit_rate_code: 0,
                     reserved: Default::default(),
+                    trailing: Vec::new(),
                 },
                 channel_count: 2,
                 sample_rate: 48_000,

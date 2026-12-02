@@ -41,6 +41,7 @@ fn flac_refuses_a_block_type_wider_than_seven_bits() {
             block_type: 0x80,
             data: vec![0; 34],
         }],
+        trailing: Vec::new(),
     };
     assert!(refused(&flac));
 }

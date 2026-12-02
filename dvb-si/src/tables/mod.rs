@@ -86,7 +86,7 @@ pub enum RunningStatus {
     /// Value 5 — service off-air.
     ServiceOffAir,
     /// Reserved/unallocated wire value, preserved verbatim for round-trip.
-    Reserved(u8),
+    Reserved(FieldValue<RUNNING_STATUS_BITS>),
 }
 
 impl RunningStatus {
@@ -100,7 +100,7 @@ impl RunningStatus {
             3 => Self::Pausing,
             4 => Self::Running,
             5 => Self::ServiceOffAir,
-            r => Self::Reserved(r),
+            r => Self::Reserved(FieldValue::from_bits(r)),
         }
     }
 
@@ -114,7 +114,7 @@ impl RunningStatus {
             Self::Pausing => 3,
             Self::Running => 4,
             Self::ServiceOffAir => 5,
-            Self::Reserved(v) => v & 0x07,
+            Self::Reserved(v) => v.get(),
         }
     }
 
@@ -149,8 +149,8 @@ mod running_status_tests {
         assert_eq!(RunningStatus::from_u8(3), RunningStatus::Pausing);
         assert_eq!(RunningStatus::from_u8(4), RunningStatus::Running);
         assert_eq!(RunningStatus::from_u8(5), RunningStatus::ServiceOffAir);
-        assert_eq!(RunningStatus::from_u8(6), RunningStatus::Reserved(6));
-        assert_eq!(RunningStatus::from_u8(7), RunningStatus::Reserved(7));
+        assert_eq!(RunningStatus::from_u8(6).to_u8(), 6);
+        assert_eq!(RunningStatus::from_u8(7).to_u8(), 7);
     }
 
     #[test]
@@ -166,7 +166,7 @@ mod running_status_tests {
         assert_eq!(RunningStatus::NotRunning.name(), "not running");
         assert_eq!(RunningStatus::Running.name(), "running");
         assert_eq!(RunningStatus::ServiceOffAir.name(), "service off-air");
-        assert_eq!(RunningStatus::Reserved(6).name(), "reserved");
+        assert_eq!(RunningStatus::from_u8(6).name(), "reserved");
     }
 
     #[test]
@@ -515,6 +515,8 @@ pub(crate) const DESC_LOOP_LEN_HI_RESERVED_BITS: u8 = 0xF0;
 /// `running_status(3)` mask inside a status/length byte: bits `[7:5]`
 /// (ETSI EN 300 468 §5.2.3/§5.2.4 service and event loops).
 pub(crate) const RUNNING_STATUS_MASK: u8 = 0x07;
+/// Width of `running_status`.
+pub(crate) const RUNNING_STATUS_BITS: u32 = 3;
 
 /// Shift of `running_status(3)` in a status/length byte.
 pub(crate) const RUNNING_STATUS_SHIFT: u32 = 5;
@@ -655,7 +657,7 @@ pub(crate) const LOW_NIBBLE_MASK: u8 = 0x0F;
 /// section; test/fixture helper counterpart of [`write_section_length`].
 #[cfg(test)]
 use alloc::vec::Vec;
-use broadcast_core::reserved::ReservedOnes;
+use broadcast_core::reserved::{FieldValue, ReservedOnes};
 #[cfg(test)]
 pub(crate) fn push_section_header(v: &mut Vec<u8>, flags: u8, len: usize) {
     v.push(flags | ((len >> 8) as u8 & SECTION_LENGTH_HI_MASK));

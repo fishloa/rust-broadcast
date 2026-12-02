@@ -220,7 +220,7 @@ fn data_packet_parse_decodes_every_field() {
         (0b00u32, EncryptionKeyField::NotEncrypted),
         (0b01, EncryptionKeyField::Even),
         (0b10, EncryptionKeyField::Odd),
-        (0b11, EncryptionKeyField::Reserved(3)),
+        (0b11, EncryptionKeyField::from_bits(3)),
     ] {
         let mut bytes = [0u8; 20];
         bytes[0..4].copy_from_slice(&0x1234u32.to_be_bytes());
@@ -241,7 +241,9 @@ fn data_packet_parse_decodes_every_field() {
         assert_eq!(dp.dest_socket_id, SocketId::from_wire(0x1122_3344));
         assert_eq!(dp.data, b"data");
     }
-    assert_eq!(EncryptionKeyField::Reserved(1).to_bits(), 1);
+    for byte in 0..=u8::MAX {
+        assert_eq!(EncryptionKeyField::from_bits(byte).to_bits(), byte & 0b11);
+    }
 
     let mut out_of_order = [0u8; 16];
     let word1 = (0b10u32 << 30) | (0b11u32 << 27);
@@ -447,9 +449,9 @@ fn spec_labels_and_display_match_their_literal_tokens() {
         assert_eq!(kk.name(), token);
         assert_eq!(format!("{kk}"), token);
     }
-    assert_eq!(EncryptionKeyField::Reserved(3).name(), "reserved");
+    assert_eq!(EncryptionKeyField::from_bits(3).name(), "reserved");
     assert_eq!(
-        format!("{}", EncryptionKeyField::Reserved(3)),
+        format!("{}", EncryptionKeyField::from_bits(3)),
         "reserved(0x03)"
     );
 }
