@@ -281,12 +281,15 @@ pub const SRT_ARQ_BOUNDS: srt_runtime::arq::ArqBounds = srt_runtime::arq::ArqBou
     sender: srt_runtime::arq::SenderBounds {
         max_nak_seqs_per_packet: 1 << 16,
         min_retransmit_interval: Duration::from_millis(20),
+        pacing_burst_packets: 16,
     },
 };
 /// Capacity of an SRT connection's inbound-datagram channel.
 pub const SRT_RX_CHANNEL_CAPACITY: usize = 4096;
 /// Capacity of an SRT listener's unrouted-datagram queue.
 pub const SRT_UNROUTED_CHANNEL_CAPACITY: usize = 1024;
+/// Capacity of an SRT connection's application-to-driver payload channel.
+pub const SRT_SEND_CHANNEL_CAPACITY: usize = 1024;
 
 const SRT_MTU: u32 = 1500;
 const SRT_FLOW_WINDOW: u32 = 8192;

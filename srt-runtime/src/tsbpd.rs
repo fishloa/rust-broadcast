@@ -89,11 +89,6 @@ const TSBPD_DELAY_MIN_MS: u64 = 120;
 /// (the receiver bounds its own gap tracking by the flow window instead).
 const MAX_TLPKT_SKIP_SPAN: u32 = 1 << 16;
 
-/// A bound on how many not-yet-reached DROPREQ ranges are remembered.
-/// Not a spec rule — memory back-pressure against a peer flooding DROPREQs;
-/// once reached, further gaps are cleared by the too-late skip instead.
-const MAX_SKIPS: usize = 1024;
-
 /// Why the scheduler gave a sequence number up.
 ///
 /// Carried by every [`DroppedPacket`], so the caller can report what the
@@ -236,6 +231,9 @@ pub struct TsbpdScheduler {
     /// inclusive `(first, last)` pairs. `release_ready` jumps the cursor past
     /// them on arrival; pruned once passed.
     pending_skips: Vec<(u32, u32)>,
+    /// Most ranges [`Self::pending_skips`] holds: memory back-pressure against a peer flooding
+    /// DROPREQs; past it further gaps are cleared by the too-late skip instead.
+    max_pending_skips: usize,
     /// Drops [`Self::skip_range`] made immediately, held until the next
     /// `tick`/`feed_data` reports them in its outcome.
     pending_drops: Vec<DroppedPacket>,
@@ -263,6 +261,8 @@ impl TsbpdScheduler {
     /// * `tlpktdrop_threshold_us` — custom too-late threshold in microseconds.
     ///   If `None`, the recommended default `1.25 × TsbpdDelay` is used
     ///   (rule 19).
+    /// * `max_pending_skips` — most Drop Request ranges remembered ahead of
+    ///   the release point; further ranges are not remembered.
     pub fn new(
         initial_seq: u32,
         tsbpd_time_base: i64,
@@ -270,6 +270,7 @@ impl TsbpdScheduler {
         drift_us: i64,
         tlpktdrop_enabled: bool,
         tlpktdrop_threshold_us: Option<u64>,
+        max_pending_skips: usize,
     ) -> Self {
         let tsbpd_delay_ms = u64::try_from(tsbpd_delay.as_millis())
             .unwrap_or(u64::MAX)
@@ -296,6 +297,7 @@ impl TsbpdScheduler {
             buffer: BTreeMap::new(),
             highest_fed: None,
             pending_skips: Vec::new(),
+            max_pending_skips,
             pending_drops: Vec::new(),
             ts_unwrap_reference: None,
         }
@@ -707,9 +709,11 @@ impl TsbpdScheduler {
                 None,
             ));
             self.next_release = seq::seq_next(last);
-        } else if seq::seq_lt(self.next_release, first) && self.pending_skips.len() < MAX_SKIPS {
+        } else if seq::seq_lt(self.next_release, first)
+            && self.pending_skips.len() < self.max_pending_skips
+        {
             // Ahead of the cursor: remember it so `release_ready` jumps the
-            // gap when it gets there. Bounded by `MAX_SKIPS`; a peer that
+            // gap when it gets there. Bounded by `max_pending_skips`; a peer that
             // floods DROPREQs beyond that is served by the too-late skip.
             self.pending_skips.push((first, last));
         }
@@ -746,6 +750,7 @@ mod tests {
     const TIME_BASE_I64: i64 = 1_000_000; // the same, as the scheduler's signed seed
     const DELAY_MS: u64 = 120; // minimum
     const ISN: u32 = 0;
+    const TEST_MAX_SKIPS: usize = 1024;
 
     /// Helper: default scheduler for tests.
     fn sched() -> TsbpdScheduler {
@@ -756,12 +761,13 @@ mod tests {
             0,
             true,
             None,
+            TEST_MAX_SKIPS,
         )
     }
 
     #[test]
     fn next_release_after_is_the_earliest_future_play_time() {
-        let mut s = TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, true, None);
+        let mut s = TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, true, None, 1024);
         assert_eq!(
             s.next_release_after(Instant::ZERO),
             None,
@@ -783,7 +789,8 @@ mod tests {
 
     #[test]
     fn a_stuck_gap_without_tlpktdrop_produces_no_busy_wakeup() {
-        let mut s = TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, false, None);
+        let mut s =
+            TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, false, None, 1024);
         let _ = s.feed_data(2, 0, Instant::ZERO); // 0 and 1 missing, drop disabled
         let late = Instant::from_millis(DELAY_MS * 10);
         let _ = s.tick(late);
@@ -886,6 +893,7 @@ mod tests {
             0,
             true,
             None,
+            1024,
         );
 
         // Feed packets 1 and 2 well before their play times — they buffer.
@@ -951,6 +959,7 @@ mod tests {
             0,
             false,
             None,
+            1024,
         );
         // A timestamp near the 32-bit max value.
         let near_wrap: u32 = 0xFFFF_FF00u32;
@@ -998,6 +1007,7 @@ mod tests {
             0,
             false,
             None,
+            1024,
         );
         const STEP: u32 = 1_000_000; // 1 second in microseconds
         let iterations = (u64::from(u32::MAX) / u64::from(STEP)) * 2 + 10; // > 2 wraps
@@ -1027,6 +1037,7 @@ mod tests {
                 0,
                 false,
                 None,
+                1024,
             )
         };
         let half: u32 = 1 << 31;
@@ -1056,6 +1067,7 @@ mod tests {
             0,
             false,
             None,
+            1024,
         );
         let a = s.unwrap_timestamp(10_000);
         let b = s.unwrap_timestamp(20_000); // reference advances to here
@@ -1071,7 +1083,8 @@ mod tests {
 
     #[test]
     fn a_reordered_pre_wrap_packet_keeps_its_play_time_before_the_first_post_wrap_one() {
-        let mut s = TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, false, None);
+        let mut s =
+            TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, false, None, 1024);
         let _ = s.feed_data(1, 5, Instant::ZERO);
         let _ = s.feed_data(0, u32::MAX - 15, Instant::ZERO);
         assert_eq!(
@@ -1084,7 +1097,15 @@ mod tests {
     #[test]
     fn minimum_delay_floor_applied() {
         // A delay below 120 ms should be silently raised.
-        let s = TsbpdScheduler::new(0, TIME_BASE_I64, Duration::from_millis(10), 0, false, None);
+        let s = TsbpdScheduler::new(
+            0,
+            TIME_BASE_I64,
+            Duration::from_millis(10),
+            0,
+            false,
+            None,
+            1024,
+        );
         let ts = 0u32;
         // The computed PktTsbpdTime should use 120 ms, not 10 ms.
         let expected = TIME_BASE + u64::from(ts) + TSBPD_DELAY_MIN_MS * 1000;
@@ -1100,6 +1121,7 @@ mod tests {
             0,
             false,
             None,
+            1024,
         );
         // Feed a packet very late but with tlpktdrop disabled.
         let ts = 0u32;
@@ -1125,6 +1147,7 @@ mod tests {
             0,
             false,
             None,
+            1024,
         );
         // Feed packets 1 and 2 but not 0.
         s.feed_data(
@@ -1218,6 +1241,7 @@ mod tests {
             0,
             false,
             None,
+            1024,
         );
         feed_skewed_window(&mut s, 0, DRIFT_SAMPLE_COUNT, 20);
         assert_eq!(s.drift_us(), 5_000, "drift saturates at DRIFT_MAX_US");
@@ -1243,6 +1267,7 @@ mod tests {
             0,
             false,
             None,
+            1024,
         );
         feed_skewed_window(&mut s, 0, DRIFT_SAMPLE_COUNT, -20);
         assert_eq!(s.drift_us(), -5_000);
@@ -1260,6 +1285,7 @@ mod tests {
             0,
             false,
             None,
+            1024,
         );
         feed_skewed_window(&mut s, 0, DRIFT_SAMPLE_COUNT - 1, 2);
         assert_eq!(s.drift_us(), 0, "999 samples is not a window yet");
@@ -1292,6 +1318,7 @@ mod tests {
             0,
             false,
             None,
+            1024,
         );
         let t = Instant::from_micros(u64::try_from(TIME_BASE_I64).unwrap());
         s.feed_data(0, 0, t);
@@ -1320,6 +1347,7 @@ mod tests {
             0,
             false,
             None,
+            1024,
         );
         assert_eq!(s.pkt_tsbpd_time(3_000_000), DELAY_MS * 1000);
         assert_eq!(
@@ -1339,7 +1367,7 @@ mod tests {
     fn a_stream_crossing_the_timestamp_wrap_is_delivered_not_dropped() {
         const PACKETS: u32 = 100;
         const START: u64 = 0xFFFF_F000; // 4096 µs before the wrap
-        let mut s = TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, true, None);
+        let mut s = TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, true, None, 1024);
         let mut dropped = Vec::new();
         let mut last_now = 0;
         for i in 0..PACKETS {
@@ -1361,16 +1389,16 @@ mod tests {
     }
 
     /// #2860: a DROPREQ flood ahead of the delivery cursor cannot grow the
-    /// remembered-skip set past `MAX_SKIPS`.
+    /// remembered-skip set past `max_pending_skips`.
     #[test]
     fn a_dropreq_flood_stops_at_the_skip_cap() {
         let mut s = sched();
-        let flood = u32::try_from(MAX_SKIPS).unwrap() + 48;
+        let flood = u32::try_from(TEST_MAX_SKIPS).unwrap() + 48;
         for i in 0..flood {
             let seq_number = 1000 + 2 * i;
             s.skip_range(seq_number, seq_number);
         }
-        assert_eq!(s.pending_skips.len(), MAX_SKIPS);
+        assert_eq!(s.pending_skips.len(), TEST_MAX_SKIPS);
     }
 
     /// The too-late-drop boundary is strict: a packet exactly at

@@ -108,6 +108,7 @@ pub(crate) fn io_config() -> IoConfig {
         crate::client_defaults::SRT_ARQ_BOUNDS,
         crate::client_defaults::SRT_RX_CHANNEL_CAPACITY,
         crate::client_defaults::SRT_UNROUTED_CHANNEL_CAPACITY,
+        crate::client_defaults::SRT_SEND_CHANNEL_CAPACITY,
     )
 }
 use tokio::sync::{Mutex, OnceCell};

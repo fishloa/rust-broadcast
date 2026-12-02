@@ -524,21 +524,10 @@ pub const TABLE: &[Crate] = &[
                 PROTOCOL_VALUE,
             ),
             (
-                "src/io.rs",
-                "const SEND_CHANNEL_CAPACITY: usize = 1024;",
-                DEBT,
-            ),
-            (
-                "src/link.rs",
-                "pub const PACING_BURST_CAP: usize = 16;",
-                DEBT,
-            ),
-            (
                 "src/link.rs",
                 "const DEFAULT_SEK_LEN: usize = 16;",
                 PROTOCOL_VALUE,
             ),
-            ("src/tsbpd.rs", "const MAX_SKIPS: usize = 1024;", DEBT),
         ],
     },
     Crate {

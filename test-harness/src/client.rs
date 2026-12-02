@@ -364,6 +364,7 @@ pub fn srt_caller_config() -> SrtCallerConfig {
             sender: srt_runtime::arq::SenderBounds {
                 max_nak_seqs_per_packet: 1 << 16,
                 min_retransmit_interval: Duration::from_millis(20),
+                pacing_burst_packets: 16,
             },
         },
     })
@@ -469,6 +470,7 @@ pub fn srt_arq_bounds() -> srt_runtime::arq::ArqBounds {
         sender: srt_runtime::arq::SenderBounds {
             max_nak_seqs_per_packet: 1 << 16,
             min_retransmit_interval: Duration::from_millis(20),
+            pacing_burst_packets: 16,
         },
     }
 }
