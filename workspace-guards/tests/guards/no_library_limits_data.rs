@@ -961,8 +961,6 @@ pub const TABLE: &[Crate] = &[
                 "const NARROW_PROPERTY_LIMIT: usize = 127;",
                 WIRE_FIELD,
             ),
-            ("src/movie_fragment.rs", "samples: usize::MAX,", DEBT),
-            ("src/movie_fragment.rs", "samples_limit: u64::MAX,", DEBT),
             (
                 "src/mp4esds.rs",
                 "const MAX_DESCRIPTOR_SIZE: usize = 268_435_455;",
@@ -988,11 +986,6 @@ pub const TABLE: &[Crate] = &[
                 "src/sample_groups.rs",
                 "const MAX_CSP_LEN: usize = 4;",
                 WIRE_FIELD,
-            ),
-            (
-                "src/sample_groups.rs",
-                "self.mapping_with_limit(usize::MAX).unwrap_or_else(|_| {",
-                DEBT,
             ),
             (
                 "src/sample_table.rs",

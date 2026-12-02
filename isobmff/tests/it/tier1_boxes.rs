@@ -222,7 +222,7 @@ fn csgp_and_sbgp_feed_the_one_sample_group_lookup() {
     assert_eq!(csgp.patterns()[0].indices(), &[1, 2]);
     assert_eq!(csgp.try_to_bytes().expect("bytes"), bytes);
 
-    let csgp_mapping = csgp.mapping();
+    let csgp_mapping = csgp.mapping_with_limit(1 << 20).expect("mapping");
     assert_eq!(csgp_mapping.sample_count(), 7);
     assert_eq!(
         csgp_mapping
