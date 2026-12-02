@@ -17,13 +17,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::stage::Instant;
+use broadcast_hls::PartIndex;
 use bytes::Bytes;
 use hls_runtime::server::{
     BlockingQuery, DEFAULT_TRACK_ID, HlsBody, HlsMasterError, HlsOrigin, HlsOriginBuildError,
     HlsOriginConfig, HlsRequest,
 };
 use media_plane::egress::{AwaitPolicy, CachePolicy, EgressResponse, ServedEgress};
-use media_plane::ids::{PartIndex, SegmentSeq};
+use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk};
 
 /// The validator's own `-t` timeout, seconds.

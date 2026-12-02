@@ -61,7 +61,7 @@ fn part(writer: &SegmentWriter, seg_no: u32, idx: u32) {
     writer.publish_part(PartEntry::new(
         Bytes::from(vec![idx as u8; 4]),
         SegmentSeq::new(seg_no),
-        media_plane::ids::PartIndex::new(idx),
+        broadcast_hls::PartIndex::new(idx),
         Duration::from_millis(500),
         idx == 0,
     ));

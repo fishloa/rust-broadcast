@@ -488,9 +488,9 @@ mod part_target_tests {
 #[cfg(test)]
 mod follower_tests {
     use super::*;
-    use crate::ids::PartIndex;
     use crate::trunk::TrunkConfig;
     use crate::ts_session::test_support::{track_spec, trunk_config};
+    use broadcast_hls::PartIndex;
 
     fn trunk() -> Arc<Trunk> {
         Trunk::new(trunk_config())

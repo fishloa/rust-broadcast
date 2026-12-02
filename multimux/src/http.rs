@@ -691,7 +691,7 @@ mod tests {
         part_writer.publish_part(PartEntry::new(
             Bytes::from_static(b"p"),
             media_plane::ids::SegmentSeq::new(1),
-            media_plane::ids::PartIndex::new(0),
+            broadcast_hls::PartIndex::new(0),
             Duration::from_millis(500),
             true,
         ));

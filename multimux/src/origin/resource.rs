@@ -41,9 +41,9 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use broadcast_hls::PartIndex;
 use futures_util::stream;
 use hls_runtime::server::{HlsBody, HlsRequest, InProgressSegment, ResourceFile};
-use media_plane::ids::PartIndex;
 use media_plane::trunk::Trunk;
 
 use crate::http::{self, BLOCKING_RELOAD_TIMEOUT};
