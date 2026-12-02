@@ -475,9 +475,9 @@ impl LaceHeader {
     /// Every frame's size, the last one taking the remainder of `payload_len`.
     ///
     /// `payload_len` is the whole Block payload length, so a caller that read
-    /// only a prefix still gets the exact ranges. A zero-length frame is
-    /// rejected: a hostile count byte would otherwise turn a few bytes into
-    /// hundreds of empty samples.
+    /// only a prefix still gets the exact ranges. A zero-length frame is a
+    /// valid, empty range (RFC 9559 does not forbid it); the lace count is
+    /// capped by the caller's `max_frames`, so empty frames stay bounded.
     pub fn frame_sizes(&self, payload_len: u64) -> Result<Vec<u64>> {
         let data_start = u64::try_from(self.data_offset).map_err(|_| Error::SizeOverflow)?;
         let available = payload_len
@@ -493,11 +493,6 @@ impl LaceHeader {
                 });
             }
             let each = available / count;
-            if each == 0 {
-                return Err(Error::InvalidBlock {
-                    what: "laced frame has zero length",
-                });
-            }
             return Ok(alloc::vec![each; self.frame_count]);
         }
         let explicit: u64 = self.explicit.iter().try_fold(0u64, |total, size| {
@@ -510,11 +505,6 @@ impl LaceHeader {
         }
         let mut sizes = self.explicit.clone();
         sizes.push(available - explicit);
-        if sizes.contains(&0) {
-            return Err(Error::InvalidBlock {
-                what: "laced frame has zero length",
-            });
-        }
         Ok(sizes)
     }
 }
@@ -1049,16 +1039,10 @@ mod tests {
         ));
     }
 
-    /// webm_demux's `ebml_lacing_zero_running_size_reaches_the_zero_length_rule`.
     #[test]
-    fn ebml_lacing_zero_running_size_reaches_the_zero_length_rule() {
+    fn ebml_lacing_zero_running_size_is_an_empty_frame() {
         let rest = [0x02u8, 0x82, 0xBD, 0xAA, 0xBB, 0xCC];
-        assert!(matches!(
-            sizes(&rest, LacingKind::Ebml),
-            Err(Error::InvalidBlock {
-                what: "laced frame has zero length"
-            })
-        ));
+        assert_eq!(sizes(&rest, LacingKind::Ebml).unwrap(), [2, 0, 1]);
     }
 
     /// webm_demux's `fixed_lacing_needs_a_whole_multiple`.
@@ -1073,28 +1057,30 @@ mod tests {
         ));
     }
 
-    /// webm_demux's `zero_length_laced_frames_are_rejected`.
     #[test]
-    fn zero_length_laced_frames_are_rejected() {
+    fn zero_length_fixed_laced_frames_are_empty_ranges() {
         let rest = [0xFFu8];
-        assert!(matches!(
-            sizes(&rest, LacingKind::Fixed),
-            Err(Error::InvalidBlock {
-                what: "laced frame has zero length"
-            })
-        ));
+        assert_eq!(sizes(&rest, LacingKind::Fixed).unwrap(), [0u64; 256]);
     }
 
-    /// webm_demux's `xiph_laced_zero_length_frame_is_rejected`.
     #[test]
-    fn xiph_laced_zero_length_frame_is_rejected() {
+    fn xiph_laced_zero_length_frame_is_an_empty_range() {
         let rest = [0x01u8, 0x00, 0xAA];
-        assert!(matches!(
-            sizes(&rest, LacingKind::Xiph),
-            Err(Error::InvalidBlock {
-                what: "laced frame has zero length"
-            })
-        ));
+        assert_eq!(sizes(&rest, LacingKind::Xiph).unwrap(), [0, 1]);
+    }
+
+    #[test]
+    fn a_block_with_a_zero_length_laced_frame_round_trips_byte_identically() {
+        for (kind, rest) in [
+            (LacingKind::Xiph, alloc::vec![0x01u8, 0x00, 0xAA]),
+            (LacingKind::Ebml, alloc::vec![0x02u8, 0x82, 0xBD, 0xAA, 0xBB, 0xCC]),
+            (LacingKind::Fixed, alloc::vec![0x02u8]),
+        ] {
+            let lacing = parse_lacing(&rest, kind).expect("parse accepts an empty frame");
+            let mut out = alloc::vec![0u8; lacing.serialized_len()];
+            let used = lacing.write(&mut out).expect("write");
+            assert_eq!(&out[..used], &rest[..], "{kind:?}");
+        }
     }
 
     /// webm_demux's `a_full_lace_count_is_accepted_and_the_cap_is_the_format_maximum`.
@@ -1112,15 +1098,10 @@ mod tests {
     }
 
     /// webm_demux's `ebml_laced_block_reads_a_width_8_first_lace_size`: the
-    /// width-8 size is decoded, so the block reaches the zero-length rule.
+    /// width-8 size is decoded, so the first frame is empty.
     #[test]
     fn ebml_laced_block_reads_a_width_8_first_lace_size() {
         let rest = [0x01u8, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xAA];
-        assert!(matches!(
-            sizes(&rest, LacingKind::Ebml),
-            Err(Error::InvalidBlock {
-                what: "laced frame has zero length"
-            })
-        ));
+        assert_eq!(sizes(&rest, LacingKind::Ebml).unwrap(), [0, 1]);
     }
 }

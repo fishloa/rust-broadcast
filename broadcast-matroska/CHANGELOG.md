@@ -6,6 +6,10 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `LaceHeader::frame_sizes` accepts a zero-length laced frame, as `Block::parse` always did (RFC 9559 does not forbid it): the reader delivers it as an empty frame range and the block round-trips byte for byte. The tests that pinned the refusal now assert the empty range (#4622).
+
 ### Added
 
 - `reader::TrackInfo::is_content_encrypted`: whether the track's `ContentEncodings` hold a `ContentEncryption` (#4599).

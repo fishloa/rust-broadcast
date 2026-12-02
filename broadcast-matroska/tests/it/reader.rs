@@ -148,6 +148,47 @@ fn all_three_lacing_forms_yield_one_frame_each() {
 }
 
 #[test]
+fn a_zero_length_laced_frame_is_delivered_as_an_empty_frame() {
+    let mut blocks = Vec::new();
+    for (index, frames) in [
+        [b"alpha".as_slice(), b"", b"ch"],
+        [b"", b"echo", b""],
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (lacing, flags) = if index == 0 {
+            (
+                Lacing::Xiph {
+                    frames: frames.to_vec(),
+                },
+                FLAG_LACING_XIPH,
+            )
+        } else {
+            (
+                Lacing::Ebml {
+                    frames: frames.to_vec(),
+                    first_width: VintWidth::MIN,
+                    delta_width: VintWidth::MIN,
+                },
+                FLAG_LACING_EBML,
+            )
+        };
+        let header = BlockHeader::with_values(1, index as i16, flags | FLAG_KEYFRAME).unwrap();
+        let payload = Block::from_parts(header, lacing).try_to_bytes().unwrap();
+        blocks.push(element_bytes(ids::SIMPLE_BLOCK, &payload));
+    }
+    let document = synthetic(&blocks);
+    let collected = super::support::collect_bytes_seekable(&document, usize::MAX);
+    let data: Vec<&[u8]> = collected.frames.iter().map(|f| f.data.as_slice()).collect();
+    assert_eq!(
+        data,
+        [b"alpha".as_slice(), b"", b"ch", b"", b"echo", b""],
+        "every lace is delivered, the empty ones as empty frames"
+    );
+}
+
+#[test]
 fn cues_seek_lands_on_the_preceding_keyframe_and_the_scan_agrees() {
     let with_cues = writer_sample();
     let without = strip_cues(&with_cues);

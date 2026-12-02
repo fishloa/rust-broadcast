@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MatroskaDemux` skips a zero-length laced frame (no sample can be made of no bytes) and reports `DamageKind::MediaUnitDropped`; the other frames of the Block keep their times (#4622).
+
 - A track protected under an unnamed scheme was announced as cleartext with protected samples; it is now carried as above.
 - The MP4 demuxer no longer rewrites NAL length prefixes of a protected sample (which desynchronised its subsample map); `CencDecryptStage` normalises them after decrypting.
 - A Matroska track with `ContentEncryption` is abandoned (`AbandonReason::ContentEncrypted`) instead of passing ciphertext on as clear coded data (#4599).

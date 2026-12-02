@@ -144,6 +144,8 @@ mod matroska_demux_ac3;
 #[cfg(feature = "matroska")]
 mod matroska_demux_dts;
 #[cfg(feature = "matroska")]
+mod matroska_demux_empty_lace;
+#[cfg(feature = "matroska")]
 mod matroska_demux_golden;
 #[cfg(feature = "std")]
 #[path = "support/mkv_bytes.rs"]
