@@ -1119,12 +1119,12 @@ fn parse_media(text: &str) -> Result<broadcast_hls::MediaPlaylist, impl std::fmt
 
 #[cfg(feature = "baseline")]
 fn parse_mpd(bytes: &[u8]) -> Result<broadcast_dash::Mpd, impl std::fmt::Debug> {
-    broadcast_dash::Mpd::parse(bytes)
+    broadcast_dash::Mpd::parse_with(bytes)
 }
 
 #[cfg(feature = "head")]
 fn parse_mpd(bytes: &[u8]) -> Result<broadcast_dash::Mpd, impl std::fmt::Debug> {
-    broadcast_dash::Mpd::parse(bytes, &mpd_limits())
+    broadcast_dash::Mpd::parse_with(bytes, &mpd_limits())
 }
 
 #[cfg(feature = "head")]

@@ -26,6 +26,7 @@ use crate::mpd::urls::{BaseCandidate, append_query, representation_candidates, s
 use crate::selection::{RepRef, Selection, SetClass, select};
 use crate::timing::clock::UtcClock;
 use crate::timing::period::{duration_micros, period_timings};
+use broadcast_core::ParseWith;
 use broadcast_core::stage::Instant;
 use broadcast_dash::descriptors::SCHEME_PERIOD_CONTINUITY;
 use broadcast_dash::error::Unsupported;
@@ -731,7 +732,7 @@ impl DashClient {
             return Err(Error::MpdNotAwaited);
         }
         self.mpd_inflight = false;
-        let mpd = match Mpd::parse(bytes, &self.cfg.limits) {
+        let mpd = match Mpd::parse_with(bytes, &self.cfg.limits) {
             Ok(m) => m,
             Err(e) => {
                 self.mpd_failed(now);

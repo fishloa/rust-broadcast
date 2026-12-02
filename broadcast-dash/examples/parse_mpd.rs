@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use broadcast_dash::limits::Limits;
 
@@ -46,7 +47,7 @@ fn main() {
         max_base_urls: 64,
         max_segment_urls: 100_000,
     };
-    let mpd = Mpd::parse(xml.as_bytes(), &limits).expect("valid MPD");
+    let mpd = Mpd::parse_with(xml.as_bytes(), &limits).expect("valid MPD");
     println!(
         "MPD id={:?} type={:?} periods={}",
         mpd.id,
@@ -74,7 +75,7 @@ fn main() {
 
     let rendered = mpd.to_xml().expect("render");
     assert_eq!(
-        Mpd::parse(rendered.as_bytes(), &limits).expect("re-parse"),
+        Mpd::parse_with(rendered.as_bytes(), &limits).expect("re-parse"),
         mpd
     );
 }

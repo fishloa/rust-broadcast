@@ -31,6 +31,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use broadcast_core::impl_spec_display;
 use broadcast_core::units::{NANOS_PER_MILLI, NANOS_PER_SEC};
@@ -999,7 +1000,7 @@ pub fn render_mpd_at(
         if periods.is_empty() {
             xml_of_first = xml.clone();
         }
-        let parsed = Mpd::parse(xml.as_bytes(), limits).ok()?;
+        let parsed = Mpd::parse_with(xml.as_bytes(), limits).ok()?;
         if parsed.periods.is_empty() {
             continue;
         }
@@ -1039,7 +1040,7 @@ pub fn render_mpd_at(
         rendered.push(plan.anchor.ordinal);
         periods.push(period);
     }
-    let template = Mpd::parse(xml_of_first.as_bytes(), limits).ok()?;
+    let template = Mpd::parse_with(xml_of_first.as_bytes(), limits).ok()?;
     assemble_mpd(&template, periods, origin, window)
 }
 
@@ -1409,7 +1410,7 @@ pub fn render_period_document(
         u32::try_from(u64::from(part_target_ms) * LATENCY_TARGET_PARTS).unwrap_or(u32::MAX);
     let ato = (target_duration_secs - chunk_duration_secs).max(0.0);
     let ato = (ato * MILLIS_PER_SEC_F64).round() / MILLIS_PER_SEC_F64;
-    let mut mpd = Mpd::parse(xml.as_bytes(), limits).ok()?;
+    let mut mpd = Mpd::parse_with(xml.as_bytes(), limits).ok()?;
     for template in mpd
         .periods
         .iter_mut()

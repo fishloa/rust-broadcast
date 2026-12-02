@@ -3,6 +3,7 @@
 //! `SegmentTemplate`: both branches, asserted on the XML text and on the
 //! re-parsed model.
 
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use broadcast_dash::inherit::SegmentInfo;
 
@@ -11,10 +12,10 @@ const TAIL: &str = "</Representation></AdaptationSet></Period></MPD>";
 
 fn round_trip(segment: &str) -> (Mpd, String) {
     let xml = format!("{HEAD}{segment}{TAIL}");
-    let first = Mpd::parse(xml.as_bytes(), &crate::support::limits())
+    let first = Mpd::parse_with(xml.as_bytes(), &crate::support::limits())
         .unwrap_or_else(|e| panic!("{segment}: {e}"));
     let out = first.to_xml().unwrap();
-    let second = Mpd::parse(out.as_bytes(), &crate::support::limits())
+    let second = Mpd::parse_with(out.as_bytes(), &crate::support::limits())
         .unwrap_or_else(|e| panic!("{segment} wrote {out}: {e}"));
     assert_eq!(second, first, "{segment} -> {out}");
     (first, out)

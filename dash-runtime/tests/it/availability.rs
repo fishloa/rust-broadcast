@@ -4,6 +4,7 @@
 
 use crate::common;
 
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use common::Rng;
 use dash_runtime::address::{PlanOptions, plan_representation};
@@ -39,7 +40,7 @@ fn dynamic_mpd(
            <Representation id="v" bandwidth="1"><SegmentTemplate timescale="{ts}" duration="{d}"{ato} media="$Number$.m4s"/></Representation>
            </AdaptationSet></Period></MPD>"#
     );
-    Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+    Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .unwrap_or_else(|e| panic!("{e}\n{xml}"))
 }
 
@@ -232,7 +233,7 @@ const AVAILABILITY_PAST_TIMESTAMP_RANGE: &str = r#"<MPD xmlns="urn:mpeg:dash:sch
 
 #[test]
 fn availability_past_the_timestamp_range_saturates_instead_of_vanishing() {
-    let m = Mpd::parse(
+    let m = Mpd::parse_with(
         AVAILABILITY_PAST_TIMESTAMP_RANGE.as_bytes(),
         &test_harness::limits::dash(),
     )

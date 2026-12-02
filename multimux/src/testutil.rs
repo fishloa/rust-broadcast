@@ -53,6 +53,7 @@ pub(crate) enum MockAuthScheme {
     Bearer { token: String },
 }
 
+use broadcast_core::ParseWith;
 use test_harness::values::timescale;
 impl MockAuthScheme {
     /// Builds the one [`Verifier`] this scheme's requests are gated by (see
@@ -288,7 +289,7 @@ pub(crate) async fn assert_dash_continues_across_a_reconnect(
         xml[at..].split('>').next().expect("tag").to_string()
     };
     assert_eq!(period(&before), "<Period id=\"0\" start=\"PT0S\"");
-    let parsed = broadcast_dash::Mpd::parse(after.as_bytes(), &test_harness::limits::dash())
+    let parsed = broadcast_dash::Mpd::parse_with(after.as_bytes(), &test_harness::limits::dash())
         .expect("MPD parses");
     assert_eq!(parsed.periods.len(), 2, "{after}");
     let (replaced, continued) = (&parsed.periods[0], &parsed.periods[1]);

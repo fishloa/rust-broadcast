@@ -3,6 +3,7 @@
 
 use crate::common;
 
+use broadcast_core::ParseWith;
 use broadcast_dash::inherit::InheritError;
 use broadcast_dash::template::{
     TemplateFault, TemplateUse, scan, scan_initialization, scan_media, substitute,
@@ -47,7 +48,7 @@ fn flat(r: Result<ResolvedRef, ResolveError>) -> String {
 
 fn mpd(attrs: &str, body: &str) -> Mpd {
     let xml = format!(r#"<?xml version="1.0"?><MPD xmlns="{NS}" {attrs}>{body}</MPD>"#);
-    Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+    Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .unwrap_or_else(|e| panic!("{e}\n{xml}"))
 }
 
@@ -861,7 +862,7 @@ fn period_ids(ids: &[&str]) -> Result<Mpd, broadcast_dash::error::MpdError> {
         .map(|id| format!(r#"<Period id="{id}"/>"#))
         .collect();
     let xml = format!(r#"<?xml version="1.0"?><MPD xmlns="{NS}">{periods}</MPD>"#);
-    Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+    Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
 }
 
 #[test]
@@ -876,7 +877,7 @@ fn two_periods_may_not_share_an_id() {
     );
     let no_id = format!(r#"<?xml version="1.0"?><MPD xmlns="{NS}"><Period/><Period/></MPD>"#);
     assert!(
-        Mpd::parse(no_id.as_bytes(), &test_harness::limits::dash()).is_ok(),
+        Mpd::parse_with(no_id.as_bytes(), &test_harness::limits::dash()).is_ok(),
         "Periods without an id never collide"
     );
 }

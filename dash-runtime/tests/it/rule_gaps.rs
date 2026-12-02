@@ -5,6 +5,7 @@
 
 use core::time::Duration;
 
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use broadcast_dash::utc_timing::UtcScheme;
 use broadcast_net::abr::Policy;
@@ -19,7 +20,7 @@ const S: i128 = 1_000_000;
 
 fn mpd(attrs: &str, body: &str) -> Mpd {
     let xml = format!(r#"<?xml version="1.0"?><MPD xmlns="{NS}" {attrs}>{body}</MPD>"#);
-    Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+    Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .unwrap_or_else(|e| panic!("{e}\n{xml}"))
 }
 

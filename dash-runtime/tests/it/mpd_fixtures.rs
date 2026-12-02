@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use test_harness::values::timescale;
 
+use broadcast_core::ParseWith;
 use broadcast_dash::{Mpd, PresentationType};
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -34,7 +35,7 @@ fn every_committed_mpd_parses() {
     );
     for f in files {
         let bytes = std::fs::read(&f).unwrap();
-        Mpd::parse(&bytes, &test_harness::limits::dash())
+        Mpd::parse_with(&bytes, &test_harness::limits::dash())
             .unwrap_or_else(|e| panic!("{}: {e}", f.display()));
     }
 }
@@ -42,7 +43,7 @@ fn every_committed_mpd_parses() {
 #[test]
 fn livesim2_dynamic_mpd_values() {
     let bytes = test_fixtures::read("dash/livesim2/segtimeline_time_a.mpd");
-    let mpd = Mpd::parse(&bytes, &test_harness::limits::dash()).unwrap();
+    let mpd = Mpd::parse_with(&bytes, &test_harness::limits::dash()).unwrap();
     assert_eq!(mpd.kind, PresentationType::Dynamic);
     assert_eq!(
         mpd.availability_start_time,
@@ -71,7 +72,7 @@ fn list_mpd_parses_its_imported_mpds() {
         "private checkout present but {} is missing",
         path.display()
     );
-    let mpd = Mpd::parse(
+    let mpd = Mpd::parse_with(
         &std::fs::read(&path).expect("read"),
         &test_harness::limits::dash(),
     )
@@ -110,7 +111,7 @@ fn a_representation_inherits_the_adaptation_sets_timeline() {
         "private checkout present but {} is missing",
         path.display()
     );
-    let mpd = Mpd::parse(
+    let mpd = Mpd::parse_with(
         &std::fs::read(&path).expect("read"),
         &test_harness::limits::dash(),
     )

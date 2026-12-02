@@ -2,6 +2,7 @@
 
 use broadcast_dash::Mpd;
 use broadcast_dash::error::{MpdError, Unsupported};
+use broadcast_core::ParseWith;
 use libfuzzer_sys::fuzz_target;
 use test_fixtures::fuzz::MAX_INPUT;
 
@@ -11,7 +12,7 @@ fuzz_target!(|data: &[u8]| {
     if data.len() > MAX_INPUT {
         return;
     }
-    let Ok(mpd) = Mpd::parse(data, &test_harness::limits::dash()) else {
+    let Ok(mpd) = Mpd::parse_with(data, &test_harness::limits::dash()) else {
         return;
     };
     let xml = match mpd.to_xml() {
@@ -19,7 +20,7 @@ fuzz_target!(|data: &[u8]| {
         Err(MpdError::Unsupported(Unsupported::EventXmlPayload)) => return,
         Err(e) => panic!("a parsed MPD renders: {e}"),
     };
-    let reparsed = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+    let reparsed = Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .expect("the writer output parses");
     assert_eq!(reparsed, mpd);
 });
