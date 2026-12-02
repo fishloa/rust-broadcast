@@ -204,6 +204,7 @@
 - Every file input streams from disk and is no longer capped or refused for its size: `FileReaderConfig::max_file_bytes` applies to nothing (#4057; Matroska joins in Phase 5 slice 4). MP4 playout reads the byte ranges `Mp4Demux::seekable` asks for (one bounded seek-and-read each), so an MP4 of any size plays, loops, and re-creates the stage per pass.
 
 ### Fixed
+- The `whip_ffmpeg` publisher test requires an OpenSSL-built ffmpeg with the `whip` muxer: a GnuTLS build (Homebrew `ffmpeg-full`) publishes a P-224 DTLS certificate that rtc-dtls cannot verify (`ErrKeySignatureMismatch`), which showed as a 40 s "route never closed enough segments" timeout. Such a build is now a loud skip, and a hard failure under `REQUIRE_FFMPEG_WHIP` (set by `tools/run-oracles.sh local`), naming the cause.
 
 - The DASH availability citation names ISO/IEC 23009-1:2026.
 - The WHIP and WHEP `201 Created` `Location` is the path `/whip/session/{id}` (`/whep/session/{id}`), a relative reference (RFC 9110 section 10.2.2, RFC 9725 section 4.2), instead of an absolute URL on the unresolvable host `whip.invalid`; mediamtx's WHEP source PATCHed that host and dropped the session, and ffmpeg's `whip` muxer could not delete it. `fixtures/golden/webrtc/whip-response-headers.golden` is re-pinned for the `Location` line (reason in its PROVENANCE).

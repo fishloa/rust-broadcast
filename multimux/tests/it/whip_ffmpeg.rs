@@ -33,23 +33,54 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 
 const REQUIRE_FFMPEG_WHIP: &str = "REQUIRE_FFMPEG_WHIP";
 
-fn ffmpeg_has_whip() -> bool {
-    let present = output_bounded(
-        Command::new("ffmpeg").args(["-hide_banner", "-muxers"]),
+#[derive(Debug, PartialEq, Eq)]
+enum WhipSupport {
+    Usable,
+    NoMuxer,
+    NotOpenSsl,
+}
+
+/// A GnuTLS-built ffmpeg publishes with a P-224 DTLS certificate, which no
+/// WebRTC stack here can verify (the handshake dies with a key-signature
+/// mismatch), so only an OpenSSL build is a usable publisher.
+fn classify_whip(muxers: &str, buildconf: &str) -> WhipSupport {
+    if !muxers.contains("whip") {
+        WhipSupport::NoMuxer
+    } else if buildconf.contains("--enable-openssl") && !buildconf.contains("--enable-gnutls") {
+        WhipSupport::Usable
+    } else {
+        WhipSupport::NotOpenSsl
+    }
+}
+
+fn ffmpeg_output(arg: &str) -> String {
+    output_bounded(
+        Command::new("ffmpeg").args(["-hide_banner", arg]),
         PROBE_DEADLINE,
     )
-    .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("whip"));
-    if !present {
-        assert!(
-            std::env::var_os(REQUIRE_FFMPEG_WHIP).is_none(),
-            "this ffmpeg has no whip muxer and {REQUIRE_FFMPEG_WHIP} is set"
-        );
-        eprintln!(
-            "SKIP whip_ffmpeg: this ffmpeg has no whip muxer (added in FFmpeg 7.1; the Ubuntu 24.04 \
-             package is 6.1)"
-        );
-    }
-    present
+    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    .unwrap_or_default()
+}
+
+fn ffmpeg_has_whip() -> bool {
+    let support = classify_whip(&ffmpeg_output("-muxers"), &ffmpeg_output("-buildconf"));
+    let reason = match support {
+        WhipSupport::Usable => return true,
+        WhipSupport::NoMuxer => {
+            "this ffmpeg has no whip muxer (added in FFmpeg 7.1; the Ubuntu 24.04 package is 6.1)"
+        }
+        WhipSupport::NotOpenSsl => {
+            "this ffmpeg is not built with OpenSSL alone: a GnuTLS build (Homebrew's ffmpeg-full) \
+             publishes a P-224 DTLS certificate that cannot be verified; put an OpenSSL build first \
+             on PATH"
+        }
+    };
+    assert!(
+        std::env::var_os(REQUIRE_FFMPEG_WHIP).is_none(),
+        "{reason}, and {REQUIRE_FFMPEG_WHIP} is set"
+    );
+    eprintln!("SKIP whip_ffmpeg: {reason}");
+    false
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -165,4 +196,39 @@ async fn an_ffmpeg_whip_publisher_is_served_as_decodable_ts_hls() {
     assert_paced_at_25fps(&video);
     assert_decodes_a_keyframe(&served);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(test)]
+mod classification {
+    use super::{WhipSupport, classify_whip};
+
+    const WHIP: &str = " E  whip            WHIP(WebRTC-HTTP ingestion protocol) muxer";
+
+    #[test]
+    fn a_gnutls_build_is_not_a_usable_publisher() {
+        assert_eq!(
+            classify_whip(WHIP, "    --enable-gnutls\n    --enable-libx264"),
+            WhipSupport::NotOpenSsl
+        );
+        assert_eq!(
+            classify_whip(WHIP, "--enable-openssl --enable-gnutls"),
+            WhipSupport::NotOpenSsl
+        );
+    }
+
+    #[test]
+    fn an_openssl_build_with_the_muxer_is_usable() {
+        assert_eq!(
+            classify_whip(WHIP, "    --enable-openssl\n    --enable-libx264"),
+            WhipSupport::Usable
+        );
+    }
+
+    #[test]
+    fn a_build_without_the_muxer_is_reported_first() {
+        assert_eq!(
+            classify_whip(" E  rtp  RTP output", "--enable-gnutls"),
+            WhipSupport::NoMuxer
+        );
+    }
 }
