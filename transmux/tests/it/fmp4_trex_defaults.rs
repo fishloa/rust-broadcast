@@ -99,10 +99,12 @@ fn avc_spec() -> transmux::pipeline::TrackSpec {
         profile_compatibility: 0,
         level_indication: 30,
         length_size_minus_one: 3,
-        sps: vec![isobmff::nalu_types::AvcSps(vec![
+        sps: vec![isobmff::nalu_types::AvcSps::new(vec![
             0x67, 0x42, 0xc0, 0x1e, 0xd9, 0x00, 0x80, 0x1e, 0x24,
         ])],
-        pps: vec![isobmff::nalu_types::AvcPps(vec![0x68, 0xce, 0x3c, 0x80])],
+        pps: vec![isobmff::nalu_types::AvcPps::new(vec![
+            0x68, 0xce, 0x3c, 0x80,
+        ])],
         chroma_format: None,
         bit_depth_luma_minus8: None,
         bit_depth_chroma_minus8: None,

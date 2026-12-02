@@ -923,8 +923,8 @@ fn seed_param_sets(param_sets: &mut AvcParamSets, config: &CodecConfig) {
             .config
             .sps
             .iter()
-            .map(|n| &n.0)
-            .chain(config.config.pps.iter().map(|n| &n.0))
+            .map(|n| n.get())
+            .chain(config.config.pps.iter().map(|n| n.get()))
         {
             param_sets.observe_nal(nal);
         }
@@ -1998,7 +1998,7 @@ mod tests {
         else {
             unreachable!()
         };
-        config.config.sps = alloc::vec![isobmff::nalu_types::AvcSps(sps.to_vec())];
+        config.config.sps = alloc::vec![isobmff::nalu_types::AvcSps::new(sps.to_vec())];
         CodecConfig::Avc {
             config,
             width,

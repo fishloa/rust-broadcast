@@ -181,7 +181,7 @@ mod tests {
 
         assert!(complete_avc_config(&mut config, &sample));
         assert_eq!(avc_sps_of(&config).len(), 1);
-        assert_eq!(avc_sps_of(&config)[0].0, REAL_AVC_SPS);
+        assert_eq!(avc_sps_of(&config)[0].get(), REAL_AVC_SPS);
         match &config {
             CodecConfig::Avc {
                 config,
@@ -189,7 +189,7 @@ mod tests {
                 height,
             } => {
                 assert_eq!(config.config.pps.len(), 1);
-                assert_eq!(config.config.pps[0].0, pps);
+                assert_eq!(config.config.pps[0].get(), pps);
                 assert_eq!((*width, *height), (0, 0), "the caller's geometry is kept");
             }
             other => panic!("an AVC config, got {other:?}"),
@@ -239,8 +239,8 @@ mod tests {
             out_of_band.level_indication
         );
         assert_eq!(
-            avc_sps_dimensions(completed.config.sps[0].0.as_ref()),
-            avc_sps_dimensions(out_of_band.sps[0].0.as_ref()),
+            avc_sps_dimensions(completed.config.sps[0].get().as_ref()),
+            avc_sps_dimensions(out_of_band.sps[0].get().as_ref()),
         );
     }
 

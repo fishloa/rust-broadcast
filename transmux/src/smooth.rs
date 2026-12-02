@@ -502,8 +502,8 @@ pub struct SmoothCodec {
 /// The `CodecPrivateData` bytes for a video track: start-code-prefixed
 /// SPS+PPS NAL units (§2.2.2.5).
 fn avc_codec_private_data(config: &isobmff::avc_config::AVCConfigurationBox) -> Vec<u8> {
-    let sps = config.config.sps.iter().map(|sps| sps.0.as_slice());
-    let pps = config.config.pps.iter().map(|pps| pps.0.as_slice());
+    let sps = config.config.sps.iter().map(|sps| sps.get());
+    let pps = config.config.pps.iter().map(|pps| pps.get());
     annexb::annexb_from_nals(sps.chain(pps))
 }
 

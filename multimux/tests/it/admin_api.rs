@@ -87,10 +87,12 @@ fn ticker_track_spec(variant: u8) -> TrackSpec {
         return instant_track_spec();
     }
     let mut config = transmux::avc_config_from_sprop(SPROP).expect("valid sprop");
-    if let Some(sps) = config.config.sps.first_mut()
-        && let Some(level) = sps.0.get_mut(SPS_LEVEL_IDC)
-    {
-        *level = VARIANT_LEVEL_IDC;
+    if let Some(sps) = config.config.sps.first_mut() {
+        let mut bytes = sps.get().to_vec();
+        if let Some(level) = bytes.get_mut(SPS_LEVEL_IDC) {
+            *level = VARIANT_LEVEL_IDC;
+            *sps = isobmff::AvcSps::new(bytes);
+        }
     }
     config.config.level_indication = VARIANT_LEVEL_IDC;
     TrackSpec::new(

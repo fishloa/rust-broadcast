@@ -181,7 +181,7 @@ pub(crate) fn parse_nal_arrays(cursor: &mut Reader<'_>, count: usize) -> Result<
         ));
         for _ in 0..num_nalus {
             let nal_unit_len = cursor.u16("nalUnitLength")? as usize;
-            nalus.push(HevcNalUnit(
+            nalus.push(HevcNalUnit::new(
                 cursor.bytes(nal_unit_len, "HEVC nalUnit")?.to_vec(),
             ));
         }
@@ -203,7 +203,7 @@ pub(crate) fn nal_arrays_len(arrays: &[HevcNalArray]) -> usize {
             ARRAY_MIN_LEN
                 + a.nalus
                     .iter()
-                    .map(|n| NALU_MIN_LEN + n.0.len())
+                    .map(|n| NALU_MIN_LEN + n.get().len())
                     .sum::<usize>()
         })
         .sum::<usize>()
@@ -229,11 +229,11 @@ pub(crate) fn write_nal_arrays(
         buf[*cursor..*cursor + core::mem::size_of::<u16>()].copy_from_slice(&num.to_be_bytes());
         *cursor += core::mem::size_of::<u16>();
         for nalu in &arr.nalus {
-            let len = broadcast_core::len::fit_u16(nalu.0.len(), "nalUnitLength")?;
+            let len = broadcast_core::len::fit_u16(nalu.get().len(), "nalUnitLength")?;
             buf[*cursor..*cursor + core::mem::size_of::<u16>()].copy_from_slice(&len.to_be_bytes());
             *cursor += core::mem::size_of::<u16>();
-            buf[*cursor..*cursor + nalu.0.len()].copy_from_slice(&nalu.0);
-            *cursor += nalu.0.len();
+            buf[*cursor..*cursor + nalu.get().len()].copy_from_slice(&nalu.get());
+            *cursor += nalu.get().len();
         }
     }
     Ok(())
@@ -693,7 +693,7 @@ mod tests {
         assert!(record.arrays[0].array_completeness);
         assert_eq!(record.arrays[0].nal_unit_type, 32);
         assert_eq!(record.arrays[0].nalus.len(), 1);
-        assert_eq!(record.arrays[0].nalus[0].0, b"\x40\x01\x0C\x01\xFF");
+        assert_eq!(record.arrays[0].nalus[0].get(), b"\x40\x01\x0C\x01\xFF");
     }
 
     #[test]
@@ -819,7 +819,7 @@ mod tests {
             array_completeness: true,
             reserved: false,
             nal_unit_type: 32,
-            nalus: vec![HevcNalUnit(vec![0xAAu8; 65536])],
+            nalus: vec![HevcNalUnit::new(vec![0xAAu8; 65536])],
         }]);
         let err = record.try_to_bytes().unwrap_err();
         assert!(
@@ -841,11 +841,11 @@ mod tests {
             array_completeness: true,
             reserved: false,
             nal_unit_type: 32,
-            nalus: vec![HevcNalUnit(vec![0xAAu8; 65535])],
+            nalus: vec![HevcNalUnit::new(vec![0xAAu8; 65535])],
         }]);
         let bytes = record.try_to_bytes().unwrap();
         let re = HEVCDecoderConfigurationRecord::parse(&bytes).unwrap();
-        assert_eq!(re.arrays[0].nalus[0].0.len(), 65535);
+        assert_eq!(re.arrays[0].nalus[0].get().len(), 65535);
     }
 
     /// 256 arrays cannot fit the 8-bit `numOfArrays` field (#1129): unfixed,
@@ -857,7 +857,7 @@ mod tests {
                 array_completeness: false,
                 reserved: false,
                 nal_unit_type: 33,
-                nalus: vec![HevcNalUnit(vec![0x42])],
+                nalus: vec![HevcNalUnit::new(vec![0x42])],
             })
             .collect();
         let record = record_with_arrays(arrays);
@@ -882,7 +882,7 @@ mod tests {
                 array_completeness: false,
                 reserved: false,
                 nal_unit_type: 33,
-                nalus: vec![HevcNalUnit(vec![0x42])],
+                nalus: vec![HevcNalUnit::new(vec![0x42])],
             })
             .collect();
         let record = record_with_arrays(arrays);

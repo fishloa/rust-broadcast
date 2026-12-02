@@ -1532,14 +1532,14 @@ fn an_in_band_h264_record_is_derived_from_the_first_access_unit() {
         .sps
         .first()
         .expect("the fixture carries an SPS")
-        .0
-        .clone();
+        .get()
+        .to_vec();
     let pps = record
         .pps
         .first()
         .expect("the fixture carries a PPS")
-        .0
-        .clone();
+        .get()
+        .to_vec();
     let first_unit =
         broadcast_bitstream::annexb::length_prefix(4, [sps.as_slice(), pps.as_slice()]);
     let parameters = CodecParameters::new(CodecId::H264, timescale(OUTPUT_TIMESCALE))

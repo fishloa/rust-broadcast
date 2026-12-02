@@ -74,8 +74,8 @@ fn a_high_422_10_bit_sps_gives_the_same_avcc_from_ts_and_ps() {
     let from_ps = media_from_ps(&ps, ps.len()).expect("demux the program stream");
 
     let avcc = broadcast_bitstream::codec_config_ext::avc_config_from_sps_pps(
-        vec![isobmff::AvcSps(SPS.to_vec())],
-        vec![isobmff::AvcPps(PPS.to_vec())],
+        vec![isobmff::AvcSps::new(SPS.to_vec())],
+        vec![isobmff::AvcPps::new(PPS.to_vec())],
     )
     .expect("owner avcC");
     let spec = TrackSpec::new(

@@ -139,7 +139,7 @@ impl HdrStaticMetadata {
                 continue;
             }
             for nal in &array.nalus {
-                m.absorb_hevc_sei_nal(&nal.0, findings);
+                m.absorb_hevc_sei_nal(&nal.get(), findings);
             }
         }
         (!m.is_empty()).then_some(m)

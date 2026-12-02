@@ -670,7 +670,7 @@ pub(crate) fn avc_dimensions(
         .config
         .sps
         .first()
-        .and_then(|sps| broadcast_bitstream::sps::decode_avc_sps(&sps.0).ok())
+        .and_then(|sps| broadcast_bitstream::sps::decode_avc_sps(&sps.get()).ok())
     else {
         return Ok((0, 0));
     };
@@ -1810,7 +1810,7 @@ mod tests {
             profile_compatibility: 0,
             level_indication: 0,
             length_size_minus_one: NAL_LENGTH_SIZE_MINUS_ONE,
-            sps: alloc::vec![isobmff::AvcSps(sps)],
+            sps: alloc::vec![isobmff::AvcSps::new(sps)],
             pps: Vec::new(),
             chroma_format: None,
             bit_depth_luma_minus8: None,
@@ -1853,8 +1853,8 @@ mod tests {
             profile_compatibility: 0,
             level_indication: 30,
             length_size_minus_one: 3,
-            sps: alloc::vec![isobmff::AvcSps(alloc::vec![0x67, 0x42, 0xc0, 0x1e])],
-            pps: alloc::vec![isobmff::AvcPps(alloc::vec![0x68, 0xce, 0x3c, 0x80])],
+            sps: alloc::vec![isobmff::AvcSps::new(alloc::vec![0x67, 0x42, 0xc0, 0x1e])],
+            pps: alloc::vec![isobmff::AvcPps::new(alloc::vec![0x68, 0xce, 0x3c, 0x80])],
             chroma_format: None,
             bit_depth_luma_minus8: None,
             bit_depth_chroma_minus8: None,
@@ -1933,7 +1933,7 @@ mod tests {
         let CodecConfig::Avc { config, .. } = &mut track.config else {
             panic!("an AVC track");
         };
-        config.config.sps = alloc::vec![isobmff::AvcSps(alloc::vec![0x67; 65_536])];
+        config.config.sps = alloc::vec![isobmff::AvcSps::new(alloc::vec![0x67; 65_536])];
         let refused = publish_tracks(&[track]);
         assert!(
             matches!(refused, Err(FlvError::Codec(Error::FieldOverflow(_)))),

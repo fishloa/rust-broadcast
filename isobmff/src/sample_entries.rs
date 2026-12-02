@@ -897,8 +897,8 @@ mod tests {
             profile_compatibility: 0,
             level_indication: 30,
             length_size_minus_one: 3,
-            sps: alloc::vec![crate::nalu_types::AvcSps(vec![0x67, 0x64, 0x00, 0x1E])],
-            pps: alloc::vec![crate::nalu_types::AvcPps(vec![0x68, 0xEE, 0x3C])],
+            sps: alloc::vec![crate::nalu_types::AvcSps::new(vec![0x67, 0x64, 0x00, 0x1E])],
+            pps: alloc::vec![crate::nalu_types::AvcPps::new(vec![0x68, 0xEE, 0x3C])],
             chroma_format: Some(1),
             bit_depth_luma_minus8: Some(0),
             bit_depth_chroma_minus8: Some(0),
@@ -929,7 +929,7 @@ mod tests {
                 array_completeness: true,
                 reserved: false,
                 nal_unit_type: 32,
-                nalus: alloc::vec![crate::nalu_types::HevcNalUnit(vec![
+                nalus: alloc::vec![crate::nalu_types::HevcNalUnit::new(vec![
                     0x40, 0x01, 0x0C, 0x01, 0xFF
                 ])],
             }],

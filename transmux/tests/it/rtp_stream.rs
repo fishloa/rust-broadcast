@@ -108,11 +108,13 @@ fn ts_round_trip_recovers_timing_config_and_builds_fmp4() {
     if let CodecConfig::Avc { config, .. } = &orig_video.spec.config {
         assert_eq!(avc.config.sps.len(), config.config.sps.len());
         assert_eq!(
-            avc.config.sps[0].0, config.config.sps[0].0,
+            avc.config.sps[0].get(),
+            config.config.sps[0].get(),
             "SPS bytes round-trip"
         );
         assert_eq!(
-            avc.config.pps[0].0, config.config.pps[0].0,
+            avc.config.pps[0].get(),
+            config.config.pps[0].get(),
             "PPS bytes round-trip"
         );
     } else {
@@ -1603,7 +1605,7 @@ fn avc_cfg(sps: &[u8]) -> CodecConfig {
             profile_compatibility: 0,
             level_indication: 30,
             length_size_minus_one: 3,
-            sps: vec![isobmff::AvcSps(sps.to_vec())],
+            sps: vec![isobmff::AvcSps::new(sps.to_vec())],
             pps: vec![],
             chroma_format: None,
             bit_depth_luma_minus8: None,

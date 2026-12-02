@@ -82,7 +82,7 @@ fn audio_track(media: &Media) -> &test_harness::collect::CollectedTrack {
 /// Demuxed SPS + ASC bytes for the oracle checks.
 fn demuxed_sps(media: &Media) -> Vec<u8> {
     match &video_track(media).spec.config {
-        CodecConfig::Avc { config, .. } => config.config.sps.first().expect("SPS").0.clone(),
+        CodecConfig::Avc { config, .. } => config.config.sps.first().expect("SPS").get().to_vec(),
         _ => unreachable!(),
     }
 }
@@ -501,7 +501,7 @@ fn parsed_manifest_codec_glue_builds_working_init_segment() {
             height,
         } => {
             let sps = demuxed_sps(media);
-            assert_eq!(config.config.sps.first().unwrap().0, sps);
+            assert_eq!(config.config.sps.first().unwrap().get(), sps);
             let info = broadcast_bitstream::sps::decode_avc_sps(&sps).expect("decode real SPS");
             assert_eq!(
                 *width,

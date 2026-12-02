@@ -109,7 +109,7 @@ fn demuxes_hevc_track_with_ffprobe_dims_and_wellformed_hvcc() {
         );
         for nal in &arr.nalus {
             assert_eq!(
-                hevc_nal_type(&nal.0),
+                hevc_nal_type(&nal.get()),
                 Some(arr.nal_unit_type),
                 "NAL header type must match its hvcC array type"
             );

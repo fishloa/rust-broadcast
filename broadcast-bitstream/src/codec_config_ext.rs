@@ -77,11 +77,11 @@ pub fn avc_config_from_sps_pps(sps: Vec<AvcSps>, pps: Vec<AvcPps>) -> Result<AVC
         .first()
         .ok_or(Error::InvalidInput("no SPS NAL unit supplied"))?;
     need_in(
-        &first_sps.0,
+        &first_sps.get(),
         SPS_PROFILE_LEVEL_LEN,
         "SPS profile/level bytes",
     )?;
-    let profile_indication = first_sps.0[SPS_PROFILE_IDC_OFFSET];
+    let profile_indication = first_sps.get()[SPS_PROFILE_IDC_OFFSET];
     // Gate on the serializer's own emission set (the ISO/IEC 14496-15:2017
     // §5.3.3.1.2 condition for `profile_idc` 100/110/122/244), reached through
     // the shared `sps::is_high_profile` source of truth so the record and the
@@ -95,15 +95,15 @@ pub fn avc_config_from_sps_pps(sps: Vec<AvcSps>, pps: Vec<AvcPps>) -> Result<AVC
     // the narrower §5.3.3.1.2 set, so a profile in the wider list but outside
     // the trailer set keeps `None` without decoding anything.
     let ext = if AVCDecoderConfigurationRecord::has_high_profile_ext(profile_indication) {
-        Some(decode_avc_sps(&first_sps.0)?)
+        Some(decode_avc_sps(&first_sps.get())?)
     } else {
         None
     };
     let record = AVCDecoderConfigurationRecord {
         configuration_version: 1,
         profile_indication,
-        profile_compatibility: first_sps.0[SPS_PROFILE_COMPATIBILITY_OFFSET],
-        level_indication: first_sps.0[SPS_LEVEL_IDC_OFFSET],
+        profile_compatibility: first_sps.get()[SPS_PROFILE_COMPATIBILITY_OFFSET],
+        level_indication: first_sps.get()[SPS_LEVEL_IDC_OFFSET],
         length_size_minus_one: NAL_LENGTH_SIZE_MINUS_ONE,
         sps,
         pps,
@@ -425,8 +425,9 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
         // cannot be read.
         let sps = alloc::vec![0x67u8, 100, 0x00, 0x1E];
         let pps = alloc::vec![0x68u8, 0xCE, 0x3C, 0x80];
-        let err = avc_config_from_sps_pps(alloc::vec![AvcSps(sps)], alloc::vec![AvcPps(pps)])
-            .expect_err("a High profile SPS with no decodable body must not yield a record");
+        let err =
+            avc_config_from_sps_pps(alloc::vec![AvcSps::new(sps)], alloc::vec![AvcPps::new(pps)])
+                .expect_err("a High profile SPS with no decodable body must not yield a record");
         assert!(
             matches!(err, Error::BufferTooShort(..) | Error::InvalidValue(..)),
             "must be a structured decode error, got {err:?}"

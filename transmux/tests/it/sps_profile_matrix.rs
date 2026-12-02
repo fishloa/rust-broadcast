@@ -430,7 +430,7 @@ fn hevc_matrix_decode_matches_ffprobe_oracle() {
             .and_then(|a| a.nalus.first())
             .unwrap_or_else(|| panic!("{}: hvcC must carry an SPS array", oracle.file));
         assert_eq!(
-            hevc_nal_type(&sps_nal.0),
+            hevc_nal_type(&sps_nal.get()),
             Some(H265_NAL_TYPE_SPS),
             "{}: SPS array NAL header must be type 33",
             oracle.file

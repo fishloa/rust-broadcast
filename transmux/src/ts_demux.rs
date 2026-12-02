@@ -3407,8 +3407,8 @@ fn finalize_probe(
                 })
                 .unwrap_or((0, 0));
             let config = broadcast_bitstream::codec_config_ext::avc_config_from_sps_pps(
-                alloc::vec![AvcSps(sps_bytes.clone())],
-                alloc::vec![AvcPps(pps_bytes.clone())],
+                alloc::vec![AvcSps::new(sps_bytes.clone())],
+                alloc::vec![AvcPps::new(pps_bytes.clone())],
             )
             .ok()?;
             Some((
@@ -10696,7 +10696,7 @@ pub(crate) mod tests {
             };
             if let CodecConfig::Avc { config, width, .. } = spec.config {
                 let r = &config.config;
-                out.push((r.sps[0].0.clone(), r.pps[0].0.clone(), width));
+                out.push((r.sps[0].get().to_vec(), r.pps[0].get().to_vec(), width));
             }
         }
         assert!(out.len() >= 2 && out[0].2 != out[1].2, "two resolutions");
@@ -16076,7 +16076,7 @@ pub(crate) mod tests {
                 .iter()
                 .find(|a| a.nal_unit_type == nal_type)
                 .and_then(|a| a.nalus.first())
-                .map(|n| n.0.clone())
+                .map(|n| n.get().clone())
                 .expect("array present")
         };
         assert_eq!(array(H265_NAL_VPS), seed_vps, "seeded VPS wins");
@@ -16089,8 +16089,8 @@ pub(crate) mod tests {
         let (seed_sps, seed_pps, _) = real_avc_parameter_sets();
         let avc = crate::rtp_sdp::avc_config_from_sprop("Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==")
             .expect("sprop");
-        let later_sps = avc.config.sps[0].0.clone();
-        let later_pps = avc.config.pps[0].0.clone();
+        let later_sps = avc.config.sps[0].get().clone();
+        let later_pps = avc.config.pps[0].get().clone();
         assert_ne!(seed_sps, later_sps);
         let mut probe = ConfigProbe::H264 {
             sps: Some(seed_sps.clone()),
@@ -16108,8 +16108,8 @@ pub(crate) mod tests {
         let CodecConfig::Avc { config, .. } = config else {
             panic!("expected AVC");
         };
-        assert_eq!(config.config.sps[0].0, seed_sps, "seeded SPS wins");
-        assert_eq!(config.config.pps[0].0, seed_pps, "seeded PPS wins");
+        assert_eq!(config.config.sps[0].get(), seed_sps, "seeded SPS wins");
+        assert_eq!(config.config.pps[0].get(), seed_pps, "seeded PPS wins");
     }
 
     #[test]

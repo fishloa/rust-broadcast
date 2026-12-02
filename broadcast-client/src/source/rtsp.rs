@@ -1707,7 +1707,7 @@ mod tests {
                 _ => None,
             })
             .expect("an SPS in the fixture");
-        let nal = &sps.0;
+        let nal = &sps.get();
         let mut au = Vec::new();
         au.extend_from_slice(&u32::try_from(nal.len()).unwrap().to_be_bytes());
         au.extend_from_slice(nal);

@@ -558,8 +558,8 @@ fn avc_parameter_sets_go_after_a_leading_access_unit_delimiter() {
     let CodecConfig::Avc { config, .. } = avc.config() else {
         panic!("expected Avc");
     };
-    let sps = config.config.sps[0].0.clone();
-    let pps = config.config.pps[0].0.clone();
+    let sps = config.config.sps[0].get().clone();
+    let pps = config.config.pps[0].get().clone();
 
     // A keyframe whose access unit is an AUD followed by one slice, with no
     // parameter sets in-band (the avc1 sample-entry case): length-prefixed

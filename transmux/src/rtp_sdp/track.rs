@@ -134,7 +134,7 @@ fn track_of_payload(media: &SdpMedia, payload_type: &str) -> Option<SdpTrack> {
                             .config
                             .sps
                             .first()
-                            .and_then(|sps| crate::nal_params::avc_sps_dimensions(&sps.0))
+                            .and_then(|sps| crate::nal_params::avc_sps_dimensions(&sps.get()))
                             .unwrap_or((UNKNOWN_DIMENSION, UNKNOWN_DIMENSION));
                         CodecConfig::Avc {
                             config: avc,

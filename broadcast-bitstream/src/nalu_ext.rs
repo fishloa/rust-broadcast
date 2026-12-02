@@ -30,7 +30,7 @@ pub trait AvcSpsCodecInfo {
 
 impl AvcSpsCodecInfo for AvcSps {
     fn decode(&self) -> Result<AvcSpsInfo> {
-        decode_avc_sps(&self.0)
+        decode_avc_sps(&self.get())
     }
 
     fn rfc6381(&self) -> Result<String> {
@@ -56,14 +56,14 @@ pub trait HevcNalUnitCodecInfo {
 #[cfg(feature = "hevc")]
 impl HevcNalUnitCodecInfo for HevcNalUnit {
     fn decode_sps(&self) -> Result<Option<HevcSpsInfo>> {
-        if self.0.len() < HEVC_NAL_HEADER_LEN {
+        if self.get().len() < HEVC_NAL_HEADER_LEN {
             return Ok(None);
         }
-        let nal_type = (self.0[0] >> 1) & HEVC_NAL_TYPE_MASK;
+        let nal_type = (self.get()[0] >> 1) & HEVC_NAL_TYPE_MASK;
         if nal_type != HEVC_SPS_NUT {
             return Ok(None);
         }
-        decode_hevc_sps(&self.0).map(Some)
+        decode_hevc_sps(&self.get()).map(Some)
     }
 
     fn rfc6381(&self) -> Result<Option<String>> {
