@@ -159,6 +159,7 @@ Work in this repo is tracked as GitHub issues and lands via PRs to `main`. Use t
    - the five Apple targets (`apple targets`) are checked in sequence by one job
    - markdown-only PRs (nothing but non-README `.md`, see `tools/ci_changes.py`) skip every job except `lint`, `docs` and the cheap prep jobs; skipped jobs still report, so a required check is satisfied
    - fuzz targets all build on every PR and each runs for a 10 s smoke budget (4 shards); the 60 s budget and the full-length soak tests (`RUST_BROADCAST_SOAK=1`) run in `.github/workflows/nightly.yml` (daily + `workflow_dispatch`)
+   - `semver-checks` (non-blocking until the next major release; `tools/semver-check.sh [crate...]` runs it locally): `cargo-semver-checks` 0.51.0 against each touched crate's (and its dependents') latest crates.io release; a breaking change passes only when the manifest version is already a major-class bump. The post-release step that makes it blocking is in `docs/RELEASE-AUDIT.md` section 4
    - `cargo fmt --all --check`
    - clippy `-D warnings` on all targets
    - doc build with `RUSTDOCFLAGS="-D warnings"`
