@@ -528,6 +528,58 @@ fn origin_cmaf_hls_output_validates_clean() {
     assert_zero_errors(&findings, "origin CMAF-HLS output");
 }
 
+/// The validator against fMP4 HLS written by FFmpeg and Bento4
+/// (`fixtures/mp4/cmaf-tools/PROVENANCE.md`): the calibration that what it
+/// accepts is what two other writers produce, so a clean run on this
+/// workspace's own output means the same thing.
+#[test]
+fn tool_written_hls_fmp4_validates_clean() {
+    skip_unless_validator_available!();
+
+    for (dir, playlist) in [
+        ("ffmpeg-hls-avc-aac", "out.m3u8"),
+        ("ffmpeg-hls-hevc-ac3", "out.m3u8"),
+        ("bento4-dash/video/avc1", "media.m3u8"),
+        ("bento4-dash/audio/und/mp4a.40.2", "media.m3u8"),
+    ] {
+        let dir_path = repo_fixture(&format!("fixtures/mp4/cmaf-tools/{dir}"));
+        let findings = run_validator(&dir_path, playlist, false, 30);
+        assert_zero_errors(&findings, dir);
+    }
+}
+
+/// This workspace's CMAF-HLS output from a real B-frame MP4 (video with
+/// reordering, AAC): the same segments the CLI writes for any source.
+#[test]
+fn origin_cmaf_hls_output_from_a_b_frame_mp4_validates_clean() {
+    skip_unless_validator_available!();
+
+    let mp4 = fs::read(repo_fixture("fixtures/mp4/cmaf-tools/src/avc-aac.mp4"))
+        .expect("avc-aac.mp4 fixture must exist");
+    let out = run_bytes(
+        &mp4,
+        &Opts {
+            format: OutputFormat::Hls,
+            segment_duration: 1,
+            ..Opts::default()
+        },
+    )
+    .expect("run_bytes MP4 -> CMAF-HLS");
+    let (playlist, segments) = match out {
+        Output::Manifest { text, segments } => (text, segments),
+        _ => panic!("CMAF-HLS must produce a manifest + segments"),
+    };
+
+    let dir = scratch_dir("origin-cmaf-hls-b-frames");
+    fs::write(dir.join("out.m3u8"), &playlist).expect("write playlist");
+    for (name, bytes) in &segments {
+        fs::write(dir.join(name), bytes).expect("write segment");
+    }
+
+    let findings = run_validator(&dir, "out.m3u8", false, 30);
+    assert_zero_errors(&findings, "origin CMAF-HLS output from a B-frame MP4");
+}
+
 /// A Multivariant Playlist shape (`broadcast_hls::MasterPlaylist`) with real
 /// child Media Playlists written alongside it, so the validator's recursive
 /// Playlist-tree walk resolves cleanly (unlike the standalone spec fixtures

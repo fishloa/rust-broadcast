@@ -3,8 +3,8 @@
 CMAF tracks written by GPAC's DASH segmenter in its two CMAF modes, from a
 2-second synthetic source generated locally with ffmpeg (testsrc2 + sine). Own
 work, no third-party media; released under the repository's licence. They pin
-the structural CMAF brands `cmf2` and `cmfc` (ISO/IEC 23000-19 7.6, 7.7) and
-the `cmf2` track-run constraints (7.7.2, 7.7.3) the transmux validator checks.
+the structural CMAF brands `cmf2` and `cmfc` (MP4RA) and the `cmf2` shapes GPAC
+writes that the transmux validator reports as `Info`.
 
 Tools: ffmpeg 8.1.2, GPAC 26.07-revrelease (Homebrew, macOS).
 

@@ -22,6 +22,8 @@ hls-runtime = "0.16"
 
 ## Standards supported
 
+fMP4/CMAF segments are read and served as `transmux` writes them: accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg; no clause of ISO/IEC 23000-19 (not held beyond partial previews) is claimed.
+
 | Standard | Edition | Scope | Status | Notes |
 |---|---|---|---|---|
 | IETF HLS 2nd edition, `draft-pantos-hls-rfc8216bis` | Internet-Draft of 1 May 2026, "HTTP Live Streaming 2nd Edition" (private repo: `private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`) | §6.2.5.2 Blocking Playlist Reload, Partial Segments, preload hint, Playlist Delta Updates (client and origin), `EXT-X-RENDITION-REPORT` (origin), `EXT-X-DATERANGE` (origin), discontinuities | Partial | Origin delta updates are proved by `hls_skip_delta::skip_delta_count_and_media_sequence` and `combined_blocking_and_skip`, the client side by `audit_1485::consecutive_delta_reloads_keep_numbering_and_the_aes_iv_after_the_window_slides`, rendition reports by the multimux `split_audio` and `origin_iframe` route tests; client has no ABR |

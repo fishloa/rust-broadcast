@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- The `mediastreamvalidator` oracle runs against fMP4 HLS written by FFmpeg and Bento4 (`fixtures/mp4/cmaf-tools/`) and against this workspace's CMAF-HLS output from a B-frame MP4 (macOS only, skipped elsewhere) (#4548).
+### Fixed
+- TS scrambled packets are no longer fed to the PES, SPS, key-frame and codec-signalling diagnostics, and the AVC/HEVC length-prefix check skips protected samples: neither reports a finding parsed from ciphertext (#4599).
 ### Breaking
 
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.

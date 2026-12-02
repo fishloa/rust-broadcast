@@ -11,10 +11,11 @@
 //! The lists are the codes whose defining document is held (ISO/IEC 14496-12:2026,
 //! ISO/IEC 14496-15:2017, ISO/IEC 23008-12:2025, ISO/IEC 23009-1:2026,
 //! ETSI TS 126 244, QuickTime File Format, AVIF v1.2.0 and the AV1 ISOBMFF
-//! binding), plus the CMAF brands of ISO/IEC 23000-19 (third edition 2024-02, held only as the publisher's
-//! preview; the clause and table numbers cited are those of the held committee draft of the fourth edition, whose
-//! clause numbering the published table of contents confirms for clauses 7.2 to 7.7), each of which the MP4 registry also lists with the same
-//! meaning; [`crate::cmaf_brands`] types their roles. The MIAF brands cite the first edition of ISO/IEC 23000-22
+//! binding), plus the CMAF brands, whose code and meaning the MP4 registration authority's brand table lists
+//! and whose roles CTA-5001-E (the WAVE content specification, published free by the Consumer Technology
+//! Association) and the held ISO/IEC 23000-19 previews confirm in part; [`crate::cmaf_brands`] types their roles
+//! and says per brand which document names it. The text of ISO/IEC 23000-19 itself is not held beyond its publisher's previews.
+//! The MIAF brands cite the first edition of ISO/IEC 23000-22
 //! (2019-06), whose clause numbers (10.1 to 10.6, Annex A) the publisher's preview confirms; the held text is a draft
 //! of the second edition. The V3C identifiers name ISO/IEC 23090-10 (first edition 2022-05, clause 5.3 lists its code
 //! points per the preview); their clause numbers come from a held draft of the second edition. A code from a document that is not held stays [`Other`](Brand::Other)
@@ -182,47 +183,47 @@ registered_code_enum! {
         MiHR => b"MiHR", "MiHR", "MIAF HEVC extended HDR profile brand (ISO/IEC 23000-22:2019 Annex A)";
         MiHH => b"MiHH", "MiHH", "MIAF HEVC advanced high profile brand (ISO/IEC 23000-22:2019 Annex A)";
         MiHX => b"MiHX", "MiHX", "MIAF HEVC extended high profile brand (ISO/IEC 23000-22:2019 Annex A)";
-        Cmfc => b"cmfc", "cmfc", "CMAF structural brand (ISO/IEC 23000-19 7.6, Table 7.1)";
-        Cmf2 => b"cmf2", "cmf2", "CMAF structural brand restricting `cmfc` (ISO/IEC 23000-19 7.7, Table 7.1)";
-        Cmfs => b"cmfs", "cmfs", "CMAF segment brand (ISO/IEC 23000-19 7.3.3, Table 7.1)";
-        Cmfl => b"cmfl", "cmfl", "CMAF chunk brand (ISO/IEC 23000-19 7.3.3, Table 7.1)";
-        Cmff => b"cmff", "cmff", "CMAF fragment brand (ISO/IEC 23000-19 7.3.3, Table 7.1)";
-        Cmfr => b"cmfr", "cmfr", "CMAF random access chunk brand (ISO/IEC 23000-19 7.3.3, Table 7.1)";
-        Cfsd => b"cfsd", "cfsd", "AVC SD CMAF media profile brand (ISO/IEC 23000-19 Table A.1)";
-        Cfhd => b"cfhd", "cfhd", "AVC HD CMAF media profile brand (ISO/IEC 23000-19 Table A.1)";
-        Chdf => b"chdf", "chdf", "AVC HDHF CMAF media profile brand (ISO/IEC 23000-19 Table A.1)";
-        Caac => b"caac", "caac", "AAC core CMAF media profile brand (ISO/IEC 23000-19 Table A.2)";
-        Caaa => b"caaa", "caaa", "AAC adaptive CMAF media profile brand (ISO/IEC 23000-19 Table A.2)";
-        Cwvt => b"cwvt", "cwvt", "WebVTT CMAF media profile brand (ISO/IEC 23000-19 Table A.3)";
-        Im1t => b"im1t", "im1t", "TTML IMSC1 text CMAF media profile brand (ISO/IEC 23000-19 Table A.3)";
-        Im1i => b"im1i", "im1i", "TTML IMSC1 image CMAF media profile brand (ISO/IEC 23000-19 Table A.3)";
-        Im2t => b"im2t", "im2t", "TTML IMSC1.1 text CMAF media profile brand (ISO/IEC 23000-19 Table A.3, Annex L)";
-        Im2i => b"im2i", "im2i", "TTML IMSC1.1 image CMAF media profile brand (ISO/IEC 23000-19 Table A.3, Annex L)";
-        Ccea => b"ccea", "ccea", "CTA-608/708 captions CMAF supplemental data brand (ISO/IEC 23000-19 Table A.4)";
-        Chhd => b"chhd", "chhd", "HEVC HHD8 CMAF media profile brand (ISO/IEC 23000-19 Table B.1)";
-        Chh1 => b"chh1", "chh1", "HEVC HHD10 CMAF media profile brand (ISO/IEC 23000-19 Table B.1)";
-        Cud8 => b"cud8", "cud8", "HEVC UHD8 CMAF media profile brand (ISO/IEC 23000-19 Table B.1)";
-        Cud1 => b"cud1", "cud1", "HEVC UHD10 CMAF media profile brand (ISO/IEC 23000-19 Table B.1)";
-        Chd1 => b"chd1", "chd1", "HEVC HDR10 CMAF media profile brand (ISO/IEC 23000-19 Table B.1)";
-        Clg1 => b"clg1", "clg1", "HEVC HLG10 CMAF media profile brand (ISO/IEC 23000-19 Table B.1)";
-        Cud9 => b"cud9", "cud9", "HEVC UHD8 high frame rate CMAF media profile brand (ISO/IEC 23000-19 Table B.2)";
-        Cud2 => b"cud2", "cud2", "HEVC UHD10 high frame rate CMAF media profile brand (ISO/IEC 23000-19 Table B.2)";
-        Chd2 => b"chd2", "chd2", "HEVC HDR10 high frame rate CMAF media profile brand (ISO/IEC 23000-19 Table B.2)";
-        Clg2 => b"clg2", "clg2", "HEVC HLG10 high frame rate CMAF media profile brand (ISO/IEC 23000-19 Table B.2)";
-        Cint => b"cint", "cint", "HEVC interlaced INT10 CMAF media profile brand (ISO/IEC 23000-19 B.7)";
-        Csh1 => b"csh1", "csh1", "Scalable HEVC CMAF media profile brand (ISO/IEC 23000-19 Table H.1)";
-        Camc => b"camc", "camc", "AAC multichannel CMAF media profile brand (ISO/IEC 23000-19 Table I.2)";
-        Cama => b"cama", "cama", "AAC multichannel adaptive CMAF media profile brand (ISO/IEC 23000-19 Table I.2)";
-        Cmhs => b"cmhs", "cmhs", "MPEG-H 3D audio LC single-stream CMAF media profile brand (ISO/IEC 23000-19 Table J.2)";
-        Cmhm => b"cmhm", "cmhm", "MPEG-H 3D audio LC multi-stream CMAF media profile brand (ISO/IEC 23000-19 Table J.2)";
-        Cmh1 => b"cmh1", "cmh1", "MPEG-H 3D audio BL single-stream CMAF media profile brand (ISO/IEC 23000-19 Table J.2)";
-        Cmh2 => b"cmh2", "cmh2", "MPEG-H 3D audio BL multi-stream CMAF media profile brand (ISO/IEC 23000-19 Table J.2)";
-        Casu => b"casu", "casu", "MPEG-D USAC stereo CMAF media profile brand (ISO/IEC 23000-19 Table K.2)";
-        Cvvc => b"cvvc", "cvvc", "Baseline VVC CMAF media profile brand (ISO/IEC 23000-19 M.2)";
-        Cvvm => b"cvvm", "cvvm", "Multilayer VVC CMAF media profile brand (ISO/IEC 23000-19 M.3)";
-        Cevb => b"cevb", "cevb", "EVC Baseline CMAF media profile brand (ISO/IEC 23000-19 N.1)";
-        Cevm => b"cevm", "cevm", "EVC Main CMAF media profile brand (ISO/IEC 23000-19 N.1)";
-        Clv1 => b"clv1", "clv1", "LCEVC Main CMAF media profile brand (ISO/IEC 23000-19 Table O.2)";
+        Cmfc => b"cmfc", "cmfc", "CMAF structural brand (MP4RA; CTA-5001-E 4.2.2 names it as the CMAF Track constraints brand)";
+        Cmf2 => b"cmf2", "cmf2", "CMAF structural brand (MP4RA)";
+        Cmfs => b"cmfs", "cmfs", "CMAF segment brand (MP4RA)";
+        Cmfl => b"cmfl", "cmfl", "CMAF chunk brand (MP4RA)";
+        Cmff => b"cmff", "cmff", "CMAF fragment brand (MP4RA)";
+        Cmfr => b"cmfr", "cmfr", "CMAF random access chunk brand (MP4RA)";
+        Cfsd => b"cfsd", "cfsd", "AVC SD CMAF media profile brand (MP4RA; CTA-5001-E note 15)";
+        Cfhd => b"cfhd", "cfhd", "AVC HD CMAF media profile brand (CTA-5001-E Table 1)";
+        Chdf => b"chdf", "chdf", "AVC HDHF CMAF media profile brand (CTA-5001-E Table 1)";
+        Caac => b"caac", "caac", "AAC core CMAF media profile brand (CTA-5001-E Table 2)";
+        Caaa => b"caaa", "caaa", "AAC adaptive CMAF media profile brand (CTA-5001-E Table 2)";
+        Cwvt => b"cwvt", "cwvt", "WebVTT CMAF media profile brand (MP4RA)";
+        Im1t => b"im1t", "im1t", "TTML IMSC1 text CMAF media profile brand (CTA-5001-E Table 3)";
+        Im1i => b"im1i", "im1i", "TTML IMSC1 image CMAF media profile brand (CTA-5001-E Table 3)";
+        Im2t => b"im2t", "im2t", "TTML IMSC1.1 text CMAF media profile brand (CTA-5001-E Table 3)";
+        Im2i => b"im2i", "im2i", "TTML IMSC1.1 image CMAF media profile brand (CTA-5001-E Table 3)";
+        Ccea => b"ccea", "ccea", "CTA-608/708 captions CMAF supplemental data brand (MP4RA; CTA-5001-E 4.2.2)";
+        Chhd => b"chhd", "chhd", "HEVC HHD8 CMAF media profile brand (MP4RA)";
+        Chh1 => b"chh1", "chh1", "HEVC HHD10 CMAF media profile brand (CTA-5001-E Table 1)";
+        Cud8 => b"cud8", "cud8", "HEVC UHD8 CMAF media profile brand (MP4RA)";
+        Cud1 => b"cud1", "cud1", "HEVC UHD10 CMAF media profile brand (CTA-5001-E Table 1)";
+        Chd1 => b"chd1", "chd1", "HEVC HDR10 CMAF media profile brand (CTA-5001-E Table 1)";
+        Clg1 => b"clg1", "clg1", "HEVC HLG10 CMAF media profile brand (CTA-5001-E Table 1)";
+        Cud9 => b"cud9", "cud9", "HEVC UHD8 high frame rate CMAF media profile brand (ISO/IEC 23000-19:2020/Amd 1:2021 Table B.2)";
+        Cud2 => b"cud2", "cud2", "HEVC UHD10 high frame rate CMAF media profile brand (ISO/IEC 23000-19:2020/Amd 1:2021 Table B.2)";
+        Chd2 => b"chd2", "chd2", "HEVC HDR10 high frame rate CMAF media profile brand (ISO/IEC 23000-19:2020/Amd 1:2021 Table B.2)";
+        Clg2 => b"clg2", "clg2", "HEVC HLG10 high frame rate CMAF media profile brand (ISO/IEC 23000-19:2020/Amd 1:2021 Table B.2)";
+        Cint => b"cint", "cint", "HEVC interlaced INT10 CMAF media profile brand (ISO/IEC 23000-19:2020/Amd 1:2021 B.7)";
+        Csh1 => b"csh1", "csh1", "Scalable HEVC CMAF media profile brand (MP4RA)";
+        Camc => b"camc", "camc", "AAC multichannel CMAF media profile brand (CTA-5001-E Table 2)";
+        Cama => b"cama", "cama", "AAC multichannel adaptive CMAF media profile brand (MP4RA)";
+        Cmhs => b"cmhs", "cmhs", "MPEG-H 3D audio LC single-stream CMAF media profile brand (CTA-5001-E Table 2)";
+        Cmhm => b"cmhm", "cmhm", "MPEG-H 3D audio LC multi-stream CMAF media profile brand (MP4RA)";
+        Cmh1 => b"cmh1", "cmh1", "MPEG-H 3D audio BL single-stream CMAF media profile brand (MP4RA)";
+        Cmh2 => b"cmh2", "cmh2", "MPEG-H 3D audio BL multi-stream CMAF media profile brand (MP4RA)";
+        Casu => b"casu", "casu", "MPEG-D USAC stereo CMAF media profile brand (CTA-5001-E Table 2)";
+        Cvvc => b"cvvc", "cvvc", "Baseline VVC CMAF media profile brand (CTA-5001-E Table 1)";
+        Cvvm => b"cvvm", "cvvm", "Multilayer VVC CMAF media profile brand (MP4RA)";
+        Cevb => b"cevb", "cevb", "EVC Baseline CMAF media profile brand (MP4RA)";
+        Cevm => b"cevm", "cevm", "EVC Main CMAF media profile brand (MP4RA)";
+        Clv1 => b"clv1", "clv1", "LCEVC Main CMAF media profile brand (MP4RA; ISO/IEC 23000-19:2024/Amd 1:2024 Annex O names the `lvc1` sample entry)";
         Qt => b"qt  ", "qt", "QuickTime brand (QuickTime File Format)";
         Av01 => b"av01", "av01", "AV1 image brand (AV1 ISOBMFF binding)";
         B3ge6 => b"3ge6", "3ge6", "3GPP Release 6 extended-presentation brand (ETSI TS 126 244)";

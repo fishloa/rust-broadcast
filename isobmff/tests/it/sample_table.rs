@@ -421,6 +421,12 @@ const DIGESTS: &[(&str, u32, u64)] = &[
     ("public/cenc-mixed-tracks.mp4", 55, 0xe5ba35ce954f4cbe),
     ("public/cenc.mp4", 15, 0x674b95f313189bc1),
     ("public/clap-vs-crop.mp4", 4, 0x3864bcd0a62518e4),
+    ("public/cmaf-tools/src/avc-aac.mp4", 145, 0xf57e25f90297a7e1),
+    (
+        "public/cmaf-tools/src/hevc-ac3.mp4",
+        113,
+        0x4f5ad132c1f9e66a,
+    ),
     (
         "public/codecs-4258/ffmpeg-ffv1-v3.mp4",
         2,

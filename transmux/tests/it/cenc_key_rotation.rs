@@ -10,7 +10,9 @@
 //! rest on the track's `tenc` key, so two keys are in play. Progressive and
 //! fragmented forms of each.
 //!
-//! Spec: `private/specs-verified/de-facto/isobmff/seig-sample-encryption-group.md`
+//! Spec: `private/specs-verified/mpeg/isobmff/cenc/iso-iec-23001-7-2016-amd1-2019-preview.md`
+//! clauses 6, 7.1 and 7.2.2, and the de facto details in
+//! `private/specs-verified/de-facto/isobmff/seig-sample-encryption-group.md`
 //! (the entry layout); `sgpd`/`sbgp` in ISO/IEC 14496-12:2026 §8.9.
 #![cfg(feature = "std")]
 

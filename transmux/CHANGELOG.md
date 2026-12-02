@@ -7,12 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- Docs: the VVC sample-entry and config comments no longer cite 14496-15:2022 clause numbers; they cite the evidence note (#4649).
 
 ### Breaking
 
+- `Severity` gains `Info`. The CMAF checks only some writers follow are `Info`, worded as the validator's reading: `init.cmf2.edit-list`, `media.cmf2.trun-version`, `media.cmf2.sample-duration`, `media.cmf2.sample-size`, `media.cmf2.sample-flags` (were `Error`), `media.styp.missing` and `media.moof.multi-traf` (were `Warning`). `track.tfdt.discontinuity` is an `Error` only for an overlap (14496-12:2026 8.8.12.1) and a `Warning` for a gap. The `init.ftyp.cmaf-segment-brand`, `init.ftyp.cmaf-minor-version` and `media.styp.cmaf-minor-version` checks are removed with `isobmff`'s brand findings. No check cites ISO/IEC 23000-19 any more: the text is not held, and `media.tfhd.default-base-is-moof`, `media.sample.non-sync-first` and `media.tfdt.missing` cite DASH-IF IOP v4.3 and the writers' evidence (`private/specs-verified/de-facto/isobmff/cmaf.md`) (#4548, #4649).
 - Follows `isobmff`: `OpusSpecificBox` and `Vp9ConfigurationBox` literals carry the new `trailing` field (#4630).
 - `Error` gains `ProtectionNotCarried`; `ProgressiveMuxStage`/`PlanPass`, `TsMuxStage`, `StreamingTsHlsSegmenter`, `MkvMuxStage`, `FlvMuxStage`, `RtmpMuxStage`, `RtpPacketiserStage` and `SmoothSegmenter` refuse a protected track or sample with it instead of writing ciphertext labelled as clear media (`MuxInput::require_clear` is the one check). `TrickPlayStage` no longer clears `Sample::protection` (#4608).
 - `video_picture_facts` takes a `&Sample` instead of its bytes, so a protected sample is read only where its subsample map leaves bytes in the clear. `TrackSpec` gains `unrecognised_protection`; the `Error` enum gains `UnrecognisedProtectionScheme`; `AbandonReason` gains `ContentEncrypted` (#4599).
@@ -374,8 +372,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 - `validate_media_segment` and `validate_cmaf_track` take the caller's `&isobmff::Limits` (the zero-width `trun` allowance was a constant inside `isobmff`), and `cenc_segment::protect_init_segment` takes one for the `moov` it reads back.
 
+### Changed
+
+- Docs: the VVC sample-entry and config comments no longer cite 14496-15:2022 clause numbers; they cite the evidence note (#4649).
+- The sample-description builder spells its box, sample-entry, handler and brand four-CCs through `isobmff::codes` and `isobmff::registered`, not byte literals (#4560); no output byte changes.
+- Subtitle and CMAF validator citations name the published ISO/IEC 14496-14/-30 and 23000-19 editions (#4548); no behaviour change.
+- A WebM/Matroska or MP4 VP8 track no longer fails `CmafMuxStage`/`ProgressiveMuxStage` with `Error::UnsupportedCodec { codec: "VP8" }`; it is written as a `vp08` entry with `vpcC`.
+- The TS demuxer's frame-period span, unstamped-PES continuation and provenance reduction run through `broadcast_common::clock33`; the local `TS_WRAP`/`TS_WRAP_MASK` copies are deleted. A test at each wrap-unrolling site (TS, PS, RTP timestamps, RTP align) pins the half-clock tie forward (#4489).
+- The Program Stream demuxer reads the `private_stream_1` substream header through `mpeg_ps::private_stream::PrivateStream1Header`; its own header struct and offset constants are gone. Demuxed output is unchanged (#4421).
+- The TS demuxer hands a completed PES on as a shared `bytes::Bytes`: audio frames, MPEG-2 and data/section access units and the probe backlog are views of the reassembled buffer instead of fresh copies, so past reassembly each payload byte is copied at most once (video Annex B to length-prefixed conversion is that one copy). Bytes allocated per input byte on `aac-5-1-640k.ts` fall from 4.60 to 2.51 and on `h264-aac-40s.ts` from 4.52 to 3.54; demuxed output is unchanged (#4351).
+- `mp4_demux::drive_read_seek` and the CLI's ranged reader grow their buffer as bytes arrive instead of zero-filling the demanded size first, so a `moov` header that declares 200 MiB over a short file costs the bytes delivered (#4450).
+- `flv::on_metadata_body` and `flv::publish_tracks` share one IR-to-FLV mapping (`PublishTrack` per AVC/AAC track), since `rtmp_runtime::flv::OnMetadata` takes `PublishTrack`; the `onMetaData` bytes are unchanged (#4426).
+- `ProgressiveMuxStage` no longer copies the `moov` the writer produces (#4360). `SpliceIndex` still holds a record per sample.
+- The AAC, MPEG audio and MPEG-2 video `esds` of the TS, FLV, SDP and transcode paths are built by `isobmff::mp4esds::EsdsBox::for_stream` instead of six hand-written descriptor stacks; the bytes are unchanged, including the SDP path's `ES_ID` of 0 that the interpretation goldens record (#4422).
+- `SmoothSegmenter` writes the `tfxd` as an opaque `traf` child of the typed `moof` instead of splicing it into serialised bytes and patching the box sizes by hand; the fragment bytes are unchanged (#4419).
+- Fixed-width timestamp unwrapping goes through `broadcast_common::modular` at every site: the RTP depacketiser's `unwrap_ts`/`extend_near`, the aligner's `wrapped_gap`, the FLV demuxer's `TimestampUnroll` (32-bit) and the Program Stream demuxer's stamp chain (33-bit, `clock33::PTS_SPACE`) no longer carry their own modular arithmetic. At exactly half the 32-bit range a step now resolves forward, as the owner's half-range rule does (#4417).
+- Test support reads an EBML element header through
+  `broadcast_core::ParsePrefix`.
+- A demux damage report's typed cause is `broadcast_core::error::WireError`
+  (formerly `broadcast_core::damage::DamageCause`).
+- `rtp_stream`'s sequence gate holds its out-of-order packets in `rtp_packet::ReorderBuffer` instead of its own vector (#4245); behaviour is unchanged.
+- `std` now takes `rtp-packet` for the `AAC-hbr` constants the SDP reader checks.
+- The PAT/PMT packetiser goes through `mpeg_ts::mux::SectionPacketiser`, the CRC gate is `mpeg_ts::section::crc_ok`, the PCR-PID filter reads `mpeg_ts::ts::TsHeader`, and the adaptation-field discontinuity bit is `mpeg_ts::ts::AF_DISCONTINUITY`; the private copies are gone. Output bytes are unchanged (#4247).
+- Progressive MP4 inputs now report their samples in the track-id baseline; the
+  old demuxer reported none for them. Fragmented entries are unchanged.
+- Internal: `ProgressiveMux::package` builds an `isobmff::plan::OwnedPlan` from
+  its `Media` and writes the file through
+  `isobmff::writer::Writer::progressive` with a seekable sink; the layout rules
+  (chunk boundaries, interleave order, `stco`/`co64`, the `mdat` header form)
+  moved into the box crate and the sample bytes go straight to their planned
+  offset. Output is byte-identical (every golden unchanged).
+- `Error::SampleDataBudgetExceeded { limit }` carries a `u64` allowance, matching
+  the `u64` sample offsets and byte counts it bounds (it mirrors
+  `isobmff::Error::SampleDataBudgetExceeded`).
+- Internal: the fMP4 demuxer, the protected-fragment collector and the fMP4
+  validator address a fragment through `isobmff::frag_offsets` with the
+  `moof`, its offset and the `mdat` payload ranges instead of a file slice;
+  the parsed ranges are `u64` and indexed after a checked conversion.
+- Internal: the progressive demuxer and the protected-progressive path read
+  their sample tables through `isobmff::sample_table::TrackCursor` instead of
+  local expanders, and the progressive muxer uses `isobmff::sample_table`'s
+  table builders. Output is unchanged; the per-sample tables are no longer
+  expanded into one vector entry per sample.
+- Internal: the crate keeps one definition of each shared constant instead of a per-module copy — the box/full-box header widths, four-CC length and flag mask in `box_types`, the NAL header widths, type masks and parameter-set types in `nal`/`nalu_types`, the key width in `cenc`, and a new crate-private `units` module for the kilobit and round-to-nearest divisors. Byte-width constants are now `size_of::<T>()`/`T::BITS` at the use site. No output, behaviour or public signature changes.
+- Internal: the shared MP4 conditioning helpers now take the reader's
+  `isobmff::reader::TrackInfo` view and one sample at a time
+  (`track_spec_from_track_info`, `refine_legacy_config(config, first_sample)`,
+  `normalise_nal_lengths`, `normalise_spec_nal_length`,
+  `InbandDisplayTagger`), so the streaming stage reuses the same code as the
+  whole-input demuxers; their output is unchanged.
+
 ### Added
 
+- A multi-key protected stream (`SampleProtection::keyed_entry`) passes through a CMAF/fMP4 repackage without keys: the group descriptions, the version 1 `senc` and the matching auxiliary-information sizes are written, and the keyed IVs, subsample maps and sample bytes read back equal on MPEG's multi-key conformance files; decrypting after the repackage equals decrypting before (#4559).
 - `Sample::readable_prefix`, `Sample::readable_nals` (`ReadableNals`) and `Sample::opens_idr`: the one rule for in-sample syntax. A protected sample yields only the bytes its subsample map leaves clear; a key-frame decision falls back to the container's sync flag. `LiveJoin`, the TS-HLS and `ProgramSegmenter` IDR cut, the MP4 demuxer's legacy config refinement, MP3 gapless sniffing, HDR10+ detection and in-band display tagging all follow it (#4599).
 - `TrackSpec::unrecognised_protection` (`UnrecognisedProtection`) carries a track protected under a scheme this workspace does not name (`cens`, `cbc1`, `sve1`, an unregistered four-CC): samples pass through a repackage untouched and the source `sinf` is written back byte for byte (`cenc_segment::carry_unrecognised_protection`); decrypt and encrypt refuse it with `Error::UnrecognisedProtectionScheme` (#4599).
 - `StreamingTsHlsSegmenter::set_start_decode_time` and `LlHlsSegmenter::set_start_decode_time`: start one track's decode clock at a given tick count, as `Segmenter::set_start_decode_time` does, so a track that starts after the earliest keeps that offset (#4569).
@@ -618,57 +667,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `OnMetadata` (`rtmp_runtime::flv::OnMetadata`, read with `OnMetadata::parse` / `parse_body`): the typed view of an FLV script tag's `onMetaData` properties (duration, width, height, frame rate, codec ids, audio sample rate and size, stereo, file size, encoder) with every other property kept as the AMF0 value the file carried and the original body retained for a byte-exact rewrite. `StreamingFlvDemux` exposes the file's tag through `on_metadata()`, and `FlvMuxStage::with_metadata_body` writes a caller's body back verbatim.
 - `Segmenter::set_start_decode_time` is public: a caller feeding a segmenter directly must anchor each track's first `tfdt` (the streaming `Repackage::run` already did).
 
-### Changed
-
-- The sample-description builder spells its box, sample-entry, handler and brand four-CCs through `isobmff::codes` and `isobmff::registered`, not byte literals (#4560); no output byte changes.
-- Subtitle and CMAF validator citations name the published ISO/IEC 14496-14/-30 and 23000-19 editions (#4548); no behaviour change.
-- A WebM/Matroska or MP4 VP8 track no longer fails `CmafMuxStage`/`ProgressiveMuxStage` with `Error::UnsupportedCodec { codec: "VP8" }`; it is written as a `vp08` entry with `vpcC`.
-- The TS demuxer's frame-period span, unstamped-PES continuation and provenance reduction run through `broadcast_common::clock33`; the local `TS_WRAP`/`TS_WRAP_MASK` copies are deleted. A test at each wrap-unrolling site (TS, PS, RTP timestamps, RTP align) pins the half-clock tie forward (#4489).
-- The Program Stream demuxer reads the `private_stream_1` substream header through `mpeg_ps::private_stream::PrivateStream1Header`; its own header struct and offset constants are gone. Demuxed output is unchanged (#4421).
-- The TS demuxer hands a completed PES on as a shared `bytes::Bytes`: audio frames, MPEG-2 and data/section access units and the probe backlog are views of the reassembled buffer instead of fresh copies, so past reassembly each payload byte is copied at most once (video Annex B to length-prefixed conversion is that one copy). Bytes allocated per input byte on `aac-5-1-640k.ts` fall from 4.60 to 2.51 and on `h264-aac-40s.ts` from 4.52 to 3.54; demuxed output is unchanged (#4351).
-- `mp4_demux::drive_read_seek` and the CLI's ranged reader grow their buffer as bytes arrive instead of zero-filling the demanded size first, so a `moov` header that declares 200 MiB over a short file costs the bytes delivered (#4450).
-- `flv::on_metadata_body` and `flv::publish_tracks` share one IR-to-FLV mapping (`PublishTrack` per AVC/AAC track), since `rtmp_runtime::flv::OnMetadata` takes `PublishTrack`; the `onMetaData` bytes are unchanged (#4426).
-- `ProgressiveMuxStage` no longer copies the `moov` the writer produces (#4360). `SpliceIndex` still holds a record per sample.
-- The AAC, MPEG audio and MPEG-2 video `esds` of the TS, FLV, SDP and transcode paths are built by `isobmff::mp4esds::EsdsBox::for_stream` instead of six hand-written descriptor stacks; the bytes are unchanged, including the SDP path's `ES_ID` of 0 that the interpretation goldens record (#4422).
-- `SmoothSegmenter` writes the `tfxd` as an opaque `traf` child of the typed `moof` instead of splicing it into serialised bytes and patching the box sizes by hand; the fragment bytes are unchanged (#4419).
-- Fixed-width timestamp unwrapping goes through `broadcast_common::modular` at every site: the RTP depacketiser's `unwrap_ts`/`extend_near`, the aligner's `wrapped_gap`, the FLV demuxer's `TimestampUnroll` (32-bit) and the Program Stream demuxer's stamp chain (33-bit, `clock33::PTS_SPACE`) no longer carry their own modular arithmetic. At exactly half the 32-bit range a step now resolves forward, as the owner's half-range rule does (#4417).
-- Test support reads an EBML element header through
-  `broadcast_core::ParsePrefix`.
-- A demux damage report's typed cause is `broadcast_core::error::WireError`
-  (formerly `broadcast_core::damage::DamageCause`).
-- `rtp_stream`'s sequence gate holds its out-of-order packets in `rtp_packet::ReorderBuffer` instead of its own vector (#4245); behaviour is unchanged.
-- `std` now takes `rtp-packet` for the `AAC-hbr` constants the SDP reader checks.
-- The PAT/PMT packetiser goes through `mpeg_ts::mux::SectionPacketiser`, the CRC gate is `mpeg_ts::section::crc_ok`, the PCR-PID filter reads `mpeg_ts::ts::TsHeader`, and the adaptation-field discontinuity bit is `mpeg_ts::ts::AF_DISCONTINUITY`; the private copies are gone. Output bytes are unchanged (#4247).
-- Progressive MP4 inputs now report their samples in the track-id baseline; the
-  old demuxer reported none for them. Fragmented entries are unchanged.
-- Internal: `ProgressiveMux::package` builds an `isobmff::plan::OwnedPlan` from
-  its `Media` and writes the file through
-  `isobmff::writer::Writer::progressive` with a seekable sink; the layout rules
-  (chunk boundaries, interleave order, `stco`/`co64`, the `mdat` header form)
-  moved into the box crate and the sample bytes go straight to their planned
-  offset. Output is byte-identical (every golden unchanged).
-- `Error::SampleDataBudgetExceeded { limit }` carries a `u64` allowance, matching
-  the `u64` sample offsets and byte counts it bounds (it mirrors
-  `isobmff::Error::SampleDataBudgetExceeded`).
-- Internal: the fMP4 demuxer, the protected-fragment collector and the fMP4
-  validator address a fragment through `isobmff::frag_offsets` with the
-  `moof`, its offset and the `mdat` payload ranges instead of a file slice;
-  the parsed ranges are `u64` and indexed after a checked conversion.
-- Internal: the progressive demuxer and the protected-progressive path read
-  their sample tables through `isobmff::sample_table::TrackCursor` instead of
-  local expanders, and the progressive muxer uses `isobmff::sample_table`'s
-  table builders. Output is unchanged; the per-sample tables are no longer
-  expanded into one vector entry per sample.
-- Internal: the crate keeps one definition of each shared constant instead of a per-module copy — the box/full-box header widths, four-CC length and flag mask in `box_types`, the NAL header widths, type masks and parameter-set types in `nal`/`nalu_types`, the key width in `cenc`, and a new crate-private `units` module for the kilobit and round-to-nearest divisors. Byte-width constants are now `size_of::<T>()`/`T::BITS` at the use site. No output, behaviour or public signature changes.
-- Internal: the shared MP4 conditioning helpers now take the reader's
-  `isobmff::reader::TrackInfo` view and one sample at a time
-  (`track_spec_from_track_info`, `refine_legacy_config(config, first_sample)`,
-  `normalise_nal_lengths`, `normalise_spec_nal_length`,
-  `InbandDisplayTagger`), so the streaming stage reuses the same code as the
-  whole-input demuxers; their output is unchanged.
-
 ### Fixed
 
+- The validator no longer reports `media.sample.zero-duration` and `track.tfdt.discontinuity` as errors on a segment whose `tfhd` and `trun` leave every sample duration to the init segment's `trex` default (GPAC `cmaf=cmfc` writes every segment this way): the duration is the `trun` value, else the `tfhd` default, else the `trex` default `validate_cmaf_track` reads from the init segment, and a span that cannot be resolved is not judged (#4548).
 - `MatroskaDemux` skips a zero-length laced frame (no sample can be made of no bytes) and reports `DamageKind::MediaUnitDropped`; the other frames of the Block keep their times (#4622).
 - `Error::UnmuxableSubtitleTrack` no longer says the sample entry cannot be rebuilt (`TODO(#753)`): it is reachable only for a subtitle track with no ISOBMFF sample entry, and its documentation and message now say so (#4575).
 - A sample of a track under an unrecognised protection scheme carries its protection itself, even when the file states no per-sample auxiliary data, so `Sample::opens_idr` and `LiveJoin` called on the sample alone read it as protected, not clear (#4608).

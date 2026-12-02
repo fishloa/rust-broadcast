@@ -27,6 +27,8 @@ cross-reload state are listed explicitly under "Deferred manifest rules".
 
 ## Standards supported
 
+CMAF checks: `check_container_codec` reads CMAF tracks as ISOBMFF; the segment-level CMAF rules live in `transmux::validate` (accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg; constraints from DASH-IF IOP v4.3 and CTA-5001-E, no ISO/IEC 23000-19 clause claimed).
+
 Editions are the ones cited in the module docs; where the specification is not
 in the private repo: `private/specs` set (ISO/IEC 23009-1) the edition is marked unverified; ISO/IEC 14496-12:2026 and 14496-15:2017 are in the private repo and verified.
 

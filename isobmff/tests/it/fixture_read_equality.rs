@@ -260,15 +260,18 @@ fn totals() -> Totals {
 /// adds 1 file, 1 track and 400 samples.
 /// The 44 NAL-unit video files under `mp4/nal-video/` (AVC, HEVC and VVC from
 /// GPAC, FFmpeg and Bento4) add 44 files, 44 tracks and 176 samples.
+/// The tool-written CMAF and fragmented MP4 under `mp4/cmaf-tools/` (GPAC, FFmpeg and
+/// Bento4; 40 files, the init and media segments and whole files) add 40 files,
+/// 25 tracks and 774 samples.
 const EXPECTED: Totals = Totals {
-    files: 387,
-    movie_reads: 387,
+    files: 427,
+    movie_reads: 427,
     item_reads: 26,
-    tracks: 326,
-    samples: 272_274,
+    tracks: 351,
+    samples: 273_048,
     items: 56,
     properties: 217,
-    digest: 11_912_416_292_219_251_835,
+    digest: 13_016_425_634_602_101_977,
 };
 
 #[test]
