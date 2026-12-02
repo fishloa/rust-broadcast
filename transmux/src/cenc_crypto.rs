@@ -692,6 +692,7 @@ mod tests {
     #[test]
     fn validate_sample_decrypt_matches_cipher_verdicts() {
         let tenc_cenc = TrackEncryptionBox {
+            wire: Default::default(),
             version: 0,
             default_crypt_byte_block: 0,
             default_skip_byte_block: 0,
@@ -850,6 +851,7 @@ mod tests {
         let plaintext: Vec<u8> = (0u8..=255).cycle().take(320 + 10).collect();
 
         let tenc = TrackEncryptionBox {
+            wire: Default::default(),
             version: 1,
             default_crypt_byte_block: CRYPT_BLOCKS,
             default_skip_byte_block: SKIP_BLOCKS,
@@ -900,6 +902,7 @@ mod tests {
     #[test]
     fn cbcs_sample_decrypt_rejects_zero_crypt_nonzero_skip() {
         let tenc = TrackEncryptionBox {
+            wire: Default::default(),
             version: 1,
             default_crypt_byte_block: 0,
             default_skip_byte_block: 9,
@@ -970,6 +973,7 @@ mod tests {
     #[test]
     fn cbcs_rejects_non_8_or_16_byte_iv() {
         let tenc = TrackEncryptionBox {
+            wire: Default::default(),
             version: 1,
             default_crypt_byte_block: 1,
             default_skip_byte_block: 9,
@@ -998,6 +1002,7 @@ mod tests {
         // `tenc.default_constant_IV` (empty per-sample IV, constant-IV
         // fallback).
         let tenc_constant = TrackEncryptionBox {
+            wire: Default::default(),
             default_per_sample_iv_size: 0,
             default_constant_iv: Some(alloc::vec![0x42u8; 12]),
             ..tenc
@@ -1043,6 +1048,7 @@ mod tests {
     #[test]
     fn cbcs_rejects_partial_subsample_coverage() {
         let tenc = TrackEncryptionBox {
+            wire: Default::default(),
             version: 1,
             default_crypt_byte_block: 1,
             default_skip_byte_block: 9,
@@ -1094,6 +1100,7 @@ mod tests {
             },
         ];
         let tenc = TrackEncryptionBox {
+            wire: Default::default(),
             version: 1,
             default_crypt_byte_block: 1,
             default_skip_byte_block: 9,

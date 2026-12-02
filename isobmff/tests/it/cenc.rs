@@ -540,6 +540,7 @@ fn ienc_is_an_item_property() {
 
 fn tenc_with(version: u8, iv_size: u8, constant_iv: Option<Vec<u8>>) -> TrackEncryptionBox {
     TrackEncryptionBox {
+        wire: Default::default(),
         version,
         default_crypt_byte_block: 0,
         default_skip_byte_block: 0,
@@ -817,4 +818,32 @@ fn schm_tenc_and_senc_fields_agree_with_the_mp4dump_and_mp4box_dumps() {
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn tenc_box(version: u8, flags: [u8; 3], body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&u32::try_from(12 + body.len()).unwrap().to_be_bytes());
+    out.extend_from_slice(b"tenc");
+    out.push(version);
+    out.extend_from_slice(&flags);
+    out.extend_from_slice(body);
+    out
+}
+
+/// Reserved bytes, flags and bytes after the layout are carried as read, so a
+/// `tenc` with non-zero ones is rewritten byte for byte (version 0 and 1).
+#[test]
+fn tenc_with_nonzero_reserved_bytes_flags_and_tail_rewrites_exactly() {
+    let mut v0 = vec![0xA5, 0x5A, 1, 8];
+    v0.extend_from_slice(&[0x22; 16]);
+    v0.extend_from_slice(&[0xC3, 0x3C]);
+    let mut v1 = vec![0x81, 0x19, 1, 0];
+    v1.extend_from_slice(&[0x33; 16]);
+    v1.extend_from_slice(&[4, 9, 9, 9, 9]);
+    v1.extend_from_slice(&[0xEE]);
+    for (version, flags, body) in [(0u8, [0x12, 0x34, 0x56], v0), (1u8, [0, 0, 0x80], v1)] {
+        let bytes = tenc_box(version, flags, &body);
+        let parsed = TrackEncryptionBox::parse_box(&bytes).expect("a tenc");
+        assert_eq!(parsed.try_to_bytes().unwrap(), bytes, "version {version}");
+    }
 }

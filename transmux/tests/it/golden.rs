@@ -163,6 +163,7 @@ fn encrypted_media(scheme: broadcast_core::cenc::CencScheme, kid: [u8; 16]) -> M
         track.spec.protection = Some(TrackProtection::new(
             scheme,
             TrackEncryptionBox {
+                wire: Default::default(),
                 version: 0,
                 default_crypt_byte_block: 0,
                 default_skip_byte_block: 0,
