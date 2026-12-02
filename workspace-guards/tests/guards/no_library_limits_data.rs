@@ -582,7 +582,6 @@ pub const TABLE: &[Crate] = &[
                 "pub time_shift_buffer_depth: Option<Duration>,",
                 OPTIONAL_ATTRIBUTE,
             ),
-            ("src/address/plan.rs", "len_cap: Option<u64>,", DEBT),
             (
                 "src/client/engine/live.rs",
                 "const UNBOUNDED_COUNT: u64 = u64::MAX / 2;",
@@ -597,11 +596,6 @@ pub const TABLE: &[Crate] = &[
                 "src/timing/live_edge.rs",
                 "const UNBOUNDED_COUNT: u64 = u64::MAX / 2;",
                 SENTINEL,
-            ),
-            (
-                "src/timing/utc_timing.rs",
-                "pub const HTTP_NTP_RESOLUTION: Duration = Duration::from_micros(1_000);",
-                DEBT,
             ),
         ],
     },

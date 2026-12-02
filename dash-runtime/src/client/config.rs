@@ -109,6 +109,9 @@ pub struct DashConfig {
     pub address: crate::limits::AddressBounds,
     /// Largest `UTCTiming` response body read; must be non-zero.
     pub utc_max_body_bytes: usize,
+    /// Resolution credited to an NTP timestamp read over HTTP
+    /// (`urn:mpeg:dash:utc:http-ntp:2014`), added to the sample's uncertainty.
+    pub http_ntp_resolution: Duration,
     /// Fewest time between two forced re-looks at the UTC clock after a
     /// segment error (23009-1 A.7).
     pub forced_resync_min_gap: Duration,
@@ -139,6 +142,8 @@ pub struct DashTimings {
     pub min_mpd_refresh: Duration,
     /// See [`DashConfig::missing_tail_max`].
     pub missing_tail_max: Duration,
+    /// See [`DashConfig::http_ntp_resolution`].
+    pub http_ntp_resolution: Duration,
     /// See [`DashConfig::forced_resync_min_gap`].
     pub forced_resync_min_gap: Duration,
 }
@@ -183,6 +188,7 @@ impl DashConfig {
             max_remembered_done: bounds.max_remembered_done,
             address: bounds.address,
             utc_max_body_bytes: bounds.utc_max_body_bytes,
+            http_ntp_resolution: timings.http_ntp_resolution,
             forced_resync_min_gap: timings.forced_resync_min_gap,
         }
     }
