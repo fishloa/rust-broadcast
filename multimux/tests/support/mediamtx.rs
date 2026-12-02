@@ -60,7 +60,7 @@ impl Mediamtx {
         std::fs::write(&config_path, config).expect("write mediamtx config");
         let log = std::fs::File::create(dir.join("mediamtx.log")).expect("mediamtx log");
         let log_err = log.try_clone().expect("clone log handle");
-        let child = Command::new("mediamtx")
+        let child = Command::new(test_fixtures::process::tool("mediamtx"))
             .arg(&config_path)
             .stdin(Stdio::null())
             .stdout(Stdio::from(log))

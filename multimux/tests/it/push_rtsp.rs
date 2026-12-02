@@ -61,7 +61,10 @@ fn scratch_dir(name: &str) -> PathBuf {
 /// Run an availability probe; a probe that hangs panics loudly rather than
 /// reading as "tool absent" (a silent skip is worse than no oracle).
 fn probe_ok(bin: &str, arg: &str) -> bool {
-    match output_bounded(Command::new(bin).arg(arg), PROBE_DEADLINE) {
+    match output_bounded(
+        Command::new(test_fixtures::process::tool(bin)).arg(arg),
+        PROBE_DEADLINE,
+    ) {
         Ok(o) => o.status.success(),
         Err(e) if e.kind() == std::io::ErrorKind::TimedOut => panic!("{e}"),
         Err(_) => false,
@@ -150,7 +153,7 @@ impl MediaMtx {
         );
         std::fs::write(&config_path, config).expect("write mediamtx config");
 
-        let child = Command::new("mediamtx")
+        let child = Command::new(test_fixtures::process::tool("mediamtx"))
             .arg(&config_path)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -228,7 +231,7 @@ impl Drop for MediaMtx {
 /// rather than hanging. Returns `(success, stdout, stderr)`.
 fn ffprobe_read(url: &str) -> (bool, String, String) {
     let out = output_bounded(
-        Command::new("ffprobe")
+        Command::new(test_fixtures::process::tool("ffprobe"))
             .args([
                 "-v",
                 "error",

@@ -428,7 +428,7 @@ fn a_mov_is_authored_from_typed_values() {
         std::process::id()
     ));
     std::fs::write(&path, &out).expect("write temp mov");
-    let output = Command::new("ffprobe")
+    let output = Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",

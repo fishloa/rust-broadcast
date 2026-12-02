@@ -71,7 +71,7 @@ fn ffmpeg_try_decrypt(
     out_path: &PathBuf,
     key_hex: &str,
 ) -> Option<(bool, u64, bool)> {
-    let output = match Command::new("ffmpeg")
+    let output = match Command::new(test_fixtures::process::tool("ffmpeg"))
         .args(["-decryption_key", key_hex, "-i"])
         .arg(in_path)
         .arg("-f")

@@ -48,7 +48,7 @@ async fn mediamtx_plays_the_route_over_whep() {
     let dir = scratch_dir("whep-mediamtx");
     let source = dir.join("baseline.ts");
     let made = output_bounded(
-        Command::new("ffmpeg")
+        Command::new(test_fixtures::process::tool("ffmpeg"))
             .args([
                 "-v",
                 "error",
@@ -138,7 +138,7 @@ async fn mediamtx_plays_the_route_over_whep() {
     let mut ok = false;
     for _ in 0..READ_ATTEMPTS {
         let out = output_bounded(
-            Command::new("ffmpeg")
+            Command::new(test_fixtures::process::tool("ffmpeg"))
                 .args(["-v", "error", "-rtsp_transport", "tcp", "-i"])
                 .arg(mediamtx.rtsp_url("p"))
                 .args(["-t", RECORD_SECONDS, "-map", "0:v:0", "-c", "copy", "-y"])

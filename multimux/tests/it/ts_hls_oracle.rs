@@ -48,7 +48,11 @@ use crate::support::udp_origin::{UdpTsOrigin, spawn_udp_ts_origin};
 
 fn have_oracle(bin: &str) -> bool {
     let probe = |arg: &str| {
-        output_bounded(Command::new(bin).arg(arg), PROBE_DEADLINE).inspect_err(|e| {
+        output_bounded(
+            Command::new(test_fixtures::process::tool(bin)).arg(arg),
+            PROBE_DEADLINE,
+        )
+        .inspect_err(|e| {
             assert!(e.kind() != std::io::ErrorKind::TimedOut, "{e}");
         })
     };
@@ -219,7 +223,7 @@ async fn ffprobe_recognises_served_segment_as_mpegts() {
     std::fs::write(dir.join(&seg_uri), &seg_bytes).expect("write segment");
 
     let out = output_bounded(
-        Command::new("ffprobe")
+        Command::new(test_fixtures::process::tool("ffprobe"))
             .args([
                 "-hide_banner",
                 "-v",

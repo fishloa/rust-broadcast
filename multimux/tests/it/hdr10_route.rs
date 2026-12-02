@@ -130,7 +130,7 @@ async fn ffprobe_reads_mastering_display_and_content_light_level() {
     }
     let file = dir.join("joined.mp4");
     std::fs::write(&file, joined).unwrap();
-    let out = std::process::Command::new("ffprobe")
+    let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",

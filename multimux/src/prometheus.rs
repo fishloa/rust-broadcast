@@ -163,6 +163,19 @@ pub(crate) const SOURCE_DAMAGE_TOTAL: &str = "multimux_source_damage_total";
 /// serving nothing).
 pub(crate) const TS_HLS_NON_IDR_TOTAL: &str = "multimux_ts_hls_non_idr_total";
 
+/// Counter: a WHIP publisher or WHEP viewer whose DTLS handshake was refused
+/// before it could run, by `reason`. `reason="unsupported_certificate_curve"`:
+/// the peer's certificate key is on a curve the DTLS library cannot verify (a
+/// GnuTLS-built ffmpeg offers P-224); `curve` names it. Labels: `protocol`
+/// (`whip` or `whep`), `reason`, `curve`.
+#[cfg(any(feature = "whip", feature = "whep"))]
+pub(crate) const WEBRTC_DTLS_REFUSED_TOTAL: &str = "multimux_webrtc_dtls_refused_total";
+
+/// The `reason` label of [`WEBRTC_DTLS_REFUSED_TOTAL`] for an unsupported
+/// peer-certificate curve.
+#[cfg(any(feature = "whip", feature = "whep"))]
+pub(crate) const DTLS_REFUSED_UNSUPPORTED_CURVE: &str = "unsupported_certificate_curve";
+
 static HANDLE: OnceLock<PrometheusHandle> = OnceLock::new();
 
 /// How often the recorder drains its histogram buckets into their summaries.

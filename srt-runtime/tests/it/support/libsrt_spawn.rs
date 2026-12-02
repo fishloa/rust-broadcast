@@ -40,7 +40,7 @@ fn spawn_libsrt_ready(
     for _ in 0..LIBSRT_SPAWN_ATTEMPTS {
         let mut captured = Vec::new();
         let port = free_udp_port();
-        let mut child = std::process::Command::new("srt-live-transmit")
+        let mut child = std::process::Command::new(test_fixtures::process::tool("srt-live-transmit"))
             .args(["-verbose", "-loglevel:debug", "-lfa:chn-mgmt"])
             .args(args(port))
             .stdin(std::process::Stdio::null())

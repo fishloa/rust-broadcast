@@ -273,7 +273,7 @@ fn ffmpeg_remux_display(fixture_rel: &str, tag: &str) -> Option<DisplayGeometry>
         return None;
     }
     let tmp = std::env::temp_dir().join(format!("display_demux_{tag}_{}.mp4", std::process::id()));
-    let status = std::process::Command::new("ffmpeg")
+    let status = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
         .args(["-v", "error", "-y", "-i"])
         .arg(&fixture)
         .args([

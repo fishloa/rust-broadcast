@@ -309,7 +309,7 @@ fn ffprobe_streams(ts: &[u8], name: &str) -> Option<serde_json::Value> {
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::write(&path, ts).expect("write the TS");
     let out = test_fixtures::process::output_bounded(
-        Command::new("ffprobe")
+        Command::new(test_fixtures::process::tool("ffprobe"))
             .args(["-v", "error", "-show_streams", "-of", "json"])
             .arg(&path),
         Duration::from_secs(60),

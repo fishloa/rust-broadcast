@@ -328,7 +328,7 @@ fn patch_tfhd_base_and_offset(moof: &mut [u8], base: u64) {
 /// something no real reader accepts. Skips without `ffprobe`.
 #[test]
 fn truncated_tail_matches_ffprobe_success() {
-    if std::process::Command::new("ffprobe")
+    if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .arg("-version")
         .output()
         .is_err()
@@ -342,7 +342,7 @@ fn truncated_tail_matches_ffprobe_success() {
     let truncated = full[..last_start + last_size / 2].to_vec();
     let path = std::env::temp_dir().join(format!("transmux-w26-{}.mp4", std::process::id()));
     std::fs::write(&path, &truncated).expect("write");
-    let probe = std::process::Command::new("ffprobe")
+    let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
             "-v",
             "error",

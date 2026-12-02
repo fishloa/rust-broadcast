@@ -146,6 +146,15 @@ multimux --config routes.json                           # many routes
 
 Runnable library examples: `serve_rtsp` and `custom_scheme` (`cargo run -p multimux --example <name>`).
 
+## WebRTC peers the DTLS library cannot verify
+
+A WHIP publisher or WHEP viewer whose DTLS certificate key is on a curve
+`rtc-dtls` cannot verify (P-224, which a GnuTLS-built ffmpeg offers) is
+refused by name: the log carries the curve, the session ends, and
+`multimux_webrtc_dtls_refused_total` counts it, labelled `protocol`
+(`whip` or `whep`), `reason` (`unsupported_certificate_curve`) and `curve`.
+Use an OpenSSL-built peer.
+
 ## Damage reports
 
 Every input's reports are counted as `multimux_source_damage_total`, labelled
