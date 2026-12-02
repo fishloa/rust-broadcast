@@ -30,3 +30,6 @@ doc  = false
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+test-fixtures = { path = "../test-fixtures" }

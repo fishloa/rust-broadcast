@@ -750,8 +750,7 @@ fn ffprobe_reads_the_static_mpd_if_available() {
     let dash = DashPackager::new(core::time::Duration::from_secs(2));
     let xml = crate::packagers::dash(&dash, &media).expect("package MPD");
 
-    let dir = std::env::temp_dir().join(format!("transmux-dash-mpd-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let dir = test_fixtures::process::scratch_dir("transmux-dash-mpd-test");
     let mpd_path = dir.join("manifest.mpd");
     std::fs::write(&mpd_path, &xml).expect("write mpd");
 

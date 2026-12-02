@@ -198,7 +198,7 @@ fn tkhd_v1_matches_mp4box_diso() {
 }
 
 /// `saio.offset[0]` is the moof-relative position of the matching `senc`'s
-/// first entry (ISO/IEC 23001-7 §12.3): it has to count every byte written
+/// first entry (Common Encryption, de facto): it has to count every byte written
 /// before that `traf`, a moof-level opaque child and a preceding `traf`
 /// included, or a decryptor reads its aux info from the wrong bytes.
 #[test]

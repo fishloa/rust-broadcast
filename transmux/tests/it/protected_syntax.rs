@@ -12,7 +12,7 @@
 //! NAL-aware subsample map (everything after each NAL header is ciphertext,
 //! slice headers included) and with a full-sample map; the real ffmpeg
 //! `fixtures/mp4/cenc.mp4`; and MPEG's file-format conformance files
-//! (`cens`, `cbc1`), read in place through `test_fixtures::conformance`.
+//! (`cens`, `cbc1`: now typed schemes), read in place through `test_fixtures::conformance`.
 //!
 //! The unrecognised-scheme tests patch the `schm` four-CC of a real file, so
 //! the box layout stays the file's own.
@@ -384,7 +384,7 @@ fn unregistered_schemes_pass_through_untouched_and_are_refused_on_decrypt_and_en
     let Some(source) = conformance("video_cenc_128iv.mp4") else {
         return;
     };
-    for four_cc in [b"sve1", b"zzzz", b"cens", b"cbc1"] {
+    for four_cc in [b"sve1", b"zzzz"] {
         assert_unrecognised_passes_through(&patch_scheme(&source, four_cc), *four_cc);
     }
 }
@@ -392,14 +392,51 @@ fn unregistered_schemes_pass_through_untouched_and_are_refused_on_decrypt_and_en
 #[test]
 fn real_cens_and_cbc1_conformance_files_pass_through_untouched() {
     for (name, scheme) in [
-        ("video_cens_128iv.mp4", *b"cens"),
-        ("video_cens_64iv.mp4", *b"cens"),
-        ("video_cbc1.mp4", *b"cbc1"),
+        ("video_cens_128iv.mp4", CencScheme::Cens),
+        ("video_cens_64iv.mp4", CencScheme::Cens),
+        ("video_cbc1.mp4", CencScheme::Cbc1),
     ] {
         let Some(bytes) = conformance(name) else {
             return;
         };
-        assert_unrecognised_passes_through(&bytes, scheme);
+        let media = media_from_mp4(&bytes, CollectMode::Seekable).expect("demux");
+        let spec = &media.tracks[0].spec;
+        let protection = spec.protection.as_ref().expect("a recognised protection");
+        assert_eq!(protection.scheme, scheme, "{name}");
+        assert!(spec.unrecognised_protection.is_none(), "{name}");
+
+        let raw = crate::cmaf::package(&media).expect("CmafMuxStage output");
+        let init = protect_init_segment(
+            &raw,
+            spec.track_id,
+            protection,
+            &test_harness::isobmff_limits(),
+        )
+        .expect("protection written back");
+        let again = media_from_mp4(&init, CollectMode::Seekable).expect("demux repackaged");
+        let after = &again.tracks[0];
+        assert_eq!(
+            after
+                .spec
+                .protection
+                .as_ref()
+                .map(|p| (p.scheme, p.tenc.clone())),
+            Some((protection.scheme, protection.tenc.clone())),
+            "{name}"
+        );
+        assert_eq!(after.samples.len(), media.tracks[0].samples.len(), "{name}");
+        for (index, (have, want)) in after
+            .samples
+            .iter()
+            .zip(&media.tracks[0].samples)
+            .enumerate()
+        {
+            assert_eq!(have.data, want.data, "{name}: sample {index} bytes");
+            assert_eq!(
+                have.protection, want.protection,
+                "{name}: sample {index} aux"
+            );
+        }
     }
 }
 

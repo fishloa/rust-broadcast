@@ -32,6 +32,7 @@ rustix     = { version = "1", default-features = false, features = ["std", "even
 clap       = { workspace = true, optional = true, features = ["derive"] }
 
 [dev-dependencies]
+test-fixtures = { path = "../test-fixtures" }
 # Counting test allocator (path-only, publish = false; never published).
 test-alloc = { path = "../test-alloc" }
 

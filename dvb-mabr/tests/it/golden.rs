@@ -74,7 +74,7 @@ fn specials_document_matches_golden() {
 /// have written the golden and exited green).
 #[test]
 fn a_bless_is_refused_under_ci() {
-    let dir = std::env::temp_dir().join(format!("mabr-bless-refused-{}", std::process::id()));
+    let dir = test_fixtures::process::scratch_dir("mabr-bless-refused");
     let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
         .args([
             "golden::server_fixture_matches_golden",

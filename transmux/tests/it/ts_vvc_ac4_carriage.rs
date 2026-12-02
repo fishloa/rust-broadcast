@@ -306,7 +306,8 @@ fn ffprobe_streams(ts: &[u8], name: &str) -> Option<serde_json::Value> {
     if !test_fixtures::process::require_tool("ffprobe", "-version", "REQUIRE_FFPROBE") {
         return None;
     }
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let scratch = test_fixtures::process::scratch_dir("carriage-ts");
+    let path = scratch.join(name);
     std::fs::write(&path, ts).expect("write the TS");
     let out = test_fixtures::process::output_bounded(
         Command::new(test_fixtures::process::tool("ffprobe"))
@@ -342,7 +343,8 @@ fn tsduck_decodes_our_ac4_descriptor_and_its_dsi() {
     if !test_fixtures::process::require_tool_lenient("tsp", "--version", "REQUIRE_TSDUCK") {
         return;
     }
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("carriage-ac4.ts");
+    let scratch = test_fixtures::process::scratch_dir("carriage-ac4");
+    let path = scratch.join("carriage-ac4.ts");
     std::fs::write(&path, ts_mux_stage::mux(&ac4_media().0)).expect("write the TS");
     let out = test_fixtures::process::output_bounded(
         Command::new("tsp").args(["-I", "file"]).arg(&path).args([

@@ -608,7 +608,7 @@ fn protect_media_segment_keeps_a_moof_level_opaque_child() {
     let with_protected_init =
         protect_init_segment(&raw, TrackId::new(1), enc, &test_harness::isobmff_limits())
             .expect("protect_init_segment");
-    // A real moof-level opaque child: a `pssh` (ISO/IEC 23001-7 §8.1.1) —
+    // A real moof-level opaque child: a `pssh` (Common Encryption, de facto) —
     // 8-byte header + FullBox(4) + system_id(16) + data_size(4) + no data.
     let mut pssh = Vec::new();
     pssh.extend_from_slice(&32u32.to_be_bytes());
@@ -904,8 +904,7 @@ fn protected_segment_with_an_opaque_moof_child_matches_mp4decrypt() {
         .collect();
 
     // mp4decrypt's.
-    let dir = std::env::temp_dir().join(format!("transmux-h2-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = test_fixtures::process::scratch_dir("transmux-h2");
     let input = dir.join("protected.mp4");
     let output = dir.join("decrypted.mp4");
     std::fs::write(&input, &protected).expect("write");

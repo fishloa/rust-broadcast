@@ -607,7 +607,8 @@ fn version_1_headers_are_ffprobe_readable() {
     }
     let media = huge_timescale_media();
     let out = crate::progressive_support::package(&media, true);
-    let path = std::env::temp_dir().join(format!("transmux-w24-{}.mp4", std::process::id()));
+    let path_scratch = test_fixtures::process::scratch_dir("transmux-w24");
+    let path = path_scratch.join("file.mp4");
     std::fs::write(&path, &out).expect("write");
     let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
@@ -722,7 +723,8 @@ fn interleaved_output_is_ffprobe_readable() {
         return;
     }
     let out = package(true);
-    let path = std::env::temp_dir().join(format!("transmux-w25-{}.mp4", std::process::id()));
+    let path_scratch = test_fixtures::process::scratch_dir("transmux-w25");
+    let path = path_scratch.join("file.mp4");
     std::fs::write(&path, &out).expect("write");
     let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args([
@@ -774,8 +776,7 @@ fn interleaved_chunk_contents_match_the_reference() {
         );
         return;
     }
-    let dir = std::env::temp_dir().join(format!("transmux-h8-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = test_fixtures::process::scratch_dir("transmux-h8");
 
     // Our interleaved output.
     let ours = package(true);
@@ -852,7 +853,8 @@ fn promoted_v1_duration_is_read_by_ffprobe() {
     }
     let media = huge_timescale_media();
     let out = crate::progressive_support::package(&media, true);
-    let path = std::env::temp_dir().join(format!("transmux-h8b-{}.mp4", std::process::id()));
+    let path_scratch = test_fixtures::process::scratch_dir("transmux-h8b");
+    let path = path_scratch.join("file.mp4");
     std::fs::write(&path, &out).expect("write");
     let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args([

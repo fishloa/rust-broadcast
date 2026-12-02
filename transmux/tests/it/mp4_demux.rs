@@ -113,10 +113,8 @@ fn non_interleaved_progressive_decodes_in_decode_time_order_with_a_window() {
     // `write_big_mp4` lays every video chunk before every audio chunk: the
     // two tracks' data regions are far apart, which is what makes a naive
     // reader hold the distance. One 1 MiB window plus one sample must suffice.
-    let path = std::env::temp_dir().join(format!(
-        "transmux-mp4-demux-order-{}.mp4",
-        std::process::id()
-    ));
+    let path_scratch = test_fixtures::process::scratch_dir("transmux-mp4-demux-order");
+    let path = path_scratch.join("file.mp4");
     let opts = test_harness::big_media::BigMp4Options {
         target_bytes: 2 * 1024 * 1024,
         sample_count: 40,

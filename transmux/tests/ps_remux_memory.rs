@@ -58,8 +58,7 @@ fn remux_bytes() -> u64 {
 
 #[test]
 fn a_four_gib_ps_remux_holds_one_pes_not_the_stream() {
-    let dir = std::env::temp_dir().join(format!("transmux-ps-remux-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    let dir = test_fixtures::process::scratch_dir("transmux-ps-remux");
     let path = dir.join("big.ps");
     let target = remux_bytes();
     let source = test_fixtures::path("ps/h264-ac3.ps");
@@ -126,5 +125,4 @@ fn a_four_gib_ps_remux_holds_one_pes_not_the_stream() {
         out_bytes,
         ThreadCapped::<BUDGET>::peak()
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }

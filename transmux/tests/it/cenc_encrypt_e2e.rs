@@ -162,9 +162,8 @@ fn build_protected_fmp4(media: &mut Media, cfg: &EncryptConfig) -> Vec<u8> {
 }
 
 /// Write `bytes` to a fresh temp file and return its path.
-fn write_temp(bytes: &[u8], tag: &str) -> PathBuf {
-    let path =
-        std::env::temp_dir().join(format!("cenc_encrypt_e2e_{tag}_{}.mp4", std::process::id()));
+fn write_temp(bytes: &[u8], tag: &str) -> test_fixtures::process::ScratchFile {
+    let path = test_fixtures::process::scratch_file(&format!("cenc_encrypt_e2e_{tag}"), "file.mp4");
     std::fs::write(&path, bytes).unwrap_or_else(|e| panic!("write {path:?}: {e}"));
     path
 }
@@ -222,10 +221,9 @@ fn run_e2e(
         return;
     }
 
-    let out_path = std::env::temp_dir().join(format!(
-        "cenc_encrypt_e2e_{tag}_out_{}.mp4",
-        std::process::id()
-    ));
+    let out_path_scratch =
+        test_fixtures::process::scratch_dir(&format!("cenc_encrypt_e2e_{tag}_out"));
+    let out_path = out_path_scratch.join("file.mp4");
     let key_arg = format!("{}:{}", to_hex(&KID), to_hex(&KEY));
     let status = Command::new("mp4decrypt")
         .arg("--key")
@@ -301,7 +299,7 @@ fn cbcs_end_to_end_round_trip_and_mp4decrypt_interop() {
 /// **F4**: the `senc`/`saiz`/`saio`-omission path (constant IV +
 /// [`SubsamplePolicy::WholeSample`] — `movie_fragment.rs`'s private
 /// `build_cenc_fragment_boxes` returns `None`, so the `traf` gets none of
-/// those three boxes appended at all — ISO/IEC 23001-7 §12.2/§12.3). Both
+/// those three boxes appended at all — Common Encryption (de facto)). Both
 /// cases above use [`SubsamplePolicy::Video`] (a real per-NAL subsample map),
 /// so `use_subsamples` is always `true` there and this branch was previously
 /// exercised only by this crate's own parser (`tests/it/cenc_mux.rs`'s
@@ -386,10 +384,8 @@ fn cbcs_whole_sample_constant_iv_no_senc_round_trip() {
         return;
     }
     let in_path = write_temp(&protected_bytes, "cbcs_no_senc");
-    let out_path = std::env::temp_dir().join(format!(
-        "cenc_encrypt_e2e_cbcs_no_senc_out_{}.mp4",
-        std::process::id()
-    ));
+    let out_path_scratch = test_fixtures::process::scratch_dir("cenc_encrypt_e2e_cbcs_no_senc_out");
+    let out_path = out_path_scratch.join("file.mp4");
     let key_arg = format!("{}:{}", to_hex(&KID), to_hex(&KEY));
     let status = Command::new("mp4decrypt")
         .arg("--key")
@@ -493,10 +489,9 @@ fn cbcs_whole_sample_constant_iv_emit_senc_round_trip_and_mp4decrypt_interop() {
         return;
     }
     let in_path = write_temp(&protected_bytes, "cbcs_emit_senc");
-    let out_path = std::env::temp_dir().join(format!(
-        "cenc_encrypt_e2e_cbcs_emit_senc_out_{}.mp4",
-        std::process::id()
-    ));
+    let out_path_scratch =
+        test_fixtures::process::scratch_dir("cenc_encrypt_e2e_cbcs_emit_senc_out");
+    let out_path = out_path_scratch.join("file.mp4");
     let key_arg = format!("{}:{}", to_hex(&KID), to_hex(&KEY));
     let status = Command::new("mp4decrypt")
         .arg("--key")
@@ -588,10 +583,9 @@ fn cbcs_counter_16_byte_iv_mp4decrypt_interop() {
         return;
     }
     let in_path = write_temp(&protected_bytes, "cbcs_counter16");
-    let out_path = std::env::temp_dir().join(format!(
-        "cenc_encrypt_e2e_cbcs_counter16_out_{}.mp4",
-        std::process::id()
-    ));
+    let out_path_scratch =
+        test_fixtures::process::scratch_dir("cenc_encrypt_e2e_cbcs_counter16_out");
+    let out_path = out_path_scratch.join("file.mp4");
     let key_arg = format!("{}:{}", to_hex(&KID), to_hex(&KEY));
     let status = Command::new("mp4decrypt")
         .arg("--key")

@@ -2028,7 +2028,7 @@ fn the_damage_counter_states_the_input_kind() {
             "custom",
         ),
         (
-            serde_json::json!({ "type": "file", "path": "/tmp/x.ts" }),
+            serde_json::json!({ "type": "file", "path": "/srv/x.ts" }),
             "file",
         ),
     ];

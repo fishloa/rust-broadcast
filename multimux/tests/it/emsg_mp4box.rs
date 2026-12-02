@@ -228,8 +228,7 @@ async fn served_segment_carries_a_decodable_emsg_with_a_nonzero_pts_origin() {
     // mp4dump (independent) must see the box, between styp and moof. The
     // independent scte35-splice decode below runs regardless.
     if run_mp4dump {
-        let dir = std::env::temp_dir().join(format!("multimux-emsg-e2e-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temp dir");
+        let dir = test_fixtures::process::scratch_dir("multimux-emsg-e2e");
         let file = dir.join("seg.m4s");
         std::fs::write(&file, &bytes).expect("write");
         let dump = std::process::Command::new("mp4dump")
