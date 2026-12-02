@@ -467,3 +467,73 @@ fn a_senc_count_that_disagrees_with_the_samples_is_not_expanded() {
     assert_eq!((samples, with_aux), (15, 0));
     let _ = damages;
 }
+
+const AMD1_PREVIEW: &str =
+    "private/specs-verified/mpeg/isobmff/cenc/iso-iec-23001-7-2016-amd1-2019-preview.md";
+
+fn ienc_bytes(version: u8, body: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&u32::try_from(12 + body.len()).unwrap().to_be_bytes());
+    bytes.extend_from_slice(b"ienc");
+    bytes.extend_from_slice(&[version, 0, 0, 0]);
+    bytes.extend_from_slice(body);
+    bytes
+}
+
+/// Amd 1 8.3.2 version 0 (cited in `AMD1_PREVIEW`): reserved, reserved, then
+/// `num_keys` keys, the second with a constant IV (size 0).
+#[test]
+fn ienc_version_zero_is_read_and_written_from_the_published_syntax() {
+    let mut body = vec![0, 0, 2, 8];
+    body.extend_from_slice(&[0xA1; 16]);
+    body.push(0);
+    body.extend_from_slice(&[0xB2; 16]);
+    body.extend_from_slice(&[4, 1, 2, 3, 4]);
+    let bytes = ienc_bytes(0, &body);
+    let ienc = isobmff::cenc::ItemEncryptionBox::parse(&bytes).expect(AMD1_PREVIEW);
+    assert_eq!(ienc.version(), 0);
+    assert_eq!((ienc.crypt_byte_block(), ienc.skip_byte_block()), (0, 0));
+    assert_eq!(ienc.keys().len(), 2);
+    assert_eq!(ienc.keys()[0].per_sample_iv_size(), 8);
+    assert_eq!(ienc.keys()[0].kid(), &[0xA1; 16]);
+    assert_eq!(ienc.keys()[0].constant_iv(), None);
+    assert_eq!(ienc.keys()[1].per_sample_iv_size(), 0);
+    assert_eq!(ienc.keys()[1].constant_iv(), Some(&[1, 2, 3, 4][..]));
+    assert_eq!(ienc.try_to_bytes().unwrap(), bytes);
+}
+
+/// Version 1 replaces the second reserved byte by the crypt/skip pattern.
+#[test]
+fn ienc_version_one_carries_the_pattern() {
+    let mut body = vec![0, 0x19, 1, 16];
+    body.extend_from_slice(&[7; 16]);
+    let bytes = ienc_bytes(1, &body);
+    let ienc = isobmff::cenc::ItemEncryptionBox::parse(&bytes).expect("ienc");
+    assert_eq!((ienc.crypt_byte_block(), ienc.skip_byte_block()), (1, 9));
+    assert_eq!(ienc.try_to_bytes().unwrap(), bytes);
+    let built = isobmff::cenc::ItemEncryptionBox::with_pattern(
+        1,
+        9,
+        vec![isobmff::cenc::SeigKey::new(16, [7; 16], None)],
+    );
+    assert_eq!(built.try_to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn ienc_refuses_a_key_count_the_box_cannot_hold() {
+    let bytes = ienc_bytes(0, &[0, 0, 255]);
+    assert!(isobmff::cenc::ItemEncryptionBox::parse(&bytes).is_err());
+}
+
+#[test]
+fn ienc_is_an_item_property() {
+    let bytes = ienc_bytes(0, &{
+        let mut body = vec![0, 0, 1, 16];
+        body.extend_from_slice(&[9; 16]);
+        body
+    });
+    let boxed = isobmff::box_types::parse_box(&bytes).expect("box").0;
+    let property = isobmff::image::ItemProperty::parse_box(boxed.bytes).expect("property");
+    assert!(matches!(property, isobmff::image::ItemProperty::Ienc(_)));
+    assert_eq!(property.try_to_bytes().unwrap(), bytes);
+}
