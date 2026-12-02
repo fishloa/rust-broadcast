@@ -456,18 +456,7 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "ts-remux",
         app_paths: &[],
-        allow: &[
-            (
-                "src/config.rs",
-                "pub const MAX_BPS: u64 = crate::slot::MAX_BITRATE_BPS;",
-                DEBT,
-            ),
-            (
-                "src/psi.rs",
-                "pub(crate) const MAX_SECTION_BYTES: usize = 1024;",
-                DEBT,
-            ),
-        ],
+        allow: &[],
     },
     Crate {
         name: "transmux",
