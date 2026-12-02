@@ -350,6 +350,9 @@ impl SegmentPlan {
             }
         }
         let m = &t.multi;
+        if m.k.is_some_and(|k| k > 1) {
+            return Err(AddressError::Unsupported(Unsupported::SegmentSequence));
+        }
         let ts = m.timescale;
         let pd_us = Self::period_duration_us(input);
         let pd_ticks = pd_us.map(|d| us_to_ticks_ceil(d, ts));

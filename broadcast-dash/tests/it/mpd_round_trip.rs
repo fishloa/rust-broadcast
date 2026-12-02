@@ -589,7 +589,6 @@ fn a_preselection_child_the_model_lacks_is_flagged_and_refused_on_write() {
         r#"<Switching interval="2"/>"#,
         r#"<RandomAccess interval="2"/>"#,
         r#"<ContentPopularityRate source="1" type="PR"/>"#,
-        r#"<SegmentSequenceProperties/>"#,
     ] {
         let xml = format!(
             r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S"><Period id="0"><Preselection preselectionComponents="1">{child}</Preselection></Period></MPD>"#

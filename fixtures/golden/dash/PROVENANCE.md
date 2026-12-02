@@ -234,3 +234,11 @@ third-party equivalent: it pins the model's shape, not its correctness.
 
 `REGENERATE_MPD_PARSE_GOLDEN` refuses to write when `CI` is set, so a re-record
 cannot ride along in a CI run.
+
+### Re-recorded for the sixth-edition model (2026-12)
+
+`mpd-parse.golden` was re-recorded when the model gained `Period::min_buffer_time`,
+`SegmentTimeline::patterns` with `TimelineEntry::{p, p_e, ssp}` (and `d` becoming optional),
+`MultiInfo::{k, end_sub_number, tolerance}` and `segment_sequence_properties`. Every changed row is
+one of: a new field at its default, `d` wrapped in `Some`, or an MPD whose `S` elements carry no `@d`
+(a duration pattern) that was an `Err` and now parses. Nothing else moved.

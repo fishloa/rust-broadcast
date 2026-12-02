@@ -8,20 +8,15 @@
 //! `AdaptationSet` and `Representation` elements it extracts equals an independent count of
 //! those start tags (quick-xml, no shared code with the parser).
 //!
-//! One example is a documented gap: `example_G27.mpd` uses the 6th edition's `SegmentTimeline`
-//! `Pattern` element and `S` entries without `@d` (`<S t=".." r=".." p=".." pE=".."/>`). The
-//! XSD gives the syntax only; the semantics are in the paywalled 2026 text, which we do not
-//! hold, so the plan must keep rejecting it (loudly, with `@d` named) rather than guess.
-//! The expectation is pinned so that adding pattern support makes this test fail and forces
-//! the transcription first.
+//!
+//! `example_G27.mpd` carries a `SegmentTimeline` `Pattern` with `S@p`/`S@pE`; it is planned
+//! and its durations are checked against the pattern read from the same file
+//! (ISO/IEC 23009-1:2026 5.3.9.6.5, `private/specs-verified/dash/23009-1-2026/05-3-9-6-segment-timeline.md`).
 use broadcast_dash::Mpd;
 use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::selection::RepRef;
 use quick_xml::Reader;
 use quick_xml::events::Event;
-
-/// 6th-edition-only examples whose semantics we cannot implement without the paywalled text.
-const UNSUPPORTED_SIXTH_EDITION: &[&str] = &["example_G27.mpd"];
 
 fn schema_dir() -> Option<std::path::PathBuf> {
     // `private_root()` honours SKIP_PRIVATE_FIXTURES=1 and the checkout rules of
@@ -84,9 +79,6 @@ fn every_supported_iso_example_parses_with_the_independent_element_counts() {
     );
     let mut checked = 0;
     for (name, xml) in &all {
-        if UNSUPPORTED_SIXTH_EDITION.contains(&name.as_str()) {
-            continue;
-        }
         let mpd = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         let (periods, sets, reps) = independent_counts(xml);
@@ -102,28 +94,41 @@ fn every_supported_iso_example_parses_with_the_independent_element_counts() {
         assert_eq!(got_reps, reps, "{name}: Representation count");
         checked += 1;
     }
-    assert!(checked >= 39, "only {checked} examples were checked");
+    assert!(checked >= 40, "only {checked} examples were checked");
 }
 
 #[test]
-fn the_sixth_edition_segment_timeline_pattern_example_is_rejected_not_guessed() {
+fn the_sixth_edition_pattern_example_plans_the_durations_its_pattern_states() {
     let Some(all) = examples() else { return };
-    for name in UNSUPPORTED_SIXTH_EDITION {
-        let (_, xml) = all
-            .iter()
-            .find(|(n, _)| n == name)
-            .unwrap_or_else(|| panic!("{name} missing from the corpus"));
-        let rejected_at_parse = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).is_err();
-        let rejected_at_plan =
-            Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).is_ok_and(|mpd| {
-                plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS))
-                    .is_err()
-            });
-        assert!(
-            rejected_at_parse || rejected_at_plan,
-            "{name}: a Pattern timeline must be rejected, not guessed"
-        );
+    let (_, xml) = all
+        .iter()
+        .find(|(n, _)| n == "example_G27.mpd")
+        .expect("example_G27.mpd in the corpus");
+    let mpd = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).expect("parse");
+    let plan = plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS))
+        .expect("plan")
+        .plan;
+
+    let pattern_runs: Vec<(u64, u64)> = [(176_640, 0), (180_480, 10), (176_640, 1), (180_480, 10), (176_640, 1), (180_480, 4)]
+        .into_iter()
+        .map(|(d, r)| (d, r + 1))
+        .collect();
+    let durations: Vec<u64> = pattern_runs
+        .iter()
+        .flat_map(|&(d, n)| std::iter::repeat_n(d, usize::try_from(n).unwrap()))
+        .collect();
+    assert_eq!(durations.len(), 32);
+    let entry = 3;
+    let segments: Vec<_> = plan.iter().collect();
+    assert_eq!(segments.len(), 165);
+    let mut time = 546_975_158;
+    for (i, seg) in segments.iter().enumerate() {
+        let d = durations[(entry + i) % durations.len()];
+        assert_eq!(seg.duration_ticks, d, "segment {i} duration");
+        assert_eq!(seg.time_ticks, time, "segment {i} time");
+        time += d;
     }
+    assert_eq!(segments[0].number, 817_472_154);
 }
 
 const ADDRESS_BOUNDS: dash_runtime::limits::AddressBounds = dash_runtime::limits::AddressBounds {

@@ -311,10 +311,35 @@ fn base_info(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<BaseInfo, MpdError> {
     })
 }
 
+fn pattern(e: &Elem<Ns>) -> Result<Pattern, MpdError> {
+    let id = opt_u64(e, "id")?.ok_or_else(|| invalid("Pattern@id", "missing"))?;
+    let mut runs = Vec::new();
+    for pe in e.children_named("P") {
+        runs.push(PatternRun {
+            d: opt_u64(pe, "d")?,
+            r: opt_u64(pe, "r")?.unwrap_or(0),
+            k: opt_u64(pe, "k")?,
+            ssp: opt_u64(pe, "ssp")?,
+        });
+    }
+    if runs.is_empty() {
+        return Err(invalid("Pattern", "no P element"));
+    }
+    Ok(Pattern { id, runs })
+}
+
 fn timeline(e: &Elem<Ns>, ctx: &Ctx<'_>) -> Result<SegmentTimeline, MpdError> {
     let mut out = SegmentTimeline::default();
-    if e.has_child("Pattern") {
-        out.unsupported = Some(Unsupported::SegmentSequence);
+    for pe in e.children_named("Pattern") {
+        let pattern = pattern(pe)?;
+        if pattern
+            .runs
+            .iter()
+            .any(|r| r.k.is_some_and(|k| k > 1) || r.ssp.is_some())
+        {
+            out.unsupported = Some(Unsupported::SegmentSequence);
+        }
+        out.patterns.push(pattern);
     }
     for s in e.children_named("S") {
         check_count(
@@ -322,12 +347,20 @@ fn timeline(e: &Elem<Ns>, ctx: &Ctx<'_>) -> Result<SegmentTimeline, MpdError> {
             ctx.limits.max_timeline_entries,
             Limit::TimelineEntries,
         )?;
-        let d = opt_u64(s, "d")?.ok_or_else(|| invalid("S@d", "missing"))?;
-        if d == 0 {
+        let d = opt_u64(s, "d")?;
+        let p = opt_u64(s, "p")?;
+        let ssp = opt_u64(s, "ssp")?;
+        if d.is_none() && p.is_none() && ssp.is_none() {
+            return Err(invalid("S@d", "none of @d, @p and @ssp is present"));
+        }
+        if d.is_some() && p.is_some() {
+            return Err(invalid("S@p", "present together with @d"));
+        }
+        if d == Some(0) {
             return Err(invalid("S@d", "must be greater than zero"));
         }
         let k = opt_u64(s, "k")?;
-        if k.is_some_and(|k| k > 1) {
+        if k.is_some_and(|k| k > 1) || ssp.is_some() {
             out.unsupported = Some(Unsupported::SegmentSequence);
         }
         out.entries.push(TimelineEntry {
@@ -336,6 +369,9 @@ fn timeline(e: &Elem<Ns>, ctx: &Ctx<'_>) -> Result<SegmentTimeline, MpdError> {
             d,
             r: opt_i64(s, "r")?.unwrap_or(0),
             k,
+            p,
+            p_e: opt_u64(s, "pE")?,
+            ssp,
         });
     }
     Ok(out)
@@ -347,6 +383,9 @@ fn multi_info(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<MultiInfo, MpdError> {
         duration: positive_u64(e, "duration")?,
         start_number: opt_u64(e, "startNumber")?,
         end_number: opt_u64(e, "endNumber")?,
+        k: opt_u64(e, "k")?,
+        end_sub_number: opt_u64(e, "endSubNumber")?,
+        tolerance: opt_parse(e, "tolerance")?,
         timeline: e
             .child("SegmentTimeline")
             .map(|t| timeline(t, ctx))
@@ -448,6 +487,7 @@ fn representation(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Representation, Mpd
         inband_event_streams: descriptors(e, "InbandEventStream")?,
         producer_reference_times: producer_reference_times(e)?,
         resyncs: resyncs(e)?,
+        segment_sequence_properties: segment_sequence_properties(e)?,
     })
 }
 
@@ -503,6 +543,7 @@ fn adaptation_set(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Option<AdaptationSe
         inband_event_streams: descriptors(e, "InbandEventStream")?,
         producer_reference_times: producer_reference_times(e)?,
         resyncs: resyncs(e)?,
+        segment_sequence_properties: segment_sequence_properties(e)?,
         representations,
     }))
 }
@@ -531,6 +572,7 @@ fn period(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Option<Period>, MpdError> {
         id: opt_str(e, "id"),
         start: opt_duration(e, "start")?,
         duration: opt_duration(e, "duration")?,
+        min_buffer_time: opt_duration(e, "minBufferTime")?,
         bitstream_switching: opt_bool(e, "bitstreamSwitching")?.unwrap_or(false),
         xlink: link,
         base_urls: base_urls(e, ctx)?,
@@ -711,6 +753,28 @@ fn producer_reference_times(e: &Elem<Ns>) -> Result<Vec<ProducerReferenceTime>, 
         .collect()
 }
 
+fn segment_sequence_properties(
+    e: &Elem<Ns>,
+) -> Result<Vec<SegmentSequenceProperties>, MpdError> {
+    e.children_named("SegmentSequenceProperties")
+        .map(|c| {
+            let cadence = opt_u32(c, "cadence")?.unwrap_or(1);
+            if cadence == 0 {
+                return Err(invalid("SegmentSequenceProperties@cadence", "must be at least 1"));
+            }
+            Ok(SegmentSequenceProperties {
+                cadence,
+                sap_type: sap_type(c, "sapType")?.unwrap_or(0),
+                event: opt_bool(c, "event")?.unwrap_or(true),
+                alignment: c
+                    .attr("alignment")
+                    .map(|v| v.split_ascii_whitespace().map(str::to_owned).collect())
+                    .unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
 fn resyncs(e: &Elem<Ns>) -> Result<Vec<Resync>, MpdError> {
     e.children_named("Resync")
         .map(|r| {
@@ -740,10 +804,7 @@ fn preselection(e: &Elem<Ns>) -> Result<Preselection, MpdError> {
             c.ns == Ns::Mpd
                 && matches!(
                     c.name.as_str(),
-                    "Switching"
-                        | "RandomAccess"
-                        | "ContentPopularityRate"
-                        | "SegmentSequenceProperties"
+                    "Switching" | "RandomAccess" | "ContentPopularityRate"
                 )
         })
         .then_some(Unsupported::RepresentationBaseChild);
@@ -780,6 +841,7 @@ fn preselection(e: &Elem<Ns>) -> Result<Preselection, MpdError> {
         labels: labels(e, "Label")?,
         producer_reference_times: producer_reference_times(e)?,
         resyncs: resyncs(e)?,
+        segment_sequence_properties: segment_sequence_properties(e)?,
         unsupported,
     })
 }

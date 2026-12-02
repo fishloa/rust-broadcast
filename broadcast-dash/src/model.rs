@@ -5,12 +5,9 @@
 //! the core does not act on (`EventStream`, `Preselection`, ...) are still
 //! modelled so [`Mpd::to_xml`] writes back what [`Mpd::parse`] read.
 //!
-//! The base text is the fifth edition (ISO/IEC 23009-1:2022). The sixth edition (2026-07) is a published
-//! standard whose text is not held: its additions (list MPDs, segment-sequence properties, segment duration
-//! patterns, content steering) are modelled from the schema files published with it
-//! (`private/specs/iso_iec_23009-1_dash_2026_ed6_schema/`), and the publisher's preview
-//! (`private/specs/publisher-previews/iso_iec_23009-1_2026_ed6_preview.pdf`) confirms those additions by name. The
-//! semantics of an element the schema alone describes are not interpreted.
+//! Grounded on ISO/IEC 23009-1:2026 (sixth edition, published 2026-07-14):
+//! `private/specs-verified/dash/23009-1-2026/`. The fifth-edition transcription
+//! stays beside it in `private/specs-verified/dash/23009-1/`.
 
 use std::time::Duration;
 
@@ -320,24 +317,83 @@ pub struct TimelineEntry {
     pub t: Option<u64>,
     /// `@n`.
     pub n: Option<u64>,
-    /// `@d`.
-    pub d: u64,
+    /// `@d`; absent when the entry names a duration pattern (`@p`) or a
+    /// segment-sequence pattern (`@ssp`).
+    pub d: Option<u64>,
     /// `@r` (negative: until the next `S@t` or the Period end).
     pub r: i64,
     /// `@k`.
     pub k: Option<u64>,
+    /// `@p`: the `Pattern@id` giving this entry's durations (5.3.9.6.5).
+    pub p: Option<u64>,
+    /// `@pE`, the zero-based pattern entry point (default 0).
+    pub p_e: Option<u64>,
+    /// `@ssp`: the `Pattern@id` defining a Segment Sequence (5.3.9.7).
+    pub ssp: Option<u64>,
 }
 
 impl TimelineEntry {
-    /// An entry with only `d` set (`t`, `n`, `k` absent, `r` 0).
+    /// An entry with only `d` set (`t`, `n`, `k`, `p`, `pE`, `ssp` absent, `r` 0).
     #[must_use]
     pub fn new(d: u64) -> Self {
         Self {
             t: None,
             n: None,
-            d,
+            d: Some(d),
             r: 0,
             k: None,
+            p: None,
+            p_e: None,
+            ssp: None,
+        }
+    }
+}
+
+/// One `P` of a [`Pattern`] (`RunLengthType`, 5.3.9.6.5.2 Table 25).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct PatternRun {
+    /// `@d`.
+    pub d: Option<u64>,
+    /// `@r`: the number of repeats after the first (default 0).
+    pub r: u64,
+    /// `@k`.
+    pub k: Option<u64>,
+    /// `@ssp`.
+    pub ssp: Option<u64>,
+}
+
+/// A `SegmentTimeline.Pattern` duration pattern (5.3.9.6.5).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct Pattern {
+    /// `@id`.
+    pub id: u64,
+    /// The `P` children in document order.
+    pub runs: Vec<PatternRun>,
+}
+
+/// A `SegmentSequenceProperties` element (5.3.5.7, Table 14).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SegmentSequenceProperties {
+    /// `@cadence`, at least 1 (default 1).
+    pub cadence: u32,
+    /// `@sapType`, 0 to 7 (default 0: unknown).
+    pub sap_type: u8,
+    /// `@event` (default true).
+    pub event: bool,
+    /// `@alignment`: Representation ids.
+    pub alignment: Vec<String>,
+}
+
+impl Default for SegmentSequenceProperties {
+    fn default() -> Self {
+        Self {
+            cadence: 1,
+            sap_type: 0,
+            event: true,
+            alignment: Vec::new(),
         }
     }
 }
@@ -346,10 +402,12 @@ impl TimelineEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct SegmentTimeline {
+    /// The `Pattern` children in document order.
+    pub patterns: Vec<Pattern>,
     /// The `S` entries in document order.
     pub entries: Vec<TimelineEntry>,
-    /// Set when the timeline uses a feature outside 0.1 (`S@k` above 1, an
-    /// Ed.6 `Pattern`); addressing then fails with that typed error.
+    /// Set when the timeline uses Segment Sequences (`S@k` above 1, `S@ssp`
+    /// or a pattern with `P@k`/`P@ssp`); addressing then fails with that typed error.
     pub unsupported: Option<Unsupported>,
 }
 
@@ -365,6 +423,12 @@ pub struct MultiInfo {
     pub start_number: Option<u64>,
     /// `@endNumber`.
     pub end_number: Option<u64>,
+    /// `@k`, the number of Partial Segments of a Segment Sequence (default 1).
+    pub k: Option<u64>,
+    /// `@endSubNumber`.
+    pub end_sub_number: Option<u64>,
+    /// `@tolerance`, a percentage 0 to 50 (default 50).
+    pub tolerance: Option<f32>,
     /// `SegmentTimeline`.
     pub timeline: Option<SegmentTimeline>,
     /// `BitstreamSwitching`.
@@ -650,8 +714,8 @@ impl_spec_display!(PreselectionOrder);
 /// A `Preselection` (ISO/IEC 23009-1 clause 5.3.11, Table 14) of a Period.
 ///
 /// Carries the `RepresentationBase` attributes and children the model has a
-/// type for; `Switching`, `RandomAccess`, `ContentPopularityRate` and
-/// `SegmentSequenceProperties` set `unsupported` instead of being dropped.
+/// type for; `Switching`, `RandomAccess` and `ContentPopularityRate` set
+/// `unsupported` instead of being dropped.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct Preselection {
@@ -709,6 +773,8 @@ pub struct Preselection {
     pub producer_reference_times: Vec<ProducerReferenceTime>,
     /// `Resync`.
     pub resyncs: Vec<Resync>,
+    /// `SegmentSequenceProperties`.
+    pub segment_sequence_properties: Vec<SegmentSequenceProperties>,
     /// Set when a child the model cannot carry was present.
     pub unsupported: Option<Unsupported>,
 }
@@ -760,6 +826,8 @@ pub struct Representation {
     pub producer_reference_times: Vec<ProducerReferenceTime>,
     /// `Resync`.
     pub resyncs: Vec<Resync>,
+    /// `SegmentSequenceProperties`.
+    pub segment_sequence_properties: Vec<SegmentSequenceProperties>,
 }
 
 /// An `AdaptationSet` (5.3.3).
@@ -810,6 +878,8 @@ pub struct AdaptationSet {
     pub producer_reference_times: Vec<ProducerReferenceTime>,
     /// `Resync`.
     pub resyncs: Vec<Resync>,
+    /// `SegmentSequenceProperties`.
+    pub segment_sequence_properties: Vec<SegmentSequenceProperties>,
     /// The Representations.
     pub representations: Vec<Representation>,
 }
@@ -835,6 +905,8 @@ pub struct Period {
     pub start: Option<Duration>,
     /// `@duration`.
     pub duration: Option<Duration>,
+    /// `@minBufferTime` (5.3.2.2 Table 4): overrides `MPD@minBufferTime` for this Period.
+    pub min_buffer_time: Option<Duration>,
     /// `@bitstreamSwitching`.
     pub bitstream_switching: bool,
     /// `xlink` reference.

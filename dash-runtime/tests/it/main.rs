@@ -58,6 +58,7 @@ mod send_sync;
 mod server_engine;
 mod static_fixtures;
 mod template_match;
+mod timeline_patterns;
 mod timeline_zero_duration;
 mod transmux_packager_mpd;
 mod vectors;

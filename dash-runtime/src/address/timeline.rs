@@ -17,6 +17,9 @@
 
 use broadcast_dash::SegmentTimeline;
 
+use broadcast_dash::error::Unsupported;
+use broadcast_dash::{Pattern, TimelineEntry};
+
 use super::AddressError;
 
 /// One segment of a timeline.
@@ -76,6 +79,101 @@ const TIMELINE_T_TOLERANCE_TICKS: u64 = 1;
 /// Adjacent runs are compared in pairs: a break is between exactly two runs.
 const ADJACENT_RUNS: usize = 2;
 
+struct Expansion {
+    time: u64,
+    number: u64,
+    total: u64,
+    max_segments: u64,
+}
+
+impl Expansion {
+    fn pattern_entry(
+        &mut self,
+        runs: &mut Vec<Run>,
+        s: &TimelineEntry,
+        pattern: &Pattern,
+        next_t: Option<u64>,
+        period_end_ticks: Option<u64>,
+    ) -> Result<(), AddressError> {
+        let mut steps: Vec<(u64, u64)> = Vec::with_capacity(pattern.runs.len());
+        let mut len: u64 = 0;
+        for r in &pattern.runs {
+            let d = r.d.ok_or(AddressError::Unsupported(Unsupported::SegmentSequence))?;
+            if d == 0 {
+                return Err(AddressError::ZeroSegmentDuration);
+            }
+            let n = r.r.checked_add(1).ok_or(AddressError::Overflow)?;
+            len = len.checked_add(n).ok_or(AddressError::Overflow)?;
+            steps.push((d, n));
+        }
+        let entry = s.p_e.unwrap_or(0);
+        if entry >= len {
+            return Err(AddressError::PatternEntryOutOfRange { entry, len });
+        }
+        let mut at = 0;
+        let mut skip = entry;
+        while skip >= steps[at].1 {
+            skip -= steps[at].1;
+            at += 1;
+        }
+        let mut left_in_step = steps[at].1 - skip;
+        let end = if s.r < 0 {
+            next_t.or(period_end_ticks)
+        } else {
+            None
+        };
+        let mut remaining = if s.r >= 0 {
+            s.r.unsigned_abs().saturating_add(1)
+        } else if end.is_some() {
+            u64::MAX
+        } else {
+            1
+        };
+        while remaining > 0 {
+            let d = steps[at].0;
+            let mut take = left_in_step.min(remaining);
+            if let Some(end) = end {
+                if self.time >= end {
+                    break;
+                }
+                take = take.min(end.saturating_sub(self.time).div_ceil(d));
+            }
+            if self.total.saturating_add(take) > self.max_segments {
+                return Err(AddressError::TimelineTooLong {
+                    count_hint: self.total.saturating_add(take),
+                });
+            }
+            let span = d.checked_mul(take).ok_or(AddressError::Overflow)?;
+            let cuts = end.is_some() && next_t.is_some();
+            let tail = match next_t {
+                Some(nt) if cuts && self.time.saturating_add(span) > nt => {
+                    let last_start = self.time.saturating_add(d.saturating_mul(take - 1));
+                    nt.saturating_sub(last_start).clamp(1, d)
+                }
+                _ => d,
+            };
+            runs.push(Run {
+                first_index: self.total,
+                time: self.time,
+                number: self.number,
+                d,
+                count: take,
+                tail,
+            });
+            self.time = self.time.checked_add(span).ok_or(AddressError::Overflow)?;
+            self.number = self.number.saturating_add(take);
+            self.total += take;
+            remaining -= take;
+            left_in_step -= take;
+            if left_in_step == 0 {
+                at = (at + 1) % steps.len();
+                left_in_step = steps[at].1;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl TimelineIndex {
     /// Build the run table.
     ///
@@ -101,7 +199,50 @@ impl TimelineIndex {
         let mut number = start_number;
         let mut total: u64 = 0;
         for (i, s) in entries.iter().enumerate() {
-            if s.d == 0 {
+            let next_t = entries.get(i + 1).and_then(|n| n.t);
+            if s.d.is_none() {
+                let Some(id) = s.p else {
+                    return Err(AddressError::Unsupported(Unsupported::SegmentSequence));
+                };
+                let pattern = timeline
+                    .patterns
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or(AddressError::UnknownPattern { id })?;
+                if let Some(t) = s.t {
+                    if time.saturating_sub(t) > TIMELINE_T_TOLERANCE_TICKS {
+                        return Err(AddressError::TimelineNotIncreasing { t, floor: time });
+                    }
+                    time = t;
+                }
+                if let Some(n) = s.n {
+                    if n < number {
+                        return Err(AddressError::NumberNotIncreasing {
+                            n,
+                            expected: number,
+                        });
+                    }
+                    number = n;
+                }
+                let mut state = Expansion {
+                    time,
+                    number,
+                    total,
+                    max_segments,
+                };
+                state.pattern_entry(&mut runs, s, pattern, next_t, period_end_ticks)?;
+                let last = i + 1 == entries.len();
+                time = if s.r < 0 && next_t.is_some() && !last {
+                    next_t.unwrap_or(state.time)
+                } else {
+                    state.time
+                };
+                number = state.number;
+                total = state.total;
+                continue;
+            }
+            let d = s.d.unwrap_or_default();
+            if d == 0 {
                 return Err(AddressError::ZeroSegmentDuration);
             }
             if let Some(t) = s.t {
@@ -132,7 +273,7 @@ impl TimelineIndex {
                     });
                 }
                 match next_t.or(period_end_ticks) {
-                    Some(end) => end.saturating_sub(time).div_ceil(s.d),
+                    Some(end) => end.saturating_sub(time).div_ceil(d),
                     None => 1,
                 }
             };
@@ -145,16 +286,16 @@ impl TimelineIndex {
             if count > 0 {
                 let tail = match entries.get(i + 1).and_then(|n| n.t) {
                     Some(next_t) if cut_at_next => {
-                        let last_start = time.saturating_add(s.d.saturating_mul(count - 1));
-                        next_t.saturating_sub(last_start).clamp(1, s.d)
+                        let last_start = time.saturating_add(d.saturating_mul(count - 1));
+                        next_t.saturating_sub(last_start).clamp(1, d)
                     }
-                    _ => s.d,
+                    _ => d,
                 };
                 runs.push(Run {
                     first_index: total,
                     time,
                     number,
-                    d: s.d,
+                    d: d,
                     count,
                     tail,
                 });
@@ -163,7 +304,7 @@ impl TimelineIndex {
                 time = if cut_at_next {
                     entries[i + 1].t.unwrap_or(time)
                 } else {
-                    let span = s.d.checked_mul(count).ok_or(AddressError::Overflow)?;
+                    let span = d.checked_mul(count).ok_or(AddressError::Overflow)?;
                     time.checked_add(span).ok_or(AddressError::Overflow)?
                 };
             }

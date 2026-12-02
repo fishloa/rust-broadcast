@@ -531,6 +531,7 @@ fn write_preselection(w: &mut Writer<Vec<u8>>, p: &Preselection) -> Result<(), M
     for r in &p.resyncs {
         write_resync(w, r)?;
     }
+    write_segment_sequence_properties(w, &p.segment_sequence_properties)?;
     for d in &p.accessibilities {
         write_descriptor(w, "Accessibility", d)?;
     }
@@ -739,20 +740,94 @@ fn write_timeline_entry(w: &mut Writer<Vec<u8>>, te: &TimelineEntry) -> Result<(
     if let Some(v) = te.n {
         e.push_attribute(("n", v.to_string().as_str()));
     }
-    e.push_attribute(("d", te.d.to_string().as_str()));
+    if let Some(v) = te.d {
+        e.push_attribute(("d", v.to_string().as_str()));
+    }
     if te.r != 0 {
         e.push_attribute(("r", te.r.to_string().as_str()));
     }
     if let Some(v) = te.k {
         e.push_attribute(("k", v.to_string().as_str()));
     }
+    if let Some(v) = te.p {
+        e.push_attribute(("p", v.to_string().as_str()));
+    }
+    if let Some(v) = te.p_e {
+        e.push_attribute(("pE", v.to_string().as_str()));
+    }
+    if let Some(v) = te.ssp {
+        e.push_attribute(("ssp", v.to_string().as_str()));
+    }
     w.write_event(Event::Empty(e)).map_err(io_err)?;
     Ok(())
+}
+
+fn write_pattern(w: &mut Writer<Vec<u8>>, pattern: &Pattern) -> Result<(), MpdError> {
+    let mut e = BytesStart::new("Pattern");
+    e.push_attribute(("id", pattern.id.to_string().as_str()));
+    w.write_event(Event::Start(e)).map_err(io_err)?;
+    for run in &pattern.runs {
+        let mut pe = BytesStart::new("P");
+        if let Some(v) = run.d {
+            pe.push_attribute(("d", v.to_string().as_str()));
+        }
+        if run.r != 0 {
+            pe.push_attribute(("r", run.r.to_string().as_str()));
+        }
+        if let Some(v) = run.k {
+            pe.push_attribute(("k", v.to_string().as_str()));
+        }
+        if let Some(v) = run.ssp {
+            pe.push_attribute(("ssp", v.to_string().as_str()));
+        }
+        w.write_event(Event::Empty(pe)).map_err(io_err)?;
+    }
+    w.write_event(Event::End(BytesEnd::new("Pattern")))
+        .map_err(io_err)?;
+    Ok(())
+}
+
+fn write_segment_sequence_properties(
+    w: &mut Writer<Vec<u8>>,
+    props: &[SegmentSequenceProperties],
+) -> Result<(), MpdError> {
+    for sp in props {
+        let mut e = BytesStart::new("SegmentSequenceProperties");
+        if sp.sap_type != 0 {
+            e.push_attribute(("sapType", sp.sap_type.to_string().as_str()));
+        }
+        if sp.cadence != 1 {
+            e.push_attribute(("cadence", sp.cadence.to_string().as_str()));
+        }
+        if !sp.event {
+            e.push_attribute(("event", "false"));
+        }
+        if !sp.alignment.is_empty() {
+            e.push_attribute(("alignment", sp.alignment.join(" ").as_str()));
+        }
+        w.write_event(Event::Empty(e)).map_err(io_err)?;
+    }
+    Ok(())
+}
+
+fn write_multi_extras(e: &mut BytesStart<'_>, m: &MultiInfo) {
+    if let Some(v) = m.k {
+        e.push_attribute(("k", v.to_string().as_str()));
+    }
+    if let Some(v) = m.tolerance {
+        e.push_attribute(("tolerance", v.to_string().as_str()));
+    }
+    if let Some(v) = m.end_sub_number {
+        e.push_attribute(("endSubNumber", v.to_string().as_str()));
+    }
 }
 
 fn write_timeline(w: &mut Writer<Vec<u8>>, t: &SegmentTimeline) -> Result<(), MpdError> {
     let e = BytesStart::new("SegmentTimeline");
     w.write_event(Event::Start(e)).map_err(io_err)?;
+    for pattern in &t.patterns {
+        write_pattern(w, pattern)?;
+    }
     for te in &t.entries {
         write_timeline_entry(w, te)?;
     }
@@ -779,6 +854,7 @@ fn write_segment_list(w: &mut Writer<Vec<u8>>, sl: &SegmentList) -> Result<(), M
     if let Some(v) = sl.multi.end_number {
         e.push_attribute(("endNumber", v.to_string().as_str()));
     }
+    write_multi_extras(&mut e, &sl.multi);
     if let Some(x) = &sl.xlink {
         e.push_attribute(("xlink:href", x.href.as_str()));
         if x.actuate != Actuate::OnRequest {
@@ -845,6 +921,7 @@ fn write_segment_template(w: &mut Writer<Vec<u8>>, st: &SegmentTemplate) -> Resu
     if let Some(v) = st.multi.end_number {
         e.push_attribute(("endNumber", v.to_string().as_str()));
     }
+    write_multi_extras(&mut e, &st.multi);
     if let Some(v) = &st.initialization {
         e.push_attribute(("initialization", v.as_str()));
     }
@@ -993,6 +1070,9 @@ fn write_period(w: &mut Writer<Vec<u8>>, p: &Period) -> Result<(), MpdError> {
     if let Some(v) = p.duration {
         e.push_attribute(("duration", xs_duration(v).as_str()));
     }
+    if let Some(v) = p.min_buffer_time {
+        e.push_attribute(("minBufferTime", xs_duration(v).as_str()));
+    }
     if p.bitstream_switching {
         e.push_attribute(("bitstreamSwitching", "true"));
     }
@@ -1126,6 +1206,7 @@ fn write_adaptation_set(w: &mut Writer<Vec<u8>>, a: &AdaptationSet) -> Result<()
     for r in &a.resyncs {
         write_resync(w, r)?;
     }
+    write_segment_sequence_properties(w, &a.segment_sequence_properties)?;
     for d in &a.accessibilities {
         write_descriptor(w, "Accessibility", d)?;
     }
@@ -1208,6 +1289,7 @@ fn write_representation(w: &mut Writer<Vec<u8>>, r: &Representation) -> Result<(
     for rs in &r.resyncs {
         write_resync(w, rs)?;
     }
+    write_segment_sequence_properties(w, &r.segment_sequence_properties)?;
     for b in &r.base_urls {
         write_base_url(w, b)?;
     }
