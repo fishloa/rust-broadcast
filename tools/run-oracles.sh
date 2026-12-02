@@ -3,7 +3,7 @@
 # suite skipped for want of a tool. An oracle that skips proves nothing, so a
 # `SKIP` line in the output is a failure here. The soak opt-ins are allowed in
 # both modes; the macOS-only `mediastreamvalidator` skips are allowed in `ci`
-# only, where no such tool can exist; the Homebrew ffmpeg's missing `dash` demuxer is allowed in `local` only, because the Ubuntu one has it and `ci` must exercise it. Only cargo's own exit status marks a suite
+# only, where no such tool can exist; the Homebrew ffmpeg's missing `dash` demuxer is allowed in `local` only, because the Ubuntu one has it and `ci` must exercise it; the Ubuntu ffmpeg's missing `whip` muxer (FFmpeg 7.1) is allowed in `ci` only, and `local` requires it (REQUIRE_FFMPEG_WHIP). Only cargo's own exit status marks a suite
 # failed, so an expected-panic test that passed is never misread.
 #
 # Usage: tools/run-oracles.sh [ci|local]
@@ -19,8 +19,9 @@ case "$mode" in ci | local) ;; *) echo "usage: $0 [ci|local]" >&2; exit 2 ;; esa
 
 export REQUIRE_EXTERNAL_TOOLS=1 REQUIRE_FFPROBE=1 REQUIRE_FFMPEG=1 REQUIRE_TSDUCK=1
 export SRT_REQUIRE_LIBSRT=1 MULTIMUX_ALLOW_ORACLE_SKIP=
+[ "$mode" = local ] && export REQUIRE_FFMPEG_WHIP=1
 
-tools=(ffprobe ffmpeg MP4Box mp4dump mp4decrypt tsp tsanalyze srt-live-transmit xmllint)
+tools=(ffprobe ffmpeg MP4Box mp4dump mp4decrypt tsp tsanalyze srt-live-transmit xmllint mediamtx)
 [ "$mode" = local ] && tools+=(mediastreamvalidator)
 missing=()
 for t in "${tools[@]}"; do command -v "$t" >/dev/null 2>&1 || missing+=("$t"); done
@@ -31,7 +32,7 @@ fi
 
 allowed_skip='RUST_BROADCAST_SOAK'
 if [ "$mode" = ci ]; then
-  allowed_skip="$allowed_skip|mediastreamvalidator"
+  allowed_skip="$allowed_skip|mediastreamvalidator|has no whip muxer"
 else
   allowed_skip="$allowed_skip|has no .?dash.? demuxer"
 fi
@@ -85,7 +86,8 @@ suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffm
 suite caption-convert -p caption-convert "${common[@]}" --test it -- "${nocap[@]}" webvtt_cc_fixture
 suite multimux -p multimux "${common[@]}" --test it -- "${nocap[@]}" \
   emsg_mp4box dovi_route hdr10_route hdr10plus_route smooth_oracle smooth_output \
-  ts_hls_oracle cold_playlist_hold
+  ts_hls_oracle cold_playlist_hold rtp_ffmpeg_route whip_ffmpeg whep_mediamtx \
+  webrtc_client_mediamtx rtsp_server_ffmpeg
 
 if [ "$mode" = local ]; then
   suite media-doctor-msv -p media-doctor "${common[@]}" --test mediastreamvalidator_oracle -- "${nocap[@]}"

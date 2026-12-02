@@ -92,6 +92,7 @@ fn whip_session_answer_matches_golden() {
         "passive",
         &codec,
         &candidates(),
+        &[],
     )
     .expect("render the answer");
     check("golden/webrtc/whip-answer.golden", &answer);
@@ -119,6 +120,7 @@ fn whep_session_answer_matches_golden() {
         "active",
         &codec,
         &candidates(),
+        &[],
     )
     .expect("render the answer");
     check("golden/webrtc/whep-answer.golden", &answer);

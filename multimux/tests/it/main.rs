@@ -63,8 +63,11 @@ mod push_wire_goldens;
 mod reconnect_policy;
 #[cfg(all(feature = "whip", feature = "whep", feature = "test-hooks"))]
 mod rtmp_read_failure;
+#[cfg(feature = "test-seams")]
+mod rtp_ffmpeg_route;
 mod rtsp_ingest;
 mod rtsp_pull_golden;
+mod rtsp_server_ffmpeg;
 mod sdp_session;
 mod secret_hygiene;
 mod send_sync;
@@ -96,12 +99,18 @@ mod ts_http_policy;
 mod ts_silent_pid;
 mod udp_bind;
 mod url_builders;
+#[cfg(all(feature = "whip", feature = "test-hooks"))]
+mod webrtc_client_mediamtx;
 #[cfg(all(feature = "whep", feature = "test-hooks"))]
 mod whep_http;
+#[cfg(all(feature = "whep", feature = "test-hooks"))]
+mod whep_mediamtx;
 #[cfg(all(feature = "whep", feature = "test-hooks"))]
 mod whep_sdp_golden;
 #[cfg(all(feature = "whep", feature = "test-hooks"))]
 mod whep_session_resource;
+#[cfg(all(feature = "whip", feature = "test-hooks"))]
+mod whip_ffmpeg;
 #[cfg(all(feature = "whip", feature = "test-hooks"))]
 mod whip_http;
 #[cfg(all(feature = "whip", feature = "test-hooks"))]

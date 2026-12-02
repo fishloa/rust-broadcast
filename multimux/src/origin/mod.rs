@@ -1915,15 +1915,20 @@ fn spawn_ingest(
             multicast_group,
             socket,
         } => {
-            let route_cfg =
-                crate::source::rtp_udp::RtpUdpRoute::new(name, addr.clone(), sdp.clone())
-                    .with_socket_options(crate::source::udp::bind_options(
-                        addr,
-                        multicast_group.as_deref(),
-                        &socket.to_bind_options()?,
-                    )?)
-                    .with_timeouts(timeouts)
-                    .with_live_event_queue_bytes(limits.live_event_queue_bytes);
+            let bind = crate::source::udp::bind_options(
+                addr,
+                multicast_group.as_deref(),
+                &socket.to_bind_options()?,
+            )?;
+            let route_cfg = match config.prebound_udp(addr) {
+                Some(socket) => {
+                    crate::source::rtp_udp::RtpUdpRoute::with_socket(name, sdp.clone(), socket)
+                }
+                None => crate::source::rtp_udp::RtpUdpRoute::new(name, addr.clone(), sdp.clone()),
+            }
+            .with_socket_options(bind)
+            .with_timeouts(timeouts)
+            .with_live_event_queue_bytes(limits.live_event_queue_bytes);
             spawn_supervised(
                 route_cfg,
                 ctx,

@@ -28,6 +28,10 @@ Typical users: `multimux`'s `whip` and `whep` features, a WebRTC test client, an
 | IETF RFC 5761 RTP/RTCP mux | RFC 5761 (transcribed) | `media`: demultiplexing STUN, DTLS, RTP and RTCP on one port | Full | |
 | IETF RFC 6750 Bearer | not vendored, unverified here | Bearer token on requests | Full | Origin-scoped |
 
+## Checked against outside implementations
+
+With the `media` feature, the WHIP client, WHEP player and ICE + DTLS-SRTP transport are checked against mediamtx as the WebRTC server, and the answers `multimux` builds on this crate against mediamtx's WHEP source and ffmpeg's `whip` muxer. The tests live in `multimux` (`webrtc_client_mediamtx`, `whep_mediamtx`, `whip_ffmpeg`) and skip loudly when the tools are missing.
+
 ## Features
 
 | Feature | Default | Description |

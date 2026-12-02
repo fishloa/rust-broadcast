@@ -38,8 +38,10 @@
 //! reason in reverse: this workspace has no RTP/Opus **packetiser** (only
 //! the reverse, a depacketiser, matters for WHIP ingest — this module needs
 //! the packetiser direction, and none exists for Opus). A viewer's offer
-//! containing no `m=video` section — or more than one `m=` section at all —
-//! is rejected with [`MultimuxError::Sdp`], same as WHIP. Only the initial
+//! containing no `m=video` section, or more than one, is rejected with
+//! [`MultimuxError::Sdp`]; its other sections (a viewer's audio) are declined
+//! in the answer, same as WHIP, and the sender's SSRC is announced with
+//! `a=ssrc` (RFC 5576 section 4.1). Only the initial
 //! offer/answer exchange is implemented: no `PATCH` (trickle ICE / ICE
 //! restart) endpoint exists, matching WHIP ingest's own identical omission
 //! (see that module's doc) — a viewer must complete non-trickle ICE
@@ -122,6 +124,7 @@ use crate::webrtc_session::{ResourceGuard, ResourceTable, SessionControl, ensure
 
 use crate::error::{MultimuxError, Result};
 use crate::output::whep_socket::{Attachment, Inbound, SharedSockets};
+const SENDER_CNAME: &str = "multimux";
 use axum::response::IntoResponse as _;
 
 /// Default cap on concurrently admitted WHEP viewers per route — mirrors
@@ -291,6 +294,8 @@ struct ParsedWhepOffer {
     /// The offer's `a=setup` value (`"active"`/`"passive"`/`"actpass"`), if
     /// present — drives `webrtc_runtime::offer::negotiate_setup`.
     setup: Option<String>,
+    /// The offer's other media sections, which the answer declines in place.
+    declined: Vec<webrtc_runtime::sdp::DeclinedMedia>,
     /// The payload type this route will answer with: the first `m=video`
     /// `fmt` entry whose `a=rtpmap` names H.264.
     payload_type: u8,
@@ -312,6 +317,7 @@ fn parse_whep_offer(offer: &str) -> Result<ParsedWhepOffer> {
         mid: parsed.mid,
         candidates: parsed.candidates,
         setup: parsed.setup,
+        declined: parsed.declined,
         payload_type: parsed.payload_type,
         media: parsed.media,
     })
@@ -333,6 +339,7 @@ fn build_whep_answer(
     local_ice_pwd: &str,
     setup_role: SetupRole,
     config: &isobmff::AVCDecoderConfigurationRecord,
+    ssrc: u32,
 ) -> Result<String> {
     render_whep_answer(
         parsed,
@@ -344,6 +351,7 @@ fn build_whep_answer(
             config,
             fingerprint: media.local_fingerprint(),
             candidates: &media.local_candidates(),
+            ssrc: Some(ssrc),
         },
     )
 }
@@ -369,6 +377,9 @@ pub struct WhepAnswerParams<'a> {
     pub fingerprint: &'a str,
     /// ICE candidate lines.
     pub candidates: &'a [String],
+    /// The SSRC the answer announces for the media this side sends (RFC 5576
+    /// section 4.1); `None` writes no `a=ssrc` line.
+    pub ssrc: Option<u32>,
 }
 
 impl<'a> WhepAnswerParams<'a> {
@@ -391,7 +402,15 @@ impl<'a> WhepAnswerParams<'a> {
             config,
             fingerprint,
             candidates,
+            ssrc: None,
         }
+    }
+
+    /// Announces `ssrc` as the sender's SSRC in the answer.
+    #[must_use]
+    pub fn with_ssrc(mut self, ssrc: u32) -> Self {
+        self.ssrc = Some(ssrc);
+        self
     }
 }
 
@@ -417,25 +436,32 @@ fn render_whep_answer(parsed: &ParsedWhepOffer, params: &WhepAnswerParams<'_>) -
         sprop.push_str(&broadcast_common::base64::base64_encode(&pps.get()));
     }
 
+    let mut codec_attributes = vec![
+        CodecAttribute::new(
+            CodecAttributeName::Rtpmap,
+            format!("{pt} H264/{VIDEO_CLOCK_RATE}"),
+        ),
+        CodecAttribute::new(
+            CodecAttributeName::Fmtp,
+            format!(
+                "{pt} packetization-mode=1;profile-level-id={profile_level_id};\
+                 sprop-parameter-sets={sprop}"
+            ),
+        ),
+    ];
+    if let Some(ssrc) = params.ssrc {
+        codec_attributes.push(CodecAttribute::new(
+            CodecAttributeName::Ssrc,
+            format!("{ssrc} cname:{SENDER_CNAME}"),
+        ));
+    }
     let codec = AnswerCodec {
         direction: Direction::Send,
         transport: AnswerTransport {
             offer: parsed.media.clone(),
             payload_type: pt,
         },
-        codec_attributes: vec![
-            CodecAttribute::new(
-                CodecAttributeName::Rtpmap,
-                format!("{pt} H264/{VIDEO_CLOCK_RATE}"),
-            ),
-            CodecAttribute::new(
-                CodecAttributeName::Fmtp,
-                format!(
-                    "{pt} packetization-mode=1;profile-level-id={profile_level_id};\
-                     sprop-parameter-sets={sprop}"
-                ),
-            ),
-        ],
+        codec_attributes,
     };
     session_answer(
         params.local_addr.ip(),
@@ -448,6 +474,7 @@ fn render_whep_answer(parsed: &ParsedWhepOffer, params: &WhepAnswerParams<'_>) -
         params.setup_role.name(),
         &codec,
         params.candidates,
+        &parsed.declined,
     )
     .map_err(|e| MultimuxError::Sdp(format!("whep: render the answer: {e}").into()))
 }
@@ -701,6 +728,7 @@ async fn whep_post_inner(
     }
 
     let local_candidates = media.local_candidates();
+    let ssrc = crate::secure_random::ssrc();
     let answer = build_whep_answer(
         &parsed,
         &media,
@@ -709,6 +737,7 @@ async fn whep_post_inner(
         &local_ice_pwd,
         setup_role,
         &config.config,
+        ssrc,
     )?;
 
     // The typed state machine builds the 201 (Content-Type, Location, ETag).
@@ -745,7 +774,7 @@ async fn whep_post_inner(
         media,
         spec,
         pt: parsed.payload_type,
-        ssrc: crate::secure_random::ssrc(),
+        ssrc,
         packets: Arc::clone(&state.packets),
         control,
         resource,
@@ -1701,8 +1730,17 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
     }
 
     #[test]
-    fn rejects_offer_with_audio_and_video() {
+    fn an_offer_with_audio_and_video_declines_the_audio_in_place() {
         let offer = OFFER.replace("m=video 9", "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9");
+        let parsed = parse_whep_offer(&offer).expect("the video section is carried");
+        assert_eq!(parsed.declined.len(), 1);
+        assert_eq!(parsed.declined[0].position, 0);
+        assert_eq!(parsed.declined[0].media_type, "audio");
+    }
+
+    #[test]
+    fn an_offer_with_two_video_sections_is_rejected() {
+        let offer = OFFER.replace("m=video 9", "m=video 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9");
         assert!(matches!(
             parse_whep_offer(&offer),
             Err(crate::error::MultimuxError::Sdp(_))

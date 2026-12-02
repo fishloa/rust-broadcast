@@ -111,6 +111,10 @@ pub enum CodecAttributeName {
     Fmtp,
     /// `a=rtcp-fb`: RTP feedback the sender supports (RFC 4585).
     RtcpFb,
+    /// `a=ssrc`: the SSRC a sending side uses and its `cname` (RFC 5576 §4.1),
+    /// which a receiver with more than one media section needs to attribute
+    /// the stream.
+    Ssrc,
 }
 
 impl CodecAttributeName {
@@ -120,6 +124,7 @@ impl CodecAttributeName {
             Self::Rtpmap => "rtpmap",
             Self::Fmtp => "fmtp",
             Self::RtcpFb => "rtcp-fb",
+            Self::Ssrc => "ssrc",
         }
     }
 }
@@ -230,6 +235,11 @@ pub fn offer_mid(media: &SdpMedia) -> String {
 /// is derived from the typed address and no CR, LF or space can reach the
 /// line. Candidates are written as they were gathered, one `a=candidate`
 /// each, then `a=end-of-candidates`.
+///
+/// `declined` lists the offer's other media sections, each answered with port
+/// zero in its own position (RFC 3264 §6): the answer has one `m=` line per
+/// offered one, in the offer's order, and the accepted section takes the one
+/// position no declined section holds.
 pub fn session_answer(
     local_addr: IpAddr,
     local: LocalMediaIdentity<'_>,
@@ -237,12 +247,79 @@ pub fn session_answer(
     setup: &str,
     codec: &AnswerCodec,
     candidates: &[String],
+    declined: &[DeclinedMedia],
 ) -> Result<String, Error> {
     let mut session = Session::new(Origin::with_ip_addr("0", 0, local_addr), SESSION_NAME);
-    session.medias.push(media_section(
+    let mut accepted = Some(media_section(
         local_addr, local, mid, setup, codec, candidates,
     ));
+    let mut pending = declined.iter().peekable();
+    for position in 0..=declined.len() {
+        if let Some(section) = pending.next_if(|d| d.position == position) {
+            session.medias.push(declined_section(section));
+        } else if let Some(section) = accepted.take() {
+            session.medias.push(section);
+        }
+    }
     render_session(&session)
+}
+
+/// An offered media section this side does not carry, and how it sits in the offer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DeclinedMedia {
+    /// The section's index among the offer's `m=` lines, from zero.
+    pub position: usize,
+    /// The `m=` media type (`audio`, `application`, ...).
+    pub media_type: String,
+    /// The `m=` transport protocol.
+    pub protocol: String,
+    /// The one format a declined `m=` line keeps (RFC 3264 §6).
+    pub format: String,
+    /// That format's `a=rtpmap` value, so the line still resolves its payload type.
+    pub rtpmap: Option<String>,
+    /// The section's `a=mid`, echoed so the answer still names it.
+    pub mid: Option<String>,
+}
+
+impl DeclinedMedia {
+    /// Describes the offer section at `position` that is not carried.
+    #[must_use]
+    pub fn new(
+        position: usize,
+        media_type: String,
+        protocol: String,
+        format: String,
+        rtpmap: Option<String>,
+        mid: Option<String>,
+    ) -> Self {
+        Self {
+            position,
+            media_type,
+            protocol,
+            format,
+            rtpmap,
+            mid,
+        }
+    }
+}
+
+fn declined_section(declined: &DeclinedMedia) -> Media {
+    let mut section = Media::new(
+        sdp_types::MediaType::Video,
+        0,
+        sdp_types::TransportProto::RtpAvp,
+        declined.format.clone(),
+    );
+    section.media = declined.media_type.clone();
+    section.proto = declined.protocol.clone();
+    if let Some(rtpmap) = &declined.rtpmap {
+        section.add_attribute_with_value("rtpmap", rtpmap);
+    }
+    if let Some(mid) = &declined.mid {
+        section.add_attribute_with_value(MID_ATTRIBUTE, mid);
+    }
+    section
 }
 
 /// The session header lines an ICE fragment is parsed against: a fragment

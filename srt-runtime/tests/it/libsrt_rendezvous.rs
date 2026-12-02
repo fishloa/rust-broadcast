@@ -30,6 +30,7 @@ use tokio::net::UdpSocket as TokioUdpSocket;
 
 include!("support/skip.rs");
 include!("support/libsrt_spawn.rs");
+include!("support/libsrt_stderr.rs");
 include!("support/run_tag.rs");
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(300);
@@ -42,6 +43,10 @@ const ITERATIONS: usize = 6;
 /// spawn the external `srt-live-transmit` process under heavy machine load.
 fn patient_config() -> HandshakeConfig {
     crate::handshake_config().with_max_retries(60)
+}
+
+fn patient_receiving_config() -> HandshakeConfig {
+    crate::without_tlpktdrop().with_max_retries(60)
 }
 
 fn patient_io() -> srt_runtime::io::IoConfig {
@@ -165,7 +170,7 @@ async fn real_libsrt_rendezvous_sender_delivers_data_to_our_rendezvous_side() {
                 Duration::from_secs(60),
                 SrtSocket::rendezvous_from_socket(our_sock, format!("127.0.0.1:{lib_port}")
                         .parse::<SocketAddr>()
-                        .unwrap(), srt_runtime::io::SrtSocketConfig::new(patient_config(), crate::io_support::io_config()).with_io(patient_io())),
+                        .unwrap(), srt_runtime::io::SrtSocketConfig::new(patient_receiving_config(), crate::io_support::io_config()).with_io(patient_io())),
             )
             .await
             .unwrap_or_else(|_| panic!("iteration {iteration}: rendezvous never completed"))
@@ -199,13 +204,19 @@ async fn real_libsrt_rendezvous_sender_delivers_data_to_our_rendezvous_side() {
                         received.push(index);
                     }
                     _ = tokio::time::sleep_until(deadline) => {
-                        panic!("iteration {iteration}: no data (got {received:?} after feeding {next})");
+                        panic!(
+                            "iteration {iteration}: no data (got {received:?} after feeding {next}); stats {:?}; libsrt stderr:\n{}",
+                            ours.stats(),
+                            libsrt_stderr(lib_port)
+                        );
                     }
                 }
             }
             assert!(
                 received.windows(2).all(|w| w[1] == w[0] + 1),
-                "iteration {iteration}: chunks must arrive in order, got {received:?}"
+                "iteration {iteration}: chunks must arrive in order, got {received:?}; stats {:?}; libsrt stderr:\n{}",
+                ours.stats(),
+                libsrt_stderr(lib_port)
             );
             drop(ours);
         }
