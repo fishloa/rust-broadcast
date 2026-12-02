@@ -62,6 +62,8 @@ impl Serialize for PrivateCommand<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for PrivateCommand<'a> {}
+
 impl<'a> CommandDef<'a> for PrivateCommand<'a> {
     const COMMAND_TYPE: u8 = COMMAND_TYPE;
     const NAME: &'static str = "PRIVATE_COMMAND";

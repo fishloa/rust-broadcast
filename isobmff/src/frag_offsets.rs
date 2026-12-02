@@ -71,6 +71,7 @@ pub struct FragmentSampleRange {
 /// in absolute file offsets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MdatRange {
+    box_start: u64,
     start: u64,
     end: u64,
 }
@@ -79,7 +80,24 @@ impl MdatRange {
     /// Build one from the payload's first byte and one past its last byte.
     #[must_use]
     pub const fn new(start: u64, end: u64) -> Self {
-        Self { start, end }
+        Self {
+            box_start: start,
+            start,
+            end,
+        }
+    }
+
+    /// This range with the file offset of the box's first header byte.
+    #[must_use]
+    pub const fn with_box_start(mut self, box_start: u64) -> Self {
+        self.box_start = box_start;
+        self
+    }
+
+    /// File offset of the box's first header byte.
+    #[must_use]
+    pub const fn box_start(&self) -> u64 {
+        self.box_start
     }
 
     /// File offset of the payload's first byte.

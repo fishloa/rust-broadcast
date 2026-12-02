@@ -100,7 +100,7 @@ broadcast_core::impl_spec_display!(SubtitleFormat);
 
 /// The ISOBMFF subtitle sample entry a [`CodecConfig::Subtitle`] track was
 /// demuxed from (ISO/IEC 14496-30), carried whole so the track can be re-muxed
-/// (issue #1186, ex-`TODO(#753)`).
+/// (issue #1186, formerly #753).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SubtitleSampleEntry {
@@ -348,7 +348,7 @@ pub enum CodecConfig {
         /// The ISOBMFF sample entry (`stpp` / `wvtt`) the track was demuxed
         /// from, carried whole (namespace / `vttC` header block / trailing
         /// boxes) so `build_trak` can re-emit it byte-for-byte (issue #1186,
-        /// ex-`TODO(#753)`). `None` for a subtitle track with no ISOBMFF
+        /// formerly #753). `None` for a subtitle track with no ISOBMFF
         /// origin (a TS DVB/Teletext stream): such a track has no sample
         /// entry to reconstruct and is rejected by every fMP4/CMAF mux entry
         /// point with

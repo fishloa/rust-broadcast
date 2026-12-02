@@ -23,7 +23,7 @@ fn a_large_open_nal_is_not_copied_on_every_push() {
     stream.extend_from_slice(&START_CODE);
     stream.push(NON_IDR_SLICE_HEADER);
     stream.push(FILL);
-    let mut splitter = AccessUnitSplitter::new(NalCodec::Avc);
+    let mut splitter = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
     let (_, snapshot) = ThreadCounting::measure(|| {
         for piece in stream.chunks(PIECE_BYTES) {
             splitter.push(piece).expect("push");

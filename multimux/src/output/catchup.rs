@@ -312,14 +312,8 @@ async fn catchup_playlist(
         .flat_map(|ll_hls| {
             let offset = ll_hls.media_sequence_offset();
             ll_hls.closed_segments().into_iter().filter_map(move |s| {
-                LiveSegment::from_trunk(
-                    offset,
-                    s.sequence_number,
-                    Instant::from_nanos(s.start.ticks_90khz()),
-                    s.duration,
-                    s.init_generation,
-                )
-                .map(|live| live.with_discontinuous(s.discontinuous))
+                LiveSegment::from_trunk(offset, s.sequence_number, s.duration, s.init_generation)
+                    .map(|live| live.with_discontinuous(s.discontinuous))
             })
         })
         .collect();

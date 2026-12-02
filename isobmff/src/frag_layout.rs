@@ -276,6 +276,10 @@ pub struct FragmentLayout {
     /// fragment's first box (`styp`, `prft`, a `free` pad): everything the
     /// caller's own event/`styp` arguments do not already state.
     pub before: Vec<OpaqueBox>,
+    /// The top-level boxes between a media-first fragment's `mdat` and its
+    /// `moof` (`prft`, `emsg`, a `free` pad). Empty when the fragment's `moof`
+    /// comes first.
+    pub between: Vec<OpaqueBox>,
 }
 
 impl FragmentLayout {
@@ -292,6 +296,7 @@ impl FragmentLayout {
             children: moof.order.clone(),
             media: MediaPlacement::AfterMoof,
             before: Vec::new(),
+            between: Vec::new(),
         })
     }
 
@@ -318,6 +323,7 @@ impl FragmentLayout {
             children: Vec::new(),
             media: MediaPlacement::AfterMoof,
             before: Vec::new(),
+            between: Vec::new(),
         })
     }
 }

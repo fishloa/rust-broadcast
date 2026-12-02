@@ -14,7 +14,6 @@
 
 extern crate alloc;
 
-mod ber;
 mod content_storage;
 mod error;
 mod essence_container_data;
@@ -35,16 +34,12 @@ mod timecode_component;
 mod track;
 mod types;
 
-pub use ber::{BerLength, ber_length_size_for, decode_ber_length, encode_ber_length_as};
 pub use content_storage::ContentStorage;
 pub use error::{Error, Result};
 pub use essence_container_data::EssenceContainerData;
 pub use filler_component::FillerComponent;
 pub use identification::Identification;
-pub use klv::{
-    FILL_ITEM_KEY_PREFIX, FILL_ITEM_KEY_SUFFIX, KlvItem, collect_klv_items, is_fill_item_key,
-    walk_klv_items,
-};
+pub use klv::{FILL_ITEM_KEY_PREFIX, FILL_ITEM_KEY_SUFFIX, is_fill_item_key};
 pub use local_set::{ItemLengthMode, LocalSet, LocalSetItem, StructuralSetKind, is_local_set_key};
 pub use package::{MaterialPackage, SourcePackage};
 pub use partition::{PartitionKind, PartitionPack, PartitionStatus};

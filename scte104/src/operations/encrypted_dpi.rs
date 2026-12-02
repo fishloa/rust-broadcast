@@ -47,6 +47,8 @@ impl Serialize for EncryptedDpi {
     }
 }
 
+impl crate::traits::sealed::Sealed for EncryptedDpi {}
+
 impl OperationDef<'_> for EncryptedDpi {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "ENCRYPTED_DPI";

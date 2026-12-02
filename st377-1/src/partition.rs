@@ -10,13 +10,15 @@ use broadcast_core::wire::Reader;
 
 use broadcast_core::{Parse, Serialize};
 
-use crate::ber::{BerLength, ber_length_size_for, decode_ber_length, encode_ber_length_as};
 use crate::error::{Error, Result};
 use crate::types::{
     REGISTRY_VERSION_BYTE, RESERVED_KEY_BYTE, STRUCTURE_KIND_BYTE, U16_LEN, U32_LEN, U64_LEN,
     UID_BATCH_HEADER_LEN, UL_LEN,
 };
 use crate::types::{UidBatch, UlBytes, serialize_uid_batch, ul_bytes_from_prefix};
+use broadcast_common::klv::{
+    BerLength, ber_length_size_for, decode_ber_length, encode_ber_length_as,
+};
 
 /// Fixed bytes 1-13 of every Partition Pack Key (Table 4), i.e. everything
 /// except byte 8 (registry version, wildcard on parse), byte 14
@@ -152,7 +154,7 @@ broadcast_core::impl_spec_display!(PartitionStatus);
 ///
 /// `PartialEq`/`Eq` compare every field except `len_size`, a serialization-
 /// *form* preference rather than part of the Partition's logical value —
-/// see [`crate::KlvItem`]'s doc for why (issue #1047 / audit MX-C1).
+/// see [`broadcast_common::klv::KlvItem`]'s doc for why (issue #1047 / audit MX-C1).
 #[derive(Debug, Clone)]
 pub struct PartitionPack {
     /// Which kind of Partition this is (Table 4 byte 14).

@@ -16,12 +16,13 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use broadcast_core::stage::Instant;
+use broadcast_hls::PartIndex;
 use hls_runtime::client::{Action, HlsClient};
 use hls_runtime::server::{
     BlockingQuery, DEFAULT_TRACK_ID, HlsBody, HlsOrigin, HlsOriginConfig, HlsRequest,
 };
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
-use media_plane::ids::{PartIndex, SegmentSeq};
+use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{PartEntry, SegmentEntry, Trunk, TrunkConfig, TrunkLimits};
 use url::Url;
 

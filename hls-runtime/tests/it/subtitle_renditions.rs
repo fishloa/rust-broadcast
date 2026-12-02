@@ -10,6 +10,7 @@ use test_harness::values::timescale;
 
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
+use broadcast_hls::PartIndex;
 use broadcast_hls::{MasterPlaylist, MediaType};
 use bytes::Bytes;
 use hls_runtime::server::{
@@ -20,7 +21,7 @@ use isobmff::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcPps, AvcSps
 use media_doctor::{Report, check_hls_playlist};
 use media_plane::ServedEgress;
 use media_plane::egress::{AwaitPolicy, EgressResponse};
-use media_plane::ids::{PartIndex, SegmentSeq};
+use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{PartEntry, SegmentEntry, SegmentWriter, Trunk};
 use transmux::Container;
 use transmux::{CodecConfig, TrackSpec};

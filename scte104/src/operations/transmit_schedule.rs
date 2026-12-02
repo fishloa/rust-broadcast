@@ -42,6 +42,8 @@ impl Serialize for TransmitSchedule {
     }
 }
 
+impl crate::traits::sealed::Sealed for TransmitSchedule {}
+
 impl OperationDef<'_> for TransmitSchedule {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "TRANSMIT_SCHEDULE";

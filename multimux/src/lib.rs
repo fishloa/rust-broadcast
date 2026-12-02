@@ -58,14 +58,6 @@ pub mod test_seam {
 }
 
 pub use error::{ConfigField, MultimuxError, Result};
-// Re-exported so an external crate wiring up a `crate::registry::SchemeRegistry`
-// factory (issue #663) has everything it needs at the crate root, without
-// reaching into internal module paths:
-/// The shared multi-scheme HTTP/RTSP auth model — re-exported so a
-/// registered `AuthFactory` can build a `broadcast_auth::Verifier` (its
-/// return type) without an external crate needing its own direct dependency
-/// on `broadcast-auth`.
-pub use broadcast_auth;
 /// What [`Server::new`] takes: the config, the registry, and (test-only)
 /// pre-bound listeners.
 pub use origin::ServeRequest;

@@ -32,6 +32,8 @@ impl Serialize for SpliceNull {
     }
 }
 
+impl crate::traits::sealed::Sealed for SpliceNull {}
+
 impl CommandDef<'_> for SpliceNull {
     const COMMAND_TYPE: u8 = COMMAND_TYPE;
     const NAME: &'static str = "SPLICE_NULL";

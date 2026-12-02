@@ -65,6 +65,7 @@ impl Serialize for ProfileEnq {
         super::serialize_empty_apdu(tag::PROFILE_ENQ, self.length_form, buf)
     }
 }
+impl crate::traits::sealed::Sealed for ProfileEnq {}
 impl ApduDef<'_> for ProfileEnq {
     const TAG: ApduTag = tag::PROFILE_ENQ;
     const NAME: &'static str = "PROFILE_ENQ";
@@ -88,6 +89,7 @@ impl Serialize for ProfileChange {
         super::serialize_empty_apdu(tag::PROFILE_CHANGE, self.length_form, buf)
     }
 }
+impl crate::traits::sealed::Sealed for ProfileChange {}
 impl ApduDef<'_> for ProfileChange {
     const TAG: ApduTag = tag::PROFILE_CHANGE;
     const NAME: &'static str = "PROFILE_CHANGE";
@@ -131,6 +133,8 @@ impl Serialize for Profile {
         Ok(pos)
     }
 }
+
+impl crate::traits::sealed::Sealed for Profile {}
 
 impl ApduDef<'_> for Profile {
     const TAG: ApduTag = tag::PROFILE;

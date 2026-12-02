@@ -55,6 +55,8 @@ impl Serialize for InsertAlternateBreakDuration {
     }
 }
 
+impl crate::traits::sealed::Sealed for InsertAlternateBreakDuration {}
+
 impl OperationDef<'_> for InsertAlternateBreakDuration {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "INSERT_ALTERNATE_BREAK_DURATION";

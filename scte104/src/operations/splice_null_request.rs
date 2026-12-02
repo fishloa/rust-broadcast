@@ -31,6 +31,8 @@ impl Serialize for SpliceNullRequest {
     }
 }
 
+impl crate::traits::sealed::Sealed for SpliceNullRequest {}
+
 impl OperationDef<'_> for SpliceNullRequest {
     const OP_ID: u16 = OP_ID;
     const NAME: &'static str = "SPLICE_NULL_REQUEST";

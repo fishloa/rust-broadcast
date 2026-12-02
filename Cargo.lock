@@ -2636,7 +2636,6 @@ dependencies = [
  "thiserror 2.0.21",
  "timed-metadata",
  "tokio",
- "tokio-rustls",
  "tokio-util",
  "tower",
  "tower-http 0.7.1",

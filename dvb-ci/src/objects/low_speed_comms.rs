@@ -231,6 +231,8 @@ impl Serialize for ConnectionDescriptor<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for ConnectionDescriptor<'a> {}
+
 impl<'a> ApduDef<'a> for ConnectionDescriptor<'a> {
     const TAG: ApduTag = tag::CONNECTION_DESCRIPTOR;
     const NAME: &'static str = "CONNECTION_DESCRIPTOR";
@@ -430,6 +432,8 @@ impl Serialize for CommsCmd<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for CommsCmd<'a> {}
+
 impl<'a> ApduDef<'a> for CommsCmd<'a> {
     const TAG: ApduTag = tag::COMMS_CMD;
     const NAME: &'static str = "COMMS_CMD";
@@ -547,6 +551,8 @@ impl Serialize for CommsReply {
     }
 }
 
+impl crate::traits::sealed::Sealed for CommsReply {}
+
 impl ApduDef<'_> for CommsReply {
     const TAG: ApduTag = tag::COMMS_REPLY;
     const NAME: &'static str = "COMMS_REPLY";
@@ -624,6 +630,8 @@ impl Serialize for CommsSend<'_> {
     }
 }
 
+impl<'a> crate::traits::sealed::Sealed for CommsSend<'a> {}
+
 impl<'a> ApduDef<'a> for CommsSend<'a> {
     const TAG: ApduTag = tag::COMMS_SEND_LAST;
     const NAME: &'static str = "COMMS_SEND";
@@ -700,6 +708,8 @@ impl Serialize for CommsRcv<'_> {
         Ok(pos)
     }
 }
+
+impl<'a> crate::traits::sealed::Sealed for CommsRcv<'a> {}
 
 impl<'a> ApduDef<'a> for CommsRcv<'a> {
     const TAG: ApduTag = tag::COMMS_RCV_LAST;

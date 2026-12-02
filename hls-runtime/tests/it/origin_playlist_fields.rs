@@ -354,7 +354,7 @@ fn publish_part(writer: &SegmentWriter, seq: u32, idx: u32) {
     writer.publish_part(media_plane::trunk::PartEntry::new(
         Bytes::from(vec![u8::try_from(idx).unwrap(); 4]),
         SegmentSeq::new(seq),
-        media_plane::ids::PartIndex::new(idx),
+        broadcast_hls::PartIndex::new(idx),
         Duration::from_millis(500),
         idx == 0,
     ));

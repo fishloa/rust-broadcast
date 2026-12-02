@@ -343,8 +343,6 @@ impl ArchivedSegment {
 pub struct CatchupSegment<G> {
     /// The segment's sequence number.
     pub seq: SegmentSeq,
-    /// Its start on the Trunk's timeline.
-    pub start: Instant,
     /// Its exact duration.
     pub duration: Duration,
     /// Whether a discontinuity precedes it.
@@ -356,10 +354,9 @@ pub struct CatchupSegment<G> {
 impl<G> CatchupSegment<G> {
     /// A catch-up segment with a continuous timeline and no init.
     #[must_use]
-    pub fn new(seq: SegmentSeq, start: Instant, duration: Duration) -> Self {
+    pub fn new(seq: SegmentSeq, duration: Duration) -> Self {
         Self {
             seq,
-            start,
             duration,
             discontinuous: false,
             init: None,
@@ -385,7 +382,6 @@ impl<G> From<&ArchivedSegment> for CatchupSegment<G> {
     fn from(s: &ArchivedSegment) -> Self {
         Self {
             seq: s.seq,
-            start: s.start,
             duration: s.duration,
             discontinuous: s.discontinuous,
             init: s.init.map(|span| InitRef::Archived {
@@ -735,7 +731,6 @@ impl CatchupFold {
             .map(|s| {
                 self.follow(CatchupSegment {
                     seq: s.seq,
-                    start: s.start,
                     duration: s.duration,
                     discontinuous: s.discontinuous,
                     init: Some(InitRef::Live(s.init)),
@@ -778,8 +773,6 @@ pub enum InitRef<G> {
 pub struct LiveSegment<G> {
     /// The segment's sequence number.
     pub seq: SegmentSeq,
-    /// Its start on the Trunk's timeline.
-    pub start: Instant,
     /// Its exact duration.
     pub duration: Duration,
     /// Whether a discontinuity precedes it.
@@ -791,10 +784,9 @@ pub struct LiveSegment<G> {
 impl<G> LiveSegment<G> {
     /// A live tail segment with a continuous timeline.
     #[must_use]
-    pub fn new(seq: SegmentSeq, start: Instant, duration: Duration, init: G) -> Self {
+    pub fn new(seq: SegmentSeq, duration: Duration, init: G) -> Self {
         Self {
             seq,
-            start,
             duration,
             discontinuous: false,
             init,
@@ -810,12 +802,11 @@ impl<G> LiveSegment<G> {
     pub fn from_trunk(
         seq_offset: u64,
         trunk_seq: SegmentSeq,
-        start: Instant,
         duration: Duration,
         init: G,
     ) -> Option<Self> {
         let seq = crate::writer::archive_seq(trunk_seq, seq_offset).ok()?;
-        Some(Self::new(seq, start, duration, init))
+        Some(Self::new(seq, duration, init))
     }
 
     /// Set whether a discontinuity precedes the segment.
@@ -1191,14 +1182,7 @@ mod stream_tests {
     fn live() -> Vec<LiveSegment<u32>> {
         let first = PERIODS * PER_PERIOD - 2;
         (0..6)
-            .map(|i| {
-                LiveSegment::new(
-                    SegmentSeq::new(first + i),
-                    Instant::ZERO,
-                    Duration::from_secs(3),
-                    9,
-                )
-            })
+            .map(|i| LiveSegment::new(SegmentSeq::new(first + i), Duration::from_secs(3), 9))
             .collect()
     }
 

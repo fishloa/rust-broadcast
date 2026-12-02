@@ -1164,6 +1164,7 @@ impl Stage for StreamingTsHlsSegmenter {
     type Error = Error;
 
     fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
+        input.require_clear("TS HLS")?;
         match input {
             MuxInput::Track(spec) => {
                 let spec = *spec;

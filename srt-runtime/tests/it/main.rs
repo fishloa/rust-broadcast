@@ -22,6 +22,7 @@ mod libsrt_interop;
 mod libsrt_loss;
 mod libsrt_media;
 mod libsrt_rendezvous;
+mod libsrt_spawn_retry;
 mod livecc_pacing;
 mod no_panic;
 mod numbers;
