@@ -134,7 +134,7 @@ fn esds_oti(esds: &isobmff::mp4esds::EsdsBox) -> u8 {
     esds.es_descriptor
         .decoder_config
         .as_ref()
-        .map_or(0, |dc| dc.object_type_indication.0)
+        .map_or(0, |dc| dc.object_type_indication.get())
 }
 
 /// Resolve the RFC 6381 codec string for a track, via the crate's own
