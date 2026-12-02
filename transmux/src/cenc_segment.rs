@@ -38,7 +38,7 @@ pub fn protect_init_segment(
     protection: &TrackProtection,
     limits: &isobmff::Limits,
 ) -> Result<Vec<u8>> {
-    wrap_track_entry(init_segment, track_id, |original| {
+    wrap_track_entry(init_segment, track_id, limits, |original| {
         Ok(protect_sample_entry(
             original,
             protection.scheme,
@@ -57,8 +57,9 @@ pub fn carry_unrecognised_protection(
     init_segment: &[u8],
     track_id: TrackId,
     protection: &crate::ir::UnrecognisedProtection,
+    limits: &isobmff::Limits,
 ) -> Result<Vec<u8>> {
-    wrap_track_entry(init_segment, track_id, |original| {
+    wrap_track_entry(init_segment, track_id, limits, |original| {
         Ok(isobmff::init_segment::protect_sample_entry_with_sinf(
             original,
             &protection.sinf,
@@ -69,6 +70,7 @@ pub fn carry_unrecognised_protection(
 fn wrap_track_entry(
     init_segment: &[u8],
     track_id: TrackId,
+    limits: &isobmff::Limits,
     wrap: impl FnOnce(&SampleEntryVariant) -> Result<SampleEntryVariant>,
 ) -> Result<Vec<u8>> {
     let mut prefix_len = 0usize;

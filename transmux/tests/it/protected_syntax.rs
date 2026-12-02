@@ -89,8 +89,13 @@ fn through_cmaf(media: &Media) -> Media {
         .protection
         .as_ref()
         .expect("protected track");
-    let bytes =
-        protect_init_segment(&raw, media.tracks[0].spec.track_id, protection).expect("sinf");
+    let bytes = protect_init_segment(
+        &raw,
+        media.tracks[0].spec.track_id,
+        protection,
+        &test_harness::isobmff_limits(),
+    )
+    .expect("sinf");
     media_from_mp4(&bytes, CollectMode::Seekable).expect("demux repackaged")
 }
 
@@ -325,7 +330,13 @@ fn assert_unrecognised_passes_through(bytes: &[u8], scheme_type: [u8; 4]) {
     assert_eq!(carried.scheme_type, scheme_type);
 
     let raw = crate::cmaf::package(&media).expect("CmafMuxStage output");
-    let init = carry_unrecognised_protection(&raw, spec.track_id, carried).expect("sinf carried");
+    let init = carry_unrecognised_protection(
+        &raw,
+        spec.track_id,
+        carried,
+        &test_harness::isobmff_limits(),
+    )
+    .expect("sinf carried");
     assert!(
         init.windows(carried.sinf.len())
             .any(|window| window == carried.sinf.as_ref()),

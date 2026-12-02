@@ -1614,6 +1614,7 @@ fn protect_init(mut init: Vec<u8>, specs: &[TrackSpec]) -> crate::Result<Vec<u8>
                 &init,
                 spec.track_id,
                 protection,
+                &ISOBMFF_LIMITS,
             )?;
         }
     }
