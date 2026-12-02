@@ -179,6 +179,7 @@ fn shell() -> MovieShell {
         order,
         top_level: Vec::new(),
         media_lead: None,
+        leading_mdats: None,
     }
 }
 

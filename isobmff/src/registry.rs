@@ -779,7 +779,7 @@ mod tests {
         registry.register::<VendorBox>().expect("register");
         let bytes = vend(7);
         let entry = registry
-            .parse(None, &bytes)
+            .parse(None, &bytes, &crate::limits::TEST_LIMITS)
             .expect("parse")
             .expect("registered");
         assert_eq!(entry.fourcc(), *b"vend");
@@ -794,7 +794,12 @@ mod tests {
     fn an_unregistered_box_is_not_parsed() {
         let registry = BoxRegistry::new();
         assert!(registry.is_empty());
-        assert!(registry.parse(None, &vend(1)).expect("parse").is_none());
+        assert!(
+            registry
+                .parse(None, &vend(1), &crate::limits::TEST_LIMITS)
+                .expect("parse")
+                .is_none()
+        );
     }
 
     #[test]
@@ -851,7 +856,7 @@ mod tests {
         let bytes = vend(9);
 
         let scoped = registry
-            .parse(Some(*b"udta"), &bytes)
+            .parse(Some(*b"udta"), &bytes, &crate::limits::TEST_LIMITS)
             .expect("parse")
             .expect("registered");
         assert_eq!(
@@ -860,7 +865,7 @@ mod tests {
         );
 
         let other = registry
-            .parse(Some(*b"trak"), &bytes)
+            .parse(Some(*b"trak"), &bytes, &crate::limits::TEST_LIMITS)
             .expect("parse")
             .expect("registered");
         assert_eq!(
@@ -876,7 +881,7 @@ mod tests {
         let mut payload = vend(4);
         payload.extend_from_slice(&vend(5));
         let children: Vec<ChildBox<'_>> = registry
-            .parse_children(*b"udta", &payload)
+            .parse_children(*b"udta", &payload, &crate::limits::TEST_LIMITS)
             .collect::<Result<Vec<_>>>()
             .expect("walk");
         assert_eq!(children.len(), 2);
@@ -925,6 +930,11 @@ mod tests {
         let mut registry = BoxRegistry::new();
         registry.register::<UuidBox>().expect("register");
         let bytes = UuidBox.try_to_bytes().expect("bytes");
-        assert!(registry.parse(None, &bytes).expect("parse").is_some());
+        assert!(
+            registry
+                .parse(None, &bytes, &crate::limits::TEST_LIMITS)
+                .expect("parse")
+                .is_some()
+        );
     }
 }
