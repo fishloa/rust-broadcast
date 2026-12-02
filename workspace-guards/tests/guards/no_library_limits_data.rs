@@ -666,11 +666,6 @@ pub const TABLE: &[Crate] = &[
                 "pub const MAX_SAMPLE_RATE: u32 = 768_000;",
                 ALGORITHMIC_BOUND,
             ),
-            (
-                "src/profile.rs",
-                "const MIN_CONSECUTIVE_OVER_LIMIT: usize = 2;",
-                DEBT,
-            ),
         ],
     },
     Crate {
