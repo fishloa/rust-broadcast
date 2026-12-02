@@ -12,6 +12,33 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use webrtc_runtime::ice_fragment::{self, RestartPlan};
 
+/// When `err` is a refusal of the peer's DTLS certificate curve, log it with
+/// the curve's name, count it under its own reason and return `true`.
+pub(crate) fn note_unsupported_certificate_curve(
+    protocol: &'static str,
+    err: &webrtc_runtime::Error,
+) -> bool {
+    let webrtc_runtime::Error::Media(
+        webrtc_runtime::error::MediaError::UnsupportedCertificateCurve { curve, .. },
+    ) = err
+    else {
+        return false;
+    };
+    tracing::warn!(
+        protocol,
+        curve = %curve,
+        "{protocol}: peer DTLS certificate key curve is not supported; ending session"
+    );
+    metrics::counter!(
+        crate::prometheus::WEBRTC_DTLS_REFUSED_TOTAL,
+        "protocol" => protocol,
+        "reason" => crate::prometheus::DTLS_REFUSED_UNSUPPORTED_CURVE,
+        "curve" => curve.clone()
+    )
+    .increment(1);
+    true
+}
+
 /// Sleep until the transport's next scheduled timer, or forever when it has
 /// none. The instant is the transport's own
 /// ([`MediaTransport::timer_fire_at`](webrtc_runtime::media::MediaTransport::timer_fire_at)),
