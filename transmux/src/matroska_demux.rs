@@ -221,7 +221,7 @@ enum SourceMode {
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum MatroskaInput<'a> {
-    /// The bytes at `offset`, answering a [`Demand::at`] request. `bytes` may
+    /// The bytes at `offset`, answering a [`Demand::At`] request. `bytes` may
     /// be shorter than requested only when the input ends there.
     At {
         /// Absolute input offset of the first byte.

@@ -152,7 +152,7 @@ pub struct CallerParams {
 
 impl CallerParams {
     /// Parameters advertising `handshake` with this side's Socket ID and ISN, the caller's time
-    /// bounds and key-refresh entropy, [`DamagePolicy::new`] (report everything), the default
+    /// bounds and key-refresh entropy, [`DamagePolicy::default`] (report everything), the default
     /// LiveCC policy and a link that admits every delivered payload.
     #[must_use]
     pub fn new(
