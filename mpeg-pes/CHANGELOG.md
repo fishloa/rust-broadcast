@@ -5,7 +5,6 @@
 ### Breaking
 
 - `ScramblingControl::Reserved` carries a `broadcast_core::reserved::FieldValue<2>` instead of a `u8`: a value the field cannot hold is refused when the arm is built, and `to_bits` no longer masks one into a different value. Build the arm with `ScramblingControl::from_u8`/`from_bits` or `FieldValue::try_new` (#4632).
-
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `PesAssembler` holds the PUSI accumulation itself (the one live user of `broadcast_common::pusi`, which is deleted) and its cap is the caller's: `PesAssembler::new(max_unit_size)` replaces `new()`, `Default` and `with_max_unit_size`; no 16 MiB default (#4383).
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.

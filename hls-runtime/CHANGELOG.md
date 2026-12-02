@@ -7,19 +7,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Fixed
-
-- A segment, part and init resource name has one spelling: a track, instance, generation, number or part index with a sign or a leading zero (`seg-1-+7.m4s`, `seg-1-07.m4s`) names nothing and no longer aliases the canonical name (#4622).
-
 ### Breaking
 
 - `media_plane::ids::PartIndex` is gone: the origin's part names and resources use `broadcast_hls::PartIndex`, the type the client already used.
 - `HlsClient::poll_timeout(now)` is `next_deadline(now)`; `on_error(id)` is `on_abandoned(id)` (it ends a fetch's bookkeeping without counting a failure); `on_key_error(id)` is `on_key_failure(id)`. A `timed_metadata::MediaTime` argument or field is built with `MediaTime::from_90khz_ticks` and read with `ticks_90khz()`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `server::HlsOriginConfig::new` takes `max_frame_rate_millihertz`, the ceiling above which a measured per-segment frame rate is dropped; the 300 Hz sanity cap is the caller's (#4583).
-
 - `client::VariantPolicy`, `client::choose_variant` and `server::{Generation, PartIndex, SegmentSeq}` are no longer re-exported; use `broadcast_net::abr::{Policy, choose_variant}` and `media_plane::ids` (#4560).
-
 - The client owns its failure verdict, as the DASH and Smooth engines do (#4243): `HlsClient::on_failure(FailedFetch, Failure) -> Result<FailureVerdict>` counts consecutive failures per Part/Segment and of the Playlist reload and answers `Retry { attempt }`, `GiveUp { last }` (a VOD segment, or the Playlist) or `Skipped { last }` (a live Part/Segment: the client has skipped it, published the loss and queued the discontinuity). `ClientBounds` gains the required `max_segment_failures` and `max_playlist_failures` (`0` makes the first failure final, `u32::MAX` retries forever); a count is cleared by the resource's delivery, a timeline restart or a discontinuity, and the Playlist's by an accepted playlist. `HlsClient::on_error` stays as the uncounted "this fetch ended" call (a reconnect).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
 - `ClientBounds` gains the required `max_outstanding_resource_fetches`: the client hands out at most that many Part/Segment fetches before an answer, and works through the rest of a long playlist in playlist order as answers return (a failed fetch's `retry_resource` waits for a free slot too). Before, every segment of a VOD or EVENT playlist was requested in one `on_playlist` (2000 outstanding in the engine test, 3 now). #4368
@@ -117,6 +111,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A segment, part and init resource name has one spelling: a track, instance, generation, number or part index with a sign or a leading zero (`seg-1-+7.m4s`, `seg-1-07.m4s`) names nothing and no longer aliases the canonical name (#4622).
 - A classic TS segment is demuxed in pieces of `ClientBounds::demux_feed_bytes`, drained between pieces, instead of fed whole (#4368). A segment's samples now arrive as several `Output::Samples` batches when it is larger than one piece.
 - The memory of already-reported playlist diagnostics holds an eight-byte digest per diagnostic, never the line text, and is cleared when it reaches `max_reported_diagnostics` (#4370).
 - A master playlist none of whose variants has a usable URI returned `Error::NoSuchVariant` until the shared selection model went in, and then panicked on an empty list. It is `Error::NoSuchVariant` again (found by the `hls_client_feed` fuzz target).

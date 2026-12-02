@@ -2,26 +2,16 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- TS scrambled packets are no longer fed to the PES, SPS, key-frame and codec-signalling diagnostics, and the AVC/HEVC length-prefix check skips protected samples: neither reports a finding parsed from ciphertext (#4599).
-
 ### Breaking
 
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `Scte35Check` is built with `Scte35Check::new(TrackerLimits)` and `WatchLimits` gains `scte35: TrackerLimits`; the open-event bound (1024) is the caller's (#4583).
-
-
 - `payload::{PayloadRegistry, PayloadValue}` (re-exports of `transmux::payload`) are deleted: import them from `transmux`.
 - `metrics_server::serve` takes its shutdown as a future (`impl Future<Output = ()> + Send + 'static`) instead of a `tokio_util::sync::CancellationToken`, and the exposition type is `bytes::Bytes` rather than hyper's re-export, so no pre-1.0 type is in its signature.
-
 - `WatchState::new(si_gate_capacity)` takes the SI demultiplexer's version-gate capacity (was 65 536 chosen in the library) and `Default` is removed; the binary holds the number (#4560).
 - `WatchState::new` takes a `WatchLimits { si_gate_capacity, conformance_keys }` instead of the bare gate capacity: the conformance monitor's wire-keyed timer bound (1024) was library-chosen and is now the caller's (#4583).
-
 - The whole-buffer entry points `run_all`, `Diagnostic::run`, `PmtStreamIndex::from_ts` and `check_container_codec` are behind the new non-default `test-support` feature (test-only); the public forms are `DiagnosticRunner`, `PmtStreamCollector` and `ContainerCodecChecker` fed a packet or demux event at a time (#4560).
-
 - `check_hls_playlist(text, report, limits)` and `check_dash_mpd(text, report, limits)` take the caller's parse bounds (they read with `usize::MAX` before); `check_playlist` (a duplicate of `check_hls_playlist`) is deleted. `metrics_server::MetricsServerConfig` has no `Default`, `DEFAULT_MAX_CONNS` or `DEFAULT_IO_TIMEOUT`, and `new` takes the accept-error pause; the binary holds the numbers (#4560).
-
 - The HLS and MPD validators read under their own relaxed `broadcast_hls::limits::Limits` and `broadcast_dash::limits::Limits` (nothing is too large to validate) now that the parse limits have no library default (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
 - The `motion-imagery-metadata` feature, its optional `misb` dependency and the `st0601` module are removed, so `check --plugin motion-imagery-metadata` no longer exists and no plug-in is compiled in: one graph may hold one `broadcast-common`, and the `motion-imagery-metadata` crate moves with it. The generic `payload` registry and `check --plugin` stay. The feature returns after the release (#4266).
@@ -55,6 +45,7 @@
 
 ### Fixed
 
+- TS scrambled packets are no longer fed to the PES, SPS, key-frame and codec-signalling diagnostics, and the AVC/HEVC length-prefix check skips protected samples: neither reports a finding parsed from ciphertext (#4599).
 - The DASH validator's citations are ISO/IEC 23009-1:2026 (Tables 3, 10, 24), and an `S` that names a duration pattern (no `@d`) ends the running end time instead of being timed with a duration it does not have.
 
 ## [0.18.0] - 2026-11-22

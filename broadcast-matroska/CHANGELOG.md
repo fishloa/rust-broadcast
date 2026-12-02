@@ -6,22 +6,12 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed
-
-- `ebml::ElementIter` no longer repeats an error: after one it is finished (`FusedIterator`), except an element over `max_element_bytes` that the slice holds whole, which is skipped and the walk continues; a header that does not parse, an unknown size and a size past the slice end the walk. A loop that skips errors terminates (#4639).
-- `Reader::seek_to` without Cues takes the Cluster with the latest timestamp not after the target instead of stopping at the first later one: RFC 9559 does not require Clusters in timestamp order (#4622).
-
-### Added
-
-- `reader::TrackInfo::is_content_encrypted`: whether the track's `ContentEncodings` hold a `ContentEncryption` (#4599).
-
 ### Breaking
 
 - `Lacing::Ebml::delta_width: VintWidth` is `delta_widths: Vec<VintWidth>`, one width per delta (#4617).
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `reader::ByteRange` is deleted: use `broadcast_core::range::ByteRange` (accessors, checked `end()`). An element whose range ends past the largest 64-bit offset is an `InvalidValue` error.
 - `writer::TrackSpec` has two more fields, `codec_delay_ns` and `seek_pre_roll_ns` (`CodecDelay` and `SeekPreRoll`, RFC 9559 §5.1.4.1.6 and §5.1.4.1.7); a literal needs `None` for each. `tracks_element` writes them when set.
-
 - Every cap is the caller's: `Limits::new(LimitValues { .. })` takes all eleven numbers, and `Limits::default()`, `Limits::new()` and every `DEFAULT_MAX_*` constant are gone (#4385).
 - The typed `Parse` impls that injected default caps are replaced by `parse_with(bytes, &Limits)`: `Document`, `EbmlHeader`, `EbmlHeaderChild`, `DocTypeExtension` and every master type (`Segment`, `Tracks`, `Tags`, ...); `Element`'s is `Element::parse_at`, and `parse_document_start` takes the `Limits`.
 - `Error::LimitExceeded` carries the shared `broadcast_core::error::LimitExceeded { what, limit, value }` (the caller's limit is now in the error) instead of `{ limit: &str, value }`.
@@ -45,6 +35,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `reader::TrackInfo::is_content_encrypted`: whether the track's `ContentEncodings` hold a `ContentEncryption` (#4599).
 - `matroska::statistics`: the typed view of the de-facto tag names a real file
   carries, `Tag::statistics()` and `Tags::statistics_for_track()` over
   `DURATION`, `NUMBER_OF_FRAMES`, `NUMBER_OF_BYTES`, `BPS`, `ENCODER`,
@@ -126,6 +117,8 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- `ebml::ElementIter` no longer repeats an error: after one it is finished (`FusedIterator`), except an element over `max_element_bytes` that the slice holds whole, which is skipped and the walk continues; a header that does not parse, an unknown size and a size past the slice end the walk. A loop that skips errors terminates (#4639).
+- `Reader::seek_to` without Cues takes the Cluster with the latest timestamp not after the target instead of stopping at the first later one: RFC 9559 does not require Clusters in timestamp order (#4622).
 - `LaceHeader::frame_sizes` accepts a zero-length laced frame, as `Block::parse` always did (RFC 9559 does not forbid it): the reader delivers it as an empty frame range and the block round-trips byte for byte. The tests that pinned the refusal now assert the empty range (#4622).
 - EBML lacing reads and writes every valid signed delta (RFC 9559 §10.3.3): the all-ones pattern is the largest positive delta of its width, and each delta keeps its own width, so a lace of mixed widths is no longer refused (#4617).
 - `VintSize::minimal`, `resized` and `write` never produce the all-ones unknown-size marker for a known value: the value takes one more octet, and one with no known encoding is `SizeOverflow` (#4617).

@@ -11,7 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `MAX_CHUNK_RUN` and `MAX_CODEC_PRIVATE_DATA_HEX_LEN` are deleted: neither number is protocol-derived (MS-SSTR bounds neither), so the caller supplies both. `SmoothManifest::parse` takes a `SmoothLimits { xml, max_chunk_run, max_codec_private_data_hex_len }`, `StreamIndex::enumerate_chunks(max_chunk_run)` and `hex_decode(s, max_len)` take the bound, and `ChunkRunTooLong`/`CodecPrivateDataTooLong` carry the `max` they breached (#4560).
-
 - `SmoothManifest::parse` takes the caller's `XmlLimits`; `parse_with_limits` and `default_limits` are deleted (#4489).
 - The wire-format contract types now come from `broadcast-core`.
 - `SmoothParseError::TooLarge` carries `broadcast_core::error::LimitExceeded` (`what` is the bound name) instead of `{ limit: XmlLimit, max }`.

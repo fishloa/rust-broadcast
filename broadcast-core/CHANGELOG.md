@@ -2,17 +2,6 @@
 
 ## [Unreleased]
 
-### Added
-
-- `reserved::FieldValue<BITS>` (1..=8 bits): the value a spec enum's catch-all arm carries for a field of that width, built from the wire with `from_bits` or by hand with `try_new` (`FieldOverflow` for a value the field cannot hold), so an encoder writes `get()` as it is (#4632).
-
-- `wire::Writer::{u48, u24_le, i24_le}` (each refuses a value wider than the
-  field with `FieldOverflow`, like `u24`) and `Writer::zeros(n, what)` for
-  reserved bytes written explicitly; `Writer::new` and `Writer::at` are
-  `const fn`.
-- `units::gcd`: the one greatest-common-divisor helper (never below 1), replacing four private copies.
-- `traits::ParseWith<'a>` (`type Limits: ?Sized`, `type Error`, `parse_with(bytes, &Self::Limits)`): the parse of a structure whose work or nesting the caller must bound. A type implements `Parse` when `bytes.len()` bounds its work and the format fixes its depth, and `ParseWith` (and not `Parse`) otherwise; it is re-exported at the root beside the other traits. `Serialize::serialize_append(&self, out: &mut Vec<u8>)` appends the serialised form and leaves `out` unchanged on error.
-
 ### Breaking
 
 - `ids::TrackId` (new) is the one track identity: `new`, `value`,
@@ -67,7 +56,6 @@
   `CencScheme` re-export (import `cenc::CencScheme`) are deleted;
   `cenc::SCHEME_CENC`/`SCHEME_CBCS` are private (use `CencScheme::to_four_cc`).
 - `timescale::MICROS_PER_SECOND` is deleted: `units::MICROS_PER_SEC` is the one microseconds-per-second constant (#4560).
-
 - `len` no longer re-exports `BufferTooShort`, `FieldOverflow` or `OutputBufferTooSmall`; import them from `error`.
 - `damage` types derive `serde::Serialize` only; `Deserialize` is removed from `DamageKind`, `Severity`, `Disposition` and `DamagePolicy`.
 - `wire`: the panicking `u16_at`, `i16_at`, `u24_at`, `u32_at`, `i32_at`,
@@ -86,6 +74,13 @@
 
 ### Added
 
+- `reserved::FieldValue<BITS>` (1..=8 bits): the value a spec enum's catch-all arm carries for a field of that width, built from the wire with `from_bits` or by hand with `try_new` (`FieldOverflow` for a value the field cannot hold), so an encoder writes `get()` as it is (#4632).
+- `wire::Writer::{u48, u24_le, i24_le}` (each refuses a value wider than the
+  field with `FieldOverflow`, like `u24`) and `Writer::zeros(n, what)` for
+  reserved bytes written explicitly; `Writer::new` and `Writer::at` are
+  `const fn`.
+- `units::gcd`: the one greatest-common-divisor helper (never below 1), replacing four private copies.
+- `traits::ParseWith<'a>` (`type Limits: ?Sized`, `type Error`, `parse_with(bytes, &Self::Limits)`): the parse of a structure whose work or nesting the caller must bound. A type implements `Parse` when `bytes.len()` bounds its work and the format fixes its depth, and `ParseWith` (and not `Parse`) otherwise; it is re-exported at the root beside the other traits. `Serialize::serialize_append(&self, out: &mut Vec<u8>)` appends the serialised form and leaves `out` unchanged on error.
 - `ParsePrefix<'a>` (re-exported at the root): parse one length-delimited
   structure from the front of the input and return the bytes it took, the
   shape a loop walker needs. `Parse::parse` now states the extent rule.

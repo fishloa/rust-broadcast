@@ -9,7 +9,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Breaking
 
-
 - `broadcast_codec::Timescale` (a re-export of `broadcast_core::timescale::Timescale`) is deleted: import it from `broadcast_core`.
 - `CodecId::Vp8` is new (`#[non_exhaustive]` enum): `name()` is `VP8`, its configuration record is a `vpcC` box body, and it carries no named profile.
 - `CodecDescriptor` states one typed `trim` field instead of the `trims` flag:

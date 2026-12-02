@@ -14,14 +14,14 @@
 - `rules`: the per-indicator rule trackers of ETSI TR 101 290 v1.4.1 Tables 5.0a and 5.0b, so one function owns each clause for the monitor and for callers that already hold the structured field: `sync_byte_error` (1.2), `ContinuityCounterTracker` with `CcObservation` and `CcVerdict` (1.4), `PcrDiscontinuity` with `pcr_discontinuity` (2.3b) and `PtsRepetitionTracker` with `PtsBaseline` and `DecodeStamp` (2.5), and the constants `SYNC_BYTE`, `PTS_WRAP`, `PCR_DISCONTINUITY_LIMIT` and `PTS_REPETITION_LIMIT`. `ts-fix` calls these directly instead of keeping its own copies (#4239, #4278).
 - `repetition`: `RepetitionTable` (`#[non_exhaustive]`, `RepetitionTable::STANDARD`) with the section repetition intervals of ETSI TR 101 211 §4.4 and TR 101 290 v1.4.1 Table 5.0c, and the constants `MINIMUM`, `NIT_ACTUAL`, `SDT_ACTUAL`, `EIT_PF_ACTUAL`, `TDT`, `TOT` and `OTHER_TABLES`, for the monitor and for `dvb-si`'s section scheduler (#4239, #4278).
 
-### Tests
-
-- `tests/it/real_faults.rs` proves each indicator on a real faulty stream (a TSDuck-suite or off-air recording) or on a clean real capture with one documented fault injected, and asserts agreement with `tsp -P continuity` and `tsanalyze` where TSDuck reports the same fault. Seven indicators with no such stream are listed in the test as hand-built only, and the README gains a "Proved on" column (#4566).
-
 ### Changed
 
 - The PAT interval default's citation names ETSI TS 101 154 V2.10.1 clause 4.1.7; no behaviour change (#4548).
 - indicator 2.5 reads the PES header through `mpeg-pes` (`PesPacket::announces_pts`) instead of a local copy of the stream_id list and flag offsets; new dependency on `mpeg-pes` (#4398).
+
+### Tests
+
+- `tests/it/real_faults.rs` proves each indicator on a real faulty stream (a TSDuck-suite or off-air recording) or on a clean real capture with one documented fault injected, and asserts agreement with `tsp -P continuity` and `tsanalyze` where TSDuck reports the same fault. Seven indicators with no such stream are listed in the test as hand-built only, and the README gains a "Proved on" column (#4566).
 
 ## [16.0.1] - 2026-11-23
 ### Changed

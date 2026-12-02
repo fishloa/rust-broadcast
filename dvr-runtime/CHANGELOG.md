@@ -6,25 +6,14 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed
-
-- `FsArchive::find` no longer reports a damaged period's error for a number that was never in it: a period whose playlist is rejected is bounded above by its rebuilt floor, so a number above that bound (the live tail after a restart over damage) is `Ok(None)`, while a number the period may hold, an unreadable period (I/O, oversize) and a damage with no provable bound stay errors. The rule is in `docs/dvr-runtime/DESIGN.md` (#4637).
-- `layout::parse_init_file_name` and the period parse share `broadcast_net::canonical::decimal` (#4622).
-
 ### Breaking
 
 - `FsArchive::seq_floor` returns `fs::SeqFloor { floor, repair }` (was `Option<SegmentSeq>`) and `fs::family_seq_floors` maps each archive to a `SeqFloor`. A rejected newest period no longer fails the floor when one can be shown: it is rebuilt from the longest playlist prefix that parses and the media file (fMP4: the fragment count from box headers; TS: one segment per unindexed byte, an upper bound), never lower than the true last sequence, and reported as `fs::FloorRepair` / `LifecycleEvent::FloorRepaired`. The damaged playlist is left untouched. An unreadable playlist or media file, or a header that cannot be read, still fails (#4626).
 - `read::LiveSegment` and `read::CatchupSegment` no longer carry `start`: `merge`, `window` and `render_catchup` never read it (a segment's own start restarts after every reconnect), and the one caller filled it with 90 kHz ticks read as nanoseconds. `LiveSegment::new`, `LiveSegment::from_trunk` and `CatchupSegment::new` drop their `start` argument. An archived segment's `start` is unchanged.
-
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `RetentionLimits` no longer implements `Default` and `RetentionLimits::new()` is renamed `RetentionLimits::unset()` (no axis set; add one with `with_periods`/`with_bytes`) (#4583).
-
 - `DvrConfig::media_ext` is removed: nothing used it; read the container's extension from `ArchiveContainer`.
-
-### Breaking
-
 - `ProgrammeService::new(service_id, change_queue_cap, section_gate_capacity, resync)` takes the programme-change queue cap that `dvb_si::epg::PRESENT_CHANGE_QUEUE_CAP` used to fix at 16 (#4560).
-
 - `ArchiveConfig::new` takes `max_playlist_bytes` (the ceiling that rolls a period and bounds a read), `fs::CacheLimits::new` takes the `broadcast_hls::limits::Limits` a period playlist is read under, and `read::parse_period_playlist` takes those limits: `broadcast-hls` no longer holds a default (#4489).
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403).
 - `Fmp4Scan::new(file_len, max_fragments)` and `FsArchive::recover_spans(period, max_fragments)` take the fragment cap from the caller; `recover::DEFAULT_MAX_FRAGMENTS` and `Fmp4Scan::with_max_fragments` are deleted (#4489).
@@ -151,6 +140,8 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- `FsArchive::find` no longer reports a damaged period's error for a number that was never in it: a period whose playlist is rejected is bounded above by its rebuilt floor, so a number above that bound (the live tail after a restart over damage) is `Ok(None)`, while a number the period may hold, an unreadable period (I/O, oversize) and a damage with no provable bound stay errors. The rule is in `docs/dvr-runtime/DESIGN.md` (#4637).
+- `layout::parse_init_file_name` and the period parse share `broadcast_net::canonical::decimal` (#4622).
 - `ArchiveWriter` evaluates retention on the live closed-period ledger instead of cloning it for every planned segment (#4364).
 - The `fs` recorder handles the step the writer returns for the gap it records when a segment's store retries are exhausted, and carries it to the next poll when it cannot complete; the error is no longer discarded (#4486).
 - `RecorderSlot::finish` (and so `retarget`) no longer reports a clean flush while an item waits for a retry or the cursor was not drained: it retries within its attempts, otherwise every unwritten segment is counted in `Handover::lost` and the period is not closed as complete (#4454).
@@ -158,7 +149,6 @@ All notable changes to this crate are documented here. The format follows
 - `FsArchive::recover_spans` no longer reads the period file into memory: it
   opens the file, seeks between box headers and reads only those, so a large
   period costs the same memory as a small one (#4057).
-
 - `FsArchive::find` no longer reports a period whose playlist cannot be read, or is not a valid archive period, as "segment not found": when no readable period holds the number it returns that period's error (a vanished period is still skipped) (#4623).
 - `FsArchive::seq_floor` no longer skips a newest period whose playlist is rejected (not an archive, bad timing) and reads the floor from an older one, which let a restarted route reuse the unreadable period's sequence numbers; any playlist error but a vanished file now fails the floor (#4622).
 

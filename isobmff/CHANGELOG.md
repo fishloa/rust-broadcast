@@ -7,38 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- Tests cover the checked-width refusal of `hvcC` `bit_depth_chroma_minus8`, `tenc` crypt/skip blocks, Dolby Vision profile and level, and `ddts` fields (#4622).
-
-### Added
-
-- `plan::MovieShell::leading_mdats` records the whole `mdat` boxes of a movie that is not fragmented that sit directly before the `mdat` holding its first chunk (no chunk addresses them); `Layout::with_leading_mdats` and `ProgressiveWriter::leading_mdats` write them back, so a rewrite is byte-identical (#4593).
-- `frag_layout::FragmentLayout::between` records the boxes between a media-first fragment's `mdat` and its `moof`; the writer places them there, not before the `mdat` (#4593).
-- `registry::BoxDefWith` and `BoxRegistry::register_with`/`register_with_override`: a third-party box whose parse needs a caller-supplied bound (a nested container, a counted table) implements `ParseWith` over the reader's `Limits` and registers beside the plain `BoxDef` path; serialize, round-trip and the opaque fallback are unchanged (#4606).
-- `EmsgBox::is_update` and `is_repetition` with `EMSG_FLAG_UPDATE`/`EMSG_FLAG_REPETITION`: the sixth edition of ISO/IEC 23009-1 (5.10.3.3.4) gives `emsg` `flags` bits 0 and 1 meanings; the docs called the field mandated zero.
-- The DASH brands `miss`, `dums` and `cari` (ISO/IEC 23009-1:2026 Table 1); the DASH brand labels cite the 2026 edition.
-- `init_segment::protect_sample_entry_with_sinf` wraps a sample entry around a `sinf` box carried as given, for a protection scheme this crate does not implement (#4599).
-
-### Added
-
-- `edit_timeline`: `resolve_edit_list` and `resolve_movie_edits` turn a track's `elst` (ISO/IEC 14496-12:2026 §8.6.6) into one presentation shift in media ticks (leading empty edits, less the media time the first media edit starts at), measured across a movie's tracks so no track starts before the stored origin. What the shift cannot express is an `EditFinding` (convertible to a `Damage`), never a refusal (#4577).
-
-### Fixed
-
-- `hvcC` (`HEVCDecoderConfigurationRecord`) refuses a field wider than its bits (`general_profile_space`, `general_profile_idc`, `min_spatial_segmentation_idc`, `parallelismType`, `chroma_format_idc`, both bit depths, `constantFrameRate`, `numTemporalLayers`, `NAL_unit_type`) and a `lengthSizeMinusOne` outside 0, 1 and 3 with a typed error instead of masking it, so a record `parse` refuses can no longer be written (#4615).
-- The same masking is removed from every other serializer that packed a field with `& MASK` or a bare shift: `av1C`, `avcC` (`lengthSizeMinusOne`, `tran`), `tenc`, `ddts`, `dvcC`/`dvvC` (`pack_config_word`), `dfLa`, `aedb`, `iloc`, `esds`/`iods` descriptors, the hint boxes (`tssy`, `tsti`, section and RTP packet fields), `padb`, `subs`, `vvcC` (its writer now relies on the checked bit writer), the multiview and `ster` reserved runs and the LCT header; an over-range value is `Error::FieldOverflow`.
-- The `hvcC` box keeps the bytes after its last NAL array (`HEVCConfigurationBox::trailing`) and writes them back (#4622).
-- The 3GPP `rtng` and `clsf` boxes read and write the language word after the entity, criteria and table fields, as Tables 8.7 and 8.8 of TS 26.244 lay them out; `language()`, `rating_entity()`, `rating_criteria()`, `classification_entity()` and `classification_table()` returned the wrong bytes before. The language word is written through `fit_mask` (a value above 15 bits no longer clobbers the pad bit) (#4616).
-- `dac3` and `dec3` carry their reserved bits (`Ac3SpecificBox::reserved`, `Ec3Substream::reserved`) so a box whose reserved bits are set is written back byte for byte (#4619).
-- `dec3` refuses a substream whose `chan_loc` disagrees with `num_dep_sub` instead of writing zero or dropping it (#4622).
-
 ### Breaking
 
 - `Ac3SpecificBox` (no longer `Copy`), `DtsSpecificBox`, `OpusSpecificBox`, `Vp9ConfigurationBox`, `FlacSpecificBox` and `MHADecoderConfigurationRecord` gain a public `trailing` field holding the bytes after the layout the box defines, and `AVCConfigurationBox` and `VvcConfigurationBox` keep them privately (`trailing()`, as `HEVCConfigurationBox` does), so a body longer than its layout is rewritten byte-identically instead of losing its tail (#4630). `AVCConfigurationBox` can no longer be built as a struct literal: use `AVCConfigurationBox::new`. `DtsSpecificBox` also gains `reserved`, the five reserved bits of its flags byte, carried as read (a literal needs `reserved: Default::default()`). `AVCDecoderConfigurationRecord` and `VvcDecoderConfigurationRecord` implement `ParsePrefix`, which reports the bytes the record took.
 - `init_segment::SampleEntryVariant::Avc1` holds a `Box<AVCSampleEntry>`, like every other large entry (#4630).
 - `dvb_file::Accuracy::ApplicationNoMaximum` and `ApplicationWithMaximum` carry a `broadcast_core::reserved::FieldValue<4>` instead of a `u8`; build the value with `Accuracy::from_value` (#4632).
-
 - `Ac3SpecificBox` and `Ec3Substream` gained `reserved` fields (a literal needs `reserved: Default::default()`), and `dovi::pack_config_word` returns a `Result`.
 - `codec_entry::EntryChild` and `registry::RegisteredBox` are sealed, and `box_support::SerializeBox` and `box_support::serialize_container` are crate-private. `BoxDef` stays open as the `BoxRegistry` plug-in contract and says so.
 - `plan::MovieShell` gained `leading_mdats`, `frag_layout::FragmentLayout` gained `between` and `writer::Layout` gained `leading_mdats`; a literal of any of them needs the new field (#4593).
@@ -312,28 +285,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `write_full_box_header`. Wire bytes and parsed results are unchanged.
 - New crate. Nothing was released before this entry, so there is no previous
   path to break.
-- `frag_layout::RunLayout` gained `sample_flags` and `frag_layout::MfraTrackForm` gained `every_sync`, and `writer::Layout` gained `fragments_follow`; a `RunLayout` or `MfraTrackForm` literal needs the new field, and `Layout` is built with `Layout::new` (#4293).
-- `writer::SampleAux` gained `encryption_group` (the `seig` entry that replaces `tenc` for the sample); a literal needs the new field, and the reader fills it on `SampleRef::aux` (#4318).
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 - `MovieBox`, `TrackBox`, `Meta`, `Ilst`, `Udta`, `Gpmf`, `oma_drm::DiscreteHeadersBox` and `oma_drm::ContainerBox` implement `broadcast_core::ParseWith` over the caller's `Limits` (`GpmfLimits` for `Gpmf`) and no longer implement `Parse`; `Meta::parse_with_limits`, `Ilst::parse_with_limits` and `Udta::parse_with_limits` are the trait's `parse_with`. `Limits::for_slice`, `SLICE_PARSE_DEPTH` and `SLICE_PARSE_TRUN_SAMPLES_WITHOUT_FIELDS` are deleted: the library no longer derives a limit from the slice length or a constant. `MovieFragmentBox::parse_body`, `TrackFragmentBox::parse_body` and `TrackFragmentRunBox::parse_body` (which drew on a fixed zero-width budget) are deleted: use `parse_body_budgeted` with the caller's `Limits::max_zero_width_trun_samples`. `TrackInfo::from_trak`, `writer::fragmented::protect_media_segment` and `protect_media_segment_grouped` take a `&Limits`, and `coverage::TypedBox::proves` takes one. `smooth::fragment_track_id` reads the first `tfhd` without decoding the fragment's runs, so a malformed `trun` no longer fails it.
-
-### Added
-
-- `codes`: the sample-entry, codec-configuration and media-header four-CCs a muxer spells (`AVC1`, `HVC1`, `MP4A`, `ESDS`, `DAC3`, `NMHD`, ...), so no other crate writes a box four-CC literal (#4560).
-
-- `Vp9ConfigurationBox::rfc6381_for(four_cc)` and `Vp8SampleEntry::rfc6381()`: the RFC 6381 string of a `vp08` entry (`vp08.PP.LL.DD`); `Vp9ConfigurationBox::rfc6381` is `rfc6381_for(*b"vp09")`.
-
-- `OpusSpecificBox::from_opus_head` and `to_opus_head`: the one conversion between the `dOps` box (big-endian, `Version` 0) and the Ogg/Matroska `OpusHead` identification header (RFC 7845 §5.1, little-endian, signature, `Version` 1), and `DOPS_VERSION`.
-### Changed
-- Re-grounded draft-sourced citations on the published editions (#4548): `m4ae` cites ISO/IEC 14496-14:2020 clause 6.7 (the 2003 number 5.6 was stale); the `stpp`/`wvtt` entries cite ISO/IEC 14496-30:2018 clauses 5.5/6.5/6.6 (TTML is clause 5, WebVTT clause 6) instead of working-draft numbers; the CMAF, uncompressed-video, MIAF, V3C and MPEG-H `mhaC` documentation now says which edition is published and that only its publisher preview is held; the 14496-15 conformance syntax is cited at `third_party/mpeg-ff-conformance`. No behaviour change.
-- Documented the slice-parse policy on `Limits::for_slice`: `Parse::parse(&[u8])` derives every byte and entry cap from the slice it was handed, and only the recursion depth and the zero-width `trun` allowance are constants (#4489).
-- Every box body reader reads through one `broadcast_core::wire::Reader` cursor instead of the `take`/`read_u8`/`read_u16`/`read_u32`/`read_u48` helpers over a shared `usize`; the box-internal string and record readers (`take_c_string`, the `*String::read` and `*Record::read` family) take the `Reader`. Behaviour and bytes are unchanged (#4489).
-### Breaking
-
 - `cenc::CencScheme` is no longer re-exported; import `broadcast_core::cenc::CencScheme` (#4560).
-- `frag_layout::RunLayout` gained `sample_flags` and `frag_layout::MfraTrackForm` gained `every_sync`, and `writer::Layout` gained `fragments_follow`; a `RunLayout` or `MfraTrackForm` literal needs the new field, and `Layout` is built with `Layout::new` (#4293).
-- `writer::SampleAux` gained `encryption_group` (the `seig` entry that replaces `tenc` for the sample); a literal needs the new field, and the reader fills it on `SampleRef::aux` (#4318).
+
 ### Added
+
+- `plan::MovieShell::leading_mdats` records the whole `mdat` boxes of a movie that is not fragmented that sit directly before the `mdat` holding its first chunk (no chunk addresses them); `Layout::with_leading_mdats` and `ProgressiveWriter::leading_mdats` write them back, so a rewrite is byte-identical (#4593).
+- `frag_layout::FragmentLayout::between` records the boxes between a media-first fragment's `mdat` and its `moof`; the writer places them there, not before the `mdat` (#4593).
+- `registry::BoxDefWith` and `BoxRegistry::register_with`/`register_with_override`: a third-party box whose parse needs a caller-supplied bound (a nested container, a counted table) implements `ParseWith` over the reader's `Limits` and registers beside the plain `BoxDef` path; serialize, round-trip and the opaque fallback are unchanged (#4606).
+- `EmsgBox::is_update` and `is_repetition` with `EMSG_FLAG_UPDATE`/`EMSG_FLAG_REPETITION`: the sixth edition of ISO/IEC 23009-1 (5.10.3.3.4) gives `emsg` `flags` bits 0 and 1 meanings; the docs called the field mandated zero.
+- The DASH brands `miss`, `dums` and `cari` (ISO/IEC 23009-1:2026 Table 1); the DASH brand labels cite the 2026 edition.
+- `init_segment::protect_sample_entry_with_sinf` wraps a sample entry around a `sinf` box carried as given, for a protection scheme this crate does not implement (#4599).
+- `edit_timeline`: `resolve_edit_list` and `resolve_movie_edits` turn a track's `elst` (ISO/IEC 14496-12:2026 §8.6.6) into one presentation shift in media ticks (leading empty edits, less the media time the first media edit starts at), measured across a movie's tracks so no track starts before the stored origin. What the shift cannot express is an `EditFinding` (convertible to a `Damage`), never a refusal (#4577).
+- `codes`: the sample-entry, codec-configuration and media-header four-CCs a muxer spells (`AVC1`, `HVC1`, `MP4A`, `ESDS`, `DAC3`, `NMHD`, ...), so no other crate writes a box four-CC literal (#4560).
+- `Vp9ConfigurationBox::rfc6381_for(four_cc)` and `Vp8SampleEntry::rfc6381()`: the RFC 6381 string of a `vp08` entry (`vp08.PP.LL.DD`); `Vp9ConfigurationBox::rfc6381` is `rfc6381_for(*b"vp09")`.
+- `OpusSpecificBox::from_opus_head` and `to_opus_head`: the one conversion between the `dOps` box (big-endian, `Version` 0) and the Ogg/Matroska `OpusHead` identification header (RFC 7845 §5.1, little-endian, signature, `Version` 1), and `DOPS_VERSION`.
 - A hybrid movie (a `moov` with sample tables that hold samples, and movie fragments after it) is rewritten byte for byte through the same reader, plan and writers as a pure progressive or pure fragmented one: `Layout::with_fragments_following` lays the progressive part out so the boxes carried after the last `mdat` come after the fragments, and `Writer::fragments_after` continues it with the fragmented writer, placed at the end of the progressive part with the plan's shell and `mvex` defaults (#4293).
 - `cenc::SampleEncryptionGroupEntry`: `kid()`, `per_sample_iv_size()` and `constant_iv()` are removed; the entry holds its `keys()` (`SeigKey`, one for a single-key entry), `single_key()` returns it, and `is_multi_key()` says which form it is. `writer::SampleAux` and `SampleProtection`-side users gain `multi_key`. `sample_table::{CursorState,TrackCursor}::new_with_aux` take `Option<AuxInput>` instead of the bare IV size, which carries a `senc` the file keeps in the `trak` (#4318).
 - `emsg::EmsgBox::timescale` and `timing::SegmentIndexBox::timescale` are `Option<Timescale>` (`None` for 0, `raw_timescale()` for the wire value): the box layer carries a zero timescale and writes it back; the reader reports a zero-timescale `sidx` and plays on; the meaning check moves to the consumers (`timed-metadata`, `dash-runtime` keep their own refusal) (#4318).
@@ -1043,9 +1010,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Re-grounded draft-sourced citations on the published editions (#4548): `m4ae` cites ISO/IEC 14496-14:2020 clause 6.7 (the 2003 number 5.6 was stale); the `stpp`/`wvtt` entries cite ISO/IEC 14496-30:2018 clauses 5.5/6.5/6.6 (TTML is clause 5, WebVTT clause 6) instead of working-draft numbers; the CMAF, uncompressed-video, MIAF, V3C and MPEG-H `mhaC` documentation now says which edition is published and that only its publisher preview is held; the 14496-15 conformance syntax is cited at `third_party/mpeg-ff-conformance`. No behaviour change.
 - Documented the slice-parse policy on `Limits::for_slice`: `Parse::parse(&[u8])` derives every byte and entry cap from the slice it was handed, and only the recursion depth and the zero-width `trun` allowance are constants (#4489).
 - Every box body reader reads through one `broadcast_core::wire::Reader` cursor instead of the `take`/`read_u8`/`read_u16`/`read_u32`/`read_u48` helpers over a shared `usize`; the box-internal string and record readers (`take_c_string`, the `*String::read` and `*Record::read` family) take the `Reader`. Behaviour and bytes are unchanged (#4489).
-- Re-grounded draft-sourced citations on the published editions (#4548): `m4ae` cites ISO/IEC 14496-14:2020 clause 6.7 (the 2003 number 5.6 was stale); the `stpp`/`wvtt` entries cite ISO/IEC 14496-30:2018 clauses 5.5/6.5/6.6 (TTML is clause 5, WebVTT clause 6) instead of working-draft numbers; the CMAF, uncompressed-video, MIAF, V3C and MPEG-H `mhaC` documentation now says which edition is published and that only its publisher preview is held; the 14496-15 conformance syntax is cited at `third_party/mpeg-ff-conformance`. No behaviour change.
-- Documented the slice-parse policy on `Limits::for_slice`: `Parse::parse(&[u8])` derives every byte and entry cap from the slice it was handed, and only the recursion depth and the zero-width `trun` allowance are constants (#4489).
-- Every box body reader reads through one `broadcast_core::wire::Reader` cursor instead of the `take`/`read_u8`/`read_u16`/`read_u32`/`read_u48` helpers over a shared `usize`; the box-internal string and record readers (`take_c_string`, the `*String::read` and `*Record::read` family) take the `Reader`. Behaviour and bytes are unchanged (#4489).
 - The reader and the item reader read their wire fields through the checked `broadcast_core::wire::Reader` instead of the panicking `*_at` readers (#4489).
 - The progressive writer tracks which samples were pushed in one bit each, not one byte (#4360).
 - Every wire field is read (and written) through the checked
@@ -1090,10 +1054,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Tests cover the checked-width refusal of `hvcC` `bit_depth_chroma_minus8`, `tenc` crypt/skip blocks, Dolby Vision profile and level, and `ddts` fields (#4622).
+- `hvcC` (`HEVCDecoderConfigurationRecord`) refuses a field wider than its bits (`general_profile_space`, `general_profile_idc`, `min_spatial_segmentation_idc`, `parallelismType`, `chroma_format_idc`, both bit depths, `constantFrameRate`, `numTemporalLayers`, `NAL_unit_type`) and a `lengthSizeMinusOne` outside 0, 1 and 3 with a typed error instead of masking it, so a record `parse` refuses can no longer be written (#4615).
+- The same masking is removed from every other serializer that packed a field with `& MASK` or a bare shift: `av1C`, `avcC` (`lengthSizeMinusOne`, `tran`), `tenc`, `ddts`, `dvcC`/`dvvC` (`pack_config_word`), `dfLa`, `aedb`, `iloc`, `esds`/`iods` descriptors, the hint boxes (`tssy`, `tsti`, section and RTP packet fields), `padb`, `subs`, `vvcC` (its writer now relies on the checked bit writer), the multiview and `ster` reserved runs and the LCT header; an over-range value is `Error::FieldOverflow`.
+- The `hvcC` box keeps the bytes after its last NAL array (`HEVCConfigurationBox::trailing`) and writes them back (#4622).
+- The 3GPP `rtng` and `clsf` boxes read and write the language word after the entity, criteria and table fields, as Tables 8.7 and 8.8 of TS 26.244 lay them out; `language()`, `rating_entity()`, `rating_criteria()`, `classification_entity()` and `classification_table()` returned the wrong bytes before. The language word is written through `fit_mask` (a value above 15 bits no longer clobbers the pad bit) (#4616).
+- `dac3` and `dec3` carry their reserved bits (`Ac3SpecificBox::reserved`, `Ec3Substream::reserved`) so a box whose reserved bits are set is written back byte for byte (#4619).
+- `dec3` refuses a substream whose `chan_loc` disagrees with `num_dep_sub` instead of writing zero or dropping it (#4622).
 - A carried top-level box that extended to the end of the source file (`size == 0`) is written with its length unless it is the last box of the file, so it no longer swallows the `mdat` and fragments the rewrite places after it; an `stsc` run that declares more samples than the track has is trimmed to the samples that exist instead of refusing the rewrite (#4593).
-
 - A sample of this file is never yielded past the end of the input: a track that mixes local and external data references is checked per sample, a fragment run beyond the input is cut and reported, a `dref` entry too short to hold its flags is read as this file's (and reported as `unknown-data-reference`) rather than as another file, and a fragment whose `senc` cannot be read is dropped with a report instead of ending the read (#4554).
-
 - The `csgp` flag bits are read from the low byte of the flag field (`index_msb_indicates_fragment_local_description` is bit 7, `grouping_type_parameter_present` bit 6, the size codes bits 5 to 0) as ISO/IEC 14496-12:2026 §8.9.5.1 lists them, not from bit 16 and up; the constructed test uses the transcription's flags (#4318).
 - A fragment without a `tfdt` in a hybrid movie continues the timeline where the `moov` tables end instead of at time zero, so its samples and the `tfra` times built from them state the real decode time (#4293).
 - A fragment layout that leaves `sample_flags` to the `trex`/`tfhd` default, or states them per sample, is written back as stated: the check compares the sync state, and the run's own flag words are kept (`RunLayout::sample_flags`) instead of the canonical sync and non-sync words (#4293).
@@ -1316,4 +1285,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their extended type instead of failing.** Both keep their 16-byte usertype
   and round-trip byte-identically.
 - A `sinf` whose body is shorter than its `frma` reports `BufferTooShort` with `have` the body length (it reported the whole box length, 16 where the body held 8) (#4319).
-

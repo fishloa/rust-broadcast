@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- Smooth pull `Retry-After` is now covered through the public `Session`: a fragment and a manifest answering 429/503 are re-requested no sooner than the header says (seconds and HTTP-date forms), clamped to `max_retry_after`, with the first backoff step as the floor (#4641).
-
 ### Breaking
 
 - `Config::tracks_hold_max_media` and `tracks_hold_max_wall` (two `Option<Duration>`, either `None` disabling the hold) are one `Config::tracks_hold: TracksHold` (and `bounds::SessionTimings::tracks_hold`): `TracksHold::Off` announces each stream as it resolves, `TracksHold::Bounded { max_media, max_wall }` holds with both bounds required.
@@ -19,8 +15,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - The sources' microsecond timers round a deadline up to the whole microsecond, so a retry never fires before it.
 - `MAX_SERVER_REFUSED_REASON_BYTES` is removed: `bounds::TsHttpBounds::max_refused_reason_bytes` (and `TsHttpConfig::max_refused_reason_bytes`) bounds the `Event::ServerRefused` reason and the RTMP status code. `bounds::TsHttpTimings` gains `min_span` (`TsHttpConfig::min_span`), the floor `with_timeouts` and `clamped` raise timers to; the 1 ms and 2 ms constants are gone (#4583).
-
-
 - The re-exports of other crates' types are deleted, so a release of one of them is not a release of this crate: import `Credentials` from `broadcast_auth`, `DashBounds`/`DashClockPolicy`/`DashConfig`/`DashTimings` from `dash_runtime::client::config`, `ClockSource` from `dash_runtime::timing::clock`, `TimelineJumpConfig`/`DisplayInfo`/`Sample`/`TrackId`/`TrackSpec`/`AvSync` from `transmux`, and `BufferHint`/`BufferInput`/`InputLog` from `buffering_runtime` (`Hint`, `input_log::Input`, `input_log::InputLog`).
 - The live TS-over-HTTP hold's 500 ms settle time and the 65 536-key section-gate capacity are the caller's: `SessionTimings::tracks_hold_settle`, `SessionLimits::si_gate_capacity` (and the `Config` fields of the same names; `ConfigField::TracksHoldSettle` rejects zero). Refs #4560.
 - `DashBounds` (re-exported from `dash-runtime`) carries `address` and `utc_max_body_bytes`; the 4 KiB `UTCTiming` body limit the DASH source fixed is the caller's. Refs #4560.
@@ -133,6 +127,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Smooth pull `Retry-After` is now covered through the public `Session`: a fragment and a manifest answering 429/503 are re-requested no sooner than the header says (seconds and HTTP-date forms), clamped to `max_retry_after`, with the first backoff step as the floor (#4641).
 - The in-flight request table takes a typed `http::Method` instead of a string it turned into `GET` when it was not a valid method name; a value that is not a method can no longer be sent as one (#4622).
 - A Smooth retry whose wait is zero is issued in the same pump instead of waiting for the next one (#4462).
 - The `srt://` source drives `srt_runtime::CallerLink` instead of its own copy of the caller

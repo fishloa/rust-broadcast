@@ -10,14 +10,10 @@ All notable changes to dash-runtime will be documented in this file.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - The DASH-IF ingest session reports a track past the largest track id as `TrackDropped` instead of wrapping; a UTC sample's mid-point is exact to the nanosecond.
 - `timing::utc_timing::HTTP_NTP_RESOLUTION` is deleted: `DashTimings` and `DashConfig` gain `http_ntp_resolution`, and `sample_from_body` takes it as its last argument (#4583).
-
 - No `headers` type is in the public API: `ResponseMeta` and `UtcResponse` carry `date: Option<jiff::Timestamp>`, `ResponseMeta::etag`/`last_modified` are `Option<String>` (the header values as sent), their `with_*` setters take those, and `timing::utc_timing::sample_from_date_header` takes a `jiff::Timestamp`. Read a `Date` with `broadcast_net::http_date::parse_http_date`.
-
 - `PresentationEpoch::from_epoch` is removed: it returned its argument.
 - `server::render_mpd_at` and `server::PeriodDocument::new` take `min_buffer_time` (after `part_target`); the origin no longer writes a library-chosen `MPD@minBufferTime` (#4560).
-
 - The re-exports of `broadcast-dash` and `broadcast-net` items are gone: `mpd::{descriptors, inherit, model, template}` and the root MPD types, `limits::Limits`, `error::{Limit, MpdError, Unsupported}`, `address::template`, `timing::datetime`, `timing::http_date` and `timing::utc_timing::UtcScheme`. Import them from `broadcast_dash` (`xs_datetime` for `datetime`, `utc_timing::UtcScheme`) and `broadcast_net::http_date` (#4560).
-
 - The addressing and ingest numbers are the caller's: `limits::{MAX_TIMELINE_SEGMENTS, MAX_BASE_CANDIDATES}` and `timing::utc_timing::UTC_BODY_MAX_BYTES` are deleted. `limits::AddressBounds` (a plain value struct) is `PlanOptions::new`'s argument (`PlanOptions` no longer has `Default`) and a field of `DashBounds` with `utc_max_body_bytes`; `TimelineIndex::build`, `PlanInput::new`, `base_candidates`, `representation_candidates` and `sample_from_body` take the bound. `DashifIngestLimits` and `DashifIngestConfig` gain `max_buffered_samples` and `max_read_bytes` (the former `BUFFERED_SAMPLE_CAP` 64 and `MAX_TS_READ` 65 536). Refs #4560.
 - `client::Failure` is deleted: the observation is `broadcast_net::failures::Failure`, shared with `hls-runtime`, and is not re-exported here; import it from `broadcast_net` (#4243).
 - `server::render_mpd_at` and `server::render_period_document` take the `&broadcast_dash::limits::Limits` they re-parse the MPD they rendered under; `ingest::ManifestGrouping::from_mpd` takes the limits for the Manifest, and `ingest::DashifIngestConfig::new` takes them as its third argument (field `mpd_limits`) (#4489).
@@ -68,7 +64,6 @@ All notable changes to dash-runtime will be documented in this file.
 ### Added
 
 - `SegmentTimeline` duration patterns (ISO/IEC 23009-1:2026 5.3.9.6.5): an `S` with `@p`/`@pE` is planned from its `Pattern` (the pattern wraps, as the standard's example G.27 requires), with a negative `@r` and a caller-bounded segment count; `AddressError::{UnknownPattern, PatternEntryOutOfRange}`.
-
 - `AddressError::SidxZeroTimescale`: a `sidx` stating `timescale` 0 (which `isobmff` now carries as read) is refused when its segments are addressed (#4318).
 - `server::PresentationEpoch::successor` and `EpochError`: `startNumber`, the presentation start and the media timeline start of a programme that continues another, moved out of multimux; overflow or a regressing numbering is a typed error, never a saturation (#4441).
 - `server`: the live-origin engine an HTTP origin serves a dynamic MPD from,
@@ -127,7 +122,6 @@ All notable changes to dash-runtime will be documented in this file.
 
 - A SegmentTemplate or SegmentList with `@k` above 1 (a Segment Sequence) is refused with `Unsupported::SegmentSequence` instead of being addressed as whole Segments of `@duration`.
 - Citations and the `@type="list"` refusal point at ISO/IEC 23009-1:2026 and `private/specs-verified/dash/23009-1-2026/`.
-
 - The reported `SegmentTimeline` gaps are forgotten once a representation's plan no longer carries them, so a standing gap in a sliding live window keeps one key instead of adding one per refresh (#4373).
 - A damaged media segment reaches the player as exactly one report: the
   streaming MP4 reader's own `DemuxEvent::Damage`, forwarded as it arrived,
