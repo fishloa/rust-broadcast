@@ -52,7 +52,7 @@ pub use hls_validator::check_hls_playlist;
 #[cfg(feature = "std")]
 pub use mp4_stream::check_mp4_file;
 pub use report::{Finding, Location, Report, Severity, StreamLocator, Suppressed};
-pub use watch::{ConformanceSample, PidFlag, WatchSnapshot, WatchState};
+pub use watch::{ConformanceSample, PidFlag, WatchLimits, WatchSnapshot, WatchState};
 #[cfg(feature = "metrics")]
 pub use watch_metrics::{publish as publish_metrics, render as render_metrics};
 

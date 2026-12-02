@@ -351,11 +351,7 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "media-doctor",
         app_paths: &[],
-        allow: &[(
-            "src/watch.rs",
-            "const SI_KEY_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(1024) {",
-            DEBT,
-        )],
+        allow: &[],
     },
     Crate {
         name: "scte35-splice",

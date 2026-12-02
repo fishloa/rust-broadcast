@@ -90,17 +90,14 @@ use mpeg_ts::resync::TsResync;
 use mpeg_ts::ts::{TS_PACKET_SIZE, TsPacket};
 use scte35_splice::SpliceTracker;
 
-/// Distinct section-gate keys the demux retains: this application's chosen
-/// bound, kept at the value the library used to impose.
-/// Wire-keyed SI timers and EIT P/F sub-tables the conformance monitor keeps:
-/// this probe runs for weeks, so it states a bound.
-const SI_KEY_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(1024) {
-    Some(n) => n,
-    None => core::num::NonZeroUsize::MIN,
-};
-
-fn conformance_config() -> ConformanceConfig {
-    ConformanceConfig::new(SI_KEY_CAPACITY)
+/// Caller-supplied bounds for a [`WatchState`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WatchLimits {
+    /// Version gates the SI demultiplexer retains.
+    pub si_gate_capacity: core::num::NonZeroUsize,
+    /// Wire-keyed SI timers and EIT P/F sub-tables the conformance monitor
+    /// keeps.
+    pub conformance_keys: core::num::NonZeroUsize,
 }
 
 /// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
@@ -263,14 +260,13 @@ pub struct WatchState {
 }
 
 impl WatchState {
-    /// Create an empty accumulator whose SI demultiplexer holds at most
-    /// `si_gate_capacity` version gates: the caller's bound.
+    /// Create an empty accumulator bounded by `limits`.
     #[must_use]
-    pub fn new(si_gate_capacity: core::num::NonZeroUsize) -> Self {
+    pub fn new(limits: WatchLimits) -> Self {
         Self {
             resync: TsResync::new(RESYNC),
-            conformance: ConformanceMonitor::with_config(conformance_config()),
-            demux: SiDemux::new(SiDemuxConfig::new(si_gate_capacity)),
+            conformance: ConformanceMonitor::with_config(ConformanceConfig::new(limits.conformance_keys)),
+            demux: SiDemux::new(SiDemuxConfig::new(limits.si_gate_capacity)),
             es_tracks: BTreeMap::new(),
             scte35_tracks: BTreeMap::new(),
             pmt_generations: BTreeMap::new(),
@@ -693,11 +689,16 @@ impl WatchState {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    pub(crate) const TEST_SI_GATE_CAPACITY: core::num::NonZeroUsize =
-        match core::num::NonZeroUsize::new(65_536) {
+    pub(crate) const TEST_SI_GATE_CAPACITY: WatchLimits = {
+        const KEYS: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
             Some(n) => n,
             None => core::num::NonZeroUsize::MIN,
         };
+        WatchLimits {
+            si_gate_capacity: KEYS,
+            conformance_keys: KEYS,
+        }
+    };
     use super::*;
     use alloc::string::String;
     use mpeg_ts::ts::{AdaptationFieldControl, ContinuityCounter, ScramblingControl};

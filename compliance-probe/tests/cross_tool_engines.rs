@@ -62,7 +62,10 @@ fn clock_of(index: usize) -> Duration {
 }
 
 fn watchdog(bytes: &[u8]) -> WatchState {
-    let mut state = WatchState::new(core::num::NonZeroUsize::new(65_536).unwrap());
+    let mut state = WatchState::new(media_doctor::WatchLimits {
+        si_gate_capacity: core::num::NonZeroUsize::new(65_536).unwrap(),
+        conformance_keys: core::num::NonZeroUsize::new(1024).unwrap(),
+    });
     for (i, chunk) in bytes.chunks(TS_PACKET_SIZE).enumerate() {
         state.feed_datagram(chunk, clock_of(i));
     }

@@ -64,10 +64,18 @@ const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::ne
 );
 
 /// Pause after a failed `accept()` on the metrics endpoint.
-/// Version gates the SI demultiplexer of `watch` holds.
-const SI_GATE_CAPACITY: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(65_536) {
-    Some(n) => n,
-    None => core::num::NonZeroUsize::MIN,
+/// Bounds of the `watch` accumulator: version gates the SI demultiplexer
+/// holds, and wire-keyed SI timers the conformance monitor keeps (this probe
+/// runs for weeks).
+const WATCH_LIMITS: media_doctor::WatchLimits = media_doctor::WatchLimits {
+    si_gate_capacity: match core::num::NonZeroUsize::new(65_536) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
+    conformance_keys: match core::num::NonZeroUsize::new(1024) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
 };
 
 const METRICS_ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
@@ -590,7 +598,7 @@ fn run_watch(args: &WatchArgs) -> Result<(), Box<dyn std::error::Error>> {
         listener.local_addr()?
     );
 
-    let mut state = WatchState::new(SI_GATE_CAPACITY);
+    let mut state = WatchState::new(WATCH_LIMITS);
     let (mut publisher, receiver) = metrics_server::channel(&state, PUBLISH_INTERVAL);
     let shutdown = CancellationToken::new();
     let config = MetricsServerConfig::new(
