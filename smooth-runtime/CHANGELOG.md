@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The engine tests no longer assert Retry-After gaps the test harness computed itself; Retry-After pacing belongs to the host and is tested in `broadcast-client` (#4641).
 - `SmoothRequest::parse` reads the bitrate and the fragment start only in their canonical decimal spelling; `QualityLevels(+2500000)` and `Fragments(video=00)` are no request (#4622).
 
 ### Breaking
