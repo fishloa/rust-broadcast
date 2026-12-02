@@ -283,8 +283,7 @@ fn ffprobe_reads_a_monotonic_decode_time_from_every_output() {
         return;
     }
     let input = test_fixtures::read("mkv/h264-aac.mkv");
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/mkv-dts-tmp");
-    std::fs::create_dir_all(&dir).expect("scratch");
+    let dir = test_fixtures::process::scratch_dir("mkv-dts");
     for (format, name) in [
         (OutputFormat::Cmaf, "out.cmaf.mp4"),
         (OutputFormat::Progressive, "out.mp4"),

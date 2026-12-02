@@ -78,11 +78,9 @@ fn write_output(
 /// samples rather than millions.
 const SOURCE: &str = "ts/gulli-opengop.ts";
 
-/// Where the generated file goes (under the gitignored `target/`).
-fn generated_path() -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../target/progressive-plan-big")
-        .join("big.ts")
+/// Where the generated file goes: a scratch file removed when the test ends.
+fn generated_path() -> test_fixtures::process::ScratchFile {
+    test_fixtures::process::scratch_file("progressive-plan-big", "big.ts")
 }
 
 /// The generated file's size: 4 GiB under `RUST_BROADCAST_SOAK`, 1 GiB for a
@@ -166,7 +164,6 @@ fn a_generated_gibibyte_streams_into_a_progressive_file() {
     assert!(!kept.is_empty(), "the source has a muxable track");
 
     let path = generated_path();
-    std::fs::create_dir_all(path.parent().expect("parent")).expect("create the target dir");
     let target = target_bytes();
     let written = test_harness::big_media::write_big_ts(&path, &source, target);
     assert!(
@@ -255,6 +252,4 @@ fn a_generated_gibibyte_streams_into_a_progressive_file() {
         size - payload
     );
     eprintln!("cap: {CAP_BYTES} bytes (plan allowance {PLAN_ALLOWANCE}); wrote {size} bytes");
-    std::fs::remove_file(&output).ok();
-    std::fs::remove_file(&path).ok();
 }

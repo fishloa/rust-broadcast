@@ -291,8 +291,7 @@ fn moov_round_trip_is_mp4box_readable() {
 
     let mut rebuilt = data.clone();
     rebuilt[offset..offset + out.len()].copy_from_slice(&out);
-    let dir = std::env::temp_dir().join(format!("transmux-w12-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = test_fixtures::process::scratch_dir("transmux-w12");
     let file = dir.join("rebuilt.mp4");
     std::fs::write(&file, &rebuilt).expect("write");
 

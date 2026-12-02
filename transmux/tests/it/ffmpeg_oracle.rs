@@ -9,7 +9,7 @@
 
 #![cfg(feature = "cenc")]
 use broadcast_core::cenc::CencScheme;
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::Command;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::CollectedSelectExt;
@@ -56,9 +56,8 @@ fn build_protected_fmp4(media: &mut Media, cfg: &EncryptConfig) -> Vec<u8> {
         .expect("protect init")
 }
 
-fn write_temp(bytes: &[u8], tag: &str) -> PathBuf {
-    let path =
-        std::env::temp_dir().join(format!("ffmpeg_oracle_{}_{}.mp4", tag, std::process::id()));
+fn write_temp(bytes: &[u8], tag: &str) -> test_fixtures::process::ScratchFile {
+    let path = test_fixtures::process::scratch_file(&format!("ffmpeg_oracle_{tag}"), "file.mp4");
     std::fs::write(&path, bytes).unwrap();
     path
 }
@@ -66,11 +65,7 @@ fn write_temp(bytes: &[u8], tag: &str) -> PathBuf {
 /// Try ffmpeg decryption with `-decryption_key` and actual decoding (no
 /// `-c copy` — that stream-copies the encrypted bitstream without
 /// decrypting it).  Returns (exit_ok, output_size, has_mdat_box).
-fn ffmpeg_try_decrypt(
-    in_path: &PathBuf,
-    out_path: &PathBuf,
-    key_hex: &str,
-) -> Option<(bool, u64, bool)> {
+fn ffmpeg_try_decrypt(in_path: &Path, out_path: &Path, key_hex: &str) -> Option<(bool, u64, bool)> {
     let output = match Command::new(test_fixtures::process::tool("ffmpeg"))
         .args(["-decryption_key", key_hex, "-i"])
         .arg(in_path)
@@ -129,11 +124,9 @@ fn ffmpeg_cannot_decrypt_cbcs() {
             .with_constant_iv_senc(constant_iv_senc);
         let protected = build_protected_fmp4(&mut m, &cfg);
         let in_path = write_temp(&protected, tag);
-        let out_path = std::env::temp_dir().join(format!(
-            "ffmpeg_cbcs_{}_out_{}.mp4",
-            tag,
-            std::process::id()
-        ));
+        let out_path_scratch =
+            test_fixtures::process::scratch_dir(&format!("ffmpeg_cbcs_{}_out", tag));
+        let out_path = out_path_scratch.join("file.mp4");
         let key_hex = to_hex(&KEY);
         let Some((ok, size, has_mdat)) = ffmpeg_try_decrypt(&in_path, &out_path, &key_hex) else {
             let _ = std::fs::remove_file(&in_path);

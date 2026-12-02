@@ -71,8 +71,7 @@ a=control:streamid=0\r\n";
     /// `@path` string as literal SDP text (which would then fail to parse).
     #[tokio::test]
     async fn load_sdp_at_prefix_reads_file() {
-        let dir = std::env::temp_dir().join(format!("multimux-sdp-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_fixtures::process::scratch_dir("multimux-sdp-test");
         let path = dir.join("test.sdp");
         std::fs::write(&path, SDP).unwrap();
         let loaded = load_sdp(&format!("@{}", path.display())).await.unwrap();
@@ -90,8 +89,7 @@ a=control:streamid=0\r\n";
     /// `@/dev/zero` or a FIFO) is refused before any read.
     #[tokio::test]
     async fn load_sdp_refuses_a_non_regular_file() {
-        let dir = std::env::temp_dir().join(format!("multimux-sdp-dir-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_fixtures::process::scratch_dir("multimux-sdp-dir");
         let err = load_sdp(&format!("@{}", dir.display())).await;
         assert!(matches!(err, Err(crate::error::MultimuxError::Sdp(_))));
         let _ = std::fs::remove_dir(&dir);
@@ -101,8 +99,7 @@ a=control:streamid=0\r\n";
     /// read into memory beyond the cap plus one.
     #[tokio::test]
     async fn load_sdp_refuses_a_file_over_the_cap() {
-        let dir = std::env::temp_dir().join(format!("multimux-sdp-big-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = test_fixtures::process::scratch_dir("multimux-sdp-big");
         let path = dir.join("big.sdp");
         std::fs::write(&path, vec![b'v'; MAX_SDP_FILE_BYTES as usize + 1]).unwrap();
         let err = load_sdp(&format!("@{}", path.display())).await;

@@ -25,7 +25,6 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use test_fixtures::process::KillOnDrop;
 
@@ -48,27 +47,17 @@ const LATENCY_MS: u16 = 1_000;
 /// First byte of a synchronisation datagram (a TS packet starts `0x47`).
 const SYNC_MARKER: u8 = 0x00;
 
-static WORK_DIR_SEQ: AtomicU32 = AtomicU32::new(0);
-
-struct WorkDir(PathBuf);
+struct WorkDir(test_fixtures::process::Scratch);
 
 impl WorkDir {
     fn new(name: &str) -> Self {
-        let seq = WORK_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("libsrt_media_{name}_{}_{seq}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("create work dir");
-        Self(dir)
+        Self(test_fixtures::process::scratch_dir(&format!(
+            "libsrt_media_{name}"
+        )))
     }
 
     fn join(&self, file: &str) -> PathBuf {
         self.0.join(file)
-    }
-}
-
-impl Drop for WorkDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

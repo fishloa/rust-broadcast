@@ -7,7 +7,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let demo = demo::run()?;
 
     println!(
-        "SSAI ad-stitch demo — output written to {}\n",
+        "SSAI ad-stitch demo — output written to {} (removed on exit)\n",
         demo.out_dir.display()
     );
 

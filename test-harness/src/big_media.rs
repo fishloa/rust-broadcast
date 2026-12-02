@@ -1845,11 +1845,8 @@ mod big_mp4_tests {
     const SMALL_TARGET: u64 = MIB;
     const SMALL_SAMPLE_COUNT: u32 = 20;
 
-    fn temp_path(tag: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "test-harness-big-mp4-{}-{tag}.mp4",
-            std::process::id()
-        ))
+    fn temp_path(tag: &str) -> test_fixtures::process::Scratch {
+        test_fixtures::process::scratch_dir(&format!("test-harness-big-mp4-{tag}"))
     }
 
     fn drive(bytes: &[u8]) -> Vec<SampleRef> {
@@ -1880,7 +1877,8 @@ mod big_mp4_tests {
     #[test]
     fn the_generated_mp4_reads_in_both_layouts() {
         for moov_first in [true, false] {
-            let path = temp_path(if moov_first { "first" } else { "last" });
+            let scratch = temp_path(if moov_first { "first" } else { "last" });
+            let path = scratch.join("big.mp4");
             let opts = BigMp4Options {
                 target_bytes: SMALL_TARGET,
                 sample_count: SMALL_SAMPLE_COUNT,
@@ -1889,7 +1887,6 @@ mod big_mp4_tests {
             };
             let written = write_big_mp4(&path, &opts);
             let bytes = std::fs::read(&path).expect("read generated file");
-            std::fs::remove_file(&path).expect("remove generated file");
             assert_eq!(written.bytes, bytes.len() as u64);
             assert!(written.moov_bytes > 0);
             let moov = isobmff::box_types::find_box(&bytes, b"moov").expect("moov");

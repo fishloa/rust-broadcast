@@ -29,7 +29,6 @@
 //! and safe to add locally). Run with `--nocapture` to see the skip line or
 //! the pre-fix failure this test is designed to catch.
 
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -50,9 +49,8 @@ use transmux::CodecConfig;
 /// hanging the suite.
 const GUARD: Duration = Duration::from_secs(20);
 
-/// Workspace-convention scratch dir (mirrors `golden_gate.rs`'s own
-/// `scratch_dir` — no `tempfile` dependency needed).
-fn scratch_dir(name: &str) -> PathBuf {
+/// The workspace scratch directory, removed when the test ends.
+fn scratch_dir(name: &str) -> test_fixtures::process::Scratch {
     test_fixtures::process::scratch_dir(&format!("push-rtsp-{name}"))
 }
 

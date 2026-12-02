@@ -72,8 +72,7 @@ struct Source {
 #[test]
 fn big_inputs_remux_under_a_fixed_budget() {
     let target = target_bytes();
-    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = test_fixtures::process::scratch_dir("soak-ts-remux");
     let names = ["soak-remux-a.ts", "soak-remux-b.ts"];
     let fixtures = ["ts/h264-aac.ts", "ts/gulli-opengop.ts"];
     let mut sources = Vec::new();

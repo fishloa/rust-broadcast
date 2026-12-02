@@ -38,15 +38,16 @@ fn run(input: &Path, output: &Path, keep: &str) -> (bool, String) {
     )
 }
 
-fn temp(name: &str) -> (PathBuf, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("ts-fix-keep-pids-{}-{name}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    (dir.join("in.ts"), dir.join("out.ts"))
+fn temp(name: &str) -> (test_fixtures::process::Scratch, PathBuf, PathBuf) {
+    let dir = test_fixtures::process::scratch_dir(&format!("ts-fix-keep-pids-{name}"));
+    let input = dir.join("in.ts");
+    let output = dir.join("out.ts");
+    (dir, input, output)
 }
 
 #[test]
 fn out_of_range_keep_pid_is_rejected_not_silently_ignored() {
-    let (input, output) = temp("reject");
+    let (_scratch, input, output) = temp("reject");
     fs::copy(fixture_path(), &input).unwrap();
     for bad in ["8192", "65535", "256,8192"] {
         let (ok, stderr) = run(&input, &output, bad);
@@ -72,7 +73,7 @@ fn valid_keep_pids_filter_a_real_capture_to_exactly_those_pids() {
         .collect();
     let keep = *present.iter().next().expect("fixture carries non-PAT PIDs");
 
-    let (input, output) = temp("filter");
+    let (_scratch, input, output) = temp("filter");
     fs::copy(fixture_path(), &input).unwrap();
     let (ok, stderr) = run(&input, &output, &keep.to_string());
     assert!(ok, "valid --keep-pids must succeed: {stderr}");
@@ -89,7 +90,7 @@ fn valid_keep_pids_filter_a_real_capture_to_exactly_those_pids() {
 
 #[test]
 fn keep_pids_accepts_hex_and_decimal_for_the_same_pid() {
-    let (input, out_hex) = temp("hex");
+    let (_scratch, input, out_hex) = temp("hex");
     fs::copy(fixture_path(), &input).unwrap();
     let out_dec = out_hex.with_file_name("out-dec.ts");
     let (ok_hex, err_hex) = run(&input, &out_hex, "0x100");

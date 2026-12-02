@@ -3917,7 +3917,7 @@ mod tests {
                   "name": "cam1",
                   "input": { "type": "rtsp", "url": "rtsp://host/s1" },
                   "outputs": [ "llhls", "catchup" ],
-                  "dvr": { "enabled": true, "archive_root": "/tmp/arch",
+                  "dvr": { "enabled": true, "archive_root": "/srv/arch",
                            "retention_periods": 2 }
                 }
             ]
@@ -4758,7 +4758,7 @@ mod tests {
                     "outputs": ["catchup", "llhls"],
                     "dvr": {
                         "enabled": true,
-                        "archive_root": "/tmp/multimux-dvr",
+                        "archive_root": "/srv/multimux-dvr",
                         "retention_periods": 8
                     }
                 }
@@ -6900,14 +6900,8 @@ mod tests {
     }
 
     /// A temporary, existing root for the `admin.allowed_roots` tests.
-    fn allowed_roots_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "multimux-allowed-roots-{}-{tag}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("temp root");
-        dir
+    fn allowed_roots_dir(tag: &str) -> test_fixtures::process::Scratch {
+        test_fixtures::process::scratch_dir(&format!("multimux-allowed-roots-{tag}"))
     }
 
     fn confined_config(root: &std::path::Path, input: &str) -> Config {
@@ -6949,7 +6943,8 @@ mod tests {
         .validate()
         .expect("a path inside the root is accepted");
 
-        let outside = std::env::temp_dir().join("multimux-outside-clip.ts");
+        let outside_dir = test_fixtures::process::scratch_dir("multimux-outside-clip");
+        let outside = outside_dir.join("clip.ts");
         std::fs::write(&outside, b"x").expect("outside file");
         let err = confined_config(
             &root,
@@ -6959,7 +6954,6 @@ mod tests {
         .expect_err("a path outside the root is rejected");
         assert_eq!(field_of(&err), ConfigField::RoutesInputPath, "{err}");
         let _ = std::fs::remove_dir_all(&root);
-        let _ = std::fs::remove_file(&outside);
     }
 
     /// The same confinement covers an `@path` SDP reference and an enabled
@@ -6974,7 +6968,7 @@ mod tests {
         }
 
         let root = allowed_roots_dir("sdp-archive");
-        let outside = std::env::temp_dir();
+        let outside = test_fixtures::process::scratch_dir("multimux-outside-root");
         let err = confined_config(
             &root,
             &format!(
@@ -7008,8 +7002,8 @@ mod tests {
     /// error rather than a silently useless constraint.
     #[test]
     fn admin_allowed_roots_must_exist() {
-        let missing = std::env::temp_dir().join("multimux-no-such-allowed-root");
-        let _ = std::fs::remove_dir_all(&missing);
+        let parent = test_fixtures::process::scratch_dir("multimux-no-such-allowed-root");
+        let missing = parent.join("absent");
         let cfg = confined_config(&missing, r#"{ "type": "rtsp", "url": "rtsp://host/s" }"#);
         let err = cfg.validate().expect_err("a missing root is rejected");
         match err {

@@ -516,12 +516,7 @@ async fn validator_findings(rig: &CaptionedRoute, tag: &str) -> Vec<(i64, String
     use std::fs;
     use std::process::Command;
 
-    let scratch = std::env::temp_dir().join(format!(
-        "closed-captions-validator-{}-{tag}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).expect("scratch");
+    let scratch = test_fixtures::process::scratch_dir(&format!("closed-captions-validator-{tag}"));
 
     let mut uris = BTreeSet::new();
     for name in ["master.m3u8", "media.m3u8", "iframe.m3u8"] {

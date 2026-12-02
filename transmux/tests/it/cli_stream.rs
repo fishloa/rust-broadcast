@@ -114,13 +114,8 @@ fn webm_refuses_ts_outputs_with_a_typed_error() {
 }
 
 /// A scratch directory under the workspace `target/` for one binary run.
-fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../target/cli-stream-tmp")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
+fn scratch(name: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("cli-stream-tmp-{name}"))
 }
 
 fn binary() -> &'static str {

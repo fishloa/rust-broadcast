@@ -5,7 +5,7 @@ use dvr_runtime::fs::{FamilyError, family, family_seq_floors};
 use dvr_runtime::layout::{MAX_ROUTE_NAME_LEN, ProgramArchive};
 use media_plane::ids::SegmentSeq;
 
-use crate::support::{cleanup, temp_dir, write_archive};
+use crate::support::{scratch, write_archive};
 
 #[test]
 fn program_archive_names_round_trip_and_reject_lookalikes() {
@@ -49,17 +49,16 @@ fn program_archive_names_round_trip_and_reject_lookalikes() {
 
 #[test]
 fn an_unsafe_route_name_cannot_name_a_family() {
-    let root = temp_dir("family-unsafe");
+    let root = scratch("family-unsafe");
     for name in ["", "..", "a/b", "a\0b"] {
         let result = family_seq_floors(&root, name, ArchiveContainer::Fmp4, crate::support::CACHE);
         assert!(matches!(result, Err(FamilyError::Name(_))), "{name:?}");
     }
-    cleanup(&root);
 }
 
 #[test]
 fn an_unlistable_archive_root_is_an_error_not_zero_floors() {
-    let root = temp_dir("family-unlistable");
+    let root = scratch("family-unlistable");
     let file = root.join("not-a-directory");
     std::fs::write(&file, b"not a directory").expect("file");
     let result = family_seq_floors(&file, "cam", ArchiveContainer::Fmp4, crate::support::CACHE);
@@ -69,24 +68,22 @@ fn an_unlistable_archive_root_is_an_error_not_zero_floors() {
     );
     let listing = family(&file, "cam");
     assert!(matches!(listing, Err(FamilyError::List { .. })));
-    cleanup(&root);
 }
 
 #[test]
 fn an_unreadable_program_archive_is_an_error_not_a_zero_floor() {
-    let root = temp_dir("family-unreadable");
+    let root = scratch("family-unreadable");
     std::fs::write(root.join("cam"), b"not a directory").expect("file");
     let result = family_seq_floors(&root, "cam", ArchiveContainer::Fmp4, crate::support::CACHE);
     assert!(
         matches!(result, Err(FamilyError::Read { ref archive, .. }) if archive == "cam"),
         "{result:?}"
     );
-    cleanup(&root);
 }
 
 #[test]
 fn a_missing_root_is_an_empty_family_with_an_empty_default() {
-    let root = temp_dir("family-missing");
+    let root = scratch("family-missing");
     let missing = root.join("absent");
     assert_eq!(family(&missing, "cam").expect("family"), Vec::new());
     let floors = family_seq_floors(
@@ -101,12 +98,11 @@ fn a_missing_root_is_an_empty_family_with_an_empty_default() {
         floors.get(&ProgramArchive::Default).map(|f| f.floor),
         Some(None)
     );
-    cleanup(&root);
 }
 
 #[test]
 fn floors_cover_the_default_and_every_program_archive_of_the_route_only() {
-    let root = temp_dir("family-floors");
+    let root = scratch("family-floors");
     write_archive(&root, "cam", ArchiveContainer::Fmp4, 5, 3);
     write_archive(&root, "cam@1538", ArchiveContainer::Fmp4, 10, 2);
     write_archive(&root, "cam@7", ArchiveContainer::Fmp4, 100, 2);
@@ -132,15 +128,13 @@ fn floors_cover_the_default_and_every_program_archive_of_the_route_only() {
             .collect::<Vec<_>>(),
         expected
     );
-    cleanup(&root);
 }
 
 #[test]
 fn a_program_archive_is_found_under_a_case_variant_route_spelling() {
-    let root = temp_dir("family-case");
+    let root = scratch("family-case");
     write_archive(&root, "CAM@5", ArchiveContainer::Fmp4, 3, 1);
     let floors = family_seq_floors(&root, "cam", ArchiveContainer::Fmp4, crate::support::CACHE)
         .expect("floors");
     assert!(floors.contains_key(&ProgramArchive::Program(5)));
-    cleanup(&root);
 }

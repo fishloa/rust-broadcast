@@ -405,10 +405,8 @@ mod tests {
     /// keeps working: each field takes the value the library used to choose.
     #[test]
     fn a_config_file_without_the_recorder_policy_fields_keeps_the_former_values() {
-        let path = std::env::temp_dir().join(format!(
-            "multimux-cli-dvr-defaults-{}.json",
-            std::process::id()
-        ));
+        let path_scratch = test_fixtures::process::scratch_dir("multimux-cli-dvr-defaults");
+        let path = path_scratch.join("file.json");
         std::fs::write(
             &path,
             r#"{

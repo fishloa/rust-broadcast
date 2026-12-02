@@ -140,12 +140,7 @@ fn audio_profiles_config_parses_and_rejects_duplicates() {
 async fn validator_findings(app: &Router, tag: &str) -> Vec<test_fixtures::process::msv::Finding> {
     use std::fs;
 
-    let scratch = std::env::temp_dir().join(format!(
-        "heaac-override-validator-{}-{tag}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).expect("scratch");
+    let scratch = test_fixtures::process::scratch_dir(&format!("heaac-override-validator-{tag}"));
     let mut uris = std::collections::BTreeSet::new();
     for name in ["master.m3u8", "media.m3u8", "iframe.m3u8"] {
         let body = ok(app, name).await;

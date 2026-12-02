@@ -151,7 +151,7 @@ fn ffprobe_reads_the_produced_mp4s_opus_track() {
         eprintln!("SKIPPED: ffprobe not on PATH");
         return;
     }
-    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let dir = test_fixtures::process::scratch_dir("opus-isobmff");
     for fixture in FIXTURES {
         let (_, source) = demux(fixture);
         for (label, bytes) in outputs(&source) {

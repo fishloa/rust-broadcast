@@ -83,7 +83,7 @@ fn fixture_path() -> String {
 /// Run the fixture through `regen_psi` and write the result to a fresh temp
 /// file, returning its path. The file is not cleaned up on panic (left for
 /// post-mortem inspection); it lives under the OS temp dir either way.
-fn run_regen_psi_to_temp_file() -> std::path::PathBuf {
+fn run_regen_psi_to_temp_file() -> test_fixtures::process::ScratchFile {
     let input = std::fs::read(fixture_path()).expect("pat-with-nit.ts fixture must be present");
 
     let mut engine = TsFix::builder()
@@ -101,11 +101,13 @@ fn run_regen_psi_to_temp_file() -> std::path::PathBuf {
     // A per-process counter, not a timestamp: parallel tests read the clock
     // within one tick (macOS reports microseconds) and collided.
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let out_path = std::env::temp_dir().join(format!(
-        "ts-fix-tsduck-oracle-{}-{}.ts",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
+    let out_path = test_fixtures::process::scratch_file(
+        &format!(
+            "ts-fix-tsduck-oracle-{}",
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ),
+        "file.ts",
+    );
     std::fs::write(&out_path, &output).expect("write regen_psi output to temp file");
     out_path
 }

@@ -171,28 +171,20 @@ mod tests {
 
     #[test]
     fn invalid_utf8_is_reported() {
-        let path = std::env::temp_dir().join(alloc::format!(
-            "broadcast-common-bounded-utf8-{}-{}",
-            std::process::id(),
-            line!()
-        ));
+        let scratch = test_fixtures::process::scratch_dir("broadcast-common-bounded-utf8");
+        let path = scratch.join("fixture");
         std::fs::write(&path, [0xFFu8, 0xFE]).expect("write fixture");
         let result = read_file_bounded_string(&path, LIMIT);
-        std::fs::remove_file(&path).expect("remove fixture");
         assert!(matches!(result, Err(BoundedReadError::NotUtf8)));
     }
 
     #[test]
     fn the_file_variant_uses_the_same_cap() {
-        let path = std::env::temp_dir().join(alloc::format!(
-            "broadcast-common-bounded-{}-{}",
-            std::process::id(),
-            line!()
-        ));
+        let scratch = test_fixtures::process::scratch_dir("broadcast-common-bounded");
+        let path = scratch.join("fixture");
         std::fs::write(&path, [0u8; 8]).expect("write fixture");
         let short = read_file_bounded(&path, Limit::new("file", 16));
         let long = read_file_bounded(&path, Limit::new("file", 4));
-        std::fs::remove_file(&path).expect("remove fixture");
         assert_eq!(short.ok().map(|bytes| bytes.len()), Some(8));
         assert!(matches!(
             long,
@@ -205,14 +197,10 @@ mod tests {
 
     #[test]
     fn the_file_string_variant_reads_text() {
-        let path = std::env::temp_dir().join(alloc::format!(
-            "broadcast-common-bounded-text-{}-{}",
-            std::process::id(),
-            line!()
-        ));
+        let scratch = test_fixtures::process::scratch_dir("broadcast-common-bounded-text");
+        let path = scratch.join("fixture");
         std::fs::write(&path, "hello").expect("write fixture");
         let text = read_file_bounded_string(&path, Limit::new("text", 16));
-        std::fs::remove_file(&path).expect("remove fixture");
         assert_eq!(text.ok().as_deref(), Some("hello"));
     }
 }

@@ -24,14 +24,7 @@ use broadcast_core::stage::Instant;
 use dvb_si::mux::{SectionInterval, SiMux};
 use mpeg_ts::ts::TS_PACKET_SIZE;
 
-fn scratch_dir(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../target/tsduck-simux-oracle-tmp")
-        .join(name);
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("create scratch dir");
-    dir
-}
+use test_fixtures::process::scratch_dir;
 
 fn tsduck_available() -> bool {
     Command::new("tsp")

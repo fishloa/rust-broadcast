@@ -42,8 +42,8 @@ fn reading_four_gibibytes_holds_one_block_header() {
     let target = std::env::var_os("RUST_BROADCAST_SOAK_BYTES")
         .and_then(|value| value.to_str().and_then(|text| text.parse::<u64>().ok()))
         .unwrap_or(DEFAULT_BYTES);
-    let dir = env!("CARGO_TARGET_TMPDIR");
-    let path = format!("{dir}/soak-reader.mkv");
+    let scratch = test_fixtures::process::scratch_dir("soak-reader");
+    let path = scratch.join("soak-reader.mkv");
     generate(&path, target);
     ThreadCapped::<BUDGET>::reset_peak();
     let file = File::open(&path).expect("generated file opens");
@@ -80,7 +80,7 @@ fn reading_four_gibibytes_holds_one_block_header() {
     let _ = std::fs::remove_file(&path);
 }
 
-fn generate(path: &str, target: u64) {
+fn generate(path: &std::path::Path, target: u64) {
     let info = info_element(&InfoSpec::new(1_000_000, 0.0)).expect("info");
     let specs = [TrackSpec {
         track_number: 1,

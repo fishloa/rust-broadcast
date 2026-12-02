@@ -22,7 +22,6 @@
 //! on Linux/CI.
 #![cfg(feature = "test-seams")]
 
-use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -140,14 +139,8 @@ impl Served {
     }
 }
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "multimux-smooth-oracle-{tag}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+fn fresh_scratch(tag: &str) -> test_fixtures::process::Scratch {
+    test_fixtures::process::scratch_dir(&format!("multimux-smooth-oracle-{tag}"))
 }
 
 /// Fetch the first fragment for each advertised StreamIndex, returning
@@ -259,7 +252,7 @@ async fn each_stream_index_serves_its_own_track_fragment() {
         audio.2.len()
     );
 
-    let dir = temp_dir("mp4box");
+    let dir = fresh_scratch("mp4box");
     let video_tkids = mp4box_track_ids(&dir, "video", &video.2);
     let audio_tkids = mp4box_track_ids(&dir, "audio", &audio.2);
     let _ = std::fs::remove_dir_all(&dir);

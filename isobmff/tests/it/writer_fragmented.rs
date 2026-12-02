@@ -287,8 +287,8 @@ fn gopro_five_tracks_write_and_read_back() {
         eprintln!("ffprobe not on PATH: SKIPPED the five-stream check");
         return;
     }
-    let temp =
-        std::env::temp_dir().join(format!("isobmff-writer-gopro-{}.mp4", std::process::id()));
+    let temp_scratch = test_fixtures::process::scratch_dir("isobmff-writer-gopro");
+    let temp = temp_scratch.join("file.mp4");
     std::fs::write(&temp, &out).expect("write the temporary output");
     let output = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
         .args([

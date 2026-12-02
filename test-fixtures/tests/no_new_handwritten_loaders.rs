@@ -113,7 +113,7 @@ fn no_new_handwritten_fixture_loaders() {
 /// Absolute paths that only resolve on the machine that wrote them: a test
 /// carrying one passes there and, everywhere else, skips (or fails), and in a
 /// worktree it silently reads another checkout's data. Fixtures resolve
-/// through `test_fixtures`; scratch files go under `std::env::temp_dir()`.
+/// through `test_fixtures`; scratch files come from `test_fixtures::process::scratch_dir`.
 #[test]
 fn no_developer_machine_paths() {
     const NEEDLES: &[&str] = &["\"/Volumes/", "\"/Users/", "\"C:/Users/"];
@@ -140,7 +140,7 @@ fn no_developer_machine_paths() {
     assert!(
         bad.is_empty(),
         "test file(s) hard-code a developer-machine absolute path - load fixtures through \
-         test_fixtures and write scratch files under std::env::temp_dir(): {bad:?}"
+         test_fixtures and write scratch files through test_fixtures::process::scratch_dir: {bad:?}"
     );
 }
 

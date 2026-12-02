@@ -14,7 +14,7 @@ use multimux::dvr::DvrConfig;
 use multimux::output::OutputKind;
 use multimux::registry::SchemeRegistry;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::pipeline::{CodecConfig, Sample};
@@ -444,7 +444,12 @@ async fn never_keeps_the_strict_behaviour_but_reports_it() {
     let _ = std::fs::remove_file(&path);
 }
 
-fn looped_ts(rel: &str, tag: &str, skip: usize, reps: usize) -> PathBuf {
+fn looped_ts(
+    rel: &str,
+    tag: &str,
+    skip: usize,
+    reps: usize,
+) -> test_fixtures::process::ScratchFile {
     let bytes = std::fs::read(test_fixtures::path(rel)).expect("fixture");
     let ir: Media = test_harness::collect::media_from_ts(&bytes).expect("demux fixture");
     let track = ir
@@ -475,10 +480,8 @@ fn looped_ts(rel: &str, tag: &str, skip: usize, reps: usize) -> PathBuf {
     }
     let media = Media::new(vec![Track::new(track.spec, stream)], MOVIE_TIMESCALE);
     let ts = mux_ts(&media);
-    let path = std::env::temp_dir().join(format!(
-        "multimux-idr-fallback-{tag}-{}.ts",
-        std::process::id()
-    ));
+    let path =
+        test_fixtures::process::scratch_file(&format!("multimux-idr-fallback-{tag}"), "file.ts");
     std::fs::write(&path, ts).expect("write");
     path
 }

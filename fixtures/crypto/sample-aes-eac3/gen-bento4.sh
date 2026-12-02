@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 KEYIV=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f   # fps mode = key||IV, deterministic
 IV=101112131415161718191a1b1c1d1e1f
-OUT=bento4; rm -rf $OUT; mkdir -p $OUT/ts $OUT/packed; T=$(mktemp -d)
+OUT=bento4; rm -rf $OUT; mkdir -p $OUT/ts $OUT/packed; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 ffmpeg -v error -y -f eac3 -i clear.ec3 -c copy $T/in.mp4
 xxd -r -p <<< ${KEYIV:0:32} > $OUT/key.bin
 {
@@ -29,4 +29,3 @@ done
 ffmpeg -v error -y -allowed_extensions ALL -i $OUT/ts/stream.m3u8 -f framemd5 $OUT/ts/bento4-decoded.framemd5 2>/dev/null || true
 python3 cmp_pcm_frames.py clear.framemd5 $OUT/ts/bento4-decoded.framemd5 9
 } 2>&1 | tee $OUT/proof.log
-rm -rf $T

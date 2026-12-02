@@ -1090,11 +1090,11 @@ async fn reload_leaves_unchanged_route_running_restarts_changed_route() {
     let (media_addr, media_listener) = bind_tcp();
     let (admin_addr, admin_listener) = bind_tcp();
 
-    let config_path = std::env::temp_dir().join(format!(
-        "multimux-admin-api-test-reload-{}-{}.json",
-        std::process::id(),
+    let config_path_scratch = test_fixtures::process::scratch_dir(&format!(
+        "multimux-admin-api-test-reload-{}",
         admin_addr.port()
     ));
+    let config_path = config_path_scratch.join("file.json");
     let initial = admin_config(
         media_addr,
         admin_addr,
@@ -1250,11 +1250,11 @@ async fn reload_leaves_unchanged_route_running_restarts_changed_route() {
 async fn a_failed_reload_restarts_the_routes_it_stopped() {
     let (media_addr, media_listener) = bind_tcp();
     let (admin_addr, admin_listener) = bind_tcp();
-    let config_path = std::env::temp_dir().join(format!(
-        "multimux-admin-api-test-failed-reload-{}-{}.json",
-        std::process::id(),
+    let config_path_scratch = test_fixtures::process::scratch_dir(&format!(
+        "multimux-admin-api-test-failed-reload-{}",
         admin_addr.port()
     ));
+    let config_path = config_path_scratch.join("file.json");
     let initial = admin_config(
         media_addr,
         admin_addr,
@@ -1380,11 +1380,11 @@ fn republishing_the_same_trunk_is_not_a_rival_publisher() {
 async fn a_reload_of_a_changed_route_never_answers_a_viewer_with_an_error() {
     let (media_addr, media_listener) = bind_tcp();
     let (admin_addr, admin_listener) = bind_tcp();
-    let config_path = std::env::temp_dir().join(format!(
-        "multimux-admin-api-test-gapless-{}-{}.json",
-        std::process::id(),
+    let config_path_scratch = test_fixtures::process::scratch_dir(&format!(
+        "multimux-admin-api-test-gapless-{}",
         admin_addr.port()
     ));
+    let config_path = config_path_scratch.join("file.json");
     let with_version = |version: u32| {
         let mut route = instant_route("live");
         route.input = InputSpec::Custom {
@@ -1540,11 +1540,11 @@ async fn a_reload_of_a_changed_route_never_answers_a_viewer_with_an_error() {
 async fn removing_a_route_answers_a_parked_blocking_reload_with_404() {
     let (media_addr, media_listener) = bind_tcp();
     let (admin_addr, admin_listener) = bind_tcp();
-    let config_path = std::env::temp_dir().join(format!(
-        "multimux-admin-api-test-remove-parked-{}-{}.json",
-        std::process::id(),
+    let config_path_scratch = test_fixtures::process::scratch_dir(&format!(
+        "multimux-admin-api-test-remove-parked-{}",
         admin_addr.port()
     ));
+    let config_path = config_path_scratch.join("file.json");
     let mut route = instant_route("live");
     route.input = InputSpec::Custom {
         type_tag: TAG_TICKER.to_string(),
@@ -1624,11 +1624,11 @@ async fn removing_a_route_answers_a_parked_blocking_reload_with_404() {
 async fn a_changed_routes_replacement_continues_numbering_with_a_discontinuity() {
     let (media_addr, media_listener) = bind_tcp();
     let (admin_addr, admin_listener) = bind_tcp();
-    let config_path = std::env::temp_dir().join(format!(
-        "multimux-admin-api-test-continue-{}-{}.json",
-        std::process::id(),
+    let config_path_scratch = test_fixtures::process::scratch_dir(&format!(
+        "multimux-admin-api-test-continue-{}",
         admin_addr.port()
     ));
+    let config_path = config_path_scratch.join("file.json");
     let with_version = |version: u32| {
         let mut route = instant_route("live");
         route.outputs = vec![OutputKind::LlHls, OutputKind::Dash];
@@ -1929,11 +1929,11 @@ async fn observe_reload(who: &'static str, first_tag: &str, second_tag: &str) ->
         };
         initial_as_json(&admin_config(media_addr, admin_addr, vec![route]))
     };
-    let config_path = std::env::temp_dir().join(format!(
-        "multimux-admin-api-test-{who}-{}-{}.json",
-        std::process::id(),
+    let config_path_scratch = test_fixtures::process::scratch_dir(&format!(
+        "multimux-admin-api-test-{who}-{}",
         admin_addr.port()
     ));
+    let config_path = config_path_scratch.join("file.json");
     std::fs::write(
         &config_path,
         serde_json::to_string_pretty(&config(first_tag, 1)).expect("serialize"),
@@ -2907,11 +2907,11 @@ async fn a_failed_reload_rolls_back_and_leaves_no_bound_port() {
     let mut prebound = multimux::config::PreboundBinds::default();
     prebound.with_tcp(whep_addr.to_string(), whep_listener);
 
-    let config_path = std::env::temp_dir().join(format!(
-        "multimux-admin-api-test-reload-rollback-{}-{}.json",
-        std::process::id(),
+    let config_path_scratch = test_fixtures::process::scratch_dir(&format!(
+        "multimux-admin-api-test-reload-rollback-{}",
         admin_addr.port()
     ));
+    let config_path = config_path_scratch.join("file.json");
     let initial = admin_config(media_addr, admin_addr, vec![instant_route("wide")]);
     std::fs::write(
         &config_path,
@@ -3035,11 +3035,11 @@ async fn reloading_a_route_drains_the_displaced_runtime() {
     prebound.with_tcp(old_whep.to_string(), old_listener);
     prebound.with_tcp(new_whep.to_string(), new_listener);
 
-    let config_path = std::env::temp_dir().join(format!(
-        "multimux-admin-api-test-reload-restart-{}-{}.json",
-        std::process::id(),
+    let config_path_scratch = test_fixtures::process::scratch_dir(&format!(
+        "multimux-admin-api-test-reload-restart-{}",
         admin_addr.port()
     ));
+    let config_path = config_path_scratch.join("file.json");
     let mut cfg = initial_as_json(&admin_config(
         media_addr,
         admin_addr,

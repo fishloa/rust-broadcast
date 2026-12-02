@@ -482,10 +482,7 @@ mod tests {
         app: &axum::Router,
         tag: &str,
     ) -> Vec<test_fixtures::process::msv::Finding> {
-        let scratch =
-            std::env::temp_dir().join(format!("llhls-reconnect-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&scratch);
-        std::fs::create_dir_all(&scratch).expect("scratch");
+        let scratch = test_fixtures::process::scratch_dir(&format!("llhls-reconnect-{tag}"));
         let text = playlist_text(app).await;
         std::fs::write(scratch.join("media.m3u8"), &text).expect("playlist");
         for line in text.lines() {
