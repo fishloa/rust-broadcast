@@ -550,14 +550,15 @@ async fn a_caller_far_into_its_own_clock_is_delivered_promptly() {
 
 /// §4.3.1.2: the TSBPD latency a connection runs with is the greater of the
 /// two parties' requests, on *both* roles. A payload sent over a link where
-/// the far side asked for one second must not be delivered before roughly one
-/// second has passed (an adapter that used only its own, shorter, latency would
-/// deliver it after ~120 ms). Only a lower bound is asserted, so the test
-/// cannot be made flaky by a slow machine.
+/// the far side asked for two seconds must not be delivered before half of that
+/// has passed (an adapter that used only its own, shorter, latency would
+/// deliver it after ~120 ms). The receiver anchors its time base on when the
+/// closing handshake arrived, so a stalled host shortens the delay by however
+/// long that datagram sat unread; the lower bound allows a full second of that.
 #[tokio::test]
 async fn the_negotiated_latency_is_the_greater_of_both_sides() {
-    const LONG_MS: u16 = 1_000;
-    const AT_LEAST: Duration = Duration::from_millis(900);
+    const LONG_MS: u16 = 2_000;
+    const AT_LEAST: Duration = Duration::from_millis(1_000);
     let short = crate::handshake_config(); // 120 ms
     let long = crate::handshake_config().with_latency(Duration::from_millis(u64::from(LONG_MS)));
 
