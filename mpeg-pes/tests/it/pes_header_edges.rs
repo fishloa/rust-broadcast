@@ -134,6 +134,9 @@ fn an_additional_copy_info_flag_with_an_empty_optional_region_is_rejected() {
 fn the_scrambling_control_label_and_display_agree() {
     assert_eq!(ScramblingControl::NotScrambled.name(), "not_scrambled");
     assert_eq!(ScramblingControl::NotScrambled.to_string(), "not_scrambled");
-    assert_eq!(ScramblingControl::Reserved(2).name(), "reserved");
-    assert_eq!(ScramblingControl::Reserved(2).to_string(), "reserved(0x02)");
+    assert_eq!(ScramblingControl::from_bits(2).name(), "reserved");
+    assert_eq!(
+        ScramblingControl::from_bits(2).to_string(),
+        "reserved(0x02)"
+    );
 }

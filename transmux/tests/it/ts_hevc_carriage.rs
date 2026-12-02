@@ -326,6 +326,7 @@ fn dummy_ac3_config() -> Ac3SpecificBox {
         lfeon: false,
         bit_rate_code: 0,
         reserved: Default::default(),
+        trailing: Vec::new(),
     }
 }
 

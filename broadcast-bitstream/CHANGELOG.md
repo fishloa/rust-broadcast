@@ -13,6 +13,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Breaking
 
+- `Ac3SyncframeInfo::into_dac3` and `DtsCoreFrameInfo::into_ddts` build the boxes with the new `isobmff` fields left empty (#4630).
+- `AudioObjectType::Reserved`, `SamplingFrequencyIndex::Reserved` and `ChannelConfiguration::Reserved` carry a `broadcast_core::reserved::FieldValue` (5, 4 and 4 bits) instead of a `u8`: an out-of-range value is refused when the arm is built and `raw` no longer masks one into a different value. Build the arm with `From<u8>` (#4632).
+
 - `AccessUnitSplitter::new(codec, max_open_nal_bytes)` takes the bound a still-open NAL or assembled access unit may reach; the unlimited `new(codec)` is gone and `with_max_open_nal_bytes` is deleted (it is `new`).
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `annexb::normalise_nal_length_size` returns `Cow<'_, [u8]>`: a 4-byte-length access unit is borrowed after its framing is validated, not copied (#4352).

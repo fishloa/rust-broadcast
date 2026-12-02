@@ -405,6 +405,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "isobmff_codec_config_bodies"
+path = "fuzz_targets/isobmff_codec_config_bodies.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "isobmff_sample_entries"
 path = "fuzz_targets/isobmff_sample_entries.rs"
 test = false

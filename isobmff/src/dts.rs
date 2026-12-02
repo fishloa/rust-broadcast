@@ -6,7 +6,9 @@
 
 use crate::box_types::BOX_TYPE_SIZE;
 use crate::error::{Error, Result};
+use alloc::vec::Vec;
 use broadcast_core::len::{fit_mask, need_in, need_out};
+use broadcast_core::reserved::ReservedZero;
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -54,6 +56,8 @@ const DDTS_MULTI_ASSET_FLAG_MASK: u8 = 0x80;
 const DDTS_LBR_DURATION_MOD_MASK: u8 = 0x40;
 /// Mask of `ReservedBoxPresent` in the `ddts` flags byte.
 const DDTS_RESERVED_BOX_PRESENT_MASK: u8 = 0x20;
+/// Width of the reserved run at the end of the flags byte.
+const DDTS_RESERVED_BITS: u32 = 5;
 /// FourCC of the DTS config box.
 pub const DDTS_FOURCC: [u8; 4] = *b"ddts";
 
@@ -128,6 +132,12 @@ pub struct DtsSpecificBox {
     pub lbr_duration_mod: bool,
     /// `[5]` Reserved box present: 0 = no reserved box, 1 = reserved box present.
     pub reserved_box_present: bool,
+    /// `[4:0]` Reserved bits of the flags byte, carried as read.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub reserved: ReservedZero<DDTS_RESERVED_BITS>,
+    /// Bytes after the `ddts` body the layout defines, kept so a rewrite is byte-identical.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub trailing: Vec<u8>,
 }
 
 impl DtsSpecificBox {
@@ -206,7 +216,7 @@ impl DtsSpecificBox {
     /// Encode the trailing flags byte.
     ///
     /// Bit layout: `[7]` `multi_asset_flag`, `[6]` `lbr_duration_mod`,
-    /// `[5]` `reserved_box_present`, `[4:0]` Reserved (always 0).
+    /// `[5]` `reserved_box_present`, `[4:0]` Reserved (carried as read; 0 when built).
     fn encode_flags_byte(&self) -> u8 {
         let mut b: u8 = 0;
         if self.multi_asset_flag {
@@ -218,7 +228,7 @@ impl DtsSpecificBox {
         if self.reserved_box_present {
             b |= DDTS_RESERVED_BOX_PRESENT_MASK;
         }
-        b
+        b | self.reserved.get() as u8
     }
 }
 
@@ -264,6 +274,8 @@ impl<'a> Parse<'a> for DtsSpecificBox {
             multi_asset_flag,
             lbr_duration_mod,
             reserved_box_present,
+            reserved: ReservedZero::from_bits(u64::from(flags_byte)),
+            trailing: bytes[DDTS_BODY_LEN..].to_vec(),
         })
     }
 }
@@ -272,11 +284,11 @@ impl Serialize for DtsSpecificBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        DDTS_BODY_LEN
+        DDTS_BODY_LEN + self.trailing.len()
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let need = DDTS_BODY_LEN;
+        let need = self.serialized_len();
         need_out(buf, need, "DtsSpecificBox")?;
         buf[DDTS_SAMPLING_FREQUENCY_OFFSET..DDTS_MAX_BITRATE_OFFSET]
             .copy_from_slice(&self.dts_sampling_frequency.to_be_bytes());
@@ -290,6 +302,7 @@ impl Serialize for DtsSpecificBox {
         buf[DDTS_CHANNEL_LAYOUT_OFFSET..DDTS_FLAGS_OFFSET]
             .copy_from_slice(&self.channel_layout.to_be_bytes());
         buf[DDTS_FLAGS_OFFSET] = self.encode_flags_byte();
+        buf[DDTS_BODY_LEN..need].copy_from_slice(&self.trailing);
         Ok(need)
     }
 }

@@ -84,6 +84,8 @@ pub struct Vp9ConfigurationBox {
     pub matrix_coefficients: u8,
     /// `codecInitializationData` (MUST be empty for VP8/VP9).
     pub codec_initialization_data: Vec<u8>,
+    /// Bytes after the record the layout defines, kept so a rewrite is byte-identical.
+    pub trailing: Vec<u8>,
 }
 
 impl Vp9ConfigurationBox {
@@ -163,6 +165,7 @@ impl<'a> Parse<'a> for Vp9ConfigurationBox {
             transfer_characteristics,
             matrix_coefficients,
             codec_initialization_data,
+            trailing: bytes[init_end..].to_vec(),
         })
     }
 }
@@ -170,7 +173,10 @@ impl<'a> Parse<'a> for Vp9ConfigurationBox {
 impl Serialize for Vp9ConfigurationBox {
     type Error = Error;
     fn serialized_len(&self) -> usize {
-        FULLBOX_EXTRA_SIZE + VPCC_RECORD_FIXED + self.codec_initialization_data.len()
+        FULLBOX_EXTRA_SIZE
+            + VPCC_RECORD_FIXED
+            + self.codec_initialization_data.len()
+            + self.trailing.len()
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         // Only version 1 can be written; emitting any other version with this
@@ -219,6 +225,8 @@ impl Serialize for Vp9ConfigurationBox {
             .copy_from_slice(&size.to_be_bytes());
         r[VPCC_RECORD_FIXED..VPCC_RECORD_FIXED + self.codec_initialization_data.len()]
             .copy_from_slice(&self.codec_initialization_data);
+        let defined_len = need - self.trailing.len();
+        buf[defined_len..need].copy_from_slice(&self.trailing);
         Ok(need)
     }
 }
@@ -242,6 +250,7 @@ mod tests {
             transfer_characteristics: 2,
             matrix_coefficients: 2,
             codec_initialization_data,
+            trailing: Vec::new(),
         }
     }
 

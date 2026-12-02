@@ -89,7 +89,7 @@ fn avc1_entry() -> isobmff::sample_entries::AVCSampleEntry {
     let file = test_fixtures::read(AVC_FILE);
     let stsd = SampleDescriptionBox::parse(find_box(&file, b"stsd")).expect("stsd");
     match stsd.entries.into_iter().next() {
-        Some(SampleEntryVariant::Avc1(e)) => e,
+        Some(SampleEntryVariant::Avc1(e)) => *e,
         other => panic!("first stsd entry is not AVC: {other:?}"),
     }
 }
@@ -100,7 +100,11 @@ fn an_avcp_entry_is_typed_and_round_trips_through_stsd() {
     entry.codec_type = AVCP_SAMPLE_ENTRY;
     entry.config.config.sps.clear();
     entry.config.config.pps.clear();
-    let stsd = SampleDescriptionBox::new(0, 0, vec![SampleEntryVariant::Avc1(entry.clone())]);
+    let stsd = SampleDescriptionBox::new(
+        0,
+        0,
+        vec![SampleEntryVariant::Avc1(Box::new(entry.clone()))],
+    );
     let bytes = stsd.try_to_bytes().unwrap();
 
     let parsed = SampleDescriptionBox::parse(&bytes).unwrap();

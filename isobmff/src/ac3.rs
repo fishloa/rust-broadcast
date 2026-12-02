@@ -93,7 +93,7 @@ fn put_bits(w: &mut BitWriter<'_>, n: usize, value: u64, what: &'static str) -> 
 ///
 /// Wire format (3 bytes after box header):
 /// `fscod(2) | bsid(5) | bsmod(3) | acmod(3) | lfeon(1) | bit_rate_code(5) | reserved(5)`
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Ac3SpecificBox {
     pub fscod: u8,
@@ -105,6 +105,9 @@ pub struct Ac3SpecificBox {
     /// The 5 reserved bits at the end of the body, carried as read.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub reserved: ReservedZero<DAC3_RESERVED_WIDTH>,
+    /// Bytes after the 3-byte body, kept so a rewrite is byte-identical.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub trailing: Vec<u8>,
 }
 
 impl Ac3SpecificBox {
@@ -162,6 +165,7 @@ impl<'a> Parse<'a> for Ac3SpecificBox {
             lfeon,
             bit_rate_code,
             reserved: ReservedZero::from_bits(reserved),
+            trailing: bytes[DAC3_BODY_LEN..].to_vec(),
         })
     }
 }
@@ -169,10 +173,11 @@ impl<'a> Parse<'a> for Ac3SpecificBox {
 impl Serialize for Ac3SpecificBox {
     type Error = Error;
     fn serialized_len(&self) -> usize {
-        DAC3_BODY_LEN
+        DAC3_BODY_LEN + self.trailing.len()
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        need_out(buf, DAC3_BODY_LEN, "Ac3SpecificBox")?;
+        let need = self.serialized_len();
+        need_out(buf, need, "Ac3SpecificBox")?;
         let mut w = BitWriter::new(buf);
         put_bits(&mut w, FSCOD_BITS, self.fscod as u64, "dac3 fscod")?;
         put_bits(&mut w, BSID_BITS, self.bsid as u64, "dac3 bsid")?;
@@ -191,7 +196,8 @@ impl Serialize for Ac3SpecificBox {
             self.reserved.get(),
             "dac3 reserved",
         )?;
-        Ok(DAC3_BODY_LEN)
+        buf[DAC3_BODY_LEN..need].copy_from_slice(&self.trailing);
+        Ok(need)
     }
 }
 
@@ -502,6 +508,7 @@ mod tests {
             lfeon: true,
             bit_rate_code: 10,
             reserved: ReservedZero::default(),
+            trailing: Vec::new(),
         }
     }
 
