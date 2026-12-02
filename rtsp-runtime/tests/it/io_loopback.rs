@@ -202,38 +202,14 @@ async fn digest_auth_over_loopback() {
 #[cfg(feature = "tls")]
 #[tokio::test]
 async fn tls_full_session_over_loopback() {
-    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+    use rtsp_runtime::tls::{TlsClientConfig, TlsIdentity, TlsRoots, TlsServerConfig};
 
     // Committed self-signed localhost cert (DER) — not secret; a test fixture.
     let cert_der = test_fixtures::read("tls/localhost-cert.der");
     let key_der = test_fixtures::read("tls/localhost-key.der");
 
-    let server_config = {
-        let certs = vec![CertificateDer::from(cert_der.clone())];
-        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_der));
-        rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .expect("ring provider supports the safe default protocol versions")
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .expect("server config")
-    };
-
-    let client_config = {
-        let mut roots = rustls::RootCertStore::empty();
-        roots
-            .add(CertificateDer::from(cert_der))
-            .expect("add self-signed root");
-        rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .expect("ring provider supports the safe default protocol versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth()
-    };
+    let server_config = TlsServerConfig::new(TlsIdentity::new(vec![cert_der.clone()], key_der));
+    let client_config = TlsClientConfig::new(TlsRoots::Certificates(vec![cert_der]));
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -241,7 +217,7 @@ async fn tls_full_session_over_loopback() {
     let server = tokio::spawn(async move {
         let (tcp, _) = listener.accept().await.unwrap();
         let mut srv =
-            AsyncRtspServer::accept_tls(tcp, server_config, crate::support::server_config())
+            AsyncRtspServer::accept_tls(tcp, &server_config, crate::support::server_config())
                 .await
                 .expect("TLS handshake (server)");
         let mut states = Vec::new();
@@ -255,7 +231,7 @@ async fn tls_full_session_over_loopback() {
     let mut client = AsyncRtspClient::connect_tls(
         addr,
         "localhost",
-        client_config,
+        &client_config,
         crate::support::io_config(),
     )
     .await

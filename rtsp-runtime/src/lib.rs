@@ -29,6 +29,8 @@ pub mod state;
 mod status;
 #[cfg(test)]
 mod test_support;
+#[cfg(feature = "tls")]
+pub mod tls;
 pub mod transport;
 
 pub use client::{ClientEvent, ClientSession, HandleOutcome, RtpInfoEntry};
