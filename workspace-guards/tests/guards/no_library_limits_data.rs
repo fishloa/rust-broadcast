@@ -511,11 +511,6 @@ pub const TABLE: &[Crate] = &[
                 DEBT,
             ),
             (
-                "src/dts_derive.rs",
-                "pub(crate) const MAX_REORDER_DEPTH: usize = 16;",
-                DEBT,
-            ),
-            (
                 "src/ts_demux.rs",
                 "const MAX_SEEN_PARAMETER_SETS: usize = 64;",
                 DEBT,
