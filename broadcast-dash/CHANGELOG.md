@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Grounded on the published ISO/IEC 23009-1:2026 (sixth edition) text instead of the schema files alone. `TimelineEntry::d` is `Option<u64>` (an `S` names `@d`, or a duration pattern with `@p`, or `@ssp`), and `TimelineEntry` gains `p`, `p_e` and `ssp`; `SegmentTimeline` gains `patterns` (`Pattern`, `PatternRun`); `MultiInfo` gains `k`, `end_sub_number` and `tolerance`; `Mpd::locations` is `Vec<Location>` (the `@serviceLocation` label is kept). The parser no longer rejects an `S` without `@d` that names a pattern.
+- `Preselection::unsupported` is no longer set for `SegmentSequenceProperties`.
+
 - `Limits::xml_limits` builds the `XmlLimits` as a literal (no `XmlLimits::default`) (#4489).
 - `Mpd::parse` takes the caller's `&limits::Limits`; the limit-less `parse` and `parse_with` are gone, and `Limits` has no `Default`, is `Copy`, is no longer `#[non_exhaustive]` and the `MAX_*` constants of the `limits` module are deleted (#4489).
 - `From<ByteSpan> for ByteRange` and `TryFrom<ByteRange> for ByteSpan` are deleted: they moved to `broadcast_net::span_conv` (feature `dash`), so this crate no longer names `ByteSpan` (#4403).
@@ -17,9 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 - `Mpd` implements `broadcast_core::ParseWith` (`Limits = limits::Limits`): `Mpd::parse_with(bytes, &limits)` replaces `Mpd::parse(bytes, &limits)`.
 
+### Added
+
+- Read and written back: `Period@minBufferTime`, `SegmentSequenceProperties` (on a Preselection, AdaptationSet and Representation), `SegmentTimeline` `Pattern` with `S@p`/`S@pE`/`S@ssp`, `@k`, `@tolerance` and `@endSubNumber` on a SegmentTemplate or SegmentList, `RequestParam` on the MPD, Period, AdaptationSet and Representation (it was kept on `EventStream` only), `Location@serviceLocation`, and `BaseURL@byteRange`/`@rangeAccess`. These were dropped, or refused, before.
+
 ### Changed
 
-- The model documents that the sixth-edition additions are read from the published schema files, with the publisher's preview confirming them by name (#4548).
+- The model, parser and citations follow the published ISO/IEC 23009-1:2026 text (`private/specs-verified/dash/23009-1-2026/`); Table numbers cited are the sixth edition's.
 
 ## [0.3.0] - 2026-11-22
 ### Breaking

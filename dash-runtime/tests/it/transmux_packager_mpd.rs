@@ -141,7 +141,7 @@ fn timeline_addressing_round_trip() {
             .expect("SegmentTimeline present")
             .entries
             .iter()
-            .map(|e| (e.d, e.r))
+            .map(|e| (e.d.expect("S@d"), e.r))
             .collect();
         assert_eq!(
             runs,

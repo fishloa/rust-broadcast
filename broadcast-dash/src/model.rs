@@ -5,12 +5,9 @@
 //! the core does not act on (`EventStream`, `Preselection`, ...) are still
 //! modelled so [`Mpd::to_xml`] writes back what [`Mpd::parse_with`](broadcast_core::ParseWith::parse_with) read.
 //!
-//! The base text is the fifth edition (ISO/IEC 23009-1:2022). The sixth edition (2026-07) is a published
-//! standard whose text is not held: its additions (list MPDs, segment-sequence properties, segment duration
-//! patterns, content steering) are modelled from the schema files published with it
-//! (`private/specs/iso_iec_23009-1_dash_2026_ed6_schema/`), and the publisher's preview
-//! (`private/specs/publisher-previews/iso_iec_23009-1_2026_ed6_preview.pdf`) confirms those additions by name. The
-//! semantics of an element the schema alone describes are not interpreted.
+//! Grounded on ISO/IEC 23009-1:2026 (sixth edition, published 2026-07-14):
+//! `private/specs-verified/dash/23009-1-2026/`. The fifth-edition transcription
+//! stays beside it in `private/specs-verified/dash/23009-1/`.
 
 use std::time::Duration;
 
@@ -29,7 +26,7 @@ pub enum PresentationType {
     Static,
     /// `dynamic`: segments become available over wall-clock time.
     Dynamic,
-    /// `list` (ISO/IEC 23009-1 ed.6): the presentation is an ordered list of
+    /// `list` (ISO/IEC 23009-1:2026 5.3.1.4): the presentation is an ordered list of
     /// Periods, each naming an imported MPD.
     List,
 }
@@ -134,7 +131,7 @@ impl ByteRange {
     }
 }
 
-/// `URLType` (Table 18): an `Initialization`/`RepresentationIndex` address.
+/// `URLType` (Table 20): an `Initialization`/`RepresentationIndex` address.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct UrlType {
@@ -144,7 +141,7 @@ pub struct UrlType {
     pub range: Option<ByteRange>,
 }
 
-/// A `BaseURL` (Table 30) with the DVB extension attributes.
+/// A `BaseURL` (Table 35) with the DVB extension attributes.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct BaseUrl {
@@ -162,6 +159,10 @@ pub struct BaseUrl {
     pub availability_time_complete: Option<bool>,
     /// `@timeShiftBufferDepth`.
     pub time_shift_buffer_depth: Option<Duration>,
+    /// `@byteRange` (5.6.2, Annex E.2): the byte-range construction rule, kept as written.
+    pub byte_range: Option<String>,
+    /// `@rangeAccess` (5.6.2); the schema default is false.
+    pub range_access: Option<bool>,
 }
 
 /// A generic descriptor (5.8.2): `Role`, `Accessibility`,
@@ -266,7 +267,7 @@ pub struct CommonAttributes {
     pub coding_dependency: Option<bool>,
 }
 
-/// `SegmentBase` / the Segment Base Information fields (Table 16).
+/// `SegmentBase` / the Segment Base Information fields (Table 18).
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct BaseInfo {
@@ -308,11 +309,11 @@ impl BaseInfo {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct SegmentBase {
-    /// The Table 16 fields.
+    /// The Table 18 fields.
     pub info: BaseInfo,
 }
 
-/// One `S` of a `SegmentTimeline` (Table 22).
+/// One `S` of a `SegmentTimeline` (Table 24).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TimelineEntry {
@@ -320,24 +321,83 @@ pub struct TimelineEntry {
     pub t: Option<u64>,
     /// `@n`.
     pub n: Option<u64>,
-    /// `@d`.
-    pub d: u64,
+    /// `@d`; absent when the entry names a duration pattern (`@p`) or a
+    /// segment-sequence pattern (`@ssp`).
+    pub d: Option<u64>,
     /// `@r` (negative: until the next `S@t` or the Period end).
     pub r: i64,
     /// `@k`.
     pub k: Option<u64>,
+    /// `@p`: the `Pattern@id` giving this entry's durations (5.3.9.6.5).
+    pub p: Option<u64>,
+    /// `@pE`, the zero-based pattern entry point (default 0).
+    pub p_e: Option<u64>,
+    /// `@ssp`: the `Pattern@id` defining a Segment Sequence (5.3.9.7).
+    pub ssp: Option<u64>,
 }
 
 impl TimelineEntry {
-    /// An entry with only `d` set (`t`, `n`, `k` absent, `r` 0).
+    /// An entry with only `d` set (`t`, `n`, `k`, `p`, `pE`, `ssp` absent, `r` 0).
     #[must_use]
     pub fn new(d: u64) -> Self {
         Self {
             t: None,
             n: None,
-            d,
+            d: Some(d),
             r: 0,
             k: None,
+            p: None,
+            p_e: None,
+            ssp: None,
+        }
+    }
+}
+
+/// One `P` of a [`Pattern`] (`RunLengthType`, 5.3.9.6.5.2 Table 25).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct PatternRun {
+    /// `@d`.
+    pub d: Option<u64>,
+    /// `@r`: the number of repeats after the first (default 0).
+    pub r: u64,
+    /// `@k`.
+    pub k: Option<u64>,
+    /// `@ssp`.
+    pub ssp: Option<u64>,
+}
+
+/// A `SegmentTimeline.Pattern` duration pattern (5.3.9.6.5).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct Pattern {
+    /// `@id`.
+    pub id: u64,
+    /// The `P` children in document order.
+    pub runs: Vec<PatternRun>,
+}
+
+/// A `SegmentSequenceProperties` element (5.3.5.7, Table 14).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SegmentSequenceProperties {
+    /// `@cadence`, at least 1 (default 1).
+    pub cadence: u32,
+    /// `@sapType`, 0 to 7 (default 0: unknown).
+    pub sap_type: u8,
+    /// `@event` (default true).
+    pub event: bool,
+    /// `@alignment`: Representation ids.
+    pub alignment: Vec<String>,
+}
+
+impl Default for SegmentSequenceProperties {
+    fn default() -> Self {
+        Self {
+            cadence: 1,
+            sap_type: 0,
+            event: true,
+            alignment: Vec::new(),
         }
     }
 }
@@ -346,18 +406,20 @@ impl TimelineEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct SegmentTimeline {
+    /// The `Pattern` children in document order.
+    pub patterns: Vec<Pattern>,
     /// The `S` entries in document order.
     pub entries: Vec<TimelineEntry>,
-    /// Set when the timeline uses a feature outside 0.1 (`S@k` above 1, an
-    /// Ed.6 `Pattern`); addressing then fails with that typed error.
+    /// Set when the timeline uses Segment Sequences (`S@k` above 1, `S@ssp`
+    /// or a pattern with `P@k`/`P@ssp`); addressing then fails with that typed error.
     pub unsupported: Option<Unsupported>,
 }
 
-/// The Multiple Segment Base Information fields (Table 17) over [`BaseInfo`].
+/// The Multiple Segment Base Information fields (Table 19) over [`BaseInfo`].
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct MultiInfo {
-    /// The Table 16 fields.
+    /// The Table 18 fields.
     pub base: BaseInfo,
     /// `@duration`.
     pub duration: Option<u64>,
@@ -365,6 +427,12 @@ pub struct MultiInfo {
     pub start_number: Option<u64>,
     /// `@endNumber`.
     pub end_number: Option<u64>,
+    /// `@k`, the number of Partial Segments of a Segment Sequence (default 1).
+    pub k: Option<u64>,
+    /// `@endSubNumber`.
+    pub end_sub_number: Option<u64>,
+    /// `@tolerance`, a percentage 0 to 50 (default 50).
+    pub tolerance: Option<f32>,
     /// `SegmentTimeline`.
     pub timeline: Option<SegmentTimeline>,
     /// `BitstreamSwitching`.
@@ -375,7 +443,7 @@ pub struct MultiInfo {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct SegmentTemplate {
-    /// Table 16/17 fields.
+    /// Table 18/19 fields.
     pub multi: MultiInfo,
     /// `@media` template.
     pub media: Option<String>,
@@ -387,7 +455,7 @@ pub struct SegmentTemplate {
     pub bitstream_switching: Option<String>,
 }
 
-/// One `SegmentURL` (Table 19).
+/// One `SegmentURL` (Table 21).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct SegmentUrl {
@@ -405,7 +473,7 @@ pub struct SegmentUrl {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct SegmentList {
-    /// Table 16/17 fields.
+    /// Table 18/19 fields.
     pub multi: MultiInfo,
     /// `@xlink:href`.
     pub xlink: Option<Xlink>,
@@ -452,7 +520,7 @@ impl EventStatus {
 }
 impl_spec_display!(EventStatus);
 
-/// One `Event` of an `EventStream` (ISO/IEC 23009-1 clause 5.10.2, Table 28;
+/// One `Event` of an `EventStream` (ISO/IEC 23009-1 clause 5.10.2, Table 44;
 /// Annex B `EventType`).
 ///
 /// An Event whose content is an XML payload (`SelectionInfo`,
@@ -471,7 +539,7 @@ pub struct StreamEvent {
     pub id: Option<u64>,
     /// `@status`; `None` when absent (the schema default is `repeat`).
     pub status: Option<EventStatus>,
-    /// `@messageData` (deprecated since ed.4, prohibited by the ed.6 schema).
+    /// `@messageData` (deprecated as of the 6th edition, 5.10.2 Table 44, and prohibited by its schema).
     pub message_data: Option<String>,
     /// The element's character data, trimmed: a text or base64 message body.
     pub text: String,
@@ -479,13 +547,13 @@ pub struct StreamEvent {
     pub supplemental_properties: Vec<Descriptor>,
     /// `EssentialProperty` children.
     pub essential_properties: Vec<Descriptor>,
-    /// `ServiceDescription` children (ed.6 service-description events).
+    /// `ServiceDescription` children (ISO/IEC 23009-1:2026 K.6 service-description events).
     pub service_descriptions: Vec<ServiceDescription>,
     /// Set when the Event carries an XML payload this model cannot hold.
     pub unsupported: Option<Unsupported>,
 }
 
-/// An `EventStream` (ISO/IEC 23009-1 clause 5.10.2, Table 27; Annex B
+/// An `EventStream` (ISO/IEC 23009-1 clause 5.10.2, Table 43; Annex B
 /// `EventStreamType`) of a Period.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
@@ -530,7 +598,7 @@ pub struct RequestParam {
     pub header: Option<String>,
 }
 
-/// `ProducerReferenceTime@type` (ISO/IEC 23009-1 clause 5.12, Table 33).
+/// `ProducerReferenceTime@type` (ISO/IEC 23009-1 clause 5.12, Table 51).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum ProducerReferenceKind {
@@ -556,7 +624,7 @@ impl ProducerReferenceKind {
 }
 impl_spec_display!(ProducerReferenceKind);
 
-/// A `ProducerReferenceTime` (ISO/IEC 23009-1 clause 5.12, Table 33) of an
+/// A `ProducerReferenceTime` (ISO/IEC 23009-1 clause 5.12, Table 51) of an
 /// AdaptationSet or Representation.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
@@ -577,7 +645,28 @@ pub struct ProducerReferenceTime {
     pub utc_timing: Option<UtcTiming>,
 }
 
-/// A `PatchLocation` (ISO/IEC 23009-1 clause 5.15, Table 41): where an MPD
+/// A `Location` (ISO/IEC 23009-1 clause 5.3.1, Table 3; Annex B `LocationType`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct Location {
+    /// The URL (the element text).
+    pub url: String,
+    /// `@serviceLocation`, the Service Location label (5.6.6).
+    pub service_location: Option<String>,
+}
+
+impl Location {
+    /// A `Location` with no `@serviceLocation`.
+    #[must_use]
+    pub fn new(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            service_location: None,
+        }
+    }
+}
+
+/// A `PatchLocation` (ISO/IEC 23009-1 clause 5.15, Table 54): where an MPD
 /// patch is fetched.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
@@ -604,7 +693,7 @@ pub struct Label {
     pub text: String,
 }
 
-/// A `Resync` (ISO/IEC 23009-1 clause 5.3.13, Table 15) resynchronisation
+/// A `Resync` (ISO/IEC 23009-1 clause 5.3.13, Table 33) resynchronisation
 /// point of an AdaptationSet or Representation.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
@@ -621,7 +710,7 @@ pub struct Resync {
     pub marker: bool,
 }
 
-/// `Preselection@order` (ISO/IEC 23009-1 clause 5.3.11, Table 14).
+/// `Preselection@order` (ISO/IEC 23009-1 clause 5.3.11, Table 29).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum PreselectionOrder {
@@ -647,11 +736,11 @@ impl PreselectionOrder {
 }
 impl_spec_display!(PreselectionOrder);
 
-/// A `Preselection` (ISO/IEC 23009-1 clause 5.3.11, Table 14) of a Period.
+/// A `Preselection` (ISO/IEC 23009-1 clause 5.3.11, Table 29) of a Period.
 ///
 /// Carries the `RepresentationBase` attributes and children the model has a
-/// type for; `Switching`, `RandomAccess`, `ContentPopularityRate` and
-/// `SegmentSequenceProperties` set `unsupported` instead of being dropped.
+/// type for; `Switching`, `RandomAccess` and `ContentPopularityRate` set
+/// `unsupported` instead of being dropped.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct Preselection {
@@ -709,12 +798,14 @@ pub struct Preselection {
     pub producer_reference_times: Vec<ProducerReferenceTime>,
     /// `Resync`.
     pub resyncs: Vec<Resync>,
+    /// `SegmentSequenceProperties`.
+    pub segment_sequence_properties: Vec<SegmentSequenceProperties>,
     /// Set when a child the model cannot carry was present.
     pub unsupported: Option<Unsupported>,
 }
 
-/// A `ContentSteering` (ISO/IEC 23009-1 clause 5.3.1, Table 3; Annex B
-/// `ContentSteeringType`) of the MPD.
+/// A `ContentSteering` (ISO/IEC 23009-1:2026 clause 5.3.1, Table 3; K.3.6,
+/// Table K.6; Annex B `ContentSteeringType`) of the MPD.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct ContentSteering {
@@ -746,6 +837,8 @@ pub struct Representation {
     pub base_urls: Vec<BaseUrl>,
     /// Segment information declared here.
     pub segment: SegmentLayer,
+    /// `RequestParam` (Annex I.3).
+    pub request_params: Vec<RequestParam>,
     /// `ContentProtection`.
     pub content_protections: Vec<Descriptor>,
     /// `EssentialProperty`.
@@ -760,6 +853,8 @@ pub struct Representation {
     pub producer_reference_times: Vec<ProducerReferenceTime>,
     /// `Resync`.
     pub resyncs: Vec<Resync>,
+    /// `SegmentSequenceProperties`.
+    pub segment_sequence_properties: Vec<SegmentSequenceProperties>,
 }
 
 /// An `AdaptationSet` (5.3.3).
@@ -796,6 +891,8 @@ pub struct AdaptationSet {
     pub base_urls: Vec<BaseUrl>,
     /// Segment information declared here.
     pub segment: SegmentLayer,
+    /// `RequestParam` (Annex I.3).
+    pub request_params: Vec<RequestParam>,
     /// `ContentProtection`.
     pub content_protections: Vec<Descriptor>,
     /// `EssentialProperty`.
@@ -810,11 +907,13 @@ pub struct AdaptationSet {
     pub producer_reference_times: Vec<ProducerReferenceTime>,
     /// `Resync`.
     pub resyncs: Vec<Resync>,
+    /// `SegmentSequenceProperties`.
+    pub segment_sequence_properties: Vec<SegmentSequenceProperties>,
     /// The Representations.
     pub representations: Vec<Representation>,
 }
 
-/// `ImportedMPD` (ISO/IEC 23009-1 ed.6 `ImportedMpdType`): an `xs:anyURI`
+/// `ImportedMPD` (ISO/IEC 23009-1:2026 5.3.2.6, Table 5): an `xs:anyURI`
 /// element text plus `@earliestResolutionTimeOffset`.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
@@ -835,6 +934,8 @@ pub struct Period {
     pub start: Option<Duration>,
     /// `@duration`.
     pub duration: Option<Duration>,
+    /// `@minBufferTime` (5.3.2.2 Table 4): overrides `MPD@minBufferTime` for this Period.
+    pub min_buffer_time: Option<Duration>,
     /// `@bitstreamSwitching`.
     pub bitstream_switching: bool,
     /// `xlink` reference.
@@ -843,11 +944,13 @@ pub struct Period {
     pub base_urls: Vec<BaseUrl>,
     /// Segment information declared here.
     pub segment: SegmentLayer,
+    /// `RequestParam` (Annex I.3).
+    pub request_params: Vec<RequestParam>,
     /// `AssetIdentifier`.
     pub asset_identifier: Option<Descriptor>,
     /// `EventStream`.
     pub event_streams: Vec<EventStream>,
-    /// `ImportedMPD` (ISO/IEC 23009-1 ed.6 Table `ImportedMpdType`): the MPD a
+    /// `ImportedMPD` (ISO/IEC 23009-1:2026 5.3.2.2 Table 4, 5.3.2.6): the MPD a
     /// `@type="list"` Period presents.
     pub imported_mpd: Option<ImportedMpd>,
     /// `EssentialProperty`.
@@ -862,7 +965,7 @@ pub struct Period {
     pub service_descriptions: Vec<ServiceDescription>,
 }
 
-/// `Latency` child of `ServiceDescription` (Annex K).
+/// `Latency` child of `ServiceDescription` (Annex K.3.2, Table K.2).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct Latency {
@@ -876,7 +979,7 @@ pub struct Latency {
     pub reference_id: Option<u32>,
 }
 
-/// `PlaybackRate` child of `ServiceDescription` (Annex K).
+/// `PlaybackRate` child of `ServiceDescription` (Annex K.3.3, Table K.3).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct PlaybackRate {
@@ -886,7 +989,7 @@ pub struct PlaybackRate {
     pub max: Option<String>,
 }
 
-/// `ServiceDescription` (Annex K).
+/// `ServiceDescription` (Annex K.3, Table K.1). Only `Latency` and `PlaybackRate` are modelled.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct ServiceDescription {
@@ -930,8 +1033,10 @@ pub struct Mpd {
     pub max_subsegment_duration: Option<Duration>,
     /// `BaseURL` alternates.
     pub base_urls: Vec<BaseUrl>,
-    /// `Location` texts.
-    pub locations: Vec<String>,
+    /// `Location` elements.
+    pub locations: Vec<Location>,
+    /// `RequestParam` (Annex I.3).
+    pub request_params: Vec<RequestParam>,
     /// `PatchLocation`.
     pub patch_locations: Vec<PatchLocation>,
     /// `ServiceDescription`.

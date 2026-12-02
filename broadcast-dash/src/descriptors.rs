@@ -1,6 +1,6 @@
 //! Descriptor scheme URIs and the typed readers over [`Descriptor`] lists.
 //!
-//! Role values: ISO/IEC 23009-1 5.8.5.5 Table 34. Continuity / connectivity /
+//! Role values: ISO/IEC 23009-1 5.8.5.5 Table 39. Continuity / connectivity /
 //! reset: 5.3.2.4, 5.4.2. URL parameters: Annex I.2. The last-segment-number
 //! property is DASH-IF IOP v4.3.
 
@@ -90,7 +90,7 @@ impl Role {
         }
     }
 
-    /// The Table 34 token, or `"other"`.
+    /// The Table 39 token, or `"other"`.
     #[must_use]
     pub fn name(&self) -> &'static str {
         match self {

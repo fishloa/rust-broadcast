@@ -9,7 +9,7 @@
 //! matching an untyped byte string.
 //!
 //! The lists are the codes whose defining document is held (ISO/IEC 14496-12:2026,
-//! ISO/IEC 14496-15:2017, ISO/IEC 23008-12:2025, ISO/IEC 23009-1:2022,
+//! ISO/IEC 14496-15:2017, ISO/IEC 23008-12:2025, ISO/IEC 23009-1:2026,
 //! ETSI TS 126 244, QuickTime File Format, AVIF v1.2.0 and the AV1 ISOBMFF
 //! binding), plus the CMAF brands of ISO/IEC 23000-19 (third edition 2024-02, held only as the publisher's
 //! preview; the clause and table numbers cited are those of the held committee draft of the fourth edition, whose
@@ -139,16 +139,19 @@ registered_code_enum! {
         Mp71 => b"mp71", "mp71", "MPEG-7 brand (ISO/IEC 14496-12:2026)";
         Relo => b"relo", "relo", "Relocatable brand (ISO/IEC 14496-12:2026)";
         Saie => b"saie", "saie", "Fragment signature brand (ISO/IEC 14496-12:2026)";
-        Dash => b"dash", "dash", "DASH brand (ISO/IEC 23009-1:2022)";
-        Dsms => b"dsms", "dsms", "DASH self-initialising media segment brand (ISO/IEC 23009-1:2022)";
-        Emsg => b"emsg", "emsg", "Event message brand (ISO/IEC 23009-1:2022)";
-        Lmsg => b"lmsg", "lmsg", "DASH last media segment brand (ISO/IEC 23009-1:2022)";
-        Msdh => b"msdh", "msdh", "DASH general media segment brand (ISO/IEC 23009-1:2022)";
-        Msix => b"msix", "msix", "DASH indexed media segment brand (ISO/IEC 23009-1:2022)";
-        Risx => b"risx", "risx", "DASH indexed subsegment brand (ISO/IEC 23009-1:2022)";
-        Sims => b"sims", "sims", "DASH sub-indexed media segment brand (ISO/IEC 23009-1:2022)";
-        Sisx => b"sisx", "sisx", "DASH subsegment index brand (ISO/IEC 23009-1:2022)";
-        Ssss => b"ssss", "ssss", "DASH subsegment index segment brand (ISO/IEC 23009-1:2022)";
+        Cari => b"cari", "cari", "CMAF addressable resource index sample entry brand (ISO/IEC 23009-1:2026)";
+        Dash => b"dash", "dash", "DASH brand (ISO/IEC 23009-1:2026)";
+        Dsms => b"dsms", "dsms", "DASH self-initialising media segment brand (ISO/IEC 23009-1:2026)";
+        Dums => b"dums", "dums", "DASH segment sequence indicator brand (ISO/IEC 23009-1:2026)";
+        Emsg => b"emsg", "emsg", "Event message brand (ISO/IEC 23009-1:2026)";
+        Lmsg => b"lmsg", "lmsg", "DASH last media segment brand (ISO/IEC 23009-1:2026)";
+        Miss => b"miss", "miss", "DASH missing content segment brand (ISO/IEC 23009-1:2026)";
+        Msdh => b"msdh", "msdh", "DASH general media segment brand (ISO/IEC 23009-1:2026)";
+        Msix => b"msix", "msix", "DASH indexed media segment brand (ISO/IEC 23009-1:2026)";
+        Risx => b"risx", "risx", "DASH indexed subsegment brand (ISO/IEC 23009-1:2026)";
+        Sims => b"sims", "sims", "DASH sub-indexed media segment brand (ISO/IEC 23009-1:2026)";
+        Sisx => b"sisx", "sisx", "DASH subsegment index brand (ISO/IEC 23009-1:2026)";
+        Ssss => b"ssss", "ssss", "DASH subsegment index segment brand (ISO/IEC 23009-1:2026)";
         Avci => b"avci", "avci", "AVC image brand (ISO/IEC 23008-12:2025)";
         Avcs => b"avcs", "avcs", "AVC image sequence brand (ISO/IEC 23008-12:2025)";
         Evbi => b"evbi", "evbi", "EVC image brand (ISO/IEC 23008-12:2025)";

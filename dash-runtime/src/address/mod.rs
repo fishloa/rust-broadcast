@@ -45,6 +45,22 @@ pub enum AddressError {
     /// A feature outside the 0.1 scope.
     #[error("unsupported: {0}")]
     Unsupported(Unsupported),
+    /// `S@p` names a `Pattern@id` the `SegmentTimeline` does not carry.
+    #[error("S@p {id} names no Pattern of the SegmentTimeline")]
+    #[non_exhaustive]
+    UnknownPattern {
+        /// The `@p` value.
+        id: u64,
+    },
+    /// `S@pE` is not an index into its pattern.
+    #[error("S@pE {entry} is outside a pattern of {len} segments")]
+    #[non_exhaustive]
+    PatternEntryOutOfRange {
+        /// The `@pE` value.
+        entry: u64,
+        /// The pattern's segment count.
+        len: u64,
+    },
     /// A template Representation with no `@media`.
     #[error("SegmentTemplate has no @media")]
     MissingMediaTemplate,

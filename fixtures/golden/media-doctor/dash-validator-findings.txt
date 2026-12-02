@@ -52,7 +52,7 @@ private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G23.mpd	clean
 private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G25.mpd	dash-representation-id-duplicate	error
 private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G26-1.mpd	clean
 private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G26-2.mpd	clean
-private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G27.mpd	dash-parse-error	error
+private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G27.mpd	clean
 private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G28-1.mpd	clean
 private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G28-2.mpd	clean
 private/specs/iso_iec_23009-1_dash_2026_ed6_schema/example_G28-3.mpd	clean

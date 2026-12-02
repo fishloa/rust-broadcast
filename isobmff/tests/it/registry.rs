@@ -412,3 +412,17 @@ fn the_registry_does_not_change_what_the_writer_emits() {
     }
     assert_eq!(out, file, "byte-identical round trip");
 }
+
+#[test]
+fn the_dash_brands_of_the_sixth_edition_are_typed() {
+    use isobmff::registered::Brand;
+    for (code, brand) in [
+        (*b"miss", Brand::Miss),
+        (*b"dums", Brand::Dums),
+        (*b"cari", Brand::Cari),
+        (*b"msdh", Brand::Msdh),
+    ] {
+        assert_eq!(Brand::from_fourcc(code), brand);
+        assert_eq!(brand.fourcc(), code);
+    }
+}

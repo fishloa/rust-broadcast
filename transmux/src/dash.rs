@@ -6,7 +6,7 @@
 //! therefore yields both an HLS media playlist and a DASH manifest describing
 //! the same tracks.
 //!
-//! # Structure (ISO/IEC 23009-1:2014)
+//! # Structure (ISO/IEC 23009-1:2026)
 //!
 //! - **MPD** (§5.3.1) — the root element; namespace
 //!   `urn:mpeg:dash:schema:mpd:2011`, a `profiles` attribute (§5.3.1.2), and a
@@ -20,7 +20,7 @@
 //!   `@id`, `@bandwidth`, RFC 6381 `@codecs`, and per-kind geometry / audio
 //!   parameters.
 //! - **`SegmentTemplate`** (§5.3.9.4) — two mutually-exclusive addressing modes
-//!   ([`Addressing`], §5.3.9.4.4 Table 16 / L1628): `$Number$` with a constant
+//!   ([`Addressing`], §5.3.9.4.4 Table 23): `$Number$` with a constant
 //!   nominal `@duration`, or `$Time$` with an explicit child
 //!   **`SegmentTimeline`** (§5.3.9.6) of `<S t= d= r=>` runs. Both carry
 //!   `initialization` + `media` templates (`$RepresentationID$` plus the
@@ -63,11 +63,10 @@
 //! track's `TrackSpec::display` supplies one (SPS VUI via the Phase 1a API).
 //! Unknown/unspecified SAR yields no attribute. `@par` is derived arithmetic
 //! (`(width*sar_w):(height*sar_h)`, gcd-reduced), exactly the relation
-//! ISO/IEC 23009-1:2022 Table 5 requires between `@par`, `@width`, `@height`
-//! and `@sar`; `@width`/`@height` remain the cropped sample counts (Table 14),
+//! ISO/IEC 23009-1:2026 Table 6 requires between `@par`, `@width`, `@height`
+//! and `@sar`; `@width`/`@height` remain the cropped sample counts (Table 16),
 //! the pixel shape being carried by `@sar`. The clauses are transcribed in
-//! `private/specs-verified/dash/docs-specs/23009-1/dash-23009-1-2022-aspect.md` (5th edition; the 2026
-//! 6th edition is paywalled and was not checked).
+//! `private/specs-verified/dash/23009-1-2026/05-3-3-adaptation-set.md` and `05-3-7-common.md`.
 //!
 //! # Timeline discontinuity
 //!
@@ -77,8 +76,8 @@
 //! segment): the previous Period closes with a `@duration` and the next starts
 //! where it closed, its `SegmentTemplate@presentationTimeOffset` mapping that
 //! track's continuing media clock onto the presentation timeline (§5.3.9.4,
-//! Table 16) and its `@startNumber` continuing where the last one stopped
-//! (`private/specs/iso_iec_23009-1_dash_2022_ed5.pdf` §5.3.2, §5.3.9.4).
+//! Table 18) and its `@startNumber` continuing where the last one stopped
+//! (`private/specs-verified/dash/23009-1-2026/05-3-2-period.md`, `05-3-9-4-segment-template.md`).
 //!
 //! # CENC/CBCS signalling (issue #564)
 //!
@@ -185,11 +184,11 @@ const CODECS_WVTT: &str = "wvtt";
 /// RFC 6381 `codecs` string for Vorbis (WebM codec registration).
 const CODECS_VORBIS: &str = "vorbis";
 
-/// `schemeIdUri` for the DASH `Role` element (ISO/IEC 23009-1 §5.8.5.5, Table 24
+/// `schemeIdUri` for the DASH `Role` element (ISO/IEC 23009-1 §5.8.5.5, Table 39
 /// — the `urn:mpeg:dash:role:2011` scheme).
 const ROLE_SCHEME: &str = "urn:mpeg:dash:role:2011";
 /// `Role@value` this packager emits on every regular `AdaptationSet`
-/// (ISO/IEC 23009-1 §5.8.5.5 Table 24) — the IR has no alternate-audio /
+/// (ISO/IEC 23009-1 §5.8.5.5 Table 39) — the IR has no alternate-audio /
 /// commentary / dub track-role modelling yet, so every rendition is "main".
 const ROLE_MAIN: &str = "main";
 
@@ -216,8 +215,8 @@ const START_WITH_SAP: u8 = 1;
 pub const MP4_PROTECTION_SCHEME_URI: &str = "urn:mpeg:dash:mp4protection:2011";
 
 /// Segment addressing mode for `SegmentTemplate` (ISO/IEC 23009-1 §5.3.9.4.4
-/// Table 16 / §5.3.9.6) — the two modes are mutually exclusive on one template
-/// (§5.3.9.4.4 L1628).
+/// Table 23 / §5.3.9.6) — the two modes are mutually exclusive on one template
+/// (§5.3.9.4.4 Table 23, `$Time$`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Addressing {
@@ -1007,7 +1006,7 @@ impl DashPackager {
         // §5.3.3: the Representations inside one AdaptationSet are seamlessly
         // switchable encodings of the *same* content (audit r05-W28).
         // `AdaptationSet@id` must be an unsigned integer unique within the
-        // Period (ISO/IEC 23009-1:2022 Table 5, printed p. 41). The trick-mode
+        // Period (ISO/IEC 23009-1:2026 Table 6). The trick-mode
         // set's id is caller-supplied and referenced by its
         // `SupplementalProperty`, so the regular sets take the next free ids
         // around it (`0`, `1`, …).
@@ -1043,7 +1042,7 @@ impl DashPackager {
         // Trick-mode AdaptationSet — ISO/IEC 23009-1 §5.8.5.8 / DASH-IF IOP §3.3.5.
         if let Some(tm) = &self.trick_mode {
             // The SupplementalProperty@value names an AdaptationSet@id that
-            // must exist in this Period (ISO/IEC 23009-1 Table 5, printed p. 41).
+            // must exist in this Period (ISO/IEC 23009-1:2026 Table 6).
             if !regular_ids.contains(&tm.main_adaptation_set_id) {
                 return Err(Error::TrickModeMainAdaptationSetNotFound {
                     main_adaptation_set_id: tm.main_adaptation_set_id,
@@ -1134,7 +1133,7 @@ impl DashPackager {
             }
         }
 
-        // Role (ISO/IEC 23009-1 §5.8.5.5, Table 24) — every rendition here is
+        // Role (ISO/IEC 23009-1 §5.8.5.5, Table 39) — every rendition here is
         // "main" (no alternate/commentary modelling in the IR).
         a.roles.push(descriptor(ROLE_SCHEME, Some(ROLE_MAIN)));
 
@@ -1260,8 +1259,8 @@ impl DashPackager {
 }
 
 /// A reader derives a Representation's segment count from the Period's
-/// duration (ISO/IEC 23009-1:2022 5.3.9.5.3,
-/// `private/specs-verified/dash/23009-1/05-3-9-5-segment-information-derivation.md`);
+/// duration (ISO/IEC 23009-1:2026 5.3.9.5.3,
+/// `private/specs-verified/dash/23009-1-2026/05-3-9-5-segment-information-derivation.md`);
 /// a track shorter than the Period then derives a number that was never
 /// written. `@endNumber` names the last segment actually written, so a number
 /// above it is not valid.
