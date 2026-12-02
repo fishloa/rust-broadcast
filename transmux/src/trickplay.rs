@@ -9,6 +9,19 @@
 //! folded duration is not known until the next one arrives), settling the last
 //! at [`Stage::finish`].
 //!
+//! # Protected input
+//!
+//! A CENC sample is decrypted from its own initialization vector, subsample map
+//! and the track's key, never from its neighbours, so a kept sample stays
+//! decryptable alone. Each carries its [`Sample::protection`] through, and the
+//! `spec` the caller supplies for the derived track must state the source's
+//! protection ([`TrackSpec::protection`] or [`TrackSpec::unrecognised_protection`])
+//! so the track is labelled as the ciphertext it holds. A sample's `seig` key
+//! group travels with it, so key rotation is carried too. [`Stage::feed`]
+//! refuses a protected sample on a derived track whose `spec` is clear
+//! ([`Error::CencUnexpectedSampleProtection`]): ciphertext would be labelled
+//! clear. Nothing is emitted for that sample.
+//!
 //! # Spec basis
 //!
 //! The "sync sample" concept maps directly to the ISO/IEC 14496-12:2026 `stss`
@@ -145,13 +158,21 @@ impl TrickPlayStage {
         }
     }
 
+    fn require_labelled_protection(&self, sample: &Sample) -> Result<()> {
+        if sample.protection.is_some() && !self.spec.is_protected() {
+            return Err(Error::CencUnexpectedSampleProtection {
+                track: self.spec.track_id,
+            });
+        }
+        Ok(())
+    }
+
     fn emit_pending(&mut self) {
         let Some(mut sample) = self.pending.take() else {
             return;
         };
         sample.timing = fold_duration(sample.timing, self.accumulated);
         sample.flags = crate::ir::SampleFlags::SYNC;
-        sample.protection = None;
         self.announce();
         self.ready.push_back(MuxInput::Sample {
             track: self.spec.track_id,
@@ -179,6 +200,7 @@ impl Stage for TrickPlayStage {
         if track != self.source {
             return Ok(());
         }
+        self.require_labelled_protection(&sample)?;
         self.seen_any = true;
         let duration = sample.timing.and_then(|t| t.duration()).unwrap_or(0);
         if sample.flags.is_sync {

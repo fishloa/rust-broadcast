@@ -531,3 +531,88 @@ fn a_direct_reader_of_an_unrecognised_scheme_sample_takes_the_container_flag() {
         .expect("a sync sample");
     assert_eq!(joined_at, Some(first_sync));
 }
+
+fn derived_alone(encrypted: &Media) -> Result<test_harness::collect::CollectedTrack, Error> {
+    test_harness::collect::derive_iframe_track(&encrypted.tracks[0])
+}
+
+#[test]
+fn trick_play_of_protected_video_stays_decryptable_sample_by_sample() {
+    for case in CASES {
+        let clear = video_only(case);
+        let keyframes: Vec<&Sample> = clear.tracks[0]
+            .samples
+            .iter()
+            .filter(|sample| sample.flags.is_sync)
+            .collect();
+        for (scheme, policy) in policies() {
+            let who = format!("{case} {scheme:?} {policy:?}");
+            let encrypted = encrypt(&clear, scheme, policy);
+            let derived = derived_alone(&encrypted).expect("derive");
+            assert!(
+                derived.spec.protection.is_some(),
+                "{who}: labelled protected"
+            );
+            assert_eq!(derived.samples.len(), keyframes.len(), "{who}");
+            let source_protection: Vec<_> = encrypted.tracks[0]
+                .samples
+                .iter()
+                .filter(|sample| sample.flags.is_sync)
+                .map(|sample| sample.protection.clone())
+                .collect();
+            for (index, sample) in derived.samples.iter().enumerate() {
+                assert!(sample.protection.is_some(), "{who}: sample {index}");
+                assert_eq!(sample.protection, source_protection[index], "{who}");
+            }
+            let decrypted = decrypt(
+                &Media::new(vec![derived], encrypted.movie_timescale),
+                keys(),
+            )
+            .expect("decrypt the derived track");
+            for (index, (have, want)) in decrypted.tracks[0]
+                .samples
+                .iter()
+                .zip(&keyframes)
+                .enumerate()
+            {
+                assert_eq!(
+                    have.data, want.data,
+                    "{who}: keyframe {index} decrypts to the clear one"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn trick_play_labelling_protected_samples_as_clear_is_refused() {
+    let clear = video_only(CASES[0]);
+    let mut encrypted = encrypt(&clear, CencScheme::Cenc, SubsamplePolicy::Video);
+    encrypted.tracks[0].spec.protection = None;
+    let source = encrypted.tracks[0].spec.track_id;
+    match derived_alone(&encrypted) {
+        Err(Error::CencUnexpectedSampleProtection { track, .. }) => assert_eq!(track, source),
+        other => panic!(
+            "expected a typed refusal, got {:?}",
+            other.map(|t| t.samples.len())
+        ),
+    }
+}
+
+#[test]
+fn trick_play_of_an_unrecognised_scheme_track_carries_the_fact() {
+    let media = cbcs_under_an_unrecognised_scheme();
+    let derived = derived_alone(&media).expect("derive");
+    assert_eq!(
+        derived.spec.unrecognised_protection,
+        media.tracks[0].spec.unrecognised_protection
+    );
+    assert!(!derived.samples.is_empty());
+    for (index, sample) in derived.samples.iter().enumerate() {
+        assert!(
+            sample.protection.is_some(),
+            "sample {index} states its protection"
+        );
+        assert!(sample.readable_prefix().is_empty());
+    }
+}
