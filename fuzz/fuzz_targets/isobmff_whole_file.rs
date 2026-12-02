@@ -14,7 +14,7 @@ mod isobmff_limits;
 
 use std::collections::BTreeMap;
 
-use isobmff::frag_layout::{FragmentIndex, FragmentLayout};
+use isobmff::frag_layout::{FragmentIndex, FragmentLayout, MediaPlacement};
 use isobmff::plan::OwnedPlan;
 use isobmff::sample_table::SampleRef;
 use isobmff::writer::{
@@ -310,7 +310,13 @@ fn write_fragments(
                 )
                 .ok()?;
         }
-        let fragment = writer.flush().ok()??;
+        let flushed = writer.flush();
+        if fragment.layout.media == MediaPlacement::BeforeMoof
+            && let Err(err) = &flushed
+        {
+            panic!("a media-first fragment is refused: {err:?}");
+        }
+        let fragment = flushed.ok()??;
         out.extend_from_slice(&fragment.bytes);
         if out.len() as u64 > MAX_FILE_BYTES {
             return None;

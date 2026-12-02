@@ -3839,8 +3839,16 @@ impl Reader {
         &mut self,
         state: &FragmentState,
         moof: &MovieFragmentBox,
-        resolved: ResolvedFragment,
+        mut resolved: ResolvedFragment,
     ) -> Result<()> {
+        if !resolved.samples.is_empty()
+            && resolved
+                .samples
+                .iter()
+                .all(|sample| sample.offset < state.offset)
+        {
+            resolved.info.layout.media = crate::frag_layout::MediaPlacement::BeforeMoof;
+        }
         for traf in &moof.traf {
             let track_id = traf.tfhd.track_id;
             if !self.tracks.iter().any(|info| info.track_id == track_id) {

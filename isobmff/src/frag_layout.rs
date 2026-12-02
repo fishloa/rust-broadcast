@@ -228,6 +228,35 @@ impl TrackFragmentLayout {
     }
 }
 
+/// Where a fragment's `mdat` sits relative to its `moof`.
+///
+/// A fragment normally writes `moof` then `mdat`. Some hybrid files write the
+/// media first, so each `moof` addresses the `mdat` just before it through a
+/// `base_data_offset` or a negative `data_offset` (§8.8.7, §8.8.8).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub enum MediaPlacement {
+    /// `moof` then `mdat`.
+    #[default]
+    AfterMoof,
+    /// `mdat` then `moof`.
+    BeforeMoof,
+}
+
+impl MediaPlacement {
+    /// The placement's stable label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::AfterMoof => "after-moof",
+            Self::BeforeMoof => "before-moof",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(MediaPlacement);
+
 /// One fragment's layout: what [`crate::reader::Step::Fragment`] reports and
 /// what the writer reproduces.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -241,9 +270,11 @@ pub struct FragmentLayout {
     pub tracks: Vec<TrackFragmentLayout>,
     /// Every `moof` child in wire order.
     pub children: Vec<MoofChild>,
+    /// Whether the fragment's `mdat` follows or precedes its `moof`.
+    pub media: MediaPlacement,
     /// The top-level boxes between the previous fragment's media and this
-    /// `moof` (`styp`, `prft`, a `free` pad): everything the caller's own
-    /// event/`styp` arguments do not already state.
+    /// fragment's first box (`styp`, `prft`, a `free` pad): everything the
+    /// caller's own event/`styp` arguments do not already state.
     pub before: Vec<OpaqueBox>,
 }
 
@@ -259,6 +290,7 @@ impl FragmentLayout {
             sequence_number: moof.mfhd.sequence_number,
             tracks,
             children: moof.order.clone(),
+            media: MediaPlacement::AfterMoof,
             before: Vec::new(),
         })
     }
@@ -284,6 +316,7 @@ impl FragmentLayout {
             sequence_number: 0,
             tracks: laid_out,
             children: Vec::new(),
+            media: MediaPlacement::AfterMoof,
             before: Vec::new(),
         })
     }

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `frag_layout::FragmentLayout` gained `media: MediaPlacement` (`AfterMoof`, `BeforeMoof`): a literal needs the new field. The reader records `BeforeMoof` for a fragment whose samples all sit before its `moof`, and the fragmented writer then writes `mdat` then `moof` with the run offsets recomputed, so a hybrid file whose fragments are written media first (MPEG conformance `10_fragments.mp4`) is rewritten byte for byte instead of refused with `InvalidInput` (#4526).
 - `frag_layout::RunLayout` gained `sample_flags` and `frag_layout::MfraTrackForm` gained `every_sync`, and `writer::Layout` gained `fragments_follow`; a `RunLayout` or `MfraTrackForm` literal needs the new field, and `Layout` is built with `Layout::new` (#4293).
 - `writer::SampleAux` gained `encryption_group` (the `seig` entry that replaces `tenc` for the sample); a literal needs the new field, and the reader fills it on `SampleRef::aux` (#4318).
 - `Error::LimitExceeded` is the shared `broadcast_core::error::LimitExceeded { what, limit, value }` (a tuple variant) instead of a local `{ what, limit }`, so a caller reads which value passed which limit from one type across the workspace; its message is the shared one (#4489).

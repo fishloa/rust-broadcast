@@ -1034,6 +1034,31 @@ fn hybrid_files_round_trip_byte_identically() {
     }
 }
 
+/// Issue #4526: a file whose fragments are written `mdat` then `moof`, with an
+/// unreferenced `mdat` and a `free` before the `moov`, is rewritten byte for
+/// byte.
+#[test]
+fn a_file_with_mdat_then_moof_fragments_round_trips_byte_identically() {
+    let name = "10_fragments.mp4";
+    let Some(source) = conformance_file(name) else {
+        return;
+    };
+    let run = drive(&source);
+    let written = rebuild(&source, &run);
+    if written != source {
+        let at = written
+            .iter()
+            .zip(&source)
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| written.len().min(source.len()));
+        panic!(
+            "{name}: not byte-identical at {at} (written {} bytes, source {} bytes)",
+            written.len(),
+            source.len()
+        );
+    }
+}
+
 /// A fragment without a `tfdt` continues the timeline the `moov` tables end
 /// at, so its first sample is not at time zero.
 #[test]
