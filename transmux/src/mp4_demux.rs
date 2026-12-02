@@ -579,12 +579,7 @@ impl Mp4Demux {
         for (info, timeline) in infos.iter().zip(&timelines) {
             for finding in timeline.findings() {
                 self.events.push_back(DemuxEvent::damage(
-                    Damage::new(
-                        DamageKind::MetadataSkipped,
-                        Severity::Degraded,
-                        finding.name(),
-                    )
-                    .for_track(info.track_id.value()),
+                    Damage::from(*finding).for_track(info.track_id.value()),
                 ));
             }
         }

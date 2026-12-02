@@ -12,6 +12,7 @@
 
 use alloc::vec::Vec;
 
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
 
 use crate::timing::EditListEntry;
@@ -59,6 +60,16 @@ impl EditFinding {
 }
 
 broadcast_core::impl_spec_display!(EditFinding);
+
+impl From<EditFinding> for Damage {
+    fn from(finding: EditFinding) -> Self {
+        Damage::new(
+            DamageKind::MetadataSkipped,
+            Severity::Degraded,
+            finding.name(),
+        )
+    }
+}
 
 /// What an edit list does to one track's timeline.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
