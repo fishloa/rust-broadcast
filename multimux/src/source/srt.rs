@@ -71,11 +71,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::stage;
+use broadcast_net::net::UdpOptions;
 use media_plane::ingress::{Dialer, HandshakePolicy, IngestDriver};
 use media_plane::trunk::TrunkConfig;
 use srt_runtime::HandshakeConfig;
 use srt_runtime::io::{IoConfig, ListenerLimits, SrtListener, SrtSocket, SrtSocketConfig};
 use srt_runtime::link::LinkCadence;
+use std::num::NonZeroU32;
 
 const SRT_DATAGRAM_BYTES: usize = 1500;
 const SRT_CADENCE: LinkCadence = LinkCadence {
@@ -130,6 +132,9 @@ pub struct SrtRoute {
     remote: Option<String>,
     stream_id: Option<String>,
     latency: Option<Duration>,
+    /// The socket options of the route's UDP socket; `UdpOptions::new()` (every
+    /// option at the system's value) unless the config sets them.
+    udp: UdpOptions,
     timeouts: Timeouts,
     /// Config-supplied ceiling on one PID's in-progress PES unit; `None` (the
     /// demux default) is unlimited.
@@ -166,6 +171,7 @@ impl SrtRoute {
             remote: None,
             stream_id: None,
             latency: None,
+            udp: UdpOptions::new(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
@@ -181,6 +187,7 @@ impl SrtRoute {
             remote: Some(remote.into()),
             stream_id: None,
             latency: None,
+            udp: UdpOptions::new(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
@@ -201,6 +208,13 @@ impl SrtRoute {
     #[must_use]
     pub fn with_latency(mut self, latency: Option<Duration>) -> Self {
         self.latency = latency;
+        self
+    }
+
+    /// Sets the socket options of the route's UDP socket (`SO_RCVBUF`, reuse).
+    #[must_use]
+    pub fn with_udp_options(mut self, udp: UdpOptions) -> Self {
+        self.udp = udp;
         self
     }
 
@@ -244,9 +258,22 @@ impl SrtRoute {
             .get_or_try_init(|| async {
                 SrtListener::bind(
                     listen.as_str(),
-                    SrtSocketConfig::new(cfg.clone(), io_config()),
+                    SrtSocketConfig::new(cfg.clone(), io_config(), self.udp.clone()),
                 )
                 .await
+                .inspect(|l| match l.recv_buffer_size() {
+                    Ok(granted) => tracing::info!(
+                        route = %self.name,
+                        recv_buffer_requested = self.udp.recv_buffer_bytes.map(NonZeroU32::get),
+                        recv_buffer_granted = granted,
+                        "SRT listener receive buffer"
+                    ),
+                    Err(e) => tracing::warn!(
+                        route = %self.name,
+                        error = %e,
+                        "SRT listener receive buffer unreadable"
+                    ),
+                })
                 .map(|l| Arc::new(Mutex::new(l)))
                 .map_err(|e| MultimuxError::Connect {
                     reason: format!("srt: bind {listen}: {e}"),
@@ -464,6 +491,7 @@ pub async fn run_srt_caller(
     config.max_queued_bytes = route.live_event_queue_bytes;
     config.ts_http.ts_demux = crate::source::ts_demux_limits(route.max_pes_unit_bytes);
     config.srt.stream_id.clone_from(&route.stream_id);
+    config.srt.udp = route.udp.clone();
     if let Some(latency) = route.latency {
         config.srt.latency = latency;
     }
@@ -571,7 +599,11 @@ mod tests {
             let cfg = crate::client_defaults::srt_handshake_config();
             let mut sock = None;
             for _ in 0..200 {
-                match SrtSocket::connect(addr, SrtSocketConfig::new(cfg.clone(), io_config())).await
+                match SrtSocket::connect(
+                    addr,
+                    SrtSocketConfig::new(cfg.clone(), io_config(), UdpOptions::new()),
+                )
+                .await
                 {
                     Ok(s) => {
                         sock = Some(s);
@@ -665,7 +697,11 @@ mod tests {
             let cfg = crate::client_defaults::srt_handshake_config();
             let mut sock = None;
             for _ in 0..200 {
-                match SrtSocket::connect(addr, SrtSocketConfig::new(cfg.clone(), io_config())).await
+                match SrtSocket::connect(
+                    addr,
+                    SrtSocketConfig::new(cfg.clone(), io_config(), UdpOptions::new()),
+                )
+                .await
                 {
                     Ok(s) => {
                         sock = Some(s);
@@ -729,7 +765,11 @@ mod tests {
         let listener_addr = "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap();
         let mut listener = SrtListener::bind(
             listener_addr,
-            SrtSocketConfig::new(crate::client_defaults::srt_handshake_config(), io_config()),
+            SrtSocketConfig::new(
+                crate::client_defaults::srt_handshake_config(),
+                io_config(),
+                UdpOptions::new(),
+            ),
         )
         .await
         .expect("listener bind");
@@ -794,6 +834,7 @@ mod tests {
                 crate::client_defaults::srt_handshake_config()
                     .with_latency(Duration::from_millis(u64::from(LOW_LATENCY_MS))),
                 io_config(),
+                UdpOptions::new(),
             ),
         )
         .await
@@ -863,7 +904,11 @@ mod tests {
         let listener_addr = "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap();
         let mut listener = SrtListener::bind(
             listener_addr,
-            SrtSocketConfig::new(crate::client_defaults::srt_handshake_config(), io_config()),
+            SrtSocketConfig::new(
+                crate::client_defaults::srt_handshake_config(),
+                io_config(),
+                UdpOptions::new(),
+            ),
         )
         .await
         .expect("listener bind");
@@ -1022,7 +1067,11 @@ mod tests {
     async fn accepted_pair() -> (SrtSocket, SrtSocket) {
         let mut listener = SrtListener::bind(
             "127.0.0.1:0",
-            SrtSocketConfig::new(crate::client_defaults::srt_handshake_config(), io_config()),
+            SrtSocketConfig::new(
+                crate::client_defaults::srt_handshake_config(),
+                io_config(),
+                UdpOptions::new(),
+            ),
         )
         .await
         .expect("listener");
@@ -1030,7 +1079,11 @@ mod tests {
         let caller = tokio::spawn(async move {
             SrtSocket::connect(
                 addr,
-                SrtSocketConfig::new(crate::client_defaults::srt_handshake_config(), io_config()),
+                SrtSocketConfig::new(
+                    crate::client_defaults::srt_handshake_config(),
+                    io_config(),
+                    UdpOptions::new(),
+                ),
             )
             .await
         });
@@ -1097,7 +1150,11 @@ mod tests {
     async fn a_clean_srt_listener_shutdown_ends_run_srt_caller_with_ok() {
         let listener = SrtListener::bind(
             "127.0.0.1:0",
-            SrtSocketConfig::new(crate::client_defaults::srt_handshake_config(), io_config()),
+            SrtSocketConfig::new(
+                crate::client_defaults::srt_handshake_config(),
+                io_config(),
+                UdpOptions::new(),
+            ),
         )
         .await
         .expect("listener");

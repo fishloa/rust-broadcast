@@ -29,21 +29,20 @@ futures-core = "0.3"
 tokio        = { version = "1", default-features = false, features = ["io-util", "net", "time"] }
 tokio-util   = { version = "0.7", default-features = false, features = ["codec"] }
 bytes        = "1"
-socket2      = { workspace = true, optional = true, features = ["all"] }
-tracing      = { version = "0.1", optional = true }
 
 [dev-dependencies]
 broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
 test-fixtures = { path = "../test-fixtures" }
 tokio         = { version = "1", default-features = false, features = ["rt", "macros", "time", "net", "io-util", "fs"] }
 futures-util  = { workspace = true }
+socket2       = { workspace = true }
 
 [features]
 default = ["udp"]
 # Enables SectionStream::bind_multicast and T2miEventStream::bind_multicast.
 # tokio's "net" feature is always present in [dependencies]; this feature flag
 # just gates the convenience constructors themselves.
-udp = ["dep:socket2", "dep:tracing", "tokio-util/net"]
+udp = ["broadcast-net/socket2", "tokio-util/net"]
 
 [lints]
 workspace = true

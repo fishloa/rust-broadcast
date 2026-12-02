@@ -129,7 +129,7 @@ impl UdpT2miStream {
     }
 
     /// Bind `bind_addr` and join `join`'s multicast group, on the OS-default
-    /// socket options; the socket itself is [`crate::udp::bind_udp`], whose
+    /// socket options; the socket itself is [`broadcast_net::udp_bind::bind_udp`], whose
     /// refusals apply.
     ///
     /// `pid` is the 13-bit T2-MI PID from the PMT.
@@ -144,8 +144,10 @@ impl UdpT2miStream {
         join: &MulticastJoin,
         pid: Pid,
     ) -> std::io::Result<Self> {
-        let std_socket =
-            crate::udp::bind_udp(bind_addr, &UdpOptions::new().with_join(join.clone()))?;
+        let std_socket = broadcast_net::udp_bind::bind_udp(
+            bind_addr,
+            &UdpOptions::new().with_join(join.clone()),
+        )?;
         Ok(Self::from_socket(
             tokio::net::UdpSocket::from_std(std_socket)?,
             pid,

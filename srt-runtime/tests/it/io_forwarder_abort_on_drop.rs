@@ -17,7 +17,11 @@ use srt_runtime::io::{SrtListener, SrtSocket, SrtSocketConfig};
 async fn caller_drop_releases_its_local_port_for_reuse() {
     let mut listener = SrtListener::bind(
         "127.0.0.1:0",
-        SrtSocketConfig::new(crate::handshake_config(), crate::io_support::io_config()),
+        SrtSocketConfig::new(
+            crate::handshake_config(),
+            crate::io_support::io_config(),
+            broadcast_net::net::UdpOptions::new(),
+        ),
     )
     .await
     .expect("bind listener");
@@ -38,6 +42,7 @@ async fn caller_drop_releases_its_local_port_for_reuse() {
         srt_runtime::io::SrtSocketConfig::new(
             crate::handshake_config(),
             crate::io_support::io_config(),
+            broadcast_net::net::UdpOptions::new(),
         )
         .with_io(crate::io_support::io_config()),
     )

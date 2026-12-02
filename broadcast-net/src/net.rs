@@ -4,7 +4,7 @@
 //!
 //! [`UdpOptions`] is plain data over `core::net`, so it is `no_std` and can ride
 //! in a sans-IO action (`broadcast_client::Action::UdpBind`) as well as in a
-//! config file. Each crate's own bind adapter (`dvb_stream::udp::bind_udp` is
+//! config file. Each crate's own bind adapter (`broadcast_net::udp_bind::bind_udp` is
 //! the socket2 one) applies it; no crate keeps a second copy of these fields.
 
 use core::net::{IpAddr, Ipv4Addr};

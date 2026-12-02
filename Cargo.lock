@@ -539,7 +539,9 @@ dependencies = [
  "broadcast-hls",
  "jiff",
  "serde",
+ "socket2",
  "thiserror 2.0.21",
+ "tracing",
  "url",
 ]
 
@@ -1334,7 +1336,6 @@ dependencies = [
  "test-fixtures",
  "tokio",
  "tokio-util",
- "tracing",
 ]
 
 [[package]]
@@ -2389,7 +2390,6 @@ dependencies = [
  "container-probe",
  "dvb-conformance",
  "dvb-si",
- "dvb-stream",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -2594,7 +2594,6 @@ dependencies = [
  "dash-runtime",
  "dvb-conformance",
  "dvb-si",
- "dvb-stream",
  "dvr-runtime",
  "flate2",
  "futures-util",

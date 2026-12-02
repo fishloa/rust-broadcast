@@ -79,6 +79,7 @@ async fn connect(policy: DamagePolicy) -> Rig {
     let listener_config = SrtSocketConfig::new(
         crate::handshake_config().with_latency(Duration::from_millis(LATENCY_MS)),
         crate::io_support::io_config(),
+        broadcast_net::net::UdpOptions::new(),
     )
     .with_damage_policy(policy);
     let mut listener = SrtListener::bind(listener_bind, listener_config)
@@ -105,6 +106,7 @@ async fn connect(policy: DamagePolicy) -> Rig {
     let caller_config = SrtSocketConfig::new(
         crate::handshake_config().with_latency(Duration::from_millis(LATENCY_MS)),
         crate::io_support::io_config(),
+        broadcast_net::net::UdpOptions::new(),
     );
     let caller = SrtSocket::connect(relay_addr, caller_config)
         .await
@@ -256,8 +258,11 @@ async fn a_clean_session_reports_nothing() {
 /// A rig whose relay forwards every datagram.
 async fn connect_clean() -> Rig {
     let listener_bind: SocketAddr = "127.0.0.1:0".parse().expect("addr");
-    let listener_config =
-        SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config());
+    let listener_config = SrtSocketConfig::new(
+        crate::without_tlpktdrop(),
+        crate::io_support::io_config(),
+        broadcast_net::net::UdpOptions::new(),
+    );
     let mut listener = SrtListener::bind(listener_bind, listener_config)
         .await
         .expect("listener bind");
@@ -292,7 +297,11 @@ async fn connect_clean() -> Rig {
     let accept = tokio::spawn(async move { listener.accept().await.expect("accept") });
     let caller = SrtSocket::connect(
         relay_addr,
-        SrtSocketConfig::new(crate::without_tlpktdrop(), crate::io_support::io_config()),
+        SrtSocketConfig::new(
+            crate::without_tlpktdrop(),
+            crate::io_support::io_config(),
+            broadcast_net::net::UdpOptions::new(),
+        ),
     )
     .await
     .expect("caller connect");

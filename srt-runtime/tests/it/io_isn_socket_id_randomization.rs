@@ -39,7 +39,11 @@ async fn capture_induction(config: HandshakeConfig) -> (u32, u32) {
     let connect_task = tokio::spawn(async move {
         let _ = SrtSocket::connect(
             peer_addr,
-            SrtSocketConfig::new(config, crate::io_support::io_config()),
+            SrtSocketConfig::new(
+                config,
+                crate::io_support::io_config(),
+                broadcast_net::net::UdpOptions::new(),
+            ),
         )
         .await;
     });

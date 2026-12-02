@@ -31,7 +31,11 @@ async fn loopback_call_to_recv() {
         let listener_config = crate::without_tlpktdrop().with_initial_seq_number(LISTENER_ISN);
         let mut listener = SrtListener::bind(
             listener_addr,
-            SrtSocketConfig::new(listener_config, crate::io_support::io_config()),
+            SrtSocketConfig::new(
+                listener_config,
+                crate::io_support::io_config(),
+                broadcast_net::net::UdpOptions::new(),
+            ),
         )
         .await
         .expect("listener bind");
@@ -46,7 +50,11 @@ async fn loopback_call_to_recv() {
 
         let mut caller = SrtSocket::connect(
             bound_addr,
-            SrtSocketConfig::new(caller_config, crate::io_support::io_config()),
+            SrtSocketConfig::new(
+                caller_config,
+                crate::io_support::io_config(),
+                broadcast_net::net::UdpOptions::new(),
+            ),
         )
         .await
         .expect("caller connect");
