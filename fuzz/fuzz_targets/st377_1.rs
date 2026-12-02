@@ -1,9 +1,12 @@
 #![no_main]
 
-use broadcast_common::klv::{KlvItem};
+use broadcast_common::klv::KlvItem;
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 use libfuzzer_sys::fuzz_target;
-use st377_1::{ContentStorage, EssenceContainerData, Identification, LocalSet, PartitionPack, Preface, PrimerPack, RandomIndexPack, StructuralSetKind, UlBytes, is_fill_item_key, is_local_set_key};
+use st377_1::{
+    ContentStorage, EssenceContainerData, Identification, LocalSet, PartitionPack, Preface,
+    PrimerPack, RandomIndexPack, StructuralSetKind, UlBytes, is_fill_item_key, is_local_set_key,
+};
 
 fuzz_target!(|data: &[u8]| {
     // SMPTE ST 377-1:2019 KLV framing: parse the leading KLV item, then
