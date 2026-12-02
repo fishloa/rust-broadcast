@@ -61,13 +61,16 @@ fn fixtures() -> Vec<(String, PathBuf)> {
     out
 }
 
-fn reader_rows(bytes: &[u8]) -> isobmff::Result<(Vec<isobmff::TrackId>, Vec<SampleRef>)> {
+fn reader_rows(
+    bytes: &[u8],
+) -> isobmff::Result<(Vec<isobmff::TrackId>, Vec<SampleRef>, BTreeMap<u32, i64>)> {
     let config = ReaderConfig::new(test_harness::isobmff_limits())
         .with_total_len(Some(bytes.len() as u64))
         .with_order(SampleOrder::File);
     let mut reader = Reader::new(config);
     let mut samples = Vec::new();
     let mut tracks = Vec::new();
+    let mut infos_seen = Vec::new();
     loop {
         match reader.step()? {
             Step::Need(range) => {
@@ -76,13 +79,20 @@ fn reader_rows(bytes: &[u8]) -> isobmff::Result<(Vec<isobmff::TrackId>, Vec<Samp
                 reader.supply(range.offset, bytes.get(start..end).unwrap_or(&[]))?;
             }
             Step::Sample(sample) => samples.push(sample),
-            Step::Tracks(infos) => tracks = infos.iter().map(|info| info.track_id).collect(),
+            Step::Tracks(infos) => {
+                tracks = infos.iter().map(|info| info.track_id).collect();
+                infos_seen = infos.to_vec();
+            }
             Step::Fragment(_) | Step::Metadata(_) | Step::Damage(_) => {}
             Step::Done => break,
             _ => break,
         }
     }
-    Ok((tracks, samples))
+    let shifts = reader
+        .movie_timescale()
+        .map(|movie| test_harness::collect::reader_edit_shifts(&infos_seen, movie))
+        .unwrap_or_default();
+    Ok((tracks, samples, shifts))
 }
 
 #[test]
@@ -102,7 +112,7 @@ fn the_reader_agrees_with_the_progressive_demux_stage() {
         if media.tracks.is_empty() {
             continue;
         }
-        let (reader_tracks, rows) = reader_rows(&bytes).expect("reader");
+        let (reader_tracks, rows, shifts) = reader_rows(&bytes).expect("reader");
         let mut by_track: BTreeMap<u32, Vec<SampleRef>> = BTreeMap::new();
         for sample in &rows {
             by_track
@@ -126,12 +136,13 @@ fn the_reader_agrees_with_the_progressive_demux_stage() {
             if reader_samples.is_empty() {
                 continue;
             }
+            let shift = shifts.get(&id).copied().unwrap_or(0);
             let rewrite = rewrites_bytes(&track.spec.config);
             for (reader_sample, media_sample) in reader_samples.iter().zip(&track.samples) {
                 let timing = media_sample.timing.expect("timed sample");
                 assert_eq!(
-                    usize::try_from(reader_sample.decode_time).expect("decode time"),
-                    usize::try_from(timing.dts().expect("dts")).expect("dts"),
+                    i64::try_from(reader_sample.decode_time).expect("decode time") + shift,
+                    timing.dts().expect("dts"),
                     "{key}: track {id} decode time"
                 );
                 let expected_duration = if reader_sample.duration == 0 {
