@@ -176,7 +176,8 @@ async fn ffprobe_reads_dolby_vision_configuration_only_from_our_box() {
             continue;
         }
         let name = format!("dovi-ffprobe-{profile}-{compat}");
-        let with = joined_mp4(&route_app(fixture), &scratch(&name)).await;
+        let with_dir = scratch(&name);
+        let with = joined_mp4(&route_app(fixture), &with_dir).await;
         let text = ffprobe_streams(&with);
         for needle in [
             "side_data_type=DOVI configuration record".to_string(),
@@ -188,11 +189,8 @@ async fn ffprobe_reads_dolby_vision_configuration_only_from_our_box() {
         ] {
             assert!(text.contains(&needle), "{fixture}: lacks {needle}\n{text}");
         }
-        let control = joined_mp4(
-            &route_app_from(without_dovi(load(fixture))),
-            &scratch(&format!("{name}-control")),
-        )
-        .await;
+        let control_dir = scratch(&format!("{name}-control"));
+        let control = joined_mp4(&route_app_from(without_dovi(load(fixture))), &control_dir).await;
         let control_text = ffprobe_streams(&control);
         assert!(
             !control_text.contains("dv_profile"),

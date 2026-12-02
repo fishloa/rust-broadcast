@@ -15,7 +15,6 @@ use multimux::dvr::DvrConfig;
 use multimux::output::OutputKind;
 use multimux::registry::SchemeRegistry;
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::time::Duration;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
@@ -81,13 +80,13 @@ fn looped_from(samples: &[Sample], start: usize, reps: usize) -> Vec<Sample> {
     out
 }
 
-fn write_ts(tag: &str) -> PathBuf {
+fn write_ts(tag: &str) -> test_fixtures::process::ScratchFile {
     let (spec, samples) = france2_video();
     let stream = looped_from(&samples, FIRST_NON_IDR_SYNC, LOOP_REPS);
     let media = Media::new(vec![Track::new(spec, stream)], MOVIE_TIMESCALE);
     let ts = mux_ts(&media);
-    let path_scratch = test_fixtures::process::scratch_dir(&format!("multimux-ts-hls-idr-{tag}"));
-    let path = path_scratch.join("file.ts");
+    let path =
+        test_fixtures::process::scratch_file(&format!("multimux-ts-hls-idr-{tag}"), "file.ts");
     std::fs::write(&path, ts).expect("write ts");
     path
 }

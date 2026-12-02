@@ -344,6 +344,7 @@ struct Outcome {
     served: Log,
     recorded: std::path::PathBuf,
     relayed: bool,
+    _scratch: test_fixtures::process::Scratch,
 }
 
 async fn run(case: &Case) -> Outcome {
@@ -508,6 +509,7 @@ async fn run(case: &Case) -> Outcome {
         served: server.log,
         recorded,
         relayed: case.via_mediamtx,
+        _scratch: dir,
     }
 }
 

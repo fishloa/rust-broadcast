@@ -1375,9 +1375,10 @@ fn cli_matrix_outside_tools_agree() {
     }
     let mut failures = Vec::new();
     let mut checked = 0;
+    let inputs = scratch("inputs");
     for row in ROWS {
         let input = read(row.fixture);
-        let source_path = scratch("inputs").join(row.fixture.replace('/', "_"));
+        let source_path = inputs.join(row.fixture.replace('/', "_"));
         std::fs::write(&source_path, &input).expect("write input");
         let source_facts = match ffprobe(&source_path) {
             Ok(probe) => facts(&probe),

@@ -162,9 +162,8 @@ fn build_protected_fmp4(media: &mut Media, cfg: &EncryptConfig) -> Vec<u8> {
 }
 
 /// Write `bytes` to a fresh temp file and return its path.
-fn write_temp(bytes: &[u8], tag: &str) -> PathBuf {
-    let path_scratch = test_fixtures::process::scratch_dir(&format!("cenc_encrypt_e2e_{tag}"));
-    let path = path_scratch.join("file.mp4");
+fn write_temp(bytes: &[u8], tag: &str) -> test_fixtures::process::ScratchFile {
+    let path = test_fixtures::process::scratch_file(&format!("cenc_encrypt_e2e_{tag}"), "file.mp4");
     std::fs::write(&path, bytes).unwrap_or_else(|e| panic!("write {path:?}: {e}"));
     path
 }
