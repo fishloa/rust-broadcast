@@ -454,10 +454,11 @@ async fn libsrt_listener_naks_are_served_by_our_sender() {
         let discard_port = discard.local_addr().unwrap().port();
         let (libsrt, listen_port) = spawn_libsrt_ready(&[LIBSRT_BOUND_LINE], |port| {
             vec![
-                // libsrt 1.5.x busy-loops its TSBPD thread, starving its own
-                // receive worker, once a gap outlives its latency with
-                // TLPKTDROP off; a latency above any host stall avoids it.
-                format!("srt://:{port}?tlpktdrop=0&latency=3000"),
+                // libsrt 1.5.x busy-loops its TSBPD thread once a gap outlives its
+                // latency with TLPKTDROP off, so any host stall that long ends the run.
+                // Without timed delivery the receiver still NAKs and waits for the
+                // retransmission, whatever the host does.
+                format!("srt://:{port}?tsbpdmode=false"),
                 format!("udp://127.0.0.1:{discard_port}"),
             ]
         });
