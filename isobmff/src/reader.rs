@@ -1679,6 +1679,9 @@ pub struct Reader {
     indexes: Vec<SegmentIndex>,
     index: crate::frag_layout::FragmentIndex,
     between: Vec<crate::box_support::OpaqueBox>,
+    pre_moov_between: usize,
+    media_lead: Option<ByteRange>,
+    first_chunk: Option<u64>,
     last_mdat: Option<MdatRange>,
     earlier_mdats: alloc::collections::VecDeque<MdatRange>,
     behind_claimed: u64,
@@ -1739,6 +1742,9 @@ impl Reader {
             indexes: Vec::new(),
             index: crate::frag_layout::FragmentIndex::default(),
             between: Vec::new(),
+            pre_moov_between: 0,
+            media_lead: None,
+            first_chunk: None,
             last_mdat: None,
             earlier_mdats: alloc::collections::VecDeque::new(),
             behind_claimed: 0,
@@ -2099,6 +2105,7 @@ impl Reader {
                 self.config.total_len,
                 &self.top_level,
                 &self.progressive_iv_sizes,
+                self.media_lead,
             )
         })
     }
@@ -3069,6 +3076,7 @@ impl Reader {
                 .filter(|_| self.config.source == Source::Seekable)
                 .into_iter()
                 .collect();
+            self.pre_moov_between = 0;
             self.fragments.push_back(FragmentState {
                 offset,
                 range: fragment,
@@ -3098,6 +3106,7 @@ impl Reader {
             let payload = offset.saturating_add(header.header_size() as u64);
             self.last_mdat = Some(MdatRange::new(payload, end));
             self.remember_mdat(MdatRange::new(payload, end));
+            self.note_media_lead(MdatRange::new(payload, end));
             self.push_mdat_range(MdatRange::new(payload, end))?;
         } else if header.box_type.is(&crate::segments::IMDA) {
             self.saw_mdat = true;
@@ -3147,6 +3156,23 @@ impl Reader {
     /// Hand one `mdat`/`imda` payload range to every queued fragment. A
     /// fragment already holding the caller's maximum is ended first with what
     /// it has, so a run of empty `mdat`s cannot grow it without bound.
+    /// Note the bytes of an `mdat` that precede the first chunk any track
+    /// addresses, once both are known.
+    fn note_media_lead(&mut self, range: MdatRange) {
+        if self.media_lead.is_some() {
+            return;
+        }
+        let Some(first) = self.first_chunk else {
+            return;
+        };
+        if range.start() < first && first < range.end() {
+            self.media_lead = Some(ByteRange {
+                offset: range.start(),
+                len: first - range.start(),
+            });
+        }
+    }
+
     /// Record an `mdat` payload for fragments that address data further back
     /// than the `mdat` just before them, within the caller's
     /// `max_mdat_ranges_per_fragment`; the oldest is forgotten first.
@@ -3363,6 +3389,9 @@ impl Reader {
             largesize: item.has_largesize(),
         };
         if self.saw_mdat {
+            if self.movie.is_none() {
+                self.pre_moov_between = self.pre_moov_between.saturating_add(1);
+            }
             self.between.push(carried);
         } else {
             let position = self.top_level_position();
@@ -3731,7 +3760,31 @@ impl Reader {
         }
         self.emitted_metadata = false;
         self.sample_references = sample_references;
+        self.first_chunk = match crate::plan::first_chunk_offset(&movie) {
+            Ok(first) => first,
+            Err(_) if self.tolerated() => None,
+            Err(err) => return Err(err),
+        };
+        let fragmented = movie.mvex.is_some();
         self.movie = Some(movie);
+        let seen: Vec<MdatRange> = self
+            .last_mdat
+            .iter()
+            .chain(self.earlier_mdats.iter())
+            .copied()
+            .collect();
+        for range in seen {
+            self.note_media_lead(range);
+        }
+        let leading = core::mem::take(&mut self.pre_moov_between).min(self.between.len());
+        if fragmented {
+            for carried in self.between.drain(..leading) {
+                self.top_level.push(TopLevelBox {
+                    position: BoxPosition::BeforeMoov,
+                    data: carried,
+                });
+            }
+        }
         self.tracks = tracks;
         self.cursors = cursors;
         self.crypto = crypto;

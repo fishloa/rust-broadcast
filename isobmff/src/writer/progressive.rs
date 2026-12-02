@@ -100,6 +100,10 @@ pub struct Layout {
     /// [`FragmentedWriter::trailer`](super::FragmentedWriter::trailer) writes
     /// them and this writer does not.
     pub fragments_follow: bool,
+    /// How many bytes the `mdat` carries before the first chunk: the slack a
+    /// source left there ([`MovieShell::media_lead`]), which the caller then
+    /// writes through [`ProgressiveWriter::media_lead`].
+    pub media_lead: u64,
 }
 
 impl Layout {
@@ -111,7 +115,15 @@ impl Layout {
             interleave,
             sink,
             fragments_follow: false,
+            media_lead: 0,
         }
+    }
+
+    /// This layout with `len` bytes of slack before the first chunk.
+    #[must_use]
+    pub const fn with_media_lead(mut self, len: u64) -> Self {
+        self.media_lead = len;
+        self
     }
 
     /// This layout for a hybrid movie whose fragments follow the progressive
@@ -183,18 +195,26 @@ struct TopLevelExtras {
 
 impl TopLevelExtras {
     /// Serialize the shell's carried top-level boxes by position.
-    fn new(shell: Option<&MovieShell>, fragments_follow: bool) -> Result<Self> {
+    fn new(shell: Option<&MovieShell>, fragments_follow: bool, faststart: bool) -> Result<Self> {
         let Some(shell) = shell else {
             return Ok(Self::default());
         };
+        let mut after_ftyp = serialized(shell, BoxPosition::AfterFtyp)?;
+        let mut after_mdat = if fragments_follow {
+            Vec::new()
+        } else {
+            serialized(shell, BoxPosition::AfterMdat)?
+        };
+        let before_moov = serialized(shell, BoxPosition::BeforeMoov)?;
+        if faststart {
+            after_ftyp.extend(before_moov);
+        } else {
+            after_mdat.extend(before_moov);
+        }
         Ok(Self {
-            after_ftyp: serialized(shell, BoxPosition::AfterFtyp)?,
+            after_ftyp,
             after_moov: serialized(shell, BoxPosition::AfterMoov)?,
-            after_mdat: if fragments_follow {
-                Vec::new()
-            } else {
-                serialized(shell, BoxPosition::AfterMdat)?
-            },
+            after_mdat,
         })
     }
 
@@ -338,6 +358,8 @@ pub struct ProgressiveWriter {
     extras: TopLevelExtras,
     payload_offset: u64,
     payload_len: u64,
+    media_lead: u64,
+    media_lead_written: bool,
     moov_offset: u64,
     placements: Vec<TrackPlacement>,
     order: Vec<(usize, usize)>,
@@ -382,7 +404,7 @@ impl ProgressiveWriter {
                 }
             }
         }
-        let extras = TopLevelExtras::new(plan.shell(), layout.fragments_follow)?;
+        let extras = TopLevelExtras::new(plan.shell(), layout.fragments_follow, layout.faststart)?;
         let planned = plan_layout(&plan, &layout, movie.timescale)?;
 
         let mut ftyp = Vec::new();
@@ -485,6 +507,8 @@ impl ProgressiveWriter {
             extras,
             payload_offset,
             payload_len,
+            media_lead: layout.media_lead,
+            media_lead_written: layout.media_lead == 0,
             moov_offset,
             placements,
             order: planned.order,
@@ -530,6 +554,21 @@ impl ProgressiveWriter {
             bytes: Cow::Borrowed(&self.mdat_header),
         });
         out
+    }
+
+    /// Write the `mdat` slack [`Layout::with_media_lead`] reserved: exactly
+    /// that many bytes, placed at the start of the `mdat` payload.
+    pub fn media_lead<'a>(&mut self, bytes: &'a [u8]) -> Result<Write<'a>> {
+        if u64::try_from(bytes.len()).ok() != Some(self.media_lead) {
+            return Err(Error::InvalidInput(
+                "the media lead is not the length the layout reserved",
+            ));
+        }
+        self.media_lead_written = true;
+        Ok(Write {
+            offset: self.payload_offset,
+            bytes: Cow::Borrowed(bytes),
+        })
     }
 
     /// The `mdat` payload's length, in bytes.
@@ -660,6 +699,11 @@ impl ProgressiveWriter {
     /// Finish the file: every planned sample must have been pushed, then the
     /// trailing `moov` is emitted for a non-fast-start layout.
     pub fn finish(&mut self) -> Result<Vec<Write<'_>>> {
+        if !self.media_lead_written {
+            return Err(Error::InvalidInput(
+                "the layout reserved a media lead that was never written",
+            ));
+        }
         for (track_index, track) in self.plan.tracks().iter().enumerate() {
             if let Some(index) = self.placements[track_index].pushed.first_missing() {
                 return Err(Error::PlanIncomplete {
@@ -856,7 +900,7 @@ fn plan_layout(
     let merged = interleave_order(pending);
     let mut order = Vec::with_capacity(merged.len());
     let mut cursors = vec![0usize; track_chunks.len()];
-    let mut payload_len = 0u64;
+    let mut payload_len = layout.media_lead;
     let mut file_pos = 0u64;
     for (_, track_index, first, count) in merged {
         let index = cursors[track_index];

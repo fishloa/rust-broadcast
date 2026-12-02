@@ -25,7 +25,7 @@ use crate::init_segment::{
     SampleToChunkBox, StblChild, SyncSampleBox, TrackBox,
 };
 use crate::limits::Limits;
-use crate::reader::TrackInfo;
+use crate::reader::{ByteRange, TrackInfo};
 use crate::sample_table::{
     AuxInput, CursorState, TrackCursor, append_ctts, append_stss, append_stts, track_senc,
 };
@@ -46,6 +46,7 @@ pub struct SamplePlan<'a> {
     file_len: Option<u64>,
     top_level: &'a [TopLevelBox],
     progressive_iv_sizes: &'a [Option<u8>],
+    media_lead: Option<ByteRange>,
 }
 
 impl<'a> SamplePlan<'a> {
@@ -55,6 +56,7 @@ impl<'a> SamplePlan<'a> {
         file_len: Option<u64>,
         top_level: &'a [TopLevelBox],
         progressive_iv_sizes: &'a [Option<u8>],
+        media_lead: Option<ByteRange>,
     ) -> Self {
         Self {
             movie,
@@ -62,6 +64,7 @@ impl<'a> SamplePlan<'a> {
             file_len,
             top_level,
             progressive_iv_sizes,
+            media_lead,
         }
     }
 
@@ -150,9 +153,25 @@ impl<'a> SamplePlan<'a> {
             opaque: self.movie.opaque.clone(),
             order: self.movie.order.clone(),
             top_level: self.top_level.to_vec(),
+            media_lead: self.media_lead,
         };
         Ok(OwnedPlan::new(tracks).with_shell(shell))
     }
+}
+
+/// The lowest chunk offset any track addresses, when one does.
+pub(crate) fn first_chunk_offset(movie: &MovieBox) -> Result<Option<u64>> {
+    let mut first: Option<u64> = None;
+    for trak in &movie.tracks {
+        let Some(stbl) = sample_table(trak) else {
+            continue;
+        };
+        let (_, offsets) = chunk_table(stbl)?;
+        if let Some(lowest) = offsets.iter().copied().min() {
+            first = Some(first.map_or(lowest, |current| current.min(lowest)));
+        }
+    }
+    Ok(first)
 }
 
 /// A track's sample table, when it has one.
@@ -181,6 +200,10 @@ pub enum BoxPosition {
     AfterMoov,
     /// After the `mdat` payload.
     AfterMdat,
+    /// Directly before the `moov` of a movie with fragments, after the
+    /// `mdat` the progressive part wrote (a non-fast-start layout) or right
+    /// after `ftyp` (a fast-start one).
+    BeforeMoov,
 }
 
 impl BoxPosition {
@@ -191,6 +214,7 @@ impl BoxPosition {
             Self::AfterFtyp => "after-ftyp",
             Self::AfterMoov => "after-moov",
             Self::AfterMdat => "after-mdat",
+            Self::BeforeMoov => "before-moov",
         }
     }
 }
@@ -233,6 +257,13 @@ pub struct MovieShell {
     /// ([`Limits::max_carried_box_bytes`]),
     /// none otherwise.
     pub top_level: Vec<TopLevelBox>,
+    /// The bytes of the `mdat` that precede the first chunk any track
+    /// addresses (slack the source left), as a range of the source file. A
+    /// rewrite that wants them back reads the range and writes it through
+    /// [`ProgressiveWriter::media_lead`](crate::writer::ProgressiveWriter::media_lead)
+    /// after sizing the layout with
+    /// [`Layout::with_media_lead`](crate::writer::Layout::with_media_lead).
+    pub media_lead: Option<ByteRange>,
 }
 
 impl MovieShell {

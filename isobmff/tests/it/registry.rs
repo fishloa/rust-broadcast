@@ -177,6 +177,7 @@ fn shell() -> MovieShell {
         opaque: vec![OpaqueBox::new(*b"udta", calibration)],
         order,
         top_level: Vec::new(),
+        media_lead: None,
     }
 }
 

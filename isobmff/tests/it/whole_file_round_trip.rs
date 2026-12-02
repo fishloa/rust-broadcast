@@ -407,6 +407,11 @@ fn progressive_part(
     } else {
         layout
     };
+    let lead = shell.media_lead.map(|range| {
+        let start = usize::try_from(range.offset).expect("offset");
+        &bytes[start..start + usize::try_from(range.len).expect("length")]
+    });
+    let layout = layout.with_media_lead(lead.map_or(0, |bytes| bytes.len() as u64));
     let header = MovieHeader::with_times(
         shell.mvhd.timescale.expect("a non-zero timescale"),
         shell.mvhd.creation_time,
@@ -423,6 +428,9 @@ fn progressive_part(
     let mut out = vec![0u8; usize::try_from(writer.file_len()).expect("file length")];
     for write in writer.header() {
         place(&mut out, &write);
+    }
+    if let Some(lead) = lead {
+        place(&mut out, &writer.media_lead(lead).expect("media lead"));
     }
     for sample in table_samples(run) {
         for write in writer

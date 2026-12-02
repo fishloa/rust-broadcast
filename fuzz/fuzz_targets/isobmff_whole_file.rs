@@ -214,6 +214,15 @@ fn progressive_part(data: &[u8], run: &Run) -> Option<(ProgressiveWriter, Vec<u8
     } else {
         layout.with_fragments_following()
     };
+    let lead = match shell.media_lead {
+        Some(range) => {
+            let start = usize::try_from(range.offset).ok()?;
+            let end = start.checked_add(usize::try_from(range.len).ok()?)?;
+            Some(data.get(start..end)?)
+        }
+        None => None,
+    };
+    let layout = layout.with_media_lead(lead.map_or(0, |bytes| bytes.len() as u64));
     let header = MovieHeader::with_times(
         shell.mvhd.timescale?,
         shell.mvhd.creation_time,
@@ -228,6 +237,9 @@ fn progressive_part(data: &[u8], run: &Run) -> Option<(ProgressiveWriter, Vec<u8
     let mut out = vec![0u8; usize::try_from(len).ok()?];
     for write in writer.header() {
         place(&mut out, &write)?;
+    }
+    if let Some(lead) = lead {
+        place(&mut out, &writer.media_lead(lead).ok()?)?;
     }
     for sample in run.samples.iter().filter(|sample| {
         plan.track(sample.track)
