@@ -205,6 +205,7 @@
 
 ### Fixed
 
+- The DASH availability citation names ISO/IEC 23009-1:2026.
 - The WHIP and WHEP `201 Created` `Location` is the path `/whip/session/{id}` (`/whep/session/{id}`), a relative reference (RFC 9110 section 10.2.2, RFC 9725 section 4.2), instead of an absolute URL on the unresolvable host `whip.invalid`; mediamtx's WHEP source PATCHed that host and dropped the session, and ffmpeg's `whip` muxer could not delete it. `fixtures/golden/webrtc/whip-response-headers.golden` is re-pinned for the `Location` line (reason in its PROVENANCE).
 - A WHIP or WHEP offer that carries an `m=audio` beside its `m=video` is answered with the audio section declined (port zero) instead of being refused with a 400, so mediamtx and browsers that offer both now connect and receive the video; the WHEP answer announces the sender's SSRC with `a=ssrc` so a receiver can attribute the stream across sections.
 - The WHIP input answers an offer that says `a=setup:passive` with `a=setup:active` and takes the DTLS client role, as RFC 8842 section 4.1 requires, instead of always answering `passive`; before, two passive ends never started DTLS and ffmpeg's `whip` muxer (which offers `passive`) timed out (found by the ffmpeg WHIP publisher test).

@@ -64,7 +64,7 @@
 //! the chunk stream, but the DASH presentation states it as a new `Period`
 //! (ISO/IEC 23009-1 §5.3.2) whose `SegmentTemplate@presentationTimeOffset`
 //! maps the continuing media clock onto the presentation timeline
-//! (`private/specs/iso_iec_23009-1_dash_2022_ed5.pdf`).
+//! (`private/specs-verified/dash/23009-1-2026/05-3-2-period.md`).
 //!
 //! A break therefore closes the open segment and records the following one's
 //! period opening in [`LlSegmenter::segment_log`], the same timing an MPD

@@ -1,6 +1,6 @@
 //! The `UTCTiming` sampler: walks the MPD's alternatives in order, issues the
 //! HTTP requests, and turns the first usable answer into a clock sample
-//! (ISO/IEC 23009-1 5.8.5.7 Table 35; DASH-IF IOP v4.3 4.7; DESIGN 3.3).
+//! (ISO/IEC 23009-1 5.8.5.7 Table 40; DASH-IF IOP v4.3 4.7; DESIGN 3.3).
 //!
 //! Pure bookkeeping. The engine owns the clock and the ids; this type only
 //! decides which candidate is next and what an answer is worth.

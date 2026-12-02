@@ -58,7 +58,7 @@ pub struct LlDashPackager {
     pub utc_timing: Option<(String, String)>,
 }
 
-/// `urn:mpeg:dash:utc:http-head:2014` (ISO/IEC 23009-1 §5.8.4.11, Table 30): the
+/// `urn:mpeg:dash:utc:http-head:2014` (ISO/IEC 23009-1 §5.8.4.11, Table 40): the
 /// `@value` is an HTTP(S) URL whose response `Date:` header carries the time.
 pub const UTCTIMING_HTTP_HEAD_2014: &str = "urn:mpeg:dash:utc:http-head:2014";
 /// `urn:mpeg:dash:utc:http-xsdate:2014` (ISO/IEC 23009-1 §5.8.5.7): the

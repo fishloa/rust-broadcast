@@ -1,5 +1,5 @@
 //! `SegmentTemplate` identifier scanning and substitution (ISO/IEC 23009-1
-//! 5.3.9.4.4, Table 21).
+//! 5.3.9.4.4, Table 23).
 //!
 //! The scan is strict: a `$` that does not enclose a known identifier makes
 //! the whole template invalid, which the spec resolves by dropping the
@@ -44,7 +44,7 @@ pub struct TemplateUse {
 pub enum TemplateFault {
     /// A `$` with no closing `$`.
     UnterminatedIdentifier,
-    /// `$name$` where `name` is not in Table 21.
+    /// `$name$` where `name` is not in Table 23.
     UnknownIdentifier,
     /// A format tag on `$RepresentationID$`, which takes none.
     FormatOnRepresentationId,
@@ -261,7 +261,7 @@ fn pad(value: u64, width: Option<usize>) -> String {
     out
 }
 
-/// A template split into literals and Table 21 identifiers, with each
+/// A template split into literals and Table 23 identifiers, with each
 /// identifier's format width.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Part<'a> {

@@ -272,6 +272,8 @@ fn base_urls(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Vec<BaseUrl>, MpdError> 
             availability_time_offset: ato,
             availability_time_complete: complete,
             time_shift_buffer_depth: opt_duration(b, "timeShiftBufferDepth")?,
+            byte_range: opt_str(b, "byteRange"),
+            range_access: opt_bool(b, "rangeAccess")?,
         });
     }
     Ok(out)
@@ -312,10 +314,35 @@ fn base_info(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<BaseInfo, MpdError> {
     })
 }
 
+fn pattern(e: &Elem<Ns>) -> Result<Pattern, MpdError> {
+    let id = opt_u64(e, "id")?.ok_or_else(|| invalid("Pattern@id", "missing"))?;
+    let mut runs = Vec::new();
+    for pe in e.children_named("P") {
+        runs.push(PatternRun {
+            d: opt_u64(pe, "d")?,
+            r: opt_u64(pe, "r")?.unwrap_or(0),
+            k: opt_u64(pe, "k")?,
+            ssp: opt_u64(pe, "ssp")?,
+        });
+    }
+    if runs.is_empty() {
+        return Err(invalid("Pattern", "no P element"));
+    }
+    Ok(Pattern { id, runs })
+}
+
 fn timeline(e: &Elem<Ns>, ctx: &Ctx<'_>) -> Result<SegmentTimeline, MpdError> {
     let mut out = SegmentTimeline::default();
-    if e.has_child("Pattern") {
-        out.unsupported = Some(Unsupported::SegmentSequence);
+    for pe in e.children_named("Pattern") {
+        let pattern = pattern(pe)?;
+        if pattern
+            .runs
+            .iter()
+            .any(|r| r.k.is_some_and(|k| k > 1) || r.ssp.is_some())
+        {
+            out.unsupported = Some(Unsupported::SegmentSequence);
+        }
+        out.patterns.push(pattern);
     }
     for s in e.children_named("S") {
         check_count(
@@ -323,12 +350,20 @@ fn timeline(e: &Elem<Ns>, ctx: &Ctx<'_>) -> Result<SegmentTimeline, MpdError> {
             ctx.limits.max_timeline_entries,
             Limit::TimelineEntries,
         )?;
-        let d = opt_u64(s, "d")?.ok_or_else(|| invalid("S@d", "missing"))?;
-        if d == 0 {
+        let d = opt_u64(s, "d")?;
+        let p = opt_u64(s, "p")?;
+        let ssp = opt_u64(s, "ssp")?;
+        if d.is_none() && p.is_none() && ssp.is_none() {
+            return Err(invalid("S@d", "none of @d, @p and @ssp is present"));
+        }
+        if d.is_some() && p.is_some() {
+            return Err(invalid("S@p", "present together with @d"));
+        }
+        if d == Some(0) {
             return Err(invalid("S@d", "must be greater than zero"));
         }
         let k = opt_u64(s, "k")?;
-        if k.is_some_and(|k| k > 1) {
+        if k.is_some_and(|k| k > 1) || ssp.is_some() {
             out.unsupported = Some(Unsupported::SegmentSequence);
         }
         out.entries.push(TimelineEntry {
@@ -337,6 +372,9 @@ fn timeline(e: &Elem<Ns>, ctx: &Ctx<'_>) -> Result<SegmentTimeline, MpdError> {
             d,
             r: opt_i64(s, "r")?.unwrap_or(0),
             k,
+            p,
+            p_e: opt_u64(s, "pE")?,
+            ssp,
         });
     }
     Ok(out)
@@ -348,6 +386,9 @@ fn multi_info(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<MultiInfo, MpdError> {
         duration: positive_u64(e, "duration")?,
         start_number: opt_u64(e, "startNumber")?,
         end_number: opt_u64(e, "endNumber")?,
+        k: opt_u64(e, "k")?,
+        end_sub_number: opt_u64(e, "endSubNumber")?,
+        tolerance: opt_parse(e, "tolerance")?,
         timeline: e
             .child("SegmentTimeline")
             .map(|t| timeline(t, ctx))
@@ -441,6 +482,7 @@ fn representation(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Representation, Mpd
             .unwrap_or_default(),
         common: common(e)?,
         base_urls: base_urls(e, ctx)?,
+        request_params: request_params(e)?,
         segment: segment_layer(e, ctx)?,
         content_protections: descriptors(e, "ContentProtection")?,
         essential_properties: descriptors(e, "EssentialProperty")?,
@@ -449,6 +491,7 @@ fn representation(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Representation, Mpd
         inband_event_streams: descriptors(e, "InbandEventStream")?,
         producer_reference_times: producer_reference_times(e)?,
         resyncs: resyncs(e)?,
+        segment_sequence_properties: segment_sequence_properties(e)?,
     })
 }
 
@@ -496,6 +539,7 @@ fn adaptation_set(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Option<AdaptationSe
         accessibilities: descriptors(e, "Accessibility")?,
         labels: labels(e, "Label")?,
         base_urls: base_urls(e, ctx)?,
+        request_params: request_params(e)?,
         segment: segment_layer(e, ctx)?,
         content_protections: descriptors(e, "ContentProtection")?,
         essential_properties: descriptors(e, "EssentialProperty")?,
@@ -504,6 +548,7 @@ fn adaptation_set(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Option<AdaptationSe
         inband_event_streams: descriptors(e, "InbandEventStream")?,
         producer_reference_times: producer_reference_times(e)?,
         resyncs: resyncs(e)?,
+        segment_sequence_properties: segment_sequence_properties(e)?,
         representations,
     }))
 }
@@ -532,9 +577,11 @@ fn period(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Option<Period>, MpdError> {
         id: opt_str(e, "id"),
         start: opt_duration(e, "start")?,
         duration: opt_duration(e, "duration")?,
+        min_buffer_time: opt_duration(e, "minBufferTime")?,
         bitstream_switching: opt_bool(e, "bitstreamSwitching")?.unwrap_or(false),
         xlink: link,
         base_urls: base_urls(e, ctx)?,
+        request_params: request_params(e)?,
         segment: segment_layer(e, ctx)?,
         asset_identifier: e.child("AssetIdentifier").map(descriptor).transpose()?,
         event_streams,
@@ -553,7 +600,7 @@ fn period(e: &Elem<Ns>, ctx: &mut Ctx<'_>) -> Result<Option<Period>, MpdError> {
     }))
 }
 
-/// `ImportedMPD` (ISO/IEC 23009-1 ed.6 `ImportedMpdType`).
+/// `ImportedMPD` (ISO/IEC 23009-1:2026 5.3.2.6, Table 5).
 fn imported_mpd(e: &Elem<Ns>) -> Result<ImportedMpd, MpdError> {
     Ok(ImportedMpd {
         url: e.text.trim().to_owned(),
@@ -712,6 +759,35 @@ fn producer_reference_times(e: &Elem<Ns>) -> Result<Vec<ProducerReferenceTime>, 
         .collect()
 }
 
+fn request_params(e: &Elem<Ns>) -> Result<Vec<RequestParam>, MpdError> {
+    e.children_named("RequestParam")
+        .map(request_param)
+        .collect()
+}
+
+fn segment_sequence_properties(e: &Elem<Ns>) -> Result<Vec<SegmentSequenceProperties>, MpdError> {
+    e.children_named("SegmentSequenceProperties")
+        .map(|c| {
+            let cadence = opt_u32(c, "cadence")?.unwrap_or(1);
+            if cadence == 0 {
+                return Err(invalid(
+                    "SegmentSequenceProperties@cadence",
+                    "must be at least 1",
+                ));
+            }
+            Ok(SegmentSequenceProperties {
+                cadence,
+                sap_type: sap_type(c, "sapType")?.unwrap_or(0),
+                event: opt_bool(c, "event")?.unwrap_or(true),
+                alignment: c
+                    .attr("alignment")
+                    .map(|v| v.split_ascii_whitespace().map(str::to_owned).collect())
+                    .unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
 fn resyncs(e: &Elem<Ns>) -> Result<Vec<Resync>, MpdError> {
     e.children_named("Resync")
         .map(|r| {
@@ -741,10 +817,7 @@ fn preselection(e: &Elem<Ns>) -> Result<Preselection, MpdError> {
             c.ns == Ns::Mpd
                 && matches!(
                     c.name.as_str(),
-                    "Switching"
-                        | "RandomAccess"
-                        | "ContentPopularityRate"
-                        | "SegmentSequenceProperties"
+                    "Switching" | "RandomAccess" | "ContentPopularityRate"
                 )
         })
         .then_some(Unsupported::RepresentationBaseChild);
@@ -781,6 +854,7 @@ fn preselection(e: &Elem<Ns>) -> Result<Preselection, MpdError> {
         labels: labels(e, "Label")?,
         producer_reference_times: producer_reference_times(e)?,
         resyncs: resyncs(e)?,
+        segment_sequence_properties: segment_sequence_properties(e)?,
         unsupported,
     })
 }
@@ -828,25 +902,33 @@ fn retains_inband_event_stream(periods: &[Period]) -> bool {
     })
 }
 
-fn retains_resolve_to_zero(periods: &[Period]) -> bool {
-    periods.iter().any(|p| {
-        is_resolve_to_zero(&p.xlink)
-            || layer_resolves_to_zero(&p.segment)
-            || p.event_streams.iter().any(|es| {
-                is_resolve_to_zero(&es.xlink)
-                    || es
-                        .request_params
-                        .iter()
-                        .any(|rp| is_resolve_to_zero(&rp.xlink))
-            })
-            || p.adaptation_sets.iter().any(|a| {
-                is_resolve_to_zero(&a.xlink)
-                    || layer_resolves_to_zero(&a.segment)
-                    || a.representations
-                        .iter()
-                        .any(|r| layer_resolves_to_zero(&r.segment))
-            })
-    })
+fn params_resolve_to_zero(params: &[RequestParam]) -> bool {
+    params.iter().any(|rp| is_resolve_to_zero(&rp.xlink))
+}
+
+fn retains_resolve_to_zero(mpd_params: &[RequestParam], periods: &[Period]) -> bool {
+    params_resolve_to_zero(mpd_params)
+        || periods.iter().any(|p| {
+            is_resolve_to_zero(&p.xlink)
+                || params_resolve_to_zero(&p.request_params)
+                || layer_resolves_to_zero(&p.segment)
+                || p.event_streams.iter().any(|es| {
+                    is_resolve_to_zero(&es.xlink)
+                        || es
+                            .request_params
+                            .iter()
+                            .any(|rp| is_resolve_to_zero(&rp.xlink))
+                })
+                || p.adaptation_sets.iter().any(|a| {
+                    is_resolve_to_zero(&a.xlink)
+                        || params_resolve_to_zero(&a.request_params)
+                        || layer_resolves_to_zero(&a.segment)
+                        || a.representations.iter().any(|r| {
+                            params_resolve_to_zero(&r.request_params)
+                                || layer_resolves_to_zero(&r.segment)
+                        })
+                })
+        })
 }
 
 fn layer_resolves_to_zero(layer: &SegmentLayer) -> bool {
@@ -920,7 +1002,8 @@ impl ParseWith<'_> for Mpd {
         let mut features = ctx.features;
         features.inband_event_stream = retains_inband_event_stream(&periods);
         features.service_description = retains_service_description(&service_descriptions, &periods);
-        features.xlink_resolve_to_zero = retains_resolve_to_zero(&periods);
+        let mpd_params = request_params(&root)?;
+        features.xlink_resolve_to_zero = retains_resolve_to_zero(&mpd_params, &periods);
         Ok(Self {
             id: opt_str(&root, "id"),
             profiles: root
@@ -946,8 +1029,12 @@ impl ParseWith<'_> for Mpd {
             base_urls: base,
             locations: root
                 .children_named("Location")
-                .map(|l| l.text.trim().to_owned())
+                .map(|l| Location {
+                    url: l.text.trim().to_owned(),
+                    service_location: opt_str(l, "serviceLocation"),
+                })
                 .collect(),
+            request_params: mpd_params,
             patch_locations: root
                 .children_named("PatchLocation")
                 .map(patch_location)

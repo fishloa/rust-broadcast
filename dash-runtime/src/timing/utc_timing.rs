@@ -1,6 +1,6 @@
 //! The client-measured clock sample and the `UTCTiming` readers over it.
 //!
-//! ISO/IEC 23009-1 5.8.5.7 Table 35 names the schemes; the sampling rule
+//! ISO/IEC 23009-1 5.8.5.7 Table 40 names the schemes; the sampling rule
 //! (midpoint of the request/response exchange, uncertainty = half the round
 //! trip plus the time source's own resolution) is
 //! `docs/dash-runtime/DESIGN.md` 3.3. The caller measures `sent` and
