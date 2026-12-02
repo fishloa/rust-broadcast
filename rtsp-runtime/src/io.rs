@@ -35,7 +35,7 @@ use broadcast_net::timeouts::Timeouts;
 use tokio::net::TcpStream;
 use tokio_util::codec::Framed;
 
-use crate::Method;
+use crate::{Method, StatusCode};
 use crate::client::{ClientEvent, ClientSession};
 use crate::codec::{ClientCodec, ServerCodec, ServerFrame, bounded};
 use crate::config::RtspClientIoConfig;
@@ -357,7 +357,7 @@ where
 
         // A section whose SETUP the server refuses is dropped and the rest
         // still play; the session ends only when nothing is left.
-        let mut refused: Option<rtsp_types::StatusCode> = None;
+        let mut refused: Option<StatusCode> = None;
         let mut index = 0usize;
         while index < plan.setups().len() {
             let Some(setup) = plan.setups().get(index) else {
@@ -492,7 +492,7 @@ where
                     match event {
                         ClientEvent::Response {
                             method,
-                            status: rtsp_types::StatusCode::SessionNotFound,
+                            status: StatusCode::SessionNotFound,
                             ..
                         } => {
                             return Err(Error::SessionNotFound { method });
@@ -714,7 +714,7 @@ where
     let dns = rustls::pki_types::ServerName::try_from(server_name.to_string()).map_err(|e| {
         Error::Tls {
             server_name: server_name.to_string(),
-            source: e,
+            source: Box::new(e),
         }
     })?;
     let stream = bounded(timeouts.handshake, "handshake", async {
@@ -743,9 +743,9 @@ pub fn default_tls_client_config() -> crate::Result<rustls::ClientConfig> {
             rustls::crypto::ring::default_provider(),
         ))
         .with_safe_default_protocol_versions()
-        .map_err(Error::TlsConfig)?
+        .map_err(|e| Error::TlsConfig { source: Box::new(e) })?
         .with_platform_verifier()
-        .map_err(Error::TlsConfig)?
+        .map_err(|e| Error::TlsConfig { source: Box::new(e) })?
         .with_no_client_auth(),
     )
 }

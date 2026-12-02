@@ -18,7 +18,7 @@ pub enum Error {
     /// The input is not well-formed XML (the lexer refused it).
     #[cfg(feature = "std")]
     #[error("XML parse error: {0}")]
-    XmlParse(#[from] quick_xml::Error),
+    XmlParse(String),
 
     /// A character, entity reference, namespace prefix or attribute failed
     /// validation (see `broadcast_common::xml_chars::XmlCharError`).

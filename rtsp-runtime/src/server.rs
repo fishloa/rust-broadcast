@@ -16,7 +16,8 @@
 //! a session-scoped request (`PLAY`/`PAUSE`/`RECORD`/`TEARDOWN`) with none —
 //! is answered `454 Session Not Found` (§11.3.2, §12.37).
 
-use rtsp_types::{Message, Method, Request, Response, StatusCode, Version, headers};
+use crate::{Method, StatusCode};
+use rtsp_types::{Message, Request, Response, Version, headers};
 
 use core::time::Duration;
 
@@ -154,7 +155,7 @@ impl ServerSession {
         let (message, _consumed) =
             Message::<Body>::parse(data).map_err(|e| Error::MessageParse {
                 what: MessageKind::Request,
-                source: MessageParseError::Codec(e),
+                source: MessageParseError::codec(&e),
             })?;
         let request = match message {
             Message::Request(r) => r,
@@ -169,11 +170,11 @@ impl ServerSession {
     }
 
     fn handle_parsed(&mut self, request: Request<Body>) -> Result<(Vec<u8>, Vec<ServerEvent>)> {
-        let method = request.method().clone();
+        let method = Method::from_wire(request.method());
         let Some(cseq) =
             header_value(request.header(&headers::CSEQ)).and_then(|s| s.trim().parse::<u32>().ok())
         else {
-            let resp = Response::builder(Version::V1_0, StatusCode::BadRequest)
+            let resp = Response::builder(Version::V1_0, StatusCode::BadRequest.to_wire())
                 .header(headers::SERVER, self.server_header.clone())
                 .build(Vec::new());
             return Ok((serialize(&Message::from(resp))?, Vec::new()));
@@ -250,7 +251,7 @@ impl ServerSession {
         }
 
         if let (Method::Describe, Some(sdp)) = (&method, self.describe_sdp.clone()) {
-            let resp = Response::builder(Version::V1_0, StatusCode::Ok)
+            let resp = Response::builder(Version::V1_0, StatusCode::Ok.to_wire())
                 .header(headers::CSEQ, cseq.to_string())
                 .header(headers::SERVER, self.server_header.clone())
                 .header(headers::CONTENT_TYPE, SDP_CONTENT_TYPE)
@@ -316,7 +317,7 @@ impl ServerSession {
     where
         F: FnOnce(rtsp_types::ResponseBuilder) -> rtsp_types::ResponseBuilder,
     {
-        let builder = Response::builder(Version::V1_0, status)
+        let builder = Response::builder(Version::V1_0, status.to_wire())
             .header(headers::CSEQ, cseq.to_string())
             .header(headers::SERVER, self.server_header.clone());
         f(builder).build(Vec::new())
@@ -345,7 +346,7 @@ fn header_value(h: Option<&headers::HeaderValue>) -> Option<&str> {
 
 fn serialize(message: &Message<Body>) -> Result<Vec<u8>> {
     let mut out = Vec::new();
-    message.write(&mut out).map_err(Error::MessageWrite)?;
+    message.write(&mut out).map_err(Error::message_write)?;
     Ok(out)
 }
 

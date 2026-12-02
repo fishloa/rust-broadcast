@@ -6,6 +6,7 @@ All notable changes to dvb-mabr will be documented in this file.
 
 ### Breaking
 
+- `Error::XmlParse` carries the reader's message as a `String` instead of a `quick_xml::Error`, so a quick-xml release is no longer a release of this crate; no third-party type is in the public API.
 - `MulticastServerConfiguration::parse_str` and `MulticastGatewayConfiguration::parse_str` take the caller's `XmlLimits`; `parse_str_with_limits` and `default_limits` are deleted (#4489).
 - The wire-format contract types now come from `broadcast-core`.
 - `Error::TooLarge` carries `broadcast_core::error::LimitExceeded` (`what` is the bound name) instead of `{ limit: XmlLimit, max }`.
