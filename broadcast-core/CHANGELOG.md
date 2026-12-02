@@ -9,6 +9,7 @@
   reserved bytes written explicitly; `Writer::new` and `Writer::at` are
   `const fn`.
 - `units::gcd`: the one greatest-common-divisor helper (never below 1), replacing four private copies.
+- `traits::ParseWith<'a>` (`type Limits: ?Sized`, `type Error`, `parse_with(bytes, &Self::Limits)`): the parse of a structure whose work or nesting the caller must bound. A type implements `Parse` when `bytes.len()` bounds its work and the format fixes its depth, and `ParseWith` (and not `Parse`) otherwise; it is re-exported at the root beside the other traits. `Serialize::serialize_append(&self, out: &mut Vec<u8>)` appends the serialised form and leaves `out` unchanged on error.
 
 ### Breaking
 
