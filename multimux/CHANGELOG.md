@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- After a restart over a damaged newest archive period, a catch-up request for a live-tail segment is served from the live trunk again (it answered `500` for every such request); a number the damaged period may hold answers `500`, logged and counted in the new `multimux_dvr_archive_read_errors_total` (#4637).
+- `GET /catchup/init-p{N}.mp4` and `GET /vod/p{N}.m3u8` answer `500` (logged, counted) when the period's playlist exists but cannot be read or is rejected; only an absent or evicted period is `404` (#4638).
+- A catch-up segment name has one spelling: `seg-+5.m4s` and `seg-005.m4s` are `404`, no longer aliases of `seg-5.m4s` (#4622).
 - A route restarts over an archive whose newest period playlist is damaged: the sequence floor is rebuilt by `dvr-runtime` and logged (`DVR archive's newest playlist is damaged`) instead of failing the route (#4626).
 - The catch-up live tail no longer passes `dvr-runtime` a segment start built from 90 kHz ticks read as nanoseconds; `LiveSegment` carries no start (see `dvr-runtime`'s changelog).
 

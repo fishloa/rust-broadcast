@@ -368,6 +368,28 @@ pub(crate) fn record_archive_run(
     offset: u64,
     segments: &[(u32, u8)],
 ) {
+    record_archive_run_with(
+        root,
+        name,
+        container,
+        offset,
+        segments,
+        bytes::Bytes::from_static(b"INIT"),
+        |byte| vec![byte; 24],
+    );
+}
+
+/// [`record_archive_run`] with the run's `init` and the bytes of each segment
+/// built from its fill byte by `payload`.
+pub(crate) fn record_archive_run_with(
+    root: &std::path::Path,
+    name: &str,
+    container: transmux::Container,
+    offset: u64,
+    segments: &[(u32, u8)],
+    init: bytes::Bytes,
+    payload: impl Fn(u8) -> Vec<u8>,
+) {
     use media_plane::ids::SegmentSeq;
     use media_plane::trunk::{SegmentEntry, Trunk};
 
@@ -392,7 +414,7 @@ pub(crate) fn record_archive_run(
     for &(seq, byte) in segments {
         writer
             .publish_segment(SegmentEntry::new(
-                bytes::Bytes::from(vec![byte; 24]),
+                bytes::Bytes::from(payload(byte)),
                 SegmentSeq::new(seq),
                 std::time::Duration::from_secs(3),
                 broadcast_core::stage::Instant::from_nanos(u64::from(seq) * 3_000_000_000),
@@ -402,7 +424,7 @@ pub(crate) fn record_archive_run(
     }
     recorder
         .feed()
-        .on_init(SegmentSeq::new(0), bytes::Bytes::from_static(b"INIT"));
+        .on_init(SegmentSeq::new(0), init);
     recorder
         .poll(broadcast_core::stage::Instant::ZERO, None)
         .expect("persist");

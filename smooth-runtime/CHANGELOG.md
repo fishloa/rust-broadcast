@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `SmoothRequest::parse` reads the bitrate and the fragment start only in their canonical decimal spelling; `QualityLevels(+2500000)` and `Fragments(video=00)` are no request (#4622).
+
 ### Breaking
 
 - `SmoothClient::on_manifest`, `on_fragment` and `on_failure` take the clock last (`on_manifest(id, bytes, now)`); `next_deadline` returns `Option<Instant>` (was `Option<u64>` microseconds). `RequestId` and `StreamId` keep their numbers private: `new(n)` and `get()`.

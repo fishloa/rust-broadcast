@@ -70,16 +70,9 @@ pub fn file_name(file: ArchiveFile, container: ArchiveContainer) -> String {
     }
 }
 
-/// A period number exactly as the writer names it: decimal digits, no sign,
-/// and no leading zero except `0` itself.
+/// A period number exactly as the writer names it.
 fn period_digits(digits: &str) -> Option<PeriodNum> {
-    if digits.is_empty()
-        || !digits.bytes().all(|b| b.is_ascii_digit())
-        || (digits.len() > 1 && digits.starts_with('0'))
-    {
-        return None;
-    }
-    digits.parse::<u32>().ok().map(PeriodNum::new)
+    broadcast_net::canonical::decimal::<u32>(digits).map(PeriodNum::new)
 }
 
 /// Classify one directory entry's name, if it is an archive file for

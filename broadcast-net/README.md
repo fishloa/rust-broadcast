@@ -24,6 +24,7 @@ crate carries no `Default` that would choose one.
 | Module | What it is |
 |---|---|
 | `backoff` | `RetrySchedule`, `BackoffSteps`, `ReconnectPolicy`: bounded, jittered reconnect delays; the one retry/give-up owner |
+| `canonical` | `decimal`: a number from a resource name only in its one canonical spelling (no sign, no leading zero) |
 | `timeouts` | `Timeouts`: connect, handshake, read-idle and write bounds |
 | `abr` | `Variant`, `Policy`, `choose_variant`: highest-bandwidth variant under the caller's limits |
 | `net` | `UdpOptions`, `MulticastJoin`, `MulticastInterface`: socket options as data, applied by the host |

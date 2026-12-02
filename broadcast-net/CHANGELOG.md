@@ -4,6 +4,7 @@
 
 ### Added
 
+- `canonical::decimal`: parse a number from a resource name only in its one canonical spelling, so `seg-+5` and `seg-005` do not alias `seg-5` (#4622).
 - Two examples (`retry_schedule`, `byte_range`) and a fuzz target (`broadcast_net_text`: `Content-Range`, `Range` selection, HTTP-date and URL-reference parsing).
 
 ### Breaking
