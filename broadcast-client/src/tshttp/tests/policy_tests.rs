@@ -23,7 +23,7 @@ fn backoff_2_4_8_then_10_forever() {
         if matches!(c.poll(), Some(Action::Open { .. })) {
             let _ = c.poll();
         }
-        c.on_error(ts(0));
+        c.on_failure(ts(0));
         // drain reconnect
         while let Some(a) = c.poll() {
             if let Action::Reconnect { after } = a {
@@ -32,7 +32,7 @@ fn backoff_2_4_8_then_10_forever() {
         }
         // advance backoff
         let dl = c.next_deadline().unwrap();
-        c.poll_timeout(dl);
+        c.on_deadline(dl);
         let _ = c.poll(); // Open
     }
     // The first step is exactly its configured delay; every later one is
@@ -56,19 +56,19 @@ fn played_then_ended_resets_attempt_counter() {
     );
     let _ = c.poll();
     // fail twice
-    c.on_error(ts(0));
+    c.on_failure(ts(0));
     let dl = c.next_deadline().unwrap();
-    c.poll_timeout(dl);
+    c.on_deadline(dl);
     let _ = c.poll();
-    c.on_error(ts(0));
+    c.on_failure(ts(0));
     let dl = c.next_deadline().unwrap();
-    c.poll_timeout(dl);
+    c.on_deadline(dl);
     let _ = c.poll();
     static D: std::sync::LazyLock<Vec<u8>> =
         std::sync::LazyLock::new(|| test_fixtures::read("ts/h264-aac.ts"));
     // play
     c.on_response(200, &[], ts(0));
-    let _ = c.poll_event();
+    let _ = c.next_event();
     c.feed(D.as_slice(), ts(1));
     // EOF
     c.on_eof(ts(60_000));
@@ -83,11 +83,11 @@ fn played_then_ended_resets_attempt_counter() {
     }
     assert!(saw_zero);
     let dl = c.next_deadline().unwrap();
-    c.poll_timeout(dl);
+    c.on_deadline(dl);
     let _ = c.poll(); // Open
     // next failure => the first step again: exactly 2000 ms, unjittered,
     // which is what a restarted series shows.
-    c.on_error(ts(0));
+    c.on_failure(ts(0));
     let after = loop {
         match c.poll() {
             Some(Action::Reconnect { after }) => break after,
@@ -109,7 +109,7 @@ fn server_closes_every_60s_no_stall_notice() {
     let _ = c.poll();
     for i in 0..10 {
         c.on_response(200, &[], ts(i * 60000));
-        let _ = c.poll_event();
+        let _ = c.next_event();
         static D: std::sync::LazyLock<Vec<u8>> =
             std::sync::LazyLock::new(|| test_fixtures::read("ts/h264-aac.ts"));
         c.feed(D.as_slice(), ts(i * 60000 + 1));
@@ -121,7 +121,7 @@ fn server_closes_every_60s_no_stall_notice() {
             })
         );
         let dl = c.next_deadline().unwrap();
-        c.poll_timeout(dl);
+        c.on_deadline(dl);
         let _ = c.poll();
     }
     // no events starved/stall in queue (drained)
@@ -137,14 +137,14 @@ fn not_found_then_ok() {
     );
     let _ = c.poll();
     c.on_response(404, &[], ts(0));
-    assert!(matches!(c.poll_event(), Some(Event::NotFound)));
-    let _ = c.poll_event(); // reconnecting
+    assert!(matches!(c.next_event(), Some(Event::NotFound)));
+    let _ = c.next_event(); // reconnecting
     let _ = c.poll(); // reconnect
     let dl = c.next_deadline().unwrap();
-    c.poll_timeout(dl);
+    c.on_deadline(dl);
     let _ = c.poll(); // open
     c.on_response(200, &[], ts(100));
-    assert!(matches!(c.poll_event(), Some(Event::Connected)));
+    assert!(matches!(c.next_event(), Some(Event::Connected)));
     c.feed(&[0u8; 4], ts(101));
     // maybe no sample; ok
 }
@@ -159,7 +159,7 @@ fn gone_410_is_not_found_event() {
     );
     let _ = c.poll();
     c.on_response(410, &[], ts(0));
-    assert!(matches!(c.poll_event(), Some(Event::NotFound)));
+    assert!(matches!(c.next_event(), Some(Event::NotFound)));
 }
 
 #[test]
@@ -174,21 +174,21 @@ fn stall_notice_repeats_once_per_second_after_first() {
     );
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
-    let _ = c.poll_event();
+    let _ = c.next_event();
     c.feed(D.as_slice(), ts(0));
     // no bytes afterwards; poll timeouts
-    c.poll_timeout(ts(5000));
+    c.on_deadline(ts(5000));
     // first stall notice
     let mut notices = 0;
-    while let Some(e) = c.poll_event() {
+    while let Some(e) = c.next_event() {
         if matches!(e, Event::StallNotice { .. }) {
             notices += 1;
         }
     }
     assert!(notices >= 1);
-    c.poll_timeout(ts(6000));
+    c.on_deadline(ts(6000));
     let mut notices2 = 0;
-    while let Some(e) = c.poll_event() {
+    while let Some(e) = c.next_event() {
         if matches!(e, Event::StallNotice { .. }) {
             notices2 += 1;
         }
@@ -206,7 +206,7 @@ fn callbacks_after_abort_are_ignored() {
     );
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
-    let _ = c.poll_event();
+    let _ = c.next_event();
     c.reconnect(ts(5));
     let _ = c.poll();
     let _ = c.poll();
@@ -229,7 +229,7 @@ fn caller_reconnect_in_every_connected_state() {
         let _ = c.poll();
         if phase >= 1 {
             c.on_response(200, &[], ts(0));
-            let _ = c.poll_event();
+            let _ = c.next_event();
         }
         if phase >= 2 {
             c.feed(&[0u8; 4], ts(1));
@@ -255,11 +255,11 @@ fn starved_data_vs_nodata_classified_separately() {
     );
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
-    let _ = c.poll_event();
+    let _ = c.next_event();
     // data flowing but no sample for stall_notice
     c.feed(&[0u8; 4], ts(10000));
     let mut saw_data = false;
-    while let Some(e) = c.poll_event() {
+    while let Some(e) = c.next_event() {
         if matches!(e, Event::Starved(StarveKind::Data)) {
             saw_data = true;
         }
@@ -276,11 +276,11 @@ fn starved_data_vs_nodata_classified_separately() {
     );
     let _ = c2.poll();
     c2.on_response(200, &[], ts(0));
-    let _ = c2.poll_event();
+    let _ = c2.next_event();
     c2.feed(D.as_slice(), ts(0));
-    c2.poll_timeout(ts(5000));
+    c2.on_deadline(ts(5000));
     let mut saw_nodata = false;
-    while let Some(e) = c2.poll_event() {
+    while let Some(e) = c2.next_event() {
         if matches!(e, Event::Starved(StarveKind::NoData)) {
             saw_nodata = true;
         }
@@ -302,8 +302,8 @@ fn config_overrides_change_every_timeout() {
     let mut c = TsHttpClient::with_seed("u", cfg, ts(0), ts(0).as_millis());
     let _ = c.poll();
     c.on_response(200, &[], ts(0));
-    let _ = c.poll_event();
-    c.poll_timeout(ts(7));
+    let _ = c.next_event();
+    c.on_deadline(ts(7));
     // awaiting timeout abort
     assert_eq!(c.poll(), Some(Action::Abort));
 }

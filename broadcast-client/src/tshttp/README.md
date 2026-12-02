@@ -29,8 +29,8 @@ let mut client = TsHttpClient::new("http://example/live.ts", Config::default(), 
 let _ = client.poll();                 // -> Open
 client.on_response(200, &[], at(0));   // -> Connected
 client.feed(&[0u8; 188], at(1));       // body bytes
-client.poll_timeout(at(5_000));        // timers
-while let Some(ev) = client.poll_event() {
+client.on_deadline(at(5_000));        // timers
+while let Some(ev) = client.next_event() {
     let _ = ev;
 }
 if let Some(a) = client.poll() {
@@ -50,7 +50,7 @@ demux-free core: it sees response headers, chunk lengths, a "sample produced"
 flag and timestamps (never TS bytes) and implements the start/stall timers,
 finite/VOD detection and backoff. A host that demuxes elsewhere (multimux uses
 its own `ts_program`) drives the policy alone with `on_response`, `on_bytes`,
-`on_sample`, `on_eof`, `on_error`, `poll_timeout` and reads the same
+`on_sample`, `on_eof`, `on_failure`, `on_deadline` and reads the same
 `Action`/`Event` stream (it never emits `Event::Demux`).
 
 ## Defaults

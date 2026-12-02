@@ -153,9 +153,9 @@ impl TsHttpSource {
     }
 
     /// Advance timers.
-    pub fn poll_timeout(&mut self, now: Instant) {
+    pub fn on_deadline(&mut self, now: Instant) {
         self.now = now;
-        self.ts.poll_timeout(now);
+        self.ts.on_deadline(now);
         self.drain_ts_events();
     }
 
@@ -363,7 +363,7 @@ impl TsHttpSource {
     pub fn on_closed(&mut self, error: Option<&TransportError>, now: Instant) {
         self.now = now;
         if error.is_some() {
-            self.ts.on_error(now);
+            self.ts.on_failure(now);
         } else {
             self.ts.on_eof(now);
         }
@@ -371,9 +371,9 @@ impl TsHttpSource {
     }
 
     /// Error callback.
-    pub fn on_error(&mut self, now: Instant) {
+    pub fn on_failure(&mut self, now: Instant) {
         self.now = now;
-        self.ts.on_error(now);
+        self.ts.on_failure(now);
         self.drain_ts_events();
     }
 
@@ -388,7 +388,7 @@ impl TsHttpSource {
     }
 
     fn drain_ts_events(&mut self) {
-        while let Some(ev) = self.ts.poll_event() {
+        while let Some(ev) = self.ts.next_event() {
             self.map_ts_event(ev);
         }
         self.release_hold_if_due();

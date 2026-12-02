@@ -381,7 +381,7 @@ impl Session {
                     self.datagram_effects(now_us);
                 }
                 if !self.auth.is_waiting() {
-                    self.source.poll_timeout(Instant::from_micros(now_us));
+                    self.source.on_deadline(Instant::from_micros(now_us));
                 }
                 self.drain_source();
             }
@@ -1665,7 +1665,7 @@ impl Session {
     }
 
     fn signal_connect_failure(&mut self) {
-        self.source.on_error(Instant::from_micros(self.now_us));
+        self.source.on_failure(Instant::from_micros(self.now_us));
         self.buffer.hint(self.now_us, Hint::SourceError);
         self.drain_source();
         let evs = self.buffer.drain();
