@@ -154,7 +154,7 @@ impl Stage for EventIngest {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(1)
+        Demand::Next { hint: 1 }
     }
 }
 
@@ -1204,7 +1204,7 @@ mod tests {
     #[test]
     fn event_ingest_demands_another_event() {
         let ingest = EventIngest::new();
-        assert_eq!(Stage::demand(&ingest), Demand::new(1));
+        assert_eq!(Stage::demand(&ingest), Demand::Next { hint: 1 });
     }
 
     fn test_route() -> std::sync::Arc<crate::route::RouteHandle> {

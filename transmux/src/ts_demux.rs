@@ -7024,9 +7024,11 @@ impl Stage for StreamingTsDemux {
         if self.unattributed_bytes.saturating_add(TS_MAX_PAYLOAD_BYTES)
             > self.limits.max_unattributed_bytes
         {
-            Demand::saturated()
+            Demand::Saturated
         } else {
-            Demand::new(TS_PACKET_SIZE)
+            Demand::Next {
+                hint: TS_PACKET_SIZE,
+            }
         }
     }
 }
@@ -16206,9 +16208,15 @@ pub(crate) mod tests {
     fn demand_saturates_one_packet_before_the_cap() {
         let mut demux = StreamingTsDemux::new(test_limits());
         demux.unattributed_bytes = MAX_UNATTRIBUTED_BYTES - TS_MAX_PAYLOAD_BYTES;
-        assert!(!broadcast_core::stage::Stage::demand(&demux).saturated);
+        assert!(!matches!(
+            broadcast_core::stage::Stage::demand(&demux),
+            broadcast_core::stage::Demand::Saturated
+        ));
         demux.unattributed_bytes = MAX_UNATTRIBUTED_BYTES - TS_MAX_PAYLOAD_BYTES + 1;
-        assert!(broadcast_core::stage::Stage::demand(&demux).saturated);
+        assert!(matches!(
+            broadcast_core::stage::Stage::demand(&demux),
+            broadcast_core::stage::Demand::Saturated
+        ));
     }
 
     #[test]

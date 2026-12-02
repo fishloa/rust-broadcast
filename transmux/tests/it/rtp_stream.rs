@@ -1264,7 +1264,7 @@ fn au_buffer_cap_is_four_mebibytes_and_demand_tracks_it() {
     assert_eq!(written, CAP);
     assert_eq!(
         Stage::demand(&d),
-        Demand::saturated(),
+        Demand::Saturated,
         "the buffer is at the cap"
     );
 

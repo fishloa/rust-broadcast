@@ -255,14 +255,11 @@ reserved::ReservedOnes | pub type ReservedOnes<const BITS: u32> = Reserved<BITS,
 reserved::ReservedZero | pub type ReservedZero<const BITS: u32> = Reserved<BITS, false>
 reserved::impl | impl<const BITS: u32, const ONES: bool> Default for Reserved<BITS, ONES>
 reserved::impl | impl<const BITS: u32, const ONES: bool> Reserved<BITS, ONES>
-stage::Demand | #[non_exhaustive] #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)] pub struct Demand
-stage::Demand::at | pub const fn at(offset: u64, want_bytes: usize) -> Self
-stage::Demand::new | pub const fn new(want_bytes: usize) -> Self
-stage::Demand::offset | pub offset: Option<u64>
-stage::Demand::saturated | pub const fn saturated() -> Self
-stage::Demand::saturated | pub saturated: bool
+stage::Demand | #[non_exhaustive] #[derive(Copy, Clone, PartialEq, Eq, Debug)] pub enum Demand
+stage::Demand::At | At { offset: u64, len: usize }
+stage::Demand::Next | Next { hint: usize }
+stage::Demand::Saturated | Saturated
 stage::Demand::saturated_if | pub const fn saturated_if(full: bool) -> Self
-stage::Demand::want_bytes | pub want_bytes: usize
 stage::Instant | #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash, Default)] pub struct Instant(u64)
 stage::Instant::ZERO | pub const ZERO: Instant = Instant(0)
 stage::Instant::after_epoch | pub const fn after_epoch(elapsed: Duration) -> Self
@@ -288,9 +285,10 @@ stage::Stage::demand | fn demand(&self) -> Demand
 stage::Stage::feed | fn feed(&mut self, input: Self::In<'_>, now: Instant) -> Result<(), Self::Error>
 stage::Stage::finish | fn finish(&mut self) -> Result<(), Self::Error>
 stage::Stage::next_deadline | fn next_deadline(&self) -> Option<Instant>
-stage::Stage::on_deadline | fn on_deadline(&mut self, _now: Instant)
+stage::Stage::on_deadline | fn on_deadline(&mut self, _now: Instant) -> Result<(), Self::Error>
 stage::Stage::poll | fn poll(&mut self) -> Option<Self::Out>
 stage::impl | #[cfg(feature = "std")] impl Instant
+stage::impl | impl Default for Demand
 stage::impl | impl Demand
 stage::impl | impl Instant
 timescale::Rounding | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] #[non_exhaustive] pub enum Rounding

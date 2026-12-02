@@ -225,63 +225,49 @@ impl Instant {
     }
 }
 
-/// A stage's hint about how much more input it can usefully accept right now.
+/// What a stage wants fed next.
 ///
-/// This is advisory backpressure, not enforcement: a driver may call
-/// [`Stage::feed`] with more than `want_bytes`, or while `saturated` is `true`,
-/// and a well-behaved stage must still handle it correctly (buffering,
-/// erroring, or blocking as its own contract dictates) — `Demand` only lets a
-/// cooperative driver avoid doing so needlessly.
+/// [`At`](Demand::At) is binding: the stage reads its input by absolute
+/// offset and feeding it other bytes is an error it reports. Every other
+/// variant is advisory: a driver may feed more, or feed while
+/// [`Saturated`](Demand::Saturated), and the stage still handles it without
+/// panicking.
 #[non_exhaustive]
-#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
-pub struct Demand {
-    /// How many more bytes this stage would like handed to [`Stage::feed`]
-    /// before it is called again. `0` carries no meaning beyond "no
-    /// particular preference"; it is not a demand for zero bytes.
-    pub want_bytes: usize,
-    /// `true` if the stage is currently full and would prefer not to receive
-    /// more input until it has been polled / has had time to drain.
-    pub saturated: bool,
-    /// Absolute input offset the stage wants the next bytes at, or `None` when
-    /// the stage consumes its input as a plain forward-only stream.
-    pub offset: Option<u64>,
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum Demand {
+    /// Feed what is available; about `hint` bytes is a useful amount (`0`:
+    /// no preference, not a demand for zero bytes). Advisory.
+    Next {
+        /// A useful amount of input, in bytes.
+        hint: usize,
+    },
+    /// The next input must be the `len` bytes starting at absolute input
+    /// offset `offset`. Binding.
+    At {
+        /// Absolute input offset of the first byte wanted.
+        offset: u64,
+        /// How many bytes are wanted from `offset`.
+        len: usize,
+    },
+    /// The stage holds as much as its caller-supplied bound allows: drain
+    /// [`Stage::poll`] before feeding again. Advisory.
+    Saturated,
+}
+
+impl Default for Demand {
+    fn default() -> Self {
+        Demand::Next { hint: 0 }
+    }
 }
 
 impl Demand {
-    /// Build a [`Demand`] requesting `want_bytes` more input, not saturated.
-    pub const fn new(want_bytes: usize) -> Self {
-        Demand {
-            want_bytes,
-            saturated: false,
-            offset: None,
-        }
-    }
-
-    /// Build a [`Demand`] for `want_bytes` at the absolute offset `offset`.
-    pub const fn at(offset: u64, want_bytes: usize) -> Self {
-        Demand {
-            want_bytes,
-            saturated: false,
-            offset: Some(offset),
-        }
-    }
-
-    /// A [`Demand`] indicating the stage currently wants no more input.
-    pub const fn saturated() -> Self {
-        Demand {
-            want_bytes: 0,
-            saturated: true,
-            offset: None,
-        }
-    }
-
-    /// [`Demand::saturated`] when `full`, otherwise the "no preference"
+    /// [`Demand::Saturated`] when `full`, otherwise the "no preference"
     /// [`Demand::default`].
     pub const fn saturated_if(full: bool) -> Self {
         if full {
-            Self::saturated()
+            Demand::Saturated
         } else {
-            Demand::new(0)
+            Demand::Next { hint: 0 }
         }
     }
 }
@@ -300,6 +286,32 @@ impl Demand {
 ///
 /// See the [module docs](self) for the four divergent APIs this contract
 /// unifies and the reasoning behind the `Instant` clock parameter.
+///
+/// # Contract
+///
+/// Implementors and drivers rely on these rules:
+///
+/// 1. [`poll`](Stage::poll) yields outputs in the order the stage produced
+///    them and never blocks; a driver drains it after every `feed`,
+///    `on_deadline` and `finish`.
+/// 2. `now` never decreases across calls on one stage; a stage must not panic
+///    if it does (it may treat it as equal).
+/// 3. [`finish`](Stage::finish) is idempotent; after it, `feed` returns the
+///    stage's error or ignores the input, never panics, and `poll` keeps
+///    draining what is held.
+/// 4. An `Err` from `feed`, `finish` or `on_deadline` leaves the stage usable
+///    for `poll`; whether it accepts more input is the implementor's
+///    documented choice.
+/// 5. A stage never calls back into its driver: no callbacks, no re-entrancy.
+/// 6. A discontinuity or a reset is input, never a method.
+/// 7. [`Demand::At`] is binding; every other [`Demand`] is advisory.
+/// 8. A hold bound is the caller's number; [`Demand::Saturated`] reports
+///    reaching it.
+///
+/// `Stage` has a generic associated input type, so it is not dyn-compatible:
+/// a plug-in point that needs dynamic dispatch defines its own object-safe
+/// trait over a fixed input. `Stage` carries no `Send` bound; a stage should be
+/// `Send` when its fields are.
 ///
 /// # Drive loop
 ///
@@ -338,10 +350,12 @@ impl Demand {
 ///         None
 ///     }
 ///
-///     fn on_deadline(&mut self, _now: Instant) {}
+///     fn on_deadline(&mut self, _now: Instant) -> Result<(), Self::Error> {
+///         Ok(())
+///     }
 ///
 ///     fn demand(&self) -> Demand {
-///         Demand::new(4096)
+///         Demand::Next { hint: 4096 }
 ///     }
 /// }
 ///
@@ -376,8 +390,8 @@ pub trait Stage {
     type In<'a>;
     /// The type of output this stage produces, pulled via [`poll`](Stage::poll).
     type Out;
-    /// The error type this stage returns from [`feed`](Stage::feed) and
-    /// [`finish`](Stage::finish).
+    /// The error type this stage returns from [`feed`](Stage::feed),
+    /// [`finish`](Stage::finish) and [`on_deadline`](Stage::on_deadline).
     type Error;
 
     /// Feed more input into the stage at time `now`.
@@ -416,14 +430,17 @@ pub trait Stage {
     /// rate-scheduled re-emission or a timeout.
     ///
     /// May unlock output retrievable via subsequent [`poll`](Stage::poll)
-    /// calls, exactly like [`feed`](Stage::feed). The default does nothing, for
-    /// a stage whose [`next_deadline`](Stage::next_deadline) is always `None`.
-    fn on_deadline(&mut self, _now: Instant) {}
+    /// calls, exactly like [`feed`](Stage::feed), and fails like it (a
+    /// timeout that ends a session is an `Err` here, not a surprise on the
+    /// next `feed`). The default does nothing, for a stage whose
+    /// [`next_deadline`](Stage::next_deadline) is always `None`.
+    fn on_deadline(&mut self, _now: Instant) -> Result<(), Self::Error> {
+        Ok(())
+    }
 
     /// A hint about how much more input this stage would like right now.
     ///
-    /// Advisory only — see [`Demand`]'s docs for what a driver may and may not
-    /// assume from it. The default is [`Demand::default`], no preference.
+    /// See [`Demand`] for which variants bind the driver. The default is [`Demand::default`], no preference.
     fn demand(&self) -> Demand {
         Demand::default()
     }
@@ -547,21 +564,13 @@ mod tests {
 
     #[test]
     fn saturated_if_selects_saturated_or_default() {
-        assert_eq!(
-            super::Demand::saturated_if(true),
-            super::Demand::saturated()
-        );
+        assert_eq!(super::Demand::saturated_if(true), super::Demand::Saturated);
         assert_eq!(super::Demand::saturated_if(false), super::Demand::default());
     }
 
     #[test]
-    fn only_at_carries_an_absolute_offset() {
-        assert_eq!(super::Demand::at(4096, 32).offset, Some(4096));
-        assert_eq!(super::Demand::at(4096, 32).want_bytes, 32);
-        assert!(!super::Demand::at(4096, 32).saturated);
-        assert_eq!(super::Demand::new(32).offset, None);
-        assert_eq!(super::Demand::saturated().offset, None);
-        assert_eq!(super::Demand::default().offset, None);
+    fn the_default_demand_states_no_preference() {
+        assert_eq!(super::Demand::default(), super::Demand::Next { hint: 0 });
     }
 
     use super::*;
@@ -630,19 +639,22 @@ mod tests {
             self.deadline
         }
 
-        fn on_deadline(&mut self, now: Instant) {
+        fn on_deadline(&mut self, now: Instant) -> Result<(), Self::Error> {
             if Some(now) >= self.deadline && self.total > self.emitted_up_to {
                 self.pending.push_back(self.total);
                 self.emitted_up_to = self.total;
                 self.deadline = None;
             }
+            Ok(())
         }
 
         fn demand(&self) -> Demand {
             if self.total.saturating_sub(self.emitted_up_to) >= self.threshold {
-                Demand::saturated()
+                Demand::Saturated
             } else {
-                Demand::new(self.threshold as usize)
+                Demand::Next {
+                    hint: self.threshold as usize,
+                }
             }
         }
     }
@@ -685,24 +697,9 @@ mod tests {
         assert_eq!(stage.next_deadline(), Some(deadline));
         assert_eq!(stage.poll(), None);
 
-        stage.on_deadline(deadline);
+        stage.on_deadline(deadline).unwrap();
         assert_eq!(stage.poll(), Some(3));
         assert_eq!(stage.next_deadline(), None);
-    }
-
-    #[test]
-    fn demand_default_and_constructors() {
-        let d = Demand::default();
-        assert_eq!(d.want_bytes, 0);
-        assert!(!d.saturated);
-
-        let want = Demand::new(1024);
-        assert_eq!(want.want_bytes, 1024);
-        assert!(!want.saturated);
-
-        let full = Demand::saturated();
-        assert_eq!(full.want_bytes, 0);
-        assert!(full.saturated);
     }
 
     #[test]

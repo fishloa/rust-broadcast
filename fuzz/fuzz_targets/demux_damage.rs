@@ -148,11 +148,11 @@ fn drive_mkv(bytes: &[u8]) {
     );
     for _ in 0..64 {
         let demand = demux.demand();
-        let Some(offset) = demand.offset else {
+        let broadcast_core::stage::Demand::At { offset, len } = demand else {
             break;
         };
         let start = usize::try_from(offset).unwrap_or(usize::MAX);
-        let end = start.saturating_add(demand.want_bytes).min(bytes.len());
+        let end = start.saturating_add(len).min(bytes.len());
         let slice = bytes.get(start..end).unwrap_or(&[]).to_vec();
         if demux
             .feed(

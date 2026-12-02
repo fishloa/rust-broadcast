@@ -700,7 +700,9 @@ mod driver_progress_tests {
         type Error = std::convert::Infallible;
 
         fn demand(&self) -> Demand {
-            Demand::new(INGEST_DEMAND_BYTES)
+            Demand::Next {
+                hint: INGEST_DEMAND_BYTES,
+            }
         }
 
         fn feed(
@@ -890,7 +892,9 @@ mod driver_progress_tests {
             type Error = std::convert::Infallible;
 
             fn demand(&self) -> Demand {
-                Demand::new(INGEST_DEMAND_BYTES)
+                Demand::Next {
+                    hint: INGEST_DEMAND_BYTES,
+                }
             }
 
             fn feed(

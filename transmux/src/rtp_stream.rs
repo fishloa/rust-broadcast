@@ -1896,7 +1896,7 @@ impl Stage for RtpStreamDepacketiser {
             .map(|(_, st)| st.cur_bytes >= st.limits.max_au_bytes)
             .unwrap_or(false);
         if saturated {
-            Demand::saturated()
+            Demand::Saturated
         } else {
             Demand::default()
         }

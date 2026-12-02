@@ -398,7 +398,9 @@ impl Stage for TwoProgramSession {
     type Error = Infallible;
 
     fn demand(&self) -> Demand {
-        Demand::new(crate::source::INGEST_DEMAND_BYTES)
+        Demand::Next {
+            hint: crate::source::INGEST_DEMAND_BYTES,
+        }
     }
 
     fn feed(&mut self, _input: &[u8], _now: Instant) -> Result<(), Infallible> {
@@ -701,7 +703,9 @@ impl Stage for TrackChangeSession {
     type Error = Infallible;
 
     fn demand(&self) -> Demand {
-        Demand::new(crate::source::INGEST_DEMAND_BYTES)
+        Demand::Next {
+            hint: crate::source::INGEST_DEMAND_BYTES,
+        }
     }
 
     fn feed(&mut self, _input: &[u8], _now: Instant) -> Result<(), Infallible> {
@@ -1184,7 +1188,9 @@ impl Stage for GapSession {
     type Error = Infallible;
 
     fn demand(&self) -> Demand {
-        Demand::new(crate::source::INGEST_DEMAND_BYTES)
+        Demand::Next {
+            hint: crate::source::INGEST_DEMAND_BYTES,
+        }
     }
 
     fn feed(&mut self, _input: &[u8], _now: Instant) -> Result<(), Infallible> {
@@ -1495,7 +1501,9 @@ impl Stage for MptsSession {
     type Error = Infallible;
 
     fn demand(&self) -> Demand {
-        Demand::new(crate::source::INGEST_DEMAND_BYTES)
+        Demand::Next {
+            hint: crate::source::INGEST_DEMAND_BYTES,
+        }
     }
 
     fn feed(&mut self, _input: &[u8], _now: Instant) -> Result<(), Infallible> {
@@ -1912,7 +1920,7 @@ impl Stage for DamageSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(1)
+        Demand::Next { hint: 1 }
     }
 }
 

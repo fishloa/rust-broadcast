@@ -577,7 +577,9 @@ impl Stage for TsIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(self.read_bytes.get())
+        Demand::Next {
+            hint: self.read_bytes.get(),
+        }
     }
 }
 
@@ -2163,7 +2165,9 @@ mod tests {
         ));
         assert_eq!(
             session.demand(),
-            Demand::new(crate::ts_session::test_support::TEST_READ_BYTES)
+            Demand::Next {
+                hint: crate::ts_session::test_support::TEST_READ_BYTES
+            }
         );
     }
 

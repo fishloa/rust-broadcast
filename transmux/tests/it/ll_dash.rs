@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use transmux::TrackId;
 
-use broadcast_core::stage::Stage;
+use broadcast_core::stage::{Demand, Stage};
 use broadcast_core::timescale::Timescale;
 use std::time::Duration;
 use test_harness::collect::Collected as Media;
@@ -1013,7 +1013,7 @@ fn ll_dash_demand_is_saturated_exactly_at_the_pending_bound() {
         .unwrap();
     }
     assert!(
-        !Stage::demand(&seg).saturated,
+        !matches!(Stage::demand(&seg), Demand::Saturated),
         "one sample below the bound is not saturated"
     );
     seg.push(
@@ -1029,7 +1029,7 @@ fn ll_dash_demand_is_saturated_exactly_at_the_pending_bound() {
     )
     .unwrap();
     assert!(
-        Stage::demand(&seg).saturated,
+        matches!(Stage::demand(&seg), Demand::Saturated),
         "saturated exactly at MAX_PENDING_SAMPLES_PER_TRACK"
     );
     let err = seg

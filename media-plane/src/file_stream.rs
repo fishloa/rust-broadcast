@@ -261,14 +261,14 @@ impl Demux {
     /// The absolute byte range the stage wants next, when it reads by range.
     fn at_demand(&self) -> Option<(u64, usize)> {
         match self {
-            Demux::Mp4(demux) => {
-                let demand = demux.demand();
-                demand.offset.map(|offset| (offset, demand.want_bytes))
-            }
-            Demux::Matroska(demux) => {
-                let demand = demux.demand();
-                demand.offset.map(|offset| (offset, demand.want_bytes))
-            }
+            Demux::Mp4(demux) => match demux.demand() {
+                Demand::At { offset, len } => Some((offset, len)),
+                _ => None,
+            },
+            Demux::Matroska(demux) => match demux.demand() {
+                Demand::At { offset, len } => Some((offset, len)),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -981,9 +981,9 @@ impl Stage for StreamingFileSession {
 
     fn demand(&self) -> Demand {
         match self.file_demand() {
-            FileDemand::Bytes | FileDemand::Rewind | FileDemand::Eof => Demand::new(0),
-            FileDemand::BytesAt { offset, len } => Demand::at(offset, len),
-            FileDemand::Wait | FileDemand::Done => Demand::saturated(),
+            FileDemand::Bytes | FileDemand::Rewind | FileDemand::Eof => Demand::Next { hint: 0 },
+            FileDemand::BytesAt { offset, len } => Demand::At { offset, len },
+            FileDemand::Wait | FileDemand::Done => Demand::Saturated,
         }
     }
 }

@@ -128,7 +128,7 @@ impl Stage for InstantSession {
     type Error = Infallible;
 
     fn demand(&self) -> Demand {
-        Demand::new(1)
+        Demand::Next { hint: 1 }
     }
 
     fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), Infallible> {
@@ -246,7 +246,7 @@ impl Stage for TickerSession {
     type Error = Infallible;
 
     fn demand(&self) -> Demand {
-        Demand::new(1)
+        Demand::Next { hint: 1 }
     }
 
     fn feed(&mut self, _input: &[u8], _now: stage::Instant) -> Result<(), Infallible> {

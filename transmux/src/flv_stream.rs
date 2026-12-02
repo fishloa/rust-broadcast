@@ -870,9 +870,9 @@ impl StreamingFlvDemux {
     /// Bytes still missing before the unit [`feed`](Self::feed) is currently
     /// blocked on becomes consumable — the exact complement of each `break`
     /// in `feed`'s loop, in the same order. Backs [`Stage::demand`]'s
-    /// `want_bytes`; see that impl for why a constant was wrong.
+    /// `Demand::Next` hint; see that impl for why a constant was wrong.
     ///
-    /// Never `0`: a `Demand::want_bytes` of `0` means "no particular
+    /// Never `0`: a `Demand::Next` hint of `0` means "no particular
     /// preference" rather than "no bytes needed", and this demuxer always
     /// needs at least one more byte to make progress (`feed` drains every
     /// complete tag before returning, so `pending` never already holds one).
@@ -1270,14 +1270,14 @@ impl Stage for StreamingFlvDemux {
         StreamingFlvDemux::finish(self)
     }
 
-    /// `want_bytes` is the **exact** number of bytes still missing before the
+    /// The `Demand::Next` hint is the **exact** number of bytes still missing before the
     /// unit [`feed`](StreamingFlvDemux::feed) is currently blocked on can be
     /// consumed: the rest of the FLV header, the rest of a partial tag
     /// header, or the rest of the in-flight tag's body + trailing
     /// `PreviousTagSize` — the same arithmetic `feed`'s loop breaks on.
     ///
     /// It used to be a constant `TAG_HEADER_LEN` (11), even mid-body, so a
-    /// driver that sizes its reads by `want_bytes` made ~1.5 million `feed`
+    /// driver that sizes its reads by the hint made ~1.5 million `feed`
     /// calls to deliver one 16 MiB tag instead of one.
     ///
     /// `saturated` stays `false`, and that is not a fabrication: `pending`
@@ -1289,7 +1289,9 @@ impl Stage for StreamingFlvDemux {
     /// damaged header, reported and abandoned rather than waited for, so no
     /// request derived from it reaches a driver here.)
     fn demand(&self) -> Demand {
-        Demand::new(self.bytes_wanted())
+        Demand::Next {
+            hint: self.bytes_wanted(),
+        }
     }
 }
 
@@ -2247,7 +2249,12 @@ mod tests {
         let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
         demux.feed(head).expect("13 bytes is a whole header");
         assert_eq!(demux.pending.len(), 0, "the header must not stall");
-        assert_eq!(Stage::demand(&demux).want_bytes, TAG_HEADER_LEN);
+        assert_eq!(
+            Stage::demand(&demux),
+            Demand::Next {
+                hint: TAG_HEADER_LEN
+            }
+        );
 
         let mut tag = Vec::new();
         write_tag(&mut tag, tag_type::SCRIPT, 0, &[0, 0, 0, 0]);
@@ -2267,39 +2274,59 @@ mod tests {
         assert!(demux.header_seen);
     }
 
-    /// `want_bytes` is the exact complement of each wait: 13 bytes for a fresh
+    /// The hint is the exact complement of each wait: 13 bytes for a fresh
     /// header, then the tag header, then the rest of the tag (body plus the
     /// trailing `PreviousTagSize`), and never 0.
     #[test]
     fn bytes_wanted_tracks_the_exact_missing_bytes() {
         let mut demux = StreamingFlvDemux::new(TEST_AMF0_LIMITS);
-        assert_eq!(Stage::demand(&demux).want_bytes, 13, "fresh header");
+        assert_eq!(
+            Stage::demand(&demux),
+            Demand::Next { hint: 13 },
+            "fresh header"
+        );
 
         demux.feed(&[b'F', b'L', b'V', 1, 0]).expect("5 bytes");
-        assert_eq!(Stage::demand(&demux).want_bytes, 8, "13 - 5");
+        assert_eq!(Stage::demand(&demux), Demand::Next { hint: 8 }, "13 - 5");
 
         let flv = flv_header();
         demux.feed(&flv[5..]).expect("the rest of the header");
-        assert_eq!(Stage::demand(&demux).want_bytes, 11, "a tag header");
+        assert_eq!(
+            Stage::demand(&demux),
+            Demand::Next { hint: 11 },
+            "a tag header"
+        );
 
         // A tag whose `DataSize` is 10: 11 header + 10 body + 4 prev = 25.
         let mut tag = Vec::new();
         write_tag(&mut tag, tag_type::SCRIPT, 0, &[0u8; 10]);
         assert_eq!(tag.len(), 25);
         demux.feed(&tag[..4]).expect("4 bytes of a tag header");
-        assert_eq!(Stage::demand(&demux).want_bytes, 7, "11 - 4");
+        assert_eq!(Stage::demand(&demux), Demand::Next { hint: 7 }, "11 - 4");
         demux.feed(&tag[4..11]).expect("the whole tag header");
         assert_eq!(
-            Stage::demand(&demux).want_bytes,
-            14,
+            Stage::demand(&demux),
+            Demand::Next { hint: 14 },
             "10 body + 4 prev size"
         );
         demux.feed(&tag[11..11 + 3]).expect("3 body bytes");
-        assert_eq!(Stage::demand(&demux).want_bytes, 11, "10 + 4 - 3");
+        assert_eq!(
+            Stage::demand(&demux),
+            Demand::Next { hint: 11 },
+            "10 + 4 - 3"
+        );
         demux.feed(&tag[11 + 3..24]).expect("all but the last byte");
-        assert_eq!(Stage::demand(&demux).want_bytes, 1, "one byte left");
+        assert_eq!(
+            Stage::demand(&demux),
+            Demand::Next { hint: 1 },
+            "one byte left"
+        );
         demux.feed(&tag[24..]).expect("the last byte");
-        assert_eq!(Stage::demand(&demux).want_bytes, 11, "the next tag header");
+        assert_eq!(
+            Stage::demand(&demux),
+            Demand::Next { hint: 11 },
+            "the next tag header"
+        );
     }
 
     /// A non-standard header's demand is the bytes its declared offset still
@@ -2311,15 +2338,19 @@ mod tests {
         demux.feed(&flv[..13]).expect("13 of 24 header bytes");
         // The declared `DataOffset` cannot be trusted yet, so the demand falls
         // back to the honest minimum: at least one more byte, never 0.
-        assert_eq!(Stage::demand(&demux).want_bytes, 1);
+        assert_eq!(Stage::demand(&demux), Demand::Next { hint: 1 });
         demux.feed(&flv[13..20]).expect("20 header bytes");
         // Now the 20-byte declared offset is readable: 20 + 4 - 20 = 4.
-        assert_eq!(Stage::demand(&demux).want_bytes, 4);
+        assert_eq!(Stage::demand(&demux), Demand::Next { hint: 4 });
         demux
             .feed(&flv[20..])
             .expect("the trailing PreviousTagSize0");
         assert!(demux.header_seen, "24 bytes consume the 20-byte header");
-        assert_eq!(Stage::demand(&demux).want_bytes, 11, "the first tag header");
+        assert_eq!(
+            Stage::demand(&demux),
+            Demand::Next { hint: 11 },
+            "the first tag header"
+        );
     }
 
     /// A video tag body too short to hold `AVCVIDEOPACKET` (§E.4.3.2) is

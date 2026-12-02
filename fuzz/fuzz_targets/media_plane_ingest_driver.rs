@@ -89,7 +89,7 @@ impl Stage for FuzzSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(4096)
+        Demand::Next { hint: 4096 }
     }
 }
 

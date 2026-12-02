@@ -62,7 +62,7 @@ fn live_output_follows_the_callers_clock_slot_for_slot() {
             .expect("feed");
             fed += 188 * 64;
         }
-        r.on_deadline(Instant::from_micros(now));
+        r.on_deadline(Instant::from_micros(now)).expect("deadline");
         while let Some(out) = r.poll() {
             if let Out::Packets { bytes, .. } = out {
                 produced += (bytes.len() / 188) as u64;

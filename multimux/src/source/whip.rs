@@ -1465,7 +1465,9 @@ impl Stage for WhipIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(MAX_UDP_DATAGRAM)
+        Demand::Next {
+            hint: MAX_UDP_DATAGRAM,
+        }
     }
 }
 

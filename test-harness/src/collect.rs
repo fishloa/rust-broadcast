@@ -10,8 +10,8 @@
 
 use std::collections::BTreeMap;
 
-use broadcast_core::stage::Instant;
 use broadcast_core::stage::Stage;
+use broadcast_core::stage::{Demand, Instant};
 use broadcast_core::timescale::Timescale;
 use transmux::{
     AbandonReason, AfdPersistence, DegradationRecord, DemuxEvent, GaplessSignal, InputDegradation,
@@ -441,11 +441,11 @@ fn drive_seekable(
 ) -> Result<(), transmux::Error> {
     loop {
         let demand = demux.demand();
-        let Some(offset) = demand.offset else {
+        let Demand::At { offset, len } = demand else {
             break;
         };
         let start = usize::try_from(offset).unwrap_or(usize::MAX);
-        let end = start.saturating_add(demand.want_bytes).min(bytes.len());
+        let end = start.saturating_add(len).min(bytes.len());
         let slice = bytes.get(start..end).unwrap_or(&[]);
         demux.feed(
             transmux::mp4_demux::Mp4Input::At {
@@ -465,11 +465,12 @@ fn drive_sequential(
 ) -> Result<(), transmux::Error> {
     let mut offset = 0usize;
     while offset < bytes.len() {
-        let demand = demux.demand();
-        if demand.saturated {
-            break;
-        }
-        let want = demand.want_bytes.max(1);
+        let want = match demux.demand() {
+            Demand::Saturated => break,
+            Demand::Next { hint } => hint.max(1),
+            Demand::At { len, .. } => len.max(1),
+            _ => 1,
+        };
         let take = want.min(chunk).min(bytes.len() - offset);
         demux.feed(
             transmux::mp4_demux::Mp4Input::Next(&bytes[offset..offset + take]),
@@ -1328,11 +1329,11 @@ pub fn media_from_matroska_with_policy(
     match mode {
         CollectMode::Seekable => loop {
             let demand = demux.demand();
-            let Some(offset) = demand.offset else {
+            let Demand::At { offset, len } = demand else {
                 break;
             };
             let start = usize::try_from(offset).unwrap_or(usize::MAX);
-            let end = start.saturating_add(demand.want_bytes).min(bytes.len());
+            let end = start.saturating_add(len).min(bytes.len());
             let slice = bytes.get(start..end).unwrap_or(&[]);
             demux.feed(
                 MatroskaInput::At {

@@ -718,7 +718,7 @@ impl Stage for Segmenter {
     /// feeding (and [`finish`](Stage::finish) to close the trailing partial
     /// segment) instead of growing this segmenter without bound waiting for a
     /// sync sample that may never arrive. Below the bound there is no hard cap
-    /// to report, so `want_bytes` stays the honest "no preference" default.
+    /// to report, so the demand stays the honest "no preference" default.
     fn demand(&self) -> Demand {
         Demand::saturated_if(
             self.tracks

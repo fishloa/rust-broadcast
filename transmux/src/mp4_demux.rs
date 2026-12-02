@@ -1138,32 +1138,32 @@ impl Mp4Demux {
 
     fn demand_inner(&self) -> Demand {
         if self.poisoned.is_some() {
-            return Demand::saturated();
+            return Demand::Saturated;
         }
         match self.source {
             SourceMode::Seekable => {
                 if let Some(range) = self.structure {
-                    return Demand::at(
-                        range.offset,
-                        usize::try_from(range.len).unwrap_or(usize::MAX),
-                    );
+                    return Demand::At {
+                        offset: range.offset,
+                        len: usize::try_from(range.len).unwrap_or(usize::MAX),
+                    };
                 }
                 if let Some(range) = self.batch_range {
-                    return Demand::at(
-                        range.offset,
-                        usize::try_from(range.len).unwrap_or(usize::MAX),
-                    );
+                    return Demand::At {
+                        offset: range.offset,
+                        len: usize::try_from(range.len).unwrap_or(usize::MAX),
+                    };
                 }
-                Demand::saturated()
+                Demand::Saturated
             }
             SourceMode::Sequential => {
                 let cap = self.config.limits.max_need_bytes();
                 let buffered = u64::try_from(self.buf.len()).unwrap_or(u64::MAX);
                 if buffered >= cap {
-                    return Demand::saturated();
+                    return Demand::Saturated;
                 }
                 if self.done || self.finished || self.eof {
-                    return Demand::saturated();
+                    return Demand::Saturated;
                 }
                 let room = cap - buffered;
                 let wanted = self
@@ -1172,7 +1172,9 @@ impl Mp4Demux {
                     .map(|range| range.end().saturating_sub(self.buf_end()))
                     .filter(|&wanted| wanted > 0);
                 let ask = wanted.map_or(room, |wanted| wanted.min(room));
-                Demand::new(usize::try_from(ask).unwrap_or(usize::MAX))
+                Demand::Next {
+                    hint: usize::try_from(ask).unwrap_or(usize::MAX),
+                }
             }
         }
     }
@@ -1203,8 +1205,8 @@ fn is_truncation_error_crate(err: &Error) -> bool {
 }
 
 /// Drive a seekable [`Mp4Demux`] to the end of its input, one byte range at a
-/// time: `read` answers each [`Demand::at`] with the bytes at `(offset,
-/// want_bytes)` (fewer only at the end of the input), `sink` receives every
+/// time: `read` answers each [`Demand::At`] with the bytes at `(offset,
+/// len)` (fewer only at the end of the input), `sink` receives every
 /// [`DemuxEvent`] as it is produced.
 ///
 /// The one driver every seekable caller shares, so the error policy is one
@@ -1225,10 +1227,10 @@ pub fn drive<E>(
             sink(demux, event)?;
         }
         let demand = demux.demand();
-        let Some(offset) = demand.offset else {
+        let Demand::At { offset, len } = demand else {
             break;
         };
-        let bytes = read(offset, demand.want_bytes)?;
+        let bytes = read(offset, len)?;
         if let Err(error) = demux.feed(Mp4Input::At { offset, bytes }, Instant::ZERO) {
             while let Some(event) = demux.poll() {
                 sink(demux, event)?;

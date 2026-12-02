@@ -740,7 +740,9 @@ impl Stage for RtmpIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(crate::source::INGEST_DEMAND_BYTES)
+        Demand::Next {
+            hint: crate::source::INGEST_DEMAND_BYTES,
+        }
     }
 }
 

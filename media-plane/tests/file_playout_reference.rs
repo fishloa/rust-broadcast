@@ -857,5 +857,5 @@ fn loop_refill_advances_the_wall_clock_baseline_by_one_pass() {
 fn file_session_demand_is_zero() {
     let sess = FileIngestSession::new(one_track_file(&[0, 3000]), ProgramId(0), false, false)
         .expect("playable samples");
-    assert_eq!(sess.demand(), Demand::new(0));
+    assert_eq!(sess.demand(), Demand::Next { hint: 0 });
 }

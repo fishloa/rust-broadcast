@@ -36,7 +36,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use broadcast_core::stage::{Instant, Stage};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 
 use crate::dash::DashPackager;
@@ -2118,10 +2118,10 @@ fn drive_seekable<R: Read + Seek>(
                     sink(event, Some(IR_TIMESCALE))?;
                 }
                 let demand = demux.demand();
-                let Some(offset) = demand.offset else {
+                let Demand::At { offset, len } = demand else {
                     break;
                 };
-                let read = read_at(reader, offset, demand.want_bytes)?;
+                let read = read_at(reader, offset, len)?;
                 demux.feed(
                     MatroskaInput::At {
                         offset,

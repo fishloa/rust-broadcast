@@ -1273,31 +1273,31 @@ impl Stage for MatroskaDemux {
 
     fn demand(&self) -> Demand {
         if self.poisoned.is_some() || self.finished || self.done || self.eof {
-            return Demand::saturated();
+            return Demand::Saturated;
         }
         match self.source {
             SourceMode::Seekable => {
                 if let Some(block) = self.frame {
                     if block.frame.len == 0 {
-                        return Demand::saturated();
+                        return Demand::Saturated;
                     }
-                    return Demand::at(
-                        block.frame.offset,
-                        usize::try_from(block.frame.len).unwrap_or(usize::MAX),
-                    );
+                    return Demand::At {
+                        offset: block.frame.offset,
+                        len: usize::try_from(block.frame.len).unwrap_or(usize::MAX),
+                    };
                 }
                 if let Some(range) = self.need {
                     if range.len == 0 {
-                        return Demand::saturated();
+                        return Demand::Saturated;
                     }
-                    return Demand::at(
-                        range.offset,
-                        usize::try_from(range.len).unwrap_or(usize::MAX),
-                    );
+                    return Demand::At {
+                        offset: range.offset,
+                        len: usize::try_from(range.len).unwrap_or(usize::MAX),
+                    };
                 }
-                Demand::saturated()
+                Demand::Saturated
             }
-            SourceMode::Sequential => Demand::new(0),
+            SourceMode::Sequential => Demand::Next { hint: 0 },
         }
     }
 }
@@ -1784,11 +1784,11 @@ mod tests {
         let mut demux = MatroskaDemux::seekable(test_config().with_total_len(Some(total)));
         loop {
             let demand = demux.demand();
-            let Some(offset) = demand.offset else {
+            let Demand::At { offset, len } = demand else {
                 break;
             };
             let start = usize::try_from(offset).unwrap_or(usize::MAX);
-            let end = start.saturating_add(demand.want_bytes).min(bytes.len());
+            let end = start.saturating_add(len).min(bytes.len());
             let slice = bytes.get(start..end).unwrap_or(&[]);
             demux
                 .feed(

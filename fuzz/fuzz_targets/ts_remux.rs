@@ -109,7 +109,9 @@ fuzz_target!(|data: &[u8]| {
                 remux.restart_input(InputId(i as u16));
             }
         }
-        remux.on_deadline(Instant::from_micros(now));
+        remux
+            .on_deadline(Instant::from_micros(now))
+            .expect("ts-remux acts on a deadline without failing");
         while let Some(out) = remux.poll() {
             if let Out::Packets { bytes, .. } = out {
                 assert_eq!(bytes.len() % PACKET, 0);

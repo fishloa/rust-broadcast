@@ -405,9 +405,10 @@ impl Stage for Remux {
             .map(|t| t.saturating_add(self.core.cfg.limits.startup_wait))
     }
 
-    fn on_deadline(&mut self, now: Instant) {
+    fn on_deadline(&mut self, now: Instant) -> Result<(), Self::Error> {
         self.core.note_time(now);
         self.core.maybe_start(&self.inputs);
+        Ok(())
     }
 
     fn demand(&self) -> Demand {
@@ -419,8 +420,10 @@ impl Stage for Remux {
             .map(|i| cap.saturating_sub(i.queue.len()))
             .min();
         match room {
-            Some(0) => Demand::saturated(),
-            Some(packets) => Demand::new(packets * TS_PACKET_SIZE),
+            Some(0) => Demand::Saturated,
+            Some(packets) => Demand::Next {
+                hint: packets * TS_PACKET_SIZE,
+            },
             None => Demand::default(),
         }
     }

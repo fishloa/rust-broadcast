@@ -657,7 +657,7 @@ impl Stage for FileIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(0)
+        Demand::Next { hint: 0 }
     }
 }
 

@@ -8,6 +8,13 @@
 
 ### Breaking
 
+- `stage::Stage::on_deadline` returns `Result<(), Self::Error>` (default
+  `Ok(())`), so a timeout can fail a stage instead of being dropped.
+- `stage::Demand` is a `#[non_exhaustive]` enum: `Next { hint }` (advisory),
+  `At { offset, len }` (binding) and `Saturated` (advisory); `Default` is
+  `Next { hint: 0 }` and `saturated_if` stays. `Demand::new`, `Demand::at`,
+  `Demand::saturated` and the `want_bytes`/`saturated`/`offset` fields are
+  deleted. The `Stage` doc now states the driver contract.
 - `stage::Instant` stores nanoseconds (it stored microseconds): `from_nanos`
   and `as_nanos` are exact (`from_nanos` no longer rounds up to a
   microsecond), `as_micros`/`as_millis` floor, `from_micros`/`from_millis`

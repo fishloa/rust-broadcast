@@ -940,15 +940,24 @@ impl<S: IngestSession> IngestDriver<S> {
     /// retransmit, rate-scheduled re-emission, a keepalive interval) — see
     /// [`Stage::on_deadline`]. Also where a blown
     /// [`HandshakePolicy::establish_by`] is observed for a peer that has gone
-    /// silent mid-handshake and so is producing no `feed` calls at all. A
-    /// no-op once terminated, matching [`Self::feed`].
+    /// silent mid-handshake and so is producing no `feed` calls at all. An
+    /// `Err` from the session drives [`HealthState::Failed`] after the events
+    /// it queued are dispatched, as in [`Self::feed`]. A no-op once
+    /// terminated, matching [`Self::feed`].
     pub fn on_deadline(&mut self, now: stage::Instant) {
         if !self.health.is_running() {
             return;
         }
-        self.session.on_deadline(now);
-        self.drain();
-        self.check_handshake_deadline(now);
+        match self.session.on_deadline(now) {
+            Ok(()) => {
+                self.drain();
+                self.check_handshake_deadline(now);
+            }
+            Err(e) => {
+                self.drain();
+                self.health = HealthState::Failed(e);
+            }
+        }
     }
 
     /// Signal clean end-of-input. `Ok(())` from the session drives
@@ -1987,6 +1996,7 @@ mod tests {
         /// returns `finish_outcome` — models a session that made real
         /// progress as part of the same call that ultimately failed it.
         finish_events: Vec<SessionEvent>,
+        deadline_outcome: Result<(), FakeError>,
     }
 
     impl ScriptedSession {
@@ -1996,7 +2006,13 @@ mod tests {
                 pending: VecDeque::from(vec![SessionEvent::Established]),
                 finish_outcome: Ok(()),
                 finish_events: Vec::new(),
+                deadline_outcome: Ok(()),
             }
+        }
+
+        fn failing_deadline(mut self, err: FakeError) -> Self {
+            self.deadline_outcome = Err(err);
+            self
         }
 
         fn failing_finish(mut self, err: FakeError) -> Self {
@@ -2041,8 +2057,12 @@ mod tests {
             self.finish_outcome.clone()
         }
 
+        fn on_deadline(&mut self, _now: stage::Instant) -> Result<(), FakeError> {
+            self.deadline_outcome.clone()
+        }
+
         fn demand(&self) -> Demand {
-            Demand::new(4096)
+            Demand::Next { hint: 4096 }
         }
     }
 
@@ -2528,6 +2548,24 @@ mod tests {
         match driver.health() {
             HealthState::Failed(FakeError(reason)) => assert_eq!(*reason, "bad continuity"),
             other => panic!("expected Failed(\"bad continuity\"), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn erroring_on_deadline_yields_failed() {
+        let session = ScriptedSession::new(vec![]).failing_deadline(FakeError("keepalive lost"));
+        let mut driver = IngestDriver::new(
+            session,
+            IngestConfig::for_test(handshake())
+                .with_trunk(trunk_config())
+                .with_max_programs(max_programs()),
+        );
+
+        driver.on_deadline(stage::Instant::ZERO);
+
+        match driver.health() {
+            HealthState::Failed(FakeError(reason)) => assert_eq!(*reason, "keepalive lost"),
+            other => panic!("expected Failed(\"keepalive lost\"), got {other:?}"),
         }
     }
 
@@ -3396,7 +3434,7 @@ mod tests {
         }
 
         fn demand(&self) -> Demand {
-            Demand::new(4096)
+            Demand::Next { hint: 4096 }
         }
     }
 
@@ -3513,7 +3551,7 @@ mod tests {
         }
 
         fn demand(&self) -> Demand {
-            Demand::new(4096)
+            Demand::Next { hint: 4096 }
         }
     }
 

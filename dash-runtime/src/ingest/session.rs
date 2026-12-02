@@ -680,7 +680,9 @@ impl Stage for DashifIngestSession {
     }
 
     fn demand(&self) -> Demand {
-        Demand::new(self.config.max_read_bytes)
+        Demand::Next {
+            hint: self.config.max_read_bytes,
+        }
     }
 }
 
@@ -773,8 +775,8 @@ mod tests {
     fn the_demand_is_the_read_buffer() {
         let s = DashifIngestSession::new(ingest_config());
         let d = s.demand();
-        assert_eq!(d.want_bytes, 65_536);
-        assert!(!d.saturated);
+        assert_eq!(d, Demand::Next { hint: 65_536 });
+        assert!(!matches!(d, broadcast_core::stage::Demand::Saturated));
         assert_ne!(d, Demand::default());
     }
 

@@ -140,7 +140,7 @@ impl Stage for DemoSession {
     type Error = Infallible;
 
     fn demand(&self) -> Demand {
-        Demand::new(1)
+        Demand::Next { hint: 1 }
     }
 
     fn feed(&mut self, _input: &[u8], _now: Instant) -> Result<(), Infallible> {
