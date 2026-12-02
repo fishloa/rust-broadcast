@@ -638,6 +638,11 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/model.rs",
+                "pub max_difference: Option<u32>,",
+                OPTIONAL_ATTRIBUTE,
+            ),
+            (
+                "src/model.rs",
                 "pub max_segment_duration: Option<Duration>,",
                 OPTIONAL_ATTRIBUTE,
             ),

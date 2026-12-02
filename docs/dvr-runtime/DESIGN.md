@@ -480,9 +480,9 @@ pub mod read {
     pub fn parse_period_playlist(period: PeriodNum, container: ArchiveContainer, bytes: &[u8])
         -> Result<PeriodPlaylist, PlaylistError>;
     pub enum InitRef<G> { Archived { period: PeriodNum, span: ByteSpan }, Live(G) }
-    pub struct LiveSegment<G> { pub seq: SegmentSeq, pub start: Instant, pub duration: Duration,
+    pub struct LiveSegment<G> { pub seq: SegmentSeq, pub duration: Duration,
                                 pub discontinuous: bool, pub init: G }
-    pub struct CatchupSegment<G> { pub seq: SegmentSeq, pub start: Instant, pub duration: Duration,
+    pub struct CatchupSegment<G> { pub seq: SegmentSeq, pub duration: Duration,
                                    pub discontinuous: bool, pub init: Option<InitRef<G>> }
     pub fn merge<G: Copy>(archived: &[ArchivedSegment], live: &[LiveSegment<G>]) -> Vec<CatchupSegment<G>>;
     pub fn window<G: Copy>(segments: &[CatchupSegment<G>], window: Option<Duration>) -> Vec<CatchupSegment<G>>;

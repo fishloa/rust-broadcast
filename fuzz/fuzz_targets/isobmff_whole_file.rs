@@ -15,7 +15,8 @@ mod isobmff_limits;
 use std::collections::BTreeMap;
 
 use broadcast_core::ids::TrackId;
-use isobmff::frag_layout::{FragmentIndex, FragmentLayout, MediaPlacement};
+use broadcast_core::range::ByteRange;
+use isobmff::frag_layout::{FragmentIndex, FragmentLayout};
 use isobmff::plan::OwnedPlan;
 use isobmff::sample_table::SampleRef;
 use isobmff::writer::{
@@ -117,17 +118,18 @@ fn drive(data: &[u8]) -> Option<Run> {
     None
 }
 
-fn sample_bytes<'a>(data: &'a [u8], sample: &SampleRef) -> Option<&'a [u8]> {
-    let start = usize::try_from(sample.offset).ok()?;
-    let end = start.checked_add(usize::try_from(sample.size).ok()?)?;
-    data.get(start..end)
+fn sample_bytes<'a>(data: &'a [u8], sample: &SampleRef) -> &'a [u8] {
+    let start = usize::try_from(sample.offset).expect("a sample inside the input");
+    let end = start + usize::try_from(sample.size).expect("a sample inside the input");
+    data.get(start..end).expect("a sample inside the input")
 }
 
-fn place(out: &mut [u8], write: &Write<'_>) -> Option<()> {
-    let start = usize::try_from(write.offset).ok()?;
-    let end = start.checked_add(write.bytes.len())?;
-    out.get_mut(start..end)?.copy_from_slice(&write.bytes);
-    Some(())
+fn place(out: &mut [u8], write: &Write<'_>) {
+    let start = usize::try_from(write.offset).expect("a write inside the file");
+    let end = start + write.bytes.len();
+    out.get_mut(start..end)
+        .expect("the writer places every byte inside the file it sized")
+        .copy_from_slice(&write.bytes);
 }
 
 fn file_type(data: &[u8]) -> FileType {
@@ -145,7 +147,36 @@ fn file_type(data: &[u8]) -> FileType {
     }
 }
 
-fn rewrite(data: &[u8], run: &Run) -> Option<Vec<u8>> {
+/// A refusal the rewrite is skipped for: the caller's own size bounds, or a
+/// movie with no track, which the writer documents as unwritable. Every other failure of the write path is a defect and stops the run.
+enum Refusal {
+    SizeLimit,
+    NoTracks,
+}
+
+type Rewrite<T> = Result<T, Refusal>;
+
+fn judged<T>(result: Result<T, isobmff::Error>, what: &str) -> Rewrite<T> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(isobmff::Error::LimitExceeded(_) | isobmff::Error::FragmentTooLarge { .. }) => {
+            Err(Refusal::SizeLimit)
+        }
+        Err(err) => panic!("{what}: {err:?}"),
+    }
+}
+
+fn within_size(len: u64) -> Rewrite<usize> {
+    if len > MAX_FILE_BYTES {
+        return Err(Refusal::SizeLimit);
+    }
+    usize::try_from(len).map_err(|_| Refusal::SizeLimit)
+}
+
+fn rewrite(data: &[u8], run: &Run) -> Rewrite<Vec<u8>> {
+    if run.plan.tracks().is_empty() {
+        return Err(Refusal::NoTracks);
+    }
     if run.fragments.is_empty() {
         rewrite_progressive(data, run)
     } else if run
@@ -179,12 +210,19 @@ fn is_quicktime_entry(entry: &isobmff::init_segment::SampleEntryVariant) -> bool
 }
 
 /// The plan with every QuickTime `stsd` entry rebuilt from its typed parse.
-fn typed_plan(run: &Run) -> Option<OwnedPlan> {
+fn typed_plan(run: &Run) -> OwnedPlan {
     let mut tracks = run.plan.tracks().to_vec();
+    assert_eq!(
+        tracks.len(),
+        run.tracks.len(),
+        "the plan and the reader disagree on the track count"
+    );
     for (track, info) in tracks.iter_mut().zip(&run.tracks) {
-        if track.entries.len() != info.entries.len() {
-            return None;
-        }
+        assert_eq!(
+            track.entries.len(),
+            info.entries.len(),
+            "the plan and the reader disagree on the entry count"
+        );
         for (entry, sample_entry) in track.entries.iter_mut().zip(&info.entries) {
             if let Some(typed) = &sample_entry.typed
                 && is_quicktime_entry(typed)
@@ -198,95 +236,125 @@ fn typed_plan(run: &Run) -> Option<OwnedPlan> {
     }
     let mut plan = OwnedPlan::new(tracks);
     plan.set_shell(run.plan.shell().cloned());
-    Some(plan)
+    plan
 }
 
-fn rewrite_progressive(data: &[u8], run: &Run) -> Option<Vec<u8>> {
+fn range_bytes(data: &[u8], range: ByteRange) -> &[u8] {
+    let start = usize::try_from(range.offset()).expect("a range inside the input");
+    let len = usize::try_from(range.len()).expect("a range inside the input");
+    data.get(start..start + len)
+        .expect("a carried range lies inside the input")
+}
+
+fn rewrite_progressive(data: &[u8], run: &Run) -> Rewrite<Vec<u8>> {
     progressive_part(data, run).map(|(_, out)| out)
 }
 
 /// The progressive writer and the bytes it placed: the whole file for a
 /// progressive movie, the part before the fragments for a hybrid one. The
 /// samples it takes are the ones the `moov` tables describe.
-fn progressive_part(data: &[u8], run: &Run) -> Option<(ProgressiveWriter, Vec<u8>)> {
-    let plan = typed_plan(run)?;
-    let shell = plan.shell()?;
+fn progressive_part(data: &[u8], run: &Run) -> Rewrite<(ProgressiveWriter, Vec<u8>)> {
+    let plan = typed_plan(run);
+    let shell = plan
+        .shell()
+        .expect("a plan read from a file carries a shell");
     let layout = Layout::new(true, Interleave::AsPlanned, Sink::Seekable);
     let layout = if run.fragments.is_empty() {
         layout
     } else {
         layout.with_fragments_following()
     };
-    let lead = match shell.media_lead {
-        Some(range) => {
-            let start = usize::try_from(range.offset()).ok()?;
-            let end = start.checked_add(usize::try_from(range.len()).ok()?)?;
-            Some(data.get(start..end)?)
-        }
-        None => None,
-    };
-    let layout = layout.with_media_lead(lead.map_or(0, |bytes| bytes.len() as u64));
+    let lead = shell.media_lead.map(|range| range_bytes(data, range));
+    let leading = shell.leading_mdats.map(|range| range_bytes(data, range));
+    let layout = layout
+        .with_media_lead(lead.map_or(0, |bytes| bytes.len() as u64))
+        .with_leading_mdats(leading.map_or(0, |bytes| bytes.len() as u64));
+    let timescale = shell
+        .mvhd
+        .timescale
+        .expect("a strict read refuses a zero movie timescale");
     let header = MovieHeader::with_times(
-        shell.mvhd.timescale?,
+        timescale,
         shell.mvhd.creation_time,
         shell.mvhd.modification_time,
     );
-    let mut writer =
-        Writer::progressive(plan.clone(), layout, file_type(data), header, fuzz_limits()).ok()?;
-    let len = writer.file_len();
-    if len > MAX_FILE_BYTES {
-        return None;
-    }
-    let mut out = vec![0u8; usize::try_from(len).ok()?];
+    let mut writer = judged(
+        Writer::progressive(plan.clone(), layout, file_type(data), header, fuzz_limits()),
+        "the progressive writer refuses a plan it read",
+    )?;
+    let mut out = vec![0u8; within_size(writer.file_len())?];
     for write in writer.header() {
-        place(&mut out, &write)?;
+        place(&mut out, &write);
     }
     if let Some(lead) = lead {
-        place(&mut out, &writer.media_lead(lead).ok()?)?;
+        place(
+            &mut out,
+            &judged(writer.media_lead(lead), "the media lead")?,
+        );
+    }
+    if let Some(leading) = leading {
+        place(
+            &mut out,
+            &judged(writer.leading_mdats(leading), "the leading mdat boxes")?,
+        );
     }
     for sample in run.samples.iter().filter(|sample| {
         plan.track(sample.track)
             .is_some_and(|track| sample.index < track.tables.sample_count)
     }) {
-        let bytes = sample_bytes(data, sample)?;
-        for write in writer.push(sample.track, sample.index, bytes).ok()? {
-            place(&mut out, &write)?;
+        let bytes = sample_bytes(data, sample);
+        for write in judged(
+            writer.push(sample.track, sample.index, bytes),
+            "pushing a sample the reader delivered",
+        )? {
+            place(&mut out, &write);
         }
     }
-    for write in writer.finish().ok()? {
-        place(&mut out, &write)?;
+    for write in judged(writer.finish(), "finishing the progressive file")? {
+        place(&mut out, &write);
     }
-    Some((writer, out))
+    Ok((writer, out))
 }
 
-fn rewrite_hybrid(data: &[u8], run: &Run) -> Option<Vec<u8>> {
+fn rewrite_hybrid(data: &[u8], run: &Run) -> Rewrite<Vec<u8>> {
     let (progressive, mut out) = progressive_part(data, run)?;
-    let mut writer = Writer::fragments_after(&progressive, fuzz_limits()).ok()?;
+    let mut writer = judged(
+        Writer::fragments_after(&progressive, fuzz_limits()),
+        "continuing a hybrid movie with its fragments",
+    )?;
     writer.set_index_layout(run.index.clone(), run.fragments.len());
     write_fragments(data, run, &mut writer, &mut out)?;
-    Some(out)
+    Ok(out)
 }
 
-fn rewrite_fragmented(data: &[u8], run: &Run) -> Option<Vec<u8>> {
-    let plan = typed_plan(run)?;
-    let shell = plan.shell()?.clone();
+fn rewrite_fragmented(data: &[u8], run: &Run) -> Rewrite<Vec<u8>> {
+    let plan = typed_plan(run);
+    let shell = plan
+        .shell()
+        .expect("a plan read from a file carries a shell")
+        .clone();
     let setups: Vec<TrackSetup> = plan
         .tracks()
         .iter()
         .map(|track| track.setup.clone())
         .collect();
-    let mut writer = Writer::fragmented(setups, shell.mvhd.timescale?, fuzz_limits()).ok()?;
+    let timescale = shell
+        .mvhd
+        .timescale
+        .expect("a strict read refuses a zero movie timescale");
+    let mut writer = judged(
+        Writer::fragmented(setups, timescale, fuzz_limits()),
+        "the fragmented writer refuses a plan it read",
+    )?;
     writer.set_file_type(file_type(data));
     writer.set_movie_shell(shell);
-    let init = writer.init().ok()?;
-    if init.len() as u64 > MAX_FILE_BYTES {
-        return None;
-    }
+    let init = judged(writer.init(), "the init segment")?;
+    within_size(init.len() as u64)?;
     writer.set_index_layout(run.index.clone(), run.fragments.len());
     writer.set_position(init.len() as u64);
     let mut out = init;
     write_fragments(data, run, &mut writer, &mut out)?;
-    Some(out)
+    Ok(out)
 }
 
 /// Every fragment of `run` through `writer`, then its trailer.
@@ -295,7 +363,7 @@ fn write_fragments(
     run: &Run,
     writer: &mut FragmentedWriter,
     out: &mut Vec<u8>,
-) -> Option<()> {
+) -> Rewrite<()> {
     for fragment in &run.fragments {
         writer.set_sequence_number(fragment.sequence_number);
         writer.set_fragment_layout(fragment.layout.clone());
@@ -305,14 +373,15 @@ fn write_fragments(
         for sample in &samples {
             if !based.contains(&sample.track) {
                 based.push(sample.track);
-                writer
-                    .set_base_decode_time(sample.track, sample.decode_time)
-                    .ok()?;
+                judged(
+                    writer.set_base_decode_time(sample.track, sample.decode_time),
+                    "the base decode time of a fragment track",
+                )?;
             }
         }
         for sample in samples {
-            writer
-                .push(
+            judged(
+                writer.push(
                     sample.track,
                     SampleMeta {
                         duration: sample.duration,
@@ -321,24 +390,19 @@ fn write_fragments(
                         aux: sample.aux.clone(),
                         description_index: sample.description_index,
                     },
-                    sample_bytes(data, sample)?,
-                )
-                .ok()?;
+                    sample_bytes(data, sample),
+                ),
+                "pushing a fragment sample the reader delivered",
+            )?;
         }
-        let flushed = writer.flush();
-        if fragment.layout.media == MediaPlacement::BeforeMoof
-            && let Err(err) = &flushed
-        {
-            panic!("a media-first fragment is refused: {err:?}");
-        }
-        let fragment = flushed.ok()??;
+        let Some(fragment) = judged(writer.flush(), "flushing a fragment")? else {
+            continue;
+        };
         out.extend_from_slice(&fragment.bytes);
-        if out.len() as u64 > MAX_FILE_BYTES {
-            return None;
-        }
+        within_size(out.len() as u64)?;
     }
-    out.extend_from_slice(&writer.trailer().ok()?);
-    Some(())
+    out.extend_from_slice(&judged(writer.trailer(), "the trailer")?);
+    Ok(())
 }
 
 /// The track facts that live on the wire. `typed` and `registered` are two
@@ -358,13 +422,13 @@ fn wire_tracks(mut tracks: Vec<TrackInfo>) -> Vec<TrackInfo> {
 fn descriptors(data: &[u8], run: &Run) -> BTreeMap<(u32, u32), (SampleRef, Vec<u8>)> {
     run.samples
         .iter()
-        .filter_map(|sample| {
+        .map(|sample| {
             let mut keyed = sample.clone();
             keyed.offset = 0;
-            Some((
+            (
                 (sample.track.value(), sample.index),
-                (keyed, sample_bytes(data, sample)?.to_vec()),
-            ))
+                (keyed, sample_bytes(data, sample).to_vec()),
+            )
         })
         .collect()
 }
@@ -373,7 +437,7 @@ fuzz_target!(|data: &[u8]| {
     let Some(source) = drive(data) else {
         return;
     };
-    let Some(rewritten) = rewrite(data, &source) else {
+    let Ok(rewritten) = rewrite(data, &source) else {
         return;
     };
     let Some(read_back) = drive(&rewritten) else {

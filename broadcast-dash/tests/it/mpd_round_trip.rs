@@ -101,8 +101,8 @@ fn a_model_with_every_field_set_round_trips() {
     pr.max = Some("1.04".to_string());
     let mut sd = ServiceDescription::default();
     sd.id = Some(0);
-    sd.latency = Some(lat);
-    sd.playback_rate = Some(pr);
+    sd.latencies.push(lat);
+    sd.playback_rates.push(pr);
     mpd.service_descriptions = vec![sd];
     mpd.utc_timings = vec![ut];
     mpd.essential_properties = vec![desc.clone()];

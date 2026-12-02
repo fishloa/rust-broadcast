@@ -142,6 +142,8 @@ fn psm_unit_round_trip() {
     let psm = ProgramStreamMap {
         current_next_indicator: true,
         single_extension_stream_flag: false,
+        reserved_flag: Default::default(),
+        reserved_bits: Default::default(),
         version: 3,
         program_stream_info: RawDescriptorLoop::new(&[]),
         elementary_stream_map: entries,

@@ -1019,6 +1019,7 @@ impl Stage for SmoothSegmenter {
     type Error = Error;
 
     fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
+        input.require_clear("Smooth Streaming")?;
         match input {
             MuxInput::Track(spec) => {
                 if let Some(state) = self

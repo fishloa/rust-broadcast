@@ -713,6 +713,8 @@ mod tests {
         let map = ProgramStreamMap {
             current_next_indicator: true,
             single_extension_stream_flag: false,
+            reserved_flag: Default::default(),
+            reserved_bits: Default::default(),
             version: 1,
             program_stream_info: mpeg_ts::descriptor_loop::RawDescriptorLoop::new(&[]),
             elementary_stream_map: vec![crate::EsMapEntry {
