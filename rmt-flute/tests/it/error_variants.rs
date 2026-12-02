@@ -7,9 +7,6 @@ fn a_norm_info_whose_hdr_len_is_below_the_fixed_header_is_inconsistent() {
     bytes[1] = 1;
     assert_eq!(
         NormInfo::parse(&bytes).unwrap_err(),
-        Error::InconsistentLength {
-            length: 1,
-            reason: "hdr_len smaller than the NORM_INFO fixed header",
-        }
+        Error::inconsistent_length(1, "hdr_len smaller than the NORM_INFO fixed header")
     );
 }

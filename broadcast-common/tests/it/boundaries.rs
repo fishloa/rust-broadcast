@@ -74,7 +74,7 @@ fn the_ber_short_and_long_forms_meet_at_one_hundred_and_twenty_seven() {
     assert_eq!(buf[0], 0x7F);
     assert_eq!(
         encode_ber_length_as(128, one, &mut buf),
-        Err(KlvError::FixedBerLengthTooSmall { len: 128, width: 1 })
+        Err(KlvError::fixed_ber_length_too_small(128, 1))
     );
     assert_eq!(decode_ber_length(&[0x7F]), Ok((127, 1)));
     assert_eq!(

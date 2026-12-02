@@ -13,6 +13,7 @@ pub enum Error {
     ///
     /// ISO/IEC 13818-1 §2.4.3.2 — TS packets are fixed at 188 bytes.
     #[error("short packet: expected 188 bytes, got {len}")]
+    #[non_exhaustive]
     ShortPacket {
         /// Actual length of the slice supplied by the caller.
         len: usize,
@@ -29,4 +30,12 @@ pub enum Error {
     /// within `1.0..=`[`crate::Stuffing::MAX_PACKETS_PER_INPUT`].
     #[error("invalid pad_to rate: must be finite and within 1.0..={max}", max = crate::Stuffing::MAX_PACKETS_PER_INPUT)]
     InvalidPadRate,
+}
+
+impl Error {
+    /// Builds [`Self::ShortPacket`].
+    #[must_use]
+    pub fn short_packet(len: usize) -> Self {
+        Self::ShortPacket { len }
+    }
 }

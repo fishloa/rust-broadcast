@@ -31,7 +31,7 @@ fn reserved_all_ones_ids_are_refused() {
     // A five-octet id is outside the four octets this crate reads.
     assert_eq!(
         ElementId::parse_prefix(&[0x08, 0, 0, 0, 0x01]),
-        Err(Error::ElementIdWidth { width: 5 })
+        Err(Error::element_id_width(5))
     );
 }
 

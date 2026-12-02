@@ -41,7 +41,7 @@ fn packet_type() {
     }
     assert_eq!(
         PacketType::try_from(0x03),
-        Err(Error::InvalidPacketType { found: 0x03 })
+        Err(Error::invalid_packet_type(0x03))
     );
 }
 

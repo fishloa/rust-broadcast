@@ -20,6 +20,7 @@ pub enum RtmpError {
     /// version, invalid chunk `fmt`/CSID encoding, a length that overruns
     /// its buffer, or similar).
     #[error("malformed {what}")]
+    #[non_exhaustive]
     Malformed {
         /// What was being parsed when the malformed data was found.
         what: &'static str,
@@ -28,6 +29,7 @@ pub enum RtmpError {
     /// A Set Chunk Size announced a value this engine cannot adopt: zero, a
     /// non-zero reserved top bit (§5.4.1), or above the caller's `ChunkLimits::max_chunk_size`.
     #[error("chunk size {value} is outside the range this engine accepts")]
+    #[non_exhaustive]
     ChunkSizeOutOfRange {
         /// The announced value, as it was on the wire.
         value: u32,
@@ -36,6 +38,7 @@ pub enum RtmpError {
     /// A Set Peer Bandwidth carried a limit type byte outside `0..=2`
     /// (§5.4.5).
     #[error("set peer bandwidth limit type {value} is not 0..=2")]
+    #[non_exhaustive]
     InvalidLimitType {
         /// The offending byte.
         value: u8,
@@ -43,6 +46,7 @@ pub enum RtmpError {
 
     /// A User Control message carried an event type §6.7 does not define.
     #[error("unsupported user control event type {value}")]
+    #[non_exhaustive]
     UnsupportedUserControlEvent {
         /// The offending event type.
         value: u16,
@@ -51,6 +55,7 @@ pub enum RtmpError {
     /// An AMF0 value used a marker this engine does not decode (`[AMF0]`
     /// §2.1's reserved, legacy and AMF3-switch markers).
     #[error("unsupported AMF0 marker {marker:#04x}")]
+    #[non_exhaustive]
     UnsupportedAmf0Marker {
         /// The offending marker byte.
         marker: u8,
@@ -59,6 +64,7 @@ pub enum RtmpError {
     /// AMF0 data nested containers deeper than the caller's
     /// [`Amf0Limits::max_depth`](crate::amf0::Amf0Limits::max_depth).
     #[error("AMF0 nesting depth exceeds {max}")]
+    #[non_exhaustive]
     Amf0DepthExceeded {
         /// The limit that was reached.
         max: usize,
@@ -69,6 +75,7 @@ pub enum RtmpError {
     /// (millions of one-byte nulls, or three-byte empty-key pairs) would
     /// otherwise expand into millions of `Amf0Value`s from one message.
     #[error("AMF0 value count exceeds {max}")]
+    #[non_exhaustive]
     Amf0TooManyValues {
         /// The limit that was reached.
         max: usize,
@@ -77,6 +84,7 @@ pub enum RtmpError {
     /// A Command Message body was longer than the caller's
     /// [`ServerLimits::max_command_len`](crate::server::ServerLimits::max_command_len).
     #[error("command message is {len} bytes, above the {max}-byte limit")]
+    #[non_exhaustive]
     CommandTooLong {
         /// The body length that was rejected.
         len: usize,
@@ -88,6 +96,7 @@ pub enum RtmpError {
     /// prefix can hold; AMF0 has no Long String variant to fall back on
     /// inside these messages.
     #[error("{len} bytes do not fit the AMF0 string length prefix")]
+    #[non_exhaustive]
     Amf0StringTooLong {
         /// The string's length.
         len: usize,
@@ -96,6 +105,7 @@ pub enum RtmpError {
     /// The first value of a Command Message body was not an AMF0 String
     /// (§7.1.1: the command name).
     #[error("command name is not an AMF0 string: {}", displayed(.value))]
+    #[non_exhaustive]
     CommandNameNotString {
         /// The value that stood where the name belongs.
         value: Amf0Value,
@@ -104,6 +114,7 @@ pub enum RtmpError {
     /// The second value of a Command Message body was not an AMF0 Number
     /// (§7.1.1: the transaction id).
     #[error("command transaction id is not an AMF0 number: {}", displayed(.value))]
+    #[non_exhaustive]
     CommandTransactionIdNotNumber {
         /// The value that stood where the transaction id belongs.
         value: Amf0Value,
@@ -112,6 +123,7 @@ pub enum RtmpError {
     /// The handshake version byte was not [`RTMP_VERSION`](crate::handshake::RTMP_VERSION)
     /// (§5.2.2).
     #[error("handshake version {value} is not {expected}")]
+    #[non_exhaustive]
     HandshakeVersion {
         /// The version byte received.
         value: u8,
@@ -122,6 +134,7 @@ pub enum RtmpError {
     /// An AMF0 Date carried a non-zero reserved time-zone field (`[AMF0]`
     /// §2.13: it MUST be `0x0000`).
     #[error("AMF0 date reserved time zone is {value}, must be 0")]
+    #[non_exhaustive]
     Amf0DateTimeZone {
         /// The offending field.
         value: u16,
@@ -130,6 +143,7 @@ pub enum RtmpError {
     /// An AMF0 value was not valid UTF-8 where the format requires text
     /// (`[AMF0]` §2.4/§2.5/§2.14).
     #[error("invalid AMF0 {what}")]
+    #[non_exhaustive]
     Amf0Utf8 {
         /// What held the invalid text.
         what: &'static str,
@@ -138,6 +152,7 @@ pub enum RtmpError {
     /// Reassembly held more distinct chunk streams than the per-connection
     /// bound allows.
     #[error("more than {max} concurrent chunk streams")]
+    #[non_exhaustive]
     TooManyChunkStreams {
         /// The bound that was reached.
         max: usize,
@@ -146,6 +161,7 @@ pub enum RtmpError {
     /// The in-progress reassembly buffer grew past the per-connection
     /// budget (#1108/RTMP-W1).
     #[error("buffered input exceeds {max} bytes")]
+    #[non_exhaustive]
     InputBudgetExceeded {
         /// The budget, in bytes.
         max: usize,
@@ -156,6 +172,7 @@ pub enum RtmpError {
     /// stream without a message type id, or a chunk that does not match its
     /// message's declared length.
     #[error("inconsistent chunk stream {chunk_stream_id}: {what}")]
+    #[non_exhaustive]
     ChunkStreamState {
         /// The chunk stream id whose state did not hold.
         chunk_stream_id: u32,
@@ -169,6 +186,7 @@ pub enum RtmpError {
     /// maps a rejected `publish` to `NetStream.Publish.BadName`; a client
     /// sees a rejected stream key as this variant after `publish`.
     #[error("unexpected state: {what}")]
+    #[non_exhaustive]
     UnexpectedState {
         /// Description of the state violation.
         what: &'static str,
@@ -178,6 +196,7 @@ pub enum RtmpError {
     /// the basic header's encodable range (2..=65599, RTMP §5.3.1.1), so it
     /// cannot be written.
     #[error("chunk stream id {chunk_stream_id} is outside the encodable range 2..=65599")]
+    #[non_exhaustive]
     InvalidChunkStreamId {
         /// The offending chunk stream id.
         chunk_stream_id: u32,
@@ -200,6 +219,14 @@ pub enum RtmpError {
     /// report inside this error.
     #[error(transparent)]
     Damage(#[from] broadcast_core::damage::DamageError),
+}
+
+impl RtmpError {
+    /// Builds [`Self::Malformed`].
+    #[must_use]
+    pub fn malformed(what: &'static str) -> Self {
+        Self::Malformed { what }
+    }
 }
 
 /// Render one AMF0 value for an error message; the value's `Debug` form is

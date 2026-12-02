@@ -37,7 +37,9 @@ fn a_non_scte35_emsg_names_its_scheme() {
         .to_vec()
         .unwrap();
     match emsg_to_scte35(&bytes) {
-        Err(Error::UnsupportedScheme { scheme }) => assert_eq!(scheme, "urn:mpeg:dash:event:2012"),
+        Err(Error::UnsupportedScheme { scheme, .. }) => {
+            assert_eq!(scheme, "urn:mpeg:dash:event:2012")
+        }
         other => panic!("{other:?}"),
     }
     let ok = emsg(SCTE35_SCHEME, PresentationTime::Delta(0))
@@ -81,14 +83,16 @@ fn a_timescale_mismatch_reports_both_timescales() {
         emsg_to_v1(&e, &t),
         Err(Error::EmsgTimescaleMismatch {
             emsg: TIMESCALE,
-            timing: MILLIS
+            timing: MILLIS,
+            ..
         })
     ));
     assert!(matches!(
         emsg_to_v0(&e, &t),
         Err(Error::EmsgTimescaleMismatch {
             emsg: TIMESCALE,
-            timing: MILLIS
+            timing: MILLIS,
+            ..
         })
     ));
 }

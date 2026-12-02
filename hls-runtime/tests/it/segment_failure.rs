@@ -87,7 +87,7 @@ fn a_body_that_is_not_media_is_not_media_and_can_be_retried_without_a_playlist()
 
         let err = client.on_resource(SEG0, &body).unwrap_err();
         assert!(
-            matches!(err, Error::NotMedia { id } if id == SEG0),
+            matches!(err, Error::NotMedia { id, .. } if id == SEG0),
             "{err:?}"
         );
         assert!(outputs(&mut client).is_empty(), "nothing emitted for it");

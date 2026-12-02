@@ -40,6 +40,6 @@ fn aggregate_zero_width_samples_over_the_cap_are_a_typed_error() {
     .expect_err("aggregate cap");
     assert_eq!(
         err,
-        isobmff::Error::ZeroWidthTrunBudgetExceeded { limit: ALLOWANCE }
+        isobmff::Error::zero_width_trun_budget_exceeded(ALLOWANCE)
     );
 }

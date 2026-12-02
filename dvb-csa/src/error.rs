@@ -20,6 +20,7 @@ pub enum Error {
     /// scrambled) — scrambling it again would corrupt whatever the existing
     /// value protects instead of producing a legally descramblable packet.
     #[error("packet is already scrambled ({found})")]
+    #[non_exhaustive]
     AlreadyScrambled {
         /// The packet's current `transport_scrambling_control` value.
         found: ScramblingControl,
@@ -31,6 +32,7 @@ pub enum Error {
     /// even/odd control-word pair would silently produce garbage instead of
     /// the original payload.
     #[error("packet is scrambled with {found}, not the requested {expected} key")]
+    #[non_exhaustive]
     ParityMismatch {
         /// The parity the caller supplied a control word for.
         expected: KeyParity,

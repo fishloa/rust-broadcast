@@ -22,6 +22,7 @@ pub enum Error {
 
     /// `table_id` byte doesn't match any expected value for the parser invoked.
     #[error("unexpected table_id {table_id:#04x} for {what} (expected one of {expected:?})")]
+    #[non_exhaustive]
     UnexpectedTableId {
         /// Byte value actually read.
         table_id: u8,
@@ -33,6 +34,7 @@ pub enum Error {
 
     /// Descriptor payload failed semantic validation.
     #[error("invalid descriptor (tag {tag:#04x}): {reason}")]
+    #[non_exhaustive]
     InvalidDescriptor {
         /// Descriptor tag being parsed.
         tag: u8,
@@ -44,6 +46,7 @@ pub enum Error {
     /// field's fixed wire representation (e.g. a duration ≥ 100 hours, or a date
     /// outside the 16-bit MJD range).
     #[error("value out of range for {field}: {reason}")]
+    #[non_exhaustive]
     ValueOutOfRange {
         /// Field being set.
         field: &'static str,
@@ -54,6 +57,7 @@ pub enum Error {
     /// Text in a Table A.3 character set whose codec needs the
     /// `legacy-charsets` feature, decoded with that feature off.
     #[error("{charset} text needs the `legacy-charsets` feature")]
+    #[non_exhaustive]
     CharsetNotEnabled {
         /// The character set the selector names.
         charset: crate::text::LegacyCharset,
@@ -61,6 +65,7 @@ pub enum Error {
 
     /// A `section_length` declared more bytes than the containing buffer could hold.
     #[error("section_length {declared} exceeds remaining buffer ({available} bytes)")]
+    #[non_exhaustive]
     SectionLengthOverflow {
         /// Length bytes declared inside the section header.
         declared: usize,
@@ -70,6 +75,7 @@ pub enum Error {
 
     /// A whole document exceeded the named byte limit it was read under.
     #[error("{limit_name} exceeds the configured limit of {limit_bytes} bytes")]
+    #[non_exhaustive]
     TooLarge {
         /// Name of the document being read.
         limit_name: &'static str,
@@ -106,6 +112,37 @@ pub enum Error {
     FieldOverflow(#[from] broadcast_core::error::FieldOverflow),
 }
 
+impl Error {
+    /// Builds [`Self::TooLarge`].
+    #[must_use]
+    pub fn too_large(limit_name: &'static str, limit_bytes: u64) -> Self {
+        Self::TooLarge {
+            limit_name,
+            limit_bytes,
+        }
+    }
+    /// Builds [`Self::InvalidDescriptor`].
+    #[must_use]
+    pub fn invalid_descriptor(tag: u8, reason: &'static str) -> Self {
+        Self::InvalidDescriptor { tag, reason }
+    }
+
+    /// Builds [`Self::SectionLengthOverflow`].
+    #[must_use]
+    pub fn section_length_overflow(declared: usize, available: usize) -> Self {
+        Self::SectionLengthOverflow {
+            declared,
+            available,
+        }
+    }
+
+    /// Builds [`Self::ValueOutOfRange`].
+    #[must_use]
+    pub fn value_out_of_range(field: &'static str, reason: &'static str) -> Self {
+        Self::ValueOutOfRange { field, reason }
+    }
+}
+
 impl From<mpeg_ts::Error> for Error {
     fn from(e: mpeg_ts::Error) -> Self {
         match e {
@@ -116,6 +153,7 @@ impl From<mpeg_ts::Error> for Error {
             mpeg_ts::Error::SectionLengthOverflow {
                 declared,
                 available,
+                ..
             } => Error::SectionLengthOverflow {
                 declared,
                 available,

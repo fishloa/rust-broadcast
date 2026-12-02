@@ -42,6 +42,7 @@ pub enum Error {
         "this route accepts exactly one video media section and nothing else; offer had \
          {sections} total section(s), {video} of them video"
     )]
+    #[non_exhaustive]
     Sections {
         /// Media sections in the offer.
         sections: usize,
@@ -62,6 +63,14 @@ pub enum Error {
     /// `a=rtpmap`.
     #[error("the video media section has no H.264 (a=rtpmap naming H264) payload type")]
     NoH264,
+}
+
+impl Error {
+    /// Builds [`Self::Sections`].
+    #[must_use]
+    pub fn sections(sections: usize, video: usize) -> Self {
+        Self::Sections { sections, video }
+    }
 }
 
 /// One parsed offer: what a WHIP or WHEP answer is built from.

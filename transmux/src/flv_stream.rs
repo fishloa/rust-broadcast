@@ -514,10 +514,11 @@ impl StreamingFlvDemux {
             Ok(header) => header,
             Err(RtmpError::Malformed {
                 what: crate::flv::FLV_DATA_OFFSET,
+                ..
             }) => {
-                return Err(FlvError::Header(RtmpError::Malformed {
-                    what: crate::flv::FLV_DATA_OFFSET,
-                }));
+                return Err(FlvError::Header(RtmpError::malformed(
+                    crate::flv::FLV_DATA_OFFSET,
+                )));
             }
             Err(err @ RtmpError::FieldOverflow(_)) => return Err(FlvError::Header(err)),
             Err(_) => {

@@ -82,10 +82,7 @@ fn pat_truncated_is_err() {
                 what: "PatSection",
             })
         } else {
-            Error::SectionLengthOverflow {
-                declared,
-                available: n - 3,
-            }
+            Error::section_length_overflow(declared, n - 3)
         };
         assert_eq!(
             PatSection::parse(&buf[..n]).err(),

@@ -179,6 +179,7 @@ pub enum FlvError {
     BadSignature([u8; FLV_SIGNATURE_LEN]),
     /// A tag's declared `DataSize` ran past the end of the buffer (§E.4.1).
     #[error("FLV tag at offset {offset} overruns buffer: need {need}, have {have}")]
+    #[non_exhaustive]
     TagOverrun {
         /// Byte offset of the tag header.
         offset: usize,
@@ -195,6 +196,7 @@ pub enum FlvError {
     /// [`StreamingFlvDemux`](crate::flv_stream::StreamingFlvDemux)'s
     /// pre-header buffer (#738 T11a review, Important).
     #[error("FLV header DataOffset {declared} exceeds the maximum accepted {max} bytes")]
+    #[non_exhaustive]
     HeaderTooLarge {
         /// The declared `DataOffset`.
         declared: u32,
@@ -203,6 +205,7 @@ pub enum FlvError {
     },
     /// An IR track used a codec FLV cannot carry (only AVC + AAC).
     #[error("codec {codec} has no FLV carriage in this crate (only AVC + AAC)")]
+    #[non_exhaustive]
     UnsupportedCodec {
         /// The codec name.
         codec: &'static str,
@@ -228,6 +231,7 @@ pub enum FlvError {
     /// publisher that rewinds its own clock hits this instead of having a
     /// zero-length span fabricated for the sample.
     #[error("FLV tag timestamp went backwards: {next:?} follows {previous:?}")]
+    #[non_exhaustive]
     TimestampBackwards {
         /// The previous sample's DTS, when it had one.
         previous: Option<i64>,
@@ -237,6 +241,7 @@ pub enum FlvError {
     /// A tag's forward delta was too large to be a sample span: a duration is
     /// a `u32` tick count.
     #[error("FLV sample span {ticks} ticks exceeds a 32-bit duration")]
+    #[non_exhaustive]
     SampleDurationTooLarge {
         /// The forward delta, in media-timescale ticks.
         ticks: i64,
@@ -253,16 +258,49 @@ pub enum FlvError {
     TrackRemovedAfterStart,
     /// The same track id was announced twice in one stream.
     #[error("FLV track {track} announced twice")]
+    #[non_exhaustive]
     DuplicateTrack {
         /// The repeated track id.
         track: u32,
     },
     /// A sample named a track that was never announced.
     #[error("FLV sample for unannounced track {track}")]
+    #[non_exhaustive]
     UnknownTrack {
         /// The unannounced track id.
         track: u32,
     },
+}
+
+impl FlvError {
+    /// Builds [`Self::UnsupportedCodec`].
+    #[must_use]
+    pub fn unsupported_codec(codec: &'static str) -> Self {
+        Self::UnsupportedCodec { codec }
+    }
+    /// Builds [`Self::HeaderTooLarge`].
+    #[must_use]
+    pub fn header_too_large(declared: u32, max: usize) -> Self {
+        Self::HeaderTooLarge { declared, max }
+    }
+
+    /// Builds [`Self::SampleDurationTooLarge`].
+    #[must_use]
+    pub fn sample_duration_too_large(ticks: i64) -> Self {
+        Self::SampleDurationTooLarge { ticks }
+    }
+
+    /// Builds [`Self::TagOverrun`].
+    #[must_use]
+    pub fn tag_overrun(offset: usize, need: usize, have: usize) -> Self {
+        Self::TagOverrun { offset, need, have }
+    }
+
+    /// Builds [`Self::TimestampBackwards`].
+    #[must_use]
+    pub fn timestamp_backwards(previous: Option<i64>, next: Option<i64>) -> Self {
+        Self::TimestampBackwards { previous, next }
+    }
 }
 
 impl From<Error> for FlvError {
@@ -321,7 +359,7 @@ struct TagWalk<'a> {
 fn iter_tags(input: &[u8]) -> Result<TagWalk<'_>> {
     need_in(input, FLV_HEADER_LEN + PREV_TAG_SIZE_LEN, "FLV header")?;
     let header = FlvHeader::parse(input).map_err(|e| match e.clone() {
-        RtmpError::Malformed { what } => {
+        RtmpError::Malformed { what, .. } => {
             if what == FLV_DATA_OFFSET {
                 Error::from(FlvErrorAsError(FlvError::Header(e)))
             } else {
@@ -1655,11 +1693,11 @@ mod tests {
                 "FLV sample span 5 ticks exceeds a 32-bit duration",
             ),
             (
-                FlvError::Header(RtmpError::Malformed { what: "x" }),
+                FlvError::Header(RtmpError::malformed("x")),
                 "FLV header: malformed x",
             ),
             (
-                FlvError::Tag(RtmpError::Malformed { what: "y" }),
+                FlvError::Tag(RtmpError::malformed("y")),
                 "FLV tag: malformed y",
             ),
         ];
@@ -1691,11 +1729,11 @@ mod tests {
                 Error::InvalidInput("FLV header DataOffset too large"),
             ),
             (
-                FlvError::Header(RtmpError::Malformed { what: "x" }),
+                FlvError::Header(RtmpError::malformed("x")),
                 Error::InvalidInput("FLV header DataOffset below the header"),
             ),
             (
-                FlvError::Tag(RtmpError::Malformed { what: "y" }),
+                FlvError::Tag(RtmpError::malformed("y")),
                 Error::InvalidInput("FLV tag parse error"),
             ),
             (

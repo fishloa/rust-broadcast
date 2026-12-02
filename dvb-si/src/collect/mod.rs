@@ -81,6 +81,7 @@ pub enum CollectError {
     #[error(
         "table_id {table_id:#04x} is a short-form section and cannot be multi-section collected"
     )]
+    #[non_exhaustive]
     ShortFormSection {
         /// Raw table_id byte.
         table_id: u8,
@@ -90,6 +91,7 @@ pub enum CollectError {
     #[error(
         "section_number {section_number} exceeds last_section_number {last_section_number} for table_id {table_id:#04x}"
     )]
+    #[non_exhaustive]
     SectionNumberOutOfRange {
         /// Raw table_id byte.
         table_id: u8,
@@ -101,6 +103,7 @@ pub enum CollectError {
 
     /// A slot already contained different bytes for the same version.
     #[error("conflicting bytes for table_id {table_id:#04x} section {section_number}")]
+    #[non_exhaustive]
     ConflictingSection {
         /// Raw table_id byte.
         table_id: u8,
@@ -112,6 +115,7 @@ pub enum CollectError {
     #[error(
         "EIT schedule table_id {table_id:#04x} is outside advertised range {first_table_id:#04x}..={last_table_id:#04x}"
     )]
+    #[non_exhaustive]
     EitTableIdOutOfRange {
         /// Incoming EIT schedule table_id.
         table_id: u8,
@@ -120,6 +124,47 @@ pub enum CollectError {
         /// Advertised last_table_id.
         last_table_id: u8,
     },
+}
+
+impl CollectError {
+    /// Builds [`Self::ConflictingSection`].
+    #[must_use]
+    pub fn conflicting_section(table_id: u8, section_number: u8) -> Self {
+        Self::ConflictingSection {
+            table_id,
+            section_number,
+        }
+    }
+
+    /// Builds [`Self::EitTableIdOutOfRange`].
+    #[must_use]
+    pub fn eit_table_id_out_of_range(table_id: u8, first_table_id: u8, last_table_id: u8) -> Self {
+        Self::EitTableIdOutOfRange {
+            table_id,
+            first_table_id,
+            last_table_id,
+        }
+    }
+
+    /// Builds [`Self::SectionNumberOutOfRange`].
+    #[must_use]
+    pub fn section_number_out_of_range(
+        table_id: u8,
+        section_number: u8,
+        last_section_number: u8,
+    ) -> Self {
+        Self::SectionNumberOutOfRange {
+            table_id,
+            section_number,
+            last_section_number,
+        }
+    }
+
+    /// Builds [`Self::ShortFormSection`].
+    #[must_use]
+    pub fn short_form_section(table_id: u8) -> Self {
+        Self::ShortFormSection { table_id }
+    }
 }
 
 impl From<mpeg_ts::Error> for CollectError {

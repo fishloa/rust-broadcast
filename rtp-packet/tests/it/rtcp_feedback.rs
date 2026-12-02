@@ -130,7 +130,8 @@ fn the_wrong_packet_type_fmt_or_fci_length_is_refused() {
         GenericNack::parse(&wire),
         Err(Error::InvalidPacketType {
             expected: 205,
-            got: 206
+            got: 206,
+            ..
         })
     ));
     let mut wire = nack_wire();
@@ -139,7 +140,8 @@ fn the_wrong_packet_type_fmt_or_fci_length_is_refused() {
         GenericNack::parse(&wire),
         Err(Error::InvalidFmt {
             expected: 1,
-            got: 2
+            got: 2,
+            ..
         })
     ));
     let mut wire = nack_wire();

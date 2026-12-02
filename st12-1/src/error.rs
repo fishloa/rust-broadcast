@@ -29,6 +29,7 @@ pub enum Error {
     /// One of the eight 4-bit binary groups ("user bits", §8.1/Table 4) held
     /// a value outside `0x0..=0xF`.
     #[error("binary group {index} value {value:#X} invalid: must be 0x0-0xF")]
+    #[non_exhaustive]
     InvalidBinaryGroup {
         /// The binary group's index, `0..8` (first..eighth, Table 4 order).
         index: usize,
@@ -41,6 +42,7 @@ pub enum Error {
     #[error(
         "field {field} units digit {units:#X} invalid: BCD digit must be 0-9 (tens digit {tens})"
     )]
+    #[non_exhaustive]
     InvalidBcdDigit {
         /// The offending field name (`hours`/`minutes`/`seconds`/`frames`).
         field: &'static str,

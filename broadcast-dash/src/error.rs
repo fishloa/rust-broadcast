@@ -85,12 +85,14 @@ impl From<broadcast_common::xml::XmlError> for MpdError {
     fn from(e: broadcast_common::xml::XmlError) -> Self {
         use broadcast_common::xml::XmlError;
         match e {
-            XmlError::InvalidUtf8 { valid_up_to } => Self::InvalidUtf8 { valid_up_to },
-            XmlError::NotWellFormed { position, message } => Self::Xml {
+            XmlError::InvalidUtf8 { valid_up_to, .. } => Self::InvalidUtf8 { valid_up_to },
+            XmlError::NotWellFormed {
+                position, message, ..
+            } => Self::Xml {
                 pos: position,
                 message,
             },
-            XmlError::WrongRoot { found } => Self::NotMpd { found },
+            XmlError::WrongRoot { found, .. } => Self::NotMpd { found },
             XmlError::Limit(exceeded) => Self::TooLarge {
                 limit: Limit::from_xml(&exceeded),
                 max: usize::try_from(exceeded.limit).unwrap_or(usize::MAX),
@@ -147,6 +149,7 @@ impl_spec_display!(Unsupported);
 pub enum MpdError {
     /// The bytes are not UTF-8.
     #[error("MPD is not valid UTF-8 (valid up to byte {valid_up_to})")]
+    #[non_exhaustive]
     InvalidUtf8 {
         /// Length of the valid prefix.
         valid_up_to: usize,
@@ -154,6 +157,7 @@ pub enum MpdError {
     /// The document is not well-formed XML (or uses a construct this parser
     /// refuses, such as a DOCTYPE).
     #[error("XML error at byte {pos}: {message}")]
+    #[non_exhaustive]
     Xml {
         /// Byte offset where the reader stopped.
         pos: usize,
@@ -162,18 +166,21 @@ pub enum MpdError {
     },
     /// The root element is not `MPD` in the MPD namespace.
     #[error("document root is not an MPD in the MPD namespace (found `{found}`)")]
+    #[non_exhaustive]
     NotMpd {
         /// Local name of the root element.
         found: String,
     },
     /// Serialising the model to XML failed.
     #[error("MPD write failed: {message}")]
+    #[non_exhaustive]
     Write {
         /// What went wrong.
         message: String,
     },
     /// An attribute or element violates the schema rules the core relies on.
     #[error("invalid MPD: {what}: {detail}")]
+    #[non_exhaustive]
     Invalid {
         /// The attribute or rule.
         what: &'static str,
@@ -182,6 +189,7 @@ pub enum MpdError {
     },
     /// A hostile-input bound was exceeded.
     #[error("MPD exceeds the {limit} limit of {max}")]
+    #[non_exhaustive]
     TooLarge {
         /// Which bound.
         limit: Limit,
@@ -191,4 +199,24 @@ pub enum MpdError {
     /// A feature outside the 0.1 scope.
     #[error("unsupported: {0}")]
     Unsupported(Unsupported),
+}
+
+impl MpdError {
+    /// Builds [`Self::InvalidUtf8`].
+    #[must_use]
+    pub fn invalid_utf8(valid_up_to: usize) -> Self {
+        Self::InvalidUtf8 { valid_up_to }
+    }
+
+    /// Builds [`Self::NotMpd`].
+    #[must_use]
+    pub fn not_mpd(found: String) -> Self {
+        Self::NotMpd { found }
+    }
+
+    /// Builds [`Self::TooLarge`].
+    #[must_use]
+    pub fn too_large(limit: Limit, max: usize) -> Self {
+        Self::TooLarge { limit, max }
+    }
 }

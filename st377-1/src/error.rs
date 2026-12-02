@@ -29,6 +29,7 @@ pub enum Error {
     /// A Partition Pack's Key byte 14 (Partition Kind) was not one of the
     /// three defined values (`private/specs-verified/smpte/st377-1/st377-1.md` §7.1 Table 4).
     #[error("unknown Partition Kind byte: {byte:#04X}")]
+    #[non_exhaustive]
     UnknownPartitionKind {
         /// The offending byte 14 value.
         byte: u8,
@@ -36,6 +37,7 @@ pub enum Error {
     /// A Partition Pack's Key byte 15 (Partition Status) was not one of
     /// the four defined values (`private/specs-verified/smpte/st377-1/st377-1.md` §7.1 Table 4 / §6.2.3).
     #[error("unknown Partition Status byte: {byte:#04X}")]
+    #[non_exhaustive]
     UnknownPartitionStatus {
         /// The offending byte 15 value.
         byte: u8,
@@ -43,6 +45,7 @@ pub enum Error {
     /// A Footer Partition Pack (Table 8) used an Open status byte, which
     /// §7.4.1's note forbids ("Open Footer Partitions are not permitted").
     #[error("Footer Partition must not be Open (status byte {byte:#04X})")]
+    #[non_exhaustive]
     OpenFooterPartition {
         /// The offending status byte.
         byte: u8,
@@ -51,6 +54,7 @@ pub enum Error {
     /// Primer Pack / Random Index Pack prefix (`private/specs-verified/smpte/st377-1/st377-1.md` §7.1
     /// Table 4 / §9.2 Table 13 / §12.1 Table 29).
     #[error("key prefix mismatch for {what}")]
+    #[non_exhaustive]
     KeyPrefixMismatch {
         /// Which fixed-prefix pack was expected.
         what: &'static str,
@@ -58,6 +62,7 @@ pub enum Error {
     /// A required Header Metadata property (Annex A) was absent from a
     /// typed Set's underlying [`crate::LocalSet`].
     #[error("required property {tag:#06X} ({name}) missing from {set}")]
+    #[non_exhaustive]
     MissingRequiredProperty {
         /// The property's local tag.
         tag: u16,
@@ -69,6 +74,7 @@ pub enum Error {
     /// A property's value had a length that does not match its fixed-size
     /// wire type (e.g. a 16-byte UUID field encoded with fewer/more bytes).
     #[error("property {tag:#06X} ({name}) has invalid length {found}, expected {expected}")]
+    #[non_exhaustive]
     InvalidPropertyLength {
         /// The property's local tag.
         tag: u16,
@@ -83,6 +89,7 @@ pub enum Error {
     /// not agree with the actual buffer length, or `item_len` did not
     /// match the expected fixed element size (`private/specs-verified/smpte/st377-1/st377-1.md` §4.3).
     #[error("batch header invalid: count={count} item_len={item_len} buffer_len={buffer_len}")]
+    #[non_exhaustive]
     InvalidBatchHeader {
         /// Declared element count.
         count: u32,
@@ -98,6 +105,7 @@ pub enum Error {
     /// A UTF-16 string property contained an invalid UTF-16 code unit
     /// sequence (unpaired surrogate).
     #[error("invalid UTF-16 in property {tag:#06X} ({name})")]
+    #[non_exhaustive]
     InvalidUtf16 {
         /// The property's local tag.
         tag: u16,

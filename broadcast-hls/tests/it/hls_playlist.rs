@@ -699,11 +699,7 @@ fn limits_boundaries_are_inclusive_and_report_the_observed_length() {
     let over_cap = pad_to(media_base, media_n + 1);
     assert_eq!(
         MediaPlaylist::parse(&over_cap, &for_media),
-        Err(Error::TooLarge {
-            what: "playlist bytes",
-            len: media_n + 1,
-            max: media_n,
-        })
+        Err(Error::too_large("playlist bytes", media_n + 1, media_n))
     );
 
     let master_base = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n";
@@ -719,11 +715,7 @@ fn limits_boundaries_are_inclusive_and_report_the_observed_length() {
     let over_cap = pad_to(master_base, master_n + 1);
     assert_eq!(
         MasterPlaylist::parse(&over_cap, &for_master),
-        Err(Error::TooLarge {
-            what: "playlist bytes",
-            len: master_n + 1,
-            max: master_n,
-        })
+        Err(Error::too_large("playlist bytes", master_n + 1, master_n))
     );
 
     let three_segments = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n\
@@ -742,11 +734,7 @@ fn limits_boundaries_are_inclusive_and_report_the_observed_length() {
     );
     assert_eq!(
         MediaPlaylist::parse(four_segments, &three_max),
-        Err(Error::TooLarge {
-            what: "media segments",
-            len: 4,
-            max: 3,
-        })
+        Err(Error::too_large("media segments", 4, 3))
     );
 }
 
@@ -777,9 +765,7 @@ fn wrong_length_hex_iv_is_a_typed_error_not_a_panic() {
             MediaPlaylist::parse(&media_key_playlist(bad), &crate::support::limits()).unwrap();
         assert_eq!(
             playlist.segment_keys(),
-            Err(Error::InvalidIv {
-                value: bad.to_string()
-            }),
+            Err(Error::invalid_iv(bad.to_string())),
             "{bad:?}"
         );
     }

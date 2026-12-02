@@ -254,7 +254,7 @@ fn a_chunk_size_above_the_maximum_is_rejected_not_announced() {
     .expect_err("a chunk size the writer would clamp must be an error");
     assert_eq!(
         err,
-        transmux::rtmp::RtmpFlvError::ChunkSizeTooLarge { size: too_large }
+        transmux::rtmp::RtmpFlvError::chunk_size_too_large(too_large)
     );
 }
 
@@ -266,10 +266,7 @@ fn a_zero_chunk_size_is_rejected() {
         &media,
     )
     .expect_err("a chunk size of 0 must be an error");
-    assert_eq!(
-        err,
-        transmux::rtmp::RtmpFlvError::ChunkSizeTooLarge { size: 0 }
-    );
+    assert_eq!(err, transmux::rtmp::RtmpFlvError::chunk_size_too_large(0));
 }
 
 /// The FLV tags [`FlvMuxStage`] wrote for `media`, walked with `rtmp-runtime`'s
@@ -354,7 +351,7 @@ fn a_message_the_demuxer_would_reject_is_refused() {
     .expect_err("a message over MAX_MESSAGE_LEN must not be framed");
     assert_eq!(
         err,
-        transmux::rtmp::RtmpFlvError::MessageTooLarge { len: max + 1, max }
+        transmux::rtmp::RtmpFlvError::message_too_large(max + 1, max)
     );
 }
 
@@ -439,7 +436,7 @@ fn a_set_chunk_size_with_the_reserved_bit_set_is_rejected() {
     assert!(matches!(
         test_harness::collect::media_from_rtmp(&wire),
         Err(transmux::rtmp::RtmpFlvError::Rtmp(
-            rtmp_runtime::RtmpError::ChunkSizeOutOfRange { value }
+            rtmp_runtime::RtmpError::ChunkSizeOutOfRange { value, .. }
         )) if value == RESERVED_BIT_CHUNK_SIZE
     ));
 }

@@ -384,9 +384,8 @@ impl RtspTransport {
 #[cfg(feature = "test-seams")]
 #[doc(hidden)]
 pub fn control_url_for_test(url: &str) -> Result<String, rtsp_runtime::Error> {
-    let parsed = url::Url::parse(url).map_err(|_| rtsp_runtime::Error::InvalidUrl {
-        what: "rtsp URL did not parse",
-    })?;
+    let parsed = url::Url::parse(url)
+        .map_err(|_| rtsp_runtime::Error::invalid_url("rtsp URL did not parse"))?;
     rtsp_runtime::sdp::control_url(&parsed)
 }
 
@@ -493,6 +492,7 @@ pub enum RtspConnectError {
 pub enum RtspProtocolError {
     /// A request was answered with a non-success status.
     #[error("request rejected: {status}")]
+    #[non_exhaustive]
     Status {
         /// The response status.
         status: String,
@@ -758,18 +758,18 @@ mod tests {
     /// everything to `Protocol`) and the match fails.
     #[test]
     fn a_454_maps_to_session_lost_distinctly() {
-        let err = map_rtsp_error(rtsp_runtime::Error::SessionNotFound {
-            method: rtsp_runtime::Method::GetParameter,
-        });
+        let err = map_rtsp_error(rtsp_runtime::Error::session_not_found(
+            rtsp_runtime::Method::GetParameter,
+        ));
         assert!(
             matches!(err, RtspPushError::SessionLost(_)),
             "a 454 must map to SessionLost, got {err:?}"
         );
         // A different rtsp error stays a plain protocol error.
-        let other = map_rtsp_error(rtsp_runtime::Error::MessageParse {
-            what: rtsp_runtime::MessageKind::Response,
-            source: rtsp_runtime::error::MessageParseError::NotARequest,
-        });
+        let other = map_rtsp_error(rtsp_runtime::Error::message_parse(
+            rtsp_runtime::MessageKind::Response,
+            rtsp_runtime::error::MessageParseError::NotARequest,
+        ));
         assert!(matches!(other, RtspPushError::Protocol(_)), "{other:?}");
     }
 

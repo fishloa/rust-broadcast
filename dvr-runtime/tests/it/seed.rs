@@ -584,7 +584,7 @@ fn a_second_recorder_on_one_directory_is_refused() {
     let root = temp_dir("lock");
     let first = recorder_for(&root, "route").expect("first");
     match recorder_for(&root, "route") {
-        Err(FsError::Locked { path }) => assert!(path.ends_with(".lock")),
+        Err(FsError::Locked { path, .. }) => assert!(path.ends_with(".lock")),
         other => panic!("expected Locked, got {:?}", other.map(|_| ())),
     }
     drop(first);

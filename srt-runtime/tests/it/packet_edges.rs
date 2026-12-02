@@ -174,6 +174,7 @@ fn extension_block_overrun_reports_exact_numbers() {
         Err(Error::ExtensionOverrun {
             declared,
             remaining,
+            ..
         }) => {
             assert_eq!(declared, 2);
             assert_eq!(remaining, 2);
@@ -302,7 +303,8 @@ fn control_packet_parse_rejects_a_data_packet() {
     assert!(matches!(
         ControlPacket::parse(&bytes),
         Err(Error::WrongPacketKind {
-            expected: "control packet (F=1)"
+            expected: "control packet (F=1)",
+            ..
         })
     ));
 }

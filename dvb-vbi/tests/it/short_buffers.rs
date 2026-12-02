@@ -51,7 +51,7 @@ fn serializing_a_unit_under_an_inconsistent_id_is_rejected_with_the_id_and_paylo
         };
         let mut buf = vec![0u8; mislabelled.serialized_len().max(unit.serialized_len())];
         match mislabelled.serialize_into(&mut buf) {
-            Err(Error::DataUnitIdPayloadMismatch { id, payload }) => {
+            Err(Error::DataUnitIdPayloadMismatch { id, payload, .. }) => {
                 assert_eq!(id, mislabelled.id.to_u8());
                 assert!(!payload.is_empty());
             }

@@ -23,6 +23,7 @@ pub enum TimingError {
     ExchangeReversed,
     /// The round trip is too long to trust.
     #[error("round trip of {rtt:?} exceeds the {max:?} limit")]
+    #[non_exhaustive]
     RttTooLarge {
         /// Measured round trip.
         rtt: Duration,
@@ -31,6 +32,7 @@ pub enum TimingError {
     },
     /// A UTC response body above the cap.
     #[error("UTC response body exceeds {max} bytes")]
+    #[non_exhaustive]
     BodyTooLarge {
         /// The cap.
         max: usize,
@@ -47,4 +49,12 @@ pub enum TimingError {
     /// An HTTP `Date` value was not accepted.
     #[error(transparent)]
     HttpDate(#[from] broadcast_net::http_date::HttpDateError),
+}
+
+impl TimingError {
+    /// Builds [`Self::RttTooLarge`].
+    #[must_use]
+    pub fn rtt_too_large(rtt: Duration, max: Duration) -> Self {
+        Self::RttTooLarge { rtt, max }
+    }
 }

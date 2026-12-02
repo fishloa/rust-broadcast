@@ -21,6 +21,7 @@ use thiserror::Error;
 pub enum FileReaderError {
     /// The file could not be read from disk (missing, permissions, I/O).
     #[error("failed to read file {path:?}: {source}")]
+    #[non_exhaustive]
     Read {
         /// The path that failed to read.
         path: PathBuf,
@@ -31,6 +32,7 @@ pub enum FileReaderError {
     /// The probe found two or more container candidates too close to call —
     /// the file is never fed to a guessed demuxer.
     #[error("container ambiguous — candidates: {candidates:?}")]
+    #[non_exhaustive]
     AmbiguousProbe {
         /// The tied candidates, best first (from [`Probe::Ambiguous`]).
         candidates: Vec<String>,
@@ -46,6 +48,7 @@ pub enum FileReaderError {
     #[error(
         "file is too short to identify: {file_bytes} bytes, and the probe needs at least {need_at_least}"
     )]
+    #[non_exhaustive]
     FileTooShortToIdentify {
         /// The minimum buffer length the probe asked for.
         need_at_least: usize,
@@ -61,6 +64,7 @@ pub enum FileReaderError {
     UndeterminedLayout,
     /// An identified container [`transmux`] cannot demux as a playout source.
     #[error("format {format} is identified but not supported as a playout source")]
+    #[non_exhaustive]
     UnsupportedFormat {
         /// The identified container/stream format.
         format: &'static str,
@@ -84,6 +88,7 @@ pub enum FileReaderError {
     /// device, FIFO, socket, or directory cannot be played as a bounded media
     /// file (and an unbounded read here would grow until the process dies).
     #[error("path {path:?} is not a regular file (kind: {kind})")]
+    #[non_exhaustive]
     NotARegularFile {
         /// The path that is not a regular file.
         path: PathBuf,
@@ -94,6 +99,7 @@ pub enum FileReaderError {
     /// for the next pass — a streaming session drives one demuxer for its
     /// whole run and cannot switch containers mid-run.
     #[error("file {path:?} changed container between passes")]
+    #[non_exhaustive]
     FileChangedContainer {
         /// The path whose container changed.
         path: PathBuf,
@@ -117,6 +123,7 @@ pub enum FileReaderError {
     /// structured error rather than a [`Duration::from_secs_f64`] /
     /// `Instant::checked_add` panic.
     #[error("sample pacing time is not representable as a wall-clock duration: {value}")]
+    #[non_exhaustive]
     PacingOverflow { value: f64 },
     /// The run was cancelled (its spawned reader was dropped) before it
     /// finished — SP1.4: dropping the owner cancels rather than detaches.
@@ -126,12 +133,60 @@ pub enum FileReaderError {
     /// a sequential chunk to the seekable MP4 stage, or a byte range to a
     /// forward-only TS/FLV demuxer.
     #[error("{container} playout cannot consume a {input} file input")]
+    #[non_exhaustive]
     WrongInput {
         /// The container's own label.
         container: &'static str,
         /// The fed input's label.
         input: &'static str,
     },
+}
+
+impl FileReaderError {
+    /// Builds [`Self::AmbiguousProbe`].
+    #[must_use]
+    pub fn ambiguous_probe(candidates: Vec<String>) -> Self {
+        Self::AmbiguousProbe { candidates }
+    }
+
+    /// Builds [`Self::FileChangedContainer`].
+    #[must_use]
+    pub fn file_changed_container(path: PathBuf) -> Self {
+        Self::FileChangedContainer { path }
+    }
+
+    /// Builds [`Self::FileTooShortToIdentify`].
+    #[must_use]
+    pub fn file_too_short_to_identify(need_at_least: usize, file_bytes: usize) -> Self {
+        Self::FileTooShortToIdentify {
+            need_at_least,
+            file_bytes,
+        }
+    }
+
+    /// Builds [`Self::NotARegularFile`].
+    #[must_use]
+    pub fn not_aregular_file(path: PathBuf, kind: &'static str) -> Self {
+        Self::NotARegularFile { path, kind }
+    }
+
+    /// Builds [`Self::PacingOverflow`].
+    #[must_use]
+    pub fn pacing_overflow(value: f64) -> Self {
+        Self::PacingOverflow { value }
+    }
+
+    /// Builds [`Self::Read`].
+    #[must_use]
+    pub fn read(path: PathBuf, source: std::io::Error) -> Self {
+        Self::Read { path, source }
+    }
+
+    /// Builds [`Self::UnsupportedFormat`].
+    #[must_use]
+    pub fn unsupported_format(format: &'static str) -> Self {
+        Self::UnsupportedFormat { format }
+    }
 }
 
 /// Where one replayable pass ends and the next begins, so a loop can continue the timeline.

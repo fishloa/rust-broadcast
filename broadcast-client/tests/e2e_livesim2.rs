@@ -307,9 +307,7 @@ fn perform(
                     Err(_) => {
                         session.on_closed(
                             conn,
-                            Some(TransportError::Other {
-                                reason: "read".to_string(),
-                            }),
+                            Some(TransportError::other("read".to_string())),
                             ts(mono()),
                         );
                         observed.requests.push(record);
@@ -321,9 +319,7 @@ fn perform(
         }
         Err(_) => session.on_closed(
             conn,
-            Some(TransportError::Other {
-                reason: "connect".to_string(),
-            }),
+            Some(TransportError::other("connect".to_string())),
             ts(mono()),
         ),
     }

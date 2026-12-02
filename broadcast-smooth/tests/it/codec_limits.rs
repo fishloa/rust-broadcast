@@ -10,10 +10,7 @@ fn hex_decode_accepts_exactly_the_cap_and_rejects_longer() {
     let over_cap = "0".repeat(65_538);
     assert_eq!(
         hex_decode(&over_cap, TEST_MAX_HEX_LEN).unwrap_err(),
-        SmoothParseError::CodecPrivateDataTooLong {
-            len: 65_538,
-            max: TEST_MAX_HEX_LEN
-        }
+        SmoothParseError::codec_private_data_too_long(65_538, TEST_MAX_HEX_LEN)
     );
 }
 
@@ -29,10 +26,7 @@ fn test_limits_admit_twice_the_codec_private_data_cap() {
     );
     assert_eq!(
         SmoothManifest::parse(&xml, crate::test_limits()).unwrap_err(),
-        SmoothParseError::CodecPrivateDataTooLong {
-            len: 131_072,
-            max: TEST_MAX_HEX_LEN
-        }
+        SmoothParseError::codec_private_data_too_long(131_072, TEST_MAX_HEX_LEN)
     );
 }
 
@@ -44,6 +38,6 @@ fn the_callers_hex_bound_is_what_is_enforced() {
     );
     assert_eq!(
         hex_decode("0011223344", 8).unwrap_err(),
-        SmoothParseError::CodecPrivateDataTooLong { len: 10, max: 8 }
+        SmoothParseError::codec_private_data_too_long(10, 8)
     );
 }

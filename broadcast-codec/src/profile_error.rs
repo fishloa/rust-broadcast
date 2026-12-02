@@ -14,6 +14,7 @@ use crate::profile::CodecProfile;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileError {
     /// The profile belongs to a codec other than the one being described.
+    #[non_exhaustive]
     Mismatch {
         /// The profile that was handed over.
         profile: CodecProfile,
@@ -23,7 +24,9 @@ pub enum ProfileError {
 }
 
 impl ProfileError {
-    pub(crate) fn mismatch(profile: CodecProfile, codec: CodecId) -> Self {
+    /// Builds [`Self::Mismatch`].
+    #[must_use]
+    pub fn mismatch(profile: CodecProfile, codec: CodecId) -> Self {
         Self::Mismatch { profile, codec }
     }
 }

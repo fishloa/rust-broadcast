@@ -21,6 +21,7 @@ pub enum Error {
     /// The Control Information Field length did not match any known ACK
     /// variant (Full / Small / Light — `draft-sharabayko-srt-01` §3.2.4).
     #[error("ACK CIF length {len} does not match Full (28), Small (16), or Light (4)")]
+    #[non_exhaustive]
     InvalidAckLength {
         /// The CIF length actually found, in bytes.
         len: usize,
@@ -29,6 +30,7 @@ pub enum Error {
     /// number of 4-byte entries, or a range entry's second word had its top
     /// bit set (which would make it a nested range).
     #[error("invalid NAK loss list: {reason}")]
+    #[non_exhaustive]
     InvalidLossList {
         /// Why the loss list is invalid.
         reason: &'static str,
@@ -36,6 +38,7 @@ pub enum Error {
     /// A Handshake Extension block's declared length (in 4-byte units)
     /// overran the remaining CIF bytes (`draft-sharabayko-srt-01` §3.2.1).
     #[error("handshake extension length {declared} * 4 bytes overruns {remaining} remaining")]
+    #[non_exhaustive]
     ExtensionOverrun {
         /// The declared `Extension Length` (in 4-byte blocks).
         declared: u16,
@@ -49,6 +52,7 @@ pub enum Error {
     /// A Key Material message (`draft-sharabayko-srt-01` §3.2.2) fixed-value
     /// field did not carry its mandated value.
     #[error("invalid key material {field}: {reason}")]
+    #[non_exhaustive]
     InvalidKeyMaterial {
         /// The offending field.
         field: &'static str,
@@ -58,6 +62,7 @@ pub enum Error {
     /// A type-specific `parse` was called on bytes whose `F` bit (or Control
     /// Type) indicated the other packet kind.
     #[error("wrong packet kind: expected {expected}")]
+    #[non_exhaustive]
     WrongPacketKind {
         /// What the caller expected to parse.
         expected: &'static str,
@@ -76,6 +81,7 @@ pub enum Error {
     /// Congestion Warning, Shutdown, ACKACK, Peer Error — §3.2) carried extra
     /// bytes.
     #[error("{what} has {extra} unexpected trailing byte(s)")]
+    #[non_exhaustive]
     UnexpectedTrailingBytes {
         /// What was being parsed.
         what: &'static str,
@@ -87,6 +93,7 @@ pub enum Error {
     /// (`draft-sharabayko-srt-01` §3.2.1) — only Handshake packets
     /// participate in the exchange modeled there.
     #[error("expected a Handshake control packet, got {actual}")]
+    #[non_exhaustive]
     UnexpectedControlPacket {
         /// The `Control Type` label of the packet actually fed.
         actual: &'static str,
@@ -96,6 +103,7 @@ pub enum Error {
     /// bug (e.g. calling `start()` twice, or `feed()` after `Connected`),
     /// not a peer protocol failure.
     #[error("handshake call not valid in state {state}: {reason}")]
+    #[non_exhaustive]
     HandshakeOutOfSequence {
         /// The state the handshake was in.
         state: &'static str,
@@ -111,6 +119,7 @@ pub enum Error {
     /// The handshake got no (complete) answer within its time or
     /// retransmission budget.
     #[error("handshake timed out ({stage})")]
+    #[non_exhaustive]
     HandshakeTimedOut {
         /// Which budget ran out.
         stage: &'static str,
@@ -118,6 +127,7 @@ pub enum Error {
     /// A handshake step failed; `source` is the underlying parse / engine
     /// error and `stage` names where it happened.
     #[error("handshake failed during {stage}: {source}")]
+    #[non_exhaustive]
     Handshake {
         /// Where in the handshake the failure happened.
         stage: &'static str,
@@ -140,6 +150,7 @@ pub enum Error {
     /// `kind()` is kept rather than the full error.
     #[cfg(feature = "std")]
     #[error("io error during {context}: {kind:?}")]
+    #[non_exhaustive]
     Io {
         /// The `std::io::Error::kind()` of the underlying OS error.
         kind: std::io::ErrorKind,
@@ -147,4 +158,18 @@ pub enum Error {
         /// `"send"`).
         context: &'static str,
     },
+}
+
+impl Error {
+    /// Builds [`Self::HandshakeTimedOut`].
+    #[must_use]
+    pub fn handshake_timed_out(stage: &'static str) -> Self {
+        Self::HandshakeTimedOut { stage }
+    }
+    /// Builds [`Self::Io`].
+    #[cfg(feature = "std")]
+    #[must_use]
+    pub fn io(kind: std::io::ErrorKind, context: &'static str) -> Self {
+        Self::Io { kind, context }
+    }
 }

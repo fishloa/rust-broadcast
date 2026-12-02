@@ -496,9 +496,6 @@ fn dash_trick_mode_naming_a_missing_main_adaptation_set_is_rejected() {
     };
     assert_eq!(
         crate::packagers::dash(&packager, &minimal_video_media()).unwrap_err(),
-        transmux::Error::TrickModeMainAdaptationSetNotFound {
-            main_adaptation_set_id: 99,
-            trick_adaptation_set_id: 7,
-        }
+        transmux::Error::trick_mode_main_adaptation_set_not_found(7, 99)
     );
 }

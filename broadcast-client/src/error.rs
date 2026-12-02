@@ -8,6 +8,7 @@ use thiserror::Error;
 pub enum Error {
     /// The session URL uses a scheme that is not supported in BC-1.
     #[error("unsupported scheme: {scheme}")]
+    #[non_exhaustive]
     UnsupportedScheme {
         /// The offending scheme.
         scheme: String,
@@ -20,6 +21,7 @@ pub enum Error {
     /// host does, for a [`crate::Action::UdpConnect`] peer): use a literal IP in
     /// the URL.
     #[error("{scheme}://{host}: a datagram bind needs a literal IP address, not a host name")]
+    #[non_exhaustive]
     DatagramHostNotIp {
         /// The URL scheme (`udp` or `rtp`).
         scheme: &'static str,
@@ -40,6 +42,7 @@ pub enum Error {
     NoSuchRendition,
     /// A custom header name is owned by the session and cannot be set by the caller.
     #[error("reserved header: {name}")]
+    #[non_exhaustive]
     ReservedHeader {
         /// The offending header name.
         name: String,
@@ -50,6 +53,7 @@ pub enum Error {
     InvalidCredentials,
     /// A custom header or initial cookie is not a valid HTTP field name or value.
     #[error("invalid header: {name}")]
+    #[non_exhaustive]
     InvalidHeader {
         /// The offending header (or cookie) name.
         name: String,
@@ -222,12 +226,14 @@ pub enum TransportError {
     TimedOut,
     /// Name resolution failed.
     #[error("dns: {host}")]
+    #[non_exhaustive]
     Dns {
         /// The host name that did not resolve.
         host: String,
     },
     /// The TLS handshake or the TLS layer failed.
     #[error("tls: {reason}")]
+    #[non_exhaustive]
     Tls {
         /// What the TLS stack reported.
         reason: String,
@@ -237,6 +243,7 @@ pub enum TransportError {
     Eof,
     /// Anything the host cannot classify better, kept as its own description.
     #[error("other: {reason}")]
+    #[non_exhaustive]
     Other {
         /// The host's description.
         reason: String,
@@ -244,6 +251,12 @@ pub enum TransportError {
 }
 
 impl TransportError {
+    /// Builds [`Self::Other`].
+    #[must_use]
+    pub fn other(reason: String) -> Self {
+        Self::Other { reason }
+    }
+
     /// Stable label, for a metric or a log field.
     #[must_use]
     pub fn name(&self) -> &'static str {

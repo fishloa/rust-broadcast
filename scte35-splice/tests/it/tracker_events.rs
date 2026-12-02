@@ -77,7 +77,7 @@ fn no_cue_and_sanity_labels_are_the_monitor_tokens() {
     assert_eq!(NoCue::NotACue.name(), "not_a_cue");
     let malformed = NoCue::Malformed {
         raw: Vec::new(),
-        error: scte35_splice::Error::UnexpectedTableId { table_id: 0 },
+        error: scte35_splice::Error::unexpected_table_id(0),
     };
     assert_eq!(malformed.name(), "malformed");
     assert_eq!(std::format!("{}", NoCue::NotACue), "not_a_cue");

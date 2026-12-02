@@ -924,7 +924,8 @@ fn a_window_hold_past_the_callers_cap_is_a_typed_error() {
     assert!(matches!(
         result,
         Err(transmux::Error::RepackageWindowHoldExceeded {
-            limit: TINY_WINDOW_HOLD_BYTES
+            limit: TINY_WINDOW_HOLD_BYTES,
+            ..
         })
     ));
 }

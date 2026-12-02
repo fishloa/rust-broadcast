@@ -158,10 +158,9 @@ fn a_list_and_its_timeline_must_agree_on_the_segment_count() {
     let body = r#"<SegmentList><SegmentTimeline><S d="2"/></SegmentTimeline><SegmentURL media="a"/><SegmentURL media="b"/></SegmentList>"#;
     assert_eq!(
         static_plan(body),
-        Err(PlanError::Address(AddressError::ListTimelineMismatch {
-            urls: 2,
-            segments: 1,
-        }))
+        Err(PlanError::Address(AddressError::list_timeline_mismatch(
+            2, 1
+        )))
     );
 }
 

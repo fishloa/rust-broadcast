@@ -119,10 +119,10 @@ fn parse_outputs(cli: &Cli) -> Result<Vec<OutputKind>> {
             .map(|s| match s.trim() {
                 "llhls" => Ok(OutputKind::LlHls),
                 "dash" => Ok(OutputKind::Dash),
-                other => Err(MultimuxError::ConfigInvalid {
-                    field: ConfigField::Outputs,
-                    reason: format!("unknown output kind {other:?} (expected llhls or dash)"),
-                }),
+                other => Err(MultimuxError::config_invalid(
+                    ConfigField::Outputs,
+                    format!("unknown output kind {other:?} (expected llhls or dash)"),
+                )),
             })
             .collect::<Result<Vec<_>>>()?
     };
@@ -160,9 +160,11 @@ fn build_config(cli: Cli) -> Result<Config> {
     // Computed before any field of `cli` is moved out below (a shared
     // reference to the whole struct is only valid pre-move).
     let outputs = parse_outputs(&cli)?;
-    let rtsp_url = cli.rtsp.ok_or_else(|| MultimuxError::ConfigInvalid {
-        field: ConfigField::Rtsp,
-        reason: "either --config <FILE> or --rtsp <URL> --name <NAME> is required".into(),
+    let rtsp_url = cli.rtsp.ok_or_else(|| {
+        MultimuxError::config_invalid(
+            ConfigField::Rtsp,
+            "either --config <FILE> or --rtsp <URL> --name <NAME> is required".into(),
+        )
     })?;
     // clap's `requires = "name"` on `--rtsp` guarantees `cli.name` is present
     // whenever `cli.rtsp` is.

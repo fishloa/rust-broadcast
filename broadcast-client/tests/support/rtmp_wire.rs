@@ -286,9 +286,7 @@ impl WireHost {
         self.conn = None;
         self.session.on_closed(
             conn,
-            Some(TransportError::Other {
-                reason: why.to_string(),
-            }),
+            Some(TransportError::other(why.to_string())),
             ts(self.now_us()),
         );
     }

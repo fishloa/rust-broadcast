@@ -547,8 +547,8 @@ impl HlsSource {
             Err(e) => {
                 self.pump_core();
                 self.drain_outputs();
-                if let CoreError::DecryptFailed { id: rid, .. } | CoreError::NotMedia { id: rid } =
-                    &e
+                if let CoreError::DecryptFailed { id: rid, .. }
+                | CoreError::NotMedia { id: rid, .. } = &e
                     && !matches!(rid, ResourceId::Init)
                 {
                     self.window.requeue(*rid);
@@ -1193,15 +1193,15 @@ fn classify(error: &CoreError) -> Option<(ErrorKind, bool)> {
             },
             true,
         )),
-        CoreError::PlaylistParse(broadcast_hls::Error::UnsupportedKeyFormat { keyformat }) => {
-            Some((
-                ErrorKind::UnsupportedEncryption {
-                    method: keyformat.clone(),
-                },
-                true,
-            ))
-        }
-        CoreError::PlaylistParse(broadcast_hls::Error::KeyWithoutUri { method }) => Some((
+        CoreError::PlaylistParse(broadcast_hls::Error::UnsupportedKeyFormat {
+            keyformat, ..
+        }) => Some((
+            ErrorKind::UnsupportedEncryption {
+                method: keyformat.clone(),
+            },
+            true,
+        )),
+        CoreError::PlaylistParse(broadcast_hls::Error::KeyWithoutUri { method, .. }) => Some((
             ErrorKind::UnsupportedEncryption {
                 method: method.to_string(),
             },

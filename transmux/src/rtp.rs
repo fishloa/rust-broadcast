@@ -1062,12 +1062,14 @@ fn map_rtp_error(e: rtp_packet::Error) -> Error {
             reason: "must be 2",
         }),
         rtp_packet::Error::InvalidValue(e) => Error::InvalidValue(e),
-        rtp_packet::Error::InvalidPadding { count, reason } => Error::InvalidValue(InvalidValue {
-            field: "rtp_padding",
-            value: u64::from(count),
-            reason,
-        }),
-        rtp_packet::Error::ExtensionNotWordAligned { data_len } => {
+        rtp_packet::Error::InvalidPadding { count, reason, .. } => {
+            Error::InvalidValue(InvalidValue {
+                field: "rtp_padding",
+                value: u64::from(count),
+                reason,
+            })
+        }
+        rtp_packet::Error::ExtensionNotWordAligned { data_len, .. } => {
             Error::InvalidValue(InvalidValue {
                 field: "rtp_extension_length",
                 value: data_len as u64,
@@ -2042,17 +2044,14 @@ mod tests {
             }
             other => panic!("expected InvalidValue, got {other:?}"),
         }
-        match map_rtp_error(rtp_packet::Error::InvalidPadding {
-            count: 0,
-            reason: "zero",
-        }) {
+        match map_rtp_error(rtp_packet::Error::invalid_padding(0, "zero")) {
             Error::InvalidValue(e) => {
                 assert_eq!(e.field, "rtp_padding");
                 assert_eq!(e.value, 0);
             }
             other => panic!("expected the padding rejection, got {other:?}"),
         }
-        match map_rtp_error(rtp_packet::Error::ExtensionNotWordAligned { data_len: 3 }) {
+        match map_rtp_error(rtp_packet::Error::extension_not_word_aligned(3)) {
             Error::InvalidValue(e) => {
                 assert_eq!(e.field, "rtp_extension_length");
                 assert_eq!(e.value, 3);

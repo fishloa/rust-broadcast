@@ -57,10 +57,19 @@ pub enum RecoverError {
     /// period never does: a corrupt or crafted file is refused instead of
     /// collected.
     #[error("the period file holds more than {limit} fragments")]
+    #[non_exhaustive]
     TooManyFragments {
         /// Most fragments the scan accepts.
         limit: usize,
     },
+}
+
+impl RecoverError {
+    /// Builds [`Self::TooManyFragments`].
+    #[must_use]
+    pub fn too_many_fragments(limit: usize) -> Self {
+        Self::TooManyFragments { limit }
+    }
 }
 
 /// Bytes of a box header: 32-bit size, type, 64-bit largesize.

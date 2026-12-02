@@ -88,7 +88,7 @@ fn the_challenge_limit_is_the_callers() {
     assert_eq!(parsed.challenges.len(), 2);
     assert!(matches!(
         parsed.errors.as_slice(),
-        [broadcast_auth::Error::TooManyChallenges { max: 2 }]
+        [broadcast_auth::Error::TooManyChallenges { max: 2, .. }]
     ));
 }
 

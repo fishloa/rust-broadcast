@@ -83,7 +83,8 @@ fn zero_width_trun_with_hostile_sample_count_is_rejected_not_allocated() {
             matches!(
                 err,
                 isobmff::Error::ZeroWidthTrunBudgetExceeded {
-                    limit: MAX_ZERO_WIDTH_TRUN_SAMPLES
+                    limit: MAX_ZERO_WIDTH_TRUN_SAMPLES,
+                    ..
                 }
             ),
             "sample_count {count:#x}: unexpected error {err:?}"

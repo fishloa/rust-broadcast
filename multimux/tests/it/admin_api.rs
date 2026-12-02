@@ -2839,10 +2839,10 @@ async fn a_failed_route_does_not_leak_its_push_or_whep_tasks() {
                 ctx.name,
                 ctx.cancel,
             ));
-            Err(multimux::MultimuxError::UnknownScheme {
-                kind: "input",
-                tag: "spawn-then-fail".to_string(),
-            })
+            Err(multimux::MultimuxError::unknown_scheme(
+                "input",
+                "spawn-then-fail".to_string(),
+            ))
         }) as InputFactory,
     );
 
@@ -2924,10 +2924,10 @@ async fn a_failed_reload_rolls_back_and_leaves_no_bound_port() {
     registry.register_input(
         "fails-at-build",
         Arc::new(|_ctx: InputCtx| {
-            Err(multimux::MultimuxError::UnknownScheme {
-                kind: "input",
-                tag: "fails-at-build".to_string(),
-            })
+            Err(multimux::MultimuxError::unknown_scheme(
+                "input",
+                "fails-at-build".to_string(),
+            ))
         }) as InputFactory,
     );
 

@@ -102,7 +102,7 @@ fn fatal_error_kind(error: &SmoothError) -> (ErrorKind, bool) {
         SmoothError::FragmentEncrypted => ErrorKind::UnsupportedEncryption {
             method: "fragment".to_string(),
         },
-        SmoothError::Fragment { status } => ErrorKind::SegmentFetchFailed { status: *status },
+        SmoothError::Fragment { status, .. } => ErrorKind::SegmentFetchFailed { status: *status },
         SmoothError::FragmentTooLarge { .. } => ErrorKind::SegmentFetchFailed { status: None },
         _ => ErrorKind::SmoothManifest {
             reason: SMOOTH_MANIFEST_REASON,

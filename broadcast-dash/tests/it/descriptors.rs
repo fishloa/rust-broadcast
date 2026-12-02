@@ -85,8 +85,6 @@ fn find_returns_the_first_of_two_equal_schemes() {
 
 #[test]
 fn an_invalid_duration_names_the_offending_value() {
-    let error = DashParseError::InvalidDuration {
-        value: "PT1X".to_string(),
-    };
+    let error = DashParseError::invalid_duration("PT1X".to_string());
     assert_eq!(error.to_string(), "invalid xs:duration \"PT1X\"");
 }

@@ -717,7 +717,7 @@ fn daterange_errors_report_the_id_when_it_is_known() {
         DateRange::parse_tag_line("#EXT-X-DATERANGE:CUE=\"PRE,POST\",ID=\"real\""),
         Err(Error::InvalidDateRange {
             id,
-            reason: DateRangeError::CuePreAndPost,
+            reason: DateRangeError::CuePreAndPost, ..
         }) if id == "real"
     ));
 }
@@ -1019,7 +1019,11 @@ fn render_segment_out_of_range_is_a_typed_error() {
     };
     assert!(matches!(
         playlist.render_segment(0),
-        Err(Error::SegmentIndexOutOfRange { index: 0, len: 0 })
+        Err(Error::SegmentIndexOutOfRange {
+            index: 0,
+            len: 0,
+            ..
+        })
     ));
 }
 

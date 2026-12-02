@@ -53,10 +53,7 @@ fn a_regressing_numbering_is_a_typed_error() {
     let first = PresentationEpoch::successor(None, 41, TARGET, origin()).expect("first");
     assert_eq!(
         PresentationEpoch::successor(Some(first), 10, TARGET, later()).err(),
-        Some(EpochError::NumberingRegressed {
-            next_number: 11,
-            first_number: 42
-        })
+        Some(EpochError::numbering_regressed(11, 42))
     );
 }
 

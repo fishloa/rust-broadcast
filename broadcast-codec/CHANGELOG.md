@@ -43,6 +43,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
   codec it refused at run time. `CodecError` is no longer `Copy`; the
   `refused`/`failed`/`unsupported` constructors take `impl Into<Cow<'static,
   str>>` and are no longer `const`.
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Added
 

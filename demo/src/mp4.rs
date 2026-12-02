@@ -345,7 +345,7 @@ fn demux_mp4(bytes: &[u8]) -> Result<Mp4Report, transmux::Error> {
         Ok::<(), transmux::Error>(())
     })??;
     if demux.is_fragmented().is_none() {
-        return Err(transmux::Error::UnexpectedBox { expected: "moov" });
+        return Err(transmux::Error::unexpected_box("moov"));
     }
     let movie_timescale = demux
         .movie_timescale()

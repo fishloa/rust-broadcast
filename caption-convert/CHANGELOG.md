@@ -20,6 +20,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
   TimestampError}` are this crate's. The teletext feature builds on
   `dvb-vbi`'s EN 300 706 page decode (`dvb_vbi::teletext`) rather than a
   `timed-metadata` decode. Rendered WebVTT/SRT bytes are unchanged.
+- Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
 ### Added
 

@@ -456,6 +456,7 @@ pub enum ConfigError {
     TraversalName,
     /// The archive name is longer than [`MAX_ARCHIVE_NAME_LEN`].
     #[error("archive name is {len} bytes, over the {max} limit")]
+    #[non_exhaustive]
     NameTooLong {
         /// The name's byte length.
         len: usize,
@@ -491,12 +492,14 @@ pub enum ArchiveError {
     PlanPending,
     /// The plan id was not the outstanding plan's.
     #[error("unknown plan {id}")]
+    #[non_exhaustive]
     UnknownPlan {
         /// The id the host reported.
         id: PlanId,
     },
     /// A segment's archive sequence number does not fit the `u32` range.
     #[error("segment {trunk_seq} + offset {offset} overflows the archive's u32 sequence range")]
+    #[non_exhaustive]
     SeqOverflow {
         /// The Trunk's own sequence number.
         trunk_seq: SegmentSeq,
@@ -506,6 +509,7 @@ pub enum ArchiveError {
     /// A segment's duration does not fit `u64` ticks at the playlist's
     /// timescale.
     #[error("segment {seq}'s duration does not fit u64 ticks")]
+    #[non_exhaustive]
     DurationOverflow {
         /// The Trunk's sequence number.
         seq: SegmentSeq,
@@ -515,6 +519,7 @@ pub enum ArchiveError {
     PeriodNumbersExhausted,
     /// A segment with no bytes cannot be referenced by an `EXT-X-BYTERANGE`.
     #[error("segment {seq} carries no bytes")]
+    #[non_exhaustive]
     EmptySegment {
         /// The Trunk's sequence number.
         seq: SegmentSeq,

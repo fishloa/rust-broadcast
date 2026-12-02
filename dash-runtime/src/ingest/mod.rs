@@ -204,6 +204,7 @@ pub enum IngestError {
     MpdMultiplePeriods,
 
     #[error("MPD SegmentTemplate {attr} template mismatch (§6.2.16a/b/c)")]
+    #[non_exhaustive]
     MpdTemplateMismatch { attr: &'static str },
 
     #[error("MPD contains a BaseURL element (§6.2.16d)")]
@@ -220,6 +221,12 @@ pub enum IngestError {
 }
 
 impl IngestError {
+    /// Builds [`Self::MpdTemplateMismatch`].
+    #[must_use]
+    pub fn mpd_template_mismatch(attr: &'static str) -> Self {
+        Self::MpdTemplateMismatch { attr }
+    }
+
     pub fn status(&self) -> StatusCode {
         match self {
             IngestError::SegmentWithoutHeader => StatusCode::PRECONDITION_FAILED,

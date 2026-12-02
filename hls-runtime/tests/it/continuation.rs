@@ -51,8 +51,8 @@ fn the_largest_offset_is_accepted_and_one_more_is_refused() {
     assert!(HlsContinuation::after(None, &[MAX_MEDIA_SEQUENCE_OFFSET]).is_ok());
     assert_eq!(
         HlsContinuation::after(Some(OriginTail::new(MAX_MEDIA_SEQUENCE_OFFSET + 1, 0)), &[]),
-        Err(ContinuationError::MediaSequenceExhausted {
-            requested: MAX_MEDIA_SEQUENCE_OFFSET + 1
-        })
+        Err(ContinuationError::media_sequence_exhausted(
+            MAX_MEDIA_SEQUENCE_OFFSET + 1
+        ))
     );
 }

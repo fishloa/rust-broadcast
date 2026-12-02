@@ -18,6 +18,7 @@ pub enum Error {
 
     /// `packet_type` byte is not in Table 1 (0x00..=0x02, 0x10..=0x12, 0x20..=0x21, 0x30..=0x33).
     #[error("invalid T2-MI packet_type {found:#04x} — reserved per ETSI TS 102 773 Table 1")]
+    #[non_exhaustive]
     InvalidPacketType {
         /// Byte value actually read.
         found: u8,
@@ -49,6 +50,7 @@ pub enum Error {
     #[error(
         "invalid function_length {function_length}: it includes the 2-byte function_tag + function_length header, so must be at least 2"
     )]
+    #[non_exhaustive]
     InvalidFunctionLength {
         /// The `function_length` byte actually read.
         function_length: u8,
@@ -59,6 +61,7 @@ pub enum Error {
     /// tag that parses back as a typed body), so serialize -> parse would not
     /// be the identity.
     #[error("function tag {tag:#04x} does not match its body ({body}): {reason}")]
+    #[non_exhaustive]
     FunctionTagBodyMismatch {
         /// The entry's `tag` byte.
         tag: u8,
@@ -76,6 +79,7 @@ pub enum Error {
     #[error(
         "payload length mismatch: {declared_bits} bits declared, {remaining_bytes} bytes remaining"
     )]
+    #[non_exhaustive]
     PayloadLengthMismatch {
         /// Declared payload_len_bits from header.
         declared_bits: u16,
@@ -90,4 +94,12 @@ pub enum Error {
     /// A bit-field error from [`broadcast_core::bits::BitReader`] / [`broadcast_core::bits::BitWriter`].
     #[error("L1 bit-field error: {0}")]
     L1Bits(#[from] broadcast_core::bits::BitError),
+}
+
+impl Error {
+    /// Builds [`Self::InvalidPacketType`].
+    #[must_use]
+    pub fn invalid_packet_type(found: u8) -> Self {
+        Self::InvalidPacketType { found }
+    }
 }

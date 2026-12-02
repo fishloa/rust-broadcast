@@ -306,10 +306,8 @@ fn other_round_trips_its_codec_and_tag() {
 
 #[test]
 fn every_builder_refuses_another_codecs_profile() {
-    let expected: Result<(), ProfileError> = Err(ProfileError::Mismatch {
-        profile: CodecProfile::H264High,
-        codec: CodecId::Aac,
-    });
+    let expected: Result<(), ProfileError> =
+        Err(ProfileError::mismatch(CodecProfile::H264High, CodecId::Aac));
     assert_eq!(
         CodecDescriptor::new("alpha", "aac", CodecId::Aac, Direction::Decode)
             .with_profiles([CodecProfile::H264High])

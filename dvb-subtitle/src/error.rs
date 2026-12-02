@@ -53,6 +53,7 @@ pub enum Error {
     /// composition region loop) had leftover bytes that don't form a whole
     /// entry, where the spec's own loop condition never leaves a remainder.
     #[error("{extra} trailing byte(s) in {what}: not a whole entry ({entry_len} bytes each)")]
+    #[non_exhaustive]
     TrailingEntryBytes {
         /// What loop this was (e.g. `"alternative_CLUT_segment entries"`).
         what: &'static str,
