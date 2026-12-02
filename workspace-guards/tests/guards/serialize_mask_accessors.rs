@@ -58,7 +58,12 @@ fn narrows(expr: &str, binding: &str) -> bool {
     if expr.contains("fit_") || !contains_word(expr, binding) {
         return false;
     }
-    let squeezed: String = expr.split_whitespace().collect::<Vec<_>>().join(" ");
+    let squeezed: String = expr
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace(&format!("{binding}.get()"), binding)
+        .replace(&format!("{binding}.0"), binding);
     let masked = squeezed.match_indices(" & ").any(|(i, _)| {
         let left = squeezed[..i].trim_end_matches(')');
         let right = &squeezed[i + 3..];
@@ -136,6 +141,8 @@ fn accessor_scanner_bites_on_the_masking_arm() {
     assert_eq!(accessor_hits(cast).len(), 1);
     let multi = "fn to_bits(self) -> u8 {\n    match self {\n        Self::Reserved(v) => {\n            v & 0x03\n        }\n    }\n}\n";
     assert_eq!(accessor_hits(multi).len(), 1);
+    let wrapped = "fn to_u8(self) -> u8 {\n    match self {\n        Self::Reserved(v) => v.get() & 0x07,\n    }\n}\n";
+    assert_eq!(accessor_hits(wrapped).len(), 1);
     let either = "const fn value(self) -> u8 {\n    match self {\n        Self::A(v) | Self::B(v) => v & ACCURACY_MAX,\n    }\n}\n";
     assert_eq!(accessor_hits(either).len(), 1);
 }
