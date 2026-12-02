@@ -19,8 +19,8 @@ use multimux::dvr::DvrConfig;
 use multimux::output::OutputKind;
 use multimux::registry::SchemeRegistry;
 use test_fixtures::process::{
-    KillOnDrop, REQUIRE_EXTERNAL_TOOLS, REQUIRE_FFMPEG_WHIP, ffmpeg_whip, output_bounded,
-    require_capability, require_tool, scratch_dir,
+    KillOnDrop, REQUIRE_EXTERNAL_TOOLS, REQUIRE_FFMPEG_WHIP, ffmpeg_whip, require_capability,
+    require_tool, scratch_dir,
 };
 
 use crate::support::listener::bind_tcp;
@@ -32,7 +32,6 @@ use crate::support::oracle_media::{
 const MIN_SEGMENTS: usize = 3;
 const MIN_VIDEO_PACKETS: usize = 25;
 const SEGMENT_WAIT: Duration = Duration::from_secs(40);
-const PROBE_DEADLINE: Duration = Duration::from_secs(10);
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_ffmpeg_whip_publisher_is_served_as_decodable_ts_hls() {
