@@ -31,7 +31,8 @@
 //! use broadcast_core::stage::{Stage, Instant};
 //! use transmux::trickplay::TrickPlayStage;
 //! use transmux::mux_stage::MuxInput;
-//! use transmux::{CodecConfig, Sample, TrackId, TrackSpec};
+//! use broadcast_core::ids::TrackId;
+//! use transmux::{CodecConfig, Sample, TrackSpec};
 //! use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 //!
 //! let spec = TrackSpec::new(
@@ -89,10 +90,10 @@ use core::num::NonZeroU32;
 
 use broadcast_core::stage::{Instant, Stage};
 
-use crate::TrackId;
 use crate::error::{Error, Result};
 use crate::ir::{Sample, SampleTiming, TrackSpec};
 use crate::mux_stage::MuxInput;
+use broadcast_core::ids::TrackId;
 
 /// The fallback span for a keyframe whose folded duration is zero: a span is a
 /// positive tick count, so a zero-length trick-play sample cannot state one.

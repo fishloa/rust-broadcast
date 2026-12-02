@@ -7,9 +7,9 @@ use core::time::Duration;
 
 use crate::JoinDecision;
 use crate::Sample;
-use crate::TrackId;
 use crate::TrackSpec;
-use broadcast_core::timescale::{Rounding, Timescale, to_micros};
+use broadcast_core::ids::TrackId;
+use broadcast_core::timescale::{Rounding, Timescale, rescale};
 
 /// A span as whole microseconds, saturating past the `i128` range.
 fn span_us(span: Duration) -> i128 {
@@ -212,7 +212,12 @@ impl JumpDetector {
     }
 
     fn to_us(pts: i64, timescale: Timescale) -> i128 {
-        to_micros(i128::from(pts), timescale, Rounding::TowardZero)
+        rescale(
+            i128::from(pts),
+            timescale,
+            Timescale::MICROS,
+            Rounding::TowardZero,
+        )
     }
 
     pub fn is_jump(

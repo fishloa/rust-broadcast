@@ -58,11 +58,7 @@ impl<'a> Parse<'a> for ProtectionMessage<'a> {
     type Error = crate::error::Error;
     fn parse(sel: &'a [u8]) -> Result<Self> {
         let first = *sel.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "protection_message body",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "protection_message body"),
         ))?;
         let reserved =
             ReservedOnes::from_bits(u64::from(first >> PROTECTION_MESSAGE_RESERVED_BITS));
@@ -70,11 +66,11 @@ impl<'a> Parse<'a> for ProtectionMessage<'a> {
         let component_tags = sel
             .get(1..1 + component_count)
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 1 + component_count,
-                    have: sel.len(),
-                    what: "protection_message component_tags",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    1 + component_count,
+                    sel.len(),
+                    "protection_message component_tags",
+                ),
             ))?;
         // Table 40 ends with the component_tag loop. Bytes after it have no
         // defined meaning and are deliberately tolerated, not rejected: real

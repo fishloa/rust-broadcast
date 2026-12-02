@@ -1,9 +1,9 @@
 //! The renditions teletext subtitle pages declare: names, autoselect and the
 //! playlist URI scheme, derived by the owner.
 
+use broadcast_core::ids::TrackId;
 use hls_runtime::server::SubtitleRenditionDecl;
 use media_plane::segmenter::subtitle::TeletextPage;
-use transmux::TrackId;
 
 const MAGAZINE: u8 = 8;
 

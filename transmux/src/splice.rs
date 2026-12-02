@@ -80,10 +80,10 @@ use core::ops::Deref;
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
 
-use crate::TrackId;
 use crate::error::{Error, Result};
 use crate::ir::{DemuxEvent, Sample, SampleTiming, TrackSpec};
 use crate::splice_timeline::SampleTimeline;
+use broadcast_core::ids::TrackId;
 
 /// A splice / concatenation join point in a resulting track.
 #[derive(Debug, Clone, PartialEq, Eq)]

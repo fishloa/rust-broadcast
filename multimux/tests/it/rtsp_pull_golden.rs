@@ -129,7 +129,7 @@ async fn serve_one_session(sock: TcpStream) -> Vec<String> {
 async fn collect_samples(
     route_handle: &RouteHandle,
     want: usize,
-) -> Vec<(transmux::TrackId, Sample)> {
+) -> Vec<(broadcast_core::ids::TrackId, Sample)> {
     let trunk = route_handle.await_first_trunk().await;
     let mut cursor = trunk.subscribe_from_backlog();
     let mut samples = Vec::new();

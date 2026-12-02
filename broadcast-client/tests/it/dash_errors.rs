@@ -9,12 +9,12 @@ use crate::support::fmp4_split;
 use std::time::Duration;
 
 use broadcast_client::{BufferEvent, Config, Error, ErrorKind, Event, Status};
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use dash_common::loopback::Origin;
 use dash_common::synth::{Addressing, MPD_URL, Synth};
 use dash_common::world::{MICROS, World};
 use dash_sim::{Answer, Backend, DashSim, Logged, SEC, StaticBackend, WorldBackend};
-use transmux::TrackId;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {

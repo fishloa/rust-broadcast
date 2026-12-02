@@ -1,11 +1,12 @@
 //! Drive the classic TS-HLS segmenter, and the muxer vocabulary it speaks, from
 //! tests.
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use broadcast_core::stage::Stage;
 use test_harness::collect::Collected as Media;
 use transmux::mux_stage::{MuxInput, MuxOutput, SegmentOut};
-use transmux::{Sample, StreamingTsHlsSegmenter, TrackId};
+use transmux::{Sample, StreamingTsHlsSegmenter};
 
 /// Feed one coded sample to `seg`.
 pub fn feed(seg: &mut StreamingTsHlsSegmenter, track: TrackId, sample: Sample) {

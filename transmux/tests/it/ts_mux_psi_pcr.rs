@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use crate::ts_mux_stage;
 use broadcast_core::Parse;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Stage;
 use dvb_si::tables::pmt::PmtSection;
 use isobmff::ObjectTypeIndication;
@@ -22,7 +23,7 @@ use mpeg_ts::ts::SectionReassembler;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::CollectedTrack as Track;
 use transmux::ir::DataIdentity;
-use transmux::ir::{TrackId, TrackSpec};
+use transmux::ir::TrackSpec;
 use transmux::pipeline::{CodecConfig, DataCarriage};
 use transmux::{DEFAULT_PSI_INTERVAL, Sample, TsMuxStage};
 

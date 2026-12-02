@@ -14,7 +14,8 @@
 //!
 //! The fixture is real, tool-generated media — see
 //! `../fixtures/mp4/cmaf-av-subtitle/PROVENANCE.md`.
-use isobmff::{Error, TrackId};
+use broadcast_core::ids::TrackId;
+use isobmff::Error;
 
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::{Parse, Serialize};

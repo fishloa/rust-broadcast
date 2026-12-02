@@ -582,6 +582,7 @@
 //! independent of cursor count). [`SampleCursor::next`] registers on it
 //! before polling, so an idle consumer parks without taking the trunk lock.
 
+use broadcast_core::ids::TrackId;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::num::NonZeroUsize;
@@ -590,7 +591,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
-use transmux::TrackId;
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
@@ -3267,7 +3267,7 @@ impl SampleCursor {
             && *next_track == track
             && let Some(start) = next_sample.timing.and_then(|timing| timing.pts())
         {
-            damage = damage.at_media_time(broadcast_core::damage::MediaTimeRange::new(
+            damage = damage.with_media_time(broadcast_core::damage::MediaTimeRange::new(
                 scale,
                 end,
                 start.max(end),

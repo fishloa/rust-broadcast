@@ -79,7 +79,7 @@ fn wake_times(actions: &[Action]) -> Vec<u64> {
     actions
         .iter()
         .filter_map(|a| match a {
-            Action::WakeAt(t) => Some(t.as_micros()),
+            Action::WakeAt(t) => Some(t.as_nanos().div_ceil(1_000)),
             _ => None,
         })
         .collect()

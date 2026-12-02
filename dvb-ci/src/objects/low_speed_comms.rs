@@ -182,20 +182,16 @@ impl<'a> ParsePrefix<'a> for ConnectionDescriptor<'a> {
         let body_end = body_start + len_value;
         if bytes.len() < body_end {
             return Err(Error::LengthMismatch(
-                broadcast_core::error::LengthMismatch {
-                    what: "connection_descriptor",
-                    declared: len_value,
-                    actual: bytes.len().saturating_sub(body_start),
-                },
+                broadcast_core::error::LengthMismatch::new(
+                    "connection_descriptor",
+                    len_value,
+                    bytes.len().saturating_sub(body_start),
+                ),
             ));
         }
         let body = &bytes[body_start..body_end];
         let type_byte = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "connection_descriptor type",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "connection_descriptor type"),
         ))?;
         Ok((
             Self {
@@ -214,11 +210,11 @@ impl<'a> Parse<'a> for ConnectionDescriptor<'a> {
         let (c, consumed) = Self::parse_prefix(bytes)?;
         if consumed != bytes.len() {
             return Err(Error::LengthMismatch(
-                broadcast_core::error::LengthMismatch {
-                    what: "connection_descriptor",
-                    declared: consumed,
-                    actual: bytes.len(),
-                },
+                broadcast_core::error::LengthMismatch::new(
+                    "connection_descriptor",
+                    consumed,
+                    bytes.len(),
+                ),
             ));
         }
         Ok(c)
@@ -299,11 +295,7 @@ impl<'a> Parse<'a> for CommsCmd<'a> {
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (length_form, body) = super::parse_apdu_header(bytes, tag::COMMS_CMD, "comms_cmd")?;
         let id_byte = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "comms_cmd command_id",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "comms_cmd command_id"),
         ))?;
         let command_id = CommsCommandId::from_u8(id_byte);
         let rest = &body[1..];
@@ -329,11 +321,7 @@ impl<'a> Parse<'a> for CommsCmd<'a> {
             }
             CommsCommandId::GetNextBuffer => {
                 let comms_phase_id = *rest.first().ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: 1,
-                        have: 0,
-                        what: "comms_cmd get_next_buffer",
-                    },
+                    broadcast_core::error::BufferTooShort::new(1, 0, "comms_cmd get_next_buffer"),
                 ))?;
                 super::reject_trailing_body(rest, 1, "comms_cmd get_next_buffer")?;
                 CommsCmdParams::GetNextBuffer { comms_phase_id }
@@ -609,11 +597,7 @@ impl<'a> Parse<'a> for CommsSend<'a> {
         };
         let (length_form, body) = super::parse_apdu_header(bytes, expected, "comms_send")?;
         let comms_phase_id = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "comms_send comms_phase_id",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "comms_send comms_phase_id"),
         ))?;
         Ok(Self {
             length_form,
@@ -690,11 +674,7 @@ impl<'a> Parse<'a> for CommsRcv<'a> {
         };
         let (length_form, body) = super::parse_apdu_header(bytes, expected, "comms_rcv")?;
         let comms_phase_id = *body.first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "comms_rcv comms_phase_id",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "comms_rcv comms_phase_id"),
         ))?;
         Ok(Self {
             length_form,

@@ -432,7 +432,7 @@ fn aac_asc_change_at_the_same_rate_and_channels_arms_discontinuity() {
 
 fn push_one_second_frames(
     seg: &mut StreamingTsHlsSegmenter,
-    id: transmux::TrackId,
+    id: broadcast_core::ids::TrackId,
     frame_ticks: u32,
     frames_per_second: usize,
     seconds: usize,

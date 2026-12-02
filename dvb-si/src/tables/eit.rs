@@ -228,11 +228,11 @@ impl<'a> Parse<'a> for EitSection<'a> {
                 .get(pos..)
                 .and_then(|s| s.split_first_chunk::<EVENT_ID_LEN>())
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: pos + EVENT_ID_LEN,
-                        have: events_end,
-                        what: "EitSection event_id",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        pos + EVENT_ID_LEN,
+                        events_end,
+                        "EitSection event_id",
+                    ),
                 ))?;
             let event_id = u16::from_be_bytes(*b2);
             let mut start_time_raw = [0u8; START_TIME_LEN];
@@ -269,11 +269,11 @@ impl<'a> Parse<'a> for EitSection<'a> {
 
         if pos != events_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: events_end - pos,
-                    have: 0,
-                    what: "EitSection trailing event bytes",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    events_end - pos,
+                    0,
+                    "EitSection trailing event bytes",
+                ),
             ));
         }
 

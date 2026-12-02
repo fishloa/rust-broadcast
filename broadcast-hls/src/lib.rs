@@ -44,7 +44,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use broadcast_common::hex::hex_encode;
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 
 // ---------------------------------------------------------------------------
 // CENC/CBCS DRM signalling — ISO/IEC 23001-7 `cbcs` over CMAF-HLS (issue #564).

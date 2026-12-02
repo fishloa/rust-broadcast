@@ -248,11 +248,7 @@ mod tests {
             fn parse(bytes: &'a [u8]) -> crate::Result<Self> {
                 if bytes.is_empty() {
                     return Err(crate::Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: 1,
-                            have: 0,
-                            what: "NameTest",
-                        },
+                        broadcast_core::error::BufferTooShort::new(1, 0, "NameTest"),
                     ));
                 }
                 Ok(Self { _x: bytes[0] })

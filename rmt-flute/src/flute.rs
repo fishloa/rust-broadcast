@@ -62,11 +62,11 @@ impl ExtFdt {
     pub fn parse(content: &[u8]) -> Result<Self> {
         if content.len() != EXT_CONTENT_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: EXT_CONTENT_LEN,
-                    have: content.len(),
-                    what: "EXT_FDT content",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    EXT_CONTENT_LEN,
+                    content.len(),
+                    "EXT_FDT content",
+                ),
             ));
         }
         // 24 bits: V(4) | instance_id(20).
@@ -209,11 +209,11 @@ impl ExtCenc {
     pub fn parse(content: &[u8]) -> Result<Self> {
         if content.len() != EXT_CONTENT_LEN {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: EXT_CONTENT_LEN,
-                    have: content.len(),
-                    what: "EXT_CENC content",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    EXT_CONTENT_LEN,
+                    content.len(),
+                    "EXT_CENC content",
+                ),
             ));
         }
         Ok(ExtCenc {

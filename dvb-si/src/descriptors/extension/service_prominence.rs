@@ -100,11 +100,7 @@ impl<'a> Parse<'a> for ServiceProminence<'a> {
     fn parse(sel: &'a [u8]) -> Result<Self> {
         if sel.is_empty() {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 1,
-                    have: sel.len(),
-                    what: "service_prominence body",
-                },
+                broadcast_core::error::BufferTooShort::new(1, sel.len(), "service_prominence body"),
             ));
         }
         let sogi_list_length = sel[0] as usize;
@@ -115,11 +111,11 @@ impl<'a> Parse<'a> for ServiceProminence<'a> {
         while k < sogi_slice.len() {
             if sogi_slice.len() - k < SOGI_ENTRY_FIXED_LEN {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: 1 + k + SOGI_ENTRY_FIXED_LEN,
-                        have: sel.len(),
-                        what: "service_prominence body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        1 + k + SOGI_ENTRY_FIXED_LEN,
+                        sel.len(),
+                        "service_prominence body",
+                    ),
                 ));
             }
             let byte0 = sogi_slice[k];
@@ -138,11 +134,11 @@ impl<'a> Parse<'a> for ServiceProminence<'a> {
                 let (b, _) = sogi_slice[k..]
                     .split_first_chunk::<{ SOGI_SERVICE_ID_LEN }>()
                     .ok_or(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: 1 + k + SOGI_ENTRY_FIXED_LEN,
-                            have: sel.len(),
-                            what: "service_prominence body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            1 + k + SOGI_ENTRY_FIXED_LEN,
+                            sel.len(),
+                            "service_prominence body",
+                        ),
                     ))?;
                 let id = u16::from_be_bytes(*b);
                 k += SOGI_SERVICE_ID_LEN;
@@ -153,22 +149,22 @@ impl<'a> Parse<'a> for ServiceProminence<'a> {
             let target_region_loop = if target_region_flag {
                 if sogi_slice.len() - k < 1 {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: 1 + k + 1,
-                            have: sel.len(),
-                            what: "service_prominence body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            1 + k + 1,
+                            sel.len(),
+                            "service_prominence body",
+                        ),
                     ));
                 }
                 let region_len = sogi_slice[k] as usize;
                 k += 1;
                 if sogi_slice.len() - k < region_len {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: 1 + k + region_len,
-                            have: sel.len(),
-                            what: "service_prominence body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            1 + k + region_len,
+                            sel.len(),
+                            "service_prominence body",
+                        ),
                     ));
                 }
                 let region_bytes = &sogi_slice[k..k + region_len];

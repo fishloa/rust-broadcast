@@ -181,11 +181,7 @@ mod tests {
         assert_eq!(
             err.err(),
             Some(crate::Error::DvbVbi(dvb_vbi::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 44,
-                    have: 1,
-                    what: "txt_data_field"
-                }
+                broadcast_core::error::BufferTooShort::new(44, 1, "txt_data_field")
             )))
         );
     }

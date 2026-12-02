@@ -139,11 +139,11 @@ impl<'a> Parse<'a> for Av1ConfigurationBox {
         need_in(bytes, AV1C_FIXED_LEN, "av1C body")?;
         let b0 = bytes[VERSION_OFFSET];
         if (b0 & MARKER_BIT) == 0 {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "av1C marker",
-                value: b0 as u64,
-                reason: "marker bit must be 1",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "av1C marker",
+                b0 as u64,
+                "marker bit must be 1",
+            )));
         }
         let version = b0 & VERSION_MASK;
         let b1 = bytes[SEQ_PROFILE_OFFSET];
@@ -249,20 +249,16 @@ impl Av1SampleEntry {
         codec_type.copy_from_slice(
             bytes
                 .get(crate::box_types::BOX_TYPE_OFFSET..crate::box_types::BOX_HEADER_MIN_SIZE)
-                .ok_or(Error::BufferTooShort(BufferTooShort {
-                    need: crate::box_types::BOX_HEADER_MIN_SIZE,
-                    have: bytes.len(),
-                    what: "av01 header",
-                }))?,
+                .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                    crate::box_types::BOX_HEADER_MIN_SIZE,
+                    bytes.len(),
+                    "av01 header",
+                )))?,
         );
         let visual = VisualSampleEntryFields::parse_body(bytes, "av01")?;
         let region = VisualSampleEntryFields::children_region(bytes, "av01")?;
         let av1c = crate::sample_entries::find_config_box(region, &AV1C_FOURCC).ok_or(
-            Error::BufferTooShort(BufferTooShort {
-                need: 0,
-                have: 0,
-                what: "av01 missing av1C",
-            }),
+            Error::BufferTooShort(BufferTooShort::new(0, 0, "av01 missing av1C")),
         )?;
         let config = Av1ConfigurationBox::parse(crate::box_types::parse_box(av1c)?.0.body)?;
         let children = crate::sample_entries::entry_children(region, &AV1C_FOURCC)?;

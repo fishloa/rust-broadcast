@@ -41,7 +41,7 @@ use broadcast_core::Serialize;
 use crate::box_support::OpaqueBox;
 use crate::box_types::BOX_TYPE_SIZE;
 use crate::error::{Error, Result};
-use crate::track_id::TrackId;
+use broadcast_core::ids::TrackId;
 
 pub mod chapters;
 pub mod gopro;

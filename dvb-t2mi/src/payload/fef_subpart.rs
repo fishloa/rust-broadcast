@@ -23,11 +23,7 @@ wire_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum SubpartVariety: u16, error(crate::error::Error), invalid(value) => crate::error::Error::InvalidValue(
-        broadcast_core::error::InvalidValue {
-            field: "subpart_variety",
-            value: u64::from(value),
-            reason: "must be 0x0000..=0x0003 (Table 13)",
-        },
+        broadcast_core::error::InvalidValue::new("subpart_variety", u64::from(value), "must be 0x0000..=0x0003 (Table 13)"),
     ),
     {
         /// Null — `reserved_for_future_use(32)` = 0.
@@ -61,11 +57,7 @@ wire_enum! {
     #[cfg_attr(feature = "serde", derive(serde::Serialize))]
     #[non_exhaustive]
     pub enum PrbsType: u8, error(crate::error::Error), invalid(value) => crate::error::Error::InvalidValue(
-        broadcast_core::error::InvalidValue {
-            field: "prbs_type",
-            value: u64::from(value),
-            reason: "must be 0x00 (user-defined, §5.2.12)",
-        },
+        broadcast_core::error::InvalidValue::new("prbs_type", u64::from(value), "must be 0x00 (user-defined, §5.2.12)"),
     ),
     {
         /// User-defined test/measurement.
@@ -161,11 +153,11 @@ impl<'a> Parse<'a> for FefSubPartPayload<'a> {
 
     fn parse(bytes: &'a [u8]) -> Result<Self, crate::error::Error> {
         let (hdr, rest) = bytes.split_first_chunk::<FEF_SUBPART_HEADER_LEN>().ok_or(
-            crate::Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                need: FEF_SUBPART_HEADER_LEN,
-                have: bytes.len(),
-                what: "FefSubPartPayload header",
-            }),
+            crate::Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                FEF_SUBPART_HEADER_LEN,
+                bytes.len(),
+                "FefSubPartPayload header",
+            )),
         )?;
 
         // rfu1: bytes 3-6 (32 bits) — must be 0
@@ -174,13 +166,13 @@ impl<'a> Parse<'a> for FefSubPartPayload<'a> {
             .any(|b| *b != 0)
         {
             return Err(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "32-bit RFU (rfu1)",
-                    expected: 0,
-                    found: u64::from(u32::from_be_bytes(
+                broadcast_core::error::ReservedBits::new(
+                    "32-bit RFU (rfu1)",
+                    0,
+                    u64::from(u32::from_be_bytes(
                         hdr[RFU1_OFFSET..RFU1_OFFSET + RFU1_LEN].try_into().unwrap(),
                     )),
-                },
+                ),
             ));
         }
 
@@ -191,12 +183,12 @@ impl<'a> Parse<'a> for FefSubPartPayload<'a> {
         // rfu2: byte 11 (8 bits) + byte 12 [7:6] (2 bits) = 10 bits — must be 0
         if hdr[RFU2_BYTE_OFFSET] != 0 || (hdr[LENGTH_HIGH_OFFSET] & RFU2_PREFIX_MASK != 0) {
             return Err(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "10-bit RFU (rfu2)",
-                    expected: 0,
-                    found: (u64::from(hdr[RFU2_BYTE_OFFSET]) << RFU2_HIGH_SHIFT)
+                broadcast_core::error::ReservedBits::new(
+                    "10-bit RFU (rfu2)",
+                    0,
+                    (u64::from(hdr[RFU2_BYTE_OFFSET]) << RFU2_HIGH_SHIFT)
                         | u64::from(hdr[LENGTH_HIGH_OFFSET] >> RFU2_PREFIX_SHIFT),
-                },
+                ),
             ));
         }
 
@@ -236,11 +228,11 @@ impl Serialize for FefSubPartPayload<'_> {
 
         if self.subpart_length > SUBPART_LENGTH_MAX {
             return Err(crate::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "subpart_length",
-                    value: u64::from(self.subpart_length),
-                    max: u64::from(SUBPART_LENGTH_MAX),
-                },
+                broadcast_core::error::FieldOverflow::new(
+                    "subpart_length",
+                    u64::from(self.subpart_length),
+                    u64::from(SUBPART_LENGTH_MAX),
+                ),
             ));
         }
 
@@ -330,11 +322,11 @@ mod tests {
         assert_eq!(
             FefSubPartPayload::parse(&buf).err(),
             Some(crate::Error::InvalidValue(
-                broadcast_core::error::InvalidValue {
-                    field: "subpart_variety",
-                    value: 4,
-                    reason: "must be 0x0000..=0x0003 (Table 13)"
-                }
+                broadcast_core::error::InvalidValue::new(
+                    "subpart_variety",
+                    4,
+                    "must be 0x0000..=0x0003 (Table 13)"
+                )
             ))
         );
     }
@@ -346,11 +338,7 @@ mod tests {
         assert_eq!(
             FefSubPartPayload::parse(&buf).err(),
             Some(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "32-bit RFU (rfu1)",
-                    expected: 0,
-                    found: 16777216
-                }
+                broadcast_core::error::ReservedBits::new("32-bit RFU (rfu1)", 0, 16777216)
             ))
         );
     }
@@ -362,11 +350,7 @@ mod tests {
         assert_eq!(
             FefSubPartPayload::parse(&buf).err(),
             Some(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "10-bit RFU (rfu2)",
-                    expected: 0,
-                    found: 4
-                }
+                broadcast_core::error::ReservedBits::new("10-bit RFU (rfu2)", 0, 4)
             ))
         );
     }
@@ -378,11 +362,7 @@ mod tests {
         assert_eq!(
             FefSubPartPayload::parse(&buf).err(),
             Some(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "10-bit RFU (rfu2)",
-                    expected: 0,
-                    found: 3
-                }
+                broadcast_core::error::ReservedBits::new("10-bit RFU (rfu2)", 0, 3)
             ))
         );
     }

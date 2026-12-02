@@ -9,7 +9,7 @@ use std::io::Cursor;
 
 use broadcast_core::damage::{Damage, DamageKind};
 use isobmff::driver::{DriverStep, FileReader, ForwardReader};
-use isobmff::reader::{ByteRange, Mode, Reader, ReaderConfig, SampleOrder, Step};
+use isobmff::reader::{Mode, Reader, ReaderConfig, SampleOrder, Step};
 use isobmff::sample_table::SampleRef;
 use isobmff::{Error, Limits};
 
@@ -29,7 +29,8 @@ fn drive(data: &[u8], config: ReaderConfig) -> Drive {
     };
     loop {
         match reader.step() {
-            Ok(Step::Need(ByteRange { offset, len })) => {
+            Ok(Step::Need(range)) => {
+                let (offset, len) = (range.offset(), range.len());
                 let start = usize::try_from(offset).expect("offset");
                 let end = usize::try_from(offset + len).expect("end");
                 if let Err(error) = reader.supply(offset, &data[start..end]) {
@@ -344,12 +345,12 @@ fn a_zero_movie_timescale_stays_zero_in_the_plan() {
     loop {
         match reader.step().expect("reader step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end())
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
                     .expect("end")
                     .min(damaged.len());
                 reader
-                    .supply(range.offset, &damaged[start..end])
+                    .supply(range.offset(), &damaged[start..end])
                     .expect("supply");
             }
             Step::Tracks(_) => break,
@@ -551,7 +552,7 @@ fn a_malformed_middle_moof_is_skipped_with_a_warning() {
     assert!(matches!(
         lenient.warnings.as_slice(),
         [damage] if damage.kind() == DamageKind::Resynchronised
-            && damage.location().byte_range().map(|range| range.start()) == Some(fault)
+            && damage.location().byte_range().map(|range| range.offset()) == Some(fault)
     ));
     assert_prefix(&lenient.samples, &good.samples, fault);
     assert!(lenient.samples.len() > lenient.samples.iter().filter(|s| s.offset < fault).count());

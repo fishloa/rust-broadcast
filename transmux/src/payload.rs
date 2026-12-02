@@ -177,7 +177,7 @@ mod tests {
 
     fn data_track() -> TrackSpec {
         TrackSpec::new(
-            crate::TrackId::new(1),
+            broadcast_core::ids::TrackId::new(1),
             timescale(),
             CodecConfig::Data {
                 identity: DataIdentity::Mp4 {

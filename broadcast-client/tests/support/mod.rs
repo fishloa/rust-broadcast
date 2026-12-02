@@ -139,7 +139,7 @@ pub fn feed_chunks(
                 session.on_closed(c, None, ts(now_us));
             }
             Action::WakeAt(t) => {
-                if t.as_micros() <= now_us {
+                if t.as_nanos().div_ceil(1_000) <= now_us {
                     // loop
                 } else {
                     break;

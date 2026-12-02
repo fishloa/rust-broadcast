@@ -6,7 +6,9 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use transmux::{JoinDecision, Sample, TrackId, TrackSpec};
+use transmux::{JoinDecision, Sample, TrackSpec};
+
+use broadcast_core::ids::TrackId;
 
 use crate::buffer::{lowest_id_per_kind, negative_origin, pts_to_27mhz_from, raw_27mhz};
 use crate::events::{BufferEvent, Event, PauseReason};

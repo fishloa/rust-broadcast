@@ -8,12 +8,12 @@
 //! cannot pass this.
 
 use broadcast_core::Parse;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use isobmff::EsdsBox;
 use isobmff::movie_fragment::MovieFragmentBox;
 use isobmff::segments::MediaDataBox;
 use isobmff::{MovieBox, SampleEntryVariant, StblChild};
-use transmux::TrackId;
 use transmux::{
     CodecConfig, FragmentTrackData, Sample, TrackSpec, build_init_segment, build_media_segment,
 };
@@ -184,8 +184,8 @@ fn init_segment_from_real_config_reparses() {
         .as_ref()
         .expect("fragmented init must have mvex");
     assert_eq!(mvex.trex.len(), 2, "one trex per track");
-    assert_eq!(mvex.trex[0].track_id, TrackId::new(1).into());
-    assert_eq!(mvex.trex[1].track_id, TrackId::new(2).into());
+    assert_eq!(mvex.trex[0].track_id, TrackId::new(1));
+    assert_eq!(mvex.trex[1].track_id, TrackId::new(2));
 
     // Video stsd survived with a real avcC (SPS present).
     match track_stsd_entry(&out_moov, 0) {

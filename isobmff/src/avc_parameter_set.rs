@@ -41,11 +41,11 @@ impl AVCParameterSampleEntry {
     pub fn bare_parse(bytes: &[u8]) -> Result<Self> {
         let entry = AVCSampleEntry::bare_parse(bytes)?;
         if entry.codec_type != AVCP_SAMPLE_ENTRY {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "sample entry type",
-                value: u64::from(u32::from_be_bytes(entry.codec_type)),
-                reason: "an AVCParameterSampleEntry is an 'avcp' entry (ISO/IEC 14496-15:2017 §5.4.3.1)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "sample entry type",
+                u64::from(u32::from_be_bytes(entry.codec_type)),
+                "an AVCParameterSampleEntry is an 'avcp' entry (ISO/IEC 14496-15:2017 §5.4.3.1)",
+            )));
         }
         Ok(Self { entry })
     }
@@ -90,11 +90,11 @@ impl AVCParameterSample {
     /// length fields are `length_size_minus_one + 1` bytes wide.
     pub fn parse_with(bytes: &[u8], length_size_minus_one: u8) -> Result<Self> {
         if !VALID_LENGTH_SIZES.contains(&length_size_minus_one) {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "lengthSizeMinusOne",
-                value: u64::from(length_size_minus_one),
-                reason: "must be 0, 1, or 3 (ISO/IEC 14496-15:2017 §5.3.3.1.3)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "lengthSizeMinusOne",
+                u64::from(length_size_minus_one),
+                "must be 0, 1, or 3 (ISO/IEC 14496-15:2017 §5.3.3.1.3)",
+            )));
         }
         let width = usize::from(length_size_minus_one) + 1;
         let mut nal_units = Vec::new();
@@ -106,13 +106,14 @@ impl AVCParameterSample {
             for &byte in &bytes[off..prefix_end] {
                 len = (len << u8::BITS as usize) | usize::from(byte);
             }
-            let end = prefix_end
-                .checked_add(len)
-                .ok_or(Error::BufferTooShort(BufferTooShort {
-                    need: usize::MAX,
-                    have: bytes.len(),
-                    what: "NAL length prefix overflows the buffer offset",
-                }))?;
+            let end =
+                prefix_end
+                    .checked_add(len)
+                    .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                        usize::MAX,
+                        bytes.len(),
+                        "NAL length prefix overflows the buffer offset",
+                    )))?;
             need_in(bytes, end, "NAL payload")?;
             nal_units.push(AvcNalUnit(bytes[prefix_end..end].to_vec()));
             off = end;
@@ -140,11 +141,11 @@ impl Serialize for AVCParameterSample {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         if !VALID_LENGTH_SIZES.contains(&self.length_size_minus_one) {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "lengthSizeMinusOne",
-                value: u64::from(self.length_size_minus_one),
-                reason: "must be 0, 1, or 3 (ISO/IEC 14496-15:2017 §5.3.3.1.3)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "lengthSizeMinusOne",
+                u64::from(self.length_size_minus_one),
+                "must be 0, 1, or 3 (ISO/IEC 14496-15:2017 §5.3.3.1.3)",
+            )));
         }
         let need = self.serialized_len();
         need_out(buf, need, "AVCParameterSample")?;

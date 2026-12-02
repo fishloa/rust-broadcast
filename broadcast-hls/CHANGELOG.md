@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
-- `CencScheme` is no longer re-exported; import `broadcast_core::CencScheme` (#4560).
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- `CencScheme` is no longer re-exported; import `broadcast_core::cenc::CencScheme` (#4560).
 
 - `MediaPlaylist::parse` and `MasterPlaylist::parse` take the caller's `&limits::Limits`; the limit-less `parse` and `parse_with` are gone, and `Limits` has no `Default`, is no longer `#[non_exhaustive]` (a caller builds the literal) and the `MAX_PLAYLIST_BYTES`, `MAX_SEGMENTS` and `MAX_SEGMENT_BYTES` constants are deleted (#4489).
 - `From<ByteSpan> for ByteRange`, `TryFrom<ByteRange> for ByteSpan` and `ZeroLengthRange` are deleted: they moved to `broadcast_net::span_conv` (feature `hls`), so this crate no longer names `ByteSpan` (#4403).

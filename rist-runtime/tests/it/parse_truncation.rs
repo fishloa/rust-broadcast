@@ -42,19 +42,15 @@ fn rtt_echo_bytes() -> Vec<u8> {
 }
 
 fn common_header(need: usize, have: usize) -> Error {
-    Error::BufferTooShort(BufferTooShort {
-        need,
-        have,
-        what: "RTCP common header",
-    })
+    Error::BufferTooShort(BufferTooShort::new(need, have, "RTCP common header"))
 }
 
 fn buffer_too_short(need: usize, have: usize, what: &'static str) -> Error {
-    Error::BufferTooShort(BufferTooShort { need, have, what })
+    Error::BufferTooShort(BufferTooShort::new(need, have, what))
 }
 
 fn rtcp_too_short(need: usize, have: usize, what: &'static str) -> rtp_packet::rtcp::Error {
-    rtp_packet::rtcp::Error::BufferTooShort(BufferTooShort { need, have, what })
+    rtp_packet::rtcp::Error::BufferTooShort(BufferTooShort::new(need, have, what))
 }
 
 #[test]

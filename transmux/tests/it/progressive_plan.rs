@@ -8,14 +8,15 @@
 //! muxer would refuse the first sample with [`Error::PlanMismatch`]; feeding the
 //! same `Media` to both passes is what makes the two agree, so every test here
 //! drives both from one demux.
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
 use isobmff::writer::{Interleave, Layout, MovieHeader, Sink};
 use test_harness::collect::Collected as Media;
 use test_harness::collect::drive;
+use transmux::Error;
 use transmux::mux_stage::MuxInput;
 use transmux::progressive::ProgressiveMuxStage;
-use transmux::{Error, TrackId};
 
 /// One interleaved chunk of the CLI's layout, in milliseconds.
 const INTERLEAVE_MILLIS: u32 = 500;
@@ -67,7 +68,9 @@ fn plan_sizes_match_the_conditioned_samples() {
     );
     for track in &media.tracks {
         let planned = plan
-            .track(isobmff::TrackId::new(track.spec.track_id.value()))
+            .track(broadcast_core::ids::TrackId::new(
+                track.spec.track_id.value(),
+            ))
             .expect("planned track");
         assert_eq!(
             usize::try_from(planned.tables.sample_count).expect("sample count fits"),

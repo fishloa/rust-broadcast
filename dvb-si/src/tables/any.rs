@@ -170,11 +170,7 @@ macro_rules! declare_tables {
             /// - [`crate::Error::BufferTooShort`] — `bytes` is empty.
             /// - Any parse error from the dispatched type.
             pub fn parse(bytes: &$lt [u8]) -> crate::Result<Self> {
-                let table_id = *bytes.first().ok_or(crate::Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                    need: 1,
-                    have: 0,
-                    what: "section table_id",
-                }))?;
+                let table_id = *bytes.first().ok_or(crate::Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(1, 0, "section table_id")))?;
                 match table_id {
                     $(
                         $( $lo..=$hi )|+ => {
@@ -198,7 +194,7 @@ macro_rules! declare_tables {
             /// let err = AnyTableSection::parse_as::<MpeDatagramSection>(&[0x3E, 0x00]);
             /// assert_eq!(
             ///     err.unwrap_err(),
-            ///     dvb_si::Error::BufferTooShort(broadcast_core::error::BufferTooShort { need: 16, have: 2, what: "MpeDatagramSection" })
+            ///     dvb_si::Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(16, 2, "MpeDatagramSection"))
             /// );
             /// ```
             ///
@@ -244,10 +240,7 @@ macro_rules! declare_tables {
                     Self::Unknown { raw, .. } => {
                         let have = buf.len();
                         let dst = buf.get_mut(..raw.len()).ok_or(
-                            broadcast_core::error::OutputBufferTooSmall {
-                                need: raw.len(),
-                                have, what: "AnyTableSection",
-                            },
+                            broadcast_core::error::OutputBufferTooSmall::new(raw.len(), have, "AnyTableSection"),
                         )?;
                         dst.copy_from_slice(raw);
                         Ok(raw.len())
@@ -362,11 +355,7 @@ impl<'a> AnyTableSection<'a> {
         bytes: &'a [u8],
     ) -> crate::Result<Self> {
         let table_id = *bytes.first().ok_or(crate::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "section table_id",
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, "section table_id"),
         ))?;
         if let Some(parse_fn) = registry.lookup(table_id) {
             let value = parse_fn(bytes)?;

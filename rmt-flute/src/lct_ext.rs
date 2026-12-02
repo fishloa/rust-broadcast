@@ -171,10 +171,12 @@ impl ExtTime {
         // byte-exact round-trip) rather than an error.
         let use_reserved = use_field & USE_RESERVED_MASK;
         if (use_field & USE_SCT_LOW != 0) && (use_field & USE_SCT_HIGH == 0) {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "EXT_TIME Use",
-                reason: "SCT-Low set without SCT-High",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "EXT_TIME Use",
+                    "SCT-Low set without SCT-High",
+                ),
+            ));
         }
 
         let mut off = USE_FIELD_LEN;
@@ -216,10 +218,12 @@ impl ExtTime {
     /// (RFC 5651 §5.2.2), the combination [`ExtTime::parse`] rejects.
     pub fn to_content(&self) -> Result<Vec<u8>> {
         if self.sct_low.is_some() && self.sct_high.is_none() {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "EXT_TIME Use",
-                reason: "SCT-Low set without SCT-High",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "EXT_TIME Use",
+                    "SCT-Low set without SCT-High",
+                ),
+            ));
         }
         let mut out = Vec::with_capacity(self.serialized_len());
         out.extend_from_slice(&self.use_field().to_be_bytes());

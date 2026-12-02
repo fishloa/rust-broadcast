@@ -164,11 +164,11 @@ pub struct Section<'a> {
 pub fn validate_crc(raw: &[u8]) -> Result<()> {
     if raw.len() < MIN_HEADER_LEN {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: MIN_HEADER_LEN,
-                have: raw.len(),
-                what: "section header in validate_crc",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                MIN_HEADER_LEN,
+                raw.len(),
+                "section header in validate_crc",
+            ),
         ));
     }
     let section_syntax_indicator = (raw[1] & SSI_MASK) != 0;
@@ -347,11 +347,11 @@ impl<'a> Parse<'a> for Section<'a> {
             Some(t) => t,
             None => {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: MIN_HEADER_LEN,
-                        have: bytes.len(),
-                        what: "section header",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        MIN_HEADER_LEN,
+                        bytes.len(),
+                        "section header",
+                    ),
                 ));
             }
         };

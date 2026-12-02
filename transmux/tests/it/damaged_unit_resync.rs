@@ -11,7 +11,9 @@ use std::collections::BTreeSet;
 use test_harness::collect::Collected as Media;
 use transmux::ir::InputDegradation;
 
-use transmux::{RtpMediaKind, Sample, TrackId};
+use transmux::{RtpMediaKind, Sample};
+
+use broadcast_core::ids::TrackId;
 
 const MARKER_BIT_BYTE: usize = 1;
 const MARKER_BIT: u8 = 0x80;

@@ -200,19 +200,14 @@ pub fn is_high_profile(profile_idc: u8) -> bool {
 #[cfg(any(feature = "h264", feature = "hevc"))]
 fn ue_to_u8(v: u64, spec_max: u64, field: &'static str) -> Result<u8> {
     if v > spec_max {
-        return Err(Error::InvalidValue(InvalidValue {
+        return Err(Error::InvalidValue(InvalidValue::new(
             field,
-            value: v,
-            reason: "out of spec range",
-        }));
+            v,
+            "out of spec range",
+        )));
     }
-    u8::try_from(v).map_err(|_| {
-        Error::InvalidValue(InvalidValue {
-            field,
-            value: v,
-            reason: "does not fit in u8",
-        })
-    })
+    u8::try_from(v)
+        .map_err(|_| Error::InvalidValue(InvalidValue::new(field, v, "does not fit in u8")))
 }
 
 /// `bit_depth_*_minus8` → bit depth, checked end to end (never a raw
@@ -222,11 +217,11 @@ fn ue_bit_depth(minus8: u64, spec_max: u64, field: &'static str) -> Result<u8> {
     let minus8 = ue_to_u8(minus8, spec_max, field)?;
     minus8
         .checked_add(BIT_DEPTH_MINUS8_OFFSET)
-        .ok_or(Error::InvalidValue(InvalidValue {
+        .ok_or(Error::InvalidValue(InvalidValue::new(
             field,
-            value: minus8 as u64,
-            reason: "bit depth overflow",
-        }))
+            minus8 as u64,
+            "bit depth overflow",
+        )))
 }
 
 /// Computed SubWidthC / SubHeightC from `chroma_format_idc`
@@ -811,11 +806,11 @@ fn decode_avc_sps_inner(
         // hostile count spins on `read_se` (which used to return Ok(0) at
         // EOF without consuming) for billions of iterations.
         if num_ref_frames > u64::from(u8::MAX) {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "num_ref_frames_in_pic_order_cnt_cycle",
-                value: num_ref_frames,
-                reason: "out of range 0..=255 (H.264 §7.4.2.1)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "num_ref_frames_in_pic_order_cnt_cycle",
+                num_ref_frames,
+                "out of range 0..=255 (H.264 §7.4.2.1)",
+            )));
         }
         for _ in 0..num_ref_frames {
             let _ = r.read_se("offset_for_ref_frame[i]")?;
@@ -1007,11 +1002,11 @@ const HRD_MAX_CPB_CNT_MINUS1: u64 = 31;
 fn parse_avc_hrd(r: &mut BitReader) -> Result<(u8, u8)> {
     let cpb_cnt_minus1 = r.read_ue("cpb_cnt_minus1")?;
     if cpb_cnt_minus1 > HRD_MAX_CPB_CNT_MINUS1 {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "cpb_cnt_minus1",
-            value: cpb_cnt_minus1,
-            reason: "out of range 0..=31 (H.264 §E.2.2)",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "cpb_cnt_minus1",
+            cpb_cnt_minus1,
+            "out of range 0..=31 (H.264 §E.2.2)",
+        )));
     }
     let _ = r.read_bits(U4_BITS, "bit_rate_scale")?;
     let _ = r.read_bits(U4_BITS, "cpb_size_scale")?;
@@ -1072,11 +1067,12 @@ const COLOUR_CODE_BITS: usize = 8;
 #[cfg(any(feature = "h264", feature = "hevc"))]
 fn read_video_signal_type(r: &mut BitReader) -> Result<VideoSignalType> {
     let code = r.read_bits(VIDEO_FORMAT_BITS, "video_format")? as u8;
-    let video_format = VideoFormat::from_wire(code).ok_or(Error::InvalidValue(InvalidValue {
-        field: "video_format",
-        value: u64::from(code),
-        reason: "not a u(3) value (H.264 Table E-2 / H.265 Table E.2)",
-    }))?;
+    let video_format =
+        VideoFormat::from_wire(code).ok_or(Error::InvalidValue(InvalidValue::new(
+            "video_format",
+            u64::from(code),
+            "not a u(3) value (H.264 Table E-2 / H.265 Table E.2)",
+        )))?;
     let full_range = r.read_flag("video_full_range_flag")?;
     let colour = if r.read_flag("colour_description_present_flag")? {
         let primaries = r.read_bits(COLOUR_CODE_BITS, "colour_primaries")? as u8;
@@ -1587,11 +1583,11 @@ pub fn decode_hevc_vps_timing(vps_nal: &[u8]) -> Result<Option<HevcVpsTiming>> {
     // vps_num_layer_sets_minus1 ue(v)
     let vps_num_layer_sets_minus1 = r.read_ue("vps_num_layer_sets_minus1")?;
     if vps_num_layer_sets_minus1 > VPS_NUM_LAYER_SETS_MINUS1_MAX {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "vps_num_layer_sets_minus1",
-            value: vps_num_layer_sets_minus1,
-            reason: "out of range (HEVC VPS)",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "vps_num_layer_sets_minus1",
+            vps_num_layer_sets_minus1,
+            "out of range (HEVC VPS)",
+        )));
     }
     for _i in 1..=vps_num_layer_sets_minus1 {
         for _j in 0..=vps_max_layer_id {
@@ -1866,11 +1862,11 @@ fn parse_hevc_hrd(r: &mut BitReader, max_sub_layers_minus1: u8) -> Result<Option
         if !low_delay {
             let cpb_cnt_minus1 = r.read_ue("cpb_cnt_minus1")?;
             if cpb_cnt_minus1 > HRD_MAX_CPB_CNT_MINUS1 {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "cpb_cnt_minus1",
-                    value: cpb_cnt_minus1,
-                    reason: "out of range 0..=31 (H.265 §7.4.8)",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "cpb_cnt_minus1",
+                    cpb_cnt_minus1,
+                    "out of range 0..=31 (H.265 §7.4.8)",
+                )));
             }
             cpb_cnt = cpb_cnt_minus1 + 1;
         }
@@ -2046,11 +2042,11 @@ fn parse_hevc_sps_to_vui_timing_inner(
     // loop (the VUI walk swallows this Err, so the SPS decode still returns,
     // just without timing).
     if num_short_term > NUM_SHORT_TERM_REF_PIC_SETS_MAX {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: "num_short_term_ref_pic_sets",
-            value: num_short_term,
-            reason: "out of range 0..=64 (H.265 §7.4.3.2)",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "num_short_term_ref_pic_sets",
+            num_short_term,
+            "out of range 0..=64 (H.265 §7.4.3.2)",
+        )));
     }
     // st_ref_pic_set() — §7.3.7, including inter-RPS prediction (7-61/7-62),
     // so the walk can reach the VUI (`field_seq_flag`) on every stream.
@@ -2069,11 +2065,11 @@ fn parse_hevc_sps_to_vui_timing_inner(
             let delta_rps_sign = r.read_flag("delta_rps_sign")?;
             let abs_delta_rps_minus1 = r.read_ue("abs_delta_rps_minus1")?;
             if abs_delta_rps_minus1 >= ABS_DELTA_RPS_MINUS1_LIMIT {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "abs_delta_rps_minus1",
-                    value: abs_delta_rps_minus1,
-                    reason: "out of range 0..=2^15-1 (H.265 §7.4.8)",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "abs_delta_rps_minus1",
+                    abs_delta_rps_minus1,
+                    "out of range 0..=2^15-1 (H.265 §7.4.8)",
+                )));
             }
             let magnitude = abs_delta_rps_minus1 as i64 + 1;
             let delta_rps = if delta_rps_sign {
@@ -2134,11 +2130,11 @@ fn parse_hevc_sps_to_vui_timing_inner(
             let num_positive = r.read_ue("num_positive_pics")?;
             // §7.4.8: each is at most sps_max_dec_pic_buffering_minus1 (<= 15).
             if num_negative > HEVC_MAX_RPS_PICS || num_positive > HEVC_MAX_RPS_PICS {
-                return Err(Error::InvalidValue(InvalidValue {
-                    field: "num_negative_pics/num_positive_pics",
-                    value: num_negative.max(num_positive),
-                    reason: "out of range 0..=16 (H.265 §7.4.8)",
-                }));
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "num_negative_pics/num_positive_pics",
+                    num_negative.max(num_positive),
+                    "out of range 0..=16 (H.265 §7.4.8)",
+                )));
             }
             let mut s0 = Vec::new();
             let mut acc = 0i64;
@@ -2157,11 +2153,11 @@ fn parse_hevc_sps_to_vui_timing_inner(
             (s0, s1)
         };
         if set.0.len() > HEVC_MAX_RPS_PICS as usize || set.1.len() > HEVC_MAX_RPS_PICS as usize {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "NumNegativePics/NumPositivePics",
-                value: set.0.len().max(set.1.len()) as u64,
-                reason: "derived RPS larger than 16 entries (H.265 §7.4.8)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "NumNegativePics/NumPositivePics",
+                set.0.len().max(set.1.len()) as u64,
+                "derived RPS larger than 16 entries (H.265 §7.4.8)",
+            )));
         }
         rps_sets.push(set);
     }

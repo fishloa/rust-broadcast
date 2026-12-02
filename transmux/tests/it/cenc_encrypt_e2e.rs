@@ -36,7 +36,7 @@
 
 #![cfg(feature = "cenc")]
 
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 use bytes::Bytes;
 use std::path::PathBuf;
 use std::process::Command;

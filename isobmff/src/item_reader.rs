@@ -52,9 +52,9 @@ use crate::item::{
 };
 use crate::limits::Limits;
 use crate::metadata::Hdlr;
-use crate::reader::ByteRange;
 use crate::region::RegionItem;
 use crate::segments::FileTypeBox;
+use broadcast_core::range::ByteRange;
 
 /// Entities a `ster` group carries (6.8.5).
 const STEREO_ENTITY_COUNT: usize = 2;
@@ -680,7 +680,9 @@ impl Item {
     /// The total data length.
     #[must_use]
     pub fn data_len(&self) -> u64 {
-        self.data.iter().fold(0, |acc, r| acc.saturating_add(r.len))
+        self.data
+            .iter()
+            .fold(0, |acc, r| acc.saturating_add(r.len()))
     }
 
     fn property(&self, fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<&ItemProperty> {
@@ -1454,7 +1456,7 @@ impl DataResolver<'_> {
         }
         let bytes = ranges
             .iter()
-            .fold(*held, |acc, range| acc.saturating_add(range.len));
+            .fold(*held, |acc, range| acc.saturating_add(range.len()));
         if bytes > self.max_bytes {
             return Err(Error::limit_exceeded(
                 "item data bytes",
@@ -1491,10 +1493,7 @@ impl DataResolver<'_> {
                     } else {
                         extent.length()
                     };
-                    ByteRange {
-                        offset,
-                        len: length,
-                    }
+                    ByteRange::new(offset, length)
                 }
                 crate::item::ConstructionMethod::Idat => {
                     let data_len = u64::try_from(self.idat_len)
@@ -1508,10 +1507,7 @@ impl DataResolver<'_> {
                     } else {
                         extent.length()
                     };
-                    ByteRange {
-                        offset,
-                        len: length,
-                    }
+                    ByteRange::new(offset, length)
                 }
                 crate::item::ConstructionMethod::Item => {
                     let index = extent.item_reference_index().unwrap_or(1);
@@ -1520,7 +1516,7 @@ impl DataResolver<'_> {
                     let target_ranges = self.resolve(target)?;
                     let target_len = target_ranges
                         .iter()
-                        .fold(0u64, |acc, r| acc.saturating_add(r.len));
+                        .fold(0u64, |acc, r| acc.saturating_add(r.len()));
                     let offset = location.base_offset().saturating_add(extent.offset());
                     let length = if extent.length() == 0 {
                         target_len.saturating_sub(offset)
@@ -1534,12 +1530,12 @@ impl DataResolver<'_> {
                 }
             };
             if let Some(total) = self.total_len
-                && end(range.offset, range.len) > total
+                && end(range.offset(), range.len()) > total
             {
                 return Err(Error::ExtentOutOfRange {
                     item: id.get(),
-                    offset: range.offset,
-                    length: range.len,
+                    offset: range.offset(),
+                    length: range.len(),
                     file_len: total,
                 });
             }
@@ -1550,7 +1546,9 @@ impl DataResolver<'_> {
 }
 
 fn slice_ranges(ranges: &[ByteRange], offset: u64, length: u64) -> Option<Vec<ByteRange>> {
-    let total = ranges.iter().fold(0u64, |acc, r| acc.saturating_add(r.len));
+    let total = ranges
+        .iter()
+        .fold(0u64, |acc, r| acc.saturating_add(r.len()));
     if offset > total {
         return None;
     }
@@ -1565,15 +1563,12 @@ fn slice_ranges(ranges: &[ByteRange], offset: u64, length: u64) -> Option<Vec<By
         if left == 0 {
             break;
         }
-        if skip >= range.len {
-            skip -= range.len;
+        if skip >= range.len() {
+            skip -= range.len();
             continue;
         }
-        let take = core::cmp::min(range.len - skip, left);
-        out.push(ByteRange {
-            offset: range.offset.saturating_add(skip),
-            len: take,
-        });
+        let take = core::cmp::min(range.len() - skip, left);
+        out.push(ByteRange::new(range.offset().saturating_add(skip), take));
         left -= take;
         skip = 0;
     }
@@ -1741,7 +1736,7 @@ impl ItemReader {
                             self.input_ended()?;
                             continue;
                         }
-                        self.pending = Some(ByteRange { offset: at, len });
+                        self.pending = Some(ByteRange::new(at, len));
                     }
                     Phase::Body {
                         box_start,
@@ -1754,10 +1749,10 @@ impl ItemReader {
                             self.process_body(&[])?;
                             continue;
                         }
-                        self.pending = Some(ByteRange {
-                            offset: box_start.saturating_add(header.len() as u64),
-                            len: body_len,
-                        });
+                        self.pending = Some(ByteRange::new(
+                            box_start.saturating_add(header.len() as u64),
+                            body_len,
+                        ));
                     }
                     Phase::Derived => {
                         if let Some(range) = self.next_derived_need()? {
@@ -1825,7 +1820,7 @@ impl ItemReader {
         if let Phase::Header { offset, prefix, .. } = &mut self.phase {
             let (at, header) = (*offset, core::mem::take(prefix));
             if !header.is_empty() {
-                self.carry(at, header, ByteRange { offset: at, len: 0 })?;
+                self.carry(at, header, ByteRange::new(at, 0))?;
             } else if self.config.total_len.is_some_and(|total| at < total) {
                 // The input ended before the length the caller declared.
                 self.degraded.push(ImageFinding::UnrepresentableBox {
@@ -1855,7 +1850,7 @@ impl ItemReader {
         self.degraded.push(ImageFinding::TrailingBytes {
             box_type: fourcc,
             offset: at,
-            carried: (header.len() as u64).saturating_add(rest.len),
+            carried: (header.len() as u64).saturating_add(rest.len()),
         });
         self.push_top_level(TopLevelBox {
             fourcc,
@@ -1881,22 +1876,19 @@ impl ItemReader {
 
     /// Accept exactly the bytes the outstanding [`ItemStep::Need`] asked for.
     pub fn supply(&mut self, offset: u64, bytes: &[u8]) -> Result<()> {
-        let got = ByteRange {
-            offset,
-            len: bytes.len() as u64,
-        };
+        let got = ByteRange::new(offset, bytes.len() as u64);
         let Some(expected) = self.pending.take() else {
             return Err(Error::SupplyMismatch {
-                expected: ByteRange { offset: 0, len: 0 },
+                expected: ByteRange::new(0, 0),
                 got,
             });
         };
         // A shorter supply means the input ended there: the structures that
         // are complete still read, and the cut tail is the caller's report.
-        if expected.offset != offset || got.len > expected.len {
+        if expected.offset() != offset || got.len() > expected.len() {
             return Err(Error::SupplyMismatch { expected, got });
         }
-        if bytes.is_empty() && expected.len > 0 {
+        if bytes.is_empty() && !expected.is_empty() {
             self.pending = None;
             return self.input_ended();
         }
@@ -2032,10 +2024,7 @@ impl ItemReader {
             self.carry(
                 at,
                 header,
-                ByteRange {
-                    offset: body_at,
-                    len: total.saturating_sub(body_at),
-                },
+                ByteRange::new(body_at, total.saturating_sub(body_at)),
             )?;
             return self.finalize();
         }
@@ -2082,10 +2071,10 @@ impl ItemReader {
                 self.push_top_level(TopLevelBox {
                     fourcc,
                     header,
-                    payload: TopLevelPayload::Copy(ByteRange {
-                        offset: box_offset.saturating_add(header_len as u64),
-                        len: body_len,
-                    }),
+                    payload: TopLevelPayload::Copy(ByteRange::new(
+                        box_offset.saturating_add(header_len as u64),
+                        body_len,
+                    )),
                 })?;
                 self.phase = Phase::Header {
                     offset: next_offset,
@@ -2144,10 +2133,10 @@ impl ItemReader {
                     self.push_top_level(TopLevelBox {
                         fourcc: META,
                         header: header.clone(),
-                        payload: TopLevelPayload::Copy(ByteRange {
-                            offset: box_start.saturating_add(header.len() as u64),
-                            len: size.saturating_sub(header.len() as u64),
-                        }),
+                        payload: TopLevelPayload::Copy(ByteRange::new(
+                            box_start.saturating_add(header.len() as u64),
+                            size.saturating_sub(header.len() as u64),
+                        )),
                     })?;
                 } else {
                     let payload_abs = box_start.saturating_add(header.len() as u64);
@@ -2218,7 +2207,9 @@ impl ItemReader {
                     return Err(Error::InvalidInput("derived body without a model"));
                 };
                 let ranges = image.items[item_index].data_ranges().to_vec();
-                let total = ranges.iter().fold(0u64, |acc, r| acc.saturating_add(r.len));
+                let total = ranges
+                    .iter()
+                    .fold(0u64, |acc, r| acc.saturating_add(r.len()));
                 if total > self.config.limits.max_metadata_item_bytes {
                     return Err(Error::limit_exceeded(
                         "derived image item body",
@@ -2267,7 +2258,7 @@ impl ItemReader {
             .filter(|reference| reference.reference_type == ReferenceType::Dimg)
             .count();
         let item_type = item.item_type;
-        let offset = item.data_ranges().first().map_or(0, |range| range.offset);
+        let offset = item.data_ranges().first().map_or(0, |range| range.offset());
         // A body this crate cannot type stays where it is: the item keeps its
         // data ranges, so the bytes are carried by construction. Only the
         // typed view is lost, and the finding says which body and why.
@@ -2402,11 +2393,7 @@ fn parse_meta(
 ) -> Result<MetaParse> {
     if body.len() < FULLBOX_EXTRA_SIZE {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: FULLBOX_EXTRA_SIZE,
-                have: body.len(),
-                what: "meta body",
-            },
+            broadcast_core::error::BufferTooShort::new(FULLBOX_EXTRA_SIZE, body.len(), "meta body"),
         ));
     }
     let version = body[0];

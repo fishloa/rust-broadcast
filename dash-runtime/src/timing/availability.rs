@@ -8,7 +8,7 @@
 //!   time-shift buffer; Annex A.3.4 prints the same quantity)
 //! * Initialization Segment: available from `AST + PeriodStart` (5.3.9.5.2).
 
-use broadcast_core::timescale::{Rounding, Timescale, to_micros};
+use broadcast_core::timescale::{Rounding, Timescale, rescale};
 use broadcast_core::units::MICROS_PER_SEC;
 use jiff::SignedDuration;
 
@@ -40,7 +40,7 @@ pub fn ato_seconds(seconds: f64) -> SignedDuration {
 /// Ticks to a signed media duration, rounded toward negative infinity.
 #[must_use]
 pub(crate) fn ticks_to_micros(ticks: i128, timescale: Timescale) -> i128 {
-    to_micros(ticks, timescale, Rounding::Floor)
+    rescale(ticks, timescale, Timescale::MICROS, Rounding::Floor)
 }
 
 /// [`segment_available_from`] for a segment given in ticks: the end of the

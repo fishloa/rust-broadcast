@@ -293,11 +293,7 @@ impl<'a> Parse<'a> for Bbheader {
         let (hdr, _) = bytes
             .split_first_chunk::<BBHEADER_LEN>()
             .ok_or(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: BBHEADER_LEN,
-                    have: bytes.len(),
-                    what: "BBHEADER",
-                },
+                broadcast_core::error::BufferTooShort::new(BBHEADER_LEN, bytes.len(), "BBHEADER"),
             ))?;
 
         let matype_bytes: [u8; MATYPE_LEN] = hdr[MATYPE_1_OFFSET..MATYPE_1_OFFSET + MATYPE_LEN]
@@ -1174,11 +1170,11 @@ mod tests {
         let err = hdr.serialize_into(&mut small).unwrap_err();
         assert_eq!(
             err,
-            Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall {
-                need: BBHEADER_LEN,
-                have: small.len(),
-                what: "Bbheader",
-            })
+            Error::OutputBufferTooSmall(broadcast_core::error::OutputBufferTooSmall::new(
+                BBHEADER_LEN,
+                small.len(),
+                "Bbheader"
+            ))
         );
     }
 

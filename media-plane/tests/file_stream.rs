@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{self, Stage};
 use media_plane::file_source::{FileReaderError, PassRange, advance_offsets};
 use media_plane::file_stream::{
@@ -18,7 +19,7 @@ use test_harness::collect::CollectedTrack as Track;
 use test_harness::collect::{Collected as Media, CollectedTrack as IrTrack};
 use test_harness::file_playout::{FileIngestSession, probe_and_demux};
 use transmux::Sample;
-use transmux::ir::{TrackId, TrackSpec};
+use transmux::ir::TrackSpec;
 use transmux::pipeline::{CodecConfig, DataCarriage, DataIdentity};
 
 const MIB: usize = 1 << 20;

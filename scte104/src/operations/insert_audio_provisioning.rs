@@ -111,20 +111,20 @@ impl<'a> Parse<'a> for InsertAudioProvisioning {
     type Error = Error;
     fn parse(bytes: &'a [u8]) -> Result<Self> {
         let (&count, rest) = bytes.split_first().ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what: "insert_audio_provisioning audio_count",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                1,
+                0,
+                "insert_audio_provisioning audio_count",
+            ),
         ))?;
         let need = usize::from(count) * ENTRY_LEN;
         if rest.len() < need {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 1 + need,
-                    have: bytes.len(),
-                    what: "insert_audio_provisioning entries",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    1 + need,
+                    bytes.len(),
+                    "insert_audio_provisioning entries",
+                ),
             ));
         }
         let entries = rest[..need]

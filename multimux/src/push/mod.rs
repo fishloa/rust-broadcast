@@ -65,11 +65,12 @@ use egress::FlushOutcome;
 pub use egress::PushTransportEgress;
 
 use crate::config::PushFormat;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage;
 use broadcast_core::stage::Stage;
 use transmux::ir::{Sample, TrackSpec};
 use transmux::mux_stage::{MuxInput, MuxOutput};
-use transmux::{DEFAULT_PSI_INTERVAL, TrackId, TsMuxStage};
+use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
 
 use crate::defaults::{PUSH_FLUSH_TIMEOUT, TRUNK_WAKE_CAP};
 

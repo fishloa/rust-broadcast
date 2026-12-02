@@ -111,11 +111,11 @@ mod tests {
     use axum::response::{IntoResponse, Response as AxumResponse};
     use axum::routing::get;
     use broadcast_auth::Credentials;
+    use broadcast_core::ids::TrackId;
     use media_plane::trunk::SampleCursorItem;
     use media_plane::ts_session::test_support::{build_ts_bytes, handshake, trunk_config};
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use transmux::TrackId;
 
     const AUTH_USER: &str = "cam-user";
     const AUTH_PASS: &str = "cam-pass";

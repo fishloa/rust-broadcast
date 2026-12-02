@@ -14,6 +14,7 @@ fn whole_second(secs: i64) -> Timestamp {
     Timestamp::from_millisecond(secs.saturating_mul(1000)).expect("in range")
 }
 
+use broadcast_core::ids::TrackId;
 use dash_runtime::server::{
     DashFlavour, DashServing, DashState, DashWindowSegment, FIRST_SEGMENT_NUMBER, MpdStamp,
     PeriodAnchor, PeriodDocument, PresentationEpoch, assemble_mpd, first_period, format_iso8601,
@@ -26,7 +27,6 @@ use media_plane::trunk::{SegmentCursorItem, SegmentEntry};
 use std::num::NonZeroUsize;
 use std::time::Duration;
 use transmux::CodecConfig;
-use transmux::TrackId;
 use transmux::pipeline::TrackSpec;
 
 const TARGET: Duration = Duration::from_secs(4);

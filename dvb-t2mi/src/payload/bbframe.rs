@@ -51,11 +51,11 @@ impl<'a> Parse<'a> for BbframePayload<'a> {
         // RFU: byte 2 bits 6..0 — must be zero
         if bytes[FLAGS_BYTE_OFFSET] & FLAGS_RFU_MASK != 0 {
             return Err(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "byte 2 bits 6..0",
-                    expected: 0,
-                    found: u64::from(bytes[FLAGS_BYTE_OFFSET] & FLAGS_RFU_MASK),
-                },
+                broadcast_core::error::ReservedBits::new(
+                    "byte 2 bits 6..0",
+                    0,
+                    u64::from(bytes[FLAGS_BYTE_OFFSET] & FLAGS_RFU_MASK),
+                ),
             ));
         }
 
@@ -133,11 +133,7 @@ mod tests {
         assert_eq!(
             result.err(),
             Some(crate::Error::ReservedBits(
-                broadcast_core::error::ReservedBits {
-                    field: "byte 2 bits 6..0",
-                    expected: 0,
-                    found: 64
-                }
+                broadcast_core::error::ReservedBits::new("byte 2 bits 6..0", 0, 64)
             ))
         );
     }
@@ -160,11 +156,11 @@ mod tests {
         assert_eq!(
             BbframePayload::parse(&[]).err(),
             Some(crate::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: 3,
-                    have: 0,
-                    what: "BbframePayload header (frame_idx + plp_id + intl_frame_start + rfu)"
-                }
+                broadcast_core::error::BufferTooShort::new(
+                    3,
+                    0,
+                    "BbframePayload header (frame_idx + plp_id + intl_frame_start + rfu)"
+                )
             ))
         );
     }

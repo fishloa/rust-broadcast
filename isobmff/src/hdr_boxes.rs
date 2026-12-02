@@ -78,18 +78,18 @@ pub struct ContentLightLevel {
 
 fn check_exact(bytes: &[u8], need: usize, what: &'static str) -> Result<()> {
     if bytes.len() < need {
-        return Err(Error::BufferTooShort(BufferTooShort {
+        return Err(Error::BufferTooShort(BufferTooShort::new(
             need,
-            have: bytes.len(),
+            bytes.len(),
             what,
-        }));
+        )));
     }
     if bytes.len() > need {
-        return Err(Error::InvalidValue(InvalidValue {
-            field: what,
-            value: bytes.len() as u64,
-            reason: "payload longer than the defined syntax",
-        }));
+        return Err(Error::InvalidValue(InvalidValue::new(
+            what,
+            bytes.len() as u64,
+            "payload longer than the defined syntax",
+        )));
     }
     Ok(())
 }

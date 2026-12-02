@@ -308,11 +308,11 @@ impl HEVCDecoderConfigurationRecord {
             ((b_cfr >> TEMPORAL_ID_NESTED_SHIFT) & TEMPORAL_ID_NESTED_MASK) != 0;
         let length_size_minus_one = b_cfr & LENGTH_SIZE_MASK;
         if !VALID_LENGTH_SIZES.contains(&length_size_minus_one) {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "lengthSizeMinusOne",
-                value: length_size_minus_one as u64,
-                reason: "must be 0, 1, or 3 (value 2 is invalid per ISO/IEC 14496-15:2017 §8.3.3.1.3)",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "lengthSizeMinusOne",
+                length_size_minus_one as u64,
+                "must be 0, 1, or 3 (value 2 is invalid per ISO/IEC 14496-15:2017 §8.3.3.1.3)",
+            )));
         }
 
         // numOfArrays (8)

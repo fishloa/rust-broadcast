@@ -85,11 +85,13 @@ impl<'a> Parse<'a> for MultipleOperationMessage<'a> {
         need_in(bytes, HEADER_LEN, "multiple_operation_message header")?;
         let reserved = u16::from_be_bytes(be::<U16_LEN>(bytes, 0)?);
         if reserved != RESERVED {
-            return Err(Error::ReservedBits(broadcast_core::error::ReservedBits {
-                field: "reserved",
-                expected: u64::from(RESERVED),
-                found: u64::from(reserved),
-            }));
+            return Err(Error::ReservedBits(
+                broadcast_core::error::ReservedBits::new(
+                    "reserved",
+                    u64::from(RESERVED),
+                    u64::from(reserved),
+                ),
+            ));
         }
         let message_size = u16::from_be_bytes(be::<U16_LEN>(bytes, MESSAGE_SIZE_OFFSET)?);
         let protocol_version = bytes[PROTOCOL_VERSION_OFFSET];

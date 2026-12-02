@@ -132,11 +132,11 @@ impl<'a> Iterator for SpliceDescriptorEntryIter<'a> {
         if rem.len() < SPLICE_DESCRIPTOR_HEADER_LEN {
             self.fused = true;
             return Some(Err(crate::error::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: SPLICE_DESCRIPTOR_HEADER_LEN,
-                    have: rem.len(),
-                    what: "splice_descriptor header in loop",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    SPLICE_DESCRIPTOR_HEADER_LEN,
+                    rem.len(),
+                    "splice_descriptor header in loop",
+                ),
             )));
         }
         let tag = rem[0];
@@ -145,11 +145,11 @@ impl<'a> Iterator for SpliceDescriptorEntryIter<'a> {
         if rem.len() < total {
             self.fused = true;
             return Some(Err(crate::error::Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: total,
-                    have: rem.len(),
-                    what: "splice_descriptor body in loop",
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    total,
+                    rem.len(),
+                    "splice_descriptor body in loop",
+                ),
             )));
         }
         self.pos += total;

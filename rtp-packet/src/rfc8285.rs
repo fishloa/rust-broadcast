@@ -232,11 +232,13 @@ impl Serialize for OneByteElements<'_> {
         // `buf` untouched rather than half-serialized (r14-RTP-O1).
         for e in &self.0 {
             if !(ELEMENT_DATA_MIN..=ELEMENT_DATA_MAX).contains(&e.data.len()) {
-                return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "OneByteElement::data.len()",
-                    value: e.data.len() as u64,
-                    reason: "must be 1..=16 bytes (RFC 8285 §4.2: len nibble = data.len() - 1)",
-                }));
+                return Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "OneByteElement::data.len()",
+                        e.data.len() as u64,
+                        "must be 1..=16 bytes (RFC 8285 §4.2: len nibble = data.len() - 1)",
+                    ),
+                ));
             }
         }
         let mut pos = 0;
@@ -313,11 +315,11 @@ impl<'a> Parse<'a> for TwoByteElements<'a> {
             let len_pos = pos + 1;
             if bytes.len() <= len_pos {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: len_pos + 1,
-                        have: bytes.len(),
-                        what: "RFC 8285 two-byte extension element length byte",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        len_pos + 1,
+                        bytes.len(),
+                        "RFC 8285 two-byte extension element length byte",
+                    ),
                 ));
             }
             let len = usize::from(bytes[len_pos]);
@@ -356,11 +358,13 @@ impl Serialize for TwoByteElements<'_> {
         // Validate first (see `OneByteElements::serialize_into`).
         for e in &self.0 {
             if e.data.len() > EXT_FORM_DATA_MAX {
-                return Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                    field: "TwoByteElement::data.len()",
-                    value: e.data.len() as u64,
-                    reason: "exceeds the 8-bit length field maximum (255)",
-                }));
+                return Err(Error::InvalidValue(
+                    broadcast_core::error::InvalidValue::new(
+                        "TwoByteElement::data.len()",
+                        e.data.len() as u64,
+                        "exceeds the 8-bit length field maximum (255)",
+                    ),
+                ));
             }
         }
         let mut pos = 0;

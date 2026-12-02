@@ -64,11 +64,13 @@ impl Serialize for InsertTimeDescriptor {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         need_out(buf, LEN, "InsertTimeDescriptor")?;
         if self.tai_seconds >> (TAI_SECONDS_LEN as u32 * BYTE_SHIFT) != 0 {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "insert_time_descriptor.TAI_seconds",
-                value: self.tai_seconds,
-                max: (1 << (TAI_SECONDS_LEN as u32 * BYTE_SHIFT)) - 1,
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "insert_time_descriptor.TAI_seconds",
+                    self.tai_seconds,
+                    (1 << (TAI_SECONDS_LEN as u32 * BYTE_SHIFT)) - 1,
+                ),
+            ));
         }
         // TAI_seconds: 6 bytes (48-bit)
         let tai_seconds_be = self.tai_seconds.to_be_bytes();
@@ -122,11 +124,11 @@ mod tests {
         assert_eq!(
             op.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
-                broadcast_core::error::FieldOverflow {
-                    field: "insert_time_descriptor.TAI_seconds",
-                    value: 1 << 48,
-                    max: (1 << 48) - 1
-                }
+                broadcast_core::error::FieldOverflow::new(
+                    "insert_time_descriptor.TAI_seconds",
+                    1 << 48,
+                    (1 << 48) - 1
+                )
             ))
         );
     }

@@ -16,11 +16,11 @@ use std::path::PathBuf;
 
 const WINDOW_HOLD_BYTES: u64 = u64::MAX;
 const TINY_WINDOW_HOLD_BYTES: u64 = 1;
+use broadcast_core::ids::TrackId;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::CollectedTrack as Track;
 use test_harness::collect::{CollectedSelectExt, cmaf_from_media};
 use test_harness::repackage::Repackage;
-use transmux::TrackId;
 use transmux::pipeline::CodecConfig;
 use transmux::{Sample, TrackSpec};
 
@@ -603,7 +603,7 @@ fn sample_track_order(segments: &[Vec<u8>]) -> Vec<TrackId> {
                 for traf in &moof.traf {
                     for trun in &traf.trun {
                         for _ in &trun.samples {
-                            out.push(traf.tfhd.track_id.into());
+                            out.push(traf.tfhd.track_id);
                         }
                     }
                 }

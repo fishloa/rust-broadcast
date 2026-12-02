@@ -8,7 +8,7 @@
 //! assertively with `!has_video`, telling us to update the interop table.
 
 #![cfg(feature = "cenc")]
-use broadcast_core::CencScheme;
+use broadcast_core::cenc::CencScheme;
 use std::path::PathBuf;
 use std::process::Command;
 use test_harness::collect::Collected as Media;

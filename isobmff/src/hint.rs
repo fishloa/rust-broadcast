@@ -1260,11 +1260,11 @@ impl ReceivedCsrcBox {
     /// Parse the payload after the 8-byte box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         if !body.len().is_multiple_of(U32_LEN) {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: body.len().next_multiple_of(U32_LEN),
-                have: body.len(),
-                what: "rcsr CSRC list",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                body.len().next_multiple_of(U32_LEN),
+                body.len(),
+                "rcsr CSRC list",
+            )));
         }
         let mut csrc = Vec::with_capacity(body.len() / U32_LEN);
         for chunk in body.chunks_exact(U32_LEN) {

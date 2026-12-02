@@ -103,10 +103,10 @@ impl KmRefreshThresholds {
     /// key only once it had already replaced the current one.
     pub fn new(refresh_period: u64, pre_announcement_period: u64) -> Result<Self, Error> {
         if pre_announcement_period == 0 || pre_announcement_period >= refresh_period {
-            return Err(Error::InvalidField(InvalidField {
-                field: "pre_announcement_period",
-                reason: "must be non-zero and below refresh_period",
-            }));
+            return Err(Error::InvalidField(InvalidField::new(
+                "pre_announcement_period",
+                "must be non-zero and below refresh_period",
+            )));
         }
         Ok(KmRefreshThresholds {
             refresh_period,

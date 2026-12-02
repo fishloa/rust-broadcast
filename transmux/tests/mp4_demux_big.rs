@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::num::NonZeroUsize;
 
-use broadcast_core::stage::{Instant, Stage};
+use broadcast_core::stage::{Demand, Instant, Stage};
 use test_harness::big_media::{BigFmp4Options, BigMp4Options, write_big_fmp4, write_big_mp4};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 
@@ -82,11 +82,11 @@ fn seekable(path: &std::path::Path, window: Option<NonZeroUsize>) -> u64 {
     loop {
         drain(&mut demux, &mut samples, &mut last_dts);
         let demand = demux.demand();
-        let Some(offset) = demand.offset else {
+        let Demand::At { offset, len } = demand else {
             break;
         };
         let start = offset.min(length);
-        let len = u64::try_from(demand.want_bytes)
+        let len = u64::try_from(len)
             .unwrap_or(u64::MAX)
             .min(length.saturating_sub(start));
         let len = usize::try_from(len).unwrap_or(usize::MAX);
@@ -118,11 +118,12 @@ fn sequential(path: &std::path::Path) -> u64 {
     let mut buffer = vec![0u8; READ_CHUNK];
     loop {
         drain(&mut demux, &mut samples, &mut last_dts);
-        let demand = demux.demand();
-        if demand.saturated {
-            break;
-        }
-        let want = demand.want_bytes.max(1).min(buffer.len());
+        let hint = match demux.demand() {
+            Demand::Saturated => break,
+            Demand::Next { hint } => hint,
+            _ => 0,
+        };
+        let want = hint.max(1).min(buffer.len());
         let read = file.read(&mut buffer[..want]).expect("read source");
         if read == 0 {
             break;

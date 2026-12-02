@@ -11,9 +11,9 @@
 //! `Mp4Demux` shares its §8.8.7/§8.8.8 resolver with `CencDecryptStage`
 //! (`frag_offsets`), so this proves the demuxer's side of the same rule set.
 #![cfg(feature = "std")]
+use broadcast_core::ids::TrackId;
 use test_harness::collect::Collected as Media;
 use transmux::CodecConfig;
-use transmux::TrackId;
 
 const DIR: &str = "mp4/cenc-layouts";
 
@@ -223,7 +223,7 @@ fn two_moofs_before_one_mdat_keeps_both_fragments() {
                 TrackFragmentHeaderBox::new(
                     // An explicit base pointing at the single `mdat` payload.
                     TFHD_BASE_DATA_OFFSET_PRESENT,
-                    TrackId::new(1).into(),
+                    TrackId::new(1),
                     Some(0),
                     None,
                     None,
@@ -391,9 +391,9 @@ fn mid_file_size_underflow_box_is_an_error() {
     let err = loop {
         match reader.step() {
             Ok(isobmff::Step::Need(range)) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
-                if let Err(err) = reader.supply(range.offset, &corrupt[start..end]) {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
+                if let Err(err) = reader.supply(range.offset(), &corrupt[start..end]) {
                     break err;
                 }
             }
@@ -421,7 +421,8 @@ fn mid_file_size_underflow_box_is_an_error() {
     assert!(
         media.damages.iter().any(|damage| {
             damage.what() == "resynchronised"
-                && damage.location().byte_range().map(|range| range.start()) == Some(moof_at as u64)
+                && damage.location().byte_range().map(|range| range.offset())
+                    == Some(moof_at as u64)
         }),
         "the skipped box is reported at its offset: {:?}",
         media.damages

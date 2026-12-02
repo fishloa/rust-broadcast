@@ -57,10 +57,12 @@ fn fragmented_head() -> (Vec<u8>, u32) {
     let tracks: Vec<TrackInfo> = loop {
         match reader.step().expect("head step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let stop = usize::try_from(range.end()).expect("end").min(end);
+                let start = usize::try_from(range.offset()).expect("offset");
+                let stop = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(end);
                 reader
-                    .supply(range.offset, head.get(start..stop).unwrap_or(&[]))
+                    .supply(range.offset(), head.get(start..stop).unwrap_or(&[]))
                     .expect("head supply");
             }
             Step::Tracks(tracks) => break tracks.to_vec(),
@@ -77,9 +79,10 @@ fn drive(bytes: &[u8], config: ReaderConfig) -> Option<isobmff::Error> {
     loop {
         match reader.step() {
             Ok(Step::Need(range)) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
-                if let Err(err) = reader.supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
+                if let Err(err) =
+                    reader.supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                 {
                     return Some(err);
                 }
@@ -165,10 +168,10 @@ fn drive_counting(bytes: &[u8], config: ReaderConfig) -> (Vec<String>, usize) {
     loop {
         match reader.step().expect("reader step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 reader
-                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                     .expect("supply");
             }
             Step::Damage(damage) => damages.push(damage.what().to_string()),
@@ -322,10 +325,12 @@ fn load_image(bytes: &[u8], limits: Limits) -> (StillImage, Vec<String>) {
     loop {
         match reader.step().expect("item step") {
             ItemStep::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end").min(bytes.len());
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(bytes.len());
                 reader
-                    .supply(range.offset, &bytes[start..end])
+                    .supply(range.offset(), &bytes[start..end])
                     .expect("item supply");
             }
             ItemStep::Loaded(image) => return (image.clone(), damages),
@@ -476,10 +481,10 @@ fn an_uncovered_moof_is_resolved_once_per_new_mdat_up_to_the_callers_cap() {
     loop {
         match reader.step().expect("a hostile tail is not an error") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
                 reader
-                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                     .expect("supply");
             }
             Step::Done => break,
@@ -512,10 +517,10 @@ fn identified_media_does_not_grow_with_a_fragmented_stream() {
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
                 reader
-                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                     .expect("supply");
             }
             Step::Done => break,
@@ -547,9 +552,11 @@ fn top_level_boxes_stop_at_the_callers_count() {
     let error = loop {
         match reader.step() {
             Ok(ItemStep::Need(range)) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end").min(bytes.len());
-                if let Err(err) = reader.supply(range.offset, &bytes[start..end]) {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(bytes.len());
+                if let Err(err) = reader.supply(range.offset(), &bytes[start..end]) {
                     break err;
                 }
             }

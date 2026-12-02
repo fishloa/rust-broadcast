@@ -43,17 +43,21 @@ impl IdValue {
     fn new(field: &'static str, value: u64, len: u8) -> Result<Self> {
         let len = usize::from(len);
         if !len.is_multiple_of(ID_WIDTH_GRANULE) || len > ID_MAX_LEN {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field,
-                reason: "wire width must be a whole number of 16-bit half-words, 0..=14 bytes",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    field,
+                    "wire width must be a whole number of 16-bit half-words, 0..=14 bytes",
+                ),
+            ));
         }
         if len < U64_LEN && value > (1u64 << (OCTET_BITS * len)) - 1 {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field,
-                value,
-                max: (1u64 << (OCTET_BITS * len)) - 1,
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    field,
+                    value,
+                    (1u64 << (OCTET_BITS * len)) - 1,
+                ),
+            ));
         }
         Ok(IdValue {
             value,
@@ -260,7 +264,8 @@ mod tests {
                 Error::FieldOverflow(broadcast_core::error::FieldOverflow {
                     field: "TSI",
                     value: 0x1_0000_0000,
-                    max: 0xFFFF_FFFF
+                    max: 0xFFFF_FFFF,
+                    ..
                 })
             ),
             "got {err:?}"

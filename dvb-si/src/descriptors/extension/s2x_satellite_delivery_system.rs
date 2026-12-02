@@ -488,21 +488,13 @@ fn parse_channel_common(sel: &[u8], pos: &mut usize) -> Result<ChannelCommon> {
     let (freq_bytes, _) = sel[*pos..]
         .split_first_chunk::<{ CHANNEL_FREQUENCY_LEN }>()
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: *pos + BOND_BASE_LEN,
-                have: sel.len(),
-                what: "S2X body",
-            },
+            broadcast_core::error::BufferTooShort::new(*pos + BOND_BASE_LEN, sel.len(), "S2X body"),
         ))?;
     let frequency = u32::from_be_bytes(*freq_bytes);
     let (orb_bytes, _) = sel[*pos + CHANNEL_ORBITAL_OFFSET..]
         .split_first_chunk::<{ CHANNEL_ORBITAL_LEN }>()
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: *pos + BOND_BASE_LEN,
-                have: sel.len(),
-                what: "S2X body",
-            },
+            broadcast_core::error::BufferTooShort::new(*pos + BOND_BASE_LEN, sel.len(), "S2X body"),
         ))?;
     let orbital_position = u16::from_be_bytes(*orb_bytes);
     let pb = sel[*pos + CHANNEL_PACKED_OFFSET];

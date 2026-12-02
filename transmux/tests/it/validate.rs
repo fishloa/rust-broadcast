@@ -9,6 +9,7 @@
 use crate::box_walk::find_box_range;
 use broadcast_core::Parse;
 use broadcast_core::Serialize;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use isobmff::EsdsBox;
 use isobmff::movie_fragment::{
@@ -22,7 +23,6 @@ use isobmff::movie_fragment::{
 };
 use isobmff::segments::{MediaDataBox, SegmentTypeBox};
 use isobmff::{MovieBox, SampleEntryVariant, StblChild};
-use transmux::TrackId;
 use transmux::{
     CodecConfig, FragmentTrackData, Sample, Severity, TrackSpec, build_init_segment,
     build_media_segment, validate::SegmentOrigin, validate_cmaf_track, validate_init_segment,
@@ -961,7 +961,7 @@ fn flagged_segment(
     }
     let tfhd = TrackFragmentHeaderBox::new(
         tfhd_flags,
-        TrackId::new(1).into(),
+        TrackId::new(1),
         None,
         None,
         None,

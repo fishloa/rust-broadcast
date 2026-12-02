@@ -9,6 +9,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `server::HlsOriginConfig::new` takes `max_frame_rate_millihertz`, the ceiling above which a measured per-segment frame rate is dropped; the 300 Hz sanity cap is the caller's (#4583).
 
 - `client::VariantPolicy`, `client::choose_variant` and `server::{Generation, PartIndex, SegmentSeq}` are no longer re-exported; use `broadcast_net::abr::{Policy, choose_variant}` and `media_plane::ids` (#4560).

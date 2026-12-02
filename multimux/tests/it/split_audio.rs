@@ -732,7 +732,7 @@ async fn split_audio_parts_at_23_976_fps_keep_the_85_percent_floor() {
             t.shift(shift);
         }
     }
-    audio.spec.track_id = transmux::TrackId::new(video.spec.track_id.value() + 1);
+    audio.spec.track_id = broadcast_core::ids::TrackId::new(video.spec.track_id.value() + 1);
     let sources = vec![video, audio];
     let rig = rig(&sources, decls(&["eng"]), index_selectors(1), &|_, _| true);
     assert_part_timing(&rig, &["media.m3u8", "audio/a0.m3u8"]).await;
@@ -882,7 +882,7 @@ async fn split_audio_track_appearing_mid_stream_starts_at_next_cut() {
     let second = Source {
         spec: {
             let mut spec = sources[1].spec.clone();
-            spec.track_id = transmux::TrackId::new(99);
+            spec.track_id = broadcast_core::ids::TrackId::new(99);
             spec
         },
         samples: sources[1].samples.clone(),

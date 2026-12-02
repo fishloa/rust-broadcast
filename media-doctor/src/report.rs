@@ -2,9 +2,9 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use broadcast_core::ids::TrackId;
 use core::fmt;
 use mpeg_ts::pid::Pid;
-use transmux::TrackId;
 
 /// Severity of a diagnostic finding.
 #[non_exhaustive]

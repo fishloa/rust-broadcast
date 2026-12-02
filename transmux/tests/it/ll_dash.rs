@@ -8,10 +8,10 @@
 //! `quick-xml` and asserted against real elements/attributes.
 #![cfg(feature = "std")]
 
+use broadcast_core::ids::TrackId;
 use std::path::PathBuf;
-use transmux::TrackId;
 
-use broadcast_core::stage::Stage;
+use broadcast_core::stage::{Demand, Stage};
 use broadcast_core::timescale::Timescale;
 use std::time::Duration;
 use test_harness::collect::Collected as Media;
@@ -1013,7 +1013,7 @@ fn ll_dash_demand_is_saturated_exactly_at_the_pending_bound() {
         .unwrap();
     }
     assert!(
-        !Stage::demand(&seg).saturated,
+        !matches!(Stage::demand(&seg), Demand::Saturated),
         "one sample below the bound is not saturated"
     );
     seg.push(
@@ -1029,7 +1029,7 @@ fn ll_dash_demand_is_saturated_exactly_at_the_pending_bound() {
     )
     .unwrap();
     assert!(
-        Stage::demand(&seg).saturated,
+        matches!(Stage::demand(&seg), Demand::Saturated),
         "saturated exactly at MAX_PENDING_SAMPLES_PER_TRACK"
     );
     let err = seg
@@ -1070,7 +1070,7 @@ fn a_break_is_handed_to_the_caller_as_a_period_boundary() {
     .expect("LL-DASH segmenter");
     let outputs = crate::discontinuity::drive_fixed(&mut segmenter, &two, None)
         .expect("a forward break is expressible");
-    let marks: Vec<Option<transmux::TrackId>> = outputs
+    let marks: Vec<Option<broadcast_core::ids::TrackId>> = outputs
         .iter()
         .filter_map(|output| match output {
             MuxOutput::Discontinuity { track } => Some(*track),

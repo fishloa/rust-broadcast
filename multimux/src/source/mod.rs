@@ -665,13 +665,13 @@ mod driver_progress_tests {
     use crate::route::RouteConfig;
 
     use super::*;
+    use broadcast_core::ids::TrackId;
     use broadcast_core::stage::{Demand, Stage};
     use media_plane::ingress::{
         Dialer, HandshakePolicy, IngestDriver, IngestSession, ProgramId, SessionEvent,
     };
     use media_plane::trunk::TrunkConfig;
     use std::collections::HashSet;
-    use transmux::TrackId;
 
     use test_harness::values::nz;
     fn trunk_config() -> TrunkConfig {
@@ -700,7 +700,9 @@ mod driver_progress_tests {
         type Error = std::convert::Infallible;
 
         fn demand(&self) -> Demand {
-            Demand::new(INGEST_DEMAND_BYTES)
+            Demand::Next {
+                hint: INGEST_DEMAND_BYTES,
+            }
         }
 
         fn feed(
@@ -890,7 +892,9 @@ mod driver_progress_tests {
             type Error = std::convert::Infallible;
 
             fn demand(&self) -> Demand {
-                Demand::new(INGEST_DEMAND_BYTES)
+                Demand::Next {
+                    hint: INGEST_DEMAND_BYTES,
+                }
             }
 
             fn feed(
@@ -995,10 +999,10 @@ mod advance_route_tests {
 
     use super::*;
     use crate::route::{ProgramResolution, RouteHandle, SPTS_PROGRAM_ID};
+    use broadcast_core::ids::TrackId;
     use media_plane::ingress::IngestDriver;
     use media_plane::ts_session::TsIngestSession;
     use media_plane::ts_session::test_support::{build_ts_bytes, handshake, trunk_config};
-    use transmux::TrackId;
 
     /// MUTATION VERIFIED: changing `advance_route`'s body to call only
     /// `report_driver_progress` (dropping the
@@ -1147,7 +1151,7 @@ mod metric_tests {
             config(),
         );
         let ts_bytes = media_plane::ts_session::test_support::build_ts_bytes_with_gop(
-            transmux::TrackId::new(1),
+            broadcast_core::ids::TrackId::new(1),
             0xAB,
             30,
             30,

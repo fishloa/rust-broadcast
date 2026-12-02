@@ -8,6 +8,7 @@
 //! `MovieFragmentBox` + `frag_offsets` so every sample's bytes, duration, sync
 //! flag and composition offset is compared with the source.
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::{Parse, Serialize};
 use isobmff::box_types::{BoxIter, find_box};
 use isobmff::init_segment::MovieBox;
@@ -17,7 +18,7 @@ use isobmff::sample_table::{SampleRef, TrackCursor};
 use isobmff::writer::{
     FragmentedWriter, SampleEntry, SampleMeta, TrackSetup, Writer, fragmented_segment,
 };
-use isobmff::{Reader, ReaderConfig, SampleOrder, Step, TrackId, parse_box};
+use isobmff::{Reader, ReaderConfig, SampleOrder, Step, parse_box};
 
 struct SourceTrack {
     setup: TrackSetup,
@@ -454,10 +455,10 @@ fn a_second_description_entry_is_stated_in_the_tfhd() {
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
                 reader
-                    .supply(range.offset, &out[start..end])
+                    .supply(range.offset(), &out[start..end])
                     .expect("supply");
             }
             Step::Sample(sample) => samples.push(sample),
@@ -1052,10 +1053,12 @@ fn read_with_reader(bytes: &[u8]) -> Vec<(u32, u64, u32, i32, bool, Vec<u8>)> {
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end").min(bytes.len());
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(bytes.len());
                 reader
-                    .supply(range.offset, &bytes[start..end])
+                    .supply(range.offset(), &bytes[start..end])
                     .expect("supply");
             }
             Step::Sample(sample) => {
@@ -1162,13 +1165,15 @@ fn seek_to_moof(bytes: &[u8], track: TrackId, time: u64) -> u64 {
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end").min(bytes.len());
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(bytes.len());
                 reader
-                    .supply(range.offset, &bytes[start..end])
+                    .supply(range.offset(), &bytes[start..end])
                     .expect("supply");
             }
-            Step::Fragment(info) => return info.moof.offset,
+            Step::Fragment(info) => return info.moof.offset(),
             Step::Done => panic!("the seek found no fragment"),
             _ => {}
         }
@@ -1230,12 +1235,12 @@ fn the_reader_records_a_box_between_two_fragments() {
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end())
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
                     .expect("end")
                     .min(with_free.len());
                 reader
-                    .supply(range.offset, &with_free[start..end])
+                    .supply(range.offset(), &with_free[start..end])
                     .expect("supply");
             }
             Step::Fragment(info) => {

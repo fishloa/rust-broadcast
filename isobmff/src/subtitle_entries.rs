@@ -54,17 +54,17 @@ fn parse_cstring(buf: &[u8], pos: usize) -> Result<(String, usize)> {
     let nul = rest
         .iter()
         .position(|&b| b == 0)
-        .ok_or(Error::BufferTooShort(BufferTooShort {
-            need: pos + rest.len() + 1,
-            have: buf.len(),
-            what: "null-terminated string",
-        }))?;
+        .ok_or(Error::BufferTooShort(BufferTooShort::new(
+            pos + rest.len() + 1,
+            buf.len(),
+            "null-terminated string",
+        )))?;
     let s = core::str::from_utf8(&rest[..nul]).map_err(|_| {
-        Error::InvalidValue(InvalidValue {
-            field: "utf8 string",
-            value: 0,
-            reason: "invalid UTF-8 in null-terminated string",
-        })
+        Error::InvalidValue(InvalidValue::new(
+            "utf8 string",
+            0,
+            "invalid UTF-8 in null-terminated string",
+        ))
     })?;
     Ok((String::from(s), pos + nul + 1))
 }
@@ -138,11 +138,11 @@ impl XmlSubtitleSampleEntry {
     pub fn bare_parse(bytes: &[u8]) -> Result<Self> {
         let mut codec_type = [0u8; BOX_TYPE_SIZE];
         codec_type.copy_from_slice(bytes.get(BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE).ok_or(
-            Error::BufferTooShort(BufferTooShort {
-                need: BOX_HEADER_MIN_SIZE,
-                have: bytes.len(),
-                what: "stpp header",
-            }),
+            Error::BufferTooShort(BufferTooShort::new(
+                BOX_HEADER_MIN_SIZE,
+                bytes.len(),
+                "stpp header",
+            )),
         )?);
         // Minimum body: SampleEntry reserved+dri (8) + 3 NUL bytes = 11
         let body = crate::box_types::box_body(
@@ -271,11 +271,7 @@ macro_rules! utf8_text_box {
             pub fn bare_parse(bytes: &[u8]) -> Result<Self> {
                 need_in(bytes, BOX_HEADER_MIN_SIZE, $fourcc)?;
                 let body = crate::box_types::parse_box(bytes)?.0.body;
-                let text = core::str::from_utf8(body).map_err(|_| Error::InvalidValue(InvalidValue {
-                    field: concat!($fourcc, " ", stringify!($field)),
-                    value: 0,
-                    reason: concat!("invalid UTF-8 in ", $fourcc, " ", stringify!($field)),
-                }))?;
+                let text = core::str::from_utf8(body).map_err(|_| Error::InvalidValue(InvalidValue::new(concat!($fourcc, " ", stringify!($field)), 0, concat!("invalid UTF-8 in ", $fourcc, " ", stringify!($field)))))?;
                 Ok(Self {
                     $field: String::from(text),
                 })
@@ -471,11 +467,11 @@ impl VttCueBox {
             }
             pos = pos.saturating_add(sz);
         }
-        let payload = payload.ok_or(Error::BufferTooShort(BufferTooShort {
-            need: 0,
-            have: 0,
-            what: "vttc missing required payl child",
-        }))?;
+        let payload = payload.ok_or(Error::BufferTooShort(BufferTooShort::new(
+            0,
+            0,
+            "vttc missing required payl child",
+        )))?;
         Ok(Self {
             payload,
             settings,
@@ -513,11 +509,11 @@ impl VttCueBox {
 
 /// A `vttc` child that the class admits at most once appeared a second time.
 fn duplicate_cue_child(field: &'static str) -> Error {
-    Error::InvalidValue(InvalidValue {
+    Error::InvalidValue(InvalidValue::new(
         field,
-        value: DUPLICATE_CHILD_ORDINAL,
-        reason: "vttc admits at most one such child (ISO/IEC 14496-30 VTTCueBox)",
-    })
+        DUPLICATE_CHILD_ORDINAL,
+        "vttc admits at most one such child (ISO/IEC 14496-30 VTTCueBox)",
+    ))
 }
 
 impl<'a> Parse<'a> for VttCueBox {
@@ -647,11 +643,11 @@ pub fn parse_wvtt_sample(sample: &[u8]) -> Result<Vec<WvttSampleBox>> {
         need_in(rest, BOX_HEADER_MIN_SIZE, "wvtt sample box header")?;
         let size = Reader::at(rest, 0).u32("wvtt sample box header")? as usize;
         if size < BOX_HEADER_MIN_SIZE || size > rest.len() {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "wvtt sample box size",
-                value: size as u64,
-                reason: "box size is below the 8-byte header or past the end of the sample",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "wvtt sample box size",
+                size as u64,
+                "box size is below the 8-byte header or past the end of the sample",
+            )));
         }
         let boxed = &rest[..size];
         out.push(match &boxed[BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE] {
@@ -768,11 +764,11 @@ impl WvttSampleEntry {
             }
             let end = pos.saturating_add(sz);
             if end > body.len() {
-                return Err(Error::BufferTooShort(BufferTooShort {
-                    need: end,
-                    have: body.len(),
-                    what: "wvtt child box",
-                }));
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    end,
+                    body.len(),
+                    "wvtt child box",
+                )));
             }
             let child = &body[pos..end];
             let fourcc = &child[BOX_TYPE_OFFSET..BOX_HEADER_MIN_SIZE];
@@ -790,11 +786,11 @@ impl WvttSampleEntry {
             pos = end;
         }
 
-        let config = config.ok_or(Error::BufferTooShort(BufferTooShort {
-            need: 0,
-            have: 0,
-            what: "wvtt missing required vttC child",
-        }))?;
+        let config = config.ok_or(Error::BufferTooShort(BufferTooShort::new(
+            0,
+            0,
+            "wvtt missing required vttC child",
+        )))?;
 
         Ok(Self {
             reserved,
@@ -1113,11 +1109,11 @@ impl ClosedCaptionSampleEntry {
         reserved.copy_from_slice(
             bytes
                 .get(BOX_HEADER_MIN_SIZE..BOX_HEADER_MIN_SIZE + SAMPLE_ENTRY_RESERVED_LEN)
-                .ok_or(Error::BufferTooShort(BufferTooShort {
-                    need: BOX_HEADER_MIN_SIZE + SAMPLE_ENTRY_RESERVED_LEN,
-                    have: bytes.len(),
-                    what: "c608 reserved",
-                }))?,
+                .ok_or(Error::BufferTooShort(BufferTooShort::new(
+                    BOX_HEADER_MIN_SIZE + SAMPLE_ENTRY_RESERVED_LEN,
+                    bytes.len(),
+                    "c608 reserved",
+                )))?,
         );
         let data_reference_index =
             Reader::at(bytes, BOX_HEADER_MIN_SIZE + DATA_REFERENCE_INDEX_OFFSET)

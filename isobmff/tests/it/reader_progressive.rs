@@ -4,9 +4,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use broadcast_core::range::ByteRange;
 use isobmff::sample_table::{SampleRef, TrackCursor};
 use isobmff::segments::FileTypeBox;
-use isobmff::{ByteRange, Limits, Reader, ReaderConfig, SampleOrder, Source, Step, TrackInfo};
+use isobmff::{Limits, Reader, ReaderConfig, SampleOrder, Source, Step, TrackInfo};
 
 /// Progressive fixtures the walk must exercise: enough that a checkout with
 /// no usable files fails rather than passing vacuously.
@@ -30,10 +31,10 @@ fn drive(bytes: &[u8], config: ReaderConfig) -> isobmff::Result<Outcome> {
         match reader.step()? {
             Step::Need(range) => {
                 outcome.requests.push(range);
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 let slice = bytes.get(start..end).unwrap_or(&[]);
-                reader.supply(range.offset, slice)?;
+                reader.supply(range.offset(), slice)?;
             }
             Step::Tracks(tracks) => outcome.tracks = tracks.to_vec(),
             Step::Metadata(_) => {}
@@ -115,10 +116,11 @@ fn file_order_matches_the_lazy_cursor_per_track() {
         loop {
             match reader.step().expect("reader step") {
                 Step::Need(range) => {
-                    let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                    let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                    let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                    let end =
+                        usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                     reader
-                        .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                        .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                         .expect("supply");
                 }
                 Step::Tracks(_) => {
@@ -295,10 +297,10 @@ fn moov_first_never_requests_a_backward_range() {
         let mut previous = 0u64;
         for range in &outcome.requests {
             assert!(
-                range.offset >= previous,
+                range.offset() >= previous,
                 "{key}: backward request {range:?} after {previous}"
             );
-            previous = range.offset;
+            previous = range.offset();
         }
     }
     assert!(
@@ -385,8 +387,8 @@ fn identity_matrix() -> [i32; 9] {
 
 fn tiny_mp4() -> Vec<u8> {
     use broadcast_core::Serialize;
+    use broadcast_core::ids::TrackId;
     use broadcast_core::timescale::Timescale;
-    use isobmff::TrackId;
     use isobmff::box_support::OpaqueBox;
     use isobmff::init_segment::{
         ChunkOffsetBox, HandlerBox, MediaBox, MediaHeaderBox, MediaInformationBox, MovieBox,
@@ -572,10 +574,10 @@ fn seek_lands_on_the_sync_sample_at_or_before_the_time() {
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).expect("offset");
-                let end = usize::try_from(range.end()).expect("end");
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end")).expect("end");
                 reader
-                    .supply(range.offset, &bytes[start..end])
+                    .supply(range.offset(), &bytes[start..end])
                     .expect("supply");
             }
             Step::Tracks(tracks) => track = tracks.first().map(|info| info.track_id),
@@ -607,12 +609,12 @@ fn supply_must_match_the_outstanding_need() {
         panic!("expected a need");
     };
     let error = reader
-        .supply(range.offset + 1, &bytes[1..9])
+        .supply(range.offset() + 1, &bytes[1..9])
         .expect_err("mismatch");
     assert!(matches!(error, isobmff::Error::SupplyMismatch { .. }));
-    let too_long = vec![0u8; usize::try_from(range.len).expect("len") + 1];
+    let too_long = vec![0u8; usize::try_from(range.len()).expect("len") + 1];
     let error = reader
-        .supply(range.offset, &too_long)
+        .supply(range.offset(), &too_long)
         .expect_err("too long");
     assert!(matches!(error, isobmff::Error::SupplyMismatch { .. }));
 }
@@ -711,10 +713,10 @@ fn drive_sequence(name: &str) -> SequenceOutcome {
     loop {
         match reader.step().expect("step") {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 let slice = bytes.get(start..end).unwrap_or(&[]);
-                reader.supply(range.offset, slice).expect("supply");
+                reader.supply(range.offset(), slice).expect("supply");
             }
             Step::Tracks(found) => tracks = found.to_vec(),
             Step::Sample(sample) => samples.push(sample),
@@ -881,7 +883,10 @@ fn a_track_whose_data_is_in_another_file_is_yielded_as_external() {
         damages
             .iter()
             .filter(|damage| damage.what() == "external-data-reference")
-            .map(|damage| damage.location().track())
+            .map(|damage| damage
+                .location()
+                .track()
+                .map(broadcast_core::ids::TrackId::value))
             .collect::<Vec<_>>(),
         [Some(first_track.value())],
         "{damages:?}"

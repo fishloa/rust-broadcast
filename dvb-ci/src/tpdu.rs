@@ -155,11 +155,7 @@ impl<'a> Parse<'a> for TcObject {
             });
         }
         let t_c_id = *bytes.get(1 + hdr).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1 + hdr + 1,
-                have: bytes.len(),
-                what: "TcObject t_c_id",
-            },
+            broadcast_core::error::BufferTooShort::new(1 + hdr + 1, bytes.len(), "TcObject t_c_id"),
         ))?;
         Ok(Self {
             tag,
@@ -314,11 +310,11 @@ impl<'a> Parse<'a> for CommandTpdu<'a> {
         let end = start + len;
         if bytes.len() < end {
             return Err(Error::LengthMismatch(
-                broadcast_core::error::LengthMismatch {
-                    what: "C_TPDU",
-                    declared: len,
-                    actual: bytes.len().saturating_sub(start),
-                },
+                broadcast_core::error::LengthMismatch::new(
+                    "C_TPDU",
+                    len,
+                    bytes.len().saturating_sub(start),
+                ),
             ));
         }
         Ok(Self {
@@ -471,11 +467,7 @@ fn parse_fixed<'a>(
 ) -> Result<(LengthForm, &'a [u8])> {
     if bytes.is_empty() {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: 1,
-                have: 0,
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(1, 0, what),
         ));
     }
     if bytes[0] != expected {
@@ -496,11 +488,7 @@ fn parse_fixed<'a>(
     let end = start + body_len;
     if bytes.len() < end {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: end,
-                have: bytes.len(),
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(end, bytes.len(), what),
         ));
     }
     Ok((form, &bytes[start..end]))

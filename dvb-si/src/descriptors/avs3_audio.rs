@@ -276,11 +276,11 @@ struct Cursor<'a> {
 impl Cursor<'_> {
     fn u8(&mut self) -> Result<u8> {
         let b = *self.body.get(self.pos).ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: self.pos + 1,
-                have: self.body.len(),
-                what: "Avs3AudioDescriptor",
-            },
+            broadcast_core::error::BufferTooShort::new(
+                self.pos + 1,
+                self.body.len(),
+                "Avs3AudioDescriptor",
+            ),
         ))?;
         self.pos += 1;
         Ok(b)

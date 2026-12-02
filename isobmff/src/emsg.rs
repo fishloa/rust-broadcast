@@ -268,10 +268,7 @@ impl<'a> EmsgBox<'a> {
         let flags = Reader::at(item.body, VERSION_LEN).u24("u24 field")?;
 
         let version = EmsgVersion::from_u8(version).ok_or(Error::UnsupportedVersion(
-            broadcast_core::error::UnsupportedVersion {
-                what: "emsg",
-                found: u32::from(version),
-            },
+            broadcast_core::error::UnsupportedVersion::new("emsg", u32::from(version)),
         ))?;
 
         // The box body region is [FULLBOX_HEADER_LEN, size).

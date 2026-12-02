@@ -316,18 +316,22 @@ impl Serialize for MpeDatagramSection<'_> {
         // 2-bit scrambling fields must fit; reject over-range values rather
         // than silently truncating (mirrors cit/sdt guarding derived fields).
         if self.payload_scrambling_control > SCRAMBLING_CONTROL_MASK {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "payload_scrambling_control",
-                value: u64::from(self.payload_scrambling_control),
-                max: u64::from(SCRAMBLING_CONTROL_MASK),
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "payload_scrambling_control",
+                    u64::from(self.payload_scrambling_control),
+                    u64::from(SCRAMBLING_CONTROL_MASK),
+                ),
+            ));
         }
         if self.address_scrambling_control > SCRAMBLING_CONTROL_MASK {
-            return Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "address_scrambling_control",
-                value: u64::from(self.address_scrambling_control),
-                max: u64::from(SCRAMBLING_CONTROL_MASK),
-            }));
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "address_scrambling_control",
+                    u64::from(self.address_scrambling_control),
+                    u64::from(SCRAMBLING_CONTROL_MASK),
+                ),
+            ));
         }
 
         buf[0] = TABLE_ID;
@@ -470,11 +474,11 @@ mod tests {
         let err = MpeDatagramSection::parse(&[TABLE_ID, 0x00]).unwrap_err();
         assert_eq!(
             err,
-            Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                need: MIN_SECTION_LEN,
-                have: 2,
-                what: "MpeDatagramSection"
-            })
+            Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                MIN_SECTION_LEN,
+                2,
+                "MpeDatagramSection"
+            ))
         );
     }
 
@@ -584,11 +588,11 @@ mod tests {
         let mut buf = vec![0u8; sec.serialized_len()];
         assert_eq!(
             sec.serialize_into(&mut buf).unwrap_err(),
-            Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                field: "payload_scrambling_control",
-                value: 4,
-                max: 3,
-            })
+            Error::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                "payload_scrambling_control",
+                4,
+                3
+            ))
         );
     }
 

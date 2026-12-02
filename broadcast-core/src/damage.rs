@@ -21,6 +21,12 @@
 //! - [`DamagePolicy::admit`] — the one helper a reader calls on a report: it
 //!   hands the report back to publish, or the typed error to stop with.
 //!
+//! A [`Damage`] is content the reader left out or altered and continued past;
+//! an `Err` is a failure after which the reader cannot continue, or a caller
+//! limit reached (a [`LimitExceeded`](crate::error::LimitExceeded) is always
+//! an error, never a report). Strict mode is [`DamagePolicy::fail_on`], which
+//! turns the report into a [`DamageError`] carrying the same report.
+//!
 //! A reader's existing output channel gains one variant carrying a [`Damage`]
 //! (`DemuxEvent::Damage`, `SessionEvent::Damage`, `Event::Damage`); it is
 //! never a callback stored in the reader, so a reader stays sans-IO.
@@ -29,60 +35,10 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::error::WireError;
+use crate::ids::TrackId;
+use crate::range::ByteRange;
 use crate::timescale::Timescale;
 use crate::wire::FOURCC_LEN;
-
-/// A byte range in the input, as far as the reader knows it.
-///
-/// A zero-length range marks a loss whose bytes are not in the input at all —
-/// packets dropped upstream, for example: [`start`](Self::start) is then the
-/// offset at which the loss begins. A range with a length covers bytes the
-/// reader held and discarded, or still holds
-/// ([`Damage::recoverable_bytes`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct ByteRange {
-    start: u64,
-    len: u64,
-}
-
-impl ByteRange {
-    /// A range starting at `start` and covering `len` bytes.
-    #[must_use]
-    pub const fn new(start: u64, len: u64) -> Self {
-        Self { start, len }
-    }
-
-    /// Offset of the first byte, from the start of the input.
-    #[must_use]
-    pub const fn start(self) -> u64 {
-        self.start
-    }
-
-    /// Number of bytes covered.
-    #[must_use]
-    pub const fn len(self) -> u64 {
-        self.len
-    }
-
-    /// Whether the range covers no bytes (a point of loss).
-    #[must_use]
-    pub const fn is_empty(self) -> bool {
-        self.len == 0
-    }
-
-    /// Offset one past the last byte covered.
-    #[must_use]
-    pub const fn end(self) -> u64 {
-        self.start.saturating_add(self.len)
-    }
-}
-
-impl core::fmt::Display for ByteRange {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "bytes {}..{}", self.start, self.end())
-    }
-}
 
 /// A media time range in a stated time base.
 ///
@@ -149,7 +105,7 @@ impl core::fmt::Display for MediaTimeRange {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct DamageLocation {
     byte_range: Option<ByteRange>,
-    track: Option<u32>,
+    track: Option<TrackId>,
     media_time: Option<MediaTimeRange>,
     ordinal: Option<u64>,
 }
@@ -174,7 +130,7 @@ impl DamageLocation {
 
     /// The track the damage belongs to, when it belongs to one.
     #[must_use]
-    pub const fn track(&self) -> Option<u32> {
+    pub const fn track(&self) -> Option<TrackId> {
         self.track
     }
 
@@ -200,7 +156,7 @@ impl DamageLocation {
 
     /// Record the owning track.
     #[must_use]
-    pub const fn with_track(mut self, track: u32) -> Self {
+    pub const fn with_track(mut self, track: TrackId) -> Self {
         self.track = Some(track);
         self
     }
@@ -229,6 +185,7 @@ impl DamageLocation {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum DamageKind {
     /// Metadata was skipped: the reader left it out of its output.
     MetadataSkipped,
@@ -280,6 +237,7 @@ crate::impl_spec_display!(DamageKind);
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Severity {
     /// Nothing a viewer would notice (an uninterpreted tag, a repaired
     /// timestamp, a skipped reserved field).
@@ -310,10 +268,10 @@ crate::impl_spec_display!(Severity);
 /// use broadcast_core::damage::{Damage, DamageKind, Severity};
 ///
 /// let report = Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, "PES packet")
-///     .at_byte_range(broadcast_core::damage::ByteRange::new(1_234, 188))
-///     .for_track(1);
+///     .with_byte_range(broadcast_core::range::ByteRange::new(1_234, 188))
+///     .with_track(broadcast_core::ids::TrackId::new(1));
 /// assert_eq!(report.kind(), DamageKind::MediaUnitDropped);
-/// assert_eq!(report.location().byte_range().map(|r| r.start()), Some(1_234));
+/// assert_eq!(report.location().byte_range().map(|r| r.offset()), Some(1_234));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -401,21 +359,21 @@ impl Damage {
 
     /// Record where in the input the damage is.
     #[must_use]
-    pub const fn at_byte_range(mut self, range: ByteRange) -> Self {
+    pub const fn with_byte_range(mut self, range: ByteRange) -> Self {
         self.location = self.location.with_byte_range(range);
         self
     }
 
     /// Record the track the damaged content belongs to.
     #[must_use]
-    pub const fn for_track(mut self, track: u32) -> Self {
+    pub const fn with_track(mut self, track: TrackId) -> Self {
         self.location = self.location.with_track(track);
         self
     }
 
     /// Record the media time of the damaged content.
     #[must_use]
-    pub const fn at_media_time(mut self, range: MediaTimeRange) -> Self {
+    pub const fn with_media_time(mut self, range: MediaTimeRange) -> Self {
         self.location = self.location.with_media_time(range);
         self
     }
@@ -472,6 +430,7 @@ impl core::fmt::Display for Damage {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum Disposition {
     /// Continue, and publish the report.
     #[default]
@@ -503,7 +462,7 @@ crate::impl_spec_display!(Disposition);
 /// ```
 /// use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Severity};
 ///
-/// let policy = DamagePolicy::new().fail_on(Severity::Degraded);
+/// let policy = DamagePolicy::default().fail_on(Severity::Degraded);
 /// let report = Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, "PES packet");
 /// assert!(policy.admit(report).is_err());
 /// let quiet = Damage::new(DamageKind::MetadataSkipped, Severity::Informational, "tag");
@@ -529,15 +488,9 @@ impl Default for DamagePolicy {
 }
 
 impl DamagePolicy {
-    /// Every severity reports, fails on nothing (the default).
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// Set what every report of `severity` means.
     #[must_use]
-    pub fn set_severity(mut self, severity: Severity, disposition: Disposition) -> Self {
+    pub fn with_severity(mut self, severity: Severity, disposition: Disposition) -> Self {
         match severity {
             Severity::Informational => self.informational = disposition,
             Severity::Degraded => self.degraded = disposition,
@@ -548,12 +501,12 @@ impl DamagePolicy {
     /// Fail on every report of `severity`.
     #[must_use]
     pub fn fail_on(self, severity: Severity) -> Self {
-        self.set_severity(severity, Disposition::Fail)
+        self.with_severity(severity, Disposition::Fail)
     }
 
     /// Override what a report of `kind` means, whatever its severity.
     #[must_use]
-    pub fn set_kind(mut self, kind: DamageKind, disposition: Disposition) -> Self {
+    pub fn with_kind(mut self, kind: DamageKind, disposition: Disposition) -> Self {
         self.kinds.retain(|(k, _)| *k != kind);
         self.kinds.push((kind, disposition));
         self
@@ -639,9 +592,9 @@ mod tests {
             Severity::Degraded,
             "PES packet",
         )
-        .at_byte_range(ByteRange::new(1_880, 188))
-        .for_track(3)
-        .at_media_time(MediaTimeRange::new(crate::timescale!(90_000), 900, 1_800))
+        .with_byte_range(ByteRange::new(1_880, 188))
+        .with_track(TrackId::new(3))
+        .with_media_time(MediaTimeRange::new(crate::timescale!(90_000), 900, 1_800))
         .with_ordinal(7)
     }
 
@@ -663,7 +616,7 @@ mod tests {
         assert!(damage.cause().is_some());
         let location = damage.location();
         assert_eq!(location.byte_range(), Some(ByteRange::new(1_880, 188)));
-        assert_eq!(location.track(), Some(3));
+        assert_eq!(location.track(), Some(TrackId::new(3)));
         assert_eq!(location.ordinal(), Some(7));
         let time = location.media_time().expect("media time");
         assert_eq!(time.timescale().get(), 90_000);
@@ -687,14 +640,14 @@ mod tests {
     fn a_zero_length_range_marks_absent_bytes() {
         let range = ByteRange::new(752, 0);
         assert!(range.is_empty());
-        assert_eq!(range.start(), 752);
-        assert_eq!(range.end(), 752);
-        assert_eq!(ByteRange::new(2, 3).end(), 5);
+        assert_eq!(range.offset(), 752);
+        assert_eq!(range.end(), Some(752));
+        assert_eq!(ByteRange::new(2, 3).end(), Some(5));
     }
 
     #[test]
     fn the_default_policy_reports_everything() {
-        let policy = DamagePolicy::new();
+        let policy = DamagePolicy::default();
         for severity in [Severity::Informational, Severity::Degraded] {
             let damage = Damage::new(DamageKind::MediaUnitDropped, severity, "unit");
             assert_eq!(policy.decision(&damage), Disposition::Report);
@@ -704,7 +657,7 @@ mod tests {
 
     #[test]
     fn failing_on_a_severity_stops_with_the_same_report() {
-        let policy = DamagePolicy::new().fail_on(Severity::Degraded);
+        let policy = DamagePolicy::default().fail_on(Severity::Degraded);
         let damage = dropped();
         let error = policy.admit(damage.clone()).expect_err("degraded fails");
         assert_eq!(error.damage(), &damage);
@@ -713,14 +666,15 @@ mod tests {
 
     #[test]
     fn a_kind_override_beats_the_severity_setting() {
-        let policy = DamagePolicy::new()
+        let policy = DamagePolicy::default()
             .fail_on(Severity::Degraded)
-            .set_kind(DamageKind::MediaUnitDropped, Disposition::Report);
+            .with_kind(DamageKind::MediaUnitDropped, Disposition::Report);
         let damage = dropped();
         assert_eq!(policy.decision(&damage), Disposition::Report);
         assert!(policy.admit(damage).is_ok());
 
-        let reverse = DamagePolicy::new().set_kind(DamageKind::MetadataSkipped, Disposition::Fail);
+        let reverse =
+            DamagePolicy::default().with_kind(DamageKind::MetadataSkipped, Disposition::Fail);
         let quiet = Damage::new(DamageKind::MetadataSkipped, Severity::Informational, "tag");
         assert!(reverse.admit(quiet).is_err());
     }
@@ -810,7 +764,7 @@ mod tests {
 
     #[test]
     fn damage_and_policy_are_cloneable_plain_data() {
-        let policy = DamagePolicy::new().fail_on(Severity::Degraded);
+        let policy = DamagePolicy::default().fail_on(Severity::Degraded);
         assert_eq!(policy.clone(), policy);
         let damage = dropped();
         assert_eq!(damage.clone(), damage);

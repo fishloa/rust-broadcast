@@ -240,7 +240,6 @@ pub mod threegpp2;
 pub mod timed_text;
 pub mod timing;
 pub mod track_desc;
-pub mod track_id;
 pub mod track_reference;
 pub mod transform;
 pub mod truehd;
@@ -371,7 +370,7 @@ pub use plan::{
 };
 pub use reader::FragmentInfo;
 pub use reader::{
-    ByteRange, Mode, Reader, ReaderConfig, SampleEntryInfo, SampleOrder, Source, Step, TrackInfo,
+    Mode, Reader, ReaderConfig, SampleEntryInfo, SampleOrder, Source, Step, TrackInfo,
 };
 pub use registered::{
     Brand, HandlerType, KeyNamespace, RestrictedSchemeType, SampleGroupType, TrackGroupType,
@@ -406,7 +405,6 @@ pub use track_desc::{
     SubTrackDefinitionBox, SubTrackInformationBox, TRACK_GROUP_MSRC, TRACK_GROUP_STER, TRGR, TSEL,
     TrackGroupBox, TrackGroupTypeBox, TrackSelectionBox,
 };
-pub use track_id::TrackId;
 pub use track_reference::{AVCP_REFERENCE_TYPE, TrackReferenceBox, TrackReferenceTypeBox};
 pub use visual_ext::{
     AMVE, AmbientViewingEnvironmentBox, CCLV, ContentColourVolumeBox, FieldHandlingBox, FieldOrder,

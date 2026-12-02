@@ -109,11 +109,11 @@ impl CatSection<'_> {
             let end = pos + DESC_HEADER_LEN + length;
             if end > self.descriptors.len() {
                 return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: end - pos,
-                        have: self.descriptors.len() - pos,
-                        what: "CatSection ca_descriptors truncated descriptor",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        end - pos,
+                        self.descriptors.len() - pos,
+                        "CatSection ca_descriptors truncated descriptor",
+                    ),
                 ));
             }
             if tag == crate::descriptors::ca::TAG

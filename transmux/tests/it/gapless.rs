@@ -7,7 +7,7 @@
 //! negative `pts` under `-ignore_editlist 1`.
 
 #[cfg(feature = "codec")]
-use transmux::TrackId;
+use broadcast_core::ids::TrackId;
 use transmux::{DecoderPreRoll, GaplessSignal, GaplessTrim, Sample, SampleTrim, TrackSpec};
 
 fn audio_spec(specs: &[TrackSpec]) -> &TrackSpec {
@@ -236,7 +236,7 @@ fn a_disagreeing_codec_pre_skip_is_reported_and_the_edit_list_wins() {
     assert_eq!(
         media.gapless_conflicts,
         vec![(
-            transmux::TrackId::new(1),
+            broadcast_core::ids::TrackId::new(1),
             GaplessSignal::EditList,
             GaplessSignal::CodecPreSkip,
         )],
@@ -251,13 +251,14 @@ fn a_disagreeing_codec_pre_skip_is_reported_and_the_edit_list_wins() {
 #[test]
 fn an_mp4_mp3_track_takes_its_padding_from_the_lame_tag() {
     use broadcast_bitstream::{MpegAudioFrameHeader, MpegAudioLayer};
+    use broadcast_core::ids::TrackId;
     use broadcast_core::timescale::Timescale;
     use core::num::NonZeroU32;
     use isobmff::mp4esds::{
         DecoderConfigDescriptor, ESDescriptor, EsdsBox, OTI_MPEG1_AUDIO, SLConfigDescriptor,
     };
     use test_harness::collect::{Collected, CollectedTrack};
-    use transmux::{CodecConfig, TrackId};
+    use transmux::CodecConfig;
 
     let bytes = test_fixtures::read("audio/audio.mp3");
     let (start, header) = (0..bytes.len())

@@ -50,10 +50,10 @@ fn drive(
         let mut seek_track = None;
         match reader.step() {
             Ok(Step::Need(range)) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 if reader
-                    .supply(range.offset, data.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), data.get(start..end).unwrap_or(&[]))
                     .is_err()
                 {
                     break;

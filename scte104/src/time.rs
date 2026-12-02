@@ -281,11 +281,13 @@ impl<'a> Parse<'a> for Timestamp {
                     gpi_edge: bytes[GPI_EDGE_OFFSET],
                 }))
             }
-            other => Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "timestamp time_type",
-                value: u64::from(other),
-                reason: "unknown time_type value",
-            })),
+            other => Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "timestamp time_type",
+                    u64::from(other),
+                    "unknown time_type value",
+                ),
+            )),
         }
     }
 }
@@ -349,11 +351,13 @@ mod tests {
     fn unknown_time_type_is_rejected_with_its_value() {
         assert_eq!(
             Timestamp::parse(&[0x09, 0, 0, 0, 0, 0, 0]),
-            Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "timestamp time_type",
-                value: 9,
-                reason: "unknown time_type value",
-            }))
+            Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "timestamp time_type",
+                    9,
+                    "unknown time_type value"
+                )
+            ))
         );
     }
 

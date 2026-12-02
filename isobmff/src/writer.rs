@@ -26,11 +26,11 @@ use crate::init_segment::{
 use crate::limits::Limits;
 use crate::segments::FileTypeBox;
 use crate::timing::TimeToSampleBox;
-use crate::track_id::TrackId;
 use alloc::vec;
 use alloc::vec::Vec;
 use broadcast_core::Serialize;
 use broadcast_core::cenc::CencScheme;
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 
 pub mod fragmented;
@@ -353,6 +353,18 @@ impl Writer {
     }
 }
 
+/// `mvhd.next_track_ID` for `tracks`: one past the largest id, saturating at
+/// all ones, the value that tells a later writer to search for an unused id
+/// (ISO/IEC 14496-12:2026 §8.2.2.3).
+pub(crate) fn next_track_id(tracks: impl Iterator<Item = TrackId>) -> TrackId {
+    TrackId::new(
+        tracks
+            .map(TrackId::value)
+            .max()
+            .map_or(1, |largest| largest.saturating_add(1)),
+    )
+}
+
 /// Build a fragmented initialization segment (`ftyp` + `moov`) for `tracks`.
 ///
 /// The `moov` carries one empty `stbl` per track (`stsd` plus empty
@@ -370,11 +382,7 @@ pub(crate) fn build_init_segment(
         compatible_brands: file_type.compatible_brands.clone(),
     };
 
-    let next_track_id = tracks
-        .iter()
-        .map(|t| t.track_id)
-        .max()
-        .map_or(TrackId::new(1), TrackId::next);
+    let next_track_id = next_track_id(tracks.iter().map(|t| t.track_id));
     let mvhd = match shell {
         Some(shell) => shell.mvhd.clone(),
         None => MovieHeaderBox {
@@ -434,6 +442,11 @@ pub(crate) fn build_init_segment(
     }
     if let Some(shell) = shell {
         for box_ in shell.top_level_at(crate::plan::BoxPosition::AfterFtyp) {
+            out.extend_from_slice(&box_.try_to_bytes()?);
+        }
+    }
+    if let Some(shell) = shell {
+        for box_ in shell.top_level_at(crate::plan::BoxPosition::BeforeMoov) {
             out.extend_from_slice(&box_.try_to_bytes()?);
         }
     }

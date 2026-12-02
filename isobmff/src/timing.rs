@@ -21,9 +21,9 @@ use crate::box_types::{
     BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_MASK,
 };
 use crate::error::{Error, Result};
-use crate::track_id::TrackId;
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue, UnsupportedVersion};
+use broadcast_core::ids::TrackId;
 use broadcast_core::len::{need_in, need_out};
 use broadcast_core::timescale::Timescale;
 
@@ -148,11 +148,11 @@ impl<'a> Parse<'a> for TimeToSampleBox {
         )?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("stts box")?;
         if ty != STTS_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected stts",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected stts",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }
@@ -262,11 +262,11 @@ impl<'a> Parse<'a> for CompositionOffsetBox {
         )?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("ctts box")?;
         if ty != CTTS_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected ctts",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected ctts",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }
@@ -333,11 +333,11 @@ impl CompositionToDecodeBox {
             (core::mem::size_of::<u64>(), "cslg v1 field")
         };
         if payload.len() < fld_size * CSLG_FIELD_COUNT {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: FULLBOX_EXTRA_SIZE + fld_size * CSLG_FIELD_COUNT,
-                have: body.len(),
-                what: have,
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                FULLBOX_EXTRA_SIZE + fld_size * CSLG_FIELD_COUNT,
+                body.len(),
+                have,
+            )));
         }
         let mut c = 0usize;
         let read_i64 = |buf: &[u8], off: usize, sz: usize| -> Result<i64> {
@@ -378,11 +378,11 @@ impl<'a> Parse<'a> for CompositionToDecodeBox {
         )?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("cslg box")?;
         if ty != CSLG_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected cslg",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected cslg",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }
@@ -529,11 +529,11 @@ impl<'a> Parse<'a> for EditListBox {
         )?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("elst box")?;
         if ty != ELST_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected elst",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected elst",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }
@@ -574,11 +574,11 @@ impl Serialize for EditListBox {
                     // stores it as i32, so the check is range membership, not an
                     // unsigned bit-width fit.
                     let media_time = i32::try_from(entry.media_time).map_err(|_| {
-                        Error::FieldOverflow(broadcast_core::error::FieldOverflow {
-                            field: "media_time",
-                            value: entry.media_time as u64,
-                            max: i64::from(i32::MAX) as u64,
-                        })
+                        Error::FieldOverflow(broadcast_core::error::FieldOverflow::new(
+                            "media_time",
+                            entry.media_time as u64,
+                            i64::from(i32::MAX) as u64,
+                        ))
                     })?;
                     out[..core::mem::size_of::<u32>()]
                         .copy_from_slice(&segment_duration.to_be_bytes());
@@ -789,11 +789,11 @@ impl<'a> Parse<'a> for SegmentIndexBox {
         )?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("sidx box")?;
         if ty != SIDX_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected sidx",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected sidx",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }
@@ -1011,10 +1011,10 @@ impl TrackFragmentRandomAccessBox {
         )?;
         let version = body[0];
         if version > 1 {
-            return Err(Error::UnsupportedVersion(UnsupportedVersion {
-                what: "tfra",
-                found: u32::from(version),
-            }));
+            return Err(Error::UnsupportedVersion(UnsupportedVersion::new(
+                "tfra",
+                u32::from(version),
+            )));
         }
         let flags = Reader::at(body, 0).u32("tfra body")? & FULLBOX_FLAGS_MASK;
         let mut r = Reader::at(body, FULLBOX_EXTRA_SIZE);
@@ -1095,11 +1095,11 @@ impl<'a> Parse<'a> for TrackFragmentRandomAccessBox {
         need_in(bytes, BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE, "tfra box")?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("tfra box")?;
         if ty != TFRA_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected tfra",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected tfra",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }
@@ -1239,11 +1239,11 @@ impl<'a> Parse<'a> for MovieFragmentRandomAccessOffsetBox {
         need_in(bytes, BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE, "mfro box")?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("mfro box")?;
         if ty != MFRO_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected mfro",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected mfro",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }
@@ -1326,11 +1326,11 @@ impl<'a> Parse<'a> for MovieFragmentRandomAccessBox {
         need_in(bytes, BOX_HEADER_MIN_SIZE, "mfra box")?;
         let ty = Reader::at(bytes, BOX_TYPE_OFFSET).u32("mfra box")?;
         if ty != MFRA_TYPE {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "box_type",
-                value: ty as u64,
-                reason: "expected mfra",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "box_type",
+                ty as u64,
+                "expected mfra",
+            )));
         }
         Self::parse_body(crate::box_types::parse_box(bytes)?.0.body)
     }

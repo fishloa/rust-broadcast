@@ -124,11 +124,11 @@ pub(super) fn parse<'a>(bytes: &'a [u8], labels: &Labels) -> Result<Parsed<'a>> 
     let ts_loop_start = desc_end;
     if body_end - ts_loop_start < LOOP_LENGTH_FIELD_LEN {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: body_end - ts_loop_start + LOOP_LENGTH_FIELD_LEN,
-                have: body_end - ts_loop_start,
-                what: labels.loop_header,
-            },
+            broadcast_core::error::BufferTooShort::new(
+                body_end - ts_loop_start + LOOP_LENGTH_FIELD_LEN,
+                body_end - ts_loop_start,
+                labels.loop_header,
+            ),
         ));
     }
     let ts_loop_length = super::desc_loop_len_of(bytes[ts_loop_start], bytes[ts_loop_start + 1]);
@@ -146,11 +146,11 @@ pub(super) fn parse<'a>(bytes: &'a [u8], labels: &Labels) -> Result<Parsed<'a>> 
     while pos < loop_end {
         if pos + TS_HEADER_LEN > loop_end {
             return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort {
-                    need: pos + TS_HEADER_LEN,
-                    have: loop_end,
-                    what: labels.entry,
-                },
+                broadcast_core::error::BufferTooShort::new(
+                    pos + TS_HEADER_LEN,
+                    loop_end,
+                    labels.entry,
+                ),
             ));
         }
         let hdr = &bytes[pos..pos + TS_HEADER_LEN];

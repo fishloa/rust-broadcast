@@ -200,19 +200,19 @@ impl<'a> Parse<'a> for RangeNack {
 
         let total_len = hdr.total_len();
         if bytes.len() < total_len {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: total_len,
-                have: bytes.len(),
-                what: "Range NACK",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                total_len,
+                bytes.len(),
+                "Range NACK",
+            )));
         }
 
         if total_len < RANGE_NACK_MIN_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: RANGE_NACK_MIN_LEN,
-                have: total_len,
-                what: "Range NACK",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                RANGE_NACK_MIN_LEN,
+                total_len,
+                "Range NACK",
+            )));
         }
 
         // SSRC of media source.
@@ -226,11 +226,11 @@ impl<'a> Parse<'a> for RangeNack {
 
         let end = unpadded_end(bytes, hdr.padding, total_len)?;
         if end < RANGE_NACK_MIN_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort {
-                need: RANGE_NACK_MIN_LEN,
-                have: end,
-                what: "Range NACK",
-            }));
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                RANGE_NACK_MIN_LEN,
+                end,
+                "Range NACK",
+            )));
         }
         let data_bytes = end - RANGE_NACK_MIN_LEN;
         let range_count = data_bytes / RANGE_ENTRY_LEN;

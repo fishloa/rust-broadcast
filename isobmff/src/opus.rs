@@ -105,11 +105,11 @@ impl OpusSpecificBox {
     pub fn from_opus_head(head: &[u8]) -> Result<Self> {
         need_in(head, OPUS_HEAD_FIXED_LEN, "OpusHead")?;
         if &head[..OPUS_HEAD_MAGIC.len()] != OPUS_HEAD_MAGIC {
-            return Err(Error::InvalidValue(InvalidValue {
-                field: "OpusHead magic",
-                value: Reader::at(head, 0).u64("OpusHead")?,
-                reason: "identification header does not start with the \"OpusHead\" signature",
-            }));
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "OpusHead magic",
+                Reader::at(head, 0).u64("OpusHead")?,
+                "identification header does not start with the \"OpusHead\" signature",
+            )));
         }
         let fields = &head[OPUS_HEAD_MAGIC.len()..];
         let output_channel_count = fields[1];

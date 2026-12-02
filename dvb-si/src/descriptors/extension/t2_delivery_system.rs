@@ -416,11 +416,11 @@ impl<'a> Parse<'a> for T2DeliverySystem {
             sel[1..]
                 .split_first_chunk::<{ T2_SYSTEM_ID_LEN }>()
                 .ok_or(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort {
-                        need: T2_FIXED_PREFIX_LEN,
-                        have: sel.len(),
-                        what: "T2_delivery_system body",
-                    },
+                    broadcast_core::error::BufferTooShort::new(
+                        T2_FIXED_PREFIX_LEN,
+                        sel.len(),
+                        "T2_delivery_system body",
+                    ),
                 ))?;
         let t2_system_id = u16::from_be_bytes(*t2_id_bytes);
         let mut pos = T2_FIXED_PREFIX_LEN;
@@ -466,22 +466,22 @@ impl<'a> Parse<'a> for T2DeliverySystem {
                     .get(pos..)
                     .and_then(|s| s.split_first_chunk::<{ CELL_ID_LEN }>())
                     .ok_or(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + CELL_ID_LEN,
-                            have: sel.len(),
-                            what: "T2_delivery_system body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + CELL_ID_LEN,
+                            sel.len(),
+                            "T2_delivery_system body",
+                        ),
                     ))?;
                 let cell_id = u16::from_be_bytes(*cell_id_bytes);
                 pos += CELL_ID_LEN;
                 let centre_frequencies = if tfs {
                     if pos >= sel.len() {
                         return Err(Error::BufferTooShort(
-                            broadcast_core::error::BufferTooShort {
-                                need: pos + 1,
-                                have: sel.len(),
-                                what: "T2_delivery_system body",
-                            },
+                            broadcast_core::error::BufferTooShort::new(
+                                pos + 1,
+                                sel.len(),
+                                "T2_delivery_system body",
+                            ),
                         ));
                     }
                     let freq_loop_len = sel[pos] as usize;
@@ -499,11 +499,11 @@ impl<'a> Parse<'a> for T2DeliverySystem {
                             .get(pos..)
                             .and_then(|s| s.split_first_chunk::<{ CENTRE_FREQUENCY_LEN }>())
                             .ok_or(Error::BufferTooShort(
-                                broadcast_core::error::BufferTooShort {
-                                    need: pos + CENTRE_FREQUENCY_LEN,
-                                    have: sel.len(),
-                                    what: "T2_delivery_system body",
-                                },
+                                broadcast_core::error::BufferTooShort::new(
+                                    pos + CENTRE_FREQUENCY_LEN,
+                                    sel.len(),
+                                    "T2_delivery_system body",
+                                ),
                             ))?;
                         freqs.push(u32::from_be_bytes(*fb));
                         pos += CENTRE_FREQUENCY_LEN;
@@ -515,11 +515,11 @@ impl<'a> Parse<'a> for T2DeliverySystem {
                         .get(pos..)
                         .and_then(|s| s.split_first_chunk::<{ CENTRE_FREQUENCY_LEN }>())
                         .ok_or(Error::BufferTooShort(
-                            broadcast_core::error::BufferTooShort {
-                                need: pos + CENTRE_FREQUENCY_LEN,
-                                have: sel.len(),
-                                what: "T2_delivery_system body",
-                            },
+                            broadcast_core::error::BufferTooShort::new(
+                                pos + CENTRE_FREQUENCY_LEN,
+                                sel.len(),
+                                "T2_delivery_system body",
+                            ),
                         ))?;
                     let freq = u32::from_be_bytes(*freq_bytes);
                     pos += CENTRE_FREQUENCY_LEN;
@@ -527,11 +527,11 @@ impl<'a> Parse<'a> for T2DeliverySystem {
                 };
                 if pos >= sel.len() {
                     return Err(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: pos + 1,
-                            have: sel.len(),
-                            what: "T2_delivery_system body",
-                        },
+                        broadcast_core::error::BufferTooShort::new(
+                            pos + 1,
+                            sel.len(),
+                            "T2_delivery_system body",
+                        ),
                     ));
                 }
                 let subcell_loop_len = sel[pos] as usize;
@@ -549,11 +549,11 @@ impl<'a> Parse<'a> for T2DeliverySystem {
                         .get(pos + SUBCELL_TRANSPOSER_OFFSET..)
                         .and_then(|s| s.split_first_chunk::<{ CENTRE_FREQUENCY_LEN }>())
                         .ok_or(Error::BufferTooShort(
-                            broadcast_core::error::BufferTooShort {
-                                need: pos + SUBCELL_LEN,
-                                have: sel.len(),
-                                what: "T2_delivery_system body",
-                            },
+                            broadcast_core::error::BufferTooShort::new(
+                                pos + SUBCELL_LEN,
+                                sel.len(),
+                                "T2_delivery_system body",
+                            ),
                         ))?;
                     subcells.push(T2Subcell {
                         cell_id_extension: sel[pos],

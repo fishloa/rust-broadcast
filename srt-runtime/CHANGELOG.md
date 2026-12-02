@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `link::PACING_BURST_CAP` is replaced by `arq::SenderBounds::pacing_burst_packets`, `TsbpdScheduler::new` takes `max_pending_skips` (the link passes `ReceiverBounds::max_pending_skips`), and `io::IoConfig::new` takes `send_channel_capacity` (was the private `SEND_CHANNEL_CAPACITY`, 1024). `FileCc` holds its `MAX_BW` as a `livecc::MaxBwConfig` (#4583).
 
 - `Link::install_key` and `Link::pend_km_for_test` are no longer public (test-only hooks, now private).

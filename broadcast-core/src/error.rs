@@ -24,9 +24,18 @@
 //! # Shape
 //!
 //! Every kind is `Debug + Clone + Copy + PartialEq + Eq`, holds only plain
-//! data and implements `core::error::Error`, so it works in `no_std`. None is
-//! `#[non_exhaustive]`: the fields are public so a parser constructs the value
-//! with a struct literal, and a future field is a deliberate breaking change.
+//! data and `&'static str` labels, and implements `core::error::Error`, so it
+//! works in `no_std` and never allocates. Both are promises of the contract: a
+//! dynamic name (a four-CC, a URL) belongs in a crate's own variant, not in a
+//! shared kind. Every kind is `#[non_exhaustive]` with public fields: a caller
+//! reads the fields and matches with `..`, and builds a value with its
+//! `const fn new`, whose parameters are the fields in declaration order. A
+//! field can then be added later without a breaking change.
+//!
+//! The `Display` text of each kind is diagnostic and outside semver; a caller
+//! decides on the kind and its fields, never on the message. Under the
+//! `serde` feature each kind serialises as its fields, and [`WireError`] as
+//! those fields plus a `"kind"` tag in `snake_case`.
 //!
 //! Kinds whose meaning differs per crate (unknown tag, invalid length, UTF-8,
 //! unexpected table id) are deliberately absent.
@@ -36,7 +45,9 @@
 //! crate may wrap instead of one variant per kind.
 
 /// An input buffer held fewer bytes than the structure being parsed needs.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct BufferTooShort {
     /// Bytes required to proceed.
     pub need: usize,
@@ -46,8 +57,18 @@ pub struct BufferTooShort {
     pub what: &'static str,
 }
 
+impl BufferTooShort {
+    /// Build the error from its fields, in declaration order.
+    #[must_use]
+    pub const fn new(need: usize, have: usize, what: &'static str) -> Self {
+        Self { need, have, what }
+    }
+}
+
 /// An output buffer was smaller than the serialized form requires.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct OutputBufferTooSmall {
     /// Required size.
     pub need: usize,
@@ -57,8 +78,18 @@ pub struct OutputBufferTooSmall {
     pub what: &'static str,
 }
 
+impl OutputBufferTooSmall {
+    /// Build the error from its fields, in declaration order.
+    #[must_use]
+    pub const fn new(need: usize, have: usize, what: &'static str) -> Self {
+        Self { need, have, what }
+    }
+}
+
 /// A value did not fit the wire field it is written to.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct FieldOverflow {
     /// Spec name of the field, e.g. "section_length".
     pub field: &'static str,
@@ -68,8 +99,18 @@ pub struct FieldOverflow {
     pub max: u64,
 }
 
+impl FieldOverflow {
+    /// Build the error from its fields, in declaration order.
+    #[must_use]
+    pub const fn new(field: &'static str, value: u64, max: u64) -> Self {
+        Self { field, value, max }
+    }
+}
+
 /// A CRC-32 carried on the wire disagrees with the one computed over the data.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct CrcMismatch {
     /// The structure the CRC protects, e.g. "PSM", "SNDU", "section".
     pub what: &'static str,
@@ -79,11 +120,25 @@ pub struct CrcMismatch {
     pub expected: u32,
 }
 
+impl CrcMismatch {
+    /// Build the error from its fields, in declaration order.
+    #[must_use]
+    pub const fn new(what: &'static str, computed: u32, expected: u32) -> Self {
+        Self {
+            what,
+            computed,
+            expected,
+        }
+    }
+}
+
 /// A fixed marker (TS sync byte, burst sync word, start code) did not match.
 ///
 /// `expected` and `found` are widened to `u32` so one kind covers an 8-bit
 /// sync byte, a 16-bit sync word and a 24/32-bit start code.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct InvalidSync {
     /// The marker's name, e.g. "TS sync byte", "Pa sync word".
     pub what: &'static str,
@@ -93,9 +148,23 @@ pub struct InvalidSync {
     pub found: u32,
 }
 
+impl InvalidSync {
+    /// Build the error from its fields, in declaration order.
+    #[must_use]
+    pub const fn new(what: &'static str, expected: u32, found: u32) -> Self {
+        Self {
+            what,
+            expected,
+            found,
+        }
+    }
+}
+
 /// A reserved field did not hold the value the spec requires (all ones, or
 /// zero).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ReservedBits {
     /// Spec name of the reserved field.
     pub field: &'static str,
@@ -105,8 +174,22 @@ pub struct ReservedBits {
     pub found: u64,
 }
 
+impl ReservedBits {
+    /// Build the error from its fields, in declaration order.
+    #[must_use]
+    pub const fn new(field: &'static str, expected: u64, found: u64) -> Self {
+        Self {
+            field,
+            expected,
+            found,
+        }
+    }
+}
+
 /// A field held a value the spec does not allow.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct InvalidValue {
     /// Spec name of the field.
     pub field: &'static str,
@@ -116,9 +199,23 @@ pub struct InvalidValue {
     pub reason: &'static str,
 }
 
+impl InvalidValue {
+    /// Build the error from its fields, in declaration order.
+    #[must_use]
+    pub const fn new(field: &'static str, value: u64, reason: &'static str) -> Self {
+        Self {
+            field,
+            value,
+            reason,
+        }
+    }
+}
+
 /// A field is structurally invalid and has no single offending number (a bad
 /// combination, a missing mandatory part).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct InvalidField {
     /// Spec name of the field.
     pub field: &'static str,
@@ -126,8 +223,18 @@ pub struct InvalidField {
     pub reason: &'static str,
 }
 
+impl InvalidField {
+    /// Build the error from its fields, in declaration order.
+    #[must_use]
+    pub const fn new(field: &'static str, reason: &'static str) -> Self {
+        Self { field, reason }
+    }
+}
+
 /// A format version number this crate does not support.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct UnsupportedVersion {
     /// The structure carrying the version, e.g. "RTP", "emsg".
     pub what: &'static str,
@@ -135,9 +242,19 @@ pub struct UnsupportedVersion {
     pub found: u32,
 }
 
+impl UnsupportedVersion {
+    /// Build the error from its fields, in declaration order.
+    #[must_use]
+    pub const fn new(what: &'static str, found: u32) -> Self {
+        Self { what, found }
+    }
+}
+
 /// A length field disagrees with the number of bytes actually present or
 /// computed.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct LengthMismatch {
     /// The structure whose length is checked.
     pub what: &'static str,
@@ -147,12 +264,26 @@ pub struct LengthMismatch {
     pub actual: usize,
 }
 
+impl LengthMismatch {
+    /// Build the error from its fields, in declaration order.
+    #[must_use]
+    pub const fn new(what: &'static str, declared: usize, actual: usize) -> Self {
+        Self {
+            what,
+            declared,
+            actual,
+        }
+    }
+}
+
 /// A count or size read from the input exceeded a limit the caller supplied.
 ///
 /// Checked before anything is allocated from the value (see
 /// [`check_limit`](crate::len::check_limit)); a limit hit is an error, not a
 /// [`Damage`](crate::damage::Damage) report.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct LimitExceeded {
     /// The quantity that exceeded its limit, e.g. "samples per track".
     pub what: &'static str,
@@ -162,14 +293,27 @@ pub struct LimitExceeded {
     pub value: u64,
 }
 
+impl LimitExceeded {
+    /// Build the error from its fields, in declaration order.
+    #[must_use]
+    pub const fn new(what: &'static str, limit: u64, value: u64) -> Self {
+        Self { what, limit, value }
+    }
+}
+
 /// Every shared kind as one enum.
 ///
 /// A reader whose own error carries one of these kinds passes it through
 /// here, so a caller can match on the cause without parsing text; a failure
 /// with no shared kind (a format-specific parse error) has none rather than
 /// an invented one.
-#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(tag = "kind", rename_all = "snake_case")
+)]
+#[non_exhaustive]
 pub enum WireError {
     /// The input was shorter than the structure it declared.
     BufferTooShort(BufferTooShort),
@@ -233,13 +377,6 @@ impl core::fmt::Display for WireError {
     }
 }
 impl core::error::Error for WireError {}
-
-#[cfg(feature = "serde")]
-impl serde::Serialize for WireError {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
 
 impl From<BufferTooShort> for WireError {
     fn from(e: BufferTooShort) -> Self {

@@ -178,11 +178,11 @@ impl<'a> Parse<'a> for ApplicationInfo<'a> {
         let menu_end = APP_INFO_PREFIX + menu_string_length;
         if body.len() < menu_end {
             return Err(Error::LengthMismatch(
-                broadcast_core::error::LengthMismatch {
-                    what: "application_info menu_string",
-                    declared: menu_string_length,
-                    actual: body.len() - APP_INFO_PREFIX,
-                },
+                broadcast_core::error::LengthMismatch::new(
+                    "application_info menu_string",
+                    menu_string_length,
+                    body.len() - APP_INFO_PREFIX,
+                ),
             ));
         }
         // EN 50221 Table 21 / TS 101 699 §5 define no field after menu_string.

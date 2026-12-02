@@ -8,13 +8,12 @@
 use std::collections::BTreeMap;
 
 use broadcast_core::Parse;
+use broadcast_core::range::ByteRange;
 use isobmff::frag_offsets::{FragmentSampleRange, MdatRange, mdat_ranges, sample_ranges_in};
 use isobmff::movie_fragment::MovieFragmentBox;
 use isobmff::sample_table::SampleRef;
 use isobmff::timing::{MovieFragmentRandomAccessBox, SegmentIndexBox};
-use isobmff::{
-    ByteRange, FragmentInfo, Limits, Reader, ReaderConfig, SampleOrder, Source, Step, TrackInfo,
-};
+use isobmff::{FragmentInfo, Limits, Reader, ReaderConfig, SampleOrder, Source, Step, TrackInfo};
 
 /// Fragmented fixtures the walk must exercise: enough that a checkout with no
 /// usable files fails rather than passing vacuously.
@@ -36,9 +35,9 @@ fn drive(bytes: &[u8], config: ReaderConfig) -> isobmff::Result<Outcome> {
         match reader.step()? {
             Step::Need(range) => {
                 outcome.requests.push(range);
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
-                reader.supply(range.offset, bytes.get(start..end).unwrap_or(&[]))?;
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
+                reader.supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))?;
             }
             Step::Tracks(tracks) => outcome.tracks = tracks.to_vec(),
             Step::Metadata(_) => {}
@@ -141,7 +140,7 @@ fn every_fragment_matches_the_whole_file_resolver() {
             "{key}: one Fragment step per moof"
         );
         for (info, (offset, per_track)) in outcome.fragments.iter().zip(&expected) {
-            assert_eq!(info.moof.offset, *offset, "{key}: moof offset");
+            assert_eq!(info.moof.offset(), *offset, "{key}: moof offset");
             let named: Vec<u32> = info.tracks.iter().map(|id| id.value()).collect();
             for (track, _) in per_track {
                 assert!(named.contains(track), "{key}: fragment names track {track}");
@@ -228,7 +227,7 @@ fn no_mdat_payload_byte_is_requested() {
         for request in &outcome.requests {
             for (start, end) in &payloads {
                 assert!(
-                    request.end() <= *start || request.offset >= *end,
+                    request.end().expect("range end") <= *start || request.offset() >= *end,
                     "{key}: request {request:?} overlaps the mdat payload [{start}, {end})"
                 );
             }
@@ -282,9 +281,10 @@ fn a_moof_larger_than_the_limit_is_a_typed_error() {
     for _ in 0..1_000_000 {
         match reader.step() {
             Ok(Step::Need(range)) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
-                if let Err(err) = reader.supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
+                if let Err(err) =
+                    reader.supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                 {
                     error = Some(err);
                     break;
@@ -318,7 +318,7 @@ fn a_cut_fragment_plays_what_is_complete_and_reports_the_rest() {
     let outcome = drive(&bytes, config(&bytes, SampleOrder::DecodeTime)).expect("full drive");
     assert!(!outcome.samples.is_empty(), "the clean file has samples");
     let first_moof = outcome.fragments[0].moof;
-    let mdat = usize::try_from(first_moof.offset + first_moof.len).expect("offset");
+    let mdat = usize::try_from(first_moof.offset() + first_moof.len()).expect("offset");
     // The `mdat` header, then half its payload.
     let cut = mdat + 8 + (bytes.len() - mdat - 8) / 8;
     let truncated = &bytes[..cut];
@@ -385,9 +385,9 @@ fn drive_seek(
         let mut seek_now = false;
         match reader.step()? {
             Step::Need(range) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
-                reader.supply(range.offset, bytes.get(start..end).unwrap_or(&[]))?;
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
+                reader.supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))?;
             }
             Step::Tracks(_) => {
                 tracks += 1;
@@ -410,7 +410,7 @@ fn drive_seek(
             _ => break,
         }
         if seek_now {
-            reader.seek_to(isobmff::TrackId::new(track), decode_time)?;
+            reader.seek_to(broadcast_core::ids::TrackId::new(track), decode_time)?;
             sought = true;
         }
     }
@@ -448,7 +448,8 @@ fn seek_through_sidx_lands_on_the_fragment_it_names() {
             let info = drive_seek(&bytes, index.reference_id, probe, Source::Seekable)
                 .unwrap_or_else(|err| panic!("{name}: seek to {probe}: {err}"));
             assert_eq!(
-                info.moof.offset, moofs[slot],
+                info.moof.offset(),
+                moofs[slot],
                 "{name}: subsegment {slot} is fragment {slot}"
             );
             time += u64::from(reference.subsegment_duration);
@@ -461,7 +462,7 @@ fn seek_through_sidx_works_over_a_forward_only_source() {
     let bytes = test_fixtures::read("dash/ondemand-sidx/v_dashinit.mp4");
     let moofs = moof_offsets(&bytes);
     let info = drive_seek(&bytes, 1, 1_000, Source::ForwardOnly).expect("forward seek");
-    assert_eq!(info.moof.offset, moofs[0]);
+    assert_eq!(info.moof.offset(), moofs[0]);
 }
 
 #[test]
@@ -482,10 +483,11 @@ fn seek_through_mfra_lands_on_the_listed_moof() {
             let info = drive_seek(&bytes, tfra.track_id.value(), entry.time, Source::Seekable)
                 .unwrap_or_else(|err| panic!("seek to {}: {err}", entry.time));
             assert_eq!(
-                info.moof.offset, entry.moof_offset,
+                info.moof.offset(),
+                entry.moof_offset,
                 "the entry's own time lands on its fragment"
             );
-            assert!(moofs.contains(&info.moof.offset));
+            assert!(moofs.contains(&info.moof.offset()));
             checked += 1;
         }
         // A time between two listed entries lands on the earlier one.
@@ -496,7 +498,8 @@ fn seek_through_mfra_lands_on_the_listed_moof() {
             let info = drive_seek(&bytes, tfra.track_id.value(), probe, Source::Seekable)
                 .expect("seek between entries");
             assert_eq!(
-                info.moof.offset, first.moof_offset,
+                info.moof.offset(),
+                first.moof_offset,
                 "the earlier entry wins"
             );
             checked += 1;
@@ -524,10 +527,10 @@ fn a_file_with_no_index_reports_no_index() {
     for _ in 0..100_000 {
         match reader.step() {
             Ok(Step::Need(range)) => {
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 if let Err(err) =
-                    reader.supply(range.offset, truncated.get(start..end).unwrap_or(&[]))
+                    reader.supply(range.offset(), truncated.get(start..end).unwrap_or(&[]))
                 {
                     seek_error = Some(err);
                     break;
@@ -571,10 +574,10 @@ fn record(bytes: &[u8], order: SampleOrder) -> Vec<Event> {
         match reader.step() {
             Ok(Step::Need(range)) => {
                 events.push(Event::Need(range));
-                let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                let end = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                 if reader
-                    .supply(range.offset, bytes.get(start..end).unwrap_or(&[]))
+                    .supply(range.offset(), bytes.get(start..end).unwrap_or(&[]))
                     .is_err()
                 {
                     break;
@@ -626,12 +629,12 @@ fn a_fragment_is_emitted_before_the_walk_leaves_its_mdat() {
             };
             let Some((_, payload_start)) = mdats
                 .iter()
-                .find(|(box_start, _)| *box_start == anchor.offset)
+                .find(|(box_start, _)| *box_start == anchor.offset())
             else {
                 panic!(
                     "{key}: fragment {fragments} was emitted after a need at {} that is not an \
                      mdat header: the mdat payload was already passed",
-                    anchor.offset
+                    anchor.offset()
                 );
             };
             let last_sample = events[index + 1..]
@@ -641,10 +644,10 @@ fn a_fragment_is_emitted_before_the_walk_leaves_its_mdat() {
             for later in &events[anchor_index + 1..=last_sample] {
                 if let Event::Need(range) = later {
                     assert!(
-                        range.offset < *payload_start,
+                        range.offset() < *payload_start,
                         "{key}: fragment {fragments} asked for {} before its samples, past the \
                          mdat payload start {payload_start}",
-                        range.offset
+                        range.offset()
                     );
                 }
             }
@@ -870,13 +873,14 @@ fn drive_units(whole: &[u8], units: &[(usize, usize)], config: ReaderConfig) -> 
         loop {
             match reader.step() {
                 Ok(Step::Need(range)) => {
-                    if range.end() > u64::try_from(end).unwrap_or(u64::MAX) {
+                    if range.end().expect("range end") > u64::try_from(end).unwrap_or(u64::MAX) {
                         break;
                     }
-                    let start = usize::try_from(range.offset).unwrap_or(usize::MAX);
-                    let stop = usize::try_from(range.end()).unwrap_or(usize::MAX);
+                    let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                    let stop =
+                        usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
                     let supplied = whole.get(start..stop).unwrap_or(&[]);
-                    if let Err(error) = reader.supply(range.offset, supplied) {
+                    if let Err(error) = reader.supply(range.offset(), supplied) {
                         outcome.error = Some(error);
                         return outcome;
                     }
@@ -1307,11 +1311,13 @@ fn a_sidx_cut_in_its_last_reference_is_reported_and_every_sample_still_plays() {
             .damages
             .iter()
             .any(|damage| damage.fourcc() == Some(*b"sidx")
-                && damage.location().byte_range().map(|r| r.start()) == Some(start as u64)),
+                && damage.location().byte_range().map(|r| r.offset()) == Some(start as u64)),
         "the cut sidx is reported at its offset: {:?}",
         lenient.damages
     );
-    let played = |outcome: &Outcome, file: &[u8]| -> Vec<(isobmff::TrackId, u32, u64, Vec<u8>)> {
+    let played = |outcome: &Outcome,
+                  file: &[u8]|
+     -> Vec<(broadcast_core::ids::TrackId, u32, u64, Vec<u8>)> {
         outcome
             .samples
             .iter()

@@ -1040,12 +1040,13 @@ impl IdentityDerivation {
         if body.is_empty() {
             Ok(Self)
         } else {
-            Err(Error::InvalidValue(broadcast_core::error::InvalidValue {
-                field: "iden item body",
-                value: u64::try_from(body.len())
-                    .map_err(|_| Error::InvalidInput("iden item body"))?,
-                reason: "an identity derived image item has no body",
-            }))
+            Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "iden item body",
+                    u64::try_from(body.len()).map_err(|_| Error::InvalidInput("iden item body"))?,
+                    "an identity derived image item has no body",
+                ),
+            ))
         }
     }
 
@@ -1143,10 +1144,7 @@ impl ImageOverlay {
         let version = body[0];
         if version != DERIVED_VERSION {
             return Err(Error::UnsupportedVersion(
-                broadcast_core::error::UnsupportedVersion {
-                    what: "iovl version",
-                    found: u32::from(version),
-                },
+                broadcast_core::error::UnsupportedVersion::new("iovl version", u32::from(version)),
             ));
         }
         let flags = body[1];
@@ -1295,10 +1293,7 @@ impl ImageGrid {
         let version = body[0];
         if version != DERIVED_VERSION {
             return Err(Error::UnsupportedVersion(
-                broadcast_core::error::UnsupportedVersion {
-                    what: "grid version",
-                    found: u32::from(version),
-                },
+                broadcast_core::error::UnsupportedVersion::new("grid version", u32::from(version)),
             ));
         }
         let flags = body[1];
@@ -1372,11 +1367,11 @@ fn read_derived_signed(
                 bytes
                     .get(*cursor..*cursor + DERIVED_SMALL_FIELD_LEN)
                     .ok_or(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: *cursor + DERIVED_SMALL_FIELD_LEN,
-                            have: bytes.len(),
+                        broadcast_core::error::BufferTooShort::new(
+                            *cursor + DERIVED_SMALL_FIELD_LEN,
+                            bytes.len(),
                             what,
-                        },
+                        ),
                     ))?,
             );
             i32::from(i16::from_be_bytes(word))
@@ -1387,11 +1382,11 @@ fn read_derived_signed(
                 bytes
                     .get(*cursor..*cursor + DERIVED_LARGE_FIELD_LEN)
                     .ok_or(Error::BufferTooShort(
-                        broadcast_core::error::BufferTooShort {
-                            need: *cursor + DERIVED_LARGE_FIELD_LEN,
-                            have: bytes.len(),
+                        broadcast_core::error::BufferTooShort::new(
+                            *cursor + DERIVED_LARGE_FIELD_LEN,
+                            bytes.len(),
                             what,
-                        },
+                        ),
                     ))?,
             );
             i32::from_be_bytes(word)

@@ -1,9 +1,10 @@
 //! What the client hands back: [`Output`], drained with
 //! [`super::DashClient::next_output`].
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::impl_spec_display;
 use core::time::Duration;
-use transmux::{Sample, TrackId, TrackSpec};
+use transmux::{Sample, TrackSpec};
 
 use super::action::ResourceId;
 use super::error::FatalKind;

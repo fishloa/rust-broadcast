@@ -31,7 +31,9 @@ use alloc::collections::btree_map::BTreeMap;
 use alloc::format;
 use mpeg_ts::pid::Pid;
 
-use transmux::{CodecConfig, DemuxEvent, StreamingTsDemux, TrackId, TrackSpec, TsDemuxLimits};
+use transmux::{CodecConfig, DemuxEvent, StreamingTsDemux, TrackSpec, TsDemuxLimits};
+
+use broadcast_core::ids::TrackId;
 
 use crate::report::{Finding, Location, Severity};
 use crate::{Diagnostic, DiagnosticScan, PmtStreamIndex, Report};

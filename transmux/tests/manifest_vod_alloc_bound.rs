@@ -9,11 +9,12 @@
 //! 10 000 entries) and the rendered MPD measures 879 bytes (asserted under
 //! 2048); the cap is a constant, never scaled by `SEGMENTS`.
 
+use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use bytes::Bytes;
 use test_alloc::ThreadCapped;
 use transmux::dash::DashPackager;
-use transmux::ir::{CodecConfig, TrackId, TrackSpec};
+use transmux::ir::{CodecConfig, TrackSpec};
 use transmux::mux_stage::{SegmentOut, SegmentSummary, TrackPart};
 use transmux::segment_log::{LogCapacity, SegmentSummaryLog};
 

@@ -3,12 +3,12 @@ use url::Url;
 
 use broadcast_client::{Action, BufferEvent, Config, ConnId, Event, Session, Status};
 use broadcast_common::clock33::Clock27;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use buffering_runtime::Hint as BufferHint;
 use buffering_runtime::input_log::Input as BufferInput;
 use support::ts_shift::{PACKET, Shift, VIDEO_TIMESCALE, pes_starts, pts27, shift_pes};
 use transmux::JoinDecision;
-use transmux::TrackId;
 
 /// The harness's microsecond clock as the session's `now`.
 fn ts(us: u64) -> Instant {

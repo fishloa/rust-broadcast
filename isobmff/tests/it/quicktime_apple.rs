@@ -14,7 +14,7 @@ use isobmff::quicktime::{
     ChannelBitmap, ChannelFlags, ChannelLabel, ChannelLayoutTag, HeroEye, UncompressedYCbCrFinding,
     UncompressedYCbCrFormat, VideoExtension,
 };
-use isobmff::reader::{ByteRange, Mode, Reader, ReaderConfig, Source, Step};
+use isobmff::reader::{Mode, Reader, ReaderConfig, Source, Step};
 use isobmff::visual_ext::ColourType;
 
 /// Offset of `mNumberChannelDescriptions` after a `chan` four-CC: version and
@@ -80,7 +80,8 @@ fn damage_of(data: &[u8]) -> Vec<broadcast_core::damage::Damage> {
     let mut out = Vec::new();
     loop {
         match reader.step().expect("reader step") {
-            Step::Need(ByteRange { offset, len }) => {
+            Step::Need(range) => {
+                let (offset, len) = (range.offset(), range.len());
                 let start = usize::try_from(offset).expect("offset");
                 let end = usize::try_from(offset + len).expect("end").min(data.len());
                 reader.supply(offset, &data[start..end]).expect("supply");

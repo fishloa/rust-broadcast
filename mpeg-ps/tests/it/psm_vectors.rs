@@ -288,11 +288,11 @@ fn the_minimum_length_guard_reports_its_exact_shortfall() {
     let eleven = [0u8, 0, 1, 0xBC, 0x00, 0x00, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE];
     assert_eq!(
         ProgramStreamMap::parse(&eleven).unwrap_err(),
-        Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-            need: 12,
-            have: 11,
-            what: "program_stream_map",
-        })
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            12,
+            11,
+            "program_stream_map"
+        ))
     );
 
     // Exactly 12 bytes passes the length guard and is instead rejected by the

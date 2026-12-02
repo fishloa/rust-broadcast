@@ -362,7 +362,7 @@ Every demuxer in the matrix publishes what it skipped as
 - a truncated input that reports at all does so as a loss, not information.
 
 `a_failing_policy_stops_at_the_first_degraded_report` then re-runs every cell
-with `DamagePolicy::new().fail_on(Severity::Degraded)`: a run that published a
+with `DamagePolicy::default().fail_on(Severity::Degraded)`: a run that published a
 degraded report must stop with `Error::Damage` carrying exactly that first
 report, and a run that published none must not stop for damage at all.
 

@@ -89,7 +89,7 @@ fn segment(msn: u64) -> ResourceId {
 
 #[test]
 fn a_damaged_packet_run_is_reported_and_playback_continues() {
-    let mut client = start(broadcast_core::damage::DamagePolicy::new());
+    let mut client = start(broadcast_core::damage::DamagePolicy::default());
     let mut damage = Vec::new();
     let mut samples = absorb(&mut client, &mut damage);
 
@@ -125,7 +125,7 @@ fn a_damaged_packet_run_is_reported_and_playback_continues() {
 
 #[test]
 fn a_damage_report_precedes_the_media_after_the_gap() {
-    let mut client = start(broadcast_core::damage::DamagePolicy::new());
+    let mut client = start(broadcast_core::damage::DamagePolicy::default());
     let mut seen = Vec::new();
     absorb_ordered(&mut client, &mut seen);
     client
@@ -162,7 +162,7 @@ fn a_damage_report_precedes_the_media_after_the_gap() {
 #[test]
 fn the_fail_policy_ends_the_same_pull_with_the_same_report() {
     let mut client = start(
-        broadcast_core::damage::DamagePolicy::new()
+        broadcast_core::damage::DamagePolicy::default()
             .fail_on(broadcast_core::damage::Severity::Degraded),
     );
     let mut damage = Vec::new();
@@ -190,7 +190,7 @@ fn the_fail_policy_ends_the_same_pull_with_the_same_report() {
 
 #[test]
 fn a_clean_pull_reports_nothing() {
-    let mut client = start(broadcast_core::damage::DamagePolicy::new());
+    let mut client = start(broadcast_core::damage::DamagePolicy::default());
     let mut damage = Vec::new();
     absorb(&mut client, &mut damage);
     client
@@ -368,7 +368,7 @@ fn an_extinf_that_disagrees_with_the_media_is_reported_only_with_a_tolerance() {
     }
 
     // No tolerance: the client never compares, so nothing is reported.
-    let mut client = start(broadcast_core::damage::DamagePolicy::new());
+    let mut client = start(broadcast_core::damage::DamagePolicy::default());
     let mut damage = Vec::new();
     absorb(&mut client, &mut damage);
     client
@@ -430,7 +430,7 @@ fn an_extinf_that_disagrees_with_the_media_is_reported_only_with_a_tolerance() {
 
 #[test]
 fn a_segment_given_up_on_is_reported_with_its_reason() {
-    let mut client = start(broadcast_core::damage::DamagePolicy::new());
+    let mut client = start(broadcast_core::damage::DamagePolicy::default());
     drain(&mut client);
     client
         .skip_resource_due_to(segment(0), hls_runtime::client::SkipReason::NotFound)
@@ -448,7 +448,7 @@ fn a_segment_given_up_on_is_reported_with_its_reason() {
 #[test]
 fn a_given_up_segment_stops_a_failing_policy() {
     let mut client = start(
-        broadcast_core::damage::DamagePolicy::new()
+        broadcast_core::damage::DamagePolicy::default()
             .fail_on(broadcast_core::damage::Severity::Degraded),
     );
     let error = client

@@ -437,11 +437,7 @@ pub(crate) fn check_loop_reaches_crc(
 ) -> crate::Result<()> {
     if loop_end != crc_pos {
         return Err(crate::error::Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: crc_pos.saturating_sub(loop_end),
-                have: 0,
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(crc_pos.saturating_sub(loop_end), 0, what),
         ));
     }
     Ok(())

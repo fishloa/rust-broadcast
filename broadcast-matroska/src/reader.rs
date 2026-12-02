@@ -27,6 +27,8 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::ParsePrefix;
+use broadcast_core::error::InvalidValue;
+use broadcast_core::range::ByteRange;
 
 use crate::ebml::document::EbmlHeader;
 use crate::ebml::vint::{MAX_ELEMENT_ID_OCTETS, MAX_VINT_OCTETS};
@@ -64,21 +66,14 @@ const BLOCK_NAME: &str = "Block";
 /// The `what` of a report about the input ending inside an element.
 const INPUT_NAME: &str = "input";
 
-/// A half-open byte range in the input: `[offset, offset + len)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ByteRange {
-    /// First byte of the range.
-    pub offset: u64,
-    /// Number of bytes in the range.
-    pub len: u64,
-}
-
-impl ByteRange {
-    /// One past the last byte of the range.
-    #[must_use]
-    pub const fn end(&self) -> u64 {
-        self.offset.saturating_add(self.len)
-    }
+/// The offset one past `range`, or an error when the input declares a range
+/// that ends past the largest 64-bit offset (it cannot be read).
+fn end_of(range: ByteRange) -> Result<u64> {
+    range.end().ok_or(Error::InvalidValue(InvalidValue::new(
+        "element size",
+        range.len(),
+        "the element ends past the largest 64-bit offset",
+    )))
 }
 
 /// Whether the caller's byte source can seek backwards.
@@ -472,7 +467,7 @@ impl From<Warning> for broadcast_core::damage::Damage {
     /// The reader's own fault report as the workspace's one damage report, so a
     /// consumer above this crate speaks a single vocabulary.
     fn from(warning: Warning) -> Self {
-        use broadcast_core::damage::{ByteRange, Damage, DamageKind, Severity};
+        use broadcast_core::damage::{Damage, DamageKind, Severity};
 
         let point = ByteRange::new(warning.position(), 0);
         let named = |id: u32| {
@@ -501,7 +496,7 @@ impl From<Warning> for broadcast_core::damage::Damage {
                 (DamageKind::InputTruncated, Severity::Degraded, INPUT_NAME)
             }
         };
-        Damage::new(kind, severity, what).at_byte_range(point)
+        Damage::new(kind, severity, what).with_byte_range(point)
     }
 }
 
@@ -734,34 +729,36 @@ impl Reader {
         let Some(pending) = self.pending.take() else {
             return Err(Error::SupplyWithoutNeed);
         };
-        if offset != pending.offset {
+        if offset != pending.offset() {
             self.pending = Some(pending);
             return Err(Error::SupplyMismatch {
-                expected: pending.offset,
+                expected: pending.offset(),
                 got: offset,
             });
         }
         let supplied = u64::try_from(bytes.len()).map_err(|_| Error::SizeOverflow)?;
-        if supplied > pending.len {
+        if supplied > pending.len() {
             self.pending = Some(pending);
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "supply",
-                reason: "supplied range is longer than the reader asked for",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "supply",
+                    "supplied range is longer than the reader asked for",
+                ),
+            ));
         }
         self.accept(pending, bytes)
     }
 
     fn request(&mut self, range: ByteRange) -> Result<()> {
         if let Source::ForwardOnly = self.source
-            && range.offset < self.highest_requested
+            && range.offset() < self.highest_requested
         {
             return Err(Error::BackwardSeek {
-                offset: range.offset,
+                offset: range.offset(),
                 position: self.highest_requested,
             });
         }
-        self.highest_requested = self.highest_requested.max(range.offset);
+        self.highest_requested = self.highest_requested.max(range.offset());
         self.pending = Some(range);
         Ok(())
     }
@@ -783,7 +780,7 @@ impl Reader {
     }
 
     fn short_supply(&self, range: ByteRange, bytes: &[u8]) -> bool {
-        u64::try_from(bytes.len()).unwrap_or(u64::MAX) < range.len
+        u64::try_from(bytes.len()).unwrap_or(u64::MAX) < range.len()
     }
 
     fn warned(&mut self, warning: Warning) {
@@ -817,9 +814,7 @@ impl Reader {
             }
             if !self.emitted_tracks && self.tracks_parsed {
                 self.emitted_tracks = true;
-                let element = self
-                    .tracks_element
-                    .unwrap_or(ByteRange { offset: 0, len: 0 });
+                let element = self.tracks_element.unwrap_or(ByteRange::new(0, 0));
                 return Ok(Step::Tracks {
                     tracks: &self.tracks,
                     element,
@@ -878,10 +873,7 @@ impl Reader {
         if len == 0 {
             return self.close(at);
         }
-        self.request(ByteRange {
-            offset: self.pos,
-            len,
-        })
+        self.request(ByteRange::new(self.pos, len))
     }
 
     fn drive_resync(&mut self, remaining: u64, at: Where) -> Result<()> {
@@ -899,10 +891,7 @@ impl Reader {
         if len == 0 {
             return self.end_resync(at);
         }
-        self.request(ByteRange {
-            offset: self.pos,
-            len,
-        })
+        self.request(ByteRange::new(self.pos, len))
     }
 
     fn end_resync(&mut self, at: Where) -> Result<()> {
@@ -913,10 +902,12 @@ impl Reader {
             return Ok(());
         }
         self.phase = Phase::Header { at };
-        Err(Error::InvalidField(broadcast_core::error::InvalidField {
-            field: "resync",
-            reason: "no level-1 element id within the resync cap",
-        }))
+        Err(Error::InvalidField(
+            broadcast_core::error::InvalidField::new(
+                "resync",
+                "no level-1 element id within the resync cap",
+            ),
+        ))
     }
 
     fn close(&mut self, at: Where) -> Result<()> {
@@ -1043,21 +1034,21 @@ impl Reader {
 
     fn accept_header(&mut self, at: Where, range: ByteRange, bytes: &[u8]) -> Result<()> {
         if bytes.is_empty() {
-            return self.end_of_input(at, range.offset);
+            return self.end_of_input(at, range.offset());
         }
         let (header, used) = match ElementHeader::parse_prefix(bytes) {
             Ok(parsed) => parsed,
             Err(error) => {
                 if self.short_supply(range, bytes) {
-                    return self.truncated(at, range.offset, error);
+                    return self.truncated(at, range.offset(), error);
                 }
-                return self.malformed(at, range.offset, error);
+                return self.malformed(at, range.offset(), error);
             }
         };
         self.pos = range
-            .offset
+            .offset()
             .saturating_add(u64::try_from(used).unwrap_or(u64::MAX));
-        self.dispatch_header(at, header, range.offset)
+        self.dispatch_header(at, header, range.offset())
     }
 
     fn end_of_input(&mut self, at: Where, offset: u64) -> Result<()> {
@@ -1065,22 +1056,22 @@ impl Reader {
             return self.truncated(
                 at,
                 offset,
-                Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                    what: "side read",
-                    need: 0,
-                    have: 0,
-                }),
+                Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                    0,
+                    0,
+                    "side read",
+                )),
             );
         }
         match at {
             Where::Group { end } if self.pos < end => self.truncated(
                 at,
                 offset,
-                Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                    what: "BlockGroup",
-                    need: usize::try_from(end.saturating_sub(self.pos)).unwrap_or(usize::MAX),
-                    have: 0,
-                }),
+                Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                    usize::try_from(end.saturating_sub(self.pos)).unwrap_or(usize::MAX),
+                    0,
+                    "BlockGroup",
+                )),
             ),
             _ => self.close(at),
         }
@@ -1118,11 +1109,13 @@ impl Reader {
                 };
                 return Ok(());
             }
-            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                what: "max_element_bytes",
-                limit: self.limits.max_element_bytes(),
-                value: len,
-            }));
+            return Err(Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new(
+                    "max_element_bytes",
+                    self.limits.max_element_bytes(),
+                    len,
+                ),
+            ));
         }
         match at {
             Where::Top => self.dispatch_top(header, offset, payload_len),
@@ -1236,10 +1229,7 @@ impl Reader {
                     id,
                     ElementRef {
                         header,
-                        range: ByteRange {
-                            offset,
-                            len: end.saturating_sub(offset),
-                        },
+                        range: ByteRange::new(offset, end.saturating_sub(offset)),
                     },
                 ));
                 self.pos = end;
@@ -1414,18 +1404,20 @@ impl Reader {
 
     fn overrun(&mut self, offset: u64, _end: u64, _parent_end: u64, at: Where) -> Result<()> {
         if !self.tolerated() {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "element size",
-                reason: "element runs past its parent",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "element size",
+                    "element runs past its parent",
+                ),
+            ));
         }
         self.malformed(
             at,
             offset,
-            Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "element size",
-                reason: "element runs past its parent",
-            }),
+            Error::InvalidField(broadcast_core::error::InvalidField::new(
+                "element size",
+                "element runs past its parent",
+            )),
         )
     }
 
@@ -1444,17 +1436,14 @@ impl Reader {
             return self.malformed(
                 Where::Segment,
                 offset,
-                Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                    what: "max_master_bytes",
-                    limit: self.limits.max_master_bytes(),
-                    value: len,
-                }),
+                Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                    "max_master_bytes",
+                    self.limits.max_master_bytes(),
+                    len,
+                )),
             );
         }
-        let body = ByteRange {
-            offset: self.pos,
-            len,
-        };
+        let body = ByteRange::new(self.pos, len);
         self.phase = Phase::Master {
             kind,
             offset,
@@ -1479,10 +1468,7 @@ impl Reader {
             };
             return self.malformed(at, offset, Error::UnknownSizeNotAllowed { id });
         };
-        let body = ByteRange {
-            offset: self.pos,
-            len,
-        };
+        let body = ByteRange::new(self.pos, len);
         self.phase = Phase::Unsigned {
             kind,
             offset,
@@ -1503,10 +1489,7 @@ impl Reader {
         let Some(len) = payload_len else {
             return Err(Error::UnknownSizeNotAllowed { id });
         };
-        let body = ByteRange {
-            offset: self.pos,
-            len,
-        };
+        let body = ByteRange::new(self.pos, len);
         self.phase = Phase::Signed {
             kind,
             offset,
@@ -1531,11 +1514,8 @@ impl Reader {
             };
             return self.malformed(at, offset, Error::UnknownSizeNotAllowed { id });
         };
-        let payload = ByteRange {
-            offset: self.pos,
-            len,
-        };
-        let end = payload.end();
+        let payload = ByteRange::new(self.pos, len);
+        let end = end_of(payload)?;
         if let BlockOwner::Group = owner {
             let group_end = self.group.as_ref().map_or(end, |group| group.end);
             if end > group_end {
@@ -1554,10 +1534,7 @@ impl Reader {
         self.phase = Phase::Block {
             owner,
             header,
-            element: ByteRange {
-                offset,
-                len: end.saturating_sub(offset),
-            },
+            element: ByteRange::new(offset, end.saturating_sub(offset)),
             payload,
         };
         let prefix = self.prefix(payload);
@@ -1565,10 +1542,10 @@ impl Reader {
     }
 
     fn prefix(&self, payload: ByteRange) -> ByteRange {
-        ByteRange {
-            offset: payload.offset,
-            len: payload.len.min(self.limits.max_block_header_bytes()),
-        }
+        ByteRange::new(
+            payload.offset(),
+            payload.len().min(self.limits.max_block_header_bytes()),
+        )
     }
 }
 
@@ -1586,15 +1563,15 @@ impl Reader {
             return self.truncated(
                 Where::Segment,
                 offset,
-                Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                    what: "master element",
-                    need: usize::try_from(body.len).unwrap_or(usize::MAX),
-                    have: bytes.len(),
-                }),
+                Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                    usize::try_from(body.len()).unwrap_or(usize::MAX),
+                    bytes.len(),
+                    "master element",
+                )),
             );
         }
         let full = element_bytes(header, bytes)?;
-        self.pos = body.end();
+        self.pos = end_of(body)?;
         self.phase = Phase::Header { at: Where::Segment };
         if let MasterKind::Tracks = kind
             && self.tolerated()
@@ -1765,10 +1742,12 @@ impl Reader {
         };
         let timestamp_scale_ns = info.timestamp_scale();
         if timestamp_scale_ns == 0 || i64::try_from(timestamp_scale_ns).is_err() {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "TimestampScale",
-                reason: "must fit the non-zero signed tick arithmetic",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "TimestampScale",
+                    "must fit the non-zero signed tick arithmetic",
+                ),
+            ));
         }
         let summary = SegmentInfo {
             timestamp_scale_ns,
@@ -1776,10 +1755,7 @@ impl Reader {
         };
         self.timestamp_scale_ns = summary.timestamp_scale_ns;
         self.info = Some(summary);
-        self.info_element = Some(ByteRange {
-            offset,
-            len: body.end().saturating_sub(offset),
-        });
+        self.info_element = Some(ByteRange::new(offset, end_of(body)?.saturating_sub(offset)));
         Ok(())
     }
 
@@ -1797,11 +1773,13 @@ impl Reader {
         };
         let capacity = usize::try_from(self.limits.max_tracks()).unwrap_or(usize::MAX);
         if tracks.entries().count() > capacity {
-            return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                what: "max_tracks",
-                limit: u64::from(self.limits.max_tracks()),
-                value: u64::try_from(tracks.entries().count()).unwrap_or(u64::MAX),
-            }));
+            return Err(Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new(
+                    "max_tracks",
+                    u64::from(self.limits.max_tracks()),
+                    u64::try_from(tracks.entries().count()).unwrap_or(u64::MAX),
+                ),
+            ));
         }
         self.tracks.clear();
         for entry in tracks.entries() {
@@ -1826,10 +1804,7 @@ impl Reader {
                 sampling_frequency: audio.and_then(crate::matroska::Audio::sampling_frequency),
             });
         }
-        self.tracks_element = Some(ByteRange {
-            offset,
-            len: body.end().saturating_sub(offset),
-        });
+        self.tracks_element = Some(ByteRange::new(offset, end_of(body)?.saturating_sub(offset)));
         self.tracks_parsed = true;
         Ok(())
     }
@@ -1853,10 +1828,10 @@ impl Reader {
                 continue;
             };
             let time = i64::try_from(time).map_err(|_| {
-                Error::InvalidField(broadcast_core::error::InvalidField {
-                    field: "CueTime",
-                    reason: "does not fit a signed tick",
-                })
+                Error::InvalidField(broadcast_core::error::InvalidField::new(
+                    "CueTime",
+                    "does not fit a signed tick",
+                ))
             })?;
             for positions in point.track_positions() {
                 let (Some(track), Some(cluster_position)) =
@@ -1865,11 +1840,13 @@ impl Reader {
                     continue;
                 };
                 if self.cues.len() >= capacity {
-                    return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                        what: "max_cues",
-                        limit: u64::from(self.limits.max_cues()),
-                        value: u64::try_from(self.cues.len()).unwrap_or(u64::MAX),
-                    }));
+                    return Err(Error::LimitExceeded(
+                        broadcast_core::error::LimitExceeded::new(
+                            "max_cues",
+                            u64::from(self.limits.max_cues()),
+                            u64::try_from(self.cues.len()).unwrap_or(u64::MAX),
+                        ),
+                    ));
                 }
                 self.cues.push(CueEntry {
                     time,
@@ -1901,11 +1878,13 @@ impl Reader {
                 continue;
             };
             if self.seek_entries.len() >= capacity {
-                return Err(Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                    what: "max_children",
-                    limit: u64::from(self.limits.max_children()),
-                    value: u64::try_from(self.seek_entries.len()).unwrap_or(u64::MAX),
-                }));
+                return Err(Error::LimitExceeded(
+                    broadcast_core::error::LimitExceeded::new(
+                        "max_children",
+                        u64::from(self.limits.max_children()),
+                        u64::try_from(self.seek_entries.len()).unwrap_or(u64::MAX),
+                    ),
+                ));
             }
             self.seek_entries.push((fold_id(id), position));
         }
@@ -1948,11 +1927,11 @@ impl Reader {
             return self.truncated(
                 self.group_where(),
                 offset,
-                Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                    what: "signed payload",
-                    need: usize::try_from(body.len).unwrap_or(usize::MAX),
-                    have: bytes.len(),
-                }),
+                Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                    usize::try_from(body.len()).unwrap_or(usize::MAX),
+                    bytes.len(),
+                    "signed payload",
+                )),
             );
         }
         let value = crate::ebml::scalar::Signed::parse(bytes)?.value();
@@ -1963,7 +1942,7 @@ impl Reader {
                 }
             }
         }
-        self.pos = body.end();
+        self.pos = end_of(body)?;
         self.phase = Phase::Header {
             at: self.group_where(),
         };
@@ -1982,18 +1961,18 @@ impl Reader {
             return self.truncated(
                 Where::Segment,
                 offset,
-                Error::BufferTooShort(broadcast_core::error::BufferTooShort {
-                    what: "unsigned payload",
-                    need: usize::try_from(body.len).unwrap_or(usize::MAX),
-                    have: bytes.len(),
-                }),
+                Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+                    usize::try_from(body.len()).unwrap_or(usize::MAX),
+                    bytes.len(),
+                    "unsigned payload",
+                )),
             );
         }
         let value = match crate::ebml::scalar::Unsigned::parse(bytes) {
             Ok(value) => value.value(),
             Err(_error) if self.tolerated() => {
                 self.warned(Warning::MalformedElement { offset });
-                self.pos = body.end();
+                self.pos = end_of(body)?;
                 self.phase = Phase::Header {
                     at: match kind {
                         UnsignedKind::ClusterTimestamp => Where::Cluster,
@@ -2007,10 +1986,10 @@ impl Reader {
         match kind {
             UnsignedKind::ClusterTimestamp => {
                 let timestamp = i64::try_from(value).map_err(|_| {
-                    Error::InvalidField(broadcast_core::error::InvalidField {
-                        field: "Timestamp",
-                        reason: "does not fit a signed tick",
-                    })
+                    Error::InvalidField(broadcast_core::error::InvalidField::new(
+                        "Timestamp",
+                        "does not fit a signed tick",
+                    ))
                 })?;
                 self.cluster_timestamp = timestamp;
                 if let Some(index) = self.current_cluster
@@ -2025,7 +2004,7 @@ impl Reader {
                 }
             }
         }
-        self.pos = body.end();
+        self.pos = end_of(body)?;
         self.phase = Phase::Header {
             at: match kind {
                 UnsignedKind::ClusterTimestamp => Where::Cluster,
@@ -2051,10 +2030,12 @@ impl Reader {
                 let timestamp =
                     self.cluster_timestamp
                         .checked_add(relative)
-                        .ok_or(Error::InvalidField(broadcast_core::error::InvalidField {
-                            field: "Block timestamp",
-                            reason: "cluster timestamp plus relative timestamp overflowed",
-                        }))?;
+                        .ok_or(Error::InvalidField(
+                            broadcast_core::error::InvalidField::new(
+                                "Block timestamp",
+                                "cluster timestamp plus relative timestamp overflowed",
+                            ),
+                        ))?;
                 let pending = PendingFrames {
                     track: block_header.track(),
                     timestamp,
@@ -2066,7 +2047,7 @@ impl Reader {
                     BlockOwner::Cluster => {
                         let keyframe = block_header.keyframe_flag();
                         self.emit_frames(pending, keyframe, None, None)?;
-                        self.pos = payload.end();
+                        self.pos = end_of(payload)?;
                         self.phase = Phase::Header { at: Where::Cluster };
                     }
                     BlockOwner::Group => {
@@ -2085,10 +2066,10 @@ impl Reader {
                                 });
                             }
                             self.warned(Warning::MalformedBlock {
-                                offset: element.offset,
+                                offset: element.offset(),
                             });
                         }
-                        self.pos = payload.end();
+                        self.pos = end_of(payload)?;
                         self.phase = Phase::Header {
                             at: self.group_where(),
                         };
@@ -2097,7 +2078,7 @@ impl Reader {
                 let _ = (header, element, range);
                 Ok(())
             }
-            Err(error) => self.block_failed(owner, element.offset, payload, error),
+            Err(error) => self.block_failed(owner, element.offset(), payload, error),
         }
     }
 
@@ -2107,12 +2088,12 @@ impl Reader {
         bytes: &[u8],
     ) -> Result<(BlockHeader, Vec<ByteRange>)> {
         let (header, used) = BlockHeader::parse_prefix(bytes).map_err(|error| {
-            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len {
-                Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                    what: "max_block_header_bytes",
-                    limit: self.limits.max_block_header_bytes(),
-                    value: payload.len,
-                })
+            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len() {
+                Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                    "max_block_header_bytes",
+                    self.limits.max_block_header_bytes(),
+                    payload.len(),
+                ))
             } else {
                 error
             }
@@ -2123,32 +2104,32 @@ impl Reader {
             usize::try_from(self.limits.max_lace_frames()).unwrap_or(usize::MAX),
         )
         .map_err(|error| {
-            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len {
-                Error::LimitExceeded(broadcast_core::error::LimitExceeded {
-                    what: "max_block_header_bytes",
-                    limit: self.limits.max_block_header_bytes(),
-                    value: payload.len,
-                })
+            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) < payload.len() {
+                Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                    "max_block_header_bytes",
+                    self.limits.max_block_header_bytes(),
+                    payload.len(),
+                ))
             } else {
                 error
             }
         })?;
         let data_len = payload
-            .len
+            .len()
             .checked_sub(u64::try_from(used).map_err(|_| Error::SizeOverflow)?)
             .ok_or(Error::InvalidBlock {
                 what: "Block header runs past the block",
             })?;
         let sizes = lace.frame_sizes(data_len)?;
         let mut offset = payload
-            .offset
+            .offset()
             .checked_add(u64::try_from(used).unwrap_or(u64::MAX))
             .and_then(|offset| offset.checked_add(u64::try_from(lace.data_offset()).ok()?))
             .ok_or(Error::SizeOverflow)?;
         let mut frames = Vec::with_capacity(sizes.len());
         for size in sizes {
             let end = offset.checked_add(size).ok_or(Error::SizeOverflow)?;
-            frames.push(ByteRange { offset, len: size });
+            frames.push(ByteRange::new(offset, size));
             offset = end;
         }
         Ok((header, frames))
@@ -2165,7 +2146,7 @@ impl Reader {
             return Err(error);
         }
         self.warned(Warning::MalformedBlock { offset });
-        self.pos = payload.end();
+        self.pos = end_of(payload)?;
         self.phase = Phase::Header {
             at: match owner {
                 BlockOwner::Cluster => Where::Cluster,
@@ -2185,10 +2166,12 @@ impl Reader {
         let count = u32::try_from(block.frames.len()).map_err(|_| Error::SizeOverflow)?;
         let timestamp_ns = i128::from(block.timestamp)
             .checked_mul(i128::from(self.timestamp_scale_ns))
-            .ok_or(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "Block timestamp",
-                reason: "ticks times TimestampScale overflowed",
-            }))?;
+            .ok_or(Error::InvalidField(
+                broadcast_core::error::InvalidField::new(
+                    "Block timestamp",
+                    "ticks times TimestampScale overflowed",
+                ),
+            ))?;
         for (index, frame) in block.frames.iter().enumerate() {
             let lace_index = u32::try_from(index).map_err(|_| Error::SizeOverflow)?;
             self.blocks.push_back(BlockStep {
@@ -2217,7 +2200,7 @@ impl Reader {
     ) -> Result<()> {
         let carry_len = self.resync_carry_len;
         let base = range
-            .offset
+            .offset()
             .saturating_sub(u64::try_from(carry_len).unwrap_or(0));
         let mut window = Vec::with_capacity(carry_len + bytes.len());
         window.extend_from_slice(&self.resync_carry[..carry_len]);
@@ -2234,7 +2217,7 @@ impl Reader {
         let start = window.len() - self.resync_carry_len;
         self.resync_carry[..self.resync_carry_len].copy_from_slice(&window[start..]);
         let consumed = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-        self.pos = range.end();
+        self.pos = end_of(range)?;
         let left = remaining.saturating_sub(consumed);
         if left == 0 || self.short_supply(range, bytes) {
             return self.end_resync(at);

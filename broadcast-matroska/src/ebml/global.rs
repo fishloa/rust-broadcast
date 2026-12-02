@@ -44,10 +44,9 @@ impl Crc32 {
             });
         }
         if payload.len() != CRC32_OCTETS {
-            return Err(Error::InvalidField(broadcast_core::error::InvalidField {
-                field: "CRC-32",
-                reason: "payload is not four octets",
-            }));
+            return Err(Error::InvalidField(
+                broadcast_core::error::InvalidField::new("CRC-32", "payload is not four octets"),
+            ));
         }
         let raw: [u8; CRC32_OCTETS] = payload.try_into().map_err(|_| Error::IntegerWidth {
             width: payload.len(),
@@ -94,11 +93,11 @@ impl Serialize for Crc32 {
         let target = buf
             .get_mut(used..used + CRC32_OCTETS)
             .ok_or(Error::OutputBufferTooSmall(
-                broadcast_core::error::OutputBufferTooSmall {
-                    need: used + CRC32_OCTETS,
+                broadcast_core::error::OutputBufferTooSmall::new(
+                    used + CRC32_OCTETS,
                     have,
-                    what: "Crc32",
-                },
+                    "Crc32",
+                ),
             ))?;
         target.copy_from_slice(&self.value.to_be_bytes());
         Ok(used + CRC32_OCTETS)
@@ -163,11 +162,11 @@ impl Serialize for Void<'_> {
         let target =
             buf.get_mut(used..used + self.padding.len())
                 .ok_or(Error::OutputBufferTooSmall(
-                    broadcast_core::error::OutputBufferTooSmall {
-                        need: used + self.padding.len(),
+                    broadcast_core::error::OutputBufferTooSmall::new(
+                        used + self.padding.len(),
                         have,
-                        what: "Void",
-                    },
+                        "Void",
+                    ),
                 ))?;
         target.copy_from_slice(self.padding);
         Ok(used + self.padding.len())

@@ -28,11 +28,7 @@ pub fn descriptor_body<'a>(
 ) -> Result<(u32, &'a [u8])> {
     if bytes.len() < TAG_AND_LENGTH_LEN {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: TAG_AND_LENGTH_LEN,
-                have: bytes.len(),
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(TAG_AND_LENGTH_LEN, bytes.len(), what),
         ));
     }
     if bytes[0] != expected_tag {
@@ -53,22 +49,14 @@ pub fn descriptor_body<'a>(
     }
     if declared < IDENTIFIER_LEN {
         return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: HEADER_LEN,
-                have: total,
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(HEADER_LEN, total, what),
         ));
     }
     // bytes[0..2] are tag + descriptor_length; bytes[2..6] are the identifier.
     let (id_bytes, _) = bytes[2..total]
         .split_first_chunk::<IDENTIFIER_LEN>()
         .ok_or(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort {
-                need: HEADER_LEN,
-                have: total,
-                what,
-            },
+            broadcast_core::error::BufferTooShort::new(HEADER_LEN, total, what),
         ))?;
     let identifier = u32::from_be_bytes(*id_bytes);
     Ok((identifier, &bytes[HEADER_LEN..total]))

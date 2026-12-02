@@ -635,8 +635,11 @@ impl DashClient {
             }
         }
         let mid = self.live.as_ref().map_or(now, |l| {
-            let half =
-                l.mpd_exchange.received.saturating_sub(l.mpd_exchange.sent) / RTT_HALVING_DIVISOR;
+            let half = l
+                .mpd_exchange
+                .received
+                .saturating_duration_since(l.mpd_exchange.sent)
+                / RTT_HALVING_DIVISOR;
             l.mpd_exchange
                 .sent
                 .checked_add(half)
@@ -1319,7 +1322,7 @@ impl DashClient {
         self.mpd_failures.reset();
         live.refresh.awaiting_retry = false;
         let ex = live.mpd_exchange;
-        let half = ex.received.saturating_sub(ex.sent) / RTT_HALVING_DIVISOR;
+        let half = ex.received.saturating_duration_since(ex.sent) / RTT_HALVING_DIVISOR;
         let mid = ex.sent.checked_add(half).unwrap_or(ex.sent);
         live.refresh.next_at = mup.and_then(|m| mid.checked_add(m.max(floor)));
     }

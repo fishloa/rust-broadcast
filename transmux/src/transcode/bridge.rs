@@ -45,9 +45,9 @@ use isobmff::opus::OpusSpecificBox;
 use isobmff::vp9::Vp9ConfigurationBox;
 use isobmff::vvc_config::VvcDecoderConfigurationRecord;
 
-use crate::TrackId;
 use crate::error::{Error, Result};
 use crate::ir::{CodecConfig, GaplessTrim, TrackSpec};
+use broadcast_core::ids::TrackId;
 
 /// The `esds` object type indication for MPEG-4 audio (ISO/IEC 14496-1 Table 5).
 const OTI_MPEG4_AUDIO: u8 = 0x40;
