@@ -12,6 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
+mod floor;
+
+pub use floor::{FloorBasis, FloorRepair, SeqFloor};
+
 use broadcast_common::bounded::{BoundedReadError, Limit, read_file_bounded};
 use broadcast_core::stage::Instant;
 use broadcast_net::range::ByteSpan;
@@ -1563,25 +1567,37 @@ impl FsArchive {
     /// Sequence numbers rise with the period number, so only the newest
     /// period that holds a segment is read; an older period is never parsed.
     ///
+    /// When that period's playlist is rejected (a corrupt line, a bad marker,
+    /// a record after the end list) the floor is rebuilt from the longest
+    /// prefix of it that parses and from the period's media file, and
+    /// [`SeqFloor::repair`] says so: see [`FloorBasis`]. The rebuilt floor is
+    /// never lower than the true last sequence. The damaged playlist is not
+    /// touched.
+    ///
     /// # Errors
     ///
-    /// As [`Self::scan`], and [`ReadError::Playlist`] with
-    /// [`PlaylistError::Io`] when a period playlist that must be consulted
-    /// exists but cannot be read: its sequence numbers are unknown, so any
-    /// floor could be too low.
-    pub fn seq_floor(&self) -> Result<Option<SegmentSeq>, ReadError> {
+    /// As [`Self::scan`], and [`ReadError::Playlist`] when the newest
+    /// period's playlist exists but cannot be read (an I/O error, an oversize
+    /// file), or is rejected and no floor at least as high as its true last
+    /// sequence can be shown: its sequence numbers are unknown, so any floor
+    /// could be too low and a restart would reuse them. Only a playlist that
+    /// vanished between the listing and the read (evicted) is skipped.
+    pub fn seq_floor(&self) -> Result<SeqFloor, ReadError> {
         for period in self.periods()?.into_iter().rev() {
             match self.period(period) {
                 Ok(playlist) => {
                     if let Some(seq) = playlist.segments.iter().map(|s| s.seq).max() {
-                        return Ok(Some(seq));
+                        return Ok(SeqFloor::read(Some(seq)));
                     }
                 }
-                Err(error @ PlaylistError::Io { .. }) => return Err(error.into()),
-                Err(_) => {}
+                Err(PlaylistError::NotFound) => {}
+                Err(
+                    error @ (PlaylistError::Io { .. } | PlaylistError::TooLarge { .. }),
+                ) => return Err(error.into()),
+                Err(error) => return self.repaired_floor(period, error),
             }
         }
-        Ok(None)
+        Ok(SeqFloor::read(None))
     }
 
     /// Recover a period's init and fragment spans from its media file,
@@ -1776,7 +1792,8 @@ pub fn family(root: &Path, route: &str) -> Result<Vec<ProgramArchive>, FamilyErr
 /// The highest archived sequence number of every archive of route `route`:
 /// the default archive (always present, `None` when empty or missing) and each
 /// program archive found under `root`. Each is opened under the route's own
-/// spelling of its name.
+/// spelling of its name. A floor rebuilt from a damaged newest period says so
+/// in [`SeqFloor::repair`]; the caller reports it.
 ///
 /// # Errors
 ///
@@ -1789,7 +1806,7 @@ pub fn family_seq_floors(
     route: &str,
     container: ArchiveContainer,
     limits: CacheLimits,
-) -> Result<BTreeMap<ProgramArchive, Option<SegmentSeq>>, FamilyError> {
+) -> Result<BTreeMap<ProgramArchive, SeqFloor>, FamilyError> {
     ProgramArchive::Default.dir_name(route)?;
     let mut members = vec![ProgramArchive::Default];
     members.extend(family(root, route)?);

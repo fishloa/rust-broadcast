@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::fs::{ArchiveMismatch, FsError, Handover, RecorderSlot};
+use crate::fs::{ArchiveMismatch, FloorRepair, FsError, Handover, RecorderSlot};
 use crate::{ArchiveName, WriterEvent};
 
 /// Why a flush was attempted, for [`LifecycleEvent::FlushIncomplete`].
@@ -106,6 +106,15 @@ pub enum LifecycleEvent {
         /// What stopped the pruning.
         error: FsError,
     },
+    /// The newest period's playlist was damaged, so the archive's sequence
+    /// floor was rebuilt from what survives and the route restarts above it.
+    /// The damaged playlist is left as it is.
+    FloorRepaired {
+        /// The archive whose floor was rebuilt.
+        archive: ArchiveName,
+        /// What was damaged and how the floor was bounded.
+        repair: FloorRepair,
+    },
 }
 
 impl LifecycleEvent {
@@ -126,6 +135,7 @@ impl LifecycleEvent {
             Self::HandoverRefused { .. } => "handover-refused",
             Self::Retired { .. } => "retired",
             Self::RetireFailed { .. } => "retire-failed",
+            Self::FloorRepaired { .. } => "floor-repaired",
         }
     }
 }

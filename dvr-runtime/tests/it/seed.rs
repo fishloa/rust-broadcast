@@ -142,11 +142,11 @@ fn archive_floor_is_the_highest_archived_sequence() {
     let root = temp_dir("floor");
     let name = ArchiveName::new("floor").expect("name");
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
-    assert_eq!(archive.seq_floor().expect("floor"), None, "no archive yet");
+    assert_eq!(archive.seq_floor().expect("floor").floor, None, "no archive yet");
     record_run(&root, "floor", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     record_run(&root, "floor", periods(10), 3, &[(0, 4), (1, 5)]);
     assert_eq!(
-        archive.seq_floor().expect("floor"),
+        archive.seq_floor().expect("floor").floor,
         Some(SegmentSeq::new(4))
     );
     cleanup(&root);
@@ -182,7 +182,7 @@ fn an_unlistable_archive_is_an_error_not_an_empty_floor() {
     let dir = root.join("route");
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
     assert_eq!(
-        archive.seq_floor().expect("floor"),
+        archive.seq_floor().expect("floor").floor,
         Some(SegmentSeq::new(2))
     );
     set_mode(&dir, 0o000);
@@ -625,7 +625,7 @@ fn a_restart_given_the_seq_floor_produces_no_conflicts() {
     record_run(&root, "route", periods(10), 0, &[(0, 1), (1, 2), (2, 3)]);
     let name = ArchiveName::new("route").expect("name");
     let archive = FsArchive::open(&root, &name, ArchiveContainer::Fmp4, crate::support::CACHE);
-    let floor = archive.seq_floor().expect("floor").expect("archived");
+    let floor = archive.seq_floor().expect("floor").floor.expect("archived");
     let offset = u64::from(floor.value()) + 1;
     record_run(&root, "route", periods(10), offset, &[(0, 4), (1, 5)]);
     let scan = archive.scan().expect("scan");

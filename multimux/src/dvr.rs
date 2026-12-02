@@ -693,10 +693,21 @@ pub(crate) async fn archive_seq_floors(
             config.cache_limits(),
         )
         .map_err(family_error)?;
-        Ok(floors
-            .into_iter()
-            .map(|(archive, floor)| (archive, floor.map_or(0, |seq| seq.value())))
-            .collect())
+        let mut numbers = ArchiveFloors::new();
+        for (archive, floor) in floors {
+            if let Some(repair) = floor.repair {
+                let archive_name = program_archive_name(&route_name, archive)?;
+                crate::route::log_lifecycle_event(
+                    &route_name,
+                    &dvr_runtime::lifecycle::LifecycleEvent::FloorRepaired {
+                        archive: archive_name,
+                        repair,
+                    },
+                );
+            }
+            numbers.insert(archive, floor.floor.map_or(0, |seq| seq.value()));
+        }
+        Ok(numbers)
     })
     .await?
 }

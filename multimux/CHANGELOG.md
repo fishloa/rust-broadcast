@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A route restarts over an archive whose newest period playlist is damaged: the sequence floor is rebuilt by `dvr-runtime` and logged (`DVR archive's newest playlist is damaged`) instead of failing the route (#4626).
+
 ### Breaking
 
 - The `tls` feature no longer depends on `tokio-rustls` directly: `rtsps://` sources use `rtsp_runtime::tls`.

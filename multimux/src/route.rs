@@ -1482,7 +1482,7 @@ fn describe_archive(
 }
 
 /// Log, and count where a metric exists, one event of a recorder's life.
-fn log_lifecycle_event(route: &str, event: &dvr_runtime::lifecycle::LifecycleEvent) {
+pub(crate) fn log_lifecycle_event(route: &str, event: &dvr_runtime::lifecycle::LifecycleEvent) {
     use dvr_runtime::lifecycle::LifecycleEvent;
     match event {
         LifecycleEvent::Writer(event) => log_writer_event(route, *event),
@@ -1594,6 +1594,17 @@ fn log_lifecycle_event(route: &str, event: &dvr_runtime::lifecycle::LifecycleEve
             %archive,
             error = %error,
             "DVR retention could not prune an archive no program records any more"
+        ),
+        LifecycleEvent::FloorRepaired { archive, repair } => tracing::warn!(
+            route,
+            %archive,
+            period = repair.period.value(),
+            floor = repair.floor.value(),
+            kept_records = repair.kept_records,
+            basis = %repair.basis,
+            counted = repair.counted,
+            cause = %repair.cause,
+            "DVR archive's newest playlist is damaged: the sequence floor was rebuilt from the media file and the route restarts above it; the damaged playlist is left as it is"
         ),
         other => tracing::debug!(route, event = %other, "DVR lifecycle event"),
     }

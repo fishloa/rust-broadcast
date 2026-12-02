@@ -613,6 +613,18 @@ pub fn family_seq_floors(root: &Path, route: &str, container: ArchiveContainer, 
 
 A member archive that cannot be read is a `FamilyError::Read`, never a floor of `None`.
 
+When the newest period's playlist is rejected (a corrupt line, a bad marker, a record after `ENDLIST`) the floor is
+rebuilt rather than failed, if it can be shown not to be lower than the true last sequence: take the longest
+record-aligned prefix of the playlist that parses (its first sequence number and record count), then bound what
+followed from the media file. fMP4: the fragment count from `Fmp4Scan` (box headers only) is exact when every fragment
+has its record, and never lower. TS: a segment boundary is not recoverable, so every byte after the last parsed record
+counts as one segment, an upper bound (a floor too high only skips numbers). The result is a `SeqFloor` whose `repair`
+(`FloorRepair`, surfaced to the host as `LifecycleEvent::FloorRepaired`) names the period, the cause and the basis.
+The damaged playlist is not rewritten: durations and timings of the lost records are not knowable, and a rewritten
+index would present guesses as archive data; the new run opens a new period above the floor. An I/O error reading
+the playlist (or, for fMP4, the media file), an oversize playlist, a prefix that cannot be shown (a header that
+never landed), or a floor that overflows the 32-bit sequence still fails as `FamilyError::Read`.
+
 Every limit and retry count is supplied by the caller and has no default in this crate: `ArchiveConfig::store_retries`,
 the `CacheLimits` of an `FsArchive`, the `LockRetry` and the `attempts` of a finish. multimux's `DvrConfig` holds the
 values it uses. The lock order that these types must respect is in section 4.8.

@@ -97,7 +97,7 @@ fn a_missing_root_is_an_empty_family_with_an_empty_default() {
     )
     .expect("floors");
     assert_eq!(floors.len(), 1);
-    assert_eq!(floors.get(&ProgramArchive::Default), Some(&None));
+    assert_eq!(floors.get(&ProgramArchive::Default).map(|f| f.floor), Some(None));
     cleanup(&root);
 }
 
@@ -122,7 +122,13 @@ fn floors_cover_the_default_and_every_program_archive_of_the_route_only() {
         (ProgramArchive::Program(7), Some(SegmentSeq::new(101))),
         (ProgramArchive::Program(1538), Some(SegmentSeq::new(11))),
     ];
-    assert_eq!(floors.into_iter().collect::<Vec<_>>(), expected);
+    assert_eq!(
+        floors
+            .into_iter()
+            .map(|(archive, floor)| (archive, floor.floor))
+            .collect::<Vec<_>>(),
+        expected
+    );
     cleanup(&root);
 }
 
