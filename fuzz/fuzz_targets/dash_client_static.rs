@@ -188,19 +188,19 @@ fuzz_target!(|data: &[u8]| {
         let reply = answer(real, mode, aux, &mut tail_data);
         match (action.id(), reply) {
             (None, Answer::Body(b)) => {
-                if let Err(Error::Mpd(_)) = client.on_mpd(Instant::from_micros(now_us), &b) {
+                if let Err(Error::Mpd(_)) = client.on_mpd(&b, Instant::from_micros(now_us)) {
                     client.retry_mpd(Instant::from_micros(now_us));
                 }
             }
             (None, Answer::Fail(f)) => {
-                client.on_mpd_failure(Instant::from_micros(now_us), f);
+                client.on_mpd_failure(f, Instant::from_micros(now_us));
                 client.retry_mpd(Instant::from_micros(now_us));
             }
             (Some(id), Answer::Fail(f)) => {
                 if let Ok(FailureClass::Retry { .. }) =
-                    client.on_failure(Instant::from_micros(now_us), id, f)
+                    client.on_failure(id, f, Instant::from_micros(now_us))
                 {
-                    client.retry(Instant::from_micros(now_us), id);
+                    client.retry(id, Instant::from_micros(now_us));
                 }
             }
             (Some(id), Answer::Body(b)) => {

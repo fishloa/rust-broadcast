@@ -43,7 +43,7 @@ impl<'a> Parse<'a> for IpMacPlatformNameDescriptor<'a> {
                     reason: "IP/MAC_platform_name_descriptor shorter than ISO_639_language_code",
                 })?;
         Ok(Self {
-            language_code: LangCode(*lang),
+            language_code: LangCode::new(*lang),
             text: DvbText::new(text),
         })
     }
@@ -58,7 +58,7 @@ impl Serialize for IpMacPlatformNameDescriptor<'_> {
         let len = self.serialized_len();
         need_out(buf, len, "IpMacPlatformNameDescriptor")?;
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
-        buf[2..5].copy_from_slice(&self.language_code.0);
+        buf[2..5].copy_from_slice(&self.language_code.get());
         buf[5..len].copy_from_slice(self.text.raw());
         Ok(len)
     }
@@ -80,7 +80,7 @@ mod tests {
         let mut bytes = vec![TAG, 11, b'f', b'o', b'o'];
         bytes.extend_from_slice(b"Bar Text");
         let d = IpMacPlatformNameDescriptor::parse(&bytes).unwrap();
-        assert_eq!(d.language_code, LangCode(*b"foo"));
+        assert_eq!(d.language_code, LangCode::new(*b"foo"));
         assert_eq!(d.text.raw(), b"Bar Text");
         let mut out = vec![0u8; d.serialized_len()];
         d.serialize_into(&mut out).unwrap();

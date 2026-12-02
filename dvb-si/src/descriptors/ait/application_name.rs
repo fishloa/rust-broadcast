@@ -106,7 +106,7 @@ mod tests {
         let name = alloc::vec![0u8; 256];
         let d = ApplicationNameDescriptor {
             entries: alloc::vec![ApplicationNameEntry {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 application_name: DvbText::new(&name),
             }],
         };
@@ -134,7 +134,7 @@ mod tests {
         let bytes = build_single_entry_foo();
         let d = ApplicationNameDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 1);
-        assert_eq!(d.entries[0].language_code, LangCode(*b"eng"));
+        assert_eq!(d.entries[0].language_code, LangCode::new(*b"eng"));
         assert_eq!(d.entries[0].application_name.raw(), b"Foo");
     }
 
@@ -143,8 +143,8 @@ mod tests {
         let bytes = build_two_entries();
         let d = ApplicationNameDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 2);
-        assert_eq!(d.entries[0].language_code, LangCode(*b"eng"));
-        assert_eq!(d.entries[1].language_code, LangCode(*b"fra"));
+        assert_eq!(d.entries[0].language_code, LangCode::new(*b"eng"));
+        assert_eq!(d.entries[1].language_code, LangCode::new(*b"fra"));
     }
 
     #[test]
@@ -152,11 +152,11 @@ mod tests {
         let d = ApplicationNameDescriptor {
             entries: alloc::vec![
                 ApplicationNameEntry {
-                    language_code: LangCode(*b"eng"),
+                    language_code: LangCode::new(*b"eng"),
                     application_name: DvbText::new(b"HbbTV"),
                 },
                 ApplicationNameEntry {
-                    language_code: LangCode(*b"deu"),
+                    language_code: LangCode::new(*b"deu"),
                     application_name: DvbText::new(b"App"),
                 },
             ],

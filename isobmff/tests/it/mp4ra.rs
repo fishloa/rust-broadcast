@@ -14,6 +14,7 @@
 
 use std::collections::BTreeSet;
 
+use broadcast_core::ParseWith;
 use broadcast_core::{Parse, Serialize};
 use isobmff::coverage::TYPED_BOXES;
 use isobmff::coverage::mp4ra::{
@@ -625,6 +626,24 @@ fn prove_oma_box(code: &str) -> Option<std::result::Result<(), String>> {
         }
         Ok(())
     }
+    fn trip_with<T>(code: &str, value: &T) -> std::result::Result<(), String>
+    where
+        T: for<'a> broadcast_core::ParseWith<
+                'a,
+                Limits = isobmff::Limits,
+                Error = isobmff::error::Error,
+            > + broadcast_core::Serialize<Error = isobmff::error::Error>
+            + PartialEq
+            + std::fmt::Debug,
+    {
+        let bytes = bytes_of(value);
+        let parsed = T::parse_with(&bytes, &test_harness::isobmff_limits())
+            .map_err(|e| format!("{code}: {e:?}"))?;
+        if &parsed != value || bytes_of(&parsed) != bytes {
+            return Err(format!("{code}: no byte-exact round trip"));
+        }
+        Ok(())
+    }
     let headers = || {
         oma::CommonHeadersBox::new(
             oma::EncryptionMethod::Aes128Cbc,
@@ -641,9 +660,9 @@ fn prove_oma_box(code: &str) -> Option<std::result::Result<(), String>> {
         "ohdr" => trip(code, &headers()),
         "grpi" => trip(code, &group()),
         "odaf" => trip(code, &oma::AuFormatBox::new(true, 0, 16)),
-        "odhe" => trip(code, &discrete()),
+        "odhe" => trip_with(code, &discrete()),
         "odda" => trip(code, &oma::ContentObjectBox::new(vec![0; 16])),
-        "odrm" => trip(
+        "odrm" => trip_with(
             code,
             &oma::ContainerBox::new(discrete(), oma::ContentObjectBox::new(vec![0; 16])),
         ),
@@ -857,7 +876,8 @@ fn prove_box(code: &str) -> std::result::Result<(), String> {
         return prove_substream_box(code, &bytes);
     }
     if let Some(row) = TYPED_BOXES.iter().find(|r| r.name.trim_end() == code) {
-        return (row.proves)().map_err(|e| format!("{}: {e:?}", row.name));
+        return (row.proves)(&test_harness::isobmff_limits())
+            .map_err(|e| format!("{}: {e:?}", row.name));
     }
     let bytes = match code {
         "ftyp" | "styp" => boxed(code, b"isom\0\0\0\0"),
@@ -1614,8 +1634,11 @@ fn prove_atom(code: &str) -> std::result::Result<(), String> {
         )),
         other => return Err(format!("no atom proof for {other:?}")),
     };
-    let parsed = isobmff::metadata::Udta::parse(&boxed("udta", &child))
-        .map_err(|e| format!("{code}: {e:?}"))?;
+    let parsed = isobmff::metadata::Udta::parse_with(
+        &boxed("udta", &child),
+        &test_harness::isobmff_limits(),
+    )
+    .map_err(|e| format!("{code}: {e:?}"))?;
     match parsed.children.first() {
         Some(isobmff::metadata::UdtaChild::Opaque(_)) => Err(format!("{code:?} parsed opaque")),
         Some(_) => Ok(()),

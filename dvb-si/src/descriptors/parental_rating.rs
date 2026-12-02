@@ -20,7 +20,7 @@ const COUNTRY_CODE_LEN: usize = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct RatingEntry {
-    /// ISO 3166 alpha country code (e.g. `LangCode(*b"FRA")`, `LangCode(*b"GBR")`).
+    /// ISO 3166 alpha country code (e.g. `LangCode::new(*b"FRA")`, `LangCode::new(*b"GBR")`).
     pub country_code: LangCode,
     /// Rating byte per §6.2.28 Table 83.
     pub rating: u8,
@@ -64,7 +64,9 @@ impl<'a> Parse<'a> for ParentalRatingDescriptor {
         let mut entries = Vec::with_capacity(num_entries);
         for chunk in body.chunks_exact(ENTRY_LEN) {
             entries.push(RatingEntry {
-                country_code: LangCode(chunk[..COUNTRY_CODE_LEN].try_into().unwrap_or_default()),
+                country_code: LangCode::new(
+                    chunk[..COUNTRY_CODE_LEN].try_into().unwrap_or_default(),
+                ),
                 rating: chunk[COUNTRY_CODE_LEN],
             });
         }
@@ -84,7 +86,8 @@ impl Serialize for ParentalRatingDescriptor {
         crate::descriptors::write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         for (i, entry) in self.entries.iter().enumerate() {
             let entry_start = HEADER_LEN + i * ENTRY_LEN;
-            buf[entry_start..entry_start + COUNTRY_CODE_LEN].copy_from_slice(&entry.country_code.0);
+            buf[entry_start..entry_start + COUNTRY_CODE_LEN]
+                .copy_from_slice(&entry.country_code.get());
             buf[entry_start + COUNTRY_CODE_LEN] = entry.rating;
         }
         Ok(len)
@@ -105,7 +108,7 @@ mod tests {
         let bytes = [TAG, 4, b'F', b'R', b'A', 0x05];
         let d = ParentalRatingDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 1);
-        assert_eq!(d.entries[0].country_code, LangCode(*b"FRA"));
+        assert_eq!(d.entries[0].country_code, LangCode::new(*b"FRA"));
         assert_eq!(d.entries[0].rating, 0x05);
     }
 
@@ -114,9 +117,9 @@ mod tests {
         let bytes = [TAG, 8, b'G', b'B', b'R', 0x01, b'U', b'S', b'A', 0x10];
         let d = ParentalRatingDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 2);
-        assert_eq!(d.entries[0].country_code, LangCode(*b"GBR"));
+        assert_eq!(d.entries[0].country_code, LangCode::new(*b"GBR"));
         assert_eq!(d.entries[0].rating, 0x01);
-        assert_eq!(d.entries[1].country_code, LangCode(*b"USA"));
+        assert_eq!(d.entries[1].country_code, LangCode::new(*b"USA"));
         assert_eq!(d.entries[1].rating, 0x10);
     }
 
@@ -143,7 +146,7 @@ mod tests {
     #[test]
     fn minimum_age_maps_0x01_to_4_years() {
         let entry = RatingEntry {
-            country_code: LangCode(*b"FRA"),
+            country_code: LangCode::new(*b"FRA"),
             rating: 0x01,
         };
         assert_eq!(entry.minimum_age(), Some(4));
@@ -152,7 +155,7 @@ mod tests {
     #[test]
     fn minimum_age_returns_none_for_rating_0x00() {
         let entry = RatingEntry {
-            country_code: LangCode(*b"USA"),
+            country_code: LangCode::new(*b"USA"),
             rating: 0x00,
         };
         assert!(entry.minimum_age().is_none());
@@ -161,12 +164,12 @@ mod tests {
     #[test]
     fn minimum_age_returns_none_for_rating_0x10_and_above() {
         let entry = RatingEntry {
-            country_code: LangCode(*b"GBR"),
+            country_code: LangCode::new(*b"GBR"),
             rating: 0x10,
         };
         assert!(entry.minimum_age().is_none());
         let entry2 = RatingEntry {
-            country_code: LangCode(*b"JPN"),
+            country_code: LangCode::new(*b"JPN"),
             rating: 0xFF,
         };
         assert!(entry2.minimum_age().is_none());
@@ -177,11 +180,11 @@ mod tests {
         let d = ParentalRatingDescriptor {
             entries: vec![
                 RatingEntry {
-                    country_code: LangCode(*b"FRA"),
+                    country_code: LangCode::new(*b"FRA"),
                     rating: 0x05,
                 },
                 RatingEntry {
-                    country_code: LangCode(*b"GBR"),
+                    country_code: LangCode::new(*b"GBR"),
                     rating: 0x01,
                 },
             ],

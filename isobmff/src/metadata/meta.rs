@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use broadcast_core::wire::Reader;
 
 use broadcast_core::len::{need_in, need_out};
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{ParseWith, Serialize};
 
 use crate::box_support::OpaqueBox;
 use crate::box_types::{
@@ -283,24 +283,20 @@ impl Meta {
     }
 }
 
-impl<'a> Parse<'a> for Meta {
+impl<'a> ParseWith<'a> for Meta {
+    type Limits = Limits;
     type Error = Error;
 
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
-        Self::parse_with_limits(bytes, &Limits::for_slice(bytes.len()))
-    }
-}
-
-impl Meta {
-    /// Parse a `meta` box with the caller's hostile-input caps.
-    pub fn parse_with_limits(bytes: &[u8], limits: &Limits) -> Result<Self> {
+    fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
         let item = crate::box_types::parse_box(bytes)?.0;
         if !item.header.box_type.is(&META) {
             return Err(Error::UnexpectedBox { expected: "meta" });
         }
         Self::parse_body(item.body, limits)
     }
+}
 
+impl Meta {
     /// Parse a `meta` from its body.
     pub fn parse_body(body: &[u8], limits: &Limits) -> Result<Self> {
         let (flavor, version, flags, children_body) = if body.len() >= BOX_HEADER_MIN_SIZE

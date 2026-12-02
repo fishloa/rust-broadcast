@@ -347,7 +347,7 @@ fn play(port: u16, shape: &Shape) -> Observed {
     let mono = || u64::try_from(start.elapsed().as_micros()).expect("mono fits");
     let mut session =
         Session::open(Url::parse(&url).unwrap(), config_for(shape), ts(mono())).expect("open");
-    session.set_wall_clock(ts(mono()), wall());
+    session.set_wall_clock(wall(), ts(mono()));
     let client = http();
     let mut observed = Observed::default();
     while start.elapsed() < RUN {

@@ -94,19 +94,19 @@ impl Dropped {
                 Severity::Degraded,
                 "Smooth fragment",
             )
-            .with_ordinal(u64::try_from(stream.0).unwrap_or(u64::MAX)),
+            .with_ordinal(u64::try_from(stream.get()).unwrap_or(u64::MAX)),
             Self::FragmentUrl { stream } => Damage::new(
                 DamageKind::MetadataSkipped,
                 Severity::Degraded,
                 "Smooth fragment URL",
             )
-            .with_ordinal(u64::try_from(stream.0).unwrap_or(u64::MAX)),
+            .with_ordinal(u64::try_from(stream.get()).unwrap_or(u64::MAX)),
             Self::StreamLost { stream } => Damage::new(
                 DamageKind::TrackDropped,
                 Severity::Degraded,
                 "Smooth stream",
             )
-            .with_ordinal(u64::try_from(stream.0).unwrap_or(u64::MAX)),
+            .with_ordinal(u64::try_from(stream.get()).unwrap_or(u64::MAX)),
         }
     }
 }

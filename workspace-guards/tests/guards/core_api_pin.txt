@@ -360,8 +360,13 @@ traits::Parse::parse | fn parse(bytes: &'a [u8]) -> Result<Self, Self::Error>
 traits::ParsePrefix | pub trait ParsePrefix<'a>: Sized
 traits::ParsePrefix::Error | type Error
 traits::ParsePrefix::parse_prefix | fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize), Self::Error>
+traits::ParseWith | pub trait ParseWith<'a>: Sized
+traits::ParseWith::Error | type Error
+traits::ParseWith::Limits | type Limits: ?Sized
+traits::ParseWith::parse_with | fn parse_with(bytes: &'a [u8], limits: &Self::Limits) -> Result<Self, Self::Error>
 traits::Serialize | pub trait Serialize
 traits::Serialize::Error | type Error
+traits::Serialize::serialize_append | fn serialize_append(&self, out: &mut Vec<u8>) -> Result<usize, Self::Error>
 traits::Serialize::serialize_into | fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, Self::Error>
 traits::Serialize::serialized_len | fn serialized_len(&self) -> usize
 traits::Serialize::try_to_bytes | fn try_to_bytes(&self) -> Result<Vec<u8>, Self::Error>
@@ -375,7 +380,7 @@ units::NANOS_PER_MICRO | pub const NANOS_PER_MICRO: u64 = 1_000
 units::NANOS_PER_MILLI | pub const NANOS_PER_MILLI: u64 = NANOS_PER_MICRO * MICROS_PER_MILLI
 units::NANOS_PER_SEC | pub const NANOS_PER_SEC: u64 = NANOS_PER_MILLI * MILLIS_PER_SEC
 units::gcd | pub fn gcd(mut a: u64, mut b: u64) -> u64
-use | pub use traits::{Parse, ParsePrefix, Serialize}
+use | pub use traits::{Parse, ParsePrefix, ParseWith, Serialize}
 wire::FOURCC_LEN | pub const FOURCC_LEN: usize = core::mem::size_of::<u32>()
 wire::Reader | #[derive(Debug, Clone)] pub struct Reader<'a>
 wire::Reader::array | pub fn array<const N: usize>(&mut self, what: &'static str) -> Result<&'a [u8; N], BufferTooShort>

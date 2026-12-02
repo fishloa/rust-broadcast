@@ -120,8 +120,8 @@ impl TsHttpClient {
     }
 
     /// Poll next event.
-    pub fn poll_event(&mut self) -> Option<Event> {
-        self.policy.poll_event()
+    pub fn next_event(&mut self) -> Option<Event> {
+        self.policy.next_event()
     }
 
     /// Response headers received (T2-T4).
@@ -172,12 +172,12 @@ impl TsHttpClient {
     }
 
     /// Connect/read failure (T4, T7, T8).
-    pub fn on_error(&mut self, now: Instant) {
+    pub fn on_failure(&mut self, now: Instant) {
         if self.policy.is_ended() {
             return;
         }
         self.flush_demux(now);
-        self.policy.on_error(now);
+        self.policy.on_failure(now);
         self.sync_demux();
     }
 
@@ -189,12 +189,12 @@ impl TsHttpClient {
     }
 
     /// Advance timers (T6, T10-T12, T15).
-    pub fn poll_timeout(&mut self, now: Instant) {
+    pub fn on_deadline(&mut self, now: Instant) {
         let demux = &mut self.demux;
         let damage_policy = &self.damage_policy;
         let mut error = None;
         let mut refused = false;
-        self.policy.poll_timeout_with(now, |events| {
+        self.policy.on_deadline_with(now, |events| {
             if let Err(e) = demux.finish() {
                 error = Some(e);
             }
@@ -212,7 +212,7 @@ impl TsHttpClient {
         self.sync_demux();
     }
 
-    /// Earliest deadline for [`Self::poll_timeout`].
+    /// Earliest deadline for [`Self::on_deadline`].
     pub fn next_deadline(&self) -> Option<Instant> {
         self.policy.next_deadline()
     }

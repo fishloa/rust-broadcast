@@ -132,7 +132,7 @@ mod tests {
         let d = MultilingualComponentDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.component_tag, 0x12);
         assert_eq!(d.entries.len(), 1);
-        assert_eq!(d.entries[0].language_code, LangCode(*b"eng"));
+        assert_eq!(d.entries[0].language_code, LangCode::new(*b"eng"));
         assert_eq!(d.entries[0].text.raw(), b"Video");
     }
 
@@ -209,7 +209,7 @@ mod tests {
         let d = MultilingualComponentDescriptor {
             component_tag: 0x01,
             entries: vec![ComponentTextEntry {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 text: DvbText::new(&text),
             }],
         };
@@ -224,7 +224,7 @@ mod tests {
         let d = MultilingualComponentDescriptor {
             component_tag: 0x12,
             entries: vec![ComponentTextEntry {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 text: DvbText::new(b"Video"),
             }],
         };

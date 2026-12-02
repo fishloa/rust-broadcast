@@ -3,6 +3,7 @@
 //! 5.3.5.7 (`SegmentSequenceProperties`), 5.3.9.2 (`@k`, `@tolerance`, `@endSubNumber`)
 //! and 5.3.9.6 (`Pattern`, `S@p`, `S@pE`, `S@ssp`).
 
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use broadcast_dash::error::Unsupported;
 use std::time::Duration;
@@ -10,7 +11,8 @@ use std::time::Duration;
 const NS: &str = "urn:mpeg:dash:schema:mpd:2011";
 
 fn parse(xml: &str) -> Mpd {
-    Mpd::parse(xml.as_bytes(), &crate::support::limits()).unwrap_or_else(|e| panic!("{e}\n{xml}"))
+    Mpd::parse_with(xml.as_bytes(), &crate::support::limits())
+        .unwrap_or_else(|e| panic!("{e}\n{xml}"))
 }
 
 fn round_trip(xml: &str) -> (Mpd, Mpd) {
@@ -60,7 +62,7 @@ fn a_zero_cadence_is_an_invalid_value() {
     let xml = format!(
         r#"<MPD xmlns="{NS}"><Period><AdaptationSet><SegmentSequenceProperties cadence="0"/></AdaptationSet></Period></MPD>"#
     );
-    assert!(Mpd::parse(xml.as_bytes(), &crate::support::limits()).is_err());
+    assert!(Mpd::parse_with(xml.as_bytes(), &crate::support::limits()).is_err());
 }
 
 #[test]
@@ -126,7 +128,7 @@ fn an_s_with_neither_d_nor_a_pattern_reference_is_invalid_and_p_with_d_is_ambigu
             r#"<MPD xmlns="{NS}"><Period><AdaptationSet><Representation id="r" bandwidth="1"><SegmentTemplate media="m$Time$"><SegmentTimeline>{s}</SegmentTimeline></SegmentTemplate></Representation></AdaptationSet></Period></MPD>"#
         );
         assert!(
-            Mpd::parse(xml.as_bytes(), &crate::support::limits()).is_err(),
+            Mpd::parse_with(xml.as_bytes(), &crate::support::limits()).is_err(),
             "{s}"
         );
     }

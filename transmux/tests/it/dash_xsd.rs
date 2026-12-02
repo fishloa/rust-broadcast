@@ -167,6 +167,7 @@ fn dash_mpds_validate_against_iso_schema() {
     }
 }
 
+use broadcast_core::ParseWith;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use std::time::Duration;
@@ -410,7 +411,7 @@ fn a_multi_period_mpd_validates_and_closes_each_period() {
         .expect("render the multi-period MPD");
     validate(&schema, "dc1-multi-period.mpd", &xml);
 
-    let mpd = broadcast_dash::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+    let mpd = broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .expect("the MPD parses");
     assert!(
         mpd.periods.len() >= 2,

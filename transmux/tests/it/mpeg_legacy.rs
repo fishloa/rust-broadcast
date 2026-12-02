@@ -9,11 +9,12 @@
 use std::fs;
 
 use broadcast_bitstream::{Mpeg2SeqHeader, MpegAudioFrameHeader, MpegAudioLayer};
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::Serialize;
 use isobmff::init_segment::{MovieBox, SampleEntryVariant, StblChild};
 use test_fixtures::ffprobe;
 use transmux::pipeline::CodecConfig;
 
+use broadcast_core::ParseWith;
 use test_harness::values::timescale;
 fn fixture(rel: &[&str]) -> Vec<u8> {
     let mut path = test_fixtures::root();
@@ -81,7 +82,7 @@ fn fmp4_mpeg2_video_config_and_dims() {
         .as_ref()
         .unwrap()
         .object_type_indication
-        .0;
+        .get();
     assert_eq!(oti, 0x61, "esds OTI == MPEG-2 Main Visual");
 
     // Dimensions must equal the value parsed from the in-band sequence header.
@@ -128,7 +129,7 @@ fn fmp4_mpeg_audio_config() {
         .as_ref()
         .unwrap()
         .object_type_indication
-        .0;
+        .get();
     assert_eq!(oti, 0x6B, "esds OTI == MPEG-1 Audio");
 
     // layer/rate/channels must match the parsed first frame header.
@@ -340,7 +341,8 @@ fn ts_config_from_real_es() {
     // re-parse) with an esds carrying OTI 0x61.
     let remuxed = crate::cmaf::package(&media).expect("mux ts->cmaf");
     let moov_bytes = find_top_box(&remuxed, b"moov").expect("moov");
-    let moov = MovieBox::parse(moov_bytes).expect("parse moov");
+    let moov =
+        MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()).expect("parse moov");
     let entry = stsd_entry(&moov, 0);
     match entry {
         SampleEntryVariant::Mp4v(m) => {

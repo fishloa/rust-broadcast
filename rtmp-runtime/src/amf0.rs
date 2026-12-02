@@ -34,9 +34,9 @@
 //! SKIP-list candidate rather than a `name()`/`impl_spec_display!` target
 //! (tracked for the crate's Task 10 label-coverage pass).
 
-use broadcast_core::Serialize;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::wire::Reader;
+use broadcast_core::{ParseWith, Serialize};
 
 use crate::RtmpError;
 use alloc::string::String;
@@ -473,14 +473,17 @@ fn write_pairs(pairs: &[(String, Amf0Value)], buf: &mut [u8]) -> Result<usize> {
     Ok(offset + OBJECT_END_LEN)
 }
 
-impl Amf0Value {
+impl ParseWith<'_> for Amf0Value {
+    type Limits = Amf0Limits;
+    type Error = RtmpError;
+
     /// Parse one value from `bytes` under the caller's `limits`.
     ///
     /// # Errors
     /// [`RtmpError::BufferTooShort`] or [`RtmpError::Malformed`] for input that is not AMF0,
     /// [`RtmpError::Amf0DepthExceeded`] and [`RtmpError::Amf0TooManyValues`] naming `limits`.
-    pub fn parse_with(bytes: &[u8], limits: Amf0Limits) -> Result<Self> {
-        let mut values = Budget::new(limits);
+    fn parse_with(bytes: &[u8], limits: &Amf0Limits) -> Result<Self> {
+        let mut values = Budget::new(*limits);
         let mut diagnostics = Vec::new();
         let (value, _) = parse_value(bytes, 0, &mut values, &mut diagnostics)?;
         Ok(value)
@@ -592,7 +595,10 @@ pub struct Command {
     pub arguments: Vec<Amf0Value>,
 }
 
-impl Command {
+impl ParseWith<'_> for Command {
+    type Limits = Amf0Limits;
+    type Error = RtmpError;
+
     /// Parse a Command Message body: AMF0 String (`name`) + AMF0 Number
     /// (`transaction_id`) + the remaining AMF0 values (`arguments`), read
     /// until `payload` is exhausted.
@@ -602,22 +608,24 @@ impl Command {
     /// String, [`RtmpError::CommandTransactionIdNotNumber`] if the second is
     /// not a Number; the remaining variants are propagated from
     /// [`Amf0Value::parse_with`].
-    pub fn parse(payload: &[u8], limits: Amf0Limits) -> Result<Self> {
+    fn parse_with(payload: &[u8], limits: &Amf0Limits) -> Result<Self> {
         Self::parse_with_diagnostics(payload, limits).map(|(command, _)| command)
     }
+}
 
+impl Command {
     /// Parse a Command Message body, also returning every AMF0 metadata
     /// defect it carried but that did not stop it being usable — the same
-    /// values [`Command::parse`] accepts, with the reports a caller needs to
+    /// values [`Command::parse_with`] accepts, with the reports a caller needs to
     /// publish them.
     ///
     /// # Errors
-    /// Exactly as [`Command::parse`].
+    /// Exactly as [`Command::parse_with`].
     pub fn parse_with_diagnostics(
         payload: &[u8],
-        limits: Amf0Limits,
+        limits: &Amf0Limits,
     ) -> Result<(Self, Vec<broadcast_core::damage::Damage>)> {
-        let mut values = Budget::new(limits);
+        let mut values = Budget::new(*limits);
         let mut diagnostics = Vec::new();
         let (name_value, name_len) = parse_value(payload, 0, &mut values, &mut diagnostics)?;
         let mut offset = name_len;
@@ -747,7 +755,7 @@ mod tests {
     };
 
     fn parse_value_default(bytes: &[u8]) -> Result<Amf0Value> {
-        Amf0Value::parse_with(bytes, DEFAULT_AMF0_LIMITS)
+        Amf0Value::parse_with(bytes, &DEFAULT_AMF0_LIMITS)
     }
 
     fn round_trip(v: &Amf0Value) {
@@ -826,8 +834,8 @@ mod tests {
             payload.extend([marker::BOOLEAN, i]);
         }
 
-        let command =
-            Command::parse(&payload, DEFAULT_AMF0_LIMITS).expect("any boolean byte is legal AMF0");
+        let command = Command::parse_with(&payload, &DEFAULT_AMF0_LIMITS)
+            .expect("any boolean byte is legal AMF0");
         assert_eq!(
             command.arguments,
             (0..8u8)
@@ -1054,7 +1062,7 @@ mod tests {
         );
         payload.extend(core::iter::repeat_n(marker::NULL, MAX_AMF0_VALUES));
 
-        let result = Command::parse(&payload, DEFAULT_AMF0_LIMITS);
+        let result = Command::parse_with(&payload, &DEFAULT_AMF0_LIMITS);
         assert!(matches!(
             result,
             Err(RtmpError::Amf0TooManyValues { max }) if max == MAX_AMF0_VALUES
@@ -1171,7 +1179,7 @@ mod tests {
     fn connect_command_round_trips_byte_identically() {
         let cmd = connect_command();
         let bytes = cmd.to_body().unwrap();
-        let parsed = Command::parse(&bytes, DEFAULT_AMF0_LIMITS).expect("parse connect");
+        let parsed = Command::parse_with(&bytes, &DEFAULT_AMF0_LIMITS).expect("parse connect");
         assert_eq!(parsed, cmd);
         assert_eq!(parsed.to_body().unwrap(), bytes);
     }
@@ -1180,7 +1188,7 @@ mod tests {
     fn publish_command_round_trips_byte_identically() {
         let cmd = publish_command();
         let bytes = cmd.to_body().unwrap();
-        let parsed = Command::parse(&bytes, DEFAULT_AMF0_LIMITS).expect("parse publish");
+        let parsed = Command::parse_with(&bytes, &DEFAULT_AMF0_LIMITS).expect("parse publish");
         assert_eq!(parsed, cmd);
         assert_eq!(parsed.to_body().unwrap(), bytes);
     }
@@ -1189,7 +1197,7 @@ mod tests {
     fn command_name_must_be_string() {
         let bytes = Amf0Value::Number(1.0).try_to_bytes().unwrap();
         assert!(matches!(
-            Command::parse(&bytes, DEFAULT_AMF0_LIMITS),
+            Command::parse_with(&bytes, &DEFAULT_AMF0_LIMITS),
             Err(RtmpError::CommandNameNotString { .. })
         ));
     }
@@ -1205,7 +1213,7 @@ mod tests {
                 .unwrap(),
         );
         assert!(matches!(
-            Command::parse(&bytes, DEFAULT_AMF0_LIMITS),
+            Command::parse_with(&bytes, &DEFAULT_AMF0_LIMITS),
             Err(RtmpError::CommandTransactionIdNotNumber { .. })
         ));
     }

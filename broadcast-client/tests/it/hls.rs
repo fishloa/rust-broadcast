@@ -408,7 +408,7 @@ fn select_variant_switches_and_emits_discontinuity() {
     let before = h.events.len();
     let in_flight: Vec<ConnId> = h.seen.iter().map(|s| s.conn).collect();
     assert!(h.hits("http://origin.test/m/high/index0.ts") == 1);
-    h.session.select_variant(ts(h.now), 0).expect("select low");
+    h.session.select_variant(0, ts(h.now)).expect("select low");
     h.collect();
     assert!(
         h.events[before..]
@@ -425,7 +425,7 @@ fn select_variant_switches_and_emits_discontinuity() {
     assert!(h.hits("http://origin.test/m/low/index0.ts") >= 1);
     assert_eq!(count(&h.events, is_ended), 1);
     assert!(matches!(
-        h.session.select_variant(ts(h.now), 9),
+        h.session.select_variant(9, ts(h.now)),
         Err(Error::NoSuchVariant(9))
     ));
 
@@ -436,7 +436,7 @@ fn select_variant_switches_and_emits_discontinuity() {
     )
     .expect("open");
     assert!(matches!(
-        ts_host.select_variant(ts(0), 0),
+        ts_host.select_variant(0, ts(0)),
         Err(Error::NotHls)
     ));
 }
@@ -996,7 +996,7 @@ fn auth_bearer_on_every_request_to_origin() {
         test_harness::client::config(),
     );
     h.session
-        .set_credentials(ts(0), Credentials::bearer(BEARER_TOKEN))
+        .set_credentials(Credentials::bearer(BEARER_TOKEN), ts(0))
         .unwrap();
     h.run_to_end();
     assert_eq!(h.seen.len(), 3);
@@ -1020,7 +1020,7 @@ fn cross_origin_segment_carries_no_authorization() {
     );
     let mut h = Host::new(TS_PLAYLIST_URL, hls_config());
     h.session
-        .set_credentials(ts(0), Credentials::bearer(BEARER_TOKEN))
+        .set_credentials(Credentials::bearer(BEARER_TOKEN), ts(0))
         .unwrap();
     h.ok(TS_PLAYLIST_URL, playlist.into_bytes());
     h.ok(TS_SEG0_URL, ts_segment(0));
@@ -1047,7 +1047,7 @@ fn cross_origin_401_is_ordinary_failure_not_auth_prompt() {
     );
     let mut h = Host::new(TS_PLAYLIST_URL, hls_config());
     h.session
-        .set_credentials(ts(0), Credentials::bearer(BEARER_TOKEN))
+        .set_credentials(Credentials::bearer(BEARER_TOKEN), ts(0))
         .unwrap();
     h.ok(TS_PLAYLIST_URL, playlist.into_bytes());
     h.ok(TS_SEG0_URL, ts_segment(0));
@@ -1123,7 +1123,7 @@ fn per_request_redirect_followed_and_counted_separately() {
 
     let mut auth = Host::new(TS_PLAYLIST_URL, hls_config());
     auth.session
-        .set_credentials(ts(0), Credentials::bearer(BEARER_TOKEN))
+        .set_credentials(Credentials::bearer(BEARER_TOKEN), ts(0))
         .unwrap();
     auth.ok(TS_PLAYLIST_URL, ts_playlist());
     auth.route(
@@ -1175,7 +1175,7 @@ fn credentials_401_on_playlist_waits_no_retry() {
     }
     assert!(s.next_event().is_none());
 
-    s.set_credentials(ts(0), Credentials::bearer(BEARER_TOKEN))
+    s.set_credentials(Credentials::bearer(BEARER_TOKEN), ts(0))
         .unwrap();
     let actions = drain_actions(&mut s, t);
     let (_, url) = single_http_request(&actions);
@@ -1433,7 +1433,7 @@ fn hls_issues_nothing_while_waiting_for_credentials() {
     );
     let before = h.seen.len();
     let now = ts(h.now);
-    let _ = h.session.select_variant(now, 0);
+    let _ = h.session.select_variant(0, now);
     h.session.reconnect(now);
     let stray = ConnId::new(9_999);
     h.session
@@ -1447,7 +1447,7 @@ fn hls_issues_nothing_while_waiting_for_credentials() {
         "no request is issued while waiting for credentials"
     );
     h.session
-        .set_credentials(now, Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), now)
         .unwrap();
     h.collect();
     assert_eq!(
@@ -1518,12 +1518,12 @@ fn an_ended_hls_session_refuses_an_index_past_the_variant_list() {
     assert!(h.events.iter().any(is_ended), "{:?}", h.events);
     assert!(
         matches!(
-            h.session.select_variant(ts(h.now), 1),
+            h.session.select_variant(1, ts(h.now)),
             Err(Error::NoSuchVariant(1))
         ),
         "one variant is known, so index 1 does not exist"
     );
-    assert!(h.session.select_variant(ts(h.now), 0).is_ok());
+    assert!(h.session.select_variant(0, ts(h.now)).is_ok());
 }
 
 #[test]
@@ -1634,10 +1634,10 @@ fn a_variant_switch_after_a_fatal_error_still_restarts_the_playout_gate() {
             _ => None,
         })
         .expect("a start");
-    h.session.select_variant(ts(h.now), 0).expect("variant");
+    h.session.select_variant(0, ts(h.now)).expect("variant");
     h.session.on_playback_position(
-        ts(h.now),
         Clock27::from_27mhz(origin + FAR_AHEAD_27MHZ).ok(),
+        ts(h.now),
     );
     let buffer_events: Vec<Event> = drain_events(&mut h.session)
         .into_iter()

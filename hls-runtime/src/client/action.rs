@@ -175,7 +175,7 @@ pub enum Action {
     /// Fetch one AES-128 key file (RFC 8216 §5.1: 16 raw octets). Issued once
     /// per distinct key URI for the life of the client; the response goes to
     /// [`crate::client::HlsClient::on_key`], a failure to
-    /// [`crate::client::HlsClient::on_key_error`].
+    /// [`crate::client::HlsClient::on_key_failure`].
     FetchKey {
         /// Correlates the eventual [`crate::client::HlsClient::on_key`] call.
         id: KeyId,

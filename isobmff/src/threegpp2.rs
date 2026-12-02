@@ -762,7 +762,7 @@ impl SpeechSampleEntry {
     pub fn parse_box(bytes: &[u8]) -> Result<Self> {
         let header = crate::box_types::BoxHeader::parse(bytes)?;
         let codec =
-            SpeechCodec::from_entry_fourcc(header.box_type.0).ok_or(Error::UnexpectedBox {
+            SpeechCodec::from_entry_fourcc(header.box_type.get()).ok_or(Error::UnexpectedBox {
                 expected: "a 3GPP2 speech sample entry",
             })?;
         let entry = parse_audio_sample_entry(bytes, "3GPP2 speech sample entry")?;

@@ -51,7 +51,7 @@ pub fn feed_open_segment(
     specs: Vec<TrackSpec>,
     batches: Vec<Vec<(u32, Sample)>>,
 ) -> LlHlsSegmenter {
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
 
     let mut seg = LlHlsSegmenter::with_part_target(
@@ -91,7 +91,7 @@ pub fn feed_via_segmenter(
 }
 
 pub fn drain_ready(store: &RouteHandle, seg: &mut LlHlsSegmenter) {
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     for part in seg.take_ready_parts() {
         store.add_part(program, part);
     }

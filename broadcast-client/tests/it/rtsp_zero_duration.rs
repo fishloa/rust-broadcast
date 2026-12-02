@@ -57,14 +57,14 @@ fn play(skip_frames: usize, reconnect_after: Option<usize>) -> Played {
         }
         host.now += FRAME_STEP_US;
         host.deliver(frame);
-        host.session.on_playback_position(ts(host.now), None);
+        host.session.on_playback_position(None, ts(host.now));
         host.drain();
         collect(&mut host, &mut samples);
     }
     if reconnect_after.is_none() {
         for _ in 0..IDLE_STEPS {
             host.now += FRAME_STEP_US;
-            host.session.on_playback_position(ts(host.now), None);
+            host.session.on_playback_position(None, ts(host.now));
             host.drain();
             collect(&mut host, &mut samples);
         }

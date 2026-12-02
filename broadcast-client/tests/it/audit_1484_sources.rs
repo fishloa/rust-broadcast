@@ -113,7 +113,7 @@ fn hls_stale_rechallenge_is_replayed_at_most_once_then_rejected() {
         vec![support::hls_host::status_with(401, challenge)],
     );
     h.session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .unwrap();
     h.run_until(|_| false, 400);
     assert!(
@@ -146,7 +146,7 @@ fn rtsp_stale_rechallenge_is_replayed_at_most_once_then_rejected() {
     )
     .unwrap();
     session
-        .set_credentials(ts(0), Credentials::new("user", "pass"))
+        .set_credentials(Credentials::new("user", "pass"), ts(0))
         .unwrap();
     let mut describes = 0usize;
     let mut events = Vec::new();
@@ -215,8 +215,8 @@ fn audio_rendition_switch_after_ended_is_ignored() {
     h.collect();
     let before = h.events.len();
     let requests_before = h.seen.len();
-    assert!(h.session.select_audio_rendition(ts(h.now), Some(1)).is_ok());
-    assert!(h.session.select_audio_rendition(ts(h.now), None).is_ok());
+    assert!(h.session.select_audio_rendition(Some(1), ts(h.now)).is_ok());
+    assert!(h.session.select_audio_rendition(None, ts(h.now)).is_ok());
     h.run_until(|_| false, 50);
     assert_eq!(
         h.events.len(),
@@ -310,14 +310,14 @@ fn live_events(session: &mut Session, conn: ConnId, bytes: &[u8], base_us: u64) 
         now = base_us + (i as u64) * STEP_US;
         session.on_data(conn, chunk, ts(now));
         if i % TICK_EVERY == 0 {
-            session.on_playback_position(ts(now), None);
+            session.on_playback_position(None, ts(now));
         }
         while let Some(e) = session.next_event() {
             out.push(e);
         }
     }
     for k in 1..=TAIL_TICKS {
-        session.on_playback_position(ts(now + k * TICK_US), None);
+        session.on_playback_position(None, ts(now + k * TICK_US));
         while let Some(e) = session.next_event() {
             out.push(e);
         }

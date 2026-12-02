@@ -6,6 +6,7 @@ use common::loopback::{Drive, Fault, Origin, Run, drive, play};
 use dash_runtime::client::{FatalKind, Output};
 
 use crate::common;
+use broadcast_core::ParseWith;
 
 fn damage(run: &Run) -> Vec<&broadcast_core::damage::Damage> {
     run.outputs
@@ -218,8 +219,8 @@ fn a_timeline_break_is_reported_by_the_plan() {
     use dash_runtime::selection::RepRef;
 
     fn boundaries(mpd: &str) -> Vec<dash_runtime::address::timeline::TimelineBoundary> {
-        let mpd =
-            broadcast_dash::Mpd::parse(mpd.as_bytes(), &test_harness::limits::dash()).expect("MPD");
+        let mpd = broadcast_dash::Mpd::parse_with(mpd.as_bytes(), &test_harness::limits::dash())
+            .expect("MPD");
         let planned =
             plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS))
                 .expect("plan");

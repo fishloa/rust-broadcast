@@ -123,8 +123,8 @@ pub fn avc_config_from_sprop(sprop_parameter_sets: &str) -> Result<AVCConfigurat
             return Err(Error::InvalidInput("empty sprop parameter set"));
         }
         match nal_unit_type(NalCodec::Avc, &nal) {
-            Some(AVC_NAL_SPS) => sps.push(AvcSps(nal)),
-            Some(AVC_NAL_PPS) => pps.push(AvcPps(nal)),
+            Some(AVC_NAL_SPS) => sps.push(AvcSps::new(nal)),
+            Some(AVC_NAL_PPS) => pps.push(AvcPps::new(nal)),
             _ => return Err(Error::InvalidInput("sprop NAL is neither SPS nor PPS")),
         }
     }
@@ -286,8 +286,8 @@ mod tests {
         // this trailer, so the record round-trips against a real muxer.
         let mut out = alloc::vec![0u8; r.serialized_len()];
         r.serialize_into(&mut out).expect("serialize avcC");
-        let sps_len = r.sps[0].0.len();
-        let pps_len = r.pps[0].0.len();
+        let sps_len = r.sps[0].get().len();
+        let pps_len = r.pps[0].get().len();
         let trailer_start = out.len() - 4;
         assert_eq!(
             &out[trailer_start..],
@@ -394,8 +394,8 @@ mod tests {
         let r = &boxed.config;
         assert_eq!(r.sps.len(), 1);
         assert_eq!(r.pps.len(), 1);
-        assert_eq!(r.sps[0].0, sps);
-        assert_eq!(r.pps[0].0, pps);
+        assert_eq!(r.sps[0].get(), sps);
+        assert_eq!(r.pps[0].get(), pps);
         assert_eq!(r.profile_indication, 0x42);
         assert_eq!(r.profile_compatibility, 0xC0);
         assert_eq!(r.level_indication, 0x1E);
@@ -469,7 +469,8 @@ mod tests {
         ))
         .unwrap();
         let via_bytes =
-            avc_config_from_sps_pps(alloc::vec![AvcSps(sps)], alloc::vec![AvcPps(pps)]).unwrap();
+            avc_config_from_sps_pps(alloc::vec![AvcSps::new(sps)], alloc::vec![AvcPps::new(pps)])
+                .unwrap();
         assert_eq!(via_sprop.config.sps, via_bytes.config.sps);
         assert_eq!(via_sprop.config.pps, via_bytes.config.pps);
         assert_eq!(

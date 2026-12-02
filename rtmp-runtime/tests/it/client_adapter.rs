@@ -5,6 +5,7 @@
 use std::io::ErrorKind;
 use std::time::Duration;
 
+use broadcast_core::ParseWith;
 use broadcast_net::timeouts::Timeouts;
 use rtmp_runtime::amf0::{Amf0Value, Command};
 use rtmp_runtime::chunk::ChunkAssembler;
@@ -378,8 +379,8 @@ async fn adapter_sends_the_configured_tc_url_in_connect() {
                 if message.message_type_id != MessageTypeId::CommandAmf0 {
                     continue;
                 }
-                let command =
-                    Command::parse(&message.payload, crate::support::AMF0_LIMITS).expect("command");
+                let command = Command::parse_with(&message.payload, &crate::support::AMF0_LIMITS)
+                    .expect("command");
                 if command.name == "connect" {
                     return Some(command);
                 }

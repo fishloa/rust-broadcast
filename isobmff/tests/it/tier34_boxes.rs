@@ -5,6 +5,7 @@
 //! committed fixture carries (`mehd`) are also asserted against that file in
 //! `tier34_fixtures.rs`.
 
+use broadcast_core::ParseWith;
 use broadcast_core::{Parse, Serialize};
 use isobmff::init_segment::MovieExtendsHeaderBox;
 use isobmff::metadata::{Udta, UdtaChild};
@@ -106,7 +107,7 @@ fn sub_track_boxes_round_trip_and_sit_in_udta() {
     assert_eq!(parsed.try_to_bytes().expect("bytes"), strk);
 
     let udta_bytes = boxed(*b"udta", &strk);
-    let udta = Udta::parse(&udta_bytes).expect("udta");
+    let udta = Udta::parse_with(&udta_bytes, &test_harness::isobmff_limits()).expect("udta");
     let sub = udta
         .children
         .iter()

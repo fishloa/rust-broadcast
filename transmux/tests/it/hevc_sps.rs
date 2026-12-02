@@ -106,7 +106,7 @@ fn hevc_sps_decode_from_hvcc_fixture() {
     );
 
     // Call decode_hevc_sps directly on the raw SPS NAL bytes.
-    let sps_nal = &sps_array.nalus[0].0;
+    let sps_nal = &sps_array.nalus[0].get();
     let info =
         decode_hevc_sps(sps_nal).expect("decode_hevc_sps must succeed on the hvcC fixture SPS");
 
@@ -158,7 +158,7 @@ fn hevc_sps_wrong_dimension_is_caught() {
         .find(|a| a.nal_unit_type == HEVC_SPS_NUT)
         .expect("SPS array");
 
-    let sps_nal = &sps_array.nalus[0].0;
+    let sps_nal = &sps_array.nalus[0].get();
     let info = decode_hevc_sps(sps_nal).expect("decode must succeed");
 
     // Sanity check: if a hypothetical implementation returned (0, 0) or any

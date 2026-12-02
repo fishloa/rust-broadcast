@@ -69,8 +69,11 @@ fn first_sample_flags(segment: &[u8], track_id: u32) -> Option<u32> {
     let mut off = 0usize;
     while off + 8 <= segment.len() {
         let (bx, consumed) = parse_box(&segment[off..]).expect("parse top box");
-        if &bx.header.box_type.0 == b"moof" {
-            let moof = MovieFragmentBox::parse_body(bx.body).expect("parse moof");
+        if &bx.header.box_type.get() == b"moof" {
+            let moof = MovieFragmentBox::parse_body_budgeted(bx.body, &mut {
+                test_harness::isobmff_limits().max_zero_width_trun_samples
+            })
+            .expect("parse moof");
             for traf in &moof.traf {
                 if traf.tfhd.track_id.value() != track_id {
                     continue;
@@ -598,8 +601,11 @@ fn sample_track_order(segments: &[Vec<u8>]) -> Vec<TrackId> {
             if consumed == 0 {
                 break;
             }
-            if &bx.header.box_type.0 == b"moof" {
-                let moof = MovieFragmentBox::parse_body(bx.body).expect("parse moof");
+            if &bx.header.box_type.get() == b"moof" {
+                let moof = MovieFragmentBox::parse_body_budgeted(bx.body, &mut {
+                    test_harness::isobmff_limits().max_zero_width_trun_samples
+                })
+                .expect("parse moof");
                 for traf in &moof.traf {
                     for trun in &traf.trun {
                         for _ in &trun.samples {

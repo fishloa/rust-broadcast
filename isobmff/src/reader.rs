@@ -1048,7 +1048,7 @@ impl TrackInfo {
     /// serialised back to its own box bytes so [`SampleEntryInfo::body`] is
     /// the bytes the reader would have copied. `handler` is zero when the
     /// `trak` carries no `hdlr`, which the whole-input demuxers never read.
-    pub fn from_trak(trak: &TrackBox) -> Result<Self> {
+    pub fn from_trak(trak: &TrackBox, limits: &Limits) -> Result<Self> {
         use broadcast_core::{Parse, Serialize};
         let mdia = trak
             .mdia
@@ -1122,7 +1122,7 @@ impl TrackInfo {
             .iter()
             .find(|b| b.box_type == crate::quicktime::preload::LOAD)
             .and_then(|b| crate::quicktime::PreloadBox::parse_body(&b.data).ok());
-        let desc = track_description(trak);
+        let desc = track_description(trak, limits);
         Ok(Self {
             track_id: trak.tkhd.track_id,
             handler: mdia
@@ -2951,7 +2951,7 @@ impl Reader {
                     self.done = true;
                 } else {
                     self.warn(Warning::ClampedBox {
-                        box_type: header.box_type.0,
+                        box_type: header.box_type.get(),
                         offset,
                     });
                 }
@@ -3137,8 +3137,9 @@ impl Reader {
         self.pos = end;
         if !header.box_type.is(b"mdat")
             && size <= self.config.limits.max_metadata_item_bytes
-            && carried_top_level(&header.box_type.0)
-            && (self.config.limits.max_carried_box_bytes > 0 || typed_top_level(&header.box_type.0))
+            && carried_top_level(&header.box_type.get())
+            && (self.config.limits.max_carried_box_bytes > 0
+                || typed_top_level(&header.box_type.get()))
         {
             let range = ByteRange::new(offset, size);
             self.pending = Some(Pending::TopLevel(range));
@@ -3586,7 +3587,12 @@ impl Reader {
                     self.check_uncompressed_ycbcr(trak, &raw);
                     self.check_channel_layout(trak, &raw);
                     let crypto = track_crypto(trak, &raw)?;
-                    let info = build_track_info(trak, raw, self.config.registry.as_ref())?;
+                    let info = build_track_info(
+                        trak,
+                        raw,
+                        self.config.registry.as_ref(),
+                        &self.config.limits,
+                    )?;
                     Ok((info, crypto))
                 });
             let (mut info, track_crypto) = match built {
@@ -4460,7 +4466,7 @@ fn apply_itunsmpb(tracks: &mut [TrackInfo], metadata: &crate::metadata::MovieMet
     }
 }
 
-fn track_description(trak: &TrackBox) -> TrackDescription {
+fn track_description(trak: &TrackBox, limits: &Limits) -> TrackDescription {
     use crate::metadata::UdtaChild;
     let mut out = TrackDescription {
         extended_language: trak.mdia.as_ref().and_then(|mdia| mdia.elng.clone()),
@@ -4476,10 +4482,7 @@ fn track_description(trak: &TrackBox) -> TrackDescription {
         .opaque
         .iter()
         .find(|child| child.box_type == crate::metadata::udta::UDTA)
-        .and_then(|child| {
-            crate::metadata::Udta::parse_body(&child.data, &Limits::for_slice(child.data.len()))
-                .ok()
-        });
+        .and_then(|child| crate::metadata::Udta::parse_body(&child.data, limits).ok());
     if let Some(udta) = udta {
         for child in udta.children {
             match child {
@@ -4501,6 +4504,7 @@ fn build_track_info(
     trak: &TrackBox,
     raw: Vec<RawEntry>,
     registry: Option<&crate::registry::BoxRegistry>,
+    limits: &Limits,
 ) -> Result<TrackInfo> {
     let mdia: &MediaBox = trak
         .mdia
@@ -4573,7 +4577,7 @@ fn build_track_info(
         .iter()
         .find(|b| b.box_type == crate::quicktime::preload::LOAD)
         .and_then(|b| crate::quicktime::PreloadBox::parse_body(&b.data).ok());
-    let desc = track_description(trak);
+    let desc = track_description(trak, limits);
     Ok(TrackInfo {
         track_id: trak.tkhd.track_id,
         handler: hdlr.handler_type,

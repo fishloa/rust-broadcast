@@ -74,10 +74,10 @@ pub fn event_emsg(
 ) -> crate::Result<Vec<u8>> {
     let config = EmsgConfig::new(
         event_timescale(),
-        PresentationTime::Absolute(presentation_time.0),
-        duration.map_or(0, |d| u32::try_from(d.0).unwrap_or(u32::MAX)),
+        PresentationTime::Absolute(presentation_time.ticks_90khz()),
+        duration.map_or(0, |d| u32::try_from(d.ticks_90khz()).unwrap_or(u32::MAX)),
         alloc::string::String::new(),
-        unique_id(declared, presentation_time.0, used_ids),
+        unique_id(declared, presentation_time.ticks_90khz(), used_ids),
     );
     scte35_to_emsg(raw, &config)
 }
@@ -160,8 +160,8 @@ mod tests {
         let bytes = event_emsg(
             &raw,
             Some(2002),
-            MediaTime(90_000),
-            Some(MediaDuration(45_000)),
+            MediaTime::from_90khz_ticks(90_000),
+            Some(MediaDuration::from_90khz_ticks(45_000)),
             &mut used,
         )
         .expect("emsg serialized");
@@ -182,8 +182,8 @@ mod tests {
         let long = event_emsg(
             &raw,
             None,
-            MediaTime(0),
-            Some(MediaDuration(u64::from(u32::MAX) + 1)),
+            MediaTime::from_90khz_ticks(0),
+            Some(MediaDuration::from_90khz_ticks(u64::from(u32::MAX) + 1)),
             &mut used,
         )
         .expect("emsg serialized");
@@ -193,7 +193,8 @@ mod tests {
                 .event_duration,
             u32::MAX
         );
-        let none = event_emsg(&raw, None, MediaTime(0), None, &mut used).expect("emsg serialized");
+        let none = event_emsg(&raw, None, MediaTime::from_90khz_ticks(0), None, &mut used)
+            .expect("emsg serialized");
         assert_eq!(
             isobmff::emsg::EmsgBox::parse(&none)
                 .expect("parses back")

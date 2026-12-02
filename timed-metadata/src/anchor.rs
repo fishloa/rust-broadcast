@@ -70,7 +70,7 @@ impl TimeAnchor {
     /// milliseconds maps to the same value whether it is before or after the
     /// anchor: the mapping has no skew at the anchor and is monotonic.
     pub fn media_to_epoch_ms(&self, t: MediaTime) -> i64 {
-        let delta_ticks = i128::from(t.0) - i128::from(self.pts_90k);
+        let delta_ticks = i128::from(t.ticks_90khz()) - i128::from(self.pts_90k);
         // ticks / 90_000 * 1000 == ticks / 90 ; done in i128 so nothing overflows.
         let ms = i128::from(self.utc_epoch_ms)
             + delta_ticks
@@ -122,9 +122,12 @@ mod tests {
             pts_90k: 0,
             utc_epoch_ms: 1_000,
         };
-        assert_eq!(a.media_to_epoch_ms(MediaTime(90_000)), 2_000);
         assert_eq!(
-            a.try_rfc3339(MediaTime(0)).unwrap(),
+            a.media_to_epoch_ms(MediaTime::from_90khz_ticks(90_000)),
+            2_000
+        );
+        assert_eq!(
+            a.try_rfc3339(MediaTime::from_90khz_ticks(0)).unwrap(),
             "1970-01-01T00:00:01.000Z"
         );
     }
@@ -139,11 +142,26 @@ mod tests {
             pts_90k: 900_000,
             utc_epoch_ms: 1_000,
         };
-        assert_eq!(a.media_to_epoch_ms(MediaTime(900_001)), 1_000);
-        assert_eq!(a.media_to_epoch_ms(MediaTime(899_999)), 999);
-        assert_eq!(a.media_to_epoch_ms(MediaTime(899_911)), 999);
-        assert_eq!(a.media_to_epoch_ms(MediaTime(899_910)), 999);
-        assert_eq!(a.media_to_epoch_ms(MediaTime(899_909)), 998);
+        assert_eq!(
+            a.media_to_epoch_ms(MediaTime::from_90khz_ticks(900_001)),
+            1_000
+        );
+        assert_eq!(
+            a.media_to_epoch_ms(MediaTime::from_90khz_ticks(899_999)),
+            999
+        );
+        assert_eq!(
+            a.media_to_epoch_ms(MediaTime::from_90khz_ticks(899_911)),
+            999
+        );
+        assert_eq!(
+            a.media_to_epoch_ms(MediaTime::from_90khz_ticks(899_910)),
+            999
+        );
+        assert_eq!(
+            a.media_to_epoch_ms(MediaTime::from_90khz_ticks(899_909)),
+            998
+        );
     }
 
     #[test]

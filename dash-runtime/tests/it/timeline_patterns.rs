@@ -114,6 +114,7 @@ fn a_pattern_longer_than_the_caller_bound_is_refused_not_truncated() {
 }
 
 mod sequences {
+    use broadcast_core::ParseWith;
     use broadcast_dash::Mpd;
     use broadcast_dash::error::Unsupported;
     use dash_runtime::address::{AddressError, PlanError, PlanOptions, plan_representation};
@@ -129,7 +130,7 @@ mod sequences {
         let xml = format!(
             r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT8S" minBufferTime="PT1S"><Period><AdaptationSet mimeType="video/mp4">{template}<Representation id="v" bandwidth="1"/></AdaptationSet></Period></MPD>"#
         );
-        let mpd = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).expect("parse");
+        let mpd = Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash()).expect("parse");
         plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(BOUNDS))
             .map(|p| p.plan.iter().count())
     }

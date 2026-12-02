@@ -111,7 +111,7 @@ mod tests {
         let bytes = build(&[(*b"eng", b"BBC")]);
         let d = MultilingualNetworkNameDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 1);
-        assert_eq!(d.entries[0].language_code, LangCode(*b"eng"));
+        assert_eq!(d.entries[0].language_code, LangCode::new(*b"eng"));
         assert_eq!(d.entries[0].network_name.raw(), b"BBC");
     }
 
@@ -172,7 +172,7 @@ mod tests {
     fn serialize_rejects_too_small_buffer() {
         let d = MultilingualNetworkNameDescriptor {
             entries: vec![NetworkNameEntry {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 network_name: DvbText::new(b"X"),
             }],
         };
@@ -186,7 +186,7 @@ mod tests {
         let name = vec![0u8; 256];
         let d = MultilingualNetworkNameDescriptor {
             entries: vec![NetworkNameEntry {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 network_name: DvbText::new(&name),
             }],
         };
@@ -200,7 +200,7 @@ mod tests {
     fn serde_serialize_is_stable() {
         let d = MultilingualNetworkNameDescriptor {
             entries: vec![NetworkNameEntry {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 network_name: DvbText::new(b"BBC"),
             }],
         };

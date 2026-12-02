@@ -24,7 +24,7 @@ fn start(bound: NonZeroUsize) -> SmoothClient {
     let Some(Action::FetchManifest { id, .. }) = client.poll(now(0)) else {
         panic!("the first action is the manifest fetch");
     };
-    client.on_manifest(now(0), id, &fixture("av/Manifest"));
+    client.on_manifest(id, &fixture("av/Manifest"), now(0));
     client
 }
 
@@ -37,7 +37,7 @@ fn serve_until_quiet(client: &mut SmoothClient, fetches: &mut usize) {
             panic!("unexpected action {action:?}");
         };
         *fetches += 1;
-        client.on_fragment(now(0), id, &body(stream.0, start));
+        client.on_fragment(id, &body(stream.get(), start), now(0));
     }
 }
 
@@ -72,7 +72,9 @@ fn a_consumer_that_stops_reading_holds_the_queue_at_the_bound_and_issues_no_fetc
         "a full queue asks for no fetch"
     );
     assert_eq!(
-        client.next_deadline(),
+        client
+            .next_deadline()
+            .map(broadcast_core::stage::Instant::as_micros),
         None,
         "and sets no deadline to spin on"
     );

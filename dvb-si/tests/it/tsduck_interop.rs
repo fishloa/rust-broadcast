@@ -341,7 +341,7 @@ fn decodes_tsduck_compiled_dts_descriptors() {
                         assert_eq!(a.bit_rate_or_scaled, 755);
                         assert_eq!(a.reserved.get(), 3);
                         assert_eq!(a.component_type, Some(0x42));
-                        assert_eq!(a.iso_639_language_code, Some(LangCode(*b"eng")));
+                        assert_eq!(a.iso_639_language_code, Some(LangCode::new(*b"eng")));
                         assert!(hd.additional_info.is_empty());
 
                         // Byte-exact round-trip

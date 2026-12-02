@@ -301,8 +301,11 @@ fn track1_first_sample_len(file: &[u8]) -> u64 {
         .iter()
         .find(|(ty, ..)| *ty == *b"moof")
         .expect("a moof");
-    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body(&file[off + 8..off + size])
-        .expect("parse moof body");
+    let moof = isobmff::movie_fragment::MovieFragmentBox::parse_body_budgeted(
+        &file[off + 8..off + size],
+        &mut { test_harness::isobmff_limits().max_zero_width_trun_samples },
+    )
+    .expect("parse moof body");
     let trun = &moof.traf[0].trun[0];
     u64::from(trun.samples[0].sample_size.expect("sample_size present"))
 }

@@ -22,7 +22,7 @@ use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_u8, fit_u16, need_out};
 use broadcast_core::wire::Reader;
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParseWith, Serialize};
 
 use crate::box_support::{
     OpaqueBox, box_len_in_form, capture_children, full_box_body, put, same_bytes, typed_child,
@@ -33,6 +33,7 @@ use crate::box_types::{
     write_full_box_header,
 };
 use crate::error::{Error, Result};
+use crate::limits::Limits;
 use crate::metadata::Udta;
 
 /// `ohdr`, the Common Headers box (5.2.1).
@@ -1201,10 +1202,11 @@ impl DiscreteHeadersBox {
     }
 }
 
-impl<'a> Parse<'a> for DiscreteHeadersBox {
+impl<'a> ParseWith<'a> for DiscreteHeadersBox {
+    type Limits = Limits;
     type Error = Error;
 
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
+    fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
         let what = "odhe";
         let (version, flags, body) = full_box_body(bytes, &ODHE, what)?;
         let mut cursor = Reader::new(body);
@@ -1221,7 +1223,7 @@ impl<'a> Parse<'a> for DiscreteHeadersBox {
             if item.four_cc() != UDTA {
                 return Err(Error::InvalidInput("odhe flag 1 without a udta"));
             }
-            let udta = Udta::parse(item.bytes)?;
+            let udta = Udta::parse_with(item.bytes, limits)?;
             if !same_bytes(&udta, item.bytes) {
                 return Err(Error::InvalidInput("odhe udta does not reproduce"));
             }
@@ -1462,10 +1464,11 @@ impl ContainerBox {
     }
 }
 
-impl<'a> Parse<'a> for ContainerBox {
+impl<'a> ParseWith<'a> for ContainerBox {
+    type Limits = Limits;
     type Error = Error;
 
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
+    fn parse_with(bytes: &'a [u8], limits: &Limits) -> Result<Self> {
         let what = "odrm";
         let item = parse_box(bytes)?.0;
         if item.to_end() {
@@ -1473,7 +1476,7 @@ impl<'a> Parse<'a> for ContainerBox {
         }
         let (version, flags, body) = full_box_body(bytes, &ODRM, what)?;
         let (headers_item, used) = parse_box(body)?;
-        let headers = DiscreteHeadersBox::parse(headers_item.bytes)?;
+        let headers = DiscreteHeadersBox::parse_with(headers_item.bytes, limits)?;
         if !same_bytes(&headers, headers_item.bytes) {
             return Err(Error::InvalidInput("odhe does not reproduce"));
         }
@@ -1899,7 +1902,7 @@ mod tests {
         );
         let bytes = bytes_of(&value);
         assert_eq!(&bytes[..4], &[0, 0, 0, 1]);
-        let parsed = ContainerBox::parse(&bytes).unwrap();
+        let parsed = ContainerBox::parse_with(&bytes, &crate::limits::TEST_LIMITS).unwrap();
         assert!(parsed.largesize() && parsed.content().largesize());
         assert_eq!(parsed, value);
         assert_eq!(bytes_of(&parsed), bytes);

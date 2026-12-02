@@ -622,7 +622,7 @@ mod tests {
                 handshake(),
                 &route_handle,
                 move |driver| {
-                    if let Some(t) = driver.trunk(ProgramId(0)) {
+                    if let Some(t) = driver.trunk(ProgramId::new(0)) {
                         *cursor_for_cb.lock() = Some(t.subscribe());
                     }
                 },

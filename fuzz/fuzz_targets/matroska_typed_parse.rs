@@ -1,6 +1,6 @@
 #![no_main]
 
-use broadcast_core::Serialize;
+use broadcast_core::{ParseWith, Serialize};
 use broadcast_matroska::matroska::{Document, Element};
 use libfuzzer_sys::fuzz_target;
 

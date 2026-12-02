@@ -21,7 +21,12 @@ fn the_lifecycle_accessors_track_a_static_presentation() {
     assert!(host.client.is_ended());
     assert!(!host.client.is_live());
     assert!(!host.client.is_fatal());
-    assert_eq!(host.client.next_deadline(), None);
+    assert_eq!(
+        host.client
+            .next_deadline()
+            .map(broadcast_core::stage::Instant::as_micros),
+        None
+    );
     assert!(host.client.poll(now(host.now)).is_none());
     assert!(host.client.next_output().is_none());
 }

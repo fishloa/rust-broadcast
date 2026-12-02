@@ -17,7 +17,7 @@
 //! ```rust,no_run
 //! use dvb_si::tables::{TableRegistry, AnyTableSection};
 //! use dvb_si::traits::TableDef;
-//! use broadcast_core::Parse;
+//! use broadcast_core::{Parse, ParseWith};
 //!
 //! // A registered type must be `serde::Serialize` only when the `serde`
 //! // feature is on (that is what `TableObject` requires there).
@@ -46,7 +46,7 @@
 //! reg.register::<MyPrivate>();
 //!
 //! let bytes = [0x90, 0x00, 0x42u8];
-//! match AnyTableSection::parse_with(&reg, &bytes).unwrap() {
+//! match AnyTableSection::parse_with(&bytes, &reg).unwrap() {
 //!     AnyTableSection::Other { table_id, ref value } => {
 //!         assert_eq!(table_id, 0x90);
 //!         assert_eq!(value.downcast_ref::<MyPrivate>().unwrap().x, 0x42);
@@ -159,6 +159,7 @@ mod tests {
     use crate::traits::TableDef;
     use alloc::{vec, vec::Vec};
     use broadcast_core::Parse;
+    use broadcast_core::ParseWith;
 
     // -- A trivial custom table for a private table_id -------------------------
     const CUSTOM_TABLE_ID: u8 = 0x90;
@@ -248,7 +249,7 @@ mod tests {
         reg.register::<CustomTable>();
 
         let bytes = [CUSTOM_TABLE_ID, 0xAA, 0xBB];
-        let result = AnyTableSection::parse_with(&reg, &bytes).unwrap();
+        let result = AnyTableSection::parse_with(&bytes, &reg).unwrap();
         match result {
             AnyTableSection::Other {
                 table_id,
@@ -278,7 +279,7 @@ mod tests {
         // Each registered id dispatches to Other
         for id in [MULTI_LO, MULTI_MID, MULTI_MID + 1, MULTI_HI] {
             let bytes = [id, 0x00];
-            let result = AnyTableSection::parse_with(&reg, &bytes).unwrap();
+            let result = AnyTableSection::parse_with(&bytes, &reg).unwrap();
             match result {
                 AnyTableSection::Other { table_id, .. } => assert_eq!(table_id, id),
                 other => panic!("id {id:#04x}: expected Other, got {other:?}"),
@@ -287,7 +288,7 @@ mod tests {
 
         // 0x91 falls to Unknown
         let bytes = [MULTI_LO + 1, 0x00];
-        let result = AnyTableSection::parse_with(&reg, &bytes).unwrap();
+        let result = AnyTableSection::parse_with(&bytes, &reg).unwrap();
         assert!(
             matches!(result, AnyTableSection::Unknown { .. }),
             "expected Unknown for unregistered id 0x91, got {result:?}",
@@ -312,7 +313,7 @@ mod tests {
         let mut buf = vec![0u8; pat.serialized_len()];
         pat.serialize_into(&mut buf).unwrap();
 
-        let result = AnyTableSection::parse_with(&reg, &buf).unwrap();
+        let result = AnyTableSection::parse_with(&buf, &reg).unwrap();
         match result {
             AnyTableSection::PatSection(p) => assert_eq!(p.entries.len(), 1),
             other => panic!("expected PatSection, got {other:?}"),
@@ -326,7 +327,7 @@ mod tests {
 
         // Minimal PAT bytes (just table_id + enough to not error in OverridePat)
         let bytes = [0x00u8, 0x01, 0x02];
-        let result = AnyTableSection::parse_with(&reg, &bytes).unwrap();
+        let result = AnyTableSection::parse_with(&bytes, &reg).unwrap();
         match result {
             AnyTableSection::Other {
                 table_id,
@@ -343,7 +344,7 @@ mod tests {
     #[test]
     fn empty_bytes_returns_buffer_too_short() {
         let reg = TableRegistry::new();
-        let result = AnyTableSection::parse_with(&reg, &[]);
+        let result = AnyTableSection::parse_with(&[], &reg);
         assert!(matches!(
             result,
             Err(crate::Error::BufferTooShort(
@@ -363,7 +364,7 @@ mod tests {
         reg.register::<CustomTable>();
 
         let bytes = [CUSTOM_TABLE_ID, 0xAA, 0xBB];
-        let result = AnyTableSection::parse_with(&reg, &bytes).unwrap();
+        let result = AnyTableSection::parse_with(&bytes, &reg).unwrap();
 
         let json = serde_json::to_string(&result).unwrap();
         assert!(json.contains("\"other\""), "unexpected JSON: {json}");

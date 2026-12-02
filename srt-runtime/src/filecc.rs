@@ -24,7 +24,7 @@
 //! assert_eq!(cc.phase(), Phase::SlowStart);
 //!
 //! // On each full ACK, feed the receiver-reported rate/RTT samples:
-//! cc.on_ack(Instant::from_millis(10), 16, 5_000, 1_000, Duration::from_millis(50));
+//! cc.on_ack(16, 5_000, 1_000, Duration::from_millis(50), Instant::from_millis(10));
 //!
 //! // A NAK (loss report) ends slow start on the first loss (rule 4/9):
 //! cc.on_loss(8, 16, 0.5);
@@ -503,11 +503,11 @@ impl FileCc {
     /// `rtt` — the current (already-smoothed elsewhere) RTT estimate.
     pub fn on_ack(
         &mut self,
-        now: Instant,
         ack_seqno: u32,
         receiving_rate_pps: u64,
         est_link_capacity_pps: u64,
         rtt: Duration,
+        now: Instant,
     ) {
         self.receiving_rate_pps = receiving_rate_pps;
         self.est_link_capacity_pps = est_link_capacity_pps;
@@ -744,11 +744,11 @@ mod tests {
     fn slow_start_cwnd_grows_by_ack_seqno_delta() {
         let mut cc = FileCc::new(0);
         cc.on_ack(
-            Instant::from_millis(10),
             5,
             0,
             0,
             Duration::from_millis(100),
+            Instant::from_millis(10),
         );
         assert_eq!(cc.cwnd_size(), 21.0); // 16 + (5 - 0)
         assert_eq!(
@@ -762,20 +762,20 @@ mod tests {
     fn rate_control_gate_blocks_updates_within_rc_interval() {
         let mut cc = FileCc::new(0);
         cc.on_ack(
-            Instant::from_millis(10),
             5,
             0,
             0,
             Duration::from_millis(100),
+            Instant::from_millis(10),
         );
         assert_eq!(cc.cwnd_size(), 21.0);
         // Only 1ms later (< RC_INTERVAL = 10ms): must be a no-op.
         cc.on_ack(
-            Instant::from_millis(11),
             999,
             0,
             0,
             Duration::from_millis(100),
+            Instant::from_millis(11),
         );
         assert_eq!(
             cc.cwnd_size(),
@@ -814,11 +814,11 @@ mod tests {
         let mut cc = FileCc::new(0);
         cc.set_max_cwnd_size(20.0);
         cc.on_ack(
-            Instant::from_millis(10),
             10,
             0,
             0,
             Duration::from_millis(100),
+            Instant::from_millis(10),
         );
         // CWND = 16 + 10 = 26 > 20 -> slow start ends.
         assert_eq!(cc.phase(), Phase::CongestionAvoidance);
@@ -830,11 +830,11 @@ mod tests {
         cc.on_loss(1, 1, 0.9); // -> Congestion Avoidance
         cc.set_max_bw_bytes_per_sec(Some(1)); // absurdly low MAX_BW
         cc.on_ack(
-            Instant::from_millis(10),
             1,
             1_000,
             1_000,
             Duration::from_millis(50),
+            Instant::from_millis(10),
         );
         // MIN_PERIOD = 1_000_000 / (1 / 1500) = 1_500_000_000 us.
         assert!(cc.pkt_snd_period_us() >= 1_500_000_000.0);
@@ -847,11 +847,11 @@ mod tests {
         cc.set_max_bw_bytes_per_sec(Some(0));
         assert_eq!(cc.max_bw_bytes_per_sec(), None);
         cc.on_ack(
-            Instant::from_millis(10),
             1,
             1_000,
             1_000,
             Duration::from_millis(50),
+            Instant::from_millis(10),
         );
         assert!(cc.pkt_snd_period_us().is_finite());
     }
@@ -1015,11 +1015,11 @@ mod tests {
 
     fn one_rc_interval_ack(cc: &mut FileCc, receiving_rate_pps: u64, est_link_capacity_pps: u64) {
         cc.on_ack(
-            Instant::from_millis(10),
             0,
             receiving_rate_pps,
             est_link_capacity_pps,
             Duration::from_millis(100),
+            Instant::from_millis(10),
         );
     }
 
@@ -1087,13 +1087,13 @@ mod tests {
     #[test]
     fn rate_control_gate_passes_at_exactly_rc_interval() {
         let mut cc = FileCc::new(0);
-        cc.on_ack(Instant::from_millis(0), 0, 0, 0, Duration::from_millis(100));
+        cc.on_ack(0, 0, 0, Duration::from_millis(100), Instant::from_millis(0));
         cc.on_ack(
-            Instant::from_millis(10),
             10,
             0,
             0,
             Duration::from_millis(100),
+            Instant::from_millis(10),
         );
         assert_eq!(
             cc.cwnd_size(),
@@ -1107,11 +1107,11 @@ mod tests {
         let mut cc = FileCc::new(0);
         cc.set_max_cwnd_size(26.0);
         cc.on_ack(
-            Instant::from_millis(10),
             10,
             0,
             0,
             Duration::from_millis(100),
+            Instant::from_millis(10),
         );
         assert_eq!(cc.cwnd_size(), 26.0);
         assert_eq!(cc.phase(), Phase::SlowStart);
@@ -1122,11 +1122,11 @@ mod tests {
     fn end_slow_start_uses_receiving_rate_when_known() {
         let mut cc = FileCc::new(0);
         cc.on_ack(
-            Instant::from_millis(10),
             0,
             5_000,
             0,
             Duration::from_millis(100),
+            Instant::from_millis(10),
         );
         assert_eq!(cc.receiving_rate_pps(), 5_000);
         cc.on_loss(1, 1, 0.9);
@@ -1138,11 +1138,11 @@ mod tests {
     fn end_slow_start_falls_back_to_cwnd_over_rtt_when_rate_is_unknown() {
         let mut cc = FileCc::new(0);
         cc.on_ack(
-            Instant::from_millis(10),
             0,
             0,
             0,
             Duration::from_millis(100),
+            Instant::from_millis(10),
         );
         assert_eq!(cc.receiving_rate_pps(), 0);
         cc.on_timeout();

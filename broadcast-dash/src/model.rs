@@ -3,7 +3,7 @@
 //! Every field is typed; nothing keeps source text for a later passthrough.
 //! Wall-clock instants are [`jiff::Timestamp`]; spans are [`Duration`]. Elements
 //! the core does not act on (`EventStream`, `Preselection`, ...) are still
-//! modelled so [`Mpd::to_xml`] writes back what [`Mpd::parse`] read.
+//! modelled so [`Mpd::to_xml`] writes back what [`Mpd::parse_with`](broadcast_core::ParseWith::parse_with) read.
 //!
 //! Grounded on ISO/IEC 23009-1:2026 (sixth edition, published 2026-07-14):
 //! `private/specs-verified/dash/23009-1-2026/`. The fifth-edition transcription

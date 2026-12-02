@@ -14,6 +14,7 @@ fn whole_second(secs: i64) -> Timestamp {
     Timestamp::from_millisecond(secs.saturating_mul(1000)).expect("in range")
 }
 
+use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use dash_runtime::server::{
     DashFlavour, DashServing, DashState, DashWindowSegment, FIRST_SEGMENT_NUMBER, MpdStamp,
@@ -647,13 +648,13 @@ fn assembled_periods_keep_the_presentation_level_attributes() {
         &test_harness::limits::dash(),
     )
     .expect("renders");
-    let template =
-        broadcast_dash::Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).expect("parses");
+    let template = broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
+        .expect("parses");
     let min_buffer_time = template.min_buffer_time;
     let period = template.periods.first().expect("one Period").clone();
     let assembled = assemble_mpd(&template, vec![period], origin(), &[]).expect("assembles");
     assert_eq!(
-        broadcast_dash::Mpd::parse(assembled.as_bytes(), &test_harness::limits::dash())
+        broadcast_dash::Mpd::parse_with(assembled.as_bytes(), &test_harness::limits::dash())
             .expect("parses")
             .min_buffer_time,
         min_buffer_time

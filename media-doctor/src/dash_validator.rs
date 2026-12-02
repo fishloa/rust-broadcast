@@ -1,7 +1,7 @@
 //! DASH MPD manifest validator (ISO/IEC 23009-1).
 //!
 //! Accepts an MPD XML text and a [`Report`](crate::Report), appending findings
-//! for spec violations. Reuses [`broadcast_dash::Mpd::parse`] as the
+//! for spec violations. Reuses [`broadcast_dash::Mpd::parse_with`] as the
 //! structured parse layer — no regex-based or manual XML re-parsing.
 //!
 //! # Rule IDs
@@ -17,6 +17,7 @@
 
 use crate::report::{Finding, Location, Report, Severity};
 use alloc::collections::BTreeMap;
+use broadcast_core::ParseWith;
 use broadcast_core::timescale::Timescale;
 use broadcast_dash::PresentationType;
 use broadcast_dash::inherit::{SegmentInfo, resolve_segment_info};
@@ -28,7 +29,7 @@ fn parse_mpd(
     report: &mut Report,
     limits: &broadcast_dash::limits::Limits,
 ) -> Option<broadcast_dash::Mpd> {
-    match broadcast_dash::Mpd::parse(text.as_bytes(), limits) {
+    match broadcast_dash::Mpd::parse_with(text.as_bytes(), limits) {
         Ok(mpd) => Some(mpd),
         Err(err) => {
             report.push(Finding::new(

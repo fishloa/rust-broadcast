@@ -449,6 +449,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `isobmff` type, whose times are read through `fragment_absolute_time()` and
   `fragment_duration()` (#4246, #4258).
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
+- `validate_media_segment` and `validate_cmaf_track` take the caller's `&isobmff::Limits` (the zero-width `trun` allowance was a constant inside `isobmff`), and `cenc_segment::protect_init_segment` takes one for the `moov` it reads back.
 
 ### Added
 

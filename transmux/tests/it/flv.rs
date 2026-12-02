@@ -12,6 +12,7 @@
 //! 4. Sample fidelity + FLV.as_slice() round-trip: demux→mux→demux byte-identical AUs.
 //! 5. Cross-hub: FLV.as_slice() → IR → CmafMuxStage carries avc1/avcC + mp4a and matching NALs.
 
+use broadcast_core::ParseWith;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
@@ -54,7 +55,8 @@ fn find_top_box<'a>(data: &'a [u8], fourcc: &[u8; 4]) -> Option<&'a [u8]> {
 /// (serialized decoder-config-record bytes, after the 8-byte box header).
 fn ref_mp4_avcc(mp4: &[u8]) -> Vec<u8> {
     let moov = find_top_box(mp4, b"moov").expect("moov in ref.mp4");
-    let movie = MovieBox::parse(moov).expect("parse ref.mp4 moov");
+    let movie =
+        MovieBox::parse_with(moov, &test_harness::isobmff_limits()).expect("parse ref.mp4 moov");
     for trak in &movie.tracks {
         let Some(stbl) = trak
             .mdia
@@ -292,7 +294,7 @@ fn cross_hub_flv_to_cmaf() {
 
     // Init moov must carry avc1/avcC (video) and mp4a (audio).
     let moov = find_top_box(&seg, b"moov").expect("moov in CMAF");
-    let movie = MovieBox::parse(moov).expect("parse moov");
+    let movie = MovieBox::parse_with(moov, &test_harness::isobmff_limits()).expect("parse moov");
     assert_eq!(movie.tracks.len(), 2, "CMAF moov has 2 tracks");
 
     let mut saw_avc1 = false;
@@ -1129,15 +1131,16 @@ fn on_metadata_body_carries_the_flv_e5_audio_properties() {
 
     let body = transmux::on_metadata_body(&specs(&media), None, None, None).expect("live body");
     let Amf0Value::String(handler) =
-        Amf0Value::parse_with(&body, test_harness::amf0_limits()).expect("handler name")
+        Amf0Value::parse_with(&body, &test_harness::amf0_limits()).expect("handler name")
     else {
         panic!("the body must start with a handler name");
     };
     assert_eq!(handler, "onMetaData");
-    let Amf0Value::EcmaArray(properties) =
-        Amf0Value::parse_with(&body[3 + "onMetaData".len()..], test_harness::amf0_limits())
-            .expect("property array")
-    else {
+    let Amf0Value::EcmaArray(properties) = Amf0Value::parse_with(
+        &body[3 + "onMetaData".len()..],
+        &test_harness::amf0_limits(),
+    )
+    .expect("property array") else {
         panic!("the body must carry an ECMA array");
     };
 

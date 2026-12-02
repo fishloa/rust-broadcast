@@ -52,7 +52,8 @@ fn build_protected_fmp4(media: &mut Media, cfg: &EncryptConfig) -> Vec<u8> {
         .expect("protection")
         .clone();
     let raw = crate::cmaf::package(&*media).expect("mux");
-    protect_init_segment(&raw, track_id, &enc).expect("protect init")
+    protect_init_segment(&raw, track_id, &enc, &test_harness::isobmff_limits())
+        .expect("protect init")
 }
 
 fn write_temp(bytes: &[u8], tag: &str) -> PathBuf {

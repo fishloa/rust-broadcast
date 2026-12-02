@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use broadcast_common::xml::{Elem, Namespace, read_tree};
+use broadcast_core::ParseWith;
 use broadcast_core::timescale::Timescale;
 
 use crate::descriptors::XLINK_RESOLVE_TO_ZERO;
@@ -952,13 +953,16 @@ fn retains_service_description(
         })
 }
 
-impl Mpd {
+impl ParseWith<'_> for Mpd {
+    type Limits = Limits;
+    type Error = MpdError;
+
     /// Parse an MPD document under the caller's [`Limits`].
     ///
     /// # Errors
     /// [`MpdError`] for malformed XML, a non-MPD root, a schema violation the
     /// core relies on, an exceeded bound, or an out-of-scope presentation type.
-    pub fn parse(bytes: &[u8], limits: &Limits) -> Result<Self, MpdError> {
+    fn parse_with(bytes: &[u8], limits: &Limits) -> Result<Self, MpdError> {
         let root = read_tree::<Ns>(bytes, NS_MPD_ROOT, &limits.xml_limits())?;
         let mut ctx = Ctx {
             limits,

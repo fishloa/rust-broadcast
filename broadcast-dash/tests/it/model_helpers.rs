@@ -1,6 +1,7 @@
 //! The feature-detection helpers consumers branch on, `ByteRange`'s display
 //! and emptiness, and the label of every error enum variant.
 
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use broadcast_dash::error::{Limit, Unsupported};
 use broadcast_dash::model::ByteRange;
@@ -10,7 +11,8 @@ const TAIL: &str = "</MPD>";
 
 fn parse(body: &str) -> Mpd {
     let xml = format!("{HEAD}{body}{TAIL}");
-    Mpd::parse(xml.as_bytes(), &crate::support::limits()).unwrap_or_else(|e| panic!("{xml}: {e}"))
+    Mpd::parse_with(xml.as_bytes(), &crate::support::limits())
+        .unwrap_or_else(|e| panic!("{xml}: {e}"))
 }
 
 #[test]
@@ -39,7 +41,7 @@ fn preselection_and_patch_location_helpers_are_not_constants() {
         parse(r#"<Period id="0"><Preselection id="p" preselectionComponents="1"/></Period>"#);
     assert!(preselected.has_preselections());
 
-    let patched = Mpd::parse(
+    let patched = Mpd::parse_with(
         format!("{HEAD}<PatchLocation>http://patch/</PatchLocation>{TAIL}").as_bytes(),
         &crate::support::limits(),
     )

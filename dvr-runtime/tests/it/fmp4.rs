@@ -70,7 +70,12 @@ fn poll(
     last_init: &mut Option<Bytes>,
 ) {
     let mut events = Vec::new();
-    segmenter.pump(media_plane::ingress::ProgramId(1), trunk, &mut events, &());
+    segmenter.pump(
+        media_plane::ingress::ProgramId::new(1),
+        trunk,
+        &mut events,
+        &(),
+    );
     if let Some(init) = segmenter.init_segment() {
         let init = Bytes::from(init);
         if last_init.as_deref() != Some(init.as_ref()) {

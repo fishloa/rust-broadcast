@@ -33,7 +33,7 @@ pub struct TimestampError;
 /// Split a [`MediaTime`] into `(hours, minutes, seconds, milliseconds)`.
 #[must_use]
 pub fn hms_ms(t: MediaTime) -> (u64, u64, u64, u64) {
-    let total_ms = t.0 / TICKS_PER_MS;
+    let total_ms = t.ticks_90khz() / TICKS_PER_MS;
     let hours = total_ms / MS_PER_HOUR;
     let mins = (total_ms % MS_PER_HOUR) / MS_PER_MIN;
     let secs = (total_ms % MS_PER_MIN) / MS_PER_SEC;
@@ -127,7 +127,7 @@ pub fn parse_timestamp(s: &str, ms_sep: char) -> Result<MediaTime, TimestampErro
         .ok_or(TimestampError)?;
     total_ms
         .checked_mul(TICKS_PER_MS)
-        .map(MediaTime)
+        .map(MediaTime::from_90khz_ticks)
         .ok_or(TimestampError)
 }
 
@@ -239,12 +239,12 @@ mod tests {
     fn hms_ms_splits_every_field() {
         // 1h 2m 3s 456ms
         let ticks = (3_600_000 + 2 * 60_000 + 3_000 + 456) * TICKS_PER_MS;
-        assert_eq!(hms_ms(MediaTime(ticks)), (1, 2, 3, 456));
+        assert_eq!(hms_ms(MediaTime::from_90khz_ticks(ticks)), (1, 2, 3, 456));
     }
 
     #[test]
     fn format_uses_the_requested_separator() {
-        let t = MediaTime(90_000 + 45_000);
+        let t = MediaTime::from_90khz_ticks(90_000 + 45_000);
         assert_eq!(format_timestamp_with(t, '.'), "00:00:01.500");
         assert_eq!(format_timestamp_with(t, ','), "00:00:01,500");
     }
@@ -259,24 +259,34 @@ mod tests {
             99 * 3_600 * 90_000,
         ] {
             for sep in ['.', ','] {
-                let s = format_timestamp_with(MediaTime(ticks), sep);
-                assert_eq!(parse_timestamp(&s, sep), Ok(MediaTime(ticks)), "{s}");
+                let s = format_timestamp_with(MediaTime::from_90khz_ticks(ticks), sep);
+                assert_eq!(
+                    parse_timestamp(&s, sep),
+                    Ok(MediaTime::from_90khz_ticks(ticks)),
+                    "{s}"
+                );
             }
         }
     }
 
     #[test]
     fn parse_basic() {
-        assert_eq!(parse_timestamp("00:00:01.000", '.'), Ok(MediaTime(90_000)));
+        assert_eq!(
+            parse_timestamp("00:00:01.000", '.'),
+            Ok(MediaTime::from_90khz_ticks(90_000))
+        );
         assert_eq!(
             parse_timestamp("01:00:00.000", '.'),
-            Ok(MediaTime(3_600 * 90_000))
+            Ok(MediaTime::from_90khz_ticks(3_600 * 90_000))
         );
-        assert_eq!(parse_timestamp("00:00:00.001", '.'), Ok(MediaTime(90)));
+        assert_eq!(
+            parse_timestamp("00:00:00.001", '.'),
+            Ok(MediaTime::from_90khz_ticks(90))
+        );
         // hour-less form
         assert_eq!(
             parse_timestamp("01:02.500", '.'),
-            Ok(MediaTime(62_500 * 90))
+            Ok(MediaTime::from_90khz_ticks(62_500 * 90))
         );
     }
 
@@ -336,7 +346,7 @@ mod tests {
     fn the_wrong_separator_is_an_error_not_a_silent_accept() {
         assert_eq!(
             parse_timestamp("00:00:01,500", ','),
-            Ok(MediaTime(90_000 + 45_000))
+            Ok(MediaTime::from_90khz_ticks(90_000 + 45_000))
         );
         assert_eq!(parse_timestamp("00:00:01,500", '.'), Err(TimestampError));
         assert_eq!(parse_timestamp("00:00:01.500", ','), Err(TimestampError));

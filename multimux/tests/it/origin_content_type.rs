@@ -25,18 +25,18 @@ fn fmp4_route() -> Arc<RouteHandle> {
             .with_part_target(std::time::Duration::from_millis(500))
             .with_window_segments(4),
     ));
-    route.publish_new_program(media_plane::ProgramId(0));
-    route.set_init(media_plane::ProgramId(0), vec![0xAA; 8]);
+    route.publish_new_program(media_plane::ProgramId::new(0));
+    route.set_init(media_plane::ProgramId::new(0), vec![0xAA; 8]);
     // closed segment 1
     route
         .add_segment(
-            media_plane::ProgramId(0),
+            media_plane::ProgramId::new(0),
             transmux::ll_hls::SegmentInfo::new(vec![0x21; 8], Duration::from_secs(4), 1)
                 .with_part_count(2),
         )
         .expect("add_segment");
     route.add_part(
-        media_plane::ProgramId(0),
+        media_plane::ProgramId::new(0),
         PartInfo::new(
             vec![0x10; 4],
             Duration::from_millis(500),
@@ -59,10 +59,10 @@ fn ts_route() -> Arc<RouteHandle> {
         )
         .with_container(Container::MpegTs),
     );
-    route.publish_new_program(media_plane::ProgramId(0));
+    route.publish_new_program(media_plane::ProgramId::new(0));
     route
         .add_segment(
-            media_plane::ProgramId(0),
+            media_plane::ProgramId::new(0),
             transmux::ll_hls::SegmentInfo::new(vec![0x47; 188], Duration::from_secs(4), 1),
         )
         .expect("add_segment");

@@ -249,6 +249,7 @@ impl dash_runtime::server::DashServing for RouteDash<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use broadcast_core::ParseWith;
 
     use crate::route::RouteConfig;
     use crate::testutil::video_spec;
@@ -762,7 +763,7 @@ mod tests {
         // No program, no origin, no MPD (rather than a made-up AST).
         assert!(
             route
-                .presentation_origin(media_plane::ingress::ProgramId(99))
+                .presentation_origin(media_plane::ingress::ProgramId::new(99))
                 .is_none()
         );
     }
@@ -1100,7 +1101,7 @@ mod tests {
     }
 
     fn period_facts(mpd: &str) -> Vec<PeriodFacts> {
-        let parsed = broadcast_dash::Mpd::parse(mpd.as_bytes(), &test_harness::limits::dash())
+        let parsed = broadcast_dash::Mpd::parse_with(mpd.as_bytes(), &test_harness::limits::dash())
             .expect("the MPD parses");
         parsed
             .periods
@@ -1351,7 +1352,7 @@ mod tests {
         let at = |number: u64| Duration::from_secs(4 * (number - before[0].start_number));
         assert_eq!(after[0].duration, Some(at(skipped)), "{mpd}");
         assert_eq!(after[1].start, at(skipped + 1), "{mpd}");
-        let parsed = broadcast_dash::Mpd::parse(mpd.as_bytes(), &test_harness::limits::dash())
+        let parsed = broadcast_dash::Mpd::parse_with(mpd.as_bytes(), &test_harness::limits::dash())
             .expect("parses");
         let connectivity = &parsed.periods[1].adaptation_sets[0].supplemental_properties;
         assert_eq!(connectivity.len(), 1, "{mpd}");
@@ -1384,7 +1385,7 @@ mod tests {
         let (_old, new) = replaced(vec![0xA1; 8], vec![0xB2; 8]);
         new.add_segment(program, seg(1, Duration::from_secs(4)))
             .expect("add_segment");
-        let parsed = broadcast_dash::Mpd::parse(
+        let parsed = broadcast_dash::Mpd::parse_with(
             render_mpd_at(&new, now).expect("MPD").as_bytes(),
             &test_harness::limits::dash(),
         )
@@ -1406,14 +1407,14 @@ mod tests {
         let now = Timestamp::from_second(i64::try_from(RELOAD_NOW_SECS).expect("fits"))
             .expect("in range");
         let (old, new) = replaced(vec![0xA1; 8], vec![0xB2; 8]);
-        let before = broadcast_dash::Mpd::parse(
+        let before = broadcast_dash::Mpd::parse_with(
             render_mpd_at(&old, now).expect("old").as_bytes(),
             &test_harness::limits::dash(),
         )
         .expect("parses");
         new.add_segment(program, seg(1, Duration::from_secs(4)))
             .expect("add_segment");
-        let after = broadcast_dash::Mpd::parse(
+        let after = broadcast_dash::Mpd::parse_with(
             render_mpd_at(&new, now).expect("new").as_bytes(),
             &test_harness::limits::dash(),
         )

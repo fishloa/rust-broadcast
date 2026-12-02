@@ -8,6 +8,7 @@
 //! `MovieFragmentBox` + `frag_offsets` so every sample's bytes, duration, sync
 //! flag and composition offset is compared with the source.
 
+use broadcast_core::ParseWith;
 use broadcast_core::ids::TrackId;
 use broadcast_core::{Parse, Serialize};
 use isobmff::box_types::{BoxIter, find_box};
@@ -50,7 +51,8 @@ fn first_sample_entry(stbl: &[u8]) -> ([u8; 4], Vec<u8>) {
 
 fn parse_source(file: &[u8], limits: &Limits) -> Vec<SourceTrack> {
     let moov_bytes = find_box(file, b"moov").expect("a moov");
-    let moov = MovieBox::parse(moov_bytes).expect("parse moov");
+    let moov =
+        MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()).expect("parse moov");
     let moov_item = parse_box(moov_bytes).expect("moov box").0;
     let trak_bytes: Vec<&[u8]> = BoxIter::new(moov_item.body)
         .filter_map(|b| b.ok())
@@ -186,7 +188,10 @@ fn read_back(bytes: &[u8]) -> std::collections::BTreeMap<u32, Vec<ReadSample>> {
         if item.four_cc() != *b"moof" {
             continue;
         }
-        let moof = MovieFragmentBox::parse_body(item.body).expect("parse moof");
+        let moof = MovieFragmentBox::parse_body_budgeted(item.body, &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
+        .expect("parse moof");
         for traf in &moof.traf {
             let base = traf
                 .tfdt
@@ -372,7 +377,11 @@ fn init_and_one_fragment_parse_back() {
     )
     .expect("writer");
     let init = writer.init().expect("init segment");
-    let moov = MovieBox::parse(find_box(&init, b"moov").expect("moov")).expect("parse moov");
+    let moov = MovieBox::parse_with(
+        find_box(&init, b"moov").expect("moov"),
+        &test_harness::isobmff_limits(),
+    )
+    .expect("parse moov");
     assert_eq!(moov.tracks.len(), 1);
     assert_eq!(moov.tracks[0].tkhd.track_id, TrackId::new(1));
 
@@ -395,7 +404,10 @@ fn init_and_one_fragment_parse_back() {
     let fragment = writer.flush().expect("flush").expect("a fragment");
     assert!(fragment.moof_len > 0);
     let body = find_box(&fragment.bytes, b"moof").expect("moof");
-    let moof = MovieFragmentBox::parse_body(parse_box(body).expect("moof box").0.body)
+    let moof =
+        MovieFragmentBox::parse_body_budgeted(parse_box(body).expect("moof box").0.body, &mut {
+            test_harness::isobmff_limits().max_zero_width_trun_samples
+        })
         .expect("parse moof");
     assert_eq!(moof.traf.len(), 1);
     assert_eq!(moof.traf[0].tfhd.track_id, TrackId::new(1));
@@ -506,11 +518,12 @@ fn a_caller_can_build_a_fragment_without_the_buffering_writer() {
         },
     )
     .expect("fragment");
-    let moof = MovieFragmentBox::parse_body(
+    let moof = MovieFragmentBox::parse_body_budgeted(
         parse_box(find_box(&fragment.bytes, b"moof").expect("moof"))
             .expect("moof box")
             .0
             .body,
+        &mut { test_harness::isobmff_limits().max_zero_width_trun_samples },
     )
     .expect("parse moof");
     assert_eq!(moof.mfhd.sequence_number, 4);
@@ -557,11 +570,12 @@ fn cenc_aux_emits_senc_saiz_saio_in_the_traf() {
         },
     )
     .expect("fragment");
-    let moof = MovieFragmentBox::parse_body(
+    let moof = MovieFragmentBox::parse_body_budgeted(
         parse_box(find_box(&fragment.bytes, b"moof").expect("moof"))
             .expect("moof box")
             .0
             .body,
+        &mut { test_harness::isobmff_limits().max_zero_width_trun_samples },
     )
     .expect("parse moof");
     let opaque: Vec<[u8; 4]> = moof.traf[0]
@@ -633,7 +647,10 @@ fn canonical_fragment() -> (Vec<u8>, isobmff::frag_layout::FragmentLayout) {
 
 fn parse_moof(bytes: &[u8]) -> MovieFragmentBox {
     let found = find_box(bytes, b"moof").expect("a moof");
-    MovieFragmentBox::parse_body(parse_box(found).expect("moof box").0.body).expect("parse moof")
+    MovieFragmentBox::parse_body_budgeted(parse_box(found).expect("moof box").0.body, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("parse moof")
 }
 
 /// The fragment a written layout produces at `position`, as `moof` bytes.
@@ -1391,11 +1408,12 @@ fn key_rotation_groups_emit_sgpd_sbgp_and_per_sample_iv_widths() {
         },
     )
     .expect("fragment");
-    let moof = MovieFragmentBox::parse_body(
+    let moof = MovieFragmentBox::parse_body_budgeted(
         parse_box(find_box(&fragment.bytes, b"moof").expect("moof"))
             .expect("moof box")
             .0
             .body,
+        &mut { test_harness::isobmff_limits().max_zero_width_trun_samples },
     )
     .expect("parse moof");
     let opaque: Vec<[u8; 4]> = moof.traf[0]

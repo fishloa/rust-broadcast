@@ -20,6 +20,7 @@ use broadcast_core::ids::TrackId;
 use std::path::PathBuf;
 use test_harness::collect::CollectedSelectExt;
 
+use broadcast_core::ParseWith;
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::{Parse, Serialize};
 use isobmff::cenc::{
@@ -197,7 +198,13 @@ fn protect(media: &Media, track_id: u32) -> Vec<u8> {
         .protection
         .as_ref()
         .expect("TrackSpec::protection populated by CencEncryptStage");
-    protect_init_segment(&raw, TrackId::new(track_id), enc).expect("protect_init_segment")
+    protect_init_segment(
+        &raw,
+        TrackId::new(track_id),
+        enc,
+        &test_harness::isobmff_limits(),
+    )
+    .expect("protect_init_segment")
 }
 
 /// The init-segment half: the sample entry becomes `encv` with a `sinf`
@@ -215,7 +222,8 @@ fn protect_init_segment_emits_encv_sinf() {
     let protected = protect(&media, track_id.value());
 
     let (_, moov_bytes) = find_top_box(&protected, b"moov").expect("moov present");
-    let moov = MovieBox::parse(moov_bytes).expect("parse moov");
+    let moov =
+        MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()).expect("parse moov");
     let track = moov
         .tracks
         .iter()
@@ -317,7 +325,10 @@ fn protect_media_segment_emits_senc_saiz_saio() {
         find_traf_for_track(moof_body, track_id.value()).expect("traf for track present");
     let traf_body = &traf_bytes[8..];
 
-    let moof = MovieFragmentBox::parse_body(moof_body).expect("parse moof");
+    let moof = MovieFragmentBox::parse_body_budgeted(moof_body, &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("parse moof");
     let traf = moof
         .traf
         .iter()
@@ -428,7 +439,8 @@ fn protect_media_segment_unknown_track_errors() {
         entries: &entries,
         per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
     };
-    let err = protect_media_segment(&raw, &[bogus_protection]).unwrap_err();
+    let err = protect_media_segment(&raw, &[bogus_protection], &test_harness::isobmff_limits())
+        .unwrap_err();
     assert!(matches!(err, isobmff::Error::InvalidInput(_)));
 }
 
@@ -440,7 +452,8 @@ fn protect_media_segment_empty_protections_is_identity() {
         return;
     };
     let raw = crate::cmaf::package(&media).expect("CmafMuxStage output");
-    let out = protect_media_segment(&raw, &[]).expect("identity pass");
+    let out =
+        protect_media_segment(&raw, &[], &test_harness::isobmff_limits()).expect("identity pass");
     assert_eq!(out, raw);
 }
 
@@ -593,7 +606,8 @@ fn protect_media_segment_keeps_a_moof_level_opaque_child() {
     let entries = sample_entries(&media.tracks[0]);
 
     let with_protected_init =
-        protect_init_segment(&raw, TrackId::new(1), enc).expect("protect_init_segment");
+        protect_init_segment(&raw, TrackId::new(1), enc, &test_harness::isobmff_limits())
+            .expect("protect_init_segment");
     // A real moof-level opaque child: a `pssh` (ISO/IEC 23001-7 §8.1.1) —
     // 8-byte header + FullBox(4) + system_id(16) + data_size(4) + no data.
     let mut pssh = Vec::new();
@@ -609,7 +623,8 @@ fn protect_media_segment_keeps_a_moof_level_opaque_child() {
         entries: &entries,
         per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
     };
-    let out = protect_media_segment(&spliced, &[fp]).expect("protect_media_segment");
+    let out = protect_media_segment(&spliced, &[fp], &test_harness::isobmff_limits())
+        .expect("protect_media_segment");
 
     // The `pssh` must survive, and every `trun.data_offset` must still point
     // at the same absolute byte as in the clear `mdat`.
@@ -657,7 +672,10 @@ fn protect_media_segment_keeps_a_moof_level_opaque_child() {
 
     // The written `moof` length must equal its declared size (the check that
     // used to fail).
-    let parsed = MovieFragmentBox::parse_body(&moof_bytes[8..]).expect("re-parse moof");
+    let parsed = MovieFragmentBox::parse_body_budgeted(&moof_bytes[8..], &mut {
+        test_harness::isobmff_limits().max_zero_width_trun_samples
+    })
+    .expect("re-parse moof");
     let mut re = vec![0u8; parsed.serialized_len()];
     let n = parsed.serialize_into(&mut re).expect("re-serialize");
     assert_eq!(&re[..n], moof_bytes, "moof round-trips byte-exactly");
@@ -681,7 +699,8 @@ fn protect_media_segment_rejects_a_traf_that_already_carries_senc() {
         .expect("encryption");
     let entries = sample_entries(&media.tracks[0]);
     let with_protected_init =
-        protect_init_segment(&raw, TrackId::new(1), enc).expect("protect_init_segment");
+        protect_init_segment(&raw, TrackId::new(1), enc, &test_harness::isobmff_limits())
+            .expect("protect_init_segment");
 
     // A 16-byte `senc` FullBox declaring zero samples.
     let mut senc = Vec::new();
@@ -696,7 +715,7 @@ fn protect_media_segment_rejects_a_traf_that_already_carries_senc() {
         entries: &entries,
         per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
     };
-    let err = protect_media_segment(&spliced, &[fp])
+    let err = protect_media_segment(&spliced, &[fp], &test_harness::isobmff_limits())
         .expect_err("a traf with an existing senc must be rejected");
     assert!(
         matches!(err, isobmff::Error::InvalidInput(_)),
@@ -721,7 +740,8 @@ fn protect_media_segment_rejects_a_data_offset_that_would_overflow() {
         .expect("encryption");
     let entries = sample_entries(&media.tracks[0]);
     let with_protected_init =
-        protect_init_segment(&raw, TrackId::new(1), enc).expect("protect_init_segment");
+        protect_init_segment(&raw, TrackId::new(1), enc, &test_harness::isobmff_limits())
+            .expect("protect_init_segment");
 
     // Push the `data_offset` to `i32::MAX` so the added `delta` overflows.
     // The `trun` is nested (`moof` → `traf` → `trun`), so scan every level.
@@ -756,7 +776,7 @@ fn protect_media_segment_rejects_a_data_offset_that_would_overflow() {
         entries: &entries,
         per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
     };
-    let err = protect_media_segment(&buf, &[fp])
+    let err = protect_media_segment(&buf, &[fp], &test_harness::isobmff_limits())
         .expect_err("an overflowing data_offset must be rejected");
     assert!(
         matches!(err, isobmff::Error::InvalidInput(_)),
@@ -791,7 +811,8 @@ fn protected_segment_with_an_opaque_moof_child_decrypts_to_the_clear_samples() {
         .expect("encryption");
     let entries = sample_entries(&media.tracks[0]);
     let with_protected_init =
-        protect_init_segment(&raw, TrackId::new(1), enc).expect("protect_init_segment");
+        protect_init_segment(&raw, TrackId::new(1), enc, &test_harness::isobmff_limits())
+            .expect("protect_init_segment");
 
     // A `pssh` as a moof-level opaque child.
     let mut pssh = Vec::new();
@@ -807,7 +828,8 @@ fn protected_segment_with_an_opaque_moof_child_decrypts_to_the_clear_samples() {
         entries: &entries,
         per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
     };
-    let protected = protect_media_segment(&spliced, &[fp]).expect("protect_media_segment");
+    let protected = protect_media_segment(&spliced, &[fp], &test_harness::isobmff_limits())
+        .expect("protect_media_segment");
 
     let demuxed = decrypt_bytes(&protected);
     let got: Vec<Vec<u8>> = demuxed.tracks[0]
@@ -854,7 +876,8 @@ fn protected_segment_with_an_opaque_moof_child_matches_mp4decrypt() {
         .expect("encryption");
     let entries = sample_entries(&media.tracks[0]);
     let with_protected_init =
-        protect_init_segment(&raw, TrackId::new(1), enc).expect("protect_init_segment");
+        protect_init_segment(&raw, TrackId::new(1), enc, &test_harness::isobmff_limits())
+            .expect("protect_init_segment");
 
     let mut pssh = Vec::new();
     pssh.extend_from_slice(&32u32.to_be_bytes());
@@ -869,7 +892,8 @@ fn protected_segment_with_an_opaque_moof_child_matches_mp4decrypt() {
         entries: &entries,
         per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
     };
-    let protected = protect_media_segment(&spliced, &[fp]).expect("protect_media_segment");
+    let protected = protect_media_segment(&spliced, &[fp], &test_harness::isobmff_limits())
+        .expect("protect_media_segment");
 
     // Ours.
     let ours = decrypt_bytes(&protected);
@@ -951,8 +975,13 @@ fn two_trafs_and_a_trailing_opaque_child_decrypt_to_the_clear_samples() {
     let mut with_init = raw.clone();
     for track in &media.tracks {
         let enc = track.spec.protection.as_ref().expect("encryption");
-        with_init = protect_init_segment(&with_init, track.spec.track_id, enc)
-            .expect("protect_init_segment");
+        with_init = protect_init_segment(
+            &with_init,
+            track.spec.track_id,
+            enc,
+            &test_harness::isobmff_limits(),
+        )
+        .expect("protect_init_segment");
     }
 
     // A `pssh` appended *after* the last `traf` (the wire-order case the
@@ -980,7 +1009,8 @@ fn two_trafs_and_a_trailing_opaque_child_decrypt_to_the_clear_samples() {
             }
         })
         .collect();
-    let protected = protect_media_segment(&spliced, &protections).expect("protect_media_segment");
+    let protected = protect_media_segment(&spliced, &protections, &test_harness::isobmff_limits())
+        .expect("protect_media_segment");
 
     let out = decrypt_bytes(&protected);
 
@@ -1054,7 +1084,9 @@ fn non_cenc_typed_saiz_is_not_treated_as_an_existing_cenc_triple() {
         .as_ref()
         .expect("encryption");
     let entries = sample_entries(&media.tracks[0]);
-    let with_init = protect_init_segment(&raw, TrackId::new(1), enc).expect("protect_init_segment");
+    let with_init =
+        protect_init_segment(&raw, TrackId::new(1), enc, &test_harness::isobmff_limits())
+            .expect("protect_init_segment");
     let fp = || FragmentProtection {
         track_id: broadcast_core::ids::TrackId::new(1),
         entries: &entries,
@@ -1063,7 +1095,7 @@ fn non_cenc_typed_saiz_is_not_treated_as_an_existing_cenc_triple() {
 
     // A non-CENC pair is preserved and the segment is still protected.
     let with_non_cenc = splice_into_traf(&with_init, &extra);
-    let out = protect_media_segment(&with_non_cenc, &[fp()])
+    let out = protect_media_segment(&with_non_cenc, &[fp()], &test_harness::isobmff_limits())
         .expect("a non-CENC saiz/saio must not block protection");
     assert!(
         out.windows(4).any(|w| w == b"rocb"),
@@ -1072,8 +1104,8 @@ fn non_cenc_typed_saiz_is_not_treated_as_an_existing_cenc_triple() {
 
     // A CENC-typed one still collides.
     let with_cenc = splice_into_traf(&with_init, &cenc_extra);
-    let err =
-        protect_media_segment(&with_cenc, &[fp()]).expect_err("a CENC saiz must still be refused");
+    let err = protect_media_segment(&with_cenc, &[fp()], &test_harness::isobmff_limits())
+        .expect_err("a CENC saiz must still be refused");
     assert!(
         matches!(err, isobmff::Error::InvalidInput(_)),
         "expected InvalidInput, got {err:?}"
@@ -1104,8 +1136,13 @@ fn two_protect_calls_keep_both_enca_and_encv_entries() {
     let mut with_init = raw;
     for track in tracks {
         let enc = track.spec.protection.as_ref().expect("encryption");
-        with_init = protect_init_segment(&with_init, track.spec.track_id, enc)
-            .expect("protect_init_segment");
+        with_init = protect_init_segment(
+            &with_init,
+            track.spec.track_id,
+            enc,
+            &test_harness::isobmff_limits(),
+        )
+        .expect("protect_init_segment");
     }
     let has = |cc: &[u8; 4]| with_init.windows(4).any(|w| w == cc);
     assert!(has(b"enca"), "the audio entry must stay enca");
@@ -1139,10 +1176,11 @@ fn protect_init_segment_accepts_an_init_only_buffer() {
         "the packaged output must carry media after the init"
     );
 
-    let protected =
-        protect_init_segment(init_only, track_id, enc).expect("protect_init_segment (init only)");
+    let protected = protect_init_segment(init_only, track_id, enc, &test_harness::isobmff_limits())
+        .expect("protect_init_segment (init only)");
     let (_, protected_moov) = find_top_box(&protected, b"moov").expect("moov present");
-    let moov = MovieBox::parse(protected_moov).expect("parse moov");
+    let moov =
+        MovieBox::parse_with(protected_moov, &test_harness::isobmff_limits()).expect("parse moov");
     let stsd = moov
         .tracks
         .iter()

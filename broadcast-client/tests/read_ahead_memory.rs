@@ -125,7 +125,7 @@ fn play(
             None => panic!("the session issues a request"),
         }
     };
-    session.on_playback_position(ts(0), Some(clock(0)));
+    session.on_playback_position(Some(clock(0)), ts(0));
 
     let mut file = BufReader::new(File::open(path).unwrap());
     let mut buffer = vec![0u8; CHUNK];
@@ -154,7 +154,7 @@ fn play(
 
         now_us += TICK_US;
         position_ticks += TICK_TICKS;
-        session.on_playback_position(ts(now_us), Some(clock(position_ticks)));
+        session.on_playback_position(Some(clock(position_ticks)), ts(now_us));
         drain_actions(&mut session, ts(now_us), conn, &mut paused);
         while let Some(event) = session.next_event() {
             match event {

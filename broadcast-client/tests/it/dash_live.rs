@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use broadcast_client::{Action, Config, ErrorKind, Event, Status};
+use broadcast_core::ParseWith;
 use broadcast_core::stage::Instant;
 use broadcast_dash::Mpd;
 use broadcast_dash::xs_datetime::parse_xs_datetime;
@@ -561,7 +562,7 @@ fn livesim2_pair() -> (Livesim2Pair, i64, i64) {
     let b = test_fixtures::read_to_string("dash/livesim2/segtimeline_time_b.mpd");
     let mut avail = BTreeMap::new();
     for text in [&a, &b] {
-        let mpd = Mpd::parse(text.as_bytes(), &test_harness::limits::dash()).unwrap();
+        let mpd = Mpd::parse_with(text.as_bytes(), &test_harness::limits::dash()).unwrap();
         for (set, name) in [(0usize, "A48"), (1usize, "V300")] {
             let planned = dash_runtime::address::plan_representation(
                 &mpd,
@@ -579,12 +580,12 @@ fn livesim2_pair() -> (Livesim2Pair, i64, i64) {
             }
         }
     }
-    let publish_a = Mpd::parse(a.as_bytes(), &test_harness::limits::dash())
+    let publish_a = Mpd::parse_with(a.as_bytes(), &test_harness::limits::dash())
         .unwrap()
         .publish_time
         .unwrap()
         .as_microsecond();
-    let publish_b = Mpd::parse(b.as_bytes(), &test_harness::limits::dash())
+    let publish_b = Mpd::parse_with(b.as_bytes(), &test_harness::limits::dash())
         .unwrap()
         .publish_time
         .unwrap()
@@ -817,7 +818,7 @@ fn a_live_variant_switch_continues_on_the_other_representation_without_a_gap() {
     assert_eq!(m.variants.len(), 2);
     assert_eq!(m.chosen, 1, "the 262 kbit/s Representation is the best");
     let switch_at = sim.world.true_utc();
-    sim.session.select_variant(ts(sim.world.mono()), 0).unwrap();
+    sim.session.select_variant(0, ts(sim.world.mono())).unwrap();
     sim.run_for(20 * SEC);
     assert!(sim.fatal().is_none(), "{:?}", sim.errors());
     let video: Vec<_> = segment_requests(&sim, geo)
@@ -895,7 +896,7 @@ fn a_poll_exactly_at_the_armed_wake_still_arms_a_later_one() {
         Box::new(WorldBackend(synth)),
     );
     sim.run_for(5 * SEC);
-    let wake = sim.next_wake().expect("a wake is armed");
+    let wake = sim.next_deadline().expect("a wake is armed");
     sim.world.elapsed_us = sim.world.elapsed_for_mono(wake);
     let now = ts(sim.world.mono());
     let mut later = None;

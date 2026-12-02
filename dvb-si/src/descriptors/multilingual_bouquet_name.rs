@@ -111,7 +111,7 @@ mod tests {
         let bytes = build(&[(*b"eng", b"Sky")]);
         let d = MultilingualBouquetNameDescriptor::parse(&bytes).unwrap();
         assert_eq!(d.entries.len(), 1);
-        assert_eq!(d.entries[0].language_code, LangCode(*b"eng"));
+        assert_eq!(d.entries[0].language_code, LangCode::new(*b"eng"));
         assert_eq!(d.entries[0].bouquet_name.raw(), b"Sky");
     }
 
@@ -170,7 +170,7 @@ mod tests {
     fn serialize_rejects_too_small_buffer() {
         let d = MultilingualBouquetNameDescriptor {
             entries: vec![BouquetNameEntry {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 bouquet_name: DvbText::new(b"X"),
             }],
         };
@@ -184,7 +184,7 @@ mod tests {
         let name = vec![0u8; 256];
         let d = MultilingualBouquetNameDescriptor {
             entries: vec![BouquetNameEntry {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 bouquet_name: DvbText::new(&name),
             }],
         };
@@ -198,7 +198,7 @@ mod tests {
     fn serde_serialize_is_stable() {
         let d = MultilingualBouquetNameDescriptor {
             entries: vec![BouquetNameEntry {
-                language_code: LangCode(*b"eng"),
+                language_code: LangCode::new(*b"eng"),
                 bouquet_name: DvbText::new(b"Sky"),
             }],
         };

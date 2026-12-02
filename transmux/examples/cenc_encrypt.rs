@@ -255,7 +255,7 @@ impl Pipeline {
                     else {
                         continue;
                     };
-                    let raw = protect_init_segment(&bytes, track, protection)?;
+                    let raw = protect_init_segment(&bytes, track, protection, &limits())?;
                     self.output.write_all(&raw)?;
                     self.written += raw.len();
                 }

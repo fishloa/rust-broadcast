@@ -28,8 +28,8 @@ fn authored_document_to_webvtt_carries_timing_text_and_style_and_reports_placeme
     let out = ttml_to_webvtt(&fixture("subs.ttml"), limits()).expect("convert");
     let parsed = parse_webvtt(&out.text).expect("our own output parses");
     assert_eq!(parsed.cues.len(), 4);
-    assert_eq!(parsed.cues[0].start.0, TICKS_PER_SECOND);
-    assert_eq!(parsed.cues[0].end.0, TICKS_PER_SECOND * 7 / 2);
+    assert_eq!(parsed.cues[0].start.ticks_90khz(), TICKS_PER_SECOND);
+    assert_eq!(parsed.cues[0].end.ticks_90khz(), TICKS_PER_SECOND * 7 / 2);
     assert_eq!(parsed.cues[0].text, "Hello, <i>world</i>!");
     assert_eq!(parsed.cues[1].text, "Two lines of text\nwith a second line");
     assert_eq!(parsed.cues[2].text, "café 日本語 & <tag>");
@@ -86,7 +86,7 @@ fn document_example_flows_text_and_line_break() {
         ttml_to_webvtt(&fixture("imsc1-document-example-822.ttml"), limits()).expect("convert");
     let parsed = parse_webvtt(&out.text).expect("parses");
     assert_eq!(parsed.cues.len(), 1);
-    assert_eq!(parsed.cues[0].end.0, TICKS_PER_SECOND * 10);
+    assert_eq!(parsed.cues[0].end.ticks_90khz(), TICKS_PER_SECOND * 10);
     assert_eq!(
         parsed.cues[0].text,
         "Twinkle, twinkle, little bat!\nHow I wonder where you're at!"
@@ -99,7 +99,7 @@ fn frame_and_tick_units_land_on_the_90khz_grid() {
     let cues = parse_ttml(&fixture("imsc1-time-expressions-001.ttml"), limits())
         .expect("parse")
         .cues;
-    let d = |i: usize| cues[i].end.0 - cues[i].start.0;
+    let d = |i: usize| cues[i].end.ticks_90khz() - cues[i].start.ticks_90khz();
     assert_eq!(d(3), 1001 * TICKS_PER_SECOND / 1000);
     assert_eq!(d(4), 2 * TICKS_PER_SECOND);
 }
@@ -114,7 +114,10 @@ fn overlapping_paragraphs_stay_overlapping_cues_in_both_targets() {
     let vtt = ttml_to_webvtt(&xml, limits()).expect("vtt");
     let cues = parse_webvtt(&vtt.text).expect("parses").cues;
     assert_eq!(cues.len(), 2);
-    assert!(cues[1].start.0 < cues[0].end.0, "cues overlap");
+    assert!(
+        cues[1].start.ticks_90khz() < cues[0].end.ticks_90khz(),
+        "cues overlap"
+    );
     assert!(
         vtt.text
             .contains("\na\n00:00:12.000 --> 00:00:16.000\nlong")
@@ -122,7 +125,7 @@ fn overlapping_paragraphs_stay_overlapping_cues_in_both_targets() {
     let srt = ttml_to_srt(&xml, limits()).expect("srt");
     let cues = parse_srt(&srt.text).expect("parses");
     assert_eq!(cues.len(), 2);
-    assert!(cues[1].start.0 < cues[0].end.0);
+    assert!(cues[1].start.ticks_90khz() < cues[0].end.ticks_90khz());
     assert!(srt.report.get(Feature::Identifier).is_some());
 }
 

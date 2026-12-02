@@ -238,7 +238,7 @@ const WINDOW_SEGMENTS: usize = 8;
 /// producer, not a batch dump, exactly as `glass_to_glass.rs`'s own
 /// `run_live_producer`.
 async fn run_live_producer(store: Arc<RouteHandle>, spec: TrackSpec, samples: Vec<Sample>) {
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     let track_id = spec.track_id;
     let movie_timescale = spec.timescale;
     let mut seg = LlHlsSegmenter::with_part_target(
@@ -294,7 +294,7 @@ async fn start_ll_origin(
     // must publish that program itself -- otherwise every request blocks
     // waiting for a program that is already there, and the test fails on its
     // hang guard rather than on anything it means to assert.
-    store.publish_new_program(media_plane::ProgramId(0));
+    store.publish_new_program(media_plane::ProgramId::new(0));
     let mut streams = HashMap::new();
     streams.insert(
         "live".to_string(),

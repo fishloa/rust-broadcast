@@ -12,6 +12,7 @@
 //! `example_G27.mpd` carries a `SegmentTimeline` `Pattern` with `S@p`/`S@pE`; it is planned
 //! and its durations are checked against the pattern read from the same file
 //! (ISO/IEC 23009-1:2026 5.3.9.6.5, `private/specs-verified/dash/23009-1-2026/05-3-9-6-segment-timeline.md`).
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::selection::RepRef;
@@ -79,7 +80,7 @@ fn every_supported_iso_example_parses_with_the_independent_element_counts() {
     );
     let mut checked = 0;
     for (name, xml) in &all {
-        let mpd = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+        let mpd = Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         let (periods, sets, reps) = independent_counts(xml);
         let got_sets: usize = mpd.periods.iter().map(|p| p.adaptation_sets.len()).sum();
@@ -104,7 +105,7 @@ fn the_sixth_edition_pattern_example_plans_the_durations_its_pattern_states() {
         .iter()
         .find(|(n, _)| n == "example_G27.mpd")
         .expect("example_G27.mpd in the corpus");
-    let mpd = Mpd::parse(xml.as_bytes(), &test_harness::limits::dash()).expect("parse");
+    let mpd = Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash()).expect("parse");
     let plan = plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(ADDRESS_BOUNDS))
         .expect("plan")
         .plan;

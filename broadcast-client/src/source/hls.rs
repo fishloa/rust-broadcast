@@ -700,9 +700,9 @@ impl HlsSource {
 
     fn release_fetch(&mut self, purpose: Purpose) {
         match purpose {
-            Purpose::Playlist => self.client.on_error(None),
-            Purpose::Resource(id) => self.client.on_error(Some(id)),
-            Purpose::Key(id) => self.client.on_key_error(id),
+            Purpose::Playlist => self.client.on_abandoned(None),
+            Purpose::Resource(id) => self.client.on_abandoned(Some(id)),
+            Purpose::Key(id) => self.client.on_key_failure(id),
         }
     }
 
@@ -749,7 +749,7 @@ impl HlsSource {
     ) {
         let verdict = match purpose {
             Purpose::Key(id) => {
-                self.client.on_key_error(id);
+                self.client.on_key_failure(id);
                 None
             }
             Purpose::Playlist => Some(self.client.on_failure(FailedFetch::Playlist, failure)),

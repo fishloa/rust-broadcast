@@ -53,6 +53,7 @@ Use it to build a DASH player or repackager without taking a dependency on an HT
 ```rust
 use dash_runtime::address::{PlanOptions, plan_representation};
 use broadcast_dash::limits::Limits;
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use dash_runtime::selection::RepRef;
 
@@ -77,7 +78,7 @@ let limits = Limits {
     max_base_urls: 64,
     max_segment_urls: 100_000,
 };
-let mpd = Mpd::parse(xml.as_bytes(), &limits).unwrap();
+let mpd = Mpd::parse_with(xml.as_bytes(), &limits).unwrap();
 let planned = plan_representation(&mpd, RepRef::at(0, 0, 0), &PlanOptions::new(dash_runtime::limits::AddressBounds { max_timeline_segments: 1_000_000, max_base_candidates: 64 })).unwrap();
 for seg in planned.plan.iter() {
     println!("{} {}", seg.number, seg.reference);
@@ -140,7 +141,7 @@ let at = |us: u64| Instant::from_micros(us);
 let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/vod/manifest.mpd").unwrap(), core::num::NonZeroUsize::MAX, dash, limits));
 let Some(Action::FetchMpd { url, .. }) = client.poll(at(0)) else { unreachable!() };
 assert_eq!(url.as_str(), "https://origin.example/vod/manifest.mpd");
-// GET it, then client.on_mpd(now, &body); poll() now yields FetchInit / FetchIndex /
+// GET it, then client.on_mpd(&body, now); poll() now yields FetchInit / FetchIndex /
 // FetchSegment actions, each answered with on_init / on_index / on_segment (or
 // on_failure), and next_output() yields Manifest, Tracks, Samples ... EndOfStream.
 ```
@@ -200,11 +201,11 @@ let at = |us: u64| Instant::from_micros(us);
 let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/live/manifest.mpd").unwrap(), core::num::NonZeroUsize::MAX, dash, limits));
 // Optional: the host's UTC clock, read back to back with the monotonic clock. Without it
 // (and without a UTCTiming element) the client falls back to the MPD response's Date.
-client.set_wall_clock(at(0), jiff::Timestamp::from_microsecond(1_788_000_000_000_000).unwrap());
+client.set_wall_clock(jiff::Timestamp::from_microsecond(1_788_000_000_000_000).unwrap(), at(0));
 let Some(Action::FetchMpd { .. }) = client.poll(at(0)) else { unreachable!() };
-// After on_mpd_with(now, &body, &ResponseMeta::new(sent, received).with_date(date)), poll()
+// After on_mpd_with(&body, &ResponseMeta::new(sent, received).with_date(date), now), poll()
 // yields FetchUtcTiming (answer with on_utc_response), FetchInit and FetchSegment
-// actions; call poll() again whenever a response arrives or next_wake() passes.
+// actions; call poll() again whenever a response arrives or next_deadline() passes.
 ```
 
 Examples (fixtures read through `std::fs` at run time):

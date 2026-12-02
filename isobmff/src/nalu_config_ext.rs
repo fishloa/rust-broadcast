@@ -1577,7 +1577,7 @@ mod tests {
         assert_eq!(l.reserved(), (0x0F, 0x3F, 0x03));
         assert_eq!(l.arrays().len(), 1);
         assert_eq!(l.arrays()[0].nal_unit_type, 32);
-        assert_eq!(l.arrays()[0].nalus[0].0, vec![0x40, 0x01, 0x0C]);
+        assert_eq!(l.arrays()[0].nalus[0].get(), vec![0x40, 0x01, 0x0C]);
     }
 
     #[test]

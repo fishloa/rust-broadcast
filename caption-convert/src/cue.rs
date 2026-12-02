@@ -230,8 +230,8 @@ fn push_if_displayed(cues: &mut Vec<Cue>, start: u64, end: u64, text: String) {
         return;
     }
     cues.push(Cue {
-        start: MediaTime(start),
-        end: MediaTime(end),
+        start: MediaTime::from_90khz_ticks(start),
+        end: MediaTime::from_90khz_ticks(end),
         text,
     });
 }
@@ -658,7 +658,7 @@ mod tests {
         let cues = ex.cues();
         assert_eq!(cues.len(), 1, "{cues:?}");
         assert_eq!(cues[0].text, "ABCD");
-        assert!(cues[0].start.0 < cues[0].end.0);
+        assert!(cues[0].start.ticks_90khz() < cues[0].end.ticks_90khz());
     }
 
     /// Pop-on: RCL/PAC/chars produce no cue until EOC; EDM closes it.
@@ -680,8 +680,8 @@ mod tests {
         );
         ex.push_frame(4, &[t608(0x14, 0x2C)]); // EDM -> closes it
         assert_eq!(ex.cues().len(), 1);
-        assert_eq!(ex.cues()[0].start, MediaTime(3));
-        assert_eq!(ex.cues()[0].end, MediaTime(4));
+        assert_eq!(ex.cues()[0].start, MediaTime::from_90khz_ticks(3));
+        assert_eq!(ex.cues()[0].end, MediaTime::from_90khz_ticks(4));
         assert_eq!(ex.cues()[0].text, "HI");
     }
 
@@ -696,8 +696,8 @@ mod tests {
         assert!(ex.cues().is_empty());
         ex.finalize(10);
         assert_eq!(ex.cues().len(), 1);
-        assert_eq!(ex.cues()[0].start, MediaTime(3));
-        assert_eq!(ex.cues()[0].end, MediaTime(10));
+        assert_eq!(ex.cues()[0].start, MediaTime::from_90khz_ticks(3));
+        assert_eq!(ex.cues()[0].end, MediaTime::from_90khz_ticks(10));
         assert_eq!(ex.cues()[0].text, "OK");
     }
 
@@ -785,8 +785,8 @@ mod tests {
         assert_eq!(
             ex.cues(),
             &[Cue {
-                start: MediaTime(0),
-                end: MediaTime(90_000),
+                start: MediaTime::from_90khz_ticks(0),
+                end: MediaTime::from_90khz_ticks(90_000),
                 text: String::from("HI"),
             }]
         );
@@ -799,8 +799,8 @@ mod tests {
         ex.finalize(180_000);
         assert_eq!(ex.cues().len(), 2);
         assert_eq!(ex.cues()[1].text, "BYE");
-        assert_eq!(ex.cues()[1].start, MediaTime(120_000));
-        assert_eq!(ex.cues()[1].end, MediaTime(180_000));
+        assert_eq!(ex.cues()[1].start, MediaTime::from_90khz_ticks(120_000));
+        assert_eq!(ex.cues()[1].end, MediaTime::from_90khz_ticks(180_000));
     }
 }
 
@@ -861,7 +861,7 @@ mod teletext_tests {
         assert_eq!(ex.open_cue(), None);
         assert_eq!(ex.cues().len(), 1);
         assert_eq!(ex.cues()[0].text, "HI");
-        assert_eq!(ex.cues()[0].start, MediaTime(1));
-        assert_eq!(ex.cues()[0].end, MediaTime(2));
+        assert_eq!(ex.cues()[0].start, MediaTime::from_90khz_ticks(1));
+        assert_eq!(ex.cues()[0].end, MediaTime::from_90khz_ticks(2));
     }
 }

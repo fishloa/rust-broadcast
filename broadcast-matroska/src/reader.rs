@@ -26,9 +26,9 @@
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
-use broadcast_core::ParsePrefix;
 use broadcast_core::error::InvalidValue;
 use broadcast_core::range::ByteRange;
+use broadcast_core::{ParsePrefix, ParseWith};
 
 use crate::ebml::document::EbmlHeader;
 use crate::ebml::vint::{MAX_ELEMENT_ID_OCTETS, MAX_VINT_OCTETS};

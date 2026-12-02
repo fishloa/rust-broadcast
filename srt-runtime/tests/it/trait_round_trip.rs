@@ -88,7 +88,7 @@ fn key_material_round_trips() {
 fn hs_ext_message_round_trips() {
     let m = HsExtMessage {
         srt_version: 0x0001_0500,
-        srt_flags: HandshakeExtensionMessageFlags(0x0000_00BF),
+        srt_flags: HandshakeExtensionMessageFlags::new(0x0000_00BF),
         receiver_tsbpd_delay: Duration::from_millis(120),
         sender_tsbpd_delay: Duration::from_millis(80),
     };
@@ -102,7 +102,7 @@ fn group_membership_extension_round_trips() {
     let g = GroupMembershipExtension {
         group_id: 42,
         group_type: GroupType::MainBackup,
-        flags: GroupFlags(0x01),
+        flags: GroupFlags::new(0x01),
         weight: 7,
     };
     let mut wire = Vec::new();
@@ -113,7 +113,7 @@ fn group_membership_extension_round_trips() {
 fn serialize_into_short_buffer_is_output_buffer_too_small() {
     let m = HsExtMessage {
         srt_version: 1,
-        srt_flags: HandshakeExtensionMessageFlags(0),
+        srt_flags: HandshakeExtensionMessageFlags::new(0),
         receiver_tsbpd_delay: Duration::from_millis(0),
         sender_tsbpd_delay: Duration::from_millis(0),
     };

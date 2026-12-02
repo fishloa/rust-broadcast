@@ -456,7 +456,7 @@ fn container_serializes_to_valid_json() {
 fn mpe_datagram_section_serializes_to_valid_json() {
     let mpe = {
         let mut __v = MpeDatagramSection::new(
-            MacAddress([0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F]),
+            MacAddress::new([0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F]),
             3,
             7,
             &[0xAB, 0xCD],
@@ -467,7 +467,7 @@ fn mpe_datagram_section_serializes_to_valid_json() {
         __v.address_scrambling_control = 0b11;
         __v.llc_snap_flag = true;
         __v.current_next_indicator = true;
-        __v.checksum = Checksum([0xDE, 0xAD, 0xBE, 0xEF]);
+        __v.checksum = Checksum::new([0xDE, 0xAD, 0xBE, 0xEF]);
         __v
     };
     let j = serde_json::to_string(&mpe).expect("serialize MpeDatagramSection");
@@ -584,7 +584,7 @@ fn un_message_dii_serializes_to_valid_json() {
 fn short_event_serializes_decoded_strings() {
     use dvb_si::descriptors::short_event::ShortEventDescriptor;
     let d = ShortEventDescriptor {
-        language_code: LangCode(*b"fre"),
+        language_code: LangCode::new(*b"fre"),
         event_name: DvbText::new(b"Journal"),
         text: DvbText::new(b"20h"),
         trailing: Vec::new(),
@@ -615,11 +615,11 @@ fn parental_rating_serializes_lang_code_as_string() {
     let d = ParentalRatingDescriptor {
         entries: vec![
             RatingEntry {
-                country_code: LangCode(*b"FRA"),
+                country_code: LangCode::new(*b"FRA"),
                 rating: 0x05,
             },
             RatingEntry {
-                country_code: LangCode(*b"GBR"),
+                country_code: LangCode::new(*b"GBR"),
                 rating: 0x01,
             },
         ],

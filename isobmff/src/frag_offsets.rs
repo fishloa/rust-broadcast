@@ -451,7 +451,10 @@ mod tests {
             file[moof_off + 2],
             file[moof_off + 3],
         ]) as usize;
-        MovieFragmentBox::parse_body(&file[moof_off + 8..moof_off + sz]).expect("moof")
+        MovieFragmentBox::parse_body_budgeted(&file[moof_off + 8..moof_off + sz], &mut {
+            crate::limits::TEST_LIMITS.max_zero_width_trun_samples
+        })
+        .expect("moof")
     }
 
     /// Resolve one `moof` against the whole file's `mdat` payloads, the way a

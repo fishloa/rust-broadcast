@@ -21,7 +21,7 @@ fn make_state() -> Arc<AppState> {
         .with_hold_cold_playlist(false)
         .with_declared_bandwidth_bps(5_000_000),
     );
-    let program = media_plane::ProgramId(0);
+    let program = media_plane::ProgramId::new(0);
     store.publish_new_program(program);
     store.set_init(program, vec![0xAA; 4]);
     store.add_part(

@@ -16,6 +16,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 
 use broadcast_common::bounded::{Limit, read_bounded, read_file_bounded};
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use broadcast_dash::inherit::{SegmentInfo, resolve_segment_info};
 use dash_runtime::address::{
@@ -128,7 +129,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = parse_args()?;
     let path = std::fs::canonicalize(&args.mpd)?;
     let doc = Url::from_file_path(&path).map_err(|()| "MPD path is not absolute")?;
-    let mpd = Mpd::parse(&read_file_bounded(&path, MPD_LIMIT)?, &mpd_limits())?;
+    let mpd = Mpd::parse_with(&read_file_bounded(&path, MPD_LIMIT)?, &mpd_limits())?;
     println!(
         "{} ({}), {} period(s)",
         path.display(),

@@ -28,7 +28,7 @@ fn utc(year: u16, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> MjdBc
 
 #[test]
 fn mac_address_display_and_byte_views() {
-    let mac = MacAddress([0x01, 0x02, 0x03, 0x04, 0x05, 0x06]);
+    let mac = MacAddress::new([0x01, 0x02, 0x03, 0x04, 0x05, 0x06]);
     assert_eq!(mac.to_string(), "01:02:03:04:05:06");
     assert_eq!(mac.as_bytes(), &[0x01, 0x02, 0x03, 0x04, 0x05, 0x06]);
     let via_as_ref: &[u8; 6] = mac.as_ref();
@@ -37,7 +37,7 @@ fn mac_address_display_and_byte_views() {
 
 #[test]
 fn checksum_byte_views() {
-    let checksum = Checksum([0xDE, 0xAD, 0xBE, 0xEF]);
+    let checksum = Checksum::new([0xDE, 0xAD, 0xBE, 0xEF]);
     assert_eq!(checksum.as_bytes(), &[0xDE, 0xAD, 0xBE, 0xEF]);
     let via_as_ref: &[u8; 4] = checksum.as_ref();
     assert_eq!(via_as_ref, &[0xDE, 0xAD, 0xBE, 0xEF]);

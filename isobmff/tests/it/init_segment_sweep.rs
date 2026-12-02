@@ -17,7 +17,8 @@
 //! there is no enclosing length to contradict — an init segment, by contrast,
 //! states its own size, so a short tail means the file is malformed.
 
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::ParseWith;
+use broadcast_core::Serialize;
 use isobmff::MovieBox;
 
 /// Fixtures that legitimately cannot round-trip byte-for-byte, with the reason.
@@ -140,7 +141,7 @@ fn every_committed_init_segment_round_trips_byte_identically() {
             // absence.
             continue;
         };
-        let moov = match MovieBox::parse(moov_bytes) {
+        let moov = match MovieBox::parse_with(moov_bytes, &test_harness::isobmff_limits()) {
             Ok(m) => m,
             Err(e) => {
                 failures.push(format!("{rel}: parse failed: {e}"));
@@ -183,7 +184,8 @@ fn a_moov_with_trailing_partial_bytes_is_rejected() {
         patched.extend_from_slice(&alloc_pad(extra));
         let new_size = (moov_bytes.len() + extra) as u32;
         patched[..4].copy_from_slice(&new_size.to_be_bytes());
-        let err = MovieBox::parse(&patched).expect_err("trailing partial bytes must be rejected");
+        let err = MovieBox::parse_with(&patched, &test_harness::isobmff_limits())
+            .expect_err("trailing partial bytes must be rejected");
         assert!(
             matches!(err, isobmff::Error::BufferTooShort(..)),
             "extra={extra}: expected BufferTooShort, got {err:?}"

@@ -44,7 +44,7 @@ pub fn check_mp4_file(
     )?;
     drop(verdict);
     if let Some(moov) = moov {
-        checker.sample_entries(&moov, report);
+        checker.sample_entries(&moov, &limits, report);
     }
     Ok(())
 }

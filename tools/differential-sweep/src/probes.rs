@@ -1032,7 +1032,7 @@ fn check_codecs(bytes: &[u8], report: &mut media_doctor::Report) {
         Ok::<(), transmux::Error>(())
     });
     if let Some(moov) = isobmff::box_types::find_box(bytes, &isobmff::init_segment::MOOV) {
-        checker.sample_entries(moov, report);
+        checker.sample_entries(moov, &ISOBMFF_LIMITS, report);
     }
 }
 
@@ -1124,7 +1124,8 @@ fn parse_mpd(bytes: &[u8]) -> Result<broadcast_dash::Mpd, impl std::fmt::Debug> 
 
 #[cfg(feature = "head")]
 fn parse_mpd(bytes: &[u8]) -> Result<broadcast_dash::Mpd, impl std::fmt::Debug> {
-    broadcast_dash::Mpd::parse(bytes, &mpd_limits())
+    use broadcast_core::ParseWith;
+    broadcast_dash::Mpd::parse_with(bytes, &mpd_limits())
 }
 
 #[cfg(feature = "head")]

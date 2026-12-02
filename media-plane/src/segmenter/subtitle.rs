@@ -259,7 +259,7 @@ fn rescale_90k(value: i64, timescale: Timescale) -> i64 {
 }
 
 fn to_media_time(local: i64) -> MediaTime {
-    MediaTime(u64::try_from(local.max(0)).unwrap_or(0))
+    MediaTime::from_90khz_ticks(u64::try_from(local.max(0)).unwrap_or(0))
 }
 
 impl<D: CueDecoder> Core<D> {
@@ -393,7 +393,7 @@ impl<D: CueDecoder> Core<D> {
             let boundary = end;
             let retained: Vec<Cue> = std::mem::take(&mut self.closed)
                 .into_iter()
-                .filter(|c| self.local_of(c.end.0) > boundary)
+                .filter(|c| self.local_of(c.end.ticks_90khz()) > boundary)
                 .collect();
             self.closed = retained;
         }
@@ -410,7 +410,10 @@ impl<D: CueDecoder> Core<D> {
     fn render(&self, start: i64, end: i64) -> String {
         let mut cues: Vec<Cue> = Vec::new();
         for cue in &self.closed {
-            let (cue_start, cue_end) = (self.local_of(cue.start.0), self.local_of(cue.end.0));
+            let (cue_start, cue_end) = (
+                self.local_of(cue.start.ticks_90khz()),
+                self.local_of(cue.end.ticks_90khz()),
+            );
             if cue_end > start && cue_start < end && cue_end > cue_start.max(0) {
                 cues.push(Cue {
                     start: to_media_time(cue_start),
@@ -429,8 +432,8 @@ impl<D: CueDecoder> Core<D> {
                 text,
             });
         }
-        cues.sort_by_key(|c| c.start.0);
-        write_mapped_document(&cues, MediaTime(self.mpegts_at_origin))
+        cues.sort_by_key(|c| c.start.ticks_90khz());
+        write_mapped_document(&cues, MediaTime::from_90khz_ticks(self.mpegts_at_origin))
     }
 
     fn finish(&mut self, leaders: &LeaderDurations) -> Vec<Ready> {
@@ -636,7 +639,7 @@ mod tests {
     fn is_subtitle_classifies_only_the_two_subtitle_page_types() {
         assert_eq!(
             is_subtitle(&TeletextEntry {
-                language_code: dvb_si::text::LangCode(*b"eng"),
+                language_code: dvb_si::text::LangCode::new(*b"eng"),
                 teletext_type: TeletextType::SubtitlePage,
                 magazine_number: 8,
                 page_number: 0x88,
@@ -645,7 +648,7 @@ mod tests {
         );
         assert_eq!(
             is_subtitle(&TeletextEntry {
-                language_code: dvb_si::text::LangCode(*b"eng"),
+                language_code: dvb_si::text::LangCode::new(*b"eng"),
                 teletext_type: TeletextType::HearingImpairedSubtitlePage,
                 magazine_number: 8,
                 page_number: 0x89,
@@ -660,7 +663,7 @@ mod tests {
         ] {
             assert_eq!(
                 is_subtitle(&TeletextEntry {
-                    language_code: dvb_si::text::LangCode(*b"eng"),
+                    language_code: dvb_si::text::LangCode::new(*b"eng"),
                     teletext_type: non_subtitle,
                     magazine_number: 8,
                     page_number: 0x88,
@@ -808,14 +811,14 @@ mod tests {
             1,
             "finalize closes the one cue left open by the last sample"
         );
-        assert_eq!(cues[0].start, MediaTime(3_856_831_433));
+        assert_eq!(cues[0].start, MediaTime::from_90khz_ticks(3_856_831_433));
         assert_eq!(
             cues[0].text,
             "Un train met dix secondes\npour dépasser un point donné."
         );
         assert_eq!(
             cues[0].end,
-            MediaTime(open_at + 1),
+            MediaTime::from_90khz_ticks(open_at + 1),
             "the final cue ends where finalize says the stream ended"
         );
     }
@@ -1195,8 +1198,8 @@ mod tests {
 
     fn cue(start: u64, end: u64, text: &str) -> Cue {
         Cue {
-            start: MediaTime(start),
-            end: MediaTime(end),
+            start: MediaTime::from_90khz_ticks(start),
+            end: MediaTime::from_90khz_ticks(end),
             text: text.to_string(),
         }
     }

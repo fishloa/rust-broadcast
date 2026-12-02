@@ -66,8 +66,8 @@ fn cea608_to_imsc_is_valid_exact_and_carries_the_pac_row() {
 fn cea608_row_and_column_become_a_region_in_percent_of_the_grid() {
     let placed = [PlacedCue {
         cue: Cue {
-            start: MediaTime(0),
-            end: MediaTime(90_000),
+            start: MediaTime::from_90khz_ticks(0),
+            end: MediaTime::from_90khz_ticks(90_000),
             text: "HI".into(),
         },
         placement: Some(Placement {
@@ -94,8 +94,8 @@ fn cea608_row_and_column_become_a_region_in_percent_of_the_grid() {
 #[test]
 fn cues_without_placement_are_counted_not_hidden() {
     let cues = [PlacedCue::unplaced(Cue {
-        start: MediaTime(0),
-        end: MediaTime(90_000),
+        start: MediaTime::from_90khz_ticks(0),
+        end: MediaTime::from_90khz_ticks(90_000),
         text: "a\nb".into(),
     })];
     let out = write_imsc_text(&cues, "").expect("imsc");
@@ -117,8 +117,8 @@ fn webvtt_and_srt_round_trip_through_imsc() {
     assert_imsc_text(&out.text);
     let cues = parse_ttml(&out.text, limits()).expect("reads").plain_cues();
     assert_eq!(cues.len(), 2);
-    assert_eq!(cues[0].start.0, 90_000);
-    assert_eq!(cues[0].end.0, 225_000);
+    assert_eq!(cues[0].start.ticks_90khz(), 90_000);
+    assert_eq!(cues[0].end.ticks_90khz(), 225_000);
     assert_eq!(cues[0].text.lines().count(), 2);
     let srt = "1\n00:00:01,000 --> 00:00:02,000\nhi\n\n";
     let out = imsc_text_from_srt(srt, "en").expect("imsc");

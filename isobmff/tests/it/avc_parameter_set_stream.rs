@@ -11,10 +11,12 @@
 use broadcast_core::ids::TrackId;
 use isobmff::Error;
 
+use broadcast_core::ParseWith;
 use broadcast_core::error::InvalidValue;
 use broadcast_core::{Parse, Serialize};
 use isobmff::avc_parameter_set::{AVCP_SAMPLE_ENTRY, AVCParameterSample, AVCParameterSampleEntry};
 use isobmff::init_segment::{MovieBox, SampleDescriptionBox, SampleEntryVariant};
+use isobmff::nalu_types::AvcNalUnit;
 use isobmff::track_reference::{AVCP_REFERENCE_TYPE, TrackReferenceBox, TrackReferenceTypeBox};
 
 const TREF_FILE: &str = "mp4/tref-avcp.mp4";
@@ -34,7 +36,8 @@ fn find_box<'a>(data: &'a [u8], fourcc: &[u8; 4]) -> &'a [u8] {
 #[test]
 fn real_tref_boxes_parse_and_round_trip() {
     let file = test_fixtures::read(TREF_FILE);
-    let moov = MovieBox::parse(find_box(&file, b"moov")).expect("moov");
+    let moov = MovieBox::parse_with(find_box(&file, b"moov"), &test_harness::isobmff_limits())
+        .expect("moov");
     assert_eq!(moov.tracks.len(), 2);
 
     let video = moov.tracks[0]
@@ -154,8 +157,8 @@ fn parameter_set_sample(length_size: usize) -> (Vec<u8>, Vec<Vec<u8>>) {
     let nals: Vec<Vec<u8>> = record
         .sps
         .iter()
-        .map(|s| s.0.clone())
-        .chain(record.pps.iter().map(|p| p.0.clone()))
+        .map(|s| s.get().to_vec())
+        .chain(record.pps.iter().map(|p| p.get().to_vec()))
         .collect();
     assert!(nals.len() >= 2, "the fixture carries an SPS and a PPS");
     let mut sample = Vec::new();
@@ -171,10 +174,10 @@ fn a_parameter_set_sample_of_real_nal_units_round_trips_at_every_length_size() {
     for length_size_minus_one in [0u8, 1, 3] {
         let (bytes, nals) = parameter_set_sample(usize::from(length_size_minus_one) + 1);
         let sample = AVCParameterSample::parse_with(&bytes, length_size_minus_one).unwrap();
-        let parsed: Vec<&[u8]> = sample.nal_units.iter().map(|n| n.0.as_slice()).collect();
+        let parsed: Vec<&[u8]> = sample.nal_units.iter().map(|n| n.get()).collect();
         let expected: Vec<&[u8]> = nals.iter().map(Vec::as_slice).collect();
         assert_eq!(parsed, expected);
-        assert_eq!(sample.nal_units[0].0[0] & 0x1F, 7, "SPS");
+        assert_eq!(sample.nal_units[0].get()[0] & 0x1F, 7, "SPS");
         assert_eq!(sample.try_to_bytes().unwrap(), bytes);
     }
 }
@@ -193,7 +196,7 @@ fn a_parameter_set_sample_rejects_a_bad_length_size_a_truncation_and_an_overflow
 
     let mut sample = AVCParameterSample::parse_with(&bytes, 3).unwrap();
     sample.length_size_minus_one = 0;
-    sample.nal_units[0].0 = vec![0x67; 256];
+    sample.nal_units[0] = AvcNalUnit::new(vec![0x67; 256]);
     assert!(matches!(
         sample.try_to_bytes().unwrap_err(),
         Error::FieldOverflow(_)

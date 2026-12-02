@@ -48,8 +48,8 @@ fn avc_spec(track_id: u32) -> TrackSpec {
         profile_compatibility: 0,
         level_indication: 30,
         length_size_minus_one: 3,
-        sps: vec![AvcSps(vec![0x67, 0x42, 0x00, 0x1e])],
-        pps: vec![AvcPps(vec![0x68, 0xce, 0x3c, 0x80])],
+        sps: vec![AvcSps::new(vec![0x67, 0x42, 0x00, 0x1e])],
+        pps: vec![AvcPps::new(vec![0x68, 0xce, 0x3c, 0x80])],
         chroma_format: None,
         bit_depth_luma_minus8: None,
         bit_depth_chroma_minus8: None,
@@ -266,8 +266,11 @@ fn tfdts(segments: &[Vec<u8>]) -> Vec<u64> {
         let mut offset = 0usize;
         while offset + 8 <= seg.len() {
             let (bx, consumed) = parse_box(&seg[offset..]).expect("parse box");
-            if &bx.header.box_type.0 == b"moof" {
-                let moof = MovieFragmentBox::parse_body(bx.body).expect("parse moof");
+            if &bx.header.box_type.get() == b"moof" {
+                let moof = MovieFragmentBox::parse_body_budgeted(bx.body, &mut {
+                    test_harness::isobmff_limits().max_zero_width_trun_samples
+                })
+                .expect("parse moof");
                 let tfdt = moof.traf[0]
                     .tfdt
                     .as_ref()

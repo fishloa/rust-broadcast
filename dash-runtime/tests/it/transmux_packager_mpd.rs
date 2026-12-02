@@ -1,7 +1,8 @@
 //! The MPDs `transmux`'s packagers write, read back with
-//! `broadcast_dash::Mpd::parse` (issue #2340): the writer's output is a
+//! `broadcast_dash::Mpd::parse_with` (issue #2340): the writer's output is a
 //! document dash-runtime's reader accepts, and it says what the packager was
 //! told to emit.
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use broadcast_dash::PresentationType;
 use broadcast_dash::inherit::SegmentInfo;
@@ -15,7 +16,7 @@ fn media() -> test_harness::collect::Collected {
 }
 
 fn parse(xml: &str) -> Mpd {
-    Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+    Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .unwrap_or_else(|e| panic!("reader must accept the writer: {e}\n{xml}"))
 }
 
@@ -163,7 +164,7 @@ fn packager_output_truncations_all_error() {
         if !xml.is_char_boundary(end) {
             continue;
         }
-        let result = Mpd::parse(&xml.as_bytes()[..end], &test_harness::limits::dash());
+        let result = Mpd::parse_with(&xml.as_bytes()[..end], &test_harness::limits::dash());
         if end < complete {
             assert!(
                 result.is_err(),

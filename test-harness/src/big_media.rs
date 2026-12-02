@@ -18,7 +18,7 @@ use crate::collect::{Collected, drive};
 use broadcast_core::stage::Stage as _;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 use broadcast_core::units::NANOS_PER_SEC;
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{Parse, ParseWith, Serialize};
 use rtmp_runtime::flv::{FlvHeader, FlvTag, TagType};
 use transmux::mux_stage::MuxOutput;
 use transmux::{
@@ -811,7 +811,10 @@ fn big_mp4_source_entries() -> (isobmff::SampleEntryVariant, isobmff::SampleEntr
     let bytes = read_source(&test_fixtures::path(BIG_MP4_SOURCE_ENTRY));
     let moov =
         isobmff::box_types::find_box(&bytes, &isobmff::init_segment::MOOV).expect("source moov");
-    let movie = expect("parse source moov", isobmff::MovieBox::parse(moov));
+    let movie = expect(
+        "parse source moov",
+        isobmff::MovieBox::parse_with(moov, &crate::collect::isobmff_limits()),
+    );
     let entry = |handler: &[u8; 4]| -> isobmff::SampleEntryVariant {
         movie
             .tracks
@@ -1353,6 +1356,7 @@ fn write_big_fmp4_cenc(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
                             &init,
                             TrackId::new(BIG_FMP4_CENC_TRACK),
                             &protection,
+                            &crate::collect::isobmff_limits(),
                         ),
                     );
                     written += write_bytes(&mut file, &protected_init);
@@ -1889,7 +1893,10 @@ mod big_mp4_tests {
             assert_eq!(written.bytes, bytes.len() as u64);
             assert!(written.moov_bytes > 0);
             let moov = isobmff::box_types::find_box(&bytes, b"moov").expect("moov");
-            let movie = expect("parse moov", isobmff::MovieBox::parse(moov));
+            let movie = expect(
+                "parse moov",
+                isobmff::MovieBox::parse_with(moov, &crate::collect::isobmff_limits()),
+            );
             assert_eq!(movie.tracks.len(), 2);
             let samples = drive(&bytes);
             assert_eq!(samples.len(), 40);

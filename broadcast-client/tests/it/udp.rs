@@ -334,7 +334,7 @@ fn on_connected_for_an_unknown_conn_on_a_datagram_session_does_nothing() {
     }
     let conn = conn.expect("a UdpBind");
     while s.next_event().is_some() {}
-    s.on_connected(ConnId::new(conn.0 + 99));
+    s.on_connected(ConnId::new(conn.get() + 99));
     let mut events = Vec::new();
     while let Some(e) = s.next_event() {
         events.push(e);
@@ -1017,8 +1017,11 @@ fn datagrams_for_an_unknown_socket_are_ignored() {
     let media = small();
     let mut host = UdpHost::open(GROUP, test_harness::client::config());
     let conn = host.conn.unwrap();
-    host.session
-        .on_data(ConnId::new(conn.0 + 99), &ts_datagrams(&media, 7)[0], ts(1));
+    host.session.on_data(
+        ConnId::new(conn.get() + 99),
+        &ts_datagrams(&media, 7)[0],
+        ts(1),
+    );
     assert_eq!(host.session.datagram_stats().datagrams, 0);
 }
 

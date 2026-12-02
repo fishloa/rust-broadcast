@@ -101,7 +101,7 @@ impl<'a> Parse<'a> for EnhancedMessageDescriptor<'a> {
         Ok(Self {
             descriptor_number: f[0] >> NUMBER_SHIFT,
             last_descriptor_number: f[0] & NIBBLE_MASK,
-            language_code: LangCode(
+            language_code: LangCode::new(
                 f[LANGUAGE_CODE_OFFSET..RESERVED_AND_INDEX_OFFSET]
                     .try_into()
                     .unwrap_or_default(),
@@ -139,7 +139,7 @@ impl Serialize for EnhancedMessageDescriptor<'_> {
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
         buf[HEADER_LEN] = (number << NUMBER_SHIFT) | last;
         buf[HEADER_LEN + LANGUAGE_CODE_OFFSET..HEADER_LEN + RESERVED_AND_INDEX_OFFSET]
-            .copy_from_slice(&self.language_code.0);
+            .copy_from_slice(&self.language_code.get());
         buf[HEADER_LEN + RESERVED_AND_INDEX_OFFSET] = (reserved << RESERVED_SHIFT) | index;
         buf[HEADER_LEN + RESERVED_AND_INDEX_OFFSET + 1..len].copy_from_slice(self.text.raw());
         Ok(len)
@@ -179,7 +179,8 @@ mod tests {
         let mut out = vec![0u8; d.serialized_len()];
         d.serialize_into(&mut out).unwrap();
         assert_eq!(out, bytes);
-        let built = EnhancedMessageDescriptor::new(1, 0, LangCode(*b"fre"), 1, DvbText::new(b"x"));
+        let built =
+            EnhancedMessageDescriptor::new(1, 0, LangCode::new(*b"fre"), 1, DvbText::new(b"x"));
         assert_eq!(built.reserved_for_future_use, ReservedOnes::FILL);
     }
 
@@ -193,7 +194,7 @@ mod tests {
             EnhancedMessageDescriptor::parse(&[0x04, 5, 0, b'e', b'n', b'g', 0]),
             Err(Error::InvalidDescriptor { tag: 0x04, .. })
         ));
-        let d = EnhancedMessageDescriptor::new(0, 0, LangCode(*b"eng"), 32, DvbText::new(b""));
+        let d = EnhancedMessageDescriptor::new(0, 0, LangCode::new(*b"eng"), 32, DvbText::new(b""));
         assert!(matches!(
             d.serialize_into(&mut [0u8; 8]),
             Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
@@ -207,7 +208,8 @@ mod tests {
     /// spill into the index bits below it.
     #[test]
     fn reserved_cannot_hold_more_than_three_bits() {
-        let mut d = EnhancedMessageDescriptor::new(0, 0, LangCode(*b"eng"), 0, DvbText::new(b""));
+        let mut d =
+            EnhancedMessageDescriptor::new(0, 0, LangCode::new(*b"eng"), 0, DvbText::new(b""));
         d.reserved_for_future_use = ReservedOnes::from_bits(0xFF);
         assert_eq!(d.reserved_for_future_use.get(), 0x07);
     }

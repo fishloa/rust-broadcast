@@ -51,14 +51,14 @@ fn a_staged_timer_error_is_reported_once_and_then_cleared() {
     let mut transport = transport();
     transport.force_next_timer_error(MediaError::Other("staged".into()));
 
-    let first = transport.handle_timeout(now());
+    let first = transport.on_deadline(now());
     assert_eq!(
         timer_errors(first),
         1,
         "the staged error must surface as one TimerError"
     );
 
-    let second = transport.handle_timeout(now());
+    let second = transport.on_deadline(now());
     assert_eq!(
         timer_errors(second),
         0,
@@ -66,16 +66,16 @@ fn a_staged_timer_error_is_reported_once_and_then_cleared() {
     );
 }
 
-/// The `||` in `poll_timeout`'s staged-error check: a staged error on its own
+/// The `||` in `next_deadline`'s staged-error check: a staged error on its own
 /// (no stuck timer) must still make the next deadline immediate, or a driver
-/// waiting for `poll_timeout` never reaches `handle_timeout`.
+/// waiting for `next_deadline` never reaches `on_deadline`.
 #[test]
 fn a_staged_timer_error_schedules_an_immediate_deadline() {
     let mut transport = transport();
     transport.force_next_timer_error(MediaError::Other("staged".into()));
 
     let deadline = transport
-        .poll_timeout()
+        .next_deadline()
         .expect("a staged timer error is due immediately");
     assert!(
         deadline <= Instant::now(),
@@ -90,12 +90,12 @@ fn a_stuck_timer_reports_an_always_immediate_deadline() {
 
     for _ in 0..8 {
         let deadline = transport
-            .poll_timeout()
+            .next_deadline()
             .expect("a stuck timer is always due");
         assert!(
             deadline <= Instant::now(),
             "a stuck timer must report an immediate deadline: {deadline:?}"
         );
-        let _ = transport.handle_timeout(now());
+        let _ = transport.on_deadline(now());
     }
 }

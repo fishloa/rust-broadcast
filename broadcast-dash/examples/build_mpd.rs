@@ -3,6 +3,7 @@
 //!
 //! Run with `cargo run -p broadcast-dash --example build_mpd`.
 
+use broadcast_core::ParseWith;
 use broadcast_core::timescale::Timescale;
 use broadcast_dash::limits::Limits;
 use broadcast_dash::{
@@ -86,5 +87,8 @@ fn main() {
         max_base_urls: 64,
         max_segment_urls: 100_000,
     };
-    assert_eq!(Mpd::parse(xml.as_bytes(), &limits).expect("re-parse"), mpd);
+    assert_eq!(
+        Mpd::parse_with(xml.as_bytes(), &limits).expect("re-parse"),
+        mpd
+    );
 }

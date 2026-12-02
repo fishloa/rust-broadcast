@@ -105,7 +105,7 @@ use bytes::Bytes;
 use media_plane::{ByteMerge, MergePolicy, SourceId};
 
 let mut merge = ByteMerge::new(MergePolicy::FirstArrival, 2, /* max_queued */ 64).unwrap();
-merge.feed(SourceId(0), Bytes::from_static(b"ts-packet"), Instant::ZERO).unwrap();
+merge.feed(SourceId::new(0), Bytes::from_static(b"ts-packet"), Instant::ZERO).unwrap();
 let (msg, _at) = merge.poll().expect("one message queued");
 assert_eq!(&msg[..], b"ts-packet");
 ```

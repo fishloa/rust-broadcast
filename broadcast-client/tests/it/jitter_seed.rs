@@ -26,7 +26,7 @@ fn next_request(session: &mut Session, now: u64) -> ConnId {
     panic!("an HttpRequest at {now}");
 }
 
-fn next_wake(session: &mut Session, now: u64) -> u64 {
+fn next_deadline(session: &mut Session, now: u64) -> u64 {
     let mut wake = None;
     while let Some(action) = session.poll(ts(now)) {
         if let Action::WakeAt(at) = action {
@@ -47,10 +47,10 @@ fn second_reconnect_wait(open_us: u64) -> u64 {
     .expect("open");
     let first = next_request(&mut session, open_us);
     session.on_closed(first, Some(link_lost()), ts(open_us));
-    let first_wake = next_wake(&mut session, open_us);
+    let first_wake = next_deadline(&mut session, open_us);
     let second = next_request(&mut session, first_wake);
     session.on_closed(second, Some(link_lost()), ts(first_wake));
-    next_wake(&mut session, first_wake) - first_wake
+    next_deadline(&mut session, first_wake) - first_wake
 }
 
 #[test]

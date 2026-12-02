@@ -10,14 +10,40 @@ use scte35_splice::{
 /// A media-timeline instant in 90 kHz ticks, wrap-unrolled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct MediaTime(pub u64);
+pub struct MediaTime(u64);
+
+impl MediaTime {
+    /// The instant `ticks` 90 kHz ticks after the timeline's origin.
+    #[must_use]
+    pub const fn from_90khz_ticks(ticks: u64) -> Self {
+        Self(ticks)
+    }
+
+    /// The instant as 90 kHz ticks.
+    #[must_use]
+    pub const fn ticks_90khz(self) -> u64 {
+        self.0
+    }
+}
 
 /// A duration in 90 kHz ticks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct MediaDuration(pub u64);
+pub struct MediaDuration(u64);
 
 impl MediaDuration {
+    /// A span of `ticks` 90 kHz ticks.
+    #[must_use]
+    pub const fn from_90khz_ticks(ticks: u64) -> Self {
+        Self(ticks)
+    }
+
+    /// The span as 90 kHz ticks.
+    #[must_use]
+    pub const fn ticks_90khz(self) -> u64 {
+        self.0
+    }
+
     /// The duration in seconds.
     pub fn as_seconds_f64(self) -> f64 {
         self.0 as f64 / broadcast_common::clock33::PTS_HZ as f64
@@ -134,7 +160,7 @@ impl TimedEvent {
         let mut duration = None;
 
         let adjust = |pts: broadcast_common::clock33::Clock33| {
-            MediaTime(broadcast_common::clock33::add(
+            MediaTime::from_90khz_ticks(broadcast_common::clock33::add(
                 pts.ticks(),
                 section.pts_adjustment,
             ))
@@ -157,7 +183,7 @@ impl TimedEvent {
                         at = st.pts_time.map(adjust);
                     }
                     if let Some(bd) = &si.break_duration {
-                        duration = Some(MediaDuration(bd.duration));
+                        duration = Some(MediaDuration::from_90khz_ticks(bd.duration));
                     }
                 }
                 AnyCommand::TimeSignal(ts) => {
@@ -251,7 +277,10 @@ mod tests {
         assert_eq!(ev.id, Some(2002));
         assert_eq!(ev.kind, EventKind::BreakStart); // out_of_network = true
         assert_eq!(ev.at, None); // pts_time None (program splice)
-        assert_eq!(ev.duration, Some(MediaDuration(2_160_000)));
+        assert_eq!(
+            ev.duration,
+            Some(MediaDuration::from_90khz_ticks(2_160_000))
+        );
         assert!((ev.duration.unwrap().as_seconds_f64() - 24.0).abs() < 1e-9);
         match &ev.source {
             SourcePayload::Scte35 { raw: r } => assert_eq!(r, &raw), // verbatim, lossless

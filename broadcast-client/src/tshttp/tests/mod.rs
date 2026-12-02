@@ -81,8 +81,8 @@ impl TsHttpPolicy {
             .on_response(status_of(status), &header_map(headers), now);
     }
 
-    pub(crate) fn poll_timeout(&mut self, now: Instant) {
-        self.0.poll_timeout_with(now, |_| false);
+    pub(crate) fn on_deadline(&mut self, now: Instant) {
+        self.0.on_deadline_with(now, |_| false);
     }
 }
 

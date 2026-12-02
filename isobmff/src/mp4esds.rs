@@ -354,9 +354,21 @@ impl UnknownDescriptor {
 /// MPEG-4 object type indication — ISO/IEC 14496-1 §7.2.6.6 Table 5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct ObjectTypeIndication(pub u8);
+pub struct ObjectTypeIndication(u8);
 
 impl ObjectTypeIndication {
+    /// The object type indication `value`.
+    #[must_use]
+    pub const fn new(value: u8) -> Self {
+        Self(value)
+    }
+
+    /// The wire value.
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+
     /// Label for the object type.
     pub fn name(&self) -> &'static str {
         match self.0 {
@@ -397,7 +409,21 @@ impl fmt::Display for ObjectTypeIndication {
 /// MPEG-4 stream type — ISO/IEC 14496-1 §7.2.6.6 Table 6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
-pub struct StreamType(pub u8);
+pub struct StreamType(u8);
+
+impl StreamType {
+    /// The stream type with the wire value `value`.
+    #[must_use]
+    pub const fn new(value: u8) -> Self {
+        Self(value)
+    }
+
+    /// The wrapped value.
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
 
 impl StreamType {
     /// Label for the stream type.
@@ -607,7 +633,7 @@ impl DecoderConfigDescriptor {
     ) -> Self {
         Self {
             object_type_indication: ObjectTypeIndication(object_type_indication),
-            stream_type: StreamType(stream_type),
+            stream_type: StreamType::new(stream_type),
             up_stream,
             buffer_size_db,
             max_bitrate,
@@ -673,7 +699,7 @@ impl<'a> Parse<'a> for DecoderConfigDescriptor {
 
         Ok(Self {
             object_type_indication: oti,
-            stream_type: StreamType(stream_type_val),
+            stream_type: StreamType::new(stream_type_val),
             up_stream,
             buffer_size_db,
             max_bitrate,
@@ -4152,7 +4178,7 @@ mod tests {
             (0x40, "forbidden"),
         ];
         for &(wire, label) in stream_types {
-            let st = StreamType(wire);
+            let st = StreamType::new(wire);
             assert_eq!(st.name(), label, "StreamType 0x{wire:02X}");
             assert_eq!(st.to_string(), alloc::format!("{label} (0x{wire:02X})"));
         }

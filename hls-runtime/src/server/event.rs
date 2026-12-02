@@ -216,8 +216,11 @@ mod tests {
             timed_metadata::EventKind::BreakStart,
             timed_metadata::SourcePayload::Scte35 { raw: raw.to_vec() },
         )
-        .with_duration(MediaDuration(90_000));
-        writer.publish_event(event, EventAnchor::Media(MediaTime(90_000)));
+        .with_duration(MediaDuration::from_90khz_ticks(90_000));
+        writer.publish_event(
+            event,
+            EventAnchor::Media(MediaTime::from_90khz_ticks(90_000)),
+        );
     }
 
     #[test]
@@ -238,7 +241,7 @@ mod tests {
         trunk
             .segment_writer()
             .expect("the segment writer")
-            .note_segment_start(SegmentSeq::new(1), MediaTime(90_000));
+            .note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(90_000));
         let raw = splice_2002();
         push_event(&writer, &raw);
         push_event(&writer, &raw);

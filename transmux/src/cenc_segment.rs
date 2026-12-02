@@ -9,7 +9,7 @@ use crate::TrackProtection;
 use crate::error::{Error, Result};
 use alloc::vec::Vec;
 use broadcast_core::ids::TrackId;
-use broadcast_core::{Parse, Serialize};
+use broadcast_core::{ParseWith, Serialize};
 use isobmff::BoxIter;
 use isobmff::init_segment::{MOOV, MovieBox, StblChild, protect_sample_entry};
 
@@ -36,6 +36,7 @@ pub fn protect_init_segment(
     init_segment: &[u8],
     track_id: TrackId,
     protection: &TrackProtection,
+    limits: &isobmff::Limits,
 ) -> Result<Vec<u8>> {
     let mut prefix_len = 0usize;
     let mut moov_len = None;
@@ -52,7 +53,7 @@ pub fn protect_init_segment(
     let moov_bytes = &init_segment[prefix_len..prefix_len + moov_len];
     let suffix = &init_segment[prefix_len + moov_len..];
 
-    let mut moov = MovieBox::parse(moov_bytes)?;
+    let mut moov = MovieBox::parse_with(moov_bytes, limits)?;
     {
         let track = moov
             .tracks

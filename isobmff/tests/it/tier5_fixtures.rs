@@ -5,6 +5,7 @@
 //! own bytes. `fixtures/mp4/boxes/PROVENANCE.md` records the command, tool
 //! version and dump for each file.
 
+use broadcast_core::ParseWith;
 use broadcast_core::{Parse, Serialize};
 use isobmff::BoxIter;
 use isobmff::MovieBox;
@@ -62,7 +63,7 @@ fn rtp_entry(trak: &TrackBox) -> Option<isobmff::hint::RtpSampleEntry> {
 fn hint_offsets_fixture_reads_back() {
     let file = test_fixtures::read("mp4/boxes/hint-offsets.mp4");
     let moov = top_level(&file, *b"moov");
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     let hints = hint_tracks(&movie);
     assert_eq!(hints.len(), 2, "one hint track per media track");
 
@@ -107,7 +108,7 @@ fn hint_offsets_fixture_reads_back() {
 fn hint_track_and_movie_sdp_read_back() {
     let file = test_fixtures::read("mp4/boxes/hint-offsets.mp4");
     let moov = top_level(&file, *b"moov");
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     let hints = hint_tracks(&movie);
     let track_udta = hints[0]
         .opaque
@@ -166,7 +167,7 @@ fn hint_track_and_movie_sdp_read_back() {
 fn hint_latm_audio_fixture_reads_back() {
     let file = test_fixtures::read("mp4/boxes/hint-latm.mp4");
     let moov = top_level(&file, *b"moov");
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     let hints = hint_tracks(&movie);
     assert_eq!(hints.len(), 1, "one audio hint track");
     let entry = rtp_entry(hints[0]).expect("audio rtp entry");
@@ -184,7 +185,7 @@ fn hint_latm_audio_fixture_reads_back() {
 fn hint_mtu_copy_fixture_reads_back() {
     let file = test_fixtures::read("mp4/boxes/hint-mtu-copy.mp4");
     let moov = top_level(&file, *b"moov");
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     let hints = hint_tracks(&movie);
     assert_eq!(hints.len(), 2);
     let video = rtp_entry(hints[0]).expect("video entry");
@@ -264,7 +265,7 @@ fn hint_track_facts_are_reachable_from_the_reader() {
 fn fd_item_information_is_reachable_from_meta() {
     let file = test_fixtures::read("mp4/frag/av1.frag.mp4");
     let moov = top_level(&file, *b"moov");
-    let movie = MovieBox::parse(&moov).expect("moov parses");
+    let movie = MovieBox::parse_with(&moov, &test_harness::isobmff_limits()).expect("moov parses");
     for meta in movie
         .opaque
         .iter()

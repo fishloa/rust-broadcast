@@ -70,7 +70,7 @@ mod tests {
             id: Some(2002),
             kind: EventKind::BreakStart,
             at: None,
-            duration: Some(MediaDuration(2_160_000)), // 24s
+            duration: Some(MediaDuration::from_90khz_ticks(2_160_000)), // 24s
             source: SourcePayload::Scte35 {
                 raw: vec![0xFC, 0x30, 0x21],
             },

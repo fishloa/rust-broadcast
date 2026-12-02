@@ -581,7 +581,7 @@ mod tests {
                     profile_compatibility: 0,
                     level_indication: 0x1F,
                     length_size_minus_one: 3,
-                    sps: vec![AvcSps(vec![0x67, 0x42]); 32],
+                    sps: vec![AvcSps::new(vec![0x67, 0x42]); 32],
                     pps: vec![],
                     chroma_format: None,
                     bit_depth_luma_minus8: None,

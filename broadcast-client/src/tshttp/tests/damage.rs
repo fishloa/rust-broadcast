@@ -56,13 +56,13 @@ fn play(bytes: &[u8], config: Config) -> (Vec<Event>, TsHttpClient) {
     let mut client = TsHttpClient::with_seed("u", config, ts(0), ts(0).as_millis());
     let _ = client.poll();
     client.on_response(200, &[], ts(0));
-    let _ = client.poll_event();
+    let _ = client.next_event();
     for chunk in bytes.chunks(CHUNK) {
         client.feed(chunk, ts(0));
     }
     client.on_eof(ts(0));
     let mut events = Vec::new();
-    while let Some(event) = client.poll_event() {
+    while let Some(event) = client.next_event() {
         events.push(event);
     }
     (events, client)
@@ -149,6 +149,6 @@ fn failing_on_degraded_ends_the_session_with_the_same_report() {
     // Ended: nothing more is driven, and a later chunk is not even fed.
     client.feed(&damaged, ts(1));
     client.on_eof(ts(1));
-    assert!(client.poll_event().is_none());
+    assert!(client.next_event().is_none());
     assert!(client.poll().is_none());
 }

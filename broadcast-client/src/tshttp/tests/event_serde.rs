@@ -58,7 +58,7 @@ fn plain_events_serialize_with_their_fields() {
     );
     let _ = c.poll();
     c.on_response(404, &[], ts(0));
-    let e = c.poll_event().expect("event");
+    let e = c.next_event().expect("event");
     assert_eq!(
         serde_json::to_string(&e).expect("serialize"),
         "\"NotFound\""

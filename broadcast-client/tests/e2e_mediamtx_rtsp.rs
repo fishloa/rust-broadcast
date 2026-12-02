@@ -553,7 +553,7 @@ fn run_case(label: &str, reencode_video: Option<&[&str]>, expect_reorder: bool) 
             thread::sleep(READ_TIMEOUT);
         }
         let now = micros(started);
-        session.on_playback_position(ts(now), None);
+        session.on_playback_position(None, ts(now));
         while let Some(e) = session.next_event() {
             match &e {
                 Event::Status(crate::Status::Live) if first_live_us.is_none() => {

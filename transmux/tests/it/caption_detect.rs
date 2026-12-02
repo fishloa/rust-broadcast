@@ -171,9 +171,9 @@ fn declared_language_matches_708_by_service_number_and_608_when_unambiguous() {
 #[test]
 fn conflicting_608_languages_are_not_guessed() {
     let services = vec![
-        AtscCaptionService::cea608(LangCode(*b"eng"), false, false, true),
-        AtscCaptionService::cea608(LangCode(*b"spa"), true, false, true),
-        AtscCaptionService::cea708(LangCode(*b"fre"), 2, false, true),
+        AtscCaptionService::cea608(LangCode::new(*b"eng"), false, false, true),
+        AtscCaptionService::cea608(LangCode::new(*b"spa"), true, false, true),
+        AtscCaptionService::cea708(LangCode::new(*b"fre"), 2, false, true),
     ];
     assert_eq!(
         DetectedCaption::Cea608(Cea608Channel::Cc1).declared_language(&services),

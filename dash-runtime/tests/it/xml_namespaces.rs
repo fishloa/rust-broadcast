@@ -3,6 +3,7 @@
 //! reader moved to `dash_runtime::mpd`, and the DASH half of that suite came
 //! with it. The Smooth and PlayReady-probe halves stay in `transmux`.
 
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use broadcast_dash::error::{Limit, MpdError};
 use broadcast_dash::limits::Limits;
@@ -14,7 +15,7 @@ fn mpd(root_attrs: &str, body: &str) -> String {
 }
 
 fn parse(xml: &str) -> Result<Mpd, MpdError> {
-    Mpd::parse(xml.as_bytes(), &test_harness::limits::dash())
+    Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
 }
 
 fn too_large(r: Result<Mpd, MpdError>) -> Limit {
@@ -126,7 +127,7 @@ fn tight(change: impl FnOnce(&mut Limits)) -> Limits {
 }
 
 fn hit(xml: &str, limits: &Limits) -> Limit {
-    match Mpd::parse(xml.as_bytes(), limits) {
+    match Mpd::parse_with(xml.as_bytes(), limits) {
         Err(MpdError::TooLarge { limit, .. }) => limit,
         other => panic!("expected TooLarge, got {:?}", other.map(|_| ())),
     }
@@ -152,5 +153,5 @@ fn caller_limits_trip_each_bound_and_can_raise_the_defaults() {
     let nested = format!("{}{}", "<x>".repeat(100), "</x>".repeat(100));
     let deep = mpd(r#"profiles="p""#, &nested);
     assert!(parse(&deep).is_err());
-    assert!(Mpd::parse(deep.as_bytes(), &tight(|l| l.max_depth = 200)).is_ok());
+    assert!(Mpd::parse_with(deep.as_bytes(), &tight(|l| l.max_depth = 200)).is_ok());
 }

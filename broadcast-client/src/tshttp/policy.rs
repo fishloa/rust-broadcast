@@ -120,7 +120,7 @@ impl TsHttpPolicy {
     }
 
     /// Poll next event.
-    pub fn poll_event(&mut self) -> Option<Event> {
+    pub fn next_event(&mut self) -> Option<Event> {
         self.events.pop_front()
     }
 
@@ -363,7 +363,7 @@ impl TsHttpPolicy {
     }
 
     /// Connect/read failure (T4, T7, T8); handled exactly as a body end.
-    pub fn on_error(&mut self, now: Instant) {
+    pub fn on_failure(&mut self, now: Instant) {
         self.on_eof_inner(now);
     }
 
@@ -418,7 +418,7 @@ impl TsHttpPolicy {
     /// decision (T6, T12). `flush` finishes the host's demuxer, appends its
     /// events to the queue it is given and returns whether it produced a
     /// sample.
-    pub fn poll_timeout_with<F>(&mut self, now: Instant, mut flush: F)
+    pub fn on_deadline_with<F>(&mut self, now: Instant, mut flush: F)
     where
         F: FnMut(&mut VecDeque<Event>) -> bool,
     {
@@ -478,7 +478,7 @@ impl TsHttpPolicy {
         }
     }
 
-    /// Earliest deadline for [`Self::poll_timeout`].
+    /// Earliest deadline for [`Self::on_deadline`].
     ///
     /// `None` is a timer that never fires: no phase is waiting, or the timer is at the `Ended`
     /// phase, or its instant does not fit in the clock.
