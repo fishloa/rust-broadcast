@@ -1067,6 +1067,7 @@ pub const KNOWN_BRANDS: &[TypedRow] = &[
     TypedRow { code: "caac" },
     TypedRow { code: "cama" },
     TypedRow { code: "camc" },
+    TypedRow { code: "cari" },
     TypedRow { code: "casu" },
     TypedRow { code: "ccea" },
     TypedRow { code: "ccff" },
@@ -1105,6 +1106,7 @@ pub const KNOWN_BRANDS: &[TypedRow] = &[
     TypedRow { code: "cwvt" },
     TypedRow { code: "dash" },
     TypedRow { code: "dsms" },
+    TypedRow { code: "dums" },
     TypedRow { code: "dv09" },
     TypedRow { code: "dv10" },
     TypedRow { code: "dv20" },
@@ -1154,6 +1156,7 @@ pub const KNOWN_BRANDS: &[TypedRow] = &[
     TypedRow { code: "miaf" },
     TypedRow { code: "mif1" },
     TypedRow { code: "mif2" },
+    TypedRow { code: "miss" },
     TypedRow { code: "mp41" },
     TypedRow { code: "mp42" },
     TypedRow { code: "mp71" },
@@ -1484,6 +1487,21 @@ pub const TYPED_NOT_REGISTERED: &[TypedNotRegistered] = &[
         kind: TypedKind::Brand,
         code: "MiHX",
         reason: "ISO/IEC 23000-22:2019 Annex A HEVC extended high profile brand; not yet in MP4RA",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::Brand,
+        code: "cari",
+        reason: "typed by the crate but absent from every MP4RA table",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::Brand,
+        code: "dums",
+        reason: "typed by the crate but absent from every MP4RA table",
+    },
+    TypedNotRegistered {
+        kind: TypedKind::Brand,
+        code: "miss",
+        reason: "typed by the crate but absent from every MP4RA table",
     },
 ];
 
