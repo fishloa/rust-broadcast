@@ -65,6 +65,15 @@ fn scratch_dir(name: &str) -> PathBuf {
 
 // ── External-tool availability gate ─────────────────────────────────────────
 
+fn ffprobe_has_demuxer(name: &str) -> bool {
+    Command::new(test_fixtures::process::tool("ffprobe"))
+        .arg("-demuxers")
+        .output()
+        .is_ok_and(|out| {
+            test_fixtures::process::lists_demuxer(&String::from_utf8_lossy(&out.stdout), name)
+        })
+}
+
 /// Whether a missing oracle tool must fail the run instead of skipping it.
 /// CI sets `REQUIRE_FFPROBE=1` on the job that installs ffmpeg, so a broken
 /// output cannot ship behind a silent skip there.

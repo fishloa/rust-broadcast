@@ -203,7 +203,10 @@ pub fn lists_muxer(listing: &str, name: &str) -> bool {
 fn listing_has(listing: &str, flag: char, name: &str) -> bool {
     listing.lines().any(|line| {
         let mut words = line.split_whitespace();
-        words.next().is_some_and(|flags| flags.contains(flag)) && words.next() == Some(name)
+        words.next().is_some_and(|flags| flags.contains(flag))
+            && words
+                .next()
+                .is_some_and(|names| names.split(',').any(|n| n == name))
     })
 }
 
