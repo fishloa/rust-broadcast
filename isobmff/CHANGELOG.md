@@ -17,17 +17,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `cenc::TrackEncryptionBox` gains `wire: TencWire`, the reserved bytes, FullBox flags and bytes after the layout of a `tenc`, carried as read so a rewrite is byte-identical (a built box writes zeros and no tail); the fuzz target `isobmff_codec_config_bodies` asserts the exact rewrite (#4642).
+- `DownMixInstructionsBox::parse` (no sample entry to supply `baseChannelCount`) refuses a box whose coefficients are out of stream, where it used to drop their bytes; use `parse_body_with_base_channel_count` (#4642).
 - `cenc::MultiKeySampleInfo::parse_at` takes the `KeyIndexWidth` of the IV key index.
 - The CMAF brand view no longer checks anything and no longer cites ISO/IEC 23000-19: `cmaf_brands::CmafBrandFinding`, `CmafBrands::findings` and its `Damage` conversion are removed (no held document states where `cmfs`/`cmfl`/`cmff`/`cmfr` sit or what `minor_version` a structural major brand carries, and no tested writer writes either shape); `CmafBrandKind::is_segment_type_only` is `identifies_addressable_media_object` (#4548, #4649).
 
 ### Changed
 
+- The `wvtt` entry's documentation cites the amended 14496-30 clause 6.5 class (`PlainTextSampleEntry` base, `vlab` recommended, `btrt` optional, in that order); parsing is unchanged: only `vttC` is required and every later child is kept in order (#4650).
 - The CMAF brand roles and `registered::Brand` descriptions cite the MP4RA brand table, CTA-5001-E Tables 1 to 3 and the held ISO/IEC 23000-19 previews (Amd 1:2021 Table B.2 and B.7, Amd 1:2024 Annex O) instead of clause and table numbers of a committee draft (Annex O is a 2024 amendment, not part of the third edition; its brand table number is not held) (#4548, #4649).
 - Tool-written CMAF and fragmented MP4 fixtures (`fixtures/mp4/cmaf-tools/`: GPAC, FFmpeg, Bento4) round-trip through the reader and writer; the two FFmpeg `mfra` files are listed with the reason (FFmpeg numbers the second track's `traf` 1, 14496-12:2026 8.8.10 numbers it 2) (#4548).
 - The VVC items (`vvcC`, `vvnC`, the `vvc1`/`vvi1`/`vvs1`/`vvcN` entries, the VVC sample groups, track references and entity groups) no longer cite a clause of ISO/IEC 14496-15:2022 (not held; the cited clause numbers did not exist in that edition, #4649): they say they are grounded on evidence, verified against GPAC and FFmpeg output and MPEG's conformance files, with the field table in `private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`. `alte` cites 14496-15:2019/Amd 1:2020 clause 4.13. The sample groups, track references and entity groups are named only; their bodies are carried opaque (#4548, #4649).
 
 ### Fixed
 
+- `dmix` `serialized_len` counted `targetChannelCount` coefficients per out-of-stream instruction, not the `targetChannelCount * baseChannelCount` it wrote, so the length disagreed with the bytes whenever the base had more than one channel (#4642).
+- `tlou`/`alou` keep the bytes after the layout's last entry, so a box longer than its layout is rewritten whole (#4642).
 - `TrackEncryptionBox` wrote a `default_constant_IV` beside a non-zero `default_Per_Sample_IV_Size` (a box GPAC reports as having extra bytes, and that does not parse back to what was written). A constant IV is now present exactly for a protected track with size 0; `serialize_into` refuses any other combination.
 
 ### Changed

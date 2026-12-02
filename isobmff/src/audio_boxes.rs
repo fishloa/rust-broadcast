@@ -1390,6 +1390,8 @@ pub struct LoudnessBaseBox {
     entries: Vec<LoudnessEntry>,
     #[cfg_attr(feature = "serde", serde(skip))]
     reserved: ReservedRuns,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    trailing: Vec<u8>,
 }
 
 impl LoudnessBaseBox {
@@ -1405,6 +1407,7 @@ impl LoudnessBaseBox {
             mae_group_preset_id: None,
             entries: Vec::new(),
             reserved: ReservedRuns::default(),
+            trailing: Vec::new(),
         }
     }
 
@@ -1494,6 +1497,7 @@ impl LoudnessBaseBox {
             mae_group_preset_id: None,
             entries: Vec::new(),
             reserved: ReservedRuns::default(),
+            trailing: Vec::new(),
         };
         let mut reserved = ReservedRuns::default();
         let count = if version >= LOUDNESS_INFO_VERSION {
@@ -1536,6 +1540,7 @@ impl LoudnessBaseBox {
             entries.push(parse_loudness_entry(version, &mut reader, &mut reserved)?);
         }
         reserved.take_alignment(&mut reader)?;
+        box_.trailing = body[FULLBOX_EXTRA_SIZE + reader.bits_read() / BITS_PER_BYTE..].to_vec();
         box_.entries = entries;
         box_.reserved = reserved.finish();
         Ok(box_)
@@ -1627,7 +1632,8 @@ impl LoudnessBaseBox {
         reserved.put_alignment(&mut writer)?;
         let bytes = writer.as_bytes();
         buf[..bytes.len()].copy_from_slice(bytes);
-        Ok(bytes.len())
+        buf[bytes.len()..bytes.len() + self.trailing.len()].copy_from_slice(&self.trailing);
+        Ok(bytes.len() + self.trailing.len())
     }
 }
 
@@ -1861,7 +1867,8 @@ macro_rules! loudness_wrapper {
                 let need = box_len(
                     BOX_HEADER_MIN_SIZE
                         + FULLBOX_EXTRA_SIZE
-                        + self.inner.body_bits().div_ceil(BITS_PER_BYTE),
+                        + self.inner.body_bits().div_ceil(BITS_PER_BYTE)
+                        + self.inner.trailing.len(),
                 );
                 need
             }

@@ -316,3 +316,16 @@ fn dmix_parsed_without_a_base_channel_count_refuses_out_of_stream_coefficients()
     isobmff::DownMixInstructionsBox::parse(&bytes)
         .expect_err("the coefficient count needs the base channel count");
 }
+
+#[test]
+fn ludt_keeps_bytes_after_a_loudness_entry_the_layout_does_not_define() {
+    let tlou_body = full(
+        0,
+        0,
+        &[0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0xDE, 0xAD, 0xBE],
+    );
+    let ludt = boxed(*b"ludt", &boxed(*b"tlou", &tlou_body));
+    let parsed = isobmff::LoudnessBox::parse(&ludt).expect("ludt");
+    assert_eq!(parsed.serialized_len(), ludt.len());
+    assert_eq!(parsed.try_to_bytes().expect("bytes"), ludt);
+}
