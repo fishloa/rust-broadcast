@@ -678,6 +678,7 @@ pub mod test_support {
 
     /// Frame rate of the synthetic TS stream.
     const FRAME_RATE_FPS: u32 = 30;
+    const TS_MUX_MAX_PCR_FILL: core::time::Duration = core::time::Duration::from_secs(10);
 
     /// Values one byte can hold, for a wrapping synthetic NAL byte.
     const BYTE_RANGE: u32 = 1 << u8::BITS;
@@ -765,7 +766,7 @@ pub mod test_support {
         let mut stage = TsMuxStage::new(
             Some(transmux::DEFAULT_PSI_INTERVAL),
             u64::MAX,
-            core::time::Duration::from_secs(10),
+            TS_MUX_MAX_PCR_FILL,
         );
         stage
             .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
