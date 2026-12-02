@@ -41,7 +41,12 @@ The crate defines two private wire types:
 4. A matching `stsd` entry comes back in `SampleEntryInfo::registered`; call
    `RegisteredEntry::downcast_ref::<AcmeTelemetryEntry>()` for the value. A
    matching `udta` child is found with
-   `BoxRegistry::parse_children(*b"udta", payload)`.
+   `BoxRegistry::parse_children(*b"udta", payload, &limits)`.
+
+5. A box whose parse needs a bound (`AcmeTagTable`, a counted table) implements
+   `ParseWith` over `isobmff::Limits` and `BoxDefWith`, and registers with
+   `register_with`; the registry hands it the reader's own `Limits`, so it
+   refuses a count above `max_items` without `isobmff` knowing the type.
 
 ## Writing it back
 
