@@ -115,7 +115,7 @@ fn drive_ps(bytes: &[u8]) {
 }
 
 fn drive_flv(bytes: &[u8]) {
-    let mut demux = transmux::StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut demux = transmux::StreamingFlvDemux::new(test_harness::flv_demux_limits());
     let _ = demux.feed(bytes);
     while demux.poll_event().is_some() {}
     let _ = demux.finish();

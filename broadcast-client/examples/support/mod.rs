@@ -10,6 +10,11 @@ use broadcast_net::timeouts::Timeouts;
 use dash_runtime::client::config::DashConfig;
 use transmux::{RtpStreamLimits, TsDemuxLimits};
 
+const FLV_MAX_RESYNC_BYTES: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(1 << 20) {
+    Some(bytes) => bytes,
+    None => core::num::NonZeroUsize::MIN,
+};
+
 pub const DEFAULT_READ_AHEAD_SLICE: Duration = Duration::from_millis(100);
 pub const DEFAULT_MAX_READ_AHEAD_SLICES: usize = 4096;
 pub const DEFAULT_TRACK_SILENCE_MARGIN: Duration = Duration::from_millis(500);
@@ -480,6 +485,7 @@ pub fn config() -> Config {
                 chunk_size: 4096,
                 window_ack_size: 2_500_000,
                 play_buffer: Duration::from_secs(3),
+                flv_max_resync_bytes: FLV_MAX_RESYNC_BYTES,
             },
         },
         broadcast_client::bounds::SourceTuning {

@@ -23,7 +23,7 @@ use crate::tshttp::TsHttpPolicy;
 use broadcast_core::ids::TrackId;
 use rtmp_runtime::client::{ClientEvent, ClientMode, ClientSession, RtmpClientConfig};
 use rtmp_runtime::target::RtmpTarget;
-use transmux::{DemuxEvent, StreamingFlvDemux, TrackSpec};
+use transmux::{DemuxEvent, FlvDemuxLimits, StreamingFlvDemux, TrackSpec};
 use url::{Host, Url};
 
 use crate::ConnId;
@@ -118,7 +118,10 @@ impl RtmpSource {
         let mut source = Self {
             target,
             policy,
-            demux: StreamingFlvDemux::new(play.limits.amf0),
+            demux: StreamingFlvDemux::new(FlvDemuxLimits::new(
+                play.limits.amf0,
+                play.flv_max_resync_bytes,
+            )),
             play,
             client: None,
             conn: None,
@@ -441,7 +444,10 @@ impl RtmpSource {
         match action {
             crate::tshttp::Action::Open { .. } => {
                 self.drop_connection();
-                self.demux = StreamingFlvDemux::new(self.play.limits.amf0);
+                self.demux = StreamingFlvDemux::new(FlvDemuxLimits::new(
+                    self.play.limits.amf0,
+                    self.play.flv_max_resync_bytes,
+                ));
                 self.recorded = false;
                 self.client = None;
                 let conn = self.alloc_conn();

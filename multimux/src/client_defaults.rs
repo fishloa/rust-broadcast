@@ -219,6 +219,16 @@ pub const RTMP_AMF0_LIMITS: rtmp_runtime::amf0::Amf0Limits = rtmp_runtime::amf0:
     max_depth: 32,
     max_values: 4096,
 };
+/// The most bytes an FLV demuxer examines per feed looking for a tag chain
+/// behind a damaged header: 1 MiB.
+pub const RTMP_FLV_MAX_RESYNC_BYTES: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(1 << 20) {
+        Some(bytes) => bytes,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// The bounds every FLV demuxer of this crate runs under.
+pub const RTMP_FLV_LIMITS: transmux::FlvDemuxLimits =
+    transmux::FlvDemuxLimits::new(RTMP_AMF0_LIMITS, RTMP_FLV_MAX_RESYNC_BYTES);
 /// The inbound command body an RTMP ingest parses before refusing it.
 pub const RTMP_MAX_COMMAND_LEN: usize = 64 * 1024;
 /// Publishes with a wrong stream key tolerated on one RTMP ingest connection.
@@ -270,6 +280,7 @@ pub const RTMP_PLAY_BOUNDS: broadcast_client::bounds::RtmpPlayBounds =
         chunk_size: RTMP_CHUNK_SIZE,
         window_ack_size: RTMP_WINDOW_ACK_SIZE,
         play_buffer: RTMP_PLAY_BUFFER,
+        flv_max_resync_bytes: RTMP_FLV_MAX_RESYNC_BYTES,
     };
 
 /// The SRT ARQ bounds every SRT connection of this crate runs on.

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `bounds::RtmpPlayBounds` gains `flv_max_resync_bytes`, the bound on the FLV demuxer's scan behind a damaged header (#4648).
 - `Config::tracks_hold_max_media` and `tracks_hold_max_wall` (two `Option<Duration>`, either `None` disabling the hold) are one `Config::tracks_hold: TracksHold` (and `bounds::SessionTimings::tracks_hold`): `TracksHold::Off` announces each stream as it resolves, `TracksHold::Bounded { max_media, max_wall }` holds with both bounds required.
 - The `Session` inputs take the clock last, as `Stage::feed` does: `set_wall_clock(unix, now)`, `select_variant(index, now)`, `on_playback_position(position, now)`, `set_rendered_tracks(tracks, now)`, `hint(hint, now)`, `set_credentials(creds, now)`, `select_audio_rendition(index, now)` (was `now` first).
 - `ConnId` keeps its number private: `ConnId::new(n)` and `get()` (the public tuple field is gone).

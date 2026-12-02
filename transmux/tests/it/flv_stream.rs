@@ -179,7 +179,7 @@ fn streaming_whole_buffer_matches_one_shot_demux() {
         "one-shot: 131 audio samples"
     );
 
-    let mut streaming = StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut streaming = StreamingFlvDemux::new(test_harness::flv_demux_limits());
     let mut events =
         feed_and_drain(&mut streaming, FLV.as_slice()).expect("streaming demux av.flv");
     events.extend(finish_and_drain(&mut streaming));
@@ -277,7 +277,7 @@ fn sample_tuples(
 
 #[test]
 fn streaming_chunked_feeds_match_whole_buffer_feed() {
-    let mut whole = StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut whole = StreamingFlvDemux::new(test_harness::flv_demux_limits());
     let mut whole_events = feed_and_drain(&mut whole, FLV.as_slice()).expect("whole-buffer feed");
     whole_events.extend(finish_and_drain(&mut whole));
     let whole_summary = summarize(&whole_events);
@@ -286,7 +286,7 @@ fn streaming_chunked_feeds_match_whole_buffer_feed() {
     // 100-byte chunks, and one byte at a time (partial-tag buffering across
     // arbitrarily small chunk boundaries).
     for chunk_size in [100usize, 1] {
-        let mut chunked = StreamingFlvDemux::new(test_harness::amf0_limits());
+        let mut chunked = StreamingFlvDemux::new(test_harness::flv_demux_limits());
         let mut chunked_events = Vec::new();
         for chunk in FLV.as_slice().chunks(chunk_size) {
             chunked_events.extend(feed_and_drain(&mut chunked, chunk).expect("chunked feed"));
@@ -374,7 +374,7 @@ fn flv_with_config_change() -> Vec<u8> {
 /// stream.
 #[test]
 fn resent_sequence_header_updates_the_track() {
-    let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut demux = StreamingFlvDemux::new(test_harness::flv_demux_limits());
     let events = feed_and_drain(&mut demux, &flv_with_config_change()).expect("feed");
 
     let mut added = 0usize;
@@ -419,7 +419,7 @@ fn resent_aac_sequence_header_updates_the_track() {
     write_tag(&mut out, 8, 23, &[0xAF, 0x00, 0x11, 0x88]);
     write_tag(&mut out, 8, 23, &[0xAF, 0x01, 0x00, 0x33, 0x44]);
 
-    let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut demux = StreamingFlvDemux::new(test_harness::flv_demux_limits());
     let events = feed_and_drain(&mut demux, &out).expect("feed");
     let updated: Vec<(TrackId, u16, u32)> = events
         .iter()
@@ -468,7 +468,7 @@ fn corrupt_tag_is_drained_and_the_stream_continues() {
     write_tag(&mut out, 9, 0, &avc_seq_body(FIXTURE_AVCC));
     write_tag(&mut out, 9, 0, &avc_nalu_body(0xAA));
 
-    let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut demux = StreamingFlvDemux::new(test_harness::flv_demux_limits());
     demux
         .feed(&out)
         .expect("a corrupt avcC tag is skipped, not fatal");
@@ -513,7 +513,7 @@ fn identical_resent_sequence_header_emits_no_event() {
         write_tag(&mut out, 9, ts, &avc_nalu_body(i as u8));
     }
 
-    let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut demux = StreamingFlvDemux::new(test_harness::flv_demux_limits());
     let events = feed_and_drain(&mut demux, &out).expect("feed");
 
     let added = events
@@ -538,7 +538,7 @@ fn identical_resent_aac_sequence_header_emits_no_event() {
         write_tag(&mut out, 8, ts, &[0xAF, 0x01, 0x00, 0x11, 0x22]);
     }
 
-    let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut demux = StreamingFlvDemux::new(test_harness::flv_demux_limits());
     let events = feed_and_drain(&mut demux, &out).expect("feed");
     let updated = events
         .iter()
@@ -563,7 +563,7 @@ fn changed_sequence_header_still_emits_track_updated() {
         write_tag(&mut out, 9, ts, &avc_nalu_body(0x55));
     }
 
-    let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut demux = StreamingFlvDemux::new(test_harness::flv_demux_limits());
     let events = feed_and_drain(&mut demux, &out).expect("feed");
     let sizes: Vec<(u16, u16)> = events
         .iter()
@@ -626,7 +626,7 @@ fn streaming_undetermined_aac_channel_count_matches() {
         write_tag(&mut out, 8, 0, &[0xAF, 0x00, asc[0], asc[1]]);
         write_tag(&mut out, 8, 0, &[0xAF, 0x01, 0x00, 0xAA, 0xBB]);
 
-        let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
+        let mut demux = StreamingFlvDemux::new(test_harness::flv_demux_limits());
         let events = feed_and_drain(&mut demux, &out).expect("feed");
         let got = events.iter().find_map(|e| match e {
             DemuxEvent::TrackAdded(spec) => match &spec.config {
@@ -655,7 +655,7 @@ fn every_flv_fixture_fed_one_byte_at_a_time_matches_the_whole_buffer_demux() {
         };
         let expected = undegraded_samples(&whole);
 
-        let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
+        let mut demux = StreamingFlvDemux::new(test_harness::flv_demux_limits());
         let mut events = Vec::new();
         for byte in bytes.iter() {
             events.extend(feed_and_drain(&mut demux, core::slice::from_ref(byte)).expect(rel));
@@ -719,7 +719,7 @@ fn zero_data_offset_header_and_tag() -> Vec<u8> {
 #[test]
 fn a_header_rejected_for_its_data_offset_is_a_header_error() {
     let input = zero_data_offset_header_and_tag();
-    let mut demux = StreamingFlvDemux::strict(test_harness::amf0_limits());
+    let mut demux = StreamingFlvDemux::strict(test_harness::flv_demux_limits());
     let err = demux
         .feed(&input)
         .expect_err("DataOffset 0 is not a valid header");
@@ -737,7 +737,7 @@ fn a_header_rejected_for_its_data_offset_is_a_header_error() {
 fn a_bad_signature_is_still_a_bad_signature() {
     let mut input = zero_data_offset_header_and_tag();
     input[..3].copy_from_slice(b"XLV");
-    let mut demux = StreamingFlvDemux::strict(test_harness::amf0_limits());
+    let mut demux = StreamingFlvDemux::strict(test_harness::flv_demux_limits());
     assert!(matches!(
         demux.feed(&input).expect_err("not FLV"),
         FlvError::BadSignature([b'X', b'L', b'V'])
@@ -762,7 +762,7 @@ fn script_body(flv: &[u8]) -> Option<&[u8]> {
 }
 
 fn feed_whole(input: &[u8]) -> StreamingFlvDemux {
-    let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut demux = StreamingFlvDemux::new(test_harness::flv_demux_limits());
     feed_and_drain(&mut demux, input).expect("feeds");
     demux
 }
@@ -830,7 +830,7 @@ fn a_damaged_on_metadata_tag_is_skipped_and_the_samples_still_flow() {
         .position(|window| window == body)
         .expect("the body is in the file");
     damaged[at] = 0xff; // not an AMF0 marker
-    let mut demux = StreamingFlvDemux::new(test_harness::amf0_limits());
+    let mut demux = StreamingFlvDemux::new(test_harness::flv_demux_limits());
     let events = feed_and_drain(&mut demux, &damaged).expect("a damaged script tag is not fatal");
     assert!(demux.on_metadata().is_none(), "no typed view of damage");
     let tracks = events
