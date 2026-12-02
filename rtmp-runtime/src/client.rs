@@ -802,7 +802,7 @@ impl ClientSession {
         }
         if msg.message_type_id == MessageTypeId::CommandAmf0 {
             let (cmd, diagnostics) =
-                Command::parse_with_diagnostics(&msg.payload, self.config.limits.amf0)?;
+                Command::parse_with_diagnostics(&msg.payload, &self.config.limits.amf0)?;
             self.publish_diagnostics(diagnostics, events)?;
             self.handle_command(&cmd, out, events)?;
         }
@@ -816,7 +816,7 @@ impl ClientSession {
                         "AMF3 command encoding marker byte",
                     )))?;
             let (cmd, diagnostics) =
-                Command::parse_with_diagnostics(body, self.config.limits.amf0)?;
+                Command::parse_with_diagnostics(body, &self.config.limits.amf0)?;
             self.publish_diagnostics(diagnostics, events)?;
             self.handle_command(&cmd, out, events)?;
         }
@@ -1043,6 +1043,7 @@ mod tests {
     use crate::handshake;
     use crate::server::{RtmpServerConfig, ServerSession};
     use crate::test_support::{DEFAULT_AMF0_LIMITS, TEST_CHUNK_LIMITS};
+    use broadcast_core::ParseWith;
 
     #[test]
     fn client_handshake_round_trip() {
@@ -1114,7 +1115,7 @@ mod tests {
             );
             for m in sniff.push(&to_server[skip..]).unwrap() {
                 if m.message_type_id == MessageTypeId::CommandAmf0 {
-                    let c = Command::parse(&m.payload, DEFAULT_AMF0_LIMITS).unwrap();
+                    let c = Command::parse_with(&m.payload, &DEFAULT_AMF0_LIMITS).unwrap();
                     if c.name == "connect" {
                         connect_has_flash_ver = matches!(
                             c.arguments.first(),
@@ -1641,7 +1642,7 @@ mod tests {
         decode_client_messages(bytes)
             .iter()
             .filter(|m| m.message_type_id == MessageTypeId::CommandAmf0)
-            .map(|m| Command::parse(&m.payload, DEFAULT_AMF0_LIMITS).unwrap())
+            .map(|m| Command::parse_with(&m.payload, &DEFAULT_AMF0_LIMITS).unwrap())
             .collect()
     }
 

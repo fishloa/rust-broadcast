@@ -1,6 +1,7 @@
 //! Every chunk and AMF0 bound is the caller's: each is enforced at the small value given, and no
 //! limits type has a library default.
 
+use broadcast_core::ParseWith;
 use broadcast_core::Serialize;
 use rtmp_runtime::RtmpError;
 use rtmp_runtime::amf0::{Amf0Limits, Amf0Value, Command, marker};
@@ -90,8 +91,8 @@ fn the_amf0_depth_limit_is_the_callers() {
         max_depth: 3,
         max_values: 1000,
     };
-    assert!(Amf0Value::parse_with(&nested(3), limits).is_ok());
-    let err = Amf0Value::parse_with(&nested(4), limits).expect_err("too deep");
+    assert!(Amf0Value::parse_with(&nested(3), &limits).is_ok());
+    let err = Amf0Value::parse_with(&nested(4), &limits).expect_err("too deep");
     assert!(
         matches!(err, RtmpError::Amf0DepthExceeded { max: 3, .. }),
         "{err:?}"
@@ -110,8 +111,8 @@ fn the_amf0_value_limit_is_the_callers() {
         b.extend(core::iter::repeat_n(marker::NULL, n));
         b
     };
-    assert!(Amf0Value::parse_with(&array(4), limits).is_ok());
-    let err = Amf0Value::parse_with(&array(5), limits).expect_err("too wide");
+    assert!(Amf0Value::parse_with(&array(4), &limits).is_ok());
+    let err = Amf0Value::parse_with(&array(5), &limits).expect_err("too wide");
     assert!(
         matches!(err, RtmpError::Amf0TooManyValues { max: 5, .. }),
         "{err:?}"
@@ -120,7 +121,7 @@ fn the_amf0_value_limit_is_the_callers() {
     let mut command = Amf0Value::String("connect".into()).try_to_bytes().unwrap();
     command.extend(Amf0Value::Number(1.0).try_to_bytes().unwrap());
     command.extend(array(5));
-    let err = Command::parse(&command, limits).expect_err("command too wide");
+    let err = Command::parse_with(&command, &limits).expect_err("command too wide");
     assert!(
         matches!(err, RtmpError::Amf0TooManyValues { max: 5, .. }),
         "{err:?}"

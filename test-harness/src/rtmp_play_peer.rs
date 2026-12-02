@@ -6,7 +6,7 @@
 //! and then streams whatever media the test hands it. Shared with `broadcast-client`'s wire
 //! tests through a `#[path]` include.
 
-use broadcast_core::Parse;
+use broadcast_core::{Parse, ParseWith};
 use rtmp_runtime::RtmpError;
 use rtmp_runtime::amf0::{Amf0Value, Command};
 use rtmp_runtime::chunk::{ChunkAssembler, ChunkWriter, Message};
@@ -192,7 +192,7 @@ impl PlayPeer {
             return Ok(());
         }
         if msg.message_type_id == MessageTypeId::CommandAmf0 {
-            let cmd = Command::parse(&msg.payload, crate::amf0_limits())?;
+            let cmd = Command::parse_with(&msg.payload, &crate::amf0_limits())?;
             self.seen.push(Seen::Command {
                 name: cmd.name.clone(),
                 args: cmd.arguments.clone(),
