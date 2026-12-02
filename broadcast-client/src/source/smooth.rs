@@ -254,6 +254,7 @@ impl SmoothSource {
         let deadline = self
             .client
             .next_deadline()
+            .map(Instant::as_micros)
             .into_iter()
             .chain(retry_due)
             .min()

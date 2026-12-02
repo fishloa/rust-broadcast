@@ -625,7 +625,7 @@ only aborted by the scaffold's `IngestTimeouts::read` check, and one that kept s
 never aborted. Loopback tests (`multimux/src/source/ts_http.rs`: `a_server_that_goes_silent_before_the_pmt...`,
 `a_server_that_keeps_sending_without_ever_sending_a_pmt...`, 1 s connect budget, 30 s read) failed against the
 unfixed code (the outer window fired). Fix: the core's start timeout is now `IngestTimeouts::connect`, and
-`sampled` is "`driver.trunk(ProgramId(0))` exists" (a program was announced), so a route with bytes but no media
+`sampled` is "`driver.trunk(ProgramId::new(0))` exists" (a program was announced), so a route with bytes but no media
 fails with `ts/http handshake timed out: no media within <connect>` and the supervisor reconnects. This revises
 item 3 above: the previously avoided user-visible change (a stream that delivers bytes but no PMT now fails after
 the connect budget, default `DEFAULT_CONNECT_TIMEOUT`) is accepted deliberately.

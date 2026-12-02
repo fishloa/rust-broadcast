@@ -72,7 +72,9 @@ fn a_consumer_that_stops_reading_holds_the_queue_at_the_bound_and_issues_no_fetc
         "a full queue asks for no fetch"
     );
     assert_eq!(
-        client.next_deadline(),
+        client
+            .next_deadline()
+            .map(broadcast_core::stage::Instant::as_micros),
         None,
         "and sets no deadline to spin on"
     );

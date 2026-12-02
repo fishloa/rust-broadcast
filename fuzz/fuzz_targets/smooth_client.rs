@@ -121,7 +121,7 @@ fuzz_target!(|data: &[u8]| {
         if client.is_fatal() || client.is_ended() {
             return;
         }
-        match client.next_deadline() {
+        match client.next_deadline().map(broadcast_core::stage::Instant::as_micros) {
             Some(t) => now = now.max(t),
             None => return,
         }

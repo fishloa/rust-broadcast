@@ -24,7 +24,7 @@
 //! assert_eq!(cc.phase(), Phase::SlowStart);
 //!
 //! // On each full ACK, feed the receiver-reported rate/RTT samples:
-//! cc.on_ack(Instant::from_millis(10), 16, 5_000, 1_000, Duration::from_millis(50));
+//! cc.on_ack(16, 5_000, 1_000, Duration::from_millis(50), Instant::from_millis(10));
 //!
 //! // A NAK (loss report) ends slow start on the first loss (rule 4/9):
 //! cc.on_loss(8, 16, 0.5);

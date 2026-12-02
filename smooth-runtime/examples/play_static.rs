@@ -121,7 +121,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if retried {
             continue;
         }
-        match client.next_deadline() {
+        match client
+            .next_deadline()
+            .map(broadcast_core::stage::Instant::as_micros)
+        {
             Some(t) => now_us = now_us.max(t),
             None => break,
         }

@@ -192,13 +192,12 @@ impl SmoothClient {
             .is_ok()
     }
 
-    /// The earliest instant, in microseconds, at which [`Self::poll`] has more to do
-    /// without any new input.
-    pub fn next_deadline(&self) -> Option<u64> {
+    /// The earliest instant at which [`Self::poll`] has more to do without any new input.
+    pub fn next_deadline(&self) -> Option<Instant> {
         if self.fatal || self.ended || self.output_backlogged() {
             return None;
         }
-        self.manifest_at
+        self.manifest_at.map(Instant::from_micros)
     }
 
     /// Queued [`Output`] weight: sample bytes, one for every other output.

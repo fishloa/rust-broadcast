@@ -390,7 +390,9 @@ fn deadline_after_drain(last: &str) -> Option<u64> {
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(id, &live_manifest_with_last_duration(last), now(0));
     drain_fragment_actions(&mut client, 0);
-    client.next_deadline()
+    client
+        .next_deadline()
+        .map(broadcast_core::stage::Instant::as_micros)
 }
 
 #[test]
@@ -411,9 +413,17 @@ fn an_in_flight_manifest_refresh_schedules_no_second_one() {
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(id, &live_manifest(""), now(0));
     drain_fragment_actions(&mut client, 0);
-    let deadline = client.next_deadline().expect("a refresh is due");
+    let deadline = client
+        .next_deadline()
+        .map(broadcast_core::stage::Instant::as_micros)
+        .expect("a refresh is due");
     let _refreshing = fetch_manifest(&mut client, deadline);
-    assert_eq!(client.next_deadline(), None);
+    assert_eq!(
+        client
+            .next_deadline()
+            .map(broadcast_core::stage::Instant::as_micros),
+        None
+    );
     assert!(client.poll(now(deadline)).is_none());
 }
 
@@ -504,7 +514,12 @@ fn a_fatal_after_announcing_schedules_no_refresh() {
     );
     host.run_until(|o| o.iter().any(is_fatal));
     assert!(host.client.is_fatal());
-    assert_eq!(host.client.next_deadline(), None);
+    assert_eq!(
+        host.client
+            .next_deadline()
+            .map(broadcast_core::stage::Instant::as_micros),
+        None
+    );
 }
 
 #[test]
@@ -539,7 +554,12 @@ fn a_fatal_session_polls_nothing_and_has_no_deadline() {
     let id = fetch_manifest(&mut client, 0);
     client.on_manifest(id, b"not xml", now(0));
     assert!(client.is_fatal());
-    assert_eq!(client.next_deadline(), None);
+    assert_eq!(
+        client
+            .next_deadline()
+            .map(broadcast_core::stage::Instant::as_micros),
+        None
+    );
     assert!(client.poll(now(10 * SECOND_MICROS)).is_none());
 }
 
@@ -577,11 +597,19 @@ fn a_stream_missing_from_five_refreshes_is_abandoned() {
     for _ in 0..4 {
         step_until_idle(&mut host);
         assert!(!host.has(|o| matches!(o, Output::Dropped(Dropped::StreamLost { .. }))));
-        host.now = host.client.next_deadline().expect("a refresh is due");
+        host.now = host
+            .client
+            .next_deadline()
+            .map(broadcast_core::stage::Instant::as_micros)
+            .expect("a refresh is due");
     }
     step_until_idle(&mut host);
     assert!(!host.has(|o| matches!(o, Output::Dropped(Dropped::StreamLost { .. }))));
-    host.now = host.client.next_deadline().expect("a refresh is due");
+    host.now = host
+        .client
+        .next_deadline()
+        .map(broadcast_core::stage::Instant::as_micros)
+        .expect("a refresh is due");
     step_until_idle(&mut host);
     assert!(host.has(|o| matches!(
         o,
@@ -589,7 +617,11 @@ fn a_stream_missing_from_five_refreshes_is_abandoned() {
     )));
     assert_eq!(host.count_requests("Manifest"), 6);
     let fra_requests = host.count_requests("fra/");
-    host.now = host.client.next_deadline().expect("a refresh is due");
+    host.now = host
+        .client
+        .next_deadline()
+        .map(broadcast_core::stage::Instant::as_micros)
+        .expect("a refresh is due");
     step_until_idle(&mut host);
     assert_eq!(host.count_requests("fra/"), fra_requests);
 }

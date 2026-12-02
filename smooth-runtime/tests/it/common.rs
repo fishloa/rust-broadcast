@@ -173,7 +173,12 @@ impl Host {
 
     pub fn next_deadline(&self) -> Option<u64> {
         let due = self.pending.iter().map(|(at, _)| *at).min();
-        match (self.client.next_deadline(), due) {
+        match (
+            self.client
+                .next_deadline()
+                .map(broadcast_core::stage::Instant::as_micros),
+            due,
+        ) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }

@@ -137,7 +137,10 @@ fn a_fragment_is_never_concatenated_with_the_init_segment() {
             }
         }
         while client.next_output().is_some() {}
-        match client.next_deadline() {
+        match client
+            .next_deadline()
+            .map(broadcast_core::stage::Instant::as_micros)
+        {
             Some(t) if t > now => now = t,
             Some(_) => {}
             None => break,
