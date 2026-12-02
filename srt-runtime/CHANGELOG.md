@@ -12,6 +12,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The tokio adapter started a connection's clock when the handshake had finished, while the TSBPD time base its peer derives from the handshake timestamp counts from when the handshake began, so every payload carried a timestamp older than it should by the length of the handshake and was released early by that long (390 ms against a 2000 ms latency on a loaded host). Data timestamps and the SHUTDOWN timestamp now count from the handshake's own start (#4662).
 - The tokio adapter stamped each payload with the time its driver loop last woke, not the time the application handed it over, so a payload sent while the loop waited carried a send time up to the wait (10 ms idle, far more on a stalled host) in the past. The receiver's TSBPD then released it early or, with TLPKTDROP negotiated, dropped it as too late (#4643).
 
 ### Breaking

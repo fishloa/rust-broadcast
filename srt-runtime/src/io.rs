@@ -501,6 +501,9 @@ struct ConnParams {
     our_initial_seq: u32,
     peer_initial_seq: u32,
     peer_socket_id: u32,
+    /// The instant the handshake began: the origin of every timestamp this connection puts on the
+    /// wire, handshake or data, and of `T_NOW` below.
+    epoch: Instant,
     /// `TsbpdTimeBase` (§4.5.1.1, rule 12): `T_NOW - HSREQ_TIMESTAMP`, with `T_NOW` measured from
     /// `epoch` — so the negation of the peer's handshake timestamp when `epoch` is the instant
     /// that handshake packet arrived.
@@ -787,6 +790,7 @@ impl SrtSocket {
             our_initial_seq,
             peer_initial_seq: peer_hs.initial_seq_number,
             peer_socket_id: params.peer_socket_id,
+            epoch,
             tsbpd_time_base: tsbpd_time_base_at(epoch, Instant::now(), peer_hs.timestamp_us),
             negotiated: params.clone(),
             damage_policy,
@@ -981,7 +985,7 @@ impl SrtSocket {
         let (peer_addr, peer_socket_id) = (p.peer_addr, p.peer_socket_id);
         let stats = Arc::clone(&p.stats);
         let life = p.life.clone();
-        let epoch = Instant::now();
+        let epoch = p.epoch;
         let driver = Driver::new(epoch, p, deliver);
         let handle = tokio::spawn(driver.run(app_out));
 
@@ -2311,6 +2315,7 @@ impl ListenerCore {
             our_initial_seq,
             peer_initial_seq,
             peer_socket_id,
+            epoch,
             tsbpd_time_base,
             negotiated: negotiated.clone(),
             damage_policy: self.damage_policy.clone(),
@@ -4588,6 +4593,41 @@ mod adapter_tests {
              dropped — the route leaked (pre-fix: `Driver::run`'s cleanup only \
              ran on a normal loop exit, never on `SrtSocket::Drop`'s task abort)",
             lock(&listener.routes).len()
+        );
+    }
+
+    /// The data timestamps and the TSBPD time base the peer derives from the handshake count
+    /// from one origin, the instant the handshake began. A connection whose data timestamps
+    /// restarted from zero once the handshake was over was released early by the length of the
+    /// handshake (390 ms against a 2000 ms latency in one loaded run).
+    #[tokio::test(start_paused = true)]
+    async fn a_payload_waits_the_latency_after_a_slow_handshake() {
+        const LATENCY: Duration = Duration::from_millis(200);
+        const HANDSHAKE_DELAY: Duration = Duration::from_millis(500);
+        let config = || {
+            SrtSocketConfig::new(
+                HandshakeConfig::default().with_latency(LATENCY),
+                crate::test_support::io_config(),
+                UdpOptions::new(),
+            )
+        };
+        let mut listener = SrtListener::bind("127.0.0.1:0", config())
+            .await
+            .expect("bind");
+        let listener_addr = listener.local_addr().expect("local addr");
+        let connect = tokio::spawn(async move { SrtSocket::connect(listener_addr, config()).await });
+        tokio::time::sleep(HANDSHAKE_DELAY).await;
+        let mut accepted = listener.accept().await.expect("accept");
+        let mut caller = connect.await.expect("join connect").expect("connect");
+
+        let sent_at = Instant::now();
+        caller.send(b"payload").await.expect("send");
+        let got = accepted.recv().await.expect("recv").expect("delivered");
+        assert_eq!(got.as_ref(), b"payload");
+        assert!(
+            sent_at.elapsed() >= LATENCY,
+            "delivered {:?} after it was sent, under a latency of {LATENCY:?}",
+            sent_at.elapsed()
         );
     }
 
