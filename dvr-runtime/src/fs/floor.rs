@@ -111,7 +111,9 @@ impl FsArchive {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(cause.into()),
             Err(e) => return Err(ReadError::Io { kind: e.kind() }),
         };
-        let records = u64::try_from(prefix.records).unwrap_or(u64::MAX);
+        let Ok(records) = u64::try_from(prefix.records) else {
+            return Err(cause.into());
+        };
         let (extra, basis, counted) = match self.container {
             ArchiveContainer::Fmp4 => {
                 let spans = match self.recover_spans(period, self.limits.playlist.max_segments) {
@@ -119,13 +121,14 @@ impl FsArchive {
                     Err(error @ ReadError::Io { .. }) => return Err(error),
                     Err(_) => return Err(cause.into()),
                 };
-                let fragments = u64::try_from(
+                let Ok(fragments) = u64::try_from(
                     spans
                         .iter()
                         .filter(|b| matches!(b, RecoveredBox::Fragment(_)))
                         .count(),
-                )
-                .unwrap_or(u64::MAX);
+                ) else {
+                    return Err(cause.into());
+                };
                 (fragments.max(records), FloorBasis::FragmentCount, fragments)
             }
             ArchiveContainer::Ts => {
