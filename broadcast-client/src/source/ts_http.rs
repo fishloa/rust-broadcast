@@ -255,7 +255,7 @@ impl TsHttpSource {
             return;
         };
         let settled = Instant::from_micros(self.now_us)
-            .saturating_sub(h.settle_from)
+            .saturating_duration_since(h.settle_from)
             .as_micros()
             >= self.hold_limits.settle.as_micros()
             || u128::from(h.span_us.saturating_sub(h.settle_base_span_us))
@@ -264,7 +264,7 @@ impl TsHttpSource {
             h.bytes,
             h.quiet_bytes,
             h.span_us,
-            Instant::from_micros(self.now_us).saturating_sub(h.started),
+            Instant::from_micros(self.now_us).saturating_duration_since(h.started),
         ) || self
             .declared
             .as_ref()

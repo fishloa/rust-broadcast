@@ -384,7 +384,7 @@ fn play(port: u16, shape: &Shape) -> Observed {
         }
         drain(&mut session, &mut observed);
         let sleep = wake
-            .map(|t| t.saturating_sub(ts(mono())))
+            .map(|t| t.saturating_duration_since(ts(mono())))
             .unwrap_or(IDLE_SLEEP)
             .min(IDLE_SLEEP);
         thread::sleep(sleep);

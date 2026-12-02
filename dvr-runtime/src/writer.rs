@@ -697,7 +697,7 @@ impl ArchiveWriter {
         let Some(limit) = self.config.period_duration else {
             return Ok(Step::Idle);
         };
-        if now.saturating_sub(open.opened_at) >= limit {
+        if now.saturating_duration_since(open.opened_at) >= limit {
             return self.close_plan(Some(RollReason::Duration), None);
         }
         Ok(Step::Idle)

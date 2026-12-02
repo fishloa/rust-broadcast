@@ -541,7 +541,9 @@ impl Stage for TsIngestSession {
             self.demux.feed(input)?;
             self.drain_demux();
             let first = *self.first_fed_at.get_or_insert(now);
-            if !self.silent_heads_released && now.saturating_sub(first) >= self.silent_pid_settle {
+            if !self.silent_heads_released
+                && now.saturating_duration_since(first) >= self.silent_pid_settle
+            {
                 self.silent_heads_released = true;
                 self.demux.release_silent_heads()?;
                 self.drain_demux();

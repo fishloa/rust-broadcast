@@ -8,6 +8,16 @@
 
 ### Breaking
 
+- `stage::Instant` stores nanoseconds (it stored microseconds): `from_nanos`
+  and `as_nanos` are exact (`from_nanos` no longer rounds up to a
+  microsecond), `as_micros`/`as_millis` floor, `from_micros`/`from_millis`
+  are exact up to saturation, and `Instant` plus or minus a `Duration` is
+  exact. The method names follow `std::time::Instant`: the former
+  `saturating_sub(Instant) -> Duration` is `saturating_duration_since`, and
+  `saturating_sub` now takes a `Duration`. Added `after_epoch`,
+  `since_epoch`, `checked_sub`, `checked_duration_since`; every method is
+  `const fn` except `from_instant`. A host that keeps a microsecond clock
+  rounds a deadline up to the whole microsecond.
 - 1.0 review, removals: `timescale::MediaTime` (no user), the free
   `timescale::to_micros`/`from_micros` (use `rescale` with
   `Timescale::MICROS`), `Timescale::as_u64` (use `u64::from`), `From<Timescale>`

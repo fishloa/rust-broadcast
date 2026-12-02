@@ -369,7 +369,7 @@ impl Feeder {
         let now = Instant::from_micros(now_us);
         let waited = self
             .first_media_us
-            .map(|f| now.saturating_sub(Instant::from_micros(f)));
+            .map(|f| now.saturating_duration_since(Instant::from_micros(f)));
         let want = self.expecting && !self.started && waited.is_some_and(|w| w < effective);
         if want && !self.holding {
             self.pending_events
@@ -593,7 +593,7 @@ impl Feeder {
         let expired: Vec<TrackId> = self
             .held
             .iter()
-            .filter(|(_, at)| now.saturating_sub(Instant::from_micros(**at)) >= wait)
+            .filter(|(_, at)| now.saturating_duration_since(Instant::from_micros(**at)) >= wait)
             .map(|(t, _)| *t)
             .collect();
         for t in expired {

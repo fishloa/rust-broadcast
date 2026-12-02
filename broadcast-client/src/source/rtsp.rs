@@ -498,7 +498,7 @@ impl RtspSource {
     }
 
     fn backoff_after_played(&mut self, now: Instant) {
-        let lasted = now.saturating_sub(self.connected_at);
+        let lasted = now.saturating_duration_since(self.connected_at);
         let floor = self.cfg.min_reconnect_interval.saturating_sub(lasted);
         self.attempt = 0;
         // The connection played, so the retry series restarts from its floor
@@ -1074,7 +1074,7 @@ impl RtspSource {
         }
         if !produced
             && !self.starved_data_fired
-            && now.saturating_sub(self.last_sample_at) >= self.cfg.stall_notice
+            && now.saturating_duration_since(self.last_sample_at) >= self.cfg.stall_notice
         {
             self.events.push_back(Event::Starved(StarveKind::Data));
             self.starved_data_fired = true;
@@ -1243,7 +1243,7 @@ impl RtspSource {
                 if self.check_stall(now) {
                     return;
                 }
-            } else if now.saturating_sub(self.connected_at) >= self.cfg.start_timeout {
+            } else if now.saturating_duration_since(self.connected_at) >= self.cfg.start_timeout {
                 self.fail_connection(now);
                 return;
             }
@@ -1252,7 +1252,7 @@ impl RtspSource {
     }
 
     fn check_stall(&mut self, now: Instant) -> bool {
-        let idle = now.saturating_sub(self.last_byte_at);
+        let idle = now.saturating_duration_since(self.last_byte_at);
         if idle < self.cfg.stall_notice {
             return false;
         }
@@ -1261,7 +1261,7 @@ impl RtspSource {
             self.starved_nodata_fired = true;
         }
         for at in self.notices.due(now, self.cfg.max_stall_notices_per_poll) {
-            self.push_stalled(at.saturating_sub(self.last_byte_at));
+            self.push_stalled(at.saturating_duration_since(self.last_byte_at));
         }
         self.notices.rearm_ahead(now);
         if idle >= self.cfg.stall_reconnect {

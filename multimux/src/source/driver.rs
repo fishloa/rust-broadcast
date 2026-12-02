@@ -190,7 +190,7 @@ where
         }
         let keepalive_wait = driver.next_deadline().map(|d| {
             let now = ts(start, Instant::now());
-            Duration::from_nanos(d.as_nanos().saturating_sub(now.as_nanos()))
+            d.saturating_duration_since(now)
         });
         let remaining = timeouts.read_idle.saturating_sub(last_rx.elapsed());
         let window = keepalive_wait.map_or(remaining, |w| w.min(remaining));

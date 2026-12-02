@@ -126,7 +126,7 @@ impl Ingest {
     pub(crate) fn poll(&mut self, now_us: u64) -> Released {
         let mut out = Vec::new();
         while let Some((ext, oldest)) = self.buffer.first_held() {
-            let waited = Instant::from_micros(now_us).saturating_sub(oldest.arrived);
+            let waited = Instant::from_micros(now_us).saturating_duration_since(oldest.arrived);
             if waited < self.wait {
                 break;
             }

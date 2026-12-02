@@ -602,9 +602,11 @@ fn lead_us(end: Option<&u64>, pos: u64) -> i64 {
 fn drain(s: &mut Session, now: u64, wake: &mut Option<u64>) {
     while let Some(a) = s.poll(ts(now)) {
         if let Action::WakeAt(t) = a
-            && t.as_micros() > now
+            && t.as_nanos().div_ceil(1_000) > now
         {
-            *wake = Some(wake.map_or(t.as_micros(), |w| w.min(t.as_micros())));
+            *wake = Some(wake.map_or(t.as_nanos().div_ceil(1_000), |w| {
+                w.min(t.as_nanos().div_ceil(1_000))
+            }));
         }
     }
 }

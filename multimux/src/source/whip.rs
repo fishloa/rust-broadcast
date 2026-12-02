@@ -2313,7 +2313,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
             {
                 max_lateness = max_lateness.max(
                     stage::Instant::from_instant(clock_start, clock_instant())
-                        .saturating_sub(media.stamp_of(d)),
+                        .saturating_duration_since(media.stamp_of(d)),
                 );
             }
             tokio::time::advance(TICK).await;

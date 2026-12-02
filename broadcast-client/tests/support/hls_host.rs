@@ -200,8 +200,8 @@ impl Host {
                     self.inflight.retain(|s| s.conn != conn);
                     self.hung.retain(|s| s.conn != conn);
                 }
-                Action::WakeAt(t) if t.as_micros() > self.now => {
-                    self.wakes.insert(t.as_micros());
+                Action::WakeAt(t) if t.as_nanos().div_ceil(1_000) > self.now => {
+                    self.wakes.insert(t.as_nanos().div_ceil(1_000));
                 }
                 _ => {}
             }

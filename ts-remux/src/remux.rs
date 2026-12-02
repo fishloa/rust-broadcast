@@ -525,7 +525,7 @@ impl Core {
                 let headroom =
                     pcr_ticks_from_duration(self.cfg.limits.max_displacement / HEADROOM_DIVISOR);
                 let since = if self.started {
-                    self.now.saturating_sub(self.base).as_micros()
+                    self.now.saturating_duration_since(self.base).as_micros()
                 } else {
                     0
                 };
@@ -1341,7 +1341,7 @@ impl Core {
         let required_ready = inputs.values().filter(|i| i.cfg.required).all(anchored);
         let waited = match (self.cfg.pacing, self.first_feed) {
             (Pacing::Live, Some(first)) => {
-                self.now.saturating_sub(first) >= self.cfg.limits.startup_wait
+                self.now.saturating_duration_since(first) >= self.cfg.limits.startup_wait
             }
             _ => false,
         };
@@ -1368,7 +1368,7 @@ impl Core {
         match self.cfg.pacing {
             Pacing::Live => {
                 let due = self.clock.slot_start(self.next_slot) / PCR_TICKS_PER_MICRO;
-                self.now.saturating_sub(self.base).as_micros() >= u128::from(due)
+                self.now.saturating_duration_since(self.base).as_micros() >= u128::from(due)
             }
             Pacing::Free => {
                 let next = self.clock.slot_start(self.next_slot);

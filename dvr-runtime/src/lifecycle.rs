@@ -213,7 +213,9 @@ impl RecorderSlot {
         let verdict = match result {
             Ok(()) => Verdict::Continue,
             Err(FsError::Locked { path }) => {
-                let retry_in = self.retry_at().map(|retry_at| retry_at.saturating_sub(now));
+                let retry_in = self
+                    .retry_at()
+                    .map(|retry_at| retry_at.saturating_duration_since(now));
                 events.push(LifecycleEvent::ArchiveLocked {
                     lock: path,
                     retry_in,

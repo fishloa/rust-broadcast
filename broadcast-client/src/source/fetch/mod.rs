@@ -13,16 +13,40 @@ pub(crate) mod window;
 use core::time::Duration;
 
 use broadcast_core::stage::Instant;
+use broadcast_core::units::NANOS_PER_MICRO;
 
 /// `now + span` as the deadline a timer arms, or `None` when that instant does not fit
 /// in the clock — a deadline that can never be reached, which is a timer that never
 /// fires (`docs/API-CONVENTIONS.md`, Time). Never `saturating_add` a deadline: one that
 /// saturates to the last instant reads as "due now" on every poll.
+///
+/// The sources keep their timers in whole microseconds, so `span` is rounded up to the
+/// next whole microsecond: a timer stored that way never fires before `now + span`.
 pub(crate) fn deadline(now: Instant, span: Duration) -> Option<Instant> {
-    now.checked_add(span)
+    let micros = span.as_nanos().div_ceil(u128::from(NANOS_PER_MICRO));
+    now.checked_add(Duration::from_micros(u64::try_from(micros).ok()?))
 }
 
 /// A span in whole microseconds, saturating instead of wrapping.
 pub(crate) fn duration_us(wait: Duration) -> u64 {
     u64::try_from(wait.as_micros()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deadline_lands_on_the_first_whole_microsecond_after_the_span() {
+        let now = Instant::from_micros(7);
+        assert_eq!(
+            deadline(now, Duration::from_nanos(3_333_333_333)),
+            Some(Instant::from_micros(3_333_341))
+        );
+        assert_eq!(
+            deadline(now, Duration::from_micros(5)),
+            Some(Instant::from_micros(12))
+        );
+        assert_eq!(deadline(now, Duration::MAX), None);
+    }
 }

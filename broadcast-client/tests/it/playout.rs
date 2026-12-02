@@ -99,8 +99,8 @@ impl Drv {
             match a {
                 Action::HttpRequest { conn, url, .. } => self.pending.push((conn, url.to_string())),
                 Action::Close { conn } => self.pending.retain(|p| p.0 != conn),
-                Action::WakeAt(t) if t.as_micros() > self.now => {
-                    self.wakes.insert(t.as_micros());
+                Action::WakeAt(t) if t.as_nanos().div_ceil(1_000) > self.now => {
+                    self.wakes.insert(t.as_nanos().div_ceil(1_000));
                 }
                 _ => {}
             }

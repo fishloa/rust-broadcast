@@ -52,10 +52,11 @@
 //! # `Instant`, not `std::time::Instant`
 //!
 //! `broadcast-core` is `#![no_std]`, and `std::time::Instant` cannot exist in
-//! a build without the `std` feature. [`Instant`] is a plain
-//! `u64` microsecond count from an epoch the *driver* chooses (not the stage).
-//! A driver that does have `std` can derive one from a pair of `Instant`s via
-//! [`Instant::from_instant`].
+//! a build without the `std` feature. [`Instant`] is a plain `u64` nanosecond
+//! count from an epoch the *driver* chooses (not the stage), which is the
+//! resolution of [`Duration`], so `Instant` plus or minus a `Duration` is
+//! exact. A driver that does have `std` derives one from a pair of
+//! `std::time::Instant`s via [`Instant::from_instant`].
 //!
 //! Arithmetic on a *reading* saturates instead of panicking, since a stage
 //! must never crash on a clock that runs backwards or wraps. A *deadline* is
@@ -66,124 +67,161 @@
 
 use core::time::Duration;
 
-use crate::units::{MICROS_PER_MILLI, NANOS_PER_MICRO};
+use crate::units::{NANOS_PER_MICRO, NANOS_PER_MILLI, NANOS_PER_SEC};
 
-/// Monotonic microseconds from an arbitrary epoch chosen by the driver.
+/// `duration` in whole nanoseconds, saturating past 584 years.
+const fn saturating_nanos(duration: Duration) -> u64 {
+    duration
+        .as_secs()
+        .saturating_mul(NANOS_PER_SEC)
+        .saturating_add(duration.subsec_nanos() as u64)
+}
+
+/// `duration` in whole nanoseconds, or `None` past 584 years.
+const fn duration_nanos(duration: Duration) -> Option<u64> {
+    match duration.as_secs().checked_mul(NANOS_PER_SEC) {
+        Some(secs) => secs.checked_add(duration.subsec_nanos() as u64),
+        None => None,
+    }
+}
+
+/// Monotonic nanoseconds from an epoch the driver chooses.
 ///
-/// Microseconds, not nanoseconds: this is a host's monotonic "now" and the
-/// wall clock read beside it, never a media clock (those are
-/// `broadcast_common::clock33`'s 90 kHz / 27 MHz values), and a microsecond resolves
-/// every use here — a deadline, a reconnect instant, an inactivity timeout.
+/// This is a host's monotonic "now" and the deadlines computed from it, never
+/// a wall clock and never a media clock (those are `broadcast_common::clock33`'s
+/// 90 kHz / 27 MHz values and [`Timescale`](crate::timescale::Timescale) ticks).
 /// The epoch (what `0` means) is entirely up to whatever is driving the
-/// [`Stage`] — stages must treat `Instant` as an opaque, monotonically
-/// non-decreasing counter and never assume it relates to wall-clock time.
+/// [`Stage`]: stages treat `Instant` as an opaque, monotonically non-decreasing
+/// counter and never assume it relates to wall-clock time. A `u64` of
+/// nanoseconds runs for 584 years from that epoch.
 ///
-/// The microsecond count is private: one spelling of one thing
-/// ([`from_micros`](Self::from_micros), [`from_nanos`](Self::from_nanos),
-/// [`from_millis`](Self::from_millis), each rounding toward the later instant),
-/// so a raw count cannot slip in beside them with different rounding.
+/// The count is private and every constructor and accessor names its unit.
+/// Rounding rule: a conversion *to* a coarser unit ([`as_micros`](Self::as_micros),
+/// [`as_millis`](Self::as_millis)) floors; a conversion *from* a coarser unit
+/// ([`from_micros`](Self::from_micros), [`from_millis`](Self::from_millis),
+/// [`after_epoch`](Self::after_epoch)) is exact up to saturation at the end of
+/// the clock.
 ///
-/// Arithmetic on a reading saturates rather than panicking: a [`Stage`] must
-/// not crash because a driver's clock underflowed or overflowed. A deadline is
-/// [`checked_add`](Self::checked_add) instead, which reports "never fires".
+/// There are no `Add`/`Sub` operators: they would have to panic or wrap. A
+/// deadline is [`checked_add`](Self::checked_add) (`None`: never fires); the
+/// `saturating_*` methods clamp a reading to the clock's range.
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash, Default)]
 pub struct Instant(u64);
 
 impl Instant {
-    /// The zero timestamp — whatever epoch the driver has chosen.
+    /// The driver's epoch.
     pub const ZERO: Instant = Instant(0);
 
-    /// Construct from a raw nanosecond count: the whole microsecond the
-    /// reading falls in, rounded **up**, so the result never precedes the
-    /// instant it names (the same rounding
-    /// [`from_instant`](Self::from_instant) uses).
+    /// `nanos` nanoseconds after the epoch, exactly.
     pub const fn from_nanos(nanos: u64) -> Self {
-        Instant(nanos.div_ceil(NANOS_PER_MICRO))
+        Instant(nanos)
     }
 
-    /// Construct from a whole-microsecond count.
+    /// `micros` microseconds after the epoch, saturating at the end of the
+    /// clock.
     pub const fn from_micros(micros: u64) -> Self {
-        Instant(micros)
+        Instant(micros.saturating_mul(NANOS_PER_MICRO))
     }
 
-    /// The raw nanosecond count, from the whole microseconds this holds.
-    ///
-    /// Saturates at `u64::MAX` for a reading past 584 942 years; no host
-    /// clock gets there.
-    pub const fn as_nanos(self) -> u64 {
-        if self.0 > u64::MAX / NANOS_PER_MICRO {
-            u64::MAX
-        } else {
-            self.0 * NANOS_PER_MICRO
-        }
-    }
-
-    /// Construct from a whole-millisecond count, saturating at `u64::MAX`
-    /// microseconds.
+    /// `millis` milliseconds after the epoch, saturating at the end of the
+    /// clock.
     pub const fn from_millis(millis: u64) -> Self {
-        Instant(millis.saturating_mul(MICROS_PER_MILLI))
+        Instant(millis.saturating_mul(NANOS_PER_MILLI))
     }
 
-    /// The raw microsecond count since the driver's chosen epoch.
-    pub const fn as_micros(self) -> u64 {
+    /// `elapsed` after the epoch, exact to the nanosecond, saturating at the
+    /// end of the clock.
+    pub const fn after_epoch(elapsed: Duration) -> Self {
+        Instant(saturating_nanos(elapsed))
+    }
+
+    /// Nanoseconds since the epoch, exactly.
+    pub const fn as_nanos(self) -> u64 {
         self.0
     }
 
-    /// The raw microsecond count in whole milliseconds, rounded down.
+    /// Whole microseconds since the epoch (floor).
+    pub const fn as_micros(self) -> u64 {
+        self.0 / NANOS_PER_MICRO
+    }
+
+    /// Whole milliseconds since the epoch (floor).
     pub const fn as_millis(self) -> u64 {
-        self.0 / MICROS_PER_MILLI
+        self.0 / NANOS_PER_MILLI
     }
 
-    /// `self - other`, saturating at zero instead of underflowing.
-    pub const fn saturating_sub(self, other: Instant) -> Duration {
-        Duration::from_micros(self.0.saturating_sub(other.0))
+    /// The time since the epoch, exactly.
+    pub const fn since_epoch(self) -> Duration {
+        Duration::from_nanos(self.0)
     }
 
-    /// `self + span`, rounded up to the whole microsecond the span ends in (a
-    /// 100 ms timeout added to microsecond `t` is the deadline at which
-    /// `now - t >= 100 ms` first holds), or `None` when that instant does not
-    /// fit in the clock.
+    /// `self + span`, or `None` when that instant does not fit the clock.
     ///
     /// This is how a deadline is computed: an instant that does not fit can
     /// never be reached, which is a timer that never fires, not one that fires
     /// at the largest value the type can hold (see the time rule in
-    /// `docs/API-CONVENTIONS.md`). Use [`saturating_add`](Self::saturating_add)
-    /// only to clamp an instant to the end of the clock, never to make a
-    /// deadline.
-    pub fn checked_add(self, span: Duration) -> Option<Self> {
-        let micros = u64::try_from(span.as_nanos().div_ceil(u128::from(NANOS_PER_MICRO))).ok()?;
-        self.0.checked_add(micros).map(Instant)
+    /// `docs/API-CONVENTIONS.md`).
+    pub const fn checked_add(self, span: Duration) -> Option<Self> {
+        match duration_nanos(span) {
+            Some(nanos) => match self.0.checked_add(nanos) {
+                Some(sum) => Some(Instant(sum)),
+                None => None,
+            },
+            None => None,
+        }
     }
 
-    /// `self + duration`, rounded up to the whole microsecond the span ends
-    /// in, saturating at `u64::MAX`.
+    /// `self - span`, or `None` when that instant precedes the epoch (a
+    /// look-back window that reaches before the clock started).
+    pub const fn checked_sub(self, span: Duration) -> Option<Self> {
+        match duration_nanos(span) {
+            Some(nanos) => match self.0.checked_sub(nanos) {
+                Some(difference) => Some(Instant(difference)),
+                None => None,
+            },
+            None => None,
+        }
+    }
+
+    /// `self + span`, saturating at the end of the clock.
     ///
     /// Not for deadlines: a saturated deadline reads as "due now" forever. Use
-    /// [`checked_add`](Self::checked_add) for those. This stays for clamping a
-    /// clock reading to the end of the value range.
-    pub fn saturating_add(self, duration: Duration) -> Self {
-        let micros = u64::try_from(duration.as_nanos().div_ceil(u128::from(NANOS_PER_MICRO)))
-            .unwrap_or(u64::MAX);
-        Instant(self.0.saturating_add(micros))
+    /// [`checked_add`](Self::checked_add) for those. This clamps a reading to
+    /// the end of the value range.
+    pub const fn saturating_add(self, span: Duration) -> Self {
+        Instant(self.0.saturating_add(saturating_nanos(span)))
+    }
+
+    /// `self - span`, saturating at the epoch.
+    pub const fn saturating_sub(self, span: Duration) -> Self {
+        Instant(self.0.saturating_sub(saturating_nanos(span)))
+    }
+
+    /// The time from `earlier` to `self`, or `None` when `earlier` is later.
+    pub const fn checked_duration_since(self, earlier: Instant) -> Option<Duration> {
+        match self.0.checked_sub(earlier.0) {
+            Some(nanos) => Some(Duration::from_nanos(nanos)),
+            None => None,
+        }
+    }
+
+    /// The time from `earlier` to `self`, zero when `earlier` is later.
+    pub const fn saturating_duration_since(self, earlier: Instant) -> Duration {
+        Duration::from_nanos(self.0.saturating_sub(earlier.0))
     }
 }
 
 #[cfg(feature = "std")]
 impl Instant {
-    /// Derive an [`Instant`] from a `std::time::Instant` pair: `now - base`,
-    /// expressed as microseconds since `base`, rounded up so two different
-    /// instants never collapse onto the same reading.
+    /// `now - base` as an [`Instant`] on the epoch `base`, exact to the
+    /// nanosecond, saturating at zero when `now` precedes `base` and at the
+    /// end of the clock.
     ///
     /// `base` is whatever fixed instant the driver picked as its epoch (e.g.
-    /// "when this stage was constructed"); every subsequent call converts an
-    /// `std::time::Instant` to an [`Instant`] on the same epoch. This is a `std`-only
-    /// convenience so `std` callers are not forced to hand-roll the
-    /// subtraction; `no_std` drivers construct an `Instant` directly.
+    /// "when this stage was constructed"). This is a `std`-only convenience;
+    /// `no_std` drivers construct an `Instant` directly.
     pub fn from_instant(base: std::time::Instant, now: std::time::Instant) -> Self {
-        let elapsed = now.saturating_duration_since(base);
-        let micros = u64::try_from(elapsed.as_nanos().div_ceil(u128::from(NANOS_PER_MICRO)))
-            .unwrap_or(u64::MAX);
-        Instant(micros)
+        Self::after_epoch(now.saturating_duration_since(base))
     }
 }
 
@@ -394,66 +432,117 @@ pub trait Stage {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_clock_conversions_round_up_at_the_microsecond() {
-        // `from_nanos` rounds up: the reading lands on the first microsecond at or after it, so a
-        // converted instant is never earlier than the one it names (the property a wake depends
-        // on: a wake computed from a deadline can never fire before it).
-        assert_eq!(Instant::from_nanos(1_999), Instant::from_micros(2));
-        assert_eq!(Instant::from_nanos(1_999_999), Instant::from_micros(2_000));
-        assert_eq!(Instant::from_nanos(1), Instant::from_micros(1));
-        assert_eq!(Instant::from_nanos(1_000), Instant::from_micros(1));
+    fn the_clock_holds_nanoseconds_exactly() {
+        assert_ne!(Instant::from_nanos(1), Instant::from_nanos(2));
+        assert_eq!(Instant::from_nanos(1_999).as_nanos(), 1_999);
+        assert_eq!(Instant::from_nanos(u64::MAX).as_nanos(), u64::MAX);
+        assert_eq!(Instant::from_nanos(1_999).as_micros(), 1);
+        assert_eq!(Instant::from_nanos(1_999_999).as_millis(), 1);
         assert_eq!(
-            Instant::from_nanos(u64::MAX),
-            Instant::from_micros(u64::MAX / NANOS_PER_MICRO + 1)
-        );
-        // `saturating_add` rounds the span up: the deadline is the first microsecond at which
-        // the whole span has passed, so `now - start >= span` holds there.
-        assert_eq!(
-            Instant::from_micros(10).saturating_add(Duration::from_nanos(1)),
-            Instant::from_micros(11)
+            Instant::from_nanos(1_500).since_epoch(),
+            Duration::from_nanos(1_500)
         );
         assert_eq!(
-            Instant::from_micros(10).saturating_add(Duration::from_micros(100)),
-            Instant::from_micros(110)
+            Instant::after_epoch(Duration::from_nanos(1_500)),
+            Instant::from_nanos(1_500)
         );
         assert_eq!(
-            Instant::from_micros(10).saturating_sub(Instant::from_micros(4)),
-            Duration::from_micros(6)
-        );
-        // A deadline that fits; and one that does not, which is "never", not "the last instant".
-        assert_eq!(
-            Instant::from_micros(10).checked_add(Duration::from_micros(5)),
-            Some(Instant::from_micros(15))
-        );
-        assert_eq!(
-            Instant::from_micros(10).checked_add(Duration::from_nanos(1)),
-            Some(Instant::from_micros(11))
-        );
-        assert_eq!(
-            Instant::from_micros(u64::MAX).checked_add(Duration::from_micros(1)),
-            None
-        );
-        assert_eq!(
-            Instant::from_micros(u64::MAX - 1).checked_add(Duration::from_secs(30)),
-            None
+            Instant::after_epoch(Duration::from_secs(u64::MAX)),
+            Instant::from_nanos(u64::MAX)
         );
     }
 
     #[test]
-    fn the_clock_conversions_round_trip_whole_units() {
+    fn coarser_units_convert_exactly_and_saturate() {
         assert_eq!(Instant::from_micros(1_500).as_micros(), 1_500);
+        assert_eq!(Instant::from_micros(1_500).as_nanos(), 1_500_000);
         assert_eq!(Instant::from_millis(1_500).as_millis(), 1_500);
-        assert_eq!(
-            Instant::from_millis(1_500).as_nanos(),
-            1_500 * NANOS_PER_MICRO * 1_000
-        );
-        // A reading rounds up to the whole microsecond it falls in (never before its
-        // instant), and then down to the coarser milliseconds.
-        assert_eq!(Instant::from_nanos(1_999).as_micros(), 2);
-        assert_eq!(Instant::from_nanos(1_999_999).as_millis(), 2);
-        // A count that would leave `u64` nanoseconds saturates instead of wrapping.
+        assert_eq!(Instant::from_millis(1_500).as_nanos(), 1_500_000_000);
         assert_eq!(Instant::from_millis(u64::MAX).as_nanos(), u64::MAX);
         assert_eq!(Instant::from_micros(u64::MAX).as_nanos(), u64::MAX);
+    }
+
+    /// One tick of the 90 kHz and 27 MHz media clocks is a whole number of
+    /// nanoseconds only over its period (9 ticks = 100 us, 27 ticks = 1 us),
+    /// so the test walks each clock tick by tick: every tick is a distinct
+    /// instant (none collapses onto a coarser unit), each lands on exactly
+    /// the floored nanosecond of its tick, and the period lands exactly.
+    #[test]
+    fn media_clock_ticks_are_exact_instants() {
+        use crate::timescale::{Rounding, Timescale, to_duration};
+        const PTS_TICKS_PER_PERIOD: u64 = 9;
+        const PCR_TICKS_PER_PERIOD: u64 = 27;
+        for (rate, ticks_per_period, period_nanos) in [
+            (90_000, PTS_TICKS_PER_PERIOD, 100_000),
+            (27_000_000, PCR_TICKS_PER_PERIOD, 1_000),
+        ] {
+            let timescale = Timescale::try_new(rate).expect("a non-zero rate");
+            let mut previous = None;
+            for tick in 0..=ticks_per_period {
+                let at = Instant::after_epoch(to_duration(tick, timescale, Rounding::Floor));
+                assert_eq!(
+                    u128::from(at.as_nanos()),
+                    u128::from(tick) * u128::from(NANOS_PER_SEC) / u128::from(rate)
+                );
+                assert!(previous < Some(at), "tick {tick} at {rate} Hz collapsed");
+                previous = Some(at);
+            }
+            let period =
+                Instant::after_epoch(to_duration(ticks_per_period, timescale, Rounding::Floor));
+            assert_eq!(period.as_nanos(), period_nanos);
+            let start = Instant::from_millis(7);
+            let later = start
+                .checked_add(period.since_epoch())
+                .expect("fits the clock");
+            assert_eq!(
+                later.checked_duration_since(start),
+                Some(Duration::from_nanos(period_nanos))
+            );
+        }
+    }
+
+    #[test]
+    fn deadlines_are_checked_and_readings_saturate() {
+        assert_eq!(
+            Instant::from_micros(10).checked_add(Duration::from_nanos(1)),
+            Some(Instant::from_nanos(10_001))
+        );
+        assert_eq!(
+            Instant::from_nanos(u64::MAX).checked_add(Duration::from_nanos(1)),
+            None
+        );
+        assert_eq!(
+            Instant::ZERO.checked_add(Duration::from_secs(u64::MAX)),
+            None
+        );
+        assert_eq!(
+            Instant::from_micros(10).checked_sub(Duration::from_micros(4)),
+            Some(Instant::from_micros(6))
+        );
+        assert_eq!(
+            Instant::from_micros(10).checked_sub(Duration::from_micros(11)),
+            None
+        );
+        assert_eq!(
+            Instant::from_micros(10).saturating_sub(Duration::from_micros(11)),
+            Instant::ZERO
+        );
+        assert_eq!(
+            Instant::from_nanos(u64::MAX).saturating_add(Duration::from_secs(1)),
+            Instant::from_nanos(u64::MAX)
+        );
+        assert_eq!(
+            Instant::from_micros(10).saturating_duration_since(Instant::from_micros(4)),
+            Duration::from_micros(6)
+        );
+        assert_eq!(
+            Instant::from_micros(4).saturating_duration_since(Instant::from_micros(10)),
+            Duration::ZERO
+        );
+        assert_eq!(
+            Instant::from_micros(4).checked_duration_since(Instant::from_micros(10)),
+            None
+        );
     }
 
     #[test]
@@ -617,53 +706,6 @@ mod tests {
     }
 
     #[test]
-    fn timestamp_arithmetic_saturates_instead_of_panicking() {
-        let zero = Instant::ZERO;
-        let small = Instant::from_micros(5);
-        let big = Instant::from_micros(u64::MAX);
-
-        // Subtracting a larger timestamp from a smaller one saturates to 0,
-        // never underflows/panics.
-        assert_eq!(
-            small.saturating_sub(Instant::from_micros(100)),
-            Duration::from_micros(0)
-        );
-        assert_eq!(
-            Instant::from_micros(100).saturating_sub(small),
-            Duration::from_micros(95)
-        );
-
-        // Adding past u64::MAX saturates rather than wrapping/panicking.
-        assert_eq!(
-            big.saturating_add(Duration::from_nanos(10)),
-            Instant::from_micros(u64::MAX)
-        );
-
-        // Duration-based saturating_add, including a Duration whose
-        // nanoseconds exceed u64::MAX.
-        assert_eq!(
-            zero.saturating_add(Duration::from_nanos(10)),
-            Instant::from_micros(1)
-        );
-        assert_eq!(
-            big.saturating_add(Duration::from_secs(1)),
-            Instant::from_micros(u64::MAX)
-        );
-        let huge = Duration::from_secs(u64::MAX);
-        assert_eq!(zero.saturating_add(huge), Instant::from_micros(u64::MAX));
-    }
-
-    /// One spelling of one thing: a reading is built only by a constructor
-    /// that rounds toward the later instant, and comes back out as the whole
-    /// microsecond it holds.
-    #[test]
-    fn a_reading_is_built_only_by_the_rounding_constructors() {
-        assert_eq!(Instant::from_micros(7).as_micros(), 7);
-        assert_eq!(Instant::from_nanos(1_999).as_micros(), 2);
-        assert_eq!(Instant::from_millis(7).as_micros(), 7_000);
-    }
-
-    #[test]
     fn timestamp_ordering_and_default() {
         assert!(Instant::from_micros(1) < Instant::from_micros(2));
         assert_eq!(Instant::default(), Instant::ZERO);
@@ -675,7 +717,9 @@ mod tests {
         let base = std::time::Instant::now();
         let later = base + Duration::from_millis(5);
         let ts = Instant::from_instant(base, later);
-        assert_eq!(ts, Instant::from_micros(5_000));
+        assert_eq!(ts, Instant::from_millis(5));
+        let close = base + Duration::from_nanos(1);
+        assert_eq!(Instant::from_instant(base, close), Instant::from_nanos(1));
 
         // A `now` before `base` saturates to zero rather than panicking.
         let earlier = base.checked_sub(Duration::from_millis(1)).unwrap_or(base);

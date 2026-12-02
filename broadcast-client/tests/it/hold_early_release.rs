@@ -163,7 +163,7 @@ fn a_stream_that_keeps_sending_but_never_resolves_is_bounded_by_the_wall_limit()
 fn drive(s: &mut Session, now: u64, wake: &mut Option<u64>, events: &mut Vec<Event>) {
     while let Some(a) = s.poll(ts(now)) {
         if let Action::WakeAt(t) = a {
-            *wake = Some(t.as_micros());
+            *wake = Some(t.as_nanos().div_ceil(1_000));
         }
     }
     while let Some(e) = s.next_event() {
@@ -253,7 +253,7 @@ fn samples_released_by_a_wake_up_reach_the_controller_in_the_same_poll() {
         let mut got_tracks = false;
         while let Some(a) = s.poll(ts(now)) {
             if let Action::WakeAt(t) = a {
-                *wake = Some(t.as_micros());
+                *wake = Some(t.as_nanos().div_ceil(1_000));
             }
         }
         while let Some(e) = s.next_event() {

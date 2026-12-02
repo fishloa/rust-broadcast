@@ -1289,7 +1289,7 @@ async fn run_whep_session_with_silence_timeout(
             Instant::now()
                 + media
                     .stamp_of(at)
-                    .saturating_sub(media.stamp_of(Instant::now()))
+                    .saturating_duration_since(media.stamp_of(Instant::now()))
         });
         let transport_now = media.stamp_of(Instant::now());
         tokio::select! {

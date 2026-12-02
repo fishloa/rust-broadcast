@@ -404,11 +404,11 @@ fn a_never_resync_policy_keeps_a_consistent_anchor_however_old() {
 
 #[test]
 fn a_deadline_past_the_end_of_the_clock_never_fires() {
-    let late = at(u64::MAX - 1);
-    assert_eq!(late.checked_add(Duration::from_micros(2)), None);
+    let late = Instant::from_nanos(u64::MAX - 1);
+    assert_eq!(late.checked_add(Duration::from_nanos(2)), None);
     assert_eq!(
-        late.checked_add(Duration::from_micros(1)),
-        Some(at(u64::MAX))
+        late.checked_add(Duration::from_nanos(1)),
+        Some(Instant::from_nanos(u64::MAX))
     );
 }
 

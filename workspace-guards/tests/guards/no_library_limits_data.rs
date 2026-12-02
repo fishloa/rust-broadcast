@@ -178,7 +178,6 @@ pub const TABLE: &[Crate] = &[
         app_paths: &[],
         allow: &[
             ("src/len.rs", "u64::MAX", SENTINEL),
-            ("src/stage.rs", "u64::MAX", SENTINEL),
             (
                 "src/timescale.rs",
                 "u64::try_from(scaled).unwrap_or(if scaled < 0 { 0 } else { u64::MAX })",

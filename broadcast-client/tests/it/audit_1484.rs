@@ -254,7 +254,7 @@ fn tracked_wakes(session: &mut Session, now: u64, wakes: &mut BTreeSet<u64>) -> 
     let actions = drain(session, now);
     for a in &actions {
         if let Action::WakeAt(t) = a {
-            wakes.insert(t.as_micros());
+            wakes.insert(t.as_nanos().div_ceil(1_000));
         }
     }
     actions

@@ -182,7 +182,7 @@ pub fn replay_with_host(
                     stats: &mut HostStats| {
         while let Some(a) = s.poll(ts(now)) {
             if let Action::WakeAt(t) = a {
-                *wake = Some(t.as_micros());
+                *wake = Some(t.as_nanos().div_ceil(1_000));
             }
         }
         while let Some(event) = s.next_event() {

@@ -265,16 +265,21 @@ stage::Demand::saturated_if | pub const fn saturated_if(full: bool) -> Self
 stage::Demand::want_bytes | pub want_bytes: usize
 stage::Instant | #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash, Default)] pub struct Instant(u64)
 stage::Instant::ZERO | pub const ZERO: Instant = Instant(0)
+stage::Instant::after_epoch | pub const fn after_epoch(elapsed: Duration) -> Self
 stage::Instant::as_micros | pub const fn as_micros(self) -> u64
 stage::Instant::as_millis | pub const fn as_millis(self) -> u64
 stage::Instant::as_nanos | pub const fn as_nanos(self) -> u64
-stage::Instant::checked_add | pub fn checked_add(self, span: Duration) -> Option<Self>
+stage::Instant::checked_add | pub const fn checked_add(self, span: Duration) -> Option<Self>
+stage::Instant::checked_duration_since | pub const fn checked_duration_since(self, earlier: Instant) -> Option<Duration>
+stage::Instant::checked_sub | pub const fn checked_sub(self, span: Duration) -> Option<Self>
 stage::Instant::from_instant | pub fn from_instant(base: std::time::Instant, now: std::time::Instant) -> Self
 stage::Instant::from_micros | pub const fn from_micros(micros: u64) -> Self
 stage::Instant::from_millis | pub const fn from_millis(millis: u64) -> Self
 stage::Instant::from_nanos | pub const fn from_nanos(nanos: u64) -> Self
-stage::Instant::saturating_add | pub fn saturating_add(self, duration: Duration) -> Self
-stage::Instant::saturating_sub | pub const fn saturating_sub(self, other: Instant) -> Duration
+stage::Instant::saturating_add | pub const fn saturating_add(self, span: Duration) -> Self
+stage::Instant::saturating_duration_since | pub const fn saturating_duration_since(self, earlier: Instant) -> Duration
+stage::Instant::saturating_sub | pub const fn saturating_sub(self, span: Duration) -> Self
+stage::Instant::since_epoch | pub const fn since_epoch(self) -> Duration
 stage::Stage | pub trait Stage
 stage::Stage::Error | type Error
 stage::Stage::In | type In<'a>

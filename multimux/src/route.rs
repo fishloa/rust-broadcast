@@ -830,8 +830,7 @@ impl ProgramServing {
 
     fn dvr_now(&self) -> stage::Instant {
         use crate::clock::HostClock;
-        let elapsed = std::time::Duration::from_micros(self.dvr_clock.mono_us());
-        stage::Instant::from_nanos(u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX))
+        stage::Instant::from_micros(self.dvr_clock.mono_us())
     }
 
     /// Hold this program's recorder slot as an archive poll does.

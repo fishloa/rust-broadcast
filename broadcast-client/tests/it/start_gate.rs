@@ -239,7 +239,7 @@ pub fn run_until(bytes: &[u8], cfg: Config, declare: Declare, stop: Stop) -> Out
                     out: &mut Outcome| {
         while let Some(a) = s.poll(ts(now)) {
             if let Action::WakeAt(t) = a {
-                *wake = Some(t.as_micros());
+                *wake = Some(t.as_nanos().div_ceil(1_000));
             }
         }
         while let Some(e) = s.next_event() {
