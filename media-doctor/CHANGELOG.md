@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 
 - `payload::{PayloadRegistry, PayloadValue}` (re-exports of `transmux::payload`) are deleted: import them from `transmux`.
 - `metrics_server::serve` takes its shutdown as a future (`impl Future<Output = ()> + Send + 'static`) instead of a `tokio_util::sync::CancellationToken`, and the exposition type is `bytes::Bytes` rather than hyper's re-export, so no pre-1.0 type is in its signature.

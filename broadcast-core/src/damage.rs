@@ -21,6 +21,12 @@
 //! - [`DamagePolicy::admit`] — the one helper a reader calls on a report: it
 //!   hands the report back to publish, or the typed error to stop with.
 //!
+//! A [`Damage`] is content the reader left out or altered and continued past;
+//! an `Err` is a failure after which the reader cannot continue, or a caller
+//! limit reached (a [`LimitExceeded`](crate::error::LimitExceeded) is always
+//! an error, never a report). Strict mode is [`DamagePolicy::fail_on`], which
+//! turns the report into a [`DamageError`] carrying the same report.
+//!
 //! A reader's existing output channel gains one variant carrying a [`Damage`]
 //! (`DemuxEvent::Damage`, `SessionEvent::Damage`, `Event::Damage`); it is
 //! never a callback stored in the reader, so a reader stays sans-IO.

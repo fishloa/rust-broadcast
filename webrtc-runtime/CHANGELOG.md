@@ -6,6 +6,8 @@ All notable changes to this crate will be documented in this file.
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- The transport hands back the exact deadline it scheduled (a sub-microsecond part was dropped, so the deadline loop could spin on one instant).
 - No `sdp-types` or `headers` type is in the public API: `ParsedOffer::media` and `sdp::AnswerTransport::offer` are a `broadcast_common::sdp::SdpMedia`, `sdp::offer_codec_attributes` and `sdp::offer_mid` take one, `AnswerTransport::media` is crate-private, and `HttpRequest::content_type` and `HttpRequest::if_match` return the header's text (`Option<String>`).
 
 - Runtime modules are imported from `broadcast_net` (was `broadcast_common`), a dependency swap only (#4403). The `broadcast-common` dependency is removed.

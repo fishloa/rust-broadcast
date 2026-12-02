@@ -5,15 +5,15 @@ Binding for every public API in the workspace. New code follows them; a lane tha
 ## Time
 
 - Wall-clock instant: `jiff::Timestamp`. No chrono.
-- Monotonic "now" in sans-IO engines: `broadcast_core::stage::Instant`, passed by the caller; engines never read a clock.
+- Monotonic "now" in sans-IO engines: `broadcast_core::stage::Instant` (nanoseconds; every constructor and accessor names its unit), passed by the caller; engines never read a clock. An engine that keeps its own microsecond clock rounds a deadline up to the whole microsecond, so a timer never fires before it.
 - Spans and timeouts: `std::time::Duration`; all timeouts through `broadcast_net::timeouts::Timeouts`. No `*_ms`/`*_us` integers in public signatures or config.
 - Deadlines are `Instant::checked_add(Duration)`; `None` means the timer never fires; never `saturating_add` a deadline (`saturating_*` only clamps a "now" reading).
 - Media time: a timestamp travels with its timescale; zero timescale is an error. 33-bit PTS/DTS and 27 MHz PCR arithmetic only via `broadcast_common::clock33`; any other counter wrap (16-bit RTP sequence numbers, 32-bit RTP/FLV timestamps) only via `broadcast_common::modular`.
 
 ## Types
 
-- No raw bytes or bare integers for structured data: `Pid`, track/stream ids, sequence numbers use their types; constructors check ranges and never silently mask.
-- Byte ranges: one `ByteSpan`, never `(u64, u64)`.
+- No raw bytes or bare integers for structured data: `Pid`, track/stream ids, sequence numbers use their types; constructors check ranges and never silently mask. A track is `broadcast_core::ids::TrackId` in every crate.
+- Byte ranges: an absolute range of the input is `broadcast_core::range::ByteRange` (its end is checked); an HTTP byte span is one `ByteSpan`; never `(u64, u64)`.
 - URLs as `url::Url`; HTTP method/headers as `http` types.
 - Units of one quantity are the same across crates.
 
@@ -21,7 +21,9 @@ Binding for every public API in the workspace. New code follows them; a lane tha
 
 - The symmetric `Parse<'a>` / `ParsePrefix<'a>` / `Serialize` contract, the streaming `Stage` contract and its `Instant`, the shared error kinds (and `WireError`, all of them as one enum), the checked field-width helpers, the bit I/O, the wire field I/O, the media `timescale`, the decimal `units`, the typed reserved-bit fields and the CENC scheme identity live in `broadcast_core` (the frozen floor, versioned apart from the DVB lockstep). A wire crate implements them from there; it depends on `broadcast-common` only for the codec, clock, modular-arithmetic and XML pieces, which sit above the contract.
 - Every wire read and write is checked: `broadcast_core::wire::Reader` (a cursor: big-endian, little-endian, signed and 24/48-bit forms), `Writer` (the output cursor) and `field::<N>` (a fixed array at an offset). A short input is a `BufferTooShort` naming the field, a short output an `OutputBufferTooSmall`. No new code calls the panicking `wire::*_at` readers; they are removed crate by crate.
-- A bit-field crate converts a `BitError` through `BitError::into_error(what)` and writes named fields with `BitWriter::write_field`, never through a local mapping.
+- A bit-field crate converts a `BitError` through `BitError::into_error()` (lossless: a read past the end is `BufferTooShort`, a write past the end `OutputBufferTooSmall`) and writes named fields with `BitWriter::write_field` / `BitBuf::write_field`, never through a local mapping.
+- A shared error kind is built with its `const fn new` (the kinds are `#[non_exhaustive]`), matched with `..`, and never carries owned data. A crate error wraps either the leaf kinds (`#[error(transparent)] Kind(#[from] Kind)`, the usual form) or `WireError`, never both, so one failure has one arm.
+- `Stage::on_deadline` returns the stage's error like `feed`; `Demand::At { offset, len }` binds the driver, every other `Demand` is advisory.
 
 ## Construction
 

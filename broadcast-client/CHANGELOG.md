@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- The sources' microsecond timers round a deadline up to the whole microsecond, so a retry never fires before it.
 
 - The re-exports of other crates' types are deleted, so a release of one of them is not a release of this crate: import `Credentials` from `broadcast_auth`, `DashBounds`/`DashClockPolicy`/`DashConfig`/`DashTimings` from `dash_runtime::client::config`, `ClockSource` from `dash_runtime::timing::clock`, `TimelineJumpConfig`/`DisplayInfo`/`Sample`/`TrackId`/`TrackSpec`/`AvSync` from `transmux`, and `BufferHint`/`BufferInput`/`InputLog` from `buffering_runtime` (`Hint`, `input_log::Input`, `input_log::InputLog`).
 - The live TS-over-HTTP hold's 500 ms settle time and the 65 536-key section-gate capacity are the caller's: `SessionTimings::tracks_hold_settle`, `SessionLimits::si_gate_capacity` (and the `Config` fields of the same names; `ConfigField::TracksHoldSettle` rejects zero). Refs #4560.
