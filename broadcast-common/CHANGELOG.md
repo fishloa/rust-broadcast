@@ -32,9 +32,6 @@
 - `modular`: wrap-safe arithmetic on 1..=63-bit counters (`Modulus`: `forward`, `signed` with the half-range rule and a forward tie, `add`, `add_signed`, the ordering predicates, `in_closed_range`, `extend_near`; `Unwrapper`: `new`, `seeded`, `position`, `unwrap`). `clock33`'s 33-bit functions are built on it, with unchanged results for in-range values; `clock33::unwrap_delta` now reduces its raw inputs modulo 2^33 first.
 - `clock33::pcr_ticks_from_duration` and `PCR_TICKS_PER_MICRO`: a `Duration` as 27 MHz ticks (whole microseconds, saturating), the one home of the conversion `broadcast-client` carried twice.
 
-### Changed
-
-
 ## [14.0.0] - 2026-11-22
 ### Breaking
 
