@@ -1,12 +1,8 @@
 //! Every committed DASH MPD parses, and the parse is pinned against values read
 //! out of the real files.
 
-use broadcast_core::timescale::Timescale;
-
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
 use std::path::{Path, PathBuf};
+use test_harness::values::timescale;
 
 use broadcast_dash::{Mpd, PresentationType};
 

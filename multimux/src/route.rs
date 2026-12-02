@@ -3360,10 +3360,8 @@ mod program_registry_tests {
 
     use super::*;
 
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("test capacities are non-zero")
-    }
     use crate::testutil::video_spec;
+    use test_harness::values::nz;
 
     /// A minimal standalone `Trunk`, distinct in identity from any other
     /// call's — every ring capacity is `1` since these tests never publish

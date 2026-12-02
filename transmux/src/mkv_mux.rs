@@ -543,16 +543,13 @@ pub(crate) fn mux_for_test(media: &crate::collect::Collected) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::collect::Collected as Media;
-    use broadcast_core::timescale::Timescale;
+
     use isobmff::opus::OpusSpecificBox;
 
     /// The `Cluster` span the tests give the stage.
     const TEST_CLUSTER_SPAN_MS: u64 = 5_000;
 
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
+    use test_harness::values::timescale;
     /// T15: an `avcC` with more than 31 SPS cannot be encoded (5-bit count);
     /// the Matroska CodecPrivate build must return `Err`, not panic.
     #[test]

@@ -7041,10 +7041,7 @@ pub(crate) mod tests {
     const TEST_PES_CAP: usize = 4 * 1024 * 1024;
     const TEST_PES_CAP_NZ: NonZeroUsize = NonZeroUsize::new(TEST_PES_CAP).unwrap();
 
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
+    use test_harness::values::timescale;
     /// Every section-carried `stream_type` (Table 2-34) classifies as
     /// [`DataCarriage::Sections`]; the historical PES-carried 0x06/0x15 and
     /// any unrecognised `stream_type` classify as [`DataCarriage::Pes`]

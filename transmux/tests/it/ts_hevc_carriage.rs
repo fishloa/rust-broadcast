@@ -29,7 +29,6 @@
 use crate::ts_hls_stage;
 use crate::ts_mux_stage;
 use crate::ts_psi::{first_section, parse_pat, parse_pmt, split_lp};
-use broadcast_core::timescale::Timescale;
 use isobmff::{Ac3SpecificBox, HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
 use std::path::PathBuf;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
@@ -39,10 +38,7 @@ use transmux::{Sample, StreamingTsHlsSegmenter, TrackSpec};
 
 // ── Fixture loading (mirrors tests/it/ts_hevc.rs) ──────────────────────────────
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn fixtures_dir() -> PathBuf {
     test_fixtures::path("ts/hevc")
 }

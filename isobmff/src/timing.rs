@@ -1371,12 +1371,9 @@ impl Serialize for MovieFragmentRandomAccessBox {
 
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use super::*;
     use broadcast_core::Serialize;
+    use test_harness::values::timescale;
 
     // -----------------------------------------------------------------------
     // stts unit tests

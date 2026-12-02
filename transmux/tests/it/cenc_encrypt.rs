@@ -34,7 +34,6 @@
 
 #![cfg(feature = "cenc")]
 
-use broadcast_core::timescale::Timescale;
 use test_harness::collect::CollectedSelectExt;
 use transmux::TrackId;
 
@@ -46,10 +45,7 @@ use test_harness::collect::Collected as Media;
 use test_harness::collect::CollectedTrack as Track;
 use transmux::{CencEncryptStage, CodecConfig, EncryptConfig, IvGen, SubsamplePolicy};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 const KID_A: [u8; 16] = [
     0xa7, 0xe6, 0x1c, 0x37, 0x3e, 0x21, 0x90, 0x33, 0xc2, 0x10, 0x91, 0xfa, 0x60, 0x7b, 0xf3, 0xb8,
 ];

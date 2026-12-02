@@ -2,16 +2,12 @@
 //! `application/vnd.apple.mpegurl` (and `application/dash+xml`) responses get
 //! `Content-Encoding: gzip`; segments/init/parts stay byte-exact.
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
-use broadcast_core::timescale::Timescale;
 use multimux::route::RouteConfig;
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
+use test_harness::values::timescale;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

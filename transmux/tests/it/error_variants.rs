@@ -1,5 +1,4 @@
 use broadcast_core::error::FieldOverflow;
-use broadcast_core::timescale::Timescale;
 use rtmp_runtime::RtmpError;
 use test_harness::collect::Collected as Media;
 use transmux::{Error, FlvError, MkvMuxStage, RtmpFlvError, RtmpMuxStage};
@@ -32,10 +31,7 @@ fn rtmp_flv_error_display_names_the_failure_and_its_numbers() {
 
 #[test]
 fn an_rtmp_chunk_size_beyond_the_u32_field_is_reported_not_wrapped() {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
+    use test_harness::values::timescale;
     let media = Media::new(Vec::new(), timescale(1000));
     let err = crate::mux_bytes::mux_result(
         &mut RtmpMuxStage::with_chunk_size(usize::MAX, test_harness::rtmp_chunk_limits()),

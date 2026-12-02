@@ -11,7 +11,6 @@
 //! unequal, so a bytes/duration swap, a window-only average, or a
 //! peak-substituted-as-average each produce a different number and fail.
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,10 +20,7 @@ use hls_runtime::server::{HlsOrigin, HlsOriginConfig};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, SegmentWriter, Trunk};
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn trunk_with(segment_cap: usize) -> (Arc<Trunk>, SegmentWriter) {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

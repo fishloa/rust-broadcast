@@ -2,11 +2,6 @@
 //! the DASH-IF IOP v4.3 Table 10 worked example.
 
 use crate::common;
-use broadcast_core::timescale::Timescale;
-
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
 
 use broadcast_dash::inherit::InheritError;
 use broadcast_dash::template::{
@@ -26,6 +21,7 @@ use dash_runtime::timing::live_edge::{
 };
 use dash_runtime::timing::period::{PeriodKind, period_timings};
 use std::time::Duration;
+use test_harness::values::timescale;
 use url::Url;
 
 const S: i128 = 1_000_000;

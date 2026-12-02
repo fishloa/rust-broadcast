@@ -8,7 +8,6 @@ const PUMP_BATCH_ITEMS: usize = 512;
 const PUBLISH_QUEUE_MAX_SEGMENTS: usize = 8;
 const PUBLISH_QUEUE_MAX_WAIT_SECS: u64 = 30;
 
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,10 +28,7 @@ use transmux::pipeline::{Sample, TrackSpec};
 
 use crate::support::{cleanup, temp_dir};
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("nonzero")
-}
-
+use test_harness::values::nz;
 fn trunk_config() -> TrunkConfig {
     test_harness::plane::trunk_config()
         .with_timed_capacity(nz(65_536))

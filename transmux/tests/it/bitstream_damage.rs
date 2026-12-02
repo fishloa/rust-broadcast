@@ -11,10 +11,6 @@ use transmux::ts_demux::{DemuxEvent, StreamingTsDemux};
 /// One MPEG-2 TS packet (ISO/IEC 13818-1 §2.4.3.2).
 const TS_PACKET_LEN: usize = 188;
 
-fn fixture(name: &str) -> Vec<u8> {
-    test_fixtures::read(name)
-}
-
 fn ts_events(
     bytes: &[u8],
     policy: Option<DamagePolicy>,
@@ -96,7 +92,7 @@ fn stopped_at(error: transmux::Error, kind: DamageKind, what: &str) {
 
 #[test]
 fn a_rejected_parameter_set_is_reported() {
-    let mut bytes = fixture("ts/h264-aac.ts");
+    let mut bytes = test_fixtures::read("ts/h264-aac.ts");
     // The first SPS NAL (ITU-T H.264 §7.3.2.1.1) sits at byte 602; corrupt its
     // body so the decoder rejects it but the NAL header still claims an SPS.
     bytes[610] = 0xFF;
@@ -114,7 +110,7 @@ fn a_rejected_parameter_set_is_reported() {
 
 #[test]
 fn a_malformed_sei_is_reported() {
-    let mut bytes = fixture("ts/h264-aac.ts");
+    let mut bytes = test_fixtures::read("ts/h264-aac.ts");
     // The capture's only SEI NAL (type 6) sits at byte 638. Its `payloadSize`
     // varint ends at 645; making that byte an escape makes the size claim run
     // past the NAL, which the SEI walk cannot read.
@@ -133,7 +129,7 @@ fn a_malformed_sei_is_reported() {
 
 #[test]
 fn unparsable_hdr_metadata_is_reported() {
-    let mut bytes = fixture("ts/hevc/main.ts");
+    let mut bytes = test_fixtures::read("ts/hevc/main.ts");
     // The prefix SEI NAL at byte 687 carries a user-data message; turn its
     // `payloadType` into the `mastering_display_colour_volume` type (137,
     // ITU-T H.265 D.2.28), whose body is a fixed 24 bytes and cannot parse
@@ -153,7 +149,7 @@ fn unparsable_hdr_metadata_is_reported() {
 
 #[test]
 fn an_access_unit_the_splitter_cannot_delimit_is_reported() {
-    let mut bytes = fixture("ps/h264-ac3.ps");
+    let mut bytes = test_fixtures::read("ps/h264-ac3.ps");
     let middle = bytes.len() / 2;
     for byte in &mut bytes[middle..middle + 8] {
         *byte = 0;
@@ -178,7 +174,7 @@ fn an_access_unit_the_splitter_cannot_delimit_is_reported() {
 
 #[test]
 fn an_audio_frame_header_failure_is_reported() {
-    let mut bytes = fixture("ts/h264-aac.ts");
+    let mut bytes = test_fixtures::read("ts/h264-aac.ts");
     // Break one mid-stream ADTS syncword (ISO/IEC 13818-7 §5.2): the frame it
     // heads is skipped while the splitter resynchronises on the next one.
     bytes[18_257] = 0x00;
@@ -197,7 +193,7 @@ fn an_audio_frame_header_failure_is_reported() {
 #[test]
 fn a_clean_fixture_reports_no_bitstream_skip() {
     for name in ["ts/h264-aac.ts", "ts/hevc/main.ts"] {
-        let events = ts_events(&fixture(name), None).expect("a clean fixture plays");
+        let events = ts_events(&test_fixtures::read(name), None).expect("a clean fixture plays");
         for what in [
             "parameter set",
             "SEI",

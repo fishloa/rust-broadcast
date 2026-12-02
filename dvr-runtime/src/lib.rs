@@ -436,12 +436,6 @@ impl ArchiveConfig {
         }
         Ok(())
     }
-
-    /// The configured container's media file extension.
-    #[must_use]
-    pub fn media_ext(&self) -> &'static str {
-        self.container.ext()
-    }
 }
 
 /// A configuration value the chosen policy cannot accept.

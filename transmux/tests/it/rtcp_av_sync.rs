@@ -16,7 +16,6 @@
 //! changes the recovered alignment rather than being inert.
 #![cfg(feature = "std")]
 
-use broadcast_core::timescale::Timescale;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use rtp_packet::rtcp::SenderReport;
 use transmux::TrackId;
@@ -25,10 +24,7 @@ use transmux::rtp::RtpMediaKind;
 use transmux::rtp_sdp::aac_config_from_asc_hex;
 use transmux::{RtpStreamDepacketiser, RtpStreamTrack};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 const VIDEO_TRACK: u32 = 1;
 const AUDIO_TRACK: u32 = 2;
 

@@ -11,7 +11,6 @@
 //! the crate itself computes, not hardcoded literals.
 #![cfg(feature = "std")]
 
-use broadcast_core::timescale::Timescale;
 use std::path::PathBuf;
 use transmux::TrackId;
 
@@ -28,10 +27,7 @@ use transmux::pipeline::CodecConfig;
 use crate::xml::{Element, parse_xml};
 use broadcast_bitstream::nalu_ext::AvcSpsCodecInfo;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn fixtures_dir() -> PathBuf {
     test_fixtures::root()
 }

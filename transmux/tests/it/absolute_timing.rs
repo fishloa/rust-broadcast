@@ -25,7 +25,6 @@
 //! never against the demuxer's own bookkeeping.
 
 use crate::ts_mux_stage;
-use broadcast_core::timescale::Timescale;
 use transmux::TrackId;
 
 use test_harness::collect::Collected as Media;
@@ -33,10 +32,7 @@ use transmux::RtmpMuxStage;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 // ═══════════════════════════════════════════════════════════════════════════
 // 1. 33-bit rollover, unwrapped once at the demux edge
 // ═══════════════════════════════════════════════════════════════════════════

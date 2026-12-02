@@ -8,7 +8,6 @@
 //! (`SkewedClock`), and a collector reads the route's `Trunk` the way the segmenter does.
 
 use crate::route::RouteConfig;
-use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -36,10 +35,7 @@ const CEILING: Duration = Duration::from_secs(120);
 const STATIC_CEILING: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(20);
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("test capacity must be non-zero")
-}
-
+use test_harness::values::nz;
 fn trunk_config() -> TrunkConfig {
     crate::source::base_trunk_config()
         .with_timed_capacity(nz(4096))

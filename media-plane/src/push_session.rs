@@ -485,7 +485,7 @@ fn is_sample(item: &SampleCursorItem) -> bool {
 mod tests {
     use super::*;
     use crate::egress::TrackSelection;
-    use broadcast_core::timescale::Timescale;
+
     use bytes::Bytes;
     use std::collections::VecDeque;
     use std::sync::Arc;
@@ -565,10 +565,7 @@ mod tests {
         }
     }
 
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
+    use test_harness::values::timescale;
     fn spec(track_id: u32) -> TrackSpec {
         TrackSpec::new(
             TrackId::new(track_id),

@@ -16,20 +16,16 @@ use crate::support::segmenter_feed::{
     FRAME_DUR, PART_TARGET_MS, TARGET_DURATION, VIDEO_TIMESCALE,
     feed_via_segmenter as feed_segments, video_track_spec_sized,
 };
-use broadcast_core::timescale::Timescale;
 use multimux::route::RouteConfig;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use transmux::TrackId;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use broadcast_auth::Credentials;
+use test_harness::values::timescale;
 use tower::ServiceExt;
 
 use broadcast_smooth::SmoothManifest;

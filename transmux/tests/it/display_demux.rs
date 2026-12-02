@@ -3,15 +3,11 @@
 
 use crate::ts_mux_stage;
 use broadcast_bitstream::facts::{AspectRatioIdc, ColourDescription, VideoFormat, VideoSignalType};
-use broadcast_core::timescale::Timescale;
 use transmux::TrackSpec;
 use transmux::ir::{CodecConfig, DisplayGeometry};
 use transmux::pipeline;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn avc_spec(fixture: &str) -> Option<TrackSpec> {
     let data = test_fixtures::require_bytes(fixture, "display_demux")?;
     let media = test_harness::collect::media_from_ts(&data).ok()?;

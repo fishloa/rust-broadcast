@@ -2359,10 +2359,7 @@ mod segmenter_tests {
     pub(super) const FRAME_DUR: u32 = transmux::VIDEO_CLOCK_RATE / 30;
     pub(super) const GOP: u32 = 30;
 
-    pub(super) fn nz(n: usize) -> std::num::NonZeroUsize {
-        std::num::NonZeroUsize::new(n).expect("test capacity must be non-zero")
-    }
-
+    pub(super) use test_harness::values::nz;
     pub(super) fn sample_at(i: u32, is_sync: bool) -> Sample {
         let nal = [0x65u8, 0xAAu8.wrapping_add(i as u8), (i % 256) as u8];
         let mut data = (nal.len() as u32).to_be_bytes().to_vec();

@@ -1,7 +1,6 @@
 //! Shared drivers and analysis for the integration tests.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use broadcast_core::Parse;
@@ -21,10 +20,7 @@ use ts_remux::{
 
 pub const CHUNK_PACKETS: usize = 7;
 
-pub fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+pub use test_harness::values::nz;
 pub fn limits() -> RemuxLimits {
     RemuxLimits {
         max_queued_packets_per_input: nz(4096),

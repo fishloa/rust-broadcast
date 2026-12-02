@@ -10,7 +10,6 @@
 //! strongest bite: round-tripping the real writer's output.
 #![cfg(feature = "std")]
 
-use broadcast_core::timescale::Timescale;
 use std::path::PathBuf;
 
 use broadcast_bitstream::aac_asc::AudioSpecificConfig;
@@ -24,10 +23,7 @@ use transmux::pipeline::{CodecConfig, build_init_segment};
 use transmux::smooth::SmoothPackager;
 use transmux::track_spec_from_quality_level;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 // ---------------------------------------------------------------------------
 // Fixtures + packaging
 // ---------------------------------------------------------------------------

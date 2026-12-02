@@ -2,7 +2,6 @@
 //! crate does not type come back typed through [`BoxRegistry`], come back
 //! opaque without one, and the file round-trips byte-identically either way.
 
-use broadcast_core::timescale::Timescale;
 use broadcast_core::{Parse, Serialize};
 
 use isobmff::box_support::{ChildOrder, OpaqueBox};
@@ -134,10 +133,7 @@ impl BoxDef for AcmeTelemetryEntry {
     const PARENT: Option<[u8; 4]> = Some(*b"stsd");
 }
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 /// The registered parse of one hand-built box, as the writer takes it.
 fn registered<T: BoxDef>(value: &T) -> RegisteredEntry {
     let bytes = value.try_to_bytes().expect("box bytes");

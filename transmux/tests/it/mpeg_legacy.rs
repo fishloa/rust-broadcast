@@ -6,7 +6,6 @@
 //! and byte-exact sample + esds round-trips. Every assertion is derived from
 //! the fixtures / the ffprobe CSV oracle — no hardcoded offsets.
 
-use broadcast_core::timescale::Timescale;
 use std::fs;
 
 use broadcast_bitstream::{Mpeg2SeqHeader, MpegAudioFrameHeader, MpegAudioLayer};
@@ -15,10 +14,7 @@ use isobmff::init_segment::{MovieBox, SampleEntryVariant, StblChild};
 use test_fixtures::ffprobe;
 use transmux::pipeline::CodecConfig;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn fixture(rel: &[&str]) -> Vec<u8> {
     let mut path = test_fixtures::root();
     path.push("..");

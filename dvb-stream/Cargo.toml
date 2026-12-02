@@ -34,7 +34,6 @@ tracing      = { version = "0.1", optional = true }
 
 [dev-dependencies]
 broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
-broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 test-fixtures = { path = "../test-fixtures" }
 tokio         = { version = "1", default-features = false, features = ["rt", "macros", "time", "net", "io-util", "fs"] }
 futures-util  = { workspace = true }

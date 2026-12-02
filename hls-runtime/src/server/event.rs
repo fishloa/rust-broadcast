@@ -167,7 +167,6 @@ pub fn present_segment(
 mod tests {
     use super::*;
 
-    use std::num::NonZeroUsize;
     use std::sync::Arc;
     use timed_metadata::{MediaDuration, MediaTime};
 
@@ -175,10 +174,7 @@ mod tests {
     /// eviction is only ever what a test asks for.
     const SPLICED_TESTS_KEPT: usize = 16;
 
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("test capacity must be non-zero")
-    }
-
+    use test_harness::values::nz;
     fn trunk_with_event_capacity(capacity: usize) -> Arc<Trunk> {
         Trunk::new(
             test_harness::plane::trunk_config()

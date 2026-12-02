@@ -237,10 +237,7 @@ fn per_sample_iv_track_without_senc_errors_instead_of_empty_iv_entries() {
 // track's tfdt
 // ---------------------------------------------------------------------------
 
-fn timescale(value: u32) -> broadcast_core::timescale::Timescale {
-    broadcast_core::timescale::Timescale::try_new(value).expect("non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn retimed_track(base: &Track, track_id: u32, first_dts: i64) -> Track {
     let spec = TrackSpec::new(
         TrackId::new(track_id),

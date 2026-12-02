@@ -45,10 +45,7 @@ fn demux(bytes: &[u8]) -> Media {
     test_harness::collect::media_from_ts(bytes).expect("demux fixture")
 }
 
-fn timescale(v: u32) -> broadcast_core::timescale::Timescale {
-    broadcast_core::timescale::Timescale::try_new(v).expect("non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn track(id: u32, config: CodecConfig, samples: Vec<Sample>) -> Track {
     Track::new(
         TrackSpec::new(TrackId::new(id), timescale(90_000), config),

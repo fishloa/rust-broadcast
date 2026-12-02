@@ -215,14 +215,11 @@ mod tests {
     use super::*;
     use media_plane::Trunk;
     use mpeg_ts::ts::TS_PACKET_SIZE;
-    use std::num::NonZeroUsize;
+
     use std::sync::Arc;
     use timed_metadata::{EventKind, TimedEvent};
 
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).unwrap()
-    }
-
+    use test_harness::values::nz;
     fn small_trunk() -> Arc<Trunk> {
         Trunk::new(
             test_harness::plane::trunk_config()

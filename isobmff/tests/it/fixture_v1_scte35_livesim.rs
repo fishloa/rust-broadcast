@@ -12,12 +12,8 @@
 //!
 //! Asserts the decoded fields, SCTE 35 recognition, and a byte-exact round-trip.
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
-use broadcast_core::timescale::Timescale;
 use isobmff::emsg::{EmsgBox, EmsgVersion, PresentationTime};
+use test_harness::values::timescale;
 
 fn fixture() -> Vec<u8> {
     test_fixtures::read("scte35/emsg-v1-scte35-livesim.bin")

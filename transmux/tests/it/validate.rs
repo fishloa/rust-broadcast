@@ -33,10 +33,7 @@ use transmux::{
 // Fixture plumbing (mirrors tests/it/pipeline.rs)
 // ---------------------------------------------------------------------------
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn fixture() -> Vec<u8> {
     test_fixtures::read("mp4/h264-aac-frag.mp4")
 }

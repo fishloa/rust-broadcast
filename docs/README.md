@@ -39,7 +39,7 @@ the spec transcriptions in its `docs/` directory.
 
 | Document | What it is |
 |---|---|
-| [ROADMAP.md](ROADMAP.md) | The media-server expansion plan (backlog filed 2026-07). |
+| [history/ROADMAP.md](history/ROADMAP.md) | The media-server expansion plan (backlog filed 2026-07). |
 | [IDEAS.md](IDEAS.md) | Products that could be built on top of the workspace. |
 | [stories/](stories/) | Per-story design notes from earlier work. |
 | [superpowers/](superpowers/) | Design specs and implementation plans. |

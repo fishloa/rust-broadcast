@@ -46,9 +46,7 @@ fn trunk() -> Arc<Trunk> {
 /// A Trunk whose timed ring holds `timed` samples: a content test passes the
 /// stream's own sample count, so no sample can be evicted before it drains.
 fn trunk_sized(timed: usize) -> Arc<Trunk> {
-    fn nz(n: usize) -> std::num::NonZeroUsize {
-        std::num::NonZeroUsize::new(n).unwrap()
-    }
+    use test_harness::values::nz;
     Trunk::new(
         test_harness::plane::trunk_config()
             .with_timed_capacity(nz(timed))

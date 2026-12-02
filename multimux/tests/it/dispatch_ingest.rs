@@ -410,13 +410,10 @@ mod custom_dispatch_driver_backed {
 
     use super::*;
 
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-    use broadcast_core::timescale::Timescale;
     use std::collections::VecDeque;
     use std::convert::Infallible;
-    use std::num::NonZeroUsize;
+
+    use test_harness::values::timescale;
 
     use broadcast_core::stage::{self, Demand, Stage};
     use media_plane::ingress::{
@@ -429,10 +426,7 @@ mod custom_dispatch_driver_backed {
     use multimux::{Backoff, supervise_driver};
     use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("non-zero capacity")
-    }
-
+    use test_harness::values::nz;
     /// Demux the real `h264-aac.ts` fixture's AVC video track into a
     /// `TrackSpec` + its real, decoded `Sample`s -- mirrors
     /// `tests/lldash_dashjs.rs`'s own `real_video_track_and_samples`: real

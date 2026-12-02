@@ -25,10 +25,7 @@ use transmux::{CodecConfig, FragmentTrackData, Sample, Segmenter, TrackSpec, bui
 
 /// Wire value of a sync (random-access) `sample_flags`, per ISO/IEC 14496-12:2026
 /// §8.8.3.1 (`sample_is_non_sync_sample == 0`, `sample_depends_on == 2`).
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 const WIRE_SYNC_FLAGS: u32 = 0x0200_0000;
 
 /// Find the first top-level box of `fourcc` in a serialized segment and return

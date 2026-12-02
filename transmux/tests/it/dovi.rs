@@ -7,7 +7,6 @@
 //! Spec inputs: `private/specs-verified/dolby/vision/` (DV-NOTES.md).
 #![cfg(feature = "std")]
 
-use broadcast_core::timescale::Timescale;
 use broadcast_core::{Parse, Serialize};
 use isobmff::dovi::{DVCC_FOURCC, DVH1_FOURCC, DVVC_FOURCC};
 use std::time::Duration;
@@ -17,10 +16,7 @@ use isobmff::{DoviBlSignalCompatibilityId, DoviDecoderConfigurationRecord};
 use test_harness::collect::Collected as Media;
 use transmux::build_init_segment;
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 const P81_TS: &str = "video/dolby-vision/sollevante-dv-p8.1-1080p24-10s.ts";
 const P81_MP4: &str = "video/dolby-vision/sollevante-dv-p8.1-1080p24-10s.mp4";
 const P5_TS: &str = "video/dolby-vision/sollevante-dv-p5-1080p24-10s.ts";

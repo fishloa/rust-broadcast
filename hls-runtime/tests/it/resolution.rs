@@ -1,12 +1,7 @@
 #![cfg(feature = "std")]
 //! HLS RESOLUTION derivation from track display geometry (Q8).
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
-use broadcast_core::timescale::Timescale;
-use std::num::NonZeroUsize;
+use test_harness::values::timescale;
 
 use broadcast_bitstream::facts::AspectRatioIdc;
 use broadcast_hls::MasterPlaylist;
@@ -15,10 +10,7 @@ use media_plane::trunk::Trunk;
 use transmux::Container;
 use transmux::{CodecConfig, TrackSpec};
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero")
-}
-
+use test_harness::values::nz;
 fn origin() -> HlsOrigin {
     let trunk = Trunk::new(
         test_harness::plane::trunk_config()

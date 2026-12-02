@@ -12,7 +12,6 @@ use std::collections::BTreeMap;
 use std::io::{Seek, SeekFrom, Write as IoWrite};
 
 use broadcast_core::Parse;
-use broadcast_core::timescale::Timescale;
 use isobmff::init_segment::MovieBox;
 use isobmff::plan::{OwnedPlan, PlanBuilder, PlanSample};
 use isobmff::sample_table::SampleRef;
@@ -31,10 +30,7 @@ fn config(bytes: &[u8], order: SampleOrder) -> ReaderConfig {
         .with_order(order)
 }
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 fn mib(value: u64) -> usize {
     usize::try_from(value * 1024 * 1024).expect("this host indexes the buffer")
 }

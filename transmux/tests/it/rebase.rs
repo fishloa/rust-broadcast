@@ -22,7 +22,6 @@
 
 use broadcast_core::stage::Instant;
 use broadcast_core::stage::Stage;
-use broadcast_core::timescale::Timescale;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::nalu_types::{AvcPps, AvcSps};
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
@@ -33,10 +32,7 @@ use transmux::pipeline::{
 };
 use transmux::rebase::{GapStage, OffsetStage, RebaseOrigin, RebaseStage};
 
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
-
+use test_harness::values::timescale;
 /// A minimal but real AVC track spec (track_id=1, 90 kHz) so `build_init_segment`
 /// emits a valid `avc1`/`avcC` the demuxer can round-trip.
 fn avc_spec() -> TrackSpec {
