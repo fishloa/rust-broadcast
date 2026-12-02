@@ -4,6 +4,8 @@
 
 ### Added
 
+- `cenc::CencScheme::{Cens, Cbc1}` (`name`, `to_four_cc`, `from_four_cc` and `Display` follow): the pattern counter scheme and the full-block cipher-block-chaining scheme. Their rules are verified against MPEG's conformance files and two tools, not a held page (`private/specs-verified/de-facto/isobmff/cenc.md`). Additive on the `#[non_exhaustive]` enum; `core_api_pin` is re-blessed in the same change (#4529).
+
 - `reserved::FieldValue<BITS>` (1..=8 bits): the value a spec enum's catch-all arm carries for a field of that width, built from the wire with `from_bits` or by hand with `try_new` (`FieldOverflow` for a value the field cannot hold), so an encoder writes `get()` as it is (#4632).
 
 - `wire::Writer::{u48, u24_le, i24_le}` (each refuses a value wider than the

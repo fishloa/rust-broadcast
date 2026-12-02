@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `cenc::KeyIndexWidth` (`Narrow` 8 bits as Amd 1 prints `multi_subindex_IV`, `Wide` 16 bits as every conformance file and fresh GPAC 26.07 output carry it). The reader reads a multi-key `senc` at the width whose entries add up to the box's size (16 first, which is the sum of the `saiz` sizes), in the fragmented and the progressive path; a box that fits neither is read at 16 bits and reported as `Warning::KeyIndexWidthUnsettled` (`Damage` kind `MetadataUninterpreted`, `senc`). The writer writes 16 (#4318).
+- Fixtures `fixtures/mp4/cenc-interop/` (clips protected by Bento4, GPAC and FFmpeg) and tests: the protection boxes of every tool file rewrite byte-identically; our parse of `schm`/`tenc`/`senc` agrees field by field with Bento4 `mp4dump` and GPAC `MP4Box -diso` dumps; the W3C `cenc` initialization data Note's `pssh` example round-trips.
+
+### Breaking
+
+- `cenc::MultiKeySampleInfo::parse_at` takes the `KeyIndexWidth` of the IV key index.
+
+### Fixed
+
+- `TrackEncryptionBox` wrote a `default_constant_IV` beside a non-zero `default_Per_Sample_IV_Size` (a box GPAC reports as having extra bytes, and that does not parse back to what was written). A constant IV is now present exactly for a protected track with size 0; `serialize_into` refuses any other combination.
+
+### Changed
+
+- Module docs and comments no longer cite clauses of ISO/IEC 23001-7 whose pages are not held: they say which parts follow the held Amd 1 pages, which a published free document (W3C `cenc` initialization data Note, AV1 ISOBMFF binding 1.3.0), and which are verified against MPEG conformance files, Bento4 and GPAC.
 - `cenc::ItemEncryptionBox` (`ienc`, ISO/IEC 23001-7:2016/Amd 1:2019 8.3) as an `ItemProperty::Ienc`, with `IENC`; the MP4RA coverage table and the README count type it. `iaux` stays untyped (its syntax is not in the held pages).
 - `cenc::KeyedSampleEncryptionBox`, `SENC_VERSION_MULTI_KEY` and `AUX_INFO_TYPE_PARAMETER_MULTI_KEY`: the version 1 `senc` of a multi-key `seig` group. The fragmented writer re-emits a multi-key fragment with its group descriptions, the version 1 `senc` and a `saiz`/`saio` pair carrying `aux_info_type_parameter` 1, so a multi-key protected stream repackages without keys (#4559). `FragmentKeyGroups` gains `keyed`. A track that mixes multi-key and single-key samples is refused with `Error::InvalidInput`.
 
