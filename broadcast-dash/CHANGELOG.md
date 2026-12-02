@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Limits::xml_limits` builds the `XmlLimits` as a literal (no `XmlLimits::default`) (#4489).
 - `Mpd::parse` takes the caller's `&limits::Limits`; the limit-less `parse` and `parse_with` are gone, and `Limits` has no `Default`, is `Copy`, is no longer `#[non_exhaustive]` and the `MAX_*` constants of the `limits` module are deleted (#4489).
 - `From<ByteSpan> for ByteRange` and `TryFrom<ByteRange> for ByteSpan` are deleted: they moved to `broadcast_net::span_conv` (feature `dash`), so this crate no longer names `ByteSpan` (#4403).
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `From<XmlLimit> for Limit` is removed; the XML reader reports `broadcast_core::error::LimitExceeded`, which `MpdError::TooLarge` maps to the same `Limit` variants.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 - `Mpd` implements `broadcast_core::ParseWith` (`Limits = limits::Limits`): `Mpd::parse_with(bytes, &limits)` replaces `Mpd::parse(bytes, &limits)`.

@@ -13,7 +13,7 @@
 - `epg::PresentEventTracker::new(service_id, gate_capacity, resync)` takes the caller's section-gate bound and `ResyncConfig` (with the `ts` feature) instead of choosing them (#4384, #4399).
 - `demux::SiDemuxConfig::default()`, `with_gate_capacity` and `GATE_CAPACITY_DEFAULT` are gone; `SiDemuxConfig::new(gate_capacity)` takes the caller's bound (#4384).
 - `carousel::ModuleReassembler::new` takes a caller-supplied `ReassemblerLimits` (`max_module_size`, `max_total_bytes`, `max_slots`, `max_idle`); `Default`, `with_limits`, `with_max_module_size`, `with_max_slots` and the `DEFAULT_MAX_*` constants are gone. A module takes memory per received block, not for its announced `moduleSize`; the budget counts block and slot bookkeeping; a slot idle for more than `max_idle` calls is evicted; refused blocks and evicted slots are counted (`refused_blocks`, `evicted_slots`) (#4347).
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `ServiceKey` moved from `epg` to the new `services` module (`dvb_si::services::ServiceKey`); `epg` no longer exports it (#4240).
 - `BiopMessage::parse_at` is the `broadcast_core::ParsePrefix` implementation (`parse_prefix`); import the trait to call it.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.

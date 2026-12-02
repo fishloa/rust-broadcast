@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CencScheme` is no longer re-exported; import `broadcast_core::cenc::CencScheme` (#4560).
 - `MediaPlaylist::parse` and `MasterPlaylist::parse` take the caller's `&limits::Limits`; the limit-less `parse` and `parse_with` are gone, and `Limits` has no `Default`, is no longer `#[non_exhaustive]` (a caller builds the literal) and the `MAX_PLAYLIST_BYTES`, `MAX_SEGMENTS` and `MAX_SEGMENT_BYTES` constants are deleted (#4489).
 - `From<ByteSpan> for ByteRange`, `TryFrom<ByteRange> for ByteSpan` and `ZeroLengthRange` are deleted: they moved to `broadcast_net::span_conv` (feature `hls`), so this crate no longer names `ByteSpan` (#4403).
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - An `X-` client attribute may now be a lowercase hexadecimal-sequence as well as an uppercase one: §4.4.5.1's `X-` value kinds admit a producer's byte-exact spelling (`X-TITLE-UTF8=0x446965…`), and the two decode identically. `SCTE35-CMD`/`-OUT`/`-IN` still require uppercase digits (their own rule), and `set_scte35` writes the canonical uppercase spelling.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 

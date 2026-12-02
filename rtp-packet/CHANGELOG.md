@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CompoundPacket::parse` is lenient: a sub-packet whose body is malformed stays in place as `RtcpPacket::Unknown` instead of failing the compound; use `CompoundPacket::parse_strict` for the old behaviour and `parse_lenient` for the `Damage` report (`LenientCompound`). A compound that cannot be framed, or breaks the RFC 3550 §6.1 first-packet rule, is still an error (#4435).
 - `Bye::parse` refuses bytes after the reason text that it would not write back (found by the `rtcp_packet` fuzz target; the old parse dropped them, so `serialize(parse(bytes))` differed).
 - The `av3a` module is `payload::av3a` (feature `av3a` unchanged).
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `payload::av3a::Av3aDepacketizer::new(max_frame_bytes)` takes the caller's frame cap; `Default`, `with_max_frame_bytes` and `DEFAULT_MAX_FRAME_BYTES` are gone (#4489).
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it; `UnsupportedVersion::found` is `u32`.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.

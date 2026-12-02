@@ -37,7 +37,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an optional declaration; `new`, `with_average_bandwidth` and `with_resolution` take the typed `Bandwidth`, `AverageBandwidth` and `Resolution`, not bare integers and a tuple); `MasterSelection` adds `variant`, the chosen
   variant's declaration, and the fMP4 path demuxes through
   `transmux::segment_demux::SegmentDemux` instead of its own stage (issue #4244).
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - The client engine's `poll_timeout` takes and returns `broadcast_core::stage::Instant` (the type `broadcast_common::stage::Timestamp` became when `Stage` moved to `broadcast-core`) for the host's monotonic clock reading, not a `broadcast_common::stage::Timestamp`. Migration: import `Instant` from `broadcast_core::stage` (the constructors, `ZERO` and arithmetic are the same) (#4485, #4513).
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 
@@ -90,11 +90,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `with_damage_policy`) decides what a report means: `Report` for everything by
   default, or `Fail`, which stops the pull with `Error::Damage` carrying the
   same report.
-- `HlsClientConfig::max_pes_unit_bytes` (with `with_max_pes_unit_bytes`), the
-  caller-supplied ceiling on one PID's in-progress PES buffer in the
-  classic-TS demuxer. `None`, the default, is unlimited; a caller pulling
-  segments over a network supplies the bound and still gets the demux's
-  `BudgetExceeded` event for an access unit above it.
 
 ### Changed
 

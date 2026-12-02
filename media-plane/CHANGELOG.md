@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FileStreamLimits::matroska` defaults to `MatroskaDemuxConfig::new(64 MiB)`, the bound on Blocks held behind a silent earlier track (#4339).
 - `FileStreamLimits` gains `ps: PsDemuxLimits`, the Program Stream bounds (`StreamingPsDemux` now takes them from its caller). Its default keeps the values the demuxer used before: a 1 MiB probe, 4096 samples or 256 MiB held per stream, a 64 MiB largest access unit (#4334).
 - `NalCodec`, `access_unit_is_idr` and `annexb_to_length_prefixed` now come from `broadcast-bitstream`, the new codec-bitstream layer below the muxing hub; the crate gains that dependency.
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `FileReaderError::FileTooLarge` is deleted: no container is read whole, so
   nothing raised it. `FileReaderConfig::max_file_bytes` is gone from
   `multimux`.
@@ -94,11 +94,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it is known. `IngestDriver::damage_report_count` (and the
   `ListenDriver` counterpart) counts how many a session produced, so a host
   can see how damaged an input is without holding every report.
-- `ts_session::TsIngestSession::with_max_pes_unit_bytes` carries a
-  caller-supplied ceiling on one PID's in-progress PES buffer into the streaming
-  TS demux. `None`, the default, is unlimited; a transport whose bytes arrive
-  over a network supplies the bound (multimux's network TS ingest does) and
-  still receives the demux's `BudgetExceeded` event for an access unit above it.
 - `file_stream::StreamContainer::Matroska` streams a Matroska/WebM file by
   absolute byte ranges through `transmux::matroska_demux::MatroskaDemux`, so a
   Matroska file is no longer read whole or bounded by

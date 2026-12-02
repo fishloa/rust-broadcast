@@ -57,7 +57,7 @@ All notable changes to this crate are documented here. The format follows
   no outer lock and a segment read does not wait for a playlist read.
   `find` tries the newest period first, and `seq_floor` reads only the newest
   period that holds a segment (sequence numbers rise with the period number).
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `recover::scan_fmp4_data` is replaced by the sans-IO `recover::Fmp4Scan`
   (`step`/`supply`), which reads box headers only: each `step` names the next
   header to read and `supply` answers it, so a caller seeks over the payloads
@@ -129,9 +129,7 @@ All notable changes to this crate are documented here. The format follows
   `#EXT-X-ENDLIST`, or a later period exists) and `scan_tail` (the newest
   periods that cover a trailing window): a catch-up request reads the periods
   it answers from, not the whole archive.
-- `RecoverError::TooManyFragments` and `RecoverError::UnexpectedSupply`;
-  `recover::BOX_HEADER_MAX` and `recover::DEFAULT_MAX_FRAGMENTS`, the cap a
-  corrupt period file cannot grow the recovered span list past.
+- `RecoverError::TooManyFragments` and `RecoverError::UnexpectedSupply`; `recover::BOX_HEADER_MAX`; the cap a corrupt period file cannot grow the recovered span list past is the caller's `max_fragments`.
 
 ### Changed
 

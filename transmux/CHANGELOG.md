@@ -31,7 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SampleProtection` gained `key_group` (the `seig` entry naming a rotated key, IV width and pattern); a literal needs the field. `Error::KeyRotationNotCarried { track, stage }` is new.
 - `ps_demux::MAX_PES_BYTES` is re-exported beside `PsLimits`, which is now built as a literal (`mpeg_ps::PsLimits` has no `new`/`Default`) (#4489).
 - `mux_stage::InterleaveStage` is the one sample interleave (#4423). `cli::Reorder` and `CliError::InterleaveBufferFull` are deleted: the CLI puts the stage in front of its muxer and holds 65,536 samples and 16 MiB as its own limits; when a limit is reached the earliest held sample is released out of order and reported through `take_damage`/`degraded_releases` (the CLI prints one warning at the end) instead of failing the run. `FlvMuxStage` and `RtmpMuxStage` no longer reorder: they write samples in the order they are fed, so input must already be in decode order across tracks (put an `InterleaveStage` in front); `MuxInput::Flush` is a no-op for them. `Error::InterleaveUnannouncedTrack` is added.
-- The optional `motion-imagery-metadata` feature stays out of this release (#4266); the feature returns after it.
 - `SpliceTrack::samples` (a `Vec<SpliceSample>`, about 40 bytes a sample) is replaced by a run-length index: `sample_count`, `sample`, `first_sample`, `last_sample`, `samples()` (regenerated), `duration_before`, `index_at_duration` and `run_count`. A constant-rate track is one run and a video track about two runs per sync sample, so two million samples hold about 4 MB live instead of 134 MB. A sample's `pts` is `None` where the index cannot state it exactly (a video track keeps it at the first sample of each run, which includes every sync sample, the only place the planner reads it); plans are unchanged (#4360).
 - The CLI core streams (#4354): `cli::Emit` (the output sink), `cli::run_seekable`, `cli::run_forward` and `cli::run_seekable_with(reader, container, total_len, opts, emit, transform, hold_limit)` are public; the whole-input, whole-output `cli::run_bytes`, `cli::run_bytes_with` and `cli::Output` are deleted and live on as test bridges in `test-harness` (`cli_run`). A `bounded_input` guard bans the names from production source.
 - `TsDemuxLimits::new` takes a fifth argument, `max_degraded_events`, and `StreamingTsDemux::with_max_degraded_events` is deleted: the cap on queued `InputDegraded` events is a required field, never unbounded (#4378). The `transmux` binary and `media-doctor` hold 1,048,576.
@@ -61,26 +60,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   source's script tag and stated file size as well
   (`tracks, duration, source, file_size`), and `StreamingFlvDemux::on_metadata`
   returns `rtmp_runtime::flv::OnMetadata`.
-- `publish_tracks`: the `TrackSpec` to `rtmp_runtime::flv::PublishTrack`
-  conversion an RTMP publish needs, with a typed `FlvError::Codec` when an
-  `avcC` cannot be serialised or an AAC `esds` has no DecoderSpecificInfo
-  (a publish never opens with an empty decoder configuration).
-- `complete_avc_config`: completes an RTP-delivered AVC track's empty `avcC`
-  from the SPS/PPS pair carried in band in an access unit (RFC 6184 §5.1), the
-  one rule the WHIP and RTSP paths share.
-- The fMP4/CMAF validator reports the CMAF brand constraints (ISO/IEC
-  23000-19 draft CD Ed.4) as findings: `init.ftyp.cmaf-segment-brand` (a
-  `cmfs`/`cmfl`/`cmff`/`cmfr` brand in a `ftyp`, Table 7.1),
-  `init.ftyp.cmaf-minor-version`/`media.styp.cmaf-minor-version` (7.2), and,
-  where the `ftyp` or `styp` declares `cmf2`, `init.cmf2.edit-list` (7.7.2) and
-  `media.cmf2.trun-version`/`sample-duration`/`sample-size`/`sample-flags`
-  (7.7.3). The `styp` segment-brand check reads typed brands, so an unregistered
-  `cmf*` code no longer counts as a segment brand.
-- `Mp4DemuxConfig::with_mode`/`mode`: how strictly the MP4 demuxer's reader
-  treats a known fault. Best effort is the default (a fault that still leaves
-  media addressable is delivered and published as `DemuxEvent::Damage` beside
-  the existing `DemuxEvent::InputDegraded` view); a validator asks for
-  `isobmff::Mode::Strict`.
 - The MP4 demuxer reports a fragment's `traf` for a track its init never
   declared as one `DemuxEvent::Damage` (`MediaUnitDropped`, `Degraded`, located
   at the track) per fragment per track, from `isobmff`'s new
@@ -105,20 +84,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dropped at end of input. `StreamingPsDemux` also reports the bytes an input
   leaves incomplete at end of stream as a truncation instead of dropping them
   silently.
-- `StreamingFlvDemux::strict()`, which keeps the pre-best-effort contract
-  (a damaged header, backwards timestamp or too-large span is an error).
-- `StreamingFlvDemux::with_max_resync_bytes`: the caller's bound on the search
-  for a tag chain behind a damaged header (unlimited by default). A damaged
-  header is always reported and abandoned rather than waited for, so an absurd
-  declared `DataOffset` can never size a buffer or a scan; the walk resumes at
-  the first tag within the bytes actually supplied.
-- `flv::OnMetadata` and `flv::parse_on_metadata`: the typed view of an FLV
-  script tag's `onMetaData` properties (duration, width, height, frame rate,
-  codec ids, audio sample rate and size, stereo, file size, encoder) with
-  every other property kept as the AMF0 value the file carried and the
-  original body retained for a byte-exact rewrite. `StreamingFlvDemux`
-  exposes the file's tag through `on_metadata()`, and
-  `FlvMuxStage::with_metadata_body` writes a caller's body back verbatim.
 - **Breaking:** `transmux::dovi_descriptor` and the root re-export `DoviVideoStreamDescriptor` are removed; the descriptor is `dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor`, whose `parse`/`try_to_bytes` take and give the whole `descriptor()` (tag and length included) and whose `find`/`is_registered` replace `find_video_stream_descriptor`/`has_registration_descriptor` (`video_stream_descriptor_bytes` is `try_to_bytes`). The raw descriptor-loop walks in the TS demuxer and muxer are `mpeg_ts::descriptor_loop::RawDescriptorLoop` (#4238).
 - The MISB ST 0601 decoder is gone from this crate, together with its
   `motion-imagery-metadata` feature. The `klv` module (the UAS Datalink Local
@@ -200,7 +165,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The sequence parameter set layer moved to `broadcast-bitstream`: `transmux::sps` is deleted, and so is every root re-export of its items (`AvcSpsInfo`, `HevcSpsInfo`, `VvcSpsInfo`, `AvcVuiTiming`, `HevcVuiTiming`, `HevcVpsTiming`, `AvcSliceSps`, `AvcPicTimingLayout`, `AvcReorderDepth`, `HevcInterlaceSps`, `decode_avc_sps`, `decode_hevc_sps`, `decode_vvc_sps`, `decode_avc_vui_timing`, `decode_hevc_vui_timing`, `decode_hevc_vps_timing`, `decode_avc_reorder_depth`, `decode_avc_slice_sps`, `decode_hevc_interlace_sps`, `decode_hevc_display_facts`, `decode_avc_display_facts`, `rfc6381_avc1`, `rfc6381_hvc1`, `rfc6381_vvc1`, `rfc6381_mp4a`). Import them from `broadcast_bitstream::sps` / `broadcast_bitstream::rfc6381`. The SPS fact types keep private fields with accessor methods and are `#[non_exhaustive]`, so `info.width` is `info.width()` and a struct literal becomes a constructor (`HevcSpsInfo::from_record`, `HevcVuiTiming::new`, `HevcVpsTiming::new`, `HevcInterlaceSps::new`, `AvcPicTimingLayout::new`); `DisplayFacts` is now the public `SpsDisplayFacts` with accessors. `is_high_profile` and `decode_ptl` are public there.
 - The coded picture facts moved to `broadcast-bitstream`'s `facts` module: `transmux::ir` and the crate root no longer re-export `AspectRatioIdc`, `SampleAspectRatio`, `PictureRect`, `VideoFormat`, `ColourPrimaries`, `TransferCharacteristics`, `MatrixCoefficients`, `ColourDescription`, `VideoSignalType`, `ActiveFormatDescription`, `BarData` or `EXTENDED_SAR_IDC`. They gain private fields and accessor methods (`width` -> `width()`, `primaries` -> `primaries()`, and so on) and `BarData`/`ColourDescription`/`VideoSignalType` gain constructors. `DisplayGeometry`, `DisplayInfo`, `DisplayChangeSet`, `ActiveFormat`, `AfdPersistence` and the `INFERRED_*` constants stay.
 - The codec bitstream layer moved to `broadcast-bitstream`: `transmux::{bitreader, rbsp, nal, annexb, au}` and every root re-export of their items are deleted. Import `NalCodec`, `nal_unit_type`, `is_keyframe_nal`, `access_unit_is_idr`/`_is_keyframe`/`_is_rap`, `caption_cc_data`, `iter_annexb_nals`, `iter_length_prefixed_nals`/`_with`, `annexb_to_length_prefixed`, `length_prefixed_to_annexb`, `normalise_nal_length_size`, `NAL_LENGTH_SIZE*` and `AccessUnitSplitter`/`split_access_units` from `broadcast_bitstream`. `avc_sps_dimensions` and `avc_access_unit_dimensions` stay here (as do the SPS decoders they call). `AccessUnitSplitter::new` no longer imposes a library-chosen 64 MiB bound: `StreamingPsDemux` passes that value explicitly through `with_max_open_nal_bytes`. `Error` gains `Bitstream` for a bitstream error with no direct counterpart; `BufferTooShort`, `InvalidValue`, `FieldOverflow` and `InvalidInput` keep their variants.
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `StreamingTsDemux` no longer caps one PID's in-progress PES at a library-chosen 4 MiB (`MAX_PES_BUFFER_BYTES` is gone). The cap is the caller's: `with_max_pes_unit_bytes(Option<NonZeroUsize>)` sets it, and the default is unlimited, so a legitimate access unit larger than 4 MiB (a high-bitrate intra frame) is delivered whole. A caller that treats its input as hostile (network ingest) sets the old bound explicitly and still gets the `DiscontinuityKind::BudgetExceeded` event for a unit above it.
 - `rtmp-runtime`, `rtp-packet`, `mpeg-ps`, `broadcast-matroska`, `broadcast-hls` and `cc-data` are no longer unconditional dependencies: each now backs one feature (`flv`, `rtp`, `ps`, `matroska`, `hls`, `captions`) that gates the modules using it, and all six are on by default, so the default build is unchanged. A `default-features = false` build keeps the IR and the MP4/TS paths only:
   - `flv`: `flv`, `flv_stream`, `rtmp` and their re-exports (`FlvMuxStage`, `StreamingFlvDemux`, `RtmpMuxStage`, the FLV payload helpers).
@@ -214,7 +179,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The whole-input IR types `Media` and `Track` are deleted, with `mux_stage::drive_media` and their re-exports. A demux emits `DemuxEvent`s (a track spec plus samples) and every mux/segmenter/transform stage consumes them one sample at a time; tests collect through `test_harness::collect::{Collected, CollectedTrack, drive}`.
 - `SplicePlan::concat` and `SplicePlan::insert` take a payload-free `SpliceIndex` (built one `DemuxEvent` or sample timing at a time with `SpliceIndexBuilder`) instead of whole-track slices; they read only timing and flags.
 - `SmoothOrigin::from_tracks` takes an iterator of `(Timescale, &[Sample])`, and `SmoothPackager::package_track_fragment` takes a `&TrackSpec` and `&[Sample]` instead of a whole `Track`.
-- `Segmenter::set_start_decode_time` is public: a caller feeding a segmenter directly must anchor each track's first `tfdt` (the streaming `Repackage::run` already did).
 - `TsDemux`, `FlvDemux`, `RtmpDemux` and `RtpDepacketiser` (and their
   `Unpackage` impls) are deleted: `StreamingTsDemux`, `StreamingFlvDemux` and
   `RtpStreamDepacketiser` are the only demuxers, and RTMP ingest is
@@ -528,7 +492,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plan and refuses it (`CliError::TransformNeedsReplayableInput`).
 - `MuxInput::from_demux` is the one translation from a `DemuxEvent` to the mux
   vocabulary, used by both insertion points.
-- `StreamingTsDemux::with_max_pes_unit_bytes` (with the `max_pes_unit_bytes` accessor) is the caller-supplied PES unit ceiling; `None`, the default, is unlimited. `PesAssembler` is created with that same ceiling (the unbounded form for `None`), so the demux's own overflow accounting and the assembler cannot disagree.
 - `matroska_demux::MatroskaDemux`, the streaming Matroska/WebM stage over
   `broadcast_matroska::reader::Reader`: it answers the reader's byte-range
   demands (`MatroskaInput::At`) or consumes a forward-only stream
@@ -629,6 +592,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MalformedTrack { expected }}` and `InputDegradation::TruncatedUnit
   { position }`, the causes the streaming MP4 demux reports for a track it
   cannot map and for a final unit cut short.
+- `publish_tracks`: the `TrackSpec` to `rtmp_runtime::flv::PublishTrack`
+  conversion an RTMP publish needs, with a typed `FlvError::Codec` when an
+  `avcC` cannot be serialised or an AAC `esds` has no DecoderSpecificInfo
+  (a publish never opens with an empty decoder configuration).
+- `complete_avc_config`: completes an RTP-delivered AVC track's empty `avcC`
+  from the SPS/PPS pair carried in band in an access unit (RFC 6184 §5.1), the
+  one rule the WHIP and RTSP paths share.
+- The fMP4/CMAF validator reports the CMAF brand constraints (ISO/IEC
+  23000-19 draft CD Ed.4) as findings: `init.ftyp.cmaf-segment-brand` (a
+  `cmfs`/`cmfl`/`cmff`/`cmfr` brand in a `ftyp`, Table 7.1),
+  `init.ftyp.cmaf-minor-version`/`media.styp.cmaf-minor-version` (7.2), and,
+  where the `ftyp` or `styp` declares `cmf2`, `init.cmf2.edit-list` (7.7.2) and
+  `media.cmf2.trun-version`/`sample-duration`/`sample-size`/`sample-flags`
+  (7.7.3). The `styp` segment-brand check reads typed brands, so an unregistered
+  `cmf*` code no longer counts as a segment brand.
+- `Mp4DemuxConfig::with_mode`/`mode`: how strictly the MP4 demuxer's reader
+  treats a known fault. Best effort is the default (a fault that still leaves
+  media addressable is delivered and published as `DemuxEvent::Damage` beside
+  the existing `DemuxEvent::InputDegraded` view); a validator asks for
+  `isobmff::Mode::Strict`.
+- `StreamingFlvDemux::strict()`, which keeps the pre-best-effort contract
+  (a damaged header, backwards timestamp or too-large span is an error).
+- `StreamingFlvDemux::with_max_resync_bytes`: the caller's bound on the search
+  for a tag chain behind a damaged header (unlimited by default). A damaged
+  header is always reported and abandoned rather than waited for, so an absurd
+  declared `DataOffset` can never size a buffer or a scan; the walk resumes at
+  the first tag within the bytes actually supplied.
+- `OnMetadata` (`rtmp_runtime::flv::OnMetadata`, read with `OnMetadata::parse` / `parse_body`): the typed view of an FLV script tag's `onMetaData` properties (duration, width, height, frame rate, codec ids, audio sample rate and size, stereo, file size, encoder) with every other property kept as the AMF0 value the file carried and the original body retained for a byte-exact rewrite. `StreamingFlvDemux` exposes the file's tag through `on_metadata()`, and `FlvMuxStage::with_metadata_body` writes a caller's body back verbatim.
+- `Segmenter::set_start_decode_time` is public: a caller feeding a segmenter directly must anchor each track's first `tfdt` (the streaming `Repackage::run` already did).
 
 ### Changed
 

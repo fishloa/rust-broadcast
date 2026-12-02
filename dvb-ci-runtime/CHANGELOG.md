@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every limit and timing is the caller's (audit 25): `Driver::new(device, DriverBounds)`, `CiStack::new(StackBounds)`, `Transport::new(tcid, TransportBounds)`, `SessionLayer::new(max_sessions)` and `CaDescrambler::new(driver, ci, max_stalled_writes)` replace the `Default`s and constants (`MAX_PENDING_NOTIFICATIONS`, `SLOT_READY_GRACE`, `SLOT_RETRY`, `DEFAULT_POLL_INTERVAL`, `DEFAULT_REPLY_TIMEOUT`, `MAX_SETUP_ATTEMPTS`, `MAX_REASSEMBLY_LEN`, `MAX_OUTBOUND_QUEUE`, `MAX_SESSIONS`, `MAX_STALLED_WRITES`); `Transport::with_timing` is gone and `CiStack`/`Transport` no longer implement `Default`. `TransportError::{ReassemblyOverflow, OutboundQueueFull}` carry the cap that was reached. EN 50221 §A.4 fixes none of the values (it says only that the host polls regularly).
 - On Linux, `LinuxCaDevice::{open, from_file}` take the post-`CA_RESET` settle and `LinuxCiDataDevice::{open, open_split, from_file, from_split}` take `CiDataTimings` (write-stall and torn-packet waits) instead of the built-in 3 s, 50 ms and 2 s. The `ci-probe` binary holds the numbers it always used.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 
 ### Changed
 

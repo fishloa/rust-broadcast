@@ -103,7 +103,7 @@ This crate has never been published: there is no earlier release to migrate from
 - `ElementId::parse` and `VintSize::parse` (the `(value, octets)` forms) are
   `broadcast_core::ParsePrefix::parse_prefix`; `VintSize`'s `Parse` impl is
   unchanged.
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `Error::Truncated { what, need, have }` is removed: a short input is the shared
   `Error::BufferTooShort` kind (`broadcast_core::error::BufferTooShort`, same
   three fields).

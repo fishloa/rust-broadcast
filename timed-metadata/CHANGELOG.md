@@ -8,7 +8,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 - `MediaTime` and `MediaDuration` keep their 90 kHz tick count private: `MediaTime::from_90khz_ticks(ticks)` / `ticks_90khz()` replace the tuple constructor and `.0`; likewise `MediaDuration`.
 - `timed_metadata::DateRange` and `timed_metadata::PTS_HZ` are no longer re-exported; use `broadcast_hls::DateRange` and `broadcast_common::clock33::PTS_HZ` (#4560).
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `Error::Emsg` carries `isobmff::Error` (was `mp4_emsg::Error`): the `emsg`
   box crate was absorbed into `isobmff`, and the crate now depends on
   `isobmff` instead of `mp4-emsg`.

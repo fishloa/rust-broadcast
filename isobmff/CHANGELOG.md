@@ -1012,7 +1012,7 @@ This crate has never been published: there is no earlier release to migrate from
   set the bit the `hvcC` array header declares reserved, and dropping it made
   a HEIF item property fail the byte-exact round trip. `HevcNalArray::new`
   keeps writing 0; a parsed array keeps the bit it read.
-- The wire-format contract types now come from `broadcast-core`.
+- `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `registry::BoxDef` and `registry::RegisteredBox` require `Send + Sync`, so a `Reader` holding registered values can cross threads (a tokio task) and one registry can serve many readers.
 - `writer::FragmentOptions` gains `layout` and `position`, `writer::FragmentTrack` gains `trex`, and `writer::Fragment` gains `moof_offset`.
 - `writer::FragmentedWriter::trailer` appends the regenerated `mfra` when the index layout asks for one.
