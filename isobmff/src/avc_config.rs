@@ -45,6 +45,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::{fit_mask, need_out};
+use broadcast_core::reserved::ReservedOnes;
 
 use broadcast_core::{Parse, ParsePrefix, Serialize};
 use core::fmt;
@@ -78,22 +79,18 @@ const NUM_SPS_BITS: u32 = 5;
 /// Shifts and masks of the `lengthSizeMinusOne` byte.
 const LENGTH_SIZE_SHIFT: u32 = 2;
 const LENGTH_SIZE_RESERVED_MASK: u8 = 0x3F;
-const LENGTH_SIZE_RESERVED_BITS: u8 = 0xFC;
 const LENGTH_SIZE_MASK: u8 = 0x03;
 /// Shifts and masks of the `numOfSequenceParameterSets` byte.
 const NUM_SPS_SHIFT: u32 = 5;
 const NUM_SPS_RESERVED_MASK: u8 = 0x07;
-const NUM_SPS_RESERVED_BITS: u8 = 0xE0;
 const NUM_SPS_MASK: u8 = 0x1F;
 /// Shifts and masks of the `chroma_format` byte.
 const CHROMA_FORMAT_SHIFT: u32 = 2;
 const CHROMA_FORMAT_RESERVED_MASK: u8 = 0x3F;
-const CHROMA_FORMAT_RESERVED_BITS: u8 = 0xFC;
 const CHROMA_FORMAT_MASK: u8 = 0x03;
 /// Shifts and masks of the `bit_depth_*_minus8` bytes.
 const BIT_DEPTH_SHIFT: u32 = 3;
 const BIT_DEPTH_RESERVED_MASK: u8 = 0x1F;
-const BIT_DEPTH_RESERVED_BITS: u8 = 0xF8;
 const BIT_DEPTH_MASK: u8 = 0x07;
 
 /// One `avcC` parameter-set entry: a `u16` `nalUnitLength` followed by that
@@ -192,6 +189,12 @@ impl<'a> ParsePrefix<'a> for AVCDecoderConfigurationRecord {
     type Error = Error;
 
     fn parse_prefix(bytes: &'a [u8]) -> Result<(Self, usize)> {
+        Self::parse_with_reserved(bytes).map(|(record, _, consumed)| (record, consumed))
+    }
+}
+
+impl AVCDecoderConfigurationRecord {
+    pub(crate) fn parse_with_reserved(bytes: &[u8]) -> Result<(Self, AvcCReserved, usize)> {
         let mut cursor = broadcast_core::wire::Reader::at(bytes, 0);
 
         // configurationVersion (8)
@@ -208,7 +211,7 @@ impl<'a> ParsePrefix<'a> for AVCDecoderConfigurationRecord {
 
         // reserved(6) + lengthSizeMinusOne(2)
         let b4 = cursor.u8("lengthSizeMinusOne byte")?;
-        let _reserved_6 = (b4 >> LENGTH_SIZE_SHIFT) & LENGTH_SIZE_RESERVED_MASK;
+        let reserved_length_size = (b4 >> LENGTH_SIZE_SHIFT) & LENGTH_SIZE_RESERVED_MASK;
         let length_size_minus_one = b4 & LENGTH_SIZE_MASK;
         // Reject value 2 as invalid (§5.3.3 p19).
         if !VALID_LENGTH_SIZES.contains(&length_size_minus_one) {
@@ -221,7 +224,7 @@ impl<'a> ParsePrefix<'a> for AVCDecoderConfigurationRecord {
 
         // reserved(3) + numOfSequenceParameterSets(5)
         let b5 = cursor.u8("numOfSequenceParameterSets byte")?;
-        let _reserved_3 = (b5 >> NUM_SPS_SHIFT) & NUM_SPS_RESERVED_MASK;
+        let reserved_num_sps = (b5 >> NUM_SPS_SHIFT) & NUM_SPS_RESERVED_MASK;
         let num_sps = (b5 & NUM_SPS_MASK) as usize;
         // SPS array
         let mut sps = Vec::with_capacity(num_sps);
@@ -254,23 +257,30 @@ impl<'a> ParsePrefix<'a> for AVCDecoderConfigurationRecord {
         let mut bit_depth_luma_minus8 = None;
         let mut bit_depth_chroma_minus8 = None;
         let mut sps_ext = Vec::new();
+        let mut reserved = AvcCReserved::new(
+            ReservedOnes::from_bits(u64::from(reserved_length_size)),
+            ReservedOnes::from_bits(u64::from(reserved_num_sps)),
+            ReservedOnes::FILL,
+            ReservedOnes::FILL,
+            ReservedOnes::FILL,
+        );
 
         if Self::has_high_profile_ext(profile_indication) && cursor.position() < bytes.len() {
             // byte: reserved(6) + chroma_format(2)
             let b_cf = cursor.u8("chroma_format byte")?;
-            let _reserved_cf = (b_cf >> CHROMA_FORMAT_SHIFT) & CHROMA_FORMAT_RESERVED_MASK;
+            reserved.chroma_format = (b_cf >> CHROMA_FORMAT_SHIFT) & CHROMA_FORMAT_RESERVED_MASK;
             let cf = b_cf & CHROMA_FORMAT_MASK;
             chroma_format = Some(cf);
 
             // byte: reserved(5) + bit_depth_luma_minus8(3)
             let b_bdl = cursor.u8("bit_depth_luma_minus8 byte")?;
-            let _reserved_bdl = (b_bdl >> BIT_DEPTH_SHIFT) & BIT_DEPTH_RESERVED_MASK;
+            reserved.bit_depth_luma = (b_bdl >> BIT_DEPTH_SHIFT) & BIT_DEPTH_RESERVED_MASK;
             let bdl = check_bit_depth("bit_depth_luma_minus8", b_bdl & BIT_DEPTH_MASK)?;
             bit_depth_luma_minus8 = Some(bdl);
 
             // byte: reserved(5) + bit_depth_chroma_minus8(3)
             let b_bdc = cursor.u8("bit_depth_chroma_minus8 byte")?;
-            let _reserved_bdc = (b_bdc >> BIT_DEPTH_SHIFT) & BIT_DEPTH_RESERVED_MASK;
+            reserved.bit_depth_chroma = (b_bdc >> BIT_DEPTH_SHIFT) & BIT_DEPTH_RESERVED_MASK;
             let bdc = check_bit_depth("bit_depth_chroma_minus8", b_bdc & BIT_DEPTH_MASK)?;
             bit_depth_chroma_minus8 = Some(bdc);
 
@@ -300,6 +310,7 @@ impl<'a> ParsePrefix<'a> for AVCDecoderConfigurationRecord {
                 bit_depth_chroma_minus8,
                 sps_ext,
             },
+            reserved,
             consumed,
         ))
     }
@@ -333,6 +344,16 @@ impl Serialize for AVCDecoderConfigurationRecord {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        self.serialize_with_reserved(&AvcCReserved::default(), buf)
+    }
+}
+
+impl AVCDecoderConfigurationRecord {
+    pub(crate) fn serialize_with_reserved(
+        &self,
+        reserved: &AvcCReserved,
+        buf: &mut [u8],
+    ) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "AVCDecoderConfigurationRecord")?;
 
@@ -355,7 +376,7 @@ impl Serialize for AVCDecoderConfigurationRecord {
         cursor += 1;
 
         // reserved(6) + lengthSizeMinusOne(2): reserved bits = all-ones
-        buf[cursor] = LENGTH_SIZE_RESERVED_BITS
+        buf[cursor] = (reserved.length_size << LENGTH_SIZE_SHIFT)
             | fit_mask(
                 self.length_size_minus_one,
                 LENGTH_SIZE_MASK,
@@ -369,7 +390,7 @@ impl Serialize for AVCDecoderConfigurationRecord {
             NUM_SPS_BITS,
             "numOfSequenceParameterSets",
         )?;
-        buf[cursor] = NUM_SPS_RESERVED_BITS | (num_sps as u8);
+        buf[cursor] = (reserved.num_sps << NUM_SPS_SHIFT) | (num_sps as u8);
         cursor += 1;
 
         // SPS array
@@ -398,21 +419,21 @@ impl Serialize for AVCDecoderConfigurationRecord {
         // High-profile ext — mirrors `serialized_len`'s presence gate above:
         // written iff it was actually present on parse, never invented.
         if let Some(cf) = self.chroma_format {
-            buf[cursor] = CHROMA_FORMAT_RESERVED_BITS | (cf & CHROMA_FORMAT_MASK);
+            buf[cursor] = (reserved.chroma_format << CHROMA_FORMAT_SHIFT) | (cf & CHROMA_FORMAT_MASK);
             cursor += 1;
 
             let bdl = check_bit_depth(
                 "bit_depth_luma_minus8",
                 self.bit_depth_luma_minus8.unwrap_or(0),
             )?;
-            buf[cursor] = BIT_DEPTH_RESERVED_BITS | bdl;
+            buf[cursor] = (reserved.bit_depth_luma << BIT_DEPTH_SHIFT) | bdl;
             cursor += 1;
 
             let bdc = check_bit_depth(
                 "bit_depth_chroma_minus8",
                 self.bit_depth_chroma_minus8.unwrap_or(0),
             )?;
-            buf[cursor] = BIT_DEPTH_RESERVED_BITS | bdc;
+            buf[cursor] = (reserved.bit_depth_chroma << BIT_DEPTH_SHIFT) | bdc;
             cursor += 1;
 
             // numOfSequenceParameterSetExt
@@ -461,15 +482,101 @@ pub struct AVCConfigurationBox {
     /// The decoder configuration record.
     pub config: AVCDecoderConfigurationRecord,
     #[cfg_attr(feature = "serde", serde(skip))]
+    reserved: AvcCReserved,
+    #[cfg_attr(feature = "serde", serde(skip))]
     trailing: Box<[u8]>,
+}
+
+/// The four `reserved` runs of an `avcC` record (ISO/IEC 14496-15:2017
+/// §5.3.3.1.2), carried as read so a record whose writer left them zero is
+/// written back unchanged. A built record uses the specification's value, all
+/// ones. The three high-profile runs are written only when the high-profile
+/// trailer is present.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct AvcCReserved {
+    length_size: u8,
+    num_sps: u8,
+    chroma_format: u8,
+    bit_depth_luma: u8,
+    bit_depth_chroma: u8,
+}
+
+impl Default for AvcCReserved {
+    fn default() -> Self {
+        Self::new(
+            ReservedOnes::FILL,
+            ReservedOnes::FILL,
+            ReservedOnes::FILL,
+            ReservedOnes::FILL,
+            ReservedOnes::FILL,
+        )
+    }
+}
+
+impl AvcCReserved {
+    /// Build from the five runs, in the order the record states them.
+    #[must_use]
+    pub const fn new(
+        length_size: ReservedOnes<6>,
+        num_sps: ReservedOnes<3>,
+        chroma_format: ReservedOnes<6>,
+        bit_depth_luma: ReservedOnes<5>,
+        bit_depth_chroma: ReservedOnes<5>,
+    ) -> Self {
+        Self {
+            length_size: length_size.get() as u8,
+            num_sps: num_sps.get() as u8,
+            chroma_format: chroma_format.get() as u8,
+            bit_depth_luma: bit_depth_luma.get() as u8,
+            bit_depth_chroma: bit_depth_chroma.get() as u8,
+        }
+    }
+
+    /// The 6 reserved bits above `lengthSizeMinusOne`.
+    #[must_use]
+    pub const fn length_size(&self) -> ReservedOnes<6> {
+        ReservedOnes::from_bits(self.length_size as u64)
+    }
+
+    /// The 3 reserved bits above `numOfSequenceParameterSets`.
+    #[must_use]
+    pub const fn num_sps(&self) -> ReservedOnes<3> {
+        ReservedOnes::from_bits(self.num_sps as u64)
+    }
+
+    /// The 6 reserved bits above `chroma_format`.
+    #[must_use]
+    pub const fn chroma_format(&self) -> ReservedOnes<6> {
+        ReservedOnes::from_bits(self.chroma_format as u64)
+    }
+
+    /// The 5 reserved bits above `bit_depth_luma_minus8`.
+    #[must_use]
+    pub const fn bit_depth_luma(&self) -> ReservedOnes<5> {
+        ReservedOnes::from_bits(self.bit_depth_luma as u64)
+    }
+
+    /// The 5 reserved bits above `bit_depth_chroma_minus8`.
+    #[must_use]
+    pub const fn bit_depth_chroma(&self) -> ReservedOnes<5> {
+        ReservedOnes::from_bits(self.bit_depth_chroma as u64)
+    }
+
+    /// Whether every run holds the all-ones value the clause fixes.
+    #[must_use]
+    pub fn is_conformant(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl AVCConfigurationBox {
     /// Parse an avcC box from its body bytes (after the box header).
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        let (config, consumed) = AVCDecoderConfigurationRecord::parse_prefix(body)?;
+        let (config, reserved, consumed) = AVCDecoderConfigurationRecord::parse_with_reserved(body)?;
         Ok(Self {
             config,
+            reserved,
             trailing: body[consumed..].into(),
         })
     }
@@ -478,8 +585,15 @@ impl AVCConfigurationBox {
     pub fn new(config: AVCDecoderConfigurationRecord) -> Self {
         Self {
             config,
+            reserved: AvcCReserved::default(),
             trailing: Box::default(),
         }
+    }
+
+    /// The reserved bits as read.
+    #[must_use]
+    pub const fn reserved(&self) -> &AvcCReserved {
+        &self.reserved
     }
 
     /// The bytes after the record, kept so a box a writer padded is written
@@ -506,7 +620,9 @@ impl Serialize for AVCConfigurationBox {
         need_out(buf, need, "AVCConfigurationBox")?;
         let mut cursor = 0usize;
         cursor += crate::box_types::write_box_header(buf, b"avcC", need)?;
-        cursor += self.config.serialize_into(&mut buf[cursor..])?;
+        cursor += self
+            .config
+            .serialize_with_reserved(&self.reserved, &mut buf[cursor..])?;
         buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
         cursor += self.trailing.len();
         Ok(cursor)
@@ -754,6 +870,32 @@ mod tests {
         assert_eq!(record.chroma_format, None);
         assert_eq!(record.bit_depth_luma_minus8, None);
         assert_eq!(record.bit_depth_chroma_minus8, None);
+    }
+
+    #[test]
+    fn reserved_bits_a_writer_left_clear_round_trip() {
+        let mut body = make_minimal_avcc_body();
+        body[4] = 0x03;
+        body[5] = 0x01;
+        let parsed = AVCConfigurationBox::parse_body(&body).unwrap();
+        assert!(!parsed.reserved().is_conformant());
+        assert_eq!(parsed.reserved().length_size().get(), 0);
+        assert_eq!(parsed.reserved().num_sps().get(), 0);
+        assert_eq!(parsed.try_to_bytes().unwrap()[crate::box_types::BOX_HEADER_MIN_SIZE..], body);
+    }
+
+    #[test]
+    fn high_profile_reserved_bits_a_writer_left_clear_round_trip() {
+        let mut body = high_profile_body(0, 0);
+        let trailer = body.len() - HIGH_PROFILE_TRAILER_LEN;
+        body[trailer] = 0x01;
+        body[trailer + 1] = 0x00;
+        body[trailer + 2] = 0x00;
+        let parsed = AVCConfigurationBox::parse_body(&body).unwrap();
+        assert_eq!(parsed.reserved().chroma_format().get(), 0);
+        assert_eq!(parsed.reserved().bit_depth_luma().get(), 0);
+        assert_eq!(parsed.reserved().bit_depth_chroma().get(), 0);
+        assert_eq!(parsed.try_to_bytes().unwrap()[crate::box_types::BOX_HEADER_MIN_SIZE..], body);
     }
 
     #[test]

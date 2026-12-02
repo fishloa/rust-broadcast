@@ -269,7 +269,7 @@ pub use audio_elements::{
     AudioElementSelectionDescriptionBox, AudioRenderingIndication, AudioRenderingIndicationBox,
 };
 pub use av1::{AV01_FOURCC, AV1C_FOURCC, Av1ConfigurationBox, Av1SampleEntry};
-pub use avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
+pub use avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord, AvcCReserved};
 pub use avc_parameter_set::{AVCP_SAMPLE_ENTRY, AVCParameterSample, AVCParameterSampleEntry};
 pub use avs2::{AV2C_FOURCC, AVST_FOURCC, Avs2ConfigurationBox, LA2C_FOURCC, LAV2_FOURCC};
 pub use avs3::{
