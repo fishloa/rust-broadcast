@@ -1398,7 +1398,7 @@ impl Serialize for ItemEncryptionBox {
 /// A full box of type `fourcc` in compact form with its version and flags.
 fn fullbox_header<'a>(
     bytes: &'a [u8],
-    fourcc: &[u8; 4],
+    fourcc: &[u8; crate::box_types::BOX_TYPE_SIZE],
     what: &'static str,
 ) -> Result<(alloc::borrow::Cow<'a, [u8]>, u8, u32)> {
     let compact = crate::box_types::compact_form(bytes)?;
