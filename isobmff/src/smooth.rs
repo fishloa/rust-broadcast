@@ -14,6 +14,7 @@
 
 use alloc::vec::Vec;
 
+use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{fit_u8, need_out};
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
@@ -504,7 +505,7 @@ fn moof_is_encrypted(moof_body: &[u8]) -> Option<bool> {
 /// taken from the first fragment fetched.
 ///
 /// # Errors
-/// [`Error::UnexpectedBox`] when the fragment has no `moof` or its `moof` no
+/// [`Error::UnexpectedBox`] when the fragment has no `moof`, a short-input error when its `moof` has no
 /// `traf`; the box parser's own error for a malformed box.
 pub fn fragment_track_id(fragment: &[u8]) -> Result<broadcast_core::ids::TrackId> {
     for item in BoxIter::new(fragment) {
@@ -521,9 +522,17 @@ pub fn fragment_track_id(fragment: &[u8]) -> Result<broadcast_core::ids::TrackId
                         return Ok(TrackFragmentHeaderBox::parse_body(grandchild.body)?.track_id);
                     }
                 }
-                return Err(Error::UnexpectedBox { expected: "tfhd" });
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    1,
+                    0,
+                    "traf missing tfhd",
+                )));
             }
-            return Err(Error::UnexpectedBox { expected: "traf" });
+            return Err(Error::BufferTooShort(BufferTooShort::new(
+                1,
+                0,
+                "moof missing traf",
+            )));
         }
     }
     Err(Error::UnexpectedBox { expected: "moof" })
