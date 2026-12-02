@@ -353,12 +353,6 @@ impl Writer {
     }
 }
 
-/// Build a fragmented initialization segment (`ftyp` + `moov`) for `tracks`.
-///
-/// The `moov` carries one empty `stbl` per track (`stsd` plus empty
-/// `stts`/`stsc`/`stsz`/`stco`) and an `mvex`/`trex`, marking the movie as
-/// fragmented (§8.8).
-
 /// `mvhd.next_track_ID` for `tracks`: one past the largest id, saturating at
 /// all ones, the value that tells a later writer to search for an unused id
 /// (ISO/IEC 14496-12:2026 §8.2.2.3).
@@ -371,6 +365,11 @@ pub(crate) fn next_track_id(tracks: impl Iterator<Item = TrackId>) -> TrackId {
     )
 }
 
+/// Build a fragmented initialization segment (`ftyp` + `moov`) for `tracks`.
+///
+/// The `moov` carries one empty `stbl` per track (`stsd` plus empty
+/// `stts`/`stsc`/`stsz`/`stco`) and an `mvex`/`trex`, marking the movie as
+/// fragmented (§8.8).
 pub(crate) fn build_init_segment(
     tracks: &[TrackSetup],
     movie_timescale: Timescale,
