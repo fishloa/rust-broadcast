@@ -942,10 +942,15 @@ impl Mp4Demux {
                 None
             } else {
                 let fragmented = self.reader.is_fragmented() == Some(true);
-                refine_legacy_config(&mut mapped.spec.config, sample.readable_prefix());
+                let readable: &[u8] = if mapped.spec.is_protected() && sample.protection.is_none() {
+                    &[]
+                } else {
+                    sample.readable_prefix()
+                };
+                refine_legacy_config(&mut mapped.spec.config, readable);
                 if mapped.spec.padding.is_none()
                     && matches!(mapped.spec.config, CodecConfig::MpegAudio { .. })
-                    && let Some(padding) = crate::media::lame_padding(sample.readable_prefix())
+                    && let Some(padding) = crate::media::lame_padding(readable)
                 {
                     mapped.spec.padding = padding;
                 }
@@ -953,7 +958,7 @@ impl Mp4Demux {
                     mapped.tagger = InbandDisplayTagger::new(&mapped.spec.config, &mapped.extra);
                 }
                 if fragmented
-                    && sample.protection.is_none()
+                    && !mapped.spec.is_protected()
                     && matches!(mapped.spec.config, CodecConfig::Hevc { .. })
                 {
                     mapped.spec.hdr10plus =
@@ -971,7 +976,7 @@ impl Mp4Demux {
         }
         if let Some(state) = self.tracks.get_mut(index)
             && let Some(mapped) = state.mapped.as_mut()
-            && sample.protection.is_none()
+            && !mapped.spec.is_protected()
             && let Some(tagger) = mapped.tagger.as_mut()
         {
             let findings = tagger.tag(&mut sample);
