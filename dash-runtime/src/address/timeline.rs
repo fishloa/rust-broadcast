@@ -296,7 +296,7 @@ impl TimelineIndex {
                     first_index: total,
                     time,
                     number,
-                    d: d,
+                    d,
                     count,
                     tail,
                 });
