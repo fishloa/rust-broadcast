@@ -1623,6 +1623,7 @@ mod tests {
     /// R11-n (#4711): a request served without connect info reaches output
     /// auth with no peer, never a fabricated `0.0.0.0` that a trusted-proxy
     /// entry covering the unspecified address would accept.
+    #[cfg(feature = "test-hooks")]
     #[tokio::test]
     async fn a_peer_restricted_verifier_never_sees_a_fabricated_peer() {
         use tower::ServiceExt as _;
