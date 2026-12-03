@@ -126,8 +126,8 @@ const LOG2_MAX_FRAME_NUM_MINUS4_MAX: u64 = 12;
 /// Offset from `log2_max_frame_num_minus4` to `log2_max_frame_num`.
 #[cfg(feature = "h264")]
 const LOG2_MAX_FRAME_NUM_MINUS4_OFFSET: u8 = 4;
-/// Largest `log2_max_pic_order_cnt_lsb_minus4` (§7.4.2.1.1).
-#[cfg(feature = "h264")]
+/// Largest `log2_max_pic_order_cnt_lsb_minus4` (H.264 §7.4.2.1.1, H.265 §7.4.3.2.1).
+#[cfg(any(feature = "h264", feature = "hevc"))]
 const LOG2_MAX_POC_LSB_MINUS4_MAX: u64 = 12;
 /// Offset from `log2_max_pic_order_cnt_lsb_minus4` to
 /// `log2_max_pic_order_cnt_lsb`.
