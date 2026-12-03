@@ -2428,3 +2428,161 @@ fn cli_matrix_dash_staggered_start_with_a_timeline_break() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// How far before the video's start the audio of [`audio_before_the_origin_input`]
+/// begins, in seconds.
+const EARLY_AUDIO_SECS: i64 = 2;
+
+/// A transport stream whose video comes first, past the forward CLI's settle
+/// budget, and whose audio follows with timestamps [`EARLY_AUDIO_SECS`] before
+/// the video's start: a reader that starts the output on the video only learns
+/// of the audio when the output has already begun.
+fn audio_before_the_origin_input() -> Vec<u8> {
+    use broadcast_core::stage::Stage;
+    let mut media = collect::media_from_ts(&read("ts/h264-aac.ts")).expect("demux TS");
+    let video = media
+        .tracks
+        .iter_mut()
+        .find(|track| track.spec.config.is_video())
+        .expect("a video track");
+    let one_copy: Vec<_> = video.samples.clone();
+    let copy_bytes: usize = one_copy.iter().map(|sample| sample.data.len()).sum();
+    let first = one_copy[0].timing.and_then(|t| t.dts()).expect("a dts");
+    let last = one_copy.last().expect("samples");
+    let covered = last.timing.and_then(|t| t.dts()).expect("a dts") - first;
+    let span = covered + covered / (one_copy.len() as i64 - 1);
+    let copies = (3 * SETTLE_BUDGET_BYTES).div_ceil(copy_bytes);
+    for copy in 1..copies {
+        for sample in &one_copy {
+            let mut sample = sample.clone();
+            if let Some(timing) = sample.timing.as_mut() {
+                timing.shift(span * copy as i64);
+            }
+            video.samples.push(sample);
+        }
+    }
+    let video_shift = EARLY_AUDIO_SECS * i64::from(video.spec.timescale.get());
+    for sample in &mut video.samples {
+        if let Some(timing) = sample.timing.as_mut() {
+            timing.shift(video_shift);
+        }
+    }
+    let mut mux = transmux::FlvMuxStage::new();
+    let now = broadcast_core::stage::Instant::ZERO;
+    for track in &media.tracks {
+        mux.feed(
+            transmux::mux_stage::MuxInput::Track(Box::new(track.spec.clone())),
+            now,
+        )
+        .expect("announce");
+    }
+    let mut ts = Vec::new();
+    let mut take = |mux: &mut transmux::FlvMuxStage| {
+        while let Some(output) = mux.poll() {
+            if let transmux::mux_stage::MuxOutput::Bytes(bytes) = output {
+                ts.extend_from_slice(&bytes);
+            }
+        }
+    };
+    for index in [0, 1].map(|n| {
+        media
+            .tracks
+            .iter()
+            .position(|t| t.spec.config.is_video() == (n == 0))
+            .expect("a track")
+    }) {
+        let track = &media.tracks[index];
+        for sample in &track.samples {
+            mux.feed(
+                transmux::mux_stage::MuxInput::Sample {
+                    track: track.spec.track_id,
+                    sample: sample.clone(),
+                },
+                now,
+            )
+            .expect("mux");
+            take(&mut mux);
+        }
+    }
+    mux.finish().expect("finish");
+    take(&mut mux);
+    ts
+}
+
+/// A track whose first sample comes after the forward output began, and
+/// precedes the origin the other track set, cannot be placed before that
+/// origin: the output has already started. It starts at the origin, the shift is
+/// reported on standard error, and no sample is lost; the placement the output
+/// states is the one the seekable read states for the same input.
+#[test]
+fn a_track_first_heard_before_the_origin_starts_there_with_a_warning() {
+    use std::io::Write;
+    let input = audio_before_the_origin_input();
+    let source = collect_input(Container::Flv, &input);
+    let dir = scratch("before-origin");
+    let forward_out = dir.join("forward.cmaf");
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_transmux"))
+        .args(["-", "-o"])
+        .arg(&forward_out)
+        .args(["-f", "cmaf"])
+        .stdin(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn the transmux binary");
+    child
+        .stdin
+        .take()
+        .expect("a piped stdin")
+        .write_all(&input)
+        .expect("feed the input");
+    let run = child.wait_with_output().expect("wait for the binary");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "the forward run failed: {stderr}");
+    assert!(
+        stderr.contains("first appeared")
+            && stderr.contains("ticks before the output's origin and starts at the origin"),
+        "the shift is reported: {stderr}"
+    );
+    let file = dir.join("input.flv");
+    std::fs::write(&file, &input).expect("write the input");
+    let seekable_out = dir.join("seekable.cmaf");
+    let seekable = std::process::Command::new(env!("CARGO_BIN_EXE_transmux"))
+        .arg(&file)
+        .arg("-o")
+        .arg(&seekable_out)
+        .args(["-f", "cmaf"])
+        .output()
+        .expect("spawn the transmux binary");
+    assert!(seekable.status.success());
+    assert!(
+        !String::from_utf8_lossy(&seekable.stderr).contains("ticks before the output's origin"),
+        "the seekable read knows every start and warns of none"
+    );
+    let read_cmaf = |path: &Path| {
+        collect::media_from_mp4(&std::fs::read(path).expect("read the output"), CollectMode::Seekable)
+            .expect("the output demuxes")
+    };
+    let forward = read_cmaf(&forward_out);
+    let seeked = read_cmaf(&seekable_out);
+    let mut forward_starts = first_decode_secs(&forward);
+    let mut seekable_starts = first_decode_secs(&seeked);
+    forward_starts.sort_by(|a, b| a.0.cmp(&b.0));
+    seekable_starts.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(forward_starts, seekable_starts, "forward and seekable place the tracks alike");
+    let source_starts = first_decode_secs(&source);
+    assert!(
+        source_starts.iter().any(|(_, secs)| *secs < source_starts.iter().map(|(_, s)| *s).fold(f64::MIN, f64::max)),
+        "the input starts one track before the other: {source_starts:?}"
+    );
+    let counts = |media: &Collected| {
+        let mut shape: Vec<(&'static str, usize)> = media
+            .tracks
+            .iter()
+            .filter(is_av)
+            .map(|track| (track.spec.config.name(), track.samples.len()))
+            .collect();
+        shape.sort_unstable();
+        shape
+    };
+    assert_eq!(counts(&forward), counts(&source), "no sample is lost to the shift");
+}
