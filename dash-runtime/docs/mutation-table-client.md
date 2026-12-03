@@ -31,7 +31,7 @@ The formulas of the core (`address`, `timing`, `selection`) have their own table
 | C07 | failure counter never grows | `client/engine.rs` | killed | `a_body_over_the_size_cap_is_a_counted_failure`, `a_missing_full_length_last_segment_is_not_a_tail`, `a_missing_middle_segment_is_not_a_tail` |
 | C08 | init/index use the segment cap | `client/engine.rs` | killed | `after_a_fatal_everything_is_ignored`, `init_and_segment_failure_caps_are_independent` |
 | C09 | window `<` -> `<=` (one request too many) | `client/engine.rs` | killed | `a_representation_switch_continues_on_the_new_representation_and_reannounces`, `a_switch_that_is_not_segment_aligned_is_marked_with_a_discontinuity`, `completion_order_and_window_do_not_change_the_samples` |
-| C10 | window of 0 not treated as 1 | `client/config.rs` | killed | `window_zero_behaves_as_one` |
+| C10 | a zero window is accepted | `client/config.rs` | killed | `a_zero_window_is_refused_by_validate_not_raised_to_one` |
 | C11 | alternate rotation after 3 failures, not 2 | `client/engine.rs` | killed | `a_failing_alternate_is_rotated_away_after_two_failures`, `alternates_rotate_every_two_failures_in_a_fixed_order` |
 | C12 | alternates never rotated | `client/engine.rs` | killed | `a_failing_alternate_is_rotated_away_after_two_failures`, `alternates_rotate_every_two_failures_in_a_fixed_order`, `alternates_that_all_fail_end_at_the_cap_having_tried_both` |
 | C13 | consecutive-failure run not reset after a rotation | `client/engine.rs` | killed | `alternates_rotate_every_two_failures_in_a_fixed_order` |

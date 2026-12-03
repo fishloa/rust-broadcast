@@ -164,17 +164,15 @@ fn completion_order_and_window_do_not_change_the_samples() {
 }
 
 #[test]
-fn window_zero_behaves_as_one() {
+fn a_zero_window_is_refused_by_validate_not_raised_to_one() {
     let mut cfg = test_harness::dash::pull_limits();
     cfg.max_inflight_segments = 0;
-    let run = drive(
-        "http://dash.test/manifest.mpd",
-        cfg,
-        &mut Origin::new(),
-        &mut Drive::default(),
+    assert_eq!(
+        cfg.validate().map_err(|e| e.field),
+        Err("max_inflight_segments")
     );
-    assert_clean(&run);
-    assert_eq!(run.max_segments_outstanding, 1);
+    cfg.max_inflight_segments = 1;
+    assert_eq!(cfg.validate(), Ok(()));
 }
 
 #[test]

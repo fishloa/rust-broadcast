@@ -322,7 +322,10 @@ mod tests {
             SdpRtp::new(&sdp(AUDIO_PORT), limits(), 8, &[VIDEO_PORT, AUDIO_PORT]).expect("sdp");
         sdp_rtp.announce();
         for i in 0..4u16 {
-            sdp_rtp.push(VIDEO_PORT, &packet(i, u32::from(i) * 3000, 96, &[0x65, 0xAA, 0xBB]));
+            sdp_rtp.push(
+                VIDEO_PORT,
+                &packet(i, u32::from(i) * 3000, 96, &[0x65, 0xAA, 0xBB]),
+            );
             sdp_rtp.push(AUDIO_PORT, &aac(i, u32::from(i) * 1024));
         }
         sdp_rtp.flush();

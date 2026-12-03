@@ -231,7 +231,10 @@ fn a_section_on_another_port_is_reported_and_never_announced() {
     assert_eq!(tracks, vec![1], "only the section this socket receives");
     let damage = damage_of(&host);
     assert_eq!(damage.len(), 1, "{damage:?}");
-    assert_eq!(damage[0].kind(), broadcast_core::damage::DamageKind::TrackDropped);
+    assert_eq!(
+        damage[0].kind(),
+        broadcast_core::damage::DamageKind::TrackDropped
+    );
 }
 
 #[test]

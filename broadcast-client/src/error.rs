@@ -151,6 +151,12 @@ pub enum ConfigField {
     DashMinMpdRefresh,
     /// A `dash` field not separately named.
     Dash,
+    /// A `ts_http` value [`crate::tshttp::ConfigError`] names.
+    TsHttp(crate::tshttp::TsHttpConfigError),
+    /// `max_inflight_segments` is zero.
+    MaxInflightSegments,
+    /// `max_key_failures` is zero.
+    MaxKeyFailures,
 }
 
 impl ConfigField {
@@ -200,6 +206,9 @@ impl ConfigField {
             Self::DashEarlyRetry => "dash.early_retry",
             Self::DashMinMpdRefresh => "dash.min_mpd_refresh",
             Self::Dash => "dash",
+            Self::TsHttp(e) => e.name(),
+            Self::MaxInflightSegments => "max_inflight_segments",
+            Self::MaxKeyFailures => "max_key_failures",
         }
     }
 }

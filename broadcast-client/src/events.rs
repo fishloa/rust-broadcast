@@ -1316,9 +1316,9 @@ pub struct Config {
     pub kind: SourceKind,
     /// TS-over-HTTP config, which also carries the knobs every pull source shares: the RTSP
     /// timers, the RTMP policy and the read-ahead limit (`TsHttpConfig::read_ahead`). An
-    /// inconsistent value (a zero timeout, an empty or zero-entry backoff, a stall reconnect not
-    /// after the notice) is replaced by the nearest valid one, see
-    /// `crate::tshttp::TsHttpConfig::clamped`; it is not rejected.
+    /// inconsistent value (a zero timeout or `min_span`, an empty or zero-entry backoff, a stall
+    /// reconnect not after the notice) is refused by [`Config::validate`] and so by
+    /// `Session::open`; nothing repairs it.
     pub ts_http: crate::tshttp::TsHttpConfig,
     /// Maximum redirects per open (per request for HLS). `0` follows none: a redirect response
     /// fails the connection.
@@ -1409,15 +1409,15 @@ pub struct Config {
     /// stay queued and are released as responses complete, in order; playlist, key and
     /// initialization-section requests are not counted and never wait behind them. Held bodies
     /// of completed-but-undelivered segments count against the same cap, so memory is bounded
-    /// by this value times [`Config::max_segment_bytes`]. `0` is treated as `1`.
+    /// by this value times [`Config::max_segment_bytes`]. Must be at least 1.
     pub max_inflight_segments: usize,
     /// HLS: key request timeout; must be non-zero.
     pub hls_key_timeout: Duration,
     /// HLS: maximum key response body bytes; must be non-zero.
     pub max_key_bytes: usize,
     /// HLS and DASH: consecutive key/decrypt/init-fetch failures (no decoded samples in between) after which the
-    /// session emits a fatal [`Event::Error`] and stops; `0` behaves as `1` (the first failure is
-    /// fatal).
+    /// session emits a fatal [`Event::Error`] and stops; must be at least 1 (`1` makes the first
+    /// failure fatal).
     pub max_key_failures: u32,
     /// Segment-pull sources: consecutive failures of one media segment (or part) after which it is given up on: a
     /// VOD playlist (`EXT-X-ENDLIST`) ends with one fatal [`ErrorKind::SegmentFetchFailed`], a
@@ -1693,12 +1693,10 @@ impl Config {
     ///   `connect` is the start timeout, `read_idle` the stall-reconnect
     ///   threshold.
     ///
-    /// Every bound is at least one millisecond; a bound the protocol does not
-    /// have is ignored.
+    /// The bounds are taken as given: a zero or below-`min_span` value is refused by
+    /// [`Config::validate`], not raised. A bound the protocol does not have is ignored.
     #[must_use]
     pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
-        let floor = Duration::from_millis(1);
-        let span = |d: Duration| d.max(floor);
         let auto = matches!(self.kind, SourceKind::Auto);
         let hls = auto || matches!(self.kind, SourceKind::Hls);
         let manifest = hls || matches!(self.kind, SourceKind::Dash | SourceKind::Smooth);
@@ -1709,11 +1707,11 @@ impl Config {
                 SourceKind::Hls | SourceKind::Dash | SourceKind::Smooth | SourceKind::Srt
             );
         if manifest {
-            self.request_timeout = span(timeouts.read_idle);
-            self.segment_timeout = span(timeouts.read_idle);
+            self.request_timeout = timeouts.read_idle;
+            self.segment_timeout = timeouts.read_idle;
         }
         if hls {
-            self.hls_key_timeout = span(timeouts.read_idle);
+            self.hls_key_timeout = timeouts.read_idle;
         }
         if srt {
             self.srt = self.srt.clone().with_timeouts(timeouts);
@@ -1759,6 +1757,15 @@ impl Config {
     pub(crate) fn validate(&self) -> Result<(), crate::Error> {
         use crate::error::ConfigField;
         let invalid = |field| Err(crate::Error::InvalidConfig(field));
+        if let Err(e) = self.ts_http.validate() {
+            return invalid(ConfigField::TsHttp(e));
+        }
+        if self.max_inflight_segments == 0 {
+            return invalid(ConfigField::MaxInflightSegments);
+        }
+        if self.max_key_failures == 0 {
+            return invalid(ConfigField::MaxKeyFailures);
+        }
         if self.max_queued_events == 0 {
             return invalid(ConfigField::MaxQueuedEvents);
         }

@@ -4,7 +4,8 @@ use url::Url;
 use std::collections::BTreeSet;
 
 use broadcast_auth::Credentials;
-use broadcast_client::{Action, ConnId, Event, Session, Status};
+use broadcast_client::error::ConfigField;
+use broadcast_client::{Action, ConnId, Error, Event, Session, Status};
 use broadcast_core::stage::Instant;
 use support::ts_probe::{TS_URL, location, one, open, requests, respond, set_cookies};
 
@@ -574,28 +575,22 @@ fn secure_cookie_from_an_http_origin_is_rejected() {
 }
 
 #[test]
-fn reconnect_backoff_past_the_end_of_the_clock_is_no_wake_rather_than_a_saturated_one() {
+fn a_reconnect_backoff_past_the_largest_runnable_delay_is_refused_when_the_session_opens() {
     let mut config = test_harness::client::config();
     config.ts_http.backoff = broadcast_net::backoff::BackoffSteps {
         steps: vec![std::time::Duration::from_micros(u64::MAX)],
         cap: std::time::Duration::from_micros(u64::MAX),
     };
-    let mut session = open(TS_URL, config);
-    let first = one(&mut session, 0);
-    respond(
-        &mut session,
-        &first,
-        support::status(503),
-        &support::headers(&[]),
-    );
-    let saturated = Instant::from_micros(u64::MAX);
-    let actions = drain(&mut session, SEC);
-    assert!(
-        !actions
-            .iter()
-            .any(|a| matches!(a, Action::WakeAt(at) if *at >= saturated)),
-        "a deadline that does not fit the clock never fires, so it is never armed: {actions:?}"
-    );
+    assert!(matches!(
+        Session::open(
+            url::Url::parse(TS_URL).unwrap(),
+            config,
+            Instant::from_micros(0)
+        ),
+        Err(Error::InvalidConfig(ConfigField::TsHttp(
+            broadcast_client::TsHttpConfigError::BackoffNotRunnable
+        )))
+    ));
 }
 
 #[test]
