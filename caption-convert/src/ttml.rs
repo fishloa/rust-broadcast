@@ -34,7 +34,7 @@ use crate::cue::Cue;
 use crate::error::Error;
 use crate::report::{ConversionReport, Converted, Feature};
 use crate::srt::format_srt_timestamp;
-use crate::text::escape_payload;
+use crate::text::{escape_payload, normalize_line_endings, payload_lines};
 use crate::writer::format_timestamp;
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
@@ -169,16 +169,22 @@ fn webvtt_report(cue: &StyledCue, report: &mut ConversionReport) {
     }
 }
 
+/// An identifier line that is one of these opens a comment, style or region
+/// block, not a cue (W3C WebVTT §4.1), so a cue is never given one.
+const WEBVTT_BLOCK_KEYWORDS: [&str; 3] = ["NOTE", "STYLE", "REGION"];
+
 fn tagged(lines: &[Vec<Run>], escape: bool) -> Vec<String> {
     lines
         .iter()
         .map(|line| {
             let mut s = String::new();
             for run in line {
+                let normalized = normalize_line_endings(&run.text);
+                let folded = payload_lines(&normalized).collect::<Vec<_>>().join("\n");
                 let text = if escape {
-                    escape_payload(&run.text)
+                    escape_payload(&folded)
                 } else {
-                    run.text.clone()
+                    folded
                 };
                 for (on, tag) in [(run.bold, 'b'), (run.italic, 'i'), (run.underline, 'u')] {
                     if on {
@@ -210,8 +216,12 @@ impl TtmlCues {
         let mut text = String::from("WEBVTT\n\n");
         for cue in &self.cues {
             if let Some(id) = &cue.id {
-                text.push_str(id);
-                text.push('\n');
+                if WEBVTT_BLOCK_KEYWORDS.contains(&id.as_str()) {
+                    report.record(Feature::Identifier, Some(id));
+                } else {
+                    text.push_str(id);
+                    text.push('\n');
+                }
             }
             webvtt_report(cue, &mut report);
             text.push_str(&format!(

@@ -64,7 +64,7 @@ fn convert() -> TeletextToWebVtt {
 
 #[test]
 fn webvtt_output_contains_expected_text() {
-    let vtt = convert().into_webvtt();
+    let vtt = convert().into_webvtt().text;
     assert!(vtt.starts_with("WEBVTT\n\n"));
     assert!(vtt.contains("HELLO WORLD"));
     assert!(vtt.contains("THIS IS A TEST"));
@@ -74,7 +74,7 @@ fn webvtt_output_contains_expected_text() {
 
 #[test]
 fn srt_output_contains_expected_text() {
-    let srt = convert().into_srt();
+    let srt = convert().into_srt().text;
     assert!(srt.starts_with("1\n"));
     assert!(srt.contains("HELLO WORLD"));
     assert!(srt.contains("THIS IS A TEST"));
@@ -93,7 +93,7 @@ fn mutation_bite_parity_corruption_yields_replacement_char() {
     let mut frames = load_frames();
     frames[1].1[6] ^= 0x01;
 
-    let mutated_vtt = convert_frames(&frames).into_webvtt();
+    let mutated_vtt = convert_frames(&frames).into_webvtt().text;
     assert!(
         mutated_vtt.contains('\u{FFFD}'),
         "corrupting the parity-protected byte must yield the replacement character:\n{mutated_vtt}"
@@ -103,7 +103,7 @@ fn mutation_bite_parity_corruption_yields_replacement_char() {
         "corrupted 'H' must not silently decode as 'H': {mutated_vtt}"
     );
 
-    let original_vtt = convert().into_webvtt();
+    let original_vtt = convert().into_webvtt().text;
     assert!(
         original_vtt.contains("HELLO WORLD"),
         "unmutated fixture must still decode to HELLO WORLD"

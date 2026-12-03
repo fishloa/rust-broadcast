@@ -125,9 +125,17 @@ mod tests {
             .unwrap(); // EOC
         conv.push_cc_data(4, &cc_data_bytes(&[t608(0x14, 0x2C)]))
             .unwrap(); // EDM
-        let vtt = conv.into_webvtt();
-        assert!(vtt.starts_with("WEBVTT\n\n"));
-        assert!(vtt.contains("HI"));
+        let out = conv.into_webvtt();
+        assert!(out.text.starts_with("WEBVTT\n\n"));
+        assert!(out.text.contains("HI"));
+        assert_eq!(
+            out.report
+                .get(crate::Feature::Placement)
+                .map(|i| i.occurrences),
+            Some(1),
+            "the row and column the cue sat at are not written"
+        );
+        assert_eq!(out.report.items.len(), 1, "{:?}", out.report);
     }
 
     #[test]
@@ -142,7 +150,7 @@ mod tests {
         conv.push_cc_data(3, &cc_data_bytes(&[t608(0x14, 0x2F)]))
             .unwrap();
         conv.finalize(10);
-        let srt = conv.into_srt();
+        let srt = conv.into_srt().text;
         assert!(srt.starts_with("1\n"));
         assert!(srt.contains("OK"));
         assert!(
@@ -197,7 +205,7 @@ mod tests {
         let clear: [u8; 6] = [0x03, 0x22, 0x88, 0x01, 0x00, 0x00];
         conv.push_cc_data(90_000, &cc_data_bytes(&t708(&clear)))
             .unwrap();
-        let vtt = conv.into_webvtt();
+        let vtt = conv.into_webvtt().text;
         assert!(vtt.contains("HI"), "{vtt}");
         assert!(vtt.contains("00:00:00.000 --> 00:00:01.000"), "{vtt}");
     }

@@ -270,6 +270,9 @@ pub struct RegionObjectEntry {
     pub object_horizontal_position: u16,
     /// Vertical position relative to region.
     pub object_vertical_position: u16,
+    /// The reserved nibble before `object_vertical_position`, written back
+    /// as received.
+    pub reserved: u8,
     /// Foreground pixel code (only for character/composite objects).
     pub foreground_pixel_code: Option<u8>,
     /// Background pixel code (only for character/composite objects).
@@ -310,7 +313,10 @@ impl RegionObjectEntry {
         // reserved(4) then the top 4 bits of vpos, i.e. reserved is the HIGH
         // nibble and vpos's top bits are the LOW nibble — the mirror of
         // `parse`'s `(bytes[4] & 0x0F) << 8`.
-        buf[OBJECT_VPOS_OFFSET] = (vpos >> POS_HIGH_SHIFT) as u8 & POS_HIGH_NIBBLE_MASK;
+        buf[OBJECT_VPOS_OFFSET] =
+            (broadcast_core::len::fit_mask(self.reserved, POS_HIGH_NIBBLE_MASK, "reserved")?
+                << OBJECT_RESERVED_SHIFT)
+                | ((vpos >> POS_HIGH_SHIFT) as u8 & POS_HIGH_NIBBLE_MASK);
         buf[OBJECT_VPOS_OFFSET + 1] = vpos as u8;
         if let (Some(fg), Some(bg)) = (self.foreground_pixel_code, self.background_pixel_code) {
             buf[OBJECT_FOREGROUND_OFFSET] = fg;
@@ -368,8 +374,6 @@ fn parse_object_entry(bytes: &[u8]) -> Result<(RegionObjectEntry, usize)> {
         << POS_HIGH_SHIFT)
         | u16::from(bytes[OBJECT_FLAGS_OFFSET + 1]);
     let reserved = (bytes[OBJECT_VPOS_OFFSET] >> OBJECT_RESERVED_SHIFT) & POS_HIGH_NIBBLE_MASK;
-    // reserved bits tolerated per §7.2.0.2 forward compatibility
-    let _ = reserved;
     let obj_vpos = ((u16::from(bytes[OBJECT_VPOS_OFFSET]) & u16::from(POS_HIGH_NIBBLE_MASK))
         << POS_HIGH_SHIFT)
         | u16::from(bytes[OBJECT_VPOS_OFFSET + 1]);
@@ -401,6 +405,7 @@ fn parse_object_entry(bytes: &[u8]) -> Result<(RegionObjectEntry, usize)> {
                 object_provider_flag: obj_provider,
                 object_horizontal_position: obj_hpos,
                 object_vertical_position: obj_vpos,
+                reserved,
                 foreground_pixel_code: Some(bytes[OBJECT_FOREGROUND_OFFSET]),
                 background_pixel_code: Some(bytes[OBJECT_BACKGROUND_OFFSET]),
             },
@@ -414,6 +419,7 @@ fn parse_object_entry(bytes: &[u8]) -> Result<(RegionObjectEntry, usize)> {
                 object_provider_flag: obj_provider,
                 object_horizontal_position: obj_hpos,
                 object_vertical_position: obj_vpos,
+                reserved,
                 foreground_pixel_code: None,
                 background_pixel_code: None,
             },
@@ -652,6 +658,18 @@ mod tests {
         assert_ne!(out2, bytes);
         let reparse = RegionCompositionSegment::parse(&out2).unwrap();
         assert_eq!(reparse.objects[0].foreground_pixel_code, Some(0xCC));
+    }
+
+    /// The reserved nibble of an object entry is written back as received.
+    #[test]
+    fn object_entry_reserved_nibble_round_trips() {
+        let bytes = [
+            0x0F, 0x11, 0x00, 0x01, 0x00, 0x16, 0x01, 0x88, 0x02, 0xCF, 0x00, 0x8F, 0x18, 0x03,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x0A, 0x00, 0x0A, 0x00, 0x02, 0x10, 0x14, 0xA0, 0x14,
+        ];
+        let seg = RegionCompositionSegment::parse(&bytes).unwrap();
+        assert_eq!(seg.objects[1].reserved, 0x0A);
+        assert_eq!(seg.try_to_bytes().unwrap(), bytes);
     }
 
     /// Issue #1044: `object_vertical_position >= 0x100` (>= 256) must

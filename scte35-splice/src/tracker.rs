@@ -76,10 +76,17 @@ pub struct SpliceObservation {
 #[non_exhaustive]
 pub enum NoCue {
     /// A well-formed `splice_info_section` that is not a cue this tracker
-    /// judges: an encrypted section (§9.6.1 `encrypted_packet`), a command
-    /// other than `splice_insert`, or a `splice_insert` cancelling a named
-    /// event.
+    /// judges: an encrypted section (§9.6.1 `encrypted_packet`) or a command
+    /// other than `splice_insert`.
     NotACue,
+    /// A `splice_insert` with `splice_event_cancel_indicator` set (§9.7.3.1):
+    /// the named event is cancelled and, when it was open, closed.
+    Cancelled {
+        /// The cancelled `splice_event_id`.
+        event_id: u32,
+        /// Whether the event was open when its cancel arrived.
+        was_open: bool,
+    },
     /// A complete section was reassembled but is not a well-formed
     /// `splice_info_section` (bad `table_id`, a length that runs past the
     /// buffer, a CRC-32 mismatch, invalid fields). `raw` is the section as it
@@ -98,17 +105,13 @@ impl NoCue {
     pub fn name(&self) -> &'static str {
         match self {
             Self::NotACue => "not_a_cue",
+            Self::Cancelled { .. } => "cancelled",
             Self::Malformed { .. } => "malformed",
         }
     }
 }
 
 broadcast_core::impl_spec_display!(NoCue);
-
-/// Why a [`SpliceTracker::feed`] call produced no observation. `Ok(())` means
-/// it produced one or more; nothing is reported when a call completes no
-/// section at all.
-pub type FeedOutcome = Result<(), NoCue>;
 
 /// Section reassembly + open-event tracking for one SCTE-35 PID.
 pub struct SpliceTracker {
@@ -180,11 +183,11 @@ impl SpliceTracker {
     /// The counter lets a legally repeated packet (ISO/IEC 13818-1 §2.4.3.3)
     /// be dropped instead of appended twice; `discontinuity` says an
     /// unchanged counter there is expected, not a duplicate. Every section a
-    /// call completes that is not a cue comes back as [`NoCue`] — a
-    /// malformed section with its bytes and parse error, a well-formed
-    /// non-cue by kind — so a monitor can report a corrupted cue instead of
-    /// losing it. `Ok(())` means at least one observation, or no section was
-    /// completed by this call.
+    /// call completes that is not a cue comes back as one [`NoCue`], in the
+    /// order the sections finished — a malformed section with its bytes and
+    /// parse error, a well-formed non-cue by kind — so a monitor can report
+    /// every corrupted cue instead of losing it. The result is empty when
+    /// every section the call completed was observed, or it completed none.
     pub fn feed(
         &mut self,
         payload: &[u8],
@@ -192,18 +195,18 @@ impl SpliceTracker {
         continuity_counter: ContinuityCounter,
         discontinuity: bool,
         mut on_event: impl FnMut(SpliceObservation),
-    ) -> FeedOutcome {
+    ) -> Vec<NoCue> {
         // ISO/IEC 13818-1 §2.4.3.3 lets a packet repeat once with the same
         // counter; without the counter a legal duplicate doubles the section
         // bytes and corrupts reassembly.
         self.reassembler
             .feed_with_continuity(payload, pusi, continuity_counter, discontinuity);
-        let mut outcome = Ok(());
+        let mut outcomes = Vec::new();
         while let Some(section) = self.reassembler.pop_section() {
             let sis = match SpliceInfoSection::parse(&section[..]) {
                 Ok(sis) => sis,
                 Err(error) => {
-                    outcome = Err(NoCue::Malformed {
+                    outcomes.push(NoCue::Malformed {
                         raw: section.to_vec(),
                         error,
                     });
@@ -211,17 +214,18 @@ impl SpliceTracker {
                 }
             };
             match self.observe_section(&sis, &section[..]) {
-                Some(observation) => on_event(observation),
-                None => outcome = Err(NoCue::NotACue),
+                Ok(observation) => on_event(observation),
+                Err(no_cue) => outcomes.push(no_cue),
             }
         }
-        outcome
+        outcomes
     }
 
-    /// Track one already-reassembled `splice_info_section`. Returns `None`
-    /// for a section this tracker does not judge: an encrypted one (no key
-    /// here, §9.6.1 `encrypted_packet`), a command other than
-    /// `splice_insert`, or a `splice_insert` cancelling a named event.
+    /// Track one already-reassembled `splice_info_section`. Returns the
+    /// [`NoCue`] for a section this tracker does not observe: an encrypted
+    /// one (no key here, §9.6.1 `encrypted_packet`) or a command other than
+    /// `splice_insert` is [`NoCue::NotACue`]; a `splice_insert` cancelling a
+    /// named event closes it if it was open and is [`NoCue::Cancelled`].
     ///
     /// `raw` is the section's own wire bytes, used only to recognise a
     /// retransmission of the previous section on this PID.
@@ -229,13 +233,17 @@ impl SpliceTracker {
         &mut self,
         section: &SpliceInfoSection<'_>,
         raw: &[u8],
-    ) -> Option<SpliceObservation> {
-        let clear = section.clear.as_ref()?;
+    ) -> Result<SpliceObservation, NoCue> {
+        let clear = section.clear.as_ref().ok_or(NoCue::NotACue)?;
         let AnyCommand::SpliceInsert(si) = &clear.command else {
-            return None;
+            return Err(NoCue::NotACue);
         };
         if si.cancel.is_some() {
-            return None;
+            self.last_section.clear();
+            return Err(NoCue::Cancelled {
+                event_id: si.splice_event_id,
+                was_open: self.open.remove(si.splice_event_id),
+            });
         }
         let retransmission = !self.last_section.is_empty() && raw == &self.last_section[..];
         self.last_section.clear();
@@ -248,10 +256,10 @@ impl SpliceTracker {
         } else {
             self.observe_evicting(si.splice_event_id, si.out_of_network_indicator, auto_return)
         };
-        Some(SpliceObservation {
+        Ok(SpliceObservation {
             event_id: si.splice_event_id,
             duplicate_open,
-            event: splice_event(&clear.command, section.pts_adjustment)?,
+            event: splice_event(&clear.command, section.pts_adjustment).ok_or(NoCue::NotACue)?,
             evicted_event,
         })
     }
@@ -648,7 +656,13 @@ mod tests {
         let mut cancel_buf = alloc::vec![0u8; cancel.serialized_len()];
         cancel.serialize_into(&mut cancel_buf).expect("serialize");
         let cancel_parsed = SpliceInfoSection::parse(&cancel_buf).expect("parse");
-        assert!(t.observe_section(&cancel_parsed, &cancel_buf).is_none());
+        assert_eq!(
+            t.observe_section(&cancel_parsed, &cancel_buf),
+            Err(NoCue::Cancelled {
+                event_id: 9,
+                was_open: false
+            })
+        );
 
         let mut encrypted = SpliceInfoSection::new_clear(
             AnyCommand::SpliceInsert(SpliceInsert::default()),
@@ -662,7 +676,10 @@ mod tests {
         let mut enc_buf = alloc::vec![0u8; encrypted.serialized_len()];
         encrypted.serialize_into(&mut enc_buf).expect("serialize");
         let enc_parsed = SpliceInfoSection::parse(&enc_buf).expect("parse");
-        assert!(t.observe_section(&enc_parsed, &enc_buf).is_none());
+        assert_eq!(
+            t.observe_section(&enc_parsed, &enc_buf),
+            Err(NoCue::NotACue)
+        );
     }
 
     #[test]
@@ -788,7 +805,7 @@ mod tests {
             t.feed(&first, first_pusi, cc(first_cc), false, |o| {
                 seen.push(o)
             }),
-            Ok(())
+            []
         );
         assert!(seen.is_empty(), "a partial section completes nothing");
         // The same continuation packet twice: the second is a legal duplicate.
@@ -796,13 +813,13 @@ mod tests {
             t.feed(&second, second_pusi, cc(second_cc), false, |o| {
                 seen.push(o)
             }),
-            Ok(())
+            []
         );
         assert_eq!(
             t.feed(&second, second_pusi, cc(second_cc), false, |o| {
                 seen.push(o)
             }),
-            Ok(())
+            []
         );
         assert_eq!(seen.len(), 1, "one complete cue, not two or none");
         assert_eq!(seen[0].event_id, 7);
@@ -818,12 +835,12 @@ mod tests {
         let mut payload = alloc::vec![0x00u8];
         payload.extend_from_slice(&section);
         let mut t = tracker();
-        let outcome = t.feed(&payload, true, cc(0), false, |_| {
+        let outcomes = t.feed(&payload, true, cc(0), false, |_| {
             panic!("a corrupted section is not a cue")
         });
-        match outcome {
-            Err(NoCue::Malformed { raw, error }) => {
-                assert_eq!(raw, section);
+        match &outcomes[..] {
+            [NoCue::Malformed { raw, error }] => {
+                assert_eq!(raw, &section);
                 assert!(matches!(error, crate::error::Error::CrcMismatch(_)));
             }
             other => panic!("expected Malformed, got {other:?}"),
@@ -845,7 +862,59 @@ mod tests {
         let mut t = tracker();
         assert_eq!(
             t.feed(&payload, true, cc(0), false, |_| panic!("a null cue")),
-            Err(NoCue::NotACue)
+            [NoCue::NotACue]
         );
+    }
+
+    /// R12-8: one packet that completes several sections reports each
+    /// non-cue, in order, not only the last.
+    #[test]
+    fn every_non_cue_a_packet_completes_is_reported() {
+        let mut bad = splice_insert(Some(Clock33::try_new(90_000).expect("in range")), true);
+        let last = bad.len() - 1;
+        bad[last] ^= 0xFF;
+        let time_signal = SpliceInfoSection::new_clear(
+            AnyCommand::TimeSignal(crate::commands::TimeSignal::default()),
+            crate::descriptor_loop::SpliceDescriptorLoop::new(&[]),
+        )
+        .try_to_bytes()
+        .expect("serialize");
+        let mut payload = alloc::vec![0x00u8];
+        payload.extend_from_slice(&bad);
+        payload.extend_from_slice(&time_signal);
+        payload.extend_from_slice(&bad);
+        let mut t = tracker();
+        let outcomes = t.feed(&payload, true, cc(0), false, |_| panic!("no cue here"));
+        let labels: alloc::vec::Vec<&str> = outcomes.iter().map(NoCue::name).collect();
+        assert_eq!(labels, ["malformed", "not_a_cue", "malformed"]);
+    }
+
+    /// R12-7: a cancel closes the event it names, and a later identical "out"
+    /// opens it again.
+    #[test]
+    fn a_cancel_closes_the_open_event() {
+        let mut t = tracker();
+        let raw = splice_insert(Some(Clock33::try_new(90_000).expect("in range")), true);
+        let out = SpliceInfoSection::parse(&raw).expect("parse");
+        t.observe_section(&out, &raw).expect("open");
+        assert_eq!(t.open_count(), 1);
+
+        let cancel = SpliceInfoSection::new_clear(
+            AnyCommand::SpliceInsert(SpliceInsert::cancel(7)),
+            crate::descriptor_loop::SpliceDescriptorLoop::new(&[]),
+        );
+        let cancel_raw = cancel.try_to_bytes().expect("serialize");
+        let cancel_parsed = SpliceInfoSection::parse(&cancel_raw).expect("parse");
+        assert_eq!(
+            t.observe_section(&cancel_parsed, &cancel_raw),
+            Err(NoCue::Cancelled {
+                event_id: 7,
+                was_open: true
+            })
+        );
+        assert_eq!(t.open_count(), 0);
+
+        t.observe_section(&out, &raw).expect("reopen");
+        assert_eq!(t.open_count(), 1);
     }
 }

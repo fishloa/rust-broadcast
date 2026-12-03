@@ -1,8 +1,9 @@
 //! The record of what a lossy conversion did not carry, so a caller can
-//! inspect it rather than discover it in the output (feature `ttml`).
+//! inspect it rather than discover it in the output.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+#[cfg(feature = "ttml")]
 use ttml_subtitle::flatten::FindingKind;
 
 /// One thing a conversion did not carry or had to decide.
@@ -11,14 +12,18 @@ use ttml_subtitle::flatten::FindingKind;
 pub enum Feature {
     /// Something the TTML source had that the flatten step could not carry
     /// (timing it could not resolve, ruby, styles, hidden content, ...).
+    #[cfg(feature = "ttml")]
     Source(FindingKind),
-    /// Region `tts:origin`/`tts:extent`, which no published specification
-    /// maps to the target's cue settings (WebVTT) or which the target has no
-    /// setting for (SRT).
+    /// Where on screen the source put the text (TTML region `tts:origin` and
+    /// `tts:extent`, a CEA-608 row and column, a CEA-708 window anchor, a
+    /// Teletext row), which no published specification maps to the target's
+    /// cue settings (WebVTT) or which the target has no setting for (SRT).
     Placement,
     /// `tts:textAlign`, dropped for the same reason as [`Feature::Placement`].
     TextAlignment,
-    /// The paragraph's `xml:id`, which SRT has no place for.
+    /// The paragraph's `xml:id`, which SRT has no place for, or which is
+    /// `NOTE`, `STYLE` or `REGION` and would make a WebVTT reader take the cue
+    /// for a comment, style or region block.
     Identifier,
     /// A cue whose start and end fall on the same 90 kHz tick.
     BelowTimeResolution,
@@ -30,6 +35,22 @@ pub enum Feature {
     /// A cue with no position information from its source, written into the
     /// default region.
     PlacementUnavailable,
+    /// The source's PTS stepped back: the open cue was closed at the last
+    /// time seen before the step and the cues after it continue from that
+    /// time, so the output stays in time order. Counted once per step.
+    TimelineDiscontinuity,
+    /// Text styling (CEA-608 italics, underline, colour; CEA-708 pen
+    /// attributes; Teletext colour, flash and size control codes) the target
+    /// has no carriage for; only the plain text is written. Counted per cue
+    /// (per control code for Teletext).
+    Style,
+    /// A character that could not be mapped: a Teletext byte that failed its
+    /// odd-parity check, written as U+FFFD.
+    UnmappableCharacter,
+    /// A CEA-708 `DLY` (delay) or `DLC` (delay cancel) command, whose timing
+    /// effect is not applied, so a cue can start earlier than the source
+    /// shows it. Counted per command.
+    DelayIgnored,
 }
 
 impl Feature {
@@ -37,6 +58,7 @@ impl Feature {
     #[must_use]
     pub fn name(&self) -> &'static str {
         match self {
+            #[cfg(feature = "ttml")]
             Feature::Source(kind) => kind.name(),
             Feature::Placement => "placement",
             Feature::TextAlignment => "text-alignment",
@@ -45,6 +67,10 @@ impl Feature {
             Feature::TimeOutOfRange => "time-out-of-range",
             Feature::SourceConstruct => "source-construct",
             Feature::PlacementUnavailable => "placement-unavailable",
+            Feature::TimelineDiscontinuity => "timeline-discontinuity",
+            Feature::Style => "style",
+            Feature::UnmappableCharacter => "unmappable-character",
+            Feature::DelayIgnored => "delay-ignored",
         }
     }
 }
@@ -83,11 +109,25 @@ impl ConversionReport {
         self.items.iter().find(|i| i.feature == feature)
     }
 
+    #[cfg(all(feature = "ttml", any(feature = "cc-data", feature = "teletext")))]
+    pub(crate) fn merge(&mut self, other: ConversionReport) {
+        for item in other.items {
+            if let Some(mine) = self.items.iter_mut().find(|i| i.feature == item.feature) {
+                mine.occurrences += item.occurrences;
+            } else {
+                self.items.push(item);
+            }
+        }
+    }
+
     pub(crate) fn record(&mut self, feature: Feature, element: Option<&str>) {
         self.record_many(feature, element, 1);
     }
 
     pub(crate) fn record_many(&mut self, feature: Feature, element: Option<&str>, n: usize) {
+        if n == 0 {
+            return;
+        }
         if let Some(item) = self.items.iter_mut().find(|i| i.feature == feature) {
             item.occurrences += n;
             return;
@@ -108,4 +148,17 @@ pub struct Converted {
     pub text: String,
     /// What the conversion did not carry.
     pub report: ConversionReport,
+}
+
+#[cfg(any(feature = "cc-data", feature = "teletext"))]
+pub(crate) fn converted(
+    mut report: ConversionReport,
+    cues: &[crate::Cue],
+    write: fn(&[crate::Cue]) -> String,
+) -> Converted {
+    report.record_many(Feature::Placement, None, cues.len());
+    Converted {
+        text: write(cues),
+        report,
+    }
 }
