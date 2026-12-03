@@ -782,6 +782,54 @@ mod tests {
         let _ = tokio::time::timeout(Duration::from_secs(5), handle).await;
     }
 
+    /// A source that fails instantly, over and over, is backed off by the
+    /// configured schedule and never spins: every retry waits a real delay
+    /// (paused virtual time, so a zero-wait loop would show gaps of zero).
+    #[tokio::test(start_paused = true)]
+    async fn an_instantly_failing_source_is_backed_off_not_spun() {
+        const ATTEMPTS: usize = 12;
+        let route = Arc::new(RouteHandle::new(
+            RouteConfig::default().with_target_duration(Duration::from_secs(1)),
+        ));
+        let stamps = Arc::new(parking_lot::Mutex::new(Vec::<tokio::time::Instant>::new()));
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let attempt = {
+            let (stamps, cancel) = (Arc::clone(&stamps), cancel.clone());
+            move |_: Arc<RouteHandle>| {
+                let (stamps, cancel) = (Arc::clone(&stamps), cancel.clone());
+                Box::pin(async move {
+                    let mut stamps = stamps.lock();
+                    stamps.push(tokio::time::Instant::now());
+                    if stamps.len() >= ATTEMPTS {
+                        cancel.cancel();
+                    }
+                    Err(crate::MultimuxError::Connect {
+                        reason: "refused at once".into(),
+                    })
+                })
+                    as std::pin::Pin<Box<dyn Future<Output = crate::Result<()>> + Send>>
+            }
+        };
+        let backoff = Backoff::new(
+            Duration::from_millis(100),
+            Duration::from_secs(5),
+            2.0,
+            crate::config::DEFAULT_HEALTHY_CONNECTION,
+        )
+        .expect("valid backoff");
+        supervise_driver(attempt, route, Ok(backoff), "spin".to_string(), cancel).await;
+        let stamps = stamps.lock();
+        assert_eq!(stamps.len(), ATTEMPTS);
+        assert!(
+            stamps.windows(2).all(|w| w[1] - w[0] > Duration::ZERO),
+            "a retry must wait: {stamps:?}"
+        );
+        assert!(
+            stamps[ATTEMPTS - 1] - stamps[0] >= Duration::from_secs(1),
+            "the schedule grows, so a dozen retries take longer than a second"
+        );
+    }
+
     /// Biting test for issue #957's headline defect: a wrong password
     /// (`MultimuxError::Auth` on every attempt, verified against a real Axis
     /// camera as `Failed(Auth { reason: "DESCRIBE: Unauthorized" })`) must

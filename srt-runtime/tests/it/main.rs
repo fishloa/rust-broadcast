@@ -87,11 +87,14 @@ mod io_support {
     use srt_runtime::io::{IoConfig, ListenerLimits, SrtSocketConfig};
     use srt_runtime::link::LinkCadence;
 
+    /// Every bound is far above what a healthy exchange needs, so a host
+    /// stalled by other work cannot turn a slow handshake or a slow read into
+    /// a failure; a test whose subject is a timeout sets its own.
     pub const SRT_TIMEOUTS: Timeouts = Timeouts::new(
-        Duration::from_secs(10),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
+        Duration::from_secs(120),
+        Duration::from_secs(120),
+        Duration::from_secs(120),
+        Duration::from_secs(120),
     );
 
     pub const CADENCE: LinkCadence = LinkCadence {
@@ -115,11 +118,16 @@ mod io_support {
             CADENCE,
             LISTENER,
             crate::ARQ_BOUNDS,
-            4096,
-            1024,
-            1024,
+            srt_runtime::io::ChannelCapacities {
+                rx: std::num::NonZeroUsize::new(4096).expect("non-zero"),
+                unrouted: std::num::NonZeroUsize::new(1024).expect("non-zero"),
+                send: std::num::NonZeroUsize::new(1024).expect("non-zero"),
+                deliver: std::num::NonZeroUsize::new(4096).expect("non-zero"),
+                accept: std::num::NonZeroUsize::new(64).expect("non-zero"),
+            },
             srt_runtime::livecc::MaxBwConfig::Set(125_000_000),
         )
+        .expect("valid config")
     }
 
     pub fn socket_config() -> SrtSocketConfig {

@@ -5,12 +5,15 @@ use caption_convert::{
 };
 use libfuzzer_sys::fuzz_target;
 
-const XML_LIMITS: broadcast_common::xml_chars::XmlLimits = broadcast_common::xml_chars::XmlLimits {
-    max_bytes: 64 << 20,
-    max_depth: 128,
-    max_elements: 2_000_000,
-    max_attribute_bytes: 64 * 1024,
-    max_attributes: 256,
+const XML_LIMITS: caption_convert::TtmlLimits = caption_convert::TtmlLimits {
+    xml: broadcast_common::xml_chars::XmlLimits {
+        max_bytes: 64 << 20,
+        max_depth: 128,
+        max_elements: 2_000_000,
+        max_attribute_bytes: 64 * 1024,
+        max_attributes: 256,
+    },
+    max_style_depth: 64,
 };
 
 // TTML / IMSC source path: any input must not panic, and what the converters
@@ -40,7 +43,9 @@ fuzz_target!(|data: &[u8]| {
         let again = parse_ttml(&imsc.text, XML_LIMITS)
             .unwrap_or_else(|e| panic!("own IMSC does not parse: {e:?}\n{:?}", imsc.text));
         let times = |c: &[caption_convert::Cue]| -> Vec<(u64, u64)> {
-            c.iter().map(|c| (c.start.ticks_90khz(), c.end.ticks_90khz())).collect()
+            c.iter()
+                .map(|c| (c.start.ticks_90khz(), c.end.ticks_90khz()))
+                .collect()
         };
         assert_eq!(times(&again.plain_cues()), times(&plain), "{:?}", imsc.text);
     }

@@ -16,9 +16,11 @@ use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 use mpeg_ts::pid::Pid;
 
 use crate::descriptors::{AnyDescriptor, DescriptorLoop, DescriptorRegistry};
+use crate::sub_table::SubTableQualifier;
 use broadcast_core::Parse;
 use mpeg_ts::section::Section;
 
@@ -188,6 +190,10 @@ pub struct SectionSetKey {
     pub extension_id: u16,
     /// `current_next_indicator`.
     pub current_next_indicator: bool,
+    /// The identifying fields outside the generic header (the SDT's
+    /// `original_network_id`, the EIT's `transport_stream_id` and
+    /// `original_network_id`), see [`crate::sub_table`].
+    pub qualifier: Option<SubTableQualifier>,
 }
 
 /// Metadata shared by every section in a complete section set.
@@ -312,12 +318,12 @@ impl SectionSetCollector {
     /// When a *new* key arrives at capacity, the least-recently-touched
     /// existing key is evicted to admit it (see the type-level docs).
     #[must_use]
-    pub fn new(max_partial_keys: usize) -> Self {
+    pub fn new(max_partial_keys: NonZeroUsize) -> Self {
         Self {
             partial: BTreeMap::new(),
             touch_order: BTreeMap::new(),
             tick: 0,
-            max_partial_keys,
+            max_partial_keys: max_partial_keys.get(),
             evicted_for_capacity: 0,
         }
     }
@@ -398,6 +404,7 @@ impl SectionSetCollector {
             table_id: section.table_id,
             extension_id: section.extension_id,
             current_next_indicator: section.current_next_indicator,
+            qualifier: SubTableQualifier::of(section.table_id, section.payload),
         };
         let meta = SectionSetMeta {
             key,
@@ -642,7 +649,8 @@ impl<'a> ParsedDescriptorLoop<'a> {
 
 #[cfg(test)]
 mod tests {
-    const TEST_MAX_PARTIAL_KEYS: usize = 256;
+    const TEST_MAX_PARTIAL_KEYS: core::num::NonZeroUsize =
+        core::num::NonZeroUsize::MIN.saturating_add(255);
 
     use super::*;
 
@@ -680,7 +688,7 @@ mod tests {
     /// least-recently-touched entry (even a completed one) and succeed.
     #[test]
     fn new_key_beyond_cap_evicts_least_recently_touched_completed_entry() {
-        let mut c = SectionSetCollector::new(3);
+        let mut c = SectionSetCollector::new(NonZeroUsize::MIN.saturating_add(2));
 
         // Push sections for 3 distinct extension IDs — fills the cap, all completed.
         for eid in 0..3u16 {
@@ -721,7 +729,7 @@ mod tests {
 
     #[test]
     fn partial_keys_cap_does_not_skip_existing_key() {
-        let mut c = SectionSetCollector::new(1);
+        let mut c = SectionSetCollector::new(NonZeroUsize::MIN);
 
         // Fill the cap with one multi-section NIT-like extension (section 0 of 1).
         let sec0 = {

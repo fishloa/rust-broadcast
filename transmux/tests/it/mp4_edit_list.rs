@@ -202,5 +202,19 @@ fn an_empty_edit_of_unrepresentable_length_is_reported_and_the_file_still_plays(
     for (track, clean_track) in media.tracks.iter().zip(&clean.tracks) {
         assert_eq!(track.samples.len(), clean_track.samples.len());
         assert!(!track.samples.is_empty(), "every sample is still delivered");
+        let times: Vec<i64> = track
+            .samples
+            .iter()
+            .map(|sample| sample.timing.expect("timed").dts().expect("a decode time"))
+            .collect();
+        assert!(
+            times.windows(2).all(|pair| pair[0] <= pair[1]),
+            "the whole track is on one timeline: {times:?}"
+        );
+        assert!(
+            times[0] < i64::MAX / 2,
+            "the unrepresentable shift is applied to no sample: {}",
+            times[0]
+        );
     }
 }

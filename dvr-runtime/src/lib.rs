@@ -25,7 +25,7 @@
 //! fMP4 init is the file's head). Two vendor tags carry what a standard
 //! playlist cannot:
 //!
-//! * `#EXT-X-RUSTBROADCAST-ARCHIVE:VERSION=1,CONTAINER=FMP4|TS,PERIOD=<N>`
+//! * `#EXT-X-RUSTBROADCAST-ARCHIVE:VERSION=2,CONTAINER=FMP4|TS,PERIOD=<N>,DISCONTINUITIES=<count>`
 //!   (playlist level) marks the file as an archive period and names its
 //!   format version, container and period number.
 //! * `#EXT-X-RUSTBROADCAST-TIMING:SEQ=<s>,DTS=<t>,DUR=<d>,TIMESCALE=<ts>`
@@ -341,6 +341,11 @@ pub struct ArchiveConfig {
     /// highest (`FsArchive::seq_floor`), or its segments collide with archived
     /// ones and are hidden from the scan as `SeqConflict`s.
     pub seq_offset: u64,
+    /// How many segments flagged discontinuous the archive already holds,
+    /// evicted periods included (`FsArchive::discontinuity_total`). A restarted
+    /// run sets it so the count each new period's marker records, and so the
+    /// catch-up playlist's Discontinuity Sequence Number, keeps increasing.
+    pub discontinuity_base: u64,
     /// The service whose EIT present/following event marks programme
     /// boundaries. When set, the host must supply wall time with every
     /// segment (an `EXT-X-DATERANGE` requires a
@@ -380,6 +385,7 @@ impl ArchiveConfig {
             retention,
             overrun: media_plane::trunk::ArchiveOverrun::Gap,
             seq_offset: 0,
+            discontinuity_base: 0,
             programme_service: None,
             store_retries,
             max_queued_inits,
@@ -408,6 +414,13 @@ impl ArchiveConfig {
         self
     }
 
+    /// Set [`Self::discontinuity_base`].
+    #[must_use]
+    pub fn with_discontinuity_base(mut self, base: u64) -> Self {
+        self.discontinuity_base = base;
+        self
+    }
+
     /// Opt into programme alignment for `service`.
     #[must_use]
     pub fn with_programme_service(mut self, service: ProgrammeService) -> Self {
@@ -422,13 +435,16 @@ impl ArchiveConfig {
     /// [`ConfigError::NoRetention`] with neither retention axis,
     /// [`ConfigError::UnboundedPeriod`] when nothing can ever roll the
     /// period or bound it, [`ConfigError::ZeroTargetDuration`] for a zero
-    /// target duration.
+    /// target duration, [`ConfigError::ZeroMaxPlaylistBytes`] for a zero playlist bound.
     pub fn validate(&self) -> Result<(), ConfigError> {
         if !self.retention.is_active() {
             return Err(ConfigError::NoRetention);
         }
         if self.target_duration.is_zero() {
             return Err(ConfigError::ZeroTargetDuration);
+        }
+        if self.max_playlist_bytes == 0 {
+            return Err(ConfigError::ZeroMaxPlaylistBytes);
         }
         if self.period_duration.is_none()
             && self.programme_service.is_none()
@@ -473,6 +489,9 @@ pub enum ConfigError {
     /// The target duration is zero.
     #[error("target_duration must be greater than zero")]
     ZeroTargetDuration,
+    /// The playlist byte bound is zero: no record fits, so every segment would open a new period.
+    #[error("max_playlist_bytes must be greater than zero")]
+    ZeroMaxPlaylistBytes,
 }
 
 /// A write or seed failure the writer itself detected.

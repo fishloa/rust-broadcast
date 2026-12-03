@@ -49,6 +49,11 @@ fn default_healthy_connection() -> Duration {
     DEFAULT_HEALTHY_CONNECTION
 }
 
+/// Default [`Config::blocking_wait`]: 5 s, held in `defaults`.
+fn default_blocking_wait() -> Duration {
+    crate::defaults::BLOCKING_WAIT_TIMEOUT
+}
+
 /// Default [`Config::reconnect_first_wait`]:
 /// [`crate::source::DEFAULT_RECONNECT_FIRST_WAIT`].
 fn default_reconnect_first_wait() -> Duration {
@@ -674,8 +679,9 @@ pub(crate) fn validate_push_reconnect(policy: &ReconnectPolicy) -> Result<()> {
 /// every configured route) — independent of, and unrelated to, any given
 /// route's own ingest [`AuthSpec`]/URL-userinfo credentials. `None` (the
 /// default) leaves every output route open, unchanged from pre-#663
-/// behaviour. Ops endpoints (`/healthz`/`/readyz`/`/metrics`) are never
-/// gated by this — see `crate::origin::router`'s docs.
+/// behaviour. Liveness and readiness (`/healthz`/`/readyz`) are never
+/// gated by this; `/metrics` is, because it lists every route name — see
+/// `crate::origin::router`'s docs.
 ///
 /// Unlike [`AuthSpec`] (which lets the *server*'s own challenge pick Basic vs
 /// Digest), this is the *server* issuing the challenge, so the scheme itself
@@ -759,7 +765,10 @@ pub enum OutputAuthSpec {
     /// without carrying a credential. `keys` is the full set of currently
     /// valid `(kid, secret)` pairs; listing more than one lets keys rotate
     /// without invalidating URLs already handed out under an older
-    /// (still-listed) key. See `broadcast_auth::signed_url` for the wire
+    /// (still-listed) key. A token covers the method, the path and every query
+    /// parameter, so a catch-up URL is signed with its own parameters, e.g.
+    /// `keys.sign("k", "GET", "/cam1/catchup.m3u8", &[("program", "7"), ("window_secs", "60")], exp, None)`.
+    /// See `broadcast_auth::signed_url` for the wire
     /// form and canonical string a token is minted against.
     ///
     /// JSON: `{ "scheme": "signed_url", "keys": [{ "kid": "...", "secret":
@@ -2636,6 +2645,17 @@ pub struct Config {
         with = "seconds_duration"
     )]
     pub healthy_connection: Duration,
+    /// How long a request may wait for a part, segment or playlist reload
+    /// that does not exist yet, in seconds (LL-HLS blocking reload, preload
+    /// hints, in-progress LL-DASH segments, Smooth and DASH waits). Must be
+    /// below [`Self::request_timeout`]. Defaults to
+    /// 5 s.
+    #[serde(
+        rename = "blocking_wait_timeout_secs",
+        default = "default_blocking_wait",
+        with = "seconds_duration"
+    )]
+    pub blocking_wait: Duration,
     /// A pull route's first reconnect wait, in seconds: its supervisor
     /// restarts at this delay and grows it by
     /// [`Self::reconnect_growth`] on every failed attempt, never past
@@ -2961,6 +2981,7 @@ impl Default for Config {
             ingest_connect_timeout: crate::source::DEFAULT_CONNECT_TIMEOUT,
             ingest_read_timeout: crate::source::DEFAULT_READ_TIMEOUT,
             healthy_connection: default_healthy_connection(),
+            blocking_wait: default_blocking_wait(),
             reconnect_first_wait: default_reconnect_first_wait(),
             reconnect_max_wait: default_reconnect_max_wait(),
             reconnect_growth: default_reconnect_growth(),
@@ -3100,6 +3121,13 @@ impl Config {
     #[must_use]
     pub fn with_ingest_read_timeout(mut self, ingest_read_timeout: Duration) -> Self {
         self.ingest_read_timeout = ingest_read_timeout;
+        self
+    }
+
+    /// Set [`Self::blocking_wait`].
+    #[must_use]
+    pub fn with_blocking_wait_timeout(mut self, blocking_wait: Duration) -> Self {
+        self.blocking_wait = blocking_wait;
         self
     }
 
@@ -3327,6 +3355,17 @@ impl Config {
             return Err(MultimuxError::ConfigInvalid {
                 field: ConfigField::WindowSegments,
                 reason: "must be positive".into(),
+            });
+        }
+        validate_timeout(ConfigField::BlockingWaitTimeoutSecs, self.blocking_wait)?;
+        if self.request_timeout <= self.blocking_wait {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::RequestTimeoutSecs,
+                reason: format!(
+                    "must exceed blocking_wait_timeout_secs ({} s), got {} s",
+                    self.blocking_wait.as_secs_f64(),
+                    self.request_timeout.as_secs_f64()
+                ),
             });
         }
         if self.request_timeout <= Duration::from_secs_f64(MIN_REQUEST_TIMEOUT_SECS) {

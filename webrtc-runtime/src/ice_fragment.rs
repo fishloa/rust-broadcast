@@ -33,9 +33,6 @@ const HOLD_PAYLOAD_TYPE: u8 = 0;
 /// reaches one; it is [`restart_answer`]'s own neutral placeholder.
 const RESTART_FRAGMENT_FINGERPRINT: &str = "";
 
-/// The media type a restart fragment's `m=` section names (RFC 8866 §5.14).
-const HOLD_MEDIA_TYPE: &str = "video";
-
 /// The transport-protocol token a restart fragment's `m=` section names
 /// (RFC 8842 §9.2's SDP token for DTLS-SRTP).
 const HOLD_TRANSPORT_PROTOCOL: &str = "UDP/TLS/RTP/SAVPF";
@@ -162,7 +159,7 @@ pub fn render_restart_fragment(
         direction: Direction::Send,
         transport: AnswerTransport {
             offer: {
-                let mut media = SdpMedia::rtp_avp(SdpMediaType::from(HOLD_MEDIA_TYPE), "");
+                let mut media = SdpMedia::rtp_avp(SdpMediaType::Video, "");
                 media.port = HOLD_PORT;
                 media.protocol = HOLD_TRANSPORT_PROTOCOL.to_string();
                 media

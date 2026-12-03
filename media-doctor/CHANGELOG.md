@@ -9,6 +9,7 @@
 
 ### Added
 
+- Follows `scte35-splice`: `TrackerLimits::max_open_events` is a `NonZeroUsize` (#4702).
 - The `mediastreamvalidator` oracle runs against fMP4 HLS written by FFmpeg and Bento4 (`fixtures/mp4/cmaf-tools/`) and against this workspace's CMAF-HLS output from a B-frame MP4 (macOS only, skipped elsewhere) (#4548).
 ### Fixed
 - TS scrambled packets are no longer fed to the PES, SPS, key-frame and codec-signalling diagnostics, and the AVC/HEVC length-prefix check skips protected samples: neither reports a finding parsed from ciphertext (#4599).

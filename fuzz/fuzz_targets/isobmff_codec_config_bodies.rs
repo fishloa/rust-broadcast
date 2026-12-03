@@ -6,11 +6,11 @@ use isobmff::av1::Av1ConfigurationBox;
 use isobmff::box_types::{BOX_HEADER_MIN_SIZE, FULLBOX_EXTRA_SIZE};
 use isobmff::cenc::TrackEncryptionBox;
 use isobmff::dts::DtsSpecificBox;
-use isobmff::{AVCConfigurationBox, HEVCConfigurationBox, VvcConfigurationBox};
 use isobmff::flac::FlacSpecificBox;
 use isobmff::mpegh::MHADecoderConfigurationRecord;
 use isobmff::opus::OpusSpecificBox;
 use isobmff::vp9::Vp9ConfigurationBox;
+use isobmff::{AVCConfigurationBox, HEVCConfigurationBox, VvcConfigurationBox};
 use libfuzzer_sys::fuzz_target;
 
 // Every codec configuration body, at any length: whatever parses is rewritten

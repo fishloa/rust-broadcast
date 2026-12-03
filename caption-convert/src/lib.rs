@@ -122,7 +122,7 @@ pub use imsc::{imsc_text_from_cues, imsc_text_from_srt, imsc_text_from_webvtt, w
 pub use report::{ConversionReport, Converted, Feature, ReportItem};
 #[cfg(feature = "ttml")]
 #[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
-pub use ttml::{StyledCue, TtmlCues, parse_ttml, ttml_to_srt, ttml_to_webvtt};
+pub use ttml::{StyledCue, TtmlCues, TtmlLimits, parse_ttml, ttml_to_srt, ttml_to_webvtt};
 pub use webvtt::{ParsedWebVtt, parse_webvtt};
 
 #[cfg(feature = "cc-data")]

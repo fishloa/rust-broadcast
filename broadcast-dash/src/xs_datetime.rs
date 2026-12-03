@@ -278,9 +278,10 @@ pub fn parse_ntp_timestamp(bytes: &[u8]) -> Result<jiff::Timestamp, DateTimeErro
 /// Format a [`jiff::Timestamp`] as an accepted `xs:dateTime` string (UTC, `Z`).
 ///
 /// The inverse of [`parse_xs_datetime`] for the model's wall-clock fields: the
-/// parser recovers the same instant from the emitted text.
+/// text carries every nanosecond the instant holds (trailing zeros trimmed), so
+/// the parser recovers the same instant from it.
 pub fn format_xs_datetime(unix: jiff::Timestamp) -> Result<String, DateTimeError> {
-    let s = unix.strftime("%Y-%m-%dT%H:%M:%S%.6fZ").to_string();
+    let s = unix.strftime("%Y-%m-%dT%H:%M:%S%.9fZ").to_string();
     let core = s.trim_end_matches('Z');
     if let Some(dot) = core.rfind('.') {
         let head = &core[..dot];

@@ -159,13 +159,6 @@ impl SubRange {
             )?),
             None => None,
         };
-        if let Some(o) = offset.filter(|&o| o.checked_add(length).is_none()) {
-            return Err(Error::HlsParse {
-                line_no,
-                line: line.to_string(),
-                reason: format!("BYTERANGE offset ({o}) + length ({length}) overflows u64"),
-            });
-        }
         Ok(SubRange { length, offset })
     }
 }
@@ -2867,20 +2860,6 @@ impl MediaPlaylist {
                 ..open
             })
         };
-
-        if let (Some(start), Some(len)) = (
-            preload_hint_byte_range_start,
-            preload_hint_byte_range_length,
-        ) && start.checked_add(len).is_none()
-        {
-            return Err(Error::HlsParse {
-                line_no: 0,
-                line: String::new(),
-                reason: format!(
-                    "PRELOAD-HINT BYTERANGE-START ({start}) + BYTERANGE-LENGTH ({len}) overflows u64"
-                ),
-            });
-        }
 
         diagnostics.sort_by_key(|diagnostic| diagnostic.line_no);
 
@@ -8623,20 +8602,27 @@ seg0.m4s\n";
         assert!(re_ll.pi_extra_attrs.iter().any(|(k, _)| k == "REQ-VIDEO"));
     }
 
-    // --- #958 overflow-rejection tests ---
+    // --- #958 overflow tests: the playlist parses and keeps the range as written; the consumer that resolves it refuses the one segment ---
 
     #[test]
-    fn byterange_offset_plus_length_overflow_rejected() {
+    fn byterange_offset_plus_length_overflow_is_kept_and_round_trips() {
         let input = "#EXTM3U\n\
                       #EXT-X-TARGETDURATION:10\n\
                       #EXTINF:10,\n\
                       #EXT-X-BYTERANGE:1@18446744073709551615\n\
                       seg0.ts\n";
-        let err = MediaPlaylist::parse(input, &crate::test_limits()).unwrap_err();
-        assert!(
-            matches!(&err, Error::HlsParse { line_no: 4, reason, .. } if reason.contains("overflows")),
-            "expected overflow error: {err:?}"
+        let playlist = MediaPlaylist::parse(input, &crate::test_limits()).expect("parses");
+        assert_eq!(
+            playlist.segments[0].byte_range,
+            Some(SubRange {
+                length: 1,
+                offset: Some(u64::MAX)
+            })
         );
+        let again =
+            MediaPlaylist::parse(&playlist.to_m3u8().expect("render"), &crate::test_limits())
+                .expect("again");
+        assert_eq!(again.segments, playlist.segments);
     }
 
     #[test]
@@ -8669,47 +8655,21 @@ seg0.m4s\n";
     }
 
     #[test]
-    fn map_byterange_overflow_rejected() {
+    fn map_part_and_hint_byterange_overflow_are_kept() {
         let input = "#EXTM3U\n\
                       #EXT-X-TARGETDURATION:10\n\
+                      #EXT-X-PART-INF:PART-TARGET=1.0\n\
                       #EXT-X-MAP:URI=\"init.mp4\",BYTERANGE=\"1@18446744073709551615\"\n\
                       #EXTINF:10,\n\
-                      seg0.ts\n";
-        let err = MediaPlaylist::parse(input, &crate::test_limits()).unwrap_err();
-        assert!(
-            matches!(&err, Error::HlsParse { reason, .. } if reason.contains("overflows")),
-            "MAP BYTERANGE overflow: {err:?}"
-        );
-    }
-
-    #[test]
-    fn part_byterange_overflow_rejected() {
-        let input = "#EXTM3U\n\
-                      #EXT-X-TARGETDURATION:10\n\
-                      #EXT-X-PART-INF:PART-TARGET=1.0\n\
+                      seg0.ts\n\
                       #EXT-X-PART:URI=\"p0.m4s\",DURATION=1.0,BYTERANGE=\"1@18446744073709551615\"\n\
-                      #EXTINF:10,\n\
-                      seg0.ts\n";
-        let err = MediaPlaylist::parse(input, &crate::test_limits()).unwrap_err();
-        assert!(
-            matches!(&err, Error::HlsParse { reason, .. } if reason.contains("overflows")),
-            "PART BYTERANGE overflow: {err:?}"
-        );
-    }
-
-    #[test]
-    fn preload_hint_byterange_overflow_rejected() {
-        let input = "#EXTM3U\n\
-                      #EXT-X-TARGETDURATION:10\n\
-                      #EXT-X-PART-INF:PART-TARGET=1.0\n\
                       #EXT-X-PRELOAD-HINT:TYPE=PART,URI=\"next.m4s\",\
-                      BYTERANGE-START=18446744073709551615,BYTERANGE-LENGTH=1\n\
-                      #EXTINF:10,\n\
-                      seg0.ts\n";
-        let err = MediaPlaylist::parse(input, &crate::test_limits()).unwrap_err();
-        assert!(
-            matches!(&err, Error::HlsParse { reason, .. } if reason.contains("overflows")),
-            "PRELOAD-HINT overflow: {err:?}"
-        );
+                      BYTERANGE-START=18446744073709551615,BYTERANGE-LENGTH=1\n";
+        let playlist = MediaPlaylist::parse(input, &crate::test_limits()).expect("parses");
+        let map = playlist.segments[0].map.as_ref().expect("map");
+        assert_eq!(map.byte_range.map(|r| r.offset), Some(Some(u64::MAX)));
+        let low_latency = playlist.low_latency.as_ref().expect("low latency");
+        assert_eq!(low_latency.preload_hint_byte_range_start, Some(u64::MAX));
+        assert_eq!(low_latency.preload_hint_byte_range_length, Some(1));
     }
 }

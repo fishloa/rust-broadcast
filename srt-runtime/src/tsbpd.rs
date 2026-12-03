@@ -67,8 +67,8 @@ use crate::arq::seq;
 /// How many fresh in-sequence packets make up one drift-sampling window
 /// (`private/specs-verified/rules/srt-tsbpd.md` rules 26-27: "based on packet count, not time
 /// duration"). The draft gives no number (the srt-tsbpd.md "Ambiguous" list
-/// says so); this matches the 1000-sample window of libsrt's drift tracer
-/// (`srtcore/tsbpd_time.h`), so both ends of a link correct at the same pace.
+/// says so); 1000 samples is this crate's own choice, with no recorded ground
+/// beyond that.
 pub const DRIFT_SAMPLE_COUNT: u32 = 1000;
 
 /// The most a drift correction may move `Drift` itself, in microseconds; any

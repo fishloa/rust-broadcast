@@ -6,6 +6,13 @@ use ttml_subtitle::flatten::FindingKind;
 
 const TICKS_PER_SECOND: u64 = 90_000;
 
+fn ttml_limits() -> caption_convert::TtmlLimits {
+    caption_convert::TtmlLimits {
+        xml: limits(),
+        max_style_depth: 64,
+    }
+}
+
 fn limits() -> XmlLimits {
     XmlLimits {
         max_bytes: 1 << 24,
@@ -25,7 +32,7 @@ const NS: &str =
 
 #[test]
 fn authored_document_to_webvtt_carries_timing_text_and_style_and_reports_placement() {
-    let out = ttml_to_webvtt(&fixture("subs.ttml"), limits()).expect("convert");
+    let out = ttml_to_webvtt(&fixture("subs.ttml"), ttml_limits()).expect("convert");
     let parsed = parse_webvtt(&out.text).expect("our own output parses");
     assert_eq!(parsed.cues.len(), 4);
     assert_eq!(parsed.cues[0].start.ticks_90khz(), TICKS_PER_SECOND);
@@ -64,7 +71,7 @@ fn authored_document_to_webvtt_carries_timing_text_and_style_and_reports_placeme
 
 #[test]
 fn authored_document_to_srt_keeps_text_and_italics_and_reports_placement() {
-    let out = ttml_to_srt(&fixture("subs.ttml"), limits()).expect("convert");
+    let out = ttml_to_srt(&fixture("subs.ttml"), ttml_limits()).expect("convert");
     let cues = parse_srt(&out.text).expect("our own output parses");
     assert_eq!(cues.len(), 4);
     assert_eq!(cues[0].text, "Hello, <i>world</i>!");
@@ -82,8 +89,8 @@ fn authored_document_to_srt_keeps_text_and_italics_and_reports_placement() {
 
 #[test]
 fn document_example_flows_text_and_line_break() {
-    let out =
-        ttml_to_webvtt(&fixture("imsc1-document-example-822.ttml"), limits()).expect("convert");
+    let out = ttml_to_webvtt(&fixture("imsc1-document-example-822.ttml"), ttml_limits())
+        .expect("convert");
     let parsed = parse_webvtt(&out.text).expect("parses");
     assert_eq!(parsed.cues.len(), 1);
     assert_eq!(parsed.cues[0].end.ticks_90khz(), TICKS_PER_SECOND * 10);
@@ -96,7 +103,7 @@ fn document_example_flows_text_and_line_break() {
 
 #[test]
 fn frame_and_tick_units_land_on_the_90khz_grid() {
-    let cues = parse_ttml(&fixture("imsc1-time-expressions-001.ttml"), limits())
+    let cues = parse_ttml(&fixture("imsc1-time-expressions-001.ttml"), ttml_limits())
         .expect("parse")
         .cues;
     let d = |i: usize| cues[i].end.ticks_90khz() - cues[i].start.ticks_90khz();
@@ -111,7 +118,7 @@ fn overlapping_paragraphs_stay_overlapping_cues_in_both_targets() {
          <p xml:id=\"a\" begin=\"12s\" end=\"16s\">long</p>\
          <p xml:id=\"b\" begin=\"13.5s\" end=\"14.5s\">short</p></div></body></tt>"
     );
-    let vtt = ttml_to_webvtt(&xml, limits()).expect("vtt");
+    let vtt = ttml_to_webvtt(&xml, ttml_limits()).expect("vtt");
     let cues = parse_webvtt(&vtt.text).expect("parses").cues;
     assert_eq!(cues.len(), 2);
     assert!(
@@ -122,7 +129,7 @@ fn overlapping_paragraphs_stay_overlapping_cues_in_both_targets() {
         vtt.text
             .contains("\na\n00:00:12.000 --> 00:00:16.000\nlong")
     );
-    let srt = ttml_to_srt(&xml, limits()).expect("srt");
+    let srt = ttml_to_srt(&xml, ttml_limits()).expect("srt");
     let cues = parse_srt(&srt.text).expect("parses");
     assert_eq!(cues.len(), 2);
     assert!(cues[1].start.ticks_90khz() < cues[0].end.ticks_90khz());
@@ -131,7 +138,7 @@ fn overlapping_paragraphs_stay_overlapping_cues_in_both_targets() {
 
 #[test]
 fn ruby_annotation_text_is_dropped_with_a_report() {
-    let out = ttml_to_webvtt(&fixture("imsc1.1-ruby-001.ttml"), limits()).expect("convert");
+    let out = ttml_to_webvtt(&fixture("imsc1.1-ruby-001.ttml"), ttml_limits()).expect("convert");
     let parsed = parse_webvtt(&out.text).expect("parses");
     assert_eq!(parsed.cues[0].text, "利用許諾");
     assert!(out.report.get(Feature::Source(FindingKind::Ruby)).is_some());
@@ -146,7 +153,7 @@ fn bold_and_underline_and_nested_div_timing() {
          <div><p begin=\"0s\" end=\"2s\"><span tts:fontWeight=\"bold\" tts:textDecoration=\"underline\">two</span></p></div>\
          </div></body></tt>"
     );
-    let out = ttml_to_webvtt(&xml, limits()).expect("convert");
+    let out = ttml_to_webvtt(&xml, ttml_limits()).expect("convert");
     assert!(
         out.text.contains("00:00:10.000 --> 00:00:12.000\none\n"),
         "{}",
@@ -166,7 +173,7 @@ fn region_placement_is_reported_not_written() {
         "<tt {NS} xml:lang=\"en\"><head><layout><region xml:id=\"r\" tts:origin=\"10% 20%\" tts:extent=\"50% 10%\"/></layout></head>\
          <body region=\"r\"><div><p begin=\"0s\" end=\"1s\">x</p></div></body></tt>"
     );
-    let out = ttml_to_webvtt(&xml, limits()).expect("convert");
+    let out = ttml_to_webvtt(&xml, ttml_limits()).expect("convert");
     assert!(
         out.text.contains("00:00:00.000 --> 00:00:01.000\nx\n"),
         "{}",
@@ -185,12 +192,29 @@ fn region_placement_is_reported_not_written() {
 fn unbounded_paragraph_is_reported_and_malformed_xml_is_an_error() {
     let xml =
         format!("<tt {NS} xml:lang=\"en\"><body><div><p begin=\"1s\">open</p></div></body></tt>");
-    let out = ttml_to_webvtt(&xml, limits()).expect("convert");
+    let out = ttml_to_webvtt(&xml, ttml_limits()).expect("convert");
     assert_eq!(out.text, "WEBVTT\n\n");
     assert!(
         out.report
             .get(Feature::Source(FindingKind::UnboundedEnd))
             .is_some()
     );
-    assert!(ttml_to_webvtt("<tt", limits()).is_err());
+    assert!(ttml_to_webvtt("<tt", ttml_limits()).is_err());
+}
+
+#[test]
+fn a_self_referencing_style_converts_at_once_and_reports_the_cycle() {
+    let xml = "<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:tts=\"http://www.w3.org/ns/ttml#styling\" xml:lang=\"en\">\
+        <head><styling><style xml:id=\"a\" style=\"a a\" tts:fontStyle=\"italic\"/></styling></head>\
+        <body><div><p style=\"a\" begin=\"0s\" end=\"1s\">x</p></div></body></tt>";
+    let started = std::time::Instant::now();
+    let cues = parse_ttml(xml, ttml_limits()).expect("parses");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(cues.cues.len(), 1);
+    assert!(
+        cues.report
+            .items
+            .iter()
+            .any(|i| i.feature == Feature::Source(ttml_subtitle::flatten::FindingKind::StyleCycle))
+    );
 }

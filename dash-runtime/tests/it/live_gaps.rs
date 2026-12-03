@@ -319,3 +319,36 @@ fn a_vanish_picks_the_selected_variant_and_resumes_at_the_switch() {
         "the lower variant is never played: {all:?}"
     );
 }
+
+#[test]
+fn a_timeline_that_restarts_below_the_issued_segments_is_requested_again_within_seconds() {
+    const OLD_ORIGIN_TICKS: u64 = 3_000_000_000;
+    let mut synth = with_utc(Addressing::TimelineTime);
+    synth.t0_ticks = OLD_ORIGIN_TICKS;
+    let mut restarted = with_utc(Addressing::TimelineTime);
+    restarted.seg_us = synth.seg_us;
+    restarted.start_number = synth.start_number;
+    restarted.t0_ticks = 0;
+    let switch_at = AST_US + START + 20 * MICROS;
+    synth.mpd_override = Some(Box::new(move |at| {
+        (at > switch_at).then(|| restarted.mpd_at(at))
+    }));
+    let (mut sim, _geo) = sim_with(synth, START, test_harness::dash::dash_config());
+    sim.run_for((50 * MICROS) as u64);
+    let times_after: Vec<u64> = sim
+        .log
+        .iter()
+        .filter(|l| l.kind == Kind::Segment && l.send_utc_us > switch_at + 5 * MICROS)
+        .filter_map(|l| {
+            l.url
+                .rsplit('/')
+                .next()
+                .and_then(|name| name.strip_suffix(".m4s"))
+                .and_then(|n| n.parse::<u64>().ok())
+        })
+        .collect();
+    assert!(
+        times_after.iter().any(|t| *t < OLD_ORIGIN_TICKS),
+        "segments of the restarted timeline are requested: {times_after:?}"
+    );
+}

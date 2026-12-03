@@ -32,7 +32,11 @@ use broadcast_core::Parse;
 use dvb_conformance::{ConformanceEvent, ConformanceMonitor, Priority};
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use dvb_si::descriptors::service::ServiceType;
-use dvb_si::services::ServiceList;
+use dvb_si::services::{ServiceList, ServiceListLimits};
+
+/// Services the demo's list keeps, above any real multiplex.
+const MAX_SERVICES: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.saturating_add(65_535);
+
 use dvb_si::tables::AnyTableSection;
 use dvb_si::tables::pmt::StreamType;
 use mpeg_pes::{PesAssembler, PesPacket};
@@ -540,7 +544,7 @@ fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
 
     let mut pcr_samples: Vec<PcrSample> = Vec::new();
     let mut pcr_bitrate = PcrBitrateEstimator::new();
-    let mut service_list = ServiceList::new();
+    let mut service_list = ServiceList::new(ServiceListLimits { max_services: MAX_SERVICES });
     let mut pts_samples: Vec<TimestampSample> = Vec::new();
     let mut scte35_events: Vec<Scte35Entry> = Vec::new();
 

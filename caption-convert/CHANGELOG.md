@@ -7,7 +7,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 ### Breaking
 
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
-- `parse_ttml` (and `ttml_to_webvtt`/`ttml_to_srt`) follow style chains as deep as the caller's `XmlLimits::max_depth`; the fixed 64-level cap is gone (#4583).
+- `parse_ttml`, `ttml_to_webvtt` and `ttml_to_srt` take `TtmlLimits { xml, max_style_depth }`: the style-chain depth is its own number, no longer the XML element depth (#4583, #4702); a self-referencing style no longer hangs them (see `ttml-subtitle`).
 - `caption_convert::MediaTime` is no longer re-exported; use `timed_metadata::MediaTime` (#4560).
 - `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - The cue side now lives in this crate instead of `timed-metadata`. The

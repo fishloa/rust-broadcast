@@ -6,9 +6,19 @@
 
 - `Config::damaged_units` (`"drop"` by default, `"deliver-flagged"`; `with_damaged_units`), and `with_damaged_units` on the TS UDP, SRT and pull routes: what every TS demuxer does with an access unit that lost packets or ended short of its declared length. A config without the key behaves as before (#4717).
 
+### Breaking
+
+- `output_auth` signed URLs cover the method, path and whole query (broadcast-auth, #4711): tokens minted before this release stop verifying and must be re-minted with every parameter the client sends (see `broadcast_auth::SignedUrlKeySet::sign`).
+
+### Fixed
+
+- An in-progress LL-DASH segment and a segment's SCTE-35 events are looked up by the Trunk sequence, not the public number, so they work after a reconnect or a DVR restart (R11-h); waits for a not-yet-produced part or segment run in the route's blocking pool and are shed with `503` past it (R11-b); WHEP output auth sees the real peer or none (R11-n); the `output_auth` doc says `/metrics` is gated (R11-j) (#4711).
+
 ### Changed
 
+- WebRTC transports are built with a 1024-packet SRTP/SRTCP replay window and drop an association after 16 undecodable DTLS records in a row (`MediaTransportBounds::{replay_window, max_consecutive_bad_dtls_records}`, #4707).
 - TS inputs (live and file) pass the demuxer's new totals: 512 programmes, 2048 elementary PIDs and 64 MiB of in-progress PES buffers across all PIDs.
+- `client_defaults::SRT_CHANNELS` replaces `SRT_RX_CHANNEL_CAPACITY`, `SRT_UNROUTED_CHANNEL_CAPACITY` and `SRT_SEND_CHANNEL_CAPACITY`, and adds the delivery (4096) and accept (64) capacities the SRT adapter used to choose; the values behave as before (#4702).
 - `client_defaults::SRT_MAX_BW` (1 Gbit/s, the value the SRT adapter used to choose) is the LiveCC cap passed to every SRT connection (#4679).
 - An HTTP pull whose action names an empty byte range fails the request with a typed error instead of sending a `Range` header (#4672).
 - Push sessions and TS-HLS segments fill at most 10 s of PCR gap with PCR-only packets; a larger gap is marked discontinuous and reported as segmenter damage, where it used to ask for output in proportion to the jump (#4668).
@@ -17,7 +27,8 @@
 ### Changed
 - README and test comments describe CMAF output as accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg, with constraints from DASH-IF IOP v4.3 and CTA-5001-E, and cite no ISO/IEC 23000-19 clause (#4649).
 ### Added
-- A WHIP publisher or WHEP viewer whose DTLS certificate key is on a curve the DTLS library cannot verify (a GnuTLS-built ffmpeg offers P-224) is logged with the curve's name, its session ends, and `multimux_webrtc_dtls_refused_total{protocol,reason="unsupported_certificate_curve",curve}` counts it (#4610).
+
+- `blocking_wait_timeout_secs` (`Config::blocking_wait`, `RouteConfig::with_blocking_wait`, default 5 s in `defaults`) replaces the fixed 5 s wait of every playlist, part, segment, DASH and Smooth wait; `request_timeout_secs` must exceed it (R11-k, #4711). The catch-up playlists carry the archive's persisted Discontinuity Sequence Number (R11-a).- A WHIP publisher or WHEP viewer whose DTLS certificate key is on a curve the DTLS library cannot verify (a GnuTLS-built ffmpeg offers P-224) is logged with the curve's name, its session ends, and `multimux_webrtc_dtls_refused_total{protocol,reason="unsupported_certificate_curve",curve}` counts it (#4610).
 ### Fixed
 - After a restart over a damaged newest archive period, a catch-up request for a live-tail segment is served from the live trunk again (it answered `500` for every such request); a number the damaged period may hold answers `500`, logged and counted in the new `multimux_dvr_archive_read_errors_total` (#4637).
 - `GET /catchup/init-p{N}.mp4` and `GET /vod/p{N}.m3u8` answer `500` (logged, counted) when the period's playlist exists but cannot be read or is rejected; only an absent or evicted period is `404` (#4638).

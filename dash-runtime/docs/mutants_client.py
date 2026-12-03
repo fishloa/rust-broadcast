@@ -31,7 +31,7 @@ M = [
  ("C07", "failure counter never grows", E, "*n = n.saturating_add(1);", "*n = 1;"),
  ("C08", "init/index use the segment cap", E, "ResourceId::Init { .. } | ResourceId::Index { .. } => self.cfg.max_init_failures,", "ResourceId::Init { .. } | ResourceId::Index { .. } => self.cfg.max_segment_failures,"),
  ("C09", "window `<` -> `<=` (one request too many)", E, "self.outstanding < self.cfg.window()", "self.outstanding <= self.cfg.window()"),
- ("C10", "window of 0 not treated as 1", CFG, "self.max_inflight_segments.max(1)", "self.max_inflight_segments"),
+ ("C10", "a zero window is accepted", CFG, "if self.max_inflight_segments == 0 {", "if false {"),
  ("C11", "alternate rotation after 3 failures, not 2", E, "if rep.cand_failures >= ROTATE_AFTER_FAILURES && rep.candidates.len() > 1 {", "if rep.cand_failures > ROTATE_AFTER_FAILURES && rep.candidates.len() > 1 {"),
  ("C12", "alternates never rotated", E, "rep.candidates.len() > 1 {", "rep.candidates.len() > 100 {"),
  ("C13", "consecutive-failure run not reset after a rotation", E, "rep.cand_failures = 0;", ""),

@@ -65,7 +65,7 @@ fn a_million_sample_progressive_write_leaves_one_moov_live() {
     let mut writer = Writer::progressive(
         plan,
         layout,
-        FileType::default(),
+        FileType::fragmented(),
         MovieHeader::new(timescale),
         test_harness::isobmff_limits(),
     )

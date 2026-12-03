@@ -1448,7 +1448,7 @@ impl DashPackager {
         let mut presentation = Duration::ZERO;
         for k in 0..=cuts.len() {
             let mut period_reprs = Vec::new();
-            let mut duration = Duration::ZERO;
+            let mut spans: Vec<(Duration, Duration)> = Vec::new();
             for (t, spec) in tracks.iter().enumerate() {
                 let lo = if k == 0 { 0 } else { cut_indices[t][k - 1] };
                 let hi = if k == cuts.len() {
@@ -1462,7 +1462,6 @@ impl DashPackager {
                 let slice = &slices[t][lo..hi];
                 let mut r = reprs[t].clone();
                 r.segment_durations = Some(slice.iter().map(|s| s.duration).collect());
-                r.presentation_time_offset = Some(slice[0].start);
                 r.timeline_start = slice[0].start;
                 r.segment_start_number = Some(
                     self.start_number
@@ -1473,14 +1472,32 @@ impl DashPackager {
                     .last()
                     .map(|s| s.start.saturating_add(s.duration))
                     .unwrap_or(0);
-                duration = duration.max(duration_from_ticks(
-                    end.saturating_sub(slice[0].start),
-                    spec.timescale,
+                spans.push((
+                    duration_from_ticks(slice[0].start, spec.timescale),
+                    duration_from_ticks(end, spec.timescale),
                 ));
                 period_reprs.push(r);
             }
             if period_reprs.is_empty() {
                 continue;
+            }
+            let begin = spans
+                .iter()
+                .map(|span| span.0)
+                .min()
+                .unwrap_or(Duration::ZERO);
+            let duration = spans
+                .iter()
+                .map(|span| span.1)
+                .max()
+                .unwrap_or(Duration::ZERO)
+                .saturating_sub(begin);
+            for r in &mut period_reprs {
+                let ticks = begin
+                    .as_nanos()
+                    .saturating_mul(u128::from(r.timescale.get()))
+                    / broadcast_core::units::NANOS_PER_SEC as u128;
+                r.presentation_time_offset = Some(u64::try_from(ticks).unwrap_or(u64::MAX));
             }
             periods.push((period_reprs, presentation, Some(duration)));
             presentation = presentation.saturating_add(duration);

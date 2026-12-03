@@ -670,7 +670,7 @@ fn fragment_writer_outputs_are_unchanged() {
     };
     let mut bad = Vec::new();
     let cmaf = crate::cmaf::package(&media).unwrap();
-    check(&mut bad, "cmaf", fnv1a(&cmaf), 0xfbf4_2a4d_ad3f_5ea0);
+    check(&mut bad, "cmaf", fnv1a(&cmaf), 0x3239_d780_231b_7851);
     let (_, smooth_fragments) =
         crate::packagers::smooth_parts(&media, Duration::from_secs(2)).unwrap();
     let _manifest = crate::packagers::smooth(&SmoothPackager, &media).unwrap();
@@ -792,15 +792,15 @@ const CODEC_MUX_GOLDEN: &[(&str, u64)] = &[
     ("ts/hevc/main.ts:progressive", 0x7bb81fa5b4a58807),
     ("ts/hevc/main.ts:mkv", 0x80f5898fe0c52344),
     ("ts/hevc/main.ts:ts", 0xd23cfa1eeeb4653a),
-    ("ts/hevc/main.ts:cmaf", 0x7ae4e96ee243e7fb),
+    ("ts/hevc/main.ts:cmaf", 0x43ac09fe8616a876),
     ("ts/dolby/ac3.ts:progressive", 0x89dd710415beb811),
     ("ts/dolby/ac3.ts:mkv", 0xce08b347c090b364),
     ("ts/dolby/ac3.ts:ts", 0x4264345c1902e667),
-    ("ts/dolby/ac3.ts:cmaf", 0x6357b5360e973b1c),
+    ("ts/dolby/ac3.ts:cmaf", 0x525262d795da3eb7),
     ("ts/dolby/eac3.ts:progressive", 0xa743e6f48ccebd10),
     ("ts/dolby/eac3.ts:mkv", 0xff3f75dbedd01593),
     ("ts/dolby/eac3.ts:ts", 0x8b7254c6d433dc37),
-    ("ts/dolby/eac3.ts:cmaf", 0x5e815faf1825ca21),
+    ("ts/dolby/eac3.ts:cmaf", 0x4ccb98673af16ab2),
 ];
 
 /// Drop the `@sar` / `@par` aspect-ratio attributes (display geometry

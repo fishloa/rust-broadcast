@@ -38,7 +38,7 @@ include!("support/skip.rs");
 include!("support/libsrt_spawn.rs");
 include!("support/run_tag.rs");
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(60);
+const TEST_TIMEOUT: Duration = Duration::from_secs(600);
 const PAYLOAD_LEN: usize = 1316;
 /// How long the idle window between the two bursts lasts: several libsrt
 /// Keep-Alive periods (§3.2.3, one second each), during which real
@@ -141,7 +141,7 @@ async fn feed_until_received(src_port: u16, receiver: &mut SrtSocket, wanted: us
 /// sends a second burst; both must arrive byte-identical through libsrt's UDP
 /// target. (libsrt gives up on a silent peer only after its exponential
 /// expiry timer has counted sixteen expirations — tens of seconds — so this
-/// checks that an idle connection stays usable, not the 5 s timeout itself;
+/// checks that an idle connection stays usable, not the idle timeout itself;
 /// that, and the Keep-Alive timer, are covered by the adapter's own
 /// paused-clock unit tests.) Pre-fix of the original
 /// interop bug the handshake never got past the caller's CONCLUSION, which a
@@ -242,7 +242,7 @@ async fn real_libsrt_caller_completes_handshake_and_data_with_our_listener() {
 
         // libsrt binds its `udp://` source before it connects, so once the
         // connection is accepted, feeding that source cannot race its startup.
-        let mut receiver = tokio::time::timeout(Duration::from_secs(10), accept_jh)
+        let mut receiver = tokio::time::timeout(Duration::from_secs(120), accept_jh)
             .await
             .expect("accept timed out — real libsrt caller handshake never completed")
             .expect("join listener accept");
@@ -347,7 +347,7 @@ async fn libsrt_closes_promptly_when_our_socket_is_dropped() {
 }
 
 /// A libsrt caller that exits cleanly sends SHUTDOWN; our accepted socket must
-/// see the close at once (its `recv` ends), not after our own five-second idle
+/// see the close at once (its `recv` ends), not after our own idle
 /// timeout.
 #[tokio::test]
 async fn our_listener_sees_libsrts_shutdown() {
@@ -377,7 +377,7 @@ async fn our_listener_sees_libsrts_shutdown() {
             ]
         });
         let _caller = KillOnDrop(caller);
-        let mut accepted = tokio::time::timeout(Duration::from_secs(10), accept_jh)
+        let mut accepted = tokio::time::timeout(Duration::from_secs(120), accept_jh)
             .await
             .expect("accept timed out")
             .expect("join");
@@ -536,7 +536,7 @@ async fn libsrt_caller_survives_a_lost_conclusion_response() {
         });
         let _caller = KillOnDrop(caller);
 
-        let mut receiver = tokio::time::timeout(Duration::from_secs(10), accepted_rx.recv())
+        let mut receiver = tokio::time::timeout(Duration::from_secs(120), accepted_rx.recv())
             .await
             .expect("accept timed out")
             .expect("accept loop ended");

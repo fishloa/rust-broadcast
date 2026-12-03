@@ -33,3 +33,8 @@ pub(crate) const SPLICED_SEGMENTS_KEPT: usize = 16;
 /// without a fresh consent check before treating the peer as gone.
 #[cfg(feature = "whep")]
 pub(crate) const WHEP_INBOUND_SILENCE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a request may wait for a part, segment or playlist reload that
+/// does not exist yet (RFC 8216bis §6.2.5.2 speaks of three target durations;
+/// this is the default `blocking_wait_timeout_secs`).
+pub(crate) const BLOCKING_WAIT_TIMEOUT: Duration = Duration::from_secs(5);

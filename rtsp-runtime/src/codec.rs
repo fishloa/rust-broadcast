@@ -123,6 +123,15 @@ impl Decoder for ServerCodec {
     type Error = Error;
 
     fn decode(&mut self, src: &mut BytesMut) -> Result<Option<ServerFrame>> {
+        let blank = src
+            .iter()
+            .take_while(|byte| matches!(**byte, b'\r' | b'\n'))
+            .count();
+        if blank > 0 {
+            src.advance(blank);
+            self.scanned = 0;
+            self.skip_until = 0;
+        }
         if src.is_empty() {
             return Ok(None);
         }
@@ -569,5 +578,33 @@ mod tests {
             codec.decode(&mut buf).is_err(),
             "a body past the caller's message cap"
         );
+    }
+
+    #[test]
+    fn blank_lines_before_a_request_are_dropped_not_reparsed_on_every_feed() {
+        let mut codec = ServerCodec::new(crate::test_support::limits());
+        let mut buf = BytesMut::new();
+        for _ in 0..4096 {
+            buf.extend_from_slice(b"\n\r");
+            assert!(
+                codec
+                    .decode(&mut buf)
+                    .expect("blank lines are not an error")
+                    .is_none()
+            );
+        }
+        assert!(
+            buf.len() <= 1,
+            "leading CR and LF bytes carry nothing to keep"
+        );
+        assert_eq!(
+            codec.parse_calls, 0,
+            "no message parse for blank lines alone"
+        );
+        buf.extend_from_slice(b"\nOPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n");
+        assert!(matches!(
+            codec.decode(&mut buf).expect("decodes"),
+            Some(ServerFrame::Request(request)) if request.ends_with(b"CSeq: 1\r\n\r\n")
+        ));
     }
 }

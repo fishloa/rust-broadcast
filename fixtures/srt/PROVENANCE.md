@@ -25,13 +25,6 @@ Real `libsrt` control-packet captures used by `tests/it/libsrt_fixtures.rs`
   payloads were saved verbatim as these two files. Every packet on the wire
   during that idle window round-tripped to the same 20-byte shape: a 16-byte
   SRT header (per `draft-sharabayko-srt-01` §3, Figure 2) followed by 4 zero
-  bytes, matching libsrt's own `srtcore/packet.cpp` `CPacket::pack` (each of
-  the `UMSG_KEEPALIVE`/`UMSG_ACKACK`/`UMSG_CGWARNING`/`UMSG_SHUTDOWN`/
-  `UMSG_PEERERROR` arms calls
-  `m_PacketVector[PV_DATA].set((void*)&m_extra_pad, 4)` — its own comment:
-  "control info field should be none but writev does not allow this";
-  `m_extra_pad` is a zero-initialized member, so the pad is always zero on
-  the wire). Congestion Warning/Shutdown/Peer Error share that exact code
-  path (same function, same 4-byte zero-pad write, only the `Control Type`
-  differs) so they were not captured separately.
+  bytes. Congestion Warning, Shutdown and Peer Error were not captured, so
+  that they carry the same pad is not recorded here.
 

@@ -23,6 +23,12 @@ pub enum Error {
     #[error("failed to compute Authorization response: {0}")]
     ResponseCompute(#[source] HttpAuthError),
 
+    /// The challenge offers no scheme the caller's credentials allow (a Basic challenge for
+    /// Digest credentials, or only Digest algorithms below the caller's floor), so nothing was
+    /// answered rather than a weaker scheme being used.
+    #[error("the challenge offers no authentication scheme the credentials allow")]
+    SchemeNotOffered,
+
     /// A trusted-proxy entry was not an IP address or CIDR block (see
     /// [`crate::TrustedProxy`]) — a setup-time error.
     #[error("invalid trusted proxy {input:?}: {kind}")]

@@ -23,19 +23,24 @@ pub const ARCHIVE_TAG_NAME: &str = "EXT-X-RUSTBROADCAST-ARCHIVE";
 /// The per-segment timing tag's name, without its leading `#`.
 pub const TIMING_TAG_NAME: &str = "EXT-X-RUSTBROADCAST-TIMING";
 
-/// The on-disk archive format this crate writes and reads.
-pub const ARCHIVE_FORMAT_VERSION: u64 = 1;
+/// The on-disk archive format this crate writes. Version 2 adds the marker's
+/// `DISCONTINUITIES` attribute.
+pub const ARCHIVE_FORMAT_VERSION: u64 = 2;
+
+/// The oldest archive format this crate still reads. A version 1 marker has no
+/// `DISCONTINUITIES`, so the reader rebuilds that count from the older periods.
+pub const OLDEST_READABLE_FORMAT_VERSION: u64 = 1;
 
 /// The `CLASS` of a programme `EXT-X-DATERANGE`.
 pub const PROGRAMME_CLASS: &str = "io.github.fishloa.rust-broadcast.programme";
 
-/// The timescale the timing tag's `DTS`/`DUR` are expressed in for format
-/// version 1: the Trunk timeline is nanoseconds, so this is exact.
+/// The timescale the timing tag's `DTS`/`DUR` are expressed in: the Trunk timeline is nanoseconds, so this is exact.
 pub const TIMING_TIMESCALE: u64 = 1_000_000_000;
 
 const VERSION_ATTR: &str = "VERSION";
 const CONTAINER_ATTR: &str = "CONTAINER";
 const PERIOD_ATTR: &str = "PERIOD";
+const DISCONTINUITIES_ATTR: &str = "DISCONTINUITIES";
 const SEQ_ATTR: &str = "SEQ";
 const DTS_ATTR: &str = "DTS";
 const DUR_ATTR: &str = "DUR";
@@ -47,6 +52,7 @@ pub(crate) struct Marker {
     pub(crate) version: u64,
     pub(crate) container: crate::ArchiveContainer,
     pub(crate) period: u32,
+    pub(crate) discontinuities_before: Option<u64>,
 }
 
 /// The decoded timing tag.
@@ -84,11 +90,13 @@ fn decimal(value: u64) -> String {
 pub(crate) fn render_marker(
     container: crate::ArchiveContainer,
     period: crate::PeriodNum,
+    discontinuities_before: u64,
 ) -> Result<String, broadcast_hls::Error> {
     let mut tag = CustomTag::new(tag_name(ARCHIVE_TAG_NAME)?);
     tag.set_attr(VERSION_ATTR, bare(decimal(ARCHIVE_FORMAT_VERSION))?)?;
     tag.set_attr(CONTAINER_ATTR, bare(container.name().to_owned())?)?;
     tag.set_attr(PERIOD_ATTR, bare(decimal(u64::from(period.value())))?)?;
+    tag.set_attr(DISCONTINUITIES_ATTR, bare(decimal(discontinuities_before))?)?;
     tag.to_tag_line()
 }
 
@@ -116,6 +124,7 @@ pub(crate) fn parse_marker(line: &str) -> Option<Marker> {
         version: attr_u64(&tag, VERSION_ATTR)?,
         container,
         period: u32::try_from(attr_u64(&tag, PERIOD_ATTR)?).ok()?,
+        discontinuities_before: attr_u64(&tag, DISCONTINUITIES_ATTR),
     })
 }
 

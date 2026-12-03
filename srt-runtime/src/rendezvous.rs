@@ -195,49 +195,23 @@ const COOKIE_SIGN_BIT: i64 = 0x8000_0000;
 /// [`RendezvousHandshake::resolve_role`]), decide which side is
 /// [`RendezvousRole::Initiator`].
 ///
-/// A direct port of libsrt's own `CUDT::backwardCompatibleCookieContest`
-/// (`srtcore/core.cpp`, v1.5.5, as published at
-/// <https://github.com/Haivision/srt/blob/v1.5.5/srtcore/core.cpp#L4262-L4286>):
-///
-/// ```c
-/// enum HandshakeSide srt::CUDT::backwardCompatibleCookieContest(int32_t req, int32_t res)
-/// {
-///     const int64_t xreq = int64_t(req);
-///     const int64_t xres = int64_t(res);
-///     const int64_t contest = xreq - xres;
-///
-///     if ((contest & 0xFFFFFFFF) == 0)
-///     {
-///         return HSD_DRAW;
-///     }
-///     if (contest & 0x80000000)
-///     {
-///         const int64_t revert = xres - xreq;
-///         if (revert & 0x80000000 && req > res)
-///             return HSD_INITIATOR;
-///         return HSD_RESPONDER;
-///     }
-///
-///     return HSD_INITIATOR;
-/// }
-/// ```
-///
-/// `req`/`res` there are `int32_t` — the raw cookie bit pattern *reinterpreted
-/// as signed* — and `xreq`/`xres` sign-*extend* that signed value into
-/// `int64_t` (so a cookie with the top bit set becomes a large-magnitude
-/// *negative* `i64`, not the same positive value an unsigned widen would
-/// give). This is why a plain unsigned `own_cookie > peer_cookie` compare
-/// (this function's pre-fix behavior) disagrees with libsrt for roughly a
-/// quarter of all cookie pairs: whenever exactly one of the two cookies has
-/// its top bit set, the sign-extending widen and the unsigned widen order
-/// the pair differently.
+/// A real SRT peer orders the two cookies as **signed** 32-bit integers, widened
+/// with sign extension, where the draft's role rule only says the greater cookie
+/// wins (`private/specs-verified/rules/srt-rendezvous.md`, "Cookie contest").
+/// A plain unsigned `own_cookie > peer_cookie` disagrees with that peer for
+/// roughly a quarter of all cookie pairs: whenever exactly one of the two
+/// cookies has its top bit set, the sign-extending widen and the unsigned widen
+/// order the pair differently, which showed up as an intermittent rendezvous
+/// failure against a real peer (issue #1064, `tests/it/libsrt_rendezvous.rs`).
+/// The exact tie-break below is that observed behaviour; no held text states
+/// it.
 ///
 /// The `HSD_DRAW` arm is unreachable here (the caller already handles
 /// `own_cookie == peer_cookie` before this is called) and is not
 /// reproduced — this function always returns a role.
 fn cookie_contest(own_cookie: u32, peer_cookie: u32) -> RendezvousRole {
-    // libsrt reads each cookie as a signed 32-bit integer: the same bits,
-    // reinterpreted (not converted).
+    // Each cookie as a signed 32-bit integer: the same bits, reinterpreted (not
+    // converted).
     let req = i32::from_ne_bytes(own_cookie.to_ne_bytes());
     let res = i32::from_ne_bytes(peer_cookie.to_ne_bytes());
     let xreq = i64::from(req);
@@ -766,9 +740,7 @@ impl RendezvousHandshake {
     /// answer for roughly a quarter of all cookie pairs relative to a real
     /// libsrt peer (whose own comparison is signed, not unsigned), which
     /// shows up as an intermittent rendezvous failure against libsrt with no
-    /// pattern visible from either side alone (issue #1064). Ported from
-    /// libsrt's own tie-break (`srtcore/core.cpp`,
-    /// `CUDT::backwardCompatibleCookieContest`, v1.5.5): see
+    /// pattern visible from either side alone (issue #1064). See
     /// [`cookie_contest`].
     fn resolve_role(&self, peer_cookie: u32) -> Result<RendezvousRole> {
         if peer_cookie == self.own_cookie {

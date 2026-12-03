@@ -668,6 +668,150 @@ impl Serialize for Ca3SpecificBox {
     }
 }
 
+impl Avs3AudioGaConfig {
+    /// A general-bit-rate configuration. The reserved bits are zero.
+    ///
+    /// # Errors
+    ///
+    /// A field wider than its bit count in `Avs3AudioGASpecificConfig`.
+    pub fn new(
+        sampling_frequency_index: u8,
+        nn_type: u8,
+        content: Avs3AudioContent,
+        total_bitrate: u16,
+        resolution: u8,
+    ) -> Result<Self> {
+        broadcast_core::len::fit_bits(
+            u64::from(sampling_frequency_index),
+            SAMPLING_FREQUENCY_INDEX_BITS,
+            "dca3 sampling_frequency_index",
+        )?;
+        broadcast_core::len::fit_bits(u64::from(nn_type), NN_TYPE_BITS, "dca3 nn_type")?;
+        broadcast_core::len::fit_bits(u64::from(resolution), RESOLUTION_BITS, "dca3 resolution")?;
+        Ok(Self {
+            sampling_frequency_index,
+            nn_type,
+            reserved: 0,
+            content,
+            total_bitrate,
+            resolution,
+            reserved_tail: 0,
+        })
+    }
+}
+
+impl Avs3AudioGhConfig {
+    /// A general high-bit-rate configuration with `anc_data_index` and `bitstream_type` clear
+    /// (set the public fields for others). The reserved bits are zero.
+    ///
+    /// # Errors
+    ///
+    /// A field wider than its bit count in `Avs3AudioGHSpecificConfig`.
+    pub fn new(
+        sampling_frequency_index: u8,
+        coding_profile: u8,
+        channel_number_index: u8,
+        bitrate_index: u8,
+        raw_frame_length: u16,
+        resolution: u8,
+        addition_info: Vec<u8>,
+    ) -> Result<Self> {
+        let fit = |v: u8, bits: u32, what: &'static str| {
+            broadcast_core::len::fit_bits(u64::from(v), bits, what)
+        };
+        fit(
+            sampling_frequency_index,
+            SAMPLING_FREQUENCY_INDEX_BITS,
+            "dca3 sampling_frequency_index",
+        )?;
+        fit(coding_profile, CODING_PROFILE_BITS, "dca3 coding_profile")?;
+        fit(
+            channel_number_index,
+            CHANNEL_NUMBER_INDEX_BITS,
+            "dca3 channel_number_index",
+        )?;
+        fit(bitrate_index, BITRATE_INDEX_BITS, "dca3 bitrate_index")?;
+        fit(resolution, RESOLUTION_BITS, "dca3 resolution")?;
+        fit_u16(addition_info.len(), "dca3 addition_info length")?;
+        Ok(Self {
+            sampling_frequency_index,
+            anc_data_index: false,
+            coding_profile,
+            bitstream_type: false,
+            channel_number_index,
+            bitrate_index,
+            raw_frame_length,
+            resolution,
+            addition_info,
+            reserved: 0,
+        })
+    }
+}
+
+impl Avs3AudioLlConfig {
+    /// A lossless configuration; `sampling_frequency` is present exactly when the index is
+    /// [`SAMPLING_FREQUENCY_INDEX_EXPLICIT`]. The reserved bits are zero.
+    ///
+    /// # Errors
+    ///
+    /// A field wider than its bit count in `Avs3AudioLLSpecificConfig`, or a
+    /// `sampling_frequency` that does not match the index.
+    pub fn new(
+        sampling_frequency_index: u8,
+        sampling_frequency: Option<u32>,
+        anc_data_index: bool,
+        coding_profile: u8,
+        channel_number: u8,
+        resolution: u8,
+        addition_info: Vec<u8>,
+    ) -> Result<Self> {
+        broadcast_core::len::fit_bits(
+            u64::from(sampling_frequency_index),
+            SAMPLING_FREQUENCY_INDEX_BITS,
+            "dca3 sampling_frequency_index",
+        )?;
+        broadcast_core::len::fit_bits(
+            u64::from(coding_profile),
+            CODING_PROFILE_BITS,
+            "dca3 coding_profile",
+        )?;
+        broadcast_core::len::fit_bits(u64::from(resolution), RESOLUTION_BITS, "dca3 resolution")?;
+        if let Some(hz) = sampling_frequency {
+            broadcast_core::len::fit_bits(
+                u64::from(hz),
+                SAMPLING_FREQUENCY_BITS,
+                "dca3 sampling_frequency",
+            )?;
+        }
+        if (sampling_frequency_index == SAMPLING_FREQUENCY_INDEX_EXPLICIT)
+            != sampling_frequency.is_some()
+        {
+            return Err(Error::InvalidInput(
+                "dca3 sampling_frequency is present exactly when the index is 0xF",
+            ));
+        }
+        fit_u16(addition_info.len(), "dca3 addition_info length")?;
+        Ok(Self {
+            sampling_frequency_index,
+            sampling_frequency,
+            anc_data_index,
+            coding_profile,
+            channel_number,
+            resolution,
+            addition_info,
+            reserved: 0,
+        })
+    }
+}
+
+impl Ca3SpecificBox {
+    /// A `dca3` box carrying `config`.
+    #[must_use]
+    pub const fn new(config: Ca3Config) -> Self {
+        Self { config }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

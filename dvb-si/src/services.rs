@@ -11,6 +11,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cmp::Ordering;
+use core::num::NonZeroUsize;
 
 use crate::TableId;
 use crate::collect::{CompleteNit, CompleteSdt, SectionSetCollector};
@@ -122,11 +123,22 @@ pub struct ServiceInfo {
     pub logical_channel_number: Option<u16>,
 }
 
+/// The caller's bound on a [`ServiceList`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServiceListLimits {
+    /// How many distinct [`ServiceKey`]s the list holds services for, and how
+    /// many it holds logical channel numbers for. A key beyond it is not
+    /// stored and is counted by [`ServiceList::refused_for_capacity`].
+    pub max_services: NonZeroUsize,
+}
+
 /// The services of every SDT folded in, with the LCNs of every NIT folded in.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ServiceList {
     services: BTreeMap<ServiceKey, ServiceInfo>,
     lcns: BTreeMap<ServiceKey, u16>,
+    max_services: usize,
+    refused_for_capacity: u64,
 }
 
 /// A descriptor registry that decodes the `logical_channel_descriptor` (tag
@@ -142,10 +154,31 @@ pub fn logical_channel_registry() -> DescriptorRegistry {
 }
 
 impl ServiceList {
-    /// An empty list.
+    /// An empty list within `limits`.
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(limits: ServiceListLimits) -> Self {
+        Self {
+            services: BTreeMap::new(),
+            lcns: BTreeMap::new(),
+            max_services: limits.max_services.get(),
+            refused_for_capacity: 0,
+        }
+    }
+
+    /// How many services and logical channel numbers were not stored because
+    /// the list was at [`ServiceListLimits::max_services`]. A growing count
+    /// means the bound is too small for the stream.
+    #[must_use]
+    pub fn refused_for_capacity(&self) -> u64 {
+        self.refused_for_capacity
+    }
+
+    fn has_room_for(&mut self, known: bool, held: usize) -> bool {
+        if known || held < self.max_services {
+            return true;
+        }
+        self.refused_for_capacity = self.refused_for_capacity.saturating_add(1);
+        false
     }
 
     fn insert(
@@ -154,6 +187,9 @@ impl ServiceList {
         running_status: RunningStatus,
         described: Option<Described>,
     ) {
+        if !self.has_room_for(self.services.contains_key(&key), self.services.len()) {
+            return;
+        }
         let (service_type, provider_name, service_name) = match described {
             Some(d) => (
                 Some(d.service_type),
@@ -176,8 +212,15 @@ impl ServiceList {
     }
 
     /// Fold in the services of a complete SDT. A service seen again (same
-    /// [`ServiceKey`]) replaces the earlier entry.
+    /// [`ServiceKey`]) replaces the earlier entry, and a service of the same
+    /// `(original_network_id, transport_stream_id)` the SDT no longer lists is
+    /// forgotten: a complete SDT is the whole sub_table (EN 300 468 §5.2.3).
     pub fn absorb_sdt(&mut self, sdt: &CompleteSdt<'_>) {
+        let (onid, tsid) = (sdt.original_network_id, sdt.transport_stream_id);
+        self.services.retain(|key, _| {
+            (key.original_network_id, key.transport_stream_id) != (onid, tsid)
+                || sdt.services.iter().any(|s| s.service_id == key.service_id)
+        });
         for service in &sdt.services {
             let described = describe(service.descriptors.descriptors().iter().flatten());
             let key = ServiceKey {
@@ -254,7 +297,9 @@ impl ServiceList {
                             transport_stream_id: ts.transport_stream_id,
                             service_id: entry.service_id,
                         };
-                        self.lcns.insert(key, entry.logical_channel_number);
+                        if self.has_room_for(self.lcns.contains_key(&key), self.lcns.len()) {
+                            self.lcns.insert(key, entry.logical_channel_number);
+                        }
                     }
                 }
             }

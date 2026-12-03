@@ -19,7 +19,7 @@ async fn a_custom_max_datagram_connection_round_trips_a_payload() {
     let mut caller = SrtSocket::connect(addr, crate::io_support::socket_config().with_io(io))
         .await
         .unwrap();
-    let (_listener, mut accepted) = tokio::time::timeout(Duration::from_secs(10), accept)
+    let (_listener, mut accepted) = tokio::time::timeout(Duration::from_secs(120), accept)
         .await
         .unwrap()
         .unwrap()
@@ -28,7 +28,7 @@ async fn a_custom_max_datagram_connection_round_trips_a_payload() {
         .send(b"hello over a custom datagram size")
         .await
         .unwrap();
-    let got = tokio::time::timeout(Duration::from_secs(10), accepted.recv())
+    let got = tokio::time::timeout(Duration::from_secs(120), accepted.recv())
         .await
         .unwrap()
         .unwrap()

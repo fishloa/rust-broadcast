@@ -71,7 +71,10 @@ const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::ne
 
 /// Open splice events each SCTE-35 PID tracker holds.
 const SCTE35_LIMITS: scte35_splice::TrackerLimits = scte35_splice::TrackerLimits {
-    max_open_events: 1024,
+    max_open_events: match core::num::NonZeroUsize::new(1024) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    },
 };
 
 /// Bounds of the `watch` accumulator: version gates the SI demultiplexer

@@ -243,3 +243,7 @@ series the baseline goldens carry still has the same value, and both goldens
 predate the family, so `watch_metrics`'s golden test compares the baseline
 series one way and names the added family in `ADDED_SINCE_GOLDEN`. Nothing in
 the goldens is regenerated.
+
+## signed-url-sign.txt re-pinned (2026-12, #4711)
+
+A signed URL now covers the request method, the path and the whole canonical query (see `broadcast-auth/src/signed_url.rs`), so every signature changes, and `ip` now precedes `sig` in the minted query (`exp&kid&ip&sig`, with `sig` last). Before: `key-a ... exp=1900000000&kid=key-a&sig=RtVuF2RsYjqw7kwY-EUck0kl2l6E4Q2tgUjdvhdtuRY`; after: `exp=1900000000&kid=key-a&sig=D82lQENXf9WHuzPGdIRAjrocjoMfcmcw_N2HTbq9GJU`. The first vector was cross-checked with an independent HMAC-SHA256 over `GET\n/stream/media.m3u8\nexp=...&kid=...`. No other golden changed.

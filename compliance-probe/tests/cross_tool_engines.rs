@@ -66,7 +66,7 @@ fn watchdog(bytes: &[u8]) -> WatchState {
         si_gate_capacity: core::num::NonZeroUsize::new(65_536).unwrap(),
         conformance_keys: core::num::NonZeroUsize::new(1024).unwrap(),
         scte35: scte35_splice::TrackerLimits {
-            max_open_events: 1024,
+            max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
         },
     });
     for (i, chunk) in bytes.chunks(TS_PACKET_SIZE).enumerate() {
@@ -216,7 +216,7 @@ fn both_tools_agree_on_the_canonical_cues_splice_state() {
     const POINTER_FIELD_LEN: usize = 1;
 
     let mut tracker = scte35_splice::SpliceTracker::new(scte35_splice::TrackerLimits {
-        max_open_events: 1024,
+        max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
     });
     let mut observations = Vec::new();
     let mut payload = vec![0u8; POINTER_FIELD_LEN];
@@ -244,7 +244,7 @@ fn both_tools_agree_on_the_canonical_cues_splice_state() {
     let mut report = media_doctor::Report::with_cap(10_000);
     media_doctor::Diagnostic::run(
         &Scte35Check::new(scte35_splice::TrackerLimits {
-            max_open_events: 1024,
+            max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
         }),
         &bytes,
         &mut report,

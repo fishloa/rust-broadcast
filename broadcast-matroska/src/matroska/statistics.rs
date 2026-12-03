@@ -3,13 +3,11 @@
 //! These names are not in RFC 9559
 //! (`private/specs-verified/ietf/specs/rfc9559_matroska.txt` §5.1.8 defines
 //! `Tags`, `Tag`, `Targets` and `SimpleTag` but no tag names): mkvmerge's track statistics (`DURATION`,
-//! `NUMBER_OF_FRAMES`, `NUMBER_OF_BYTES`, `BPS`, `_STATISTICS_*`) come from
-//! mkvtoolnix, and the technical tags (`ENCODER`, `ENCODER_SETTINGS`, `BPS`)
-//! from the Matroska tagging page. It is a de-facto convention, taken from
-//! those two sources and from the getID3 and FFmpeg readers that agree with
-//! them (mkvtoolnix's `src/common/track_statistics.cpp` and its
-//! track-statistics tags page; the sources note is recorded with the
-//! workspace's spec notes).
+//! `NUMBER_OF_FRAMES`, `NUMBER_OF_BYTES`, `BPS`, `_STATISTICS_*`) are what
+//! mkvmerge writes into the files it produces, and the technical tags
+//! (`ENCODER`, `ENCODER_SETTINGS`, `BPS`) are on the Matroska tagging page. It
+//! is a de-facto convention taken from those two grounds; the evidence note is
+//! recorded with the workspace's spec notes.
 //!
 //! The typed view is derived: the `SimpleTag` element, its `TagName` and its
 //! `TagString` stay in the tree untouched, so a file still rewrites byte for

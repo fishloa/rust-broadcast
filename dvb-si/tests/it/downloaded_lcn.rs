@@ -94,4 +94,5 @@ fn france_tnt_lcn_descriptors_parse() {
     assert_eq!(lcn_channel_count, 59, "{CAPTURE}: logical_channel entries");
 }
 
-const TEST_MAX_PARTIAL_KEYS: usize = 256;
+const TEST_MAX_PARTIAL_KEYS: core::num::NonZeroUsize =
+    core::num::NonZeroUsize::MIN.saturating_add(255);

@@ -33,6 +33,46 @@ const SECRET_WORDS: &[&str] = &[
     "authorization",
 ];
 
+/// Words that mark a field as holding a request's headers or cookies, which carry an
+/// `Authorization` value, a cookie or a token in transit; a derived `Debug` over one prints it.
+/// Counts and flags (`max_cookies: usize`) are not such a field, so these apply only to a field
+/// whose type is not a primitive number, a flag or a duration.
+const CARRIER_WORDS: &[&str] = &["headers", "cookie", "cookies", "request"];
+
+/// Types whose `Debug` prints only a length, so a request-named field of that type is safe.
+const REDACTING_TYPES: &[&str] = &["RequestBytes"];
+
+/// Type fragments that hold a whole request or its header block.
+const CARRIER_TYPES: &[&str] = &["Request<", "HeaderMap", "HeaderValue"];
+
+fn primitive_type(ty: &str) -> bool {
+    let ty = ty.trim().trim_start_matches("Option<").trim_end_matches('>');
+    ty == "bool"
+        || ty == "Duration"
+        || ty == "Instant"
+        || ty.starts_with("NonZero")
+        || ty
+            .strip_prefix(['u', 'i'])
+            .is_some_and(|rest| rest.parse::<u32>().is_ok() || rest == "size")
+}
+
+fn secret_field(ident: &str, ty: &str) -> bool {
+    if secret_field_name(ident) {
+        return true;
+    }
+    if CARRIER_TYPES.iter().any(|t| ty.contains(t)) {
+        return true;
+    }
+    if REDACTING_TYPES.iter().any(|t| ty.contains(t)) {
+        return false;
+    }
+    let lower = ident.to_ascii_lowercase();
+    !primitive_type(ty)
+        && lower
+            .split('_')
+            .any(|w| CARRIER_WORDS.contains(&w))
+}
+
 fn secret_field_name(ident: &str) -> bool {
     let lower = ident.to_ascii_lowercase();
     let words: Vec<&str> = lower.split('_').filter(|w| !w.is_empty()).collect();
@@ -137,10 +177,12 @@ fn derived_debug_secrets(src: &str) -> Vec<(String, String)> {
                     .chars()
                     .take_while(|c| c.is_alphanumeric() || *c == '_')
                     .collect();
+                let after = field[ident.len()..].trim_start();
+                let ty = after.trim_start_matches(':').trim_end_matches(',');
                 if !ident.is_empty()
-                    && field[ident.len()..].trim_start().starts_with(':')
-                    && !field[ident.len()..].trim_start().starts_with("::")
-                    && secret_field_name(&ident)
+                    && after.starts_with(':')
+                    && !after.starts_with("::")
+                    && secret_field(&ident, ty)
                 {
                     hits.push((name.clone(), ident));
                 }
@@ -203,6 +245,14 @@ fn scanner_flags_a_derived_debug_secret_and_ignores_the_rest() {
     assert_eq!(derived_debug_secrets(multi).len(), 1);
     let no_debug = "#[derive(Clone)]\npub struct C {\n    pub password: String,\n}\n";
     assert!(derived_debug_secrets(no_debug).is_empty());
+    let carrier = "#[derive(Debug)]\nstruct F {\n    pending: Request<Body>,\n}\n";
+    assert_eq!(derived_debug_secrets(carrier).len(), 1);
+    let headers = "#[derive(Debug)]\nenum G {\n    V {\n        headers: Vec<(String, String)>,\n    },\n}\n";
+    assert_eq!(derived_debug_secrets(headers).len(), 1);
+    let redacted = "#[derive(Debug)]\nenum I {\n    V {\n        request: RequestBytes,\n    },\n}\n";
+    assert!(derived_debug_secrets(redacted).is_empty());
+    let counts = "#[derive(Debug)]\nstruct H {\n    max_cookies: usize,\n    request_timeout: Duration,\n}\n";
+    assert!(derived_debug_secrets(counts).is_empty());
     let innocent = "#[derive(Debug)]\npub struct D {\n    pub key_id: u32,\n    pub name: String,\n}\n";
     assert!(derived_debug_secrets(innocent).is_empty());
     let in_tests = "fn f() {}\n#[cfg(test)]\nmod tests {\n#[derive(Debug)]\nstruct E {\n    password: String,\n}\n}\n";

@@ -104,10 +104,10 @@ fuzz_target!(|data: &[u8]| {
         .filter_map(|b| b.ok())
         .find(|b| b.four_cc() == *b"moof")
         .expect("moof");
-    let moof = MovieFragmentBox::parse_body_budgeted(
-        moof_item.body,
-        &mut { isobmff_limits::base().max_zero_width_trun_samples },
-    ).expect("parse moof");
+    let moof = MovieFragmentBox::parse_body_budgeted(moof_item.body, &mut {
+        isobmff_limits::base().max_zero_width_trun_samples
+    })
+    .expect("parse moof");
 
     // A track that never received a sample was never activated, so it has no
     // `traf`; every track we did push into has exactly one.
@@ -239,7 +239,7 @@ fn progressive_arm(data: &[u8]) {
     let mut writer = isobmff::writer::Writer::progressive(
         plan,
         layout,
-        isobmff::writer::FileType::default(),
+        isobmff::writer::FileType::fragmented(),
         isobmff::writer::MovieHeader::new(timescale()),
         isobmff_limits::base(),
     )

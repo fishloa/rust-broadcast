@@ -33,7 +33,7 @@ mod test_support;
 pub mod tls;
 pub mod transport;
 
-pub use client::{ClientEvent, ClientSession, HandleOutcome, RtpInfoEntry};
+pub use client::{ClientEvent, ClientSession, HandleOutcome, RequestBytes, RtpInfoEntry};
 #[cfg(feature = "tokio")]
 pub use config::RtspClientIoConfig;
 pub use config::{DEFAULT_USER_AGENT, FIRST_CSEQ, RtspClientConfig, SessionIdSource};
@@ -55,8 +55,8 @@ pub use transport::{Delivery, LowerTransport, Transport, TransportMode, Transpor
 
 pub use sdp::session_description;
 
-pub use method::Method;
-pub use status::StatusCode;
+pub use method::{ExtensionMethod, InvalidMethod, Method};
+pub use status::{ExtensionStatus, InvalidStatusCode, StatusCode};
 
 /// Default TCP port for `rtsp://` (RFC 2326 §1 / IANA `rtsp`).
 pub const RTSP_DEFAULT_PORT: u16 = 554;

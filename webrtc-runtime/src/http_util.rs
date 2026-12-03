@@ -17,7 +17,7 @@ use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use crate::Error;
 
 /// An HTTP request the caller must send on behalf of a state machine.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct HttpRequest {
     /// HTTP method to use.
@@ -29,6 +29,36 @@ pub struct HttpRequest {
     pub headers: HeaderMap,
     /// Request body bytes.
     pub body: Vec<u8>,
+}
+
+fn header_names(headers: &HeaderMap) -> Vec<&str> {
+    headers.keys().map(http::HeaderName::as_str).collect()
+}
+
+/// The headers carry `Authorization` and cookies and the URL may carry userinfo or a token, so
+/// only the method, the origin and path, the header names and the body length render.
+impl core::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("origin", &self.url.origin().ascii_serialization())
+            .field("path", &self.url.path())
+            .field("header_names", &header_names(&self.headers))
+            .field("body_len", &self.body.len())
+            .finish()
+    }
+}
+
+/// The headers may carry `Set-Cookie` or a token in `Location`, so only the status, the header
+/// names and the body length render.
+impl core::fmt::Debug for HttpResponse {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("HttpResponse")
+            .field("status", &self.status)
+            .field("header_names", &header_names(&self.headers))
+            .field("body_len", &self.body.len())
+            .finish()
+    }
 }
 
 impl HttpRequest {
@@ -76,7 +106,7 @@ impl HttpRequest {
 
 /// An HTTP response: the one a server-side state machine asks the caller to
 /// send, or the one a client-side state machine is fed from the peer.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct HttpResponse {
     /// HTTP status code.

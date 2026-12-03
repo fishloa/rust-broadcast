@@ -104,6 +104,7 @@ fn a_ts_packet_without_the_sync_byte_converts_to_invalid_sync() {
     );
 }
 
-const TEST_MAX_PARTIAL_KEYS: usize = 256;
+const TEST_MAX_PARTIAL_KEYS: core::num::NonZeroUsize =
+    core::num::NonZeroUsize::MIN.saturating_add(255);
 
 const TEST_MAX_LOGICAL_KEYS: usize = 256;

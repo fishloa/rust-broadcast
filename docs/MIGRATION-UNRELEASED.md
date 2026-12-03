@@ -507,24 +507,73 @@ broadcast-matroska's `Limits` are no longer `#[non_exhaustive]`.
 
 `dvb-si`: `decompress_zlib`, `MAX_DECOMPRESSED_MODULE_SIZE` and
 `MAX_DECOMPRESSED_MODULE_LIMIT` are deleted. The caller names the bound.
-
 ```rust
 // before
 let module = decompress_zlib(&compressed)?;                  // 64 MiB, the library's number
 // after
 let module = decompress_zlib_bounded(&compressed, Limit::new("carousel module", original_size))?;
 ```
-
 `broadcast-matroska`: `max_element_bytes` is the largest body of one element a
 caller holds whole (a `SimpleBlock` or `Block`). The `Segment`, `Cluster` and
 `BlockGroup` the reader walks, and elements it skips, are not judged by it, so
 a file with a known-size `Segment` over the cap now reads instead of yielding
 nothing. Callers need change nothing; a cap sized for the largest Block you
 accept is now enough.
-
 `transmux`: `PsDemuxLimits::new(max_probe_bytes, max_held_samples, max_held_bytes, max_total_held_bytes, max_streams, max_unit_bytes, fallback_frame_duration, scanner)` gains the two aggregate bounds; pass the sum you can afford across all streams and the number of distinct streams you will track.
 
-## 14. One policy for a damaged TS unit (#4717)
+## 13. Review R8 network-runtime follow-ups (#4707)
+`broadcast-auth`: the `Credentials` variant is the caller's choice of scheme
+and the server's challenge no longer overrides it. `Basic` answers only a
+Basic challenge, `Digest` only a Digest one; a challenge offering nothing the
+credentials allow is `Error::SchemeNotOffered`. `Credentials::new` builds the
+new `Credentials::Password`, the opt-in to either scheme, so a caller that
+passed `Credentials::new(user, pass)` is unchanged; a caller that built
+`Credentials::Digest { .. }` and relied on a Basic fallback now builds
+`Credentials::Password`.
+// before: Digest credentials answered a Basic challenge in cleartext
+let creds = Credentials::Digest { username, password };
+// after: say so if either scheme is acceptable
+let creds = Credentials::new(username, password);
+`webrtc-runtime`: `MediaTransportBounds` gains the SRTP/SRTCP replay window
+(at least `MIN_REPLAY_WINDOW`, 64) and the number of undecodable DTLS records
+in a row tolerated.
+MediaTransportBounds {
+    epoch,
+    max_remote_candidates,
+    timer_floor,
+    replay_window: 1024,
+    max_consecutive_bad_dtls_records: 16,
+}
+`rtmp-runtime`: `Timestamp::checked_add` is `wrapping_add` (a sum past 2^32 ms
+wraps); `amf0_parse_values_with` returns `(values, diagnostics)`;
+`RtmpError::Amf0DateTimeZone` is gone (`Amf0Value::ZonedDate` keeps the value).
+`rtsp-runtime`: `ClientEvent::AuthRetry::request` is a `RequestBytes`; call
+`into_bytes()` where a `Vec<u8>` is needed.
+
+## 14. Configuration is refused, never repaired; values with one canonical form (#4702)
+Breaking, by crate. `srt-runtime`: `IoConfig::new` returns `Result` and takes
+one `io::ChannelCapacities { rx, unrouted, send, deliver, accept }` (all
+`NonZeroUsize`) in place of the three capacity integers; `with_max_datagram` no
+longer clamps (`IoConfig::validate` refuses an out-of-range size, zero listener
+bounds and a zero ARQ bound). `broadcast-client`: `TsHttpConfig::new` returns
+`Result<_, TsHttpConfigError>`, `TsHttpConfig::clamped` is deleted, and
+`Config::validate` (run by `Session::open`) refuses a zero `min_span`, a timer
+below it, zero `max_inflight_segments` and zero `max_key_failures`.
+`caption-convert`: `parse_ttml`, `ttml_to_webvtt` and `ttml_to_srt` take
+`TtmlLimits { xml, max_style_depth }` where they took `XmlLimits`.
+`scte35-splice`: `TrackerLimits::max_open_events` is a `NonZeroUsize`.
+`rtsp-runtime`: `Method::from(&str)` is `Method::try_from`, `StatusCode::from`
+and `from_code` are fallible, and `Method::Extension` / `StatusCode::Extension`
+hold private newtypes. `broadcast-common`: `SdpMediaType::from(&str)` is
+`SdpMediaType::parse`.
+```rust
+// before
+let io = IoConfig::new(1500, timeouts, cadence, listener, arq, 4096, 1024, 1024, max_bw);
+// after
+let io = IoConfig::new(1500, timeouts, cadence, listener, arq, channels, max_bw)?;
+```
+
+## 15. One policy for a damaged TS unit (#4717)
 
 A transport-stream unit that lost packets (a continuity gap inside it) or ends
 short of its declared length is dropped and reported by default, whether its

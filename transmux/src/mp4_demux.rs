@@ -589,6 +589,7 @@ impl Mp4Demux {
             .map(|info| TrackEdits {
                 edits: &info.edits,
                 timescale: info.timescale,
+                duration: info.duration,
             })
             .collect();
         let timelines = resolve_movie_edits(movie, &tracks);

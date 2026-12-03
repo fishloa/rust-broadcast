@@ -156,7 +156,7 @@ async fn our_caller_to_libsrt_listener() {
                 .parse::<SocketAddr>()
                 .unwrap(),
             SrtSocketConfig::new(
-                crate::handshake_config(),
+                crate::without_tlpktdrop(),
                 crate::io_support::io_config(),
                 broadcast_net::net::UdpOptions::new(),
             ),
@@ -198,7 +198,7 @@ async fn libsrt_caller_to_our_listener() {
         let mut listener = SrtListener::bind(
             "127.0.0.1:0".parse::<SocketAddr>().unwrap(),
             SrtSocketConfig::new(
-                crate::handshake_config()
+                crate::without_tlpktdrop()
                     .with_latency(Duration::from_millis(u64::from(LATENCY_MS))),
                 crate::io_support::io_config(),
                 broadcast_net::net::UdpOptions::new(),

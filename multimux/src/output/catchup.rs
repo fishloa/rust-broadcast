@@ -339,13 +339,14 @@ async fn catchup_playlist(
         )
         .await;
     };
-    let archived = match scan_archive(&route, archive, Some(window)).await {
-        Ok(scan) => scan.segments,
-        Err(e) => {
-            tracing::error!(error = %e, "catch-up: archive scan failed");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
+    let (archived, leading_discontinuities) =
+        match scan_archive(&route, archive, Some(window)).await {
+            Ok(scan) => (scan.segments, scan.leading_discontinuities),
+            Err(e) => {
+                tracing::error!(error = %e, "catch-up: archive scan failed");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        };
     // No live program (gone after a replace, or not yet announced since a
     // restart): the archive alone, as the VOD route serves it.
     if let Some(resp) = live_error
@@ -356,10 +357,12 @@ async fn catchup_playlist(
     let combined = dvr_runtime::read::merge(&archived, &live);
     let windowed = dvr_runtime::read::window(&combined, Some(window));
     let Ok(body) = dvr_runtime::read::render_catchup(
-        &windowed,
+        &windowed.segments,
         &uris,
         dvr_runtime::read::CatchupKind::Live {
             removes_leading: true,
+            discontinuity_sequence: leading_discontinuities
+                .saturating_add(windowed.dropped_discontinuities),
         },
     ) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -558,9 +561,29 @@ async fn prepare_catchup_stream(
     if summary.observe(&tail, &uris).is_err() {
         return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
+    let discontinuity_sequence = match readable.first() {
+        Some(&first) => {
+            let archive = Arc::clone(&archive);
+            match run_scan(&route, move || archive.period_discontinuity_base(first)).await {
+                Ok(Ok(base)) => base,
+                Ok(Err(e)) => {
+                    tracing::error!(error = %e, "catch-up: discontinuity count unreadable");
+                    return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "catch-up: discontinuity count unreadable");
+                    return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                }
+            }
+        }
+        None => 0,
+    };
     let writer = dvr_runtime::read::CatchupWriter::new(
         &summary,
-        dvr_runtime::read::CatchupKind::Live { removes_leading },
+        dvr_runtime::read::CatchupKind::Live {
+            removes_leading,
+            discontinuity_sequence,
+        },
     );
     Ok(CatchupStream {
         route,
@@ -944,7 +967,7 @@ mod tests {
         // segment wrote display geometry (Phase 4a-1) plus 19 for the `colr`
         // nclx box its SPS now earns (the SPS signals BT.709 colour): box
         // header 8 + colour_type 4 + three u16 code points 6 + full-range byte 1.
-        const INIT_LEN: usize = 652 + 19;
+        const INIT_LEN: usize = 644 + 19;
 
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -2318,6 +2341,7 @@ mod tests {
             &streamed_uris(),
             dvr_runtime::read::CatchupKind::Live {
                 removes_leading: false,
+                discontinuity_sequence: 0,
             },
         )
         .expect("whole render");
@@ -2353,6 +2377,7 @@ mod tests {
             &streamed_uris(),
             dvr_runtime::read::CatchupKind::Live {
                 removes_leading: false,
+                discontinuity_sequence: 0,
             },
         )
         .expect("whole render");
@@ -2872,10 +2897,14 @@ mod tests {
 
     /// MUST-level (requirement level 1) findings in the validator's JSON.
     fn validator_errors(dir: &std::path::Path, entry: &str) -> Vec<String> {
+        let spawn_fence = crate::testutil::PROCESS_SPAWN_FENCE
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let json = test_fixtures::process::msv::MsvRun::new(dir, entry)
             .timeout(std::time::Duration::from_secs(VALIDATOR_TIMEOUT_SECS))
             .deadline(std::time::Duration::from_secs(VALIDATOR_TIMEOUT_SECS) + VALIDATOR_MARGIN)
             .run();
+        drop(spawn_fence);
         let compact: String = json
             .to_string()
             .chars()
@@ -2994,6 +3023,29 @@ mod tests {
         assert!(
             errors.is_empty(),
             "validator MUST-level findings: {errors:#?}"
+        );
+
+        let windowed = body_string(
+            catchup_playlist(
+                State(route.clone()),
+                Query(CatchupPlaylistQuery {
+                    window_secs: Some(1),
+                    ..CatchupPlaylistQuery::default()
+                }),
+            )
+            .await,
+        )
+        .await;
+        assert!(
+            windowed.contains("#EXT-X-DISCONTINUITY-SEQUENCE:"),
+            "a playlist that removes leading segments states its Discontinuity Sequence Number: {windowed}"
+        );
+        assert!(!windowed.contains("seg-1.m4s"), "{windowed}");
+        std::fs::write(dir.join("windowed.m3u8"), &windowed).unwrap();
+        let errors = validator_errors(&dir, "windowed.m3u8");
+        assert!(
+            errors.is_empty(),
+            "validator MUST-level findings on the windowed playlist: {errors:#?}"
         );
         cleanup(&tmp);
     }

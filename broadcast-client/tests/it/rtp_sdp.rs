@@ -210,3 +210,45 @@ fn an_sdp_needs_an_rtp_url_and_a_playable_media_section() {
         ))
     ));
 }
+
+#[test]
+fn a_section_on_another_port_is_reported_and_never_announced() {
+    let two = format!(
+        "{}m=audio 5006 RTP/AVP 96\r\na=rtpmap:96 MPEG4-GENERIC/44100/2\r\n\
+         a=fmtp:96 streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;\
+         indexdeltalength=3;config=1210\r\n",
+        sdp().replace("m=video 0", "m=video 5004")
+    );
+    let host = UdpHost::open(URL, config(Some(two)));
+    let tracks: Vec<usize> = host
+        .events
+        .iter()
+        .filter_map(|t| match &t.event {
+            Event::Tracks(specs) => Some(specs.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tracks, vec![1], "only the section this socket receives");
+    let damage = damage_of(&host);
+    assert_eq!(damage.len(), 1, "{damage:?}");
+    assert_eq!(
+        damage[0].kind(),
+        broadcast_core::damage::DamageKind::TrackDropped
+    );
+}
+
+#[test]
+fn two_sections_this_socket_cannot_tell_apart_are_refused() {
+    let two = format!(
+        "{}m=audio 5004 RTP/AVP 96\r\na=rtpmap:96 MPEG4-GENERIC/44100/2\r\n\
+         a=fmtp:96 streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;\
+         indexdeltalength=3;config=1210\r\n",
+        sdp().replace("m=video 0", "m=video 5004")
+    );
+    assert!(matches!(
+        Session::open(Url::parse(URL).unwrap(), config(Some(two)), ts(0)),
+        Err(Error::InvalidConfig(
+            broadcast_client::error::ConfigField::UdpSdp
+        ))
+    ));
+}

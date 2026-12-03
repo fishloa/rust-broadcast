@@ -1277,3 +1277,21 @@ fn attr_value_rejects_each_forbidden_character_and_for_attr_quotes_them() {
             .is_quoted()
     );
 }
+
+#[test]
+fn a_repeated_low_latency_tag_keeps_one_attribute_per_name() {
+    let text = "#EXTM3U\n#EXT-X-TARGETDURATION:3\n\
+#EXT-X-SERVER-CONTROL:C1\0\0\0\0TS=0,\n\
+#EXT-X-SERVER-CONTROL:C1\0\0\0\0TS=1\n\
+#EXT-X-PART-INF:PART-TARGET=1,X-A=1\n\
+#EXT-X-PART-INF:X-A=2\n";
+    let parsed = MediaPlaylist::parse(text, &crate::support::limits()).expect("parses");
+    let rendered = parsed.to_m3u8().expect("renders");
+    let again = MediaPlaylist::parse(&rendered, &crate::support::limits()).expect("parses back");
+    let low_latency = parsed.low_latency.expect("low latency");
+    let reread = again.low_latency.expect("low latency");
+    assert_eq!(low_latency.sc_extra_attrs.len(), 1);
+    assert_eq!(low_latency.pi_extra_attrs.len(), 1);
+    assert_eq!(reread.sc_extra_attrs, low_latency.sc_extra_attrs);
+    assert_eq!(reread.pi_extra_attrs, low_latency.pi_extra_attrs);
+}
