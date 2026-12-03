@@ -58,7 +58,7 @@ pub const TABLE: &[Crate] = &[
         allow: &[(
             "src/client.rs",
             "ClientSession",
-            "its `credentials` is a broadcast_auth::Credentials, whose Debug redacts the secret",
+            "its `credentials` is a broadcast_auth::Credentials and its `pending` map holds `Pending`, both with a Debug that redacts the secret",
         )],
         ct_compare: true,
     },

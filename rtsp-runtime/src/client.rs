@@ -48,7 +48,7 @@ const DEFAULT_SESSION_TIMEOUT_SECS: u64 = 60;
 const KEEPALIVE_FRACTION_DEN: u32 = 2;
 
 /// Record of a request the client has sent and is awaiting a response for.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct Pending {
     method: Method,
     uri: String,
@@ -56,6 +56,51 @@ struct Pending {
     request: Request<Body>,
     /// Auth retries already attempted for this logical request.
     auth_retries: u8,
+}
+
+/// The request's headers carry the `Authorization` value, so they never render.
+impl core::fmt::Debug for Pending {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Pending")
+            .field("method", &self.method)
+            .field("uri", &self.uri)
+            .field("request", &"<redacted>")
+            .field("auth_retries", &self.auth_retries)
+            .finish()
+    }
+}
+
+/// A serialised request that carries an `Authorization` header: its `Debug` prints only its
+/// length, so a logged [`ClientEvent`] never carries the credential.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RequestBytes(Vec<u8>);
+
+impl RequestBytes {
+    /// The bytes to write to the socket.
+    #[must_use]
+    pub fn as_slice(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// The bytes, by value.
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
+}
+
+impl core::ops::Deref for RequestBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl core::fmt::Debug for RequestBytes {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "RequestBytes({} bytes, redacted)", self.0.len())
+    }
 }
 
 /// One stream's entry of a PLAY response `RTP-Info` header (RFC 2326 12.33).
@@ -93,7 +138,7 @@ pub enum ClientEvent {
         /// The `CSeq` assigned to the retried request.
         cseq: u32,
         /// The serialized retried request bytes to send.
-        request: Vec<u8>,
+        request: RequestBytes,
     },
     /// Interleaved binary media data (RFC 2326 §10.12).
     MediaData {
@@ -1014,7 +1059,7 @@ impl ClientSession {
         Ok(Some(ClientEvent::AuthRetry {
             method,
             cseq: new_cseq,
-            request: bytes,
+            request: RequestBytes(bytes),
         }))
     }
 
