@@ -2061,6 +2061,12 @@ impl MediaPlaylist {
                 ));
                 render_attribute_list(&mut s, &ll.pi_extra_attrs);
                 s.push('\n');
+            } else if !ll.pi_extra_attrs.is_empty() {
+                let mut attrs = String::new();
+                render_attribute_list(&mut attrs, &ll.pi_extra_attrs);
+                s.push_str("#EXT-X-PART-INF:");
+                s.push_str(attrs.strip_prefix(',').unwrap_or(&attrs));
+                s.push('\n');
             }
         }
 

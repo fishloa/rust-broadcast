@@ -59,3 +59,10 @@ fn every_diagnose_and_continue_path_round_trips() {
         assert_round_trips(input);
     }
 }
+
+#[test]
+fn a_part_inf_without_part_target_keeps_its_unmodelled_attributes() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK=3\n#EXT-X-PART-INF:X-A=1\n",
+    );
+}
