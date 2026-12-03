@@ -8,8 +8,7 @@
 //!
 //! * our [`CallerHandshake`] offers a Key Material to a libsrt listener
 //!   (`srt://:PORT?passphrase=..`). libsrt only accepts a KMREQ whose `SE`
-//!   equals its own (`hcryptCtx_Rx_ParseKM`, `km_msg[SE] == crypto->se`, MPEG-TS/SRT
-//!   = 2): with the old `SE = 0` it answered with a rejection. After the handshake
+//!   is 2 (MPEG-TS/SRT): with the old `SE = 0` it answered with a rejection. After the handshake
 //!   we encrypt UDP-sized payloads with the negotiated SEK ourselves and libsrt
 //!   must decrypt them and forward the exact plaintext.
 //! * a libsrt caller (`srt://127.0.0.1:PORT?passphrase=..`) connects to our

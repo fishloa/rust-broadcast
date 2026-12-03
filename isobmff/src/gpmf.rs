@@ -1367,3 +1367,40 @@ impl Serialize for Gpmf {
         Ok(out.len())
     }
 }
+
+impl GpmfStructureField {
+    /// A field of `count` consecutive values of `element`.
+    #[must_use]
+    pub const fn new(element: GpmfType, count: u32) -> Self {
+        Self { element, count }
+    }
+}
+
+impl GpmfStructure {
+    /// A layout of `fields`, in wire order.
+    #[must_use]
+    pub fn new(fields: Vec<GpmfStructureField>) -> Self {
+        Self { fields }
+    }
+}
+
+impl GpmfEntry {
+    /// An entry with no filler after its payload.
+    #[must_use]
+    pub fn new(
+        key: GpmfKey,
+        value_type: GpmfType,
+        structure_size: u8,
+        repeat: u16,
+        body: GpmfBody,
+    ) -> Self {
+        Self {
+            key,
+            value_type,
+            structure_size,
+            repeat,
+            body,
+            padding: Vec::new(),
+        }
+    }
+}

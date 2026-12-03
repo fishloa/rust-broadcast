@@ -295,3 +295,26 @@ fn pascal_or_short_string(payload: &[u8]) -> Result<Vec<u8>> {
         .map(<[u8]>::to_vec)
         .unwrap_or_default())
 }
+
+impl Timecode {
+    /// A timecode value; the fields are the entry's own, with no range applied beyond their
+    /// widths (drop-frame numbering is not applied).
+    #[must_use]
+    pub const fn new(
+        hours: u8,
+        minutes: u8,
+        seconds: u8,
+        frames: u8,
+        negative: bool,
+        drop_frame: bool,
+    ) -> Self {
+        Self {
+            hours,
+            minutes,
+            seconds,
+            frames,
+            negative,
+            drop_frame,
+        }
+    }
+}

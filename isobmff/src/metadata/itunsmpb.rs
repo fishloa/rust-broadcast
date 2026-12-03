@@ -9,10 +9,8 @@
 //! the programme's original sample count. Apple's encoders write twelve
 //! fields; a reader must accept any run long enough to hold the first four.
 //!
-//! The layout is taken from Apple's own writer (`afconvert`, AudioToolbox),
-//! cross-checked against FFmpeg's reader `ff_itunes_parse_smpb`
-//! (<https://github.com/FFmpeg/FFmpeg>, LGPL-2.1-or-later) and the field widths
-//! observed in `private/fixtures/mp4/tags/afconvert-aac.m4a`. No published
+//! The layout is taken from Apple's own writer (`afconvert`, AudioToolbox) and
+//! the field widths observed in `private/fixtures/mp4/tags/afconvert-aac.m4a`. No published
 //! standard defines it, so this module names it a de-facto format.
 //!
 //! The typed view is read-only, so [`Metadata`]'s own serialization is

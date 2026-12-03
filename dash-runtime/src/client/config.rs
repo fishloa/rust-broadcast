@@ -263,7 +263,7 @@ pub struct PullLimits {
     /// Largest accepted init, index or segment body, bytes.
     pub max_segment_bytes: usize,
     /// Segment requests kept outstanding at once, counting bodies that have
-    /// arrived but are not yet delivered; `0` behaves as `1`.
+    /// arrived but are not yet delivered; must be at least 1 ([`PullLimits::validate`]).
     pub max_inflight_segments: usize,
     /// Consecutive failures of one segment after which a static presentation
     /// ends with a fatal error; `0` makes the first failure final and
@@ -277,7 +277,7 @@ impl PullLimits {
     /// Reject limits that cannot work.
     ///
     /// # Errors
-    /// [`PullLimitsError`] naming the first zero size bound.
+    /// [`PullLimitsError`] naming the first zero size bound or zero window.
     pub fn validate(&self) -> Result<(), PullLimitsError> {
         if self.limits.max_bytes == 0 {
             return Err(PullLimitsError {
@@ -289,10 +289,15 @@ impl PullLimits {
                 field: "max_segment_bytes",
             });
         }
+        if self.max_inflight_segments == 0 {
+            return Err(PullLimitsError {
+                field: "max_inflight_segments",
+            });
+        }
         Ok(())
     }
 
     pub(crate) fn window(&self) -> usize {
-        self.max_inflight_segments.max(1)
+        self.max_inflight_segments
     }
 }

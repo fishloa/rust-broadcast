@@ -16,7 +16,7 @@
 //! matters inside a `seq` container, and is then reported as
 //! [`FindingKind::NestedDivOrder`]).
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use alloc::{boxed::Box, format};
@@ -237,6 +237,12 @@ pub enum FindingKind {
     NestedDivOrder,
     /// `tts:textAlign="justify"`, which a plain-text target cannot express.
     Justify,
+    /// A `style` reference that leads back to a style already being
+    /// resolved; the reference is skipped and the rest of the chain kept.
+    StyleCycle,
+    /// A chain of `style` references deeper than the caller's
+    /// [`FlattenLimits::max_style_depth`]; the part past it is not followed.
+    StyleChainTooDeep,
 }
 
 impl FindingKind {
@@ -258,6 +264,8 @@ impl FindingKind {
             FindingKind::DanglingReference => "dangling-reference",
             FindingKind::NestedDivOrder => "nested-div-order",
             FindingKind::Justify => "justify",
+            FindingKind::StyleCycle => "style-cycle",
+            FindingKind::StyleChainTooDeep => "style-chain-too-deep",
         }
     }
 }
@@ -533,7 +541,8 @@ struct Frame {
 struct Walk<'a> {
     max_style_depth: usize,
     ctx: TimeContext,
-    styles: Vec<&'a StyleElement>,
+    style_index: BTreeMap<&'a str, &'a StyleElement>,
+    resolved: BTreeMap<String, Style>,
     regions: Vec<&'a RegionElement>,
     out: Flattened,
 }
@@ -558,27 +567,49 @@ impl<'a> Walk<'a> {
 
     fn resolve_refs(&mut self, refs: &str, element: Option<&str>, depth: usize) -> Style {
         let mut acc = Style::default();
-        if depth > self.max_style_depth {
-            return acc;
-        }
+        let mut visiting = Vec::new();
         for id in refs.split_whitespace() {
-            let found = self
-                .styles
-                .iter()
-                .copied()
-                .find(|s| s.xml_id.as_deref() == Some(id));
-            let Some(style) = found else {
-                self.report(FindingKind::DanglingReference, element);
-                continue;
-            };
-            if let Some(chain) = &style.style {
-                let inherited = self.resolve_refs(chain, element, depth + 1);
+            let inherited = self.resolve_style(id, element, depth, &mut visiting);
+            acc.overlay(&inherited);
+        }
+        acc
+    }
+
+    fn resolve_style(
+        &mut self,
+        id: &str,
+        element: Option<&str>,
+        depth: usize,
+        visiting: &mut Vec<String>,
+    ) -> Style {
+        if let Some(done) = self.resolved.get(id) {
+            return done.clone();
+        }
+        let Some(style) = self.style_index.get(id).copied() else {
+            self.report(FindingKind::DanglingReference, element);
+            return Style::default();
+        };
+        if visiting.iter().any(|v| v == id) {
+            self.report(FindingKind::StyleCycle, element);
+            return Style::default();
+        }
+        if depth > self.max_style_depth {
+            self.report(FindingKind::StyleChainTooDeep, element);
+            return Style::default();
+        }
+        visiting.push(id.to_string());
+        let mut acc = Style::default();
+        if let Some(chain) = &style.style {
+            for next in chain.split_whitespace() {
+                let inherited = self.resolve_style(next, element, depth + 1, visiting);
                 acc.overlay(&inherited);
             }
-            let mut own = Style::default();
-            own.set_attributes(&style.style_attributes);
-            acc.overlay(&own);
         }
+        visiting.pop();
+        let mut own = Style::default();
+        own.set_attributes(&style.style_attributes);
+        acc.overlay(&own);
+        self.resolved.insert(id.to_string(), acc.clone());
         acc
     }
 
@@ -1178,8 +1209,10 @@ impl Flow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FlattenLimits {
     /// Deepest chain of `style` references followed (a style that names
-    /// another, and so on); a chain past it resolves to no style, which also
-    /// ends a reference cycle.
+    /// another, and so on); a chain past it resolves to no style and is
+    /// reported as [`FindingKind::StyleChainTooDeep`]. Each style is resolved
+    /// once and the result reused, so the work is linear in the references;
+    /// the cut falls on the path by which a style is first reached.
     pub max_style_depth: usize,
 }
 
@@ -1217,10 +1250,14 @@ pub fn flatten(doc: &Document, limits: FlattenLimits) -> Result<Flattened, Error
         }
         _ => {}
     }
-    let (mut styles, mut regions) = (Vec::new(), Vec::new());
+    let (mut style_index, mut regions) = (BTreeMap::new(), Vec::new());
     if let Some(head) = &tt.head {
         if let Some(styling) = &head.styling {
-            styles.extend(styling.styles.iter());
+            for style in &styling.styles {
+                if let Some(id) = style.xml_id.as_deref() {
+                    style_index.entry(id).or_insert(style);
+                }
+            }
         }
         if let Some(layout) = &head.layout {
             regions.extend(layout.regions.iter());
@@ -1229,7 +1266,8 @@ pub fn flatten(doc: &Document, limits: FlattenLimits) -> Result<Flattened, Error
     let mut walk = Walk {
         max_style_depth: limits.max_style_depth,
         ctx,
-        styles,
+        style_index,
+        resolved: BTreeMap::new(),
         regions,
         out,
     };

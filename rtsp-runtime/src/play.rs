@@ -210,7 +210,7 @@ impl PlayPlan {
         });
         let aggregate = aggregate.unwrap_or_else(|| request_url.clone());
         let resolve = |control: Option<&str>| match control {
-            Some(AGGREGATE_CONTROL) => Some(aggregate.to_string()),
+            None | Some(AGGREGATE_CONTROL) => Some(aggregate.to_string()),
             other => crate::sdp::resolve_control(&request_url, &relative_base, other),
         };
 
@@ -441,6 +441,21 @@ mod tests {
         let session = plan.into_session(String::new());
         let channels: Vec<u8> = session.tracks.iter().map(|t| t.channel).collect();
         assert_eq!(channels, vec![0, 2]);
+    }
+
+    #[test]
+    fn a_media_without_control_is_set_up_at_the_content_base_not_the_request_url() {
+        let sdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\n";
+        let plan = PlayPlan::from_describe(
+            &url::Url::parse(REQUEST).unwrap(),
+            Some("rtsp://cam.example/real/base"),
+            None,
+            sdp,
+            0,
+            usize::MAX,
+        )
+        .unwrap();
+        assert_eq!(plan.setups()[0].control, "rtsp://cam.example/real/base");
     }
 
     #[test]

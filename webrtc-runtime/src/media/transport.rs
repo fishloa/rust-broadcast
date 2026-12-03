@@ -370,13 +370,44 @@ pub struct MediaTransportBounds {
     pub timer_floor: Duration,
     /// The SRTP and SRTCP replay-list window, in packets (RFC 3711 §3.3.2).
     /// Must be at least [`MIN_REPLAY_WINDOW`]; [`MediaTransport::new`] refuses a
-    /// smaller value.
+    /// smaller value ([`MediaTransportBounds::validate`]).
     pub replay_window: usize,
     /// How many DTLS records in a row from the selected address may fail to decode before the
     /// association is given up on. A record that fails is discarded and reported
     /// ([`MediaEvent::DtlsRecordDiscarded`]; RFC 6347 §4.1.2.7), since a spoofed datagram on the
     /// 5-tuple could otherwise end a live session; any record that decodes resets the count.
     pub max_consecutive_bad_dtls_records: usize,
+}
+
+impl MediaTransportBounds {
+    /// Refuse a bound that cannot work: a `timer_floor` of zero removes the floor that stops
+    /// [`MediaTransport::on_deadline`] spinning a core, and `max_remote_candidates == 0` drops
+    /// every datagram from every peer so ICE can never complete.
+    ///
+    /// # Errors
+    ///
+    /// [`MediaError::InvalidBounds`] naming the field.
+    pub fn validate(&self) -> Result<(), MediaError> {
+        if self.timer_floor.is_zero() {
+            return Err(MediaError::InvalidBounds {
+                field: "timer_floor",
+                rule: "must not be zero",
+            });
+        }
+        if self.max_remote_candidates == 0 {
+            return Err(MediaError::InvalidBounds {
+                field: "max_remote_candidates",
+                rule: "must be at least 1",
+            });
+        }
+        if self.replay_window < MIN_REPLAY_WINDOW {
+            return Err(MediaError::InvalidBounds {
+                field: "replay_window",
+                rule: "must be at least the RFC 3711 section 3.3.2 minimum (MIN_REPLAY_WINDOW)",
+            });
+        }
+        Ok(())
+    }
 }
 
 /// Manual `Debug`: the ICE passwords authenticate STUN connectivity checks and
@@ -940,12 +971,7 @@ impl MediaTransport {
         now: stage::Instant,
         bounds: MediaTransportBounds,
     ) -> Result<Self, Error> {
-        if bounds.replay_window < MIN_REPLAY_WINDOW {
-            return Err(Error::Media(MediaError::Other(format!(
-                "replay_window {} is below the RFC 3711 §3.3.2 minimum of {MIN_REPLAY_WINDOW}",
-                bounds.replay_window
-            ))));
-        }
+        bounds.validate().map_err(Error::Media)?;
         let epoch = bounds.epoch;
         let now = instant_at(epoch, now);
         let is_client = config.local_setup == SetupRole::Active;
@@ -2214,6 +2240,41 @@ mod tests {
         )
         .expect("Passive role must build");
         assert_eq!(mt.timer_floor(), Duration::from_millis(7));
+    }
+
+    #[test]
+    fn a_bound_that_cannot_work_is_refused_when_the_transport_is_built() {
+        let refused = |bounds: MediaTransportBounds| {
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), bounds).err()
+        };
+        assert!(matches!(
+            refused(MediaTransportBounds {
+                timer_floor: Duration::ZERO,
+                ..test_bounds()
+            }),
+            Some(Error::Media(MediaError::InvalidBounds {
+                field: "timer_floor",
+                ..
+            }))
+        ));
+        assert!(matches!(
+            refused(MediaTransportBounds {
+                max_remote_candidates: 0,
+                ..test_bounds()
+            }),
+            Some(Error::Media(MediaError::InvalidBounds {
+                field: "max_remote_candidates",
+                ..
+            }))
+        ));
+        assert!(
+            refused(MediaTransportBounds {
+                timer_floor: Duration::from_nanos(1),
+                max_remote_candidates: 1,
+                ..test_bounds()
+            })
+            .is_none()
+        );
     }
 
     #[test]
@@ -3957,7 +4018,13 @@ mod tests {
                 },
             );
             assert!(
-                matches!(result, Err(Error::Media(MediaError::Other(_)))),
+                matches!(
+                    result,
+                    Err(Error::Media(MediaError::InvalidBounds {
+                        field: "replay_window",
+                        ..
+                    }))
+                ),
                 "window {window}"
             );
         }

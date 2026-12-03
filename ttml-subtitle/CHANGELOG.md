@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `flatten::flatten` resolved style references with no memo and no cycle detection: a 150-byte document (`<style xml:id="a" style="a a"/>`) made 2^depth calls and never returned. Each style is now resolved once and reused (linear in the references), a reference back into a style being resolved is skipped and reported as the new `FindingKind::StyleCycle`, and a chain past `max_style_depth` is reported as `FindingKind::StyleChainTooDeep` instead of resolving to nothing silently (#4702, R6-1). `FindingKind` is not `#[non_exhaustive]`: two variants were added.
+
 ### Breaking
 
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.

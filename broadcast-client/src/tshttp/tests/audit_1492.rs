@@ -1,5 +1,4 @@
 use super::TsHttpClient;
-use crate::tshttp::Action;
 use broadcast_core::stage::Instant;
 use std::time::Duration;
 
@@ -15,7 +14,7 @@ const BACKOFF_WITH_ZERO: [Duration; 3] = [
 ];
 
 #[test]
-fn a_zero_backoff_entry_is_rejected_and_clamped_to_one_millisecond() {
+fn a_zero_backoff_entry_is_refused() {
     let config =
         crate::test_support::ts_http_config().with_backoff(broadcast_net::backoff::BackoffSteps {
             steps: BACKOFF_WITH_ZERO.to_vec(),
@@ -28,36 +27,26 @@ fn a_zero_backoff_entry_is_rejected_and_clamped_to_one_millisecond() {
         ),
         "a 0 ms backoff spins"
     );
+    assert!(matches!(
+        TsHttpClient::try_with_seed("u", config, ts(0), ts(0).as_millis()),
+        Err(crate::tshttp::config::ConfigError::ZeroBackoffEntry)
+    ));
     assert_eq!(
-        config.clamped().backoff.steps,
-        vec![
-            Duration::from_millis(2_000),
-            Duration::from_millis(1),
-            Duration::from_millis(8_000)
-        ]
-    );
-    assert_eq!(
-        crate::test_support::ts_http_config().clamped(),
-        crate::test_support::ts_http_config(),
-        "a valid configuration is unchanged"
+        crate::test_support::ts_http_config().validate(),
+        Ok(()),
+        "a valid configuration is accepted"
     );
 }
 
 #[test]
-fn a_client_never_schedules_a_zero_delay_reconnect_from_a_zero_backoff_entry() {
+fn a_zero_backoff_entry_never_reaches_a_client_that_could_reconnect_back_to_back() {
     let config =
         crate::test_support::ts_http_config().with_backoff(broadcast_net::backoff::BackoffSteps {
             steps: vec![Duration::ZERO, Duration::ZERO],
             cap: Duration::from_millis(10_000),
         });
-    let mut client = TsHttpClient::with_seed("u", config, ts(0), ts(0).as_millis());
-    while client.poll().is_some() {}
-    client.on_failure(ts(0));
-    let delays: Vec<Duration> = std::iter::from_fn(|| client.poll())
-        .filter_map(|a| match a {
-            Action::Reconnect { after } => Some(after),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(delays, vec![Duration::from_millis(1)]);
+    assert!(matches!(
+        TsHttpClient::try_with_seed("u", config, ts(0), ts(0).as_millis()),
+        Err(crate::tshttp::config::ConfigError::ZeroBackoffEntry)
+    ));
 }

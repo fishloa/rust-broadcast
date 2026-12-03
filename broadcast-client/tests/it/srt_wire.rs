@@ -419,9 +419,14 @@ fn srt_io_config() -> srt_runtime::io::IoConfig {
             recent_accept_ttl: Duration::from_secs(10),
         },
         test_harness::client::srt_arq_bounds(),
-        4096,
-        1024,
-        1024,
+        srt_runtime::io::ChannelCapacities {
+            rx: core::num::NonZeroUsize::new(4096).expect("non-zero"),
+            unrouted: core::num::NonZeroUsize::new(1024).expect("non-zero"),
+            send: core::num::NonZeroUsize::new(1024).expect("non-zero"),
+            deliver: core::num::NonZeroUsize::new(4096).expect("non-zero"),
+            accept: core::num::NonZeroUsize::new(64).expect("non-zero"),
+        },
         srt_runtime::livecc::MaxBwConfig::Set(125_000_000),
     )
+    .expect("valid config")
 }

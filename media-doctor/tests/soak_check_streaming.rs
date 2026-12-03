@@ -99,7 +99,7 @@ fn a_big_ts_checks_under_a_fixed_budget() {
         &PcrCheck,
         &PtsCheck,
         &Scte35Check::new(scte35_splice::TrackerLimits {
-            max_open_events: 1024,
+            max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
         }),
         &CodecSignallingCheck,
         &FpsCadenceCheck::new(test_harness::collect::ts_limits()),

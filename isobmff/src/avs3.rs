@@ -689,6 +689,32 @@ impl Serialize for LibrarySampleGroupEntry {
     }
 }
 
+impl TemporalLayerEntry {
+    /// An entry for `temporal_layer_id`.
+    #[must_use]
+    pub const fn new(temporal_layer_id: u8) -> Self {
+        Self { temporal_layer_id }
+    }
+}
+
+impl AvsVideoSampleEntry {
+    /// A sample entry of `kind` with its visual fields, configuration and further children.
+    #[must_use]
+    pub fn new(
+        kind: AvsVideoEntryKind,
+        visual: VisualSampleEntryFields,
+        config: AvsVideoConfig,
+        children: Vec<SampleEntryChild>,
+    ) -> Self {
+        Self {
+            kind,
+            visual,
+            config,
+            children,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

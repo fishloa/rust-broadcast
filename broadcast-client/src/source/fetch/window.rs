@@ -20,10 +20,10 @@ pub(crate) struct Window<K> {
 }
 
 impl<K: Copy + Eq + Ord + Hash> Window<K> {
-    /// A window of `cap` resources; a cap of zero is raised to one.
-    pub(crate) fn new(cap: usize) -> Self {
+    /// A window of `cap` resources.
+    pub(crate) fn new(cap: core::num::NonZeroUsize) -> Self {
         Self {
-            cap: cap.max(1),
+            cap: cap.get(),
             order: VecDeque::new(),
             held: HashMap::new(),
             failed: BTreeSet::new(),
@@ -172,9 +172,13 @@ impl<A> Lanes<A> {
 mod tests {
     use super::*;
 
+    fn cap(n: usize) -> core::num::NonZeroUsize {
+        core::num::NonZeroUsize::new(n).expect("a test cap is non-zero")
+    }
+
     #[test]
     fn the_window_is_open_while_fewer_than_cap_are_in_flight() {
-        let mut window = Window::new(2);
+        let mut window = Window::new(cap(2));
         assert!(window.is_open());
         window.issue(1u32);
         assert!(window.is_open());
@@ -185,16 +189,8 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_cap_is_one() {
-        let mut window = Window::new(0);
-        assert!(window.is_open());
-        window.issue(1u32);
-        assert!(!window.is_open());
-    }
-
-    #[test]
     fn a_resource_is_in_flight_until_delivered_even_after_its_body_arrived() {
-        let mut window = Window::new(1);
+        let mut window = Window::new(cap(1));
         window.issue(1u32);
         window.hold(1, vec![1]);
         assert!(!window.is_open(), "held but not yet delivered still counts");
@@ -204,7 +200,7 @@ mod tests {
 
     #[test]
     fn issuing_twice_does_not_take_a_second_slot() {
-        let mut window = Window::new(2);
+        let mut window = Window::new(cap(2));
         window.issue(1u32);
         window.issue(1);
         assert!(window.is_open());
@@ -212,7 +208,7 @@ mod tests {
 
     #[test]
     fn bodies_are_delivered_in_issue_order_whatever_the_arrival_order() {
-        let mut window = Window::new(8);
+        let mut window = Window::new(cap(8));
         for key in [1u32, 2, 3] {
             window.issue(key);
         }
@@ -227,7 +223,7 @@ mod tests {
 
     #[test]
     fn a_failed_front_blocks_delivery_until_it_is_reissued() {
-        let mut window = Window::new(8);
+        let mut window = Window::new(cap(8));
         window.issue(1u32);
         window.issue(2);
         window.hold(1, vec![1]);
@@ -244,7 +240,7 @@ mod tests {
 
     #[test]
     fn reissuing_keeps_the_original_place_in_order() {
-        let mut window = Window::new(8);
+        let mut window = Window::new(cap(8));
         window.issue(1u32);
         window.issue(2);
         window.fail(1);
@@ -260,7 +256,7 @@ mod tests {
 
     #[test]
     fn a_requeued_resource_goes_first_and_is_failed() {
-        let mut window = Window::new(8);
+        let mut window = Window::new(cap(8));
         window.issue(2u32);
         window.requeue(1);
         window.hold(1, vec![1]);
@@ -272,7 +268,7 @@ mod tests {
 
     #[test]
     fn retire_forgets_order_body_and_failed_mark() {
-        let mut window = Window::new(8);
+        let mut window = Window::new(cap(8));
         window.issue(1u32);
         window.issue(2);
         window.hold(1, vec![1]);
@@ -288,7 +284,7 @@ mod tests {
 
     #[test]
     fn failed_lists_every_failed_resource_once() {
-        let mut window = Window::new(8);
+        let mut window = Window::new(cap(8));
         window.fail(3u32);
         window.fail(1);
         window.fail(3);
@@ -297,7 +293,7 @@ mod tests {
 
     #[test]
     fn clear_empties_the_window() {
-        let mut window = Window::new(1);
+        let mut window = Window::new(cap(1));
         window.issue(1u32);
         window.hold(1, vec![1]);
         window.fail(1);

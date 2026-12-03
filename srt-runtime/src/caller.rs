@@ -269,7 +269,7 @@ impl CallerHandshake {
 
         let hp_out = HandshakePacket {
             timestamp: SrtTimestamp::from_wire(self.clock.now()),
-            // 0, not the captured Listener Socket ID — libsrt `CUDT::processAsyncConnectRequest` (srtcore/core.cpp), draft §4.3.1; libsrt interop.
+            // 0, not the captured Listener Socket ID: draft §4.3.1, and a real SRT listener only accepts it (`tests/it/libsrt_*`).
             dest_socket_id: SocketId::CONNECTION_REQUEST,
             version: HANDSHAKE_VERSION_5,
             encryption_field: self.config.encryption_field,
@@ -504,7 +504,7 @@ mod tests {
                 assert_eq!(hp.version, HANDSHAKE_VERSION_5);
                 assert_eq!(hp.handshake_type, HandshakeType::Conclusion);
                 assert_eq!(hp.syn_cookie, 0xC0FF_EE00);
-                // libsrt `CUDT::processAsyncConnectRequest`; see `on_induction_response`.
+                // See `on_induction_response`.
                 assert_eq!(hp.dest_socket_id, SocketId::CONNECTION_REQUEST);
                 assert_eq!(
                     hp.extension_field.get() & HS_EXT_FLAG_HSREQ,

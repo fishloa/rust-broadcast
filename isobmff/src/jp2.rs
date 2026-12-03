@@ -1997,6 +1997,17 @@ impl Serialize for Jp2File {
     }
 }
 
+impl Jp2File {
+    /// A file of `boxes` in order, with nothing after the last box.
+    #[must_use]
+    pub fn new(boxes: Vec<Jp2Box>) -> Self {
+        Self {
+            boxes,
+            trailing: Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

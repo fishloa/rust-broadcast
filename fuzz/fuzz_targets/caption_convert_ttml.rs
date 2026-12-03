@@ -5,12 +5,15 @@ use caption_convert::{
 };
 use libfuzzer_sys::fuzz_target;
 
-const XML_LIMITS: broadcast_common::xml_chars::XmlLimits = broadcast_common::xml_chars::XmlLimits {
-    max_bytes: 64 << 20,
-    max_depth: 128,
-    max_elements: 2_000_000,
-    max_attribute_bytes: 64 * 1024,
-    max_attributes: 256,
+const XML_LIMITS: caption_convert::TtmlLimits = caption_convert::TtmlLimits {
+    xml: broadcast_common::xml_chars::XmlLimits {
+        max_bytes: 64 << 20,
+        max_depth: 128,
+        max_elements: 2_000_000,
+        max_attribute_bytes: 64 * 1024,
+        max_attributes: 256,
+    },
+    max_style_depth: 64,
 };
 
 // TTML / IMSC source path: any input must not panic, and what the converters
