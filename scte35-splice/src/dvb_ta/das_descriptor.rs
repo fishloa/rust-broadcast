@@ -19,6 +19,7 @@ use crate::descriptors::header::{self, HEADER_LEN};
 use crate::error::{Error, Result};
 use crate::traits::SpliceDescriptorDef;
 use broadcast_core::len::need_out;
+use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 
 /// `splice_descriptor_tag` for `DVB_DAS_descriptor()` (§5.3.5.16). Shall be
@@ -201,6 +202,10 @@ pub struct DvbDasDescriptor<'a> {
     pub breaks_expected: u8,
     /// `equivalent_segmentation_type` (4) — Table 2.
     pub equivalent_segmentation_type: EquivalentSegmentationType,
+    /// The 4 `reserved` bits beside `equivalent_segmentation_type`, written
+    /// back as parsed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub reserved: ReservedOnes<4>,
     /// `upid` (`N*8`) — variable-length UPID (URI per §5.3.5.11), borrowed.
     #[cfg_attr(feature = "serde", serde(borrow))]
     pub upid: &'a [u8],
@@ -220,6 +225,7 @@ impl<'a> DvbDasDescriptor<'a> {
             break_num,
             breaks_expected,
             equivalent_segmentation_type,
+            reserved: ReservedOnes::FILL,
             upid,
         }
     }
@@ -252,7 +258,7 @@ impl<'a> DvbDasDescriptor<'a> {
         let break_num = body[0];
         let breaks_expected = body[1];
         // body[2]: the type/reserved byte; nibble order per `order`.
-        let (type_nibble, _reserved) = order.split(body[DAS_TYPE_NIBBLE_OFFSET]);
+        let (type_nibble, reserved) = order.split(body[DAS_TYPE_NIBBLE_OFFSET]);
         let equivalent_segmentation_type = EquivalentSegmentationType::from_bits(type_nibble);
         let upid = &body[FIXED_BODY_LEN..];
         Ok(Self {
@@ -260,6 +266,7 @@ impl<'a> DvbDasDescriptor<'a> {
             break_num,
             breaks_expected,
             equivalent_segmentation_type,
+            reserved: ReservedOnes::from_bits(u64::from(reserved)),
             upid,
         })
     }
@@ -277,7 +284,7 @@ impl Serialize for DvbDasDescriptor<'_> {
 
 impl DvbDasDescriptor<'_> {
     /// [`Serialize::serialize_into`] with an explicit [`DasNibbleOrder`]
-    /// (`reserved` is written all-ones).
+    /// (`reserved` is written as parsed, all-ones when built).
     ///
     /// # Errors
     /// As [`Serialize::serialize_into`].
@@ -304,14 +311,14 @@ impl DvbDasDescriptor<'_> {
         header::write_header(buf, TAG, self.identifier, body_len)?;
         buf[HEADER_LEN] = self.break_num;
         buf[HEADER_LEN + 1] = self.breaks_expected;
-        // reserved nibble = 0xF (reserved bits set to 1 per crate policy) and
-        // the 4-bit equivalent_segmentation_type, in the order `order` selects.
+        // the reserved nibble as parsed and the 4-bit
+        // equivalent_segmentation_type, in the order `order` selects.
         let das_type = broadcast_core::len::fit_mask(
             self.equivalent_segmentation_type.bits(),
             NIBBLE_MASK,
             "equivalent_segmentation_type",
         )?;
-        buf[HEADER_LEN + DAS_TYPE_NIBBLE_OFFSET] = order.join(das_type, NIBBLE_MASK);
+        buf[HEADER_LEN + DAS_TYPE_NIBBLE_OFFSET] = order.join(das_type, self.reserved.get() as u8);
         buf[HEADER_LEN + FIXED_BODY_LEN..need].copy_from_slice(self.upid);
         Ok(need)
     }
@@ -436,5 +443,17 @@ mod tests {
         assert_eq!(bytes[1], 255u8); // descriptor_length = 4 (identifier) + 3 (fixed) + 248 (upid)
         let back = DvbDasDescriptor::parse(&bytes).unwrap();
         assert_eq!(back.upid, max_upid.as_slice());
+    }
+
+    /// R12-10: a reserved nibble of zero is written back as parsed (Table 1
+    /// puts `reserved` in the high nibble).
+    #[test]
+    fn zero_reserved_nibble_round_trips() {
+        let d = DvbDasDescriptor::new(1, 2, EquivalentSegmentationType::from_bits(2), b"urn:x:y");
+        let mut bytes = d.try_to_bytes().unwrap();
+        bytes[HEADER_LEN + DAS_TYPE_NIBBLE_OFFSET] &= NIBBLE_MASK;
+        let parsed = DvbDasDescriptor::parse(&bytes).unwrap();
+        assert_eq!(parsed.reserved.get(), 0);
+        assert_eq!(parsed.try_to_bytes().unwrap(), bytes);
     }
 }

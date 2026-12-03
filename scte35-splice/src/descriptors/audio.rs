@@ -5,6 +5,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::need_out;
+use broadcast_core::reserved::ReservedOnes;
 
 use super::header::{self, CUEI, HEADER_LEN};
 use crate::error::{Error, Result};
@@ -42,6 +43,9 @@ pub struct AudioDescriptor {
     pub identifier: u32,
     /// The audio components; `audio_count` is its length (max 15, 4-bit).
     pub components: Vec<AudioComponent>,
+    /// The 4 `reserved` bits after `audio_count`, written back as parsed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub reserved: ReservedOnes<4>,
 }
 
 impl Default for AudioDescriptor {
@@ -49,6 +53,7 @@ impl Default for AudioDescriptor {
         Self {
             identifier: CUEI,
             components: Vec::new(),
+            reserved: ReservedOnes::FILL,
         }
     }
 }
@@ -112,6 +117,7 @@ impl<'a> Parse<'a> for AudioDescriptor {
         Ok(Self {
             identifier,
             components,
+            reserved: ReservedOnes::from_bits(u64::from(body[0] & AUDIO_COUNT_RESERVED_BITS)),
         })
     }
 }
@@ -135,9 +141,9 @@ impl Serialize for AudioDescriptor {
         }
         let body_len = 1 + self.components.len() * COMPONENT_LEN;
         header::write_header(buf, TAG, self.identifier, body_len)?;
-        // 4-bit audio_count, 4 reserved bits = 1.
+        // 4-bit audio_count, then the 4 reserved bits as parsed.
         buf[HEADER_LEN] =
-            ((self.components.len() as u8) << AUDIO_COUNT_SHIFT) | AUDIO_COUNT_RESERVED_BITS;
+            ((self.components.len() as u8) << AUDIO_COUNT_SHIFT) | self.reserved.get() as u8;
         let mut pos = HEADER_LEN + 1;
         for c in &self.components {
             buf[pos + COMPONENT_TAG_OFFSET] = c.component_tag;
@@ -191,6 +197,7 @@ mod tests {
                     full_srvc_audio: false,
                 },
             ],
+            ..AudioDescriptor::default()
         };
         let bytes = d.try_to_bytes().unwrap();
         assert_eq!(bytes[0], TAG);
@@ -206,5 +213,15 @@ mod tests {
             AudioDescriptor::parse(&d.try_to_bytes().unwrap()).unwrap(),
             d
         );
+    }
+
+    /// R12-10: reserved bits written as zero survive a round trip.
+    #[test]
+    fn zero_reserved_bits_round_trip() {
+        let mut bytes = AudioDescriptor::default().try_to_bytes().unwrap();
+        bytes[HEADER_LEN] &= !AUDIO_COUNT_RESERVED_BITS;
+        let parsed = AudioDescriptor::parse(&bytes).unwrap();
+        assert_eq!(parsed.reserved.get(), 0);
+        assert_eq!(parsed.try_to_bytes().unwrap(), bytes);
     }
 }

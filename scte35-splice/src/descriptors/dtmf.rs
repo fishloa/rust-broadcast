@@ -5,6 +5,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::need_out;
+use broadcast_core::reserved::ReservedOnes;
 
 use super::header::{self, CUEI, HEADER_LEN};
 use crate::error::{Error, Result};
@@ -24,6 +25,9 @@ pub struct DtmfDescriptor {
     pub preroll: u8,
     /// The DTMF characters ('0'..='9', '*', '#'); `dtmf_count` is its length.
     pub dtmf_chars: Vec<u8>,
+    /// The 5 `reserved` bits after `dtmf_count`, written back as parsed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub reserved: ReservedOnes<5>,
 }
 
 impl Default for DtmfDescriptor {
@@ -32,6 +36,7 @@ impl Default for DtmfDescriptor {
             identifier: CUEI,
             preroll: 0,
             dtmf_chars: Vec::new(),
+            reserved: ReservedOnes::FILL,
         }
     }
 }
@@ -81,6 +86,9 @@ impl<'a> Parse<'a> for DtmfDescriptor {
             identifier,
             preroll,
             dtmf_chars: body[2..2 + dtmf_count].to_vec(),
+            reserved: ReservedOnes::from_bits(u64::from(
+                body[DTMF_COUNT_OFFSET] & DTMF_RESERVED_BITS,
+            )),
         })
     }
 }
@@ -109,9 +117,9 @@ impl Serialize for DtmfDescriptor {
             DTMF_HEADER_LEN + self.dtmf_chars.len(),
         )?;
         buf[HEADER_LEN] = self.preroll;
-        // 3-bit dtmf_count, 5 reserved bits = 1.
+        // 3-bit dtmf_count, then the 5 reserved bits as parsed.
         buf[HEADER_LEN + DTMF_COUNT_OFFSET] =
-            ((self.dtmf_chars.len() as u8) << DTMF_COUNT_SHIFT) | DTMF_RESERVED_BITS;
+            ((self.dtmf_chars.len() as u8) << DTMF_COUNT_SHIFT) | self.reserved.get() as u8;
         buf[HEADER_LEN + 2..need].copy_from_slice(&self.dtmf_chars);
         Ok(need)
     }
@@ -135,6 +143,7 @@ mod tests {
             identifier: CUEI,
             preroll: 40,
             dtmf_chars: vec![b'1', b'2', b'3', b'*'],
+            ..DtmfDescriptor::default()
         };
         let bytes = d.try_to_bytes().unwrap();
         assert_eq!(bytes[0], TAG);
@@ -160,5 +169,20 @@ mod tests {
         let d = DtmfDescriptor::default();
         let back = DtmfDescriptor::parse(&d.try_to_bytes().unwrap()).unwrap();
         assert_eq!(d, back);
+    }
+
+    /// R12-10: reserved bits written as zero survive a round trip.
+    #[test]
+    fn zero_reserved_bits_round_trip() {
+        let mut bytes = DtmfDescriptor {
+            dtmf_chars: b"12".to_vec(),
+            ..DtmfDescriptor::default()
+        }
+        .try_to_bytes()
+        .unwrap();
+        bytes[HEADER_LEN + DTMF_COUNT_OFFSET] &= !DTMF_RESERVED_BITS;
+        let parsed = DtmfDescriptor::parse(&bytes).unwrap();
+        assert_eq!(parsed.reserved.get(), 0);
+        assert_eq!(parsed.try_to_bytes().unwrap(), bytes);
     }
 }

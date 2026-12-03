@@ -34,6 +34,7 @@ fn dtmf_descriptor_holds_the_maximum_seven_characters() {
         identifier: CUEI,
         preroll: 40,
         dtmf_chars: b"1234567".to_vec(),
+        ..DtmfDescriptor::default()
     };
     #[rustfmt::skip]
     let expected: [u8; 15] = [
@@ -110,6 +111,7 @@ fn audio_descriptor_holds_the_maximum_fifteen_components() {
     let descriptor = AudioDescriptor {
         identifier: CUEI,
         components: vec![component; 15],
+        ..AudioDescriptor::default()
     };
     let bytes = descriptor.try_to_bytes().unwrap();
     assert_eq!(bytes.len(), 82);

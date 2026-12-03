@@ -131,6 +131,7 @@ fn section_with_full_descriptor_loop() {
             identifier: CUEI,
             preroll: 50,
             dtmf_chars: vec![b'1', b'2', b'#'],
+            ..DtmfDescriptor::default()
         }
         .try_to_bytes()
         .unwrap(),
@@ -172,6 +173,7 @@ fn section_with_full_descriptor_loop() {
                 num_channels: 0b0010,
                 full_srvc_audio: true,
             }],
+            ..AudioDescriptor::default()
         }
         .try_to_bytes()
         .unwrap(),
