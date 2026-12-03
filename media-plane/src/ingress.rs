@@ -942,7 +942,7 @@ impl<S: IngestSession> IngestDriver<S> {
     /// A no-op once the session has reached a terminal state — it is never
     /// fed again.
     pub fn feed(&mut self, input: S::In<'_>, now: stage::Instant) {
-        self.touched = false;
+        self.touched = self.health.is_running();
         if !self.health.is_running() {
             return;
         }
@@ -1040,7 +1040,8 @@ impl<S: IngestSession> IngestDriver<S> {
         &self.health
     }
 
-    /// Whether the last [`Self::feed`] carried input from the peer — see
+    /// Whether the last [`Self::feed`] carried input from the peer: a feed to
+    /// a running session does, one to a finished session does not — see
     /// [`Self::note_activity`].
     pub fn took_input(&self) -> bool {
         self.touched
@@ -3876,9 +3877,8 @@ mod tests {
         );
     }
 
-    /// `IngestDriver` reports its configured bound, and `note_activity` is
-    /// what marks a peer heard (`feed` itself cannot inspect a generic
-    /// `Stage::In`, so it clears the flag rather than guess).
+    /// `IngestDriver` reports its configured bound, and `note_activity` marks
+    /// a peer heard by a path other than `feed`.
     #[test]
     fn ingest_driver_reports_its_bound_and_activity() {
         let mut driver = IngestDriver::new(
@@ -3889,6 +3889,20 @@ mod tests {
         assert!(!driver.took_input(), "a fresh driver heard nothing");
         driver.note_activity();
         assert!(driver.took_input(), "note_activity marks the peer heard");
+    }
+
+    /// A feed to a running session is input from the peer: `took_input` reads
+    /// true after it, through the driver and through `AdmittedDriver`, and
+    /// false for a session that never heard anything.
+    #[test]
+    fn a_feed_to_a_running_session_is_input_from_the_peer() {
+        let mut driver = IngestDriver::new(
+            ScriptedSession::new(vec![FeedOutcome::Events(vec![])]),
+            IngestConfig::for_test(handshake()),
+        );
+        assert!(!driver.took_input());
+        driver.feed(b"bytes", stage::Instant::ZERO);
+        assert!(driver.took_input(), "the feed carried input");
     }
 
     /// `AdmittedDriver`'s wrappers read the underlying session: progress
