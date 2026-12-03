@@ -32,6 +32,7 @@ ES_AUDIO = (("es", "adts"), ("es", "ac3"), ("es", "eac3"), ("es", "dts"), ("es",
 ALL_BOXES = (("mp4_box", "*"),)
 ARMS = (("mp4_arm", "@target"),)
 DEFAULT_CAP = {"max_seed": MAX_SEED_BYTES}
+SMALL_CAP = {"max_seed": 16 << 10}
 FILE_CAP = {"max_seed": FILE_SEED_BYTES}
 
 TARGETS: dict[str, dict] = {
@@ -41,8 +42,8 @@ TARGETS: dict[str, dict] = {
     "broadcast_bitstream_ac3": {"recipes": (("es", "ac3"), ("es", "eac3"), ("frames", "ac3"))},
     "broadcast_bitstream_ac4_syncframe": {"recipes": (("es", "ac4"), ("frames", "ac4"))},
     "broadcast_bitstream_adts": {"recipes": (("frames", "adts"), ("es", "adts"))},
-    "broadcast_bitstream_avc_slice_header_len": {"recipes": (("es", "avc"),)},
-    "broadcast_bitstream_hevc_slice_header_len": {"recipes": (("es", "hevc"),)},
+    "broadcast_bitstream_avc_slice_header_len": {"recipes": (("es", "avc"),), **SMALL_CAP},
+    "broadcast_bitstream_hevc_slice_header_len": {"recipes": (("es", "hevc"),), **SMALL_CAP},
     "broadcast_bitstream_dts_core": {"recipes": (("es", "dts"), ("frames", "dts"))},
     "broadcast_bitstream_eac3": {"recipes": (("es", "eac3"), ("frames", "eac3"))},
     "broadcast_bitstream_frame": {"recipes": ES_AUDIO},
@@ -50,9 +51,9 @@ TARGETS: dict[str, dict] = {
     "broadcast_bitstream_mhas": {"recipes": (("es", "mhas"),)},
     "broadcast_bitstream_mpeg_audio": {"recipes": (("frames", "mpega"), ("es", "mpega"))},
     "broadcast_bitstream_mpeg2": {"recipes": (("es", "mpeg2v"),)},
-    "broadcast_bitstream_nal": {"recipes": ES_VIDEO},
+    "broadcast_bitstream_nal": {"recipes": ES_VIDEO, **SMALL_CAP},
     "broadcast_bitstream_rap": {"recipes": (("nal", "avc"), ("nal", "hevc"))},
-    "broadcast_bitstream_slice_header": {"recipes": (("es", "avc"),)},
+    "broadcast_bitstream_slice_header": {"recipes": (("es", "avc"),), **SMALL_CAP},
     "broadcast_bitstream_sps": {"recipes": (("nal", "avc"), ("nal", "hevc"))},
     "broadcast_bitstream_user_data": {"recipes": (("sei_t35", ""),)},
     "broadcast_dash_round_trip": {"recipes": (("text", "mpd"),), **FILE_CAP},

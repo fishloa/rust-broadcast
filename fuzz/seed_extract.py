@@ -49,6 +49,7 @@ DESC_LOOPS_PER_KIND = 4
 DESC_SINGLE_PER_TAG = 2
 HEAD_SIZES = (15, 512, 4096, 32768)
 RAW_ES_FIRST = 65536
+ES_HEAD_SIZES = (2048, 8192)
 RAW_ES_LATER = 16384
 
 MP4_TOP_LIMIT = 2000
@@ -623,8 +624,16 @@ def es_blobs(src: Source) -> list[tuple[str, bytes]]:
 
 
 def x_es(src: Source, arg: str) -> list[tuple[str, bytes]]:
-    """Elementary-stream heads of class `arg`, aligned to their first start code or syncword."""
-    return [(f"es_{cls}", blob) for cls, blob in es_blobs(src) if cls == arg and blob]
+    """Elementary-stream heads of class `arg` (2 KiB, 8 KiB and the whole window), aligned to the first start code or syncword."""
+    out = []
+    for cls, blob in es_blobs(src):
+        if cls != arg or not blob:
+            continue
+        for size in ES_HEAD_SIZES:
+            if size < len(blob):
+                out.append((f"es_{cls}_{size}", blob[:size]))
+        out.append((f"es_{cls}", blob))
+    return out
 
 
 def cut_frames(cls: str, blob: bytes) -> list[bytes]:
