@@ -3,8 +3,8 @@
 //! §8.8.7.1 Table 6, condition C): the fragment's samples are the bytes of the
 //! original file, found through the `imda`, never through a guessed offset.
 
+use broadcast_core::Serialize;
 use broadcast_core::ids::TrackId;
-use broadcast_core::{Parse, Serialize};
 use isobmff::frag_offsets::{mdat_ranges, sample_bytes_budget, sample_ranges_in};
 use isobmff::movie_fragment::{MovieFragmentBox, TFHD_DEFAULT_BASE_IS_MOOF};
 use isobmff::{BoxIter, Reader, ReaderConfig, SampleOrder, Step};

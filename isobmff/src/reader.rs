@@ -1548,6 +1548,34 @@ struct SeekRequest {
     track: TrackId,
     decode_time: u64,
     phase: SeekPhase,
+    /// A nested index is followed only to an offset at or past this one, so a
+    /// reference loop cannot hold the walk.
+    floor: u64,
+    /// The end of the farthest-reaching index of the track seen so far: where
+    /// the next index starts when a fragment is met inside the indexed span.
+    resume: Option<u64>,
+    /// The last reference of the latest index of the track seen: where the
+    /// seek lands when the time lies past everything indexed.
+    tail: Option<IndexEntry>,
+    /// Take the last reference of an index the time lies past.
+    clamp: bool,
+}
+
+/// One reference of a `sidx`: the box it names and whether that box is a
+/// nested index (`reference_type` 1) rather than a `moof`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct IndexEntry {
+    offset: u64,
+    nested: bool,
+}
+
+/// Where a time falls among one index's references.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Located {
+    Covers(IndexEntry),
+    Before(IndexEntry),
+    After(IndexEntry),
+    Empty,
 }
 
 /// One owned step of a resolved fragment, so handing it out does not keep the
@@ -1845,7 +1873,9 @@ impl Reader {
     ///
     /// A progressive file seeks every track's cursor through its `stss`
     /// (§8.6.2). A fragmented file positions the walk on the fragment holding
-    /// the time, using a `sidx` seen before the fragments (§8.14.3) or, failing
+    /// the time, using the `sidx` boxes seen before the fragments (§8.14.3: the
+    /// time is converted into each index's timescale, nested indexes are
+    /// followed, and one index per fragment is walked index by index) or, failing
     /// that, the trailing `mfra` reached through its `mfro` (§8.8.9-§8.8.11);
     /// a file with neither is [`Error::NoIndex`]. When index bytes must be read
     /// first, this returns with a [`Step::Need`] outstanding and the next
@@ -2332,32 +2362,132 @@ impl Reader {
     }
 
     fn seek_fragmented(&mut self, track: TrackId, decode_time: u64) -> Result<()> {
-        if let Some(offset) = self.indexed_moof(track, decode_time) {
-            return self.reposition(offset);
-        }
-        // A `sidx` that precedes the fragments has not necessarily been walked
-        // past yet; scan for one before falling back to the trailing index.
-        self.seek = Some(SeekRequest {
+        let request = SeekRequest {
             track,
             decode_time,
             phase: SeekPhase::Scanning,
-        });
+            floor: 0,
+            resume: None,
+            tail: None,
+            clamp: false,
+        };
+        if let Some(entry) = self.indexed_target(&request, None) {
+            return self.follow(request, entry);
+        }
+        let farthest = self
+            .indexes
+            .iter()
+            .filter(|index| index.index.reference_id == track.value())
+            .filter_map(|index| span_end(index).map(|end| (end, index)))
+            .max_by_key(|(end, _)| *end);
+        let request = SeekRequest {
+            resume: farthest.map(|(end, _)| end),
+            tail: farthest.and_then(|(_, index)| last_entry(index)),
+            ..request
+        };
+        // The indexes seen so far stop short of the time: the next index starts
+        // where the farthest one ends. Without one, a `sidx` that precedes the
+        // fragments has not necessarily been walked past yet.
+        let resume = request
+            .resume
+            .filter(|end| self.config.source == Source::Seekable || *end >= self.pos);
+        if let Some(end) = resume {
+            self.reposition(end)?;
+        }
+        self.seek = Some(request);
         self.done = false;
         Ok(())
     }
 
-    /// The `moof` offset an already-known index names for `track` at
-    /// `decode_time`, when one of them covers the track.
-    fn indexed_moof(&self, track: TrackId, decode_time: u64) -> Option<u64> {
-        for index in &self.indexes {
-            if index.index.reference_id != track.value() {
+    /// Move the walk onto the box a `sidx` reference names. A nested index is
+    /// read next, with the seek still pending, so its own references pick the
+    /// fragment.
+    fn follow(&mut self, request: SeekRequest, entry: IndexEntry) -> Result<()> {
+        self.reposition(entry.offset)?;
+        if entry.nested {
+            self.seek = Some(SeekRequest {
+                phase: SeekPhase::Scanning,
+                floor: entry.offset.saturating_add(1),
+                ..request
+            });
+        }
+        Ok(())
+    }
+
+    /// The reference a known index names for the time, in the track's
+    /// timescale: the one whose span holds it (a `moof` over a nested index),
+    /// else, when it lies between two indexes or past the last (with
+    /// `clamp`), the reference before it, else the first when it precedes
+    /// every index (§8.14.3).
+    fn indexed_target(
+        &self,
+        request: &SeekRequest,
+        extra: Option<&SegmentIndex>,
+    ) -> Option<IndexEntry> {
+        let track_timescale = self
+            .tracks
+            .iter()
+            .find(|info| info.track_id == request.track)?
+            .timescale;
+        let mut leaf = None;
+        let mut nested = None;
+        let mut before: Option<IndexEntry> = None;
+        let mut after: Option<IndexEntry> = None;
+        for index in self.indexes.iter().chain(extra) {
+            if index.index.reference_id != request.track.value() {
                 continue;
             }
-            if let Some(offset) = moof_in_sidx(index, decode_time) {
-                return Some(offset);
+            let Some(timescale) = index.index.timescale else {
+                continue;
+            };
+            let time = rescale_u64(
+                request.decode_time,
+                track_timescale,
+                timescale,
+                Rounding::Floor,
+            );
+            let located = match locate_in_index(index, time) {
+                Located::Covers(entry) | Located::Before(entry) | Located::After(entry)
+                    if entry.nested && entry.offset < request.floor =>
+                {
+                    Located::Empty
+                }
+                other => other,
+            };
+            match located {
+                Located::Covers(entry) if entry.nested => {
+                    nested.get_or_insert(entry);
+                }
+                Located::Covers(entry) => {
+                    leaf.get_or_insert(entry);
+                }
+                Located::Before(entry) => {
+                    before = Some(before.map_or(entry, |held| {
+                        if entry.offset < held.offset {
+                            entry
+                        } else {
+                            held
+                        }
+                    }));
+                }
+                Located::After(entry) => {
+                    after = Some(after.map_or(entry, |held| {
+                        if entry.offset > held.offset {
+                            entry
+                        } else {
+                            held
+                        }
+                    }));
+                }
+                Located::Empty => {}
             }
         }
-        None
+        leaf.or(nested).or(match (before, after) {
+            (Some(_), Some(entry)) => Some(entry),
+            (None, Some(entry)) if request.clamp => Some(entry),
+            (Some(entry), None) => Some(entry),
+            _ => None,
+        })
     }
 
     fn seek_phase_scanning(&self) -> bool {
@@ -2366,23 +2496,46 @@ impl Reader {
     }
 
     /// Fall back to the trailing `mfra`: needs the file length and a source
-    /// that can read backwards.
-    fn seek_via_mfra(&mut self, request: SeekRequest) -> Result<()> {
-        let total = self.config.total_len.ok_or(Error::NoIndex {
-            track: request.track,
-        })?;
-        if self.config.source != Source::Seekable || total < MFRO_BOX_LEN {
-            return Err(Error::NoIndex {
-                track: request.track,
-            });
-        }
+    /// that can read backwards. Without one the seek lands on the last
+    /// reference of the last index seen, or is [`Error::NoIndex`] when none
+    /// was. `true` when the walk was moved, `false` when `mfra` bytes are
+    /// pending.
+    fn seek_via_mfra(&mut self, request: SeekRequest) -> Result<bool> {
+        let usable = match self.config.total_len {
+            Some(total) if self.config.source == Source::Seekable && total >= MFRO_BOX_LEN => {
+                Some(total)
+            }
+            _ => None,
+        };
+        let Some(total) = usable else {
+            self.no_mfra(request)?;
+            return Ok(true);
+        };
         let range = ByteRange::new(total - MFRO_BOX_LEN, MFRO_BOX_LEN);
         self.pending = Some(Pending::MfraTrailer(range));
         self.seek = Some(SeekRequest {
             phase: SeekPhase::Trailer,
             ..request
         });
-        Ok(())
+        Ok(false)
+    }
+
+    /// No `mfra` answers the seek: land on the last reference of the last
+    /// index of the track seen, which is where a time past every index
+    /// belongs.
+    fn no_mfra(&mut self, request: SeekRequest) -> Result<()> {
+        match request.tail {
+            Some(entry) => self.follow(
+                SeekRequest {
+                    clamp: true,
+                    ..request
+                },
+                entry,
+            ),
+            None => Err(Error::NoIndex {
+                track: request.track,
+            }),
+        }
     }
 
     /// Move the walk to `offset`, dropping whatever was pending.
@@ -2468,43 +2621,54 @@ impl Reader {
                 reference_type: index.references.first().map_or(0, |r| r.reference_type),
             });
         }
-        if self.indexes.len() < self.config.limits.max_remembered_indexes {
-            self.indexes.push(SegmentIndex {
-                index,
-                anchor: end_of(range)?,
-            });
-        }
-        if self.seek_phase_scanning() {
-            let Some(request) = self.seek else {
-                return Ok(());
-            };
-            if let Some(offset) = self.indexed_moof(request.track, request.decode_time) {
-                return self.reposition(offset);
+        let current = SegmentIndex {
+            index,
+            anchor: end_of(range)?,
+        };
+        let followed = if let Some(mut request) = self
+            .seek
+            .filter(|request| matches!(request.phase, SeekPhase::Scanning))
+        {
+            let reading = (self.config.limits.max_remembered_indexes > 0).then_some(&current);
+            if reading.is_some() && current.index.reference_id == request.track.value() {
+                let reach = span_end(&current);
+                if reach > request.resume {
+                    request.resume = reach;
+                    request.tail = last_entry(&current);
+                }
             }
-            // Another track's index (or none of them reaches the time): keep
-            // scanning.
-            self.seek = Some(request);
+            let target = self.indexed_target(&request, reading);
+            if target.is_none() {
+                // Another track's index (or none of them reaches the time):
+                // keep scanning.
+                self.seek = Some(request);
+            }
+            target.map(|entry| (request, entry))
+        } else {
+            None
+        };
+        if self.indexes.len() < self.config.limits.max_remembered_indexes {
+            self.indexes.push(current);
         }
-        Ok(())
+        match followed {
+            Some((request, entry)) => self.follow(request, entry),
+            None => Ok(()),
+        }
     }
 
     fn accept_mfra_trailer(&mut self, bytes: &[u8]) -> Result<()> {
         let Some(request) = self.seek.take() else {
             return Err(Error::InvalidInput("mfra trailer with no seek pending"));
         };
-        let total = self.config.total_len.ok_or(Error::NoIndex {
-            track: request.track,
-        })?;
+        let Some(total) = self.config.total_len else {
+            return self.no_mfra(request);
+        };
         let Ok(offset_box) = MovieFragmentRandomAccessOffsetBox::parse(bytes) else {
-            return Err(Error::NoIndex {
-                track: request.track,
-            });
+            return self.no_mfra(request);
         };
         let size = u64::from(offset_box.parent_size);
         if size < MFRO_BOX_LEN || size > total {
-            return Err(Error::NoIndex {
-                track: request.track,
-            });
+            return self.no_mfra(request);
         }
         let range = ByteRange::new(total - size, size);
         self.request(range.offset(), range.len())?;
@@ -2570,20 +2734,18 @@ impl Reader {
                 // A trailing index serves seeking only: a seek that cannot be
                 // answered is `NoIndex`, not a refusal to play.
                 self.skip_faulty(*b"mfra", range, err)?;
-                return Err(Error::NoIndex {
-                    track: request.track,
-                });
+                return self.no_mfra(request);
             }
         };
         self.report_notes(notes);
-        let offset = mfra
+        let Some(offset) = mfra
             .tfra
             .iter()
             .find(|tfra| tfra.track_id == request.track)
             .and_then(|tfra| moof_in_tfra(tfra, request.decode_time))
-            .ok_or(Error::NoIndex {
-                track: request.track,
-            })?;
+        else {
+            return self.no_mfra(request);
+        };
         self.reposition(offset)
     }
 }
@@ -2685,29 +2847,66 @@ fn table_decode_end(stbl: &crate::init_segment::SampleTableBox) -> u64 {
         })
 }
 
-/// The `moof` a `sidx` names for `decode_time` (§8.14.3).
+/// Where `time`, in the index's own timescale, falls among a `sidx`'s
+/// references (§8.14.3).
 ///
 /// Reference offsets start at the box's `first_offset` past the byte following
 /// the `sidx`, and each later reference follows the previous one's
-/// `referenced_size`. A nested index (`reference_type == 1`) is not a `moof`, so
-/// it cannot be positioned on and yields `None`.
-fn moof_in_sidx(index: &SegmentIndex, decode_time: u64) -> Option<u64> {
+/// `referenced_size`; each covers `subsegment_duration` from the end of the
+/// one before, the first from `earliest_presentation_time`.
+fn locate_in_index(index: &SegmentIndex, time: u64) -> Located {
     let mut start = index.index.earliest_presentation_time;
-    let mut offset = index.anchor.checked_add(index.index.first_offset)?;
+    let Some(mut offset) = index.anchor.checked_add(index.index.first_offset) else {
+        return Located::Empty;
+    };
     let mut last = None;
-    for reference in &index.index.references {
-        if reference.reference_type != 0 {
-            return None;
+    for (position, reference) in index.index.references.iter().enumerate() {
+        let entry = IndexEntry {
+            offset,
+            nested: reference.reference_type != 0,
+        };
+        if position == 0 && time < start {
+            return Located::Before(entry);
         }
         let end = start.saturating_add(u64::from(reference.subsegment_duration));
-        last = Some(offset);
-        if decode_time < end {
-            return Some(offset);
+        if time < end {
+            return Located::Covers(entry);
         }
+        last = Some(entry);
         start = end;
-        offset = offset.checked_add(u64::from(reference.referenced_size))?;
+        let Some(next) = offset.checked_add(u64::from(reference.referenced_size)) else {
+            break;
+        };
+        offset = next;
     }
-    last
+    last.map_or(Located::Empty, Located::After)
+}
+
+/// The offset one past the last byte a `sidx` references.
+fn span_end(index: &SegmentIndex) -> Option<u64> {
+    index.index.references.iter().try_fold(
+        index.anchor.checked_add(index.index.first_offset)?,
+        |at, r| at.checked_add(u64::from(r.referenced_size)),
+    )
+}
+
+/// The last reference of a `sidx`.
+fn last_entry(index: &SegmentIndex) -> Option<IndexEntry> {
+    let last = index.index.references.last()?;
+    let before: u64 = index
+        .index
+        .references
+        .iter()
+        .take(index.index.references.len().saturating_sub(1))
+        .map(|reference| u64::from(reference.referenced_size))
+        .sum();
+    Some(IndexEntry {
+        offset: index
+            .anchor
+            .checked_add(index.index.first_offset)?
+            .checked_add(before)?,
+        nested: last.reference_type != 0,
+    })
 }
 
 /// The `moof` a `tfra` names for `decode_time`: the last listed sync sample at
@@ -2825,7 +3024,9 @@ impl Reader {
                     .seek
                     .filter(|request| matches!(request.phase, SeekPhase::Scanning))
                 {
-                    self.seek_via_mfra(request)?;
+                    if self.seek_via_mfra(request)? {
+                        return self.step();
+                    }
                     if let Some(pending) = self.pending {
                         return need_step(pending.range());
                     }
@@ -3058,10 +3259,14 @@ impl Reader {
                 .seek
                 .filter(|request| matches!(request.phase, SeekPhase::Scanning))
             {
+                if let Some(resume) = request.resume.filter(|resume| *resume > offset) {
+                    self.pos = resume;
+                    return Ok(());
+                }
                 // No `sidx` precedes the fragments: nothing is consumed here,
                 // so the walk reads this header again once it has a position.
                 self.pos = offset;
-                return self.seek_via_mfra(request);
+                return self.seek_via_mfra(request).map(|_| ());
             }
             // A `moof` ends only a queued fragment whose `mdat` has already
             // arrived; a run of `moof`s ahead of their shared `mdat` (the CMF2

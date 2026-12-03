@@ -69,7 +69,10 @@ pub struct Limits {
     /// field (every such entry is zero bytes wide, so the buffer length cannot
     /// bound the count).
     pub max_zero_width_trun_samples: usize,
-    /// Indexes (`sidx`) the reader remembers from the walk.
+    /// Indexes (`sidx`) the reader remembers from the walk. A seek also uses
+    /// the index it is reading when the remembered ones are full, so a file
+    /// with an index in front of every fragment seeks past the first of them;
+    /// `0` remembers none and seeks through no `sidx`.
     pub max_remembered_indexes: usize,
     /// Bytes of top-level boxes (`free`, `skip`, `uuid`, unknown boxes, a
     /// file-level `meta`) the reader keeps so a rewrite reproduces them. `0`

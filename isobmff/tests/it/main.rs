@@ -56,6 +56,7 @@ mod reserved_bits;
 mod sample_bytes_budget;
 mod sample_entry_audit;
 mod sample_table;
+mod seek_sidx;
 mod serialize_field_width;
 mod short_buffers;
 mod structural_trailing;
