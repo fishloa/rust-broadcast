@@ -934,3 +934,47 @@ fn vp08_with_an_extends_to_end_vpcc_is_carried_not_retyped() {
         assert_eq!(entry.try_to_bytes().expect("serializes"), bytes);
     }
 }
+
+#[test]
+fn two_tracks_with_one_track_id_never_reach_the_plan_twice() {
+    use isobmff::reader::{Mode, Reader, ReaderConfig, SampleOrder, Step};
+    let data: &[u8] =
+        include_bytes!("../../../fuzz/corpus/isobmff_whole_file/regress-4715-duplicate-track-id");
+    for mode in [Mode::Strict, Mode::Permissive] {
+        let mut reader = Reader::new(
+            ReaderConfig::new(test_harness::isobmff_limits())
+                .with_total_len(Some(data.len() as u64))
+                .with_order(SampleOrder::File)
+                .with_mode(mode),
+        );
+        for _ in 0..100_000 {
+            match reader.step() {
+                Ok(Step::Need(range)) => {
+                    let start = usize::try_from(range.offset()).expect("offset");
+                    let end = usize::try_from(range.end().expect("end"))
+                        .expect("end")
+                        .min(data.len());
+                    if reader.supply(range.offset(), &data[start..end]).is_err() {
+                        break;
+                    }
+                }
+                Ok(Step::Tracks(tracks)) => {
+                    let mut ids: Vec<u32> = tracks.iter().map(|t| t.track_id.value()).collect();
+                    ids.sort_unstable();
+                    ids.dedup();
+                    assert_eq!(
+                        ids.len(),
+                        tracks.len(),
+                        "{mode:?} {:?}",
+                        tracks
+                            .iter()
+                            .map(|t| t.track_id.value())
+                            .collect::<Vec<_>>()
+                    );
+                }
+                Ok(Step::Done) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+    }
+}

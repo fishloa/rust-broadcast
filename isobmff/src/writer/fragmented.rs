@@ -401,12 +401,18 @@ impl FragmentedWriter {
         styp: Option<&SegmentBrands>,
         events: &[EmsgBox<'_>],
     ) -> Result<Option<Fragment>> {
-        let active: Vec<usize> = (0..self.tracks.len())
-            .filter(|&i| self.tracks[i].active)
-            .collect();
-        if active.is_empty() {
+        if !self.tracks.iter().any(|track| track.active) {
             return Ok(None);
         }
+        let active: Vec<usize> = (0..self.tracks.len())
+            .filter(|&i| {
+                self.tracks[i].active
+                    || self
+                        .layout
+                        .as_ref()
+                        .is_some_and(|layout| layout.track(self.tracks[i].setup.track_id).is_some())
+            })
+            .collect();
         let mut sample_sets: Vec<Vec<SampleData<'_>>> = Vec::with_capacity(active.len());
         let mut anchors: Vec<(TrackId, u64, TrexDefaults)> = Vec::with_capacity(active.len());
         for &i in &active {
