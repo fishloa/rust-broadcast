@@ -706,6 +706,7 @@ pub struct HlsClient {
     /// attribute the samples it sees to it.
     draining_msn: Option<broadcast_hls::MediaSequence>,
     errors_dropped: usize,
+    last_position: Option<(broadcast_hls::MediaSequence, usize)>,
 }
 
 /// What an [`HlsClient`] is configured by: the playlist it follows and how it
@@ -900,6 +901,7 @@ impl HlsClient {
             duration_spans: BTreeMap::new(),
             draining_msn: None,
             errors_dropped: 0,
+            last_position: None,
         }
     }
 
@@ -1477,23 +1479,29 @@ impl HlsClient {
             // advertises `CAN-BLOCK-RELOAD=YES` — `low_latency.is_some()`
             // alone is not enough (an origin sending `CAN-BLOCK-RELOAD=NO`
             // still carries parts/PART-INF, e.g. while ramping up support).
+            let open_parts = playlist
+                .open_segment
+                .as_ref()
+                .map_or(0, |o| o.parts.len());
+            let has_parts = playlist.low_latency.as_ref().is_some_and(|ll| {
+                ll.part_target.is_some()
+            }) || open_parts > 0
+                || playlist.segments.iter().any(|seg| !seg.parts.is_empty());
             let blocking = playlist
                 .low_latency
                 .as_ref()
                 .filter(|ll| ll.can_block_reload)
-                .map(|_| {
-                    let part = playlist
-                        .open_segment
-                        .as_ref()
-                        .map(|o| index_u64(o.parts.len()))
-                        .unwrap_or(0);
-                    BlockingReload {
-                        msn: next_msn,
-                        part: Some(broadcast_hls::PartIndex::new(
-                            u32::try_from(part).unwrap_or(u32::MAX),
-                        )),
-                    }
+                .map(|_| BlockingReload {
+                    msn: next_msn,
+                    part: has_parts.then(|| {
+                        broadcast_hls::PartIndex::new(
+                            u32::try_from(open_parts).unwrap_or(u32::MAX),
+                        )
+                    }),
                 });
+            let position = (next_msn, open_parts);
+            let unchanged = self.last_position == Some(position);
+            self.last_position = Some(position);
             let can_skip = playlist
                 .low_latency
                 .as_ref()
@@ -1506,7 +1514,7 @@ impl HlsClient {
                     blocking,
                     skip,
                 }));
-            if blocking.is_none() {
+            if blocking.is_none() || unchanged {
                 self.pending_actions.push_back(Action::Wait(reload_wait(
                     playlist.target_duration,
                     &self.bounds,
@@ -3814,6 +3822,7 @@ impl HlsClient {
         self.pending_actions
             .retain(|a| !matches!(a, Action::FetchKey { .. }));
         self.keys_in_flight.clear();
+        self.last_position = None;
         self.segment_crypto.clear();
         self.pending_keyed.clear();
         self.requested.clear();

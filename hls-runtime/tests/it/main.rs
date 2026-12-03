@@ -6,6 +6,7 @@ mod audit_1492;
 mod audit_prerelease;
 #[cfg(feature = "server")]
 mod avg_bandwidth;
+mod blocking_reload;
 mod client_backpressure;
 mod client_bounds;
 mod client_bounds_enforced;
