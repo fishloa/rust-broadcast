@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `AncContent::build_words` and `AncPacket::build_words` build packets from raw 10-bit `User_Data_Word` values. A UDW has no parity rule (ST 291-1 §6.6), so the existing 8-bit-value builders could not produce every packet this crate parses; the new builders store all ten bits verbatim and derive the `Data_Count` and `Checksum_Word` from them.
+
+### Tests
+
+- Pin that the 10-bit UDW builders preserve `b9..b0` verbatim and that a built packet survives serialize/parse unchanged.
+
 ### Breaking
 
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.

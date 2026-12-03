@@ -132,20 +132,48 @@ impl AncPacket {
         sdid8: u8,
         udw8s: &[u8],
     ) -> Result<Self> {
+        let udws = udw8s
+            .iter()
+            .map(|&value| AncContent::with_parity(value))
+            .collect::<Vec<_>>();
+        Self::build_words(
+            c_not_y_channel_flag,
+            line_number,
+            horizontal_offset,
+            did8,
+            sdid8,
+            &udws,
+        )
+    }
+
+    /// Build a packet from raw 10-bit `User_Data_Word` values, which carry
+    /// no parity rule (§6.6), with the ST 2038 placement alongside it.
+    ///
+    /// # Errors
+    /// [`Error::FieldOverflow`] if a word exceeds 10 bits, `udw10.len()`
+    /// exceeds `u8::MAX`, or a placement field exceeds its wire width.
+    pub fn build_words(
+        c_not_y_channel_flag: bool,
+        line_number: u16,
+        horizontal_offset: u16,
+        did8: u8,
+        sdid8: u8,
+        udw10: &[u16],
+    ) -> Result<Self> {
         check_field_width("line_number", u64::from(line_number), W_LINE_NUMBER)?;
         check_field_width(
             "horizontal_offset",
             u64::from(horizontal_offset),
             W_HORIZONTAL_OFFSET,
         )?;
-        AncContent::udw_count_fields(udw8s.len())?;
+        let content = AncContent::build_words(did8, sdid8, udw10)?;
         Ok(Self {
             c_not_y_channel_flag,
             line_number,
             horizontal_offset,
-            did: AncContent::with_parity(did8),
-            sdid: AncContent::with_parity(sdid8),
-            user_data_words: udw8s.iter().map(|&b| AncContent::with_parity(b)).collect(),
+            did: content.did,
+            sdid: content.sdid,
+            user_data_words: content.user_data_words,
         })
     }
 
@@ -920,6 +948,23 @@ mod tests {
         let mut out = vec![0u8; p.serialized_len()];
         p.serialize_into(&mut out).unwrap();
         assert_eq!(AncDataPacket::parse(&out).unwrap(), p);
+    }
+
+    #[test]
+    fn build_words_round_trips_ten_bit_udws() {
+        let packet = AncPacket::build_words(false, 9, 0, 0x61, 0x01, &[0x300, 0x3FF]).unwrap();
+        let p = AncDataPacket {
+            pes_priority: false,
+            copyright: false,
+            original_or_copy: false,
+            pts: 0,
+            anc_packets: vec![packet.clone()],
+            stuffing_bytes: 0,
+        };
+        let mut out = vec![0u8; p.serialized_len()];
+        p.serialize_into(&mut out).unwrap();
+        assert_eq!(AncDataPacket::parse(&out).unwrap(), p);
+        assert_eq!(packet.user_data_words, [0x300, 0x3FF]);
     }
 
     /// A single ANC packet (2 UDWs), no stuffing, for the S291-W3 fixed-bit
