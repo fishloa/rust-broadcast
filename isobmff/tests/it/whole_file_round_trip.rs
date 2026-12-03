@@ -2014,7 +2014,11 @@ fn a_moof_with_two_track_fragments_for_one_track_rewrites_byte_for_byte() {
 }
 
 fn assert_rewrite_keeps_every_sample(name: &str) {
-    let source = fuzz_regression(name);
+    assert_bytes_rewrite_keeps_every_sample(name, &fuzz_regression(name));
+}
+
+fn assert_bytes_rewrite_keeps_every_sample(name: &str, source: &[u8]) {
+    let source = source.to_vec();
     let run = drive(&source);
     assert!(!run.samples.is_empty(), "{name}: the input has samples");
     let written = rebuild(&source, &run);
@@ -2105,4 +2109,112 @@ fn the_samples_of_a_second_traf_carry_its_own_description_index() {
         "a sample carries the description its traf states"
     );
     assert_rewrite_keeps_every_sample(name);
+}
+
+const FRAGMENT_TRACK: u32 = 1;
+const FRAGMENT_SAMPLE_BYTES: u32 = 4;
+const FRAGMENT_SAMPLE_DURATION: u32 = 5120;
+const DEFAULT_BASE_IS_MOOF: u32 = 0x02_0000;
+const TRUN_DATA_OFFSET_DURATION_SIZE: u32 = 0x301;
+const TFDT_VERSION_1: u32 = 0x0100_0000;
+const FAR_FUTURE_TFDT: u64 = (1 << 46) * 1000;
+const INIT_SEGMENT_LEN: usize = 774;
+
+/// One `moof` with one `traf` holding one `trun` of one sample.
+fn single_sample_moof(sequence: u32, tfdt: Option<u64>, data_offset: i32) -> Vec<u8> {
+    let mfhd = plain_box(
+        b"mfhd",
+        &[0u32.to_be_bytes(), sequence.to_be_bytes()].concat(),
+    );
+    let tfhd = plain_box(
+        b"tfhd",
+        &[
+            DEFAULT_BASE_IS_MOOF.to_be_bytes(),
+            FRAGMENT_TRACK.to_be_bytes(),
+        ]
+        .concat(),
+    );
+    let tfdt = tfdt.map(|time| {
+        plain_box(
+            b"tfdt",
+            &[
+                TFDT_VERSION_1.to_be_bytes().to_vec(),
+                time.to_be_bytes().to_vec(),
+            ]
+            .concat(),
+        )
+    });
+    let trun = plain_box(
+        b"trun",
+        &[
+            TRUN_DATA_OFFSET_DURATION_SIZE.to_be_bytes(),
+            1u32.to_be_bytes(),
+            data_offset.to_be_bytes(),
+            FRAGMENT_SAMPLE_DURATION.to_be_bytes(),
+            FRAGMENT_SAMPLE_BYTES.to_be_bytes(),
+        ]
+        .concat(),
+    );
+    let traf = plain_box(b"traf", &[tfhd, tfdt.unwrap_or_default(), trun].concat());
+    plain_box(b"moof", &[mfhd, traf].concat())
+}
+
+/// An init segment, three `moof` ahead of one shared `mdat` (the second states
+/// a `tfdt` far in the future, the third none), then a fourth `moof` with its
+/// own `mdat`.
+fn moofs_ahead_of_a_shared_mdat() -> Vec<u8> {
+    let init = fuzz_regression("regress-4704-moofs-queued-ahead-of-a-shared-mdat");
+    let mut out = init[..INIT_SEGMENT_LEN].to_vec();
+    let times = [Some(0), Some(FAR_FUTURE_TFDT), None];
+    let lengths: Vec<usize> = times
+        .iter()
+        .map(|time| single_sample_moof(0, *time, 0).len())
+        .collect();
+    let payload = INIT_SEGMENT_LEN + lengths.iter().sum::<usize>() + 8;
+    let mut at = INIT_SEGMENT_LEN;
+    for (index, time) in times.iter().enumerate() {
+        let offset = payload + index * FRAGMENT_SAMPLE_BYTES as usize - at;
+        let sequence = u32::try_from(index + 1).expect("sequence");
+        out.extend(single_sample_moof(
+            sequence,
+            *time,
+            i32::try_from(offset).expect("offset"),
+        ));
+        at += lengths[index];
+    }
+    out.extend(plain_box(b"mdat", &[0xA5; 12]));
+    let last = single_sample_moof(4, None, 0).len();
+    out.extend(single_sample_moof(
+        4,
+        None,
+        i32::try_from(last + 8).expect("offset"),
+    ));
+    out.extend(plain_box(b"mdat", &[0xA5; 4]));
+    out
+}
+
+/// `isobmff_whole_file` finding: a fragment without a `tfdt` after one with a
+/// far-future `tfdt` read as 70368744177664000 in the source and as 10240 in
+/// the rewrite, because the `moof` that stated the far-future time was never
+/// delivered while the track's clock had moved to it.
+#[test]
+fn a_far_future_tfdt_in_a_queued_moof_is_delivered_and_rewritten() {
+    let source = moofs_ahead_of_a_shared_mdat();
+    let run = drive(&source);
+    let times: Vec<u64> = run
+        .samples
+        .iter()
+        .map(|sample| sample.decode_time)
+        .collect();
+    let step = u64::from(FRAGMENT_SAMPLE_DURATION);
+    assert_eq!(
+        times,
+        vec![
+            0,
+            FAR_FUTURE_TFDT,
+            FAR_FUTURE_TFDT + step,
+            FAR_FUTURE_TFDT + 2 * step
+        ]
+    );
+    assert_bytes_rewrite_keeps_every_sample("far-future-tfdt", &source);
 }
