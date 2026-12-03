@@ -35,7 +35,7 @@ crate carries no `Default` that would choose one.
 | `http_date` (feature `http-date`) | RFC 9110 §5.6.7 `Date` and `Retry-After` dates |
 | `url_ref` (feature `url`) | Guarded RFC 3986 reference resolution |
 | `mono_utc` (feature `jiff`) | `MonoUtc`: a monotonic-to-UTC anchor, mapped both ways |
-| `range_conv` (features `hls`, `dash`) | `ByteRange` conversions to and from the manifest `SubRange` and `ByteRangeSpec` types |
+| `range_conv` (feature `dash`) | the DASH `ByteRangeSpec` resolved to a `ByteRange` |
 
 ## Standards supported
 
@@ -57,7 +57,6 @@ its own tests.
 | `http-date` | no | `http_date` (implies `std`) |
 | `url` | no | `url_ref` |
 | `serde` | no | `Serialize`/`Deserialize` on `ReconnectPolicy`'s parts |
-| `hls` | no | `range_conv` over `broadcast_hls::SubRange` |
 | `dash` | no | `range_conv` over `broadcast_dash::ByteRangeSpec` (implies `std`) |
 
 ```toml

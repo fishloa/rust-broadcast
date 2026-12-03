@@ -29,7 +29,7 @@ One name per job across `hls-runtime`, `dash-runtime`, `smooth-runtime`, `rtsp-r
 
 One type per concept:
 
-- A resolved byte range, of the input or of an HTTP resource, is `broadcast_core::range::ByteRange` (it may be empty; a site that needs a non-empty range returns a typed error for the empty one). `broadcast_hls::SubRange` (`<n>[@<o>]`, the offset optional) and `broadcast_dash::ByteRangeSpec` (`first-last`, open-ended allowed) are manifest grammars it cannot hold; they convert at the parser edge through `broadcast_net::range_conv` and are never used by an engine.
+- A resolved byte range, of the input or of an HTTP resource, is `broadcast_core::range::ByteRange` (it may be empty; a site that needs a non-empty range returns a typed error for the empty one). `broadcast_hls::SubRange` (`<n>[@<o>]`, the offset optional) and `broadcast_dash::ByteRangeSpec` (`first-last`, open-ended allowed) are manifest grammars it cannot hold; `ByteRangeSpec` resolves at the parser edge through `broadcast_net::range_conv::byte_range_from_spec`, an HLS `SubRange` inside `hls-runtime` (it owns the omitted-offset continuation), and neither is used by an engine beyond that.
 - `media_plane::ingress::SessionId` is a numeric ingest session; `rtsp_runtime::SessionId` is the RTSP `Session` protocol token. They are different concepts and are not merged; no consumer imports both unqualified.
 - A newtype over a wire number or byte string keeps its field private and has `new` (or the type's existing named constructor) and `get`; key material (`dvb_csa::ControlWord`) has a constructor and no accessor and prints no bytes in `Debug`.
 

@@ -385,6 +385,12 @@ fn pcr_gap_damage(track: TrackId, breaks: u64) -> Damage {
         .with_location(DamageLocation::new().with_track(track).with_ordinal(breaks))
 }
 
+/// The PCR fill limit on the 90 kHz clock, floored at the maximum PCR
+/// interval: a gap that needs no fill is never over the limit.
+fn fill_limit_ticks(limit: Duration) -> u64 {
+    psi_interval_ticks(limit).max(MAX_PCR_INTERVAL_TICKS)
+}
+
 /// A PAT/PMT repetition interval in 90 kHz clock ticks, rounded down; a span
 /// past the 90 kHz range's whole seconds saturates.
 fn psi_interval_ticks(interval: Duration) -> u64 {
@@ -762,7 +768,8 @@ impl TsMuxStage {
     ///
     /// `max_pcr_fill` is the largest gap between two consecutive PCR stamps
     /// the muxer fills with PCR-only packets (one per maximum PCR interval,
-    /// §2.4.2.2). A gap over it is not filled: the sample after the gap starts
+    /// §2.4.2.2); a limit under that interval acts as that interval, since a
+    /// gap that needs no fill is never over the limit. A gap over it is not filled: the sample after the gap starts
     /// a new time base, so its packet carries the `discontinuity_indicator`
     /// (§2.4.3.5) and [`Self::take_damage`] reports the break. The limit is the
     /// caller's, with no default: a source chooses its own timestamps, so
@@ -776,7 +783,7 @@ impl TsMuxStage {
         Self {
             psi_interval: interval,
             held_limit_bytes,
-            max_pcr_fill_ticks: psi_interval_ticks(max_pcr_fill),
+            max_pcr_fill_ticks: fill_limit_ticks(max_pcr_fill),
             psi_interval_ticks: interval.map(psi_interval_ticks),
             tracks: Vec::new(),
             origin: None,
@@ -1695,7 +1702,7 @@ pub(crate) fn mux_tracks_at_continuing(
         &times,
         cc,
         &mut PsiState::new(None),
-        psi_interval_ticks(max_pcr_fill),
+        fill_limit_ticks(max_pcr_fill),
     )
 }
 

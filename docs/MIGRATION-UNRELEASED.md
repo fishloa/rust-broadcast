@@ -386,7 +386,7 @@ name.
 | `ByteSpan::from_inclusive` | `ByteRange::from_inclusive` |
 | `broadcast_hls::ByteRange` | `broadcast_hls::SubRange` |
 | `broadcast_dash::ByteRange` | `broadcast_dash::ByteRangeSpec` |
-| `broadcast_net::span_conv` (`From`/`TryFrom`) | `broadcast_net::range_conv` functions |
+| `broadcast_net::span_conv` (`From`/`TryFrom`) | `broadcast_net::range_conv::byte_range_from_spec` (DASH); `hls-runtime` resolves HLS sub-ranges |
 Where the type used to guarantee a non-empty range, the empty case is a typed
 error at the point that needs one: `range_header`, `dvr_runtime::read::checked_range`
 (`ReadError::EmptyRange`), and `broadcast-client`'s response check. The

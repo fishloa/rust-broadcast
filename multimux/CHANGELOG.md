@@ -6,7 +6,7 @@
 
 - `client_defaults::SRT_MAX_BW` (1 Gbit/s, the value the SRT adapter used to choose) is the LiveCC cap passed to every SRT connection (#4679).
 - An HTTP pull whose action names an empty byte range fails the request with a typed error instead of sending a `Range` header (#4672).
-- Push sessions and TS-HLS segments fill at most 600 s of PCR gap with PCR-only packets; a larger gap is marked discontinuous and reported as segmenter damage, where it used to ask for output in proportion to the jump (#4668).
+- Push sessions and TS-HLS segments fill at most 10 s of PCR gap with PCR-only packets; a larger gap is marked discontinuous and reported as segmenter damage, where it used to ask for output in proportion to the jump (#4668).
 
 ### Changed
 - README and test comments describe CMAF output as accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg, with constraints from DASH-IF IOP v4.3 and CTA-5001-E, and cite no ISO/IEC 23000-19 clause (#4649).

@@ -196,3 +196,58 @@ fn a_ts_hls_segment_with_one_huge_sample_duration_stays_bounded_and_reports() {
     assert_eq!(damage.kind(), DamageKind::LimitReached);
     assert_eq!(damage.location().ordinal(), Some(1));
 }
+
+const FRAME_COUNT: i64 = 40;
+const FRAME_TIMESCALE: u32 = 90_000;
+const FRAME_TICKS_25: i64 = 3_600;
+const FRAME_TICKS_30: i64 = 3_000;
+const SHORT_LIMIT: Duration = Duration::from_millis(20);
+const LARGE_LIMIT: Duration = Duration::from_secs(3_600);
+
+fn mux_frames(
+    limit: Duration,
+    frame_ticks: i64,
+) -> (Vec<u8>, Option<broadcast_core::damage::Damage>) {
+    let spec =
+        transmux::TrackSpec::new(TrackId::new(1), timescale(FRAME_TIMESCALE), video_config());
+    let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX, limit);
+    Stage::feed(&mut stage, MuxInput::Track(Box::new(spec)), Instant::ZERO).expect("announce");
+    for index in 0..FRAME_COUNT {
+        Stage::feed(
+            &mut stage,
+            MuxInput::Sample {
+                track: TrackId::new(1),
+                sample: sample_at(index * frame_ticks),
+            },
+            Instant::ZERO,
+        )
+        .expect("feed");
+    }
+    Stage::finish(&mut stage).expect("finish");
+    let mut bytes = Vec::new();
+    while let Some(output) = Stage::poll(&mut stage) {
+        if let MuxOutput::Bytes(chunk) = output {
+            bytes.extend_from_slice(&chunk);
+        }
+    }
+    (bytes, stage.take_damage())
+}
+
+#[test]
+fn a_limit_under_the_pcr_interval_never_breaks_ordinary_video() {
+    for frame_ticks in [FRAME_TICKS_25, FRAME_TICKS_30] {
+        let (reference, reference_damage) = mux_frames(LARGE_LIMIT, frame_ticks);
+        assert_eq!(reference_damage, None);
+        for limit in [Duration::ZERO, SHORT_LIMIT] {
+            let (bytes, damage) = mux_frames(limit, frame_ticks);
+            assert_eq!(damage, None, "limit {limit:?}, frame {frame_ticks}");
+            assert!(
+                video_packets(&bytes)
+                    .iter()
+                    .all(|p| !has_flag(p, DISCONTINUITY_FLAG)),
+                "no discontinuity_indicator at limit {limit:?}"
+            );
+            assert_eq!(bytes, reference, "limit {limit:?}, frame {frame_ticks}");
+        }
+    }
+}
