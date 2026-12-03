@@ -106,6 +106,7 @@ pub struct PlayPlan {
     play_uri: String,
     setups: Vec<PlannedSetup>,
     skipped: Vec<SkippedMedia>,
+    skipped_session_control: Option<String>,
     over_limit: Vec<usize>,
     channels: Vec<(u8, u8)>,
 }
@@ -117,6 +118,16 @@ fn control_of(attributes: &[SdpAttribute]) -> Option<&str> {
         .and_then(|a| a.value.as_deref())
 }
 
+/// `base` with the scheme, host and port of `request_url`: the path and query a server
+/// announced, on the authority the caller actually connected to.
+fn on_connected_authority(request_url: &url::Url, base: &url::Url) -> url::Url {
+    let mut rebased = request_url.clone();
+    rebased.set_path(base.path());
+    rebased.set_query(base.query());
+    rebased.set_fragment(None);
+    rebased
+}
+
 impl PlayPlan {
     /// Plans every media section of `sdp`.
     ///
@@ -124,13 +135,19 @@ impl PlayPlan {
     /// `content_location`, else `request_url` kept with a trailing slash so a
     /// value appends rather than replaces the last path segment (Appendix
     /// C.1.1). Track `n` is offered the interleaved pair `first_channel + 2n` /
-    /// `first_channel + 2n + 1`. A media control on another authority is
-    /// listed in [`skipped`](Self::skipped) instead of set up. `PLAY` goes to
-    /// the session-level control; `*` names the aggregate URL itself (the
-    /// `Content-Base`/`Content-Location`, else `request_url`, with no slash
-    /// added), and a control that is absent, or on another authority, leaves
-    /// `PLAY` on `request_url`. The trailing slash on a request-URL base is
-    /// an interop choice for relative media controls, not an RFC rule.
+    /// `first_channel + 2n + 1`.
+    ///
+    /// Every request goes to the authority `request_url` names, the one the caller connected
+    /// to, whatever form the control takes. A `Content-Base`/`Content-Location` on another
+    /// authority (a camera behind NAT announcing its own address) supplies its path only, so
+    /// relative controls and `*` still play against the connected host. An absolute control on
+    /// another authority is never followed: a media one is listed in
+    /// [`skipped`](Self::skipped) instead of set up, a session one in
+    /// [`skipped_session_control`](Self::skipped_session_control). `PLAY` goes to the
+    /// session-level control; `*` names the aggregate URL itself (the base, with no slash
+    /// added), and a control that is absent, or skipped, leaves `PLAY` on `request_url`. The
+    /// trailing slash on a request-URL base is an interop choice for relative media controls,
+    /// not an RFC rule.
     ///
     /// # Errors
     ///
@@ -181,7 +198,8 @@ impl PlayPlan {
 
         let aggregate = content_base
             .or(content_location)
-            .and_then(|b| broadcast_net::url_ref::resolve(&request_url, b).ok());
+            .and_then(|b| broadcast_net::url_ref::resolve(&request_url, b).ok())
+            .map(|base| on_connected_authority(&request_url, &base));
         let relative_base = aggregate.clone().unwrap_or_else(|| {
             let mut base = request_url.clone();
             if !base.path().ends_with('/') {
@@ -196,8 +214,12 @@ impl PlayPlan {
             other => crate::sdp::resolve_control(&request_url, &relative_base, other),
         };
 
-        let play_uri =
-            resolve(control_of(&description.attributes)).unwrap_or_else(|| request_url.to_string());
+        let session_control = control_of(&description.attributes);
+        let session_resolved = resolve(session_control);
+        let skipped_session_control = session_control
+            .filter(|_| session_resolved.is_none())
+            .map(str::to_owned);
+        let play_uri = session_resolved.unwrap_or_else(|| request_url.to_string());
 
         let mut setups: Vec<PlannedSetup> = Vec::new();
         let mut skipped: Vec<SkippedMedia> = Vec::new();
@@ -237,6 +259,7 @@ impl PlayPlan {
             play_uri,
             setups,
             skipped,
+            skipped_session_control,
             over_limit,
             channels,
         })
@@ -250,6 +273,12 @@ impl PlayPlan {
     /// Media sections left out because their `a=control` crossed authorities.
     pub fn skipped(&self) -> &[SkippedMedia] {
         &self.skipped
+    }
+
+    /// The session-level `a=control` value left out because it named another authority; `PLAY`
+    /// then goes to the request URL.
+    pub fn skipped_session_control(&self) -> Option<&str> {
+        self.skipped_session_control.as_deref()
     }
 
     /// The URI `PLAY` is sent to (RFC 2326 §10.5).
@@ -333,11 +362,24 @@ impl PlayPlan {
                 channel,
             })
             .collect();
-        let damage = self.skipped.iter().map(SkippedMedia::damage).collect();
+        let mut damage: Vec<broadcast_core::damage::Damage> =
+            self.skipped.iter().map(SkippedMedia::damage).collect();
+        if self.skipped_session_control.is_some() {
+            damage.push(broadcast_core::damage::Damage::new(
+                broadcast_core::damage::DamageKind::MetadataSkipped,
+                broadcast_core::damage::Severity::Informational,
+                "RTSP session control",
+            ));
+        }
         PlaySession {
             sdp,
             tracks,
-            skipped: self.skipped.into_iter().map(|m| m.control).collect(),
+            skipped: self
+                .skipped
+                .into_iter()
+                .map(|m| m.control)
+                .chain(self.skipped_session_control)
+                .collect(),
             damage,
         }
     }
@@ -499,6 +541,50 @@ mod tests {
             "{}",
             plan.setups()[0].control
         );
+    }
+
+    #[test]
+    fn a_nat_style_foreign_content_base_still_plays_against_the_connected_host() {
+        let plan = plan(
+            Some("rtsp://192.168.1.64/live/"),
+            None,
+            &["trackID=0", "trackID=1"],
+            0,
+        )
+        .unwrap();
+        let controls: Vec<&str> = plan.setups().iter().map(|s| s.control.as_str()).collect();
+        assert_eq!(
+            controls,
+            [
+                "rtsp://cam.example/live/trackID=0",
+                "rtsp://cam.example/live/trackID=1"
+            ]
+        );
+        assert!(plan.skipped().is_empty());
+    }
+
+    #[test]
+    fn the_aggregate_control_on_a_foreign_content_base_goes_to_the_connected_host() {
+        let plan = plan(Some("rtsp://192.168.1.64/live/"), Some("*"), &["*"], 0).unwrap();
+        assert_eq!(plan.play_uri(), "rtsp://cam.example/live/");
+        assert_eq!(plan.setups()[0].control, "rtsp://cam.example/live/");
+    }
+
+    #[test]
+    fn an_absolute_control_on_another_host_is_skipped_and_reported_for_every_form() {
+        let plan = plan(
+            Some("rtsp://192.168.1.64/live/"),
+            Some("rtsp://elsewhere.example/agg"),
+            &["rtsp://elsewhere.example/t0", "trackID=1"],
+            0,
+        )
+        .unwrap();
+        assert_eq!(plan.play_uri(), REQUEST);
+        assert_eq!(plan.setups().len(), 1);
+        assert_eq!(plan.skipped().len(), 1);
+        assert_eq!(plan.skipped_session_control(), Some("rtsp://elsewhere.example/agg"));
+        let session = plan.into_session(String::new());
+        assert_eq!(session.damage.len(), 2);
     }
 
     #[test]
