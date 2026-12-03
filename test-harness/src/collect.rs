@@ -633,7 +633,7 @@ pub fn media_from_ts_with_policy(
     afd: AfdPersistence,
     policy: broadcast_core::damage::DamagePolicy,
 ) -> Result<Collected, transmux::Error> {
-    media_from_ts_units(bytes, chunk, afd, policy, DamagedUnitPolicy::DeliverFlagged)
+    media_from_ts_units(bytes, chunk, afd, policy, DamagedUnitPolicy::default())
 }
 
 /// [`media_from_ts_with_policy`] with the policy for damaged units.
