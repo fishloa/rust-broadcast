@@ -1,5 +1,6 @@
 mod audit_1485;
 mod audit_prerelease;
+mod dangling_round_trip;
 mod dvr_pr1;
 mod ext_x_key_line;
 mod ext_x_media;

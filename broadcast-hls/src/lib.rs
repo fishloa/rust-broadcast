@@ -2525,6 +2525,7 @@ impl MediaPlaylist {
                 current_bitrate = Some(parse_decimal_int(rest, line_no, line, "EXT-X-BITRATE")?);
             } else if let Some(rest) = line.strip_prefix("#EXT-X-BYTERANGE:") {
                 if let Some((line_no, line)) = pending_byte_range_line.take() {
+                    pending_pre_tags.push(line.clone());
                     diagnostics.push(ParseDiagnostic {
                         kind: ParseDiagnosticKind::DanglingSegmentTags,
                         line_no,
@@ -2537,6 +2538,7 @@ impl MediaPlaylist {
                 current_map = Some(parse_map_tag(rest, line_no, line)?);
             } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
                 if let Some((line_no, line)) = pending_extinf_line.take() {
+                    pending_pre_tags.push(line.clone());
                     diagnostics.push(ParseDiagnostic {
                         kind: ParseDiagnosticKind::DanglingSegmentTags,
                         line_no,
@@ -2798,6 +2800,18 @@ impl MediaPlaylist {
             reason: "missing required #EXT-X-TARGETDURATION".to_string(),
         })?;
 
+        for (line_no, line) in [pending_extinf_line, pending_byte_range_line]
+            .into_iter()
+            .flatten()
+        {
+            pending_pre_tags.push(line.clone());
+            diagnostics.push(ParseDiagnostic {
+                kind: ParseDiagnosticKind::DanglingSegmentTags,
+                line_no,
+                line,
+            });
+        }
+
         // Any parts accumulated but never closed by a following #EXTINF/URI
         // are the in-progress (open) segment at the live edge
         // (RFC 8216bis §4.4.4.9).
@@ -2822,17 +2836,6 @@ impl MediaPlaylist {
                 ..open
             })
         };
-
-        for (line_no, line) in [pending_extinf_line, pending_byte_range_line]
-            .into_iter()
-            .flatten()
-        {
-            diagnostics.push(ParseDiagnostic {
-                kind: ParseDiagnosticKind::DanglingSegmentTags,
-                line_no,
-                line,
-            });
-        }
 
         if let (Some(start), Some(len)) = (
             preload_hint_byte_range_start,
