@@ -435,10 +435,15 @@ impl<'a> FlvTag<'a> {
     }
 }
 
-impl<'a> Parse<'a> for FlvTag<'a> {
-    type Error = RtmpError;
-
-    fn parse(bytes: &'a [u8]) -> FlvResult<Self> {
+impl<'a> FlvTag<'a> {
+    /// Parse one tag, tolerating a wrong `PreviousTagSize` (§E.4.1 makes the field redundant: it
+    /// repeats the tag's own size). The `bool` is `true` when the field was present and
+    /// disagreed with the tag's size; the tag itself is decoded from its header and `DataSize`.
+    ///
+    /// # Errors
+    /// [`RtmpError::BufferTooShort`] when the header or body has not fully arrived and
+    /// [`RtmpError::Malformed`] for an unusable `DataSize`.
+    pub fn parse_tolerant(bytes: &'a [u8]) -> FlvResult<(Self, bool)> {
         let FlvTagHeader {
             tag_type,
             data_size,
@@ -454,9 +459,6 @@ impl<'a> Parse<'a> for FlvTag<'a> {
             .ok_or(RtmpError::Malformed {
                 what: "FLV tag DataSize",
             })?;
-        // `PreviousTagSize` may be cut off a final tag: §E.4.1 makes it
-        // redundant (it repeats this tag's size), so the body is what this
-        // decode needs and the trailer is not checked.
         let body = bytes.get(FLV_TAG_HEADER_LEN..body_end).ok_or_else(|| {
             broadcast_core::error::BufferTooShort::new(
                 body_end.saturating_add(FLV_PREV_TAG_SIZE_LEN),
@@ -464,37 +466,43 @@ impl<'a> Parse<'a> for FlvTag<'a> {
                 "FLV tag",
             )
         })?;
-        if bytes.len() >= body_end.saturating_add(FLV_PREV_TAG_SIZE_LEN) {
-            let trailing_bytes = bytes
-                .get(body_end..body_end + FLV_PREV_TAG_SIZE_LEN)
-                .ok_or(RtmpError::Malformed {
+        let mismatch = match bytes.get(body_end..body_end + FLV_PREV_TAG_SIZE_LEN) {
+            Some(trailing_bytes) => {
+                let trailing = u32::from_be_bytes(trailing_bytes.try_into().map_err(|_| {
+                    RtmpError::Malformed {
+                        what: "FLV tag PreviousTagSize",
+                    }
+                })?);
+                let expected = u32::try_from(body_end).map_err(|_| RtmpError::Malformed {
                     what: "FLV tag PreviousTagSize",
                 })?;
-            let trailing = u32::from_be_bytes(trailing_bytes.try_into().map_err(|_| {
-                RtmpError::Malformed {
-                    what: "FLV tag PreviousTagSize",
-                }
-            })?);
-            let expected = u32::try_from(FLV_TAG_HEADER_LEN.saturating_add(
-                usize::try_from(data_size).map_err(|_| RtmpError::Malformed {
-                    what: "FLV tag DataSize",
-                })?,
-            ))
-            .map_err(|_| RtmpError::Malformed {
-                what: "FLV tag PreviousTagSize",
-            })?;
-            if trailing != expected {
-                return Err(RtmpError::Malformed {
-                    what: "FLV tag PreviousTagSize",
-                });
+                trailing != expected
             }
+            None => false,
+        };
+        Ok((
+            Self {
+                tag_type,
+                timestamp,
+                stream_id,
+                body,
+            },
+            mismatch,
+        ))
+    }
+}
+
+impl<'a> Parse<'a> for FlvTag<'a> {
+    type Error = RtmpError;
+
+    fn parse(bytes: &'a [u8]) -> FlvResult<Self> {
+        let (tag, mismatch) = Self::parse_tolerant(bytes)?;
+        if mismatch {
+            return Err(RtmpError::Malformed {
+                what: "FLV tag PreviousTagSize",
+            });
         }
-        Ok(Self {
-            tag_type,
-            timestamp,
-            stream_id,
-            body,
-        })
+        Ok(tag)
     }
 }
 
@@ -725,6 +733,8 @@ pub struct ResyncWalk<'a> {
     pub tags: Vec<(usize, FlvTag<'a>)>,
     /// Offsets of the spans whose tag framing was damaged and skipped.
     pub damaged: Vec<usize>,
+    /// Offsets of the tags kept although their `PreviousTagSize` disagreed with their size.
+    pub bad_previous_tag_sizes: Vec<usize>,
     /// `Some` when the input ends mid-tag: the tag it stopped at, and the
     /// bytes that tag would need against the bytes actually present.
     pub truncated_tail: Option<(usize, usize, usize)>,
@@ -739,7 +749,8 @@ impl ResyncWalk<'_> {
     /// [`Self::damaged`] and [`Self::truncated_tail`] unread.
     #[must_use]
     pub fn damage(&self) -> Vec<broadcast_core::damage::Damage> {
-        let mut reports = Vec::with_capacity(self.damaged.len() + 1);
+        let mut reports =
+            Vec::with_capacity(self.damaged.len() + self.bad_previous_tag_sizes.len() + 1);
         for (index, start) in self.damaged.iter().enumerate() {
             let end = self
                 .damaged
@@ -755,6 +766,19 @@ impl ResyncWalk<'_> {
                     "FLV tag",
                 )
                 .with_byte_range(broadcast_core::range::ByteRange::new(*start as u64, len)),
+            );
+        }
+        for offset in &self.bad_previous_tag_sizes {
+            reports.push(
+                broadcast_core::damage::Damage::new(
+                    broadcast_core::damage::DamageKind::MetadataSkipped,
+                    broadcast_core::damage::Severity::Informational,
+                    "FLV PreviousTagSize",
+                )
+                .with_byte_range(broadcast_core::range::ByteRange::new(
+                    *offset as u64,
+                    FLV_TAG_HEADER_LEN as u64,
+                )),
             );
         }
         if let Some((start, need, have)) = self.truncated_tail {
@@ -902,6 +926,7 @@ pub fn tags_resync<'a>(input: &'a [u8], header: &FlvHeader<'a>) -> FlvResult<Res
     let mut walk = ResyncWalk {
         tags: Vec::new(),
         damaged: Vec::new(),
+        bad_previous_tag_sizes: Vec::new(),
         truncated_tail: None,
     };
     while off.saturating_add(FLV_TAG_HEADER_LEN) <= input.len() {
@@ -933,7 +958,11 @@ pub fn tags_resync<'a>(input: &'a [u8], header: &FlvHeader<'a>) -> FlvResult<Res
         let codec_end = body_end
             .saturating_add(FLV_PREV_TAG_SIZE_LEN)
             .min(input.len());
-        let tag = FlvTag::parse(input.get(off..codec_end).unwrap_or_default())?;
+        let (tag, mismatch) =
+            FlvTag::parse_tolerant(input.get(off..codec_end).unwrap_or_default())?;
+        if mismatch {
+            walk.bad_previous_tag_sizes.push(off);
+        }
         walk.tags.push((off, tag));
         if body_end.saturating_add(FLV_PREV_TAG_SIZE_LEN) > input.len() {
             return Ok(walk);
