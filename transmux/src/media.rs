@@ -967,6 +967,7 @@ enum EntryProtection {
 /// every key, IV width and pattern comes from those groups.
 fn unprotected_by_default() -> isobmff::cenc::TrackEncryptionBox {
     isobmff::cenc::TrackEncryptionBox {
+        wire: Default::default(),
         version: 0,
         default_crypt_byte_block: 0,
         default_skip_byte_block: 0,

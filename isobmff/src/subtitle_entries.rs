@@ -21,8 +21,8 @@
 //! `stpp` appends three null-terminated strings directly after the SampleEntry header;
 //! any remaining bytes are optional boxes preserved verbatim for round-trip.
 //!
-//! `wvtt` appends a mandatory `vttC` box (WebVTT header block string) and optional
-//! further boxes. Cue samples contain `vttc` boxes with `payl`/`sttg`/`iden` children
+//! `wvtt` appends a mandatory `vttC` box (WebVTT header block string), the recommended `vlab` and the optional
+//! `btrt`. Cue samples contain `vttc` boxes with `payl`/`sttg`/`iden` children
 //! (plus `vtta` boxes for `NOTE` text), and gap samples contain `vtte` boxes — these are sample-payload types, not boxes
 //! inside the sample entry, but they are provided here for completeness so callers can
 //! build and parse cue sample payloads.
@@ -701,18 +701,25 @@ impl Serialize for WvttSampleBox {
 // WVTTSampleEntry — 'wvtt' (ISO/IEC 14496-30 §6.5)
 // ---------------------------------------------------------------------------
 
-/// WebVTT sample entry (`wvtt`) — ISO/IEC 14496-30 §6.5.
+/// WebVTT sample entry (`wvtt`) — ISO/IEC 14496-30:2018 §6.5 as amended by
+/// Amd 1:2022 (a published final amendment; the amended class is held in
+/// `private/specs-verified/mpeg/isobmff/previews/iso_iec_14496-30_2018_amd1_2022_preview.md`).
 ///
 /// Carries WebVTT subtitle tracks. Samples contain `vttc` or `vtte` boxes.
-/// The sample entry follows `SampleEntry` (reserved `[6]` + `data_reference_index`)
-/// then a mandatory `vttC` configuration box, followed by optional boxes preserved
-/// verbatim for round-trip (e.g. `vlab`, `btrt`).
+/// The amended class derives from `PlainTextSampleEntry`, whose wire form is the
+/// `SampleEntry` one (reserved `[6]` + `data_reference_index`). Its children
+/// follow in this order: the mandatory `vttC` configuration box, the
+/// recommended `vlab` source label, and the optional `btrt` bit rate box of
+/// ISO/IEC 14496-12:2026. A file without the recommended or optional boxes still
+/// parses, and any child after `vttC` is kept verbatim, in order, for a
+/// byte-identical rewrite; the layout of `vlab` is not held, so it stays opaque.
 ///
-/// Wire layout (ISO/IEC 14496-30 §6.5):
+/// Wire layout:
 /// ```text
-/// class WVTTSampleEntry extends SampleEntry('wvtt') {
+/// class WVTTSampleEntry extends PlainTextSampleEntry('wvtt') {
 ///     WebVTTConfigurationBox config;  // 'vttC'
-///     // optional: WebVTTSourceLabelBox 'vlab', BitRateBox 'btrt', ...
+///     WebVTTSourceLabelBox   label;   // 'vlab', recommended
+///     BitRateBox             bitrate; // 'btrt', optional
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -724,7 +731,7 @@ pub struct WvttSampleEntry {
     pub data_reference_index: u16,
     /// WebVTT configuration box (`vttC`), mandatory.
     pub config: WebVttConfigurationBox,
-    /// Optional trailing boxes preserved verbatim for round-trip.
+    /// The boxes after `vttC` (the recommended `vlab`, the optional `btrt`), preserved verbatim in wire order.
     pub extra_boxes: Vec<crate::box_support::OpaqueBox>,
 }
 

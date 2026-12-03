@@ -312,6 +312,7 @@ fn group_tenc(
     key: &SeigKey,
 ) -> TrackEncryptionBox {
     TrackEncryptionBox {
+        wire: Default::default(),
         version: base.version,
         default_crypt_byte_block: group.crypt_byte_block(),
         default_skip_byte_block: group.skip_byte_block(),
@@ -627,6 +628,7 @@ mod tests {
 
     fn tenc(iv_size: u8) -> TrackEncryptionBox {
         TrackEncryptionBox {
+            wire: Default::default(),
             version: 0,
             default_crypt_byte_block: 0,
             default_skip_byte_block: 0,

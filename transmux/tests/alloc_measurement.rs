@@ -155,11 +155,14 @@ const KEY: [u8; 16] = [
 /// - 65 / 3_896 / 102 (2026-12-02) — `AVCConfigurationBox` gained the
 ///   carried `avcC` reserved bits (#4642); the one track spec's `avcC` is 8
 ///   bytes wider.
+/// - 65 / 3_904 / 102 (2026-12-02) — `TrackEncryptionBox` gained the 8-byte
+///   `wire` pointer carrying a `tenc`'s reserved bytes, flags and trailing
+///   bytes (#4642); the one track spec's `tenc` is 8 bytes wider.
 ///
 /// Re-measure and update these (with a fresh date) if a legitimate change
 /// moves them; do not widen a tolerance instead.
 const CENC_MEASURED_ALLOCS: usize = 65;
-const CENC_MEASURED_ALLOC_BYTES: usize = 3_896;
+const CENC_MEASURED_ALLOC_BYTES: usize = 3_904;
 const CENC_MEASURED_DEALLOCS: usize = 102;
 // NOTE: the three pinned metrics (allocs/alloc_bytes/deallocs) are asserted
 // with `assert_eq!` below, not a tolerance band. A tolerance multiple (e.g.
@@ -261,8 +264,10 @@ fn cenc_encrypt_allocation_count_over_real_fixture() {
 ///   history above).
 /// - 65 / 4_016 / 102 (2026-12-02) — the `avcC` reserved bits (see the `cenc`
 ///   history above).
+/// - 65 / 4_024 / 102 (2026-12-02) — the `tenc` `wire` pointer (see the `cenc`
+///   history above).
 const CBCS_MEASURED_ALLOCS: usize = 65;
-const CBCS_MEASURED_ALLOC_BYTES: usize = 4_016;
+const CBCS_MEASURED_ALLOC_BYTES: usize = 4_024;
 const CBCS_MEASURED_DEALLOCS: usize = 102;
 
 /// Same measurement for `cbcs` (AES-CBC pattern) — a different code path

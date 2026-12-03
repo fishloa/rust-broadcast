@@ -294,3 +294,38 @@ fn stsg_round_trips() {
     assert_eq!(stsg.group_description_indices(), &[1, 2]);
     assert_eq!(stsg.try_to_bytes().expect("bytes"), bytes);
 }
+
+#[test]
+fn dmix_out_of_stream_coefficients_round_trip_with_the_base_channel_count() {
+    let v0 = full(0, 0, &[0x02, 0x02, 0x04, 0x12, 0x34]);
+    let v1 = full(1, 0, &[0x01, 0x02, 0x02, 0x04, 0x5A, 0xAB]);
+    for (body, base, coefficients) in [(v0, 2u8, 4usize), (v1, 1, 2)] {
+        let dmix = isobmff::DownMixInstructionsBox::parse_body_with_base_channel_count(&body, base)
+            .expect("dmix");
+        assert!(!dmix.instructions()[0].in_stream());
+        assert_eq!(dmix.instructions()[0].coefficients().len(), coefficients);
+        let written = dmix.try_to_bytes().expect("bytes");
+        assert_eq!(written.len(), dmix.serialized_len());
+        assert_eq!(written, boxed(*b"dmix", &body));
+    }
+}
+
+#[test]
+fn dmix_parsed_without_a_base_channel_count_refuses_out_of_stream_coefficients() {
+    let bytes = boxed(*b"dmix", &full(0, 0, &[0x02, 0x02, 0x04, 0x12, 0x34]));
+    isobmff::DownMixInstructionsBox::parse(&bytes)
+        .expect_err("the coefficient count needs the base channel count");
+}
+
+#[test]
+fn ludt_keeps_bytes_after_a_loudness_entry_the_layout_does_not_define() {
+    let tlou_body = full(
+        0,
+        0,
+        &[0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0xDE, 0xAD, 0xBE],
+    );
+    let ludt = boxed(*b"ludt", &boxed(*b"tlou", &tlou_body));
+    let parsed = isobmff::LoudnessBox::parse(&ludt).expect("ludt");
+    assert_eq!(parsed.serialized_len(), ludt.len());
+    assert_eq!(parsed.try_to_bytes().expect("bytes"), ludt);
+}

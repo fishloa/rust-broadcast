@@ -234,7 +234,7 @@ impl SmoothPackager {
                 start: start_smooth,
                 duration,
                 timescale: SMOOTH_DEFAULT_TIMESCALE.get(),
-                bytes: samples.iter().map(|s| s.data.len() as u64).sum(),
+                bytes: data.len() as u64,
                 independent: samples.first().is_some_and(|s| s.flags.is_sync),
                 discontinuous: false,
             },
@@ -982,13 +982,14 @@ impl SmoothSegmenter {
             &times,
         )?;
         let summary_samples = u32::try_from(state.pending.len()).unwrap_or(u32::MAX);
+        let coded_bytes: u64 = state.pending.iter().map(|s| s.data.len() as u64).sum();
         let summary = SegmentSummary {
             track: state.spec.track_id,
             sequence: u64::from(sequence),
             start: start_smooth,
             duration,
             timescale: SMOOTH_DEFAULT_TIMESCALE.get(),
-            bytes: state.pending.iter().map(|s| s.data.len() as u64).sum(),
+            bytes: data.len() as u64,
             independent: state.pending.first().is_some_and(|s| s.flags.is_sync),
             discontinuous: core::mem::take(&mut state.discontinuous),
         };
@@ -1005,7 +1006,7 @@ impl SmoothSegmenter {
                     start: start_smooth,
                     duration,
                     timescale: SMOOTH_DEFAULT_TIMESCALE.get(),
-                    bytes: summary.bytes,
+                    bytes: coded_bytes,
                     samples: summary_samples,
                 }],
             })));

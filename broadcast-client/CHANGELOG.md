@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `bounds::RtmpPlayBounds` gains `flv_max_resync_bytes`, the bound on the FLV demuxer's scan behind a damaged header (#4648).
 - `Action::HttpRequest::byte_range` and the fetch plumbing carry `Option<broadcast_core::range::ByteRange>` (was `broadcast_net::range::ByteSpan`); render the header with `broadcast_net::range::range_header`. A response to an empty range is refused (`HeadVerdict::Refused`), whatever its status (#4672).
 - `SrtCallerConfig::new(timings, udp)` takes the socket options as a required `broadcast_net::net::UdpOptions` (new public field `udp`), carried to the host on `Action::UdpConnect` (before, it always carried `UdpOptions::default()`). Pass `UdpOptions::new()` for the system defaults (#4664).
 - `Config::tracks_hold_max_media` and `tracks_hold_max_wall` (two `Option<Duration>`, either `None` disabling the hold) are one `Config::tracks_hold: TracksHold` (and `bounds::SessionTimings::tracks_hold`): `TracksHold::Off` announces each stream as it resolves, `TracksHold::Bounded { max_media, max_wall }` holds with both bounds required.

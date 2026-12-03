@@ -15,7 +15,7 @@ pub mod still_image;
 pub mod values;
 
 pub use collect::{
-    amf0_limits, isobmff_limits, pending_limits, pending_limits_with_samples, rtmp_chunk_limits,
-    rtmp_client_config, rtmp_server_config,
+    amf0_limits, flv_demux_limits, isobmff_limits, pending_limits, pending_limits_with_samples,
+    rtmp_chunk_limits, rtmp_client_config, rtmp_server_config,
 };
 pub use dash::{capture, loopback, synth, world};
