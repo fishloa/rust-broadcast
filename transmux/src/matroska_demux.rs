@@ -320,6 +320,19 @@ enum OwnedStep {
     Ignored,
 }
 
+/// What one held frame costs beyond its payload: its `Bytes` handle and the
+/// Block record that carries it, so a hold bound counts the memory the held
+/// Blocks occupy and not only the bytes they carry.
+const HELD_FRAME_OVERHEAD: usize =
+    core::mem::size_of::<HeldBlock>() + MIN_FRAMES_CAPACITY * core::mem::size_of::<Bytes>();
+
+/// The capacity a `Vec` of handles allocates for its first frame.
+const MIN_FRAMES_CAPACITY: usize = 4;
+
+fn held_cost(data: &Bytes) -> usize {
+    data.len().saturating_add(HELD_FRAME_OVERHEAD)
+}
+
 /// One Block of one track, held until its per-frame timeline can be laid out.
 #[derive(Debug)]
 struct HeldBlock {
@@ -437,7 +450,7 @@ impl TrackState {
                 "matroska: a block frame arrived with no block open",
             ));
         };
-        self.held_bytes = self.held_bytes.saturating_add(data.len());
+        self.held_bytes = self.held_bytes.saturating_add(held_cost(&data));
         self.total_frames = self.total_frames.saturating_add(1);
         held.frames.push(data);
         self.drain(true, out)
@@ -490,7 +503,7 @@ impl TrackState {
         let keyframe = block.keyframe;
         let discard = self.sample_rate;
         for (index, data) in block.frames.into_iter().enumerate() {
-            self.held_bytes = self.held_bytes.saturating_sub(data.len());
+            self.held_bytes = self.held_bytes.saturating_sub(held_cost(&data));
             if data.is_empty() {
                 out.push_back(DemuxEvent::damage(
                     Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, "Block")
