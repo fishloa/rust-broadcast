@@ -145,6 +145,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
+use broadcast_core::damage::Damage;
 use broadcast_core::stage::Instant;
 
 use crate::ids::SegmentSeq;
@@ -329,6 +330,12 @@ pub struct RetentionDriver<S> {
     /// "this driver has decided its fate", fabricating `Evicted` for a
     /// segment that is, in fact, still `Hot`.
     drained_up_to: Option<SegmentSeq>,
+    /// Segments the pin lost before this driver could offer them
+    /// (`Gap`/`Lagged`), over the driver's life.
+    lost_segments: u64,
+    /// The latest loss not yet taken, its ordinal the running count of lost
+    /// segments. One report stands for every loss since the last take.
+    loss: Option<Damage>,
 }
 
 impl<S: SegmentSink> RetentionDriver<S> {
@@ -370,6 +377,8 @@ impl<S: SegmentSink> RetentionDriver<S> {
                     cold: VecDeque::new(),
                     terminated: false,
                     drained_up_to: None,
+                    lost_segments: 0,
+                    loss: None,
                 }))
             }
         }
@@ -420,7 +429,14 @@ impl<S: SegmentSink> RetentionDriver<S> {
                     });
                     self.in_flight = Some(entry);
                 }
-                Some(SegmentCursorItem::Gap { .. }) | Some(SegmentCursorItem::Lagged { .. }) => {
+                Some(
+                    item @ (SegmentCursorItem::Gap { skipped }
+                    | SegmentCursorItem::Lagged { skipped }),
+                ) => {
+                    self.lost_segments = self.lost_segments.saturating_add(skipped);
+                    self.loss = item
+                        .damage()
+                        .map(|damage| damage.with_ordinal(self.lost_segments));
                     // Nothing to hand off. These sequence numbers simply
                     // never enter `cold`. This loop continues immediately
                     // to the next `cursor.poll()` without returning, and the
@@ -439,6 +455,25 @@ impl<S: SegmentSink> RetentionDriver<S> {
                 None => return,
             }
         }
+    }
+
+    /// Segments the pin lost before this driver offered them to the sink
+    /// (evicted out from under it by [`ArchiveOverrun::Gap`], or skipped as
+    /// `Lagged`), over the driver's life.
+    pub fn lost_segment_count(&self) -> u64 {
+        self.lost_segments
+    }
+
+    /// The report of segments lost since the last call, its ordinal the
+    /// running [`Self::lost_segment_count`]; `None` when nothing was lost.
+    pub fn take_damage(&mut self) -> Option<Damage> {
+        self.loss.take()
+    }
+
+    /// Whether the pin's [`ArchiveOverrun::Terminate`] has fired, so this
+    /// driver no longer protects anything.
+    pub fn is_terminated(&self) -> bool {
+        self.terminated
     }
 
     /// Segments currently awaiting hand-off: always `0` or `1`, by
@@ -835,6 +870,10 @@ mod tests {
 
         // seq 1 was gapped, never offered; seq 2 and 3 made it to cold.
         assert_eq!(driver.sink.taken, seqs(&[2, 3]));
+        assert_eq!(driver.lost_segment_count(), 1, "the loss is counted");
+        let report = driver.take_damage().expect("the loss is reported");
+        assert_eq!(report.location().ordinal(), Some(1));
+        assert!(driver.take_damage().is_none(), "taken once");
         assert_eq!(
             driver.locate(SegmentSeq::new(1), Instant::from_nanos(0)),
             SegmentLocation::Evicted,
@@ -997,6 +1036,7 @@ mod tests {
         writer.publish_segment(segment_entry(2)).unwrap(); // evicts seq 1's pin -> Terminate fires
         driver.drive(Instant::from_nanos(0));
         assert!(driver.terminated, "Terminate must have fired");
+        assert!(driver.is_terminated(), "and the driver says so");
 
         // Query a sequence number that has *not yet been produced*
         // (`Trunk::last_closed_segment()` is still 2) — the fallback branch

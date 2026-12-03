@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MkvMuxStage` refuses a sample whose time does not fit the Matroska 64-bit timestamp (a timescale of 1 and about 9.2e15 ticks, a thousand times that in milliseconds) with the new `Error::SampleTimeOutOfRange { track }`; it wrote the wrapped value (R13-7, #4729).
+- `StreamingPsDemux` states a video sample duration that does not fit 32 bits (a decode-time gap of 2^32 ticks or more, 13.25 hours at 90 kHz) as the largest value the field holds and reports it as `DamageKind::LimitReached`, as the TS demuxer does; it wrapped into a short duration with no report (R13-6, #4729).
+- `TsMuxStage` keeps each track on the PID and `stream_id` it was first given for the track's whole life, and never hands a removed track's PID to another stream. It numbered them by position, so removing a track moved every later track onto the removed track's PID and `stream_id`, continuing that PID's continuity counter and leaving receivers to feed its data to the wrong decoder (R13-1, #4729).
+- `TsMuxStage` writes the changed PAT/PMT where a track announcement, update or removal falls in the output, ahead of the first packet of an announced track, whatever the repetition interval. It waited for the next repetition, and with `None` never wrote it (R13-2, #4729).
+- `TsMuxStage::take_damage` also reports a sample that decodes before the stream origin and is stamped at it (`DamageKind::TimelineRepaired`); it was clamped without a word (R13-12, #4729).
+
 - `Mp4Demux` applies `Limits::max_sample_bytes` to fragment samples: a sample over it is reported as `DamageKind::LimitReached` and skipped without being requested (seekable) or buffered (sequential), and the samples after it are delivered; `Mode::Strict` refuses it with `LimitExceeded`. A sequential stream used to end with `LimitExceeded("mp4 sequential buffer")` (R9-7, #4708).
 - `MatroskaDemux` hold bounds (`max_held_bytes`, `max_unspaced_hold_bytes`) charge each held frame its record and handle as well as its payload: 200 000 one-byte Blocks with no spacing held 47 MB against a 64 KiB bound and now hold under 1 MB (#4708).
 - `StreamingFlvDemux::new` (best effort) repairs a tag timestamp that does not advance, or advances further than a span can state, with a `DamageKind::TimelineRepaired` report and the track's last span, instead of ending the stream with `FlvError::TimestampBackwards`; `StreamingFlvDemux::strict` keeps the error (#4708).

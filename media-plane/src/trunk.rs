@@ -2771,6 +2771,10 @@ impl SegmentWriter {
     /// non-blocking alternative for a caller that cannot afford to wait at
     /// all.
     ///
+    /// An [`ArchiveOverrun::Terminate`] pin is terminated only once the
+    /// eviction is committed: while a `StallIngest` pin holds the call parked
+    /// it can still read the entry.
+    ///
     /// Does **not** touch the live-part log — see
     /// [The live-part log](self#the-live-part-log-parts-before-their-segment-closes)
     /// for why a segment closing deliberately leaves that segment's parts
@@ -2803,26 +2807,27 @@ impl SegmentWriter {
                 break;
             }
             let oldest = state.segments.base;
-            let mut must_wait = false;
-            for pin in state.segments.pins.values_mut() {
-                if pin.terminated || pin.consumed > oldest {
-                    // Either already given up on (Terminate already fired),
-                    // or this pin has already consumed the entry about to be
-                    // evicted — not at risk.
-                    continue;
-                }
-                match pin.policy {
-                    // Nothing to do here: eviction proceeds, and the owning
-                    // cursor's own `poll` reports the loss as `Gap` the same
-                    // way a non-pinning cursor's `poll` reports it as
-                    // ordinary `Lagged` — both read `base` vs. their own
-                    // progress, after the fact.
-                    ArchiveOverrun::Gap => {}
-                    ArchiveOverrun::Terminate => pin.terminated = true,
-                    ArchiveOverrun::StallIngest => must_wait = true,
-                }
-            }
+            // Dry run: would eviction be blocked? No pin is mutated yet, so a
+            // `Terminate` pin is not terminated for an eviction that a
+            // `StallIngest` pin is still holding off.
+            let must_wait = state.segments.pins.values().any(|pin| {
+                !pin.terminated
+                    && pin.consumed <= oldest
+                    && pin.policy == ArchiveOverrun::StallIngest
+            });
             if !must_wait {
+                // Eviction proceeds: `Terminate`'s side effect is applied for
+                // real (`Gap` needs no action: the owning cursor's own `poll`
+                // reports the loss after the fact, as it does for a
+                // non-pinning cursor's ordinary `Lagged`).
+                for pin in state.segments.pins.values_mut() {
+                    if !pin.terminated
+                        && pin.consumed <= oldest
+                        && pin.policy == ArchiveOverrun::Terminate
+                    {
+                        pin.terminated = true;
+                    }
+                }
                 break;
             }
             if Instant::now() >= deadline {
@@ -2832,11 +2837,16 @@ impl SegmentWriter {
                 // rather than silently falling through to an ordinary
                 // eviction, which would report this as unremarkable `Gap`
                 // loss and hide that a pinned consumer's stronger guarantee
-                // was just broken. See `STALL_INGEST_MAX_WAIT`'s doc.
+                // was just broken. The eviction now proceeds, so the
+                // `Terminate` pins at risk end with it. See
+                // `STALL_INGEST_MAX_WAIT`'s doc.
                 for pin in state.segments.pins.values_mut() {
                     if !pin.terminated
                         && pin.consumed <= oldest
-                        && pin.policy == ArchiveOverrun::StallIngest
+                        && matches!(
+                            pin.policy,
+                            ArchiveOverrun::StallIngest | ArchiveOverrun::Terminate
+                        )
                     {
                         pin.terminated = true;
                     }
@@ -7690,6 +7700,40 @@ mod tests {
             matches!(it, Some(SegmentCursorItem::Segment(_))),
             "got {it:?}"
         );
+    }
+
+    /// The blocking publish applies `Terminate`'s side effect only once the
+    /// eviction is committed, as the non-blocking one does: while a
+    /// `StallIngest` pin holds the publisher parked, a `Terminate` pin on the
+    /// same oldest entry can still read it.
+    #[test]
+    fn publish_segment_does_not_terminate_a_pin_while_a_stall_pin_holds_the_eviction() {
+        let trunk = Trunk::new(
+            TrunkConfig::for_test()
+                .with_timed_capacity(nz(10))
+                .with_sparse_capacity(nz(10))
+                .with_segment_capacity(nz(1))
+                .with_event_capacity(nz(8))
+                .with_part_capacity(nz(8)),
+        );
+        let writer = Arc::new(trunk.segment_writer().unwrap());
+        let mut stall = trunk.pin_segments(ArchiveOverrun::StallIngest);
+        let mut term = trunk.pin_segments(ArchiveOverrun::Terminate);
+        writer.publish_segment(segment_entry(1, 1)).unwrap();
+
+        let blocked_writer = Arc::clone(&writer);
+        let handle = thread::spawn(move || {
+            blocked_writer.publish_segment(segment_entry(2, 2)).unwrap();
+        });
+        wait_until_stalled(&trunk, 1);
+
+        let read = term.poll();
+        assert!(
+            matches!(read, Some(SegmentCursorItem::Segment(_))),
+            "the Terminate pin was terminated for an eviction still on hold: {read:?}"
+        );
+        assert!(matches!(stall.poll(), Some(SegmentCursorItem::Segment(_))));
+        handle.join().unwrap();
     }
 
     /// `SegmentWriter::expire_stalled_pins` lets a caller with its own

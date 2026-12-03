@@ -364,7 +364,9 @@ impl AudioFollower {
             tracing::warn!(error = %e, "audio follower flush failed");
         }
         self.publish_ready(leaders);
-        if let Some(last) = leaders.keys().next_back().copied() {
+        if self.origin.is_some()
+            && let Some(last) = leaders.keys().next_back().copied()
+        {
             self.fill_gaps(last.saturating_add(1), leaders);
         }
         self.drain();
@@ -494,6 +496,33 @@ mod follower_tests {
 
     fn trunk() -> Arc<Trunk> {
         Trunk::new(trunk_config())
+    }
+
+    /// A follower no leader boundary ever anchored has no timeline to pad: at
+    /// the end of the stream it publishes nothing, rather than one empty
+    /// segment for every segment number the leader has reached (a rendition
+    /// that joins at the end of a long stream asked for the whole history).
+    #[test]
+    fn an_unanchored_follower_does_not_pad_the_leaders_whole_history() {
+        const LEADER_SEQ: u32 = 100_000;
+        let trunk = trunk();
+        let spec = track_spec(TrackId::new(2));
+        let mut follower = AudioFollower::try_new(
+            &spec,
+            &trunk,
+            Duration::from_secs(4),
+            Duration::from_millis(500),
+            test_limits(),
+        )
+        .expect("follower");
+        let mut leaders = LeaderDurations::new();
+        leaders.insert(LEADER_SEQ, Duration::from_secs(4));
+        follower.finish(&leaders);
+        assert_eq!(
+            follower.writer.next_sequence_number().value(),
+            1,
+            "no segment was published for an unanchored follower"
+        );
     }
 
     /// The init segment is handed out once, for the host to serve, and a
