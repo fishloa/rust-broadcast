@@ -104,6 +104,12 @@ fn drive(data: &[u8]) -> Option<Run> {
             Step::Done => {
                 let index = reader.fragment_index().clone();
                 let plan = reader.plan()?.to_owned_plan(&isobmff_limits::base()).ok()?;
+                for fragment in &mut fragments {
+                    fragment.samples.retain(|sample| {
+                        plan.track(sample.track)
+                            .is_none_or(|track| sample.index >= track.tables.sample_count)
+                    });
+                }
                 return Some(Run {
                     tracks,
                     samples,
@@ -233,6 +239,7 @@ fn typed_plan(run: &Run) -> OwnedPlan {
         if let Some(first) = track.entries.first() {
             track.setup.entry = first.clone();
         }
+        track.setup.further_entries = track.entries.iter().skip(1).cloned().collect();
     }
     let mut plan = OwnedPlan::new(tracks);
     plan.set_shell(run.plan.shell().cloned());
@@ -376,6 +383,18 @@ fn write_fragments(
                 judged(
                     writer.set_base_decode_time(sample.track, sample.decode_time),
                     "the base decode time of a fragment track",
+                )?;
+            }
+        }
+        for track in &fragment.layout.tracks {
+            if let Some(base) = track.base_decode_time
+                && !based.contains(&track.track_id)
+                && run.tracks.iter().any(|info| info.track_id == track.track_id)
+            {
+                based.push(track.track_id);
+                judged(
+                    writer.set_base_decode_time(track.track_id, base),
+                    "the base decode time of a traf with no sample",
                 )?;
             }
         }

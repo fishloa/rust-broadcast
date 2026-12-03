@@ -411,6 +411,12 @@ fn drive(bytes: &[u8]) -> Run {
         .expect("a progressive or fragmented movie has a plan")
         .to_owned_plan(&test_harness::isobmff_limits())
         .expect("owned plan");
+    for fragment in &mut fragments {
+        fragment.samples.retain(|sample| {
+            plan.track(sample.track)
+                .is_none_or(|track| sample.index >= track.tables.sample_count)
+        });
+    }
     Run {
         tracks,
         samples,
@@ -581,6 +587,7 @@ fn typed_plan(run: &Run) -> OwnedPlan {
         if let Some(first) = track.entries.first() {
             track.setup.entry = first.clone();
         }
+        track.setup.further_entries = track.entries.iter().skip(1).cloned().collect();
     }
     let mut plan = OwnedPlan::new(tracks);
     plan.set_shell(run.plan.shell().cloned());
@@ -622,12 +629,38 @@ fn source_init_segment(bytes: &[u8]) -> &[u8] {
     &bytes[..moov.start + moov.size]
 }
 
+/// The init segment, the segment index when the source had one (placed ahead of
+/// the fragments, so the writer is run twice: the first run only measures the
+/// index), then the fragments and the trailer.
 fn rebuild_fragmented(bytes: &[u8], run: &Run) -> Vec<u8> {
     let mut writer = fragmented_writer(bytes, run);
-    let mut out = writer.init().expect("init segment");
-    writer.set_position(u64::try_from(out.len()).expect("init length"));
-    write_fragments(bytes, run, &mut writer, &mut out);
-    out
+    let init = writer.init().expect("init segment");
+    let init_len = u64::try_from(init.len()).expect("init length");
+    writer.set_position(init_len);
+    let mut measured = Vec::new();
+    write_fragments(bytes, run, &mut writer, &mut measured);
+    let Some(index_len) = writer
+        .segment_index()
+        .expect("segment index")
+        .map(|index| u64::try_from(index.len()).expect("index length"))
+    else {
+        return [init, measured].concat();
+    };
+    let mut writer = fragmented_writer(bytes, run);
+    writer.init().expect("init segment");
+    writer.set_position(init_len + index_len);
+    let mut fragments = Vec::new();
+    write_fragments(bytes, run, &mut writer, &mut fragments);
+    let index = writer
+        .segment_index()
+        .expect("segment index")
+        .expect("the same writer states the index again");
+    assert_eq!(
+        index.len() as u64,
+        index_len,
+        "the index size is position independent"
+    );
+    [init, index, fragments].concat()
 }
 
 /// A hybrid file: the progressive part through the progressive writer, then
@@ -660,6 +693,20 @@ fn write_fragments(
                 writer
                     .set_base_decode_time(sample.track, sample.decode_time)
                     .expect("base decode time");
+            }
+        }
+        for track in &fragment.layout.tracks {
+            if let Some(base) = track.base_decode_time
+                && !based.contains(&track.track_id)
+                && run
+                    .tracks
+                    .iter()
+                    .any(|info| info.track_id == track.track_id)
+            {
+                based.push(track.track_id);
+                writer
+                    .set_base_decode_time(track.track_id, base)
+                    .expect("base decode time of a traf with no sample");
             }
         }
         for sample in samples {
@@ -1518,10 +1565,12 @@ fn sweep_one(bytes: &[u8]) -> Sweep {
         }
         let init_only = run.fragments.is_empty() && run.samples.is_empty();
         let (written, source) = if init_only {
-            (
-                rebuild_init_segment(bytes, &run),
-                source_init_segment(bytes).to_vec(),
-            )
+            let written = rebuild_init_segment(bytes, &run);
+            let kept = written
+                .len()
+                .max(source_init_segment(bytes).len())
+                .min(bytes.len());
+            (written, bytes[..kept].to_vec())
         } else {
             (rebuild(bytes, &run), bytes.to_vec())
         };
@@ -1564,48 +1613,24 @@ fn sweep_one(bytes: &[u8]) -> Sweep {
 /// the class must stay exact, so a change of behaviour is seen.
 const NOT_IDENTICAL: &[(&str, &str)] = &[
     ("public:dash/ondemand-gpac-pto-quirk/a_dashinit.mp4", "sidx"),
-    ("public:dash/ondemand-gpac-pto-quirk/v_dashinit.mp4", "sidx"),
     ("public:dash/ondemand-sidx/a_dashinit.mp4", "sidx"),
-    ("public:dash/ondemand-sidx/v_dashinit.mp4", "sidx"),
     ("public:mp4/boxes/ssix-sidx.mp4", "sidx"),
-    ("public:mp4/cenc-layouts/clear-ffmpeg-base-moof.mp4", "mfra"),
-    ("public:mp4/cenc-layouts/clear-ffmpeg-default.mp4", "mfra"),
-    ("public:mp4/cenc-layouts/clear-ffmpeg-omit.mp4", "mfra"),
-    ("public:mp4/cenc-layouts/clear.mp4", "mfra"),
     (
         "public:mp4/cmaf-av-subtitle/av-aac-subtitle-frag.mp4",
         "mfra",
     ),
-    ("public:mp4/cmaf-av-subtitle/av-frag.mp4", "mfra"),
-    ("public:mp4/cmaf-av-subtitle/av-subtitle-frag.mp4", "mfra"),
-    ("public:mp4/cmaf-brands/cmf2-video-init.mp4", "moov"),
-    ("public:mp4/cmaf-brands/cmfc-video-init.mp4", "moov"),
     ("public:mp4/cmaf-tools/ffmpeg-cmaf-file/avc-aac.mp4", "mfra"),
     (
         "public:mp4/cmaf-tools/ffmpeg-cmaf-file/hevc-ac3.mp4",
         "mfra",
     ),
-    (
-        "public:mp4/cmaf-tools/gpac-avc-aac/avc-aac_dash_track1_init.mp4",
-        "moov",
-    ),
-    (
-        "public:mp4/cmaf-tools/gpac-hevc-ac3/hevc-ac3_dash_track1_init.mp4",
-        "moov",
-    ),
     ("public:mp4/frag/mpegh-stereo.frag.mp4", "sidx"),
-    ("public:mp4/h264-aac-frag.mp4", "mfra"),
-    ("public:mp4/h264-cbcs.mp4", "mfra"),
-    ("public:mp4/h264-cenc.mp4", "mfra"),
-    ("public:mp4/hevc-frag.mp4", "mfra"),
-    ("public:mp4/llcmaf/ll-chunked.mp4", "mfra"),
-    ("public:mp4/mpeg4/frag-mp4v-fragmented.mp4", "sidx"),
     ("public:mp4/smooth/ffmpeg-ismv-lookahead.mp4", "mfra"),
     ("public:mp4/uuid-boxes/moov-uuid.mp4", "mfra"),
     ("public:mp4/uuid-boxes/segment-uuid.mp4", "mfra"),
     (
         "conformance:file_features/published/green/video_2500000bps_0.mp4",
-        "refused: flush: LayoutMismatch { field: \"sample_count\", track: 1, sample: 50, expected: 50, actual: 26 }",
+        "sidx",
     ),
     (
         "conformance:file_features/published/isobmff/02_dref_edts_img.mp4",
@@ -1621,19 +1646,15 @@ const NOT_IDENTICAL: &[(&str, &str)] = &[
     ),
     (
         "conformance:file_features/published/isobmff/FX-VY-9436R.3_qhd-variant.mp4",
-        "sidx",
+        "mfra",
     ),
     (
         "conformance:file_features/published/isobmff/FX-VY-9436R.3_qhd.mp4",
-        "refused: flush: LayoutMismatch { field: \"sample_count\", track: 1, sample: 123, expected: 123, actual: 122 }",
+        "sidx",
     ),
     (
         "conformance:file_features/published/isobmff/a6_tone_multifile.mp4",
         "refused: range end index 850 out of range for slice of length 844",
-    ),
-    (
-        "conformance:file_features/published/isobmff/a7-tone-oddities.mp4",
-        "mdat",
     ),
     (
         "conformance:file_features/published/isobmff/sg-tl-st.mp4",
@@ -1644,40 +1665,20 @@ const NOT_IDENTICAL: &[(&str, &str)] = &[
         "refused: finish: PlanIncomplete { track: 2, missing: 1 }",
     ),
     (
-        "conformance:file_features/published/nalu/hevc/hev1_clg1_header.mp4",
-        "moov",
-    ),
-    (
         "conformance:file_features/published/nalu/hevc/hvc2_extractors.mp4",
         "moov",
     ),
     (
-        "conformance:file_features/under_consideration/cenc/video_cbcs_const_iv_roll_frag1s.mp4",
-        "sidx",
-    ),
-    (
-        "conformance:file_features/under_consideration/cenc/video_cenc_roll_frag1s.mp4",
-        "sidx",
-    ),
-    (
         "conformance:file_features/under_consideration/compressed_boxes/comp_moof_nobrand.mp4",
-        "end",
+        "sidx",
     ),
     (
         "conformance:file_features/under_consideration/compressed_boxes/comp_moof_otyp.mp4",
-        "end",
-    ),
-    (
-        "conformance:file_features/under_consideration/compressed_boxes/comp_moof_sidx_otyp.mp4",
-        "end",
-    ),
-    (
-        "conformance:file_features/under_consideration/compressed_boxes/comp_moof_sidx_ssix_otyp.mp4",
-        "end",
+        "sidx",
     ),
     (
         "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_dcfi_1920x1080_qp37.mp4",
-        "moov",
+        "moof",
     ),
     (
         "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_inband_ps_1280x720_qp37.mp4",
@@ -1694,22 +1695,6 @@ const NOT_IDENTICAL: &[(&str, &str)] = &[
     (
         "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_pase_used_1920x1080_and_1280x720_qp37.mp4",
         "moof",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/vvc_basic_track.mp4",
-        "moov",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/vvc_mixed_nal_subpicture_tracks.mp4",
-        "moov",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/vvc_subpicture_tracks.mp4",
-        "moov",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/vvc_subpicture_tracks_spor_ordered.mp4",
-        "moov",
     ),
     (
         "conformance:file_features/under_consideration/vvc/vvc_substitute_subpicture_single_sample_track.mp4",
@@ -1741,6 +1726,7 @@ fn sweep_class(outcome: &Sweep) -> Option<String> {
 fn every_movie_fixture_rewrites_identically_or_is_a_listed_class() {
     let mut identical = 0usize;
     let mut listed = 0usize;
+    let mut problems: Vec<String> = Vec::new();
     for (name, path) in sweep_files() {
         let bytes = std::fs::read(&path).expect("read");
         let outcome = sweep_one(&bytes);
@@ -1752,20 +1738,26 @@ fn every_movie_fixture_rewrites_identically_or_is_a_listed_class() {
                 }
             }
             (None, Some(_)) => {
-                panic!("{name}: now rewrites identically, so it leaves NOT_IDENTICAL")
+                problems.push(format!(
+                    "{name}: now rewrites identically, so it leaves NOT_IDENTICAL"
+                ));
             }
             (Some(class), None) => {
-                panic!("{name}: rewrite differs ({outcome:?}) and is not listed (class {class})")
+                problems.push(format!(
+                    "{name}: rewrite differs ({outcome:?}) and is not listed (class {class})"
+                ));
             }
             (Some(class), Some((_, expected))) => {
-                assert_eq!(
-                    class, *expected,
-                    "{name}: the class of difference changed ({outcome:?})"
-                );
+                if class != *expected {
+                    problems.push(format!(
+                        "{name}: the class of difference changed to {class} ({outcome:?})"
+                    ));
+                }
                 listed += 1;
             }
         }
     }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
     assert!(
         identical > MIN_SWEEP_IDENTICAL,
         "{identical} files rewrote identically"
@@ -2039,4 +2031,337 @@ fn a_moof_with_two_track_fragments_for_one_track_rewrites_byte_for_byte() {
     if let Some(difference) = rewrite_difference("two traf", &split) {
         panic!("{difference}");
     }
+}
+
+fn assert_rewrite_keeps_every_sample(name: &str) {
+    assert_bytes_rewrite_keeps_every_sample(name, &fuzz_regression(name));
+}
+
+fn assert_bytes_rewrite_keeps_every_sample(name: &str, source: &[u8]) {
+    let source = source.to_vec();
+    let run = drive(&source);
+    assert!(!run.samples.is_empty(), "{name}: the input has samples");
+    let written = rebuild(&source, &run);
+    let read_back = drive(&written);
+    assert_eq!(
+        sample_map(&written, &read_back),
+        sample_map(&source, &run),
+        "{name}: the rewrite describes different samples"
+    );
+}
+
+/// `isobmff_whole_file` input: a `moof` ahead of a shared `mdat` queues behind
+/// the one before it, and the reader finished both when the next `moof`
+/// arrived, so the first's samples were consumed from the track cursor and never
+/// delivered (the rewrite then renumbered every later sample).
+#[test]
+fn every_moof_queued_ahead_of_a_shared_mdat_delivers_its_samples() {
+    let source = fuzz_regression("regress-4704-moofs-queued-ahead-of-a-shared-mdat");
+    let run = drive(&source);
+    let indices: Vec<u32> = run.samples.iter().map(|sample| sample.index).collect();
+    let expected: Vec<u32> = (0..u32::try_from(indices.len()).expect("count")).collect();
+    assert_eq!(indices, expected, "no sample index is skipped");
+    assert_rewrite_keeps_every_sample("regress-4704-moofs-queued-ahead-of-a-shared-mdat");
+}
+
+/// `isobmff_whole_file` input: the first `traf` states a base and holds no
+/// run, so the second, with no base of its own, starts where the data of the
+/// first ends, which is that base. The writer put it at the rewritten payload
+/// instead, and the rewrite did not read back.
+#[test]
+fn an_implicit_base_after_an_empty_traf_follows_that_traf_base() {
+    assert_rewrite_keeps_every_sample("regress-4704-implicit-base-after-an-empty-traf");
+}
+
+/// A `tfhd` whose recorded base lies further before its `moof` than the
+/// rewritten `moof` lies from the start of the file: the absolute base would be
+/// negative, so the rewrite states the base as 0 and the run's `data_offset`
+/// carries the whole distance.
+#[test]
+fn an_explicit_base_before_the_start_of_the_rewrite_is_stated_from_the_start_of_the_file() {
+    let name = "regress-4704-explicit-base-before-the-rewritten-moof";
+    let source = fuzz_regression(name);
+    let mut run = drive(&source);
+    let mut moved = 0usize;
+    for fragment in &mut run.fragments {
+        for track in &mut fragment.layout.tracks {
+            if let Some(base) = &mut track.tfhd.base_data_offset {
+                *base -= 1_000_000;
+                moved += 1;
+            }
+        }
+    }
+    assert!(moved > 0, "the input states an explicit base");
+    let written = rebuild(&source, &run);
+    let read_back = drive(&written);
+    assert_eq!(
+        sample_map(&written, &read_back),
+        sample_map(&source, &run),
+        "the rewrite describes different samples"
+    );
+}
+
+/// `isobmff_whole_file` input: two `traf` for one track in one `moof`, the
+/// second stating its own `sample_description_index`. Every sample was given the
+/// first `traf`'s description, so the rewrite's recorded layout disagreed with
+/// the samples it was handed.
+#[test]
+fn the_samples_of_a_second_traf_carry_its_own_description_index() {
+    let name = "regress-4704-description-index-of-a-second-traf";
+    let source = fuzz_regression(name);
+    let run = drive(&source);
+    let fragment = run.fragments.first().expect("a fragment");
+    assert!(
+        fragment.layout.tracks.len() > 1,
+        "the fragment has two track fragments"
+    );
+    let described: Vec<u32> = fragment
+        .layout
+        .tracks
+        .iter()
+        .filter_map(|track| track.tfhd.sample_description_index)
+        .collect();
+    assert!(
+        fragment
+            .samples
+            .iter()
+            .any(|sample| described.contains(&sample.description_index)),
+        "a sample carries the description its traf states"
+    );
+    assert_rewrite_keeps_every_sample(name);
+}
+
+const FRAGMENT_TRACK: u32 = 1;
+const FRAGMENT_SAMPLE_BYTES: u32 = 4;
+const FRAGMENT_SAMPLE_DURATION: u32 = 5120;
+const DEFAULT_BASE_IS_MOOF: u32 = 0x02_0000;
+const TRUN_DATA_OFFSET_DURATION_SIZE: u32 = 0x301;
+const TFDT_VERSION_1: u32 = 0x0100_0000;
+const FAR_FUTURE_TFDT: u64 = (1 << 46) * 1000;
+const INIT_SEGMENT_LEN: usize = 774;
+
+/// One `moof` with one `traf` holding one `trun` of one sample.
+fn single_sample_moof(sequence: u32, tfdt: Option<u64>, data_offset: i32) -> Vec<u8> {
+    let mfhd = plain_box(
+        b"mfhd",
+        &[0u32.to_be_bytes(), sequence.to_be_bytes()].concat(),
+    );
+    let tfhd = plain_box(
+        b"tfhd",
+        &[
+            DEFAULT_BASE_IS_MOOF.to_be_bytes(),
+            FRAGMENT_TRACK.to_be_bytes(),
+        ]
+        .concat(),
+    );
+    let tfdt = tfdt.map(|time| {
+        plain_box(
+            b"tfdt",
+            &[
+                TFDT_VERSION_1.to_be_bytes().to_vec(),
+                time.to_be_bytes().to_vec(),
+            ]
+            .concat(),
+        )
+    });
+    let trun = plain_box(
+        b"trun",
+        &[
+            TRUN_DATA_OFFSET_DURATION_SIZE.to_be_bytes(),
+            1u32.to_be_bytes(),
+            data_offset.to_be_bytes(),
+            FRAGMENT_SAMPLE_DURATION.to_be_bytes(),
+            FRAGMENT_SAMPLE_BYTES.to_be_bytes(),
+        ]
+        .concat(),
+    );
+    let traf = plain_box(b"traf", &[tfhd, tfdt.unwrap_or_default(), trun].concat());
+    plain_box(b"moof", &[mfhd, traf].concat())
+}
+
+/// An init segment, three `moof` ahead of one shared `mdat` (the second states
+/// a `tfdt` far in the future, the third none), then a fourth `moof` with its
+/// own `mdat`.
+fn moofs_ahead_of_a_shared_mdat() -> Vec<u8> {
+    let init = fuzz_regression("regress-4704-moofs-queued-ahead-of-a-shared-mdat");
+    let mut out = init[..INIT_SEGMENT_LEN].to_vec();
+    let times = [Some(0), Some(FAR_FUTURE_TFDT), None];
+    let lengths: Vec<usize> = times
+        .iter()
+        .map(|time| single_sample_moof(0, *time, 0).len())
+        .collect();
+    let payload = INIT_SEGMENT_LEN + lengths.iter().sum::<usize>() + 8;
+    let mut at = INIT_SEGMENT_LEN;
+    for (index, time) in times.iter().enumerate() {
+        let offset = payload + index * FRAGMENT_SAMPLE_BYTES as usize - at;
+        let sequence = u32::try_from(index + 1).expect("sequence");
+        out.extend(single_sample_moof(
+            sequence,
+            *time,
+            i32::try_from(offset).expect("offset"),
+        ));
+        at += lengths[index];
+    }
+    out.extend(plain_box(b"mdat", &[0xA5; 12]));
+    let last = single_sample_moof(4, None, 0).len();
+    out.extend(single_sample_moof(
+        4,
+        None,
+        i32::try_from(last + 8).expect("offset"),
+    ));
+    out.extend(plain_box(b"mdat", &[0xA5; 4]));
+    out
+}
+
+/// `isobmff_whole_file` finding: a fragment without a `tfdt` after one with a
+/// far-future `tfdt` read as 70368744177664000 in the source and as 10240 in
+/// the rewrite, because the `moof` that stated the far-future time was never
+/// delivered while the track's clock had moved to it.
+#[test]
+fn a_far_future_tfdt_in_a_queued_moof_is_delivered_and_rewritten() {
+    let source = moofs_ahead_of_a_shared_mdat();
+    let run = drive(&source);
+    let times: Vec<u64> = run
+        .samples
+        .iter()
+        .map(|sample| sample.decode_time)
+        .collect();
+    let step = u64::from(FRAGMENT_SAMPLE_DURATION);
+    assert_eq!(
+        times,
+        vec![
+            0,
+            FAR_FUTURE_TFDT,
+            FAR_FUTURE_TFDT + step,
+            FAR_FUTURE_TFDT + 2 * step
+        ]
+    );
+    assert_bytes_rewrite_keeps_every_sample("far-future-tfdt", &source);
+}
+
+/// Every moof ahead of a shared `mdat` is finished when a second `mdat` fills
+/// the per-fragment range allowance; each fragment's samples are still
+/// delivered, in order.
+#[test]
+fn fragments_finished_together_by_the_mdat_range_allowance_all_deliver() {
+    let mut source = moofs_ahead_of_a_shared_mdat();
+    let cut =
+        source.len() - single_sample_moof(4, None, 0).len() - (8 + FRAGMENT_SAMPLE_BYTES as usize);
+    source.truncate(cut);
+    source.extend(plain_box(b"mdat", &[0xA5; 4]));
+    let length = u64::try_from(source.len()).expect("length");
+    let mut reader = Reader::new(
+        ReaderConfig::new(isobmff::Limits {
+            max_carried_box_bytes: length,
+            max_mdat_ranges_per_fragment: 1,
+            ..test_harness::isobmff_limits()
+        })
+        .with_total_len(Some(length))
+        .with_order(SampleOrder::File),
+    );
+    let mut indices = Vec::new();
+    loop {
+        match reader.step().expect("reader step") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(source.len());
+                reader
+                    .supply(range.offset(), &source[start..end])
+                    .expect("supply");
+            }
+            Step::Sample(sample) => indices.push(sample.index),
+            Step::Done => break,
+            _ => {}
+        }
+    }
+    assert_eq!(indices, vec![0, 1, 2]);
+}
+
+/// `isobmff_whole_file` input: a hybrid movie whose `moov` follows its
+/// fragments, so the reader delivers the `moov` table samples after the last
+/// fragment's step. They belong to no fragment, and the rewrite must not hand
+/// them to the last one.
+#[test]
+fn table_samples_read_after_the_last_fragment_belong_to_no_fragment() {
+    let name = "regress-4704-hybrid-table-samples-after-the-last-fragment";
+    let source = fuzz_regression(name);
+    let run = drive(&source);
+    assert!(is_hybrid(&run), "the input is a hybrid movie");
+    let delivered: usize = run.fragments.iter().map(|f| f.samples.len()).sum();
+    let table: u32 = run
+        .plan
+        .tracks()
+        .iter()
+        .map(|track| track.tables.sample_count)
+        .sum();
+    assert_eq!(delivered + table as usize, run.samples.len());
+    assert_rewrite_keeps_every_sample(name);
+}
+
+/// `isobmff_whole_file` input: a progressive movie whose first track holds no
+/// chunk, so the chunks the interleave merges belong to a track index that is
+/// not 0. The merge indexed its cursors by that index and ran past them.
+#[test]
+fn a_track_after_one_with_no_chunks_is_interleaved() {
+    assert_rewrite_keeps_every_sample("regress-4704-interleave-of-a-track-after-an-empty-one");
+}
+
+/// One `moof` whose only `traf` states a `tfdt` and holds no run.
+fn empty_traf_moof(sequence: u32, tfdt: u64) -> Vec<u8> {
+    let mfhd = plain_box(
+        b"mfhd",
+        &[0u32.to_be_bytes(), sequence.to_be_bytes()].concat(),
+    );
+    let tfhd = plain_box(
+        b"tfhd",
+        &[
+            DEFAULT_BASE_IS_MOOF.to_be_bytes(),
+            FRAGMENT_TRACK.to_be_bytes(),
+        ]
+        .concat(),
+    );
+    let tfdt = plain_box(
+        b"tfdt",
+        &[
+            TFDT_VERSION_1.to_be_bytes().to_vec(),
+            tfdt.to_be_bytes().to_vec(),
+        ]
+        .concat(),
+    );
+    let traf = plain_box(b"traf", &[tfhd, tfdt].concat());
+    plain_box(b"moof", &[mfhd, traf].concat())
+}
+
+/// `isobmff_whole_file` finding: a `traf` with no sample states a `tfdt`, and the
+/// next fragment, with none, continues from it. The rewrite wrote 0 for the empty
+/// `traf`, so the fragment after it moved back in time.
+#[test]
+fn the_tfdt_of_a_traf_with_no_sample_survives_the_rewrite() {
+    let init = fuzz_regression("regress-4704-moofs-queued-ahead-of-a-shared-mdat");
+    let mut source = init[..INIT_SEGMENT_LEN].to_vec();
+    let first = single_sample_moof(1, Some(0), 0).len();
+    source.extend(single_sample_moof(
+        1,
+        Some(0),
+        i32::try_from(first + 8).expect("offset"),
+    ));
+    source.extend(plain_box(b"mdat", &[0xA5; 4]));
+    source.extend(empty_traf_moof(2, FAR_FUTURE_TFDT));
+    let last = single_sample_moof(3, None, 0).len();
+    source.extend(single_sample_moof(
+        3,
+        None,
+        i32::try_from(last + 8).expect("offset"),
+    ));
+    source.extend(plain_box(b"mdat", &[0xA5; 4]));
+    let run = drive(&source);
+    let times: Vec<u64> = run
+        .samples
+        .iter()
+        .map(|sample| sample.decode_time)
+        .collect();
+    assert_eq!(times, vec![0, FAR_FUTURE_TFDT]);
+    assert_bytes_rewrite_keeps_every_sample("empty-traf-tfdt", &source);
 }

@@ -29,7 +29,7 @@ use crate::init_segment::{
     SampleEntryVariant, SampleSizeBox, SampleTableBox, StblChild,
 };
 use crate::limits::Limits;
-use crate::plan::{BoxPosition, MovieShell, OwnedPlan, PlannedTrack, SampleSizes};
+use crate::plan::{BoxPosition, MdatHeaderForm, MovieShell, OwnedPlan, PlannedTrack, SampleSizes};
 use crate::sample_table::build_stsc_with_descriptions;
 use crate::segments::{FileTypeBox, MDAT};
 use crate::timing::{EditListBox, EditListEntry};
@@ -434,7 +434,18 @@ impl ProgressiveWriter {
         }
 
         let payload_len = planned.payload_len;
-        let mdat = BoxHeader::for_payload(BoxType::from_bytes(MDAT), None, payload_len);
+        let mdat_form = plan
+            .shell()
+            .map_or(MdatHeaderForm::Compact, |shell| shell.mdat_header);
+        let mdat_form = match mdat_form {
+            MdatHeaderForm::ToEnd
+                if !layout.faststart || layout.fragments_follow || extras.after_mdat_len() > 0 =>
+            {
+                MdatHeaderForm::Compact
+            }
+            form => form,
+        };
+        let mdat = mdat_box_header(mdat_form, payload_len);
         let mut mdat_header = vec![0u8; mdat.header_size()];
         mdat.serialize_into(&mut mdat_header)?;
 
@@ -462,6 +473,7 @@ impl ProgressiveWriter {
                 payload_len,
                 layout.faststart,
                 layout.leading_mdats,
+                mdat_form,
             );
             if !use_co64 && needs_co64(payload_offset, &planned.tracks) {
                 use_co64 = true;
@@ -1084,6 +1096,9 @@ fn planned_chunks(track: &PlannedTrack) -> Result<Vec<(u64, u32, u32, u32)>> {
     Ok(pending)
 }
 
+/// One track's chunks in sample order and how many of them the merge has taken.
+type PendingChunks<K> = (Vec<(K, usize, usize, usize)>, usize);
+
 /// Order the per-track chunks into the `mdat` interleave.
 ///
 /// The cross-track order is by `key`; the per-track order is **sample order**,
@@ -1094,27 +1109,31 @@ fn planned_chunks(track: &PlannedTrack) -> Result<Vec<(u64, u32, u32, u32)>> {
 fn interleave_order<K: Ord + Copy>(
     pending: Vec<(K, usize, usize, usize)>,
 ) -> Vec<(K, usize, usize, usize)> {
-    let mut per_track: BTreeMap<usize, Vec<(K, usize, usize, usize)>> = BTreeMap::new();
+    let mut per_track: BTreeMap<usize, PendingChunks<K>> = BTreeMap::new();
     for entry in pending {
-        per_track.entry(entry.1).or_default().push(entry);
+        per_track.entry(entry.1).or_default().0.push(entry);
     }
-    let mut heads: Vec<usize> = vec![0; per_track.len()];
     let mut out = Vec::new();
     loop {
         let mut best: Option<(usize, K)> = None;
-        for (&track, chunks) in &per_track {
-            let Some(head) = chunks.get(heads[track]) else {
+        for (&track, (chunks, head)) in &per_track {
+            let Some(next) = chunks.get(*head) else {
                 continue;
             };
-            if best.is_none_or(|(_, key)| head.0 < key) {
-                best = Some((track, head.0));
+            if best.is_none_or(|(_, key)| next.0 < key) {
+                best = Some((track, next.0));
             }
         }
         let Some((track, _)) = best else {
             break;
         };
-        out.push(per_track[&track][heads[track]]);
-        heads[track] += 1;
+        let Some((chunks, head)) = per_track.get_mut(&track) else {
+            break;
+        };
+        if let Some(entry) = chunks.get(*head).copied() {
+            out.push(entry);
+        }
+        *head += 1;
     }
     out
 }
@@ -1129,6 +1148,7 @@ fn mdat_payload_offset(
     mdat_payload_len: u64,
     faststart: bool,
     leading_mdats: u64,
+    form: MdatHeaderForm,
 ) -> u64 {
     let mut before = ftyp_len
         .saturating_add(extras.after_ftyp_len())
@@ -1138,8 +1158,26 @@ fn mdat_payload_offset(
             .saturating_add(moov_len)
             .saturating_add(extras.after_moov_len());
     }
-    let header = BoxHeader::for_payload(BoxType::from_bytes(MDAT), None, mdat_payload_len);
+    let header = mdat_box_header(form, mdat_payload_len);
     before + header.header_size() as u64
+}
+
+/// The `mdat` header for a payload of `payload_len` bytes: in the form the
+/// source used where the box allows it, else the 32-bit `size`, widened to
+/// `largesize` when the box needs it (§4.2).
+fn mdat_box_header(form: MdatHeaderForm, payload_len: u64) -> BoxHeader {
+    match form {
+        MdatHeaderForm::Largesize => {
+            BoxHeader::for_payload_largesize(BoxType::from_bytes(MDAT), None, payload_len)
+        }
+        MdatHeaderForm::ToEnd
+            if BoxHeader::for_payload(BoxType::from_bytes(MDAT), None, payload_len).size
+                <= u64::from(u32::MAX) =>
+        {
+            BoxHeader::new(0, BoxType::from_bytes(MDAT), None)
+        }
+        _ => BoxHeader::for_payload(BoxType::from_bytes(MDAT), None, payload_len),
+    }
 }
 
 /// Whether any chunk's absolute offset needs the 64-bit `co64` (§8.7.5).
@@ -1535,6 +1573,16 @@ mod tests {
         );
     }
 
+    /// A track with no chunk leaves a gap in the track indices; the merge
+    /// serves the tracks that have some.
+    #[test]
+    fn interleave_order_serves_tracks_whose_indices_are_not_dense() {
+        let ordered = interleave_order(vec![(5i64, 3usize, 0usize, 1usize), (2, 3, 1, 1)]);
+        assert_eq!(ordered, vec![(5, 3, 0, 1), (2, 3, 1, 1)]);
+        let apart = interleave_order(vec![(7i64, 9usize, 0usize, 1usize), (1, 2, 0, 1)]);
+        assert_eq!(apart, vec![(1, 2, 0, 1), (7, 9, 0, 1)]);
+    }
+
     /// On equal chunk-start keys the lowest track index wins, so the `mdat`
     /// order (and every `stco` offset) is deterministic.
     #[test]
@@ -1553,16 +1601,23 @@ mod tests {
         let over = fits + 1;
         let none = TopLevelExtras::default();
         assert_eq!(
-            mdat_payload_offset(24, 1000, &none, fits, true, 0),
+            mdat_payload_offset(24, 1000, &none, fits, true, 0, MdatHeaderForm::Compact),
             24 + 1000 + 8
         );
-        assert_eq!(mdat_payload_offset(24, 1000, &none, fits, false, 0), 24 + 8);
         assert_eq!(
-            mdat_payload_offset(24, 1000, &none, over, true, 0),
+            mdat_payload_offset(24, 1000, &none, fits, false, 0, MdatHeaderForm::Compact),
+            24 + 8
+        );
+        assert_eq!(
+            mdat_payload_offset(24, 1000, &none, fits, false, 0, MdatHeaderForm::Largesize),
+            24 + 16
+        );
+        assert_eq!(
+            mdat_payload_offset(24, 1000, &none, over, true, 0, MdatHeaderForm::Compact),
             24 + 1000 + 16
         );
         assert_eq!(
-            mdat_payload_offset(24, 1000, &none, over, false, 0),
+            mdat_payload_offset(24, 1000, &none, over, false, 0, MdatHeaderForm::Compact),
             24 + 16
         );
     }
@@ -1577,11 +1632,11 @@ mod tests {
             after_mdat: alloc::vec![alloc::vec![0u8; 2]],
         };
         assert_eq!(
-            mdat_payload_offset(24, 1000, &extras, 10, true, 0),
+            mdat_payload_offset(24, 1000, &extras, 10, true, 0, MdatHeaderForm::Compact),
             24 + 8 + 1000 + 4 + 8
         );
         assert_eq!(
-            mdat_payload_offset(24, 1000, &extras, 10, false, 0),
+            mdat_payload_offset(24, 1000, &extras, 10, false, 0, MdatHeaderForm::Compact),
             24 + 8 + 8
         );
         assert_eq!(extras.total_len(), 14);

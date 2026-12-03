@@ -77,6 +77,7 @@ fn the_presentation_time_sum_does_not_fit_i64() {
         duration: 1,
         flags: 0,
         composition_offset: 1,
+        description_index: None,
     };
     assert_eq!(
         isobmff::frag_offsets::add_offset(dts, range.composition_offset),

@@ -18,7 +18,7 @@ use crate::emsg::EmsgBox;
 use crate::error::{Error, Result};
 use crate::frag_layout::{
     FragmentIndex, FragmentLayout, MediaPlacement, MfraForm, MfraTrackForm, SegmentIndexForm,
-    TfraLengthSizes, sample_flags,
+    TfraEntries, TfraLengthSizes, sample_flags,
 };
 use crate::limits::Limits;
 use crate::movie_fragment::{
@@ -309,7 +309,8 @@ impl FragmentedWriter {
                     track_id: track.setup.track_id,
                     version: 1,
                     lengths: TfraLengthSizes::default(),
-                    every_sync: false,
+                    entries: TfraEntries::FirstSync,
+                    traf_number: None,
                 })
                 .collect();
             MfraForm { tracks }
@@ -533,17 +534,18 @@ impl FragmentedWriter {
                 None => vec![ft.samples.len()],
             };
             let traf_number = u32::try_from(slot.saturating_add(1)).unwrap_or(u32::MAX);
-            let every_sync = self.index.mfra.as_ref().is_some_and(|mfra| {
-                mfra.tracks
-                    .iter()
-                    .any(|form| form.track_id == *track_id && form.every_sync)
-            });
+            let entries = self
+                .index
+                .mfra
+                .as_ref()
+                .and_then(|mfra| mfra.tracks.iter().find(|form| form.track_id == *track_id))
+                .map_or(TfraEntries::FirstSync, |form| form.entries);
             written.push(Self::written_track(
                 ft,
                 timescale,
                 &runs,
                 traf_number,
-                every_sync,
+                entries,
             ));
         }
         Ok(WrittenFragment {
@@ -560,7 +562,7 @@ impl FragmentedWriter {
         timescale: Timescale,
         runs: &[usize],
         traf_number: u32,
-        every_sync: bool,
+        entries: TfraEntries,
     ) -> WrittenTrack {
         let mut decode_time = ft.base_decode_time;
         let mut duration = 0u64;
@@ -576,7 +578,12 @@ impl FragmentedWriter {
                 left = *next;
                 in_run = 0;
             }
-            if sample.meta.sync && (every_sync || syncs.is_empty()) {
+            let listed = match entries {
+                TfraEntries::FirstSync => sample.meta.sync && syncs.is_empty(),
+                TfraEntries::EverySync => sample.meta.sync,
+                TfraEntries::FragmentStart => syncs.is_empty(),
+            };
+            if listed {
                 let time = i128::from(decode_time) + i128::from(sample.meta.composition_offset);
                 syncs.push((
                     u32::try_from(run.saturating_add(1)).unwrap_or(u32::MAX),
@@ -1233,6 +1240,7 @@ fn place_payload(
     payload_start: i64,
 ) -> Result<()> {
     let mut cursor = payload_start;
+    let mut data_end = 0i64;
     let mut first_traf = true;
     let slices = traf_samples(moof, tracks)?;
     for child in moof.child_order_for_rewrite() {
@@ -1263,12 +1271,20 @@ fn place_payload(
             && traf.tfhd.flags & TFHD_DEFAULT_BASE_IS_MOOF == 0
             && !first_traf
         {
-            delta = cursor;
+            delta = data_end;
         }
         first_traf = false;
         if traf.tfhd.base_data_offset.is_some() {
+            delta = delta.max(
+                i64::try_from(moof_offset)
+                    .map_err(|_| {
+                        Error::InvalidInput("moof offset is past the signed 64-bit range")
+                    })?
+                    .saturating_neg(),
+            );
             traf.tfhd.base_data_offset = Some(absolute_base(moof_offset, delta)?);
         }
+        let traf_base = delta;
         let mut next = 0usize;
         for run in &mut traf.trun {
             if run.data_offset.is_some() {
@@ -1285,6 +1301,7 @@ fn place_payload(
                 next = next.saturating_add(1);
             }
         }
+        data_end = data_end.max(if next == 0 { traf_base } else { cursor });
     }
     Ok(())
 }

@@ -180,6 +180,7 @@ fn shell() -> MovieShell {
         top_level: Vec::new(),
         media_lead: None,
         leading_mdats: None,
+        mdat_header: isobmff::plan::MdatHeaderForm::Compact,
     }
 }
 

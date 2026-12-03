@@ -50,6 +50,7 @@ pub struct SamplePlan<'a> {
     progressive_iv_sizes: &'a [Option<u8>],
     media_lead: Option<ByteRange>,
     leading_mdats: Option<ByteRange>,
+    mdat_header: MdatHeaderForm,
 }
 
 impl<'a> SamplePlan<'a> {
@@ -61,6 +62,7 @@ impl<'a> SamplePlan<'a> {
         progressive_iv_sizes: &'a [Option<u8>],
         media_lead: Option<ByteRange>,
         leading_mdats: Option<ByteRange>,
+        mdat_header: MdatHeaderForm,
     ) -> Self {
         Self {
             movie,
@@ -70,6 +72,7 @@ impl<'a> SamplePlan<'a> {
             progressive_iv_sizes,
             media_lead,
             leading_mdats,
+            mdat_header,
         }
     }
 
@@ -160,6 +163,7 @@ impl<'a> SamplePlan<'a> {
             top_level: self.top_level.to_vec(),
             media_lead: self.media_lead,
             leading_mdats: self.leading_mdats,
+            mdat_header: self.mdat_header,
         };
         Ok(OwnedPlan::new(tracks).with_shell(shell))
     }
@@ -227,6 +231,35 @@ impl BoxPosition {
 
 broadcast_core::impl_spec_display!(BoxPosition);
 
+/// The header form the source gave the `mdat` holding its first chunk
+/// (ISO/IEC 14496-12:2026 §4.2).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MdatHeaderForm {
+    /// The 32-bit `size`.
+    #[default]
+    Compact,
+    /// `size = 1` and a 64-bit `largesize`, though the box would have fitted
+    /// in 32 bits.
+    Largesize,
+    /// `size = 0`: the box runs to the end of the file.
+    ToEnd,
+}
+
+impl MdatHeaderForm {
+    /// The form's stable label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Largesize => "largesize",
+            Self::ToEnd => "to-end",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(MdatHeaderForm);
+
 /// One top-level box outside `ftyp`/`moov`/`mdat` (`free`, `wide`, `uuid`,
 /// `skip`, a trailing `mfra`), carried with its position so a rewrite
 /// reproduces it.
@@ -278,6 +311,9 @@ pub struct MovieShell {
     /// after sizing the layout with
     /// [`Layout::with_leading_mdats`](crate::writer::Layout::with_leading_mdats).
     pub leading_mdats: Option<ByteRange>,
+    /// The header form of the `mdat` holding the first chunk; the writer keeps
+    /// it where it can (a to-end `mdat` only when nothing follows it).
+    pub mdat_header: MdatHeaderForm,
 }
 
 impl MovieShell {
@@ -882,6 +918,7 @@ fn track_setup(trak: &TrackBox, info: &TrackInfo, entries: &[SampleEntry]) -> Re
     setup.width = info.header.width;
     setup.height = info.header.height;
     setup.volume = info.header.volume;
+    setup.further_entries = entries.iter().skip(1).cloned().collect();
     setup.shell = Some(trak.clone());
     Ok(setup)
 }
