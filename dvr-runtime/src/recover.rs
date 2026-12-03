@@ -12,7 +12,7 @@
 
 use broadcast_core::Parse;
 use broadcast_core::range::ByteRange;
-use isobmff::box_types::{BOX_HEADER_MIN_SIZE, BoxHeader, LARGESIZE_SIZE, SIZE_TO_EOF};
+use isobmff::box_types::{BOX_HEADER_MIN_SIZE, BoxHeader, MAX_BOX_HEADER_SIZE, SIZE_TO_EOF};
 use isobmff::emsg::EMSG_BOX_TYPE as EMSG;
 use isobmff::init_segment::MOOV;
 use isobmff::sample_groups::PRFT;
@@ -72,8 +72,9 @@ impl RecoverError {
     }
 }
 
-/// Bytes of a box header: 32-bit size, type, 64-bit largesize.
-pub const BOX_HEADER_MAX: usize = BOX_HEADER_MIN_SIZE + LARGESIZE_SIZE;
+/// Bytes of the longest box header: 32-bit size, type, 64-bit largesize and a
+/// `uuid` box's 16-byte usertype.
+pub const BOX_HEADER_MAX: usize = MAX_BOX_HEADER_SIZE;
 
 /// One round of [`Fmp4Scan`]: read one box header, or report the spans.
 #[derive(Debug, Clone, PartialEq, Eq)]
