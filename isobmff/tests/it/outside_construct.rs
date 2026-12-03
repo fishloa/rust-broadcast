@@ -7,7 +7,10 @@ use isobmff::metadata::{Chapter, Chpl, KeyEntry, Keys, Udta, UdtaText, UdtaTextT
 use isobmff::nalu_scalable::{IroiInfoBox, IroiRegion};
 use isobmff::sample_entries::{SampleEntryChild, VisualSampleEntryFields};
 use isobmff::uncv::SensorBadPixelsMapBox;
-use isobmff::vc1::{PROFILE_ADVANCED, Vc1AdvDecSpecStruc, Vc1DecoderConfig, Vc1SpecificBox};
+use isobmff::vc1::{
+    PROFILE_ADVANCED, PROFILE_MAIN, Vc1AdvDecSpecStruc, Vc1DecoderConfig, Vc1SequenceHeaderB,
+    Vc1SequenceHeaderC, Vc1SpecificBox,
+};
 use isobmff::{
     Avs3AudioContent, Avs3ConfigurationBox, AvsVideoConfig, AvsVideoEntryKind, AvsVideoSampleEntry,
     Ca3Config, Ca3SpecificBox, LibraryDependencyIdc, TemporalLayerEntry,
@@ -114,6 +117,18 @@ fn every_reviewed_writable_type_is_built_and_read_back() {
             .config(),
         vc1.config()
     );
+    let simple = Vc1SpecificBox::new(
+        PROFILE_MAIN,
+        2,
+        Vc1DecoderConfig::SimpleMain {
+            struct_c: Vc1SequenceHeaderC::new([0; 19]),
+            struct_b: Vc1SequenceHeaderB::new(2, true, 10, 11, 12),
+            trailing: Vec::new(),
+        },
+    );
+    round_trip(&simple);
+    let reserved = Vc1SpecificBox::new(1, 0, Vc1DecoderConfig::Reserved(vec![7, 8]));
+    round_trip(&reserved);
 }
 
 #[test]
