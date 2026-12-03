@@ -640,3 +640,86 @@ fn min_buffer_time_is_the_callers_value() {
         assert!(mpd.contains(expected), "{expected} not in {mpd}");
     }
 }
+
+/// A track that starts after the first one starts later on the Period's
+/// timeline: its `S@t` is its own first media time, and the stated duration
+/// runs from the earliest start to the latest end (ISO/IEC 23009-1:2026
+/// §5.3.9.6; `private/specs-verified/dash/23009-1-2026/05-3-9-6-segment-timeline.md`).
+#[test]
+fn a_late_track_states_its_own_start_and_the_duration_spans_earliest_to_latest() {
+    use transmux::dash::{Addressing, TrackSegments};
+    use transmux::mux_stage::TrackPart;
+    use transmux::segment_log::{LogCapacity, SegmentSummaryLog};
+
+    const VIDEO_SCALE: u32 = 90_000;
+    const AUDIO_SCALE: u32 = 44_100;
+    const SEGMENTS: u64 = 3;
+    let media = demux_media();
+    let video = media
+        .tracks
+        .iter()
+        .find(|t| t.spec.config.is_video())
+        .expect("video");
+    let audio = media
+        .tracks
+        .iter()
+        .find(|t| t.spec.config.is_audio())
+        .expect("audio");
+    let specs = [video.spec.clone(), audio.spec.clone()];
+    let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
+    let mut segments = Vec::new();
+    for (spec, scale, first_start) in [
+        (&specs[0], VIDEO_SCALE, 0),
+        (&specs[1], AUDIO_SCALE, u64::from(AUDIO_SCALE)),
+    ] {
+        let mut durations = Vec::new();
+        for n in 0..SEGMENTS {
+            let duration = u64::from(scale);
+            log.push_part(
+                &TrackPart {
+                    track: spec.track_id,
+                    start: first_start + n * duration,
+                    duration,
+                    timescale: scale,
+                    bytes: 1000,
+                    samples: 10,
+                },
+                true,
+            )
+            .expect("part");
+            durations.push(duration);
+        }
+        segments.push(TrackSegments {
+            track_id: spec.track_id,
+            durations,
+        });
+    }
+    let mut pkg = DashPackager::new(core::time::Duration::from_secs(2));
+    pkg.addressing = Addressing::Timeline;
+    pkg.segments = segments;
+    let text = pkg.render(&specs, &log).expect("render");
+    let root = parse_xml(&text);
+    assert_eq!(
+        root.attr("mediaPresentationDuration"),
+        Some("PT4S"),
+        "audio ends at 4 s, video at 3 s: {text}"
+    );
+    let period = root.find("Period").expect("a Period");
+    let starts: Vec<u64> = period
+        .find_all("AdaptationSet")
+        .into_iter()
+        .flat_map(|set| set.find_all("Representation"))
+        .map(|rep| {
+            rep.descendant("S")
+                .and_then(|s| s.attr("t"))
+                .expect("a timeline entry")
+                .parse()
+                .expect("S@t")
+        })
+        .collect();
+    assert_eq!(
+        starts,
+        vec![0, u64::from(AUDIO_SCALE)],
+        "each Representation's first S@t is its own first media time: {text}"
+    );
+}

@@ -1710,3 +1710,50 @@ fn a_cmf2_styp_puts_a_standalone_segment_under_cmf2() {
         "the styp minor_version is 0: {found:?}"
     );
 }
+
+/// A fragment that states no flags of its own takes `trex.default_sample_flags`
+/// as the last link of the §8.8.8.1 precedence.
+#[test]
+fn non_sync_first_sample_resolves_the_trex_default_flags() {
+    const NON_SYNC: u32 = 0x0001_0000;
+    const SYNC: u32 = 0x0200_0000;
+    const TREX_FLAGS_FROM_TYPE: usize = 4 + 20;
+    let init_with_trex_flags = |flags: u32| {
+        let mut init = clean_init();
+        let at = init
+            .windows(4)
+            .position(|w| w == b"trex")
+            .expect("the init segment carries a trex")
+            + TREX_FLAGS_FROM_TYPE;
+        init[at..at + 4].copy_from_slice(&flags.to_be_bytes());
+        init
+    };
+    let has = |trex_flags: u32, segment: Vec<u8>| {
+        has_code(
+            &validate_cmaf_track(
+                &init_with_trex_flags(trex_flags),
+                &[&segment],
+                SegmentOrigin::FromIr,
+                &test_harness::isobmff_limits(),
+            ),
+            "media.sample.non-sync-first",
+        )
+    };
+
+    assert!(
+        has(NON_SYNC, flagged_segment(None, None, None)),
+        "a non-sync trex default must warn when the fragment states no flags"
+    );
+    assert!(
+        !has(SYNC, flagged_segment(None, None, None)),
+        "a sync trex default must not warn"
+    );
+    assert!(
+        !has(NON_SYNC, flagged_segment(Some(SYNC), None, None)),
+        "tfhd.default_sample_flags wins over the trex default"
+    );
+    assert!(
+        !has(NON_SYNC, flagged_segment(None, Some(SYNC), None)),
+        "first_sample_flags wins over the trex default"
+    );
+}
