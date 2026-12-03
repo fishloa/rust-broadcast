@@ -366,6 +366,9 @@ fn seed_tracks(bytes: &[u8]) -> Vec<SeedTrack> {
         1 << 20,
         256 << 10,
         1 << 20,
+        512,
+        2048,
+        64 << 20,
     ))
     .with_strict_pmt_order();
     demux.feed(bytes).expect("feed the TS seed");
