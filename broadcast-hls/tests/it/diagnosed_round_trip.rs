@@ -54,6 +54,7 @@ fn every_diagnose_and_continue_path_round_trips() {
         "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-BYTERANGE:10@0\n#EXT-X-BYTERANGE:20@5\n#EXTINF:2.0,\ns.ts\n",
         "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-DATERANGE:ID=\"a\",CLASS=\"x\"\n#EXTINF:2.0,\ns.ts\n",
         "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=NO,PART-HOLD-BACK=3\n#EXT-X-PART-INF:PART-TARGET=1\n#EXT-X-PART:DURATION=1,URI=\"p.ts\"\n#EXT-X-PROGRAM-DATE-TIME:x\n",
+        "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:2,\n#EXTINF:2,\n#EXT-X-PROGRAM-DATE-TIME:x\n",
         "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1.0,\n",
     ] {
         assert_round_trips(input);

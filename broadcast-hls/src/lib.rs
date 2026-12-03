@@ -333,6 +333,30 @@ pub struct OpenTag {
     pub parts_before: usize,
 }
 
+/// [`keep_verbatim`] at index `at` of `pre_tags`, where the line stood on the
+/// wire; the lines kept after that point shift up by one.
+fn keep_verbatim_at(
+    line: &str,
+    at: usize,
+    pre_tags: &mut Vec<String>,
+    trailing_tags: &mut Vec<OpenTag>,
+    parts: usize,
+) {
+    let at = at.min(pre_tags.len());
+    pre_tags.insert(at, line.to_string());
+    for tag in trailing_tags.iter_mut() {
+        if tag.pre_tag_index >= at {
+            tag.pre_tag_index += 1;
+        }
+    }
+    if parts > 0 {
+        trailing_tags.push(OpenTag {
+            pre_tag_index: at,
+            parts_before: parts,
+        });
+    }
+}
+
 /// Attach `line` verbatim to the segment being read, after the `parts` it has
 /// so far: the way a tag the parser keeps but does not model rides along, so it
 /// renders again in place.
@@ -2451,10 +2475,10 @@ impl MediaPlaylist {
         let mut current_map: Option<MapTag> = None;
         let mut pending_discontinuous = false;
         let mut pending_byte_range: Option<SubRange> = None;
-        let mut pending_byte_range_line: Option<(usize, String)> = None;
+        let mut pending_byte_range_line: Option<(usize, String, usize)> = None;
         let mut pending_parts: Vec<PartSpec> = Vec::new();
         let mut pending_duration: Option<DecimalSeconds> = None;
-        let mut pending_extinf_line: Option<(usize, String)> = None;
+        let mut pending_extinf_line: Option<(usize, String, usize)> = None;
         // §4.4.4.7/§4.4.4.8 per-segment state (issue #872): GAP applies only
         // to the next segment; BITRATE carries forward like MAP.
         let mut pending_gap = false;
@@ -2547,9 +2571,10 @@ impl MediaPlaylist {
             } else if let Some(rest) = line.strip_prefix("#EXT-X-BITRATE:") {
                 current_bitrate = Some(parse_decimal_int(rest, line_no, line, "EXT-X-BITRATE")?);
             } else if let Some(rest) = line.strip_prefix("#EXT-X-BYTERANGE:") {
-                if let Some((line_no, line)) = pending_byte_range_line.take() {
-                    keep_verbatim(
+                if let Some((line_no, line, at)) = pending_byte_range_line.take() {
+                    keep_verbatim_at(
                         &line,
+                        at,
                         &mut pending_pre_tags,
                         &mut pending_trailing_tags,
                         pending_parts.len(),
@@ -2561,13 +2586,14 @@ impl MediaPlaylist {
                     });
                 }
                 pending_byte_range = Some(SubRange::parse(rest, line_no, line)?);
-                pending_byte_range_line = Some((line_no, line.to_string()));
+                pending_byte_range_line = Some((line_no, line.to_string(), pending_pre_tags.len()));
             } else if let Some(rest) = line.strip_prefix(EXT_X_MAP_PREFIX) {
                 current_map = Some(parse_map_tag(rest, line_no, line)?);
             } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
-                if let Some((line_no, line)) = pending_extinf_line.take() {
-                    keep_verbatim(
+                if let Some((line_no, line, at)) = pending_extinf_line.take() {
+                    keep_verbatim_at(
                         &line,
+                        at,
                         &mut pending_pre_tags,
                         &mut pending_trailing_tags,
                         pending_parts.len(),
@@ -2588,7 +2614,7 @@ impl MediaPlaylist {
                     line,
                     "EXTINF duration",
                 )?);
-                pending_extinf_line = Some((line_no, line.to_string()));
+                pending_extinf_line = Some((line_no, line.to_string(), pending_pre_tags.len()));
                 // Audit BH-W11 (issue #1111): the title after the comma
                 // (RFC 8216bis §4.4.4.1) is part of the tag, so keep it —
                 // it used to be split off and thrown away.
@@ -2831,14 +2857,15 @@ impl MediaPlaylist {
             reason: "missing required #EXT-X-TARGETDURATION".to_string(),
         })?;
 
-        let mut dangling: Vec<(usize, String)> = [pending_extinf_line, pending_byte_range_line]
+        let mut dangling: Vec<(usize, String, usize)> = [pending_extinf_line, pending_byte_range_line]
             .into_iter()
             .flatten()
             .collect();
-        dangling.sort_by_key(|(line_no, _)| *line_no);
-        for (line_no, line) in dangling {
-            keep_verbatim(
+        dangling.sort_by_key(|(line_no, _, _)| *line_no);
+        for (line_no, line, at) in dangling {
+            keep_verbatim_at(
                 &line,
+                at,
                 &mut pending_pre_tags,
                 &mut pending_trailing_tags,
                 pending_parts.len(),
