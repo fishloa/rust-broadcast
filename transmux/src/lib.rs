@@ -269,6 +269,7 @@ pub use dash::{
     rfc6381_track_codec_string,
 };
 pub use data_identity::{DataIdentityMap, DataIdentityStage};
+pub use demux_damage::DamagedUnitPolicy;
 pub use drm::{
     COMMON_SYSTEM_ID, FAIRPLAY_SYSTEM_ID, PLAYREADY_SYSTEM_ID, WIDEVINE_SYSTEM_ID,
     cenc_kid_to_playready, fairplay_pssh, fairplay_pssh_data, playready_kid_to_cenc,
@@ -292,7 +293,6 @@ pub use ir::{
     INFERRED_VIDEO_FORMAT, MPEG2_INFERRED_COLOUR_CODE, MixType, ProgramNumber, ReadableNals,
     SampleTrim, SupplementaryAudio, UnrecognisedProtection, UserDataCarriage,
 };
-pub use demux_damage::DamagedUnitPolicy;
 pub use live_join::{DropReason, JoinDecision, JoinPolicy, JoinState, LiveJoin};
 #[cfg(feature = "std")]
 pub use ll_dash::LlDashPackager;

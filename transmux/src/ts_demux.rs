@@ -15944,6 +15944,7 @@ pub(crate) mod tests {
                 OneBehindAu {
                     data: alloc::vec![0u8; 4].into(),
                     is_sync: false,
+                    damaged: false,
                     pts_uw: dts,
                     dts_uw: dts,
                     dts_source: DtsSource::Wire,
@@ -15976,6 +15977,7 @@ pub(crate) mod tests {
                 OneBehindAu {
                     data: alloc::vec![0u8; 4].into(),
                     is_sync: false,
+                    damaged: false,
                     pts_uw: pts,
                     dts_uw: pts,
                     dts_source: DtsSource::Wire,
@@ -18767,6 +18769,7 @@ pub(crate) mod tests {
                         OneBehindAu {
                             data: alloc::vec![0u8; 4].into(),
                             is_sync: false,
+                            damaged: false,
                             pts_uw: stamp,
                             dts_uw: stamp,
                             dts_source: DtsSource::Wire,
@@ -18926,13 +18929,18 @@ pub(crate) mod tests {
     }
 
     const PRE_PMT_LEAD_NULLS: usize = 8;
+    const FRAMES_PER_PES: usize = 3;
+    const PES_PER_CAPTURE: usize = 3;
 
     fn audio_frame_packets(first_frame: usize, cc: &mut u8) -> Vec<[u8; TS_PACKET_SIZE]> {
+        let frames: Vec<u8> = (first_frame..first_frame + FRAMES_PER_PES)
+            .flat_map(mp2_frame)
+            .collect();
         let pes = pes_packet(
             ES_STREAM_ID_MPEG_AUDIO,
             CARRY_BASE_PTS_90K + first_frame as i64 * 2160,
             None,
-            &mp2_frame(first_frame),
+            &frames,
         );
         let bytes = pes_packets(AUDIO_PID_UNDER_TEST, *cc, &pes);
         *cc = cc.wrapping_add((bytes.len() / TS_PACKET_SIZE) as u8);
@@ -18942,25 +18950,38 @@ pub(crate) mod tests {
             .collect()
     }
 
-    fn pre_pmt_capture(
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Arrival {
+        BeforePmt,
+        AfterPmt,
+    }
+
+    fn capture(
+        arrival: Arrival,
+        policy: DamagedUnitPolicy,
         mutate: impl Fn(usize, &mut [u8; TS_PACKET_SIZE]) -> bool,
     ) -> Vec<DemuxEvent> {
         let mut ts = Vec::new();
+        if arrival == Arrival::AfterPmt {
+            ts.extend(audio_tables_ts());
+        }
         for _ in 0..PRE_PMT_LEAD_NULLS {
             ts.extend_from_slice(&null_packet());
         }
         let mut cc = 0u8;
         let mut index = 0usize;
-        for frame in 0..4 {
-            for mut packet in audio_frame_packets(frame, &mut cc) {
+        for unit in 0..PES_PER_CAPTURE {
+            for mut packet in audio_frame_packets(unit * FRAMES_PER_PES, &mut cc) {
                 if mutate(index, &mut packet) {
                     ts.extend_from_slice(&packet);
                 }
                 index += 1;
             }
         }
-        ts.extend(audio_tables_ts());
-        let mut demux = StreamingTsDemux::new(test_limits());
+        if arrival == Arrival::BeforePmt {
+            ts.extend(audio_tables_ts());
+        }
+        let mut demux = StreamingTsDemux::new(test_limits()).with_damaged_unit_policy(policy);
         demux.feed(&ts).expect("capture");
         demux.finish().expect("finish");
         std::iter::from_fn(|| demux.poll_event()).collect()
@@ -18973,52 +18994,115 @@ pub(crate) mod tests {
             .count()
     }
 
+    fn flagged(events: &[DemuxEvent]) -> usize {
+        events
+            .iter()
+            .filter(|e| matches!(e, DemuxEvent::Sample { sample, .. } if sample.flags.damaged))
+            .count()
+    }
+
+    fn reports(events: &[DemuxEvent], kind: DamageKind) -> usize {
+        events
+            .iter()
+            .filter(|e| matches!(e, DemuxEvent::Damage(d) if d.kind() == kind))
+            .count()
+    }
+
+    const SECOND_PACKET_OF_FIRST_FRAME: usize = 1;
+    const ARRIVALS: [Arrival; 2] = [Arrival::BeforePmt, Arrival::AfterPmt];
+
     #[test]
-    fn a_continuity_gap_before_the_pmt_is_reported_and_the_unit_still_delivered() {
-        const SECOND_PACKET_OF_FIRST_FRAME: usize = 1;
-        let clean = pre_pmt_capture(|_, _| true);
-        let gapped = pre_pmt_capture(|i, _| i != SECOND_PACKET_OF_FIRST_FRAME);
-        let damaged = |events: &[DemuxEvent]| {
-            events
-                .iter()
-                .filter(|e| {
-                    matches!(e, DemuxEvent::Damage(d)
-                        if d.kind() == DamageKind::MediaUnitDamaged
-                            && d.what().starts_with("pre-PMT"))
-                })
-                .count()
+    fn drop_policy_treats_a_damaged_unit_the_same_before_and_after_the_pmt() {
+        let outcome = |arrival| {
+            let events = capture(arrival, DamagedUnitPolicy::Drop, |i, _| {
+                i != SECOND_PACKET_OF_FIRST_FRAME
+            });
+            (
+                samples(&events),
+                flagged(&events),
+                reports(&events, DamageKind::MediaUnitDropped),
+                reports(&events, DamageKind::MediaUnitDamaged),
+            )
         };
-        assert_eq!(damaged(&clean), 0);
-        assert!(damaged(&gapped) >= 1, "the gap is reported as damage");
+        let live = outcome(Arrival::AfterPmt);
+        assert_eq!(outcome(Arrival::BeforePmt), live);
+        let clean = capture(Arrival::AfterPmt, DamagedUnitPolicy::Drop, |_, _| true);
+        assert!(live.0 < samples(&clean), "the damaged unit is dropped");
+        assert_eq!(live.1, 0);
+        assert!(live.2 >= 1, "the drop is reported");
+        assert_eq!(live.3, 0);
+    }
+
+    #[test]
+    fn deliver_flagged_delivers_a_damaged_unit_the_same_before_and_after_the_pmt() {
+        let outcome = |arrival| {
+            let events = capture(arrival, DamagedUnitPolicy::DeliverFlagged, |i, _| {
+                i != SECOND_PACKET_OF_FIRST_FRAME
+            });
+            (
+                samples(&events),
+                flagged(&events),
+                reports(&events, DamageKind::MediaUnitDropped),
+                reports(&events, DamageKind::MediaUnitDamaged),
+            )
+        };
+        let live = outcome(Arrival::AfterPmt);
+        assert_eq!(outcome(Arrival::BeforePmt), live);
+        assert!(live.1 >= 1, "a delivered damaged unit is flagged: {live:?}");
+        assert!(live.3 >= 1, "and reported as damaged: {live:?}");
+        let dropped = capture(Arrival::AfterPmt, DamagedUnitPolicy::Drop, |i, _| {
+            i != SECOND_PACKET_OF_FIRST_FRAME
+        });
         assert!(
-            samples(&gapped) >= samples(&clean) - 1,
-            "no frame beyond the damaged one is lost"
+            live.0 > samples(&dropped),
+            "more frames survive than under Drop: {live:?}"
         );
     }
 
     #[test]
-    fn scrambled_packets_before_the_pmt_are_reported_and_not_delivered_as_clear() {
-        const SCRAMBLED_FRAME_PACKETS: usize = 4;
-        let events = pre_pmt_capture(|i, packet| {
-            if i < SCRAMBLED_FRAME_PACKETS {
-                packet[3] |= 0x80;
+    fn an_intact_unit_is_never_flagged_under_either_policy() {
+        for policy in [DamagedUnitPolicy::Drop, DamagedUnitPolicy::DeliverFlagged] {
+            for arrival in ARRIVALS {
+                let events = capture(arrival, policy, |_, _| true);
+                assert!(samples(&events) >= 1);
+                assert_eq!(flagged(&events), 0, "{policy} {arrival:?}");
+                assert_eq!(reports(&events, DamageKind::MediaUnitDamaged), 0);
+                assert_eq!(reports(&events, DamageKind::MediaUnitDropped), 0);
             }
-            true
-        });
-        let reported = events
-            .iter()
-            .filter(|e| {
-                matches!(
-                    e,
-                    DemuxEvent::InputDegraded {
-                        kind: InputDegradation::Scrambled,
-                        ..
+        }
+    }
+
+    #[test]
+    fn scrambled_packets_are_reported_and_dropped_under_either_policy_and_arrival() {
+        const SCRAMBLED_FRAME_PACKETS: usize = 4;
+        for policy in [DamagedUnitPolicy::Drop, DamagedUnitPolicy::DeliverFlagged] {
+            for arrival in ARRIVALS {
+                let events = capture(arrival, policy, |i, packet| {
+                    if i < SCRAMBLED_FRAME_PACKETS {
+                        packet[3] |= 0x80;
                     }
-                )
-            })
-            .count();
-        assert!(reported >= 1, "scrambled replayed packets are reported");
-        let clean = pre_pmt_capture(|_, _| true);
-        assert!(samples(&events) < samples(&clean));
+                    true
+                });
+                let scrambled = events
+                    .iter()
+                    .filter(|e| {
+                        matches!(
+                            e,
+                            DemuxEvent::InputDegraded {
+                                kind: InputDegradation::Scrambled,
+                                ..
+                            }
+                        )
+                    })
+                    .count();
+                assert!(scrambled >= 1, "{policy} {arrival:?}: reported");
+                let clean = capture(arrival, policy, |_, _| true);
+                assert!(
+                    samples(&events) < samples(&clean),
+                    "{policy} {arrival:?}: dropped"
+                );
+                assert_eq!(flagged(&events), 0, "{policy} {arrival:?}");
+            }
+        }
     }
 }

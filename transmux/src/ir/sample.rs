@@ -33,7 +33,7 @@ use broadcast_bitstream::annexb::annexb_to_length_prefixed;
 /// `#[non_exhaustive]`: a struct, not a bare `bool`, so a future flag (e.g.
 /// `is_non_displayable`/`padding`) is additive, not a `Sample` field-list
 /// break.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SampleFlags {
     /// Whether this is a sync sample (random-access point / keyframe).
@@ -43,6 +43,19 @@ pub struct SampleFlags {
     /// [`DamagedUnitPolicy::DeliverFlagged`](crate::DamagedUnitPolicy::DeliverFlagged).
     /// A container muxer does not write it: the flag stops at the mux boundary.
     pub damaged: bool,
+}
+
+impl core::fmt::Debug for SampleFlags {
+    /// Names `damaged` only when it is set, so the text of an undamaged
+    /// sample's flags is what it was before the field existed.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let mut fields = f.debug_struct("SampleFlags");
+        fields.field("is_sync", &self.is_sync);
+        if self.damaged {
+            fields.field("damaged", &self.damaged);
+        }
+        fields.finish()
+    }
 }
 
 impl SampleFlags {

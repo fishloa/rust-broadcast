@@ -39,6 +39,7 @@ use std::path::{Path, PathBuf};
 use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 
+use crate::DamagedUnitPolicy;
 use crate::dash::DashPackager;
 use crate::data_identity::{DataIdentityMap, DataIdentityStage};
 use crate::flv::{FlvError, FlvMuxStage};
@@ -512,6 +513,13 @@ pub struct Args {
     /// track keeps its own identity and a muxer of another family refuses it.
     #[arg(long = "data-identity", value_name = "TRACK=SPEC")]
     pub data_identity: Vec<String>,
+
+    /// What becomes of an MPEG-TS access unit that lost packets or ended short
+    /// of its declared length: `drop` (the default) drops and reports it,
+    /// `deliver-flagged` delivers it with its sample marked damaged. Applies to
+    /// transport-stream input only.
+    #[arg(long = "damaged-units", value_name = "POLICY", default_value = "drop")]
+    pub damaged_units: DamagedUnitPolicy,
 }
 
 /// Hand-written: a derived `Debug` would print `keys` (raw `<KID>:<key>`
@@ -529,7 +537,8 @@ impl fmt::Debug for Args {
             .field("segment_duration", &self.segment_duration)
             .field("ll", &self.ll)
             .field("tracks", &self.tracks)
-            .field("data_identity", &self.data_identity);
+            .field("data_identity", &self.data_identity)
+            .field("damaged_units", &self.damaged_units);
         #[cfg(feature = "cenc")]
         {
             d.field("decrypt", &self.decrypt);
@@ -784,6 +793,8 @@ pub struct Opts {
     pub tracks: Vec<TrackId>,
     /// Data-track identity mappings applied before the muxer.
     pub data_identity: DataIdentityMap,
+    /// What the MPEG-TS demuxer does with a unit that lost packets.
+    pub damaged_units: DamagedUnitPolicy,
 }
 
 impl Default for Opts {
@@ -795,6 +806,7 @@ impl Default for Opts {
             utc_timing_url: None,
             tracks: Vec::new(),
             data_identity: DataIdentityMap::new(),
+            damaged_units: DamagedUnitPolicy::default(),
         }
     }
 }
@@ -2301,12 +2313,14 @@ fn drive_seekable<R: Read + Seek>(
     reader: &mut R,
     container: Container,
     total_len: Option<u64>,
+    damaged_units: DamagedUnitPolicy,
     sink: &mut EventSink<'_>,
 ) -> CliResult<()> {
     let mut buf = vec![0u8; READ_CHUNK_BYTES];
     match container {
         Container::MpegTs => {
-            let mut demux = StreamingTsDemux::new(CLI_TS_DEMUX_LIMITS);
+            let mut demux =
+                StreamingTsDemux::new(CLI_TS_DEMUX_LIMITS).with_damaged_unit_policy(damaged_units);
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -2411,12 +2425,14 @@ fn drive_seekable<R: Read + Seek>(
 fn drive_forward<R: Read>(
     reader: &mut R,
     container: Container,
+    damaged_units: DamagedUnitPolicy,
     sink: &mut EventSink<'_>,
 ) -> CliResult<()> {
     let mut buf = vec![0u8; READ_CHUNK_BYTES];
     match container {
         Container::MpegTs => {
-            let mut demux = StreamingTsDemux::new(CLI_TS_DEMUX_LIMITS);
+            let mut demux =
+                StreamingTsDemux::new(CLI_TS_DEMUX_LIMITS).with_damaged_unit_policy(damaged_units);
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -2922,9 +2938,13 @@ fn run_seekable_keyed<R: Read + Seek>(
     let (specs, movie, starts) = discover_seekable(reader, container, total_len, opts)?;
     rewind(reader)?;
     let mut stream = CliStream::start(specs, movie, &starts, opts, emit, None, keys)?;
-    drive_seekable(reader, container, total_len, &mut |event, _| {
-        stream.event(event, emit)
-    })?;
+    drive_seekable(
+        reader,
+        container,
+        total_len,
+        opts.damaged_units,
+        &mut |event, _| stream.event(event, emit),
+    )?;
     stream.finish(emit)
 }
 
@@ -3002,9 +3022,13 @@ where
     let (specs, movie, _) = discover_seekable(reader, container, total_len, opts)?;
     rewind(reader)?;
     let mut transformed = Transformed::new(transform, &specs, movie, hold_limit)?;
-    drive_seekable(reader, container, total_len, &mut |event, _| {
-        transformed.event(event, opts, emit)
-    })?;
+    drive_seekable(
+        reader,
+        container,
+        total_len,
+        opts.damaged_units,
+        &mut |event, _| transformed.event(event, opts, emit),
+    )?;
     transformed.finish(opts, emit)
 }
 
@@ -3024,54 +3048,59 @@ fn run_forward_keyed<R: Read>(
     let mut resolved = false;
     let mut stream: Option<CliStream> = None;
     let mut keys = keys;
-    drive_forward(reader, container, &mut |event, movie| {
-        collector.movie(movie);
-        if let Some(stream) = stream.as_mut() {
-            if let DemuxEvent::TrackAdded(spec) = &event
-                && !collector
-                    .specs
-                    .iter()
-                    .any(|seen| seen.track_id == spec.track_id)
-            {
-                eprintln!(
-                    "warning: track {} first appeared after the output began and is dropped",
-                    spec.track_id.value()
-                );
-            }
-            return stream.event(event, emit);
-        }
-        collector.event(&event);
-        if let DemuxEvent::Sample { sample, .. } = &event {
-            pending_bytes = pending_bytes.saturating_add(sample.data.len() as u64);
-        }
-        resolved |= matches!(event, DemuxEvent::TracksResolved { .. });
-        let settled = pending_bytes >= FLV_TRACK_SETTLE_BYTES;
-        let trigger = match container {
-            Container::Flv | Container::MpegPs => settled,
-            _ => settled || (resolved && collector.starts.covers(&collector.specs)),
-        };
-        pending.push(event);
-        if trigger {
-            let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
-            let movie = movie_timescale(container, collector.movie);
-            let mut started = CliStream::start(
-                specs,
-                movie,
-                &collector.starts,
-                opts,
-                emit,
-                None,
-                keys.take(),
-            )?;
-            for event in pending.drain(..) {
-                if !is_track_event(&event) {
-                    started.event(event, emit)?;
+    drive_forward(
+        reader,
+        container,
+        opts.damaged_units,
+        &mut |event, movie| {
+            collector.movie(movie);
+            if let Some(stream) = stream.as_mut() {
+                if let DemuxEvent::TrackAdded(spec) = &event
+                    && !collector
+                        .specs
+                        .iter()
+                        .any(|seen| seen.track_id == spec.track_id)
+                {
+                    eprintln!(
+                        "warning: track {} first appeared after the output began and is dropped",
+                        spec.track_id.value()
+                    );
                 }
+                return stream.event(event, emit);
             }
-            stream = Some(started);
-        }
-        Ok(())
-    })?;
+            collector.event(&event);
+            if let DemuxEvent::Sample { sample, .. } = &event {
+                pending_bytes = pending_bytes.saturating_add(sample.data.len() as u64);
+            }
+            resolved |= matches!(event, DemuxEvent::TracksResolved { .. });
+            let settled = pending_bytes >= FLV_TRACK_SETTLE_BYTES;
+            let trigger = match container {
+                Container::Flv | Container::MpegPs => settled,
+                _ => settled || (resolved && collector.starts.covers(&collector.specs)),
+            };
+            pending.push(event);
+            if trigger {
+                let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
+                let movie = movie_timescale(container, collector.movie);
+                let mut started = CliStream::start(
+                    specs,
+                    movie,
+                    &collector.starts,
+                    opts,
+                    emit,
+                    None,
+                    keys.take(),
+                )?;
+                for event in pending.drain(..) {
+                    if !is_track_event(&event) {
+                        started.event(event, emit)?;
+                    }
+                }
+                stream = Some(started);
+            }
+            Ok(())
+        },
+    )?;
     match stream {
         Some(mut stream) => stream.finish(emit),
         None => {
@@ -3112,11 +3141,17 @@ fn discover_seekable<R: Read + Seek>(
     opts: &Opts,
 ) -> CliResult<(Vec<TrackSpec>, Timescale, TrackStarts)> {
     let mut collector = SpecCollector::default();
-    drive_seekable(reader, container, total_len, &mut |event, movie| {
-        collector.movie(movie);
-        collector.event(&event);
-        Ok(())
-    })?;
+    drive_seekable(
+        reader,
+        container,
+        total_len,
+        opts.damaged_units,
+        &mut |event, movie| {
+            collector.movie(movie);
+            collector.event(&event);
+            Ok(())
+        },
+    )?;
     let specs = apply_specs(collector.specs.clone(), opts, opts.format)?;
     let movie = movie_timescale(container, collector.movie);
     Ok((specs, movie, collector.starts))
@@ -3136,12 +3171,23 @@ fn run_progressive<R: Read + Seek>(
 ) -> CliResult<()> {
     let (specs, movie, starts) = discover_seekable(reader, container, total_len, opts)?;
     rewind(reader)?;
-    let plan = progressive_plan(reader, container, total_len, &specs, movie)?;
+    let plan = progressive_plan(
+        reader,
+        container,
+        total_len,
+        opts.damaged_units,
+        &specs,
+        movie,
+    )?;
     rewind(reader)?;
     let mut stream = CliStream::start(specs, movie, &starts, opts, emit, Some(plan), keys)?;
-    drive_seekable(reader, container, total_len, &mut |event, _| {
-        stream.event(event, emit)
-    })?;
+    drive_seekable(
+        reader,
+        container,
+        total_len,
+        opts.damaged_units,
+        &mut |event, _| stream.event(event, emit),
+    )?;
     stream.finish(emit)
 }
 
@@ -3167,6 +3213,7 @@ fn progressive_plan<R: Read + Seek>(
     reader: &mut R,
     container: Container,
     total_len: Option<u64>,
+    damaged_units: DamagedUnitPolicy,
     specs: &[TrackSpec],
     movie: Timescale,
 ) -> CliResult<isobmff::plan::OwnedPlan> {
@@ -3176,15 +3223,21 @@ fn progressive_plan<R: Read + Seek>(
     }
     let kept: Vec<TrackId> = specs.iter().map(|spec| spec.track_id).collect();
     let mut failure: Option<CliError> = None;
-    drive_seekable(reader, container, total_len, &mut |event, _| {
-        if failure.is_none()
-            && let Some(input) = plan_input(&kept, event)
-            && let Err(error) = pass.feed(input, Instant::ZERO)
-        {
-            failure = Some(error.into());
-        }
-        Ok(())
-    })?;
+    drive_seekable(
+        reader,
+        container,
+        total_len,
+        damaged_units,
+        &mut |event, _| {
+            if failure.is_none()
+                && let Some(input) = plan_input(&kept, event)
+                && let Err(error) = pass.feed(input, Instant::ZERO)
+            {
+                failure = Some(error.into());
+            }
+            Ok(())
+        },
+    )?;
     if let Some(error) = failure {
         return Err(error);
     }
@@ -3419,6 +3472,7 @@ pub fn run(args: Args) -> CliResult<(Container, OutputFormat)> {
         utc_timing_url: args.utc_timing_url.clone(),
         tracks: args.tracks.iter().copied().map(TrackId::new).collect(),
         data_identity,
+        damaged_units: args.damaged_units,
     };
     let in_path = input_path(&args).to_path_buf();
     let from_stdin = in_path == Path::new(STDIN_INPUT);
