@@ -421,7 +421,7 @@ impl MkvMuxStage {
             .iter()
             .position(|announced| announced.track_id == track)
         else {
-            return Err(Error::InvalidInput("mkv: sample for an unannounced track"));
+            return Err(Error::UnannouncedTrack { track });
         };
         let track_timescale = self.tracks[index].timescale;
         let number = self.tracks[index].number;
@@ -483,7 +483,7 @@ impl Stage for MkvMuxStage {
                     .tracks
                     .iter()
                     .position(|announced| announced.track_id == track)
-                    .ok_or(Error::InvalidInput("mkv: sample for an unannounced track"))?;
+                    .ok_or(Error::UnannouncedTrack { track })?;
                 if self.awaiting_break[index] {
                     let natural = self.block_ticks(index, &sample);
                     let last_end = self.last_end[index];

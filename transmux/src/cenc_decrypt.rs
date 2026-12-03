@@ -261,7 +261,7 @@ impl CencDecryptStage {
                 self.ready.push_back(MuxInput::Sample { track, sample });
                 Ok(())
             }
-            None => Err(Error::CencUnannouncedTrack { track }),
+            None => Err(Error::UnannouncedTrack { track }),
         }
     }
 
@@ -279,7 +279,7 @@ impl CencDecryptStage {
                     }
                     self.ready.push_back(MuxInput::Sample { track, sample });
                 }
-                None => return Err(Error::CencUnannouncedTrack { track }),
+                None => return Err(Error::UnannouncedTrack { track }),
             }
         }
         Ok(())
@@ -293,7 +293,7 @@ impl CencDecryptStage {
             length_size,
         }) = self.tracks.get(&track)
         else {
-            return Err(Error::CencUnannouncedTrack { track });
+            return Err(Error::UnannouncedTrack { track });
         };
         decrypt_sample(&self.keys, track, *scheme, tenc, key.as_ref(), &mut sample)?;
         if let Some(length_size) = *length_size {

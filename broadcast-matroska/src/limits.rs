@@ -45,7 +45,6 @@ pub struct LimitValues {
 
 /// Hostile-input caps for the element walker and typed parsers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct Limits {
     max_depth: u32,
     max_element_bytes: u64,

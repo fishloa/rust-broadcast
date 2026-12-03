@@ -69,7 +69,7 @@ fn run(v: &Video, stream: &[Sample], bound: Option<Duration>) -> Outcome {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter")
     .with_cut_policy(SegmentCutPolicy::IdrOnly);

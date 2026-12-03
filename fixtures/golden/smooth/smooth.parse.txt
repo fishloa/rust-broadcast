@@ -79,6 +79,7 @@ SmoothManifest {
                     bits_per_sample: None,
                     packet_size: None,
                     audio_tag: None,
+                    custom_attributes: [],
                 },
             ],
             chunks_list: [
@@ -144,6 +145,7 @@ SmoothManifest {
                     audio_tag: Some(
                         255,
                     ),
+                    custom_attributes: [],
                 },
             ],
             chunks_list: [

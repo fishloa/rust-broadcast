@@ -142,21 +142,22 @@ pub enum Error {
         cap: u64,
     },
 
-    /// A [`RebaseStage`](crate::rebase::RebaseStage) was fed a sample of a
-    /// track it has not been told the timescale of.
-    #[error("rebase: no track announcement for track {track}")]
+    /// A stage or segmenter was fed a sample, or asked about a track, that was
+    /// never announced to it: the caller broke the announce-before-sample
+    /// contract and can drop the track and carry on.
+    #[error("no track announcement for track {track}")]
     #[non_exhaustive]
-    RebaseUnannouncedTrack {
+    UnannouncedTrack {
         /// The unannounced track.
         track: TrackId,
     },
 
-    /// An [`InterleaveStage`](crate::mux_stage::InterleaveStage) was fed a
-    /// sample of a track it was never told about.
-    #[error("interleave: no track announcement for track {track}")]
+    /// `set_start_decode_time` was called for a track that has already taken
+    /// samples: its decode clock is running and cannot be rewound.
+    #[error("track {track} has already started; its start decode time can no longer be set")]
     #[non_exhaustive]
-    InterleaveUnannouncedTrack {
-        /// The unannounced track.
+    TrackAlreadyStarted {
+        /// The track that has started.
         track: TrackId,
     },
 
@@ -439,16 +440,6 @@ pub enum Error {
         track: broadcast_core::ids::TrackId,
         /// The `schm.scheme_type` four-CC.
         scheme_type: [u8; broadcast_core::wire::FOURCC_LEN],
-    },
-
-    /// A [`CencEncryptStage`](crate::cenc_encrypt::CencEncryptStage) or
-    /// [`CencDecryptStage`](crate::cenc_decrypt::CencDecryptStage) was fed a
-    /// sample of a track it has not been told about.
-    #[error("cenc: no track announcement for track {track}")]
-    #[non_exhaustive]
-    CencUnannouncedTrack {
-        /// The unannounced track.
-        track: TrackId,
     },
 
     /// An [`IvGen::Explicit`](crate::cenc_encrypt::IvGen::Explicit) list has

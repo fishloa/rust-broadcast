@@ -1,7 +1,7 @@
 use smooth_runtime::{Action, Output, SmoothClientConfig};
 use transmux::TrackSpec;
 
-use crate::common::{Host, fixture, is_ended, is_fatal, now};
+use crate::common::{Host, Reply, fixture, is_ended, is_fatal, now};
 
 const SECOND_VIDEO_BITRATE: &str = "99999";
 const FIRST_FRAGMENT: &str = "Fragments(video=0)";
@@ -193,4 +193,49 @@ fn the_offered_levels_index_the_stream_that_select_video_quality_switches() {
     host.run_until(|o| o.iter().any(|o| is_fatal(o) || is_ended(o)));
     let selected = format!("QualityLevels({SECOND_VIDEO_BITRATE})/{FIRST_FRAGMENT}");
     assert!(host.count_requests(&selected) > 0);
+}
+
+const CUSTOM_ATTRIBUTES_PATTERN: &str =
+    "QualityLevels({bitrate},{CustomAttributes})/Fragments(video={start time})";
+const PLAIN_PATTERN: &str = "QualityLevels({bitrate})/Fragments(video={start time})";
+
+#[test]
+fn a_custom_attribute_level_is_fetched_by_the_expanded_url_never_the_placeholder() {
+    let text = String::from_utf8(fixture("av/Manifest")).expect("utf8");
+    let level = text
+        .lines()
+        .find(|l| l.contains("Bitrate=\"64528\""))
+        .expect("video quality level");
+    let with_attributes = level.replace(" />", "><CustomAttributes><Attribute Name=\"Compatibility\" Value=\"Desktop\"/></CustomAttributes></QualityLevel>");
+    let manifest = text
+        .replace(PLAIN_PATTERN, CUSTOM_ATTRIBUTES_PATTERN)
+        .replace(level, &with_attributes)
+        .into_bytes();
+    let mut host = Host::new(SmoothClientConfig::new(
+        "http://localhost/Manifest",
+        core::num::NonZeroUsize::MAX,
+        test_harness::isobmff_limits(),
+        test_harness::limits::smooth_tuning(),
+    ));
+    host.serve_dir("av");
+    for start in [0_u64, 10_000_000, 20_000_000] {
+        let plain = std::fs::read(test_fixtures::path(&format!(
+            "smooth/av/QualityLevels({FIRST_BITRATE})/Fragments(video={start})"
+        )))
+        .expect("fragment");
+        host.route(
+            &format!(
+                "QualityLevels({FIRST_BITRATE},Compatibility=Desktop)/Fragments(video={start})"
+            ),
+            vec![Reply::Body(plain)],
+        );
+    }
+    let Some(Action::FetchManifest { id, .. }) = host.client.poll(now(0)) else {
+        panic!("first action is the manifest fetch");
+    };
+    host.client.on_manifest(id, &manifest, now(0));
+    host.run_until(|o| o.iter().any(|o| is_fatal(o) || is_ended(o)));
+    assert!(!host.has(is_fatal), "no fetch may fail");
+    assert!(host.count_requests("Compatibility=Desktop)/Fragments(video=0)") > 0);
+    assert_eq!(host.count_requests("{CustomAttributes}"), 0);
 }

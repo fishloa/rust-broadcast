@@ -679,7 +679,7 @@ fn ts_hls_segmenter_stage_matches_stepwise_draining() {
         1,
         10,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .unwrap();
     let mut stepped_out = Vec::new();
@@ -708,7 +708,7 @@ fn ts_hls_segmenter_stage_matches_stepwise_draining() {
         1,
         10,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .unwrap();
     for (track_id, sample) in samples {

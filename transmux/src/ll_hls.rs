@@ -263,6 +263,8 @@ pub struct PartCutReady {
 
 /// Per-track accumulation state for the segment currently being built.
 struct TrackState {
+    /// A sample has been pushed: the decode clock is running.
+    started: bool,
     spec: TrackSpec,
     /// Samples buffered for the current (not-yet-cut) segment, in decode order.
     /// These are the samples of the whole segment; they are only cleared at the
@@ -508,6 +510,7 @@ impl LlHlsSegmenter {
         let tracks = tracks
             .into_iter()
             .map(|spec| TrackState {
+                started: false,
                 spec,
                 pending: PendingBuf::new(),
                 part_start: 0,
@@ -654,7 +657,8 @@ impl LlHlsSegmenter {
             .tracks
             .iter()
             .position(|t| t.spec.track_id == track_id)
-            .ok_or(Error::InvalidInput("push: unknown track_id"))?;
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        self.tracks[idx].started = true;
 
         if self.external_cuts {
             if sample.timing.and_then(|t| t.dts()).is_none() {
@@ -1269,24 +1273,23 @@ impl LlHlsSegmenter {
     /// of zero, so a track that starts later than the others keeps that offset
     /// on the one timeline every track of a programme shares: its first segment's
     /// `tfdt` (and its first part's) is `base`. Call before the first
-    /// [`push`](Self::push) of that track's first sample; a no-op for a track
-    /// that already holds samples.
+    /// [`push`](Self::push) of that track's first sample; set it once per track.
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] when `track_id` is not one of the segmenter's
-    /// tracks.
+    /// [`Error::UnannouncedTrack`] when `track_id` is not one of the
+    /// segmenter's tracks; [`Error::TrackAlreadyStarted`] once the track has
+    /// taken a sample.
     pub fn set_start_decode_time(&mut self, track_id: TrackId, base: u64) -> Result<()> {
         let track = self
             .tracks
             .iter_mut()
             .find(|t| t.spec.track_id == track_id)
-            .ok_or(Error::InvalidInput(
-                "set_start_decode_time: unknown track_id",
-            ))?;
-        if track.pending.is_empty() {
-            track.seg_base_decode = base;
-            track.part_base_decode = base;
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        if track.started {
+            return Err(Error::TrackAlreadyStarted { track: track_id });
         }
+        track.seg_base_decode = base;
+        track.part_base_decode = base;
         Ok(())
     }
 
@@ -1294,13 +1297,11 @@ impl LlHlsSegmenter {
     /// segment's `tfdt` (and its first part's) is `start` in the track's own
     /// timescale, so a run that continues an earlier one (a source reconnect)
     /// carries on from where it ended. Call before the first
-    /// [`push`](Self::push); a no-op for a segmenter that already holds
+    /// [`push`](Self::push); a no-op for a segmenter that already took
     /// samples.
     pub fn set_start_time(&mut self, start: Duration) {
-        for t in &mut self.tracks {
-            if !t.pending.is_empty() {
-                return;
-            }
+        if self.tracks.iter().any(|t| t.started) {
+            return;
         }
         self.start_time_ns = u64::try_from(start.as_nanos()).unwrap_or(u64::MAX);
         for t in &mut self.tracks {
@@ -1477,7 +1478,7 @@ impl LlHlsSegmenter {
             .enumerate()
             .map(|(i, t)| (MediaPreference::of(&t.spec.config), span(i, t)))
             .collect();
-        match stating_track(self.anchor, &spans) {
+        match stating_track(Some(self.anchor), &spans) {
             Some(index) => (index, spans[index].1),
             None => (self.anchor, 0),
         }

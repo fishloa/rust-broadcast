@@ -170,7 +170,7 @@ fn ts_origin_fed_with(
         SEGMENT_TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter");
     let mut timeline: Vec<(f64, broadcast_core::ids::TrackId, transmux::Sample)> = Vec::new();
@@ -404,7 +404,7 @@ fn video_piece(
         SEGMENT_TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter");
     for sample in track.samples.iter().take(samples) {

@@ -246,10 +246,10 @@ async fn advertised_equals_servable() {
         );
 
         // Use the first quality level's bitrate
-        let bitrate = stream.qualities.first().map(|q| q.bitrate).unwrap_or(0);
+        let quality = stream.qualities.first().expect("a quality level");
 
         for (start_time, _duration) in &chunks {
-            let fragment_url = stream.resolve_fragment_url(bitrate, *start_time);
+            let fragment_url = stream.resolve_fragment_url(quality, *start_time);
             let uri = format!("/cam/{fragment_url}");
 
             let frag_resp = app
@@ -356,8 +356,8 @@ async fn auth_is_enforced() {
         .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
         .expect("enumerate_chunks");
     let (start_time, _) = chunks[0];
-    let bitrate = stream.qualities.first().map(|q| q.bitrate).unwrap_or(0);
-    let fragment_url = stream.resolve_fragment_url(bitrate, start_time);
+    let quality = stream.qualities.first().expect("a quality level");
+    let fragment_url = stream.resolve_fragment_url(quality, start_time);
     let fragment_uri = format!("/cam/{fragment_url}");
 
     // Fragment without auth -> 401
@@ -444,8 +444,8 @@ async fn llhls_and_smooth_serve_from_same_trunk() {
         .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
         .expect("enumerate_chunks");
     let (start_time, _) = chunks[0];
-    let bitrate = stream.qualities.first().map(|q| q.bitrate).unwrap_or(0);
-    let fragment_url = stream.resolve_fragment_url(bitrate, start_time);
+    let quality = stream.qualities.first().expect("a quality level");
+    let fragment_url = stream.resolve_fragment_url(quality, start_time);
     let fragment_uri = format!("/cam/{fragment_url}");
 
     let frag_resp = app
@@ -529,10 +529,10 @@ async fn w13_fragment_tfxd_and_duration_match_manifest() {
         chunks.len() >= 3,
         "need >= 3 chunks for a non-zero 2nd/3rd t: {chunks:?}"
     );
-    let bitrate = video.qualities.first().map(|q| q.bitrate).unwrap_or(0);
+    let quality = video.qualities.first().expect("a quality level");
 
     for (i, (start_time, duration)) in chunks.iter().enumerate().take(3) {
-        let url = video.resolve_fragment_url(bitrate, *start_time);
+        let url = video.resolve_fragment_url(quality, *start_time);
         let resp = app
             .clone()
             .oneshot(get(&format!("/cam/{url}")))
@@ -667,9 +667,9 @@ async fn w13_real_multitrack_per_chunk_timeline_is_exact() {
             "{} track must have >= 2 chunks: {chunks:?}",
             stream.stream_type.name()
         );
-        let bitrate = stream.qualities.first().map(|q| q.bitrate).unwrap_or(0);
+        let quality = stream.qualities.first().expect("a quality level");
         for (i, (t, d)) in chunks.iter().enumerate() {
-            let url = stream.resolve_fragment_url(bitrate, *t);
+            let url = stream.resolve_fragment_url(quality, *t);
             let bytes = body_bytes(
                 app.clone()
                     .oneshot(get(&format!("/cam/{url}")))
@@ -741,14 +741,10 @@ async fn w13_manifest_and_fragment_are_stable_across_a_window_slide() {
         .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
         .expect("chunks");
     assert_eq!(before_chunks.len(), 1, "one segment, one chunk");
-    let bitrate = before_video
-        .qualities
-        .first()
-        .map(|q| q.bitrate)
-        .unwrap_or(0);
+    let quality = before_video.qualities.first().expect("a quality level");
 
     // Fetch the first fragment.
-    let url = before_video.resolve_fragment_url(bitrate, before_chunks[0].0);
+    let url = before_video.resolve_fragment_url(quality, before_chunks[0].0);
     let before_frag = body_bytes(
         app.clone()
             .oneshot(get(&format!("/cam/{url}")))
@@ -786,7 +782,7 @@ async fn w13_manifest_and_fragment_are_stable_across_a_window_slide() {
     );
 
     // The fragment served for the same `t` is byte-identical.
-    let after_url = after_video.resolve_fragment_url(bitrate, before_chunks[0].0);
+    let after_url = after_video.resolve_fragment_url(quality, before_chunks[0].0);
     let after_frag = body_bytes(
         app.clone()
             .oneshot(get(&format!("/cam/{after_url}")))
@@ -924,14 +920,14 @@ async fn w13_one_segment_is_one_fragment() {
     let chunks = video
         .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
         .expect("chunks");
-    let bitrate = video.qualities.first().map(|q| q.bitrate).unwrap_or(0);
+    let quality = video.qualities.first().expect("a quality level");
 
     // One video fragment per chunk, each carrying the whole segment's
     // samples. The 12 s / 4 s cut yields 3 fragments of 120 frames each
     // (the tail 10 frames ride the last fragment).
     let mut frames = 0u64;
     for (i, (start_time, _)) in chunks.iter().enumerate() {
-        let url = video.resolve_fragment_url(bitrate, *start_time);
+        let url = video.resolve_fragment_url(quality, *start_time);
         let bytes = body_bytes(
             app.clone()
                 .oneshot(get(&format!("/cam/{url}")))
@@ -1161,8 +1157,8 @@ async fn two_audio_tracks_are_both_advertised_and_served() {
         "each stream has its own fragment URL template"
     );
 
-    let bitrate = manifest.streams[1].qualities[0].bitrate;
-    let url = manifest.streams[1].resolve_fragment_url(bitrate, 0);
+    let quality = &manifest.streams[1].qualities[0];
+    let url = manifest.streams[1].resolve_fragment_url(quality, 0);
     let bytes = body_bytes(
         app.clone()
             .oneshot(get(&format!("/cam/{url}")))
@@ -1175,7 +1171,7 @@ async fn two_audio_tracks_are_both_advertised_and_served() {
         app.clone()
             .oneshot(get(&format!(
                 "/cam/{}",
-                manifest.streams[0].resolve_fragment_url(bitrate, 0)
+                manifest.streams[0].resolve_fragment_url(quality, 0)
             )))
             .await
             .expect("router"),
@@ -1332,11 +1328,11 @@ async fn smooth_responses_carry_no_cache() {
     .expect("manifest parses");
 
     let stream = &manifest.streams[0];
-    let bitrate = stream.qualities.first().map(|q| q.bitrate).unwrap_or(0);
+    let quality = stream.qualities.first().expect("a quality level");
     let (start, _) = stream
         .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
         .expect("chunks")[0];
-    let url = stream.resolve_fragment_url(bitrate, start);
+    let url = stream.resolve_fragment_url(quality, start);
     let resp = app
         .clone()
         .oneshot(get(&format!("/cam/{url}")))
@@ -1387,7 +1383,7 @@ async fn a_fragment_outside_the_window_is_not_found() {
     let manifest = SmoothManifest::parse(&manifest_xml, test_harness::limits::smooth_limits())
         .expect("manifest parses");
     let stream = &manifest.streams[0];
-    let bitrate = stream.qualities[0].bitrate;
+    let quality = &stream.qualities[0];
     let chunks = stream
         .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
         .expect("chunks");
@@ -1398,7 +1394,7 @@ async fn a_fragment_outside_the_window_is_not_found() {
         ("the largest start", u64::MAX),
     ];
     for (what, start) in outside {
-        let url = stream.resolve_fragment_url(bitrate, start);
+        let url = stream.resolve_fragment_url(quality, start);
         let resp = app
             .clone()
             .oneshot(get(&format!("/cam/{url}")))
@@ -1411,7 +1407,7 @@ async fn a_fragment_outside_the_window_is_not_found() {
         );
     }
     for (start, _) in &chunks {
-        let url = stream.resolve_fragment_url(bitrate, *start);
+        let url = stream.resolve_fragment_url(quality, *start);
         let resp = app
             .clone()
             .oneshot(get(&format!("/cam/{url}")))
@@ -1478,10 +1474,7 @@ async fn concurrent_requests_all_succeed_and_agree() {
     let (start, _) = stream
         .enumerate_chunks(test_harness::limits::SMOOTH_MAX_CHUNK_RUN)
         .expect("chunks")[0];
-    let path = format!(
-        "/cam/{}",
-        stream.resolve_fragment_url(quality.bitrate, start)
-    );
+    let path = format!("/cam/{}", stream.resolve_fragment_url(quality, start));
     let mut tasks = tokio::task::JoinSet::new();
     for _ in 0..CLIENTS {
         let app = app.clone();

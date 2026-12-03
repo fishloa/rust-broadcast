@@ -21,6 +21,7 @@ use std::time::Duration;
 use container_probe::{Probe, probe_with_budget};
 use media_plane::file_source::{DemuxerKind, FileReaderError, select_demuxer};
 use media_plane::trunk::Trunk;
+use multimux::MultimuxError;
 use multimux::source::file_reader::{FileReader, FileReaderConfig};
 use transmux::{DemuxEvent, StreamingTsDemux};
 
@@ -550,7 +551,7 @@ async fn nonexistent_path_yields_read_error() {
     .run()
     .await;
     match result {
-        Err(FileReaderError::Read { path, .. }) => {
+        Err(MultimuxError::FileRead { path, .. }) => {
             assert!(
                 path.ends_with("does-not-exist.ts"),
                 "read error must name the missing path, got {path:?}"
@@ -576,11 +577,11 @@ async fn empty_file_is_reported_as_too_short_to_identify() {
     // and reports that directly rather than propagating "read more" for a file
     // that has no more.
     match result {
-        Err(FileReaderError::FileTooShortToIdentify {
+        Err(MultimuxError::FileRoute(FileReaderError::FileTooShortToIdentify {
             need_at_least,
             file_bytes,
             ..
-        }) => {
+        })) => {
             assert_eq!(file_bytes, 0, "the fixture is a 0-byte file");
             assert!(need_at_least > 0, "the probe must ask for a real minimum");
         }
@@ -611,7 +612,9 @@ async fn random_bytes_yield_a_probe_error_never_panic() {
     assert!(
         matches!(
             result,
-            Err(media_plane::file_source::FileReaderError::FileTooShortToIdentify { .. })
+            Err(MultimuxError::FileRoute(
+                FileReaderError::FileTooShortToIdentify { .. }
+            ))
         ),
         "random bytes must fail, and must never panic"
     );
@@ -737,7 +740,7 @@ async fn second_reader_over_same_trunk_fails_with_writer_unavailable() {
     .run()
     .await;
     match result {
-        Err(FileReaderError::WriterUnavailable) => {}
+        Err(MultimuxError::FileWriterUnavailable) => {}
         other => {
             panic!("a second reader over a claimed trunk must be WriterUnavailable, got {other:?}")
         }
@@ -775,7 +778,7 @@ async fn directory_path_yields_not_a_regular_file() {
     let trunk = trunk();
     let result = reader(dir, false, false, None, trunk).run().await;
     match result {
-        Err(FileReaderError::NotARegularFile { kind, .. }) => {
+        Err(MultimuxError::FileNotRegular { kind, .. }) => {
             assert_eq!(
                 kind, "directory",
                 "a directory must be labelled 'directory'"
@@ -881,10 +884,7 @@ fn total_samples(made: &test_harness::big_media::BigMedia) -> u64 {
 /// A live trunk never backpressures its writer, so the ring may lawfully
 /// evict before this drain reads; the caller asserts `total()` against what it
 /// generated, never that the cursor kept up.
-async fn count_published(
-    trunk: Arc<Trunk>,
-    reader: FileReader,
-) -> Result<Drained, FileReaderError> {
+async fn count_published(trunk: Arc<Trunk>, reader: FileReader) -> Result<Drained, MultimuxError> {
     let mut cursor = trunk.subscribe_from_backlog();
     let handle = tokio::spawn(reader.run());
     let drained = trunk_drain::drain(&mut cursor, || handle.is_finished(), |_, _| {}).await;
@@ -1022,7 +1022,7 @@ async fn a_ts_file_replaced_by_an_mp4_between_passes_fails_with_file_changed_con
         .expect("the reader must notice the replacement at the next pass, not loop forever")
         .expect("the reader task must not panic");
     match outcome {
-        Err(FileReaderError::FileChangedContainer { path, .. }) => {
+        Err(MultimuxError::FileChangedContainer { path, .. }) => {
             assert_eq!(path, live, "the error must name the changed path");
         }
         other => {
