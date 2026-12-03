@@ -360,9 +360,16 @@ impl Window {
 
     fn ensure_grid(&mut self) {
         let rows = (self.row_count as usize).clamp(1, MAX_WINDOW_ROWS);
-        if self.rows.len() != rows {
-            self.rows = alloc::vec![String::new(); rows];
+        if self.rows.len() > rows {
+            let dropped_above = (self.pen_row + 1).saturating_sub(rows);
+            self.rows.drain(..dropped_above);
+            self.rows.truncate(rows);
+            self.pen_row -= dropped_above;
+        } else {
+            self.rows.resize(rows, String::new());
         }
+        self.pen_row = self.pen_row.min(rows - 1);
+        self.pen_col = self.pen_col.min(self.cols());
     }
 
     fn clear_text(&mut self) {
@@ -401,16 +408,14 @@ impl Window {
         }
     }
 
-    /// Back Space (C0 BS).
+    /// Back Space (C0 BS): the pen moves back one cell and that cell is
+    /// erased; the rest of the row stays.
     fn back_space(&mut self) {
         if self.pen_col > 0 {
             self.pen_col -= 1;
-            if self.pen_row < self.rows.len() {
-                let row = &mut self.rows[self.pen_row];
-                let mut chars: Vec<char> = row.chars().collect();
-                if self.pen_col < chars.len() {
-                    chars.truncate(self.pen_col);
-                    *row = chars.into_iter().collect();
+            if let Some(row) = self.rows.get_mut(self.pen_row) {
+                if let Some((at, old)) = row.char_indices().nth(self.pen_col) {
+                    row.replace_range(at..at + old.len_utf8(), " ");
                 }
             }
         }
@@ -684,6 +689,9 @@ impl Cea708Decoder {
                 };
                 service_number = u16::from(ext & EXTENDED_SERVICE_NUMBER_MASK);
                 body = after;
+                if service_number < u16::from(EXTENDED_SERVICE_ESCAPE) {
+                    service_number = 0;
+                }
             }
             if block_size > body.len() {
                 // truncated block — process what we have, then stop
@@ -1451,5 +1459,58 @@ mod tests {
         d.push_packet(&[0x82, 0x22, b'X', 0x00]);
         let w = d.windows(1)[2].as_ref().unwrap();
         assert_eq!(w.text(), "XBC");
+    }
+
+    const DF0_3_ROWS: [u8; 7] = [0x98, 0x20, 0x00, 0x00, 0x02, 0x0F, 0x00];
+    const DF0_2_ROWS: [u8; 7] = [0x98, 0x20, 0x00, 0x00, 0x01, 0x0F, 0x00];
+
+    /// R12-4: re-defining a window with fewer rows keeps the text on screen
+    /// and leaves the pen writable.
+    #[test]
+    fn shrinking_a_window_keeps_its_text_and_the_pen() {
+        let mut dec = Cea708Decoder::new();
+        let mut cmds = DF0_3_ROWS.to_vec();
+        cmds.extend_from_slice(&[b'A', 0x0D, b'B', 0x0D, b'C']);
+        cmds.extend_from_slice(&DF0_2_ROWS);
+        cmds.push(b'X');
+        dec.push_packet(&ccp(1, &cmds));
+        assert_eq!(dec.service_text(1), "B\nCX");
+    }
+
+    #[test]
+    fn growing_a_window_keeps_its_text() {
+        let mut dec = Cea708Decoder::new();
+        let mut cmds = DF0_2_ROWS.to_vec();
+        cmds.extend_from_slice(&[b'A', 0x0D, b'B']);
+        cmds.extend_from_slice(&DF0_3_ROWS);
+        dec.push_packet(&ccp(1, &cmds));
+        assert_eq!(dec.service_text(1), "A\nB");
+    }
+
+    /// R12-9: BS erases the cell it backs over, not the rest of the row.
+    #[test]
+    fn back_space_erases_one_cell() {
+        let mut dec = Cea708Decoder::new();
+        let mut cmds = DF0_3_ROWS.to_vec();
+        cmds.extend_from_slice(b"HELLO");
+        cmds.extend_from_slice(&[0x92, 0x00, 0x02, 0x08]);
+        dec.push_packet(&ccp(1, &cmds));
+        assert_eq!(dec.service_text(1), "H LLO");
+    }
+
+    /// R12-14: an extended service header below 7 is not permitted; its
+    /// block is not routed to the standard service of that number.
+    #[test]
+    fn extended_service_number_below_seven_is_ignored() {
+        let mut cmds = DF0_3_ROWS.to_vec();
+        cmds.extend_from_slice(b"HI");
+        let mut sb = alloc::vec![(7u8 << 5) | cmds.len() as u8, 0x01];
+        sb.extend_from_slice(&cmds);
+        let mut packet = alloc::vec![(sb.len().div_ceil(2) + 1) as u8 & 0x3F];
+        packet.extend_from_slice(&sb);
+        let mut dec = Cea708Decoder::new();
+        dec.push_packet(&packet);
+        assert_eq!(dec.service_text(1), "");
+        assert!(dec.windows(1)[0].is_none());
     }
 }
