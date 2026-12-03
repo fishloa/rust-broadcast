@@ -1734,15 +1734,6 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
             cycle_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(cycle_r)),
         });
     }
-    if r.remaining_bits() != 0 {
-        return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort::new(
-                r.remaining_bits().div_ceil(u8::BITS as usize),
-                0,
-                "SatSection Beamhopping bytes after the last plan",
-            ),
-        ));
-    }
     Ok(SatBody::BeamhoppingTimePlan(BeamhoppingTimePlanBody {
         plans,
     }))
@@ -2478,7 +2469,7 @@ mod tests {
         bytes[2] += 3;
         let err = SatSection::parse(&bytes).unwrap_err();
         assert!(
-            matches!(err, Error::BufferTooShort(broadcast_core::error::BufferTooShort { what, .. }) if what.contains("after the last plan")),
+            matches!(err, Error::BufferTooShort(broadcast_core::error::BufferTooShort { what, .. }) if what.contains("trailing body bytes")),
             "expected a trailing-bytes error, got {err:?}"
         );
     }
