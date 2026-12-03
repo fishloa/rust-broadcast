@@ -1458,13 +1458,30 @@ fn describe_archive(
     seq_offset: u64,
 ) -> Option<(dvr_runtime::ArchiveName, dvr_runtime::ArchiveConfig)> {
     let described = crate::dvr::program_archive_name(route_name, archive).and_then(|name| {
+        let program_config = config.for_program(archive);
+        let existing = dvr_runtime::fs::FsArchive::open(
+            std::path::Path::new(&config.archive_root),
+            &name,
+            crate::dvr::archive_container(container),
+            program_config.cache_limits(),
+        );
+        let discontinuities = match existing.discontinuity_total() {
+            Ok(total) => total,
+            Err(e) => {
+                tracing::warn!(
+                    route = %route_name,
+                    ?archive,
+                    error = %e,
+                    "DVR could not count the archive's discontinuities; the count restarts from zero"
+                );
+                0
+            }
+        };
         Ok((
             name,
-            config.for_program(archive).to_archive_config(
-                container,
-                target_duration,
-                seq_offset,
-            )?,
+            program_config
+                .to_archive_config(container, target_duration, seq_offset)?
+                .with_discontinuity_base(discontinuities),
         ))
     });
     match described {

@@ -1497,6 +1497,17 @@ impl FsArchive {
         (running, true)
     }
 
+    /// How many segments flagged discontinuous came before `period`'s first
+    /// segment, evicted periods included (see [`ArchiveScan::leading_discontinuities`]).
+    ///
+    /// # Errors
+    ///
+    /// [`PlaylistError`] when `period`'s playlist cannot be read.
+    pub fn period_discontinuity_base(&self, period: PeriodNum) -> Result<u64, PlaylistError> {
+        let playlist = self.period(period)?;
+        Ok(self.discontinuity_base(period, &playlist).0)
+    }
+
     /// How many segments flagged discontinuous the archive holds in all,
     /// evicted periods included: what a restarted recorder passes to
     /// [`ArchiveConfig::with_discontinuity_base`] so its numbering continues.

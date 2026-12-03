@@ -339,13 +339,14 @@ async fn catchup_playlist(
         )
         .await;
     };
-    let archived = match scan_archive(&route, archive, Some(window)).await {
-        Ok(scan) => scan.segments,
-        Err(e) => {
-            tracing::error!(error = %e, "catch-up: archive scan failed");
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    };
+    let (archived, leading_discontinuities) =
+        match scan_archive(&route, archive, Some(window)).await {
+            Ok(scan) => (scan.segments, scan.leading_discontinuities),
+            Err(e) => {
+                tracing::error!(error = %e, "catch-up: archive scan failed");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        };
     // No live program (gone after a replace, or not yet announced since a
     // restart): the archive alone, as the VOD route serves it.
     if let Some(resp) = live_error
@@ -360,7 +361,8 @@ async fn catchup_playlist(
         &uris,
         dvr_runtime::read::CatchupKind::Live {
             removes_leading: true,
-            discontinuity_sequence: windowed.dropped_discontinuities,
+            discontinuity_sequence: leading_discontinuities
+                .saturating_add(windowed.dropped_discontinuities),
         },
     ) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -559,11 +561,28 @@ async fn prepare_catchup_stream(
     if summary.observe(&tail, &uris).is_err() {
         return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
+    let discontinuity_sequence = match readable.first() {
+        Some(&first) => {
+            let archive = Arc::clone(&archive);
+            match run_scan(&route, move || archive.period_discontinuity_base(first)).await {
+                Ok(Ok(base)) => base,
+                Ok(Err(e)) => {
+                    tracing::error!(error = %e, "catch-up: discontinuity count unreadable");
+                    return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "catch-up: discontinuity count unreadable");
+                    return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                }
+            }
+        }
+        None => 0,
+    };
     let writer = dvr_runtime::read::CatchupWriter::new(
         &summary,
         dvr_runtime::read::CatchupKind::Live {
             removes_leading,
-            discontinuity_sequence: 0,
+            discontinuity_sequence,
         },
     );
     Ok(CatchupStream {
@@ -3000,6 +3019,29 @@ mod tests {
         assert!(
             errors.is_empty(),
             "validator MUST-level findings: {errors:#?}"
+        );
+
+        let windowed = body_string(
+            catchup_playlist(
+                State(route.clone()),
+                Query(CatchupPlaylistQuery {
+                    window_secs: Some(1),
+                    ..CatchupPlaylistQuery::default()
+                }),
+            )
+            .await,
+        )
+        .await;
+        assert!(
+            windowed.contains("#EXT-X-DISCONTINUITY-SEQUENCE:"),
+            "a playlist that removes leading segments states its Discontinuity Sequence Number: {windowed}"
+        );
+        assert!(!windowed.contains("seg-1.m4s"), "{windowed}");
+        std::fs::write(dir.join("windowed.m3u8"), &windowed).unwrap();
+        let errors = validator_errors(&dir, "windowed.m3u8");
+        assert!(
+            errors.is_empty(),
+            "validator MUST-level findings on the windowed playlist: {errors:#?}"
         );
         cleanup(&tmp);
     }
