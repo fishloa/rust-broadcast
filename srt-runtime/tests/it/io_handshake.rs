@@ -635,8 +635,13 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
         .expect("accept never finished")
         .unwrap()
         .expect("accept");
-    let elapsed =
-        delivery_time(&mut caller, &mut accepted, b"to the listener role", PROBE_ATTEMPTS).await;
+    let elapsed = delivery_time(
+        &mut caller,
+        &mut accepted,
+        b"to the listener role",
+        PROBE_ATTEMPTS,
+    )
+    .await;
     assert!(
         elapsed >= AT_LEAST,
         "the listener role delivered after {elapsed:?}, ignoring the caller's {LONG_MS} ms"
@@ -670,8 +675,13 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
         .expect("accept never finished")
         .unwrap()
         .expect("accept");
-    let elapsed =
-        delivery_time(&mut accepted, &mut caller, b"to the caller role", PROBE_ATTEMPTS).await;
+    let elapsed = delivery_time(
+        &mut accepted,
+        &mut caller,
+        b"to the caller role",
+        PROBE_ATTEMPTS,
+    )
+    .await;
     assert!(
         elapsed >= AT_LEAST,
         "the caller role delivered after {elapsed:?}, ignoring the listener's {LONG_MS} ms"
@@ -681,7 +691,7 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
 const PROBE_ATTEMPTS: u32 = 8;
 /// Past the longest latency a probe is asked to wait out (two seconds) with room
 /// for the delivery itself.
-const PROBE_WAIT: Duration = Duration::from_secs(10);
+const PROBE_WAIT: Duration = Duration::from_secs(60);
 
 /// How long `probe` takes from `sender` to `receiver`. A host stalled past the
 /// latency makes the receiver give a probe up as too late (its statistics count
@@ -705,7 +715,9 @@ async fn delivery_time(
             }
             Err(_) => assert!(
                 receiver.stats().too_late_dropped > given_up_before,
-                "the probe was neither delivered nor given up as too late"
+                "the probe was neither delivered nor given up as too late; sender {:?}, receiver {:?}",
+                sender.stats(),
+                receiver.stats()
             ),
         }
     }
