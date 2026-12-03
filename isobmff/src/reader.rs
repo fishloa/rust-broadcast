@@ -4791,21 +4791,30 @@ fn range_in(moov: &[u8], inner: &[u8], base_offset: u64) -> Option<ByteRange> {
 }
 
 /// The bytes a `stsd` entry is carried as. An entry that states more than the
-/// table holds is the table's last: it is carried as running to the end
-/// (`size == 0`, ISO/IEC 14496-12:2026 §4.2), so the carried bytes are the box
-/// they describe and the writer can re-emit them.
+/// table holds (or runs to the end with `size == 0`) is carried with an
+/// explicit `size` equal to the bytes actually present and its `usertype`
+/// kept, so the carried bytes walk cleanly as one box: `size == 0` is legal
+/// only for a last top-level box (ISO/IEC 14496-12:2026 §4.2), never inside
+/// `stsd`. Nothing is dropped; the overrun is reported separately.
 fn carried_entry(item: &BoxItem<'_>) -> Vec<u8> {
-    let header_size = item.header.header_size();
-    let fits = item.header.size == 0
-        || usize::try_from(item.header.size).is_ok_and(|declared| declared <= item.bytes.len());
+    let fits = item.header.size != 0
+        && usize::try_from(item.header.size).is_ok_and(|declared| declared <= item.bytes.len());
     if fits {
         return item.bytes.to_vec();
     }
-    let mut body = Vec::with_capacity(item.bytes.len());
-    body.extend_from_slice(&[0u8; BOX_TYPE_OFFSET]);
-    body.extend_from_slice(&item.header.box_type.get());
-    body.extend_from_slice(item.bytes.get(header_size..).unwrap_or_default());
-    body
+    let tail = item.bytes.get(item.header.header_size()..).unwrap_or_default();
+    let usertype = item.header.usertype.as_ref().map_or(&[][..], |u| &u[..]);
+    let compact = BOX_HEADER_MIN_SIZE + usertype.len() + tail.len();
+    let total = crate::box_types::box_len(compact);
+    let mut out = alloc::vec![0u8; total];
+    let Ok(written) =
+        crate::box_types::write_box_header(&mut out, &item.header.box_type.get(), total)
+    else {
+        return item.bytes.to_vec();
+    };
+    out[written..written + usertype.len()].copy_from_slice(usertype);
+    out[written + usertype.len()..].copy_from_slice(tail);
+    out
 }
 
 fn raw_stsd_entries(
