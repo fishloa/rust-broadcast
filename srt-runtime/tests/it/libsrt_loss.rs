@@ -124,6 +124,8 @@ fn rcvbuf_defaults() -> String {
 #[derive(Default)]
 struct Journal {
     chunk_seqs: std::collections::HashMap<u32, u32>,
+    first_stamps: std::collections::HashMap<u32, u32>,
+    retransmit_stamps: Vec<(u32, u32)>,
     events: Vec<JournalEvent>,
     last_data_ms: f64,
     last_control_ms: f64,
@@ -214,6 +216,13 @@ impl Relay {
             .report(chunk)
     }
 
+    /// The timestamp each sequence number was first sent with, and every `(sequence number,
+    /// timestamp)` a retransmission carried, as the relay saw them.
+    fn stamps(&self) -> (std::collections::HashMap<u32, u32>, Vec<(u32, u32)>) {
+        let j = self.journal.lock().unwrap_or_else(PoisonError::into_inner);
+        (j.first_stamps.clone(), j.retransmit_stamps.clone())
+    }
+
     fn trace(&self) -> String {
         format!(
             "{}\n{}",
@@ -299,6 +308,12 @@ impl Relay {
                                 }
                                 let mut j = journal.lock().unwrap_or_else(PoisonError::into_inner);
                                 j.last_data_ms = ms;
+                                if d.retransmitted {
+                                    j.retransmit_stamps
+                                        .push((d.seq_number, d.timestamp.value()));
+                                } else {
+                                    j.first_stamps.insert(d.seq_number, d.timestamp.value());
+                                }
                                 j.record(
                                     ms,
                                     if d.retransmitted {
@@ -508,6 +523,81 @@ async fn libsrt_listener_naks_are_served_by_our_sender() {
             DROP_PATTERN_LEN,
             "the relay must really have dropped the pattern"
         );
+    })
+    .await
+    .expect("test timed out");
+}
+
+/// Our caller → relay → libsrt listener with timed delivery on: libsrt is the receiver that would
+/// schedule a repaired packet from its timestamp, so the relay checks that each retransmission
+/// carries the timestamp its packet was first sent with.
+#[tokio::test]
+async fn retransmissions_to_libsrt_carry_the_first_transmission_timestamp() {
+    skip_unless_tools!("srt-live-transmit" => "-version");
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        const CHUNKS: u32 = 60;
+        const LATENCY_MS: u32 = 5000;
+        let discard = TokioUdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let discard_port = discard.local_addr().unwrap().port();
+        let (libsrt, listen_port) = spawn_libsrt_ready(&[LIBSRT_BOUND_LINE], |port| {
+            vec![
+                format!("srt://:{port}?latency={LATENCY_MS}"),
+                format!("udp://127.0.0.1:{discard_port}"),
+            ]
+        });
+        let _libsrt = KillOnDrop(libsrt);
+        let relay = Relay::spawn(
+            format!("127.0.0.1:{listen_port}").parse().unwrap(),
+            drop_pattern,
+            |_| false,
+            None,
+        );
+        let mut caller = SrtSocket::connect(
+            format!("127.0.0.1:{}", relay.front_port)
+                .parse::<SocketAddr>()
+                .unwrap(),
+            SrtSocketConfig::new(
+                crate::without_tlpktdrop().with_latency(Duration::from_millis(LATENCY_MS.into())),
+                crate::io_support::io_config(),
+                udp_options(),
+            ),
+        )
+        .await
+        .expect("connect through the relay");
+
+        for index in 0..CHUNKS {
+            caller.send(&chunk(index)).await.expect("send");
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        let mut buf = vec![0u8; 65536];
+        for index in 0..CHUNKS {
+            let n = tokio::time::timeout(Duration::from_secs(15), discard.recv(&mut buf))
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "chunk {index} never recovered; our stats {:?}; libsrt stderr:\n{}\nrelay trace:\n{}",
+                        caller.stats(),
+                        libsrt_stderr(listen_port),
+                        relay.trace(),
+                    )
+                })
+                .expect("recv");
+            assert_eq!(&buf[..n], chunk(index).as_slice(), "chunk {index}");
+        }
+
+        let (first, retransmitted) = relay.stamps();
+        assert!(
+            retransmitted.len() >= DROP_PATTERN_LEN,
+            "{} retransmissions for {DROP_PATTERN_LEN} dropped packets",
+            retransmitted.len()
+        );
+        for (seq, stamp) in retransmitted {
+            assert_eq!(
+                Some(&stamp),
+                first.get(&seq),
+                "the retransmission of {seq:#X} must carry the timestamp of its first transmission"
+            );
+        }
     })
     .await
     .expect("test timed out");

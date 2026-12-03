@@ -10,7 +10,7 @@
 //! is decided at runtime by the **cookie contest** (§4.3.2, L2107-2135):
 //! each side supplies its own 32-bit cookie to [`RendezvousHandshake::new`]
 //! (this crate never reads a clock or a socket address — see
-//! [`crate::handshake_sm::derive_cookie`] for a ready-made, non-standardized
+//! [`crate::cookie::derive_cookie`] for a ready-made, non-standardized
 //! derivation helper, exactly as for [`crate::listener::ListenerHandshake`]),
 //! and the greater cookie value wins ("becomes Initiator", L2133-2135).
 //!
@@ -331,7 +331,7 @@ impl RendezvousHandshake {
     /// [`RendezvousHandshakeState::Idle`], with the 32-bit cookie this side
     /// will offer in the cookie contest (§4.3.2, L2107-2135). This crate never
     /// reads a clock or a socket address — see
-    /// [`crate::handshake_sm::derive_cookie`] for a ready-made,
+    /// [`crate::cookie::derive_cookie`] for a ready-made,
     /// non-standardized derivation helper.
     pub fn new(own_socket_id: u32, own_cookie: u32, config: HandshakeConfig) -> Self {
         RendezvousHandshake {
@@ -361,6 +361,15 @@ impl RendezvousHandshake {
     /// no clock, so the driver calls this before each `start`, `feed` and `tick`.
     pub fn set_elapsed(&mut self, elapsed: core::time::Duration) {
         self.clock.set(elapsed);
+    }
+
+    /// The peer's SRT Socket ID once its first handshake packet has been accepted: later packets
+    /// naming another Socket ID are not the peer's and are ignored.
+    pub fn peer_socket_id(&self) -> Option<u32> {
+        match self.state {
+            RendezvousHandshakeState::Idle | RendezvousHandshakeState::Waving => None,
+            _ => Some(self.peer_socket_id),
+        }
     }
 
     /// The current state.
@@ -453,6 +462,15 @@ impl RendezvousHandshake {
             && self.state != RendezvousHandshakeState::Idle
         {
             return Ok(self.reject(RejectionReason::Rogue));
+        }
+        if matches!(
+            self.state,
+            RendezvousHandshakeState::Attention
+                | RendezvousHandshakeState::Initiated
+                | RendezvousHandshakeState::Connected
+        ) && (hp.srt_socket_id != self.peer_socket_id || hp.syn_cookie != self.peer_cookie)
+        {
+            return Ok(Vec::new());
         }
         match self.state {
             RendezvousHandshakeState::Idle => Err(Error::HandshakeOutOfSequence {
@@ -649,6 +667,9 @@ impl RendezvousHandshake {
             state: self.state.name(),
             reason: "no role was resolved before the Initiated state",
         })?;
+        if hp.handshake_type == HandshakeType::Wavehand {
+            return Ok(self.resend());
+        }
         match role {
             RendezvousRole::Initiator => {
                 if hp.handshake_type != HandshakeType::Conclusion {
