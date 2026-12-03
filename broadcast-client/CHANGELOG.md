@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- An SDP-described RTP source demultiplexes by media section (the `m=` port) and then by payload type within it, instead of by payload type alone: two sections sharing a payload type no longer overwrite one another. A section on a port the source does not receive is not announced and is reported as `DamageKind::TrackDropped`; two sections the bound socket cannot tell apart (one port, one payload type) are refused as `Error::InvalidConfig(UdpSdp)`; a packet for a (port, payload type) no section declares is reported once as damage and counted as malformed, where it was dropped silently (#4702, R6-4).
 - `bounds::RtmpPlayBounds` gains `flv_max_resync_bytes`, the bound on the FLV demuxer's scan behind a damaged header (#4648).
 - `Action::HttpRequest::byte_range` and the fetch plumbing carry `Option<broadcast_core::range::ByteRange>` (was `broadcast_net::range::ByteSpan`); render the header with `broadcast_net::range::range_header`. A response to an empty range is refused (`HeadVerdict::Refused`), whatever its status (#4672).
 - `SrtCallerConfig::new(timings, udp)` takes the socket options as a required `broadcast_net::net::UdpOptions` (new public field `udp`), carried to the host on `Action::UdpConnect` (before, it always carried `UdpOptions::default()`). Pass `UdpOptions::new()` for the system defaults (#4664).
