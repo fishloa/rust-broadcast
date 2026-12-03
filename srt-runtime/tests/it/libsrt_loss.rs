@@ -454,10 +454,11 @@ async fn libsrt_listener_naks_are_served_by_our_sender() {
         let discard_port = discard.local_addr().unwrap().port();
         let (libsrt, listen_port) = spawn_libsrt_ready(&[LIBSRT_BOUND_LINE], |port| {
             vec![
-                // libsrt 1.5.x busy-loops its TSBPD thread, starving its own
-                // receive worker, once a gap outlives its latency with
-                // TLPKTDROP off; a latency above any host stall avoids it.
-                format!("srt://:{port}?tlpktdrop=0&latency=3000"),
+                // libsrt 1.5.x busy-loops its TSBPD thread once a gap outlives its
+                // latency with TLPKTDROP off, so any host stall that long ends the run.
+                // Without timed delivery the receiver still NAKs and waits for the
+                // retransmission, whatever the host does.
+                format!("srt://:{port}?tsbpdmode=false"),
                 format!("udp://127.0.0.1:{discard_port}"),
             ]
         });
@@ -507,6 +508,69 @@ async fn libsrt_listener_naks_are_served_by_our_sender() {
             DROP_PATTERN_LEN,
             "the relay must really have dropped the pattern"
         );
+    })
+    .await
+    .expect("test timed out");
+}
+
+/// Our caller -> libsrt listener with timed delivery on and nothing lost: libsrt releases each
+/// payload no earlier than the negotiated latency after the instant it was handed to `send`. A
+/// host stall only delays a release, so it cannot decide this bound, and with no gap there is
+/// nothing for libsrt's receiver to wait on.
+#[tokio::test]
+async fn libsrt_listener_releases_no_earlier_than_the_negotiated_latency() {
+    skip_unless_tools!("srt-live-transmit" => "-version");
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        const CHUNKS: u32 = 10;
+        const LATENCY_MS: u64 = 400;
+        const SPACING: Duration = Duration::from_millis(20);
+        const LATENCY: Duration = Duration::from_millis(LATENCY_MS);
+        let discard = TokioUdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let discard_port = discard.local_addr().unwrap().port();
+        let (libsrt, listen_port) = spawn_libsrt_ready(&[LIBSRT_BOUND_LINE], |port| {
+            vec![
+                format!("srt://:{port}?latency={LATENCY_MS}"),
+                format!("udp://127.0.0.1:{discard_port}"),
+            ]
+        });
+        let _libsrt = KillOnDrop(libsrt);
+        let mut caller = SrtSocket::connect(
+            format!("127.0.0.1:{listen_port}")
+                .parse::<SocketAddr>()
+                .unwrap(),
+            SrtSocketConfig::new(
+                crate::without_tlpktdrop().with_latency(LATENCY),
+                crate::io_support::io_config(),
+                udp_options(),
+            ),
+        )
+        .await
+        .expect("connect");
+
+        let mut sent_at = Vec::new();
+        for index in 0..CHUNKS {
+            sent_at.push(tokio::time::Instant::now());
+            caller.send(&chunk(index)).await.expect("send");
+            tokio::time::sleep(SPACING).await;
+        }
+        let mut buf = vec![0u8; 65536];
+        for index in 0..CHUNKS {
+            let n = tokio::time::timeout(Duration::from_secs(15), discard.recv(&mut buf))
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "chunk {index} never released; libsrt stderr:\n{}",
+                        libsrt_stderr(listen_port)
+                    )
+                })
+                .expect("recv");
+            let released_after = sent_at[index as usize].elapsed();
+            assert_eq!(&buf[..n], chunk(index).as_slice(), "chunk {index}");
+            assert!(
+                released_after >= LATENCY,
+                "chunk {index} was released {released_after:?} after it was handed over, under the negotiated {LATENCY:?}"
+            );
+        }
     })
     .await
     .expect("test timed out");
