@@ -8,11 +8,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Test `the_callers_max_bw_paces_the_link`: a burst under a 20 kB/s `IoConfig::max_bw` takes at least what its bytes need at that rate and the same burst at the default rate does not (fails when the connection ignores the caller's value) (#4689).
 - `SrtSocket::connect` binds a wildcard socket of the family of the first address its target resolves to, and the `connect_from`/`rendezvous` paths pick the first resolved address the bound socket can reach, instead of failing on a name that resolves to another family first (#4679).
 - The effective receive buffer is observable: `SrtListener::recv_buffer_size` and `SrtSocket::recv_buffer_size` return the `SO_RCVBUF` the kernel granted, which can differ from the request (#4664).
 
 ### Fixed
 
+- Tests that passed with the behaviour they name removed are gone: the listener-role and rendezvous assertions of the slow-handshake idle tests (the idle clock is one constructor, pinned at the link by `the_idle_clock_starts_at_the_conclusion` and for the caller socket by `a_handshake_longer_than_read_idle_does_not_end_the_connection`) and `libsrt_listener_releases_no_earlier_than_the_negotiated_latency` (libsrt anchors its time base on the first packet, so a constant stale stamp is invisible to it; the stamps are pinned by `queued_payloads_keep_their_hand_over_spacing`) (#4689).
 - The tokio adapter started a connection's clock when the handshake had finished, while the TSBPD time base its peer derives from the handshake timestamp counts from when the handshake began, so every payload carried a timestamp older than it should by the length of the handshake and was released early by that long (390 ms against a 2000 ms latency on a loaded host). Data timestamps and the SHUTDOWN timestamp now count from the handshake's own start (#4662).
 - The tokio adapter handed the sans-IO link the magnitude of its TSBPD time base, so a base that is positive (a caller whose listener began the handshake after it did) lost its sign and the receiver's release schedule was wrong by twice the base. The signed base now reaches the link (#4662).
 - The tokio adapter stamped each payload with the time its driver loop last woke, not the time the application handed it over, so a payload sent while the loop waited carried a send time up to the wait in the past. The receiver's TSBPD then released it early or, with TLPKTDROP negotiated, dropped it as too late (#4643). The instant is now read in `SrtSocket::send` and travels with the payload, so a wait in the hand-off queue under back-pressure is not part of the stamp either (#4679).

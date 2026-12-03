@@ -123,6 +123,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Removed the test `a_handshake_that_took_long_does_not_change_when_the_first_packet_is_released`: it passed with the handshake origin broken (the simulated peer anchors its time base on the first packet, so a constant shift is invisible); `control_timestamps_count_from_the_start_of_a_slow_handshake` fails without the origin (#4689).
 - Smooth pull `Retry-After` is now covered through the public `Session`: a fragment and a manifest answering 429/503 are re-requested no sooner than the header says (seconds and HTTP-date forms), clamped to `max_retry_after`, with the first backoff step as the floor (#4641).
 - The in-flight request table takes a typed `http::Method` instead of a string it turned into `GET` when it was not a valid method name; a value that is not a method can no longer be sent as one (#4622).
 - A Smooth retry whose wait is zero is issued in the same pump instead of waiting for the next one (#4462).
