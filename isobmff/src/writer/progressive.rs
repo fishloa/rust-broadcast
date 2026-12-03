@@ -1437,7 +1437,7 @@ fn apply_durations(trak: &mut crate::init_segment::TrackBox, track: &PlannedTrac
         trak.tkhd.version = 1;
     }
     trak.tkhd.duration = track.presentation_duration;
-    trak.edts = edit_box(&track.edits);
+    trak.edts = merged_edit_box(trak.edts.take(), &track.edits);
     if trak.edts.is_some() && track.edts_after_mdia && trak.order.is_empty() {
         // `edts` goes after `mdia`, the order this crate's progressive output
         // has always carried; a plan read from a file keeps that file's order.
@@ -1453,6 +1453,24 @@ fn apply_durations(trak: &mut crate::init_segment::TrackBox, track: &PlannedTrac
         }
         mdhd.duration = track.media_duration;
     }
+}
+
+/// The `edts` of a track the movie shell already carries, kept as the file had
+/// it (its unknown children and child order included) while its `elst` still
+/// states the plan's entries, else with the plan's entries in place of its own.
+fn merged_edit_box(existing: Option<EditBox>, edits: &[EditListEntry]) -> Option<EditBox> {
+    let Some(mut kept) = existing else {
+        return edit_box(edits);
+    };
+    let unchanged = kept
+        .elst
+        .as_ref()
+        .is_some_and(|elst| elst.entries.as_slice() == edits);
+    if unchanged {
+        return Some(kept);
+    }
+    kept.elst = edit_box(edits).and_then(|fresh| fresh.elst);
+    (kept.elst.is_some() || !kept.opaque.is_empty()).then_some(kept)
 }
 
 /// The `edts` carrying the plan's `elst` entries, or `None` when it has none.

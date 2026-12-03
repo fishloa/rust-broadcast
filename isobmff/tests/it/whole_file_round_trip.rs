@@ -2369,3 +2369,58 @@ const TO_END_BOX_AFTER_MOOV: [u8; 1563] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48, 50,
 ];
+
+#[test]
+fn sweep_diff_tmp() {
+    let want = std::env::var("SWEEP_FILE").expect("SWEEP_FILE");
+    for (name, path) in sweep_files() {
+        if !name.ends_with(&want) {
+            continue;
+        }
+        let bytes = std::fs::read(&path).expect("read");
+        let run = drive(&bytes);
+        let init_only = run.fragments.is_empty() && run.samples.is_empty();
+        let (written, source) = if init_only {
+            (
+                rebuild_init_segment(&bytes, &run),
+                source_init_segment(&bytes).to_vec(),
+            )
+        } else {
+            (rebuild(&bytes, &run), bytes.clone())
+        };
+        let at = written
+            .iter()
+            .zip(&source)
+            .position(|(a, b)| a != b)
+            .unwrap_or(written.len().min(source.len()));
+        let lo = at.saturating_sub(24);
+        eprintln!(
+            "DIFF {name} at {at} lens {} {}",
+            written.len(),
+            source.len()
+        );
+        eprintln!(
+            "DIFF src {}",
+            source[lo..(at + 40).min(source.len())]
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
+        eprintln!(
+            "DIFF out {}",
+            written[lo..(at + 40).min(written.len())]
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
+    }
+}
+
+#[test]
+fn a_moof_with_two_track_fragments_for_one_track_rewrites_byte_for_byte() {
+    let original = load("mp4/frag/h264-high.frag.mp4").expect("fixture");
+    let split = crate::frag_two_trafs::split_in_two(&original);
+    if let Some(difference) = rewrite_difference("two traf", &split) {
+        panic!("{difference}");
+    }
+}

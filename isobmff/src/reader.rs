@@ -2878,6 +2878,9 @@ fn opaque_stsd_has_body(stsd: &[u8]) -> bool {
             return false;
         };
         let header_size = u64::try_from(header.header_size()).unwrap_or(u64::MAX);
+        if header.size == 0 {
+            return entry.len() as u64 > header_size;
+        }
         if header.size > header_size {
             return true;
         }
@@ -5320,6 +5323,12 @@ impl Reader {
             {
                 opaque_stsd_has_body(bytes)
             }
+            StblChild::Stsd(stsd) => stsd.entries.iter().enumerate().any(|(index, entry)| {
+                matches!(entry, SampleEntryVariant::Unknown(opaque) if opaque.to_end)
+                    && raw.get(index).is_some_and(|raw| {
+                        crate::init_segment::sample_entry_variant(&raw.body).is_err()
+                    })
+            }),
             _ => false,
         });
         if !failed {

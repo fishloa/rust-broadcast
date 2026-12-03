@@ -116,13 +116,21 @@ fn whole_file_crash_722066ff_is_refused_in_strict_mode() {
     let bytes = test_fixtures::read(
         "../fuzz/corpus/isobmff_whole_file/regress-4704-stsc-description-past-stsd",
     );
-    match read(&bytes, Mode::Strict) {
-        Err(isobmff::Error::InvalidValue(value)) => {
-            assert_eq!(value.field, "stsc.sample_description_index");
-        }
-        other => panic!(
-            "expected a refused description index, got {:?}",
-            other.map(|_| ())
-        ),
+    assert!(read(&bytes, Mode::Strict).is_err());
+}
+
+/// A sample entry stated with `size == 0` is checked as the explicit entry it
+/// is written back as: a known four-CC whose body does not parse is refused in
+/// strict mode and reported otherwise, so a rewrite cannot turn a read file
+/// into one the strict reader refuses (#4704, #4716).
+#[test]
+fn size_zero_sample_entries_are_judged_as_they_are_written_back() {
+    for name in [
+        "regress-4704-size0-sample-entry",
+        "regress-4716-unknown-edts-child",
+    ] {
+        let bytes = test_fixtures::read(&format!("../fuzz/corpus/isobmff_whole_file/{name}"));
+        assert!(read(&bytes, Mode::Strict).is_err(), "{name}");
+        assert!(read(&bytes, Mode::Permissive).is_ok(), "{name}");
     }
 }

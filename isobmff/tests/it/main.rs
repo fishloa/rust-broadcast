@@ -22,6 +22,7 @@ mod fixture_v1_scte35_livesim;
 mod frag_imda;
 mod frag_many_trafs;
 mod frag_tfdt_regression;
+mod frag_two_trafs;
 mod fuzz_regressions;
 mod gpmf;
 mod hevc_array_rules;

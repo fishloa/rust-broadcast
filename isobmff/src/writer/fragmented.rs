@@ -797,7 +797,13 @@ fn layout_moof(
     layout: &crate::frag_layout::FragmentLayout,
     sequence_number: u32,
 ) -> Result<MovieFragmentBox> {
-    if layout.tracks.len() != tracks.len() {
+    let mut distinct: Vec<TrackId> = Vec::with_capacity(tracks.len());
+    for track_layout in &layout.tracks {
+        if !distinct.contains(&track_layout.track_id) {
+            distinct.push(track_layout.track_id);
+        }
+    }
+    if distinct.len() != tracks.len() {
         return Err(Error::InvalidInput(
             "the recorded fragment layout does not cover this flush's track set",
         ));
@@ -811,14 +817,60 @@ fn layout_moof(
         "the recorded moof child order does not list every traf",
     )?;
     let mut traf_boxes = Vec::with_capacity(layout.tracks.len());
-    for track_layout in &layout.tracks {
+    let mut taken: Vec<(TrackId, usize)> = Vec::with_capacity(tracks.len());
+    for (position, track_layout) in layout.tracks.iter().enumerate() {
         let ft = tracks
             .iter()
             .find(|track| track.track_id == track_layout.track_id)
             .ok_or(Error::InvalidInput(
                 "the recorded fragment layout names a track this flush does not carry",
             ))?;
-        traf_boxes.push(layout_track_fragment(ft, track_layout)?);
+        let before = taken
+            .iter()
+            .find(|(id, _)| *id == ft.track_id)
+            .map_or(0, |(_, count)| *count);
+        let repeated = layout
+            .tracks
+            .iter()
+            .enumerate()
+            .any(|(other, layout)| other != position && layout.track_id == ft.track_id);
+        let declared: usize = track_layout.runs.iter().map(|run| run.sample_count).sum();
+        let last = layout.tracks[position + 1..]
+            .iter()
+            .all(|layout| layout.track_id != ft.track_id);
+        let slice = if repeated {
+            let end = if last {
+                ft.samples.len()
+            } else {
+                before.saturating_add(declared)
+            };
+            let preceding: u64 = ft
+                .samples
+                .get(..before)
+                .unwrap_or_default()
+                .iter()
+                .map(|sample| u64::from(sample.meta.duration))
+                .sum();
+            FragmentTrack {
+                samples: ft.samples.get(before..end).ok_or(Error::LayoutMismatch {
+                    field: "sample_count",
+                    track: ft.track_id,
+                    sample: u32::try_from(before).unwrap_or(u32::MAX),
+                    expected: u64::try_from(end).unwrap_or(u64::MAX),
+                    actual: u64::try_from(ft.samples.len()).unwrap_or(u64::MAX),
+                })?,
+                base_decode_time: ft.base_decode_time.saturating_add(preceding),
+                ..*ft
+            }
+        } else {
+            *ft
+        };
+        let used = slice.samples.len();
+        traf_boxes.push(layout_track_fragment(&slice, track_layout)?);
+        match taken.iter_mut().find(|(id, _)| *id == ft.track_id) {
+            Some((_, count)) => *count += used,
+            None => taken.push((ft.track_id, used)),
+        }
     }
     let mut moof = MovieFragmentBox {
         mfhd: MovieFragmentHeaderBox::new(sequence_number),
@@ -1116,6 +1168,61 @@ fn check_description(
     Ok(())
 }
 
+/// Each `traf`'s own samples, by `traf` index: a track named by one `traf`
+/// gives it every sample, a track named by several gives each the next run of
+/// as many samples as its runs declare (the last takes the rest).
+fn traf_samples<'a>(
+    moof: &MovieFragmentBox,
+    tracks: &[FragmentTrack<'a>],
+) -> Result<Vec<FragmentTrack<'a>>> {
+    let mut taken: Vec<(TrackId, usize)> = Vec::with_capacity(tracks.len());
+    let mut out = Vec::with_capacity(moof.traf.len());
+    for (position, traf) in moof.traf.iter().enumerate() {
+        let track_id = traf.tfhd.track_id;
+        let ft = tracks
+            .iter()
+            .find(|track| track.track_id == track_id)
+            .ok_or(Error::InvalidInput(
+                "a moof traf names a track this fragment has no samples for",
+            ))?;
+        let before = taken
+            .iter()
+            .find(|(id, _)| *id == track_id)
+            .map_or(0, |(_, count)| *count);
+        let repeated = moof
+            .traf
+            .iter()
+            .enumerate()
+            .any(|(other, traf)| other != position && traf.tfhd.track_id == track_id);
+        let slice = if repeated {
+            let declared: usize = traf.trun.iter().map(|run| run.samples.len()).sum();
+            let last = moof.traf[position + 1..]
+                .iter()
+                .all(|traf| traf.tfhd.track_id != track_id);
+            let end = if last {
+                ft.samples.len()
+            } else {
+                before.saturating_add(declared)
+            };
+            FragmentTrack {
+                samples: ft.samples.get(before..end).ok_or(Error::InvalidInput(
+                    "a moof's track fragments state more samples than the fragment carries",
+                ))?,
+                ..*ft
+            }
+        } else {
+            *ft
+        };
+        let used = slice.samples.len();
+        match taken.iter_mut().find(|(id, _)| *id == track_id) {
+            Some((_, count)) => *count += used,
+            None => taken.push((track_id, used)),
+        }
+        out.push(slice);
+    }
+    Ok(out)
+}
+
 /// State each `traf`'s absolute `base_data_offset` and each run's
 /// `data_offset` for where the fragment's media will land, in `moof` order.
 fn place_payload(
@@ -1127,6 +1234,7 @@ fn place_payload(
 ) -> Result<()> {
     let mut cursor = payload_start;
     let mut first_traf = true;
+    let slices = traf_samples(moof, tracks)?;
     for child in moof.child_order_for_rewrite() {
         let MoofChild::Traf(index) = child else {
             continue;
@@ -1136,12 +1244,9 @@ fn place_payload(
             .get_mut(index)
             .ok_or(Error::InvalidInput("moof child index out of range"))?;
         let track_id = traf.tfhd.track_id;
-        let ft = tracks
-            .iter()
-            .find(|track| track.track_id == track_id)
-            .ok_or(Error::InvalidInput(
-                "a moof traf names a track this fragment has no samples for",
-            ))?;
+        let ft = slices
+            .get(index)
+            .ok_or(Error::InvalidInput("moof child index out of range"))?;
         let mut delta = layout
             .and_then(|layout| layout.track(track_id))
             .and_then(|track| track.tfhd.base_data_offset)
@@ -1190,22 +1295,14 @@ fn fill_mdat(
     tracks: &[FragmentTrack<'_>],
     out: &mut Vec<u8>,
 ) -> Result<()> {
+    let slices = traf_samples(moof, tracks)?;
     for child in moof.child_order_for_rewrite() {
         let MoofChild::Traf(index) = child else {
             continue;
         };
-        let track_id = moof
-            .traf
+        let ft = slices
             .get(index)
-            .ok_or(Error::InvalidInput("moof child index out of range"))?
-            .tfhd
-            .track_id;
-        let ft = tracks
-            .iter()
-            .find(|track| track.track_id == track_id)
-            .ok_or(Error::InvalidInput(
-                "a moof traf names a track this fragment has no samples for",
-            ))?;
+            .ok_or(Error::InvalidInput("moof child index out of range"))?;
         for sample in ft.samples {
             out.extend_from_slice(sample.data);
         }
