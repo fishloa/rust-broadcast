@@ -1466,7 +1466,8 @@ impl CliStream {
                         _ => 0,
                     };
                     emit.side(&format!("seg{index}.m4s"), &segment.bytes)?;
-                    let secs = segment_secs(&segment.bytes, &self.specs)?;
+                    let secs =
+                        segment.summary.duration as f64 / f64::from(segment.summary.timescale);
                     if let Kind::Hls { measured, .. } = &mut self.kind {
                         measured.push(MeasuredSegment {
                             secs,
@@ -3056,8 +3057,9 @@ fn progressive_plan<R: Read + Seek>(
 /// segment, each pointing at `seg{i}.m4s` (a media-only `styp`+`moof`+`mdat`
 /// file) with an `#EXT-X-MAP` naming the init segment.
 ///
-/// Each `#EXTINF` is the segment's **own** measured duration (read back out of
-/// the produced bytes by [`segment_secs`]) and `#EXT-X-TARGETDURATION` is the
+/// Each `#EXTINF` is the segment's own duration as the segmenter states it
+/// (the preferred media type's span, see
+/// [`crate::segmenter::choose_anchor`]) and `#EXT-X-TARGETDURATION` is the
 /// ceiling of the largest of them (RFC 8216 §4.3.3.1). A segment the segmenter
 /// cut after a timeline break carries `#EXT-X-DISCONTINUITY` (RFC 8216
 /// §4.3.2.3); the playlist is complete (`#EXT-X-ENDLIST`), so
@@ -3159,63 +3161,6 @@ fn render_ll_hls_playlist(
     playlist
         .to_m3u8()
         .map_err(|error| crate::Error::HlsAttrValue(error).into())
-}
-
-/// A media segment's presentation duration in seconds, from the `moof` it
-/// carries.
-///
-/// Each `trun` sample duration is scaled by its **own** track's timescale: a
-/// multi-track segment's tracks may run at different rates (90 kHz video and
-/// 44.1 kHz audio), so the per-track spans are summed separately and the
-/// longest wins — the segment is only as long as its slowest-to-finish track.
-///
-/// # Errors
-/// [`Error::InvalidInput`](crate::Error::InvalidInput) when the segment carries
-/// no parseable `moof`/`trun`.
-fn segment_secs(segment: &[u8], specs: &[TrackSpec]) -> CliResult<f64> {
-    use isobmff::box_types::parse_box;
-    use isobmff::movie_fragment::MovieFragmentBox;
-
-    let mut remaining = segment;
-    while !remaining.is_empty() {
-        let (bx, consumed) = parse_box(remaining)
-            .map_err(|_| crate::Error::InvalidInput("media segment box could not be parsed"))?;
-        if bx.header.box_type.is(&isobmff::segments::MOOF) {
-            let moof = MovieFragmentBox::parse_body_budgeted(bx.body, &mut {
-                ISOBMFF_LIMITS.max_zero_width_trun_samples
-            })
-            .map_err(|_| crate::Error::InvalidInput("moof box could not be parsed"))?;
-            let mut longest = 0.0f64;
-            for traf in &moof.traf {
-                let scale = specs
-                    .iter()
-                    .find(|spec| spec.track_id.value() == traf.tfhd.track_id.value())
-                    .map(|spec| f64::from(spec.timescale.get()))
-                    .ok_or(crate::Error::InvalidInput(
-                        "media segment names a track not present in the input",
-                    ))?;
-                let mut ticks = 0u64;
-                for run in &traf.trun {
-                    for sample in &run.samples {
-                        ticks += u64::from(sample.sample_duration.unwrap_or(0));
-                    }
-                }
-                let secs = ticks as f64 / scale;
-                if secs > longest {
-                    longest = secs;
-                }
-            }
-            return Ok(longest);
-        }
-        if consumed == 0 || consumed > remaining.len() {
-            break;
-        }
-        remaining = &remaining[consumed..];
-    }
-    Err(
-        crate::Error::InvalidInput("media segment carries no moof: cannot derive its duration")
-            .into(),
-    )
 }
 
 /// The largest `trun` sample-duration sum in a media segment, in its track's
