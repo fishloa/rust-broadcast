@@ -106,6 +106,17 @@ const LONG_FORM_EXTRA: usize = 5;
 const CURRENT_NEXT_MASK: u8 = 0x01;
 /// Gate-key bit position of `current_next_indicator` (above the 8-bit
 /// `section_number` field at bit 37).
+/// A gate key: the packed `(pid, table_id, extension, section_number,
+/// current_next)` tuple and the SDT/EIT qualifier ([`GateQualifier`]).
+type GateKey = (u64, u32);
+
+/// The identifying fields an SDT or EIT carries beyond the generic header
+/// (see [`crate::sub_table`]), packed `transport_stream_id << 16 | original_network_id`;
+/// zero for any other table.
+type GateQualifier = u32;
+
+const QUALIFIER_TSID_SHIFT: u32 = 16;
+
 const KEY_CURRENT_NEXT_SHIFT: u32 = 45;
 /// Gate-key bit position of `table_id_extension` / `section_number`.
 const KEY_EXT_SHIFT: u32 = 21;
@@ -349,11 +360,11 @@ pub struct SiDemux {
     // A `BTreeMap` (no hasher at all, so `no_std`+`alloc` needs no hash-map
     // dependency): the gate costs ~20-110 ns per section for 200..65k keys,
     // against microseconds of CRC-32 + reassembly per section (#1189).
-    gate: BTreeMap<u64, GateEntry>,
+    gate: BTreeMap<GateKey, GateEntry>,
     // FIFO admission order per PID, so an eviction can be charged to the PID
     // that is occupying the most of the gate rather than to whichever
     // legitimate PID happened to be admitted first.
-    gate_order: BTreeMap<Pid, VecDeque<u64>>,
+    gate_order: BTreeMap<Pid, VecDeque<GateKey>>,
     cfg: Config,
     stats: Stats,
     scratch: Vec<SectionEvent>,
@@ -529,6 +540,18 @@ impl SiDemux {
             | ((ext as u64) << KEY_EXT_SHIFT)
             | ((section_number as u64) << KEY_SECTION_NUMBER_SHIFT)
             | (u64::from(current) << KEY_CURRENT_NEXT_SHIFT);
+
+        let qualifier: GateQualifier =
+            if long_form && section.len() >= MIN_SECTION_LEN + LONG_FORM_EXTRA + CRC_LEN {
+                let payload = &section[MIN_SECTION_LEN + LONG_FORM_EXTRA..section.len() - CRC_LEN];
+                crate::sub_table::SubTableQualifier::of(table_id, payload).map_or(0, |q| {
+                    u32::from(q.transport_stream_id.unwrap_or(0)) << QUALIFIER_TSID_SHIFT
+                        | u32::from(q.original_network_id)
+                })
+            } else {
+                0
+            };
+        let key = (key, qualifier);
 
         let entry = GateEntry {
             version,
@@ -878,6 +901,31 @@ mod tests {
         match new_evts[0].table_section().unwrap() {
             AnyTableSection::PmtSection(p) => assert_eq!(p.program_number, 1),
             other => panic!("expected PmtSection, got {other:?}"),
+        }
+    }
+
+    /// Two networks' SDT-other sections share a PID, `table_id`,
+    /// `transport_stream_id` and section number; the gate keeps them apart, so
+    /// a repeat of either is suppressed instead of the pair re-emitting each
+    /// other as "changed".
+    #[test]
+    fn two_networks_sdt_sections_do_not_flap_the_gate() {
+        let sdt = |onid: u16, tag: u8| {
+            let mut payload = onid.to_be_bytes().to_vec();
+            payload.extend_from_slice(&[0xFF, tag]);
+            long_section(0x46, 1000, 0, 0, &payload)
+        };
+        let (a, b) = (sdt(1, 0xA1), sdt(2, 0xB2));
+        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        for section in [&a, &b] {
+            assert_eq!(demux.feed(&ts_packet(0x0011, section)).count(), 1);
+        }
+        for section in [&a, &b, &a, &b] {
+            assert_eq!(
+                demux.feed(&ts_packet(0x0011, section)).count(),
+                0,
+                "an unchanged repeat is suppressed"
+            );
         }
     }
 
