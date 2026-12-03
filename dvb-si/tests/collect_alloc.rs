@@ -59,4 +59,5 @@ fn pushing_an_already_held_section_does_not_copy_it() {
     );
 }
 
-const TEST_MAX_PARTIAL_KEYS: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.saturating_add(255);
+const TEST_MAX_PARTIAL_KEYS: core::num::NonZeroUsize =
+    core::num::NonZeroUsize::MIN.saturating_add(255);

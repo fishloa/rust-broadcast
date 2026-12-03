@@ -19,8 +19,8 @@ use alloc::vec::Vec;
 use core::num::NonZeroUsize;
 use mpeg_ts::pid::Pid;
 
-use crate::sub_table::SubTableQualifier;
 use crate::descriptors::{AnyDescriptor, DescriptorLoop, DescriptorRegistry};
+use crate::sub_table::SubTableQualifier;
 use broadcast_core::Parse;
 use mpeg_ts::section::Section;
 
@@ -649,7 +649,8 @@ impl<'a> ParsedDescriptorLoop<'a> {
 
 #[cfg(test)]
 mod tests {
-    const TEST_MAX_PARTIAL_KEYS: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.saturating_add(255);
+    const TEST_MAX_PARTIAL_KEYS: core::num::NonZeroUsize =
+        core::num::NonZeroUsize::MIN.saturating_add(255);
 
     use super::*;
 

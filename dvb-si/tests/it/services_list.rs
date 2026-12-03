@@ -131,20 +131,15 @@ fn feed_section_builds_the_same_list_as_the_explicit_absorb_calls() {
     assert_eq!(list.sorted(), expected);
 }
 
-const TEST_MAX_PARTIAL_KEYS: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.saturating_add(255);
+const TEST_MAX_PARTIAL_KEYS: core::num::NonZeroUsize =
+    core::num::NonZeroUsize::MIN.saturating_add(255);
 
 fn sdt_other_section(tsid: u16, onid: u16, service_id: u16) -> Vec<u8> {
     let mut payload = onid.to_be_bytes().to_vec();
     payload.push(0xFF);
     payload.extend_from_slice(&service_id.to_be_bytes());
     payload.extend_from_slice(&[0xFD, 0x80, 0x00]);
-    test_fixtures::psi::long_section(
-        TableId::ServiceDescriptionOther as u8,
-        tsid,
-        3,
-        0,
-        &payload,
-    )
+    test_fixtures::psi::long_section(TableId::ServiceDescriptionOther as u8, tsid, 3, 0, &payload)
 }
 
 /// R11-d (#4711): an SDT sub_table is told apart by `transport_stream_id`

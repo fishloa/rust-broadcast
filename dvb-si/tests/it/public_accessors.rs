@@ -183,4 +183,5 @@ fn eit_schedule_eviction_count_starts_at_zero_then_counts() {
     assert_eq!(collector.schedules_evicted_for_capacity(), 1);
 }
 
-const TEST_MAX_PARTIAL_KEYS: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.saturating_add(255);
+const TEST_MAX_PARTIAL_KEYS: core::num::NonZeroUsize =
+    core::num::NonZeroUsize::MIN.saturating_add(255);
