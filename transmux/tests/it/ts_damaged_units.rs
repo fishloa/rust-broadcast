@@ -5,6 +5,7 @@
 //! `DeliverFlagged` output.
 
 use broadcast_core::damage::DamagePolicy;
+use broadcast_core::ids::TrackId;
 use test_harness::collect::{Collected, media_from_ts_units};
 use transmux::{AfdPersistence, DamagedUnitPolicy};
 
@@ -80,5 +81,101 @@ fn deliver_flagged_adds_the_damaged_units_and_keeps_every_dropped_policy_sample(
                 "PID {pid:?}: a sample Drop delivers is missing under DeliverFlagged"
             );
         }
+    }
+}
+
+const LOSSLESS: &str = "ts/lossless-synthetic.ts";
+
+/// `(PID, codec, samples)` of the synthetic lossless fixture, equal to what
+/// `ffprobe -count_packets` reports for its four streams.
+const LOSSLESS_TRACKS: [(u16, &str, usize); 4] = [
+    (256, "AVC", 100),
+    (257, "AAC", 189),
+    (258, "AC-3", 125),
+    (259, "E-AC-3", 125),
+];
+
+fn lossless(policy: DamagedUnitPolicy) -> Collected {
+    let bytes = test_fixtures::read(LOSSLESS);
+    media_from_ts_units(
+        &bytes,
+        CHUNK,
+        AfdPersistence::UntilReplaced,
+        DamagePolicy::default(),
+        policy,
+    )
+    .expect("demux")
+}
+
+#[test]
+fn the_lossless_fixture_carries_every_stream_with_no_damage_under_either_policy() {
+    for policy in [DamagedUnitPolicy::Drop, DamagedUnitPolicy::DeliverFlagged] {
+        let media = lossless(policy);
+        let mut rows: Vec<(u16, String, usize)> = media
+            .tracks
+            .iter()
+            .map(|track| {
+                (
+                    track
+                        .spec
+                        .source_pid
+                        .expect("a TS track names its PID")
+                        .value(),
+                    track.spec.config.name().replace(' ', "-"),
+                    track.samples.len(),
+                )
+            })
+            .collect();
+        rows.sort_unstable();
+        let want: Vec<(u16, String, usize)> = LOSSLESS_TRACKS
+            .iter()
+            .map(|&(pid, codec, samples)| (pid, codec.to_string(), samples))
+            .collect();
+        assert_eq!(rows, want, "{policy}");
+        assert!(media.degraded.is_empty(), "{policy}: {:?}", media.degraded);
+        assert!(
+            media
+                .tracks
+                .iter()
+                .flat_map(|t| &t.samples)
+                .all(|s| !s.flags.damaged),
+            "{policy}: no sample of a lossless stream is flagged"
+        );
+    }
+}
+
+#[test]
+fn the_lossless_fixture_is_identical_under_both_policies() {
+    let dropped = lossless(DamagedUnitPolicy::Drop);
+    let delivered = lossless(DamagedUnitPolicy::DeliverFlagged);
+    assert_eq!(dropped.tracks.len(), delivered.tracks.len());
+    for (a, b) in dropped.tracks.iter().zip(&delivered.tracks) {
+        assert_eq!(a.samples.len(), b.samples.len());
+        for (x, y) in a.samples.iter().zip(&b.samples) {
+            assert_eq!(x.data, y.data);
+            assert_eq!(x.timing, y.timing);
+            assert_eq!(x.flags, y.flags);
+        }
+    }
+}
+
+#[test]
+fn the_lossless_fixture_goes_through_every_output() {
+    use test_harness::cli_run::run_bytes;
+    use transmux::cli::{Opts, OutputFormat};
+
+    let bytes = test_fixtures::read(LOSSLESS);
+    for &format in OutputFormat::ALL {
+        let opts = Opts {
+            format,
+            segment_duration: 1,
+            tracks: if format == OutputFormat::Smooth {
+                vec![TrackId::new(1), TrackId::new(2)]
+            } else {
+                Vec::new()
+            },
+            ..Opts::default()
+        };
+        run_bytes(&bytes, &opts).unwrap_or_else(|error| panic!("{format}: {error}"));
     }
 }

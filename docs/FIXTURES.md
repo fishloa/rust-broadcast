@@ -83,6 +83,16 @@ Tests read fixtures only through `test_fixtures` (`read`, `read_to_string`, `pat
 example `test_fixtures::read("ts/h264-aac.ts")`. They never hand-build paths and
 never `include_bytes!`/`include_str!` a fixture.
 
+## Which TS fixture is lossless
+
+`fixtures/ts/lossless-synthetic.ts` is the primary TS fixture for new tests: a synthetic,
+lossless programme (H.264 with B-frames, AAC, AC-3 and E-AC-3) with no continuity error on
+any PID. `fixtures/ts/m6-single.ts` and the other live captures are lossy (`m6-single.ts` lost
+about 80% of its E-AC-3 packets before it was committed) and are kept for the damage paths:
+what a demuxer does with a unit that lost packets (`DamagedUnitPolicy`). A test that wants
+a clean stream uses the lossless fixture; a test that wants damage names the lossy capture
+and states which policy it runs under.
+
 ## Fuzz seeds
 
 `fuzz/seed-corpus.py` builds every fuzz target's seed corpus from the fixtures: the public

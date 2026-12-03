@@ -118,6 +118,12 @@ file=legacy/mpeg2-mp2.ts
 track=0 codec=MPEG-2-Video timescale=90000 samples=25 first_dts=126000 first_pts=129600 last_dts=212400 last_pts=216000 syncs=3 bytes_fnv=925f1bb0d2227a4d timing_fnv=1c8fccfe75a95f70 start_decode_time=126000
 track=1 codec=MPEG-1/2-Audio timescale=44100 samples=39 first_dts=63022 first_pts=63022 last_dts=106798 last_pts=106798 syncs=39 bytes_fnv=3c872954273906ab timing_fnv=65a05fa6f4fd6f01 start_decode_time=63022
 movie_timescale=90000 pcr=13 degraded= skipped=
+file=lossless-synthetic.ts
+track=0 codec=AVC timescale=90000 samples=100 first_dts=126000 first_pts=133200 last_dts=482400 last_pts=489600 syncs=4 bytes_fnv=1f4d54046d897224 timing_fnv=bc5679ff7cc73e35 start_decode_time=126000
+track=1 codec=AAC timescale=48000 samples=189 first_dts=70016 first_pts=70016 last_dts=262528 last_pts=262528 syncs=189 bytes_fnv=e5416cb50977273f timing_fnv=a26d4cbc8613d871 start_decode_time=70016
+track=2 codec=AC-3 timescale=48000 samples=125 first_dts=70784 first_pts=70784 last_dts=261248 last_pts=261248 syncs=125 bytes_fnv=09d66f34683cbbe7 timing_fnv=a20049f04cac1667 start_decode_time=70784
+track=3 codec=E-AC-3 timescale=48000 samples=125 first_dts=70784 first_pts=70784 last_dts=261248 last_pts=261248 syncs=125 bytes_fnv=c4154963b80fbc42 timing_fnv=a20049f04cac1667 start_decode_time=70784
+movie_timescale=90000 pcr=52 degraded= skipped=
 file=m2ts-192.m2ts
 track=0 codec=AVC timescale=90000 samples=25 first_dts=126000 first_pts=133200 last_dts=212400 last_pts=216000 syncs=1 bytes_fnv=0601559f8a9c1677 timing_fnv=9ea700df5a760233 start_decode_time=126000
 track=1 codec=Data timescale=90000 samples=4 first_dts=131280 first_pts=131280 last_dts=215760 last_pts=215760 syncs=4 bytes_fnv=1648077855db752e timing_fnv=38d6924656208952 start_decode_time=131280

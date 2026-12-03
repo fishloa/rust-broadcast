@@ -413,6 +413,13 @@ fn tf1_live_matches_the_independent_count() {
     );
 }
 
+#[test]
+fn the_lossless_synthetic_fixture_has_no_continuity_gap_on_any_pid() {
+    let bytes = test_fixtures::read("ts/lossless-synthetic.ts");
+    let media = test_harness::collect::media_from_ts(&bytes).expect("demux");
+    assert_eq!(per_pid(&media), BTreeMap::new());
+}
+
 const TSDUCK_LOG_MESSAGES: &str = "100000000";
 
 fn tsduck_continuity_per_pid(path: &std::path::Path) -> BTreeMap<u16, usize> {
@@ -447,6 +454,7 @@ fn per_pid_gaps_equal_tsduck_continuity_on_every_capture() {
     }
     let mut checked = 0;
     for rel in [
+        "ts/lossless-synthetic.ts",
         "ts/m6-single.ts",
         "ts/france-tnt-m6-eac3-zenith.ts",
         "ts/france-tnt-dvbt-20s.ts",
