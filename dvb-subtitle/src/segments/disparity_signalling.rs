@@ -23,8 +23,6 @@ pub const HEADER_LEN: usize = 6;
 /// Fixed body: dss_version_number(4b)+page_flag(1b)+reserved(3b) + page_default_disparity_shift(1) = 2 bytes.
 pub const FIXED_LEN: usize = 2;
 
-/// Bytes of the `interval_duration` field.
-const INTERVAL_DURATION_LEN: usize = 3;
 /// Bytes of the fixed update-sequence header (length + duration + count).
 const UPDATE_SEQUENCE_HEADER_LEN: usize = 5;
 /// Bytes of one interval entry.
@@ -92,6 +90,10 @@ pub struct DisparityShiftUpdateSequence {
     /// serialize rather than stored (#1108/DS-W3: a stored count could
     /// diverge from the data it's supposed to describe).
     pub intervals: alloc::vec::Vec<DisparityShiftInterval>,
+    /// Bytes `disparity_shift_update_sequence_length` counts beyond the
+    /// intervals, kept so a sequence that carries them serializes back
+    /// byte-for-byte.
+    pub trailing: alloc::vec::Vec<u8>,
 }
 
 /// An interval within a disparity shift update sequence.
@@ -106,11 +108,11 @@ pub struct DisparityShiftInterval {
 
 impl DisparityShiftUpdateSequence {
     fn serialized_len(&self) -> usize {
-        UPDATE_SEQUENCE_HEADER_LEN + self.intervals.len() * INTERVAL_LEN
+        UPDATE_SEQUENCE_HEADER_LEN + self.intervals.len() * INTERVAL_LEN + self.trailing.len()
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<()> {
-        let body_len = INTERVAL_DURATION_LEN + 1 + self.intervals.len() * INTERVAL_LEN;
+        let body_len = self.serialized_len() - 1;
         buf[0] = broadcast_core::len::fit_u8(body_len, "disparity_shift_update_sequence_length")?;
         broadcast_core::len::fit_bits(
             u64::from(self.interval_duration),
@@ -129,6 +131,8 @@ impl DisparityShiftUpdateSequence {
             buf[off] = interval.interval_count;
             buf[off + 1] = interval.disparity_shift_integer as u8;
         }
+        let trailing_at = INTERVALS_OFFSET + self.intervals.len() * INTERVAL_LEN;
+        buf[trailing_at..trailing_at + self.trailing.len()].copy_from_slice(&self.trailing);
         Ok(())
     }
 
@@ -145,28 +149,30 @@ impl DisparityShiftUpdateSequence {
             | u32::from(bytes[INTERVAL_DURATION_LOW_OFFSET]);
         let count = bytes[DIVISION_PERIOD_COUNT_OFFSET];
         let total = 1 + seq_len;
-        let mut intervals = alloc::vec::Vec::new();
-        let mut ipos = INTERVALS_OFFSET;
-        for _ in 0..count {
-            if ipos + INTERVAL_LEN > total {
-                return Err(Error::BufferTooShort(
-                    broadcast_core::error::BufferTooShort::new(
-                        ipos + INTERVAL_LEN,
-                        total,
-                        "disparity_shift_update_sequence interval",
-                    ),
-                ));
-            }
-            intervals.push(DisparityShiftInterval {
-                interval_count: bytes[ipos],
-                disparity_shift_integer: bytes[ipos + 1] as i8,
-            });
-            ipos += INTERVAL_LEN;
+        let needed = INTERVALS_OFFSET + usize::from(count) * INTERVAL_LEN;
+        if total < needed {
+            let intervals_that_fit = total.saturating_sub(INTERVALS_OFFSET) / INTERVAL_LEN;
+            let first_missing_ends = INTERVALS_OFFSET + (intervals_that_fit + 1) * INTERVAL_LEN;
+            return Err(Error::BufferTooShort(
+                broadcast_core::error::BufferTooShort::new(
+                    needed.min(first_missing_ends),
+                    total,
+                    "disparity_shift_update_sequence interval",
+                ),
+            ));
         }
+        let intervals = bytes[INTERVALS_OFFSET..needed]
+            .chunks_exact(INTERVAL_LEN)
+            .map(|pair| DisparityShiftInterval {
+                interval_count: pair[0],
+                disparity_shift_integer: pair[1] as i8,
+            })
+            .collect();
         Ok((
             DisparityShiftUpdateSequence {
                 interval_duration: dur,
                 intervals,
+                trailing: bytes[needed..total].to_vec(),
             },
             total,
         ))
@@ -517,6 +523,7 @@ mod tests {
         let mut seq = DisparityShiftUpdateSequence {
             interval_duration: 0x0100_0000,
             intervals: alloc::vec![],
+            trailing: alloc::vec![],
         };
         let mut buf = [0u8; 16];
         assert!(matches!(
@@ -710,5 +717,36 @@ mod tests {
             region.serialize_into(&mut buf),
             Err(Error::SubregionPositionMismatch)
         ));
+    }
+
+    fn update_sequence_with(seq: &[u8]) -> alloc::vec::Vec<u8> {
+        let mut body = alloc::vec![0x08, 0x00];
+        body.extend_from_slice(seq);
+        let mut bytes = alloc::vec![0x0F, 0x15, 0x00, 0x01];
+        bytes.extend_from_slice(&(body.len() as u16).to_be_bytes());
+        bytes.extend_from_slice(&body);
+        bytes
+    }
+
+    /// R12-6 scenario A: a declared length too short for the fixed fields
+    /// and the intervals it claims is refused, not read past.
+    #[test]
+    fn update_sequence_length_shorter_than_its_content_is_rejected() {
+        let bytes = update_sequence_with(&[0x02, 0x00, 0x00, 0x00, 0x00]);
+        assert!(DisparitySignallingSegment::parse(&bytes).is_err());
+    }
+
+    /// R12-6 scenario B: bytes the length counts beyond the intervals are
+    /// kept, so the segment serializes back unchanged.
+    #[test]
+    fn update_sequence_trailing_bytes_round_trip() {
+        let bytes = update_sequence_with(&[
+            0x0A, 0x00, 0x00, 0x10, 0x01, 0x02, 0x03, 0xAA, 0xBB, 0xCC, 0xDD,
+        ]);
+        let seg = DisparitySignallingSegment::parse(&bytes).unwrap();
+        let seq = seg.page_update_sequence.as_ref().unwrap();
+        assert_eq!(seq.intervals.len(), 1);
+        assert_eq!(seq.trailing, [0xAA, 0xBB, 0xCC, 0xDD]);
+        assert_eq!(seg.try_to_bytes().unwrap(), bytes);
     }
 }

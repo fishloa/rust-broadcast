@@ -198,6 +198,7 @@ fn disparity_segment_round_trips_byte_exact() {
                         disparity_shift_integer: 1,
                     },
                 ],
+                trailing: vec![],
             }),
         }
     );
@@ -221,6 +222,7 @@ fn disparity_segment_round_trips_byte_exact() {
                         disparity_shift_integer: 1,
                     },
                 ],
+                trailing: vec![],
             }),
         }
     );
