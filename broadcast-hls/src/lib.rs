@@ -2298,6 +2298,12 @@ impl MediaPlaylist {
                     }
                 }
             } else {
+                let prev_map = self.segments.last().and_then(|s| s.map.as_ref());
+                if open.map.as_ref() != prev_map
+                    && let Some(map) = &open.map
+                {
+                    push_map_line(&mut s, map)?;
+                }
                 if let Some(pdt) = &open.program_date_time {
                     s.push_str(&format!("#EXT-X-PROGRAM-DATE-TIME:{pdt}\n"));
                 }
