@@ -1940,6 +1940,7 @@ impl DashStream {
     }
 
     fn drain_tracks(&mut self, final_input: bool) -> CliResult<()> {
+        let timeline = self.timeline;
         let mut produced = Vec::new();
         for index in 0..self.tracks.len() {
             let mut parts = Vec::new();
@@ -1951,11 +1952,6 @@ impl DashStream {
                         state.boundaries.pop_front();
                         continue;
                     }
-                    let grid_start = if self.timeline && !state.opened {
-                        state.base
-                    } else {
-                        grid_start
-                    };
                     let decode_time = state.elapsed;
                     let Some(count) = plan_consume(state, end, last, final_input) else {
                         break;
@@ -1975,16 +1971,24 @@ impl DashStream {
                         )],
                     )?;
                     let actual = segment_ticks(&bytes)?.max(presentation_ticks(&samples)?);
-                    let part = TrackPart {
-                        track: state.spec.track_id,
-                        start: grid_start,
-                        duration: if last {
+                    let (start, duration) = match (timeline, last) {
+                        (true, true) => (decode_time, actual),
+                        (true, false) => (
+                            decode_time,
+                            state.elapsed.saturating_sub(decode_time).max(1),
+                        ),
+                        (false, true) => (
+                            grid_start,
                             decode_time
                                 .saturating_add(actual)
-                                .saturating_sub(grid_start)
-                        } else {
-                            end.saturating_sub(grid_start).max(1)
-                        },
+                                .saturating_sub(grid_start),
+                        ),
+                        (false, false) => (grid_start, end.saturating_sub(grid_start).max(1)),
+                    };
+                    let part = TrackPart {
+                        track: state.spec.track_id,
+                        start,
+                        duration,
                         timescale: state.spec.timescale.get(),
                         bytes: bytes.len() as u64,
                         samples: u32::try_from(samples.len()).unwrap_or(u32::MAX),

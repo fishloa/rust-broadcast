@@ -2239,3 +2239,192 @@ fn cli_matrix_staggered_outside_tools_agree() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// `ts/h264-aac.ts` with its audio moved [`STAGGER_SECS`] later, muxed back to
+/// MPEG-2 TS: the video leads and the audio starts a second in.
+fn staggered_ts() -> Vec<u8> {
+    let mut media = collect::media_from_ts(&read("ts/h264-aac.ts")).expect("demux TS");
+    for track in media.tracks.iter_mut().filter(|t| t.spec.config.is_audio()) {
+        let delta = STAGGER_SECS * i64::from(track.spec.timescale.get());
+        for sample in &mut track.samples {
+            if let Some(timing) = sample.timing.as_mut() {
+                timing.shift(delta);
+            }
+        }
+    }
+    let mut mux = transmux::TsMuxStage::new(
+        Some(transmux::DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
+    let mut ts = Vec::new();
+    for output in collect::drive(&mut mux, &media, broadcast_core::stage::Instant::ZERO)
+        .expect("mux TS")
+    {
+        if let transmux::mux_stage::MuxOutput::Bytes(bytes) = output {
+            ts.extend_from_slice(&bytes);
+        }
+    }
+    ts
+}
+
+fn first_tfdt(segments: &Files, id: &str, number: u64) -> Result<u64, String> {
+    let init = file(segments, &format!("init-stream{id}.m4s"))?;
+    let chunk = file(segments, &format!("chunk-stream{id}-{number}.m4s"))?;
+    mp4_of(init, &[chunk])?
+        .tracks
+        .first()
+        .map(|track| track.start_decode_time)
+        .ok_or_else(|| format!("chunk-stream{id}-{number}.m4s holds no track"))
+}
+
+/// Every Period of a DASH output states, for each Representation, a start that
+/// is its first segment's `tfdt` (`S@t`) and a `@presentationTimeOffset` that
+/// is the Period's own start on the media timeline, so a track that starts
+/// later keeps its offset inside the Period (ISO/IEC 23009-1:2026 §5.3.9.6 and
+/// §5.3.9.4.4, `private/specs-verified/dash/23009-1-2026/05-3-9-6-segment-timeline.md`
+/// and `05-3-9-segment-information.md`: `S@t` minus `@presentationTimeOffset`
+/// is the start relative to the Period), and the Period's duration is the span
+/// from that earliest start to the latest end.
+fn check_dash_periods(mpd: &broadcast_dash::Mpd, segments: &Files) -> Result<(), String> {
+    const ROUNDING_SECS: f64 = 0.001;
+    for (index, period) in mpd.periods.iter().enumerate() {
+        let mut earliest = f64::MAX;
+        let mut latest = 0.0f64;
+        let mut offsets = Vec::new();
+        for set in &period.adaptation_sets {
+            for rep in &set.representations {
+                let template = rep
+                    .segment
+                    .template
+                    .as_ref()
+                    .ok_or("a Representation has no SegmentTemplate")?;
+                let timeline = template
+                    .multi
+                    .timeline
+                    .as_ref()
+                    .ok_or("a Period Representation states no timeline")?;
+                let scale = f64::from(
+                    template
+                        .multi
+                        .base
+                        .timescale
+                        .ok_or("the template states no @timescale")?
+                        .get(),
+                );
+                let first = timeline
+                    .entries
+                    .first()
+                    .and_then(|entry| entry.t)
+                    .ok_or("the first S has no @t")?;
+                let number = template.multi.start_number.unwrap_or(1);
+                let tfdt = first_tfdt(segments, &rep.id, number)?;
+                if first != tfdt {
+                    return Err(format!(
+                        "Period {index} Representation {}: the first S@t is {first}, the first segment's tfdt {tfdt}",
+                        rep.id
+                    ));
+                }
+                let offset = template.multi.base.presentation_time_offset.unwrap_or(0);
+                offsets.push(offset as f64 / scale);
+                let total: u64 = timeline
+                    .entries
+                    .iter()
+                    .map(|entry| entry.d.unwrap_or(0) * (entry.r.max(0) as u64 + 1))
+                    .sum();
+                earliest = earliest.min(first as f64 / scale);
+                latest = latest.max((first + total) as f64 / scale);
+            }
+        }
+        if offsets.windows(2).any(|w| (w[0] - w[1]).abs() > ROUNDING_SECS) {
+            return Err(format!(
+                "Period {index}: the Representations' presentationTimeOffsets differ in seconds: {offsets:?}"
+            ));
+        }
+        if (offsets[0] - earliest).abs() > ROUNDING_SECS {
+            return Err(format!(
+                "Period {index}: presentationTimeOffset {} s is not the Period's earliest start {earliest} s",
+                offsets[0]
+            ));
+        }
+        let stated = period
+            .duration
+            .ok_or("a Period states no duration")?
+            .as_secs_f64();
+        if (stated - (latest - earliest)).abs() > ROUNDING_SECS {
+            return Err(format!(
+                "Period {index} states {stated} s but its Representations span {} s",
+                latest - earliest
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A staggered start combined with a timeline break: the capture's audio starts
+/// a second after its video, and the whole capture plays twice.
+#[test]
+fn cli_matrix_dash_staggered_start_with_a_timeline_break() {
+    let one = staggered_ts();
+    let input = [one.as_slice(), one.as_slice()].concat();
+    let mut failures = Vec::new();
+    let tool = test_fixtures::process::require_capability(
+        test_fixtures::process::ffprobe_dash(),
+        test_fixtures::process::REQUIRE_FFPROBE_DASH,
+    );
+    for kind in [OUTPUTS[3], OUTPUTS[4]] {
+        for forward in [false, true] {
+            let how = if forward { "forward" } else { "seekable" };
+            let what = format!("staggered with a break -> {} ({how})", kind.name);
+            let run = if forward {
+                run_bytes_forward(&input, &opts(kind))
+            } else {
+                run_bytes(&input, &opts(kind))
+            };
+            let output = match run {
+                Ok(output) => output,
+                Err(error) => {
+                    failures.push(format!("{what}: refused: {error}"));
+                    continue;
+                }
+            };
+            let Output::Manifest { text, segments } = &output else {
+                failures.push(format!("{what}: not a manifest"));
+                continue;
+            };
+            let mpd = match broadcast_dash::Mpd::parse_with(
+                text.as_bytes(),
+                &test_harness::limits::dash(),
+            ) {
+                Ok(mpd) => mpd,
+                Err(error) => {
+                    failures.push(format!("{what}: the MPD does not parse: {error}"));
+                    continue;
+                }
+            };
+            if mpd.periods.len() < 2 {
+                failures.push(format!("{what}: the break opens no Period"));
+            }
+            if let Err(why) = check_dash_periods(&mpd, segments) {
+                failures.push(format!("{what}: {why}"));
+            }
+            if let Some(tool) = &tool {
+                let dir = scratch(&what.replace(['/', ' ', '>', '(', ')'], "_"));
+                let entry = write_output(&dir, kind, &output);
+                match ffprobe_with(tool, &entry) {
+                    Ok(probe) => {
+                        let found = facts(&probe);
+                        if found.len() != 2 {
+                            failures.push(format!(
+                                "{what}: the DASH-capable ffprobe reads {} stream kinds, not video and audio",
+                                found.len()
+                            ));
+                        }
+                    }
+                    Err(why) => failures.push(format!("{what}: {why}")),
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
