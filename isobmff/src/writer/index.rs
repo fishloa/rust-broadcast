@@ -183,8 +183,15 @@ fn tfra(
     track: &MfraTrackForm,
     entries: Vec<TrackFragmentRandomAccessEntry>,
 ) -> TrackFragmentRandomAccessBox {
+    let wide = entries
+        .iter()
+        .any(|entry| entry.time > u64::from(u32::MAX) || entry.moof_offset > u64::from(u32::MAX));
     TrackFragmentRandomAccessBox::new(
-        track.version,
+        if wide {
+            track.version.max(1)
+        } else {
+            track.version
+        },
         0,
         track.track_id,
         track.lengths.traf,
@@ -200,4 +207,43 @@ pub(crate) fn sidx_bytes(
     written: &[WrittenFragment],
 ) -> Result<Option<Vec<u8>>> {
     segment_index(index.sidx.as_ref(), written)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use broadcast_core::ids::TrackId;
+
+    fn entry(time: u64, moof_offset: u64) -> TrackFragmentRandomAccessEntry {
+        TrackFragmentRandomAccessEntry {
+            time,
+            moof_offset,
+            traf_number: 1,
+            trun_number: 1,
+            sample_number: 1,
+        }
+    }
+
+    #[test]
+    fn a_recorded_32_bit_tfra_widens_when_a_time_or_offset_needs_it() {
+        let form = MfraTrackForm {
+            track_id: TrackId::new(1),
+            version: 0,
+            lengths: crate::frag_layout::TfraLengthSizes::default(),
+            every_sync: false,
+        };
+        assert_eq!(tfra(&form, vec![entry(5, 6)]).version, 0);
+        assert_eq!(
+            tfra(&form, vec![entry(u64::from(u32::MAX) + 1, 6)]).version,
+            1
+        );
+        assert_eq!(
+            tfra(&form, vec![entry(5, u64::from(u32::MAX) + 1)]).version,
+            1
+        );
+        let bytes = tfra(&form, vec![entry(1 << 50, 6)])
+            .try_to_bytes()
+            .expect("writes");
+        assert!(!bytes.is_empty());
+    }
 }

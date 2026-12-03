@@ -283,6 +283,49 @@ pub struct FragmentLayout {
 }
 
 impl FragmentLayout {
+    /// The layout without the `traf` of a track the movie never declared.
+    ///
+    /// The reader reports such a `traf` ([`Warning::UndeclaredTrack`](crate::reader::Warning))
+    /// but delivers none of its samples, so a rewrite cannot carry it; the
+    /// remaining `traf` are renumbered in the child order.
+    #[must_use]
+    pub fn without_undeclared(mut self, declared: &[TrackId]) -> Self {
+        let kept: Vec<bool> = self
+            .tracks
+            .iter()
+            .map(|track| declared.contains(&track.track_id))
+            .collect();
+        if kept.iter().all(|keep| *keep) {
+            return self;
+        }
+        let mut renumbered = Vec::with_capacity(kept.len());
+        let mut next = 0usize;
+        for keep in &kept {
+            renumbered.push(keep.then(|| {
+                next += 1;
+                next - 1
+            }));
+        }
+        let mut position = 0usize;
+        self.tracks.retain(|_| {
+            position += 1;
+            kept[position - 1]
+        });
+        self.children = self
+            .children
+            .into_iter()
+            .filter_map(|child| match child {
+                MoofChild::Traf(index) => match renumbered.get(index) {
+                    Some(Some(new)) => Some(MoofChild::Traf(*new)),
+                    Some(None) => None,
+                    None => Some(MoofChild::Traf(index)),
+                },
+                other => Some(other),
+            })
+            .collect();
+        self
+    }
+
     /// The layout a parsed `moof` states, recorded at the absolute offset it
     /// was read from so an explicit `base_data_offset` becomes relative.
     pub fn from_moof(moof: &MovieFragmentBox, moof_offset: u64) -> Result<Self> {

@@ -39,7 +39,16 @@ fuzz_target!(|data: &[u8]| {
         if stream_id.is_video() {
             built.set_unbounded_length();
         }
-        let bytes = built.try_to_bytes().expect("a built packet writes");
+        let bytes = match built.try_to_bytes() {
+            Ok(bytes) => bytes,
+            Err(mpeg_pes::Error::FieldOverflow(overflow)) => {
+                assert!(!stream_id.is_video(), "a video packet always writes");
+                assert_eq!(overflow.field, "PES_packet_length");
+                assert!(overflow.value > overflow.max, "refused only when it cannot fit");
+                continue;
+            }
+            Err(other) => panic!("a built packet writes: {other}"),
+        };
         assert_eq!(
             PesPacket::parse(&bytes).expect("own output parses").payload,
             payload
