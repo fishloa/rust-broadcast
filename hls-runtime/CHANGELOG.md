@@ -7,6 +7,19 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `Error::InitSlotsFull` and `Error::FurtherErrors` are new variants: a new `EXT-X-MAP` is refused (its segments wait) while every init slot is in flight or bound to an undelivered segment, and errors past `ClientBounds::max_pending_errors` coalesce under their own kind. A zero cap holds none and counts them in `HlsClient::errors_dropped` (#4710).
+- A merged `EXT-X-SKIP` view is trimmed from the old end to the caller's `max_segments` and reported as damage; a delta that cannot be merged falls back to a full reload (#4710).
+
+### Fixed
+
+- A preload hint names its range by the held text: absent `BYTERANGE-START` is 0, absent `BYTERANGE-LENGTH` runs to the last byte position, and a hint never moves the sub-range cursor. Bytes of one resource already delivered are never demuxed twice (R10-1, R10-11).
+- One segment with an unusable key URI or an overflowing byte range is skipped instead of abandoning the playlist; the VOD still ends and a live stream still queues its reload. Skipping an already requested segment no longer advances the cursor, `let _ =` no longer drops `DamagePolicy::Fail` stops, and a failed decrypt leaves no stale draining MSN (R10-2, R10-12, R10-13, R10-14).
+- A blocking reload names `_HLS_part` only for a playlist with partial segments, and an unchanged reply is paced by a `Wait` (R10-3, R10-7).
+- The open segment's `EXT-X-DISCONTINUITY` is carried (R10-6); an `EXT-X-MAP` on MPEG-TS segments supplies their PAT and PMT (R10-8); one admission and eviction rule keeps `max_init_slots` on every path and never evicts a slot in flight or bound (R10-9, R10-10).
+
+
 ### Changed
 
 - README describes the fMP4/CMAF segments as accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg; no ISO/IEC 23000-19 clause is claimed (#4548).

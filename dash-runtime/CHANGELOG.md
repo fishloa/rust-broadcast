@@ -4,6 +4,11 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A `SegmentTimeline` `Pattern` repeat is one run with arithmetic index and time lookup, not one run per segment; `AddressBounds::max_timeline_segments` documents what it bounds. A `@startNumber` near `u64::MAX` is a typed `AddressError::Overflow` at the first unrepresentable number instead of a repeated URL (R10-4, R10-15, #4710).
+
+
 ### Breaking
 
 - `Action`'s ranged fetches carry `byte_range: Option<broadcast_core::range::ByteRange>` (was `broadcast_net::range::ByteSpan`); the serialised form is unchanged. `broadcast_dash::ByteRange` is now `ByteRangeSpec` (#4672).

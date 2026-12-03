@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A tag the parser diagnoses and keeps out of the typed model (invalid `EXT-X-PROGRAM-DATE-TIME`, dangling `EXTINF`/`EXT-X-BYTERANGE`) rides along verbatim in its place, so `parse(render(parse(x)))` reports the same diagnostic. An open segment's map renders without low latency, and a `PART-INF` without `PART-TARGET` keeps its other attributes (#4706).
+- An overflowing `BYTERANGE` or preload-hint range parses and keeps its values; the consumer that resolves it refuses only that segment (#4710).
+
+
 ### Breaking
 
 - `ByteRange` is renamed `SubRange` (type name only: its fields, `Display` and wire form `<n>[@<o>]` are unchanged). It is a manifest syntax type with an optional offset, not a resolved range, and no longer shares a name with `broadcast_core::range::ByteRange`.
