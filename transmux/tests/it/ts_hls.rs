@@ -409,6 +409,44 @@ fn continuity_counters_span_segment_boundaries() {
     assert_eq!(re.tracks.len(), 2, "both tracks recovered");
 }
 
+/// Parse the per-PID continuity-error counts from `tsanalyze`'s report. Each
+/// line reads `Unexpect: ......... N`; the dots pad a fixed-width field, so
+/// they must be skipped before the number.
+fn tsanalyze_unexpected_counts(report: &str) -> Vec<u64> {
+    report
+        .lines()
+        .filter(|line| line.contains("Unexpect:"))
+        .filter_map(|line| {
+            line.split_once("Unexpect:")?
+                .1
+                .trim_start_matches(['.', ' '])
+                .split_whitespace()
+                .next()?
+                .parse::<u64>()
+                .ok()
+        })
+        .collect()
+}
+
+fn run_tsanalyze(ts: &[u8], name: &str) -> Option<String> {
+    if !test_fixtures::process::tool_available("tsanalyze", "--version") {
+        eprintln!("SKIP ts_hls CC oracle: tsanalyze not on PATH");
+        return None;
+    }
+    let dir = test_fixtures::process::scratch_dir("ts-hls-oracle");
+    let path = dir.join(name);
+    std::fs::write(&path, ts).expect("write scratch stream");
+    let out = std::process::Command::new(test_fixtures::process::tool("tsanalyze"))
+        .arg(&path)
+        .output()
+        .expect("spawn tsanalyze");
+    Some(format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    ))
+}
+
 /// W21, independent oracle: TSDuck's continuity analysis (when installed) and
 /// ffmpeg's full decode must both accept the concatenated segments.
 #[test]
@@ -446,37 +484,46 @@ fn concatenated_segments_pass_tsanalyze_and_ffmpeg() {
         eprintln!("SKIP ts_hls CC oracle: ffmpeg not on PATH");
     }
 
-    // TSDuck: `tsanalyze` reports a continuity-error count per PID.
-    if std::process::Command::new("tsanalyze")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-    {
-        let out = std::process::Command::new("tsanalyze")
-            .arg(&path)
-            .output()
-            .expect("spawn tsanalyze");
-        let report = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+    if let Some(report) = run_tsanalyze(&concat, "concat.ts") {
+        let counts = tsanalyze_unexpected_counts(&report);
+        assert!(!counts.is_empty(), "tsanalyze must report per-PID counts");
+        assert_eq!(
+            counts,
+            vec![0; counts.len()],
+            "tsanalyze reports unexpected (continuity) packets: {report}"
         );
-        // The per-PID tables print "Unexpect: ......... N"; every one must be 0.
-        for line in report.lines().filter(|l| l.contains("Unexpect:")) {
-            let n: u64 = line
-                .split("Unexpect:")
-                .nth(1)
-                .and_then(|s| s.split_whitespace().next())
-                .and_then(|s| s.trim_start_matches('.').parse().ok())
-                .unwrap_or(0);
-            assert_eq!(
-                n, 0,
-                "tsanalyze reports unexpected (continuity) packets: {line}"
-            );
-        }
-    } else {
-        eprintln!("SKIP ts_hls CC oracle: tsanalyze not on PATH");
     }
+}
+
+/// The oracle must bite: change one continuity_counter in a copy of the
+/// produced stream and tsanalyze must report at least one unexpected packet.
+#[test]
+fn tsanalyze_continuity_check_bites_on_a_corrupted_segment() {
+    let ir = demux(&load_ts());
+    let out = package(&ir, 1);
+    let mut concat: Vec<u8> = out.segments.iter().flatten().copied().collect();
+    let pmt_pid = u16::from_be_bytes([concat[1] & 0x1F, concat[2]]);
+    let media = concat
+        .chunks_exact(TS)
+        .enumerate()
+        .find(|(_, pkt)| {
+            let pid = pid_of(pkt);
+            pid != 0x0000 && pid != pmt_pid && pkt[3] & 0x10 != 0
+        })
+        .map(|(index, _)| index)
+        .expect("a media packet with a payload");
+    let byte = media * TS + 3;
+    concat[byte] = (concat[byte] & 0xF0) | ((concat[byte] + 7) & 0x0F);
+
+    let Some(report) = run_tsanalyze(&concat, "corrupted-cc.ts") else {
+        return;
+    };
+    assert!(
+        tsanalyze_unexpected_counts(&report)
+            .iter()
+            .any(|count| *count > 0),
+        "a corrupted continuity_counter must be reported: {report}"
+    );
 }
 
 // ── r05-W33: byte-identity against the pre-change packager ───────────────────

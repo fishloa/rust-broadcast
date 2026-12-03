@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The TS-HLS tsanalyze oracle parses the dot-padded `Unexpect:` count and fails on a stream with continuity errors; it read the padding instead of the number, so the assertion always saw zero and could never fail (#4731).
+
 - `MkvMuxStage` refuses a sample whose time does not fit the Matroska 64-bit timestamp (a timescale of 1 and about 9.2e15 ticks, a thousand times that in milliseconds) with the new `Error::SampleTimeOutOfRange { track }`; it wrote the wrapped value (R13-7, #4729).
 - `StreamingPsDemux` states a video sample duration that does not fit 32 bits (a decode-time gap of 2^32 ticks or more, 13.25 hours at 90 kHz) as the largest value the field holds and reports it as `DamageKind::LimitReached`, as the TS demuxer does; it wrapped into a short duration with no report (R13-6, #4729).
 - `TsMuxStage` keeps each track on the PID and `stream_id` it was first given for the track's whole life, and never hands a removed track's PID to another stream. It numbered them by position, so removing a track moved every later track onto the removed track's PID and `stream_id`, continuing that PID's continuity counter and leaving receivers to feed its data to the wrong decoder (R13-1, #4729).
