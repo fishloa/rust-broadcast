@@ -6179,12 +6179,16 @@ impl StreamingTsDemux {
     }
 
     fn compact_unattributed_order(&mut self) {
-        if self.unattributed_stale <= self.unattributed_order.len() / 2 {
+        let live = self
+            .unattributed_order
+            .len()
+            .saturating_sub(self.unattributed_stale);
+        if self.unattributed_stale <= live {
             return;
         }
-        let live = &self.unattributed;
+        let held = &self.unattributed;
         self.unattributed_order
-            .retain(|pid| live.contains_key(&Pid::from_wire_masked(*pid)));
+            .retain(|pid| held.contains_key(&Pid::from_wire_masked(*pid)));
         self.unattributed_stale = 0;
     }
 
