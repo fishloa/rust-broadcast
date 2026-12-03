@@ -1183,8 +1183,12 @@ impl MediaTransport {
             });
         }
         if let Some(msg) = self.dtls.poll_transmit() {
+            let peer = match (self.dtls_peer, self.selected_pair_addr) {
+                (Some(key), Some(selected)) if msg.transport.peer_addr == key => selected,
+                _ => msg.transport.peer_addr,
+            };
             return Some(Datagram {
-                peer: msg.transport.peer_addr,
+                peer,
                 bytes: msg.message.to_vec(),
             });
         }
@@ -1486,19 +1490,35 @@ impl MediaTransport {
         while let Some(tagged_evt) = Protocol::poll_event(&mut self.ice) {
             let evt = tagged_evt.event;
             if let IceAgentEvent::SelectedCandidatePairChange(_, remote) = &evt {
-                // RFC 5764 §5's identity check is only meaningful against
-                // the peer ICE actually nominated: record its address as
-                // the sole source DTLS will be accepted from (see
-                // `handle_dtls_datagram`), then dial if this side is the
-                // DTLS client.
-                self.selected_pair_addr = Some(remote.addr());
-                self.maybe_start_active_dtls(now, remote.addr())?;
+                self.on_pair_selected(now, remote.addr())?;
             }
             if let Some(mapped) = map_ice_event(evt)? {
                 events.push(mapped);
             }
         }
         Ok(())
+    }
+
+    /// ICE nominated a pair whose remote address is `remote` (RFC 8445 §6.2.1). RFC 5764 §5's
+    /// identity check is only meaningful against the peer ICE actually nominated, so its
+    /// address becomes the only source DTLS and media are accepted from, and where outbound
+    /// datagrams go; then a first association is dialled if this side is the DTLS client.
+    /// A later nomination of another address (an ICE restart after a network change) moves the
+    /// live association there without a second handshake.
+    fn on_pair_selected(&mut self, now: Instant, remote: SocketAddr) -> Result<(), Error> {
+        self.selected_pair_addr = Some(remote);
+        if self.srtp_write.is_some() {
+            return Ok(());
+        }
+        self.maybe_start_active_dtls(now, remote)
+    }
+
+    /// The address the DTLS endpoint keys the live association under: the one it was
+    /// established with, which a later nomination of another address does not change.
+    fn dtls_association_key(&self, peer: SocketAddr) -> SocketAddr {
+        self.dtls_peer
+            .filter(|_| self.srtp_write.is_some())
+            .unwrap_or(peer)
     }
 
     /// [`SetupRole::Active`]: once ICE nominates a candidate pair (the
@@ -1534,7 +1554,7 @@ impl MediaTransport {
     pub fn close(&mut self, now: stage::Instant) {
         let now = instant_at(self.epoch, now);
         if let Some(peer) = self.selected_pair_addr {
-            self.dtls.stop(now, peer);
+            self.dtls.stop(now, self.dtls_association_key(peer));
         }
         self.srtp_read = None;
         self.srtp_write = None;
@@ -1566,6 +1586,7 @@ impl MediaTransport {
                 curve,
             }));
         }
+        let peer = self.dtls_association_key(peer);
         let dtls_events =
             match self
                 .dtls
@@ -3925,7 +3946,10 @@ mod tests {
             .handle_datagram(pair.a_addr, &protected, test_now())
             .unwrap();
         assert!(
-            matches!(&second[..], [MediaEvent::AuthFailure { is_rtcp: false, .. }]),
+            matches!(
+                &second[..],
+                [MediaEvent::AuthFailure { is_rtcp: false, .. }]
+            ),
             "a replay must be rejected and reported: {second:?}"
         );
     }
@@ -4101,6 +4125,75 @@ mod tests {
             pair.a.restart_ice(a_u, a_p, "", b_p, now),
             Err(Error::Media(MediaError::Other(_)))
         ));
+    }
+
+    /// The selected pair moves to a new remote address (an ICE restart after a network change)
+    /// while a DTLS association is live: the association continues at the new address with no
+    /// second handshake, media flows both ways, and a later close_notify still reaches the peer.
+    #[test]
+    fn a_pair_change_to_a_new_address_continues_the_dtls_association() {
+        let mut pair = loopback_pair();
+        pump_until_both_complete(&mut pair, Duration::from_secs(8));
+        let a_new: SocketAddr = "127.0.0.1:58001".parse().unwrap();
+        let b_new: SocketAddr = "127.0.0.1:58002".parse().unwrap();
+        let now = test_now();
+        pair.a.on_pair_selected(pair.a.now_at(now), b_new).unwrap();
+        pair.b.on_pair_selected(pair.b.now_at(now), a_new).unwrap();
+
+        let mut flights = 0;
+        let mut a_events = Vec::new();
+        let mut b_events = Vec::new();
+        for _ in 0..4 {
+            while let Some(d) = pair.a.poll_transmit() {
+                assert_eq!(d.peer, b_new, "A's datagrams follow the selected pair");
+                flights += 1;
+                b_events.extend(
+                    pair.b
+                        .handle_datagram(a_new, &d.bytes, now)
+                        .expect("B must not error on the moved association"),
+                );
+            }
+            while let Some(d) = pair.b.poll_transmit() {
+                assert_eq!(d.peer, a_new, "B's datagrams follow the selected pair");
+                flights += 1;
+                a_events.extend(
+                    pair.a
+                        .handle_datagram(b_new, &d.bytes, now)
+                        .expect("A must not error on the moved association"),
+                );
+            }
+        }
+        assert_eq!(flights, 0, "no second handshake is started");
+        assert!(a_events.is_empty() && b_events.is_empty());
+
+        let p = pair.a.encrypt_rtp(&rtp_test_packet(40)).unwrap();
+        let events = pair.b.handle_datagram(a_new, &p, now).unwrap();
+        assert!(
+            matches!(&events[..], [MediaEvent::Rtp(r)] if r.sequence_number == 40),
+            "{events:?}"
+        );
+        let p = pair.b.encrypt_rtp(&rtp_test_packet(41)).unwrap();
+        let events = pair.a.handle_datagram(b_new, &p, now).unwrap();
+        assert!(
+            matches!(&events[..], [MediaEvent::Rtp(r)] if r.sequence_number == 41),
+            "{events:?}"
+        );
+
+        pair.a.close(now);
+        let mut closed = false;
+        while let Some(d) = pair.a.poll_transmit() {
+            assert_eq!(d.peer, b_new);
+            closed |= pair
+                .b
+                .handle_datagram(a_new, &d.bytes, now)
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, MediaEvent::DtlsClosed));
+        }
+        assert!(
+            closed,
+            "close_notify must reach the peer at its new address"
+        );
     }
 
     /// Audit-22 #3004: an ICE restart with only one of the peer's new

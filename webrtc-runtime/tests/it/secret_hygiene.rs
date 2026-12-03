@@ -230,9 +230,10 @@ fn http_request_and_response_debug_never_print_header_values_or_userinfo() {
         "Authorization",
         http::HeaderValue::from_str(&format!("Bearer {TOKEN}")).unwrap(),
     );
-    request
-        .headers
-        .insert("Cookie", http::HeaderValue::from_static("session=cookiesecret"));
+    request.headers.insert(
+        "Cookie",
+        http::HeaderValue::from_static("session=cookiesecret"),
+    );
     let rendered = format!("{request:?}");
     for secret in [TOKEN, "urlpass", "querysecret", "cookiesecret"] {
         assert!(!rendered.contains(secret), "{rendered}");
