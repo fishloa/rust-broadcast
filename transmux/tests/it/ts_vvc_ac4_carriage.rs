@@ -547,8 +547,7 @@ fn an_ac4_frame_larger_than_sixteen_kibibytes_straddling_two_pes_is_recovered() 
     let pid = pmt_entries(&ts)[0].1;
     let next_cc = ts
         .chunks_exact(TS)
-        .filter(|p| pid_of(p) == pid)
-        .next_back()
+        .rfind(|p| pid_of(p) == pid)
         .map(|p| (p[3] & 0x0F).wrapping_add(1))
         .expect("the muxed AC-4 packets");
     let big = build_syncframe(&vec![0x55u8; BIG_AC4_FRAME_BYTES]).expect("a legal large frame");
