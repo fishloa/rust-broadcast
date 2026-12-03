@@ -103,6 +103,10 @@ const U7_BITS: usize = 7;
 const U9_BITS: usize = 9;
 const U16_BITS: usize = u16::BITS as usize;
 
+/// Largest `num_sublayers` its 3-bit field holds; a wider value is the
+/// writer's field-width refusal, not a count mismatch.
+const MAX_NUM_SUBLAYERS: u8 = (1 << U3_BITS) - 1;
+
 /// `'11111'` reserved pattern preceding `LengthSizeMinusOne`.
 /// Byte width of a `num_nalus` / `nalUnitLength` field.
 const NALU_LENGTH_FIELD_LEN: usize = core::mem::size_of::<u16>();
@@ -487,15 +491,47 @@ impl VvcDecoderConfigurationRecord {
     /// panic, so a caller-constructed record with a mismatched length is
     /// [`Error::InvalidValue`] instead.
     fn validate(&self) -> Result<()> {
-        if let Some(ptl) = &self.ptl {
-            let want = usize::from(ptl.num_bytes_constraint_info);
-            if ptl.general_constraint_info.len() < want {
-                return Err(Error::InvalidValue(InvalidValue::new(
-                    "general_constraint_info",
-                    ptl.general_constraint_info.len() as u64,
-                    "shorter than num_bytes_constraint_info",
-                )));
-            }
+        let invalid = |name: &'static str, value: usize, why: &'static str| {
+            Err(Error::InvalidValue(InvalidValue::new(
+                name,
+                u64::try_from(value).unwrap_or(u64::MAX),
+                why,
+            )))
+        };
+        if self.ptl_present != self.ptl.is_some() {
+            return invalid(
+                "ptl_present",
+                usize::from(self.ptl_present),
+                "disagrees with whether a VvcPTLRecord is carried",
+            );
+        }
+        let Some(ptl) = &self.ptl else {
+            return Ok(());
+        };
+        let want = usize::from(ptl.num_bytes_constraint_info);
+        if ptl.general_constraint_info.len() < want {
+            return invalid(
+                "general_constraint_info",
+                ptl.general_constraint_info.len(),
+                "shorter than num_bytes_constraint_info",
+            );
+        }
+        let flags = usize::from(self.num_sublayers).saturating_sub(1);
+        let sublayers_fit = self.num_sublayers <= MAX_NUM_SUBLAYERS;
+        if sublayers_fit && ptl.sublayer_level_present.len() != flags {
+            return invalid(
+                "sublayer_level_present",
+                ptl.sublayer_level_present.len(),
+                "differs from num_sublayers - 1",
+            );
+        }
+        let present = ptl.sublayer_level_present.iter().filter(|&&p| p).count();
+        if ptl.sublayer_level_idc.len() != present {
+            return invalid(
+                "sublayer_level_idc",
+                ptl.sublayer_level_idc.len(),
+                "differs from the number of sublayers flagged present",
+            );
         }
         Ok(())
     }
@@ -1492,5 +1528,72 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
                 ..
             }))
         ));
+    }
+}
+
+#[cfg(test)]
+mod count_validation_tests {
+    use super::*;
+
+    fn record(num_sublayers: u8, present: Vec<bool>, idc: Vec<u8>) -> VvcConfigurationBox {
+        VvcConfigurationBox::new(VvcDecoderConfigurationRecord {
+            length_size_minus_one: 3,
+            ptl_present: true,
+            ols_idx: 0,
+            num_sublayers,
+            constant_frame_rate: 0,
+            chroma_format_idc: 1,
+            bit_depth_minus8: 2,
+            ptl: Some(VvcPtlRecord {
+                num_bytes_constraint_info: 1,
+                general_profile_idc: 1,
+                general_tier_flag: false,
+                general_level_idc: 51,
+                ptl_frame_only_constraint_flag: true,
+                ptl_multilayer_enabled_flag: false,
+                general_constraint_info: alloc::vec![0],
+                sublayer_level_present: present,
+                sublayer_level_idc: idc,
+                sub_profile_idc: Vec::new(),
+            }),
+            max_picture_width: 320,
+            max_picture_height: 180,
+            avg_frame_rate: 0,
+            arrays: Vec::new(),
+        })
+    }
+
+    fn refused(boxed: &VvcConfigurationBox) -> bool {
+        matches!(boxed.try_to_bytes(), Err(Error::InvalidValue(_)))
+    }
+
+    #[test]
+    fn a_consistent_record_round_trips() {
+        let good = record(3, alloc::vec![true, false], alloc::vec![40]);
+        let bytes = good.try_to_bytes().unwrap();
+        assert_eq!(bytes.len(), good.serialized_len());
+        assert_eq!(
+            VvcConfigurationBox::parse_body(&bytes[crate::box_types::BOX_HEADER_MIN_SIZE..])
+                .unwrap(),
+            good
+        );
+    }
+
+    #[test]
+    fn mismatched_counts_are_a_typed_error() {
+        assert!(refused(&record(3, alloc::vec![true, false], alloc::vec![40, 41])));
+        assert!(refused(&record(3, alloc::vec![true, false], Vec::new())));
+        assert!(refused(&record(3, alloc::vec![true], alloc::vec![40])));
+        assert!(refused(&record(1, alloc::vec![false], Vec::new())));
+    }
+
+    #[test]
+    fn ptl_present_must_agree_with_the_record() {
+        let mut missing = record(1, Vec::new(), Vec::new());
+        missing.config.ptl = None;
+        assert!(refused(&missing));
+        let mut stray = record(1, Vec::new(), Vec::new());
+        stray.config.ptl_present = false;
+        assert!(refused(&stray));
     }
 }
