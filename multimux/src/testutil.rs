@@ -356,6 +356,11 @@ pub(crate) async fn assert_dash_continues_across_a_reconnect(
 /// just released. A spawn copies the descriptor table before closing the
 /// close-on-exec descriptors, so it can hold that released lock file for a
 /// moment and refuse the next recorder with `Locked` (#4516).
+/// How long a helper waits for a directory lock a process spawn on another
+/// thread still holds for a moment, and how often it asks again.
+const RECORDER_LOCK_PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
+const RECORDER_LOCK_RETRY: std::time::Duration = std::time::Duration::from_millis(5);
+
 pub(crate) static PROCESS_SPAWN_FENCE: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 /// Record `segments` (Trunk sequence number, fill byte) as one run of the
@@ -404,13 +409,23 @@ pub(crate) fn record_archive_run_with(
         .expect("archive config");
     let trunk = Arc::new(Trunk::new(crate::source::base_trunk_config()));
     let writer = trunk.segment_writer().expect("segment writer");
-    let mut recorder = dvr_runtime::fs::FsRecorder::new(
-        root,
-        crate::dvr::archive_name(name).expect("archive name"),
-        config,
-        &trunk,
-    )
-    .expect("recorder");
+    let deadline = std::time::Instant::now() + RECORDER_LOCK_PATIENCE;
+    let mut recorder = loop {
+        match dvr_runtime::fs::FsRecorder::new(
+            root,
+            crate::dvr::archive_name(name).expect("archive name"),
+            config.clone(),
+            &trunk,
+        ) {
+            Ok(recorder) => break recorder,
+            Err(dvr_runtime::fs::FsError::Locked { .. })
+                if std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(RECORDER_LOCK_RETRY);
+            }
+            Err(other) => panic!("recorder: {other}"),
+        }
+    };
     for &(seq, byte) in segments {
         writer
             .publish_segment(SegmentEntry::new(

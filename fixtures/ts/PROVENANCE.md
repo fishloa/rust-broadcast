@@ -322,3 +322,8 @@ ffmpeg -loglevel error -i <fixture> -c:v copy -bsf:v filter_units=pass_types=7 -
   streaming `StreamingTsDemux` must reproduce every line byte-for-byte, fed in
   1-byte, 188-byte and 64 KiB chunks
   (`transmux/tests/it/ts_demux_baseline.rs`).
+
+`demux-baseline.txt`, `france2.ts` track 4 (Data), `timing_fnv` only (audit R9-11, #4708; owner-authorised re-pin): `56401f907ab81e47` became
+`acc7dbebb670bbc9`. One sample duration (a data track's first stamp is 0, the next a real clock value, a 4535791104-tick step) exceeded 32 bits and was
+truncated modulo 2^32 (240823808); it now saturates at `u32::MAX` and the demuxer reports `DamageKind::LimitReached` ("sample duration").
+Sample count, first/last timestamps, sync count, coded-byte hash and `start_decode_time` are unchanged, and no other line changed.

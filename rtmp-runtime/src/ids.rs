@@ -8,6 +8,7 @@
 //! are bare integers in the spec) and so the basic-header range lives with the
 //! id it constrains.
 
+use broadcast_common::modular::Modulus;
 use core::time::Duration;
 
 /// Lowest chunk stream id a basic header can carry; 0 and 1 are the 2-/3-byte
@@ -191,14 +192,20 @@ impl Timestamp {
         Self(Duration::from_millis(millis as u64))
     }
 
-    /// `self + delta`, or `None` when that leaves the 32-bit field.
+    /// `self + delta` on the 32-bit millisecond circle: a sum at or past 2^32 ms
+    /// wraps, as the wire field does (RFC 1982 serial-number arithmetic,
+    /// `private/specs-verified/rtmp/rtmp-runtime/rtmp.md` §1).
     #[must_use]
-    pub fn checked_add(self, delta: Duration) -> Option<Self> {
-        self.0
-            .checked_add(delta)
-            .and_then(|s| Self::try_new(s).ok())
+    pub fn wrapping_add(self, delta: Duration) -> Self {
+        let delta_millis = u64::try_from(delta.as_millis()).unwrap_or(u64::MAX);
+        let sum = TIMESTAMP_SPACE.add(u64::from(self.millis()), delta_millis);
+        Self(Duration::from_millis(sum))
     }
 }
+
+/// The circle a 32-bit RTMP timestamp lives on; consumers that need an unbounded
+/// timeline carry it with a [`broadcast_common::modular::Unwrapper`] over this space.
+pub const TIMESTAMP_SPACE: Modulus = Modulus::new::<32>();
 
 impl From<Duration> for Timestamp {
     fn from(span: Duration) -> Self {
@@ -265,12 +272,19 @@ mod tests {
     }
 
     #[test]
-    fn adding_a_delta_past_the_wire_width_is_none() {
+    fn adding_a_delta_past_the_wire_width_wraps() {
         let near_end = Timestamp::from_millis(u32::MAX);
-        assert_eq!(near_end.checked_add(Duration::from_millis(1)), None);
         assert_eq!(
-            Timestamp::from_millis(1).checked_add(Duration::from_millis(1)),
-            Some(Timestamp::from_millis(2))
+            near_end.wrapping_add(Duration::from_millis(1)),
+            Timestamp::ZERO
+        );
+        assert_eq!(
+            Timestamp::from_millis(u32::MAX - 9).wrapping_add(Duration::from_millis(0x200)),
+            Timestamp::from_millis(0x1F6)
+        );
+        assert_eq!(
+            Timestamp::from_millis(1).wrapping_add(Duration::from_millis(1)),
+            Timestamp::from_millis(2)
         );
     }
 

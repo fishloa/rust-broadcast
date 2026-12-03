@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The CLI's TS demuxer holds 512 programmes, 2048 elementary PIDs and 64 MiB of in-progress PES buffers across all PIDs.
+
 ### Added
 
 - Follows `scte35-splice`: `TrackerLimits::max_open_events` is a `NonZeroUsize` (#4702).

@@ -477,6 +477,9 @@ pub const DEFAULT_TS_DEMUX: TsDemuxLimits = TsDemuxLimits::new(
     usize::MAX,
     4 * MIB,
     MIB,
+    512,
+    2048,
+    64 << 20,
 );
 
 /// Default `config`: the values the RTP depacketiser used before they

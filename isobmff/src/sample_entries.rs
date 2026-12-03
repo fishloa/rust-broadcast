@@ -347,14 +347,17 @@ pub(crate) fn entry_children(
 ) -> Result<Vec<SampleEntryChild>> {
     let mut out = Vec::new();
     let mut off = 0usize;
+    let mut config_seen = false;
     while off < region.len() {
         let Some(rest) = region.get(off..) else {
             break;
         };
         let (bx, consumed) = crate::box_types::parse_box(rest)?;
-        if bx.header.box_type.is(fourcc) {
+        if bx.header.box_type.is(fourcc) && !config_seen && !bx.to_end() && !bx.has_largesize() {
+            config_seen = true;
             out.push(SampleEntryChild::Config);
         } else {
+            config_seen |= bx.header.box_type.is(fourcc);
             out.push(SampleEntryChild::Other(rest[..consumed].to_vec()));
         }
         // A `size == 0` child consumes the rest of the entry by definition

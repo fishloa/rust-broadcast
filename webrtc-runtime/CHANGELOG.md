@@ -6,6 +6,8 @@ All notable changes to this crate will be documented in this file.
 
 ### Breaking
 
+- `media::MediaTransportBounds` gains `replay_window` (the SRTP and SRTCP replay-list size in packets, at least the new `MIN_REPLAY_WINDOW` of 64, RFC 3711 section 3.3.2; `MediaTransport::new` refuses less) and `max_consecutive_bad_dtls_records`. `MediaEvent` gains `UnselectedSource` and `DtlsRecordDiscarded`.
+- `HttpRequest` and `HttpResponse` no longer derive `Debug`: theirs prints the method, origin and path, the header names and the body length, never a header value, userinfo or query (R8-6).
 - `MediaTransport::new` refuses a `MediaTransportBounds` with a zero `timer_floor` (the floor that stops `on_deadline` spinning a core) or a zero `max_remote_candidates` (every datagram from every peer was dropped without an event) as the new `MediaError::InvalidBounds { field, rule }`; `MediaTransportBounds::validate` is added (#4702, R6-7).
 - `MediaTransport::poll_timeout` is `next_deadline`, `handle_timeout` is `on_deadline`, and `restart_ice` / `handle_datagram` take the clock last.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
@@ -40,6 +42,12 @@ All notable changes to this crate will be documented in this file.
 
 - The DTLS certificate-curve check ran on every datagram from the selected pair, so one spoofed plaintext epoch-0 Certificate with an unsupported curve tore down an established session; it now runs only until the SRTP keys are installed, and a later record of that shape is left to the DTLS endpoint (R3-4, #4684).
 - A client configured with `Credentials::Digest` (including `Credentials::new`) sent the password as `Authorization: Basic` on every request; the `401` challenge flow was never used (#4226). Every `Authorization` header is now computed by `broadcast-auth`: `Basic` and `Bearer` pre-emptively as before, `Digest` never before a challenge and never downgraded to `Basic`. The first request goes without credentials; a `401` carrying a `Digest` challenge is answered for the request's own method and request-target (POST offer, PATCH trickle/ICE restart/counter-offer answer, DELETE). Credentials still go only to the endpoint's origin.
+
+### Fixed
+
+- SRTP and SRTCP replay protection is on: a captured packet, including an RTCP BYE, is rejected the second time and reported as `MediaEvent::AuthFailure` (R8-1, #4707). Media from an address other than the selected pair's is dropped before decryption and reported as `MediaEvent::UnselectedSource`.
+- A selected-pair change to a new address (an ICE restart after a network change) moves the live DTLS association there instead of dialling a second handshake that ended in an error; outbound DTLS follows the pair (R8-7, #4707).
+- A DTLS record from the selected address that does not decode is discarded and reported (`MediaEvent::DtlsRecordDiscarded`) instead of ending the association; only `max_consecutive_bad_dtls_records` in a row, or a lost association, give it up (R8-8, #4707).
 
 ## [0.10.0] - 2026-11-22
 ### Breaking

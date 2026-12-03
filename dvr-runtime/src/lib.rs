@@ -25,7 +25,7 @@
 //! fMP4 init is the file's head). Two vendor tags carry what a standard
 //! playlist cannot:
 //!
-//! * `#EXT-X-RUSTBROADCAST-ARCHIVE:VERSION=1,CONTAINER=FMP4|TS,PERIOD=<N>`
+//! * `#EXT-X-RUSTBROADCAST-ARCHIVE:VERSION=2,CONTAINER=FMP4|TS,PERIOD=<N>,DISCONTINUITIES=<count>`
 //!   (playlist level) marks the file as an archive period and names its
 //!   format version, container and period number.
 //! * `#EXT-X-RUSTBROADCAST-TIMING:SEQ=<s>,DTS=<t>,DUR=<d>,TIMESCALE=<ts>`
@@ -341,6 +341,11 @@ pub struct ArchiveConfig {
     /// highest (`FsArchive::seq_floor`), or its segments collide with archived
     /// ones and are hidden from the scan as `SeqConflict`s.
     pub seq_offset: u64,
+    /// How many segments flagged discontinuous the archive already holds,
+    /// evicted periods included (`FsArchive::discontinuity_total`). A restarted
+    /// run sets it so the count each new period's marker records, and so the
+    /// catch-up playlist's Discontinuity Sequence Number, keeps increasing.
+    pub discontinuity_base: u64,
     /// The service whose EIT present/following event marks programme
     /// boundaries. When set, the host must supply wall time with every
     /// segment (an `EXT-X-DATERANGE` requires a
@@ -380,6 +385,7 @@ impl ArchiveConfig {
             retention,
             overrun: media_plane::trunk::ArchiveOverrun::Gap,
             seq_offset: 0,
+            discontinuity_base: 0,
             programme_service: None,
             store_retries,
             max_queued_inits,
@@ -405,6 +411,13 @@ impl ArchiveConfig {
     #[must_use]
     pub fn with_seq_offset(mut self, offset: u64) -> Self {
         self.seq_offset = offset;
+        self
+    }
+
+    /// Set [`Self::discontinuity_base`].
+    #[must_use]
+    pub fn with_discontinuity_base(mut self, base: u64) -> Self {
+        self.discontinuity_base = base;
         self
     }
 

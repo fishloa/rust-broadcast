@@ -1,5 +1,5 @@
-key-a	/live/stream.m3u8	1900000000	-	exp=1900000000&kid=key-a&sig=RtVuF2RsYjqw7kwY-EUck0kl2l6E4Q2tgUjdvhdtuRY
-key-a	/live/stream.m3u8	1900000000	192.0.2.7	exp=1900000000&kid=key-a&sig=INegURpj8bDZxcOwntYl1hpGBMNU69_iAeMLbki2tkw&ip=192.0.2.7
-key-a	/live/stream.m3u8	1900000000	2001:db8::1	exp=1900000000&kid=key-a&sig=glTx4oclieETzKpFM7B5SkfdXhndIsIejVHcVDUagIA&ip=2001%3Adb8%3A%3A1
-kid_b.2-x	/vod/seg-1.m4s	4000000000	-	exp=4000000000&kid=kid_b.2-x&sig=blg7fMn9oKMvUUpl-5q4Qoy8pQhYTysOyuE_7WcRZC0
-kid_b.2-x	/vod/seg-1.m4s	4000000000	192.0.2.7	exp=4000000000&kid=kid_b.2-x&sig=VmnsvRg2tOjLZiHZwjRywMsa54Mnj86u-UehuvXiCxk&ip=192.0.2.7
+key-a	/live/stream.m3u8	1900000000	-	exp=1900000000&kid=key-a&sig=D82lQENXf9WHuzPGdIRAjrocjoMfcmcw_N2HTbq9GJU
+key-a	/live/stream.m3u8	1900000000	192.0.2.7	exp=1900000000&kid=key-a&ip=192.0.2.7&sig=Ojv3JMflFXKybwZTEF1UjCezkerHELZS5YV0ke-66h8
+key-a	/live/stream.m3u8	1900000000	2001:db8::1	exp=1900000000&kid=key-a&ip=2001%3Adb8%3A%3A1&sig=zYCL0f7n7rzZ__rpUP3Uh068BR7gTKInGcO5F8hArec
+kid_b.2-x	/vod/seg-1.m4s	4000000000	-	exp=4000000000&kid=kid_b.2-x&sig=NttNQcZ2o2UszZj1QdBNTi3A5S6ggV_aUxm6XElRNdg
+kid_b.2-x	/vod/seg-1.m4s	4000000000	192.0.2.7	exp=4000000000&kid=kid_b.2-x&ip=192.0.2.7&sig=pCmYhk50HspeOBO7Dc1IVHoKU9IW_V4GP55MjZaR7w4

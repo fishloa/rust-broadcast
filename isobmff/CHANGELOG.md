@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `SvcDependencyRangeBox`, `PriorityRangeBox`, `RectRegionBox`, `TierInfoBox` and `TierBitRateBox` are no longer `Copy` (they carry `trailing` bytes). (#4713)
 - `plan::MovieShell::top_level_bytes` takes `ends_file: bool`: whether the writer places nothing after the carried boxes of `BoxPosition::AfterMdat` (only then may a to-end box keep its size-0 form).
 - `cenc::MultiKeySampleInfo` gains `index_width: KeyIndexWidth` (the width it was read with, written back, so an 8-bit-index `senc` rewrites byte for byte; a built entry takes `Wide`) and `width_guessed: bool` (the box's size matched neither width; left out of equality). `KeyIndexWidth` is `Default` (`Wide`).
 - `writer::SampleAux::multi_key` is `Option<Arc<MultiKeySampleInfo>>`.
@@ -40,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+
+- The NAL sub-stream boxes in `nalu_substream` (`ldep`, `buff`, `svdr`, `svip`, `svpr`, `rrgn`, `tiri`, `tibr`, `mvra`) keep the bytes after their fields (`trailing()`) and write them back, and `mvcg` keeps the bytes after its last child box (`MultiviewGroupBox::trailing`); until now they were dropped. `svpr` is the two bytes its syntax states (it was read as four and the last two zeroed), and `mvcg`'s `output_view_id`/`start_view_id` entries read and write their six reserved bits where the syntax puts them. `MultiviewGroupRelationBox` keeps the header form of its `mvra` child (`relation_attributes_form`). A `vp08`/`vp09`/`av01`/AVS3 sample entry with a second configuration child writes that child back as it was read instead of as a copy of the first. Found by the `isobmff_registered_families` and `isobmff_codecs_4258` fuzz targets (#4713).
 - Rewriting a fragment under its recorded layout keeps a later `traf` that states no base (neither `base_data_offset` nor default-base-is-moof) addressed from the end of the previous `traf`'s data, so the output reads back.
 - A VP sample entry (`vp08`/`vp09`) whose `vpcC` uses the extends-to-end or 64-bit size form is no longer typed (the typed entry wrote the explicit 32-bit size back, changing the bytes); it is carried (#4714).
 - A movie whose tracks repeat a `track_ID` (ISO/IEC 14496-12:2026 §8.3.2, `private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md` line 1581) is refused by `Mode::Strict` and the later track is dropped and reported in `Mode::Permissive`; the reader used to deliver both, and a fragmented writer built from that plan refused it.

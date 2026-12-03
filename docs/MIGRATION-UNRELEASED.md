@@ -497,32 +497,59 @@ loses `Read`, `WriterUnavailable`, `NotARegularFile`, `FileChangedContainer`
 and `Cancelled`, which are `multimux::MultimuxError::{FileRead,
 FileWriterUnavailable, FileNotRegular, FileChangedContainer,
 FileReaderCancelled}`. `FlvDemuxLimits`, `PsDemuxLimits`, `RtpStreamLimits`,
-`TsDemuxLimits`, dvr-runtime's `RetentionLimits` and `CacheLimits` and
+`TsDemuxLimits` (which also takes `max_programs`, `max_es_pids` and
+`max_pes_total_bytes`: `TsDemuxLimits::new(pes_unit, probe, probe_total,
+unattributed, degraded, 512, 2048, 64 << 20)` keeps the application values;
+a struct literal names the three fields), dvr-runtime's `RetentionLimits` and `CacheLimits` and
 broadcast-matroska's `Limits` are no longer `#[non_exhaustive]`.
 
 ## 13. The decompressed-module bound, and what `max_element_bytes` bounds (#4708)
 
 `dvb-si`: `decompress_zlib`, `MAX_DECOMPRESSED_MODULE_SIZE` and
 `MAX_DECOMPRESSED_MODULE_LIMIT` are deleted. The caller names the bound.
-
 ```rust
 // before
 let module = decompress_zlib(&compressed)?;                  // 64 MiB, the library's number
 // after
 let module = decompress_zlib_bounded(&compressed, Limit::new("carousel module", original_size))?;
 ```
-
 `broadcast-matroska`: `max_element_bytes` is the largest body of one element a
 caller holds whole (a `SimpleBlock` or `Block`). The `Segment`, `Cluster` and
 `BlockGroup` the reader walks, and elements it skips, are not judged by it, so
 a file with a known-size `Segment` over the cap now reads instead of yielding
 nothing. Callers need change nothing; a cap sized for the largest Block you
 accept is now enough.
-
 `transmux`: `PsDemuxLimits::new(max_probe_bytes, max_held_samples, max_held_bytes, max_total_held_bytes, max_streams, max_unit_bytes, fallback_frame_duration, scanner)` gains the two aggregate bounds; pass the sum you can afford across all streams and the number of distinct streams you will track.
+## 13. Review R8 network-runtime follow-ups (#4707)
+`broadcast-auth`: the `Credentials` variant is the caller's choice of scheme
+and the server's challenge no longer overrides it. `Basic` answers only a
+Basic challenge, `Digest` only a Digest one; a challenge offering nothing the
+credentials allow is `Error::SchemeNotOffered`. `Credentials::new` builds the
+new `Credentials::Password`, the opt-in to either scheme, so a caller that
+passed `Credentials::new(user, pass)` is unchanged; a caller that built
+`Credentials::Digest { .. }` and relied on a Basic fallback now builds
+`Credentials::Password`.
+// before: Digest credentials answered a Basic challenge in cleartext
+let creds = Credentials::Digest { username, password };
+// after: say so if either scheme is acceptable
+let creds = Credentials::new(username, password);
+`webrtc-runtime`: `MediaTransportBounds` gains the SRTP/SRTCP replay window
+(at least `MIN_REPLAY_WINDOW`, 64) and the number of undecodable DTLS records
+in a row tolerated.
+MediaTransportBounds {
+    epoch,
+    max_remote_candidates,
+    timer_floor,
+    replay_window: 1024,
+    max_consecutive_bad_dtls_records: 16,
+}
+`rtmp-runtime`: `Timestamp::checked_add` is `wrapping_add` (a sum past 2^32 ms
+wraps); `amf0_parse_values_with` returns `(values, diagnostics)`;
+`RtmpError::Amf0DateTimeZone` is gone (`Amf0Value::ZonedDate` keeps the value).
+`rtsp-runtime`: `ClientEvent::AuthRetry::request` is a `RequestBytes`; call
+`into_bytes()` where a `Vec<u8>` is needed.
 
 ## 14. Configuration is refused, never repaired; values with one canonical form (#4702)
-
 Breaking, by crate. `srt-runtime`: `IoConfig::new` returns `Result` and takes
 one `io::ChannelCapacities { rx, unrouted, send, deliver, accept }` (all
 `NonZeroUsize`) in place of the three capacity integers; `with_max_datagram` no
@@ -538,7 +565,6 @@ below it, zero `max_inflight_segments` and zero `max_key_failures`.
 and `from_code` are fallible, and `Method::Extension` / `StatusCode::Extension`
 hold private newtypes. `broadcast-common`: `SdpMediaType::from(&str)` is
 `SdpMediaType::parse`.
-
 ```rust
 // before
 let io = IoConfig::new(1500, timeouts, cadence, listener, arq, 4096, 1024, 1024, max_bw);

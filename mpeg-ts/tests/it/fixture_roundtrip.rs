@@ -268,7 +268,7 @@ fn real_fixture_pat_pmt_schedule_round_trips_through_simux() {
     // Every PMT and the PAT a real mux carries, scheduled by `SiMux` and
     // reassembled, must come out byte-identical (#2763).
     let buf = fs::read(fixture_path()).expect("read fixture");
-    let mut mux = dvb_si::mux::SiMux::new();
+    let mut mux = new_mux();
     let mut registered = 0usize;
     for raw_pid in [0x0000u16, 0x1000] {
         let pid = Pid::try_new(raw_pid).expect("13-bit pid");
@@ -299,7 +299,7 @@ fn real_fixture_pat_pmt_schedule_round_trips_through_simux() {
         out.push(section);
     }
     assert!(!out.is_empty(), "scheduled sections must reassemble");
-    assert!(mux.rejected().is_empty());
+    assert!(mux.rejected().len() == 0);
 }
 
 #[test]
@@ -324,4 +324,10 @@ fn tspacket_parse_and_serialize_roundtrip_on_fixture() {
         count += 1;
     }
     assert!(count > 0);
+}
+
+fn new_mux() -> dvb_si::mux::SiMux {
+    dvb_si::mux::SiMux::new(dvb_si::mux::SiMuxLimits {
+        max_rejected: core::num::NonZeroUsize::new(8).expect("non-zero"),
+    })
 }

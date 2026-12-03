@@ -89,3 +89,42 @@ fn reversed_port_and_channel_ranges_are_rejected() {
     assert!(Transport::parse("RTP/AVP;multicast;port=9-8").is_err());
     assert!(Transport::parse("RTP/AVP;unicast;client_port=5000-5001").is_ok());
 }
+
+fn setup_reply(server_ports: Option<(u16, u16)>, transport: &str) -> Transport {
+    let mut config =
+        crate::support::server_config().with_session_ids(rtsp_runtime::SessionIdSource::counter(1));
+    if let Some((rtp, rtcp)) = server_ports {
+        config = config.with_server_ports(rtp, rtcp);
+    }
+    let mut s = ServerSession::new(config).expect("a server session");
+    let text = answer(
+        &mut s,
+        &format!("SETUP rtsp://h/s/t RTSP/1.0\nCSeq: 1\nTransport: {transport}\n\n"),
+    );
+    let line = text.lines().find(|l| l.starts_with("Transport:")).unwrap();
+    Transport::parse(line["Transport:".len()..].trim()).unwrap()
+}
+
+#[test]
+fn a_client_chosen_destination_is_never_echoed_or_honoured() {
+    let reply = setup_reply(
+        Some((6970, 6971)),
+        "RTP/AVP;unicast;client_port=9-10;destination=203.0.113.9;source=198.51.100.1;ttl=200",
+    );
+    let spec = reply.first().unwrap();
+    assert_eq!(spec.destination, None);
+    assert_eq!(spec.source, None);
+    assert_eq!(spec.ttl, None);
+    assert_eq!(spec.client_port, Some((9, 10)));
+}
+
+#[test]
+fn a_client_chosen_server_port_is_replaced_by_the_configured_pair() {
+    let reply = setup_reply(
+        Some((6970, 6971)),
+        "RTP/AVP;unicast;client_port=9-10;server_port=1-2",
+    );
+    assert_eq!(reply.first().unwrap().server_port, Some((6970, 6971)));
+    let reply = setup_reply(None, "RTP/AVP;unicast;client_port=9-10;server_port=1-2");
+    assert_eq!(reply.first().unwrap().server_port, None);
+}

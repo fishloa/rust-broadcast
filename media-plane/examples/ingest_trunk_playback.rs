@@ -37,6 +37,9 @@ const TS_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::new(
     64 << 20,
     4 << 20,
     1 << 20,
+    512,
+    2048,
+    64 << 20,
 );
 
 const FIXTURE: &str = "ts/h264-aac.ts";

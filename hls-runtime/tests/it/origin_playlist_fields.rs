@@ -403,9 +403,9 @@ fn the_advance_part_limit_counts_the_resident_parts_of_the_live_edge() {
     ));
 }
 
-/// The I-frame playlist's `ABUSE_MSN_FUTURE_BOUND` is inclusive: one
-/// segment closed means a request for MSN 4 (`2 + 2`) still waits, MSN 5 is
-/// a Bad Request.
+/// The I-frame playlist's `ABUSE_MSN_FUTURE_BOUND` is inclusive and counts from its last
+/// segment (it has no Partial Segments): one segment closed (MSN 1) means a request for MSN 3
+/// (`1 + 2`) still waits, MSN 4 is a Bad Request.
 #[test]
 fn iframe_playlist_accepts_a_reload_at_the_abuse_bound() {
     let (trunk, writer) = trunk_with(8);
@@ -438,10 +438,10 @@ fn iframe_playlist_accepts_a_reload_at_the_abuse_bound() {
     };
 
     assert!(
-        matches!(reload(4), EgressResponse::Await { .. }),
-        "MSN 4 is the last one within the future bound"
+        matches!(reload(3), EgressResponse::Await { .. }),
+        "MSN 3 is the last one within the future bound"
     );
-    assert!(matches!(reload(5), EgressResponse::BadRequest { .. }));
+    assert!(matches!(reload(4), EgressResponse::BadRequest { .. }));
 }
 
 #[test]

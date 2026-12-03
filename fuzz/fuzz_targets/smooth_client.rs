@@ -104,10 +104,14 @@ fuzz_target!(|data: &[u8]| {
                     match (mode >> BODY_SHIFT) % BODY_MODES {
                         0 => client.on_fragment(id, base, Instant::from_micros(now)),
                         1 => client.on_fragment(id, noise, Instant::from_micros(now)),
-                        2 => client.on_failure(id, FetchFailure {
+                        2 => client.on_failure(
+                            id,
+                            FetchFailure {
                                 status: Some(http::StatusCode::NOT_FOUND),
                                 ..FetchFailure::default()
-                            }, Instant::from_micros(now),),
+                            },
+                            Instant::from_micros(now),
+                        ),
                         _ => {
                             let keep = noise.first().map_or(0, |&b| usize::from(b)).min(base.len());
                             client.on_fragment(id, &base[..keep], Instant::from_micros(now));
@@ -121,7 +125,10 @@ fuzz_target!(|data: &[u8]| {
         if client.is_fatal() || client.is_ended() {
             return;
         }
-        match client.next_deadline().map(broadcast_core::stage::Instant::as_micros) {
+        match client
+            .next_deadline()
+            .map(broadcast_core::stage::Instant::as_micros)
+        {
             Some(t) => now = now.max(t),
             None => return,
         }

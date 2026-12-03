@@ -571,7 +571,7 @@ where
                     ..
                 } => {
                     // From here on, wait for the retried request's own CSeq.
-                    let retry = request.clone();
+                    let retry = request.clone().into_bytes();
                     self.write(retry).await?;
                     cseq = retry_cseq;
                 }

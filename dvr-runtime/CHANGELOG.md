@@ -8,6 +8,10 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- Archive format version 2 (#4711, R11-a): each period's `EXT-X-RUSTBROADCAST-ARCHIVE` marker carries `DISCONTINUITIES`, the count of discontinuous segments in every older period (evicted ones included). Version 1 archives stay readable: a playlist with no count has it rebuilt once from the older periods and reported in `ArchiveScan::rebuilt_bases`. `ArchiveConfig::discontinuity_base` / `with_discontinuity_base` carry the count into a restarted recorder (`FsArchive::discontinuity_total`). `read::window` returns `Windowed { segments, dropped_discontinuities }`; `CatchupKind::Live` gains `discontinuity_sequence`; `ArchiveScan` gains `leading_discontinuities` and `rebuilt_bases`; `PeriodPlaylist` gains `discontinuities_before`. A live catch-up playlist that removes leading segments carries an exact, non-decreasing `EXT-X-DISCONTINUITY-SEQUENCE`. The `p4.m3u8` golden is re-pinned for the marker line only.
+- `recover::BOX_HEADER_MAX` is 32 (a `uuid` box's usertype): recovery steps over a top-level `uuid` box instead of ending the scan (R11-i, #4711).
+
+### Breaking
 - `ArchiveConfig::validate` refuses a zero `max_playlist_bytes` as the new `ConfigError::ZeroMaxPlaylistBytes`; with it every segment rolled a new period file (#4702, R6-7).
 - `read::ReadError::FloorBeyondSequenceSpace { period, counted, cause }` is returned when the floor rebuilt for a damaged period does not fit the 32-bit sequence space, naming the playlist error that caused the repair (#4681).
 - `read::ArchivedSegment::span`/`init`, `read::checked_range`, `fs::FsArchive::read_init`, `recover::RecoveredBox` and `ReadError::RangeBeyondFile` use `broadcast_core::range::ByteRange` (was `broadcast_net::range::ByteSpan`). `checked_range` refuses an empty range with the new `ReadError::EmptyRange` (an archive never records one), and the `RangeBeyondFile` message names the range as `bytes 10..15` (was `10-14`). (#4672)

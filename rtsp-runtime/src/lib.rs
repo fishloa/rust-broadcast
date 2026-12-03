@@ -33,7 +33,7 @@ mod test_support;
 pub mod tls;
 pub mod transport;
 
-pub use client::{ClientEvent, ClientSession, HandleOutcome, RtpInfoEntry};
+pub use client::{ClientEvent, ClientSession, HandleOutcome, RequestBytes, RtpInfoEntry};
 #[cfg(feature = "tokio")]
 pub use config::RtspClientIoConfig;
 pub use config::{DEFAULT_USER_AGENT, FIRST_CSEQ, RtspClientConfig, SessionIdSource};

@@ -1213,7 +1213,21 @@ impl OnMetadata {
     /// property object follows it, and the AMF0 error when the body does not
     /// decode.
     pub fn parse_body(body: &[u8], retain_raw: bool, limits: Amf0Limits) -> BodyResult<Self> {
-        let mut values = amf0_parse_values_with(body, limits)?.into_iter();
+        Self::parse_body_with_diagnostics(body, retain_raw, limits).map(|(metadata, _)| metadata)
+    }
+
+    /// [`Self::parse_body`], also returning every AMF0 defect the body carried that did not stop
+    /// it being usable, as reports the caller can publish.
+    ///
+    /// # Errors
+    /// Exactly as [`Self::parse_body`].
+    pub fn parse_body_with_diagnostics(
+        body: &[u8],
+        retain_raw: bool,
+        limits: Amf0Limits,
+    ) -> BodyResult<(Self, Vec<broadcast_core::damage::Damage>)> {
+        let (values, diagnostics) = amf0_parse_values_with(body, limits)?;
+        let mut values = values.into_iter();
         let handler = handler_name(values.next())?;
         let handler = if handler == SET_DATA_FRAME {
             handler_name(values.next())?
@@ -1234,7 +1248,7 @@ impl OnMetadata {
             }
         };
         let retained = if retain_raw { body } else { &[] };
-        Ok(Self::from_properties(retained, properties))
+        Ok((Self::from_properties(retained, properties), diagnostics))
     }
 
     /// Read the typed view out of a property list.
