@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 
+- The progressive writer panicked (`index out of bounds`) interleaving the chunks of a track whose index was not below the number of tracks that have chunks (a movie whose first track holds none). (#4704)
 - A rewrite reproduces a fragmented init whose `stsd` holds several sample entries (a second one used by a fragment's `sample_description_index`), whose `stbl` states an empty `stss` or `ctts`, a `sidx` whose `SAP_type` is 0, a `tfra` that lists every fragment's first sample or numbers every `traf` the same, an `mdat` with a 64-bit `largesize` or a to-end header, and a fragment cut short by the end of the input (its layout is cut to the samples delivered, where it was refused). 28 of the 59 movie files that did not rewrite byte for byte now do; the other 31 are listed by class in the README. (#4704)
 - The samples of a second `traf` for one track in a `moof` took the first `traf`'s `sample_description_index` (or the `trex` default) in place of the one their own `tfhd` states, so a rewrite whose recorded layout stated the second's refused to flush. (#4704)
 

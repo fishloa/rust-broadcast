@@ -2285,3 +2285,11 @@ fn table_samples_read_after_the_last_fragment_belong_to_no_fragment() {
     assert_eq!(delivered + table as usize, run.samples.len());
     assert_rewrite_keeps_every_sample(name);
 }
+
+/// `isobmff_whole_file` input: a progressive movie whose first track holds no
+/// chunk, so the chunks the interleave merges belong to a track index that is
+/// not 0. The merge indexed its cursors by that index and ran past them.
+#[test]
+fn a_track_after_one_with_no_chunks_is_interleaved() {
+    assert_rewrite_keeps_every_sample("regress-4704-interleave-of-a-track-after-an-empty-one");
+}

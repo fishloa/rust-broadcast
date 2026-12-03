@@ -1106,27 +1106,31 @@ fn planned_chunks(track: &PlannedTrack) -> Result<Vec<(u64, u32, u32, u32)>> {
 fn interleave_order<K: Ord + Copy>(
     pending: Vec<(K, usize, usize, usize)>,
 ) -> Vec<(K, usize, usize, usize)> {
-    let mut per_track: BTreeMap<usize, Vec<(K, usize, usize, usize)>> = BTreeMap::new();
+    let mut per_track: BTreeMap<usize, (Vec<(K, usize, usize, usize)>, usize)> = BTreeMap::new();
     for entry in pending {
-        per_track.entry(entry.1).or_default().push(entry);
+        per_track.entry(entry.1).or_default().0.push(entry);
     }
-    let mut heads: Vec<usize> = vec![0; per_track.len()];
     let mut out = Vec::new();
     loop {
         let mut best: Option<(usize, K)> = None;
-        for (&track, chunks) in &per_track {
-            let Some(head) = chunks.get(heads[track]) else {
+        for (&track, (chunks, head)) in &per_track {
+            let Some(next) = chunks.get(*head) else {
                 continue;
             };
-            if best.is_none_or(|(_, key)| head.0 < key) {
-                best = Some((track, head.0));
+            if best.is_none_or(|(_, key)| next.0 < key) {
+                best = Some((track, next.0));
             }
         }
         let Some((track, _)) = best else {
             break;
         };
-        out.push(per_track[&track][heads[track]]);
-        heads[track] += 1;
+        let Some((chunks, head)) = per_track.get_mut(&track) else {
+            break;
+        };
+        if let Some(entry) = chunks.get(*head).copied() {
+            out.push(entry);
+        }
+        *head += 1;
     }
     out
 }
@@ -1564,6 +1568,16 @@ mod tests {
             vec![0, 1, 0, 1, 0, 0, 0],
             "tracks interleave by key: {ordered:?}"
         );
+    }
+
+    /// A track with no chunk leaves a gap in the track indices; the merge
+    /// serves the tracks that have some.
+    #[test]
+    fn interleave_order_serves_tracks_whose_indices_are_not_dense() {
+        let ordered = interleave_order(vec![(5i64, 3usize, 0usize, 1usize), (2, 3, 1, 1)]);
+        assert_eq!(ordered, vec![(5, 3, 0, 1), (2, 3, 1, 1)]);
+        let apart = interleave_order(vec![(7i64, 9usize, 0usize, 1usize), (1, 2, 0, 1)]);
+        assert_eq!(apart, vec![(1, 2, 0, 1), (7, 9, 0, 1)]);
     }
 
     /// On equal chunk-start keys the lowest track index wins, so the `mdat`
