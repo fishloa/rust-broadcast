@@ -443,7 +443,7 @@ jobs:
             ${{ runner.temp }}/tsduck.deb
             ${{ runner.temp }}/gpac-install
           key: oracles-${{ env.BENTO4_SHA }}-${{ env.TSDUCK_VERSION }}-${{ env.GPAC_SHA }}
-      - name: Install gpac (MP4Box), ffmpeg (ffprobe), libsrt tools, TSDuck and Bento4 (mp4dump, mp4decrypt)
+      - name: Install gpac (MP4Box), ffmpeg (ffprobe), libsrt tools, TSDuck and Bento4 (mp4dump, mp4decrypt, mp4encrypt)
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=5 update
@@ -455,7 +455,7 @@ jobs:
           fi
           echo "${TSDUCK_DEB_SHA256}  ${deb}" | sha256sum --check -
           sudo apt-get -o Acquire::Retries=5 install -y "${deb}"
-          if [ ! -x "${RUNNER_TEMP}/bento4-build/mp4decrypt" ] || [ ! -x "${RUNNER_TEMP}/bento4-build/mp4dump" ]; then
+          if [ ! -x "${RUNNER_TEMP}/bento4-build/mp4decrypt" ] || [ ! -x "${RUNNER_TEMP}/bento4-build/mp4dump" ] || [ ! -x "${RUNNER_TEMP}/bento4-build/mp4encrypt" ]; then
             rm -rf "${RUNNER_TEMP}/bento4" "${RUNNER_TEMP}/bento4-build"
             git init "${RUNNER_TEMP}/bento4"
             git -C "${RUNNER_TEMP}/bento4" remote add origin https://github.com/axiomatic-systems/Bento4
@@ -463,7 +463,7 @@ jobs:
             git -C "${RUNNER_TEMP}/bento4" checkout --detach "${BENTO4_SHA}"
             test "$(git -C "${RUNNER_TEMP}/bento4" rev-parse HEAD)" = "${BENTO4_SHA}"
             cmake -S "${RUNNER_TEMP}/bento4" -B "${RUNNER_TEMP}/bento4-build" -DCMAKE_BUILD_TYPE=Release
-            cmake --build "${RUNNER_TEMP}/bento4-build" --target mp4dump mp4decrypt -j 4
+            cmake --build "${RUNNER_TEMP}/bento4-build" --target mp4dump mp4decrypt mp4encrypt -j 4
           fi
           echo "${RUNNER_TEMP}/bento4-build" >> "$GITHUB_PATH"
           # Ubuntu's gpac 2.2.1 does not know the `srat` box (ISO/IEC 14496-12:2026
