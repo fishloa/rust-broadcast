@@ -137,7 +137,8 @@ impl SrtPeer {
             }
             Ok(SrtPacket::Control(ControlPacket::Ack(ack))) => {
                 self.acks_received += 1;
-                self.first_ack_timestamp_us.get_or_insert(ack.timestamp.value());
+                self.first_ack_timestamp_us
+                    .get_or_insert(ack.timestamp.value());
                 if let srt_runtime::packet::AckCif::Full { rtt_us, .. } = ack.cif {
                     self.last_ack_rtt_us = Some(rtt_us);
                 }

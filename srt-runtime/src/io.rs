@@ -3332,7 +3332,9 @@ mod adapter_tests {
         handle.abort();
         assert_eq!(
             stamps,
-            (0..PAYLOADS).map(|index| SPACING * index).collect::<Vec<_>>(),
+            (0..PAYLOADS)
+                .map(|index| SPACING * index)
+                .collect::<Vec<_>>(),
             "stamps follow the hand-over instants, not the {QUEUE_WAIT:?} the queue held them"
         );
     }
@@ -4826,7 +4828,9 @@ mod adapter_tests {
         let reserved = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve a port");
         let listener_addr = reserved.local_addr().expect("local addr");
         let connect =
-            tokio::spawn(async move { SrtSocket::connect(listener_addr, short_idle_config()).await });
+            tokio::spawn(
+                async move { SrtSocket::connect(listener_addr, short_idle_config()).await },
+            );
         tokio::time::sleep(SLOW_HANDSHAKE).await;
         drop(reserved);
         let mut listener = SrtListener::bind(listener_addr, short_idle_config())
@@ -5041,7 +5045,8 @@ mod adapter_tests {
         const QUEUED: usize = 24;
         let (mut driver, _rx, _datagrams) = test_driver_with_ingress(WINDOW).await;
         driver.peer_addr = "127.0.0.1:1".parse().unwrap();
-        let (app_tx, app_rx) = mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY);
+        let (app_tx, app_rx) =
+            mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY);
         for _ in 0..QUEUED {
             app_tx
                 .try_send(Outgoing {

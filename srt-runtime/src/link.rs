@@ -2292,11 +2292,14 @@ mod caller_link_tests {
         let mut listener =
             ListenerHandshake::new(0x1234_5678, 0xC0FF_EE00, HandshakeConfig::default());
         listener.set_elapsed(Duration::ZERO);
-        let response = handshake_send(&listener.feed_bytes(&induction).expect("induction response"));
+        let response =
+            handshake_send(&listener.feed_bytes(&induction).expect("induction response"));
         let _ = caller.on_datagram(&response, at(SLOW_START_US + 100_000));
         let conclusion = caller.take_sent().into_iter().next().expect("conclusion");
         listener.set_elapsed(Duration::from_micros(SLOW_CONCLUDED_US - SLOW_START_US));
-        let outputs = listener.feed_bytes(&conclusion).expect("conclusion response");
+        let outputs = listener
+            .feed_bytes(&conclusion)
+            .expect("conclusion response");
         let response = handshake_send(&outputs);
         let Ok(SrtPacket::Control(ControlPacket::Handshake(hp))) = SrtPacket::parse(&response)
         else {
@@ -2352,7 +2355,11 @@ mod caller_link_tests {
         let release_us = sent_at_us + LATENCY_MS * 1_000;
         let _ = caller.on_datagram(&wire, at(sent_at_us));
         let early = caller.poll(at(release_us - 1_000));
-        assert_eq!(early.payloads().count(), 0, "not before the latency has passed");
+        assert_eq!(
+            early.payloads().count(),
+            0,
+            "not before the latency has passed"
+        );
         let due = caller.poll(at(release_us));
         assert_eq!(due.payloads().collect::<Vec<_>>(), [b"payload".as_slice()]);
     }
@@ -2372,10 +2379,12 @@ mod caller_link_tests {
             "alive just inside the bound"
         );
         let after = caller.poll(at(SLOW_CONCLUDED_US + idle_us));
-        assert!(after
-            .items()
-            .iter()
-            .any(|item| matches!(item, DeliveredItem::Ended(LinkEnd::PeerIdle))));
+        assert!(
+            after
+                .items()
+                .iter()
+                .any(|item| matches!(item, DeliveredItem::Ended(LinkEnd::PeerIdle)))
+        );
     }
 
     /// A caller whose budget runs out before any resolution ends the attempt
