@@ -60,3 +60,7 @@ pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
         refresh_max: std::time::Duration::from_secs(5),
     }
 }
+
+pub fn ts_max_pcr_fill() -> std::time::Duration {
+    std::time::Duration::from_secs(10)
+}

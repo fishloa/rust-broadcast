@@ -89,7 +89,11 @@ fn a_mid_stream_track_addition_emits_a_new_pmt_and_continues() {
         .position(|t| matches!(t.spec.config, transmux::CodecConfig::Aac { .. }))
         .expect("audio track");
 
-    let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
+    let mut stage = TsMuxStage::new(
+        Some(DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     let announce = |stage: &mut TsMuxStage, index: usize| {
         Stage::feed(
             stage,

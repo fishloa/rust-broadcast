@@ -382,7 +382,11 @@ async fn srt_push_h264_aac_is_one_continuous_ts() {
 fn streaming_mux_sample_by_sample_equals_whole_media() {
     use broadcast_core::stage::Stage;
     let media = demux("ts/h264-aac.ts");
-    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
+    let mut mux = TsMuxStage::new(
+        Some(DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     for track in &media.tracks {
         Stage::feed(
             &mut mux,
@@ -422,7 +426,11 @@ fn streaming_mux_sample_by_sample_equals_whole_media() {
 
 /// Mux a whole `Media` through one TS muxer stage.
 fn mux_ts(media: &Media) -> Vec<u8> {
-    let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
+    let mut stage = TsMuxStage::new(
+        Some(DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     let out = test_harness::collect::drive(&mut stage, media, broadcast_core::stage::Instant::ZERO)
         .expect("mux to TS");
     let mut bytes = Vec::new();

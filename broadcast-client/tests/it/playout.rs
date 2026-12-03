@@ -547,6 +547,7 @@ fn long_stream() -> HashMap<String, Vec<u8>> {
         LONG_TARGET_SECS,
         LONG_WINDOW,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .unwrap();
     for (t, s) in all {

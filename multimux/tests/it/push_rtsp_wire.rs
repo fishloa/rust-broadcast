@@ -39,7 +39,11 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 /// media packet and every frame lands under the right request.
 /// Mux a whole `Media` through one TS muxer stage.
 fn mux_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
-    let mut stage = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
+    let mut stage = transmux::TsMuxStage::new(
+        Some(transmux::DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     let out = test_harness::collect::drive(&mut stage, media, broadcast_core::stage::Instant::ZERO)
         .expect("mux to TS");
     let mut bytes = Vec::new();

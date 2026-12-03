@@ -79,6 +79,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::ids::TrackId;
 use core::time::Duration;
 
@@ -93,7 +94,7 @@ use crate::segment_cut::SegmentCutPolicy;
 use crate::segmenter::{
     MediaClock, PendingBuf, PendingLimits, choose_anchor, no_sync_sample_error,
 };
-use crate::ts_mux::{TsContinuity, mux_tracks_at_continuing};
+use crate::ts_mux::{PCR_GAP_DAMAGE, TsContinuity, mux_tracks_at_continuing};
 use broadcast_bitstream::annexb::NAL_LENGTH_SIZE;
 use broadcast_bitstream::nal::NalCodec;
 
@@ -299,7 +300,7 @@ struct StreamTrackState {
 /// #     max_samples: core::num::NonZeroUsize::MIN.saturating_add(7199),
 /// #     max_bytes: core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1),
 /// # };
-/// let mut seg = StreamingTsHlsSegmenter::new(vec![spec()], 2, 3, pending).unwrap();
+/// let mut seg = StreamingTsHlsSegmenter::new(vec![spec()], 2, 3, pending, core::time::Duration::from_secs(10)).unwrap();
 /// Stage::feed(
 ///     &mut seg,
 ///     MuxInput::Sample { track: broadcast_core::ids::TrackId::new(1), sample: au(true) },
@@ -320,6 +321,9 @@ struct StreamTrackState {
 /// ```
 pub struct StreamingTsHlsSegmenter {
     pending_limits: PendingLimits,
+    max_pcr_fill: Duration,
+    pcr_gap_breaks: u64,
+    damage: Option<Damage>,
     tracks: Vec<StreamTrackState>,
     /// Index into `tracks` of the segmentation anchor (keyframe cut boundary).
     anchor: usize,
@@ -490,6 +494,7 @@ impl StreamingTsHlsSegmenter {
         target_secs: u32,
         window: usize,
         pending_limits: PendingLimits,
+        max_pcr_fill: Duration,
     ) -> Result<Self> {
         if tracks.is_empty() {
             return Err(Error::InvalidInput(
@@ -521,6 +526,9 @@ impl StreamingTsHlsSegmenter {
 
         Ok(Self {
             pending_limits,
+            max_pcr_fill,
+            pcr_gap_breaks: 0,
+            damage: None,
             tracks,
             anchor,
             target_secs,
@@ -569,10 +577,20 @@ impl StreamingTsHlsSegmenter {
         window: usize,
         next_sequence: u64,
         pending_limits: PendingLimits,
+        max_pcr_fill: Duration,
     ) -> Result<Self> {
-        let mut seg = Self::new(tracks, target_secs, window, pending_limits)?;
+        let mut seg = Self::new(tracks, target_secs, window, pending_limits, max_pcr_fill)?;
         seg.total_segments = next_sequence;
         Ok(seg)
+    }
+
+    /// The report of PCR gaps left unfilled since the last call, or `None`
+    /// when no gap passed the `max_pcr_fill` given to [`Self::new`].
+    ///
+    /// Reports coalesce: one report covers every break since the previous
+    /// call and its ordinal is the running count of breaks.
+    pub fn take_damage(&mut self) -> Option<Damage> {
+        self.damage.take()
     }
 
     /// Select the [`SegmentCutPolicy`] (default [`SegmentCutPolicy::AnyRap`]).
@@ -1075,8 +1093,24 @@ impl StreamingTsHlsSegmenter {
             .map(|(t, &n)| &t.pending[..n])
             .collect();
         let base_dts: Vec<u64> = self.tracks.iter().map(|t| t.base_decode).collect();
-        let bytes =
-            mux_tracks_at_continuing(&mux_specs, &sample_slices, &base_dts, &mut self.continuity)?;
+        let (bytes, breaks) = mux_tracks_at_continuing(
+            &mux_specs,
+            &sample_slices,
+            &base_dts,
+            &mut self.continuity,
+            self.max_pcr_fill,
+        )?;
+        if breaks > 0 {
+            self.pcr_gap_breaks = self.pcr_gap_breaks.saturating_add(breaks);
+            self.damage = Some(
+                Damage::new(DamageKind::LimitReached, Severity::Degraded, PCR_GAP_DAMAGE)
+                    .with_location(
+                        DamageLocation::new()
+                            .with_track(self.tracks[anchor].spec.track_id)
+                            .with_ordinal(self.pcr_gap_breaks),
+                    ),
+            );
+        }
 
         let (duration, ceil_secs) =
             segment_duration(closed_anchor_dur, self.tracks[anchor].spec.timescale);
@@ -1348,6 +1382,7 @@ mod tests {
             TARGET_SECS,
             usize::MAX,
             crate::segmenter::test_pending_limits(),
+            test_harness::limits::ts_max_pcr_fill(),
         )
         .expect("construct: audio is anchor-capable even though it isn't first");
 
@@ -1420,6 +1455,7 @@ mod tests {
             1,
             usize::MAX,
             crate::segmenter::test_pending_limits(),
+            test_harness::limits::ts_max_pcr_fill(),
         );
         match result {
             Err(Error::InvalidInput(_)) => {}
@@ -1440,6 +1476,7 @@ mod tests {
             1000,
             usize::MAX,
             crate::segmenter::test_pending_limits(),
+            test_harness::limits::ts_max_pcr_fill(),
         )
         .expect("construct");
 
@@ -1480,6 +1517,7 @@ mod tests {
             usize::MAX,
             SEED,
             crate::segmenter::test_pending_limits(),
+            test_harness::limits::ts_max_pcr_fill(),
         )
         .expect("construct");
 
@@ -1549,6 +1587,7 @@ mod tests {
             1,
             usize::MAX,
             crate::segmenter::test_pending_limits(),
+            test_harness::limits::ts_max_pcr_fill(),
         )
         .expect("construct");
         let video_dts = [900_000i64, 990_000, 1_080_000, 1_170_000];

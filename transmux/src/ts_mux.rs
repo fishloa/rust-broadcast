@@ -86,6 +86,7 @@ use broadcast_common::clock33::Clock33;
 #[cfg(test)]
 use broadcast_common::crc32_mpeg2;
 use broadcast_core::Serialize;
+use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
 use mpeg_pes::{Dts, PesHeader, PesPacket, Pts, StreamId};
@@ -376,6 +377,14 @@ const PSI_SECTION_LENGTH_PREFIX: usize = 3;
 const TS_CLOCK: Timescale = broadcast_core::timescale!(90_000);
 const TS_CLOCK_HZ: u64 = 90_000;
 
+pub(crate) const PCR_GAP_DAMAGE: &str =
+    "PCR gap over the fill limit, not filled and marked discontinuous";
+
+fn pcr_gap_damage(track: TrackId, breaks: u64) -> Damage {
+    Damage::new(DamageKind::LimitReached, Severity::Degraded, PCR_GAP_DAMAGE)
+        .with_location(DamageLocation::new().with_track(track).with_ordinal(breaks))
+}
+
 /// A PAT/PMT repetition interval in 90 kHz clock ticks, rounded down; a span
 /// past the 90 kHz range's whole seconds saturates.
 fn psi_interval_ticks(interval: Duration) -> u64 {
@@ -659,6 +668,7 @@ const PSI_SECTIONS_PER_REPEAT: usize = 2;
 pub struct TsMuxStage {
     psi_interval: Option<Duration>,
     held_limit_bytes: u64,
+    max_pcr_fill_ticks: u64,
     psi_interval_ticks: Option<u64>,
     /// Announced tracks, in announcement order (the PID / `stream_id`
     /// assignment order).
@@ -695,6 +705,8 @@ pub struct TsMuxStage {
     /// `discontinuity_indicator` (§2.4.3.5): one entry per PID awaiting its
     /// mark, removed as that PID's packet is built.
     discontinuity_marks: Vec<Pid>,
+    pcr_gap_breaks: u64,
+    damage: Option<Damage>,
     out: VecDeque<MuxOutput>,
 }
 
@@ -747,11 +759,24 @@ impl TsMuxStage {
     /// without waiting, so the stream carries no PCR for that stretch rather
     /// than the muxer growing without bound. The limit is the caller's, with no
     /// default; a caller muxing a finite input may state `u64::MAX`.
-    pub fn new(psi_interval: Option<Duration>, held_limit_bytes: u64) -> Self {
+    ///
+    /// `max_pcr_fill` is the largest gap between two consecutive PCR stamps
+    /// the muxer fills with PCR-only packets (one per maximum PCR interval,
+    /// §2.4.2.2). A gap over it is not filled: the sample after the gap starts
+    /// a new time base, so its packet carries the `discontinuity_indicator`
+    /// (§2.4.3.5) and [`Self::take_damage`] reports the break. The limit is the
+    /// caller's, with no default: a source chooses its own timestamps, so
+    /// without it one forward jump asks for output in proportion to the jump.
+    pub fn new(
+        psi_interval: Option<Duration>,
+        held_limit_bytes: u64,
+        max_pcr_fill: Duration,
+    ) -> Self {
         let interval = psi_interval.filter(|d| !d.is_zero());
         Self {
             psi_interval: interval,
             held_limit_bytes,
+            max_pcr_fill_ticks: psi_interval_ticks(max_pcr_fill),
             psi_interval_ticks: interval.map(psi_interval_ticks),
             tracks: Vec::new(),
             origin: None,
@@ -769,8 +794,20 @@ impl TsMuxStage {
             psi_due: None,
             prev_at: None,
             discontinuity_marks: Vec::new(),
+            pcr_gap_breaks: 0,
+            damage: None,
             out: VecDeque::new(),
         }
+    }
+
+    /// The report of PCR gaps left unfilled since the last call, or `None`
+    /// when no gap passed the `max_pcr_fill` given to [`Self::new`].
+    ///
+    /// Reports coalesce: one report covers every break since the previous
+    /// call, names the track of the latest, and its ordinal is the running
+    /// count of breaks.
+    pub fn take_damage(&mut self) -> Option<Damage> {
+        self.damage.take()
     }
 
     /// The configured PAT/PMT repetition interval (`None` = written once).
@@ -994,7 +1031,16 @@ impl TsMuxStage {
         let pts_local = local.max(0) + i64::from(sample.composition_offset()?.unwrap_or(0));
         let pts90 = rescale_signed(pts_local, timescale) + PCR_LEAD_TICKS;
         let pid = self.tracks[index].plan.as_ref().expect("checked above").pid;
-        let marked = self.take_discontinuity_mark(pid);
+        let mut marked = self.take_discontinuity_mark(pid);
+        if self.pcr_pid == Some(pid)
+            && self
+                .last_pcr_at
+                .is_some_and(|previous| sort_key.saturating_sub(previous) > self.max_pcr_fill_ticks)
+        {
+            marked = true;
+            self.pcr_gap_breaks = self.pcr_gap_breaks.saturating_add(1);
+            self.damage = Some(pcr_gap_damage(track_id, self.pcr_gap_breaks));
+        }
         let mut cc = self.continuity.next_for(pid);
         let mut tagged = core::mem::take(&mut self.scratch);
         tagged.clear();
@@ -1204,7 +1250,7 @@ impl Stage for TsMuxStage {
 /// test that already holds the IR uses.
 #[cfg(test)]
 pub(crate) fn mux_media_with(media: &Media, psi_interval: Option<Duration>) -> Result<Vec<u8>> {
-    let mut stage = TsMuxStage::new(psi_interval, u64::MAX);
+    let mut stage = TsMuxStage::new(psi_interval, u64::MAX, Duration::from_secs(10));
     let outputs = crate::collect::drive(&mut stage, media, Instant::ZERO)?;
     let mut bytes = Vec::new();
     for output in outputs {
@@ -1623,7 +1669,8 @@ pub(crate) fn mux_tracks_at_continuing(
     samples: &[&[Sample]],
     base_dts_ticks: &[u64],
     cc: &mut TsContinuity,
-) -> Result<Vec<u8>> {
+    max_pcr_fill: Duration,
+) -> Result<(Vec<u8>, u64)> {
     debug_assert_eq!(specs.len(), base_dts_ticks.len());
     let times: Vec<Vec<i64>> = samples
         .iter()
@@ -1642,7 +1689,14 @@ pub(crate) fn mux_tracks_at_continuing(
         })
         .collect();
     let times: Vec<&[i64]> = times.iter().map(Vec::as_slice).collect();
-    mux_tracks_timed_with_cc(specs, samples, &times, cc, &mut PsiState::new(None))
+    mux_tracks_timed_with_cc(
+        specs,
+        samples,
+        &times,
+        cc,
+        &mut PsiState::new(None),
+        psi_interval_ticks(max_pcr_fill),
+    )
 }
 
 /// PAT/PMT scheduling state threaded through [`mux_tracks_timed_with_cc`]
@@ -1751,7 +1805,8 @@ fn mux_tracks_timed_with_cc(
     dts_ticks: &[&[i64]],
     continuity: &mut TsContinuity,
     psi: &mut PsiState,
-) -> Result<Vec<u8>> {
+    max_pcr_fill_ticks: u64,
+) -> Result<(Vec<u8>, u64)> {
     let psi_interval_ticks = psi.interval_ticks;
     debug_assert_eq!(specs.len(), samples.len());
     debug_assert_eq!(specs.len(), dts_ticks.len());
@@ -1823,6 +1878,7 @@ fn mux_tracks_timed_with_cc(
         .sum();
     let mut tagged: Vec<TaggedPacket> = Vec::with_capacity(packet_hint);
     let mut pcr_stamps: Vec<u64> = Vec::new();
+    let mut pcr_gap_breaks: u64 = 0;
     let mut pes: Vec<u8> = Vec::new();
     for (plan, &track_idx) in plans.iter().zip(&planned_idx) {
         let ts_scale = specs[track_idx].timescale;
@@ -1866,13 +1922,18 @@ fn mux_tracks_timed_with_cc(
                 let pts90 = rescale_signed(pts_local, ts_scale) + PCR_LEAD_TICKS;
                 let es_payload = build_es_payload(plan, sample)?;
                 let carry_pcr = plan.pid == pcr_pid;
+                let gap_over = carry_pcr
+                    && pcr_stamps.last().is_some_and(|&previous| {
+                        sort_key.saturating_sub(previous) > max_pcr_fill_ticks
+                    });
+                pcr_gap_breaks += u64::from(gap_over);
                 build_pes_bytes(plan, &es_payload, pts90, dts90, &mut pes)?;
                 packetise_pes(
                     plan,
                     &pes,
                     dts90,
                     carry_pcr,
-                    false,
+                    gap_over,
                     plan.kind == EsKind::Ac4 && sample.flags.is_sync,
                     &mut cc,
                     sort_key,
@@ -1902,7 +1963,7 @@ fn mux_tracks_timed_with_cc(
     // otherwise leave decoders without a clock reference between its PES
     // packets. A PCR-only packet carries an adaptation field with the PCR and
     // *no* payload, so it adds no data to the elementary stream.
-    emit_pcr_only_packets(pcr_pid, &mut pcr_stamps, &mut tagged);
+    emit_pcr_only_packets(pcr_pid, &mut pcr_stamps, max_pcr_fill_ticks, &mut tagged);
 
     // ── 5. Interleave ES packets by decode order (stable) and append ──
     tagged.sort_by_key(|t| t.order);
@@ -1959,7 +2020,7 @@ fn mux_tracks_timed_with_cc(
     psi.due = psi_due.or(psi.due);
 
     debug_assert_eq!(out.len() % TS_PACKET_SIZE, 0);
-    Ok(out)
+    Ok((out, pcr_gap_breaks))
 }
 
 /// The PCR-only adaptation field's content length, in bytes after the
@@ -1987,7 +2048,12 @@ const PCR_INTERVAL_MS: u64 = 40;
 /// **not** increment the continuity counter, so the CC state of `pcr_pid` is
 /// unchanged), placed at the gap's midpoint key so it interleaves in order.
 #[cfg(feature = "hls")]
-fn emit_pcr_only_packets(pcr_pid: Pid, pcr_stamps: &mut [u64], tagged: &mut Vec<TaggedPacket>) {
+fn emit_pcr_only_packets(
+    pcr_pid: Pid,
+    pcr_stamps: &mut [u64],
+    max_fill_ticks: u64,
+    tagged: &mut Vec<TaggedPacket>,
+) {
     if pcr_stamps.is_empty() {
         return;
     }
@@ -1995,7 +2061,7 @@ fn emit_pcr_only_packets(pcr_pid: Pid, pcr_stamps: &mut [u64], tagged: &mut Vec<
     let mut insertions: Vec<u64> = Vec::new();
     for w in pcr_stamps.windows(PCR_STAMP_PAIR_LEN) {
         let (a, b) = (w[0], w[1]);
-        if b - a <= MAX_PCR_INTERVAL_TICKS {
+        if b - a <= MAX_PCR_INTERVAL_TICKS || b - a > max_fill_ticks {
             continue;
         }
         // One PCR-only packet every MAX_PCR_INTERVAL_TICKS, starting one interval
@@ -2888,7 +2954,7 @@ mod tests {
                 packet: payload_packet(other_pid, OTHER_PID_CC),
             },
         ];
-        emit_pcr_only_packets(pcr_pid, &mut [GAP_START, GAP_END], &mut tagged);
+        emit_pcr_only_packets(pcr_pid, &mut [GAP_START, GAP_END], u64::MAX, &mut tagged);
         let inserted: Vec<_> = tagged.iter().filter(|t| t.track_index == TIELESS).collect();
         assert_eq!(inserted.len(), 2, "two PCR-only packets fill the gap");
         for t in inserted {
@@ -3356,7 +3422,7 @@ mod tests {
         /// the packets of the resulting stream.
         fn play(break_on: Option<TrackId>) -> Vec<Seen> {
             let (tracks, _) = pair();
-            let mut stage = TsMuxStage::new(None, u64::MAX);
+            let mut stage = TsMuxStage::new(None, u64::MAX, Duration::from_secs(10));
             for track in &tracks {
                 stage
                     .feed(MuxInput::Track(Box::new(track.spec.clone())), Instant::ZERO)

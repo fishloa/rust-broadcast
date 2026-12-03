@@ -22,8 +22,7 @@ const FAMILY_SHIFT: u8 = 5;
 const TARGETS_MS: [u64; 4] = [500, 1_000, 2_000, 6_000];
 const CHUNK_SAMPLES: [usize; 3] = [1, 2, 5];
 const TS_WINDOW: usize = 3;
-const TS_CLOCK_HZ: i64 = 90_000;
-const TS_JUMP_LIMIT_SECS: i128 = 600;
+const TS_MAX_PCR_FILL: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Family {
@@ -165,25 +164,6 @@ fn check_segment(
     }
 }
 
-fn spans_over_ten_minutes(script: &Script) -> bool {
-    let mut previous: Vec<Option<i64>> = vec![None; script.specs.len()];
-    for op in &script.ops {
-        let Op::Sample { track, sample } = op else { continue };
-        let Some(dts) = sample.timing.and_then(|t| t.dts()) else { continue };
-        let scale = i128::from(script.specs[*track].timescale.get());
-        if let Some(before) = previous[*track]
-            && (i128::from(dts) - i128::from(before)).abs() * i128::from(TS_CLOCK_HZ) > TS_JUMP_LIMIT_SECS * scale * i128::from(TS_CLOCK_HZ)
-        {
-            return true;
-        }
-        if i128::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0)) > TS_JUMP_LIMIT_SECS * scale {
-            return true;
-        }
-        previous[*track] = Some(dts);
-    }
-    false
-}
-
 fuzz_target!(|data: &[u8]| {
     let Some(script) = Script::parse(data) else { return };
     let target = Duration::from_millis(TARGETS_MS[usize::from(script.flags & 3)]);
@@ -195,10 +175,7 @@ fuzz_target!(|data: &[u8]| {
             drive(&mut stage, &script, Family::Cmaf);
         }
         1 => {
-            if spans_over_ten_minutes(&script) {
-                return;
-            }
-            let Ok(mut stage) = StreamingTsHlsSegmenter::new(specs, u32::from(script.flags & 3) + 1, TS_WINDOW, script.limits) else { return };
+            let Ok(mut stage) = StreamingTsHlsSegmenter::new(specs, u32::from(script.flags & 3) + 1, TS_WINDOW, script.limits, TS_MAX_PCR_FILL) else { return };
             drive(&mut stage, &script, Family::TsHls);
         }
         2 => {

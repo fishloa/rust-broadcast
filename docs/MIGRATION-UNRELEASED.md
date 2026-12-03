@@ -377,7 +377,6 @@ and length, private fields, `offset()`, `len()`, `end()`, `last()`,
 `from_inclusive`). `broadcast_net::range::ByteSpan` is deleted. The two
 manifest syntax types keep their fields and wire forms and lose the shared
 name.
-
 | Was | Now |
 |---|---|
 | `broadcast_net::range::ByteSpan` | `broadcast_core::range::ByteRange` |
@@ -388,8 +387,12 @@ name.
 | `broadcast_hls::ByteRange` | `broadcast_hls::SubRange` |
 | `broadcast_dash::ByteRange` | `broadcast_dash::ByteRangeSpec` |
 | `broadcast_net::span_conv` (`From`/`TryFrom`) | `broadcast_net::range_conv` functions |
-
 Where the type used to guarantee a non-empty range, the empty case is a typed
 error at the point that needs one: `range_header`, `dvr_runtime::read::checked_range`
 (`ReadError::EmptyRange`), and `broadcast-client`'s response check. The
 serialised form `{ "offset", "len" }` is unchanged.
+`transmux`: `TsMuxStage::new(psi_interval, held_limit_bytes, max_pcr_fill)` and
+`StreamingTsHlsSegmenter::new`/`with_start_sequence(.., pending_limits,
+max_pcr_fill)` take the largest PCR gap filled with PCR-only packets (a
+`Duration`; there is no default). `media-plane`'s `SegmenterLimits` gains the
+same value as `ts_max_pcr_fill`.

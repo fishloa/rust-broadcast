@@ -162,7 +162,11 @@ fn stages_that_cannot_state_a_key_per_sample_refuse_it() {
         return;
     };
     let media = demux(&input);
-    let mut ts = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), HELD_LIMIT);
+    let mut ts = transmux::TsMuxStage::new(
+        Some(transmux::DEFAULT_PSI_INTERVAL),
+        HELD_LIMIT,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     let err = feed_all(&mut ts, &media).expect_err("TS cannot carry protection");
     assert!(
         matches!(err, transmux::Error::ProtectionNotCarried { .. }),

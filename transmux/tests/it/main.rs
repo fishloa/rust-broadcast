@@ -325,6 +325,7 @@ mod ts_hls_audio_catch_up;
 #[path = "support/ts_hls_stage.rs"]
 mod ts_hls_stage;
 mod ts_mux;
+mod ts_mux_pcr_gap_limit;
 mod ts_mux_pmt_update;
 mod ts_mux_psi_pcr;
 mod ts_mux_psi_repeat;

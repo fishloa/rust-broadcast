@@ -108,7 +108,11 @@ fn a_high_422_10_bit_sps_gives_the_same_avcc_from_ts_and_ps() {
         vec![CollectedTrack::new(spec, samples)],
         transmux::rtp::VIDEO_CLOCK_TIMESCALE,
     );
-    let mut mux = transmux::TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), HELD_LIMIT);
+    let mut mux = transmux::TsMuxStage::new(
+        Some(transmux::DEFAULT_PSI_INTERVAL),
+        HELD_LIMIT,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     let mut ts = Vec::new();
     for output in drive(&mut mux, &source, Instant::ZERO).expect("mux TS") {
         if let transmux::mux_stage::MuxOutput::Bytes(bytes) = output {

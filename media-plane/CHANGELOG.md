@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `segmenter::program::SegmenterLimits::ts_max_pcr_fill` is the largest PCR gap a TS-HLS segment fills with PCR-only packets; a larger gap is marked discontinuous and reported as `SegmenterEvent::Damage` (#4668).
 - `file_stream::FileStreamLimits::flv` is a `transmux::FlvDemuxLimits` (the AMF0 bounds and the damaged-header resync bound) in place of `Amf0Limits` (#4648).
 - `ids::PartIndex` is deleted: a part's index within its segment is `broadcast_hls::PartIndex` (RFC 8216bis §4.4.4.9, the type the playlist model and `hls-runtime` already used), so `Trunk::part_bytes`, `PartEntry::part_index`, `PartInfo` and the part ring take that type and no conversion between two part-index types remains. `broadcast-hls` is the owner because the concept is the playlist's; this crate only numbers it.
 - `ProgramId`, `SessionId` and `SourceId` keep their numbers private: `new(n)` and `get()` replace the tuple constructor and `.0`.

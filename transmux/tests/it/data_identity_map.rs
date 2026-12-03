@@ -222,7 +222,11 @@ fn gopro_gpmd_mp4_ts_mp4_round_trip() {
     // MP4 data track -> TS private-data elementary stream.
     let target = gpmd_ts_identity();
     let to_ts = DataIdentityMap::new().with(source.spec.track_id, target.clone());
-    let mut ts_mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
+    let mut ts_mux = TsMuxStage::new(
+        Some(DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     let ts = crate::mux_bytes::apply(
         relay(&mut ts_mux, to_ts, source.spec.clone(), &samples).expect("mux the gpmd track to TS"),
     );
@@ -327,7 +331,7 @@ fn unmapped_mp4_data_track_is_refused_by_ts_mux() {
             },
         },
     );
-    let mut ts_mux = TsMuxStage::new(None, u64::MAX);
+    let mut ts_mux = TsMuxStage::new(None, u64::MAX, test_harness::limits::ts_max_pcr_fill());
     let err = relay(&mut ts_mux, DataIdentityMap::new(), spec, &[sample(0)])
         .expect_err("an MP4 data track cannot be carried by a TS muxer");
     match err {

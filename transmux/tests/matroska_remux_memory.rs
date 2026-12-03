@@ -77,7 +77,11 @@ fn a_four_gib_matroska_remux_holds_one_block_not_the_stream() {
         64 << 20,
         64 << 20,
     ));
-    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
+    let mut mux = TsMuxStage::new(
+        Some(DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     let mut buffer = vec![0u8; READ_CHUNK];
     let mut out_bytes = 0u64;
     let mut samples = 0u64;
