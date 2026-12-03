@@ -88,7 +88,7 @@ fn drive(stage: &mut impl for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput, Erro
     for item in &out {
         let bytes = match item {
             MuxOutput::Segment(segment) => {
-                check_segment(segment, script, family, anchor, &mut next_sequence);
+                check_segment(segment, script, family, &mut next_sequence);
                 if family == Family::Cmaf && !tainted {
                     let ids = script.ids_in_mdat(&segment.bytes);
                     let spans = track_spans(script, &ids, &model_dts);
@@ -137,7 +137,6 @@ fn check_segment(
     segment: &SegmentOut,
     script: &Script,
     family: Family,
-    anchor: usize,
     next_sequence: &mut Option<u64>,
 ) {
     assert_eq!(segment.summary.bytes, segment.bytes.len() as u64, "summary.bytes disagrees");
@@ -154,10 +153,12 @@ fn check_segment(
     }
     if family == Family::Cmaf {
         let ids = script.ids_in_mdat(&segment.bytes);
-        let first_anchor: Option<&Sent> =
-            ids.iter().map(|id| &script.sent[id]).find(|s| s.track == anchor);
-        if let Some(first) = first_anchor {
-            assert_eq!(segment.summary.independent, first.sync, "independent disagrees with the first anchor sample");
+        let first_stated: Option<&Sent> = ids
+            .iter()
+            .map(|id| &script.sent[id])
+            .find(|s| script.specs[s.track].track_id == segment.summary.track);
+        if let Some(first) = first_stated {
+            assert_eq!(segment.summary.independent, first.sync, "independent disagrees with the first sample of the track the summary names");
         }
         for part in &segment.tracks {
             let track_bytes: u64 = ids
