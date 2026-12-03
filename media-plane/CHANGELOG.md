@@ -122,6 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `StreamingFileSession` delivers the samples still queued for a track the container removes before it drops the track and re-announces the programme; they were discarded without a report (R13-3, #4729).
 - The TS-HLS IDR gate decides a protected sample from its readable NAL headers or the container's sync flag, never from ciphertext (#4599).
 - The segmenter's leader duration history is pruned on the gap-placeholder path too, so repeated gaps cannot grow it past `SegmenterLimits::leader_duration_history`. #4489
 - A finished TS-HLS segment reaches the trunk as the segmenter's shared `Bytes` instead of a copy (#4363).
