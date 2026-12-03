@@ -243,11 +243,6 @@ pub const TABLE: &[Crate] = &[
                 ALLOCATION_HINT,
             ),
             (
-                "src/descriptors/atsc_caption_service.rs",
-                "const MAX_SERVICES: usize = 16;",
-                WIRE_FIELD,
-            ),
-            (
                 "src/descriptors/china_caption_service.rs",
                 "const MAX_SERVICES: usize = 31;",
                 WIRE_FIELD,
