@@ -601,3 +601,21 @@ fn the_timeline_bound_is_the_callers() {
         Err(AddressError::TimelineTooLong { .. })
     ));
 }
+
+#[test]
+fn a_start_number_near_the_top_never_repeats_a_url() {
+    let m = mpd(
+        r#"type="static" mediaPresentationDuration="PT10S""#,
+        r#"<Period><AdaptationSet mimeType="video/mp4">
+           <SegmentTemplate timescale="1000" duration="1000" startNumber="18446744073709551610" media="$Number$.m4s"/>
+           <Representation id="v" bandwidth="1"/></AdaptationSet></Period>"#,
+    );
+    let plan = plan(&m);
+    let mut urls = Vec::new();
+    for index in 0..6 {
+        let segment = plan.get(index).expect("representable").expect("segment");
+        urls.push(segment.number);
+    }
+    assert_eq!(urls.iter().collect::<std::collections::BTreeSet<_>>().len(), 6);
+    assert!(matches!(plan.get(6), Err(AddressError::Overflow)));
+}

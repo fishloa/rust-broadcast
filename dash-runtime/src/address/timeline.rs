@@ -2,9 +2,12 @@
 //!
 //! A timeline is never expanded into one entry per segment: each `S` becomes
 //! one run `(first time, first number, duration, count)` and a segment is
-//! found by binary search. A `@r` of four billion therefore costs one run;
-//! the total is still bounded by the caller's `max_segments` so index
-//! arithmetic cannot overflow.
+//! found by binary search. A `@r` of four billion therefore costs one run, and
+//! so does an `S` that repeats a `Pattern` (5.3.9.6.5): the pattern's steps are
+//! kept once, as a cycle, and a position in the cycle is found by arithmetic.
+//! Memory is proportional to the `S` elements and pattern steps the MPD
+//! carries; the total segment count is bounded by the caller's `max_segments`
+//! so index arithmetic cannot overflow.
 //!
 //! Rules (5.3.9.6.1, restated in `private/specs-verified/dash/23009-1-2026/05-3-9-6-segment-timeline.md`):
 //! `@t` is absolute and never smaller than the previous run's end; absent, a
@@ -42,6 +45,73 @@ struct Run {
     d: u64,
     count: u64,
     tail: u64,
+    cycle: Option<u32>,
+    entry: u64,
+    phase: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Step {
+    d: u64,
+    n: u64,
+    first: u64,
+    at: u64,
+}
+
+/// A pattern's steps repeated indefinitely: position `p` is the `p`th segment
+/// of the infinite repetition.
+#[derive(Debug, Clone)]
+struct Cycle {
+    steps: Vec<Step>,
+    len: u64,
+    span: u64,
+}
+
+impl Cycle {
+    fn new(steps: &[(u64, u64)]) -> Result<Self, AddressError> {
+        let mut out = Vec::with_capacity(steps.len());
+        let (mut first, mut at) = (0u64, 0u64);
+        for &(d, n) in steps {
+            out.push(Step { d, n, first, at });
+            first = first.checked_add(n).ok_or(AddressError::Overflow)?;
+            let span = d.checked_mul(n).ok_or(AddressError::Overflow)?;
+            at = at.checked_add(span).ok_or(AddressError::Overflow)?;
+        }
+        Ok(Self {
+            steps: out,
+            len: first,
+            span: at,
+        })
+    }
+
+    fn step_of(&self, within: u64) -> Option<&Step> {
+        let at = self.steps.partition_point(|s| s.first <= within);
+        self.steps.get(at.checked_sub(1)?)
+    }
+
+    fn time_at(&self, pos: u64) -> Option<u64> {
+        let (q, r) = (pos / self.len, pos % self.len);
+        let step = self.step_of(r)?;
+        q.checked_mul(self.span)?
+            .checked_add(step.at)?
+            .checked_add((r - step.first).checked_mul(step.d)?)
+    }
+
+    fn duration_at(&self, pos: u64) -> Option<u64> {
+        self.step_of(pos % self.len).map(|s| s.d)
+    }
+
+    fn starts_before(&self, time: u64) -> Option<u64> {
+        let q = time / self.span;
+        let rem = time % self.span;
+        let mut within = 0u64;
+        for step in &self.steps {
+            if rem > step.at {
+                within += step.n.min((rem - step.at).div_ceil(step.d));
+            }
+        }
+        q.checked_mul(self.len)?.checked_add(within)
+    }
 }
 
 /// A gap between two `S` runs of a `SegmentTimeline`: the second run starts
@@ -66,6 +136,7 @@ pub struct TimelineBoundary {
 #[derive(Debug, Clone, Default)]
 pub struct TimelineIndex {
     runs: Vec<Run>,
+    cycles: Vec<Cycle>,
     total: u64,
 }
 
@@ -90,6 +161,7 @@ impl Expansion {
     fn pattern_entry(
         &mut self,
         runs: &mut Vec<Run>,
+        cycles: &mut Vec<Cycle>,
         s: &TimelineEntry,
         pattern: &Pattern,
         next_t: Option<u64>,
@@ -111,66 +183,80 @@ impl Expansion {
         if entry >= len {
             return Err(AddressError::PatternEntryOutOfRange { entry, len });
         }
-        let mut at = 0;
-        let mut skip = entry;
-        while skip >= steps[at].1 {
-            skip -= steps[at].1;
-            at += 1;
-        }
-        let mut left_in_step = steps[at].1 - skip;
+        let cycle = Cycle::new(&steps)?;
+        let phase = cycle.time_at(entry).ok_or(AddressError::Overflow)?;
         let end = if s.r < 0 {
             next_t.or(period_end_ticks)
         } else {
             None
         };
-        let mut remaining = if s.r >= 0 {
-            Some(s.r.unsigned_abs().saturating_add(1))
-        } else if end.is_some() {
-            None
+        let count = if s.r >= 0 {
+            s.r.unsigned_abs().saturating_add(1)
+        } else if let Some(end) = end {
+            if self.time >= end {
+                0
+            } else {
+                let until = phase
+                    .checked_add(end - self.time)
+                    .ok_or(AddressError::Overflow)?;
+                cycle
+                    .starts_before(until)
+                    .ok_or(AddressError::Overflow)?
+                    .saturating_sub(entry)
+            }
         } else {
-            Some(1)
+            1
         };
-        while remaining != Some(0) {
-            let d = steps[at].0;
-            let mut take = remaining.map_or(left_in_step, |r| left_in_step.min(r));
-            if let Some(end) = end {
-                if self.time >= end {
-                    break;
-                }
-                take = take.min(end.saturating_sub(self.time).div_ceil(d));
-            }
-            if self.total.saturating_add(take) > self.max_segments {
-                return Err(AddressError::TimelineTooLong {
-                    count_hint: self.total.saturating_add(take),
-                });
-            }
-            let span = d.checked_mul(take).ok_or(AddressError::Overflow)?;
-            let cuts = end.is_some() && next_t.is_some();
-            let tail = match next_t {
-                Some(nt) if cuts && self.time.saturating_add(span) > nt => {
-                    let last_start = self.time.saturating_add(d.saturating_mul(take - 1));
-                    nt.saturating_sub(last_start).clamp(1, d)
-                }
-                _ => d,
-            };
-            runs.push(Run {
-                first_index: self.total,
-                time: self.time,
-                number: self.number,
-                d,
-                count: take,
-                tail,
-            });
-            self.time = self.time.checked_add(span).ok_or(AddressError::Overflow)?;
-            self.number = self.number.saturating_add(take);
-            self.total += take;
-            remaining = remaining.map(|r| r - take);
-            left_in_step -= take;
-            if left_in_step == 0 {
-                at = (at + 1) % steps.len();
-                left_in_step = steps[at].1;
-            }
+        if count == 0 {
+            return Ok(());
         }
+        if self.total.saturating_add(count) > self.max_segments {
+            return Err(AddressError::TimelineTooLong {
+                count_hint: self.total.saturating_add(count),
+            });
+        }
+        let last_pos = entry.checked_add(count - 1).ok_or(AddressError::Overflow)?;
+        let end_pos = last_pos.checked_add(1).ok_or(AddressError::Overflow)?;
+        let span = cycle
+            .time_at(end_pos)
+            .ok_or(AddressError::Overflow)?
+            .checked_sub(phase)
+            .ok_or(AddressError::Overflow)?;
+        let last_start = self
+            .time
+            .checked_add(
+                cycle.time_at(last_pos).ok_or(AddressError::Overflow)? - phase,
+            )
+            .ok_or(AddressError::Overflow)?;
+        let last_d = cycle.duration_at(last_pos).ok_or(AddressError::Overflow)?;
+        let cuts = end.is_some() && next_t.is_some();
+        let tail = match next_t {
+            Some(nt) if cuts && self.time.saturating_add(span) > nt => {
+                nt.saturating_sub(last_start).clamp(1, last_d)
+            }
+            _ => last_d,
+        };
+        let next_time = self.time.checked_add(span).ok_or(AddressError::Overflow)?;
+        let next_number = self
+            .number
+            .checked_add(count)
+            .ok_or(AddressError::Overflow)?;
+        let id = u32::try_from(cycles.len()).map_err(|_| AddressError::Overflow)?;
+        cycles.push(cycle);
+        runs.push(Run {
+            first_index: self.total,
+            time: self.time,
+            number: self.number,
+            d: last_d,
+            count,
+            tail,
+            cycle: Some(id),
+            entry,
+            phase,
+        });
+        self.time = next_time;
+        self.number = next_number;
+        self.total += count;
         Ok(())
     }
 }
@@ -196,6 +282,7 @@ impl TimelineIndex {
         }
         let entries = &timeline.entries;
         let mut runs = Vec::with_capacity(entries.len());
+        let mut cycles: Vec<Cycle> = Vec::new();
         let mut time: u64 = 0;
         let mut number = start_number;
         let mut total: u64 = 0;
@@ -231,7 +318,7 @@ impl TimelineIndex {
                     total,
                     max_segments,
                 };
-                state.pattern_entry(&mut runs, s, pattern, next_t, period_end_ticks)?;
+                state.pattern_entry(&mut runs, &mut cycles, s, pattern, next_t, period_end_ticks)?;
                 let last = i + 1 == entries.len();
                 time = if s.r < 0 && next_t.is_some() && !last {
                     next_t.unwrap_or(state.time)
@@ -299,6 +386,9 @@ impl TimelineIndex {
                     d,
                     count,
                     tail,
+                    cycle: None,
+                    entry: 0,
+                    phase: 0,
                 });
             }
             if i + 1 < entries.len() {
@@ -309,10 +399,14 @@ impl TimelineIndex {
                     time.checked_add(span).ok_or(AddressError::Overflow)?
                 };
             }
-            number = number.saturating_add(count);
+            number = number.checked_add(count).ok_or(AddressError::Overflow)?;
             total += count;
         }
-        Ok(Self { runs, total })
+        Ok(Self {
+            runs,
+            cycles,
+            total,
+        })
     }
 
     /// Every gap between two runs, in plan order: media DASH declares but no
@@ -322,10 +416,7 @@ impl TimelineIndex {
         let mut out = Vec::new();
         for pair in self.runs.windows(ADJACENT_RUNS) {
             let (left, right) = (pair[0], pair[1]);
-            let last_start = left
-                .time
-                .saturating_add(left.d.saturating_mul(left.count - 1));
-            let end = last_start.saturating_add(left.tail);
+            let end = self.run_end(&left);
             if right.time > end {
                 out.push(TimelineBoundary {
                     index: right.first_index,
@@ -334,6 +425,23 @@ impl TimelineIndex {
             }
         }
         out
+    }
+
+    fn offset_in(&self, run: &Run, k: u64) -> u64 {
+        match run.cycle.and_then(|c| self.cycles.get(c as usize)) {
+            Some(cycle) => run
+                .entry
+                .checked_add(k)
+                .and_then(|pos| cycle.time_at(pos))
+                .map_or(u64::MAX, |at| at.saturating_sub(run.phase)),
+            None => k.saturating_mul(run.d),
+        }
+    }
+
+    fn run_end(&self, run: &Run) -> u64 {
+        run.time
+            .saturating_add(self.offset_in(run, run.count - 1))
+            .saturating_add(run.tail)
     }
 
     /// Number of segments.
@@ -357,10 +465,18 @@ impl TimelineIndex {
         let at = self.runs.partition_point(|r| r.first_index <= index) - 1;
         let run = self.runs[at];
         let k = index - run.first_index;
+        let duration = if k + 1 == run.count {
+            run.tail
+        } else {
+            match run.cycle.and_then(|c| self.cycles.get(c as usize)) {
+                Some(cycle) => cycle.duration_at(run.entry.checked_add(k)?)?,
+                None => run.d,
+            }
+        };
         Some(TimelineSegment {
-            number: run.number.saturating_add(k),
-            time: run.time.saturating_add(k.saturating_mul(run.d)),
-            duration: if k + 1 == run.count { run.tail } else { run.d },
+            number: run.number.checked_add(k)?,
+            time: run.time.checked_add(self.offset_in(&run, k))?,
+            duration,
         })
     }
 
@@ -373,7 +489,15 @@ impl TimelineIndex {
             return None;
         }
         let run = self.runs[at - 1];
-        let k = ((time - run.time) / run.d).min(run.count - 1);
+        let k = match run.cycle.and_then(|c| self.cycles.get(c as usize)) {
+            Some(cycle) => {
+                let target = run.phase.saturating_add(time - run.time).saturating_add(1);
+                let positions = cycle.starts_before(target).unwrap_or(u64::MAX);
+                positions.saturating_sub(run.entry).saturating_sub(1)
+            }
+            None => (time - run.time) / run.d,
+        }
+        .min(run.count - 1);
         Some(run.first_index + k)
     }
 
