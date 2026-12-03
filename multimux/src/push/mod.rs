@@ -51,8 +51,8 @@ pub mod srt;
 const TS_MUX_HELD_LIMIT_BYTES: u64 = 64 << 20;
 
 /// The largest PCR gap a push session's TS muxer fills with PCR-only packets:
-/// 600 s, multimux's own default; a larger gap is marked discontinuous.
-const TS_MUX_MAX_PCR_FILL: std::time::Duration = std::time::Duration::from_secs(600);
+/// 10 s, multimux's own default; a larger gap is marked discontinuous.
+const TS_MUX_MAX_PCR_FILL: std::time::Duration = std::time::Duration::from_secs(10);
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};

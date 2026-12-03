@@ -90,8 +90,8 @@ const DEFAULT_SEGMENT_DURATION_SECS: u32 = 6;
 const TS_MUX_HELD_LIMIT_BYTES: u64 = 64 << 20;
 
 /// The largest PCR gap the `transmux` binary's TS output fills with PCR-only
-/// packets (600 s, about 2.7 MB); a larger gap is marked discontinuous.
-const TS_MUX_MAX_PCR_FILL: Duration = Duration::from_secs(600);
+/// packets (10 s, about 47 kB); a larger gap is marked discontinuous.
+const TS_MUX_MAX_PCR_FILL: Duration = Duration::from_secs(10);
 /// Bytes in one mebibyte.
 const MIB: u64 = 1 << 20;
 
