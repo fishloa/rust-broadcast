@@ -2369,11 +2369,15 @@ impl ListenerCore {
         Some(Ok(conn))
     }
 
+    /// Remove and return what is queued for `addr`: a queue is a staging area, so a source that
+    /// is not pending keeps no entry once it is sent (or fails to be).
+    fn take_queued(&mut self, addr: &std::net::SocketAddr) -> VecDeque<Vec<u8>> {
+        self.outbound_queue.remove(addr).unwrap_or_default()
+    }
+
     async fn flush_for_peer(&mut self, addr: std::net::SocketAddr) -> Result<()> {
-        if let Some(queue) = self.outbound_queue.get_mut(&addr) {
-            while let Some(bytes) = queue.pop_front() {
-                send_bounded(&self.udp, &bytes, addr, self.io.timeouts.write, "send_to").await?;
-            }
+        for bytes in self.take_queued(&addr) {
+            send_bounded(&self.udp, &bytes, addr, self.io.timeouts.write, "send_to").await?;
         }
         Ok(())
     }
@@ -3096,7 +3100,7 @@ mod adapter_tests {
         buf
     }
 
-    fn induction_bytes(socket_id: u32) -> Vec<u8> {
+    pub(super) fn induction_bytes(socket_id: u32) -> Vec<u8> {
         let hp = HandshakePacket {
             timestamp: crate::packet::SrtTimestamp::ZERO,
             dest_socket_id: crate::packet::SocketId::CONNECTION_REQUEST,
@@ -3147,7 +3151,7 @@ mod adapter_tests {
     /// Drives a real [`CallerHandshake`] through its INDUCTION against `core`
     /// and returns the CONCLUSION bytes it produces, leaving `core` with no
     /// queued handshake datagram for `src`.
-    fn listener_conclusion(
+    pub(super) fn listener_conclusion(
         core: &mut ListenerCore,
         src: std::net::SocketAddr,
         caller_socket_id: u32,
@@ -3373,7 +3377,7 @@ mod adapter_tests {
 
     /// A [`ListenerCore`] over a throwaway socket, never spawned: tests drive
     /// `handle_datagram`/`tick_pending` and read its state directly.
-    async fn test_core(config: HandshakeConfig) -> ListenerCore {
+    pub(super) async fn test_core(config: HandshakeConfig) -> ListenerCore {
         test_core_with_channels(config).await.0
     }
 
@@ -6131,6 +6135,9 @@ mod adapter_tests {
         assert!(aborted, "dropping a TaskGuard must abort its task");
     }
 }
+
+#[cfg(test)]
+mod listener_flood_tests;
 
 #[cfg(test)]
 mod cookie_binding_tests {
