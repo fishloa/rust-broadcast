@@ -197,7 +197,11 @@ impl HlsSource {
             ),
             parked: Vec::new(),
             lanes: Lanes::new(),
-            window: Window::new(config.max_inflight_segments),
+            window: Window::new(
+                core::num::NonZeroUsize::new(config.max_inflight_segments).ok_or(
+                    Error::InvalidConfig(crate::error::ConfigField::MaxInflightSegments),
+                )?,
+            ),
             gate: RetryGate::default(),
             retry_refetch: None,
             refused_captures: BTreeMap::new(),

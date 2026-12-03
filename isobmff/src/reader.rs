@@ -44,7 +44,7 @@ use crate::box_types::{
 };
 use crate::cenc::{SampleEncryptionGroupEntry, TrackEncryptionBox, sinf_of_sample_entry};
 use crate::error::{Error, Result};
-use crate::frag_offsets::{MdatRange, sample_ranges_in_run_located};
+use crate::frag_offsets::{DataOrigin, MdatRange, sample_ranges_in_run_located};
 use crate::init_segment::{
     MediaBox, MovieBox, SampleEntryVariant, StblChild, TRAK, TrackBox, TrackExtendsBox,
     sample_entry_variant,
@@ -127,6 +127,8 @@ const WHAT_TABLE_IGNORED: &str = "table-ignored";
 const WHAT_KEY_INDEX_WIDTH_UNSETTLED: &str = "key-index-width-unsettled";
 /// What samples the tables could not address are reported as.
 const WHAT_SAMPLES_DROPPED: &str = "samples-dropped";
+/// What an `stsc` run that names no `stsd` entry is reported as.
+const WHAT_DESCRIPTION_INDEX_REPAIRED: &str = "description-index-repaired";
 /// What a track with no usable sample table is reported as.
 const WHAT_TRACK_DROPPED: &str = "track-dropped";
 /// What a track whose sample data is in another file is reported as.
@@ -1237,6 +1239,29 @@ pub enum Warning {
         /// Absolute offset of the `moof`.
         offset: u64,
     },
+    /// A `traf`'s `tfdt` stated a decode time before the end of the track's
+    /// previous fragment. The fragment's samples keep the stated times: the
+    /// track's decode time goes back here (a period restart, a splice or a
+    /// wrong `tfdt`).
+    DecodeTimeRegressed {
+        /// The track.
+        track_id: TrackId,
+        /// The `base_media_decode_time` the `tfdt` stated.
+        stated: u64,
+        /// The decode time the previous fragment ended at.
+        expected: u64,
+        /// Absolute offset of the `moof`.
+        offset: u64,
+    },
+    /// A `moof` carried more than one `traf` for a track. The track's samples
+    /// of every such `traf` are resolved once, from the first one's header.
+    /// One warning per track at the fragment.
+    RepeatedTrackFragment {
+        /// The `tfhd` track identifier carried more than once.
+        track_id: TrackId,
+        /// Absolute offset of the `moof`.
+        offset: u64,
+    },
     /// A `senc` with multi-key entries whose size matches neither key index
     /// width (8 or 16 bits before each IV): the first width that reads was
     /// used, and the samples read with it are marked so a decryption refuses them.
@@ -1345,6 +1370,8 @@ impl Warning {
             Self::CarryBudgetExceeded { .. } => "carry-budget-exceeded",
             Self::UnrepresentableBox { .. } => "unrepresentable-box",
             Self::UndeclaredTrack { .. } => "undeclared-track",
+            Self::DecodeTimeRegressed { .. } => "decode-time-regressed",
+            Self::RepeatedTrackFragment { .. } => "repeated-track-fragment",
             Self::KeyIndexWidthUnsettled { .. } => "key-index-width-unsettled",
         }
     }
@@ -1373,6 +1400,8 @@ impl Warning {
             | Self::CarryBudgetExceeded { offset, .. }
             | Self::UnrepresentableBox { offset, .. }
             | Self::UndeclaredTrack { offset, .. }
+            | Self::DecodeTimeRegressed { offset, .. }
+            | Self::RepeatedTrackFragment { offset, .. }
             | Self::KeyIndexWidthUnsettled { offset } => *offset,
         }
     }
@@ -1548,6 +1577,34 @@ struct SeekRequest {
     track: TrackId,
     decode_time: u64,
     phase: SeekPhase,
+    /// A nested index is followed only to an offset at or past this one, so a
+    /// reference loop cannot hold the walk.
+    floor: u64,
+    /// The end of the farthest-reaching index of the track seen so far: where
+    /// the next index starts when a fragment is met inside the indexed span.
+    resume: Option<u64>,
+    /// The last reference of the latest index of the track seen: where the
+    /// seek lands when the time lies past everything indexed.
+    tail: Option<IndexEntry>,
+    /// Take the last reference of an index the time lies past.
+    clamp: bool,
+}
+
+/// One reference of a `sidx`: the box it names and whether that box is a
+/// nested index (`reference_type` 1) rather than a `moof`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct IndexEntry {
+    offset: u64,
+    nested: bool,
+}
+
+/// Where a time falls among one index's references.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Located {
+    Covers(IndexEntry),
+    Before(IndexEntry),
+    After(IndexEntry),
+    Empty,
 }
 
 /// One owned step of a resolved fragment, so handing it out does not keep the
@@ -1570,6 +1627,11 @@ struct ResolvedFragment {
     /// Per track: the `moov` track index, the decode time after the fragment
     /// and the sample count after it.
     cursors: Vec<(usize, u64, u32)>,
+    /// A `tfdt` that states a time before the track's running time: the
+    /// track, the stated time and the running time.
+    regressions: Vec<(TrackId, u64, u64)>,
+    /// Tracks the `moof` carries more than one `traf` for.
+    repeated: Vec<TrackId>,
 }
 
 /// What the walk does with a fragment whose runs do not all resolve inside the
@@ -1685,6 +1747,9 @@ pub struct Reader {
     crypto: Vec<Option<TrackCrypto>>,
     progressive_iv_sizes: Vec<Option<u8>>,
     decode_times: Vec<u64>,
+    /// Per track: whether a fragment has played since the walk was last
+    /// repositioned, so its running decode time means something.
+    played: Vec<bool>,
     sample_counts: Vec<u32>,
     fragments: VecDeque<FragmentState>,
     top_level: Vec<TopLevelBox>,
@@ -1750,6 +1815,7 @@ impl Reader {
             crypto: Vec::new(),
             progressive_iv_sizes: Vec::new(),
             decode_times: Vec::new(),
+            played: Vec::new(),
             sample_counts: Vec::new(),
             fragments: VecDeque::new(),
             top_level: Vec::new(),
@@ -1811,6 +1877,7 @@ impl Reader {
             Pending::Imda { head, payload_end } => {
                 match crate::segments::IdentifiedMediaDataBox::parse_identification(bytes) {
                     Ok(identification) => {
+                        self.tag_imda(head.offset(), identification);
                         self.accept_imda(head.offset(), payload_end, identification);
                         Ok(())
                     }
@@ -1844,7 +1911,9 @@ impl Reader {
     ///
     /// A progressive file seeks every track's cursor through its `stss`
     /// (§8.6.2). A fragmented file positions the walk on the fragment holding
-    /// the time, using a `sidx` seen before the fragments (§8.14.3) or, failing
+    /// the time, using the `sidx` boxes seen before the fragments (§8.14.3: the
+    /// time is converted into each index's timescale, nested indexes are
+    /// followed, and one index per fragment is walked index by index) or, failing
     /// that, the trailing `mfra` reached through its `mfro` (§8.8.9-§8.8.11);
     /// a file with neither is [`Error::NoIndex`]. When index bytes must be read
     /// first, this returns with a [`Step::Need`] outstanding and the next
@@ -1886,7 +1955,8 @@ impl Reader {
     }
 
     /// Declare that the bytes supplied so far end one self-contained unit of
-    /// sequential input: a media segment.
+    /// sequential input: a media segment. A unit boundary also ends the
+    /// continuity a `tfdt` regression is measured against.
     ///
     /// `unit_end` is the absolute offset one past the unit's last byte, the
     /// caller's running sequential position. A top-level box whose declared end
@@ -1921,6 +1991,7 @@ impl Reader {
                 ),
             ));
         }
+        self.played.iter_mut().for_each(|played| *played = false);
         if let Some(ready) = self.ready.take() {
             self.retime_after_cut(&ready.samples, unit_end);
             let emitted = ready.next;
@@ -2206,6 +2277,12 @@ impl Reader {
                     broadcast_core::damage::Severity::Degraded,
                     0,
                 ),
+                crate::sample_table::SampleTableDefectKind::DescriptionRepaired => (
+                    broadcast_core::damage::DamageKind::MetadataSkipped,
+                    WHAT_DESCRIPTION_INDEX_REPAIRED,
+                    broadcast_core::damage::Severity::Degraded,
+                    0,
+                ),
                 crate::sample_table::SampleTableDefectKind::Unusable => (
                     broadcast_core::damage::DamageKind::TrackDropped,
                     WHAT_TRACK_DROPPED,
@@ -2298,6 +2375,7 @@ impl Reader {
             });
         }
         self.done = true;
+        self.report_stalled_tracks()?;
         if self.movie.is_none() && !self.saw_moof && self.saw_mdat && !self.saw_file_meta {
             // A file with media but no track table has nothing to play. A
             // still image is the item reader's, a file of type declarations
@@ -2310,6 +2388,44 @@ impl Reader {
             return Ok(Step::Damage(damage));
         }
         Ok(Step::Done)
+    }
+
+    /// A progressive track whose samples were never reached (the identified
+    /// media data box its sample entry addresses never turned up) has lost
+    /// them: said once, and an error in strict mode.
+    fn report_stalled_tracks(&mut self) -> Result<()> {
+        let tolerated = self.tolerated();
+        let mut lost = Vec::new();
+        for slot in &mut self.cursors {
+            let remaining = slot.state.stalled();
+            if remaining == 0 {
+                continue;
+            }
+            slot.state.abandon();
+            if let Some(info) = self.tracks.get(slot.track_index) {
+                lost.push((info.track_id, remaining));
+            }
+        }
+        if lost.is_empty() {
+            return Ok(());
+        }
+        if !tolerated {
+            return Err(Error::InvalidInput(
+                "a track's samples address media data that is not in the file",
+            ));
+        }
+        for (track, remaining) in lost {
+            self.reports.push_back(
+                broadcast_core::damage::Damage::new(
+                    broadcast_core::damage::DamageKind::MediaUnitDropped,
+                    broadcast_core::damage::Severity::Degraded,
+                    WHAT_SAMPLES_DROPPED,
+                )
+                .with_track(track)
+                .with_ordinal(u64::from(remaining)),
+            );
+        }
+        Ok(())
     }
 
     fn take_warning(&mut self) -> Option<Warning> {
@@ -2331,32 +2447,132 @@ impl Reader {
     }
 
     fn seek_fragmented(&mut self, track: TrackId, decode_time: u64) -> Result<()> {
-        if let Some(offset) = self.indexed_moof(track, decode_time) {
-            return self.reposition(offset);
-        }
-        // A `sidx` that precedes the fragments has not necessarily been walked
-        // past yet; scan for one before falling back to the trailing index.
-        self.seek = Some(SeekRequest {
+        let request = SeekRequest {
             track,
             decode_time,
             phase: SeekPhase::Scanning,
-        });
+            floor: 0,
+            resume: None,
+            tail: None,
+            clamp: false,
+        };
+        if let Some(entry) = self.indexed_target(&request, None) {
+            return self.follow(request, entry);
+        }
+        let farthest = self
+            .indexes
+            .iter()
+            .filter(|index| index.index.reference_id == track.value())
+            .filter_map(|index| span_end(index).map(|end| (end, index)))
+            .max_by_key(|(end, _)| *end);
+        let request = SeekRequest {
+            resume: farthest.map(|(end, _)| end),
+            tail: farthest.and_then(|(_, index)| last_entry(index)),
+            ..request
+        };
+        // The indexes seen so far stop short of the time: the next index starts
+        // where the farthest one ends. Without one, a `sidx` that precedes the
+        // fragments has not necessarily been walked past yet.
+        let resume = request
+            .resume
+            .filter(|end| self.config.source == Source::Seekable || *end >= self.pos);
+        if let Some(end) = resume {
+            self.reposition(end)?;
+        }
+        self.seek = Some(request);
         self.done = false;
         Ok(())
     }
 
-    /// The `moof` offset an already-known index names for `track` at
-    /// `decode_time`, when one of them covers the track.
-    fn indexed_moof(&self, track: TrackId, decode_time: u64) -> Option<u64> {
-        for index in &self.indexes {
-            if index.index.reference_id != track.value() {
+    /// Move the walk onto the box a `sidx` reference names. A nested index is
+    /// read next, with the seek still pending, so its own references pick the
+    /// fragment.
+    fn follow(&mut self, request: SeekRequest, entry: IndexEntry) -> Result<()> {
+        self.reposition(entry.offset)?;
+        if entry.nested {
+            self.seek = Some(SeekRequest {
+                phase: SeekPhase::Scanning,
+                floor: entry.offset.saturating_add(1),
+                ..request
+            });
+        }
+        Ok(())
+    }
+
+    /// The reference a known index names for the time, in the track's
+    /// timescale: the one whose span holds it (a `moof` over a nested index),
+    /// else, when it lies between two indexes or past the last (with
+    /// `clamp`), the reference before it, else the first when it precedes
+    /// every index (§8.14.3).
+    fn indexed_target(
+        &self,
+        request: &SeekRequest,
+        extra: Option<&SegmentIndex>,
+    ) -> Option<IndexEntry> {
+        let track_timescale = self
+            .tracks
+            .iter()
+            .find(|info| info.track_id == request.track)?
+            .timescale;
+        let mut leaf = None;
+        let mut nested = None;
+        let mut before: Option<IndexEntry> = None;
+        let mut after: Option<IndexEntry> = None;
+        for index in self.indexes.iter().chain(extra) {
+            if index.index.reference_id != request.track.value() {
                 continue;
             }
-            if let Some(offset) = moof_in_sidx(index, decode_time) {
-                return Some(offset);
+            let Some(timescale) = index.index.timescale else {
+                continue;
+            };
+            let time = rescale_u64(
+                request.decode_time,
+                track_timescale,
+                timescale,
+                Rounding::Floor,
+            );
+            let located = match locate_in_index(index, time) {
+                Located::Covers(entry) | Located::Before(entry) | Located::After(entry)
+                    if entry.nested && entry.offset < request.floor =>
+                {
+                    Located::Empty
+                }
+                other => other,
+            };
+            match located {
+                Located::Covers(entry) if entry.nested => {
+                    nested.get_or_insert(entry);
+                }
+                Located::Covers(entry) => {
+                    leaf.get_or_insert(entry);
+                }
+                Located::Before(entry) => {
+                    before = Some(before.map_or(entry, |held| {
+                        if entry.offset < held.offset {
+                            entry
+                        } else {
+                            held
+                        }
+                    }));
+                }
+                Located::After(entry) => {
+                    after = Some(after.map_or(entry, |held| {
+                        if entry.offset > held.offset {
+                            entry
+                        } else {
+                            held
+                        }
+                    }));
+                }
+                Located::Empty => {}
             }
         }
-        None
+        leaf.or(nested).or(match (before, after) {
+            (Some(_), Some(entry)) => Some(entry),
+            (None, Some(entry)) if request.clamp => Some(entry),
+            (Some(entry), None) => Some(entry),
+            _ => None,
+        })
     }
 
     fn seek_phase_scanning(&self) -> bool {
@@ -2365,23 +2581,46 @@ impl Reader {
     }
 
     /// Fall back to the trailing `mfra`: needs the file length and a source
-    /// that can read backwards.
-    fn seek_via_mfra(&mut self, request: SeekRequest) -> Result<()> {
-        let total = self.config.total_len.ok_or(Error::NoIndex {
-            track: request.track,
-        })?;
-        if self.config.source != Source::Seekable || total < MFRO_BOX_LEN {
-            return Err(Error::NoIndex {
-                track: request.track,
-            });
-        }
+    /// that can read backwards. Without one the seek lands on the last
+    /// reference of the last index seen, or is [`Error::NoIndex`] when none
+    /// was. `true` when the walk was moved, `false` when `mfra` bytes are
+    /// pending.
+    fn seek_via_mfra(&mut self, request: SeekRequest) -> Result<bool> {
+        let usable = match self.config.total_len {
+            Some(total) if self.config.source == Source::Seekable && total >= MFRO_BOX_LEN => {
+                Some(total)
+            }
+            _ => None,
+        };
+        let Some(total) = usable else {
+            self.no_mfra(request)?;
+            return Ok(true);
+        };
         let range = ByteRange::new(total - MFRO_BOX_LEN, MFRO_BOX_LEN);
         self.pending = Some(Pending::MfraTrailer(range));
         self.seek = Some(SeekRequest {
             phase: SeekPhase::Trailer,
             ..request
         });
-        Ok(())
+        Ok(false)
+    }
+
+    /// No `mfra` answers the seek: land on the last reference of the last
+    /// index of the track seen, which is where a time past every index
+    /// belongs.
+    fn no_mfra(&mut self, request: SeekRequest) -> Result<()> {
+        match request.tail {
+            Some(entry) => self.follow(
+                SeekRequest {
+                    clamp: true,
+                    ..request
+                },
+                entry,
+            ),
+            None => Err(Error::NoIndex {
+                track: request.track,
+            }),
+        }
     }
 
     /// Move the walk to `offset`, dropping whatever was pending.
@@ -2403,6 +2642,7 @@ impl Reader {
         // Progressive samples of a hybrid file are not re-read; the seek
         // positions the fragment walk.
         self.cursors.clear();
+        self.played.iter_mut().for_each(|played| *played = false);
         self.seek = None;
         self.done = false;
         Ok(())
@@ -2467,43 +2707,54 @@ impl Reader {
                 reference_type: index.references.first().map_or(0, |r| r.reference_type),
             });
         }
-        if self.indexes.len() < self.config.limits.max_remembered_indexes {
-            self.indexes.push(SegmentIndex {
-                index,
-                anchor: end_of(range)?,
-            });
-        }
-        if self.seek_phase_scanning() {
-            let Some(request) = self.seek else {
-                return Ok(());
-            };
-            if let Some(offset) = self.indexed_moof(request.track, request.decode_time) {
-                return self.reposition(offset);
+        let current = SegmentIndex {
+            index,
+            anchor: end_of(range)?,
+        };
+        let followed = if let Some(mut request) = self
+            .seek
+            .filter(|request| matches!(request.phase, SeekPhase::Scanning))
+        {
+            let reading = (self.config.limits.max_remembered_indexes > 0).then_some(&current);
+            if reading.is_some() && current.index.reference_id == request.track.value() {
+                let reach = span_end(&current);
+                if reach > request.resume {
+                    request.resume = reach;
+                    request.tail = last_entry(&current);
+                }
             }
-            // Another track's index (or none of them reaches the time): keep
-            // scanning.
-            self.seek = Some(request);
+            let target = self.indexed_target(&request, reading);
+            if target.is_none() {
+                // Another track's index (or none of them reaches the time):
+                // keep scanning.
+                self.seek = Some(request);
+            }
+            target.map(|entry| (request, entry))
+        } else {
+            None
+        };
+        if self.indexes.len() < self.config.limits.max_remembered_indexes {
+            self.indexes.push(current);
         }
-        Ok(())
+        match followed {
+            Some((request, entry)) => self.follow(request, entry),
+            None => Ok(()),
+        }
     }
 
     fn accept_mfra_trailer(&mut self, bytes: &[u8]) -> Result<()> {
         let Some(request) = self.seek.take() else {
             return Err(Error::InvalidInput("mfra trailer with no seek pending"));
         };
-        let total = self.config.total_len.ok_or(Error::NoIndex {
-            track: request.track,
-        })?;
+        let Some(total) = self.config.total_len else {
+            return self.no_mfra(request);
+        };
         let Ok(offset_box) = MovieFragmentRandomAccessOffsetBox::parse(bytes) else {
-            return Err(Error::NoIndex {
-                track: request.track,
-            });
+            return self.no_mfra(request);
         };
         let size = u64::from(offset_box.parent_size);
         if size < MFRO_BOX_LEN || size > total {
-            return Err(Error::NoIndex {
-                track: request.track,
-            });
+            return self.no_mfra(request);
         }
         let range = ByteRange::new(total - size, size);
         self.request(range.offset(), range.len())?;
@@ -2569,20 +2820,18 @@ impl Reader {
                 // A trailing index serves seeking only: a seek that cannot be
                 // answered is `NoIndex`, not a refusal to play.
                 self.skip_faulty(*b"mfra", range, err)?;
-                return Err(Error::NoIndex {
-                    track: request.track,
-                });
+                return self.no_mfra(request);
             }
         };
         self.report_notes(notes);
-        let offset = mfra
+        let Some(offset) = mfra
             .tfra
             .iter()
             .find(|tfra| tfra.track_id == request.track)
             .and_then(|tfra| moof_in_tfra(tfra, request.decode_time))
-            .ok_or(Error::NoIndex {
-                track: request.track,
-            })?;
+        else {
+            return self.no_mfra(request);
+        };
         self.reposition(offset)
     }
 }
@@ -2629,6 +2878,9 @@ fn opaque_stsd_has_body(stsd: &[u8]) -> bool {
             return false;
         };
         let header_size = u64::try_from(header.header_size()).unwrap_or(u64::MAX);
+        if header.size == 0 {
+            return entry.len() as u64 > header_size;
+        }
         if header.size > header_size {
             return true;
         }
@@ -2684,29 +2936,66 @@ fn table_decode_end(stbl: &crate::init_segment::SampleTableBox) -> u64 {
         })
 }
 
-/// The `moof` a `sidx` names for `decode_time` (§8.14.3).
+/// Where `time`, in the index's own timescale, falls among a `sidx`'s
+/// references (§8.14.3).
 ///
 /// Reference offsets start at the box's `first_offset` past the byte following
 /// the `sidx`, and each later reference follows the previous one's
-/// `referenced_size`. A nested index (`reference_type == 1`) is not a `moof`, so
-/// it cannot be positioned on and yields `None`.
-fn moof_in_sidx(index: &SegmentIndex, decode_time: u64) -> Option<u64> {
+/// `referenced_size`; each covers `subsegment_duration` from the end of the
+/// one before, the first from `earliest_presentation_time`.
+fn locate_in_index(index: &SegmentIndex, time: u64) -> Located {
     let mut start = index.index.earliest_presentation_time;
-    let mut offset = index.anchor.checked_add(index.index.first_offset)?;
+    let Some(mut offset) = index.anchor.checked_add(index.index.first_offset) else {
+        return Located::Empty;
+    };
     let mut last = None;
-    for reference in &index.index.references {
-        if reference.reference_type != 0 {
-            return None;
+    for (position, reference) in index.index.references.iter().enumerate() {
+        let entry = IndexEntry {
+            offset,
+            nested: reference.reference_type != 0,
+        };
+        if position == 0 && time < start {
+            return Located::Before(entry);
         }
         let end = start.saturating_add(u64::from(reference.subsegment_duration));
-        last = Some(offset);
-        if decode_time < end {
-            return Some(offset);
+        if time < end {
+            return Located::Covers(entry);
         }
+        last = Some(entry);
         start = end;
-        offset = offset.checked_add(u64::from(reference.referenced_size))?;
+        let Some(next) = offset.checked_add(u64::from(reference.referenced_size)) else {
+            break;
+        };
+        offset = next;
     }
-    last
+    last.map_or(Located::Empty, Located::After)
+}
+
+/// The offset one past the last byte a `sidx` references.
+fn span_end(index: &SegmentIndex) -> Option<u64> {
+    index.index.references.iter().try_fold(
+        index.anchor.checked_add(index.index.first_offset)?,
+        |at, r| at.checked_add(u64::from(r.referenced_size)),
+    )
+}
+
+/// The last reference of a `sidx`.
+fn last_entry(index: &SegmentIndex) -> Option<IndexEntry> {
+    let last = index.index.references.last()?;
+    let before: u64 = index
+        .index
+        .references
+        .iter()
+        .take(index.index.references.len().saturating_sub(1))
+        .map(|reference| u64::from(reference.referenced_size))
+        .sum();
+    Some(IndexEntry {
+        offset: index
+            .anchor
+            .checked_add(index.index.first_offset)?
+            .checked_add(before)?,
+        nested: last.reference_type != 0,
+    })
 }
 
 /// The `moof` a `tfra` names for `decode_time`: the last listed sync sample at
@@ -2824,7 +3113,9 @@ impl Reader {
                     .seek
                     .filter(|request| matches!(request.phase, SeekPhase::Scanning))
                 {
-                    self.seek_via_mfra(request)?;
+                    if self.seek_via_mfra(request)? {
+                        return self.step();
+                    }
                     if let Some(pending) = self.pending {
                         return need_step(pending.range());
                     }
@@ -3057,10 +3348,14 @@ impl Reader {
                 .seek
                 .filter(|request| matches!(request.phase, SeekPhase::Scanning))
             {
+                if let Some(resume) = request.resume.filter(|resume| *resume > offset) {
+                    self.pos = resume;
+                    return Ok(());
+                }
                 // No `sidx` precedes the fragments: nothing is consumed here,
                 // so the walk reads this header again once it has a position.
                 self.pos = offset;
-                return self.seek_via_mfra(request);
+                return self.seek_via_mfra(request).map(|_| ());
             }
             // A `moof` ends only a queued fragment whose `mdat` has already
             // arrived; a run of `moof`s ahead of their shared `mdat` (the CMF2
@@ -3297,6 +3592,20 @@ impl Reader {
 
     /// Keep one top-level box outside `ftyp`/`moov`/`mdat` so a rewrite can
     /// reproduce it in place.
+    fn tag_imda(&mut self, head_offset: u64, (identifier, payload_offset): (u32, usize)) {
+        let start = head_offset.saturating_add(payload_offset as u64);
+        let tag = |range: &mut MdatRange| {
+            if range.start() == start {
+                *range = range.with_identifier(identifier);
+            }
+        };
+        for fragment in &mut self.fragments {
+            fragment.mdats.iter_mut().for_each(tag);
+        }
+        self.last_mdat.iter_mut().for_each(tag);
+        self.earlier_mdats.iter_mut().for_each(tag);
+    }
+
     fn accept_imda(
         &mut self,
         head_offset: u64,
@@ -3747,15 +4056,17 @@ impl Reader {
                         &self.config.limits,
                         file_len,
                         iv_size,
+                        Some(info.entries.len()),
                     )?
                 } else {
                     (
-                        Some(CursorState::new_with_aux(
+                        Some(CursorState::new_counted(
                             stbl,
                             info.track_id,
                             &self.config.limits,
                             file_len,
                             iv_size,
+                            Some(info.entries.len()),
                         )?),
                         Vec::new(),
                     )
@@ -3860,6 +4171,7 @@ impl Reader {
         self.cursors = cursors;
         self.crypto = crypto;
         self.progressive_iv_sizes = progressive_iv_sizes;
+        self.played = alloc::vec![false; decode_times.len()];
         self.decode_times = decode_times;
         self.sample_counts = sample_counts;
         self.emitted_tracks = false;
@@ -3996,9 +4308,26 @@ impl Reader {
                 offset: state.offset,
             });
         }
+        for track_id in resolved.repeated {
+            self.warn(Warning::RepeatedTrackFragment {
+                track_id,
+                offset: state.offset,
+            });
+        }
+        for (track_id, stated, expected) in resolved.regressions {
+            self.warn(Warning::DecodeTimeRegressed {
+                track_id,
+                stated,
+                expected,
+                offset: state.offset,
+            });
+        }
         for (index, decode_time, count) in resolved.cursors {
             self.decode_times[index] = decode_time;
             self.sample_counts[index] = count;
+            if let Some(played) = self.played.get_mut(index) {
+                *played = true;
+            }
         }
         self.last_fragment = None;
         self.ready = Some(ReadyFragment {
@@ -4008,6 +4337,56 @@ impl Reader {
             emitted: false,
         });
         Ok(())
+    }
+
+    /// Where one track fragment's data is addressed from: its sample entry's
+    /// data reference (§8.7.2), with an `imda` found among the fragment's
+    /// payloads by identifier (`imdt`) or by the fragment's sequence number
+    /// (`snim`).
+    fn fragment_data_origin(
+        &self,
+        moof: &MovieFragmentBox,
+        traf: &crate::movie_fragment::TrackFragmentBox,
+        mdats: &[MdatRange],
+    ) -> DataOrigin {
+        let track_id = traf.tfhd.track_id;
+        let Some(index) = self
+            .tracks
+            .iter()
+            .position(|info| info.track_id == track_id)
+        else {
+            return DataOrigin::ThisFile;
+        };
+        let description_index = traf
+            .tfhd
+            .sample_description_index
+            .or_else(|| {
+                self.trex
+                    .iter()
+                    .find(|trex| trex.track_id == track_id)
+                    .map(|trex| trex.default_sample_description_index)
+            })
+            .unwrap_or(DEFAULT_DESCRIPTION_INDEX);
+        let bases = self
+            .sample_references
+            .get(index)
+            .map_or(&[][..], alloc::vec::Vec::as_slice);
+        let identifier = match description_index
+            .checked_sub(1)
+            .and_then(|entry| usize::try_from(entry).ok())
+            .and_then(|entry| bases.get(entry))
+        {
+            Some(DataReferenceBase::External) => return DataOrigin::External,
+            Some(DataReferenceBase::Identified(identifier)) => *identifier,
+            Some(DataReferenceBase::SequenceNumber) => moof.mfhd.sequence_number,
+            Some(DataReferenceBase::SameFile) | None => return DataOrigin::ThisFile,
+        };
+        DataOrigin::Identified(
+            mdats
+                .iter()
+                .find(|range| range.identifier() == Some(identifier))
+                .map(MdatRange::start),
+        )
     }
 
     /// One fragment's samples, addressed through [`sample_ranges_in_run_located`]
@@ -4034,6 +4413,8 @@ impl Reader {
         let mut key_index_width_unsettled = false;
         let mut present: Vec<TrackId> = Vec::new();
         let mut cursors: Vec<(usize, u64, u32)> = Vec::new();
+        let mut regressions: Vec<(TrackId, u64, u64)> = Vec::new();
+        let mut repeated: Vec<TrackId> = Vec::new();
         for traf in &moof.traf {
             let track_id = traf.tfhd.track_id;
             let Some(index) = self
@@ -4043,18 +4424,29 @@ impl Reader {
             else {
                 continue;
             };
+            if present.contains(&track_id) {
+                if !repeated.contains(&track_id) {
+                    repeated.push(track_id);
+                }
+                continue;
+            }
             present.push(track_id);
+            let running = cursors
+                .iter()
+                .find(|slot| slot.0 == index)
+                .map_or(self.decode_times[index], |slot| slot.1);
             let stated = match &traf.tfdt {
                 Some(tfdt) => tfdt.base_media_decode_time(),
-                None => cursors
-                    .iter()
-                    .find(|slot| slot.0 == index)
-                    .map_or(self.decode_times[index], |slot| slot.1),
+                None => running,
             };
-            // A fragment whose timeline starts before what already played
-            // (a damaged duration upstream, a wrong `tfdt`) is moved forward
-            // instead of handing out a sample that goes backwards.
+            // A `tfdt` that starts before what the track already played is
+            // kept as stated (a period restart, a splice and a seek all do
+            // it, and the file's time is the file's); the reader says so, so a
+            // consumer that needs a monotone timeline knows where it breaks.
             let base = stated;
+            if self.played.get(index).copied().unwrap_or(false) && stated < running {
+                regressions.push((track_id, stated, running));
+            }
             let description_index = traf
                 .tfhd
                 .sample_description_index
@@ -4065,12 +4457,12 @@ impl Reader {
                         .map(|trex| trex.default_sample_description_index)
                 })
                 .unwrap_or(DEFAULT_DESCRIPTION_INDEX);
-            let external = data_reference_location(
-                self.sample_references
-                    .get(index)
-                    .map_or(&[][..], alloc::vec::Vec::as_slice),
-                description_index,
-            ) == SampleLocation::External;
+            let bases = self
+                .sample_references
+                .get(index)
+                .map_or(&[][..], alloc::vec::Vec::as_slice);
+            let external =
+                data_reference_location(bases, description_index) == SampleLocation::External;
             let (mut ranges, mut cut) = sample_ranges_in_run_located(
                 state.offset,
                 moof,
@@ -4078,7 +4470,7 @@ impl Reader {
                 mdats,
                 budget,
                 &mut copied_bytes,
-                external,
+                &|other| self.fragment_data_origin(moof, other, mdats),
             )?;
             if !external
                 && let Some(total) = self.config.total_len
@@ -4169,6 +4561,8 @@ impl Reader {
             samples: rows.into_iter().map(|(_, sample)| sample).collect(),
             truncated,
             key_index_width_unsettled,
+            regressions,
+            repeated,
             cursors,
         })
     }
@@ -4929,6 +5323,12 @@ impl Reader {
             {
                 opaque_stsd_has_body(bytes)
             }
+            StblChild::Stsd(stsd) => stsd.entries.iter().enumerate().any(|(index, entry)| {
+                matches!(entry, SampleEntryVariant::Unknown(opaque) if opaque.to_end)
+                    && raw.get(index).is_some_and(|raw| {
+                        crate::init_segment::sample_entry_variant(&raw.body).is_err()
+                    })
+            }),
             _ => false,
         });
         if !failed {

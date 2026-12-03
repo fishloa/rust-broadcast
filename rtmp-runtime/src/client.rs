@@ -60,7 +60,7 @@ const SEQUENCE_NUMBER_MASK: u64 = u32::MAX as u64;
 /// handling on (what ffmpeg/OBS announce; #1108/RTMP-W9).
 const FLASH_VER: &str = "FMLE/3.0 (compatible; rtmp-runtime)";
 /// FMLE-style publish preamble commands sent before `createStream`
-/// (Adobe FMLE publish sequence, as ffmpeg's `rtmpproto` emits it).
+/// (Adobe FMLE publish sequence, as FMLE-compatible publishers send it).
 const CMD_RELEASE_STREAM: &str = "releaseStream";
 const CMD_FC_PUBLISH: &str = "FCPublish";
 /// `play` Start argument (§7.2.2.1): `-2` plays the live stream of that name, else a recorded

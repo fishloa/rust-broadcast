@@ -419,7 +419,7 @@ Behaviour pinned by `broadcast-client/tests/it/audit_1484.rs`, `broadcast-client
   gate engages is applied when it does. 33-bit PTS/DTS and 32-bit RTP timestamps are unwrapped once at the
   demux edge (`transmux` `ts_demux`, `rtp_stream`), so every `Sample` timestamp the gate sees is an absolute
   unrolled `i64` and the gate needs no wrap logic.
-- RTSP applies `Config::ts_http.clamped()` and the `min_reconnect_interval_ms` floor (only when the connection
+- RTSP runs on the validated `Config::ts_http` (an inconsistent one is refused, never repaired) and the `min_reconnect_interval_ms` floor (only when the connection
   that played lasted less) like the TS source.
 - `auth` and `redirect` are `#[doc(hidden)]` (the integration tests need them); everything else internal is
   crate-private.
@@ -774,7 +774,7 @@ only H.264 and AAC, so an RFC 7798 depayloader is a follow-up in transmux.
 zero HLS size limits and timeouts, a `buffer` the controller refuses (the feeder used to swallow that error and
 never create a controller, so no `Buffer` event ever came), and zero timeline-jump thresholds (every reordered
 frame would be a jump and the other tracks' samples dropped as stale). Documented, not rejected: `max_redirects` 0
-follows none, `max_key_failures` 0 behaves as 1, `u64::MAX` jump thresholds never fire, a playout lead the stream
+follows none, `max_key_failures` 0 is refused, `u64::MAX` jump thresholds never fire, a playout lead the stream
 cannot reach keeps the gate closed, `ts_http` values are clamped (`tshttp_runtime::Config::clamped`). The fuzz
 target now randomizes the Config knobs (header of 8 bytes), declares unknown ids and `u32::MAX`, reads from four
 real TS fixtures plus a PMT-flipped copy, and `fuzz/seed-corpus.py` generates six scripted scenario seeds.

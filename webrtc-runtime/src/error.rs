@@ -194,6 +194,15 @@ pub enum MediaError {
     /// An inbound RTP packet could not be parsed.
     #[error("rtp parse: {0}")]
     RtpParse(#[from] rtp_packet::Error),
+    /// A caller-supplied bound cannot work: refused when the transport is built, never repaired.
+    #[error("invalid media bound {field}: {rule}")]
+    #[non_exhaustive]
+    InvalidBounds {
+        /// The offending field.
+        field: &'static str,
+        /// The rule it breaks.
+        rule: &'static str,
+    },
     /// Any other media-transport failure.
     #[error("{0}")]
     Other(alloc::string::String),

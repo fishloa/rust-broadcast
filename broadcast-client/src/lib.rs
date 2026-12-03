@@ -39,7 +39,7 @@ pub use playout::PlayoutConfig;
 pub use session::Session;
 pub use srt::{SrtCallerConfig, SrtEncryption, SrtEntropySeed, SrtKeyLength};
 pub use tshttp::StarveKind;
-pub use tshttp::TsHttpConfig;
+pub use tshttp::{TsHttpConfig, TsHttpConfigError};
 pub use udp::{DatagramStats, UdpConfig, UdpMode};
 
 /// Connection identifier, naming one host-side socket the session's actions

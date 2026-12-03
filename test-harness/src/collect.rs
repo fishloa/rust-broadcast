@@ -2171,6 +2171,7 @@ pub fn reader_edit_shifts(
         .map(|info| isobmff::edit_timeline::TrackEdits {
             edits: &info.edits,
             timescale: info.timescale,
+            duration: info.duration,
         })
         .collect();
     infos

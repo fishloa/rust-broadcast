@@ -67,25 +67,27 @@ impl TsHttpClient {
     /// Create a client (T1), its retry jitter drawn from `seed` (see
     /// [`TsHttpPolicy::with_seed`]).
     ///
-    /// An inconsistent `config` is replaced by [`Config::clamped`] rather
-    /// than rejected; call [`Config::validate`] first to detect it.
+    /// # Errors
+    ///
+    /// The [`ConfigError`](super::config::ConfigError) [`Config::validate`] reports for an
+    /// inconsistent `config`.
     pub(crate) fn with_seed(
         url: impl Into<String>,
         config: Config,
         now: Instant,
         seed: u64,
-    ) -> Self {
+    ) -> Result<Self, super::config::ConfigError> {
         let ts_demux = config.ts_demux;
         let damage_policy = config.damage_policy.clone();
-        let policy = TsHttpPolicy::with_seed(url, config, now, seed);
+        let policy = TsHttpPolicy::with_seed(url, config, now, seed)?;
         let opens = policy.open_count();
-        Self {
+        Ok(Self {
             policy,
             demux: StreamingTsDemux::new(ts_demux),
             opens,
             ts_demux,
             damage_policy,
-        }
+        })
     }
 
     fn sync_demux(&mut self) {

@@ -322,30 +322,23 @@ fn keepalive_challenges_with_rotating_nonces_never_exhaust_the_replay_budget() {
     assert_eq!(connects(&host.actions).len(), 1, "no reconnect");
 }
 
-/// A zero backoff entry is not a burst: the source serialises its requests
-/// (one connection at a time) and re-arms its keepalive/start timer, so the
-/// wake it arms is a real instant rather than the current one, and no second
-/// connection is opened from the same action drain.
+/// A zero backoff entry would let the source reconnect back to back, so the
+/// configuration is refused when the session opens.
 #[test]
-fn a_zero_backoff_entry_never_opens_two_connections_at_once() {
+fn a_zero_backoff_entry_is_refused_so_no_two_connections_open_at_once() {
     let mut config = test_harness::client::config();
     config.ts_http.backoff = broadcast_net::backoff::BackoffSteps {
         steps: vec![std::time::Duration::ZERO; 3],
         cap: std::time::Duration::from_secs(10),
     };
-    let mut server = Server::new(&fixture().sdp);
-    server.describe_status = Some(500);
-    let host = connected(BASE_URL, config, server);
-    assert_eq!(
-        connects(&host.actions).len(),
-        1,
-        "a zero backoff must not reconnect within the same instant"
-    );
-    let last_wake = support::rtsp_host::wakes(&host.actions).last().copied();
-    assert!(
-        last_wake.is_some_and(|wake| wake > host.now),
-        "a wake is still armed for a later instant: {last_wake:?}"
-    );
+    assert!(matches!(
+        broadcast_client::Session::open(url::Url::parse(BASE_URL).unwrap(), config, ts(0)),
+        Err(broadcast_client::Error::InvalidConfig(
+            broadcast_client::error::ConfigField::TsHttp(
+                broadcast_client::TsHttpConfigError::ZeroBackoffEntry
+            )
+        ))
+    ));
 }
 
 #[test]

@@ -69,7 +69,7 @@ pub struct TsHttpSource {
 impl TsHttpSource {
     #[cfg(test)]
     fn new(url: Url, config: TsConfig, now: Instant, hold_limits: HoldLimits) -> Self {
-        Self::with_seed(url, config, now, now.as_micros(), hold_limits)
+        Self::with_seed(url, config, now, now.as_micros(), hold_limits).expect("valid test config")
     }
 
     /// Create a source whose retry jitter is drawn from `seed`.
@@ -83,11 +83,12 @@ impl TsHttpSource {
         now: Instant,
         seed: u64,
         hold_limits: HoldLimits,
-    ) -> Self {
+    ) -> Result<Self, crate::Error> {
         let max_retry_after = config.max_retry_after;
         let max_refused_reason_bytes = config.max_refused_reason_bytes;
-        Self {
-            ts: TsHttpClient::with_seed(url.as_str(), config, now, seed),
+        Ok(Self {
+            ts: TsHttpClient::with_seed(url.as_str(), config, now, seed)
+                .map_err(|e| crate::Error::InvalidConfig(crate::error::ConfigField::TsHttp(e)))?,
             url,
             events: VecDeque::new(),
             tracks: BTreeMap::new(),
@@ -109,7 +110,7 @@ impl TsHttpSource {
             max_retry_after,
             max_refused_reason_bytes,
             refused: None,
-        }
+        })
     }
 
     pub(crate) fn url(&self) -> &Url {

@@ -591,7 +591,7 @@ fn build_plan(shapes: &[TrackShape]) -> OwnedPlan {
 
 fn synthetic_header() -> Header {
     Header {
-        file_type: FileType::default(),
+        file_type: FileType::fragmented(),
         movie: MovieHeader::new(timescale(MOVIE_TIMESCALE)),
         faststart: true,
     }

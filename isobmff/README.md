@@ -73,13 +73,13 @@ types themselves are the one table in `src/coverage.rs`.
 | `sample_groups` | `prft`, `sgpd`, `sbgp`, `csgp`, `subs`, `ssrt` |
 | `movie_fragment` | `moof`, `mfhd`, `traf`, `tfhd`, `tfdt`, `trun`, `rsot` |
 | `limits` | hostile-input caps (`Limits`) for the Phase 2 reader |
-| `writer` | sans-IO fragmented writer (init segment, `moof`+`mdat`, CENC media-segment protection, recorded/compact fragment layouts, regenerated `sidx`/`mfra`) and progressive writer (`Writer::progressive`: whole-file layout from a plan, `stco`/`co64`, seekable or append-only sink) |
+| `writer` | sans-IO fragmented writer (init segment, `moof`+`mdat`, CENC media-segment protection, recorded/compact fragment layouts, regenerated `sidx`/`mfra`; `FileType::fragmented()` is the `iso6` brand set it states) and progressive writer (`Writer::progressive`: whole-file layout from a plan, `stco`/`co64`, seekable or append-only sink) |
 | `sample_table` | lazy per-track sample cursor (`TrackCursor`/`CursorState`) and the run-length table builders |
 | `reader` | sans-IO progressive-file `Reader`: asks for structure byte ranges, yields every track and one sample descriptor at a time, `seek_to` over `stss` |
 | `plan` | `SamplePlan`, the progressive index a `Reader` hands out without reading media; `OwnedPlan` and `PlanBuilder`, its owned form; `MovieShell`/`TopLevelBox`, the boxes a plan carries back to a writer |
 | `frag_offsets` | ISO/IEC 14496-12:2026 §8.8.7/§8.8.8 sample-data addressing rules |
 | `frag_layout` | `FragmentLayout`: the `tfhd`/`trun` field choices, run splits and child order a fragment states, plus the `sidx`/`mfra` forms around it — `reader::FragmentInfo` reports one and `FragmentedWriter::set_fragment_layout` reproduces it byte for byte |
-| `reader` (fragmented) | the same `Reader` reads a fragmented file one `moof` at a time and seeks through `sidx` or the trailing `tfra` |
+| `reader` (fragmented) | the same `Reader` reads a fragmented file one `moof` at a time and seeks through `sidx` (one index per fragment or nested ones, in the index's own timescale) or the trailing `tfra` |
 | `reader` (best effort) | Best effort is the default: a fault that still leaves media addressable is carried and published as a `broadcast_core::damage::Damage` through `Step::Damage`, with a caller `DamagePolicy` deciding whether that report also stops the read. `Mode::Strict` is the opt-in a validator asks for |
 | `quicktime` | QuickTime atoms, read and written: sound description versions 1/2, `wave` (with its terminator), `chan` (layout tag, channel bitmap and every channel description: `ChannelLayoutTag`, `ChannelBitmap`, `ChannelLabel`, `ChannelFlags`, coordinates), `gmhd` (`gmin`, `tcmi`, the `text` matrix), `tmcd`, `tapt`, `stps`, the Apple TN2162 uncompressed Y'CbCr entries (`2vuy`, `yuv2`, `v308`, `v408`, `v216`, `v410`, `v210`) with `colr` `nclc`, `gama`, `sgbt` and `chrm`, the self-reference `alis` data entry, Apple stereo video `vexu`/`must`/`eyes`/`stri`/`hero`, chapter titles, `qt  `/brandless files |
 | `driver` | blocking drivers over the reader: `FileReader` (`Read + Seek`) and `ForwardReader` (`Read` only), with a bounded reusable buffer |
@@ -557,14 +557,23 @@ and flags, `hdlr` fields, `gmhd`, `tref`), the `moov`'s extra children
 movie (`free`, `wide`, `uuid`, `skip`). A plan a `PlanBuilder` made carries
 none of it and writes this crate's own conventional layout.
 
-The `isobmff/tests/it/whole_file_round_trip.rs` test asserts the invariant over
-every committed progressive fixture, the tagged `.m4a` set, the GoPro captures
-and the QuickTime `.mov` set. Files that cannot be byte-identical are listed
-there with the exact reason and compared structurally instead: the fragmented
-fixtures state their sample layout differently in `moof` (a `tfhd` with sample
-defaults or `base_data_offset`, a `trun` with a per-run keyframe flag) and end
-with a trailing `mfra`, and one carries a top-level `sidx`; the writer emits
-per-sample `trun` fields under `default-base-is-moof`, no `mfra` and no `sidx`.
+The `isobmff/tests/it/whole_file_round_trip.rs` tests state exactly which
+shapes a rewrite reproduces byte for byte. `every_movie_fixture_rewrites_identically_or_is_a_listed_class`
+rewrites every movie file of the public fixtures, the private fixtures and the
+MPEG conformance suite (read in place): 656 files; every movie file but 59 rewrites byte for
+byte (media segments with no `moov` are not movies); those 59 are listed by
+name with where the first differing byte falls (`NOT_IDENTICAL`), and any change
+in either direction fails the test. Those 59 are: 17 whose trailing `mfra` is
+regenerated (a source `tfra` that numbers a second `traf` 1 is rewritten with
+the number the standard gives it), 15 whose `moov` is rewritten differently,
+13 whose `sidx` is not regenerated, 4 compressed-box files, 2 `moof`, 1 `styp`,
+1 `mdat`, and 6 that the test's rebuild refuses (data in another file, a
+recorded layout that disagrees with its samples). Boxes the writer does not
+model (`free`, `skip`, unknown, `uuid`) are carried in place only between the
+`mdat` and the `moov` of a `moov`-last file; elsewhere, and bytes after the last
+box, a rewrite moves or drops them (`unknown_free_skip_and_uuid_boxes_between_known_ones_rewrite_as_recorded`).
+A `moof` with several `traf` for one track, an `edts` with unknown children and
+protected (CENC) fragments rewrite byte for byte.
 
 ## Coming from `mp4` or `mp4parse`
 

@@ -6,6 +6,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `io::IoConfig::new` takes `io::ChannelCapacities { rx, unrouted, send, deliver, accept }` (every field a `NonZeroUsize`, so a zero channel, which panicked inside tokio, cannot be built) in place of the three capacity integers, and returns `Result<IoConfig>`: `IoConfig::validate` refuses a `max_datagram` outside `MIN_MAX_DATAGRAM..=MAX_MAX_DATAGRAM` (it was clamped silently), a zero `listener.max_pending`, `pending_tick` or `cookie_key_rotation`, and any `arq::ArqBounds::validate` failure (a zero tracked window, skip list, ACK table, `max_nak_seqs_per_packet` or `pacing_burst_packets`, which silently sent no media or disabled retransmission). Every connect, rendezvous and bind runs `validate` again. `IoConfig::{rx,unrouted,send}_channel_capacity` are replaced by `IoConfig::channels`; `with_max_datagram` no longer clamps (#4702, R6-6).
+- The delivery channel's capacity is the caller's (`ChannelCapacities::deliver`; it was a fixed 4096) and so is the pending-accept queue (`accept`, was `ACCEPT_BACKLOG = 64`) (#4702, R6-3, R6-6).
+- `Error::InvalidConfig { field, rule }` and `SocketStats::damage_coalesced` are added; both are `#[non_exhaustive]` types.
+
+### Fixed
+
+- A slow application no longer sees a clean end of stream where the connection really failed. A payload the full delivery channel cannot take is still dropped and counted, but is now reported as one `Damage` (`MediaUnitDropped`, the ordinal of the first payload not delivered) once space frees; a `Damage` report that finds the channel full is held and delivered (one is held, further ones are counted in `SocketStats::damage_coalesced`), and a `DamagePolicy` refusal is kept out of the channel and returned by `recv_event` as `Err(Error::Damage)` after everything queued (#4702, R6-3).
+
 ### Added
 
 - Test `the_callers_max_bw_paces_the_link`: a burst under a 20 kB/s `IoConfig::max_bw` takes at least what its bytes need at that rate and the same burst at the default rate does not (fails when the connection ignores the caller's value) (#4689).

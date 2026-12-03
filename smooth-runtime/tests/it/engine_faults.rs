@@ -305,7 +305,7 @@ const SAMPLE_COUNT: std::ops::Range<usize> = 64..68;
 const SECOND_FRAGMENT_DTS: std::ops::Range<i64> = 10_000_000..20_000_000;
 /// Byte offset of the damaged fragment's `moof`, where the reader locates the
 /// fault it reports.
-const DAMAGED_FRAGMENT_OFFSET: u64 = 8725;
+const DAMAGED_FRAGMENT_OFFSET: u64 = 8717;
 
 fn video_dts(host: &Host) -> Vec<i64> {
     host.samples()

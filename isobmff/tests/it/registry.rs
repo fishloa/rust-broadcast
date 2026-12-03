@@ -253,7 +253,7 @@ fn build_file(entry: SampleEntry) -> Vec<u8> {
     let mut writer = Writer::progressive(
         plan,
         layout,
-        FileType::default(),
+        FileType::fragmented(),
         MovieHeader::with_times(timescale(TIMESCALE), 0, 0),
         test_harness::isobmff_limits(),
     )
@@ -389,7 +389,7 @@ fn the_registry_does_not_change_what_the_writer_emits() {
     let mut writer = Writer::progressive(
         plan,
         layout,
-        FileType::default(),
+        FileType::fragmented(),
         MovieHeader::with_times(timescale(TIMESCALE), 0, 0),
         test_harness::isobmff_limits(),
     )

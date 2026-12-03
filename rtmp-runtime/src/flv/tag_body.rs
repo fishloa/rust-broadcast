@@ -957,8 +957,7 @@ const META_ENCODER: &str = "encoder";
 /// Adobe FLV v10.1 §E.4.1 defines the script-data tag and the `onMetaData`
 /// handler but not the property list
 /// (`private/specs-verified/mpeg/transmux/codec/flv.md` §E.4.1). The property
-/// names are the de-facto set FFmpeg's `libavformat/flvdec.c` and ExifTool's
-/// Flash tag table agree on (`duration`, `width`, `height`, `framerate`,
+/// names are the de-facto set real FLV writers emit (`duration`, `width`, `height`, `framerate`,
 /// `videocodecid`, `audiosamplerate`, `audiosamplesize`, `stereo`,
 /// `audiocodecid`, `filesize`, `encoder`); a property the writer stated that
 /// this crate does not name stays in [`properties`](Self::properties) as the

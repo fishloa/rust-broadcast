@@ -257,7 +257,7 @@ impl Session {
             Instant::from_micros(now_us),
             Session::jitter_seed(now_us),
             HoldLimits::from_config(&config),
-        );
+        )?;
         let adaptive = if use_hls {
             Some(Adaptive::Hls(Box::new(HlsSession::new(
                 &parsed,
@@ -294,7 +294,7 @@ impl Session {
         let mut rtsp = if is_rtsp_scheme {
             Some(Box::new(RtspSource::new(
                 &parsed,
-                &config.ts_http.clamped(),
+                &config.ts_http,
                 config.max_redirects,
                 now,
                 config.loss_event_bound()?,

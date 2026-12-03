@@ -30,9 +30,36 @@ pub enum Method {
     Record,
     /// `TEARDOWN`
     Teardown,
-    /// A method token outside RFC 2326.
-    Extension(String),
+    /// A method token outside RFC 2326: a valid token that is not one of the above. Built only by
+    /// [`Method::try_from`], so it never holds a named method and always renders a token.
+    Extension(ExtensionMethod),
 }
+
+/// An RFC 2326 §6.1 method token that is not one of the RFC's own; built only by
+/// [`Method::try_from`]. Method names are case-sensitive, so `play` is an extension and `PLAY`
+/// is [`Method::Play`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ExtensionMethod(String);
+
+impl ExtensionMethod {
+    /// The token as written on the request line.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A text that is not an RFC 2326 §15.1 `token`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidMethod;
+
+impl fmt::Display for InvalidMethod {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not an RFC 2326 token")
+    }
+}
+
+impl core::error::Error for InvalidMethod {}
 
 impl Method {
     /// The method token as written on the request line.
@@ -49,7 +76,7 @@ impl Method {
             Self::Announce => "ANNOUNCE",
             Self::Record => "RECORD",
             Self::Teardown => "TEARDOWN",
-            Self::Extension(token) => token,
+            Self::Extension(token) => token.as_str(),
         }
     }
 
@@ -72,16 +99,10 @@ impl Method {
     }
 
     pub(crate) fn from_wire(method: &rtsp_types::Method) -> Self {
-        Self::from(<&str>::from(method))
+        Self::from_token(<&str>::from(method))
     }
 
-    pub(crate) fn to_wire(&self) -> rtsp_types::Method {
-        rtsp_types::Method::from(self.as_str())
-    }
-}
-
-impl From<&str> for Method {
-    fn from(token: &str) -> Self {
+    fn from_token(token: &str) -> Self {
         match token {
             "DESCRIBE" => Self::Describe,
             "GET_PARAMETER" => Self::GetParameter,
@@ -94,8 +115,23 @@ impl From<&str> for Method {
             "ANNOUNCE" => Self::Announce,
             "RECORD" => Self::Record,
             "TEARDOWN" => Self::Teardown,
-            other => Self::Extension(other.to_owned()),
+            other => Self::Extension(ExtensionMethod(other.to_owned())),
         }
+    }
+
+    pub(crate) fn to_wire(&self) -> rtsp_types::Method {
+        rtsp_types::Method::from(self.as_str())
+    }
+}
+
+impl TryFrom<&str> for Method {
+    type Error = InvalidMethod;
+
+    fn try_from(token: &str) -> Result<Self, InvalidMethod> {
+        if !crate::rfc2326_lex::is_token(token) {
+            return Err(InvalidMethod);
+        }
+        Ok(Self::from_token(token))
     }
 }
 
@@ -111,11 +147,28 @@ mod tests {
 
     #[test]
     fn wire_round_trip_including_extension() {
-        for token in ["DESCRIBE", "PLAY", "SET_PARAMETER", "X-VENDOR"] {
-            let method = Method::from(token);
+        for token in ["DESCRIBE", "PLAY", "SET_PARAMETER", "X-VENDOR", "play"] {
+            let method = Method::try_from(token).expect("a token");
             assert_eq!(method.as_str(), token);
             assert_eq!(Method::from_wire(&method.to_wire()), method);
+            assert_eq!(Method::try_from(method.as_str()), Ok(method));
         }
-        assert_eq!(Method::from("X-VENDOR").name(), "extension");
+        assert_eq!(
+            Method::try_from("X-VENDOR").expect("token").name(),
+            "extension"
+        );
+    }
+
+    #[test]
+    fn a_named_method_has_one_value_and_a_non_token_is_refused() {
+        assert_eq!(Method::try_from("PLAY"), Ok(Method::Play));
+        assert_ne!(
+            Method::try_from("play"),
+            Ok(Method::Play),
+            "method names are case-sensitive"
+        );
+        for bad in ["", "PL AY", "PLAY\r\nX: y", "A(B", "a/b"] {
+            assert_eq!(Method::try_from(bad), Err(InvalidMethod), "{bad:?}");
+        }
     }
 }
