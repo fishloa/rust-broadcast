@@ -9,8 +9,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
+### Breaking
+
+- `AvcSlicePps::new` is removed: `decode_avc_slice_pps` is the one constructor, and the type holds more fields than the argument list could carry.
+
 ### Added
 
+- `slice_header::avc_slice_header_len` and `AvcParamSets::slice_header_len`: the length of an H.264 slice header through the last syntax element before `slice_data()` (`ref_pic_list_modification()`, `pred_weight_table()` and `dec_ref_pic_marking()` included), as the NAL bytes (emulation-prevention bytes counted) that hold it, with `AvcSliceHeaderLen`; the one slice-header walker now serves this and the prefix parse. `AvcSlicePps` gained the slice-group, default reference count, weighted prediction and deblocking-control fields and `AvcSliceSps` gained `chroma_array_type` and `pic_size_in_map_units`. Slice extensions (`nal_unit_type` 20, 21) and data partitions are `Error::Unsupported`. Syntax: `private/specs-verified/mpeg/transmux/codec/h264-slice-header-full.md` (ITU-T H.264 (V15) (08/2024)); verified against 480 slice headers of seven clips, equal to the clear run Bento4 `mp4encrypt` 1.6.0.0 and GPAC 26.07 both write under `cbcs` (#4688).
+- `hevc_slice_header` (`hevc`): `HevcParamSets`, `HevcSlicePps`, `decode_hevc_slice_pps`, `hevc_slice_header_len` and `HevcSliceHeaderLen`, the length of an H.265 slice segment header through `byte_alignment()`; `sps::HevcSliceSps` and `decode_hevc_slice_sps` carry the SPS side. The SPS walk now reads the whole VUI and the extension flags, and `st_ref_pic_set()` and `scaling_list_data()` are single shared readers (the SPS walk and the slice header use them). One layer without screen-content coding: a multilayer, 3D or screen-content SPS or PPS extension, a non-base layer and a non-slice NAL unit are `Error::Unsupported`. Syntax: `private/specs-verified/mpeg/transmux/codec/h265-slice-segment-header.md` (ITU-T H.265 (V11) (01/2026)); verified against the clear run of Bento4 and GPAC `cbcs` maps for seven clips and MPEG's conformance files (#4688).
+- `Error::Unsupported`: syntax the parser does not implement; `BitReader::bit_position`; `rbsp::escaped_len_of_rbsp_prefix`.
+- Fuzz targets `broadcast_bitstream_avc_slice_header_len` and `broadcast_bitstream_hevc_slice_header_len`.
 - `nal::is_vcl_nal(codec, nal)`: whether a NAL unit carries coded slice data (AVC types 1 to 5 and 19, HEVC 0 to 31, VVC 0 to 11).
 
 ### Fixed

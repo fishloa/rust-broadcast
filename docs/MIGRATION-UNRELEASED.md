@@ -409,3 +409,16 @@ KeyIndexWidth` and `width_guessed: bool` (struct literals add
 leaves AVC/HEVC non-VCL NAL units clear under `cenc`, `cens` and `cbcs`, so the
 subsample map (and the `senc` it produces) differs from earlier output;
 decryption is unaffected. `Error::CencKeyIndexWidthUnsettled` is new.
+
+## 10. Slice headers left clear under `cenc`, `cens` and `cbcs` (#4688)
+
+`transmux`: `CencEncryptStage` leaves the slice header of every AVC and HEVC VCL
+NAL unit clear (with its length field and NAL header), so the `senc` subsample
+maps differ again from the output of section 9; decryption by this crate, Bento4,
+GPAC and FFmpeg is unaffected, and `cbc1` and VVC are unchanged. A caller that
+packages a stream whose parameter sets arrive late may read
+`CencEncryptStage::take_damage()` (new) for the slices whose header could not be
+located; they keep the old map. `broadcast-bitstream`: `AvcSlicePps::new` is
+removed (use `decode_avc_slice_pps`), `Error` has the variant `Unsupported`, and
+`AvcSlicePps`/`AvcSliceSps` have new accessors; the new readers are
+`slice_header::avc_slice_header_len` and `hevc_slice_header::hevc_slice_header_len`.

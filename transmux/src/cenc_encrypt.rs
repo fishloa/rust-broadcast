@@ -203,8 +203,11 @@ pub use super::ir::ConstantIvSenc;
 #[non_exhaustive]
 pub enum SubsamplePolicy {
     /// NAL-aware: for AVC/HEVC/VVC tracks, clear the length-prefix + NAL
-    /// header of every NAL unit and protect the remainder (see the module
-    /// docs); any other track falls back to whole-sample protection.
+    /// header of every NAL unit and protect the remainder, except that
+    /// under `cenc`, `cens` and `cbcs` an AVC or HEVC slice header and every
+    /// non-VCL NAL unit are left clear too (see the module docs); `cbc1` and
+    /// VVC keep the NAL header only. Any other track falls back to
+    /// whole-sample protection.
     Video,
     /// Protect every sample in full (no subsample structure).
     WholeSample,

@@ -27,8 +27,14 @@ What it holds today:
   cropping rectangle, the colour description and video signal type, and the
   active-format / bar-data codes as the specifications state them.
 - **H.264 slice headers** ([`slice_header`], `h264`) — the slice-header prefix,
-  the PPS fields it needs, and the field/frame classification of one access unit
-  that a demuxer pairs coded fields with.
+  the PPS fields it needs, the field/frame classification of one access unit
+  that a demuxer pairs coded fields with, and the length of a whole slice header
+  (through the start of `slice_data()`).
+- **H.265 slice segment headers** ([`hevc_slice_header`], `hevc`) — the PPS
+  fields the header reads and the length of a slice segment header (through
+  `byte_alignment()`), one layer without screen-content coding; verified against
+  the clear runs Bento4 and GPAC write under `cbcs` and MPEG's conformance
+  files.
 - **Interlace facts** ([`interlace`]) — the scan mode an SPS declares, the
   `pic_struct`/`source_scan_type` timing facts, and the frame/field structure of
   one access unit.
