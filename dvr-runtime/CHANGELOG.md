@@ -8,6 +8,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- `read::ReadError::FloorBeyondSequenceSpace { period, counted, cause }` is returned when the floor rebuilt for a damaged period does not fit the 32-bit sequence space, naming the playlist error that caused the repair (#4681).
 - `read::ArchivedSegment::span`/`init`, `read::checked_range`, `fs::FsArchive::read_init`, `recover::RecoveredBox` and `ReadError::RangeBeyondFile` use `broadcast_core::range::ByteRange` (was `broadcast_net::range::ByteSpan`). `checked_range` refuses an empty range with the new `ReadError::EmptyRange` (an archive never records one), and the `RangeBeyondFile` message names the range as `bytes 10..15` (was `10-14`). (#4672)
 - `FsArchive::seq_floor` returns `fs::SeqFloor { floor, repair }` (was `Option<SegmentSeq>`) and `fs::family_seq_floors` maps each archive to a `SeqFloor`. A rejected newest period no longer fails the floor when one can be shown: it is rebuilt from the longest playlist prefix that parses and the media file (fMP4: the fragment count from box headers; TS: one segment per unindexed byte, an upper bound), never lower than the true last sequence, and reported as `fs::FloorRepair` / `LifecycleEvent::FloorRepaired`. The damaged playlist is left untouched. An unreadable playlist or media file, or a header that cannot be read, still fails (#4626).
 - `read::LiveSegment` and `read::CatchupSegment` no longer carry `start`: `merge`, `window` and `render_catchup` never read it (a segment's own start restarts after every reconnect), and the one caller filled it with 90 kHz ticks read as nanoseconds. `LiveSegment::new`, `LiveSegment::from_trunk` and `CatchupSegment::new` drop their `start` argument. An archived segment's `start` is unchanged.
@@ -133,6 +134,8 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- The TS floor repair counts one segment per 188-byte packet of the unindexed tail instead of one per byte: a multi-GiB tail no longer overflows the sequence space and blocks a restart, and a restart no longer skips megabytes of numbers (#4681).
+- `FsArchive::find` stops at the first readable period whose lowest sequence is at or below the one asked for (older periods hold lower numbers), and remembers a damaged period's rebuilt floor keyed on the playlist's and media file's stamps, so a live-tail request after a restart over a damaged period no longer re-reads and re-repairs it (bounded by `CacheLimits::entries`) (#4681).
 - `FsArchive::find` no longer reports a damaged period's error for a number that was never in it: a period whose playlist is rejected is bounded above by its rebuilt floor, so a number above that bound (the live tail after a restart over damage) is `Ok(None)`, while a number the period may hold, an unreadable period (I/O, oversize) and a damage with no provable bound stay errors. The rule is in `docs/dvr-runtime/DESIGN.md` (#4637).
 - `layout::parse_init_file_name` and the period parse share `broadcast_net::canonical::decimal` (#4622).
 - `ArchiveWriter` evaluates retention on the live closed-period ledger instead of cloning it for every planned segment (#4364).
