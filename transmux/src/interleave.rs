@@ -386,7 +386,7 @@ impl InterleaveStage {
     fn push_sample(&mut self, track: TrackId, sample: Sample) -> Result<()> {
         let index = self
             .index_of(track)
-            .ok_or(Error::InterleaveUnannouncedTrack { track })?;
+            .ok_or(Error::UnannouncedTrack { track })?;
         self.account(&sample, true);
         let order = self.order;
         self.tracks[index].push(order, sample);

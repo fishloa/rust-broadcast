@@ -205,7 +205,7 @@ impl RebaseStage {
                         .timescales
                         .get(&track)
                         .copied()
-                        .ok_or(Error::RebaseUnannouncedTrack { track })?;
+                        .ok_or(Error::UnannouncedTrack { track })?;
                     Ok(Some(rescale_i64(
                         ticks,
                         timescale,
@@ -335,7 +335,7 @@ impl Stage for RebaseStage {
                     .timescales
                     .get(&track)
                     .copied()
-                    .ok_or(Error::RebaseUnannouncedTrack { track })?;
+                    .ok_or(Error::UnannouncedTrack { track })?;
                 if self.produced.insert(track)
                     && let Some(dts) = sample.timing.and_then(|t| t.dts())
                 {

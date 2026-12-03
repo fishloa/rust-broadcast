@@ -211,3 +211,9 @@ interpretation changed and needs its own reason.
 
 `SMOOTH_PULL_GOLDEN_BLESS` refuses to write when `CI` is set, so a re-bless cannot ride along in a
 CI run.
+
+### `smooth.parse.txt` and custom attributes (#4700 R5-1)
+
+The file records the model's `Debug` output. `QualityLevel` gained the `custom_attributes` list, so
+each of the two quality levels gained one `custom_attributes: [],` row; nothing else moved. It was
+edited, not re-recorded.

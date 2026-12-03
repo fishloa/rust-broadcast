@@ -147,35 +147,41 @@ fn with_every_syncword_damaged(fixture: &str) -> Vec<u8> {
     bytes
 }
 
-fn dropped_blocks(media: &Collected) -> Vec<u64> {
-    media
-        .damages
+fn block_drops(damages: &[broadcast_core::damage::Damage]) -> Vec<(Option<u32>, Option<u64>)> {
+    damages
         .iter()
         .filter(|d| d.kind() == broadcast_core::damage::DamageKind::MediaUnitDropped)
-        .map(|d| d.location().ordinal().unwrap_or(1))
+        .map(|d| {
+            (
+                d.location().track().map(|track| track.value()),
+                d.location().ordinal(),
+            )
+        })
         .collect()
 }
 
-/// A track none of whose Blocks can be configured reports one damage for the
-/// whole track with the number of Blocks dropped, not one per Block.
+/// A track none of whose Blocks can be configured reports its first dropped
+/// Block at once (the track and the Block's ordinal), and at most one more
+/// at the end, for the latest: never one per Block.
 #[test]
-fn blocks_of_a_track_that_never_configures_are_reported_once_with_their_count() {
+fn blocks_of_a_track_that_never_configures_are_reported_at_most_twice() {
     for fixture in ["mkv/ac3.mkv", "mkv/eac3.mkv"] {
         let bytes = with_every_syncword_damaged(fixture);
         let media = media_from_matroska(&bytes, CollectMode::Seekable)
             .unwrap_or_else(|e| panic!("{fixture}: {e}"));
         assert_eq!(
-            dropped_blocks(&media),
-            [PACKETS as u64],
+            block_drops(&media.damages),
+            [(Some(1), Some(0)), (Some(1), Some(PACKETS as u64 - 1))],
             "{fixture}: {:?}",
             media.damages
         );
     }
 }
 
-/// The leading Blocks dropped before the track configures are one report too.
+/// The leading Blocks dropped before the track configures: the first at once,
+/// the latest when the track announces.
 #[test]
-fn leading_blocks_dropped_before_the_track_configures_are_one_report_with_their_count() {
+fn leading_blocks_dropped_before_the_track_configures_name_the_first_and_the_latest() {
     let bytes = test_fixtures::read("mkv/ac3.mkv");
     let mut damaged = bytes.clone();
     let mut hits = 0;
@@ -190,8 +196,48 @@ fn leading_blocks_dropped_before_the_track_configures_are_one_report_with_their_
         }
     }
     let media = media_from_matroska(&damaged, CollectMode::Seekable).expect("demux");
-    assert_eq!(dropped_blocks(&media), [LEADING_DAMAGED as u64]);
+    assert_eq!(
+        block_drops(&media.damages),
+        [
+            (Some(1), Some(0)),
+            (Some(1), Some(LEADING_DAMAGED as u64 - 1))
+        ]
+    );
     assert_eq!(audio(&media).samples.len(), PACKETS - LEADING_DAMAGED);
+    assert_eq!(audio(&media).spec.track_id.value(), 1);
+}
+
+/// A live source that never ends and never configures the track reports the
+/// drop as it happens, not when the stream is over.
+#[test]
+fn a_live_stream_reports_the_first_dropped_block_before_it_ends() {
+    use broadcast_core::stage::Stage as _;
+    use transmux::DemuxEvent;
+    use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
+
+    let bytes = with_every_syncword_damaged("mkv/ac3.mkv");
+    let config =
+        MatroskaDemuxConfig::new(test_harness::collect::matroska_limits(), 64 << 20, 64 << 20);
+    let mut demux = MatroskaDemux::sequential(config);
+    let mut damages = Vec::new();
+    for piece in bytes.chunks(512) {
+        demux
+            .feed(
+                MatroskaInput::Next(piece),
+                broadcast_core::stage::Instant::ZERO,
+            )
+            .expect("feed");
+        while let Some(event) = demux.poll() {
+            if let DemuxEvent::Damage(damage) = event {
+                damages.push(damage);
+            }
+        }
+    }
+    assert_eq!(
+        block_drops(&damages)[0],
+        (Some(1), Some(0)),
+        "reported while the stream is still open: {damages:?}"
+    );
 }
 
 const LEADING_DAMAGED: usize = 5;

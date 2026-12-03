@@ -263,13 +263,6 @@ pub enum FlvError {
         /// The repeated track id.
         track: u32,
     },
-    /// A sample named a track that was never announced.
-    #[error("FLV sample for unannounced track {track}")]
-    #[non_exhaustive]
-    UnknownTrack {
-        /// The unannounced track id.
-        track: u32,
-    },
 }
 
 impl FlvError {
@@ -927,9 +920,7 @@ impl FlvTagStream {
     ) -> core::result::Result<Vec<OutTag>, FlvError> {
         sample.require_no_key_group(track, "the FLV muxer")?;
         let Some(index) = self.tracks.iter().position(|t| t.spec.track_id == track) else {
-            return Err(FlvError::UnknownTrack {
-                track: track.value(),
-            });
+            return Err(Error::UnannouncedTrack { track }.into());
         };
         let ticks = u64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
         self.durations[index] = self.durations[index].saturating_add(ticks);

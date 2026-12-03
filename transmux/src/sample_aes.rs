@@ -641,7 +641,7 @@ impl Stage for SampleAesStage {
                 let kind = *self
                     .kinds
                     .get(&track)
-                    .ok_or(Error::CencUnannouncedTrack { track })?;
+                    .ok_or(Error::UnannouncedTrack { track })?;
                 let data = self.transform(kind, &sample.data)?;
                 sample.data = Bytes::from(data);
                 self.ready.push_back(MuxInput::Sample { track, sample });

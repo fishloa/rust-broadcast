@@ -385,9 +385,16 @@ struct TrackState {
     abandoned: bool,
     /// Announced without a frame: the hold bound released it.
     released: bool,
-    /// Blocks the codec configuration could not be read from, dropped before
-    /// the track announced: reported once, with this count.
-    unconfigured_blocks: u64,
+    /// Blocks of this track seen so far: the next Block's ordinal.
+    blocks_seen: u64,
+    /// The first Block dropped for want of a codec configuration is reported
+    /// at once; this holds the ordinal of the latest later one, reported at
+    /// the next milestone (the track announcing, or the end of the input).
+    unconfigured_first_reported: bool,
+    unconfigured_latest: Option<u64>,
+    /// The id the track's first damage report named, kept for its
+    /// announcement.
+    reserved_id: Option<TrackId>,
     nominal: Option<u64>,
     blocks: VecDeque<HeldBlock>,
     held_bytes: usize,
@@ -802,7 +809,10 @@ impl MatroskaDemux {
                 emitted: false,
                 abandoned: false,
                 released: false,
-                unconfigured_blocks: 0,
+                blocks_seen: 0,
+                unconfigured_first_reported: false,
+                unconfigured_latest: None,
+                reserved_id: None,
                 nominal: (default_duration_ir > 0).then_some(default_duration_ir),
                 blocks: VecDeque::new(),
                 held_bytes: 0,
@@ -869,17 +879,42 @@ impl MatroskaDemux {
         Ok(())
     }
 
-    /// Report the Blocks a track dropped before it could be configured as one
-    /// damage report carrying their count.
-    fn report_unconfigured_blocks(&mut self, index: usize) {
-        let count = core::mem::take(&mut self.tracks[index].unconfigured_blocks);
-        if count == 0 {
+    /// Report a Block dropped for want of a codec configuration: the first of
+    /// a track at once, naming the track and the Block's ordinal; a later one
+    /// is held for the next milestone, so a stream never reports once per
+    /// Block and a live one is not silent until it ends.
+    fn drop_unconfigured_block(&mut self, index: usize, ordinal: u64) {
+        if self.tracks[index].unconfigured_first_reported {
+            self.tracks[index].unconfigured_latest = Some(ordinal);
             return;
         }
+        self.tracks[index].unconfigured_first_reported = true;
+        self.report_block_drop(index, ordinal);
+    }
+
+    /// At a milestone, report the latest Block dropped since the first report.
+    fn report_unconfigured_blocks(&mut self, index: usize) {
+        if let Some(ordinal) = self.tracks[index].unconfigured_latest.take() {
+            self.report_block_drop(index, ordinal);
+        }
+    }
+
+    fn report_block_drop(&mut self, index: usize, ordinal: u64) {
+        let id = self.reserve_track_id(index);
         self.events.push_back(DemuxEvent::damage(
             Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, "Block")
-                .with_location(DamageLocation::new().with_ordinal(count)),
+                .with_location(DamageLocation::new().with_track(id).with_ordinal(ordinal)),
         ));
+    }
+
+    fn reserve_track_id(&mut self, index: usize) -> TrackId {
+        if let Some(id) = self.tracks[index].id.or(self.tracks[index].reserved_id) {
+            return id;
+        }
+        let id = TrackId::new(self.next_track_id);
+        self.next_track_id = self.next_track_id.saturating_add(1);
+        self.tracks[index].reserved_id = Some(id);
+        id
     }
 
     /// Drop one track whose codec configuration cannot be reconstructed and
@@ -915,14 +950,13 @@ impl MatroskaDemux {
             {
                 break;
             }
-            let track = &mut self.tracks[index];
-            let Some((config, nal_length_size)) = track.config.take() else {
+            let Some((config, nal_length_size)) = self.tracks[index].config.take() else {
                 break;
             };
+            let id = self.reserve_track_id(index);
+            let track = &mut self.tracks[index];
             let padding = gapless_padding(&track.info, &config);
             let pre_roll = seek_pre_roll(&track.info, &config);
-            let id = TrackId::new(self.next_track_id);
-            self.next_track_id = self.next_track_id.saturating_add(1);
             let spec = TrackSpec::new(id, IR_TIMESCALE, config)
                 .with_padding(padding)
                 .with_pre_roll(pre_roll);
@@ -953,6 +987,8 @@ impl MatroskaDemux {
         else {
             return Ok(());
         };
+        let ordinal = self.tracks[index].blocks_seen;
+        self.tracks[index].blocks_seen = ordinal.saturating_add(1);
         if self.tracks[index].info.is_content_encrypted() {
             return Ok(());
         }
@@ -966,8 +1002,7 @@ impl MatroskaDemux {
                 Ok(Some(mapped)) => mapped,
                 Ok(None) => (data_config(&self.tracks[index].info), None),
                 Err(_) if is_ac3_family(&self.tracks[index].info) => {
-                    self.tracks[index].unconfigured_blocks =
-                        self.tracks[index].unconfigured_blocks.saturating_add(1);
+                    self.drop_unconfigured_block(index, ordinal);
                     return Ok(());
                 }
                 Err(error) => {

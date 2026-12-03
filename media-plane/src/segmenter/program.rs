@@ -136,6 +136,10 @@ pub struct SegmenterLimits {
     /// PCR-only packets; a larger gap is left unfilled, marked discontinuous
     /// and reported as [`SegmenterEvent::Damage`].
     pub ts_max_pcr_fill: Duration,
+    /// The longest a TS-HLS segment's cut is held for lagging audio, in
+    /// further anchor media; past it the segment is cut with whatever audio
+    /// arrived.
+    pub ts_catch_up_hold: Duration,
     /// The ring bounds of the sibling trunks a configuration starts with.
     pub trunk: crate::trunk::TrunkLimits,
     /// Leader segment durations remembered to size gap placeholders.
@@ -1126,7 +1130,10 @@ impl ProgramSegmenter {
                     ts_segmenter_window(&config),
                     u64::from(next_seq.value().saturating_sub(1)),
                     config.limits.pending,
-                    config.limits.ts_max_pcr_fill,
+                    transmux::TsHlsTimings {
+                        max_pcr_fill: config.limits.ts_max_pcr_fill,
+                        catch_up_hold: config.limits.ts_catch_up_hold,
+                    },
                 ) {
                     Ok(seg) => AnySegmenter::Ts(seg.with_cut_policy(config.ts_cut_policy)),
                     Err(e) => {
@@ -1929,7 +1936,10 @@ impl ProgramSegmenter {
                         ts_segmenter_window(&self.config),
                         u64::from(next_seq.value().saturating_sub(1)),
                         self.config.limits.pending,
-                        self.config.limits.ts_max_pcr_fill,
+                        transmux::TsHlsTimings {
+                            max_pcr_fill: self.config.limits.ts_max_pcr_fill,
+                            catch_up_hold: self.config.limits.ts_catch_up_hold,
+                        },
                     ) {
                         Ok(seg) => {
                             let mut seg = seg.with_cut_policy(self.config.ts_cut_policy);
@@ -2334,6 +2344,7 @@ fn test_limits() -> SegmenterLimits {
         publish: crate::publish_queue::test_publish_limits(),
         pending: test_harness::pending_limits(),
         ts_max_pcr_fill: test_harness::limits::ts_max_pcr_fill(),
+        ts_catch_up_hold: test_harness::limits::ts_hls_timings().catch_up_hold,
         trunk: crate::trunk::TrunkConfig::for_test_limits(),
         leader_duration_history: TEST_LEADER_DURATION_HISTORY,
     }
@@ -2437,7 +2448,7 @@ mod segmenter_tests {
                 1,
                 8,
                 test_harness::pending_limits(),
-                test_harness::limits::ts_max_pcr_fill(),
+                test_harness::limits::ts_hls_timings(),
             )
             .expect("valid placeholder TS segmenter"),
         );
@@ -3866,7 +3877,7 @@ mod segmenter_tests {
                     1,
                     8,
                     test_harness::pending_limits(),
-                    test_harness::limits::ts_max_pcr_fill(),
+                    test_harness::limits::ts_hls_timings(),
                 )
                 .expect("ts segmenter"),
             ),

@@ -4,14 +4,13 @@
 //! ([`select_demuxer`]); a file is never fed to a guessed one. The playout
 //! itself is `crate::file_stream::StreamingFileSession`.
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 use container_probe::{Format, IsobmffLayout, Probe};
 use thiserror::Error;
 
-/// A failure while reading/probing/demuxing/publishing one file pass.
+/// A failure while probing, demuxing or publishing one file pass.
 ///
 /// Every failure is a **distinct, structured variant** — never one catch-all
 /// string — so a caller can match on failure *kind* (the same discipline as
@@ -19,16 +18,6 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum FileReaderError {
-    /// The file could not be read from disk (missing, permissions, I/O).
-    #[error("failed to read file {path:?}: {source}")]
-    #[non_exhaustive]
-    Read {
-        /// The path that failed to read.
-        path: PathBuf,
-        /// The underlying I/O error.
-        #[source]
-        source: std::io::Error,
-    },
     /// The probe found two or more container candidates too close to call —
     /// the file is never fed to a guessed demuxer.
     #[error("container ambiguous — candidates: {candidates:?}")]
@@ -78,32 +67,6 @@ pub enum FileReaderError {
     /// rather than [`transmux::Error`].
     #[error("flv demux failed: {0}")]
     Flv(#[from] transmux::flv::FlvError),
-    /// The configured [`Trunk`](crate::trunk::Trunk) had already given up its [`TrunkWriter`](crate::trunk::TrunkWriter) — a
-    /// `Trunk` has exactly one sample/event writer, so a second file reader
-    /// over one `Arc<Trunk>` (or a caller that took the writer itself) cannot
-    /// publish. Never a panic.
-    #[error("the configured trunk's writer is already claimed")]
-    WriterUnavailable,
-    /// The configured [`Self::Read`] path is not a regular file — a character
-    /// device, FIFO, socket, or directory cannot be played as a bounded media
-    /// file (and an unbounded read here would grow until the process dies).
-    #[error("path {path:?} is not a regular file (kind: {kind})")]
-    #[non_exhaustive]
-    NotARegularFile {
-        /// The path that is not a regular file.
-        path: PathBuf,
-        /// The file-type label the metadata reported.
-        kind: &'static str,
-    },
-    /// The file was a different container when a looping reader re-probed it
-    /// for the next pass — a streaming session drives one demuxer for its
-    /// whole run and cannot switch containers mid-run.
-    #[error("file {path:?} changed container between passes")]
-    #[non_exhaustive]
-    FileChangedContainer {
-        /// The path whose container changed.
-        path: PathBuf,
-    },
     /// The file demuxed into zero timed (PTS-carrying) samples — nothing can
     /// be paced, looped, or written, so the source fails rather than spinning
     /// a no-op publish loop forever.
@@ -125,10 +88,6 @@ pub enum FileReaderError {
     #[error("sample pacing time is not representable as a wall-clock duration: {value}")]
     #[non_exhaustive]
     PacingOverflow { value: f64 },
-    /// The run was cancelled (its spawned reader was dropped) before it
-    /// finished — SP1.4: dropping the owner cancels rather than detaches.
-    #[error("file reader cancelled")]
-    Cancelled,
     /// The caller fed an input shape the container's demuxer cannot consume:
     /// a sequential chunk to the seekable MP4 stage, or a byte range to a
     /// forward-only TS/FLV demuxer.
@@ -149,12 +108,6 @@ impl FileReaderError {
         Self::AmbiguousProbe { candidates }
     }
 
-    /// Builds [`Self::FileChangedContainer`].
-    #[must_use]
-    pub fn file_changed_container(path: PathBuf) -> Self {
-        Self::FileChangedContainer { path }
-    }
-
     /// Builds [`Self::FileTooShortToIdentify`].
     #[must_use]
     pub fn file_too_short_to_identify(need_at_least: usize, file_bytes: usize) -> Self {
@@ -164,22 +117,10 @@ impl FileReaderError {
         }
     }
 
-    /// Builds [`Self::NotARegularFile`].
-    #[must_use]
-    pub fn not_aregular_file(path: PathBuf, kind: &'static str) -> Self {
-        Self::NotARegularFile { path, kind }
-    }
-
     /// Builds [`Self::PacingOverflow`].
     #[must_use]
     pub fn pacing_overflow(value: f64) -> Self {
         Self::PacingOverflow { value }
-    }
-
-    /// Builds [`Self::Read`].
-    #[must_use]
-    pub fn read(path: PathBuf, source: std::io::Error) -> Self {
-        Self::Read { path, source }
     }
 
     /// Builds [`Self::UnsupportedFormat`].

@@ -340,7 +340,6 @@ pub struct StreamingFlvDemux {
 /// The caller's bounds on one [`StreamingFlvDemux`]. There is no default: the
 /// caller states each one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct FlvDemuxLimits {
     /// The bounds an `onMetaData` body is decoded under.
     pub amf0: Amf0Limits,

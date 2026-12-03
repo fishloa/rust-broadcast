@@ -271,6 +271,7 @@ mod sps_profile_matrix;
 mod ssai_ad_stitch;
 #[cfg(all(feature = "flv", feature = "rtp", feature = "hls"))]
 mod stage;
+mod start_decode_time;
 mod streaming_chunk_invariance;
 mod streaming_demux;
 mod streaming_demux_tracks_resolved;
@@ -338,6 +339,7 @@ mod ts_psi;
 mod ts_sync_loss_degraded;
 mod ts_to_cmaf;
 mod ts_vvc_ac4_carriage;
+mod unannounced_track;
 mod uuid_child_roundtrip;
 mod validate;
 #[cfg(feature = "matroska")]

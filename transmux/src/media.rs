@@ -275,13 +275,11 @@ impl CmafMuxStage {
     }
 
     fn sample(&mut self, track: TrackId, sample: Sample) -> Result<()> {
-        let index =
-            self.tracks
-                .iter()
-                .position(|t| t.track_id == track)
-                .ok_or(Error::InvalidInput(
-                    "CmafMuxStage: sample for an unannounced track",
-                ))?;
+        let index = self
+            .tracks
+            .iter()
+            .position(|t| t.track_id == track)
+            .ok_or(Error::UnannouncedTrack { track })?;
         self.ensure_writer()?;
         let dts = sample.timing.and_then(|t| t.dts()).unwrap_or(0).max(0) as u64;
         let is_anchor = self.anchor == Some(track);
@@ -429,7 +427,7 @@ impl CmafMuxStage {
                 (MediaPreference::of(&spec.config), span)
             })
             .collect();
-        let summary = match stating_track(anchor_index, &spans) {
+        let summary = match stating_track(Some(anchor_index), &spans) {
             Some(index) if self.tracks[index].track_id != anchor => {
                 let spec = &self.tracks[index];
                 SegmentSummary {
