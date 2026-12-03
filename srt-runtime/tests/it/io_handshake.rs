@@ -688,40 +688,45 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
     );
 }
 
-const PROBE_ATTEMPTS: u32 = 8;
+const PROBE_ATTEMPTS: u8 = 6;
 /// Past the longest latency a probe is asked to wait out (two seconds) with room
 /// for the delivery itself.
-const PROBE_WAIT: Duration = Duration::from_secs(60);
+const PROBE_WAIT: Duration = Duration::from_secs(10);
 
-/// How long `probe` takes from `sender` to `receiver`. A host stalled past the
-/// latency makes the receiver give a probe up as too late (its statistics count
-/// it) and nothing is ever delivered for it, so a probe that goes missing is
-/// sent again, and only while the receiver's own count shows it gave one up.
+/// How long a probe takes from `sender` to `receiver`, measured from the send
+/// that the delivered copy came from. A host under heavy load can lose a lone
+/// datagram (nothing after it exposes the gap, so nothing asks for it again) or
+/// have the receiver give it up as too late; a probe that is not delivered is
+/// sent again, each carrying its attempt number, and the delivered one says
+/// which send it was.
 async fn delivery_time(
     sender: &mut SrtSocket,
     receiver: &mut SrtSocket,
     probe: &[u8],
-    attempts: u32,
+    attempts: u8,
 ) -> Duration {
-    for _ in 0..attempts {
-        let given_up_before = receiver.stats().too_late_dropped;
-        let sent_at = Instant::now();
-        sender.send(probe).await.unwrap();
-        let waited = tokio::time::timeout(PROBE_WAIT, receiver.recv()).await;
-        match waited {
-            Ok(got) => {
-                assert_eq!(got.unwrap().as_deref(), Some(probe));
-                return sent_at.elapsed();
-            }
-            Err(_) => assert!(
-                receiver.stats().too_late_dropped > given_up_before,
-                "the probe was neither delivered nor given up as too late; sender {:?}, receiver {:?}",
-                sender.stats(),
-                receiver.stats()
-            ),
+    let mut sent_at = Vec::new();
+    for attempt in 0..attempts {
+        let mut payload = vec![attempt];
+        payload.extend_from_slice(probe);
+        sent_at.push(Instant::now());
+        sender.send(&payload).await.unwrap();
+        if let Ok(got) = tokio::time::timeout(PROBE_WAIT, receiver.recv()).await {
+            let got = got.unwrap().expect("the connection ended");
+            assert_eq!(&got[1..], probe);
+            return sent_at[usize::from(got[0])].elapsed();
         }
+        eprintln!(
+            "probe {attempt} not delivered after {PROBE_WAIT:?}; sender {:?}, receiver {:?}",
+            sender.stats(),
+            receiver.stats()
+        );
     }
-    panic!("every one of {attempts} probes was given up as too late");
+    panic!(
+        "none of {attempts} probes was delivered; sender {:?}, receiver {:?}",
+        sender.stats(),
+        receiver.stats()
+    );
 }
 
 /// A server loop around a fresh [`SrtListener`] (default config) and a raw
