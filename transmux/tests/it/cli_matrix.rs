@@ -1884,7 +1884,7 @@ fn cli_matrix_forward_agrees_with_seekable() {
                 .tracks
                 .iter()
                 .zip(&fwd_media.tracks)
-                .filter(|(t, _)| is_av(&t))
+                .filter(|(t, _)| is_av(t))
             {
                 let (a, b) = (decode_times_secs(seek), decode_times_secs(fwd));
                 let delta =
