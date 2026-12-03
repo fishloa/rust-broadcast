@@ -427,14 +427,14 @@ fn encrypted_avc(scheme: CencScheme) -> (Collected, Collected) {
     (clear, protected)
 }
 
-/// Content protected under the earliest edition of ISO/IEC 23001-7 may leave
-/// only the NAL header clear and encrypt the slice header behind it (#4599);
-/// this crate's own encryptor writes that shape, and Bento4, GPAC and FFmpeg
-/// decrypt it (`our_encrypted_files_are_decrypted_by_bento4_gpac_and_ffmpeg`).
-/// Before decryption a reader sees the clear NAL headers and no byte of
-/// ciphertext, under every scheme.
+/// Under `cenc`, `cens` and `cbcs` the slice header is clear (as Bento4 and
+/// GPAC write it, #4688), so a reader of the protected file sees every slice
+/// header without decrypting; under `cbc1`, where the tools differ, only the
+/// NAL header is clear and the slice header is ciphertext. In every case a
+/// readable byte is a clear byte and the payload is not.
 #[test]
-fn encrypted_slice_headers_are_not_readable_before_decryption() {
+fn slice_headers_are_readable_before_decryption_except_under_cbc1() {
+    let lengths = avc_slice_header_lengths(&demux("src-avc.mp4"));
     for scheme in [
         CencScheme::Cenc,
         CencScheme::Cens,
@@ -443,6 +443,7 @@ fn encrypted_slice_headers_are_not_readable_before_decryption() {
     ] {
         let (clear, protected) = encrypted_avc(scheme);
         let mut hidden = 0usize;
+        let mut headers = 0usize;
         for (index, (have, want)) in protected.tracks[0]
             .samples
             .iter()
@@ -458,7 +459,7 @@ fn encrypted_slice_headers_are_not_readable_before_decryption() {
                 "{scheme} sample {index}: a NAL is partly ciphertext"
             );
             let mut at = 0usize;
-            for nal in &readable.nals {
+            for (n, nal) in readable.nals.iter().enumerate() {
                 let length =
                     u32::from_be_bytes(want.data[at..at + 4].try_into().expect("prefix")) as usize;
                 assert_eq!(
@@ -466,6 +467,17 @@ fn encrypted_slice_headers_are_not_readable_before_decryption() {
                     &want.data[at + 4..at + 4 + nal.len()],
                     "{scheme} sample {index}: a readable byte is a clear byte"
                 );
+                if let Some(slice) = lengths[index][n] {
+                    if scheme == CencScheme::Cbc1 {
+                        assert!(
+                            nal.len() <= AVC_NAL_HEADER_LEN + BLOCK_REMAINDER_MAX,
+                            "{scheme}: the NAL header and an alignment remainder only"
+                        );
+                    } else {
+                        assert!(nal.len() >= slice, "{scheme}: slice header is readable");
+                        headers += 1;
+                    }
+                }
                 hidden += length - nal.len();
                 at += 4 + length;
             }
@@ -475,6 +487,7 @@ fn encrypted_slice_headers_are_not_readable_before_decryption() {
             );
         }
         assert!(hidden > 0, "{scheme}: some slice bytes are hidden");
+        assert_eq!(headers > 0, scheme != CencScheme::Cbc1, "{scheme}");
     }
 }
 
@@ -951,6 +964,8 @@ fn avc_param_sets(media: &Collected) -> broadcast_bitstream::slice_header::AvcPa
     sets
 }
 
+const AVC_NAL_HEADER_LEN: usize = 1;
+const BLOCK_REMAINDER_MAX: usize = 15;
 const SLICE_HEADER_WINDOW: usize = 1 << 16;
 
 fn avc_slice_header_lengths(media: &Collected) -> Vec<Vec<Option<usize>>> {
@@ -1013,4 +1028,71 @@ fn avc_slice_header_length_is_the_clear_run_both_tools_write_under_cbcs() {
         }
     }
     assert!(compared > 400, "{compared} slice headers compared");
+}
+fn subsample_lists(media: &Collected) -> Vec<Vec<(u16, u32)>> {
+    media.tracks[0]
+        .samples
+        .iter()
+        .map(|sample| {
+            sample.protection.as_deref().map_or(Vec::new(), |p| {
+                p.subsamples
+                    .iter()
+                    .map(|s| (s.bytes_of_clear_data, s.bytes_of_protected_data))
+                    .collect()
+            })
+        })
+        .collect()
+}
+
+fn encrypted_with_ours(clear: &Collected, scheme: CencScheme) -> Collected {
+    let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+    crate::cenc_support::run(&mut stage, clear).expect("encrypt")
+}
+
+/// The map this encryptor writes is, entry for entry, the one Bento4 and GPAC
+/// write under `cbcs`, and the one GPAC writes under `cenc` and `cens`
+/// (Bento4 clears a larger run there; recorded in the evidence note).
+#[test]
+fn our_avc_subsample_map_is_the_tools_map_byte_for_byte() {
+    let mut compared = 0usize;
+    let mut clips: Vec<(String, Collected, String)> = vec![(
+        "cenc-interop".to_owned(),
+        demux("src-avc.mp4"),
+        format!("{DIR}/"),
+    )];
+    for clip in SLICE_HEADER_CLIPS {
+        clips.push((
+            clip.to_owned(),
+            demux_slice_clip(clip),
+            format!("{SLICE_HEADER_DIR}/"),
+        ));
+    }
+    for (name, clear, _) in &clips {
+        let load = |tool: &str, scheme: &str| {
+            if name == "cenc-interop" {
+                demux(&format!("{tool}-{scheme}-avc.mp4"))
+            } else {
+                demux_slice_clip(&format!("{tool}-{scheme}-{name}"))
+            }
+        };
+        for (scheme, tools) in [
+            (CencScheme::Cbcs, &["b4", "gp"][..]),
+            (CencScheme::Cenc, &["gp"][..]),
+            (CencScheme::Cens, &["gp"][..]),
+        ] {
+            if name != "cenc-interop" && scheme != CencScheme::Cbcs {
+                continue;
+            }
+            let ours = subsample_lists(&encrypted_with_ours(clear, scheme));
+            for tool in tools {
+                let theirs = subsample_lists(&load(tool, scheme.name()));
+                assert_eq!(ours.len(), theirs.len(), "{tool} {scheme} {name}: samples");
+                for (index, (mine, tool_map)) in ours.iter().zip(&theirs).enumerate() {
+                    assert_eq!(mine, tool_map, "{tool} {scheme} {name}: sample {index}");
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert!(compared > 100, "{compared} sample maps compared");
 }

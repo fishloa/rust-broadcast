@@ -674,10 +674,12 @@ mod tests {
         let subs = crate::cenc_encrypt::nal_subsamples(
             broadcast_bitstream::nal::NalCodec::Avc,
             &sample.data,
+            crate::cenc_encrypt::Alignment::None,
             false,
-            false,
+            None,
         )
-        .expect("subsamples");
+        .expect("subsamples")
+        .entries;
         cenc_crypto::rewrite_in_place(&mut sample.data, |buf| {
             cenc_crypto::apply_ctr(&iv, &KEY, &subs, buf)
         })
