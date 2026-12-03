@@ -70,7 +70,7 @@ pub fn same_origin(a: &Url, b: &Url) -> bool {
 }
 
 const FILE_SCHEME: &str = "file";
-const DRIVE_DELIMITERS: [u8; 2] = [b':', b'|'];
+const DRIVE_DELIMITERS: [u8; 2] = *b":|";
 
 /// A `file:` base whose last path segment, beyond the first, looks like a
 /// Windows drive letter (`p:`). The `url` crate's join mishandles `..` against
