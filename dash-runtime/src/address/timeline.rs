@@ -497,8 +497,10 @@ impl TimelineIndex {
         let k = match run.cycle.and_then(|c| self.cycles.get(c as usize)) {
             Some(cycle) => {
                 let target = run.phase.saturating_add(time - run.time).saturating_add(1);
-                let positions = cycle.starts_before(target).unwrap_or(u64::MAX);
-                positions.saturating_sub(run.entry).saturating_sub(1)
+                match cycle.starts_before(target) {
+                    Some(positions) => positions.saturating_sub(run.entry).saturating_sub(1),
+                    None => run.count - 1,
+                }
             }
             None => (time - run.time) / run.d,
         }
