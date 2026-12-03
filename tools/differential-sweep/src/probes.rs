@@ -420,6 +420,9 @@ const TS_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::new(
     usize::MAX,
     4 << 20,
     1 << 20,
+    512,
+    2048,
+    64 << 20,
 );
 
 #[cfg(feature = "head")]

@@ -532,6 +532,9 @@ pub const fn ts_limits() -> transmux::TsDemuxLimits {
         usize::MAX,
         4 << 20,
         1 << 20,
+        usize::MAX,
+        usize::MAX,
+        usize::MAX,
     )
 }
 
