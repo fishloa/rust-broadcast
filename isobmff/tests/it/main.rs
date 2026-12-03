@@ -19,6 +19,7 @@ mod ffprobe_agreement;
 mod fixture_read_equality;
 mod fixture_scte35;
 mod fixture_v1_scte35_livesim;
+mod frag_imda;
 mod fuzz_regressions;
 mod gpmf;
 mod hevc_array_rules;

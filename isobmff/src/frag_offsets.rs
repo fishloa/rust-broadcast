@@ -46,7 +46,7 @@ use broadcast_core::ids::TrackId;
 
 use crate::box_types::BoxIter;
 use crate::error::{Error, Result};
-use crate::movie_fragment::{MovieFragmentBox, TFHD_DEFAULT_BASE_IS_MOOF};
+use crate::movie_fragment::{MovieFragmentBox, TFHD_DEFAULT_BASE_IS_MOOF, TrackFragmentBox};
 
 /// The `(start, end)` byte range of one sample, plus its timing/flags as the
 /// containing `trun`/`tfhd` declare them.
@@ -74,6 +74,7 @@ pub struct MdatRange {
     box_start: u64,
     start: u64,
     end: u64,
+    identifier: Option<u32>,
 }
 
 impl MdatRange {
@@ -84,7 +85,23 @@ impl MdatRange {
             box_start: start,
             start,
             end,
+            identifier: None,
         }
+    }
+
+    /// This range as the payload of the `imda` with `imda_identifier`
+    /// `identifier` (ISO/IEC 14496-12:2026 §8.1.4).
+    #[must_use]
+    pub const fn with_identifier(mut self, identifier: u32) -> Self {
+        self.identifier = Some(identifier);
+        self
+    }
+
+    /// `imda_identifier`, when this range is an `imda` payload whose
+    /// identifier has been read.
+    #[must_use]
+    pub const fn identifier(&self) -> Option<u32> {
+        self.identifier
     }
 
     /// This range with the file offset of the box's first header byte.
@@ -259,13 +276,41 @@ pub fn sample_ranges_in_run_until(
     budget: u64,
     copied_bytes: &mut u64,
 ) -> Result<(Vec<FragmentSampleRange>, bool)> {
-    sample_ranges_in_run_located(moof_off, moof, track_id, mdats, budget, copied_bytes, false)
+    sample_ranges_in_run_located(
+        moof_off,
+        moof,
+        track_id,
+        mdats,
+        budget,
+        copied_bytes,
+        &|_| DataOrigin::ThisFile,
+    )
 }
 
-/// [`sample_ranges_in_run_until`] for a track whose data is in another file when
-/// `external` is set (ISO/IEC 14496-12:2026 §8.7.2): its offsets are offsets in
-/// that file, so they are neither checked against this file's `mdat` payloads
-/// nor counted against the sample-byte budget.
+/// Where a track fragment's data is addressed from (ISO/IEC 14496-12:2026
+/// §8.8.7.1 Table 6, condition C and §8.7.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataOrigin {
+    /// This file: offsets are file offsets, the base follows Table 6's
+    /// conditions A, B and D.
+    ThisFile,
+    /// Another file (`url ` or `urn ` without the self-contained flag): the
+    /// offsets are offsets in that file, so they are neither checked against
+    /// this file's `mdat` payloads nor counted against the sample-byte budget.
+    External,
+    /// An `imda` (`imdt` or `snim`): the base is relative to the first byte of
+    /// that box's payload, which is `Some` once the box has been walked and
+    /// `None` while its payload is not located, so the run cannot be placed.
+    Identified(Option<u64>),
+}
+
+/// [`sample_ranges_in_run_until`] with each track fragment's data origin named
+/// by `origin_of`, so a fragment whose sample entry references an `imda`
+/// resolves against that box's payload (Table 6) and one whose data is in
+/// another file is left unchecked.
+///
+/// A run whose `imda` payload is not located yet is reported as truncated, as
+/// a run past the `mdat`s walked so far is: no offset is ever guessed.
 pub fn sample_ranges_in_run_located(
     moof_off: u64,
     moof: &MovieFragmentBox,
@@ -273,21 +318,41 @@ pub fn sample_ranges_in_run_located(
     mdats: &[MdatRange],
     budget: u64,
     copied_bytes: &mut u64,
-    external: bool,
+    origin_of: &dyn Fn(&TrackFragmentBox) -> DataOrigin,
 ) -> Result<(Vec<FragmentSampleRange>, bool)> {
     let mut out = Vec::new();
     // Running end of the data consumed so far in this moof, used for a trun
-    // without a `data_offset` and for the next traf with no explicit base.
-    let mut data_end: u64 = moof_off;
+    // without a `data_offset` and for the next traf with no explicit base;
+    // `None` once a track fragment's data could not be placed.
+    let mut data_end: Option<u64> = Some(moof_off);
 
-    for traf in &moof.traf {
+    for (position, traf) in moof.traf.iter().enumerate() {
         let tfhd = &traf.tfhd;
-        let explicit_base = match tfhd.base_data_offset {
-            Some(bdo) => Some(bdo),
-            None if tfhd.flags & TFHD_DEFAULT_BASE_IS_MOOF != 0 => Some(moof_off),
-            None => None,
+        let origin = origin_of(traf);
+        let external = origin == DataOrigin::External;
+        let identified = match origin {
+            DataOrigin::Identified(payload) => Some(payload),
+            _ => None,
         };
-        let traf_base: u64 = explicit_base.unwrap_or(data_end);
+        let first = position == 0;
+        let base = match (tfhd.base_data_offset, identified) {
+            (Some(explicit), Some(payload)) => {
+                payload.and_then(|start| start.checked_add(explicit))
+            }
+            (Some(explicit), None) => Some(explicit),
+            (None, _) if tfhd.flags & TFHD_DEFAULT_BASE_IS_MOOF != 0 => Some(moof_off),
+            (None, Some(payload)) if first => payload,
+            (None, _) if first => Some(moof_off),
+            (None, _) => data_end,
+        };
+        let matches_track = tfhd.track_id == track_id;
+        let Some(traf_base) = base else {
+            if matches_track {
+                return Ok((out, true));
+            }
+            data_end = None;
+            continue;
+        };
         let mut run_cursor = traf_base;
 
         for trun in &traf.trun {
@@ -323,7 +388,7 @@ pub fn sample_ranges_in_run_located(
                 let end = start
                     .checked_add(size)
                     .ok_or(Error::InvalidInput("sample offset + size overflow"))?;
-                if tfhd.track_id == track_id {
+                if matches_track {
                     if !external {
                         if !inside_mdat(mdats, start, end) {
                             return Ok((out, true));
@@ -349,7 +414,7 @@ pub fn sample_ranges_in_run_located(
             }
             run_cursor = cursor;
         }
-        data_end = run_cursor.max(data_end);
+        data_end = Some(data_end.map_or(run_cursor, |end| run_cursor.max(end)));
     }
     Ok((out, false))
 }
@@ -894,5 +959,200 @@ mod tests {
             ranges(&full3[..payload + 5], moof_off3, &moof3, TrackId::new(1)),
             Err(Error::InvalidInput(_))
         ));
+    }
+
+    mod table_6 {
+        use super::*;
+
+        const IDENTIFIER_LEN: usize = 4;
+        const TRAF_ONE: TrackId = TrackId::new(1);
+        const TRAF_TWO: TrackId = TrackId::new(2);
+
+        fn mdat_data() -> Vec<u8> {
+            (0u8..32).collect()
+        }
+
+        /// `[free][moof][box]` whose box is an identifier then 32 data bytes;
+        /// returns the file, the moof offset and the first data byte (the
+        /// payload start an `imda` reference measures from).
+        fn imda_file(trafs: &[Vec<u8>]) -> (Vec<u8>, usize, u64) {
+            let mut body = alloc::vec![0u8; IDENTIFIER_LEN];
+            body.extend_from_slice(&mdat_data());
+            let (file, moof_off) = file_with(trafs, &body);
+            let start = (file.len() - mdat_data().len()) as u64;
+            (file, moof_off, start)
+        }
+
+        fn located(
+            file: &[u8],
+            moof_off: usize,
+            track: TrackId,
+            origin: DataOrigin,
+        ) -> (Vec<FragmentSampleRange>, bool) {
+            let moof = parse_moof(file, moof_off);
+            let mut copied = 0u64;
+            sample_ranges_in_run_located(
+                moof_off as u64,
+                &moof,
+                track,
+                &mdat_ranges(file),
+                sample_bytes_budget(file.len() as u64),
+                &mut copied,
+                &|_| origin,
+            )
+            .expect("located")
+        }
+
+        #[test]
+        fn row_a0_b1_is_relative_to_the_moof_whatever_the_reference() {
+            let traf = |offset: i32| {
+                container(
+                    b"traf",
+                    &[
+                        tfhd(TFHD_DEFAULT_BASE_IS_MOOF, TRAF_ONE, None),
+                        trun(&[4], Some(offset)),
+                    ],
+                )
+            };
+            let (probe, moof_off, start) = imda_file(&[traf(0)]);
+            let offset = i32::try_from(start - moof_off as u64).expect("offset");
+            let (file, moof_off, _) = imda_file(&[traf(offset)]);
+            assert_eq!(file.len(), probe.len());
+            for origin in [DataOrigin::ThisFile, DataOrigin::Identified(Some(start))] {
+                let (ranges, cut) = located(&file, moof_off, TRAF_ONE, origin);
+                assert!(!cut);
+                assert_eq!(ranges[0].start, start, "{origin:?}");
+            }
+        }
+
+        #[test]
+        fn row_a0_b0_first_traf_with_an_imda_starts_at_its_payload() {
+            let traf = container(b"traf", &[tfhd(0, TRAF_ONE, None), trun(&[4], None)]);
+            let (file, moof_off, start) = imda_file(&[traf]);
+            let (ranges, cut) = located(
+                &file,
+                moof_off,
+                TRAF_ONE,
+                DataOrigin::Identified(Some(start)),
+            );
+            assert!(!cut);
+            assert_eq!(ranges[0].start, start);
+            assert_eq!(ranges[0].end, start + 4);
+        }
+
+        #[test]
+        fn row_a0_b0_first_traf_without_an_imda_starts_at_the_moof() {
+            let traf = container(b"traf", &[tfhd(0, TRAF_ONE, None), trun(&[4], Some(0))]);
+            let (file, moof_off, _) = imda_file(&[traf]);
+            let moof = parse_moof(&file, moof_off);
+            let mut copied = 0u64;
+            let (ranges, cut) = sample_ranges_in_run_located(
+                moof_off as u64,
+                &moof,
+                TRAF_ONE,
+                &[MdatRange::new(moof_off as u64, file.len() as u64)],
+                sample_bytes_budget(file.len() as u64),
+                &mut copied,
+                &|_| DataOrigin::ThisFile,
+            )
+            .expect("located");
+            assert!(!cut);
+            assert_eq!(ranges[0].start, moof_off as u64);
+        }
+
+        #[test]
+        fn row_a0_b0_later_traf_follows_the_previous_data_whatever_the_reference() {
+            let one = container(b"traf", &[tfhd(0, TRAF_ONE, None), trun(&[4], None)]);
+            let two = container(b"traf", &[tfhd(0, TRAF_TWO, None), trun(&[4], None)]);
+            let (file, moof_off, start) = imda_file(&[one, two]);
+            let (ranges, cut) = located(
+                &file,
+                moof_off,
+                TRAF_TWO,
+                DataOrigin::Identified(Some(start)),
+            );
+            assert!(!cut);
+            assert_eq!(ranges[0].start, start + 4);
+        }
+
+        #[test]
+        fn an_imda_not_walked_yet_places_nothing() {
+            let traf = container(b"traf", &[tfhd(0, TRAF_ONE, None), trun(&[4], None)]);
+            let (file, moof_off, _) = imda_file(&[traf]);
+            let (ranges, cut) = located(&file, moof_off, TRAF_ONE, DataOrigin::Identified(None));
+            assert!(cut, "the run waits for its imda");
+            assert!(ranges.is_empty());
+        }
+
+        #[test]
+        fn row_a1_with_an_imda_is_relative_to_its_payload() {
+            let traf = container(
+                b"traf",
+                &[
+                    tfhd(TFHD_BASE_DATA_OFFSET_PRESENT, TRAF_ONE, Some(8)),
+                    trun(&[4], None),
+                ],
+            );
+            let (file, moof_off, start) = imda_file(&[traf]);
+            let (ranges, cut) = located(
+                &file,
+                moof_off,
+                TRAF_ONE,
+                DataOrigin::Identified(Some(start)),
+            );
+            assert!(!cut);
+            assert_eq!(ranges[0].start, start + 8);
+        }
+
+        #[test]
+        fn row_a1_without_an_imda_is_an_absolute_offset() {
+            let traf = |base: u64| {
+                container(
+                    b"traf",
+                    &[
+                        tfhd(TFHD_BASE_DATA_OFFSET_PRESENT, TRAF_ONE, Some(base)),
+                        trun(&[4], None),
+                    ],
+                )
+            };
+            let (_, _, start) = imda_file(&[traf(0)]);
+            let (file, moof_off, _) = imda_file(&[traf(start)]);
+            let (ranges, cut) = located(&file, moof_off, TRAF_ONE, DataOrigin::ThisFile);
+            assert!(!cut);
+            assert_eq!(ranges[0].start, start);
+        }
+
+        #[test]
+        fn an_unplaced_traf_of_another_track_does_not_block_a_placed_one() {
+            let one = container(b"traf", &[tfhd(0, TRAF_ONE, None), trun(&[4], None)]);
+            let two = container(
+                b"traf",
+                &[
+                    tfhd(TFHD_DEFAULT_BASE_IS_MOOF, TRAF_TWO, None),
+                    trun(&[4], Some(0)),
+                ],
+            );
+            let (file, moof_off, _) = imda_file(&[one, two]);
+            let moof = parse_moof(&file, moof_off);
+            let mut copied = 0u64;
+            let (ranges, cut) = sample_ranges_in_run_located(
+                moof_off as u64,
+                &moof,
+                TRAF_TWO,
+                &[MdatRange::new(0, file.len() as u64)],
+                sample_bytes_budget(file.len() as u64),
+                &mut copied,
+                &|traf| {
+                    if traf.tfhd.track_id == TRAF_ONE {
+                        DataOrigin::Identified(None)
+                    } else {
+                        DataOrigin::ThisFile
+                    }
+                },
+            )
+            .expect("located");
+            assert!(!cut);
+            assert_eq!(ranges[0].start, moof_off as u64);
+        }
     }
 }

@@ -44,7 +44,7 @@ use crate::box_types::{
 };
 use crate::cenc::{SampleEncryptionGroupEntry, TrackEncryptionBox, sinf_of_sample_entry};
 use crate::error::{Error, Result};
-use crate::frag_offsets::{MdatRange, sample_ranges_in_run_located};
+use crate::frag_offsets::{DataOrigin, MdatRange, sample_ranges_in_run_located};
 use crate::init_segment::{
     MediaBox, MovieBox, SampleEntryVariant, StblChild, TRAK, TrackBox, TrackExtendsBox,
     sample_entry_variant,
@@ -1811,6 +1811,7 @@ impl Reader {
             Pending::Imda { head, payload_end } => {
                 match crate::segments::IdentifiedMediaDataBox::parse_identification(bytes) {
                     Ok(identification) => {
+                        self.tag_imda(head.offset(), identification);
                         self.accept_imda(head.offset(), payload_end, identification);
                         Ok(())
                     }
@@ -3297,6 +3298,20 @@ impl Reader {
 
     /// Keep one top-level box outside `ftyp`/`moov`/`mdat` so a rewrite can
     /// reproduce it in place.
+    fn tag_imda(&mut self, head_offset: u64, (identifier, payload_offset): (u32, usize)) {
+        let start = head_offset.saturating_add(payload_offset as u64);
+        let tag = |range: &mut MdatRange| {
+            if range.start() == start {
+                *range = range.with_identifier(identifier);
+            }
+        };
+        for fragment in &mut self.fragments {
+            fragment.mdats.iter_mut().for_each(tag);
+        }
+        self.last_mdat.iter_mut().for_each(tag);
+        self.earlier_mdats.iter_mut().for_each(tag);
+    }
+
     fn accept_imda(
         &mut self,
         head_offset: u64,
@@ -4002,6 +4017,56 @@ impl Reader {
         Ok(())
     }
 
+    /// Where one track fragment's data is addressed from: its sample entry's
+    /// data reference (§8.7.2), with an `imda` found among the fragment's
+    /// payloads by identifier (`imdt`) or by the fragment's sequence number
+    /// (`snim`).
+    fn fragment_data_origin(
+        &self,
+        moof: &MovieFragmentBox,
+        traf: &crate::movie_fragment::TrackFragmentBox,
+        mdats: &[MdatRange],
+    ) -> DataOrigin {
+        let track_id = traf.tfhd.track_id;
+        let Some(index) = self
+            .tracks
+            .iter()
+            .position(|info| info.track_id == track_id)
+        else {
+            return DataOrigin::ThisFile;
+        };
+        let description_index = traf
+            .tfhd
+            .sample_description_index
+            .or_else(|| {
+                self.trex
+                    .iter()
+                    .find(|trex| trex.track_id == track_id)
+                    .map(|trex| trex.default_sample_description_index)
+            })
+            .unwrap_or(DEFAULT_DESCRIPTION_INDEX);
+        let bases = self
+            .sample_references
+            .get(index)
+            .map_or(&[][..], alloc::vec::Vec::as_slice);
+        let identifier = match description_index
+            .checked_sub(1)
+            .and_then(|entry| usize::try_from(entry).ok())
+            .and_then(|entry| bases.get(entry))
+        {
+            Some(DataReferenceBase::External) => return DataOrigin::External,
+            Some(DataReferenceBase::Identified(identifier)) => *identifier,
+            Some(DataReferenceBase::SequenceNumber) => moof.mfhd.sequence_number,
+            Some(DataReferenceBase::SameFile) | None => return DataOrigin::ThisFile,
+        };
+        DataOrigin::Identified(
+            mdats
+                .iter()
+                .find(|range| range.identifier() == Some(identifier))
+                .map(MdatRange::start),
+        )
+    }
+
     /// One fragment's samples, addressed through [`sample_ranges_in_run_located`]
     /// against the `mdat` payloads located so far, in the configured order.
     ///
@@ -4057,12 +4122,12 @@ impl Reader {
                         .map(|trex| trex.default_sample_description_index)
                 })
                 .unwrap_or(DEFAULT_DESCRIPTION_INDEX);
-            let external = data_reference_location(
-                self.sample_references
-                    .get(index)
-                    .map_or(&[][..], alloc::vec::Vec::as_slice),
-                description_index,
-            ) == SampleLocation::External;
+            let bases = self
+                .sample_references
+                .get(index)
+                .map_or(&[][..], alloc::vec::Vec::as_slice);
+            let external =
+                data_reference_location(bases, description_index) == SampleLocation::External;
             let (mut ranges, mut cut) = sample_ranges_in_run_located(
                 state.offset,
                 moof,
@@ -4070,7 +4135,7 @@ impl Reader {
                 mdats,
                 budget,
                 &mut copied_bytes,
-                external,
+                &|other| self.fragment_data_origin(moof, other, mdats),
             )?;
             if !external
                 && let Some(total) = self.config.total_len

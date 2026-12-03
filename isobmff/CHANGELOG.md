@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `frag_offsets::sample_ranges_in_run_located` takes a `&dyn Fn(&TrackFragmentBox) -> DataOrigin` in place of its `external: bool`; `DataOrigin::{ThisFile, External, Identified(Option<u64>)}` is new, and `MdatRange` gains `with_identifier`/`identifier` (#4704).
 - `cenc::MultiKeySampleInfo` gains `index_width: KeyIndexWidth` (the width it was read with, written back, so an 8-bit-index `senc` rewrites byte for byte; a built entry takes `Wide`) and `width_guessed: bool` (the box's size matched neither width; left out of equality). `KeyIndexWidth` is `Default` (`Wide`).
 - `writer::SampleAux::multi_key` is `Option<Arc<MultiKeySampleInfo>>`.
 - `cenc::ItemEncryptionBox` keeps its FullBox flags (`flags()`), written back.
@@ -38,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A fragment whose sample entry references an `imda` (`imdt`, `snim`) is addressed from that box's payload as Table 6 of §8.8.7.1 says (condition C, every row): the base of a track fragment with no `default-base-is-moof` starts at the payload, an explicit `base_data_offset` is added to it, and an `imda` not walked yet places nothing (the run waits, then is reported) instead of resolving to the `moof`-relative offset, which dropped the fragment or, when it fell inside an earlier `mdat`, returned the wrong bytes. `snim` finds the `imda` whose identifier is the `mfhd` sequence number (#4704).
 - The still-image `ItemReader` takes time linear in the bytes it is given: every item, `iloc` entry, `ipma` association, reference and group lookup goes through an index built once, where each was a scan of the item list (a 1.1 MB file of 20,000 items took 4.0 s, 50,000 items about 25 s; 50,000 items now read in well under a second). An item built from another item resolves on an explicit stack, so a chain of any length costs no call depth, and a slice of a resolved item is found by binary search (#4704).
 - `Limits::max_items` now also bounds items first named by an `iref` or an `iloc` entry, the items the `ipma` tables name and the `grpl` groups and members; `max_references` bounds every `iref` target, not only the reference boxes; `max_properties` bounds the `ipma` associations; `max_item_ranges` bounds the ranges all items hold together (an item built from another repeats that item's ranges, so a chain grew the total quadratically). An item over the last bound loses its data and is reported as `ImageFinding::ItemDataDropped`; the others are `Error::LimitExceeded` (#4704).
 - An `stsd` entry that states more than the table holds (or runs to the end with `size == 0`) is carried into a rewrite with an explicit size equal to the bytes present and its `uuid` usertype kept; it was carried with `size == 0` (legal only for a last top-level box) and without the usertype. Verified by walking the carried entry with `BoxIter` (`tests/it/stsd_entry_overrun.rs`).
