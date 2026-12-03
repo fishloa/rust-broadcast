@@ -203,6 +203,16 @@ pub enum Error {
         count: usize,
     },
 
+    /// Every Media Initialization Section slot is in flight or bound to a
+    /// segment not yet delivered, so a further `EXT-X-MAP` cannot be held: the
+    /// segments that need it wait until delivered ones free a slot.
+    #[error("all {max} initialization section slots are in use")]
+    #[non_exhaustive]
+    InitSlotsFull {
+        /// The caller's [`crate::client::ClientBounds::max_init_slots`].
+        max: usize,
+    },
+
     /// More errors than the queue holds were raised: the queue keeps the first
     /// ones and coalesces the rest, of whatever kind, into this count.
     #[error("{count} further errors")]

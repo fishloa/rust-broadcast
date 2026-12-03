@@ -1782,6 +1782,13 @@ impl HlsClient {
             .map_or((None, broadcast_hls::MediaSequence::ZERO), |e| {
                 (e.encryption.clone(), e.first_msn)
             });
+        while self.inits.len() >= self.bounds.max_init_slots {
+            if !self.evict_oldest_unpinned(None) {
+                return Err(Error::InitSlotsFull {
+                    max: self.bounds.max_init_slots,
+                });
+            }
+        }
         let byte_range = self.resolve_byte_range(url.as_str(), &map.byte_range)?;
         let crypto = match key.as_ref().and_then(|k| k.uri.as_deref().map(|u| (k, u))) {
             Some((key, uri)) => {
@@ -2854,6 +2861,7 @@ impl HlsClient {
             match self.process_closed_segment(msn, seg, key, playlist.iframes_only) {
                 Ok(()) => {}
                 Err(e @ Error::Damage(_)) => return Err(e),
+                Err(Error::InitSlotsFull { .. }) => return Ok(Some(i)),
                 Err(e) => {
                     self.skip_segment(msn, seg);
                     first_error.get_or_insert(e);
@@ -3641,9 +3649,10 @@ impl HlsClient {
 
     /// Drop every held init no segment still being fetched refers to and no
     /// map of the current playlist names, keeping the newest; then enforce
-    /// [`ClientBounds::max_init_slots`], evicting the oldest slot no segment refers to (and,
-    /// if every remaining slot is referred to, the oldest one anyway, so the
-    /// bound always holds).
+    /// [`ClientBounds::max_init_slots`], evicting the oldest slot nothing still
+    /// needs. A slot in flight, or bound to a segment not yet delivered, is
+    /// never evicted: [`Self::init_for_map`] refuses a new slot with
+    /// [`Error::InitSlotsFull`] instead.
     fn prune_inits(&mut self) {
         let newest = self.inits.keys().next_back().copied();
         let bound: BTreeSet<InitId> = self.msn_init.values().copied().collect();
@@ -3654,25 +3663,45 @@ impl HlsClient {
                 || live.contains(&&slot.map)
                 || slot.fetch == InitFetch::Ready
         });
+        let keep = newest;
         while self.inits.len() > self.bounds.max_init_slots {
-            let unreferenced = self
-                .inits
-                .iter()
-                .find(|(id, _)| Some(**id) != newest && !bound.contains(id))
-                .map(|(id, _)| *id);
-            let victim = match unreferenced {
-                Some(id) => id,
-                None => match self.inits.keys().find(|id| Some(**id) != newest) {
-                    Some(id) => *id,
-                    None => break,
-                },
-            };
-            self.inits.remove(&victim);
-            self.msn_init.retain(|_, id| *id != victim);
-            if self.init_target == Some(victim) {
-                self.init_target = None;
+            if !self.evict_oldest_unpinned(keep) {
+                break;
             }
         }
+    }
+
+    /// Whether init `id` is still needed: its fetch is in flight, or a segment
+    /// not yet delivered is bound to it (so demuxing it with any other init
+    /// would use the wrong `moov`).
+    fn init_pinned(&self, id: InitId) -> bool {
+        self.inits
+            .get(&id)
+            .is_some_and(|slot| slot.fetch == InitFetch::InFlight)
+            || self.init_target == Some(id)
+            || self
+                .msn_init
+                .iter()
+                .any(|(msn, bound)| *bound == id && !self.delivered_segments.contains(msn))
+    }
+
+    /// Evict the oldest init slot nothing needs, except `keep`; `false` when
+    /// every slot is needed. The only way a slot leaves the table.
+    fn evict_oldest_unpinned(&mut self, keep: Option<InitId>) -> bool {
+        let victim = self
+            .inits
+            .keys()
+            .copied()
+            .find(|id| Some(*id) != keep && !self.init_pinned(*id));
+        let Some(victim) = victim else {
+            return false;
+        };
+        self.inits.remove(&victim);
+        self.msn_init.retain(|_, id| *id != victim);
+        if self.announced_init == Some(victim) {
+            self.announced_init = None;
+        }
+        true
     }
 
     /// Decide whether `new` continues the stream the previous full playlist
@@ -4934,19 +4963,31 @@ mod tests {
     }
 
     // ...and a playlist naming more maps than MAX_INIT_SLOTS must not grow
-    // the slot map past the cap.
+    // the slot map past the cap: admission refuses the surplus instead of
+    // evicting a slot a segment is bound to.
     #[test]
     fn init_slots_are_capped() {
         let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
         let total = MAX_INIT_SLOTS + 36;
+        let mut refused = 0;
         for id in 0..total as u32 {
-            insert_init_slot(&mut client, id, InitFetch::Wanted);
-            client
-                .msn_init
-                .insert(broadcast_hls::MediaSequence::new(u64::from(id)), id);
+            let map = MapTag {
+                uri: format!("init{id}.mp4"),
+                byte_range: None,
+                extra_attrs: Vec::new(),
+            };
+            match client.init_for_map(&map) {
+                Ok(slot) => {
+                    client
+                        .msn_init
+                        .insert(broadcast_hls::MediaSequence::new(u64::from(id)), slot);
+                }
+                Err(Error::InitSlotsFull { .. }) => refused += 1,
+                Err(other) => panic!("{other:?}"),
+            }
         }
-        client.prune_inits();
         assert_eq!(client.inits.len(), MAX_INIT_SLOTS);
+        assert_eq!(refused, 36);
         assert!(
             client
                 .msn_init
@@ -4954,7 +4995,6 @@ mod tests {
                 .all(|id| client.inits.contains_key(id)),
             "no segment may stay bound to an evicted slot"
         );
-        assert!(client.inits.contains_key(&(total as u32 - 1)));
     }
 
     #[test]
@@ -5409,31 +5449,110 @@ mod tests {
         }
         client.init_target = Some(69);
         client.prune_inits();
-        assert_eq!(client.inits.len(), MAX_INIT_SLOTS);
-        assert!(client.inits.contains_key(&69), "the newest slot survives");
-        assert!(
-            !client.inits.contains_key(&0) && !client.inits.contains_key(&1),
-            "with every slot referenced the oldest non-newest ones are evicted"
-        );
-        assert!(
-            client
-                .msn_init
-                .values()
-                .all(|id| client.inits.contains_key(id)),
-            "no segment may stay bound to an evicted slot"
-        );
         assert_eq!(
-            client.msn_init.len(),
-            MAX_INIT_SLOTS,
-            "evicting a slot drops only its own segment binding"
+            client.inits.len(),
+            70,
+            "with every slot bound to an undelivered segment none is evicted"
         );
-        assert_eq!(client.msn_init.get(&msn(69)), Some(&69));
-        assert_eq!(client.msn_init.get(&msn(6)), Some(&6));
-        assert_eq!(
-            client.init_target,
-            Some(69),
-            "an evicted slot was not the init_target"
+        assert_eq!(client.msn_init.len(), 70, "no binding is dropped");
+        assert_eq!(client.init_target, Some(69));
+        for delivered in 0..3u64 {
+            client.delivered_segments.insert(msn(delivered));
+        }
+        client.prune_inits();
+        assert!(
+            !client.inits.contains_key(&0) && !client.inits.contains_key(&2),
+            "a slot whose segment was delivered is evictable"
         );
+        assert!(client.inits.contains_key(&3));
+    }
+
+    #[test]
+    fn an_init_in_flight_is_never_evicted_and_a_full_table_refuses_a_new_map() {
+        let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
+        client.bounds.max_init_slots = 2;
+        insert_init_slot(&mut client, 0, InitFetch::InFlight);
+        client.init_target = Some(0);
+        insert_init_slot(&mut client, 1, InitFetch::Wanted);
+        client
+            .msn_init
+            .insert(broadcast_hls::MediaSequence::new(7), 1);
+        let map = MapTag {
+            uri: "other.mp4".to_string(),
+            byte_range: None,
+            extra_attrs: Vec::new(),
+        };
+        assert!(matches!(
+            client.init_for_map(&map),
+            Err(Error::InitSlotsFull { max: 2 })
+        ));
+        assert!(client.inits.contains_key(&0) && client.inits.contains_key(&1));
+        assert_eq!(client.init_target, Some(0));
+        client
+            .delivered_segments
+            .insert(broadcast_hls::MediaSequence::new(7));
+        client.init_for_map(&map).expect("a delivered slot makes room");
+        assert!(client.inits.contains_key(&0), "the one in flight stays");
+        assert!(!client.inits.contains_key(&1));
+    }
+
+    fn init_bytes_and_segment() -> (Vec<u8>, Vec<u8>) {
+        let bytes = test_fixtures::read("mp4/cmaf/av-frag.mp4");
+        let test_harness::fmp4_split::Split { init, segments } =
+            test_harness::fmp4_split::split(&bytes).expect("split");
+        (init, segments[0].clone())
+    }
+
+    fn distinct_map_playlist(count: usize) -> String {
+        let mut text = String::from(
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n",
+        );
+        for n in 0..count {
+            text.push_str(&format!(
+                "#EXT-X-MAP:URI=\"init{n}.mp4\"\n#EXTINF:2.0,\ns{n}.m4s\n"
+            ));
+        }
+        text.push_str("#EXT-X-ENDLIST\n");
+        text
+    }
+
+    #[test]
+    fn many_distinct_maps_never_pass_the_slot_bound_and_the_vod_still_ends() {
+        const SEGMENTS: usize = 40;
+        const SLOTS: usize = 4;
+        let (init, segment) = init_bytes_and_segment();
+        let mut bounds = tests_bounds();
+        bounds.max_init_slots = SLOTS;
+        bounds.max_outstanding_resource_fetches = NonZeroUsize::MIN.saturating_add(1);
+        let mut cfg = config("http://example.com/p.m3u8");
+        cfg.bounds = bounds;
+        let mut client = HlsClient::new(cfg);
+        while client.poll().is_some() {}
+        let _ = client.on_playlist(distinct_map_playlist(SEGMENTS).as_bytes());
+        let mut peak = client.inits.len();
+        let mut samples = 0usize;
+        let mut ended = false;
+        for _ in 0..SEGMENTS * 8 {
+            let Some(action) = client.poll() else {
+                break;
+            };
+            if let Action::FetchResource { id, .. } = action {
+                let body = if id == ResourceId::Init { &init } else { &segment };
+                client.on_resource(id, body).expect("delivered");
+            }
+            peak = peak.max(client.inits.len());
+            while let Some(output) = client.next_output() {
+                match output {
+                    Output::Samples { samples: got, .. } => samples += got.len(),
+                    Output::EndOfStream => ended = true,
+                    _ => {}
+                }
+            }
+        }
+        assert!(peak <= SLOTS, "{peak} slots held over a bound of {SLOTS}");
+        assert!(ended, "every segment was delivered and the stream ended");
+        assert!(samples > 0);
+        assert_eq!(client.outstanding_fetches, 0, "no fetch count leaked");
     }
 
     // Audit 21 finding 54 (#2949): the outstanding-fetch counter counts
