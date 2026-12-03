@@ -6,6 +6,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Fixed
 
+- A `SegmentTimeline` run whose last segment start does not fit in `@timescale` ticks is a typed `AddressError::Overflow`; it is no longer counted by `len()` while every `get()` past the representable prefix returns `None` (fuzz `dash_address`).
 - A `SegmentTimeline` `Pattern` repeat is one run with arithmetic index and time lookup, not one run per segment; `AddressBounds::max_timeline_segments` documents what it bounds. A `@startNumber` near `u64::MAX` is a typed `AddressError::Overflow` at the first unrepresentable number instead of a repeated URL (R10-4, R10-15, #4710).
 
 
