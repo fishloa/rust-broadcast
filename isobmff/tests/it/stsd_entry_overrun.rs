@@ -323,3 +323,64 @@ fn top_level_boxes_with_unbounded_sizes_are_never_carried_as_stated() {
         assert_rewritable(&data, "top-level free box before a clean entry");
     }
 }
+
+const ENTRY_TYPE_OFFSET: usize = ENTRY_SIZE_OFFSET + 4;
+const UUID_LEN: usize = 16;
+
+fn carried_entry_bytes(data: &[u8]) -> Vec<u8> {
+    let limits = Limits {
+        max_carried_box_bytes: data.len() as u64,
+        ..test_harness::isobmff_limits()
+    };
+    let mut reader = Reader::new(
+        ReaderConfig::new(limits)
+            .with_total_len(Some(data.len() as u64))
+            .with_mode(Mode::Permissive),
+    );
+    for _ in 0..(1 << 16) {
+        match reader.step().expect("a permissive read continues") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(data.len());
+                reader
+                    .supply(range.offset(), &data[start..end])
+                    .expect("supply");
+            }
+            Step::Tracks(tracks) => return tracks[0].entries[0].body.clone(),
+            Step::Done => break,
+            _ => {}
+        }
+    }
+    panic!("the movie's tracks were never announced");
+}
+
+#[test]
+fn overrunning_entry_is_carried_with_the_size_it_holds() {
+    for size in [0u32, 0x00ff_ffff] {
+        let carried = carried_entry_bytes(&with_entry_size(size, None));
+        let walked: Vec<_> = isobmff::box_types::BoxIter::new(&carried)
+            .collect::<Result<_, _>>()
+            .expect("the carried entry walks as one box");
+        assert_eq!(walked.len(), 1, "size {size}");
+        assert_eq!(walked[0].bytes.len(), carried.len(), "size {size}");
+        assert_ne!(walked[0].header.size, 0, "size {size}");
+    }
+}
+
+#[test]
+fn overrunning_uuid_entry_keeps_its_usertype() {
+    let mut data = with_entry_size(0x00ff_ffff, None);
+    data[ENTRY_TYPE_OFFSET..ENTRY_TYPE_OFFSET + 4].copy_from_slice(b"uuid");
+    let usertype: [u8; UUID_LEN] = data[ENTRY_TYPE_OFFSET + 4..ENTRY_TYPE_OFFSET + 4 + UUID_LEN]
+        .try_into()
+        .expect("sixteen bytes");
+    let carried = carried_entry_bytes(&data);
+    let item = isobmff::box_types::BoxIter::new(&carried)
+        .next()
+        .expect("one box")
+        .expect("walks cleanly");
+    assert_eq!(item.header.usertype, Some(usertype));
+    assert_eq!(item.bytes.len(), carried.len());
+}

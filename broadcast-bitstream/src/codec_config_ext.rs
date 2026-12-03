@@ -209,6 +209,13 @@ pub fn hevc_config_from_sps_pps_vps(
     }))
 }
 
+/// The `num_bytes_constraint_info` the builder writes, with a zero
+/// `general_constraint_info` block: one byte, as FFmpeg and the MPEG
+/// conformance files write (GPAC writes twelve zero bytes); see
+/// `private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`.
+#[cfg(feature = "vvc")]
+const VVC_PTL_CONSTRAINT_INFO_BYTES: u8 = 1;
+
 /// Build a `vvcC` configuration box from in-band VVC parameter sets.
 ///
 /// The record carries `ptl_present_flag` 1 with a `VvcPTLRecord` read from the
@@ -258,13 +265,13 @@ pub fn vvc_config_from_parameter_sets(
     let (ptl, bit_depth_minus8) = match info.bit_depth_minus8() {
         Some(depth) if has_ptl => (
             Some(VvcPtlRecord {
-                num_bytes_constraint_info: 0,
+                num_bytes_constraint_info: VVC_PTL_CONSTRAINT_INFO_BYTES,
                 general_profile_idc: info.general_profile_idc(),
                 general_tier_flag: info.general_tier_flag(),
                 general_level_idc: info.general_level_idc(),
                 ptl_frame_only_constraint_flag: info.ptl_frame_only_constraint_flag(),
                 ptl_multilayer_enabled_flag: info.ptl_multilayer_enabled_flag(),
-                general_constraint_info: Vec::new(),
+                general_constraint_info: alloc::vec![0; usize::from(VVC_PTL_CONSTRAINT_INFO_BYTES)],
                 sublayer_level_present: alloc::vec![
                     false;
                     usize::from(info.max_sublayers_minus1())

@@ -478,6 +478,9 @@ fn decrypt_multi_key(
         .as_ref()
         .and_then(|protection| protection.keyed_entry.clone())
         .ok_or(Error::CencMissingSampleProtection { track })?;
+    if info.width_guessed {
+        return Err(Error::CencKeyIndexWidthUnsettled { track });
+    }
     let seig_keys = group.keys();
     let mut wanted: BTreeSet<u16> = BTreeSet::new();
     if info.subsamples.is_empty() {
@@ -671,6 +674,7 @@ mod tests {
         let subs = crate::cenc_encrypt::nal_subsamples(
             broadcast_bitstream::nal::NalCodec::Avc,
             &sample.data,
+            false,
             false,
         )
         .expect("subsamples");

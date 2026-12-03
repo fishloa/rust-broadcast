@@ -40,6 +40,7 @@ pub struct SrtPeer {
     pub naks_received: u32,
     pub keepalives_received: u32,
     pub acks_received: u32,
+    pub first_ack_timestamp_us: Option<u32>,
     pub retransmits: u32,
     pub max_acked: Option<u32>,
     pub last_ack_rtt_us: Option<u32>,
@@ -89,6 +90,7 @@ impl SrtPeer {
             acks_received: 0,
             retransmits: 0,
             max_acked: None,
+            first_ack_timestamp_us: None,
             last_ack_rtt_us: None,
             clock_start_us: 0,
         }
@@ -135,6 +137,8 @@ impl SrtPeer {
             }
             Ok(SrtPacket::Control(ControlPacket::Ack(ack))) => {
                 self.acks_received += 1;
+                self.first_ack_timestamp_us
+                    .get_or_insert(ack.timestamp.value());
                 if let srt_runtime::packet::AckCif::Full { rtt_us, .. } = ack.cif {
                     self.last_ack_rtt_us = Some(rtt_us);
                 }

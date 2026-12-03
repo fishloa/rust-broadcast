@@ -432,28 +432,35 @@ fn vvc_ptl_with_zero_and_two_sub_profiles_round_trips() {
     }
 }
 
-/// `sublayer_level_present` is caller-supplied, and the writer emits one flag
-/// per entry plus padding to a byte. The announced length must count each
-/// written flag, not a fixed one byte's worth.
+/// `sublayer_level_present` is caller-supplied: the announced length counts
+/// every flag the writer emits, and a record whose flags do not number
+/// `num_sublayers - 1` is a typed error, never a length that differs from what
+/// was written (R2-9). The widest legal record, `num_sublayers` 7, has six.
 #[test]
 fn vvc_ptl_length_counts_every_written_sublayer_flag() {
-    let mut record = record_with_arrays(3, Vec::new());
-    record.ptl_present = true;
-    record.num_sublayers = 7;
-    record.ptl = Some(VvcPtlRecord {
-        num_bytes_constraint_info: 0,
-        general_profile_idc: 1,
-        general_tier_flag: false,
-        general_level_idc: 51,
-        ptl_frame_only_constraint_flag: true,
-        ptl_multilayer_enabled_flag: false,
-        general_constraint_info: Vec::new(),
-        sublayer_level_present: vec![true; 9],
-        sublayer_level_idc: vec![51; 9],
-        sub_profile_idc: Vec::new(),
-    });
-    let bytes = record
-        .try_to_bytes()
-        .expect("serialize a record with two bytes of sublayer flags");
-    assert_eq!(bytes.len(), record.serialized_len());
+    let record_with = |flags: usize| {
+        let mut record = record_with_arrays(3, Vec::new());
+        record.ptl_present = true;
+        record.num_sublayers = 7;
+        record.ptl = Some(VvcPtlRecord {
+            num_bytes_constraint_info: 0,
+            general_profile_idc: 1,
+            general_tier_flag: false,
+            general_level_idc: 51,
+            ptl_frame_only_constraint_flag: true,
+            ptl_multilayer_enabled_flag: false,
+            general_constraint_info: Vec::new(),
+            sublayer_level_present: vec![true; flags],
+            sublayer_level_idc: vec![51; flags],
+            sub_profile_idc: Vec::new(),
+        });
+        record
+    };
+    let widest = record_with(6);
+    let bytes = widest.try_to_bytes().expect("serialize six flags");
+    assert_eq!(bytes.len(), widest.serialized_len());
+    assert!(matches!(
+        record_with(9).try_to_bytes(),
+        Err(isobmff::Error::InvalidValue(_))
+    ));
 }

@@ -85,8 +85,12 @@ const HEVC_IRAP_FIRST: u8 = 16;
 /// Last HEVC IRAP `nal_unit_type` (`RSV_IRAP_VCL23`) — Table 7-1.
 const HEVC_IRAP_LAST: u8 = 23;
 /// Last VCL `nal_unit_type` (`RSV_VCL31`) — Table 7-1.
-#[cfg(feature = "hevc")]
 const HEVC_LAST_VCL: u8 = 31;
+/// H.264 `nal_unit_type` of a coded slice of an auxiliary coded picture
+/// without partitioning — Table 7-1.
+const AVC_NAL_AUX_SLICE: u8 = 19;
+/// Last VVC VCL `nal_unit_type` (`RSV_IRAP_11`) — H.266 Table 5.
+const VVC_LAST_VCL: u8 = 11;
 /// HEVC `BLA_W_LP` `nal_unit_type` — Table 7-1.
 const HEVC_BLA_W_LP: u8 = 16;
 /// HEVC `BLA_W_RADL` `nal_unit_type` — Table 7-1.
@@ -775,6 +779,20 @@ pub fn is_idr_nal(codec: NalCodec, nal: &[u8]) -> bool {
             NalCodec::Avc => t == AVC_NAL_IDR,
             NalCodec::Hevc => t == HEVC_NAL_IDR_W_RADL || t == HEVC_NAL_IDR_N_LP,
             NalCodec::Vvc => t == VVC_NAL_IDR_W_RADL || t == VVC_NAL_IDR_N_LP,
+        },
+    }
+}
+
+/// Whether a single NAL unit is a VCL NAL unit (carries coded slice data) for
+/// `codec`: AVC types 1 to 5 and 19, HEVC types 0 to 31, VVC types 0 to 11.
+/// A slice too short to carry a NAL header is not.
+pub fn is_vcl_nal(codec: NalCodec, nal: &[u8]) -> bool {
+    match nal_unit_type(codec, nal) {
+        None => false,
+        Some(t) => match codec {
+            NalCodec::Avc => (AVC_NAL_SLICE..=AVC_NAL_IDR).contains(&t) || t == AVC_NAL_AUX_SLICE,
+            NalCodec::Hevc => t <= HEVC_LAST_VCL,
+            NalCodec::Vvc => t <= VVC_LAST_VCL,
         },
     }
 }

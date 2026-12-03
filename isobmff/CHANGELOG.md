@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `cenc::MultiKeySampleInfo` gains `index_width: KeyIndexWidth` (the width it was read with, written back, so an 8-bit-index `senc` rewrites byte for byte; a built entry takes `Wide`) and `width_guessed: bool` (the box's size matched neither width; left out of equality). `KeyIndexWidth` is `Default` (`Wide`).
+- `writer::SampleAux::multi_key` is `Option<Arc<MultiKeySampleInfo>>`.
+- `cenc::ItemEncryptionBox` keeps its FullBox flags (`flags()`), written back.
+- `edit_timeline::EditFinding::ShiftNotRepresentable`.
+- `movie_fragment::aux_info_type_of` reads `aux_info_type` exactly when flag bit 0 is set in every version (a version 1 `saio` or `saiz` without the flag carries none; it was read as present).
+- A `vvcC` record whose counts disagree (`ptl_present` against `ptl`, `sublayer_level_present` against `num_sublayers - 1`, `sublayer_level_idc` against the flags set) is `Error::InvalidValue` on serialise.
 - `cenc::TrackEncryptionBox` gains `wire: Option<Box<TencWire>>`, the reserved bytes, FullBox flags and bytes after the layout of a `tenc`, carried as read so a rewrite is byte-identical (a built box writes zeros and no tail); the fuzz target `isobmff_codec_config_bodies` asserts the exact rewrite (#4642).
 - `hint::RtpEntryChild::SchemeInformation` holds a `Box<ProtectionSchemeInfoBox>`, as `Mpeg2TsEntryChild` does, now that a `tenc` carries its wire bytes.
 - `DownMixInstructionsBox::parse` (no sample entry to supply `baseChannelCount`) refuses a box whose coefficients are out of stream, where it used to drop their bytes; use `parse_body_with_base_channel_count` (#4642).
@@ -32,7 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `dmix` `serialized_len` counted `targetChannelCount` coefficients per out-of-stream instruction, not the `targetChannelCount * baseChannelCount` it wrote, so the length disagreed with the bytes whenever the base had more than one channel (#4642).
+- An `stsd` entry that states more than the table holds (or runs to the end with `size == 0`) is carried into a rewrite with an explicit size equal to the bytes present and its `uuid` usertype kept; it was carried with `size == 0` (legal only for a last top-level box) and without the usertype. Verified by walking the carried entry with `BoxIter` (`tests/it/stsd_entry_overrun.rs`).
+- A multi-key `senc` whose size matches neither key index width is reported as `Degraded` damage (it was `Informational`), and its entries are marked `width_guessed`; a decryption refuses them.
+- `protect_media_segment` rejects a `traf` that already carries the multi-key `saiz`/`saio` pair (`aux_info_type` 0, parameter 1), as it does a CENC-typed pair.
+- The fragment writer writes `saiz` in its 16-bit (version 1) or 32-bit (version 2) form when a sample's auxiliary information exceeds 255 or 65535 bytes, as ISO/IEC 14496-12:2026 8.7.8.2 states it (held page); it refused the sample. Our reader and demuxer read the form back; GPAC 26.07 and Bento4 1.6 do not (they read the first width only).
+- `dmix` `serialized_len counted `targetChannelCount` coefficients per out-of-stream instruction, not the `targetChannelCount * baseChannelCount` it wrote, so the length disagreed with the bytes whenever the base had more than one channel (#4642).
 - `tlou`/`alou` keep the bytes after the layout's last entry, so a box longer than its layout is rewritten whole (#4642).
 - `TrackEncryptionBox` wrote a `default_constant_IV` beside a non-zero `default_Per_Sample_IV_Size` (a box GPAC reports as having extra bytes, and that does not parse back to what was written). A constant IV is now present exactly for a protected track with size 0; `serialize_into` refuses any other combination.
 

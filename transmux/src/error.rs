@@ -483,6 +483,17 @@ pub enum Error {
         track: TrackId,
     },
 
+    /// A multi-key sample's key index width was not settled by its `senc`'s size,
+    /// so its IVs were read by guess and the sample is not decrypted.
+    #[error(
+        "cenc: track {track}: a multi-key sample's key index width is unsettled, so it is not decrypted"
+    )]
+    #[non_exhaustive]
+    CencKeyIndexWidthUnsettled {
+        /// The track whose sample was refused.
+        track: TrackId,
+    },
+
     /// A sample of a cleartext track carries CENC auxiliary information.
     #[error("cenc: track {track}: a cleartext track's sample carries auxiliary information")]
     #[non_exhaustive]

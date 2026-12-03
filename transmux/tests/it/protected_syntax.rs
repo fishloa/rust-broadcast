@@ -19,7 +19,7 @@
 #![cfg(all(feature = "std", feature = "cenc"))]
 
 use broadcast_bitstream::annexb::NAL_LENGTH_SIZE;
-use broadcast_bitstream::nal::NalCodec;
+use broadcast_bitstream::nal::{NalCodec, is_vcl_nal};
 use broadcast_core::cenc::CencScheme;
 use test_harness::collect::{
     CollectMode, Collected as Media, CollectedSelectExt, media_from_mp4, media_from_ts,
@@ -163,8 +163,11 @@ fn ciphertext_slice_headers_yield_no_facts_and_the_container_flag_decides_the_ke
                     let readable = sample.readable_nals(NAL_LENGTH_SIZE).expect(&who);
                     assert!(readable.headers_known && !readable.complete, "{who}");
                     assert!(
-                        readable.nals.iter().all(|nal| nal.len() <= 2),
-                        "{who}: only the NAL header is readable"
+                        readable
+                            .nals
+                            .iter()
+                            .all(|nal| nal.len() <= 2 || !is_vcl_nal(codec, nal)),
+                        "{who}: of a VCL NAL unit only the header is readable; a non-VCL one is wholly clear"
                     );
                 }
             }

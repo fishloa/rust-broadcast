@@ -298,7 +298,7 @@ impl From<&isobmff::writer::SampleAux> for SampleProtection {
             iv: Bytes::copy_from_slice(&aux.initialization_vector),
             subsamples: aux.subsamples.clone(),
             key_group: aux.encryption_group.clone(),
-            keyed_entry: aux.multi_key.clone().map(Arc::new),
+            keyed_entry: aux.multi_key.clone(),
         }
     }
 }
@@ -309,7 +309,7 @@ impl From<&SampleProtection> for isobmff::writer::SampleAux {
             initialization_vector: protection.iv.to_vec(),
             subsamples: protection.subsamples.clone(),
             encryption_group: protection.key_group.clone(),
-            multi_key: protection.keyed_entry.as_deref().cloned(),
+            multi_key: protection.keyed_entry.clone(),
         }
     }
 }

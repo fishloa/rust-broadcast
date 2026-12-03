@@ -147,17 +147,8 @@ fn grow(bytes: &mut [u8], at: usize, by: u32) {
     bytes[at..at + 4].copy_from_slice(&size.to_be_bytes());
 }
 
-/// Amd 1 7.2.2 prints the key index before each IV as 8 bits and the
-/// conformance files carry 16: the reader takes the width whose entries add
-/// up to the box's size. A `senc` one byte longer than either width explains
-/// is read as 16-bit and reported, with every sample still delivered.
-#[test]
-fn a_multi_key_senc_that_fits_no_key_index_width_is_reported_and_still_read() {
-    let Some(input) = load(FILES[0]) else {
-        return;
-    };
-    let source = demux(&input);
-    let mut packaged = repackaged(&source);
+fn with_unsettled_senc(source: &Collected) -> Vec<u8> {
+    let mut packaged = repackaged(source);
     let moof = box_at(&packaged, b"moof", 0);
     let traf = box_at(&packaged, b"traf", moof);
     let senc = box_at(&packaged, b"senc", traf);
@@ -175,7 +166,20 @@ fn a_multi_key_senc_that_fits_no_key_index_width_is_reported_and_still_read() {
     for at in [moof, traf, senc] {
         grow(&mut packaged, at, 1);
     }
+    packaged
+}
 
+/// Amd 1 7.2.2 prints the key index before each IV as 8 bits and the
+/// conformance files carry 16: the reader takes the width whose entries add
+/// up to the box's size. A `senc` one byte longer than either width explains
+/// is read as 16-bit and reported, with every sample still delivered.
+#[test]
+fn a_multi_key_senc_that_fits_no_key_index_width_is_reported_and_still_read() {
+    let Some(input) = load(FILES[0]) else {
+        return;
+    };
+    let source = demux(&input);
+    let packaged = with_unsettled_senc(&source);
     let damaged = demux(&packaged);
     let unsettled: Vec<_> = damaged
         .damages
@@ -190,6 +194,96 @@ fn a_multi_key_senc_that_fits_no_key_index_width_is_reported_and_still_read() {
             a.protection.as_deref().unwrap().keyed_entry,
             b.protection.as_deref().unwrap().keyed_entry,
             "sample {index}"
+        );
+    }
+}
+
+#[test]
+fn a_multi_key_sample_with_an_unsettled_key_index_width_is_not_decrypted() {
+    let Some(input) = load(FILES[0]) else {
+        return;
+    };
+    let source = demux(&input);
+    let damaged = demux(&with_unsettled_senc(&source));
+    assert!(damaged.tracks[0].samples.iter().all(|s| {
+        s.protection
+            .as_deref()
+            .unwrap()
+            .keyed_entry
+            .as_deref()
+            .unwrap()
+            .width_guessed
+    }));
+    let mut stage =
+        CencDecryptStage::new(both_keys(), test_harness::isobmff_limits().max_need_bytes());
+    let refused = crate::cenc_support::run(&mut stage, &damaged);
+    assert!(
+        matches!(
+            refused,
+            Err(transmux::Error::CencKeyIndexWidthUnsettled { .. })
+        ),
+        "{:?}",
+        refused.map(|_| ())
+    );
+    assert!(source.tracks[0].samples.iter().all(|s| {
+        !s.protection
+            .as_deref()
+            .unwrap()
+            .keyed_entry
+            .as_deref()
+            .unwrap()
+            .width_guessed
+    }));
+}
+
+#[test]
+fn a_multi_key_senc_with_8_bit_key_indices_is_rewritten_byte_for_byte() {
+    use isobmff::cenc::KeyIndexWidth;
+    for file in FILES {
+        let Some(input) = load(file) else {
+            return;
+        };
+        let mut source = demux(&input);
+        for sample in &mut source.tracks[0].samples {
+            let protection = std::sync::Arc::make_mut(sample.protection.as_mut().unwrap());
+            let keyed = std::sync::Arc::make_mut(protection.keyed_entry.as_mut().unwrap());
+            keyed.index_width = KeyIndexWidth::Narrow;
+        }
+        let narrow = repackaged(&source);
+        let wide = repackaged(&demux(&input));
+        let has_ivs = source.tracks[0].samples.iter().any(|s| {
+            !s.protection
+                .as_deref()
+                .unwrap()
+                .keyed_entry
+                .as_deref()
+                .unwrap()
+                .ivs
+                .is_empty()
+        });
+        if has_ivs {
+            assert!(
+                narrow.len() < wide.len(),
+                "{file}: 8-bit indices are shorter"
+            );
+        }
+        let read = demux(&narrow);
+        assert!(read.damages.is_empty(), "{file}: {:?}", read.damages);
+        for sample in &read.tracks[0].samples {
+            let keyed = sample
+                .protection
+                .as_deref()
+                .unwrap()
+                .keyed_entry
+                .as_deref()
+                .unwrap();
+            if !keyed.ivs.is_empty() {
+                assert_eq!(keyed.index_width, KeyIndexWidth::Narrow, "{file}");
+            }
+        }
+        assert!(
+            repackaged(&read) == narrow,
+            "{file}: rewrite is byte-identical"
         );
     }
 }

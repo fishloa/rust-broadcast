@@ -1238,7 +1238,8 @@ pub enum Warning {
         offset: u64,
     },
     /// A `senc` with multi-key entries whose size matches neither key index
-    /// width (8 or 16 bits before each IV): the 16-bit form was read.
+    /// width (8 or 16 bits before each IV): the first width that reads was
+    /// used, and the samples read with it are marked so a decryption refuses them.
     KeyIndexWidthUnsettled {
         /// Absolute offset of the `moof`.
         offset: u64,
@@ -2202,7 +2203,7 @@ impl Reader {
                 crate::sample_table::SampleTableDefectKind::KeyIndexWidthUnsettled => (
                     broadcast_core::damage::DamageKind::MetadataUninterpreted,
                     WHAT_KEY_INDEX_WIDTH_UNSETTLED,
-                    broadcast_core::damage::Severity::Informational,
+                    broadcast_core::damage::Severity::Degraded,
                     0,
                 ),
                 crate::sample_table::SampleTableDefectKind::Unusable => (
@@ -4791,21 +4792,33 @@ fn range_in(moov: &[u8], inner: &[u8], base_offset: u64) -> Option<ByteRange> {
 }
 
 /// The bytes a `stsd` entry is carried as. An entry that states more than the
-/// table holds is the table's last: it is carried as running to the end
-/// (`size == 0`, ISO/IEC 14496-12:2026 §4.2), so the carried bytes are the box
-/// they describe and the writer can re-emit them.
+/// table holds (or runs to the end with `size == 0`) is carried with an
+/// explicit `size` equal to the bytes actually present and its `usertype`
+/// kept, so the carried bytes walk cleanly as one box: `size == 0` is legal
+/// only for a last top-level box (ISO/IEC 14496-12:2026 §4.2), never inside
+/// `stsd`. Nothing is dropped; the overrun is reported separately.
 fn carried_entry(item: &BoxItem<'_>) -> Vec<u8> {
-    let header_size = item.header.header_size();
-    let fits = item.header.size == 0
-        || usize::try_from(item.header.size).is_ok_and(|declared| declared <= item.bytes.len());
+    let fits = item.header.size != 0
+        && usize::try_from(item.header.size).is_ok_and(|declared| declared <= item.bytes.len());
     if fits {
         return item.bytes.to_vec();
     }
-    let mut body = Vec::with_capacity(item.bytes.len());
-    body.extend_from_slice(&[0u8; BOX_TYPE_OFFSET]);
-    body.extend_from_slice(&item.header.box_type.get());
-    body.extend_from_slice(item.bytes.get(header_size..).unwrap_or_default());
-    body
+    let tail = item
+        .bytes
+        .get(item.header.header_size()..)
+        .unwrap_or_default();
+    let usertype = item.header.usertype.as_ref().map_or(&[][..], |u| &u[..]);
+    let compact = BOX_HEADER_MIN_SIZE + usertype.len() + tail.len();
+    let total = crate::box_types::box_len(compact);
+    let mut out = alloc::vec![0u8; total];
+    let Ok(written) =
+        crate::box_types::write_box_header(&mut out, &item.header.box_type.get(), total)
+    else {
+        return item.bytes.to_vec();
+    };
+    out[written..written + usertype.len()].copy_from_slice(usertype);
+    out[written + usertype.len()..].copy_from_slice(tail);
+    out
 }
 
 fn raw_stsd_entries(

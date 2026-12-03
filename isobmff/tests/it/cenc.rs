@@ -520,6 +520,17 @@ fn ienc_version_one_carries_the_pattern() {
 }
 
 #[test]
+fn ienc_keeps_its_fullbox_flags_on_rewrite() {
+    let mut body = vec![0, 0, 1, 16];
+    body.extend_from_slice(&[7; 16]);
+    let mut bytes = ienc_bytes(0, &body);
+    bytes[9..12].copy_from_slice(&[0x12, 0x34, 0x56]);
+    let ienc = isobmff::cenc::ItemEncryptionBox::parse(&bytes).expect("ienc");
+    assert_eq!(ienc.flags(), 0x0012_3456);
+    assert_eq!(ienc.try_to_bytes().unwrap(), bytes);
+}
+
+#[test]
 fn ienc_refuses_a_key_count_the_box_cannot_hold() {
     let bytes = ienc_bytes(0, &[0, 0, 255]);
     assert!(isobmff::cenc::ItemEncryptionBox::parse(&bytes).is_err());

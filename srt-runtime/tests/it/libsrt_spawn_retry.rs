@@ -32,17 +32,31 @@ fn a_taken_port_is_retried_on_another_port_for_both_bind_paths() {
         let held_port = held.local_addr().expect("addr").port();
         let attempts = std::cell::RefCell::new(Vec::new());
         let (mut child, port) = spawn_libsrt_ready(ready, |port| {
-            attempts.borrow_mut().push(port);
-            args(if attempts.borrow().len() == 1 {
+            let used = if attempts.borrow().is_empty() {
                 held_port
             } else {
                 port
-            })
+            };
+            attempts.borrow_mut().push(used);
+            args(used)
         });
         let _ = child.kill();
         let _ = child.wait();
-        assert_eq!(attempts.borrow().len(), 2, "one taken port, one retry");
-        assert_ne!(port, held_port);
+        let attempts = attempts.borrow();
+        assert_eq!(
+            attempts[0], held_port,
+            "the first start is given the taken port"
+        );
+        assert!(attempts.len() >= 2, "a taken port is retried: {attempts:?}");
+        assert_eq!(
+            attempts.last(),
+            Some(&port),
+            "the start that succeeded is the last one: {attempts:?}"
+        );
+        assert!(
+            !attempts[1..].contains(&held_port),
+            "the retry moved to another port: {attempts:?}"
+        );
     }
 }
 

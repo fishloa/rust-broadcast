@@ -221,6 +221,8 @@ pub struct IoConfig {
     /// additionally stops draining it while the sender holds a full flow window of
     /// unacknowledged packets (see `Driver::send_window_open`).
     pub send_channel_capacity: usize,
+    /// The LiveCC bandwidth cap each connection paces its DATA packets to.
+    pub max_bw: MaxBwConfig,
 }
 
 impl IoConfig {
@@ -238,6 +240,7 @@ impl IoConfig {
         rx_channel_capacity: usize,
         unrouted_channel_capacity: usize,
         send_channel_capacity: usize,
+        max_bw: MaxBwConfig,
     ) -> Self {
         IoConfig {
             max_datagram: max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM),
@@ -250,6 +253,7 @@ impl IoConfig {
             rx_channel_capacity,
             unrouted_channel_capacity,
             send_channel_capacity,
+            max_bw,
         }
     }
 
@@ -482,6 +486,13 @@ pub struct SocketStats {
 // SrtSocket — a handle to an established SRT connection
 // ===========================================================================
 
+/// One payload on its way to the driver task, with the instant the application handed it over:
+/// its wire timestamp is that instant, however long it then waits in the queue.
+struct Outgoing {
+    payload: Bytes,
+    handed_over_at: Instant,
+}
+
 /// What [`SrtSocket::spawn`] needs to build one connection's engines and
 /// driver task.
 struct ConnParams {
@@ -501,6 +512,9 @@ struct ConnParams {
     our_initial_seq: u32,
     peer_initial_seq: u32,
     peer_socket_id: u32,
+    /// The instant the handshake began: the origin of every timestamp this connection puts on the
+    /// wire, handshake or data, and of `T_NOW` below.
+    epoch: Instant,
     /// `TsbpdTimeBase` (§4.5.1.1, rule 12): `T_NOW - HSREQ_TIMESTAMP`, with `T_NOW` measured from
     /// `epoch` — so the negation of the peer's handshake timestamp when `epoch` is the instant
     /// that handshake packet arrived.
@@ -514,6 +528,7 @@ struct ConnParams {
     cadence: LinkCadence,
     arq: crate::arq::ArqBounds,
     send_channel_capacity: usize,
+    max_bw: MaxBwConfig,
     handshake: Duration,
     key_refresh_seed: Vec<u8>,
 }
@@ -530,7 +545,7 @@ struct ConnParams {
 pub struct SrtSocket {
     peer_addr: std::net::SocketAddr,
     /// Application payloads flowing to the driver task for transmission.
-    to_driver: mpsc::Sender<Bytes>,
+    to_driver: mpsc::Sender<Outgoing>,
     /// TSBPD/ARQ-delivered payloads and damage reports flowing back from the
     /// driver task, in delivery order.
     from_driver: mpsc::Receiver<Delivered>,
@@ -569,8 +584,19 @@ impl SrtSocket {
         remote_addr: A,
         config: SrtSocketConfig,
     ) -> Result<Self> {
-        let local = std::net::SocketAddr::from(([0, 0, 0, 0], 0));
-        Self::connect_from(local, remote_addr, config).await
+        let peer = bounded(
+            config.io.timeouts.connect,
+            "resolve",
+            resolve_one(remote_addr, None),
+        )
+        .await?;
+        let unspecified = if peer.is_ipv4() {
+            std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)
+        } else {
+            std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED)
+        };
+        let local = std::net::SocketAddr::new(unspecified, 0);
+        Self::connect_from(local, peer, config).await
     }
 
     /// Connect from a specific local address.
@@ -609,7 +635,13 @@ impl SrtSocket {
             ..
         } = config;
         let max_datagram = io.max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM);
-        let peer = bounded(io.timeouts.connect, "resolve", resolve_one(remote_addr)).await?;
+        let local_addr = socket.local_addr().map_err(|e| io_err("local_addr", e))?;
+        let peer = bounded(
+            io.timeouts.connect,
+            "resolve",
+            resolve_one(remote_addr, Some(local_addr)),
+        )
+        .await?;
         let socket = Arc::new(socket);
 
         // Both this Caller's own Socket ID and its ISN must be freshly
@@ -787,6 +819,7 @@ impl SrtSocket {
             our_initial_seq,
             peer_initial_seq: peer_hs.initial_seq_number,
             peer_socket_id: params.peer_socket_id,
+            epoch,
             tsbpd_time_base: tsbpd_time_base_at(epoch, Instant::now(), peer_hs.timestamp_us),
             negotiated: params.clone(),
             damage_policy,
@@ -794,6 +827,7 @@ impl SrtSocket {
             cadence: io.cadence,
             arq: io.arq,
             send_channel_capacity: io.send_channel_capacity,
+            max_bw: io.max_bw,
             handshake: io.timeouts.handshake,
             key_refresh_seed: random_seed()?,
         }))
@@ -841,7 +875,13 @@ impl SrtSocket {
             ..
         } = config;
         let max_datagram = io.max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM);
-        let peer = bounded(io.timeouts.connect, "resolve", resolve_one(remote_addr)).await?;
+        let local_addr = socket.local_addr().map_err(|e| io_err("local_addr", e))?;
+        let peer = bounded(
+            io.timeouts.connect,
+            "resolve",
+            resolve_one(remote_addr, Some(local_addr)),
+        )
+        .await?;
         let socket = Arc::new(socket);
 
         // Fresh per-connection Socket ID, ISN and cookie (a zero cookie is
@@ -974,14 +1014,14 @@ impl SrtSocket {
     /// Build the engine state, spawn its background driver task, and return
     /// the [`SrtSocket`] handle wired to it.
     fn spawn(p: ConnParams) -> Self {
-        let (to_driver, app_out) = mpsc::channel::<Bytes>(p.send_channel_capacity);
+        let (to_driver, app_out) = mpsc::channel::<Outgoing>(p.send_channel_capacity);
         let (deliver, from_driver) = mpsc::channel::<Delivered>(DELIVER_CHANNEL_CAPACITY);
 
         let udp = Arc::clone(&p.udp);
         let (peer_addr, peer_socket_id) = (p.peer_addr, p.peer_socket_id);
         let stats = Arc::clone(&p.stats);
         let life = p.life.clone();
-        let epoch = Instant::now();
+        let epoch = p.epoch;
         let driver = Driver::new(epoch, p, deliver);
         let handle = tokio::spawn(driver.run(app_out));
 
@@ -1014,7 +1054,12 @@ impl SrtSocket {
     /// Like [`send`](Self::send) but takes ownership of an already-built
     /// [`Bytes`], so the hand-off to the driver task does not copy it.
     pub async fn send_bytes(&mut self, payload: Bytes) -> Result<()> {
-        self.to_driver.send(payload).await.map_err(|_| Error::Io {
+        let handed_over_at = Instant::now();
+        let outgoing = Outgoing {
+            payload,
+            handed_over_at,
+        };
+        self.to_driver.send(outgoing).await.map_err(|_| Error::Io {
             kind: std::io::ErrorKind::BrokenPipe,
             context: "send",
         })
@@ -1194,11 +1239,8 @@ impl Driver {
         let link_epoch = LinkInstant::ZERO;
         #[cfg(not(test))]
         let link_epoch = now_epoch();
-        let setup = LinkSetup::new(
-            p.negotiated.clone(),
-            p.peer_initial_seq,
-            peer_handshake_us(p.tsbpd_time_base),
-        );
+        let setup = LinkSetup::new(p.negotiated.clone(), p.peer_initial_seq, 0)
+            .with_time_base_us(p.tsbpd_time_base);
         let settled_handshake = HandshakeConfig::new(
             p.negotiated.latency,
             p.negotiated.mtu,
@@ -1219,9 +1261,16 @@ impl Driver {
             p.key_refresh_seed,
         )
         .with_damage_policy(p.damage_policy.clone())
-        .with_max_bw(MaxBwConfig::default())
+        .with_max_bw(p.max_bw)
         .with_km_refresh_thresholds(p.crypto_thresholds);
-        let link = Link::new(link_epoch, &setup, &params);
+        let mut link = Link::new(link_epoch, &setup, &params);
+        let concluded_at = Instant::now();
+        link.start_idle_clock(LinkInstant::from_micros(
+            link_epoch.as_micros().saturating_add(
+                u64::try_from(concluded_at.saturating_duration_since(epoch).as_micros())
+                    .unwrap_or(u64::MAX),
+            ),
+        ));
         Driver {
             udp: p.udp,
             peer_addr: p.peer_addr,
@@ -1231,7 +1280,7 @@ impl Driver {
             _route_cleanup: p.route_cleanup,
             _forwarder_guard: p.forwarder_guard,
             link,
-            last_rx_at: epoch,
+            last_rx_at: concluded_at,
             epoch,
             deliver,
             stopped: false,
@@ -1273,7 +1322,7 @@ impl Driver {
     /// The select loop: socket RX, application-send, and a periodic engine
     /// tick — the tick arm is what keeps retransmit/ACK/NAK progressing when
     /// neither peer is actively sending application data.
-    async fn run(mut self, mut app_out: mpsc::Receiver<Bytes>) {
+    async fn run(mut self, mut app_out: mpsc::Receiver<Outgoing>) {
         let mut app_open = true;
 
         // Set when the application handle is gone (its `to_driver` sender was
@@ -1301,9 +1350,9 @@ impl Driver {
                 // Application handed us a payload to send.
                 maybe = app_out.recv(), if accept_app_data => {
                     match maybe {
-                        Some(payload) => {
-                            let handed_over_at = self.link_now(Instant::now());
-                            self.link.send(&payload, handed_over_at);
+                        Some(outgoing) => {
+                            let handed_over_at = self.link_now(outgoing.handed_over_at);
+                            self.link.send(&outgoing.payload, handed_over_at);
                         }
                         None => {
                             // Handle dropped its sender — no more app data
@@ -1445,12 +1494,6 @@ fn now_epoch() -> LinkInstant {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default(),
     )
-}
-
-/// The TSBPD time base `Driver::new` is handed (`-peer handshake timestamp`, µs) read back as the
-/// peer's handshake timestamp.
-fn peer_handshake_us(time_base: i64) -> u32 {
-    u32::try_from(time_base.unsigned_abs()).unwrap_or(0)
 }
 
 /// Spawn the forwarder task for a connection with its own **dedicated,
@@ -2311,6 +2354,7 @@ impl ListenerCore {
             our_initial_seq,
             peer_initial_seq,
             peer_socket_id,
+            epoch,
             tsbpd_time_base,
             negotiated: negotiated.clone(),
             damage_policy: self.damage_policy.clone(),
@@ -2318,6 +2362,7 @@ impl ListenerCore {
             cadence: self.io.cadence,
             arq: self.io.arq,
             send_channel_capacity: self.io.send_channel_capacity,
+            max_bw: self.io.max_bw,
             handshake: self.io.timeouts.handshake,
             key_refresh_seed: random_seed().ok()?,
         });
@@ -2639,14 +2684,21 @@ fn bind_first(addrs: &[std::net::SocketAddr], udp: &UdpOptions) -> Result<UdpSoc
     Err(last)
 }
 
-async fn resolve_one<A: tokio::net::ToSocketAddrs>(addr: A) -> Result<std::net::SocketAddr> {
+/// The first address `addr` resolves to that the socket bound to `local` can reach (the same
+/// family), or the first of all when no socket is named.
+async fn resolve_one<A: tokio::net::ToSocketAddrs>(
+    addr: A,
+    local: Option<std::net::SocketAddr>,
+) -> Result<std::net::SocketAddr> {
     let mut addrs = tokio::net::lookup_host(addr)
         .await
         .map_err(|e| io_err("resolve", e))?;
-    addrs.next().ok_or(Error::Io {
-        kind: std::io::ErrorKind::AddrNotAvailable,
-        context: "resolve: no addresses",
-    })
+    addrs
+        .find(|candidate| local.is_none_or(|local| local.is_ipv4() == candidate.is_ipv4()))
+        .ok_or(Error::Io {
+            kind: std::io::ErrorKind::AddrNotAvailable,
+            context: "resolve: no address the local socket can reach",
+        })
 }
 
 /// The fields of the peer's final handshake packet the adapter seeds its
@@ -3222,7 +3274,10 @@ mod adapter_tests {
             tokio::task::yield_now().await;
         }
         app_tx
-            .send(Bytes::from_static(b"payload"))
+            .send(Outgoing {
+                payload: Bytes::from_static(b"payload"),
+                handed_over_at: Instant::now(),
+            })
             .await
             .expect("hand over");
         let mut buf = [0u8; 2048];
@@ -3240,6 +3295,80 @@ mod adapter_tests {
             stamp >= HANDED_OVER_AFTER,
             "the payload handed over {HANDED_OVER_AFTER:?} into the connection is stamped {stamp:?}"
         );
+    }
+
+    /// Payloads queued while the driver cannot take them keep the spacing they were handed over
+    /// with: a queue wait is not part of the timestamp, so the receiver's latency stays constant.
+    #[tokio::test(start_paused = true)]
+    async fn queued_payloads_keep_their_hand_over_spacing() {
+        const SPACING: Duration = Duration::from_millis(10);
+        const QUEUE_WAIT: Duration = Duration::from_millis(500);
+        const PAYLOADS: u32 = 3;
+        let (mut driver, _rx, _tx) = test_driver_with_ingress(8192).await;
+        let peer = UdpSocket::bind("127.0.0.1:0").await.expect("peer bind");
+        driver.peer_addr = peer.local_addr().expect("peer addr");
+        let (app_tx, app_rx) = mpsc::channel(8);
+        let first = Instant::now();
+        for index in 0..PAYLOADS {
+            app_tx
+                .try_send(Outgoing {
+                    payload: Bytes::from_static(b"payload"),
+                    handed_over_at: first + SPACING * index,
+                })
+                .expect("queue");
+        }
+        tokio::time::advance(QUEUE_WAIT).await;
+        let handle = tokio::spawn(driver.run(app_rx));
+        let mut stamps = Vec::new();
+        let mut buf = [0u8; 2048];
+        while stamps.len() < PAYLOADS as usize {
+            peer.readable().await.expect("readable");
+            let Ok((n, _)) = peer.try_recv_from(&mut buf) else {
+                continue;
+            };
+            if let Ok(SrtPacket::Data(data)) = SrtPacket::parse(&buf[..n]) {
+                stamps.push(Duration::from_micros(u64::from(data.timestamp.value())));
+            }
+        }
+        handle.abort();
+        assert_eq!(
+            stamps,
+            (0..PAYLOADS)
+                .map(|index| SPACING * index)
+                .collect::<Vec<_>>(),
+            "stamps follow the hand-over instants, not the {QUEUE_WAIT:?} the queue held them"
+        );
+    }
+
+    /// A name that resolves to an address the local socket cannot reach first is not the one used.
+    #[tokio::test]
+    async fn a_resolved_address_of_another_family_is_skipped() {
+        let mut listener = SrtListener::bind(
+            "127.0.0.1:0",
+            SrtSocketConfig::new(
+                HandshakeConfig::default(),
+                crate::test_support::io_config(),
+                UdpOptions::new(),
+            ),
+        )
+        .await
+        .expect("bind");
+        let listener_addr = listener.local_addr().expect("local addr");
+        let unreachable: std::net::SocketAddr = "[::1]:9".parse().expect("address");
+        let candidates = [unreachable, listener_addr];
+        let accept = tokio::spawn(async move { listener.accept().await.map(|s| (listener, s)) });
+        let _caller = SrtSocket::connect_from(
+            "0.0.0.0:0".parse().expect("address"),
+            &candidates[..],
+            SrtSocketConfig::new(
+                HandshakeConfig::default(),
+                crate::test_support::io_config(),
+                UdpOptions::new(),
+            ),
+        )
+        .await
+        .expect("connect to the IPv4 address");
+        accept.await.expect("join").expect("accept");
     }
 
     /// A [`ListenerCore`] over a throwaway socket, never spawned: tests drive
@@ -4612,6 +4741,130 @@ mod adapter_tests {
         );
     }
 
+    /// The data timestamps and the TSBPD time base the peer derives from the handshake count
+    /// from one origin, the instant the handshake began. A connection whose data timestamps
+    /// restarted from zero once the handshake was over, or whose time base lost its sign, was
+    /// released early by the length of the handshake or twice it (390 ms against a 2000 ms latency
+    /// in one loaded run).
+    #[tokio::test(start_paused = true)]
+    async fn a_payload_waits_the_latency_after_a_slow_handshake() {
+        const LATENCY: Duration = Duration::from_millis(200);
+        const HANDSHAKE_DELAY: Duration = Duration::from_millis(500);
+        const DELIVERY_BOUND: Duration = Duration::from_secs(10);
+        let config = || {
+            SrtSocketConfig::new(
+                HandshakeConfig::default().with_latency(LATENCY),
+                crate::test_support::io_config(),
+                UdpOptions::new(),
+            )
+        };
+        let reserved = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve a port");
+        let listener_addr = reserved.local_addr().expect("local addr");
+        let connect =
+            tokio::spawn(async move { SrtSocket::connect(listener_addr, config()).await });
+        tokio::time::sleep(HANDSHAKE_DELAY).await;
+        drop(reserved);
+        let mut listener = SrtListener::bind(listener_addr, config())
+            .await
+            .expect("bind");
+        let mut accepted = listener.accept().await.expect("accept");
+        let mut caller = connect.await.expect("join connect").expect("connect");
+
+        let sent_at = Instant::now();
+        caller.send(b"payload").await.expect("send");
+        let got = tokio::time::timeout(DELIVERY_BOUND, accepted.recv())
+            .await
+            .expect("never delivered")
+            .expect("recv")
+            .expect("delivered");
+        assert_eq!(got.as_ref(), b"payload");
+        assert!(
+            sent_at.elapsed() >= LATENCY,
+            "the listener role delivered {:?} after it was sent, under a latency of {LATENCY:?}",
+            sent_at.elapsed()
+        );
+
+        let sent_at = Instant::now();
+        accepted.send(b"payload").await.expect("send");
+        let got = tokio::time::timeout(DELIVERY_BOUND, caller.recv())
+            .await
+            .expect("never delivered")
+            .expect("recv")
+            .expect("delivered");
+        assert_eq!(got.as_ref(), b"payload");
+        assert!(
+            sent_at.elapsed() >= LATENCY,
+            "the caller role delivered {:?} after it was sent, under a latency of {LATENCY:?}",
+            sent_at.elapsed()
+        );
+    }
+
+    const SLOW_HANDSHAKE: Duration = Duration::from_millis(500);
+    const SHORT_IDLE: Duration = Duration::from_millis(300);
+
+    fn short_idle_config() -> SrtSocketConfig {
+        SrtSocketConfig::new(
+            HandshakeConfig::default(),
+            crate::test_support::io_config()
+                .with_timeouts(crate::test_support::SRT_TIMEOUTS.with_read_idle(SHORT_IDLE)),
+            UdpOptions::new(),
+        )
+    }
+
+    /// A connection made after a handshake longer than the idle bound is still up when it is made:
+    /// the silence clock starts at the conclusion, not at the handshake's start.
+    async fn assert_alive_after_slow_handshake(socket: &mut SrtSocket, role: &str) {
+        let concluded = Instant::now();
+        let ended = tokio::time::timeout(SHORT_IDLE / 2, socket.recv()).await;
+        assert!(
+            ended.is_err(),
+            "the {role} ended {:?} after its handshake concluded: {ended:?}",
+            concluded.elapsed()
+        );
+    }
+
+    /// A handshake longer than `read_idle` must not end the connection the moment it is made.
+    #[tokio::test(start_paused = true)]
+    async fn a_handshake_longer_than_read_idle_does_not_end_the_connection() {
+        let reserved = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve a port");
+        let listener_addr = reserved.local_addr().expect("local addr");
+        let connect =
+            tokio::spawn(
+                async move { SrtSocket::connect(listener_addr, short_idle_config()).await },
+            );
+        tokio::time::sleep(SLOW_HANDSHAKE).await;
+        drop(reserved);
+        let mut listener = SrtListener::bind(listener_addr, short_idle_config())
+            .await
+            .expect("bind");
+        let mut accepted = listener.accept().await.expect("accept");
+        let mut caller = connect.await.expect("join connect").expect("connect");
+        assert_alive_after_slow_handshake(&mut caller, "caller").await;
+        assert_alive_after_slow_handshake(&mut accepted, "listener role").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rendezvous_longer_than_read_idle_does_not_end_the_connection() {
+        let first = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve a port");
+        let second = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve a port");
+        let (first_addr, second_addr) = (
+            first.local_addr().expect("addr"),
+            second.local_addr().expect("addr"),
+        );
+        drop(first);
+        let early = tokio::spawn(async move {
+            SrtSocket::rendezvous(first_addr, second_addr, short_idle_config()).await
+        });
+        tokio::time::sleep(SLOW_HANDSHAKE).await;
+        drop(second);
+        let mut late = SrtSocket::rendezvous(second_addr, first_addr, short_idle_config())
+            .await
+            .expect("rendezvous");
+        let mut early = early.await.expect("join").expect("rendezvous");
+        assert_alive_after_slow_handshake(&mut early, "early rendezvous side").await;
+        assert_alive_after_slow_handshake(&mut late, "late rendezvous side").await;
+    }
+
     // -----------------------------------------------------------------------
     // r08-SRT-W6 — liveness: keep-alive, idle timeout, bounded send buffer
     // -----------------------------------------------------------------------
@@ -4793,10 +5046,14 @@ mod adapter_tests {
         const QUEUED: usize = 24;
         let (mut driver, _rx, _datagrams) = test_driver_with_ingress(WINDOW).await;
         driver.peer_addr = "127.0.0.1:1".parse().unwrap();
-        let (app_tx, app_rx) = mpsc::channel::<Bytes>(crate::test_support::SEND_CHANNEL_CAPACITY);
+        let (app_tx, app_rx) =
+            mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY);
         for _ in 0..QUEUED {
             app_tx
-                .try_send(Bytes::from(alloc::vec![0u8; 100]))
+                .try_send(Outgoing {
+                    payload: Bytes::from(alloc::vec![0u8; 100]),
+                    handed_over_at: Instant::now(),
+                })
                 .expect("queue payload");
         }
         let handle = tokio::spawn(driver.run(app_rx));
@@ -5087,7 +5344,8 @@ mod adapter_tests {
         let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let (mut driver, _rx, _datagrams) = test_driver_with_ingress(8192).await;
         driver.peer_addr = peer.local_addr().unwrap();
-        let (app_tx, app_rx) = mpsc::channel::<Bytes>(crate::test_support::SEND_CHANNEL_CAPACITY);
+        let (app_tx, app_rx) =
+            mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY);
         let handle = tokio::spawn(driver.run(app_rx));
         drop(app_tx);
         tokio::time::timeout(Duration::from_secs(5), handle)

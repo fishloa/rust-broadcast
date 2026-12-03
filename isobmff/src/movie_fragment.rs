@@ -1435,8 +1435,9 @@ pub const CENC_AUX_INFO_TYPES: [[u8; BOX_TYPE_SIZE]; CENC_AUX_INFO_TYPE_COUNT] =
 /// The `aux_info_type` of a `saiz`/`saio` box's opaque payload (the bytes
 /// after its 8-byte header), or `None` when absent.
 ///
-/// Both are FullBoxes: a version-0 box carries the field only when flag bit 0
-/// is set (§8.7.8.2, §8.7.9.2); version 1 always carries it.
+/// Both are FullBoxes, and in every version the field is present exactly when
+/// flag bit 0 is set (`private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md`
+/// §8.7.8.2, §8.7.9.2).
 pub fn aux_info_type_of(
     payload: &[u8],
     box_type: &[u8; BOX_TYPE_SIZE],
@@ -1445,16 +1446,24 @@ pub fn aux_info_type_of(
     if payload.len() < BOX_TYPE_SIZE {
         return None;
     }
-    let version = payload[0];
     let version_and_flags = Reader::at(payload, 0).u32("aux_info_type").ok()?;
     let flags = version_and_flags & FULLBOX_FLAGS_MASK;
-    if version == 0 && flags & AUX_INFO_TYPE_PRESENT_FLAG == 0 {
+    if flags & AUX_INFO_TYPE_PRESENT_FLAG == 0 {
         return None;
     }
     let ty = payload.get(BOX_TYPE_SIZE..BOX_HEADER_MIN_SIZE)?;
     let mut aux_info_type = [0u8; BOX_TYPE_SIZE];
     aux_info_type.copy_from_slice(ty);
     Some(aux_info_type)
+}
+
+/// The `aux_info_type_parameter` of a `saiz`/`saio` box's opaque payload, which
+/// follows `aux_info_type` and is present exactly when it is.
+pub fn aux_info_type_parameter_of(payload: &[u8], box_type: &[u8; BOX_TYPE_SIZE]) -> Option<u32> {
+    aux_info_type_of(payload, box_type)?;
+    Reader::at(payload, BOX_HEADER_MIN_SIZE)
+        .u32("aux_info_type_parameter")
+        .ok()
 }
 
 /// Fill what a `tfhd` leaves out from the track's `trex` (ISO/IEC
@@ -2588,8 +2597,8 @@ mod tests {
     }
 
     /// `aux_info_type_of` reads a `saiz`/`saio`'s optional `aux_info_type`:
-    /// version 1 always carries it, a version-0 box only when flag bit 0 is
-    /// set (§8.7.8.2, §8.7.9.2), and a payload too short to hold either is
+    /// a box carries it only when flag bit 0 is
+    /// set, in any version (§8.7.8.2, §8.7.9.2), and a payload too short to hold either is
     /// absent rather than an index past the end.
     #[test]
     fn aux_info_type_of_gates_on_version_and_flag_bit_zero() {
@@ -2618,13 +2627,18 @@ mod tests {
         );
         assert_eq!(
             aux_info_type_of(&[1, 0, 0, 0, b'c', b'b', b'c', b's'], b"saio"),
-            Some(*b"cbcs"),
-            "version 1 always carries it"
+            None,
+            "version 1 without flag bit 0 carries no type either"
         );
         assert_eq!(
-            aux_info_type_of(&[1, 0, 0, 0], b"saio"),
+            aux_info_type_of(&[1, 0, 0, 1, b'c', b'b', b'c', b's'], b"saio"),
+            Some(*b"cbcs"),
+            "version 1 with flag bit 0 carries it"
+        );
+        assert_eq!(
+            aux_info_type_of(&[1, 0, 0, 1], b"saio"),
             None,
-            "version 1 with no type bytes is absent"
+            "flag bit 0 with no type bytes is absent"
         );
     }
 }
