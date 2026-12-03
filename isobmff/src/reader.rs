@@ -1239,6 +1239,19 @@ pub enum Warning {
         /// Absolute offset of the `moof`.
         offset: u64,
     },
+    /// A `traf`'s `tfdt` stated a decode time before the end of the track's
+    /// previous fragment; the fragment starts at that end instead, so no sample
+    /// goes backwards.
+    DecodeTimeRegressed {
+        /// The track.
+        track_id: TrackId,
+        /// The `base_media_decode_time` the `tfdt` stated.
+        stated: u64,
+        /// The decode time the fragment started at.
+        expected: u64,
+        /// Absolute offset of the `moof`.
+        offset: u64,
+    },
     /// A `senc` with multi-key entries whose size matches neither key index
     /// width (8 or 16 bits before each IV): the first width that reads was
     /// used, and the samples read with it are marked so a decryption refuses them.
@@ -1347,6 +1360,7 @@ impl Warning {
             Self::CarryBudgetExceeded { .. } => "carry-budget-exceeded",
             Self::UnrepresentableBox { .. } => "unrepresentable-box",
             Self::UndeclaredTrack { .. } => "undeclared-track",
+            Self::DecodeTimeRegressed { .. } => "decode-time-regressed",
             Self::KeyIndexWidthUnsettled { .. } => "key-index-width-unsettled",
         }
     }
@@ -1375,6 +1389,7 @@ impl Warning {
             | Self::CarryBudgetExceeded { offset, .. }
             | Self::UnrepresentableBox { offset, .. }
             | Self::UndeclaredTrack { offset, .. }
+            | Self::DecodeTimeRegressed { offset, .. }
             | Self::KeyIndexWidthUnsettled { offset } => *offset,
         }
     }
@@ -1600,6 +1615,9 @@ struct ResolvedFragment {
     /// Per track: the `moov` track index, the decode time after the fragment
     /// and the sample count after it.
     cursors: Vec<(usize, u64, u32)>,
+    /// A `tfdt` that states a time before the track's running time: the
+    /// track, the stated time and the running time it was moved to.
+    regressions: Vec<(TrackId, u64, u64)>,
 }
 
 /// What the walk does with a fragment whose runs do not all resolve inside the
@@ -1715,6 +1733,9 @@ pub struct Reader {
     crypto: Vec<Option<TrackCrypto>>,
     progressive_iv_sizes: Vec<Option<u8>>,
     decode_times: Vec<u64>,
+    /// Per track: whether a fragment has played since the walk was last
+    /// repositioned, so its running decode time means something.
+    played: Vec<bool>,
     sample_counts: Vec<u32>,
     fragments: VecDeque<FragmentState>,
     top_level: Vec<TopLevelBox>,
@@ -1780,6 +1801,7 @@ impl Reader {
             crypto: Vec::new(),
             progressive_iv_sizes: Vec::new(),
             decode_times: Vec::new(),
+            played: Vec::new(),
             sample_counts: Vec::new(),
             fragments: VecDeque::new(),
             top_level: Vec::new(),
@@ -2604,6 +2626,7 @@ impl Reader {
         // Progressive samples of a hybrid file are not re-read; the seek
         // positions the fragment walk.
         self.cursors.clear();
+        self.played.iter_mut().for_each(|played| *played = false);
         self.seek = None;
         self.done = false;
         Ok(())
@@ -4119,6 +4142,7 @@ impl Reader {
         self.cursors = cursors;
         self.crypto = crypto;
         self.progressive_iv_sizes = progressive_iv_sizes;
+        self.played = alloc::vec![false; decode_times.len()];
         self.decode_times = decode_times;
         self.sample_counts = sample_counts;
         self.emitted_tracks = false;
@@ -4255,9 +4279,20 @@ impl Reader {
                 offset: state.offset,
             });
         }
+        for (track_id, stated, expected) in resolved.regressions {
+            self.warn(Warning::DecodeTimeRegressed {
+                track_id,
+                stated,
+                expected,
+                offset: state.offset,
+            });
+        }
         for (index, decode_time, count) in resolved.cursors {
             self.decode_times[index] = decode_time;
             self.sample_counts[index] = count;
+            if let Some(played) = self.played.get_mut(index) {
+                *played = true;
+            }
         }
         self.last_fragment = None;
         self.ready = Some(ReadyFragment {
@@ -4343,6 +4378,7 @@ impl Reader {
         let mut key_index_width_unsettled = false;
         let mut present: Vec<TrackId> = Vec::new();
         let mut cursors: Vec<(usize, u64, u32)> = Vec::new();
+        let mut regressions: Vec<(TrackId, u64, u64)> = Vec::new();
         for traf in &moof.traf {
             let track_id = traf.tfhd.track_id;
             let Some(index) = self
@@ -4353,17 +4389,24 @@ impl Reader {
                 continue;
             };
             present.push(track_id);
+            let running = cursors
+                .iter()
+                .find(|slot| slot.0 == index)
+                .map_or(self.decode_times[index], |slot| slot.1);
             let stated = match &traf.tfdt {
                 Some(tfdt) => tfdt.base_media_decode_time(),
-                None => cursors
-                    .iter()
-                    .find(|slot| slot.0 == index)
-                    .map_or(self.decode_times[index], |slot| slot.1),
+                None => running,
             };
-            // A fragment whose timeline starts before what already played
-            // (a damaged duration upstream, a wrong `tfdt`) is moved forward
-            // instead of handing out a sample that goes backwards.
-            let base = stated;
+            // A fragment whose `tfdt` starts before what the track already
+            // played would hand out samples that go backwards: it starts at
+            // the running time instead, and says so.
+            let ordered = self.played.get(index).copied().unwrap_or(false);
+            let base = if ordered && stated < running {
+                regressions.push((track_id, stated, running));
+                running
+            } else {
+                stated
+            };
             let description_index = traf
                 .tfhd
                 .sample_description_index
@@ -4478,6 +4521,7 @@ impl Reader {
             samples: rows.into_iter().map(|(_, sample)| sample).collect(),
             truncated,
             key_index_width_unsettled,
+            regressions,
             cursors,
         })
     }

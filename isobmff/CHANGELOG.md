@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `reader::Warning::DecodeTimeRegressed` (a `Damage` of kind `TimelineRepaired`, fourcc `tfdt`).
 - `edit_timeline::TrackEdits` gains `duration` (the track's `mdhd` duration, `0` when unknown): a shift that leaves no room for the track's times (or an empty edit longer than the 64-bit timeline) resolves to no shift for the whole track with `EditFinding::ShiftNotRepresentable`, where it was applied to the first sample and dropped for the rest (#4704).
 - `frag_offsets::sample_ranges_in_run_located` takes a `&dyn Fn(&TrackFragmentBox) -> DataOrigin` in place of its `external: bool`; `DataOrigin::{ThisFile, External, Identified(Option<u64>)}` is new, and `MdatRange` gains `with_identifier`/`identifier` (#4704).
 - `cenc::MultiKeySampleInfo` gains `index_width: KeyIndexWidth` (the width it was read with, written back, so an 8-bit-index `senc` rewrites byte for byte; a built entry takes `Wide`) and `width_guessed: bool` (the box's size matched neither width; left out of equality). `KeyIndexWidth` is `Default` (`Wide`).
@@ -40,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A fragment whose `tfdt` states a decode time before the end of the track's previous fragment starts at that end and is reported (`Warning::DecodeTimeRegressed`), where it handed out samples that go backwards with no report and a comment claiming otherwise. The first fragment after a seek states its own time (#4704).
 - A progressive track whose `stsc` names a sample description that is not in the `stsd` (index 0, or past the entries) is reported in best-effort mode (`description-index-repaired`) and keeps its samples read as the one description when the track has one; with several it is dropped with the report. `Mode::Strict` refuses it, past the entries as well as at 0 (#4704).
 - A progressive track whose samples are never reached (the `imda` its sample entry addresses is not in the file) is reported as dropped samples when the walk ends, and is an error in strict mode, where it ended with no report (#4704).
 - A fragmented seek through `sidx` lands on the fragment holding the time: the time is converted from the track's timescale into each index's own before it is compared (it was compared as it stood, so a `sidx` at 1000 Hz over a 90 kHz track sought 90 times too far); a file with an index in front of every fragment is walked index by index (the first index used to answer every seek with fragment 1), jumping over each indexed span; a nested index (`reference_type` 1) is followed to the index that names the `moof`; a time before the first reference takes the first fragment, one past the last takes the last. `Limits::max_remembered_indexes` of 0 still seeks through no `sidx` (#4704).

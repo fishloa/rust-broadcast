@@ -13,7 +13,7 @@
 use alloc::vec::Vec;
 
 use broadcast_core::damage::{Damage, DamageKind, Severity};
-use broadcast_core::timescale::{Rounding, Timescale, rescale, rescale_i64};
+use broadcast_core::timescale::{Rounding, Timescale, rescale};
 
 use crate::timing::EditListEntry;
 
