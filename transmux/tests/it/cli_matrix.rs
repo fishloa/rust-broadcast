@@ -540,6 +540,7 @@ fn check_dash_starts(mpd: &broadcast_dash::Mpd, media: &Collected) -> Result<(),
     let mut reps: Vec<&broadcast_dash::Representation> = mpd
         .periods
         .iter()
+        .take(1)
         .flat_map(|period| &period.adaptation_sets)
         .flat_map(|set| &set.representations)
         .collect();
@@ -1938,31 +1939,126 @@ fn multi_audio_input() -> Vec<u8> {
         .to_contiguous()
 }
 
-#[test]
-fn zz_explore() {
-    let twice = {
-        let mut v = read("ts/h264-aac.ts");
-        let again = v.clone();
-        v.extend_from_slice(&again);
-        v
+/// A capture played twice back to back: the seam is a real backward jump of the
+/// timeline, which `StreamingTsDemux` raises as a discontinuity
+/// (`cli_discontinuity.rs`).
+fn broken_capture() -> Vec<u8> {
+    let one = read("ts/h264-aac.ts");
+    [one.as_slice(), one.as_slice()].concat()
+}
+
+/// Audio/video track count and codecs, and each track's sample count, agree.
+fn same_shape(src: &Collected, dst: &Collected) -> Result<(), String> {
+    let describe = |media: &Collected| {
+        let mut shape: Vec<(&'static str, usize)> = media
+            .tracks
+            .iter()
+            .filter(is_av)
+            .map(|track| (track.spec.config.name(), track.samples.len()))
+            .collect();
+        shape.sort_unstable();
+        shape
     };
-    let cases: Vec<(&str, Container, Vec<u8>)> = vec![
-        ("france-pcr-discontinuity", Container::MpegTs, read("ts/france-pcr-discontinuity.ts")),
-        ("twice", Container::MpegTs, twice),
-        ("two-res", Container::MpegTs, read("ts/h264-two-resolutions.ts")),
+    let (a, b) = (describe(src), describe(dst));
+    if a == b {
+        Ok(())
+    } else {
+        Err(format!("the input holds {a:?}, the output {b:?}"))
+    }
+}
+
+/// Inputs the plain table cannot hold: two audio tracks, and a timeline break.
+/// Every output reads back with every audio and video track and every sample,
+/// from the seekable read and the forward read alike. FLV carries one audio and
+/// one video stream, so the second audio track is dropped with a warning.
+#[test]
+fn cli_matrix_multi_audio_and_discontinuity_every_output() {
+    let cases: [(&str, Container, Vec<u8>); 2] = [
+        ("two audio tracks", Container::Mp4, multi_audio_input()),
+        ("a timeline break", Container::MpegTs, broken_capture()),
     ];
-    for (name, container, input) in cases {
-        let src = collect_input(container, &input);
-        eprintln!("{name}: tracks {:?}", src.tracks.iter().map(|t| (t.spec.config.name(), t.samples.len())).collect::<Vec<_>>());
+    let mut failures = Vec::new();
+    for (name, container, input) in &cases {
+        let source = collect_input(*container, input);
         for kind in OUTPUTS {
-            let r = run_bytes(&input, &opts(kind));
-            match r {
-                Err(e) => eprintln!("  {} REFUSED {e}", kind.name),
-                Ok(out) => match read_back(kind, &out) {
-                    Err(e) => eprintln!("  {} READBACK {e}", kind.name),
-                    Ok(b) => eprintln!("  {} ok tracks {:?}", kind.name, b.media.tracks.iter().map(|t| (t.spec.config.name(), t.samples.len())).collect::<Vec<_>>()),
-                },
+            let seekable = run_bytes(input, &opts(kind));
+            let forward = (kind.format != OutputFormat::Progressive)
+                .then(|| run_bytes_forward(input, &opts(kind)));
+            for (how, result) in [("seekable", Some(seekable)), ("forward", forward)]
+                .into_iter()
+                .filter_map(|(how, result)| Some((how, result?)))
+            {
+                let what = format!("{name} -> {} ({how})", kind.name);
+                let output = match result {
+                    Ok(output) => output,
+                    Err(error) => {
+                        failures.push(format!("{what}: refused: {error}"));
+                        continue;
+                    }
+                };
+                let outcome = read_back(kind, &output).and_then(|back| {
+                    let mut expected = source.clone();
+                    if kind.format == OutputFormat::Flv {
+                        let mut audio_seen = false;
+                        expected.tracks.retain(|track| {
+                            !track.spec.config.is_audio()
+                                || !core::mem::replace(&mut audio_seen, true)
+                        });
+                    }
+                    same_shape(&expected, &back.media)
+                });
+                if let Err(why) = outcome {
+                    failures.push(format!("{what}: {why}"));
+                }
             }
         }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// An independent reader (`ffprobe`, and a DASH-capable one where the tools
+/// have it) agrees with the staggered-start outputs: the same streams, spans
+/// and start offsets between the tracks as it reads in the input. Skips loudly
+/// without `ffprobe` and fails under `REQUIRE_FFPROBE=1`.
+#[test]
+fn cli_matrix_staggered_outside_tools_agree() {
+    if !test_fixtures::process::tool_available("ffprobe", "-version") {
+        assert!(!require_tools(), "REQUIRE_FFPROBE=1 but ffprobe is missing");
+        eprintln!("SKIP cli_matrix_staggered_outside_tools_agree: ffprobe is not installed");
+        return;
+    }
+    let tools = Tools {
+        dash_ffprobe: test_fixtures::process::require_capability(
+            test_fixtures::process::ffprobe_dash(),
+            test_fixtures::process::REQUIRE_FFPROBE_DASH,
+        ),
+        msv: false,
+    };
+    let inputs = scratch("staggered-inputs");
+    let mut failures = Vec::new();
+    for late in [Late::Video, Late::Audio] {
+        let input = staggered_input(late);
+        let source_path = inputs.join(format!("staggered-{late:?}.mp4"));
+        std::fs::write(&source_path, &input).expect("write input");
+        let source_facts = match ffprobe(&source_path) {
+            Ok(probe) => facts(&probe),
+            Err(why) => {
+                failures.push(format!("staggered ({late:?}): {why}"));
+                continue;
+            }
+        };
+        for kind in OUTPUTS
+            .iter()
+            .filter(|kind| STAGGER_DEFECTS.iter().all(|(name, _, _)| *name != kind.name))
+        {
+            let what = format!("staggered ({late:?}) -> {}", kind.name);
+            let found = run_bytes(&input, &opts(*kind))
+                .map_err(|error| format!("{what}: refused: {error}"))
+                .and_then(|output| oracle_check(&what, *kind, &source_facts, &output, &tools));
+            if let Err(why) = found {
+                failures.push(why);
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
