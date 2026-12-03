@@ -77,7 +77,9 @@ pub(crate) const AGG_BACK_POINTER_LEN: usize = 4;
 pub(crate) const AGG_TIMESTAMP_EXTENDED_SHIFT: u32 = 24;
 
 /// Unpack an Aggregate Message (22, §7.1.6), calling `deliver(tag_type, timestamp, payload)` for
-/// each contained sub-message as an ordinary Audio/Video/Data-AMF0 message would be delivered.
+/// each contained Audio, Video or Data-AMF0 sub-message as an ordinary one would be delivered
+/// (§7.1.6 allows no other type); a sub-message of any other type is reported on `damage` as
+/// uninterpreted and not delivered.
 ///
 /// Sub-message layout (§7.1.6, identical to the FLV tag layout of Adobe FLV v10.1 Annex
 /// E.4.1/E.5): `Type`(1) + `DataSize`(3) + `Timestamp`(3) + `TimestampExtended`(1) + `StreamID`(3,
@@ -151,7 +153,16 @@ pub(crate) fn unpack_aggregate(
         // §7.1.6: offset = (aggregate ts − first sub-message ts), added
         // to each sub-message ts.
         let adjusted = raw_ts.wrapping_add(msg.timestamp.millis().wrapping_sub(ts_offset));
-        deliver(tag_type, adjusted, &body[data_start..data_end])?;
+        if matches!(
+            tag_type,
+            MessageTypeId::Audio | MessageTypeId::Video | MessageTypeId::DataAmf0
+        ) {
+            deliver(tag_type, adjusted, &body[data_start..data_end])?;
+        } else {
+            damage.push(crate::damage::uninterpreted(
+                "RTMP aggregate sub-message type",
+            ));
+        }
         offset = back_end;
     }
     Ok(())
@@ -1066,6 +1077,33 @@ mod tests {
                 .to_be_bytes(),
         );
         out
+    }
+
+    #[test]
+    fn an_aggregate_delivers_only_audio_video_and_data_sub_messages() {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&sub_message(MessageTypeId::Audio, 0, &[1]));
+        payload.extend_from_slice(&sub_message(MessageTypeId::CommandAmf0, 1, &[2]));
+        payload.extend_from_slice(&sub_message(MessageTypeId::Aggregate, 2, &[3]));
+        payload.extend_from_slice(&sub_message(MessageTypeId::SetChunkSize, 3, &[4]));
+        payload.extend_from_slice(&sub_message(MessageTypeId::Video, 4, &[5]));
+        let mut delivered = Vec::new();
+        let mut damage = Vec::new();
+        unpack_aggregate(&aggregate_msg(0, payload), &mut damage, |tt, ts, _| {
+            delivered.push((tt, ts));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            delivered,
+            [(MessageTypeId::Audio, 0), (MessageTypeId::Video, 4)]
+        );
+        assert_eq!(damage.len(), 3);
+        assert!(
+            damage
+                .iter()
+                .all(|d| d.kind() == broadcast_core::damage::DamageKind::MetadataUninterpreted)
+        );
     }
 
     #[test]
