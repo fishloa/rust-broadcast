@@ -45,8 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carrying the same report.
 
 ### Changed
-- The origin's stream names and `StreamIndex@Url` pattern come from `broadcast_smooth::{stream_name, FragmentUrlPattern}`, the same ones `transmux` writes (R4-1, #4697).
 
+- The origin's stream names and `StreamIndex@Url` pattern come from `broadcast_smooth::{stream_name, FragmentUrlPattern}`, the same ones `transmux` writes (R4-1, #4697).
 - The fragment protection, track-id and `tfxd` probes are `isobmff::smooth::{fragment_state, fragment_track_id, fragment_tfxd}` (moved from `transmux::smooth_fragment`); a 64-bit `moof` of an encrypted fragment is now refused as encrypted instead of failing the fetch (#4418).
 - The Smooth fragment demux drives `transmux::segment_demux::SegmentDemux`:
   this crate's own `Mp4Demux` event fold is deleted; the restart after a
