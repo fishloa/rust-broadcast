@@ -152,3 +152,81 @@ fn the_style_chain_depth_is_the_callers() {
     let shallow = flatten(&parsed, FlattenLimits { max_style_depth: 0 }).expect("flatten");
     assert_eq!(shallow.paragraphs[0].text_align, None);
 }
+
+fn styled(styles: &str, p_style: &str) -> Flattened {
+    doc(&format!(
+        "<tt {NS} xml:lang=\"en\"><head><styling>{styles}</styling></head>\
+         <body><div><p style=\"{p_style}\" begin=\"0s\" end=\"1s\">x</p></div></body></tt>"
+    ))
+}
+
+fn occurrences(f: &Flattened, kind: FindingKind) -> usize {
+    f.findings
+        .iter()
+        .find(|x| x.kind == kind)
+        .map_or(0, |x| x.occurrences)
+}
+
+#[test]
+fn a_style_naming_itself_is_a_reported_cycle_that_keeps_its_own_values() {
+    let started = std::time::Instant::now();
+    let f = styled(
+        "<style xml:id=\"a\" style=\"a a\" tts:textAlign=\"right\"/>",
+        "a",
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(f.paragraphs[0].text_align, Some(TextAlign::Right));
+    assert_eq!(occurrences(&f, FindingKind::StyleCycle), 2);
+}
+
+#[test]
+fn a_two_cycle_is_reported_and_each_style_keeps_its_own_values() {
+    let f = styled(
+        "<style xml:id=\"a\" style=\"b\" tts:textAlign=\"right\"/>\
+         <style xml:id=\"b\" style=\"a\" tts:fontStyle=\"italic\"/>",
+        "a",
+    );
+    assert_eq!(f.paragraphs[0].text_align, Some(TextAlign::Right));
+    assert!(occurrences(&f, FindingKind::StyleCycle) >= 1);
+}
+
+#[test]
+fn a_deep_diamond_resolves_in_linear_time() {
+    const LEVELS: usize = 40;
+    let mut styles = String::new();
+    for i in 0..LEVELS {
+        styles.push_str(&format!(
+            "<style xml:id=\"s{i}\" style=\"s{n} s{n}\"/>",
+            n = i + 1
+        ));
+    }
+    styles.push_str(&format!(
+        "<style xml:id=\"s{LEVELS}\" tts:textAlign=\"end\"/>"
+    ));
+    let started = std::time::Instant::now();
+    let f = styled(&styles, "s0 s0 s0 s0");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(f.paragraphs[0].text_align, Some(TextAlign::End));
+    assert_eq!(occurrences(&f, FindingKind::StyleCycle), 0);
+    assert_eq!(occurrences(&f, FindingKind::StyleChainTooDeep), 0);
+}
+
+#[test]
+fn a_chain_past_the_limit_is_reported() {
+    let f = styled(
+        "<style xml:id=\"a\" style=\"b\"/><style xml:id=\"b\" tts:textAlign=\"right\"/>",
+        "a",
+    );
+    assert_eq!(occurrences(&f, FindingKind::StyleChainTooDeep), 0);
+    let parsed = Document::parse_str(
+        &format!(
+            "<tt {NS} xml:lang=\"en\"><head><styling>\
+             <style xml:id=\"a\" style=\"b\"/><style xml:id=\"b\" tts:textAlign=\"right\"/>\
+             </styling></head><body><div><p style=\"a\" begin=\"0s\" end=\"1s\">x</p></div></body></tt>"
+        ),
+        crate::test_limits(),
+    )
+    .expect("parse");
+    let shallow = flatten(&parsed, FlattenLimits { max_style_depth: 0 }).expect("flatten");
+    assert_eq!(occurrences(&shallow, FindingKind::StyleChainTooDeep), 1);
+}
