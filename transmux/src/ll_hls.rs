@@ -1762,6 +1762,9 @@ impl LlHlsSegmenter {
                 .map(|s| clock.tick(s))
                 .sum()
         });
+        if stated_ticks == 0 {
+            return Ok(());
+        }
         let stated = &self.tracks[stating];
         let independent = stated.pending[stated.part_start..take_ends[stating]]
             .iter()

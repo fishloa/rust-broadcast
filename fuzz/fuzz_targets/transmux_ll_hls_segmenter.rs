@@ -163,7 +163,7 @@ fuzz_target!(|data: &[u8]| {
                 assert_eq!(segment.part_count as usize, parts.len(), "part_count disagrees");
                 let seg_ids = script.ids_in_mdat(&segment.bytes);
                 assert!(!seg_ids.is_empty(), "an empty segment");
-                assert!(!parts.is_empty(), "a segment lists no part");
+                assert!(!parts.is_empty() || segment.duration.is_zero(), "a segment that states a span lists no part");
                 let mut part_ids: Vec<u32> = parts.iter().flat_map(|p| p.0.iter().copied()).collect();
                 let mut sorted_seg = seg_ids.clone();
                 part_ids.sort_unstable();

@@ -2423,12 +2423,12 @@ fn a_part_carries_the_span_a_duration_less_sample_adds_after_a_flush() {
     );
     assert_eq!(
         parts.len(),
-        2,
-        "the first segment holds one sample with no time and still lists its part"
+        1,
+        "the first segment holds one sample with no time and lists no part: a Partial Segment states a positive span"
     );
-    assert_eq!(segments[0].part_count, 1);
-    assert!(parts[0].duration.is_zero());
-    assert_eq!(parts[1].duration, segments[1].duration);
+    assert!(segments[0].duration.is_zero());
+    assert_eq!(segments[0].part_count, 0);
+    assert_eq!(parts[0].duration, segments[1].duration);
 }
 
 const AUDIO_FRAME: u64 = 1024;
@@ -2507,4 +2507,153 @@ fn a_late_track_lands_in_the_part_that_covers_its_time() {
         );
     }
     assert_eq!(audio_seen, audio_pushed, "every audio sample in exactly one part");
+}
+
+fn ll_hls_playlist_over(samples: Vec<(bool, Sample)>) -> (String, Vec<(String, Vec<u8>)>) {
+    use broadcast_core::stage::{Instant, Stage};
+    use transmux::ll_hls::LlHlsStageOutput;
+    use transmux::mux_stage::MuxInput;
+
+    let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
+        .expect("demux TS");
+    let video = media
+        .tracks
+        .iter()
+        .find(|track| track.spec.config.is_video())
+        .expect("a video track");
+    let track = video.spec.track_id;
+    let part_target = Duration::from_millis(500);
+    let mut stage = LlHlsSegmenter::with_part_target(
+        vec![video.spec.clone()],
+        timescale(1000),
+        Duration::from_secs(1),
+        part_target,
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    files.push(("init.mp4".into(), stage.init_segment().unwrap()));
+    let mut open_parts = Vec::new();
+    let mut segments = Vec::new();
+    let mut drain = |stage: &mut LlHlsSegmenter,
+                     files: &mut Vec<(String, Vec<u8>)>,
+                     open_parts: &mut Vec<broadcast_hls::PartSpec>,
+                     segments: &mut Vec<MediaSegment>| {
+        while let Some(out) = stage.poll() {
+            match out {
+                LlHlsStageOutput::Part(part) => {
+                    let name = format!("seg{}.{}.m4s", part.segment_seq, part.part_index.value());
+                    files.push((name.clone(), part.bytes.to_vec()));
+                    open_parts.push(
+                        broadcast_hls::PartSpec::new(name, DecimalSeconds::from_duration(part.duration))
+                            .with_independent(part.independent),
+                    );
+                }
+                LlHlsStageOutput::Segment(segment) => {
+                    let name = format!("seg{}.m4s", segment.segment_seq);
+                    files.push((name.clone(), segment.bytes.to_vec()));
+                    segments.push(MediaSegment {
+                        uri: name,
+                        duration: DecimalSeconds::from_duration(segment.duration),
+                        discontinuous: segment.discontinuous,
+                        parts: core::mem::take(open_parts),
+                        map: Some(broadcast_hls::MapTag {
+                            uri: "init.mp4".into(),
+                            byte_range: None,
+                            extra_attrs: Vec::new(),
+                        }),
+                        ..Default::default()
+                    });
+                }
+                _ => {}
+            }
+        }
+    };
+    for (flush_after, sample) in samples {
+        stage.feed(MuxInput::Sample { track, sample }, Instant::ZERO).unwrap();
+        if flush_after {
+            stage.feed(MuxInput::Flush, Instant::ZERO).unwrap();
+        }
+        drain(&mut stage, &mut files, &mut open_parts, &mut segments);
+    }
+    stage.finish().unwrap();
+    drain(&mut stage, &mut files, &mut open_parts, &mut segments);
+    let first_seq = segments[0]
+        .uri
+        .strip_prefix("seg")
+        .and_then(|rest| rest.strip_suffix(".m4s"))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    let target = segments
+        .iter()
+        .map(|s| s.duration.get())
+        .fold(1.0f64, f64::max)
+        .ceil() as u32;
+    let playlist = MediaPlaylist {
+        version: 9,
+        target_duration: target,
+        msn: broadcast_hls::MediaSequence::new(first_seq),
+        segments,
+        endlist: true,
+        low_latency: Some(
+            LowLatencyConfig::default()
+                .with_part_target(DecimalSeconds::from_duration(part_target))
+                .with_part_hold_back(DecimalSeconds::from_duration(part_target * 3))
+                .with_can_block_reload(false),
+        ),
+        ..Default::default()
+    };
+    (playlist.to_m3u8().unwrap(), files)
+}
+
+/// A segment that states no time on any track lists no part (a part of no
+/// duration is one Apple's `mediastreamvalidator` objects to, "#EXT-X-PART
+/// partial segment must have positive duration"; the held text makes the tag
+/// optional, `private/specs-verified/hls/ietf/rfc8216bis-playlist-tags.md`
+/// section 4.4.4.9) and its samples stay in the segment file. Skips loudly
+/// without the validator.
+#[test]
+fn a_segment_with_no_time_passes_the_hls_validator_with_no_part() {
+    if !test_fixtures::process::msv::available() {
+        eprintln!("SKIP a_segment_with_no_time_passes_the_hls_validator_with_no_part: mediastreamvalidator is not installed");
+        return;
+    }
+    let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
+        .expect("demux TS");
+    let video = media
+        .tracks
+        .iter()
+        .find(|track| track.spec.config.is_video())
+        .expect("a video track");
+    let mut first = video.samples[0].clone();
+    first.timing = None;
+    let mut samples = vec![(true, first)];
+    samples.extend(video.samples[1..].iter().cloned().map(|sample| (false, sample)));
+    let (text, files) = ll_hls_playlist_over(samples);
+    let first_segment: Vec<&str> = text
+        .lines()
+        .take_while(|line| !line.starts_with("seg1.m4s"))
+        .collect();
+    assert!(
+        first_segment.iter().any(|line| *line == "#EXTINF:0,"),
+        "the first segment states no time: {text}"
+    );
+    assert!(
+        !first_segment.iter().any(|line| line.starts_with("#EXT-X-PART:")),
+        "and lists no part: {text}"
+    );
+    let dir = test_fixtures::process::scratch_dir("ll-hls-zero-segment");
+    std::fs::write(dir.join("out.m3u8"), &text).unwrap();
+    for (name, bytes) in &files {
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+    let report = test_fixtures::process::msv::MsvRun::new(&dir, "out.m3u8")
+        .timeout(Duration::from_secs(60))
+        .deadline(Duration::from_secs(120))
+        .run();
+    let findings: Vec<_> = test_fixtures::process::msv::findings(&report)
+        .into_iter()
+        .filter(|(_, _, comment)| comment != "No rendition reports in low-latency playlist")
+        .collect();
+    assert!(findings.is_empty(), "mediastreamvalidator: {findings:?}");
 }
