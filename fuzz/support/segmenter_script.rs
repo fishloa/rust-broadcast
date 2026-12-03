@@ -340,3 +340,34 @@ pub fn presented_span(samples: &[&Sent]) -> Option<u64> {
         .all(|w| i128::from(w[0].0) + i128::from(w[0].1) == i128::from(w[1].0));
     contiguous.then(|| run.iter().map(|p| u64::from(p.1)).sum())
 }
+
+/// Each track's modelled span over `ids`, and the dts each track last had in
+/// them (the clock a following run resumes from).
+pub fn track_spans(script: &Script, ids: &[u32], previous: &[Option<i64>]) -> Vec<u64> {
+    (0..script.specs.len())
+        .map(|track| {
+            let samples: Vec<&Sent> =
+                ids.iter().map(|id| &script.sent[id]).filter(|s| s.track == track).collect();
+            model_ticks(&samples, previous[track])
+        })
+        .collect()
+}
+
+pub fn last_dts(script: &Script, ids: &[u32], previous: &mut [Option<i64>]) {
+    for id in ids {
+        let sent = &script.sent[id];
+        previous[sent.track] = Some(sent.dts);
+    }
+}
+
+/// The track a part or segment states its duration from: the anchor when it
+/// holds any time, else the first track of the most preferred media type
+/// (video, then audio) that does; none when no track has time.
+pub fn stating(script: &Script, anchor: usize, spans: &[u64]) -> Option<usize> {
+    if spans[anchor] > 0 {
+        return Some(anchor);
+    }
+    (0..spans.len())
+        .filter(|&track| spans[track] > 0)
+        .min_by_key(|&track| (!script.specs[track].config.is_video(), track))
+}
