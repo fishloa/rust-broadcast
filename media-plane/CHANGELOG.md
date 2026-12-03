@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `segmenter::subtitle::teletext_pages` returns `(pages, damage)` instead of just `pages`: a page with no BCP 47 language and a page past the caller's slot count are now reported to the caller rather than only logged (#4731).
 - `segmenter::program::SegmenterLimits::ts_max_pcr_fill` is the largest PCR gap a TS-HLS segment fills with PCR-only packets; a larger gap is marked discontinuous and reported as `SegmenterEvent::Damage` (#4668).
 - `file_stream::FileStreamLimits::flv` is a `transmux::FlvDemuxLimits` (the AMF0 bounds and the damaged-header resync bound) in place of `Amf0Limits` (#4648).
 - `ids::PartIndex` is deleted: a part's index within its segment is `broadcast_hls::PartIndex` (RFC 8216bis §4.4.4.9, the type the playlist model and `hls-runtime` already used), so `Trunk::part_bytes`, `PartEntry::part_index`, `PartInfo` and the part ring take that type and no conversion between two part-index types remains. `broadcast-hls` is the owner because the concept is the playlist's; this crate only numbers it.
@@ -123,6 +124,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `segmenter::subtitle` places a leader part whose decode time is more than `i64` away from the timeline origin by skipping it instead of subtracting with overflow; an extreme `start_dts` panicked in debug and wrapped in release (#4731).
+- `segmenter::subtitle` reports an overflowing leader cut, a failed teletext PES parse, a page with no BCP 47 language and a page past the caller's slot count as `Damage` through `SubtitleFollower::take_damage()` (or the page-selection caller), which the program segmenter forwards as `SegmenterEvent::Damage`; they were only logged or skipped in silence (#4731).
+- `AnySegmenter` reports a refused new track, a failed track update and a failed init build as `SegmenterEvent::Damage` (`TrackDropped` and `MediaUnitDamaged`); the media of a refused track was dropped with only a log line (#4731).
 - `segmenter::audio::AudioFollower` reports held-sample eviction, a failed sample push and a failed leader part cut as `Damage` through `take_damage()`, which the program segmenter forwards as `SegmenterEvent::Damage`; all three were only logged, so a host counting lost rendition content saw nothing (#4731).
 
 - `RetentionDriver` surfaces the segments its pin loses before it can offer them: `lost_segment_count()` (running total), `take_damage()` (one coalesced report, its ordinal the running count) and `is_terminated()`. It discarded the `Gap`/`Lagged` counts and the termination (R13-9, #4729).

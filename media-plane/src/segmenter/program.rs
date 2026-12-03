@@ -539,6 +539,14 @@ pub(crate) enum AnySegmenter {
     Ts(StreamingTsHlsSegmenter),
 }
 
+fn report_track_change_failure(events: &mut Vec<SegmenterEvent>, what: &'static str) {
+    events.push(SegmenterEvent::Damage(broadcast_core::damage::Damage::new(
+        broadcast_core::damage::DamageKind::TrackDropped,
+        broadcast_core::damage::Severity::Degraded,
+        what,
+    )));
+}
+
 impl AnySegmenter {
     fn set_start_time(&mut self, start: Duration) {
         match self {
@@ -600,12 +608,17 @@ impl AnySegmenter {
     /// `None` for [`AnySegmenter::Ts`] — mirroring
     /// `hls_runtime::server::HlsOrigin::set_init`'s documented no-op under
     /// [`Container::MpegTs`].
-    fn init_segment(&self) -> Option<Vec<u8>> {
+    fn init_segment(&self, damage: &mut Vec<broadcast_core::damage::Damage>) -> Option<Vec<u8>> {
         match self {
             AnySegmenter::Fmp4(seg) => match seg.init_segment() {
                 Ok(bytes) => Some(bytes),
                 Err(e) => {
                     tracing::warn!(error = %e, "driver-backed segmenter init segment build failed");
+                    damage.push(broadcast_core::damage::Damage::new(
+                        broadcast_core::damage::DamageKind::MediaUnitDamaged,
+                        broadcast_core::damage::Severity::Degraded,
+                        "fMP4 init segment",
+                    ));
                     None
                 }
             },
@@ -677,7 +690,7 @@ impl AnySegmenter {
     ///
     /// Returns `true` if the track was admitted in place, `false` if a
     /// rebuild is required.
-    fn add_track(&mut self, spec: &TrackSpec) -> bool {
+    fn add_track(&mut self, spec: &TrackSpec, events: &mut Vec<SegmenterEvent>) -> bool {
         match self {
             AnySegmenter::Fmp4(_) => false,
             AnySegmenter::Ts(seg) => match seg.add_track(spec.clone()) {
@@ -694,6 +707,10 @@ impl AnySegmenter {
                         track_id = %spec.track_id,
                         "failed to admit new track into TS-HLS segmenter"
                     );
+                    report_track_change_failure(
+                        events,
+                        "new track admission into TS-HLS segmenter",
+                    );
                     false
                 }
             },
@@ -705,6 +722,7 @@ impl AnySegmenter {
     fn update_track(
         &mut self,
         spec: &TrackSpec,
+        events: &mut Vec<SegmenterEvent>,
     ) -> Result<transmux::UpdateTrackOutcome, transmux::Error> {
         match self {
             AnySegmenter::Fmp4(_) => Ok(transmux::UpdateTrackOutcome::Unknown),
@@ -724,6 +742,7 @@ impl AnySegmenter {
                         track_id = %spec.track_id,
                         "failed to apply changed track config to TS-HLS segmenter"
                     );
+                    report_track_change_failure(events, "changed track config in TS-HLS segmenter");
                     Err(e)
                 }
             },
@@ -787,6 +806,8 @@ pub struct ProgramSegmenter {
     pub(crate) timescale_moves: HashMap<TrackId, (Timescale, Timescale)>,
     pub(crate) segment_writer: SegmentWriter,
     pub(crate) seg: AnySegmenter,
+    /// Failures that cannot be returned through the segmenter's `Result` shape.
+    pub(crate) extra_damage: parking_lot::Mutex<Vec<broadcast_core::damage::Damage>>,
     /// The next segment published opens a replacement run, so it carries
     /// `EXT-X-DISCONTINUITY` (RFC 8216bis 6.2.1: a change of timing or
     /// encoding is signalled with it).
@@ -1166,6 +1187,7 @@ impl ProgramSegmenter {
         }
         let mut ps = ProgramSegmenter {
             config: config.clone(),
+            extra_damage: parking_lot::Mutex::new(Vec::new()),
             parts_produced: 0,
             segments_produced: 0,
             non_idr_ts_cuts: 0,
@@ -1267,7 +1289,8 @@ impl ProgramSegmenter {
     /// Callers publish it with the host's `set_init` once the program is
     /// registered.
     pub fn init_segment(&self) -> Option<Vec<u8>> {
-        self.seg.init_segment()
+        let mut damage = self.extra_damage.lock();
+        self.seg.init_segment(&mut damage)
     }
 
     /// Drain every sample this program's cursor has observed since the last
@@ -1525,6 +1548,17 @@ impl ProgramSegmenter {
                     .into_iter()
                     .map(SegmenterEvent::Damage),
             );
+        }
+        for follower in &mut self.subtitle_followers {
+            events.extend(
+                follower
+                    .take_damage()
+                    .into_iter()
+                    .map(SegmenterEvent::Damage),
+            );
+        }
+        for report in self.extra_damage.lock().drain(..) {
+            events.push(SegmenterEvent::Damage(report));
         }
         if self.captions_unreported {
             let languages = self
@@ -1792,14 +1826,14 @@ impl ProgramSegmenter {
 
         let mut any_admitted = false;
         for spec in new_specs.iter().filter(|_| self.gap.is_none()) {
-            match self.seg.update_track(spec) {
+            match self.seg.update_track(spec, events) {
                 Ok(transmux::UpdateTrackOutcome::Unchanged) => {}
                 Ok(transmux::UpdateTrackOutcome::Unknown) => {
-                    any_admitted |= self.seg.add_track(spec);
+                    any_admitted |= self.seg.add_track(spec, events);
                 }
                 Ok(_) => any_admitted = true,
                 Err(_) => {
-                    any_admitted |= self.seg.add_track(spec);
+                    any_admitted |= self.seg.add_track(spec, events);
                 }
             }
         }
@@ -2462,6 +2496,7 @@ mod segmenter_tests {
         );
         let mut ps = ProgramSegmenter {
             config: SegmenterConfig::new(test_limits(), test_targets()),
+            extra_damage: parking_lot::Mutex::new(Vec::new()),
             parts_produced: 0,
             segments_produced: 0,
             non_idr_ts_cuts: 0,
@@ -3911,7 +3946,11 @@ mod segmenter_tests {
     #[test]
     fn any_segmenter_delegates_init_and_part_target_per_container() {
         let fmp4 = any_segmenter(Container::Fmp4);
-        let init = fmp4.init_segment().expect("fMP4 has an init segment");
+        let mut damage = Vec::new();
+        let init = fmp4
+            .init_segment(&mut damage)
+            .expect("fMP4 has an init segment");
+        assert!(damage.is_empty());
         assert!(!init.is_empty());
         assert_eq!(
             &init[4..8],
@@ -3926,7 +3965,7 @@ mod segmenter_tests {
 
         let ts = any_segmenter(Container::MpegTs);
         assert!(
-            ts.init_segment().is_none(),
+            ts.init_segment(&mut Vec::new()).is_none(),
             "classic TS segments are self-initialising"
         );
         assert_eq!(ts.part_target(), None, "classic TS has no parts");
@@ -3976,12 +4015,12 @@ mod segmenter_tests {
     fn any_segmenter_add_track_is_in_place_only_for_classic_ts() {
         let mut ts = any_segmenter(Container::MpegTs);
         assert!(
-            ts.add_track(&track_spec(TrackId::new(2))),
+            ts.add_track(&track_spec(TrackId::new(2)), &mut Vec::new()),
             "classic TS admits a track in place"
         );
         let mut fmp4 = any_segmenter(Container::Fmp4);
         assert!(
-            !fmp4.add_track(&track_spec(TrackId::new(2))),
+            !fmp4.add_track(&track_spec(TrackId::new(2)), &mut Vec::new()),
             "fMP4 has no add_track and reports a rebuild is required"
         );
     }
@@ -5554,6 +5593,62 @@ mod segmenter_tests {
         assert!(
             subtitle_trunk.part_len() + subtitle_trunk.segment_len() > 0,
             "the subtitle follower must receive the leader's part cuts"
+        );
+    }
+    #[test]
+    fn a_ts_add_track_refusal_is_reported_as_track_dropped() {
+        let mut ts = any_segmenter(Container::MpegTs);
+        let mut events = Vec::new();
+        assert!(!ts.add_track(&track_spec(TrackId::new(1)), &mut events));
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                SegmenterEvent::Damage(damage)
+                    if damage.kind() == broadcast_core::damage::DamageKind::TrackDropped
+            )),
+            "the refused track must be reported: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_ts_update_track_failure_is_reported_as_track_dropped() {
+        let mut events = Vec::new();
+        report_track_change_failure(&mut events, "changed track config in TS-HLS segmenter");
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                SegmenterEvent::Damage(damage)
+                    if damage.kind() == broadcast_core::damage::DamageKind::TrackDropped
+            )),
+            "the failed track update must be reported: {events:?}"
+        );
+    }
+
+    #[test]
+    fn an_fmp4_init_build_failure_is_reported_as_damaged_media() {
+        let mut broken_data = data_track_spec(TrackId::new(3));
+        broken_data.config = CodecConfig::Data {
+            identity: transmux::pipeline::DataIdentity::Mp4 {
+                handler: *b"meta",
+                sample_entry: bytes::Bytes::from_static(b"short"),
+            },
+        };
+        let seg = LlHlsSegmenter::with_part_target(
+            vec![track_spec(TrackId::new(1)), broken_data],
+            transmux::VIDEO_CLOCK_TIMESCALE,
+            Duration::from_secs(1),
+            Duration::from_millis(250),
+            test_harness::pending_limits(),
+        )
+        .expect("a data track can be admitted to the segmenter");
+        let fmp4 = AnySegmenter::Fmp4(seg);
+        let mut damage = Vec::new();
+        assert!(fmp4.init_segment(&mut damage).is_none());
+        assert!(
+            damage
+                .iter()
+                .any(|report| report.kind() == broadcast_core::damage::DamageKind::MediaUnitDamaged),
+            "the init build failure must be reported: {damage:?}"
         );
     }
 }

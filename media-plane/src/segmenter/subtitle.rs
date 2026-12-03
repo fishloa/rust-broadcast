@@ -42,6 +42,7 @@ use std::time::{Duration, Instant};
 
 use broadcast_common::bcp47_language;
 use broadcast_common::clock33;
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
@@ -121,8 +122,13 @@ fn is_subtitle(entry: &TeletextEntry) -> Option<bool> {
 /// The subtitle pages the teletext descriptors of `tracks` list, in
 /// descriptor order. A page whose language has no BCP 47 form is skipped with
 /// a warning, as is every page past `max_pages`.
-pub fn teletext_pages(route: &str, max_pages: usize, tracks: &[TrackSpec]) -> Vec<TeletextPage> {
+pub fn teletext_pages(
+    route: &str,
+    max_pages: usize,
+    tracks: &[TrackSpec],
+) -> (Vec<TeletextPage>, Vec<Damage>) {
     let mut pages: Vec<TeletextPage> = Vec::new();
+    let mut damage: Vec<Damage> = Vec::new();
     for track in tracks {
         if !matches!(track.config, CodecConfig::Data { .. }) {
             continue;
@@ -147,6 +153,11 @@ pub fn teletext_pages(route: &str, max_pages: usize, tracks: &[TrackSpec]) -> Ve
                         page = entry.page_number,
                         "teletext subtitle page has no BCP 47 language; not declared"
                     );
+                    damage.push(Damage::new(
+                        DamageKind::MetadataUninterpreted,
+                        Severity::Degraded,
+                        "teletext subtitle page language",
+                    ));
                     continue;
                 };
                 let page = TeletextPage {
@@ -168,30 +179,40 @@ pub fn teletext_pages(route: &str, max_pages: usize, tracks: &[TrackSpec]) -> Ve
                         max = max_pages,
                         "more teletext subtitle pages than subtitle slots; ignoring the rest"
                     );
-                    return pages;
+                    damage.push(Damage::new(
+                        DamageKind::LimitReached,
+                        Severity::Degraded,
+                        "teletext subtitle page slots",
+                    ));
+                    return (pages, damage);
                 }
                 pages.push(page);
             }
         }
     }
-    pages
+    (pages, damage)
 }
 
 /// What turns teletext PES data fields into cues. The real decoder is
 /// [`TeletextToWebVtt`]; the seam lets the cue bookkeeping be driven by
 /// scripted cues.
 trait CueDecoder {
-    fn push(&mut self, pts_33: u64, data: &[u8]);
+    fn push(&mut self, pts_33: u64, data: &[u8]) -> Option<Damage>;
     fn take_closed(&mut self) -> Vec<Cue>;
     fn open(&self) -> Option<(u64, String)>;
     fn finalize(&mut self, end_pts_33: u64);
 }
 
 impl CueDecoder for TeletextToWebVtt {
-    fn push(&mut self, pts_33: u64, data: &[u8]) {
-        if let Err(error) = self.push_pes_data_field(pts_33, data) {
+    fn push(&mut self, pts_33: u64, data: &[u8]) -> Option<Damage> {
+        self.push_pes_data_field(pts_33, data).err().map(|error| {
             tracing::debug!(%error, "teletext PES data field did not parse; skipped");
-        }
+            Damage::new(
+                DamageKind::MediaUnitDropped,
+                Severity::Degraded,
+                "teletext PES data field",
+            )
+        })
     }
 
     fn take_closed(&mut self) -> Vec<Cue> {
@@ -248,6 +269,7 @@ struct Core<D: CueDecoder> {
     closed: Vec<Cue>,
     edge: i64,
     mpegts_at_origin: u64,
+    damage: Vec<Damage>,
 }
 
 fn rescale_90k(value: i64, timescale: Timescale) -> i64 {
@@ -274,6 +296,7 @@ impl<D: CueDecoder> Core<D> {
             closed: Vec::new(),
             edge: 0,
             mpegts_at_origin: MPEGTS_AT_ORIGIN,
+            damage: Vec::new(),
         }
     }
 
@@ -293,7 +316,9 @@ impl<D: CueDecoder> Core<D> {
     }
 
     fn push_sample(&mut self, pts_33: u64, data: &[u8]) {
-        self.decoder.push(pts_33, data);
+        if let Some(damage) = self.decoder.push(pts_33, data) {
+            self.damage.push(damage);
+        }
         self.closed.extend(self.decoder.take_closed());
     }
 
@@ -309,7 +334,14 @@ impl<D: CueDecoder> Core<D> {
             );
             origin
         });
-        let delta = cut.start_dts.checked_sub(origin_dts.0)?;
+        let Some(delta) = cut.start_dts.checked_sub(origin_dts.0) else {
+            self.damage.push(Damage::new(
+                DamageKind::TimelineRepaired,
+                Severity::Degraded,
+                "subtitle leader cut decode time",
+            ));
+            return None;
+        };
         let local = rescale_90k(delta, cut.timescale);
         self.edge = self.edge.max(local);
         self.spans.entry(cut.msn).or_insert(Span {
@@ -462,6 +494,7 @@ pub struct SubtitleFollower {
     next_timeline_ns: u64,
     first_discontinuous: bool,
     publish: PublishQueueLimits,
+    damage: Vec<Damage>,
 }
 
 impl SubtitleFollower {
@@ -483,7 +516,20 @@ impl SubtitleFollower {
             next_timeline_ns: 0,
             first_discontinuous: false,
             publish,
+            damage: Vec::new(),
         })
+    }
+
+    /// Losses this follower suffered, in the workspace's one damage vocabulary.
+    pub fn take_damage(&mut self) -> Vec<Damage> {
+        let mut damage = std::mem::take(&mut self.damage);
+        damage.append(&mut self.core.damage);
+        damage
+    }
+
+    /// Adds selection-time losses from the caller that chose this page.
+    pub fn add_damage(&mut self, damage: Vec<Damage>) {
+        self.damage.extend(damage);
     }
 
     pub fn set_start_time(&mut self, start: Duration) {
@@ -569,10 +615,19 @@ mod tests {
     struct Scripted {
         closed: Vec<Cue>,
         open: Option<(u64, String)>,
+        fail_push: bool,
     }
 
     impl CueDecoder for Scripted {
-        fn push(&mut self, _pts_33: u64, _data: &[u8]) {}
+        fn push(&mut self, _pts_33: u64, _data: &[u8]) -> Option<Damage> {
+            self.fail_push.then(|| {
+                Damage::new(
+                    DamageKind::MediaUnitDropped,
+                    Severity::Degraded,
+                    "scripted teletext PES data field",
+                )
+            })
+        }
         fn take_closed(&mut self) -> Vec<Cue> {
             std::mem::take(&mut self.closed)
         }
@@ -709,8 +764,15 @@ mod tests {
             ("zzz", TeletextType::SubtitlePage, 8, 0x91),
             ("eng", TeletextType::SubtitlePage, 8, 0x88),
         ]);
-        let pages = teletext_pages("route", 8, &[data_track(TrackId::new(1), descriptors)]);
+        let (pages, damage) =
+            teletext_pages("route", 8, &[data_track(TrackId::new(1), descriptors)]);
         assert_eq!(pages.len(), 2, "only the two real subtitle pages");
+        assert!(
+            damage
+                .iter()
+                .any(|report| report.kind() == DamageKind::MetadataUninterpreted),
+            "a page with no BCP 47 language must be reported: {damage:?}"
+        );
         assert_eq!(pages[0].number(), "888");
         assert_eq!(pages[0].language, "en");
         assert!(!pages[0].hearing_impaired);
@@ -727,14 +789,21 @@ mod tests {
             ("eng", TeletextType::SubtitlePage, 8, 0x89),
             ("eng", TeletextType::SubtitlePage, 8, 0x8A),
         ]);
-        let pages = teletext_pages("route", 2, &[data_track(TrackId::new(1), descriptors)]);
+        let (pages, damage) =
+            teletext_pages("route", 2, &[data_track(TrackId::new(1), descriptors)]);
         assert_eq!(pages.len(), 2);
+        assert!(
+            damage
+                .iter()
+                .any(|report| report.kind() == DamageKind::LimitReached),
+            "a page past the slot count must be reported: {damage:?}"
+        );
         assert_eq!(pages[0].number(), "888");
         assert_eq!(pages[1].number(), "889");
 
         let video = video_track(TrackId::new(2));
         assert!(
-            teletext_pages("route", 8, &[video]).is_empty(),
+            teletext_pages("route", 8, &[video]).0.is_empty(),
             "a teletext descriptor on a video track declares no subtitle rendition"
         );
     }
@@ -1109,7 +1178,7 @@ mod tests {
         );
         let video = video_track(TrackId::new(3));
         assert!(
-            teletext_pages("route", 4, &[video]).is_empty(),
+            teletext_pages("route", 4, &[video]).0.is_empty(),
             "a track with no subtitle page yields no follower to build"
         );
     }
@@ -1436,12 +1505,29 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_teletext_pes_parse_is_reported_as_dropped_media() {
+        let mut core = core();
+        core.decoder.fail_push = true;
+        core.push_sample(0, &[]);
+        let damage = core.damage;
+        assert_eq!(damage.len(), 1);
+        assert_eq!(damage[0].kind(), DamageKind::MediaUnitDropped);
+    }
+
+    #[test]
     fn extreme_dts_gaps_are_skipped_instead_of_overflowing() {
         let mut anchor = core();
         let first = part(MediaSequence::new(1), 0, i64::MIN);
         assert_eq!(anchor.note_cut(&first.cut), Some(0));
         let extreme = part(MediaSequence::new(2), 0, i64::MAX);
         assert_eq!(anchor.note_cut(&extreme.cut), None);
+        assert!(
+            anchor
+                .damage
+                .drain(..)
+                .any(|report| report.kind() == DamageKind::TimelineRepaired),
+            "the skipped cut must be reported as timeline damage"
+        );
 
         let mut replay = core();
         let ready = replay.on_parts(&[first, extreme], &LeaderDurations::new());
