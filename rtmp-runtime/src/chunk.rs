@@ -1197,14 +1197,7 @@ impl ChunkAssembler {
                 let used_extended = mh_consumed > TYPE1_LEN;
                 (
                     ResolvedHeader {
-                        timestamp: existing.timestamp.checked_add(timestamp_delta).ok_or(
-                            RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow::new(
-                                "timestamp",
-                                existing.timestamp.millis() as u64
-                                    + delta_millis(timestamp_delta) as u64,
-                                u64::from(u32::MAX),
-                            )),
-                        )?,
+                        timestamp: existing.timestamp.wrapping_add(timestamp_delta),
                         timestamp_delta,
                         message_length,
                         message_type_id,
@@ -1229,14 +1222,7 @@ impl ChunkAssembler {
                         })?;
                 (
                     ResolvedHeader {
-                        timestamp: existing.timestamp.checked_add(timestamp_delta).ok_or(
-                            RtmpError::FieldOverflow(broadcast_core::error::FieldOverflow::new(
-                                "timestamp",
-                                existing.timestamp.millis() as u64
-                                    + delta_millis(timestamp_delta) as u64,
-                                u64::from(u32::MAX),
-                            )),
-                        )?,
+                        timestamp: existing.timestamp.wrapping_add(timestamp_delta),
                         timestamp_delta,
                         message_length: existing.message_length,
                         message_type_id,
@@ -1286,17 +1272,7 @@ impl ChunkAssembler {
                 } else {
                     (
                         ResolvedHeader {
-                            timestamp: existing
-                                .timestamp
-                                .checked_add(existing.timestamp_delta)
-                                .ok_or(RtmpError::FieldOverflow(
-                                    broadcast_core::error::FieldOverflow::new(
-                                        "timestamp",
-                                        existing.timestamp.millis() as u64
-                                            + delta_millis(existing.timestamp_delta) as u64,
-                                        u64::from(u32::MAX),
-                                    ),
-                                ))?,
+                            timestamp: existing.timestamp.wrapping_add(existing.timestamp_delta),
                             timestamp_delta: existing.timestamp_delta,
                             message_length: existing.message_length,
                             message_type_id,
@@ -2874,6 +2850,178 @@ mod tests {
         );
     }
 
+    fn push_chunk(
+        assembler: &mut ChunkAssembler,
+        csid: u32,
+        fmt: Fmt,
+        header: Option<MessageHeader>,
+        extended: Option<u32>,
+        payload: &[u8],
+    ) -> Vec<Message> {
+        let mut input = Vec::new();
+        write_serialized_ok(
+            &mut input,
+            &BasicHeader {
+                fmt,
+                chunk_stream_id: ChunkStreamId::new(csid),
+            },
+        );
+        if let Some(header) = header {
+            write_serialized_ok(&mut input, &header);
+        }
+        if let Some(extended) = extended {
+            input.extend_from_slice(&extended.to_be_bytes());
+        }
+        input.extend_from_slice(payload);
+        assembler.push(&input).unwrap()
+    }
+
+    fn type1(delta: u32, len: u32) -> MessageHeader {
+        MessageHeader::Type1 {
+            timestamp_delta: Duration::from_millis(u64::from(delta)),
+            message_length: len,
+            message_type_id: MessageTypeId::Audio,
+        }
+    }
+
+    fn type0(timestamp: u32, len: u32) -> MessageHeader {
+        MessageHeader::Type0 {
+            timestamp: Timestamp::from_millis(timestamp),
+            message_length: len,
+            message_type_id: MessageTypeId::Audio,
+            message_stream_id: MessageStreamId::new(1),
+        }
+    }
+
+    #[test]
+    fn a_type_1_delta_across_the_32_bit_wrap_wraps_the_timestamp() {
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+        let first = push_chunk(
+            &mut assembler,
+            4,
+            Fmt::Type0,
+            Some(type0(0xFFFF_FF00, 2)),
+            None,
+            &[1, 2],
+        );
+        assert_eq!(first[0].timestamp.millis(), 0xFFFF_FF00);
+        let second = push_chunk(
+            &mut assembler,
+            4,
+            Fmt::Type1,
+            Some(type1(0x200, 2)),
+            None,
+            &[3, 4],
+        );
+        assert_eq!(second[0].timestamp.millis(), 0x100);
+    }
+
+    #[test]
+    fn a_type_2_extended_delta_across_the_32_bit_wrap_wraps_the_timestamp() {
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+        push_chunk(
+            &mut assembler,
+            4,
+            Fmt::Type0,
+            Some(type0(0xFFFF_FFF0, 2)),
+            None,
+            &[1, 2],
+        );
+        let out = push_chunk(
+            &mut assembler,
+            4,
+            Fmt::Type2,
+            Some(MessageHeader::Type2 {
+                timestamp_delta: Duration::from_millis(0x0100_0000),
+            }),
+            None,
+            &[3, 4],
+        );
+        assert_eq!(out[0].timestamp.millis(), 0x00FF_FFF0);
+    }
+
+    #[test]
+    fn a_type_3_new_message_after_a_type_0_at_or_above_2_pow_31_wraps() {
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+        let start = 0x9000_0000;
+        push_chunk(
+            &mut assembler,
+            4,
+            Fmt::Type0,
+            Some(type0(start, 2)),
+            None,
+            &[1, 2],
+        );
+        let out = push_chunk(
+            &mut assembler,
+            4,
+            Fmt::Type3,
+            None,
+            Some(start),
+            &[3, 4],
+        );
+        assert_eq!(out[0].timestamp.millis(), 0x2000_0000);
+    }
+
+    #[test]
+    fn a_session_driven_across_2_pow_32_ms_keeps_one_continuous_timeline() {
+        use broadcast_common::modular::Unwrapper;
+
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+        let mut timeline = Unwrapper::new(crate::ids::TIMESTAMP_SPACE);
+        let step = 0x0100_0000_u32;
+        let start = u32::MAX - 3 * step;
+        let mut positions = Vec::new();
+        let mut observe = |messages: Vec<Message>| {
+            for message in messages {
+                positions.push(timeline.unwrap(u64::from(message.timestamp.millis())));
+            }
+        };
+        observe(push_chunk(
+            &mut assembler,
+            4,
+            Fmt::Type0,
+            Some(type0(start, 2)),
+            None,
+            &[0, 0],
+        ));
+        observe(push_chunk(
+            &mut assembler,
+            4,
+            Fmt::Type1,
+            Some(type1(step, 2)),
+            None,
+            &[0, 0],
+        ));
+        for _ in 0..3 {
+            observe(push_chunk(
+                &mut assembler,
+                4,
+                Fmt::Type3,
+                None,
+                Some(step),
+                &[0, 0],
+            ));
+        }
+        for _ in 0..3 {
+            observe(push_chunk(
+                &mut assembler,
+                4,
+                Fmt::Type2,
+                Some(MessageHeader::Type2 {
+                    timestamp_delta: Duration::from_millis(u64::from(step)),
+                }),
+                None,
+                &[0, 0],
+            ));
+        }
+        assert_eq!(positions.len(), 8);
+        for pair in positions.windows(2) {
+            assert_eq!(pair[1] - pair[0], i128::from(step));
+        }
+        assert!(positions[7] > i128::from(u32::MAX));
+    }
+
     #[test]
     fn assembler_type2_on_unseen_csid_is_malformed() {
         let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
@@ -3593,10 +3741,10 @@ mod invalid_csid_tests {
         assert_eq!(type2_ext.serialize_into(&mut buf).unwrap(), 7);
     }
 
-    /// A Type 1/2 header whose delta overflows the 32-bit timestamp reports
-    /// the exact summed value in the error.
+    /// A Type 1/2 header whose delta passes the top of the 32-bit timestamp
+    /// wraps to the sum modulo 2^32.
     #[test]
-    fn timestamp_overflow_reports_the_exact_sum_for_type1_and_type2() {
+    fn a_type1_or_type2_delta_past_the_top_wraps_to_the_sum_modulo_2_pow_32() {
         const MAX_MS: u32 = u32::MAX;
         let type0 = |length: u32| {
             let mut bytes = Vec::new();
@@ -3613,31 +3761,23 @@ mod invalid_csid_tests {
 
         let mut type1 = base.clone();
         type1.push(0x44);
-        type1.extend_from_slice(&[0x00, 0x00, 0x02, 0x00, 0x00, 0x01, 0x09]);
-        match ChunkAssembler::new(TEST_CHUNK_LIMITS).push(&type1) {
-            Err(RtmpError::FieldOverflow(e)) => {
-                assert_eq!(e.field, "timestamp");
-                assert_eq!(e.value, u64::from(MAX_MS) + 2);
-            }
-            other => panic!("expected FieldOverflow, got {other:?}"),
-        }
+        type1.extend_from_slice(&[0x00, 0x00, 0x02, 0x00, 0x00, 0x01, 0x09, 0x00]);
+        let out = ChunkAssembler::new(TEST_CHUNK_LIMITS).push(&type1).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[1].timestamp.millis(), 1);
 
         let mut type2 = base;
         type2.push(0x84);
-        type2.extend_from_slice(&[0x00, 0x00, 0x02]);
-        match ChunkAssembler::new(TEST_CHUNK_LIMITS).push(&type2) {
-            Err(RtmpError::FieldOverflow(e)) => {
-                assert_eq!(e.field, "timestamp");
-                assert_eq!(e.value, u64::from(MAX_MS) + 2);
-            }
-            other => panic!("expected FieldOverflow, got {other:?}"),
-        }
+        type2.extend_from_slice(&[0x00, 0x00, 0x02, 0x00]);
+        let out = ChunkAssembler::new(TEST_CHUNK_LIMITS).push(&type2).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[1].timestamp.millis(), 1);
     }
 
     /// A Type 3 chunk that starts a new message re-applies the inherited
-    /// delta; its overflow reports the exact summed value.
+    /// delta; the sum wraps modulo 2^32.
     #[test]
-    fn type3_new_message_timestamp_overflow_reports_the_exact_sum() {
+    fn type3_new_message_timestamp_past_the_top_wraps_to_the_sum_modulo_2_pow_32() {
         const MAX_MS: u32 = u32::MAX;
         let mut wire = Vec::new();
         wire.push(0x04);
@@ -3646,13 +3786,10 @@ mod invalid_csid_tests {
         wire.push(0x00); // completes the one-byte message
         wire.push(0xC4);
         wire.extend_from_slice(&MAX_MS.to_be_bytes()); // inherited extended field
-        match ChunkAssembler::new(TEST_CHUNK_LIMITS).push(&wire) {
-            Err(RtmpError::FieldOverflow(e)) => {
-                assert_eq!(e.field, "timestamp");
-                assert_eq!(e.value, u64::from(MAX_MS) + u64::from(MAX_MS));
-            }
-            other => panic!("expected FieldOverflow, got {other:?}"),
-        }
+        wire.push(0x00);
+        let out = ChunkAssembler::new(TEST_CHUNK_LIMITS).push(&wire).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[1].timestamp.millis(), u32::MAX - 1);
     }
 
     /// The receive-buffer backstop trips one byte past twice the
