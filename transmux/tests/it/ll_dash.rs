@@ -1178,3 +1178,47 @@ fn a_break_renders_a_new_period_from_the_segment_log() {
     }
     assert!(offsets.len() >= 2);
 }
+
+fn dts_only_sample(byte: u8, dts: i64) -> Sample {
+    Sample::new(vec![byte; 16], Some(dts), Some(dts), None, true).expect("valid timing")
+}
+
+#[test]
+fn chunk_spans_of_dts_only_input_do_not_count_from_the_track_base() {
+    const ORIGIN_DTS: i64 = 900_000;
+    const OTHER_OFFSET: i64 = 1_000_000;
+    const STEP: i64 = 3_600;
+    let mut seg = LlSegmenter::new(
+        two_video_specs(),
+        ninety_k(1000),
+        Duration::from_secs(10),
+        2,
+        transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("LlSegmenter constructor");
+    let video = TrackId::new(1);
+    let other = TrackId::new(3);
+    seg.push(video, dts_only_sample(0, ORIGIN_DTS)).unwrap();
+    for i in 0..6 {
+        seg.push(other, dts_only_sample(10 + i as u8, ORIGIN_DTS + OTHER_OFFSET + i * STEP))
+            .unwrap();
+    }
+    seg.push(video, dts_only_sample(1, ORIGIN_DTS + STEP)).unwrap();
+    let first = view_chunks(drain(&mut seg));
+    assert_eq!(first.len(), 1, "one chunk after the second anchor sample");
+    assert_eq!(
+        samples_for(&first[0].data, 3),
+        2,
+        "the second track gives the chunk its span of two samples, not everything it holds"
+    );
+    seg.push(video, dts_only_sample(2, ORIGIN_DTS + 2 * STEP)).unwrap();
+    seg.push(video, dts_only_sample(3, ORIGIN_DTS + 3 * STEP)).unwrap();
+    let second = view_chunks(drain(&mut seg));
+    assert_eq!(second.len(), 1);
+    assert_eq!(
+        samples_for(&second[0].data, 3),
+        2,
+        "the next chunk again takes its own span from the second track"
+    );
+}

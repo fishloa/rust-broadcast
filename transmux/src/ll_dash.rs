@@ -451,10 +451,7 @@ impl LlSegmenter {
             u64::MAX
         } else {
             let t = &self.tracks[anchor];
-            let mut clock =
-                MediaClock::resumed_at(Some(i64::try_from(t.base_decode).unwrap_or(i64::MAX)));
-            // Seed with the anchor's own first pending sample's real dts so the
-            // delta fallback measures from the right baseline.
+            let mut clock = MediaClock::resumed_at(t.flush_clock.last_dts());
             let mut span: u64 = 0;
             for s in &t.pending[..anchor_take] {
                 span += clock.tick(s);
@@ -546,7 +543,7 @@ fn take_span(t: &TrackState, target_ticks: u64) -> usize {
     if t.pending.is_empty() {
         return 0;
     }
-    let mut clock = MediaClock::resumed_at(Some(i64::try_from(t.base_decode).unwrap_or(i64::MAX)));
+    let mut clock = MediaClock::resumed_at(t.flush_clock.last_dts());
     let mut span: u64 = 0;
     let mut end = 0usize;
     for s in &*t.pending {
