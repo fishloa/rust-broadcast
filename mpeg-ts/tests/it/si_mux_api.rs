@@ -7,7 +7,7 @@ use core::time::Duration;
 
 use broadcast_core::Parse;
 use broadcast_core::stage::Instant;
-use dvb_si::mux::{MIN_SECTION_INTERVAL, SectionInterval, SectionRejection, SiMux};
+use dvb_si::mux::{MIN_SECTION_INTERVAL, SectionInterval, SectionRejection};
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::section::Section;

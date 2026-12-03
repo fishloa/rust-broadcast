@@ -730,10 +730,9 @@ mod tests {
 
     #[test]
     fn new_and_default_simux_are_empty() {
-        for mut mux in [test_mux()] {
-            let pkts = mux.poll(Instant::ZERO);
-            assert!(pkts.is_empty());
-        }
+        let mut mux = test_mux();
+        let pkts = mux.poll(Instant::ZERO);
+        assert!(pkts.is_empty());
     }
 
     #[test]

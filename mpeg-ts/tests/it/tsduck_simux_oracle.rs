@@ -21,7 +21,7 @@ use std::process::Command;
 use std::time::Duration as StdDuration;
 
 use broadcast_core::stage::Instant;
-use dvb_si::mux::{SectionInterval, SiMux};
+use dvb_si::mux::SectionInterval;
 use mpeg_ts::ts::TS_PACKET_SIZE;
 
 use test_fixtures::process::scratch_dir;

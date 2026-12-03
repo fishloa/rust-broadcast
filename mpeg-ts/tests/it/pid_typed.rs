@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use broadcast_core::stage::Instant;
-use dvb_si::mux::{SectionInterval, SiMux};
+use dvb_si::mux::SectionInterval;
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::{Pid, PidOutOfRange, well_known};
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader, TsPacket};
