@@ -942,7 +942,21 @@ fn retained_view(data: &bytes::Bytes) -> bytes::Bytes {
 /// layer established about its packet.
 struct PendingPacket {
     pusi: bool,
+    scrambled: bool,
+    gap: bool,
+    index: u64,
     payload: Vec<u8>,
+}
+
+/// One payload-bearing TS packet of an elementary-stream PID, with what the
+/// transport layer established about it.
+struct EsPacket<'a> {
+    pusi: bool,
+    scrambled: bool,
+    cc_verdict: CcVerdict,
+    index: u64,
+    payload: &'a [u8],
+    replay: bool,
 }
 
 impl PendingPacket {
@@ -5791,175 +5805,28 @@ impl StreamingTsDemux {
                 return Ok(());
             }
 
+            let scrambled = pkt.header.scrambling != ScramblingControl::NotScrambled;
             let mut grown = 0usize;
-            if let Some(stream) = self.streams.get_mut(&pid) {
-                let backlog_before = stream.backlog_bytes;
-                stream.payload_packets = stream.payload_packets.saturating_add(1);
-                let epoch = self.program_epochs.entry(stream.epoch_key).or_default();
-                if pkt.header.scrambling != ScramblingControl::NotScrambled {
-                    drop_scrambled_payload(stream, pid, pusi, idx, epoch, &mut self.events)?;
-                    self.promote_if_due(pid)?;
-                    return Ok(());
-                }
-                let unit_start = Some(ByteRange::new(stream.pes_start_offset, 0));
-                if pusi {
-                    stream.pes_start_offset = idx.saturating_mul(TS_PACKET_BYTES);
-                }
-                let mut sections: Vec<bytes::Bytes> = Vec::new();
-                // ── r04-W49 intactness rule ────────────────────────────────────
-                //
-                // An access unit is delivered only when nothing was lost from it:
-                //
-                //  * **A gap on a continuation packet** (`cc_verdict == Gap`,
-                //    `pusi == false`) means 184 bytes of the unit in progress are
-                //    missing. It is marked damaged, and the mark survives to the
-                //    end of the unit — no later packet may clear it.
-                //  * **A gap on a `payload_unit_start` packet** is benign: a
-                //    `payload_unit_start` *ends* the previous unit, so nothing
-                //    after the jump belongs to it. The byte stream simply
-                //    restarts — which is what every independently muxed segment
-                //    does (its counter begins wherever its own muxer chose), and
-                //    what a splice looks like when the source sets no
-                //    `discontinuity_indicator`. Anything genuinely lost inside the
-                //    completing unit shows up as a gap on one of its own
-                //    continuation packets, which the first rule catches.
-                //  * **A signalled discontinuity** (`discontinuity_indicator`) is
-                //    **This is not, by itself, a reason to drop anything.** The
-                //    indicator says the source's byte stream is discontinuous here,
-                //    and when it lands on a *continuation* packet that packet's
-                //    bytes are indeed missing (the gap rule above marks it). But a
-                //    packet carrying the indicator which *completes* a whole unit —
-                //    a normal HLS or splice seam, where the last unit of the old
-                //    segment is intact and the indicator merely precedes the new
-                //    one — must still be delivered. Dropping it lost the last old
-                //    access unit at every seam, which is exactly the loss this
-                //    rule exists to avoid. Only an actual CC gap inside the unit,
-                //    or a bounded PES short of its declared length, damages it.
-                //
-                // A `payload_unit_start` always begins a *new*, whole unit.
-                let gap_here = cc_verdict == CcVerdict::Gap;
-                // An independent, length-based check: a *bounded* PES
-                // (`PES_packet_length != 0`) that received fewer bytes than its own
-                // header declared is truncated, whatever the continuity counter
-                // says. `PES_packet_length` counts the bytes after its own field,
-                // so the whole packet is `PES_LENGTH_FIELD_END + declared`; the
-                // received count is TS-payload bytes, which can exceed that by the
-                // last packet's `0xFF` stuffing, so the test is `<`.
-                let short_of_declared = stream.pes_declared_len > 0
-                    && stream.pes_received
-                        < PES_LENGTH_FIELD_END + stream.pes_declared_len as usize;
-                // A unit is damaged only by something that actually lost bytes from
-                // it: a continuity-counter gap on one of its own packets (the mark)
-                // or a bounded PES that arrived short of its declared length. A
-                // `discontinuity_indicator` is *not* such evidence on its own —
-                // see the rule above.
-                let tail_lost =
-                    gap_here && pusi && stream.pes_declared_len == 0 && stream.last_payload_full;
-                let completed_intact = matches!(stream.pes_assembly, PesAssembly::Whole)
-                    && !short_of_declared
-                    && !tail_lost;
-                let mut completed_pes = None;
-                if gap_here
-                    && !pusi
-                    && matches!(stream.codec, Codec::H264 | Codec::Hevc)
-                    && matches!(stream.carrier, Carrier::Pes(_))
-                {
-                    if let Carrier::Pes(assembler) = &mut stream.carrier
-                        && let Some(bytes) = assembler.flush()
-                    {
-                        harvest_damaged_au(stream, pid, &bytes, &mut self.events);
-                    }
-                    stream.pes_assembly = PesAssembly::Damaged;
-                    clear_audio_carry(stream, &mut self.events)?;
-                } else if matches!(stream.carrier, Carrier::Pes(_)) {
-                    completed_pes = feed_pes_bounded(
-                        stream,
-                        pid,
-                        pusi,
-                        payload,
-                        self.limits.max_pes_unit_bytes,
-                        &mut self.events,
-                    )?;
-                } else if let Carrier::Section(reasm) = &mut stream.carrier {
-                    if gap_here {
-                        *reasm = SectionReassembler::default();
-                    }
-                    reasm.feed(payload, pusi);
-                    while let Some(s) = reasm.pop_section() {
-                        sections.push(s);
-                    }
-                }
-                account_pes_held(
-                    stream,
+            if self.streams.contains_key(&pid) {
+                grown = self.feed_es_packet(
                     pid,
-                    &mut self.pes_total,
-                    self.limits.max_pes_total_bytes,
-                    &mut self.events,
-                );
-                // `completed_intact` false means dropped, not delivered (r04-W49).
-                if let Some(completed) = completed_pes.as_ref()
-                    && !completed_intact
-                {
-                    events_dropped_unit(stream, unit_start, completed, &mut self.events);
-                }
-                if completed_pes.is_some() && !completed_intact {
-                    // A dropped unit loses its bytes, so an audio frame tail held
-                    // from the previous unit can no longer be joined to what
-                    // follows (issue #1160).
-                    clear_audio_carry(stream, &mut self.events)?;
-                }
-                if completed_intact && let Some(completed) = completed_pes {
-                    on_completed_pes(
-                        stream,
-                        pid,
-                        unit_start,
-                        &bytes::Bytes::from(completed),
-                        epoch,
-                        &mut self.events,
-                    )?;
-                } else if let Some(completed) = completed_pes
-                    && matches!(stream.codec, Codec::H264 | Codec::Hevc)
-                {
-                    harvest_damaged_au(stream, pid, &completed, &mut self.events);
-                }
-                if gap_here {
-                    // Bytes were lost on this PID: whatever frame tail an audio
-                    // track holds (including the one the unit just completed
-                    // above may have left) is no longer contiguous with the next
-                    // payload (issue #1160).
-                    clear_audio_carry(stream, &mut self.events)?;
-                }
-                stream.last_payload_full = payload.len() == TS_MAX_PAYLOAD_BYTES;
-                if matches!(stream.carrier, Carrier::Pes(_)) {
-                    if pusi {
-                        // A new unit begins whole from its first byte.
-                        stream.pes_assembly = PesAssembly::Whole;
-                    } else if gap_here {
-                        // The unit in progress lost bytes. Two things are needed:
-                        // the mark (so the unit is dropped, never delivered
-                        // truncated), and an assembler reset — without it the
-                        // bytes arriving *after* the gap would be appended to the
-                        // pre-gap bytes as if contiguous, welding two unrelated
-                        // fragments into one buffer that some later
-                        // `payload_unit_start` would hand on. The byte accounting
-                        // is deliberately left alone: `pes_bytes` continues to
-                        // count what this PID is buffering, so a runaway PES is
-                        // still bounded.
-                        stream.pes_assembly = PesAssembly::Damaged;
-                        if let Carrier::Pes(assembler) = &mut stream.carrier {
-                            let _ = assembler.flush();
-                        }
-                    }
-                }
-                for s in sections {
-                    on_completed_section(stream, pid, &s, &mut self.events)?;
-                }
-                grown = stream.backlog_bytes.saturating_sub(backlog_before);
+                    EsPacket {
+                        pusi,
+                        scrambled,
+                        cc_verdict,
+                        index: idx,
+                        payload,
+                        replay: false,
+                    },
+                )?;
             } else if pid != NULL_PACKET_PID && !self.removed_pids.contains(&pid) {
                 self.hold_unattributed(
                     pid,
                     PendingPacket {
                         pusi,
+                        scrambled,
+                        gap: cc_verdict == CcVerdict::Gap,
+                        index: idx,
                         payload: payload.to_vec(),
                     },
                 );
@@ -5968,6 +5835,208 @@ impl StreamingTsDemux {
             self.promote_if_due(pid)?;
             Ok(())
         })()
+    }
+
+    /// One payload-bearing packet of a PID the PMT declares, whether it arrives
+    /// live or is replayed from the pre-PMT buffer: the one place the
+    /// continuity, declared-length and scrambling rules meet elementary-stream
+    /// bytes. A replayed packet (`replay`) predates the PMT, so a capture that
+    /// opens mid-stream is not refused for what it never had: a continuity gap
+    /// or a PES short of its declared length is reported as damage and the unit
+    /// is still delivered; scrambled bytes are dropped either way. Returns how
+    /// far the PID's probe backlog grew.
+    fn feed_es_packet(&mut self, pid: Pid, packet: EsPacket<'_>) -> Result<usize> {
+        let EsPacket {
+            pusi,
+            scrambled,
+            cc_verdict,
+            index: idx,
+            payload,
+            replay,
+        } = packet;
+        {
+            let Some(stream) = self.streams.get_mut(&pid) else {
+                return Ok(0);
+            };
+            let backlog_before = stream.backlog_bytes;
+            stream.payload_packets = stream.payload_packets.saturating_add(1);
+            let epoch = self.program_epochs.entry(stream.epoch_key).or_default();
+            if scrambled {
+                drop_scrambled_payload(stream, pid, pusi, idx, epoch, &mut self.events)?;
+                return Ok(0);
+            }
+            let unit_start = Some(ByteRange::new(stream.pes_start_offset, 0));
+            if pusi {
+                stream.pes_start_offset = idx.saturating_mul(TS_PACKET_BYTES);
+            }
+            let mut sections: Vec<bytes::Bytes> = Vec::new();
+            // ── r04-W49 intactness rule ────────────────────────────────────
+            //
+            // An access unit is delivered only when nothing was lost from it:
+            //
+            //  * **A gap on a continuation packet** (`cc_verdict == Gap`,
+            //    `pusi == false`) means 184 bytes of the unit in progress are
+            //    missing. It is marked damaged, and the mark survives to the
+            //    end of the unit — no later packet may clear it.
+            //  * **A gap on a `payload_unit_start` packet** is benign: a
+            //    `payload_unit_start` *ends* the previous unit, so nothing
+            //    after the jump belongs to it. The byte stream simply
+            //    restarts — which is what every independently muxed segment
+            //    does (its counter begins wherever its own muxer chose), and
+            //    what a splice looks like when the source sets no
+            //    `discontinuity_indicator`. Anything genuinely lost inside the
+            //    completing unit shows up as a gap on one of its own
+            //    continuation packets, which the first rule catches.
+            //  * **A signalled discontinuity** (`discontinuity_indicator`) is
+            //    **This is not, by itself, a reason to drop anything.** The
+            //    indicator says the source's byte stream is discontinuous here,
+            //    and when it lands on a *continuation* packet that packet's
+            //    bytes are indeed missing (the gap rule above marks it). But a
+            //    packet carrying the indicator which *completes* a whole unit —
+            //    a normal HLS or splice seam, where the last unit of the old
+            //    segment is intact and the indicator merely precedes the new
+            //    one — must still be delivered. Dropping it lost the last old
+            //    access unit at every seam, which is exactly the loss this
+            //    rule exists to avoid. Only an actual CC gap inside the unit,
+            //    or a bounded PES short of its declared length, damages it.
+            //
+            // A `payload_unit_start` always begins a *new*, whole unit.
+            let gap_here = cc_verdict == CcVerdict::Gap && !replay;
+            if replay && cc_verdict == CcVerdict::Gap {
+                self.events.push_back(DemuxEvent::damage(stream.damage(
+                    DamageKind::MediaUnitDamaged,
+                    Severity::Degraded,
+                    "pre-PMT TS packet after a continuity gap",
+                    Some(ByteRange::new(idx.saturating_mul(TS_PACKET_BYTES), 0)),
+                )));
+            }
+            // An independent, length-based check: a *bounded* PES
+            // (`PES_packet_length != 0`) that received fewer bytes than its own
+            // header declared is truncated, whatever the continuity counter
+            // says. `PES_packet_length` counts the bytes after its own field,
+            // so the whole packet is `PES_LENGTH_FIELD_END + declared`; the
+            // received count is TS-payload bytes, which can exceed that by the
+            // last packet's `0xFF` stuffing, so the test is `<`.
+            let short_of_declared = stream.pes_declared_len > 0
+                && stream.pes_received < PES_LENGTH_FIELD_END + stream.pes_declared_len as usize;
+            let short_replayed = replay && short_of_declared;
+            let short_of_declared = short_of_declared && !replay;
+            // A unit is damaged only by something that actually lost bytes from
+            // it: a continuity-counter gap on one of its own packets (the mark)
+            // or a bounded PES that arrived short of its declared length. A
+            // `discontinuity_indicator` is *not* such evidence on its own —
+            // see the rule above.
+            let tail_lost =
+                gap_here && pusi && stream.pes_declared_len == 0 && stream.last_payload_full;
+            let completed_intact = matches!(stream.pes_assembly, PesAssembly::Whole)
+                && !short_of_declared
+                && !tail_lost;
+            let mut completed_pes = None;
+            if gap_here
+                && !pusi
+                && matches!(stream.codec, Codec::H264 | Codec::Hevc)
+                && matches!(stream.carrier, Carrier::Pes(_))
+            {
+                if let Carrier::Pes(assembler) = &mut stream.carrier
+                    && let Some(bytes) = assembler.flush()
+                {
+                    harvest_damaged_au(stream, pid, &bytes, &mut self.events);
+                }
+                stream.pes_assembly = PesAssembly::Damaged;
+                clear_audio_carry(stream, &mut self.events)?;
+            } else if matches!(stream.carrier, Carrier::Pes(_)) {
+                completed_pes = feed_pes_bounded(
+                    stream,
+                    pid,
+                    pusi,
+                    payload,
+                    self.limits.max_pes_unit_bytes,
+                    &mut self.events,
+                )?;
+            } else if let Carrier::Section(reasm) = &mut stream.carrier {
+                if gap_here {
+                    *reasm = SectionReassembler::default();
+                }
+                reasm.feed(payload, pusi);
+                while let Some(s) = reasm.pop_section() {
+                    sections.push(s);
+                }
+            }
+            if short_replayed && completed_pes.is_some() {
+                self.events.push_back(DemuxEvent::damage(stream.damage(
+                    DamageKind::MediaUnitDamaged,
+                    Severity::Degraded,
+                    "pre-PMT PES packet short of its declared length",
+                    unit_start,
+                )));
+            }
+            account_pes_held(
+                stream,
+                pid,
+                &mut self.pes_total,
+                self.limits.max_pes_total_bytes,
+                &mut self.events,
+            );
+            // `completed_intact` false means dropped, not delivered (r04-W49).
+            if let Some(completed) = completed_pes.as_ref()
+                && !completed_intact
+            {
+                events_dropped_unit(stream, unit_start, completed, &mut self.events);
+            }
+            if completed_pes.is_some() && !completed_intact {
+                // A dropped unit loses its bytes, so an audio frame tail held
+                // from the previous unit can no longer be joined to what
+                // follows (issue #1160).
+                clear_audio_carry(stream, &mut self.events)?;
+            }
+            if completed_intact && let Some(completed) = completed_pes {
+                on_completed_pes(
+                    stream,
+                    pid,
+                    unit_start,
+                    &bytes::Bytes::from(completed),
+                    epoch,
+                    &mut self.events,
+                )?;
+            } else if let Some(completed) = completed_pes
+                && matches!(stream.codec, Codec::H264 | Codec::Hevc)
+            {
+                harvest_damaged_au(stream, pid, &completed, &mut self.events);
+            }
+            if gap_here {
+                // Bytes were lost on this PID: whatever frame tail an audio
+                // track holds (including the one the unit just completed
+                // above may have left) is no longer contiguous with the next
+                // payload (issue #1160).
+                clear_audio_carry(stream, &mut self.events)?;
+            }
+            stream.last_payload_full = payload.len() == TS_MAX_PAYLOAD_BYTES;
+            if matches!(stream.carrier, Carrier::Pes(_)) {
+                if pusi {
+                    // A new unit begins whole from its first byte.
+                    stream.pes_assembly = PesAssembly::Whole;
+                } else if gap_here {
+                    // The unit in progress lost bytes. Two things are needed:
+                    // the mark (so the unit is dropped, never delivered
+                    // truncated), and an assembler reset — without it the
+                    // bytes arriving *after* the gap would be appended to the
+                    // pre-gap bytes as if contiguous, welding two unrelated
+                    // fragments into one buffer that some later
+                    // `payload_unit_start` would hand on. The byte accounting
+                    // is deliberately left alone: `pes_bytes` continues to
+                    // count what this PID is buffering, so a runaway PES is
+                    // still bounded.
+                    stream.pes_assembly = PesAssembly::Damaged;
+                    if let Carrier::Pes(assembler) = &mut stream.carrier {
+                        let _ = assembler.flush();
+                    }
+                }
+            }
+            for s in sections {
+                on_completed_section(stream, pid, &s, &mut self.events)?;
+            }
+            Ok(stream.backlog_bytes.saturating_sub(backlog_before))
+        }
     }
 
     /// Keep the probe backlogs of every PID within the caller's
@@ -6362,7 +6431,7 @@ impl StreamingTsDemux {
             Some(idx) if idx <= order.len() => order.insert(idx, es_pid),
             _ => order.push(es_pid),
         }
-        let mut stream = StreamState {
+        let stream = StreamState {
             codec,
             descriptors,
             carrier: initial_carrier(codec, self.limits.max_pes_unit_bytes),
@@ -6398,59 +6467,27 @@ impl StreamingTsDemux {
             declared_at_packet: self.packet_index,
             unit_released: false,
         };
-        // Replay any payloads that arrived on this PID before its PMT
-        // registration completed (see `unattributed`'s doc).
-        if let Some(buffered) = self.take_unattributed(es_pid) {
-            for PendingPacket {
-                pusi: buf_pusi,
-                payload: buf_payload,
-            } in buffered
-            {
-                stream.payload_packets = stream.payload_packets.saturating_add(1);
-                let mut sections: Vec<bytes::Bytes> = Vec::new();
-                let completed_pes = if matches!(stream.carrier, Carrier::Pes(_)) {
-                    feed_pes_bounded(
-                        &mut stream,
-                        es_pid,
-                        buf_pusi,
-                        &buf_payload,
-                        self.limits.max_pes_unit_bytes,
-                        &mut self.events,
-                    )?
-                } else if let Carrier::Section(reasm) = &mut stream.carrier {
-                    reasm.feed(&buf_payload, buf_pusi);
-                    while let Some(s) = reasm.pop_section() {
-                        sections.push(s);
-                    }
-                    None
-                } else {
-                    None
-                };
-                if let Some(completed) = completed_pes {
-                    let epoch = self.program_epochs.entry(stream.epoch_key).or_default();
-                    on_completed_pes(
-                        &mut stream,
-                        es_pid,
-                        None,
-                        &bytes::Bytes::from(completed),
-                        epoch,
-                        &mut self.events,
-                    )?;
-                }
-                for s in sections {
-                    on_completed_section(&mut stream, es_pid, &s, &mut self.events)?;
-                }
-            }
-        }
-        account_pes_held(
-            &mut stream,
-            es_pid,
-            &mut self.pes_total,
-            self.limits.max_pes_total_bytes,
-            &mut self.events,
-        );
-        let grown = stream.backlog_bytes;
+        let buffered = self.take_unattributed(es_pid);
         self.streams.insert(es_pid, stream);
+        let mut grown = 0usize;
+        for packet in buffered.into_iter().flatten() {
+            let delta = self.feed_es_packet(
+                es_pid,
+                EsPacket {
+                    pusi: packet.pusi,
+                    scrambled: packet.scrambled,
+                    cc_verdict: if packet.gap {
+                        CcVerdict::Gap
+                    } else {
+                        CcVerdict::Deliver
+                    },
+                    index: packet.index,
+                    payload: &packet.payload,
+                    replay: true,
+                },
+            )?;
+            grown = grown.saturating_add(delta);
+        }
         self.bound_backlog_total(es_pid, grown);
         Ok(())
     }
@@ -16769,6 +16806,9 @@ pub(crate) mod tests {
             pid,
             VecDeque::from([PendingPacket {
                 pusi: true,
+                scrambled: false,
+                gap: false,
+                index: 0,
                 payload: alloc::vec![0u8; MAX_UNATTRIBUTED_BYTES - PendingPacket::cost_of(0)],
             }]),
         );
@@ -18803,5 +18843,102 @@ pub(crate) mod tests {
             "a programme returning on its old PID is announced again: {third:?}"
         );
         assert!(third.contains(&Roster::Sample(3)));
+    }
+
+    const PRE_PMT_LEAD_NULLS: usize = 8;
+
+    fn audio_frame_packets(first_frame: usize, cc: &mut u8) -> Vec<[u8; TS_PACKET_SIZE]> {
+        let pes = pes_packet(
+            ES_STREAM_ID_MPEG_AUDIO,
+            CARRY_BASE_PTS_90K + first_frame as i64 * 2160,
+            None,
+            &mp2_frame(first_frame),
+        );
+        let bytes = pes_packets(AUDIO_PID_UNDER_TEST, *cc, &pes);
+        *cc = cc.wrapping_add((bytes.len() / TS_PACKET_SIZE) as u8);
+        bytes
+            .chunks_exact(TS_PACKET_SIZE)
+            .map(|c| <[u8; TS_PACKET_SIZE]>::try_from(c).expect("one packet"))
+            .collect()
+    }
+
+    fn pre_pmt_capture(
+        mutate: impl Fn(usize, &mut [u8; TS_PACKET_SIZE]) -> bool,
+    ) -> Vec<DemuxEvent> {
+        let mut ts = Vec::new();
+        for _ in 0..PRE_PMT_LEAD_NULLS {
+            ts.extend_from_slice(&null_packet());
+        }
+        let mut cc = 0u8;
+        let mut index = 0usize;
+        for frame in 0..4 {
+            for mut packet in audio_frame_packets(frame, &mut cc) {
+                if mutate(index, &mut packet) {
+                    ts.extend_from_slice(&packet);
+                }
+                index += 1;
+            }
+        }
+        ts.extend(audio_tables_ts());
+        let mut demux = StreamingTsDemux::new(test_limits());
+        demux.feed(&ts).expect("capture");
+        demux.finish().expect("finish");
+        std::iter::from_fn(|| demux.poll_event()).collect()
+    }
+
+    fn samples(events: &[DemuxEvent]) -> usize {
+        events
+            .iter()
+            .filter(|e| matches!(e, DemuxEvent::Sample { .. }))
+            .count()
+    }
+
+    #[test]
+    fn a_continuity_gap_before_the_pmt_is_reported_and_the_unit_still_delivered() {
+        const SECOND_PACKET_OF_FIRST_FRAME: usize = 1;
+        let clean = pre_pmt_capture(|_, _| true);
+        let gapped = pre_pmt_capture(|i, _| i != SECOND_PACKET_OF_FIRST_FRAME);
+        let damaged = |events: &[DemuxEvent]| {
+            events
+                .iter()
+                .filter(|e| {
+                    matches!(e, DemuxEvent::Damage(d)
+                        if d.kind() == DamageKind::MediaUnitDamaged
+                            && d.what().starts_with("pre-PMT"))
+                })
+                .count()
+        };
+        assert_eq!(damaged(&clean), 0);
+        assert!(damaged(&gapped) >= 1, "the gap is reported as damage");
+        assert!(
+            samples(&gapped) >= samples(&clean) - 1,
+            "no frame beyond the damaged one is lost"
+        );
+    }
+
+    #[test]
+    fn scrambled_packets_before_the_pmt_are_reported_and_not_delivered_as_clear() {
+        const SCRAMBLED_FRAME_PACKETS: usize = 4;
+        let events = pre_pmt_capture(|i, packet| {
+            if i < SCRAMBLED_FRAME_PACKETS {
+                packet[3] |= 0x80;
+            }
+            true
+        });
+        let reported = events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    DemuxEvent::InputDegraded {
+                        kind: InputDegradation::Scrambled,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert!(reported >= 1, "scrambled replayed packets are reported");
+        let clean = pre_pmt_capture(|_, _| true);
+        assert!(samples(&events) < samples(&clean));
     }
 }
