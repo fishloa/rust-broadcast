@@ -950,11 +950,14 @@ impl SrtSocket {
                     hs.set_elapsed(epoch.elapsed());
                     match SrtPacket::parse(&bytes) {
                         Ok(SrtPacket::Control(ControlPacket::Handshake(hp))) => {
-                            last_peer_hs = Some(PeerHandshake {
-                                initial_seq_number: hp.initial_seq_number,
-                                timestamp_us: hp.timestamp.value(),
-                            });
-                            match hs.feed_bytes(&bytes) {
+                            let fed = hs.feed_bytes(&bytes);
+                            if hs.peer_socket_id() == Some(hp.srt_socket_id) {
+                                last_peer_hs = Some(PeerHandshake {
+                                    initial_seq_number: hp.initial_seq_number,
+                                    timestamp_us: hp.timestamp.value(),
+                                });
+                            }
+                            match fed {
                                 Ok(o) => o,
                                 Err(_) => continue,
                             }

@@ -363,6 +363,15 @@ impl RendezvousHandshake {
         self.clock.set(elapsed);
     }
 
+    /// The peer's SRT Socket ID once its first handshake packet has been accepted: later packets
+    /// naming another Socket ID are not the peer's and are ignored.
+    pub fn peer_socket_id(&self) -> Option<u32> {
+        match self.state {
+            RendezvousHandshakeState::Idle | RendezvousHandshakeState::Waving => None,
+            _ => Some(self.peer_socket_id),
+        }
+    }
+
     /// The current state.
     pub fn state(&self) -> RendezvousHandshakeState {
         self.state
