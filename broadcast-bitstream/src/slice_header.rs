@@ -14,7 +14,7 @@ use crate::annexb::iter_annexb_nals;
 use crate::bitreader::BitReader;
 use crate::error::{Error, Result};
 use crate::nal::{AVC_NAL_IDR, AVC_NAL_PPS, AVC_NAL_SLICE, AVC_NAL_SPS, NAL_TYPE_MASK};
-use crate::sps::{AvcSliceSps, decode_avc_slice_sps};
+use crate::sps::{AvcSliceSps, decode_avc_slice_sps, peek_avc_sps_id};
 use alloc::collections::BTreeMap;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 
@@ -862,20 +862,32 @@ impl AvcParamSets {
         Self::default()
     }
 
-    /// Record an SPS or PPS NAL unit (any other NAL type, or a malformed one,
-    /// is ignored; the previous entry for that id is kept on a parse failure).
+    /// Record an SPS or PPS NAL unit. Any other NAL type is ignored. A set
+    /// that fails to decode removes the entry its id names (when the id is
+    /// readable): the slices that follow refer to content that could not be
+    /// read, so they must not be measured against an older set.
     pub fn observe_nal(&mut self, nal: &[u8]) {
         match nal.first().map(|b| b & NAL_TYPE_MASK) {
-            Some(AVC_NAL_SPS) => {
-                if let Ok(s) = decode_avc_slice_sps(nal) {
+            Some(AVC_NAL_SPS) => match decode_avc_slice_sps(nal) {
+                Ok(s) => {
                     self.sps.insert(s.sps_id(), s);
                 }
-            }
-            Some(AVC_NAL_PPS) => {
-                if let Ok(p) = decode_avc_slice_pps(nal) {
+                Err(_) => {
+                    if let Some(id) = peek_avc_sps_id(nal) {
+                        self.sps.remove(&id);
+                    }
+                }
+            },
+            Some(AVC_NAL_PPS) => match decode_avc_slice_pps(nal) {
+                Ok(p) => {
                     self.pps.insert(p.pps_id, p);
                 }
-            }
+                Err(_) => {
+                    if let Some(id) = peek_pps_set_id(nal) {
+                        self.pps.remove(&id);
+                    }
+                }
+            },
             _ => {}
         }
     }
@@ -969,6 +981,11 @@ impl AvcParamSets {
 /// most 65 bits, 7 bits and 15 bits: 87 bits, §7.3.3).
 const PPS_ID_PEEK_BYTES: usize = 16;
 
+fn peek_pps_set_id(nal: &[u8]) -> Option<u8> {
+    let mut r = BitReader::with_unescape(nal.get(1..)?, "H.264 PPS").ok()?;
+    u8::try_from(r.read_ue("pic_parameter_set_id").ok()?).ok()
+}
+
 fn peek_pps_id(nal: &[u8], window: usize) -> Option<u8> {
     let end = nal.len().min(1usize.saturating_add(window));
     let mut r = BitReader::with_unescape(nal.get(1..end)?, "H.264 slice header").ok()?;
@@ -985,6 +1002,8 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
     use test_fixtures::bits::BitWriter;
+
+    const CHROMA_FORMAT_IDC_BEYOND_RANGE: u64 = 4;
 
     fn nal(ref_idc: u8, t: u8, rbsp: Vec<u8>) -> Vec<u8> {
         let mut v = vec![(ref_idc << 5) | t];
@@ -1084,6 +1103,29 @@ mod tests {
             v.extend(n);
         }
         v
+    }
+
+    #[test]
+    fn a_parameter_set_that_fails_to_decode_forgets_the_entry_it_names() {
+        let sps = full_sps(1, 10, 8);
+        let pps = full_pps(&PpsSpec::default());
+        let mut sets = sets(&sps, &pps);
+        let (slice, _) = header_then_data(2, 1, b_slice_header);
+        assert!(sets.slice_header_len(&slice, slice.len()).is_ok());
+
+        let mut w = BitWriter::new();
+        w.ue(0).ue(0);
+        sets.observe_nal(&nal(3, 8, w.trailing()));
+        assert!(sets.slice_header_len(&slice, slice.len()).is_err());
+
+        sets.observe_nal(&pps);
+        assert!(sets.slice_header_len(&slice, slice.len()).is_ok());
+
+        let mut w = BitWriter::new();
+        w.u(8, 100).u(8, 0).u(8, 40);
+        w.ue(0).ue(CHROMA_FORMAT_IDC_BEYOND_RANGE);
+        sets.observe_nal(&nal(3, 7, w.trailing()));
+        assert!(sets.slice_header_len(&slice, slice.len()).is_err());
     }
 
     #[test]

@@ -15,7 +15,7 @@ use crate::bitreader::BitReader;
 use crate::error::{Error, Result};
 use crate::nal::{HEVC_NAL_HEADER_LEN, HEVC_NAL_TYPE_MASK, HEVC_PPS_NUT, HEVC_SPS_NUT};
 use crate::sps::{
-    HevcSliceSps, HevcStRps, decode_hevc_slice_sps, read_hevc_scaling_list_data,
+    HevcSliceSps, HevcStRps, decode_hevc_slice_sps, peek_hevc_sps_id, read_hevc_scaling_list_data,
     read_hevc_st_ref_pic_set,
 };
 use alloc::collections::BTreeMap;
@@ -614,25 +614,37 @@ impl HevcParamSets {
         Self::default()
     }
 
-    /// Record an SPS or PPS NAL unit (any other NAL type, or a malformed one, is
-    /// ignored; the previous entry for that id is kept on a parse failure).
+    /// Record an SPS or PPS NAL unit. Any other NAL type is ignored. A set
+    /// that fails to decode removes the entry its id names (when the id is
+    /// readable): the slices that follow refer to content that could not be
+    /// read, so they must not be measured against an older set.
     pub fn observe_nal(&mut self, nal: &[u8]) {
         let Some(first) = nal.first() else {
             return;
         };
         match (first >> NAL_TYPE_SHIFT) & HEVC_NAL_TYPE_MASK {
-            HEVC_SPS_NUT => {
-                if let Ok(sps) = decode_hevc_slice_sps(nal)
-                    && let Ok(id) = u8::try_from(sps.sps_id())
-                {
-                    self.sps.insert(id, sps);
+            HEVC_SPS_NUT => match decode_hevc_slice_sps(nal) {
+                Ok(sps) => {
+                    if let Ok(id) = u8::try_from(sps.sps_id()) {
+                        self.sps.insert(id, sps);
+                    }
                 }
-            }
-            HEVC_PPS_NUT => {
-                if let Ok(pps) = decode_hevc_slice_pps(nal) {
+                Err(_) => {
+                    if let Some(id) = peek_hevc_sps_id(nal) {
+                        self.sps.remove(&id);
+                    }
+                }
+            },
+            HEVC_PPS_NUT => match decode_hevc_slice_pps(nal) {
+                Ok(pps) => {
                     self.pps.insert(pps.pps_id(), pps);
                 }
-            }
+                Err(_) => {
+                    if let Some(id) = peek_pps_set_id(nal) {
+                        self.pps.remove(&id);
+                    }
+                }
+            },
             _ => {}
         }
     }
@@ -655,6 +667,11 @@ impl HevcParamSets {
             .ok_or(Error::InvalidInput("slice refers to an unseen SPS"))?;
         hevc_slice_header_len(nal, sps, pps, max_header_bytes)
     }
+}
+
+fn peek_pps_set_id(nal: &[u8]) -> Option<u8> {
+    let mut r = BitReader::with_unescape(nal.get(HEVC_NAL_HEADER_LEN..)?, "H.265 PPS").ok()?;
+    u8::try_from(r.read_ue("pps_pic_parameter_set_id").ok()?).ok()
 }
 
 fn peek_pps_id(nal: &[u8]) -> Option<u8> {
@@ -681,6 +698,9 @@ mod tests {
     use test_fixtures::bits::BitWriter;
 
     const TRAIL_R: u8 = 1;
+    const SPS_NUT: u8 = 33;
+    const PPS_NUT: u8 = 34;
+    const CHROMA_FORMAT_IDC_BEYOND_RANGE: u64 = 4;
     const IDR_W_RADL_NUT: u8 = 19;
     const POC_BITS: u32 = 8;
 
@@ -849,6 +869,28 @@ mod tests {
         let len = sets.slice_header_len(&slice, slice.len()).unwrap();
         assert_eq!(len.rbsp_bits(), bits);
         assert_eq!(len.nal_bytes(), 2 + bits / 8);
+    }
+
+    #[test]
+    fn a_parameter_set_that_fails_to_decode_forgets_the_entry_it_names() {
+        let mut sets = sets(&sps(1, true), &pps(&PpsSpec::default()));
+        let (slice, _) = b_slice_with_candidate_set_and_long_term();
+        assert!(sets.slice_header_len(&slice, slice.len()).is_ok());
+
+        let mut w = BitWriter::new();
+        w.ue(0).ue(0);
+        sets.observe_nal(&nal(PPS_NUT, w.finish()));
+        assert!(sets.slice_header_len(&slice, slice.len()).is_err());
+
+        sets.observe_nal(&pps(&PpsSpec::default()));
+        assert!(sets.slice_header_len(&slice, slice.len()).is_ok());
+
+        let mut w = BitWriter::new();
+        w.u(4, 0).u(3, 0).u(1, 1);
+        w.u(8, 1).u(32, 0x6000_0000).u(48, 0).u(8, 93);
+        w.ue(0).ue(CHROMA_FORMAT_IDC_BEYOND_RANGE);
+        sets.observe_nal(&nal(SPS_NUT, w.finish()));
+        assert!(sets.slice_header_len(&slice, slice.len()).is_err());
     }
 
     fn check(sets: &HevcParamSets, slice: &[u8], bits: usize) {
