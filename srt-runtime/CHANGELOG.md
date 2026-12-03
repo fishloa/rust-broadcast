@@ -13,10 +13,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - The tokio adapter started a connection's clock when the handshake had finished, while the TSBPD time base its peer derives from the handshake timestamp counts from when the handshake began, so every payload carried a timestamp older than it should by the length of the handshake and was released early by that long (390 ms against a 2000 ms latency on a loaded host). Data timestamps and the SHUTDOWN timestamp now count from the handshake's own start (#4662).
+- The tokio adapter handed the sans-IO link the magnitude of its TSBPD time base, so a base that is positive (a caller whose listener began the handshake after it did) lost its sign and the receiver's release schedule was wrong by twice the base. The signed base now reaches the link (#4662).
 - The tokio adapter stamped each payload with the time its driver loop last woke, not the time the application handed it over, so a payload sent while the loop waited carried a send time up to the wait (10 ms idle, far more on a stalled host) in the past. The receiver's TSBPD then released it early or, with TLPKTDROP negotiated, dropped it as too late (#4643).
 
 ### Breaking
 
+- `link::LinkSetup::peer_timestamp_us` is `time_base_us: i64` (the signed TSBPD time base); `LinkSetup::new` still takes the peer's handshake timestamp and negates it, and `with_time_base_us` sets a base measured from an earlier clock origin (#4662).
 - `io::SrtSocketConfig::new(handshake, io, udp)` takes the socket options as a required `broadcast_net::net::UdpOptions` (new public field `udp`, setter `with_udp`), applied to every socket the adapter binds in `SrtListener::bind`, `SrtSocket::connect`, `connect_from`, `rendezvous` (before, the sockets had the system's defaults and no receive buffer could be set); pass `UdpOptions::new()` to keep that. `connect_from_socket` and `rendezvous_from_socket` keep taking a socket the caller built, unchanged. `SrtListener::bind` resolves its address once (the first one) and binds it with `socket2`, so it no longer tries each resolved address in turn. The `tokio` feature enables `broadcast-net/socket2` (#4664).
 
 - `EncryptionKeyField::Reserved` carries a `broadcast_core::reserved::FieldValue<2>` instead of a `u8`: a value the field cannot hold is refused when the arm is built, and `to_bits` no longer masks one into a different value. Build the arm with `EncryptionKeyField::from_u8`/`from_bits` or `FieldValue::try_new` (#4632). The `serde` feature enables `broadcast-core/serde`.

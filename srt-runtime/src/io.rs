@@ -1198,11 +1198,8 @@ impl Driver {
         let link_epoch = LinkInstant::ZERO;
         #[cfg(not(test))]
         let link_epoch = now_epoch();
-        let setup = LinkSetup::new(
-            p.negotiated.clone(),
-            p.peer_initial_seq,
-            peer_handshake_us(p.tsbpd_time_base),
-        );
+        let setup = LinkSetup::new(p.negotiated.clone(), p.peer_initial_seq, 0)
+            .with_time_base_us(p.tsbpd_time_base);
         let settled_handshake = HandshakeConfig::new(
             p.negotiated.latency,
             p.negotiated.mtu,
@@ -1449,12 +1446,6 @@ fn now_epoch() -> LinkInstant {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default(),
     )
-}
-
-/// The TSBPD time base `Driver::new` is handed (`-peer handshake timestamp`, µs) read back as the
-/// peer's handshake timestamp.
-fn peer_handshake_us(time_base: i64) -> u32 {
-    u32::try_from(time_base.unsigned_abs()).unwrap_or(0)
 }
 
 /// Spawn the forwarder task for a connection with its own **dedicated,
@@ -4598,12 +4589,14 @@ mod adapter_tests {
 
     /// The data timestamps and the TSBPD time base the peer derives from the handshake count
     /// from one origin, the instant the handshake began. A connection whose data timestamps
-    /// restarted from zero once the handshake was over was released early by the length of the
-    /// handshake (390 ms against a 2000 ms latency in one loaded run).
+    /// restarted from zero once the handshake was over, or whose time base lost its sign, was
+    /// released early by the length of the handshake or twice it (390 ms against a 2000 ms latency
+    /// in one loaded run).
     #[tokio::test(start_paused = true)]
     async fn a_payload_waits_the_latency_after_a_slow_handshake() {
         const LATENCY: Duration = Duration::from_millis(200);
         const HANDSHAKE_DELAY: Duration = Duration::from_millis(500);
+        const DELIVERY_BOUND: Duration = Duration::from_secs(10);
         let config = || {
             SrtSocketConfig::new(
                 HandshakeConfig::default().with_latency(LATENCY),
@@ -4611,22 +4604,42 @@ mod adapter_tests {
                 UdpOptions::new(),
             )
         };
-        let mut listener = SrtListener::bind("127.0.0.1:0", config())
-            .await
-            .expect("bind");
-        let listener_addr = listener.local_addr().expect("local addr");
+        let reserved = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve a port");
+        let listener_addr = reserved.local_addr().expect("local addr");
         let connect = tokio::spawn(async move { SrtSocket::connect(listener_addr, config()).await });
         tokio::time::sleep(HANDSHAKE_DELAY).await;
+        drop(reserved);
+        let mut listener = SrtListener::bind(listener_addr, config())
+            .await
+            .expect("bind");
         let mut accepted = listener.accept().await.expect("accept");
         let mut caller = connect.await.expect("join connect").expect("connect");
 
         let sent_at = Instant::now();
         caller.send(b"payload").await.expect("send");
-        let got = accepted.recv().await.expect("recv").expect("delivered");
+        let got = tokio::time::timeout(DELIVERY_BOUND, accepted.recv())
+            .await
+            .expect("never delivered")
+            .expect("recv")
+            .expect("delivered");
         assert_eq!(got.as_ref(), b"payload");
         assert!(
             sent_at.elapsed() >= LATENCY,
-            "delivered {:?} after it was sent, under a latency of {LATENCY:?}",
+            "the listener role delivered {:?} after it was sent, under a latency of {LATENCY:?}",
+            sent_at.elapsed()
+        );
+
+        let sent_at = Instant::now();
+        accepted.send(b"payload").await.expect("send");
+        let got = tokio::time::timeout(DELIVERY_BOUND, caller.recv())
+            .await
+            .expect("never delivered")
+            .expect("recv")
+            .expect("delivered");
+        assert_eq!(got.as_ref(), b"payload");
+        assert!(
+            sent_at.elapsed() >= LATENCY,
+            "the caller role delivered {:?} after it was sent, under a latency of {LATENCY:?}",
             sent_at.elapsed()
         );
     }

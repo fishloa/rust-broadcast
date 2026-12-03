@@ -303,20 +303,28 @@ pub struct LinkSetup {
     pub params: NegotiatedParams,
     /// The peer's initial sequence number.
     pub peer_initial_seq: u32,
-    /// The peer's handshake timestamp (µs). The TSBPD time base is its negation: a [`Link`] starts
-    /// measuring at the instant that handshake arrived.
-    pub peer_timestamp_us: u32,
+    /// The TSBPD time base (µs, signed): `T_NOW - HSREQ_TIMESTAMP`, with `T_NOW` the connection's
+    /// own clock at the instant the peer's handshake arrived.
+    pub time_base_us: i64,
 }
 
 impl LinkSetup {
-    /// What `params` and the peer's own handshake values settle.
+    /// What `params` and the peer's own handshake values settle, for a [`Link`] that starts
+    /// measuring at the instant that handshake arrived (the time base is the negated timestamp).
     #[must_use]
     pub fn new(params: NegotiatedParams, peer_initial_seq: u32, peer_timestamp_us: u32) -> Self {
         Self {
             params,
             peer_initial_seq,
-            peer_timestamp_us,
+            time_base_us: -i64::from(peer_timestamp_us),
         }
+    }
+
+    /// The time base of a connection whose clock started before the peer's handshake arrived.
+    #[must_use]
+    pub fn with_time_base_us(mut self, time_base_us: i64) -> Self {
+        self.time_base_us = time_base_us;
+        self
     }
 
     /// The peer's SRT Socket ID.
@@ -328,7 +336,7 @@ impl LinkSetup {
     /// The TSBPD time base (§4.5.1.1, rule 12).
     #[must_use]
     pub fn time_base(&self) -> i64 {
-        -i64::from(self.peer_timestamp_us)
+        self.time_base_us
     }
 }
 
