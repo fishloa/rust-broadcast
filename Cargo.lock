@@ -536,7 +536,6 @@ version = "0.1.0"
 dependencies = [
  "broadcast-core",
  "broadcast-dash",
- "broadcast-hls",
  "jiff",
  "serde",
  "socket2",

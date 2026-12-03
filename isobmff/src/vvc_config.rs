@@ -672,9 +672,9 @@ pub struct VvcConfigurationBox {
 }
 
 /// The `reserved` runs of a `vvcC` record and its `VvcPTLRecord`
-/// (ISO/IEC 14496-15:2022 §11.3.2.1, `private/specs-verified/mpeg/transmux/codec/vvcC-14496-15.md`),
-/// carried as read so a record whose writer left them other than the clause's
-/// values is written back unchanged. A built record uses the clause's values:
+/// (`private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`; no held text of the standard covers VVC),
+/// carried as read so a record whose writer left them other than the
+/// recorded values is written back unchanged. A built record uses the recorded values:
 /// ones for the two five-bit runs, zero for every other run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

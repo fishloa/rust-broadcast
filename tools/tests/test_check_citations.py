@@ -407,3 +407,30 @@ def test_k_iso15_wrong_edition_fails(tmp_path, monkeypatch) -> None:
 def test_k_iso15_edition_passes(tmp_path, monkeypatch) -> None:
     _scratch(tmp_path, {"a.md": "ISO/IEC 14496-15:2017 §5.3.3, 14496-15:2022 §11, x-14496-15.md\n"})
     assert _run(monkeypatch, tmp_path) == 0
+
+
+_ISO15_2024_PREVIEW = "private/specs-verified/mpeg/isobmff/previews/iso_iec_14496-15_2024_preview.md"
+_ISO15_2024_CONTENTS = "```\n11.2.4 Decoder configuration information ... 130\nAnnex E Sub-parameters ... 224\n```\n"
+
+
+def test_m_iso15_2024_unlisted_clause_fails(tmp_path, monkeypatch) -> None:
+    _scratch(tmp_path, {
+        "a.md": "ISO/IEC 14496-15:2024 §11.3.99\n",
+        _ISO15_2024_PREVIEW: _ISO15_2024_CONTENTS,
+    })
+    monkeypatch.delenv("SKIP_PRIVATE_FIXTURES", raising=False)
+    assert _run(monkeypatch, tmp_path) == 1
+
+
+def test_m_iso15_2024_listed_clause_passes(tmp_path, monkeypatch) -> None:
+    _scratch(tmp_path, {
+        "a.md": "ISO/IEC 14496-15:2024 §11.2.4 and 14496-15:2024 Annex E\n",
+        _ISO15_2024_PREVIEW: _ISO15_2024_CONTENTS,
+    })
+    monkeypatch.delenv("SKIP_PRIVATE_FIXTURES", raising=False)
+    assert _run(monkeypatch, tmp_path) == 0
+
+
+def test_m_iso15_2024_skipped_without_private(tmp_path, monkeypatch) -> None:
+    _scratch(tmp_path, {"a.md": "ISO/IEC 14496-15:2024 §11.3.99\n"})
+    assert _run(monkeypatch, tmp_path, {"SKIP_PRIVATE_FIXTURES": "1"}) == 0

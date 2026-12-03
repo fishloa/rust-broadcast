@@ -275,6 +275,20 @@ pub enum ReadError {
     /// An fMP4 recovery scan failed.
     #[error(transparent)]
     Recover(#[from] crate::recover::RecoverError),
+    /// The floor rebuilt for a damaged period does not fit the 32-bit
+    /// sequence space, so no restart number above it exists.
+    #[error(
+        "the floor of damaged period {period} ({counted} counted) is beyond the sequence space: {cause}"
+    )]
+    #[non_exhaustive]
+    FloorBeyondSequenceSpace {
+        /// The damaged period.
+        period: PeriodNum,
+        /// The count the floor was built from.
+        counted: u64,
+        /// Why the playlist was rejected.
+        cause: Box<PlaylistError>,
+    },
     /// An I/O error, by kind.
     #[error("io: {kind}")]
     #[non_exhaustive]
