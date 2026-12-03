@@ -1518,6 +1518,14 @@ impl ProgramSegmenter {
         if let Some(damage) = self.seg.take_damage() {
             events.push(SegmenterEvent::Damage(damage));
         }
+        for follower in &mut self.followers {
+            events.extend(
+                follower
+                    .take_damage()
+                    .into_iter()
+                    .map(SegmenterEvent::Damage),
+            );
+        }
         if self.captions_unreported {
             let languages = self
                 .captions_seen

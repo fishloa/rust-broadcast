@@ -122,6 +122,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `segmenter::audio::AudioFollower` reports held-sample eviction, a failed sample push and a failed leader part cut as `Damage` through `take_damage()`, which the program segmenter forwards as `SegmenterEvent::Damage`; all three were only logged, so a host counting lost rendition content saw nothing (#4731).
+
 - `RetentionDriver` surfaces the segments its pin loses before it can offer them: `lost_segment_count()` (running total), `take_damage()` (one coalesced report, its ordinal the running count) and `is_terminated()`. It discarded the `Gap`/`Lagged` counts and the termination (R13-9, #4729).
 - `IngestDriver` reports a `TracksChanged` for a program that was never admitted (`DamageKind::TrackDropped`), and remembers the (program, track) pairs it has reported only up to `max_programs`, the oldest forgotten first, so a session cycling refused programs no longer grows the set with its input; a pair forgotten and seen again is reported again (R13-10, #4729).
 - `IngestDriver::took_input` and `AdmittedDriver::took_input` read true after a feed to a running session; they were false after every `feed` (R13-5, #4729).
