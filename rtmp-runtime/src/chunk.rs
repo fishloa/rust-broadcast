@@ -681,6 +681,9 @@ pub struct ChunkAssembler {
     /// recomputed per chunk, and checked against `max_in_progress_bytes`
     /// before any reservation is made.
     in_progress_bytes: usize,
+    /// Payload bytes of a discarded chunk that have not arrived yet: the chunk was framed (its
+    /// header consumed) but its payload is dropped as it comes, never buffered.
+    skip: usize,
     /// The caller's bounds, `max_in_progress_bytes` being the ceiling for `in_progress_bytes`.
     limits: ChunkLimits,
     /// Reports for content this assembler skipped, in the order the skips
@@ -700,9 +703,22 @@ impl ChunkAssembler {
             pending: Vec::new(),
             cursor: 0,
             in_progress_bytes: 0,
+            skip: 0,
             limits,
             damage: Vec::new(),
         }
+    }
+
+    /// Bytes this assembler holds right now: the capacity of every in-progress payload buffer
+    /// plus the receive buffer. An aborted, interrupted or discarded message gives its
+    /// allocation back, so this tracks what a peer can make the connection keep.
+    #[must_use]
+    pub fn retained_bytes(&self) -> usize {
+        self.csids
+            .values()
+            .map(|state| state.payload.capacity())
+            .sum::<usize>()
+            .saturating_add(self.pending.capacity())
     }
 
     /// Reports for the content skipped since the last call: a message an
@@ -788,7 +804,7 @@ impl ChunkAssembler {
                 let released = state.reserved.take().unwrap_or(0) as usize;
                 self.in_progress_bytes = self.in_progress_bytes.saturating_sub(released);
             }
-            state.payload.clear();
+            state.payload = Vec::new();
             state.in_progress = false;
             state.discarding = 0;
         }
@@ -954,9 +970,10 @@ impl ChunkAssembler {
         // belong to no reserved message (a caller that keeps feeding
         // unparsed input despite errors) plus at most one unreserved
         // in-flight header's worth.
-        if self.pending.len() - self.cursor > max_in_progress_bytes * PENDING_BUDGET_FACTOR {
+        let pending_ceiling = max_in_progress_bytes.saturating_mul(PENDING_BUDGET_FACTOR);
+        if self.pending.len() - self.cursor > pending_ceiling {
             return Err(RtmpError::InputBudgetExceeded {
-                max: max_in_progress_bytes * PENDING_BUDGET_FACTOR,
+                max: pending_ceiling,
             });
         }
         {
@@ -969,12 +986,19 @@ impl ChunkAssembler {
             let pending = core::mem::take(&mut self.pending);
             let mut cursor = self.cursor;
             let outcome = loop {
+                let dropped = self.skip.min(pending.len() - cursor);
+                cursor += dropped;
+                self.skip -= dropped;
+                if self.skip != 0 {
+                    break Ok(None);
+                }
                 let rest = &pending[cursor..];
                 match Self::try_parse_one(
                     rest,
                     &mut self.csids,
                     self.chunk_size,
                     &mut self.in_progress_bytes,
+                    &mut self.skip,
                     limits,
                     &mut self.damage,
                 ) {
@@ -1089,6 +1113,7 @@ impl ChunkAssembler {
         states: &mut BTreeMap<ChunkStreamId, CsidState>,
         chunk_size: ChunkSize,
         in_progress_bytes: &mut usize,
+        skip: &mut usize,
         limits: ChunkLimits,
         damage: &mut Vec<broadcast_core::damage::Damage>,
     ) -> Result<Option<ParsedChunk>> {
@@ -1304,7 +1329,7 @@ impl ChunkAssembler {
             if let Some(state) = states.get_mut(&bh.chunk_stream_id) {
                 let released = state.reserved.take().unwrap_or(0) as usize;
                 *in_progress_bytes = in_progress_bytes.saturating_sub(released);
-                state.payload.clear();
+                state.payload = Vec::new();
                 state.in_progress = false;
                 state.discarding = 0;
             }
@@ -1340,9 +1365,8 @@ impl ChunkAssembler {
             let take = usize::try_from(chunk_size.value())
                 .unwrap_or(usize::MAX)
                 .min(remaining as usize);
-            if buf.len() < consumed + take {
-                return Ok(None);
-            }
+            let dropped = take.min(buf.len() - consumed);
+            *skip = take - dropped;
             let state = states.entry(bh.chunk_stream_id).or_default();
             if let Some(released) = state.reserved.take() {
                 *in_progress_bytes = in_progress_bytes.saturating_sub(released as usize);
@@ -1354,7 +1378,7 @@ impl ChunkAssembler {
             state.message_stream_id = resolved.message_stream_id;
             state.extended = resolved.extended;
             state.initialized = true;
-            state.payload.clear();
+            state.payload = Vec::new();
             state.discarding = remaining.saturating_sub(take as u32);
             state.in_progress = state.discarding != 0;
             if opens_discard {
@@ -1364,7 +1388,7 @@ impl ChunkAssembler {
             }
             return Ok(Some(ParsedChunk {
                 csid: bh.chunk_stream_id,
-                consumed: consumed.saturating_add(take),
+                consumed: consumed.saturating_add(dropped),
                 discarded: true,
             }));
         }
@@ -1634,6 +1658,7 @@ fn payload_bytes_copied_for_test() -> usize {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::MAX_CHUNK_SIZE;
     use broadcast_core::error::BufferTooShort;
     use broadcast_core::wire::U24_LEN;
 
@@ -2952,14 +2977,7 @@ mod tests {
             None,
             &[1, 2],
         );
-        let out = push_chunk(
-            &mut assembler,
-            4,
-            Fmt::Type3,
-            None,
-            Some(start),
-            &[3, 4],
-        );
+        let out = push_chunk(&mut assembler, 4, Fmt::Type3, None, Some(start), &[3, 4]);
         assert_eq!(out[0].timestamp.millis(), 0x2000_0000);
     }
 
@@ -3020,6 +3038,86 @@ mod tests {
             assert_eq!(pair[1] - pair[0], i128::from(step));
         }
         assert!(positions[7] > i128::from(u32::MAX));
+    }
+
+    const RETENTION_LIMITS: ChunkLimits = ChunkLimits {
+        max_chunk_size: MAX_CHUNK_SIZE,
+        max_message_len: 64 * 1024,
+        max_csids: 32,
+        max_in_progress_bytes: 64 * 1024 * 32,
+    };
+
+    #[test]
+    fn aborted_interrupted_and_discarded_messages_give_their_allocation_back() {
+        let mut writer = ChunkWriter::new();
+        let mut assembler = ChunkAssembler::new(RETENTION_LIMITS);
+        let big = (64 * 1024) as usize;
+        for csid in 3..3 + 32u32 {
+            let message = msg(csid, 1, MessageTypeId::Video, 1, vec![0xAB; big - 1]);
+            let bytes = writer.write(&message).unwrap();
+            let held = assembler.push(&bytes[..bytes.len() - 1]).unwrap();
+            assert!(held.is_empty());
+            match csid % 3 {
+                0 => assembler.abort(ChunkStreamId::new(csid)),
+                1 => {
+                    let fresh = msg(csid, 2, MessageTypeId::Audio, 1, vec![1; 4]);
+                    let fresh_bytes = writer.write(&fresh).unwrap();
+                    assert_eq!(assembler.push(&fresh_bytes).unwrap().len(), 1);
+                }
+                _ => {
+                    let over = msg(csid, 3, MessageTypeId::Video, 1, vec![0; big + 1]);
+                    let over_bytes = writer.write(&over).unwrap();
+                    assert!(assembler.push(&over_bytes).unwrap().is_empty());
+                }
+            }
+        }
+        assert_eq!(assembler.in_progress_bytes, 0);
+        assert!(
+            assembler.retained_bytes() < big,
+            "{} bytes still held after every message was dropped",
+            assembler.retained_bytes()
+        );
+    }
+
+    #[test]
+    fn an_over_limit_message_in_one_huge_chunk_is_dropped_as_it_arrives() {
+        let limits = ChunkLimits {
+            max_chunk_size: MAX_CHUNK_SIZE,
+            max_message_len: 50,
+            max_csids: 8,
+            max_in_progress_bytes: 100,
+        };
+        let chunk = ChunkSize::new(1 << 20).unwrap();
+        let mut writer = ChunkWriter::new();
+        writer.set_chunk_size(chunk);
+        let mut assembler = ChunkAssembler::new(limits).with_chunk_size(chunk);
+        let over = msg(4, 1, MessageTypeId::Video, 1, vec![0x55; 10_000]);
+        let after = msg(4, 2, MessageTypeId::Audio, 1, vec![0x66; 5]);
+        let mut wire = writer.write(&over).unwrap();
+        wire.extend_from_slice(&writer.write(&after).unwrap());
+
+        let mut delivered = Vec::new();
+        for piece in wire.chunks(64) {
+            assembler.feed(piece);
+            while let Some(message) = assembler.next_message().unwrap() {
+                delivered.push(message);
+            }
+            assert!(
+                assembler.pending.len() <= 64 + 16,
+                "{}",
+                assembler.pending.len()
+            );
+        }
+        assert_eq!(delivered, vec![after]);
+        assert_eq!(assembler.take_damage().len(), 1);
+    }
+
+    #[test]
+    fn a_caller_limit_of_usize_max_does_not_overflow_the_receive_backstop() {
+        let mut assembler =
+            ChunkAssembler::new(TEST_CHUNK_LIMITS).with_max_in_progress_bytes(usize::MAX);
+        assembler.feed(&[0u8; 16]);
+        assert!(assembler.next_message().is_ok());
     }
 
     #[test]
