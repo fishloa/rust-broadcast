@@ -622,6 +622,16 @@ impl SiDemux {
         self.stats.gate_evictions += 1;
     }
 
+    /// Drop what the version gate remembers of `pid`, so a section returning
+    /// on it is emitted as new.
+    fn forget_gate(&mut self, pid: Pid) {
+        if let Some(keys) = self.gate_order.remove(&pid) {
+            for key in keys {
+                self.gate.remove(&key);
+            }
+        }
+    }
+
     /// Parse a *current* PAT section on PID 0 and register each programme's
     /// PMT PID with a fresh reassembler. A PAT may span several sections
     /// (ISO/IEC 13818-1 §2.4.4.3), so the followed set is the union over every
@@ -670,10 +680,15 @@ impl SiDemux {
         let complete = (0..=last_section).all(|n| self.pat_sections.contains_key(&n));
         let mut union: BTreeSet<Pid> = self.pat_sections.values().flatten().copied().collect();
         if complete {
-            for old_pid in self.pmt_pids.difference(&union) {
-                if !self.protected_pids.contains(old_pid) {
-                    self.pids.remove(old_pid);
-                }
+            let dropped: Vec<Pid> = self
+                .pmt_pids
+                .difference(&union)
+                .copied()
+                .filter(|pid| !self.protected_pids.contains(pid))
+                .collect();
+            for old_pid in dropped {
+                self.pids.remove(&old_pid);
+                self.forget_gate(old_pid);
             }
             self.pmt_pids = union;
         } else {
@@ -864,6 +879,37 @@ mod tests {
             AnyTableSection::PmtSection(p) => assert_eq!(p.program_number, 1),
             other => panic!("expected PmtSection, got {other:?}"),
         }
+    }
+
+    /// R11-e (#4711): a PMT PID the PAT dropped and later lists again starts
+    /// with no memory of what it carried, so the returning programme's
+    /// unchanged PMT is emitted again.
+    #[test]
+    fn a_programme_the_pat_dropped_and_re_adds_emits_its_unchanged_pmt_again() {
+        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        let pmt = pmt_section(1, 0, 0x0100);
+
+        demux
+            .feed(&ts_packet(0x0000, &pat_section(0x0001, 0, &[(1, 0x0100)])))
+            .for_each(drop);
+        assert_eq!(demux.feed(&ts_packet(0x0100, &pmt)).count(), 1);
+        assert_eq!(
+            demux.feed(&ts_packet(0x0100, &pmt)).count(),
+            0,
+            "an unchanged PMT is suppressed while the programme stays"
+        );
+
+        demux
+            .feed(&ts_packet(0x0000, &pat_section(0x0001, 1, &[(2, 0x0200)])))
+            .for_each(drop);
+        demux
+            .feed(&ts_packet(0x0000, &pat_section(0x0001, 2, &[(1, 0x0100)])))
+            .for_each(drop);
+        assert_eq!(
+            demux.feed(&ts_packet(0x0100, &pmt)).count(),
+            1,
+            "the returning programme's unchanged PMT is emitted again"
+        );
     }
 
     /// Regression for r02-W8: a PID watched for another reason (a
