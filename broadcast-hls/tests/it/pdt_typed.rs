@@ -52,7 +52,23 @@ s0.m4s\n";
     assert_eq!(diagnostic.line_no, 4);
     assert_eq!(diagnostic.line, "#EXT-X-PROGRAM-DATE-TIME:not-a-date");
     assert_eq!(diagnostic.kind.to_string(), "invalid_program_date_time");
-    assert!(!pl.to_m3u8().unwrap().contains("PROGRAM-DATE-TIME"));
+    let rendered = pl.to_m3u8().unwrap();
+    assert!(rendered.contains("#EXT-X-PROGRAM-DATE-TIME:not-a-date\n"));
+    let again = MediaPlaylist::parse(&rendered, &crate::support::limits()).expect("re-parse");
+    assert_eq!(again.diagnostics.len(), 1, "{:?}", again.diagnostics);
+    assert_eq!(again.diagnostics[0].kind, diagnostic.kind);
+}
+
+/// Fuzz `hls_playlist` input (issue #4706): the diagnostic must survive a render and re-parse.
+#[test]
+fn an_invalid_value_on_the_last_line_round_trips() {
+    let text = "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-PROGRAM-DATE-TIME:";
+    let first = MediaPlaylist::parse(text, &crate::support::limits()).expect("parse");
+    let rendered = first.to_m3u8().unwrap();
+    let second = MediaPlaylist::parse(&rendered, &crate::support::limits()).expect("re-parse");
+    assert_eq!(second.diagnostics.len(), first.diagnostics.len());
+    assert_eq!(second.diagnostics[0].kind, first.diagnostics[0].kind);
+    assert_eq!(second.to_m3u8().unwrap(), rendered);
 }
 
 /// A bare date is not a date-time (RFC 8216 §4.3.2.6): `ProgramDateTime::parse` rejects it, so the

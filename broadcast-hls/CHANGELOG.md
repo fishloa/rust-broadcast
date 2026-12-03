@@ -50,6 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A dangling `EXTINF` or `EXT-X-BYTERANGE` (no URI follows) is still reported as `DanglingSegmentTags`, and its line is now kept in the next segment's (or the open segment's) `pre_tags`, so a render reproduces it and a re-parse reports it again (#4712).
+- Unmodelled attributes of every attribute-list tag are carried in file order, not sorted by name, so a render reproduces them in place; a parsed `EXT-X-PART-INF` with no `PART-TARGET` keeps its extra attributes; a stated `PART-HOLD-BACK` parses to the value a render writes (never below three part targets) while an absent one stays absent and is no longer fabricated by a render; a `MAP` before any part is not recorded on the open segment; a dangling `EXTINF`/`BYTERANGE` keeps its wire position among the pre-tags.
+- A malformed `EXT-X-PROGRAM-DATE-TIME` is still reported as `InvalidProgramDateTime`, and its line is now kept verbatim in the segment's tags so a render reproduces it and a re-parse reports it again: `parse(render(parse(x)))` equals `parse(x)` (#4706).
 - `MediaPlaylist::to_m3u8` and `render_segment` wrote an `#EXT-X-KEY` twice when its wire line differed from the typed rendering of the same key (an uppercase `IV`, for one): the segment's own line and a normalised copy both appeared, so a re-parse held two key tags. The key tag is now written once, verbatim, from `pre_tags`, and parse, render and re-parse give an equal model. Regression tests cover a key before the first segment, a key change mid-playlist and `METHOD=NONE` after a keyed run, plus every committed playlist (#4215).
 - A hand-built segment whose `pre_tags` also held its `#EXT-X-PROGRAM-DATE-TIME` line rendered it twice; it is now written once from the typed field (#4215).
 - `render_segment` documents that a hand-built segment needs no timing or other tag, and a test pins it: broadcast-hls refuses no such segment (#4216).
