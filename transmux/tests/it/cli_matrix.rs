@@ -40,6 +40,7 @@ use serde_json::Value;
 use test_harness::cli_run::{Output, run_bytes, run_bytes_forward};
 use test_harness::collect::{self, CollectMode, Collected, CollectedTrack};
 use transmux::CodecConfig;
+use transmux::UnitLossPolicy;
 use transmux::cli::{CliError, Container, Opts, OutputFormat, detect_container};
 use transmux::error::Error;
 use transmux::flv::FlvError;
@@ -2602,4 +2603,38 @@ fn a_track_first_heard_before_the_origin_starts_there_with_a_warning() {
         counts(&source),
         "no sample is lost to the shift"
     );
+}
+
+#[test]
+fn cli_matrix_lossy_dash_every_period_names_every_track() {
+    let input = test_fixtures::read("ts/m6-discontinuity.ts");
+    let mut options = opts(OUTPUTS[3]);
+    options.damaged_units = UnitLossPolicy::DeliverFlagged;
+    let output = run_bytes(&input, &options).expect("DASH packaging");
+    let Output::Manifest { text, segments } = &output else {
+        panic!("the DASH run wrote no manifest");
+    };
+    let mpd = broadcast_dash::Mpd::parse_with(text.as_bytes(), &test_harness::limits::dash())
+        .expect("parse MPD");
+    let back = read_back(OUTPUTS[3], &output)
+        .expect("read back DASH")
+        .media;
+    let reps: Vec<usize> = mpd
+        .periods
+        .iter()
+        .map(|period| {
+            period
+                .adaptation_sets
+                .iter()
+                .map(|set| set.representations.len())
+                .sum()
+        })
+        .collect();
+    assert_eq!(
+        reps,
+        vec![back.tracks.len(); mpd.periods.len()],
+        "the files hold {} tracks; MPD period Representation counts {reps:?}",
+        back.tracks.len()
+    );
+    assert!(!segments.is_empty());
 }

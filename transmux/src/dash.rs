@@ -1442,6 +1442,9 @@ impl DashPackager {
                     );
                 indices.push(slices[t].partition_point(|s| s.start < start));
             }
+            if indices.first().copied() == Some(0) {
+                indices.fill(slices[t].len());
+            }
             cut_indices.push(indices);
         }
         let mut periods = Vec::new();
