@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `demux::SiDemux` forgets the version gate of a PMT PID the PAT dropped, so a returning programme's unchanged PMT is emitted again (R11-e, #4711).
+- `carousel::biop::fs::CarouselFs::from_modules` skips a BIOP message it cannot parse by its declared size, keeps the rest of the module and reports it through `damage()` (R11-l, #4711).
+
+### Breaking
+
+- `mux::SiMux::new` takes `SiMuxLimits { max_rejected }` (the `Default` impl is gone); `rejected()` is an iterator, `take_rejected()` drains it, `rejected_dropped()` counts what the bound dropped. `mux::SectionKey` gains `sub_table: Option<sub_table::SubTableId>` and `in_sub_table`: a section is keyed by `table_id_extension`, `current_next_indicator` and, for the SDT and EIT, `original_network_id` (and the EIT's `transport_stream_id`), so a second service's EIT present/following, a second PMT on one PID or a second network's SDT-other no longer replaces the first. A key from `SectionKey::new` names no sub_table and removes every one's section (R11-c, R11-g, #4711).
+- `collect::SectionSetCollector::new` takes a `NonZeroUsize`; `SectionSetKey` carries the `sub_table::SubTableQualifier`, so SDT sub_tables of two networks sharing a `transport_stream_id` are collected apart (R11-d, R11-m, #4711).
+- `services::ServiceList::new` takes `ServiceListLimits { max_services }`; a complete SDT replaces the services of its own `(original_network_id, transport_stream_id)`; `refused_for_capacity()` counts what the bound refused (R11-f, #4711).
+
 ### Breaking
 
 - `RunningStatus::Reserved` and `descriptors::ait::Visibility::Other` carry a `broadcast_core::reserved::FieldValue` (3 and 2 bits) instead of a `u8`: an out-of-range value is refused when the arm is built and `to_u8` no longer masks one into a different value. Build the arm with `from_u8` (#4632).

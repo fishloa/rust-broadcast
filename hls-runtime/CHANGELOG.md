@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `HlsOrigin::stream_in_progress_segment` returns the public number its `seg-` name carries (it added the Media Sequence offset a second time); `HlsOrigin::internal_sequence(MediaSequence)` is the one public-to-Trunk conversion, replacing the private `internal_seq` (R11-h, #4711).
+
 ### Changed
 
 - README describes the fMP4/CMAF segments as accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg; no ISO/IEC 23000-19 clause is claimed (#4548).
