@@ -192,6 +192,10 @@ pub struct TrackFragmentLayout {
     /// `tfdt` version (§8.8.12), meaningful only when `children` lists a
     /// [`TrafChild::Tfdt`].
     pub tfdt_version: u8,
+    /// The `base_media_decode_time` the `tfdt` stated, when the source had one.
+    /// A track fragment with no sample carries no other trace of its time, and
+    /// the next fragment without a `tfdt` continues from it.
+    pub base_decode_time: Option<u64>,
     /// The `trun`s, in the order they appear in `children`.
     pub runs: Vec<RunLayout>,
     /// Every `traf` child in wire order, opaque ones (`sdtp`, `sbgp`, `sgpd`,
@@ -222,6 +226,7 @@ impl TrackFragmentLayout {
             track_id: traf.tfhd.track_id,
             tfhd: TrackFragmentHeaderLayout::from_tfhd(&traf.tfhd, moof_offset)?,
             tfdt_version: traf.tfdt.map_or(0, |tfdt| tfdt.version()),
+            base_decode_time: traf.tfdt.map(|tfdt| tfdt.base_media_decode_time()),
             runs,
             children: traf.order.clone(),
         })
@@ -326,6 +331,36 @@ impl FragmentLayout {
         self
     }
 
+    /// The layout with each track's runs cut to the samples that were
+    /// delivered: a fragment whose `mdat` ends early states more samples than
+    /// the input holds, and a rewrite can carry only the ones it has. Runs
+    /// are cut in `traf` order; a run left with no sample stays, so the child
+    /// order still lists every run.
+    #[must_use]
+    pub fn truncated_to(mut self, delivered: &[(TrackId, usize)]) -> Self {
+        let mut left: Vec<(TrackId, usize)> = delivered.to_vec();
+        for track in &mut self.tracks {
+            let remaining = left
+                .iter_mut()
+                .find(|(id, _)| *id == track.track_id)
+                .map(|(_, count)| count);
+            let Some(remaining) = remaining else {
+                for run in &mut track.runs {
+                    run.sample_count = 0;
+                    run.sample_flags.clear();
+                }
+                continue;
+            };
+            for run in &mut track.runs {
+                let take = run.sample_count.min(*remaining);
+                run.sample_count = take;
+                run.sample_flags.truncate(take);
+                *remaining -= take;
+            }
+        }
+        self
+    }
+
     /// The layout a parsed `moof` states, recorded at the absolute offset it
     /// was read from so an explicit `base_data_offset` becomes relative.
     pub fn from_moof(moof: &MovieFragmentBox, moof_offset: u64) -> Result<Self> {
@@ -394,10 +429,42 @@ pub struct MfraTrackForm {
     pub version: u8,
     /// The variable-field widths.
     pub lengths: TfraLengthSizes,
-    /// Whether the `tfra` lists every sync sample of a fragment rather than
-    /// the first only (several entries share one `moof_offset`).
-    pub every_sync: bool,
+    /// Which samples the `tfra` lists.
+    pub entries: TfraEntries,
+    /// The `traf_number` the source states in every entry, when it is one
+    /// number whatever the position of the `traf` in its `moof`; `None` numbers
+    /// each entry by the position the standard gives.
+    pub traf_number: Option<u32>,
 }
+
+/// Which samples of a fragment a `tfra` lists (§8.8.10).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub enum TfraEntries {
+    /// The first sync sample of each fragment that has one.
+    #[default]
+    FirstSync,
+    /// Every sync sample of a fragment (several entries share one
+    /// `moof_offset`).
+    EverySync,
+    /// The first sample of every fragment, sync or not.
+    FragmentStart,
+}
+
+impl TfraEntries {
+    /// The choice's stable label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::FirstSync => "first-sync",
+            Self::EverySync => "every-sync",
+            Self::FragmentStart => "fragment-start",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(TfraEntries);
 
 /// The form of a trailing `mfra`: one [`MfraTrackForm`] per `tfra`, in the
 /// source's order.
@@ -425,6 +492,9 @@ pub struct SegmentIndexForm {
     /// `reference_type`: 0 for a media segment. A nested sub-segment index (1)
     /// is not reproduced.
     pub reference_type: u8,
+    /// `SAP_type` (§8.14.3) each reference states for a segment that starts
+    /// with a stream access point; 0 states none.
+    pub sap_type: u8,
 }
 
 impl SegmentIndexForm {
@@ -438,6 +508,7 @@ impl SegmentIndexForm {
             timescale,
             earliest_presentation_time: 0,
             reference_type: 0,
+            sap_type: crate::writer::index::SIDX_SAP_TYPE_CLOSED_GOP,
         }
     }
 }
@@ -513,6 +584,7 @@ impl TrackFragmentLayout {
             track_id: track.track_id,
             tfhd,
             tfdt_version: 1,
+            base_decode_time: Some(track.base_decode_time),
             runs: alloc::vec![RunLayout {
                 version: if negative_offset { 1 } else { 0 },
                 fields,
@@ -593,5 +665,44 @@ mod tests {
         );
         let elsewhere = TrackFragmentHeaderLayout::from_tfhd(&tfhd, 4_000).expect("recorded");
         assert_eq!(elsewhere.base_data_offset, Some(1_000));
+    }
+
+    /// A fragment whose `mdat` ends early states more samples than the input
+    /// holds; the layout is cut to what was delivered, in `traf` order.
+    #[test]
+    fn a_layout_is_cut_to_the_samples_that_were_delivered() {
+        let run = |count: usize| RunLayout {
+            version: 0,
+            fields: RunFields::default(),
+            data_offset: true,
+            first_sample_flags: None,
+            sample_flags: vec![1; count],
+            sample_count: count,
+        };
+        let track = |id: u32, runs: Vec<RunLayout>| TrackFragmentLayout {
+            track_id: TrackId::new(id),
+            tfhd: TrackFragmentHeaderLayout::default(),
+            tfdt_version: 1,
+            base_decode_time: None,
+            children: (0..runs.len()).map(TrafChild::Trun).collect(),
+            runs,
+        };
+        let layout = FragmentLayout {
+            sequence_number: 1,
+            tracks: vec![track(1, vec![run(4), run(3)]), track(2, vec![run(2)])],
+            children: vec![MoofChild::Traf(0), MoofChild::Traf(1)],
+            media: MediaPlacement::AfterMoof,
+            before: Vec::new(),
+            between: Vec::new(),
+        };
+        let cut = layout.truncated_to(&[(TrackId::new(1), 5)]);
+        let counts: Vec<Vec<usize>> = cut
+            .tracks
+            .iter()
+            .map(|track| track.runs.iter().map(|run| run.sample_count).collect())
+            .collect();
+        assert_eq!(counts, vec![vec![4, 1], vec![0]]);
+        assert_eq!(cut.tracks[0].runs[1].sample_flags.len(), 1);
+        assert_eq!(cut.tracks[0].children.len(), 2, "every run stays listed");
     }
 }

@@ -25,7 +25,7 @@ use broadcast_core::timescale::Timescale;
 /// The `sap_type` of a subsegment that starts with a closed GOP: every sample
 /// of a written fragment is independently decodable from its first sync sample
 /// (§8.14.3).
-const SIDX_SAP_TYPE_CLOSED_GOP: u8 = 1;
+pub(crate) const SIDX_SAP_TYPE_CLOSED_GOP: u8 = 1;
 /// The `mfro`: 8 header bytes, 4 version/flags bytes and the 32-bit size.
 const MFRO_LEN: usize = 16;
 
@@ -97,7 +97,7 @@ pub(crate) fn segment_index(
                 None => 0,
             },
             starts_with_sap: u8::from(track.is_some_and(|track| track.starts_with_sync)),
-            sap_type: SIDX_SAP_TYPE_CLOSED_GOP,
+            sap_type: form.sap_type,
             sap_delta_time: 0,
         });
     }
@@ -145,7 +145,7 @@ pub(crate) fn random_access(
                             TrackFragmentRandomAccessEntry {
                                 time,
                                 moof_offset: fragment.moof_offset,
-                                traf_number: carried.traf_number,
+                                traf_number: track.traf_number.unwrap_or(carried.traf_number),
                                 trun_number,
                                 sample_number,
                             }
@@ -230,7 +230,8 @@ mod tests {
             track_id: TrackId::new(1),
             version: 0,
             lengths: crate::frag_layout::TfraLengthSizes::default(),
-            every_sync: false,
+            entries: crate::frag_layout::TfraEntries::FirstSync,
+            traf_number: None,
         };
         assert_eq!(tfra(&form, vec![entry(5, 6)]).version, 0);
         assert_eq!(
