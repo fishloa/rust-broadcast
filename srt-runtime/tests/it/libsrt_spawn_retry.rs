@@ -43,7 +43,10 @@ fn a_taken_port_is_retried_on_another_port_for_both_bind_paths() {
         let _ = child.kill();
         let _ = child.wait();
         let attempts = attempts.borrow();
-        assert_eq!(attempts[0], held_port, "the first start is given the taken port");
+        assert_eq!(
+            attempts[0], held_port,
+            "the first start is given the taken port"
+        );
         assert!(attempts.len() >= 2, "a taken port is retried: {attempts:?}");
         assert_eq!(
             attempts.last(),

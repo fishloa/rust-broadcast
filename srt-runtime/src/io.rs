@@ -4627,7 +4627,8 @@ mod adapter_tests {
         };
         let reserved = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve a port");
         let listener_addr = reserved.local_addr().expect("local addr");
-        let connect = tokio::spawn(async move { SrtSocket::connect(listener_addr, config()).await });
+        let connect =
+            tokio::spawn(async move { SrtSocket::connect(listener_addr, config()).await });
         tokio::time::sleep(HANDSHAKE_DELAY).await;
         drop(reserved);
         let mut listener = SrtListener::bind(listener_addr, config())
