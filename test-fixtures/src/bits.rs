@@ -54,6 +54,11 @@ impl BitWriter {
         })
     }
 
+    /// Bits written so far.
+    pub fn bit_len(&self) -> usize {
+        self.buf.bits_written()
+    }
+
     /// Whether the next bit starts a byte.
     pub fn aligned(&self) -> bool {
         self.buf.is_byte_aligned()

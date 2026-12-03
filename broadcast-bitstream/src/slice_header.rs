@@ -1222,4 +1222,405 @@ mod tests {
             true
         ))); // second field IDR
     }
+
+    struct PpsSpec {
+        entropy: bool,
+        weighted_pred: bool,
+        weighted_bipred_idc: u64,
+        deblocking_control: bool,
+        change_slice_groups: Option<u64>,
+        l0_default_minus1: u64,
+        l1_default_minus1: u64,
+    }
+
+    impl Default for PpsSpec {
+        fn default() -> Self {
+            Self {
+                entropy: true,
+                weighted_pred: true,
+                weighted_bipred_idc: 1,
+                deblocking_control: true,
+                change_slice_groups: None,
+                l0_default_minus1: 0,
+                l1_default_minus1: 0,
+            }
+        }
+    }
+
+    fn full_pps(spec: &PpsSpec) -> Vec<u8> {
+        let mut w = BitWriter::new();
+        w.ue(0);
+        w.ue(0);
+        w.u(1, u64::from(spec.entropy));
+        w.u(1, 0);
+        match spec.change_slice_groups {
+            Some(rate_minus1) => {
+                w.ue(1);
+                w.ue(4);
+                w.u(1, 0);
+                w.ue(rate_minus1);
+            }
+            None => {
+                w.ue(0);
+            }
+        }
+        w.ue(spec.l0_default_minus1);
+        w.ue(spec.l1_default_minus1);
+        w.u(1, u64::from(spec.weighted_pred));
+        w.u(2, spec.weighted_bipred_idc);
+        w.se(0);
+        w.se(0);
+        w.se(0);
+        w.u(1, u64::from(spec.deblocking_control));
+        w.u(1, 0);
+        w.u(1, 0);
+        nal(3, 8, w.trailing())
+    }
+
+    fn full_sps(
+        chroma_format_idc: u64,
+        width_mbs_minus1: u64,
+        height_units_minus1: u64,
+    ) -> Vec<u8> {
+        let mut w = BitWriter::new();
+        w.u(8, 100);
+        w.u(8, 0);
+        w.u(8, 40);
+        w.ue(0);
+        w.ue(chroma_format_idc);
+        if chroma_format_idc == 3 {
+            w.u(1, 0);
+        }
+        w.ue(0);
+        w.ue(0);
+        w.u(1, 0);
+        w.u(1, 0);
+        w.ue(0);
+        w.ue(0);
+        w.ue(2);
+        w.ue(4);
+        w.u(1, 0);
+        w.ue(width_mbs_minus1);
+        w.ue(height_units_minus1);
+        w.u(1, 1);
+        w.u(1, 1);
+        w.u(1, 0);
+        w.u(1, 0);
+        nal(3, 7, w.trailing())
+    }
+
+    fn sets(sps: &[u8], pps: &[u8]) -> AvcParamSets {
+        let mut sets = AvcParamSets::new();
+        sets.observe_nal(sps);
+        sets.observe_nal(pps);
+        sets
+    }
+
+    fn header_then_data(
+        ref_idc: u8,
+        nal_type: u8,
+        header: impl FnOnce(&mut BitWriter),
+    ) -> (Vec<u8>, usize) {
+        let mut w = BitWriter::new();
+        header(&mut w);
+        let bits = w.bit_len();
+        w.u(8, 0xA5);
+        w.u(8, 0x5A);
+        (nal(ref_idc, nal_type, w.trailing()), bits)
+    }
+
+    fn weight_entry(w: &mut BitWriter, luma: bool, chroma: bool) {
+        w.u(1, u64::from(luma));
+        if luma {
+            w.se(3);
+            w.se(-2);
+        }
+        w.u(1, u64::from(chroma));
+        if chroma {
+            for _ in 0..2 {
+                w.se(1);
+                w.se(-1);
+            }
+        }
+    }
+
+    fn b_slice_header(w: &mut BitWriter) {
+        w.ue(0);
+        w.ue(1);
+        w.ue(0);
+        w.u(4, 3);
+        w.u(6, 9);
+        w.u(1, 1);
+        w.u(1, 1);
+        w.ue(1);
+        w.ue(0);
+        w.u(1, 1);
+        for (idc, value) in [(0, 4), (1, 2), (2, 7)] {
+            w.ue(idc);
+            w.ue(value);
+        }
+        w.ue(3);
+        w.u(1, 0);
+        w.ue(2);
+        w.ue(3);
+        weight_entry(w, true, true);
+        weight_entry(w, false, true);
+        weight_entry(w, true, false);
+        w.u(1, 1);
+        for (mmco, values) in [
+            (1, &[5][..]),
+            (2, &[6]),
+            (3, &[4, 1]),
+            (4, &[2]),
+            (5, &[]),
+            (6, &[3]),
+        ] {
+            w.ue(mmco);
+            for v in values {
+                w.ue(*v);
+            }
+        }
+        w.ue(0);
+        w.ue(2);
+        w.se(-4);
+        w.ue(0);
+        w.se(2);
+        w.se(-3);
+    }
+
+    #[test]
+    fn a_b_slice_with_every_optional_part_ends_where_the_writer_stopped() {
+        let sps = full_sps(1, 10, 8);
+        let pps = full_pps(&PpsSpec::default());
+        let (slice, bits) = header_then_data(2, 1, b_slice_header);
+        let len = sets(&sps, &pps)
+            .slice_header_len(&slice, slice.len())
+            .unwrap();
+        assert_eq!(len.rbsp_bits(), bits);
+        assert_eq!(len.nal_bytes(), 1 + bits.div_ceil(8));
+    }
+
+    fn expect_len(sets: &AvcParamSets, slice: &[u8], bits: usize) {
+        let len = sets.slice_header_len(slice, slice.len()).unwrap();
+        assert_eq!(len.rbsp_bits(), bits);
+    }
+
+    #[test]
+    fn sp_and_si_slices_carry_their_switching_fields() {
+        let sps = full_sps(1, 10, 8);
+        let pps = full_pps(&PpsSpec {
+            entropy: false,
+            weighted_pred: false,
+            ..PpsSpec::default()
+        });
+        let sets = sets(&sps, &pps);
+        let (sp, bits) = header_then_data(0, 1, |w| {
+            w.ue(0);
+            w.ue(3);
+            w.ue(0);
+            w.u(4, 1);
+            w.u(6, 2);
+            w.u(1, 0);
+            w.u(1, 0);
+            w.se(1);
+            w.u(1, 1);
+            w.se(-3);
+            w.ue(1);
+        });
+        expect_len(&sets, &sp, bits);
+        let (si, bits) = header_then_data(0, 1, |w| {
+            w.ue(0);
+            w.ue(4);
+            w.ue(0);
+            w.u(4, 1);
+            w.u(6, 2);
+            w.se(1);
+            w.se(-3);
+            w.ue(0);
+            w.se(1);
+            w.se(2);
+        });
+        expect_len(&sets, &si, bits);
+    }
+
+    #[test]
+    fn slice_group_change_cycle_is_ceil_log2_of_the_map_units_over_the_rate_plus_one() {
+        assert_eq!(slice_group_change_cycle_bits(99, 4), 5);
+        assert_eq!(slice_group_change_cycle_bits(100, 4), 5);
+        assert_eq!(slice_group_change_cycle_bits(96, 4), 5);
+        assert_eq!(slice_group_change_cycle_bits(12, 4), 2);
+        assert_eq!(slice_group_change_cycle_bits(8, 4), 2);
+        assert_eq!(slice_group_change_cycle_bits(4, 4), 1);
+        assert_eq!(slice_group_change_cycle_bits(0, 1), 0);
+        let sps = full_sps(1, 10, 8);
+        let pps = full_pps(&PpsSpec {
+            change_slice_groups: Some(3),
+            ..PpsSpec::default()
+        });
+        let (slice, bits) = header_then_data(0, 1, |w| {
+            w.ue(0);
+            w.ue(2);
+            w.ue(0);
+            w.u(4, 1);
+            w.u(6, 2);
+            w.se(0);
+            w.ue(0);
+            w.se(0);
+            w.se(0);
+            w.u(5, 17);
+        });
+        expect_len(&sets(&sps, &pps), &slice, bits);
+    }
+
+    #[test]
+    fn a_monochrome_picture_has_no_chroma_weights() {
+        let pps = full_pps(&PpsSpec::default());
+        let (slice, bits) = header_then_data(1, 1, |w| {
+            w.ue(0);
+            w.ue(0);
+            w.ue(0);
+            w.u(4, 1);
+            w.u(6, 2);
+            w.u(1, 0);
+            w.u(1, 0);
+            w.ue(1);
+            w.u(1, 1);
+            w.se(2);
+            w.se(2);
+            w.u(1, 0);
+            w.ue(0);
+            w.se(0);
+            w.ue(1);
+        });
+        expect_len(&sets(&full_sps(0, 10, 8), &pps), &slice, bits);
+        let with_chroma = sets(&full_sps(1, 10, 8), &pps)
+            .slice_header_len(&slice, slice.len())
+            .map(|len| len.rbsp_bits());
+        assert_ne!(with_chroma.ok(), Some(bits));
+    }
+
+    #[test]
+    fn the_length_counts_emulation_prevention_bytes_inside_the_header() {
+        let sps = full_sps(1, 10, 8);
+        let pps = full_pps(&PpsSpec {
+            weighted_pred: false,
+            ..PpsSpec::default()
+        });
+        let mut w = BitWriter::new();
+        w.ue(0);
+        w.ue(0);
+        w.ue(0);
+        w.u(4, 1);
+        w.u(6, 2);
+        w.u(1, 0);
+        w.u(1, 1);
+        w.ue(2);
+        w.ue(1 << 30);
+        w.ue(3);
+        w.u(1, 0);
+        w.ue(1);
+        w.se(0);
+        w.ue(0);
+        w.se(0);
+        w.se(0);
+        let bits = w.bit_len();
+        w.u(8, 0xA5);
+        let rbsp = w.trailing();
+        let escaped = crate::rbsp::escape(&rbsp);
+        assert!(escaped.len() > rbsp.len());
+        let mut slice = vec![(1u8 << 5) | 1];
+        slice.extend(&escaped);
+        let sets = sets(&sps, &pps);
+        let len = sets.slice_header_len(&slice, slice.len()).unwrap();
+        assert_eq!(len.rbsp_bits(), bits);
+        let rbsp_header_bytes = bits.div_ceil(8);
+        assert!(len.nal_bytes() > 1 + rbsp_header_bytes);
+        assert_eq!(
+            crate::rbsp::unescape(&slice[1..len.nal_bytes()]).len(),
+            rbsp_header_bytes
+        );
+    }
+
+    #[test]
+    fn the_slice_header_is_refused_typed_when_unsupported_or_hostile() {
+        let sps = full_sps(1, 10, 8);
+        let pps = full_pps(&PpsSpec::default());
+        let sets = sets(&sps, &pps);
+        let (good, _) = header_then_data(2, 1, b_slice_header);
+
+        let mut extension = good.clone();
+        extension[0] = (2 << 5) | 20;
+        assert!(matches!(
+            sets.slice_header_len(&extension, extension.len()),
+            Err(Error::Unsupported(_))
+        ));
+        let mut partition = good.clone();
+        partition[0] = (2 << 5) | 2;
+        assert!(matches!(
+            sets.slice_header_len(&partition, partition.len()),
+            Err(Error::Unsupported(_))
+        ));
+
+        for cut in 2..good.len() {
+            let result = sets.slice_header_len(&good[..cut], cut);
+            if let Ok(len) = result {
+                assert!(len.nal_bytes() <= cut);
+            }
+        }
+        assert!(matches!(
+            sets.slice_header_len(&good, 2),
+            Err(Error::BufferTooShort(_))
+        ));
+
+        let (too_many_refs, _) = header_then_data(2, 1, |w| {
+            w.ue(0);
+            w.ue(1);
+            w.ue(0);
+            w.u(4, 3);
+            w.u(6, 9);
+            w.u(1, 1);
+            w.u(1, 1);
+            w.ue(40);
+            w.ue(0);
+        });
+        assert!(matches!(
+            sets.slice_header_len(&too_many_refs, too_many_refs.len()),
+            Err(Error::InvalidValue(_))
+        ));
+
+        let endless_pps = full_pps(&PpsSpec {
+            weighted_pred: false,
+            ..PpsSpec::default()
+        });
+        let endless_sets = self::sets(&sps, &endless_pps);
+        let mut w = BitWriter::new();
+        w.ue(0);
+        w.ue(0);
+        w.ue(0);
+        w.u(4, 3);
+        w.u(6, 9);
+        w.u(1, 0);
+        w.u(1, 0);
+        w.u(1, 1);
+        for _ in 0..64 {
+            w.ue(5);
+        }
+        let endless_mmco = nal(2, 1, w.finish());
+        assert!(
+            endless_sets
+                .slice_header_len(&endless_mmco, endless_mmco.len())
+                .is_err()
+        );
+
+        let (huge_ue, _) = header_then_data(2, 1, |w| {
+            w.u(40, 0);
+            w.u(1, 1);
+        });
+        assert!(sets.slice_header_len(&huge_ue, huge_ue.len()).is_err());
+
+        assert!(matches!(
+            AvcParamSets::new().slice_header_len(&good, good.len()),
+            Err(Error::InvalidInput(_))
+        ));
+    }
 }
