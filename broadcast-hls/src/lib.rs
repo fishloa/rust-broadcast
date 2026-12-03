@@ -333,6 +333,24 @@ pub struct OpenTag {
     pub parts_before: usize,
 }
 
+/// Attach `line` verbatim to the segment being read, after the `parts` it has
+/// so far: the way a tag the parser keeps but does not model rides along, so it
+/// renders again in place.
+fn keep_verbatim(
+    line: &str,
+    pre_tags: &mut Vec<String>,
+    trailing_tags: &mut Vec<OpenTag>,
+    parts: usize,
+) {
+    pre_tags.push(line.to_string());
+    if parts > 0 {
+        trailing_tags.push(OpenTag {
+            pre_tag_index: pre_tags.len() - 1,
+            parts_before: parts,
+        });
+    }
+}
+
 impl OpenTag {
     /// The line at `pre_tag_index` in [`OpenSegment::pre_tags`], rendered
     /// after the first `parts_before` parts.
@@ -2518,6 +2536,12 @@ impl MediaPlaylist {
                 current_bitrate = Some(parse_decimal_int(rest, line_no, line, "EXT-X-BITRATE")?);
             } else if let Some(rest) = line.strip_prefix("#EXT-X-BYTERANGE:") {
                 if let Some((line_no, line)) = pending_byte_range_line.take() {
+                    keep_verbatim(
+                        &line,
+                        &mut pending_pre_tags,
+                        &mut pending_trailing_tags,
+                        pending_parts.len(),
+                    );
                     diagnostics.push(ParseDiagnostic {
                         kind: ParseDiagnosticKind::DanglingSegmentTags,
                         line_no,
@@ -2530,6 +2554,12 @@ impl MediaPlaylist {
                 current_map = Some(parse_map_tag(rest, line_no, line)?);
             } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
                 if let Some((line_no, line)) = pending_extinf_line.take() {
+                    keep_verbatim(
+                        &line,
+                        &mut pending_pre_tags,
+                        &mut pending_trailing_tags,
+                        pending_parts.len(),
+                    );
                     diagnostics.push(ParseDiagnostic {
                         kind: ParseDiagnosticKind::DanglingSegmentTags,
                         line_no,
@@ -2704,11 +2734,19 @@ impl MediaPlaylist {
                 // dropped (its segment has no program date time) and reported.
                 match ProgramDateTime::parse(rest.trim()) {
                     Ok(pdt) => pending_program_date_time = Some(pdt),
-                    Err(_) => diagnostics.push(ParseDiagnostic {
-                        kind: ParseDiagnosticKind::InvalidProgramDateTime,
-                        line_no,
-                        line: line.to_string(),
-                    }),
+                    Err(_) => {
+                        diagnostics.push(ParseDiagnostic {
+                            kind: ParseDiagnosticKind::InvalidProgramDateTime,
+                            line_no,
+                            line: line.to_string(),
+                        });
+                        keep_verbatim(
+                            line,
+                            &mut pending_pre_tags,
+                            &mut pending_trailing_tags,
+                            pending_parts.len(),
+                        );
+                    }
                 }
             } else if let Some(rest) = line.strip_prefix("#EXT") {
                 let _ = rest;
@@ -2720,13 +2758,12 @@ impl MediaPlaylist {
                 // else is playlist-level and goes in the header block
                 // (audit BH-W5, issue #1111).
                 if is_segment_defining_tag(line) || options.is_segment_scoped(tag_name(line)) {
-                    pending_pre_tags.push(line.to_string());
-                    if !pending_parts.is_empty() {
-                        pending_trailing_tags.push(OpenTag {
-                            pre_tag_index: pending_pre_tags.len() - 1,
-                            parts_before: pending_parts.len(),
-                        });
-                    }
+                    keep_verbatim(
+                        line,
+                        &mut pending_pre_tags,
+                        &mut pending_trailing_tags,
+                        pending_parts.len(),
+                    );
                 } else {
                     extra_tags.push(line.to_string());
                 }
@@ -2782,6 +2819,25 @@ impl MediaPlaylist {
             reason: "missing required #EXT-X-TARGETDURATION".to_string(),
         })?;
 
+        let mut dangling: Vec<(usize, String)> = [pending_extinf_line, pending_byte_range_line]
+            .into_iter()
+            .flatten()
+            .collect();
+        dangling.sort_by_key(|(line_no, _)| *line_no);
+        for (line_no, line) in dangling {
+            keep_verbatim(
+                &line,
+                &mut pending_pre_tags,
+                &mut pending_trailing_tags,
+                pending_parts.len(),
+            );
+            diagnostics.push(ParseDiagnostic {
+                kind: ParseDiagnosticKind::DanglingSegmentTags,
+                line_no,
+                line,
+            });
+        }
+
         // Any parts accumulated but never closed by a following #EXTINF/URI
         // are the in-progress (open) segment at the live edge
         // (RFC 8216bis §4.4.4.9).
@@ -2806,17 +2862,6 @@ impl MediaPlaylist {
                 ..open
             })
         };
-
-        for (line_no, line) in [pending_extinf_line, pending_byte_range_line]
-            .into_iter()
-            .flatten()
-        {
-            diagnostics.push(ParseDiagnostic {
-                kind: ParseDiagnosticKind::DanglingSegmentTags,
-                line_no,
-                line,
-            });
-        }
 
         let low_latency = if saw_ll_tag {
             Some(LowLatencyConfig {
