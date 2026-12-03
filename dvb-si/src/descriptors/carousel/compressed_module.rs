@@ -5,7 +5,7 @@
 //! Its presence says the module has the "zlib" structure of IETF RFC 1950.
 //! Fixed 5-byte body: `compression_method`(8) and `original_size`(32).
 //! (The zlib stream itself is the *module* payload, not part of the
-//! descriptor — see [`crate::carousel::biop::message::decompress_zlib`]
+//! descriptor — see [`crate::carousel::biop::message::decompress_zlib_bounded`]
 //! behind the `flate2` feature.)
 
 use crate::descriptors::{descriptor_body, write_descriptor_header};

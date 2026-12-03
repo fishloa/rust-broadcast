@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `PsDemuxLimits::new` takes two more bounds after `max_held_bytes`: `max_total_held_bytes` (what all streams together hold before announcement, each held sample charged its record as well as its payload; past it the stream that grew the hold is dropped with `TrackDropped`) and `max_streams` (distinct streams tracked; the rest share one skipped stream and are reported as `LimitReached`). The `transmux` CLI and multimux use 512 MiB and 256 (#4708).
+
 - `cli::Emit` has a required method `rename_side(from, to)`, which moves a file written with `side` to a path (subdirectories allowed); the `transmux` binary's Smooth output places each fragment with it once the quality levels' bitrates are known (R4-1, #4697).
 - `TsMuxStage::new` takes a third argument, `max_pcr_fill: Duration`, and `StreamingTsHlsSegmenter::new`/`with_start_sequence` take a last one: the largest gap between two PCR stamps the muxer fills with PCR-only packets. A decode-time jump or sample duration past it is no longer filled (a 2^36-tick jump asked for about 3.6 GB inside one segment); the packet after the gap carries `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5) and `take_damage()` on either type reports a `DamageKind::LimitReached` (#4668). The `transmux` binary uses 10 s.
 - `SmoothPackager::stream_bitrates` is replaced by `stream_quality_levels` (the `QualityLevel` each stream states), which the CLI expands the fragment path from.
@@ -18,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FlvDemuxLimits`, `PsDemuxLimits`, `RtpStreamLimits` and `TsDemuxLimits` are no longer `#[non_exhaustive]`: a caller builds them as a literal, as `docs/API-CONVENTIONS.md` says of every `*Limits` value struct.
 
 ### Fixed
+
+- `Mp4Demux` applies `Limits::max_sample_bytes` to fragment samples: a sample over it is reported as `DamageKind::LimitReached` and skipped without being requested (seekable) or buffered (sequential), and the samples after it are delivered; `Mode::Strict` refuses it with `LimitExceeded`. A sequential stream used to end with `LimitExceeded("mp4 sequential buffer")` (R9-7, #4708).
+- `MatroskaDemux` hold bounds (`max_held_bytes`, `max_unspaced_hold_bytes`) charge each held frame its record and handle as well as its payload: 200 000 one-byte Blocks with no spacing held 47 MB against a 64 KiB bound and now hold under 1 MB (#4708).
+- `StreamingFlvDemux::new` (best effort) repairs a tag timestamp that does not advance, or advances further than a span can state, with a `DamageKind::TimelineRepaired` report and the track's last span, instead of ending the stream with `FlvError::TimestampBackwards`; `StreamingFlvDemux::strict` keeps the error (#4708).
 
 - `CencEncryptStage::take_damage` also reports, as a `DamageKind::LimitReached` of `Severity::Degraded` labelled `saiz 16-bit form (read by few tools)`, each sample whose auxiliary information (IV plus subsample map) exceeds 255 bytes and so is stated in `saiz`'s 16-bit form, which Bento4 1.6 and GPAC 26.07 do not read; the file is still written and still decrypts here. The evidence note records the verdicts: VVC clear bytes DISAGREE (GPAC clear prefix, Bento4 whole sample, FFmpeg refuses), `cbc1` DISAGREE (no third independent writer), the 16-byte `cenc` IV carry SINGLE (no second tool takes an explicit 16-byte IV), so none of those policies changed (#4701, #4682).
 - `LlHlsSegmenter` sized a part for a track that joined after the part opened (`set_start_decode_time`) by its own span from the track's first sample, so the late track's audio ran ahead of the part's window (a part's audio ended 2.56 s of audio ticks past the part's end in the regression test); the span a track may take is now measured on the shared timeline, from the part's start less the track's lead (#4701).

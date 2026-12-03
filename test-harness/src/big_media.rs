@@ -1822,6 +1822,56 @@ pub fn write_big_mkv(path: &Path, source_fixture: &Path, target_bytes: u64) -> B
     }
 }
 
+/// Rewrite the unknown-size `Segment` of a file [`write_big_mkv`] made into
+/// the known size mkvmerge and ffmpeg write by default.
+pub fn seal_mkv_segment_size(path: &Path) {
+    const EBML_ID_LEN: u64 = 4;
+    const SEGMENT_ID: [u8; 4] = broadcast_matroska::matroska::ids::SEGMENT.to_be_bytes();
+    const WIDE_MARKER: u8 = 0x01;
+    const WIDE_SIZE_LEN: usize = 8;
+    let mut file = expect(
+        "open Matroska file",
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path),
+    );
+    let total = expect("measure Matroska file", file.metadata()).len();
+    let mut lead = [0u8; 1];
+    expect("seek EBML size", file.seek(SeekFrom::Start(EBML_ID_LEN)));
+    expect(
+        "read EBML size",
+        std::io::Read::read_exact(&mut file, &mut lead),
+    );
+    let width = u64::from(lead[0].leading_zeros()) + 1;
+    let mut size_bytes = [0u8; WIDE_SIZE_LEN];
+    expect("seek EBML size", file.seek(SeekFrom::Start(EBML_ID_LEN)));
+    let used = expect("width", usize::try_from(width));
+    expect(
+        "read EBML size",
+        std::io::Read::read_exact(&mut file, &mut size_bytes[..used]),
+    );
+    let mut ebml_len = u64::from(size_bytes[0]) & (u64::from(u8::MAX) >> width);
+    for byte in &size_bytes[1..used] {
+        ebml_len = (ebml_len << u8::BITS) | u64::from(*byte);
+    }
+    let segment_at = EBML_ID_LEN + width + ebml_len;
+    let mut id = [0u8; 4];
+    expect("seek Segment", file.seek(SeekFrom::Start(segment_at)));
+    expect(
+        "read Segment id",
+        std::io::Read::read_exact(&mut file, &mut id),
+    );
+    assert_eq!(id, SEGMENT_ID, "a Segment follows the EBML header");
+    let size_at = segment_at + EBML_ID_LEN;
+    let payload = total - size_at - WIDE_SIZE_LEN as u64;
+    let mut sealed = [0u8; WIDE_SIZE_LEN];
+    sealed[0] = WIDE_MARKER;
+    sealed[1..].copy_from_slice(&payload.to_be_bytes()[1..]);
+    expect("seek Segment size", file.seek(SeekFrom::Start(size_at)));
+    expect("write Segment size", file.write_all(&sealed));
+}
+
 /// The `Cluster` span a generated Matroska file uses.
 const MKV_CLUSTER_SPAN_MS: u64 = 5_000;
 
