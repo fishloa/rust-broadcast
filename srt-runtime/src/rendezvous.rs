@@ -454,6 +454,15 @@ impl RendezvousHandshake {
         {
             return Ok(self.reject(RejectionReason::Rogue));
         }
+        if matches!(
+            self.state,
+            RendezvousHandshakeState::Attention
+                | RendezvousHandshakeState::Initiated
+                | RendezvousHandshakeState::Connected
+        ) && (hp.srt_socket_id != self.peer_socket_id || hp.syn_cookie != self.peer_cookie)
+        {
+            return Ok(Vec::new());
+        }
         match self.state {
             RendezvousHandshakeState::Idle => Err(Error::HandshakeOutOfSequence {
                 state: self.state.name(),
@@ -649,6 +658,9 @@ impl RendezvousHandshake {
             state: self.state.name(),
             reason: "no role was resolved before the Initiated state",
         })?;
+        if hp.handshake_type == HandshakeType::Wavehand {
+            return Ok(self.resend());
+        }
         match role {
             RendezvousRole::Initiator => {
                 if hp.handshake_type != HandshakeType::Conclusion {

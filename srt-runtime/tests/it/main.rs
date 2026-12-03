@@ -29,6 +29,7 @@ mod no_panic;
 mod numbers;
 mod pacing_throughput;
 mod packet_edges;
+mod rendezvous_negative;
 mod rendezvous_round_trip;
 mod retransmit_timestamp;
 mod rfc_vectors;
