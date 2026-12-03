@@ -96,7 +96,10 @@ SPEC_FILE_NAME = re.compile(
     r"(?<![\w/.-])((?:en|ts|tr|etsi|ansi|iso|itu|smpte|scte|atsc)_[0-9][\w.-]*\.(?:md|pdf|txt))"
 )
 ISOBMFF_EDITION = re.compile(r"14496-12(?!:2026)(?![\w-])")
-ISO15_UNDATED = re.compile(r"(?<![\w/.-])14496-15(?!:(?:2010|2017|2019|2022)(?![\w]))")
+ISO15_UNDATED = re.compile(r"(?<![\w/.-])14496-15(?!:(?:2010|2017|2019|2022|2024)(?![\w]))")
+ISO15_2024_CLAUSE = re.compile(r"14496-15:2024\s*(?:§|clause\s+|Annex\s+)([A-G0-9][A-Za-z0-9.]*)")
+ISO15_2024_PREVIEW = "private/specs-verified/mpeg/isobmff/previews/iso_iec_14496-15_2024_preview.md"
+CONTENTS_ENTRY = re.compile(r"^(?:Annex )?((?:[0-9]+|[A-G])(?:\.[0-9]+)*)[ \t]", re.M)
 CRATE_RELATIVE_ROOTS = ("src", "tests", "examples", "benches", "docs")
 EXTERNAL_PATH_DOCS = {"docs/migration-notes-downstream.md"}
 GLOB_CHARS = set("*?[")
@@ -331,6 +334,12 @@ def main() -> int:
 
     errors: list[str] = []
 
+    iso15_2024_clauses = None
+    preview = ROOT / ISO15_2024_PREVIEW
+    if not skip_private and preview.is_file():
+        iso15_2024_clauses = set(CONTENTS_ENTRY.findall(preview.read_text(encoding="utf-8")))
+        iso15_2024_clauses |= {c.split(".")[0] for c in iso15_2024_clauses}
+
     # private file list for glob checks
     private_files = []
     if private_root.is_dir():
@@ -498,8 +507,18 @@ def main() -> int:
             for m in ISO15_UNDATED.finditer(text):
                 errors.append(
                     f"{rel}: ISO/IEC 14496-15 citation must name its edition "
-                    f"(14496-15:2010, :2017, :2019 for the Amd 1:2020 pages, or :2022): {text[m.start():m.start() + 30]!r}"
+                    f"(14496-15:2010, :2017, :2019 for the Amd 1:2020 pages, :2022 or :2024): {text[m.start():m.start() + 30]!r}"
                 )
+
+        # m. a clause cited against ISO/IEC 14496-15:2024 must be in the held contents list
+        if rel not in RETIRED_EXEMPT and iso15_2024_clauses is not None:
+            for m in ISO15_2024_CLAUSE.finditer(text):
+                clause = m.group(1).rstrip(".")
+                if clause not in iso15_2024_clauses:
+                    errors.append(
+                        f"{rel}: 14496-15:2024 clause {clause} is not in the held contents list "
+                        f"({ISO15_2024_PREVIEW}); cite to the depth the list confirms"
+                    )
 
         # h. relative and helper-call fixture citations must resolve
         if rel not in RETIRED_EXEMPT:
