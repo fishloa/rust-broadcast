@@ -885,9 +885,30 @@ impl ClientSession {
                             for w in warnings {
                                 self.record_session_warning(w);
                             }
-                            self.session_id = Some(parsed.id);
-                            if let Some(t) = parsed.timeout {
-                                self.session_timeout = Some(t.as_secs());
+                            let known = self.session_id.as_deref();
+                            let accepted = match known {
+                                None => pending.method == Method::Setup,
+                                Some(id) => id == parsed.id,
+                            };
+                            if accepted {
+                                if known.is_none() {
+                                    self.session_id = Some(parsed.id);
+                                }
+                                if let Some(t) = parsed.timeout {
+                                    self.session_timeout = Some(t.as_secs());
+                                }
+                            } else if known.is_some() {
+                                self.record_session_warning(format!(
+                                    "{} answered with a Session id that is not this session's; \
+                                     it is ignored",
+                                    pending.method
+                                ));
+                                let damage = Damage::new(
+                                    broadcast_core::damage::DamageKind::MetadataSkipped,
+                                    broadcast_core::damage::Severity::Informational,
+                                    "RTSP Session header",
+                                );
+                                self.publish(events, damage)?;
                             }
                         }
                         Err(e) => {

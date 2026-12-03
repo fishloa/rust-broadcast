@@ -582,7 +582,10 @@ mod tests {
         assert_eq!(plan.play_uri(), REQUEST);
         assert_eq!(plan.setups().len(), 1);
         assert_eq!(plan.skipped().len(), 1);
-        assert_eq!(plan.skipped_session_control(), Some("rtsp://elsewhere.example/agg"));
+        assert_eq!(
+            plan.skipped_session_control(),
+            Some("rtsp://elsewhere.example/agg")
+        );
         let session = plan.into_session(String::new());
         assert_eq!(session.damage.len(), 2);
     }
