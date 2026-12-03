@@ -68,7 +68,13 @@ fn time_signal_reads_segmentation_descriptor() {
 fn private_segmentation_tagged_descriptor_is_not_an_event() {
     let raw = fixture("time-signal-segmentation.bin");
     let section = scte35_splice::SpliceInfoSection::parse(&raw).unwrap();
-    let mut vendor = section.clear.as_ref().unwrap().descriptor_loop.raw().to_vec();
+    let mut vendor = section
+        .clear
+        .as_ref()
+        .unwrap()
+        .descriptor_loop
+        .raw()
+        .to_vec();
     vendor[2..6].copy_from_slice(b"ABCD");
     let private = scte35_splice::SpliceInfoSection::new_clear(
         section.clear.as_ref().unwrap().command.clone(),

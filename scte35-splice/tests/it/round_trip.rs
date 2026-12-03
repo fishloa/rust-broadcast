@@ -76,10 +76,7 @@ fn splice_insert_section() {
         mode: SpliceMode::Program(ProgramSplice::At(SpliceTime::at(
             broadcast_common::clock33::Clock33::try_new(0x0_1111_2222).expect("in range"),
         ))),
-        break_duration: Some(BreakDuration {
-            auto_return: false,
-            duration: 90_000 * 15,
-        }),
+        break_duration: Some(BreakDuration::new(false, 90_000 * 15)),
         unique_program_id: 0xBEEF,
         avail_num: 2,
         avails_expected: 5,

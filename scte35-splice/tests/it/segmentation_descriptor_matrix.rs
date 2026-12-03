@@ -42,14 +42,8 @@ fn matrix_descriptor() -> SegmentationDescriptor<'static> {
         program_segmentation_flag: false,
         delivery_restrictions: None,
         components: vec![
-            SegmentationComponent {
-                component_tag: 0x11,
-                pts_offset: 0x1_2345_6789,
-            },
-            SegmentationComponent {
-                component_tag: 0x22,
-                pts_offset: 0x00_FE_DC_BA_98,
-            },
+            SegmentationComponent::new(0x11, 0x1_2345_6789),
+            SegmentationComponent::new(0x22, 0x00_FE_DC_BA_98),
         ],
         segmentation_duration: Some(0x01_0203_0405),
         segmentation_upid_type: SegmentationUpidType::Mid,
@@ -62,6 +56,7 @@ fn matrix_descriptor() -> SegmentationDescriptor<'static> {
             sub_segments_expected: 3,
         }),
         trailing: &[],
+        ..SegmentationDescriptor::default()
     }
 }
 
@@ -221,10 +216,7 @@ fn the_40_bit_duration_maximum_round_trips_and_one_more_is_rejected() {
 fn the_33_bit_pts_offset_maximum_round_trips_and_one_more_is_rejected() {
     let max = SegmentationDescriptor {
         program_segmentation_flag: false,
-        components: vec![SegmentationComponent {
-            component_tag: 0x42,
-            pts_offset: 0x1_FFFF_FFFF,
-        }],
+        components: vec![SegmentationComponent::new(0x42, 0x1_FFFF_FFFF)],
         ..Default::default()
     };
     let bytes = max.try_to_bytes().unwrap();
@@ -236,10 +228,7 @@ fn the_33_bit_pts_offset_maximum_round_trips_and_one_more_is_rejected() {
 
     let over = SegmentationDescriptor {
         program_segmentation_flag: false,
-        components: vec![SegmentationComponent {
-            component_tag: 0x42,
-            pts_offset: 0x2_0000_0000,
-        }],
+        components: vec![SegmentationComponent::new(0x42, 0x2_0000_0000)],
         ..Default::default()
     };
     assert_eq!(

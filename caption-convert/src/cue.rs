@@ -803,7 +803,11 @@ mod tests {
         ex.push_frame(before + 3, &[t608(0x14, 0x2F)]);
         ex.push_frame(before + 90_000, &[t608(0, 0)]);
         ex.push_frame(90_000, &[t608(0x14, 0x2C)]);
-        frames(&mut ex, 100_000, &[(0x14, 0x20), (0x14, 0x70), (b'Y', b'O')]);
+        frames(
+            &mut ex,
+            100_000,
+            &[(0x14, 0x20), (0x14, 0x70), (b'Y', b'O')],
+        );
         ex.push_frame(100_003, &[t608(0x14, 0x2F)]);
         ex.push_frame(190_000, &[t608(0x14, 0x2C)]);
         let cues = ex.cues();
@@ -811,8 +815,14 @@ mod tests {
         assert_eq!(texts, ["HI", "YO"], "{cues:?}");
         assert_eq!(cues[0].start, MediaTime::from_90khz_ticks(before + 3));
         assert_eq!(cues[0].end, MediaTime::from_90khz_ticks(before + 90_000));
-        assert!(cues[0].end.ticks_90khz() <= cues[1].start.ticks_90khz(), "{cues:?}");
-        assert!(cues[1].start.ticks_90khz() < cues[1].end.ticks_90khz(), "{cues:?}");
+        assert!(
+            cues[0].end.ticks_90khz() <= cues[1].start.ticks_90khz(),
+            "{cues:?}"
+        );
+        assert!(
+            cues[1].start.ticks_90khz() < cues[1].end.ticks_90khz(),
+            "{cues:?}"
+        );
         let report = ex.take_report();
         assert_eq!(
             report
@@ -826,13 +836,19 @@ mod tests {
     fn a_cue_with_no_time_left_before_a_discontinuity_is_reported_not_dropped_silently() {
         use crate::report::Feature;
         let mut ex = Cea608CueExtractor::new(cc_data::decode::Cea608Channel::Cc1);
-        frames(&mut ex, 36_000_000, &[(0x14, 0x20), (0x14, 0x70), (b'H', b'I')]);
+        frames(
+            &mut ex,
+            36_000_000,
+            &[(0x14, 0x20), (0x14, 0x70), (b'H', b'I')],
+        );
         ex.push_frame(36_000_003, &[t608(0x14, 0x2F)]);
         ex.push_frame(90_000, &[t608(0x14, 0x2C)]);
         assert!(ex.cues().is_empty());
         let report = ex.take_report();
         assert_eq!(
-            report.get(Feature::BelowTimeResolution).map(|i| i.occurrences),
+            report
+                .get(Feature::BelowTimeResolution)
+                .map(|i| i.occurrences),
             Some(1)
         );
         assert_eq!(
@@ -847,7 +863,11 @@ mod tests {
     fn an_underlined_608_cue_is_reported_as_styled() {
         use crate::report::Feature;
         let mut ex = Cea608CueExtractor::new(cc_data::decode::Cea608Channel::Cc1);
-        frames(&mut ex, 0, &[(0x14, 0x20), (0x14, 0x71), (b'H', b'I'), (0x14, 0x2F)]);
+        frames(
+            &mut ex,
+            0,
+            &[(0x14, 0x20), (0x14, 0x71), (b'H', b'I'), (0x14, 0x2F)],
+        );
         ex.push_frame(10, &[t608(0x14, 0x2C)]);
         assert_eq!(ex.cues().len(), 1);
         let report = ex.take_report();
@@ -858,7 +878,11 @@ mod tests {
     #[test]
     fn a_plain_608_cue_reports_no_style() {
         let mut ex = Cea608CueExtractor::new(cc_data::decode::Cea608Channel::Cc1);
-        frames(&mut ex, 0, &[(0x14, 0x20), (0x14, 0x70), (b'H', b'I'), (0x14, 0x2F)]);
+        frames(
+            &mut ex,
+            0,
+            &[(0x14, 0x20), (0x14, 0x70), (b'H', b'I'), (0x14, 0x2F)],
+        );
         ex.push_frame(10, &[t608(0x14, 0x2C)]);
         assert_eq!(ex.cues().len(), 1);
         assert!(ex.take_report().is_lossless());

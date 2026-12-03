@@ -263,6 +263,15 @@ impl<'a> Parse<'a> for SpliceInfoSection<'a> {
         let section_length = (u16::from(bytes[SAP_TYPE_OFFSET] & NIBBLE_MASK)
             << SECTION_LENGTH_HIGH_SHIFT)
             | u16::from(bytes[SECTION_LENGTH_LOW_OFFSET]);
+        if section_length as usize > SECTION_LENGTH_MAX {
+            return Err(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "splice_info_section.section_length",
+                    u64::from(section_length),
+                    SECTION_LENGTH_MAX as u64,
+                ),
+            ));
+        }
         let total = SECTION_LENGTH_HEADER_LEN + section_length as usize;
         if bytes.len() < total {
             return Err(Error::LengthOverflow {
@@ -613,6 +622,26 @@ mod tests {
         let bytes = section.try_to_bytes().unwrap();
         let back = SpliceInfoSection::parse(&bytes).unwrap();
         assert_eq!(back.try_to_bytes().unwrap(), bytes);
+    }
+
+    /// R12-12: a `section_length` past 4093 cannot be serialized back, so
+    /// parse refuses it instead of accepting what it cannot write.
+    #[test]
+    fn section_length_past_the_maximum_is_refused_on_parse() {
+        let mut bytes = alloc::vec![0u8; 4100];
+        bytes[0] = TABLE_ID;
+        bytes[1] = 0x0F;
+        bytes[2] = 0xFE;
+        assert_eq!(
+            SpliceInfoSection::parse(&bytes).err(),
+            Some(Error::FieldOverflow(
+                broadcast_core::error::FieldOverflow::new(
+                    "splice_info_section.section_length",
+                    4094,
+                    4093
+                )
+            ))
+        );
     }
 
     /// SC-C1: `splice_command_length` is a 12-bit field; a command body of

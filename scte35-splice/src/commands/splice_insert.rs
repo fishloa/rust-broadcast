@@ -12,6 +12,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::reserved::ReservedOnes;
 
 use crate::error::{Error, Result};
 use crate::time::{BreakDuration, SpliceTime};
@@ -230,6 +231,14 @@ pub struct SpliceInsert {
     pub avail_num: u8,
     /// `avails_expected`.
     pub avails_expected: u8,
+    /// The 7 `reserved` bits after `splice_event_cancel_indicator`, written
+    /// back as parsed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub cancel_reserved: ReservedOnes<7>,
+    /// The 3 `reserved` bits at the end of the flags byte, written back as
+    /// parsed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub flags_reserved: ReservedOnes<3>,
 }
 
 impl Default for SpliceInsert {
@@ -244,6 +253,8 @@ impl Default for SpliceInsert {
             unique_program_id: 0,
             avail_num: 0,
             avails_expected: 0,
+            cancel_reserved: ReservedOnes::FILL,
+            flags_reserved: ReservedOnes::FILL,
         }
     }
 }
@@ -281,6 +292,9 @@ impl<'a> Parse<'a> for SpliceInsert {
         let mut out = Self {
             splice_event_id,
             cancel: cancel.then_some(splice_event_id),
+            cancel_reserved: ReservedOnes::from_bits(u64::from(
+                hdr[SPLICE_EVENT_ID_LEN] & CANCEL_RESERVED_BITS,
+            )),
             ..Self::default()
         };
 
@@ -296,6 +310,7 @@ impl<'a> Parse<'a> for SpliceInsert {
         let duration_flag = flags & DURATION_FLAG_MASK != 0;
         let splice_immediate_flag = flags & SPLICE_IMMEDIATE_MASK != 0;
         out.event_id_compliance_flag = flags & EVENT_ID_COMPLIANCE_MASK != 0;
+        out.flags_reserved = ReservedOnes::from_bits(u64::from(flags & FLAGS_RESERVED_BITS));
 
         out.mode = if program_splice_flag {
             if splice_immediate_flag {
@@ -378,7 +393,7 @@ impl Serialize for SpliceInsert {
         buf[..SPLICE_EVENT_ID_LEN].copy_from_slice(&self.splice_event_id.to_be_bytes());
         // cancel (1) + 7 reserved bits = 1.
         buf[SPLICE_EVENT_ID_LEN] =
-            (u8::from(self.cancel.is_some()) << TOP_BIT_SHIFT) | CANCEL_RESERVED_BITS;
+            (u8::from(self.cancel.is_some()) << TOP_BIT_SHIFT) | self.cancel_reserved.get() as u8;
         if let Some(cancelled) = self.cancel {
             if cancelled != self.splice_event_id {
                 return Err(Error::InvalidField(
@@ -399,7 +414,7 @@ impl Serialize for SpliceInsert {
             | (u8::from(duration_flag) << DURATION_FLAG_SHIFT)
             | (u8::from(self.mode.splice_immediate_flag()) << SPLICE_IMMEDIATE_SHIFT)
             | (u8::from(self.event_id_compliance_flag) << EVENT_ID_COMPLIANCE_SHIFT)
-            | FLAGS_RESERVED_BITS;
+            | self.flags_reserved.get() as u8;
         let mut pos = FIXED_HEADER_LEN;
         pos += self.mode.serialize_into(&mut buf[pos..])?;
 
@@ -451,10 +466,7 @@ mod tests {
             out_of_network_indicator: true,
             event_id_compliance_flag: false,
             mode: SpliceMode::Program(ProgramSplice::At(at(0x0_0123_4567))),
-            break_duration: Some(BreakDuration {
-                auto_return: true,
-                duration: 90_000 * 30,
-            }),
+            break_duration: Some(BreakDuration::new(true, 90_000 * 30)),
             unique_program_id: 0x1234,
             avail_num: 1,
             avails_expected: 4,
@@ -560,5 +572,18 @@ mod tests {
                 }
             ))
         ));
+    }
+
+    /// R12-10: reserved bits written as zero survive a round trip.
+    #[test]
+    fn zero_reserved_bits_round_trip() {
+        let insert = SpliceInsert::default();
+        let mut bytes = insert.try_to_bytes().unwrap();
+        bytes[SPLICE_EVENT_ID_LEN] &= !CANCEL_RESERVED_BITS;
+        bytes[FLAGS_OFFSET] &= !FLAGS_RESERVED_BITS;
+        let parsed = SpliceInsert::parse(&bytes).unwrap();
+        assert_eq!(parsed.cancel_reserved.get(), 0);
+        assert_eq!(parsed.flags_reserved.get(), 0);
+        assert_eq!(parsed.try_to_bytes().unwrap(), bytes);
     }
 }

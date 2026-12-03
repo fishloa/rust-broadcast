@@ -12,8 +12,8 @@
 //! tags fall through to [`AnySpliceDescriptor::Unknown`] with the raw body, so a
 //! loop round-trips byte-for-byte.
 
-use crate::error::Result;
 use crate::descriptors::header::CUEI;
+use crate::error::Result;
 use broadcast_core::len::need_out;
 
 /// `splice_descriptor_tag` + `descriptor_length` header length.

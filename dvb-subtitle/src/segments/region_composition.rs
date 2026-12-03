@@ -313,12 +313,10 @@ impl RegionObjectEntry {
         // reserved(4) then the top 4 bits of vpos, i.e. reserved is the HIGH
         // nibble and vpos's top bits are the LOW nibble — the mirror of
         // `parse`'s `(bytes[4] & 0x0F) << 8`.
-        buf[OBJECT_VPOS_OFFSET] = (broadcast_core::len::fit_mask(
-            self.reserved,
-            POS_HIGH_NIBBLE_MASK,
-            "reserved",
-        )? << OBJECT_RESERVED_SHIFT)
-            | ((vpos >> POS_HIGH_SHIFT) as u8 & POS_HIGH_NIBBLE_MASK);
+        buf[OBJECT_VPOS_OFFSET] =
+            (broadcast_core::len::fit_mask(self.reserved, POS_HIGH_NIBBLE_MASK, "reserved")?
+                << OBJECT_RESERVED_SHIFT)
+                | ((vpos >> POS_HIGH_SHIFT) as u8 & POS_HIGH_NIBBLE_MASK);
         buf[OBJECT_VPOS_OFFSET + 1] = vpos as u8;
         if let (Some(fg), Some(bg)) = (self.foreground_pixel_code, self.background_pixel_code) {
             buf[OBJECT_FOREGROUND_OFFSET] = fg;

@@ -1352,7 +1352,9 @@ mod tests {
         let seg = ObjectDataSegment::parse(&bytes).unwrap();
         assert_eq!(seg.object_coding_method, ObjectCodingMethod::Characters);
         match &seg.payload {
-            ObjectDataPayload::Characters { character_codes, .. } => {
+            ObjectDataPayload::Characters {
+                character_codes, ..
+            } => {
                 assert_eq!(character_codes.len(), 2);
                 assert_eq!(character_codes[0], 0x0041);
                 assert_eq!(character_codes[1], 0x0042);
@@ -1367,7 +1369,10 @@ mod tests {
         // code must grow the on-wire count byte, and the result must
         // re-parse to the same, now-3-code, list.
         let mut seg2 = seg.clone();
-        if let ObjectDataPayload::Characters { character_codes, .. } = &mut seg2.payload {
+        if let ObjectDataPayload::Characters {
+            character_codes, ..
+        } = &mut seg2.payload
+        {
             character_codes.push(0x0043);
         }
         let out2 = seg2.try_to_bytes().unwrap();
@@ -1379,7 +1384,9 @@ mod tests {
         );
         let reparse = ObjectDataSegment::parse(&out2).unwrap();
         match &reparse.payload {
-            ObjectDataPayload::Characters { character_codes, .. } => {
+            ObjectDataPayload::Characters {
+                character_codes, ..
+            } => {
                 assert_eq!(character_codes.as_slice(), &[0x0041, 0x0042, 0x0043]);
             }
             _ => panic!("expected Characters"),
