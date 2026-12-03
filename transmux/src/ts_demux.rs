@@ -983,6 +983,10 @@ struct PatReceiving {
     sections: BTreeMap<u8, Vec<Pid>>,
 }
 
+/// The duration a sample states when the true span does not fit its 32-bit
+/// field: every bit set, the largest the field holds.
+const SATURATED_SAMPLE_DURATION: u32 = !0;
+
 /// Per-PID state accumulated while scanning access units for the codec
 /// config. The moment enough header data is seen, [`finalize_probe`] returns
 /// the finished [`CodecConfig`] and the owning [`TrackState`] moves to
@@ -2223,7 +2227,7 @@ fn advance_one_behind(
                 )
                 .with_track(track_id),
             ));
-            u32::MAX
+            SATURATED_SAMPLE_DURATION
         });
         *last_duration = duration;
         let dts = to_ticks(prev.dts_uw);
