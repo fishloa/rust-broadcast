@@ -11,6 +11,7 @@ const PACK_HEADER: [u8; 14] = [
 ];
 const PES_HEADER: [u8; 8] = [0x80, 0x80, 0x05, 0x21, 0x00, 0x01, 0x00, 0x01];
 const STAMP_SHIFT_SLOTS: usize = 4;
+const REMOVE_ONE_IN: usize = 7;
 
 /// A Program Stream of one pack per 1024-byte chunk, so `StreamingPsDemux`
 /// sees whole packs whatever the fuzzer's bytes are.
@@ -57,10 +58,18 @@ fuzz_target!(|data: &[u8]| {
     // A framed unit the demuxer refuses is a typed error, never a panic.
     let _ = demux.feed(&stream, Instant::ZERO);
     let mut seen = 0_usize;
+    let mut announced: Vec<broadcast_core::ids::TrackId> = Vec::new();
     while let Some(event) = demux.poll() {
         let input = match event {
             DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
+                if !announced.contains(&spec.track_id) {
+                    announced.push(spec.track_id);
+                }
                 MuxInput::Track(Box::new(spec))
+            }
+            DemuxEvent::TrackRemoved { track_id, .. } => {
+                announced.retain(|announced| *announced != track_id);
+                MuxInput::TrackRemoved { track: track_id }
             }
             DemuxEvent::Sample {
                 track_id,
@@ -79,6 +88,11 @@ fuzz_target!(|data: &[u8]| {
             _ => continue,
         };
         seen += 1;
+        let pick = usize::from(data.get(seen % data.len().max(1)).copied().unwrap_or_default());
+        if announced.len() > 1 && pick % REMOVE_ONE_IN == 0 {
+            let gone = announced.remove(pick % announced.len());
+            let _ = mux.feed(MuxInput::TrackRemoved { track: gone }, Instant::ZERO);
+        }
         if mux.feed(input, Instant::ZERO).is_err() {
             continue;
         }
