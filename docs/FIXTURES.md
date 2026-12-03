@@ -83,6 +83,18 @@ Tests read fixtures only through `test_fixtures` (`read`, `read_to_string`, `pat
 example `test_fixtures::read("ts/h264-aac.ts")`. They never hand-build paths and
 never `include_bytes!`/`include_str!` a fixture.
 
+## Fuzz seeds
+
+`fuzz/seed-corpus.py` builds every fuzz target's seed corpus from the fixtures: the public
+`fixtures/` always, and the private checkout (`private/fixtures/`, or the directory named by
+`RUST_BROADCAST_PRIVATE`) when it is present. `SKIP_PRIVATE_FIXTURES=1` or a missing checkout
+skips the private tier loudly, as for the tests. The seeds are cut at the unit each target
+parses (a TS packet, a reassembled section, a PES, a box, an init segment, a fragment, a
+playlist, an RTP packet, ...) by the extractors in `fuzz/seed_extract.py`, chosen per target by
+the table in `fuzz/seed_targets.py`. They land in `fuzz/corpus/`, which is gitignored, so
+nothing derived from a private capture is ever committed; the seeds are named
+`pub-<kind>-<hash>` and `prv-<kind>-<hash>`. Details: `fuzz/README.md`.
+
 ## PROVENANCE.md
 
 Every fixture is covered by the nearest enclosing `PROVENANCE.md` (its set, its

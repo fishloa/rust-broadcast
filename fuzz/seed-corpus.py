@@ -18,9 +18,17 @@ The head sizes straddle the decision boundaries the probers actually branch on:
 below every header minimum, one byte short of a full key, mid-chain (the
 `Insufficient` path), and past the strong-lattice threshold.
 
+Beyond the hand-built seeds above, every target also gets seeds cut out of every public
+fixture and, when the private checkout is present, every private one, at the unit the target
+parses: see `seed_targets.py` (the target -> extractor table) and `seed_extract.py`. The
+generated seeds are named `pub-<kind>-<hash>` / `prv-<kind>-<hash>` and the private ones never
+enter git (the corpus directory is ignored).
+
 Usage:
     python3 fuzz/seed-corpus.py            # regenerate every corpus
-    python3 fuzz/seed-corpus.py --check    # exit 1 if any source fixture is missing
+    python3 fuzz/seed-corpus.py --check    # validate sources and the table, write nothing
+    python3 fuzz/seed-corpus.py --stats    # regenerate, then print seeds and bytes per target
+    python3 fuzz/seed-corpus.py --out DIR  # write the corpora under DIR instead of fuzz/corpus
 
 Idempotent: writes the same names and bytes every run, so re-running never
 grows the corpus. Fixtures absent from a shallow/public clone are skipped with a
@@ -30,10 +38,21 @@ warning rather than failing, so this stays a no-op where the files do not exist.
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import sys
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+import seed_extract  # noqa: E402
+import seed_targets  # noqa: E402
+
+CORPUS_ROOT = REPO / "fuzz" / "corpus"
+PRIVATE_ENV = "RUST_BROADCAST_PRIVATE"
+SKIP_PRIVATE_ENV = "SKIP_PRIVATE_FIXTURES"
+ORIGIN_PUBLIC = "pub"
+ORIGIN_PRIVATE = "prv"
 
 # Sizes are chosen per boundary, not as round numbers:
 #   3    - shorter than every prober's header minimum (the Insufficient floor)
@@ -118,7 +137,7 @@ MODE_PREFIXED = frozenset({"isobmff_reader", "isobmff_reader_fragmented"})
 
 
 def seed_whole(target: str, patterns: tuple[str, ...], check_only: bool) -> int:
-    out = REPO / "fuzz" / "corpus" / target
+    out = CORPUS_ROOT / target
     files = sorted({p for pat in patterns for p in REPO.glob(pat)})
     if check_only:
         return len(files)
@@ -216,7 +235,7 @@ def scenarios() -> dict[str, bytes]:
 def seed_scripts(target: str, check_only: bool) -> int:
     if check_only:
         return 0
-    out = REPO / "fuzz" / "corpus" / target
+    out = CORPUS_ROOT / target
     out.mkdir(parents=True, exist_ok=True)
     blobs = scenarios()
     for name, blob in blobs.items():
@@ -256,7 +275,7 @@ def seed_ts_fix(check_only: bool) -> int:
     if check_only or not source.exists():
         return 0
     stream = source.read_bytes()[: TS_PACKET * TS_FIX_PACKETS]
-    out = REPO / "fuzz" / "corpus" / "ts_fix"
+    out = CORPUS_ROOT / "ts_fix"
     out.mkdir(parents=True, exist_ok=True)
     for mode in range(TS_FIX_MODES):
         (out / f"h264-aac_mode{mode}").write_bytes(bytes([mode]) + stream)
@@ -285,7 +304,7 @@ def seed_dvr_playlist(check_only: bool) -> tuple[int, list[str]]:
         line for line in text.splitlines(keepends=True) if not line.startswith("#EXT-X-MAP:")
     )
     ts_text = ts_text.replace("CONTAINER=FMP4", "CONTAINER=TS").replace("p4.m4s", "p4.ts")
-    out = REPO / "fuzz" / "corpus" / "dvr_playlist"
+    out = CORPUS_ROOT / "dvr_playlist"
     out.mkdir(parents=True, exist_ok=True)
     seeds = {
         "p4_fmp4": bytes([selector]) + text.encode(),
@@ -304,7 +323,7 @@ def seed_dvr_playlist(check_only: bool) -> tuple[int, list[str]]:
 def seed_dash_client(check_only: bool) -> int:
     if check_only:
         return 0
-    out = REPO / "fuzz" / "corpus" / "dash_client_static"
+    out = CORPUS_ROOT / "dash_client_static"
     out.mkdir(parents=True, exist_ok=True)
     blobs = dash_client_scenarios()
     for name, blob in blobs.items():
@@ -344,7 +363,7 @@ def dash_client_live_scenarios() -> dict[str, bytes]:
 def seed_dash_client_live(check_only: bool) -> int:
     if check_only:
         return 0
-    out = REPO / "fuzz" / "corpus" / "dash_client_live"
+    out = CORPUS_ROOT / "dash_client_live"
     out.mkdir(parents=True, exist_ok=True)
     blobs = dash_client_live_scenarios()
     for name, blob in blobs.items():
@@ -398,7 +417,7 @@ def dash_session_scenarios() -> dict[str, bytes]:
 def seed_dash_session(check_only: bool) -> int:
     if check_only:
         return 0
-    out = REPO / "fuzz" / "corpus" / "dash_session"
+    out = CORPUS_ROOT / "dash_session"
     out.mkdir(parents=True, exist_ok=True)
     blobs = dash_session_scenarios()
     for name, blob in blobs.items():
@@ -460,7 +479,7 @@ def seed_segmenters(check_only: bool) -> int:
         return 0
     blobs = segmenter_scenarios()
     for target in ("transmux_ll_hls_segmenter", "transmux_segmenters"):
-        out = REPO / "fuzz" / "corpus" / target
+        out = CORPUS_ROOT / target
         out.mkdir(parents=True, exist_ok=True)
         for name, blob in blobs.items():
             (out / f"scenario_{name}").write_bytes(blob)
@@ -468,7 +487,7 @@ def seed_segmenters(check_only: bool) -> int:
 
 
 def seed(target: str, sources: tuple[str, ...], check_only: bool) -> tuple[int, list[str]]:
-    out = REPO / "fuzz" / "corpus" / target
+    out = CORPUS_ROOT / target
     if not check_only:
         out.mkdir(parents=True, exist_ok=True)
     written = 0
@@ -494,56 +513,237 @@ def seed(target: str, sources: tuple[str, ...], check_only: bool) -> tuple[int, 
     return written, missing
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument(
-        "--check",
-        action="store_true",
-        help="report missing source fixtures and exit non-zero; write nothing",
-    )
-    args = ap.parse_args()
+def private_fixtures_root() -> pathlib.Path | None:
+    if os.environ.get(SKIP_PRIVATE_ENV) == "1":
+        print(f"private fixtures skipped: {SKIP_PRIVATE_ENV}=1", file=sys.stderr)
+        return None
+    env = os.environ.get(PRIVATE_ENV)
+    base = pathlib.Path(env) if env else REPO / "private"
+    for candidate in (base / "fixtures", base):
+        if candidate.name == "fixtures" and candidate.is_dir():
+            return candidate
+    print(f"private fixtures skipped: no checkout at {base}; seeds come from public fixtures only", file=sys.stderr)
+    return None
 
+
+def collect_sources(private_root: pathlib.Path | None) -> list[seed_extract.Source]:
+    sources = seed_extract.enumerate_sources(REPO / "fixtures", ORIGIN_PUBLIC, REPO)
+    if private_root is not None:
+        sources += seed_extract.enumerate_sources(private_root, ORIGIN_PRIVATE, private_root.parent)
+    return sorted(sources, key=lambda s: (seed_extract.digest(s.rel.encode()), s.rel))
+
+
+def recipe_parts(recipe: tuple) -> tuple[str, str, tuple[bytes, ...]]:
+    extractor, arg = recipe[0], recipe[1]
+    prefixes = recipe[2] if len(recipe) > 2 else seed_targets_none()
+    return extractor, arg, prefixes
+
+
+def seed_targets_none() -> tuple[bytes, ...]:
+    return seed_targets.NONE
+
+
+def resolve_arg(target: str, arg: str) -> str:
+    return str(REPO / "fuzz" / "fuzz_targets" / f"{target}.rs") if arg == "@target" else arg
+
+
+def build_pools(sources, wanted: set[tuple[str, str]]) -> dict:
+    pools: dict[tuple[str, str], dict[int, list]] = {key: {} for key in wanted}
+    for index, src in enumerate(sources):
+        for extractor, arg in sorted(wanted):
+            kinds, fn = seed_extract.EXTRACTORS[extractor]
+            if kinds is not None and src.kind not in kinds:
+                continue
+            try:
+                items = fn(src, arg)
+            except Exception as error:  # noqa: BLE001
+                print(f"warning: {extractor}({arg}) failed on {src.rel}: {error!r}", file=sys.stderr)
+                continue
+            if items:
+                pools[(extractor, arg)][index] = items
+    return pools
+
+
+def plan_target(target: str, spec: dict, pools: dict, sources) -> list[tuple[str, str, bytes]]:
+    max_seed = spec.get("max_seed", seed_targets.MAX_SEED_BYTES)
+    streams: list[list[tuple[str, str, bytes]]] = []
+    for recipe in spec["recipes"]:
+        extractor, arg, prefixes = recipe_parts(recipe)
+        pool = pools.get((extractor, resolve_arg(target, arg)), {})
+        for index in sorted(pool):
+            origin = sources[index].origin
+            stream = []
+            for label, blob in pool[index]:
+                for prefix in prefixes:
+                    stream.append((origin, label, prefix + blob))
+            streams.append(stream)
+    chosen: list[tuple[str, str, bytes]] = []
+    seen: set[str] = set()
+    total = 0
+    depth = max((len(s) for s in streams), default=0)
+    for r in range(depth):
+        for stream in streams:
+            if r >= len(stream):
+                continue
+            origin, label, blob = stream[r]
+            if not blob or len(blob) > max_seed:
+                continue
+            h = seed_extract.digest(blob)
+            if h in seen:
+                continue
+            if len(chosen) >= seed_targets.MAX_SEEDS or total + len(blob) > seed_targets.TOTAL_BYTES:
+                return chosen
+            seen.add(h)
+            total += len(blob)
+            chosen.append((origin, label, blob))
+    return chosen
+
+
+def seed_name(origin: str, label: str, blob: bytes) -> str:
+    clean = "".join(c if c.isalnum() else "_" for c in label.lower())[:24]
+    return f"{origin}-{clean}-{seed_extract.digest(blob)}"
+
+
+def write_generated(target: str, plan, origins: set[str]) -> None:
+    out = CORPUS_ROOT / target
+    out.mkdir(parents=True, exist_ok=True)
+    keep = set()
+    for origin, label, blob in plan:
+        name = seed_name(origin, label, blob)
+        keep.add(name)
+        path = out / name
+        if not path.exists() or path.stat().st_size != len(blob):
+            path.write_bytes(blob)
+    for path in out.iterdir():
+        stem = path.name.split("-", 1)[0]
+        if stem in origins and path.name not in keep:
+            path.unlink()
+
+
+def table_problems() -> list[str]:
+    problems = []
+    names = sorted(p.stem for p in (REPO / "fuzz" / "fuzz_targets").glob("*.rs"))
+    for name in names:
+        if name not in seed_targets.TARGETS and name not in seed_targets.NO_SEEDS:
+            problems.append(f"fuzz target {name} has no entry in seed_targets.py")
+    for name in list(seed_targets.TARGETS) + list(seed_targets.NO_SEEDS):
+        if name not in names:
+            problems.append(f"seed_targets.py names {name}, which is not a fuzz target")
+    for name, spec in seed_targets.TARGETS.items():
+        for recipe in spec["recipes"]:
+            if recipe[0] not in seed_extract.EXTRACTORS:
+                problems.append(f"{name}: unknown extractor {recipe[0]}")
+    return problems
+
+
+def corpus_stats() -> dict[str, dict[str, int]]:
+    stats = {}
+    for target in sorted(p.stem for p in (REPO / "fuzz" / "fuzz_targets").glob("*.rs")):
+        row = {ORIGIN_PUBLIC: 0, ORIGIN_PRIVATE: 0, "legacy": 0, "bytes": 0}
+        directory = CORPUS_ROOT / target
+        if directory.is_dir():
+            for path in directory.iterdir():
+                stem = path.name.split("-", 1)[0]
+                row[stem if stem in (ORIGIN_PUBLIC, ORIGIN_PRIVATE) else "legacy"] += 1
+                row["bytes"] += path.stat().st_size
+        stats[target] = row
+    return stats
+
+
+def print_stats() -> None:
+    stats = corpus_stats()
+    print(f"{'target':46} {'public':>7} {'private':>8} {'legacy':>7} {'bytes':>10}")
+    empty = []
+    for target, row in stats.items():
+        print(f"{target:46} {row['pub']:7} {row['prv']:8} {row['legacy']:7} {row['bytes']:10}")
+        if not (row["pub"] or row["prv"] or row["legacy"]):
+            empty.append(target)
+    print(f"total: public {sum(r['pub'] for r in stats.values())}, private {sum(r['prv'] for r in stats.values())}, "
+          f"legacy {sum(r['legacy'] for r in stats.values())}, bytes {sum(r['bytes'] for r in stats.values())}")
+    if empty:
+        print("targets with no seeds:")
+        for target in empty:
+            reason = seed_targets.NO_SEEDS.get(target, "no fixture of the kind it consumes is present")
+            print(f"  {target}: {reason}")
+
+
+def main() -> int:
+    global CORPUS_ROOT
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--check", action="store_true", help="validate fixtures and the target table; write nothing")
+    ap.add_argument("--stats", action="store_true", help="regenerate, then print seeds and bytes per target")
+    ap.add_argument("--out", type=pathlib.Path, help="corpus root (default fuzz/corpus)")
+    args = ap.parse_args()
+    if args.out:
+        CORPUS_ROOT = args.out.resolve()
+
+    problems = table_problems()
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    all_missing = legacy(args.check)
+    if args.check:
+        if all_missing:
+            print(f"{len(all_missing)} source fixture(s) missing", file=sys.stderr)
+        return 1 if all_missing or problems else 0
+    if problems:
+        return 1
+
+    private_root = private_fixtures_root()
+    sources = collect_sources(private_root)
+    wanted = {
+        (recipe_parts(r)[0], resolve_arg(t, recipe_parts(r)[1]))
+        for t, spec in seed_targets.TARGETS.items()
+        for r in spec["recipes"]
+    }
+    pools = build_pools(sources, wanted)
+    origins = {ORIGIN_PUBLIC} | ({ORIGIN_PRIVATE} if private_root is not None else set())
+    for target, spec in sorted(seed_targets.TARGETS.items()):
+        plan = plan_target(target, spec, pools, sources)
+        write_generated(target, plan, origins)
+    print(f"generated seeds for {len(seed_targets.TARGETS)} targets from {len(sources)} fixtures "
+          f"({'public and private' if private_root else 'public only'})")
+    if args.stats:
+        print_stats()
+    return 0
+
+
+def legacy(check_only: bool) -> list[str]:
     all_missing: list[str] = []
-    scripted = seed_scripts("broadcast_client", args.check)
-    if not args.check:
+    scripted = seed_scripts("broadcast_client", check_only)
+    if not check_only:
         print(f"broadcast_client: {scripted} scripted scenario seeds")
-    ts_fix = seed_ts_fix(args.check)
-    if not args.check:
+    ts_fix = seed_ts_fix(check_only)
+    if not check_only:
         print(f"ts_fix: {ts_fix} seeds")
-    dvr_playlist, dvr_missing = seed_dvr_playlist(args.check)
+    dvr_playlist, dvr_missing = seed_dvr_playlist(check_only)
     all_missing += dvr_missing
-    if not args.check:
+    if not check_only:
         print(f"dvr_playlist: {dvr_playlist} seeds")
     for m in dvr_missing:
         print(f"  warning: fixture not present, skipped: {m}", file=sys.stderr)
-    dash_client = seed_dash_client(args.check)
-    if not args.check:
-        print(f"dash_client_static: {dash_client} scripted scenario seeds")
-    dash_live = seed_dash_client_live(args.check)
-    if not args.check:
-        print(f"dash_client_live: {dash_live} scripted scenario seeds")
-    dash_session = seed_dash_session(args.check)
-    if not args.check:
-        print(f"dash_session: {dash_session} scripted scenario seeds")
-    segmenters = seed_segmenters(args.check)
-    if not args.check:
+    for name, fn in (
+        ("dash_client_static", seed_dash_client),
+        ("dash_client_live", seed_dash_client_live),
+        ("dash_session", seed_dash_session),
+    ):
+        count = fn(check_only)
+        if not check_only:
+            print(f"{name}: {count} scripted scenario seeds")
+    segmenters = seed_segmenters(check_only)
+    if not check_only:
         print(f"transmux segmenters: {segmenters} scripted scenario seeds each")
     for target, patterns in WHOLE_FILE_GLOBS.items():
-        count = seed_whole(target, patterns, args.check)
-        if not args.check:
+        count = seed_whole(target, patterns, check_only)
+        if not check_only:
             print(f"{target}: {count} whole-file seeds")
     for target, sources in CORPORA.items():
-        written, missing = seed(target, sources, args.check)
+        written, missing = seed(target, sources, check_only)
         all_missing += missing
-        if not args.check:
+        if not check_only:
             print(f"{target}: {written} seeds from {len(sources) - len(missing)} fixtures")
         for m in missing:
             print(f"  warning: fixture not present, skipped: {m}", file=sys.stderr)
-
-    if args.check and all_missing:
-        print(f"{len(all_missing)} source fixture(s) missing", file=sys.stderr)
-        return 1
-    return 0
+    return all_missing
 
 
 if __name__ == "__main__":
