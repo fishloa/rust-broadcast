@@ -22,3 +22,6 @@ slices, field pictures, `colour_plane_id`, long-term marking (hand-built bits co
 `gp-cbcs-<name>.mp4`: GPAC `gpac` 26.07 `-i <name>.mp4 cecrypt:cfile=<drm>.xml -o out.mp4:frag:cdur=0.5` with the `CENC AES-CBC Pattern` DRM
 file of `fixtures/mp4/cenc-interop/PROVENANCE.md` (1:9, 16-byte IV `00112233445566778899aabbccddeeff`). Key and KID are test-only constants.
 Evidence verdicts: `private/specs-verified/de-facto/isobmff/cenc.md` section 3.
+
+`seed-cabac-b-weightp.annexb`: the first 9000 bytes of `cabac-b-weightp.mp4` as Annex B (`ffmpeg -c copy -bsf:v h264_mp4toannexb -f h264`), the seed of the
+`broadcast_bitstream_avc_slice_header_len` fuzz target (`fuzz/seed-corpus.py`).
