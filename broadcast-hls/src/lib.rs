@@ -2879,7 +2879,7 @@ impl MediaPlaylist {
         }
 
         let low_latency = if saw_ll_tag {
-            Some(LowLatencyConfig {
+            let mut config = LowLatencyConfig {
                 part_target,
                 part_hold_back,
                 preload_hint_part,
@@ -2893,7 +2893,11 @@ impl MediaPlaylist {
                 ph_extra_attrs,
                 hold_back,
                 can_skip_dateranges,
-            })
+            };
+            // A render states the effective value (never below three part
+            // targets), so the parsed model states it too.
+            config.part_hold_back = config.effective_part_hold_back();
+            Some(config)
         } else {
             None
         };

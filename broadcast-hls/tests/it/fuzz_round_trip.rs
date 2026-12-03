@@ -43,3 +43,8 @@ fn a_map_before_any_segment_or_part_is_dropped_by_both_parses() {
 fn part_inf_attributes_survive_without_a_part_target() {
     assert_round_trips("#EXTM3U\n#EXT-X-TARGETDURATION:0\n#EXT-X-PART-INF:T=");
 }
+
+#[test]
+fn a_part_target_without_hold_back_parses_to_the_value_a_render_states() {
+    assert_round_trips("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PART-INF:PART-TARGET=05\n#a");
+}
