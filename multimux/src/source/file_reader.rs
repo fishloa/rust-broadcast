@@ -812,12 +812,11 @@ pub(crate) async fn run_file_source(
 ) -> crate::MultimuxError {
     let probed = match open_probed(std::path::Path::new(path)).await {
         Ok(probed) => probed,
-        Err(e) => return e.into(),
+        Err(e) => return e,
     };
 
     let Some(container) = stream_container(probed.demuxer) else {
-        return MultimuxError::from(FileReaderError::unsupported_format(probed.demuxer.name()))
-            .into();
+        return MultimuxError::from(FileReaderError::unsupported_format(probed.demuxer.name()));
     };
     run_streaming_file_route(
         std::path::Path::new(path),
@@ -861,14 +860,14 @@ async fn run_streaming_file_route(
             FileDemand::Bytes => {
                 let read = match read_chunk(path, &mut file, &mut buffer).await {
                     Ok(read) => read,
-                    Err(error) => return error.into(),
+                    Err(error) => return error,
                 };
                 feed_route(&mut driver, &buffer[..read], now);
             }
             FileDemand::BytesAt { offset, len } => {
                 let bytes = match read_at(path, &mut file, offset, len).await {
                     Ok(bytes) => bytes,
-                    Err(error) => return error.into(),
+                    Err(error) => return error,
                 };
                 driver.feed(
                     FileInput::At {
@@ -882,7 +881,7 @@ async fn run_streaming_file_route(
             FileDemand::Rewind => {
                 let next = match reprobe_stream_file(path, container).await {
                     Ok(next) => next,
-                    Err(error) => return error.into(),
+                    Err(error) => return error,
                 };
                 file = next.file;
                 if container == StreamContainer::Mp4 {
@@ -890,7 +889,7 @@ async fn run_streaming_file_route(
                 } else {
                     let read = match read_chunk(path, &mut file, &mut buffer).await {
                         Ok(read) => read,
-                        Err(error) => return error.into(),
+                        Err(error) => return error,
                     };
                     feed_route(&mut driver, &buffer[..read], now);
                 }

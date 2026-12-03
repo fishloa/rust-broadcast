@@ -989,7 +989,7 @@ fn a_repeated_keyframe_decode_time_does_not_repeat_a_fragment_start() {
 
     let spec = crate::hub_fixtures::video_track();
     let track = spec.track_id;
-    let second = u32::try_from(spec.timescale.get()).expect("a timescale fits");
+    let second = spec.timescale.get();
     let mut stage = SmoothSegmenter::new(
         vec![spec.clone()],
         SmoothOrigin::default(),
