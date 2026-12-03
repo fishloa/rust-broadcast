@@ -9,8 +9,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
+### Added
+
+- `nal::is_vcl_nal(codec, nal)`: whether a NAL unit carries coded slice data (AVC types 1 to 5 and 19, HEVC 0 to 31, VVC 0 to 11).
+
 ### Fixed
 
+- `vvc_config_from_parameter_sets` writes `num_bytes_constraint_info` 1 with a zero `general_constraint_info` byte (the form FFmpeg and MPEG's conformance files carry; GPAC writes 12), where it wrote 0 that no evidence writer produces. The GPAC comparison test now compares `general_constraint_info` and a tool-free test pins the length against the muxer's own record (`private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`).
 - `vvc_config_from_parameter_sets` writes `ptl_present_flag` 1 with the PTL record, chroma format, bit depth, maximum picture size and sublayer count read from the SPS, as GPAC and FFmpeg do; the old record (parameter sets only) left GPAC without profile, chroma or bit depth. An SPS with subpicture information before its bit depth keeps the old form (#4548).
 - `AudioSpecificConfig::serialize_into` refuses an object type, sampling-frequency index, channel configuration, explicit rate or trailing bits wider than their fields with `FieldOverflow` instead of masking them (#4624).
 - `AccessUnitSplitter::push` compacts the retained open NAL in place; a push that completes nothing no longer copies it, so a large NAL fed in small pieces is copied a bounded number of times (#4348).

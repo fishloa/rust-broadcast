@@ -396,3 +396,16 @@ serialised form `{ "offset", "len" }` is unchanged.
 max_pcr_fill)` take the largest PCR gap filled with PCR-only packets (a
 `Duration`; there is no default). `media-plane`'s `SegmenterLimits` gains the
 same value as `ts_max_pcr_fill`.
+
+## 9. Multi-key `senc` key index width, `saiz` widths, `ienc` flags (R2, #4682)
+
+`isobmff`: `cenc::MultiKeySampleInfo` has two new public fields, `index_width:
+KeyIndexWidth` and `width_guessed: bool` (struct literals add
+`index_width: KeyIndexWidth::Wide, width_guessed: false`, or use
+`..Default::default()`); `writer::SampleAux::multi_key` is
+`Option<Arc<MultiKeySampleInfo>>`; `EditFinding` has the variant
+`ShiftNotRepresentable`; `aux_info_type_of` no longer treats a version 1
+`saiz`/`saio` as always carrying `aux_info_type`. `transmux`: `CencEncryptStage`
+leaves AVC/HEVC non-VCL NAL units clear under `cenc`, `cens` and `cbcs`, so the
+subsample map (and the `senc` it produces) differs from earlier output;
+decryption is unaffected. `Error::CencKeyIndexWidthUnsettled` is new.

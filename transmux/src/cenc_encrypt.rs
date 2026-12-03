@@ -28,7 +28,15 @@
 //! contributes one [`isobmff::cenc::SubSampleEntry`]: the 4-byte length prefix
 //! plus the codec's NAL header (1 byte AVC, 2 bytes HEVC/VVC — ITU-T H.264
 //! §7.3.1 / H.265 §7.3.1.2 / H.266 §7.3.1.2) is left clear, and the rest of
-//! the NAL (its payload) is protected. Any other track, or
+//! the NAL (its payload, the slice header included) is protected. Under `cenc`,
+//! `cens` and `cbcs`, AVC and HEVC non-VCL NAL units (SEI, parameter sets,
+//! delimiters) are left wholly clear instead, their bytes joining the clear run
+//! of the next protected range: verified against Bento4 `mp4encrypt` 1.6.0.0,
+//! GPAC `gpac cecrypt` 26.07 and MPEG's HEVC conformance files (FFmpeg 8.1.2
+//! protects them; for `cbc1` the tools differ, so `cbc1` protects them), in
+//! `private/specs-verified/de-facto/isobmff/cenc.md` section 3. GPAC and
+//! Bento4 also leave the slice header clear; this encryptor does not, as no
+//! parser here names the end of a whole slice header. Any other track, or
 //! [`SubsamplePolicy::WholeSample`], protects the whole sample in one range
 //! (an empty subsample map — Common Encryption (de facto), "no subsample structure").
 //!
