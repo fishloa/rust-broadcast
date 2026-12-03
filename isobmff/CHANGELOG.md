@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `plan::MovieShell::top_level_bytes` takes `ends_file: bool`: whether the writer places nothing after the carried boxes of `BoxPosition::AfterMdat` (only then may a to-end box keep its size-0 form).
 - `cenc::MultiKeySampleInfo` gains `index_width: KeyIndexWidth` (the width it was read with, written back, so an 8-bit-index `senc` rewrites byte for byte; a built entry takes `Wide`) and `width_guessed: bool` (the box's size matched neither width; left out of equality). `KeyIndexWidth` is `Default` (`Wide`).
 - `writer::SampleAux::multi_key` is `Option<Arc<MultiKeySampleInfo>>`.
 - `cenc::ItemEncryptionBox` keeps its FullBox flags (`flags()`), written back.
@@ -42,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A VP sample entry (`vp08`/`vp09`) whose `vpcC` uses the extends-to-end or 64-bit size form is no longer typed (the typed entry wrote the explicit 32-bit size back, changing the bytes); it is carried (#4714).
 - A movie whose tracks repeat a `track_ID` (ISO/IEC 14496-12:2026 §8.3.2, `private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md` line 1581) is refused by `Mode::Strict` and the later track is dropped and reported in `Mode::Permissive`; the reader used to deliver both, and a fragmented writer built from that plan refused it.
 - When a recorded-layout rewrite drops a `traf` and leaves one first whose base is the `moof` start, its first run now states a `data_offset` so the media is reachable.
+- A carried top-level box that extended to the end of the source file keeps that form only when the writer places nothing after it: a progressive rewrite that puts `moov` after the media, and a fragmented trailer followed by an `mfra`, write its length instead of letting it swallow them.
 - Rewriting under a recorded layout drops a `traf` the movie never declared a track for (the reader reports it as `Warning::UndeclaredTrack` and delivers none of its samples) instead of refusing the whole flush. New: `FragmentLayout::without_undeclared`.
 - A trailing `mfra` rewritten from a recorded version-0 `tfra` widens that `tfra` to version 1 when a time or `moof` offset no longer fits 32 bits, instead of failing the trailer.
 - Rewriting a fragment under a recorded layout that lists a `traf` for a track with no samples in the flush writes that empty `traf` instead of refusing with "layout does not cover this flush's track set" (#4715).

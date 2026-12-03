@@ -181,14 +181,15 @@ impl FragmentedWriter {
     /// index layout asks for one.
     pub fn trailer(&self) -> Result<Vec<u8>> {
         let mut out = Vec::new();
+        let mfra = crate::writer::index::random_access(self.index.mfra.as_ref(), &self.written)?;
         if let Some(shell) = &self.shell {
-            for bytes in shell.top_level_bytes(crate::plan::BoxPosition::AfterMdat)? {
+            for bytes in
+                shell.top_level_bytes(crate::plan::BoxPosition::AfterMdat, mfra.is_none())?
+            {
                 out.extend_from_slice(&bytes);
             }
         }
-        if let Some(mfra) =
-            crate::writer::index::random_access(self.index.mfra.as_ref(), &self.written)?
-        {
+        if let Some(mfra) = mfra {
             out.extend_from_slice(&mfra);
         }
         Ok(out)

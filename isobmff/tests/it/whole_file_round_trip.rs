@@ -1524,3 +1524,16 @@ fn a_traf_left_first_by_a_dropped_one_still_reaches_its_media() {
         }
     }
 }
+
+#[test]
+fn a_to_end_box_after_moov_is_sized_when_the_writer_places_moov_after_it() {
+    let source: &[u8] = include_bytes!(
+        "../../../fuzz/corpus/isobmff_whole_file/regress-4715-to-end-box-before-moov"
+    );
+    let run = drive(source);
+    let written = rebuild(source, &run);
+    assert!(
+        top_boxes(&written).iter().any(|top| &top.fourcc == b"moov"),
+        "the rewrite must still carry its moov"
+    );
+}

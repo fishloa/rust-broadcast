@@ -292,14 +292,15 @@ impl MovieShell {
     /// The carried top-level boxes at one position as the wire bytes a
     /// rewrite places there. A box that extended to the end of the source file
     /// (`size == 0`, §4.2) keeps that form only as the last box of
-    /// [`BoxPosition::AfterMdat`]; anywhere else it would swallow what the
+    /// [`BoxPosition::AfterMdat`] and only when `ends_file` says the writer
+    /// places nothing after it; anywhere else it would swallow what the
     /// writer places after it, so its length is written out.
-    pub fn top_level_bytes(&self, position: BoxPosition) -> Result<Vec<Vec<u8>>> {
+    pub fn top_level_bytes(&self, position: BoxPosition, ends_file: bool) -> Result<Vec<Vec<u8>>> {
         let last = self.top_level_at(position).count().saturating_sub(1);
         self.top_level_at(position)
             .enumerate()
             .map(|(index, carried)| {
-                let keeps_end = position == BoxPosition::AfterMdat && index == last;
+                let keeps_end = ends_file && position == BoxPosition::AfterMdat && index == last;
                 if carried.to_end && !keeps_end {
                     let mut sized = carried.clone();
                     sized.to_end = false;
