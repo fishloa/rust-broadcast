@@ -151,7 +151,7 @@ pub enum ConfigField {
     DashMinMpdRefresh,
     /// A `dash` field not separately named.
     Dash,
-    /// A `ts_http` value [`crate::tshttp::ConfigError`] names.
+    /// A `ts_http` value [`crate::TsHttpConfigError`] names.
     TsHttp(crate::tshttp::TsHttpConfigError),
     /// `max_inflight_segments` is zero.
     MaxInflightSegments,

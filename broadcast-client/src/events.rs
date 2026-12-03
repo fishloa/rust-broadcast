@@ -1317,7 +1317,7 @@ pub struct Config {
     /// TS-over-HTTP config, which also carries the knobs every pull source shares: the RTSP
     /// timers, the RTMP policy and the read-ahead limit (`TsHttpConfig::read_ahead`). An
     /// inconsistent value (a zero timeout or `min_span`, an empty or zero-entry backoff, a stall
-    /// reconnect not after the notice) is refused by [`Config::validate`] and so by
+    /// reconnect not after the notice) is refused by `Config::validate` and so by
     /// `Session::open`; nothing repairs it.
     pub ts_http: crate::tshttp::TsHttpConfig,
     /// Maximum redirects per open (per request for HLS). `0` follows none: a redirect response
@@ -1694,7 +1694,7 @@ impl Config {
     ///   threshold.
     ///
     /// The bounds are taken as given: a zero or below-`min_span` value is refused by
-    /// [`Config::validate`], not raised. A bound the protocol does not have is ignored.
+    /// `Config::validate`, not raised. A bound the protocol does not have is ignored.
     #[must_use]
     pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
         let auto = matches!(self.kind, SourceKind::Auto);
