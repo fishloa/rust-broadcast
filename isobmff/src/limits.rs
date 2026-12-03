@@ -38,11 +38,16 @@ pub struct Limits {
     pub max_fragment_bytes: u64,
     /// Maximum size of one metadata item, in bytes.
     pub max_metadata_item_bytes: u64,
-    /// Maximum number of items in one `MetaBox`.
+    /// Maximum number of items in one `MetaBox`: the `iinf` entries, the
+    /// `iloc` entries, every item first named by an `iref` or an `iloc`, the
+    /// items the `ipma` tables name, and the groups and group members of the
+    /// `grpl`.
     pub max_items: u32,
-    /// Maximum number of item properties in one `ipco`.
+    /// Maximum number of item properties in one `ipco`, and of property
+    /// associations across the `ipma` tables.
     pub max_properties: u32,
-    /// Maximum number of item references.
+    /// Maximum number of item references: the reference boxes of an `iref` and
+    /// every item they point at.
     pub max_references: u32,
     /// Maximum number of `trun` samples the reader holds decoded across the
     /// `moof`s waiting for their `mdat`.
@@ -53,9 +58,11 @@ pub struct Limits {
     /// allocated.
     pub max_fragment_samples: u64,
     /// Maximum number of byte ranges one item's data may resolve to through
-    /// its `iloc` extents and the items it is constructed from. The summed
-    /// length of those ranges is bounded by
-    /// [`Limits::max_metadata_item_bytes`].
+    /// its `iloc` extents and the items it is constructed from, and the most
+    /// ranges every item of the file may hold together (an item built from
+    /// another repeats that item's ranges, so the per-item bound alone lets a
+    /// chain of them grow without limit). The summed length of one item's
+    /// ranges is bounded by [`Limits::max_metadata_item_bytes`].
     pub max_item_ranges: u64,
     /// Aggregate allowance of `trun` samples, per `moof` and per run of
     /// `moof`s waiting for their `mdat`, for entries that carry no per-sample

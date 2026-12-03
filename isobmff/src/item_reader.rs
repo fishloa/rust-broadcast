@@ -30,7 +30,7 @@
 //! 6.6.2.4-6.6.2.5 and 11.3.4; `private/specs/aom_av1_avif_image_file_format.html`
 //! (AVIF v1.2.0).
 
-use alloc::collections::{BTreeMap, VecDeque};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
 use broadcast_core::wire::Reader as WireReader;
@@ -47,8 +47,8 @@ use crate::image_brands::{BrandFinding, ImageBrands, ImageFinding};
 use crate::integrity::IntegrityItem;
 use crate::item::{
     EntityGroupType, GroupId, GroupsListBox, ItemDataBox, ItemId, ItemInfoBox, ItemInfoEntry,
-    ItemLocationBox, ItemPropertiesBox, ItemReferenceBox, ItemType, PrimaryItemBox, PropertyIndex,
-    ReferenceType,
+    ItemLocationBox, ItemLocationEntry, ItemPropertiesBox, ItemReferenceBox, ItemType,
+    PrimaryItemBox, PropertyAssociation, PropertyIndex, ReferenceType,
 };
 use crate::limits::Limits;
 use crate::metadata::Hdlr;
@@ -701,6 +701,7 @@ pub struct StillImage {
     meta: MetaRecord,
     top_level: Vec<TopLevelBox>,
     items: Vec<Item>,
+    index: BTreeMap<ItemId, usize>,
     primary: Option<ItemId>,
     groups: GroupsListBox,
     handler_type: Option<[u8; BOX_TYPE_SIZE]>,
@@ -757,7 +758,7 @@ impl StillImage {
     /// One item by identifier.
     #[must_use]
     pub fn item(&self, id: ItemId) -> Option<&Item> {
-        self.items.iter().find(|item| item.id == id)
+        self.index.get(&id).and_then(|at| self.items.get(*at))
     }
 
     /// The primary item, when the file names one.
@@ -950,6 +951,12 @@ impl StillImage {
     #[must_use]
     pub fn structure_findings(&self) -> Vec<ImageFinding> {
         let mut findings = self.degraded.clone();
+        let group_ids: BTreeSet<u32> = self
+            .groups
+            .groups()
+            .iter()
+            .map(|group| group.group_id().get())
+            .collect();
         for group in self.groups.groups() {
             let group_id = group.group_id();
             if group.grouping_type() == EntityGroupType::Ster
@@ -977,13 +984,7 @@ impl StillImage {
                 });
             }
             for entity in group.entity_ids() {
-                if self.item(ItemId::new(*entity)).is_none()
-                    && self
-                        .groups
-                        .groups()
-                        .iter()
-                        .all(|other| other.group_id().get() != *entity)
-                {
+                if self.item(ItemId::new(*entity)).is_none() && !group_ids.contains(entity) {
                     findings.push(ImageFinding::GroupNamesMissingEntity {
                         group: group_id,
                         entity: *entity,
@@ -1246,55 +1247,105 @@ impl StillImage {
             iref.references().len(),
             limits.max_references,
         )?;
+        let reference_targets = iref.references().iter().fold(0usize, |acc, reference| {
+            acc.saturating_add(reference.to().len())
+        });
+        check_count(
+            "item reference target count",
+            reference_targets,
+            limits.max_references,
+        )?;
+        check_count("group count", groups.groups().len(), limits.max_items)?;
+        let group_entities = groups.groups().iter().fold(0usize, |acc, group| {
+            acc.saturating_add(group.entity_ids().len())
+        });
+        check_count("group entity count", group_entities, limits.max_items)?;
         if let Some(properties) = &iprp {
             check_count(
                 "item property count",
                 properties.container().properties().len(),
                 limits.max_properties,
             )?;
+            let (entries, associations) = properties.associations().iter().fold(
+                (0usize, 0usize),
+                |(entries, associations), table| {
+                    let table_associations = table.entries().iter().fold(0usize, |acc, entry| {
+                        acc.saturating_add(entry.associations().len())
+                    });
+                    (
+                        entries.saturating_add(table.entries().len()),
+                        associations.saturating_add(table_associations),
+                    )
+                },
+            );
+            check_count("property association item count", entries, limits.max_items)?;
+            check_count(
+                "property association count",
+                associations,
+                limits.max_properties,
+            )?;
         }
+        let iloc_index = first_index(iloc.items().iter().map(ItemLocationEntry::item_id));
+        let associations = iprp.as_ref().map(association_index).unwrap_or_default();
         let mut items: Vec<Item> = Vec::new();
+        let mut index: BTreeMap<ItemId, usize> = BTreeMap::new();
         for entry in iinf.entries() {
-            items.push(item_from_entry(entry, &iloc, iprp.as_ref()));
+            index.entry(entry.item_id()).or_insert(items.len());
+            items.push(item_from_entry(
+                entry,
+                &iloc,
+                &iloc_index,
+                iprp.as_ref(),
+                &associations,
+            ));
         }
+        let mut admit = |id: ItemId, items: &mut Vec<Item>| -> Result<usize> {
+            if let Some(at) = index.get(&id) {
+                return Ok(*at);
+            }
+            let at = items.len();
+            check_count("item count", at.saturating_add(1), limits.max_items)?;
+            index.insert(id, at);
+            items.push(unlisted_item(id, &iloc, &iloc_index));
+            Ok(at)
+        };
         for location in iloc.items() {
-            ensure_item(&mut items, location.item_id(), &iloc);
+            admit(location.item_id(), &mut items)?;
         }
+        let mut edges: Vec<(usize, ReferenceType, usize)> = Vec::new();
         for reference in iref.references() {
-            ensure_item(&mut items, reference.from(), &iloc);
+            let from = admit(reference.from(), &mut items)?;
             for to in reference.to() {
-                ensure_item(&mut items, *to, &iloc);
+                let to = admit(*to, &mut items)?;
+                edges.push((from, reference.reference_type(), to));
             }
         }
-        for reference in iref.references() {
-            for to in reference.to() {
-                if let Some(from_item) = items.iter_mut().find(|item| item.id == reference.from()) {
-                    from_item.references_out.push(ItemReferenceOut {
-                        reference_type: reference.reference_type(),
-                        to: *to,
-                    });
-                }
-                if let Some(to_item) = items.iter_mut().find(|item| item.id == *to) {
-                    to_item.references_in.push(ItemReferenceIn {
-                        reference_type: reference.reference_type(),
-                        from: reference.from(),
-                    });
-                }
-            }
+        for (from, reference_type, to) in edges {
+            let to_id = items[to].id;
+            let from_id = items[from].id;
+            items[from].references_out.push(ItemReferenceOut {
+                reference_type,
+                to: to_id,
+            });
+            items[to].references_in.push(ItemReferenceIn {
+                reference_type,
+                from: from_id,
+            });
         }
         let (idat_offset, idat_len) = idat.unwrap_or((0, 0));
         let mut resolved: Vec<Vec<ByteRange>> = Vec::with_capacity(items.len());
         let mut degraded = degraded;
         let mut resolver = DataResolver {
             iloc: &iloc,
-            iref: &iref,
+            iloc_index: &iloc_index,
+            iloc_references: iloc_reference_index(&iref),
             idat_offset,
             idat_len,
             total_len,
             max_bytes: limits.max_metadata_item_bytes,
             max_ranges: limits.max_item_ranges,
+            held_ranges: 0,
             done: BTreeMap::new(),
-            stack: Vec::new(),
         };
         for item in &items {
             match resolver.resolve(item.id) {
@@ -1302,8 +1353,10 @@ impl StillImage {
                 // An extent outside the file, or a data reference this reader
                 // cannot follow, costs that item's data and nothing else.
                 Err(_) => {
-                    if let Some(extent) =
-                        iloc.item(item.id).and_then(|entry| entry.extents().first())
+                    if let Some(extent) = iloc_index
+                        .get(&item.id)
+                        .and_then(|at| iloc.items().get(*at))
+                        .and_then(|entry| entry.extents().first())
                     {
                         degraded.push(ImageFinding::ItemDataDropped {
                             item: item.id,
@@ -1321,12 +1374,13 @@ impl StillImage {
                 item.derived = Some(DerivedImage::parse(ItemType::Iden, &[], 0)?);
             }
         }
-        detect_derived_cycle(&items)?;
+        detect_derived_cycle(&items, &index)?;
         Ok(Self {
             brands,
             meta,
             top_level,
             items,
+            index,
             primary: pitm.map(|box_value| box_value.item_id()),
             groups,
             handler_type,
@@ -1347,14 +1401,40 @@ fn check_count(what: &'static str, count: usize, limit: u32) -> Result<()> {
     Ok(())
 }
 
+fn first_index(ids: impl Iterator<Item = ItemId>) -> BTreeMap<ItemId, usize> {
+    let mut index = BTreeMap::new();
+    for (at, id) in ids.enumerate() {
+        index.entry(id).or_insert(at);
+    }
+    index
+}
+
+fn association_index(iprp: &ItemPropertiesBox) -> BTreeMap<ItemId, Vec<PropertyAssociation>> {
+    let mut index: BTreeMap<ItemId, Vec<PropertyAssociation>> = BTreeMap::new();
+    for table in iprp.associations() {
+        let mut seen = BTreeSet::new();
+        for entry in table.entries() {
+            if seen.insert(entry.item_id()) {
+                index
+                    .entry(entry.item_id())
+                    .or_default()
+                    .extend_from_slice(entry.associations());
+            }
+        }
+    }
+    index
+}
+
 fn item_from_entry(
     entry: &ItemInfoEntry,
     iloc: &ItemLocationBox,
+    iloc_index: &BTreeMap<ItemId, usize>,
     iprp: Option<&ItemPropertiesBox>,
+    associations: &BTreeMap<ItemId, Vec<PropertyAssociation>>,
 ) -> Item {
     let mut properties = Vec::new();
-    if let Some(iprp) = iprp {
-        for association in iprp.associations_for(entry.item_id()) {
+    if let (Some(iprp), Some(found)) = (iprp, associations.get(&entry.item_id())) {
+        for association in found {
             if let Some(property) = iprp.container().property(association.property_index()) {
                 properties.push(AssociatedProperty {
                     index: association.property_index(),
@@ -1376,18 +1456,26 @@ fn item_from_entry(
         references_out: Vec::new(),
         references_in: Vec::new(),
         data: Vec::new(),
-        location: iloc.item(entry.item_id()).cloned(),
+        location: located(iloc, iloc_index, entry.item_id()),
         derived: None,
         region: None,
         integrity: None,
     }
 }
 
-fn ensure_item(items: &mut Vec<Item>, id: ItemId, iloc: &ItemLocationBox) {
-    if items.iter().any(|item| item.id == id) {
-        return;
-    }
-    items.push(Item {
+fn located(
+    iloc: &ItemLocationBox,
+    iloc_index: &BTreeMap<ItemId, usize>,
+    id: ItemId,
+) -> Option<crate::item::ItemLocationEntry> {
+    iloc_index
+        .get(&id)
+        .and_then(|at| iloc.items().get(*at))
+        .cloned()
+}
+
+fn unlisted_item(id: ItemId, iloc: &ItemLocationBox, iloc_index: &BTreeMap<ItemId, usize>) -> Item {
+    Item {
         entry: ItemInfoEntry::new(id, ItemType::Other([0; BOX_TYPE_SIZE]), &[]),
         id,
         item_type: ItemType::Other([0; BOX_TYPE_SIZE]),
@@ -1399,50 +1487,126 @@ fn ensure_item(items: &mut Vec<Item>, id: ItemId, iloc: &ItemLocationBox) {
         references_out: Vec::new(),
         references_in: Vec::new(),
         data: Vec::new(),
-        location: iloc.item(id).cloned(),
+        location: located(iloc, iloc_index, id),
         derived: None,
         region: None,
         integrity: None,
-    });
+    }
 }
 
-fn iloc_target(iref: &ItemReferenceBox, item: ItemId, index: u32) -> Option<ItemId> {
+fn iloc_reference_index(iref: &ItemReferenceBox) -> BTreeMap<ItemId, &[ItemId]> {
+    let mut index = BTreeMap::new();
     for reference in iref.references() {
-        if reference.from() == item && reference.reference_type() == ReferenceType::Iloc {
-            let zero_based = usize::try_from(index).ok()?.checked_sub(1)?;
-            return reference.to().get(zero_based).copied();
+        if reference.reference_type() == ReferenceType::Iloc {
+            index.entry(reference.from()).or_insert(reference.to());
         }
     }
-    None
+    index
+}
+
+/// One item mid-resolution: its next extent to look at.
+struct Frame {
+    id: ItemId,
+    extent: usize,
 }
 
 /// Resolves each item's data ranges once (ISO/IEC 14496-12:2026 §8.11.3),
-/// keeping every item within the caller's byte and range-count bounds.
+/// keeping every item within the caller's byte and range-count bounds. An
+/// item built from another item's data waits on an explicit stack, so a chain
+/// of any length costs no call depth.
 struct DataResolver<'a> {
     iloc: &'a ItemLocationBox,
-    iref: &'a ItemReferenceBox,
+    iloc_index: &'a BTreeMap<ItemId, usize>,
+    iloc_references: BTreeMap<ItemId, &'a [ItemId]>,
     idat_offset: u64,
     idat_len: usize,
     total_len: Option<u64>,
     max_bytes: u64,
     max_ranges: u64,
+    held_ranges: u64,
     done: BTreeMap<ItemId, Result<Vec<ByteRange>>>,
-    stack: Vec<ItemId>,
 }
 
 impl DataResolver<'_> {
-    fn resolve(&mut self, id: ItemId) -> Result<Vec<ByteRange>> {
-        if let Some(done) = self.done.get(&id) {
-            return done.clone();
+    fn location(&self, id: ItemId) -> Option<&crate::item::ItemLocationEntry> {
+        self.iloc_index
+            .get(&id)
+            .and_then(|at| self.iloc.items().get(*at))
+    }
+
+    fn target(&self, id: ItemId, index: u32) -> Option<ItemId> {
+        let zero_based = usize::try_from(index).ok()?.checked_sub(1)?;
+        self.iloc_references.get(&id)?.get(zero_based).copied()
+    }
+
+    fn resolve(&mut self, root: ItemId) -> Result<Vec<ByteRange>> {
+        let mut stack = alloc::vec![Frame {
+            id: root,
+            extent: 0
+        }];
+        let mut waiting: BTreeSet<ItemId> = BTreeSet::new();
+        waiting.insert(root);
+        while let Some(frame) = stack.last_mut() {
+            let id = frame.id;
+            if self.done.contains_key(&id) {
+                waiting.remove(&id);
+                stack.pop();
+                continue;
+            }
+            let pending = self.next_pending(frame);
+            if let Some(target) = pending {
+                if waiting.contains(&target) {
+                    self.done
+                        .insert(id, Err(Error::ReferenceCycle { item: target.get() }));
+                    waiting.remove(&id);
+                    stack.pop();
+                } else {
+                    waiting.insert(target);
+                    stack.push(Frame {
+                        id: target,
+                        extent: 0,
+                    });
+                }
+                continue;
+            }
+            let resolved = self.resolve_once(id).and_then(|ranges| self.retain(ranges));
+            self.done.insert(id, resolved);
+            waiting.remove(&id);
+            stack.pop();
         }
-        if self.stack.contains(&id) {
-            return Err(Error::ReferenceCycle { item: id.get() });
+        self.done.get(&root).cloned().unwrap_or(Ok(Vec::new()))
+    }
+
+    fn retain(&mut self, ranges: Vec<ByteRange>) -> Result<Vec<ByteRange>> {
+        let held = self
+            .held_ranges
+            .saturating_add(u64::try_from(ranges.len()).unwrap_or(u64::MAX));
+        if held > self.max_ranges {
+            return Err(Error::limit_exceeded(
+                "item data ranges held across items",
+                self.max_ranges,
+                held,
+            ));
         }
-        self.stack.push(id);
-        let resolved = self.resolve_once(id);
-        self.stack.pop();
-        self.done.insert(id, resolved.clone());
-        resolved
+        self.held_ranges = held;
+        Ok(ranges)
+    }
+
+    fn next_pending(&self, frame: &mut Frame) -> Option<ItemId> {
+        let location = self.location(frame.id)?;
+        if location.construction_method() != crate::item::ConstructionMethod::Item {
+            return None;
+        }
+        while let Some(extent) = location.extents().get(frame.extent) {
+            frame.extent += 1;
+            let index = extent.item_reference_index().unwrap_or(1);
+            if let Some(target) = self.target(frame.id, index)
+                && !self.done.contains_key(&target)
+            {
+                return Some(target);
+            }
+        }
+        None
     }
 
     fn admit(&self, out: &mut Vec<ByteRange>, held: &mut u64, ranges: &[ByteRange]) -> Result<()> {
@@ -1469,12 +1633,13 @@ impl DataResolver<'_> {
         Ok(())
     }
 
-    fn resolve_once(&mut self, id: ItemId) -> Result<Vec<ByteRange>> {
-        let Some(location) = self.iloc.item(id) else {
+    fn resolve_once(&self, id: ItemId) -> Result<Vec<ByteRange>> {
+        let Some(location) = self.location(id) else {
             return Ok(Vec::new());
         };
         let mut out = Vec::new();
         let mut held = 0u64;
+        let mut prefixes: BTreeMap<ItemId, Vec<u64>> = BTreeMap::new();
         for extent in location.extents() {
             let range = match location.construction_method() {
                 crate::item::ConstructionMethod::File => {
@@ -1511,19 +1676,25 @@ impl DataResolver<'_> {
                 }
                 crate::item::ConstructionMethod::Item => {
                     let index = extent.item_reference_index().unwrap_or(1);
-                    let target = iloc_target(self.iref, id, index)
+                    let target = self
+                        .target(id, index)
                         .ok_or(Error::InvalidInput("iloc item reference is missing"))?;
-                    let target_ranges = self.resolve(target)?;
-                    let target_len = target_ranges
-                        .iter()
-                        .fold(0u64, |acc, r| acc.saturating_add(r.len()));
+                    let target_ranges = match self.done.get(&target) {
+                        Some(Ok(ranges)) => ranges,
+                        Some(Err(error)) => return Err(error.clone()),
+                        None => return Err(Error::ReferenceCycle { item: target.get() }),
+                    };
+                    let prefix = prefixes
+                        .entry(target)
+                        .or_insert_with(|| prefix_lengths(target_ranges));
+                    let target_len = prefix.last().copied().unwrap_or(0);
                     let offset = location.base_offset().saturating_add(extent.offset());
                     let length = if extent.length() == 0 {
                         target_len.saturating_sub(offset)
                     } else {
                         extent.length()
                     };
-                    let sliced = slice_ranges(&target_ranges, offset, length)
+                    let sliced = slice_ranges(target_ranges, prefix, offset, length)
                         .ok_or(Error::InvalidInput("iloc extent is past its source item"))?;
                     self.admit(&mut out, &mut held, &sliced)?;
                     continue;
@@ -1545,10 +1716,26 @@ impl DataResolver<'_> {
     }
 }
 
-fn slice_ranges(ranges: &[ByteRange], offset: u64, length: u64) -> Option<Vec<ByteRange>> {
-    let total = ranges
+/// The running total of `ranges`' lengths: entry `n` is the length of the
+/// first `n + 1` ranges.
+fn prefix_lengths(ranges: &[ByteRange]) -> Vec<u64> {
+    let mut total = 0u64;
+    ranges
         .iter()
-        .fold(0u64, |acc, r| acc.saturating_add(r.len()));
+        .map(|range| {
+            total = total.saturating_add(range.len());
+            total
+        })
+        .collect()
+}
+
+fn slice_ranges(
+    ranges: &[ByteRange],
+    prefix: &[u64],
+    offset: u64,
+    length: u64,
+) -> Option<Vec<ByteRange>> {
+    let total = prefix.last().copied().unwrap_or(0);
     if offset > total {
         return None;
     }
@@ -1557,26 +1744,28 @@ fn slice_ranges(ranges: &[ByteRange], offset: u64, length: u64) -> Option<Vec<By
         return None;
     }
     let mut out = Vec::new();
-    let mut skip = offset;
+    let mut at = prefix.partition_point(|reached| *reached <= offset);
+    let mut skip = offset
+        - at.checked_sub(1)
+            .and_then(|before| prefix.get(before))
+            .copied()
+            .unwrap_or(0);
     let mut left = wanted;
-    for range in ranges {
-        if left == 0 {
+    while left > 0 {
+        let Some(range) = ranges.get(at) else {
             break;
-        }
-        if skip >= range.len() {
-            skip -= range.len();
-            continue;
-        }
+        };
         let take = core::cmp::min(range.len() - skip, left);
         out.push(ByteRange::new(range.offset().saturating_add(skip), take));
         left -= take;
         skip = 0;
+        at += 1;
     }
     Some(out)
 }
 
-fn detect_derived_cycle(items: &[Item]) -> Result<()> {
-    let index_of = |id: ItemId| items.iter().position(|item| item.id == id);
+fn detect_derived_cycle(items: &[Item], index: &BTreeMap<ItemId, usize>) -> Result<()> {
+    let index_of = |id: ItemId| index.get(&id).copied();
     let mut indegree = alloc::vec![0usize; items.len()];
     let mut edges: Vec<Vec<usize>> = alloc::vec![Vec::new(); items.len()];
     for (from, item) in items.iter().enumerate() {
