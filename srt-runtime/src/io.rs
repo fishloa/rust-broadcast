@@ -1222,7 +1222,14 @@ impl Driver {
         .with_damage_policy(p.damage_policy.clone())
         .with_max_bw(MaxBwConfig::default())
         .with_km_refresh_thresholds(p.crypto_thresholds);
-        let link = Link::new(link_epoch, &setup, &params);
+        let mut link = Link::new(link_epoch, &setup, &params);
+        let concluded_at = Instant::now();
+        link.start_idle_clock(LinkInstant::from_micros(
+            link_epoch.as_micros().saturating_add(
+                u64::try_from(concluded_at.saturating_duration_since(epoch).as_micros())
+                    .unwrap_or(u64::MAX),
+            ),
+        ));
         Driver {
             udp: p.udp,
             peer_addr: p.peer_addr,
@@ -1232,7 +1239,7 @@ impl Driver {
             _route_cleanup: p.route_cleanup,
             _forwarder_guard: p.forwarder_guard,
             link,
-            last_rx_at: epoch,
+            last_rx_at: concluded_at,
             epoch,
             deliver,
             stopped: false,
@@ -4664,6 +4671,70 @@ mod adapter_tests {
             "the caller role delivered {:?} after it was sent, under a latency of {LATENCY:?}",
             sent_at.elapsed()
         );
+    }
+
+    const SLOW_HANDSHAKE: Duration = Duration::from_millis(500);
+    const SHORT_IDLE: Duration = Duration::from_millis(300);
+
+    fn short_idle_config() -> SrtSocketConfig {
+        SrtSocketConfig::new(
+            HandshakeConfig::default(),
+            crate::test_support::io_config()
+                .with_timeouts(crate::test_support::SRT_TIMEOUTS.with_read_idle(SHORT_IDLE)),
+            UdpOptions::new(),
+        )
+    }
+
+    /// A connection made after a handshake longer than the idle bound is still up when it is made:
+    /// the silence clock starts at the conclusion, not at the handshake's start.
+    async fn assert_alive_after_slow_handshake(socket: &mut SrtSocket, role: &str) {
+        let concluded = Instant::now();
+        let ended = tokio::time::timeout(SHORT_IDLE / 2, socket.recv()).await;
+        assert!(
+            ended.is_err(),
+            "the {role} ended {:?} after its handshake concluded: {ended:?}",
+            concluded.elapsed()
+        );
+    }
+
+    /// A handshake longer than `read_idle` must not end the connection the moment it is made.
+    #[tokio::test(start_paused = true)]
+    async fn a_handshake_longer_than_read_idle_does_not_end_the_connection() {
+        let reserved = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve a port");
+        let listener_addr = reserved.local_addr().expect("local addr");
+        let connect =
+            tokio::spawn(async move { SrtSocket::connect(listener_addr, short_idle_config()).await });
+        tokio::time::sleep(SLOW_HANDSHAKE).await;
+        drop(reserved);
+        let mut listener = SrtListener::bind(listener_addr, short_idle_config())
+            .await
+            .expect("bind");
+        let mut accepted = listener.accept().await.expect("accept");
+        let mut caller = connect.await.expect("join connect").expect("connect");
+        assert_alive_after_slow_handshake(&mut caller, "caller").await;
+        assert_alive_after_slow_handshake(&mut accepted, "listener role").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_rendezvous_longer_than_read_idle_does_not_end_the_connection() {
+        let first = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve a port");
+        let second = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve a port");
+        let (first_addr, second_addr) = (
+            first.local_addr().expect("addr"),
+            second.local_addr().expect("addr"),
+        );
+        drop(first);
+        let early = tokio::spawn(async move {
+            SrtSocket::rendezvous(first_addr, second_addr, short_idle_config()).await
+        });
+        tokio::time::sleep(SLOW_HANDSHAKE).await;
+        drop(second);
+        let mut late = SrtSocket::rendezvous(second_addr, first_addr, short_idle_config())
+            .await
+            .expect("rendezvous");
+        let mut early = early.await.expect("join").expect("rendezvous");
+        assert_alive_after_slow_handshake(&mut early, "early rendezvous side").await;
+        assert_alive_after_slow_handshake(&mut late, "late rendezvous side").await;
     }
 
     // -----------------------------------------------------------------------

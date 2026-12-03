@@ -327,6 +327,15 @@ impl LinkSetup {
         self
     }
 
+    /// The time base of a connection whose clock started before the peer's handshake arrived,
+    /// from `T_NOW`, the clock's reading at that arrival, and the peer's handshake timestamp.
+    #[must_use]
+    pub fn with_arrival(mut self, t_now: Duration, peer_timestamp_us: u32) -> Self {
+        let t_now_us = i64::try_from(t_now.as_micros()).unwrap_or(i64::MAX);
+        self.time_base_us = t_now_us.saturating_sub(i64::from(peer_timestamp_us));
+        self
+    }
+
     /// The peer's SRT Socket ID.
     #[must_use]
     pub fn peer_socket_id(&self) -> u32 {
@@ -729,7 +738,14 @@ pub struct Link {
 }
 
 impl Link {
-    /// An established link to the peer `setup` settled with, at `now`.
+    /// Starts the silence clocks (peer idle and keep-alive) at `now`, the instant the connection
+    /// was concluded, when the link's own clock began earlier, at the handshake's start.
+    pub fn start_idle_clock(&mut self, now: Instant) {
+        self.last_rx_us = now.as_micros();
+        self.last_tx_us = now.as_micros();
+    }
+
+    /// An established link to the peer `setup` settled with, whose clock reads `now` at its start.
     #[must_use]
     pub fn new(now: Instant, setup: &LinkSetup, params: &CallerParams) -> Self {
         let now_us = now.as_micros();
@@ -1988,8 +2004,14 @@ impl CallerLink {
                         batch.end(LinkEnd::HandshakeTimedOut);
                         break;
                     };
-                    let setup = LinkSetup::new(params, hp.initial_seq_number, hp.timestamp.value());
-                    self.link = Some(Link::new(now, &setup, &self.params));
+                    let started = Instant::from_micros(self.started_us);
+                    let setup = LinkSetup::new(params, hp.initial_seq_number, 0).with_arrival(
+                        Duration::from_micros(now_us.saturating_sub(self.started_us)),
+                        hp.timestamp.value(),
+                    );
+                    let mut link = Link::new(started, &setup, &self.params);
+                    link.start_idle_clock(now);
+                    self.link = Some(link);
                     return batch.finish(&mut false);
                 }
                 HandshakeOutput::Rejected(reason) => {
