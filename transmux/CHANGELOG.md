@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MkvMuxStage` refuses a sample whose time does not fit the Matroska 64-bit timestamp (a timescale of 1 and about 9.2e15 ticks, a thousand times that in milliseconds) with the new `Error::SampleTimeOutOfRange { track }`; it wrote the wrapped value (R13-7, #4729).
 - `StreamingPsDemux` states a video sample duration that does not fit 32 bits (a decode-time gap of 2^32 ticks or more, 13.25 hours at 90 kHz) as the largest value the field holds and reports it as `DamageKind::LimitReached`, as the TS demuxer does; it wrapped into a short duration with no report (R13-6, #4729).
 - `TsMuxStage` keeps each track on the PID and `stream_id` it was first given for the track's whole life, and never hands a removed track's PID to another stream. It numbered them by position, so removing a track moved every later track onto the removed track's PID and `stream_id`, continuing that PID's continuity counter and leaving receivers to feed its data to the wrong decoder (R13-1, #4729).
 - `TsMuxStage` writes the changed PAT/PMT where a track announcement, update or removal falls in the output, ahead of the first packet of an announced track, whatever the repetition interval. It waited for the next repetition, and with `None` never wrote it (R13-2, #4729).
