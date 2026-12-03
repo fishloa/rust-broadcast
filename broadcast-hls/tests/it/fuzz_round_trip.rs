@@ -1,0 +1,131 @@
+//! Inputs the `hls_playlist` fuzz target found where
+//! `parse(render(parse(x))) != parse(x)`, each fed back verbatim.
+
+use broadcast_hls::{CustomTagName, MediaPlaylist, ParseOptions};
+
+pub fn assert_round_trips(text: &str) {
+    let name = CustomTagName::new("EXT-X-RUSTBROADCAST-TIMING").expect("tag name");
+    let options = ParseOptions::default().with_segment_scoped_tag(name);
+    let limits = crate::support::limits();
+    let first = MediaPlaylist::parse_with_options(text, &limits, &options).expect("parse");
+    let Ok(rendered) = first.to_m3u8() else {
+        return;
+    };
+    let second = MediaPlaylist::parse_with_options(&rendered, &limits, &options).expect("re-parse");
+    assert_eq!(
+        second.to_m3u8().expect("re-render"),
+        rendered,
+        "render(parse(render(x))) must equal render(x)"
+    );
+    let mut again = first.clone();
+    let mut back = second;
+    again.version = again.computed_version().unwrap_or(0);
+    back.version = back.computed_version().unwrap_or(0);
+    for diagnostic in again.diagnostics.iter_mut().chain(&mut back.diagnostics) {
+        diagnostic.line_no = 0;
+    }
+    assert_eq!(back, again, "{rendered:?}");
+}
+
+#[test]
+fn dangling_extinf_lines_keep_their_place_among_segment_scoped_tags() {
+    assert_round_trips(
+        "#EXTM3U\n#\n#EXT-X-TARGETDURATION:3\n#\n#EXTINF:9\n#EXTINF:9.90\n#EXT-X-RUSTBROADCAST-TIMING",
+    );
+}
+
+#[test]
+fn a_map_before_any_segment_or_part_is_dropped_by_both_parses() {
+    assert_round_trips("#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-MAP:URI=,0\n#EXT-X-KEY:\n");
+}
+
+#[test]
+fn part_inf_attributes_survive_without_a_part_target() {
+    assert_round_trips("#EXTM3U\n#EXT-X-TARGETDURATION:0\n#EXT-X-PART-INF:T=");
+}
+
+#[test]
+fn a_part_target_without_hold_back_parses_to_the_value_a_render_states() {
+    assert_round_trips("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PART-INF:PART-TARGET=05\n#a");
+}
+
+#[test]
+fn unmodelled_attributes_keep_file_order_across_repeated_tags() {
+    assert_round_trips(
+        "#EXTM3U\n#5\n#EXT-X-TARGETDURATION:3\n\n#EXT-X-SERVER-CONTROL:CANE=-I8\n#EXT-X-SERVER-CONTROL:C=\"2\"",
+    );
+}
+
+#[test]
+fn a_repeated_server_control_states_each_unmodelled_attribute_once() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EX\n#EXT-X-SERVER-CONTROL:CN=Y,P)RT-HOLD-BACK=\n#EXT-X-SERVER-CONTROL:AD=Y,P)RT-HOLD-BACK=4ce",
+    );
+}
+
+#[test]
+fn a_repeated_preload_hint_states_each_unmodelled_attribute_once() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#El\"\n#EXT-X-PRELOAD-HINT:\u{1}\0\0\0\0\0\0\u{6}TYPE=E,URI=\"m27p4\"\n#EXT-X-PRELOAD-HINT:\u{1}\0\0\0\0\0\0\u{6}TYPE=PART,URI=\"\0\0\0\08\",LA1\n",
+    );
+}
+
+#[test]
+fn a_repeated_part_inf_states_each_unmodelled_attribute_once() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PART-INF:PART-TARGET=1,X=1\n#EXT-X-PART-INF:Y=2,X=3\n",
+    );
+}
+
+#[test]
+fn diagnostics_are_reported_in_wire_order() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#ET\n#EXTINF:2,\n#EXTINF:2,\n#EXT-X-PROGRAM-DATE-TIME:2240\np4",
+    );
+}
+
+#[test]
+fn two_dangling_lines_at_the_end_keep_their_wire_order() {
+    assert_round_trips("#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-BYTERANGE:1\n#EXTINF:2,");
+}
+
+#[test]
+fn dangling_lines_on_one_position_keep_the_order_they_had() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:2\n#EXT-X-BYTERANGE:5\n\n#EXT-X-BYTERANGE:6\n#S",
+    );
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#2,\n#EXT-X-BYTERANGE:821\n#EXTINF:2\n#EXTINF:2,",
+    );
+}
+
+#[test]
+fn a_dangling_extinf_after_a_part_stays_after_the_part() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PART:DURATION=00,URI=E4\n#EXT-X-RUSTBROADCAST-TIMING:\n#EXTINF:2",
+    );
+    assert_round_trips(
+        "#EXTM3U\n#EXS\n#EXT-X-TARGETDURATION:4\n#EXT-X-PART:DURATION=2,EN=YES,URI=\"70Z\"\n#EXT-X-RUSTBROADCAST-TIMING:Z\n#EXTINF:2\n",
+    );
+}
+
+#[test]
+fn an_absent_part_hold_back_parses_as_absent_and_a_low_one_is_raised() {
+    let limits = crate::support::limits();
+    let absent = MediaPlaylist::parse(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES\n#EXT-X-PART-INF:PART-TARGET=0.5\n",
+        &limits,
+    )
+    .expect("parse");
+    assert_eq!(
+        absent.low_latency.expect("low latency").part_hold_back,
+        None
+    );
+    let low = MediaPlaylist::parse(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-SERVER-CONTROL:PART-HOLD-BACK=1\n#EXT-X-PART-INF:PART-TARGET=2\n",
+        &limits,
+    )
+    .expect("parse");
+    let held = low.low_latency.expect("low latency").part_hold_back;
+    assert_eq!(held.map(|h| h.get()), Some(6.0));
+}

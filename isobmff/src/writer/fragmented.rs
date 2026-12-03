@@ -181,14 +181,15 @@ impl FragmentedWriter {
     /// index layout asks for one.
     pub fn trailer(&self) -> Result<Vec<u8>> {
         let mut out = Vec::new();
+        let mfra = crate::writer::index::random_access(self.index.mfra.as_ref(), &self.written)?;
         if let Some(shell) = &self.shell {
-            for bytes in shell.top_level_bytes(crate::plan::BoxPosition::AfterMdat)? {
+            for bytes in
+                shell.top_level_bytes(crate::plan::BoxPosition::AfterMdat, mfra.is_none())?
+            {
                 out.extend_from_slice(&bytes);
             }
         }
-        if let Some(mfra) =
-            crate::writer::index::random_access(self.index.mfra.as_ref(), &self.written)?
-        {
+        if let Some(mfra) = mfra {
             out.extend_from_slice(&mfra);
         }
         Ok(out)
@@ -401,12 +402,18 @@ impl FragmentedWriter {
         styp: Option<&SegmentBrands>,
         events: &[EmsgBox<'_>],
     ) -> Result<Option<Fragment>> {
-        let active: Vec<usize> = (0..self.tracks.len())
-            .filter(|&i| self.tracks[i].active)
-            .collect();
-        if active.is_empty() {
+        if !self.tracks.iter().any(|track| track.active) {
             return Ok(None);
         }
+        let active: Vec<usize> = (0..self.tracks.len())
+            .filter(|&i| {
+                self.tracks[i].active
+                    || self
+                        .layout
+                        .as_ref()
+                        .is_some_and(|layout| layout.track(self.tracks[i].setup.track_id).is_some())
+            })
+            .collect();
         let mut sample_sets: Vec<Vec<SampleData<'_>>> = Vec::with_capacity(active.len());
         let mut anchors: Vec<(TrackId, u64, TrexDefaults)> = Vec::with_capacity(active.len());
         for &i in &active {
@@ -438,7 +445,11 @@ impl FragmentedWriter {
                 },
             )
             .collect();
-        let pending = self.layout.take();
+        let declared: Vec<TrackId> = self.tracks.iter().map(|t| t.setup.track_id).collect();
+        let pending = self
+            .layout
+            .take()
+            .map(|layout| layout.without_undeclared(&declared));
         let compact = self.compact;
         let layout = match pending {
             Some(layout) => Some(layout),
@@ -692,19 +703,29 @@ pub fn fragmented_segment(
     let written = moof.serialize_into(&mut moof_bytes)?;
     moof_bytes.truncate(written);
 
-    if options.layout.is_some() {
-        // A recorded layout reproduces the source's own protection boxes; the
-        // samples' aux info is not re-derived on top of them.
-        if tracks
-            .iter()
-            .any(|track| track.samples.iter().any(|sample| sample.meta.aux.is_some()))
-        {
-            return Err(Error::InvalidInput(
-                "a recorded fragment layout cannot carry new CENC aux",
-            ));
+    if let Some(layout) = options.layout {
+        // A recorded layout carries the source's own protection boxes
+        // verbatim; the samples' aux info is not re-derived on top of them,
+        // and aux with no carried `senc` to account for it is new.
+        for track in tracks {
+            let carried = layout.tracks.iter().any(|recorded| {
+                recorded.track_id == track.track_id
+                    && recorded.children.iter().any(|child| {
+                        matches!(child, TrafChild::Opaque(opaque) if opaque.box_type == crate::cenc::SENC)
+                    })
+            });
+            if !carried && track.samples.iter().any(|sample| sample.meta.aux.is_some()) {
+                return Err(Error::InvalidInput(
+                    "a recorded fragment layout cannot carry new CENC aux",
+                ));
+            }
         }
     }
-    let protections = ProtectionSets::build(tracks)?;
+    let protections = if options.layout.is_some() {
+        ProtectionSets::none()
+    } else {
+        ProtectionSets::build(tracks)?
+    };
     if media_first && !protections.is_empty() {
         return Err(Error::InvalidInput(
             "a fragment whose media precedes its moof cannot be protected",
@@ -799,11 +820,35 @@ fn layout_moof(
             ))?;
         traf_boxes.push(layout_track_fragment(ft, track_layout)?);
     }
-    Ok(MovieFragmentBox {
+    let mut moof = MovieFragmentBox {
         mfhd: MovieFragmentHeaderBox::new(sequence_number),
         traf: traf_boxes,
         order: layout.children.clone(),
-    })
+    };
+    state_anchored_data_offsets(&mut moof);
+    Ok(moof)
+}
+
+/// A `traf` whose base is the `moof` start (the first `traf` with no stated
+/// base, or one flagged default-base-is-moof) cannot reach its `mdat` without
+/// a `data_offset`. A source never lacks it there, but dropping a `traf` that
+/// preceded this one can leave it first, so the first run states one; the
+/// value is placed later.
+fn state_anchored_data_offsets(moof: &mut MovieFragmentBox) {
+    let mut first_traf = true;
+    for child in moof.child_order_for_rewrite() {
+        let MoofChild::Traf(index) = child else {
+            continue;
+        };
+        if let Some(traf) = moof.traf.get_mut(index) {
+            let anchored = traf.tfhd.base_data_offset.is_none()
+                && (traf.tfhd.flags & TFHD_DEFAULT_BASE_IS_MOOF != 0 || first_traf);
+            if anchored && let Some(run) = traf.trun.first_mut() {
+                run.data_offset.get_or_insert(0);
+            }
+        }
+        first_traf = false;
+    }
 }
 
 /// One `traf` as `track_layout` states it.
@@ -1081,6 +1126,7 @@ fn place_payload(
     payload_start: i64,
 ) -> Result<()> {
     let mut cursor = payload_start;
+    let mut first_traf = true;
     for child in moof.child_order_for_rewrite() {
         let MoofChild::Traf(index) = child else {
             continue;
@@ -1108,6 +1154,13 @@ fn place_payload(
         {
             delta = cursor;
         }
+        if traf.tfhd.base_data_offset.is_none()
+            && traf.tfhd.flags & TFHD_DEFAULT_BASE_IS_MOOF == 0
+            && !first_traf
+        {
+            delta = cursor;
+        }
+        first_traf = false;
         if traf.tfhd.base_data_offset.is_some() {
             traf.tfhd.base_data_offset = Some(absolute_base(moof_offset, delta)?);
         }
@@ -1404,6 +1457,16 @@ impl ProtectionSets {
             track_ids,
             per_sample_iv_sizes,
         })
+    }
+
+    fn none() -> Self {
+        Self {
+            entries: Vec::new(),
+            keyed: Vec::new(),
+            groups: Vec::new(),
+            track_ids: Vec::new(),
+            per_sample_iv_sizes: Vec::new(),
+        }
     }
 
     fn is_empty(&self) -> bool {
