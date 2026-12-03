@@ -43,7 +43,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use broadcast_hls::PartIndex;
 use futures_util::stream;
-use hls_runtime::server::{HlsBody, HlsRequest, InProgressSegment, ResourceFile};
+use hls_runtime::server::{HlsBody, HlsOrigin, HlsRequest, InProgressSegment, ResourceFile};
+use media_plane::ids::SegmentSeq;
 use media_plane::trunk::Trunk;
 
 use crate::http::{self, BLOCKING_RELOAD_TIMEOUT};
@@ -204,7 +205,8 @@ async fn dynamic_file(
     )
     .await;
     let mut resp = match http::into_response(resp, StatusCode::NOT_FOUND, |body| {
-        let body = present_segment(&trunk, &serving.spliced, &file, container, body);
+        let seq = segment_sequence(&ll_hls, &file, container);
+        let body = present_segment(&trunk, &serving.spliced, seq, body);
         resource_body_response(&headers, body, container, &file)
     }) {
         // A resource that resolved NotFound might still be a whole-segment
@@ -268,7 +270,8 @@ async fn retained_resource(
         .await;
         if matches!(resp, media_plane::egress::EgressResponse::Ready { .. }) {
             return Some(http::into_response(resp, StatusCode::NOT_FOUND, |body| {
-                let body = present_segment(&trunk, &retained.spliced, file, container, body);
+                let seq = segment_sequence(&retained.ll_hls(), file, container);
+                let body = present_segment(&trunk, &retained.spliced, seq, body);
                 resource_body_response(headers, body, container, file)
             }));
         }
@@ -295,48 +298,50 @@ fn resource_body_response(
     }
 }
 
-/// A whole segment resource's number: the origin
+/// The Trunk sequence of the whole segment `file` names, in `origin`'s own
+/// numbering (the name carries the public Media Sequence Number): the origin
 /// owned by this request ([`ProgramServing::ll_hls`], or a sibling audio or
 /// subtitle origin's) presents a segment's resolved events with it. Parsed by
 /// the crate that names the files (`hls_runtime::server::ResourceFile`), so
 /// this module never spells the grammar again; `iframe-seg-…` is deliberately
 /// not accepted, because the I-frame playlist's byte range is measured on the
 /// stored bytes.
-fn segment_of(file: &str, container: transmux::Container) -> Option<u32> {
+fn segment_sequence(
+    origin: &HlsOrigin,
+    file: &str,
+    container: transmux::Container,
+) -> Option<SegmentSeq> {
     let hls_runtime::server::ResourceFile::Segment(segment) =
         hls_runtime::server::ResourceFile::parse(file, container)?
     else {
         return None;
     };
-    u32::try_from(segment.number).ok()
+    origin.internal_sequence(broadcast_hls::MediaSequence::new(segment.number))
 }
 
-/// `body` as served for `file`: a whole segment of this origin has its
-/// resolved SCTE-35 events spliced in after its `styp` (issue #969), the
-/// inband counterpart to `crate::output::dash`'s `<InbandEventStream>` MPD
-/// declaration. Only a whole `seg-…` resource of this trunk's own origin is
-/// touched: an init, a part, an `iframe-seg-…` (whose advertised byte range
-/// is measured on the stored bytes) and a segment with no resolved event all
-/// pass through unchanged. The work is
-/// [`hls_runtime::server::event`]'s; this only names the segment.
+/// `body` as served for the whole segment `seq` (its Trunk sequence number): a
+/// segment of this origin has its resolved SCTE-35 events spliced in after its
+/// `styp` (issue #969), the inband counterpart to `crate::output::dash`'s
+/// `<InbandEventStream>` MPD declaration. `seq` is `None` for anything that is
+/// not a whole `seg-…` resource of this origin (an init, a part, an
+/// `iframe-seg-…` whose advertised byte range is measured on the stored
+/// bytes), and those pass through unchanged, as does a segment with no
+/// resolved event. The work is [`hls_runtime::server::event`]'s; this only
+/// names the segment.
 fn present_segment(
     trunk: &Trunk,
     cache: &SplicedSegments,
-    file: &str,
-    container: transmux::Container,
+    seq: Option<SegmentSeq>,
     body: HlsBody,
 ) -> HlsBody {
     let HlsBody::Resource(bytes) = body else {
         return body;
     };
-    let Some(seq) = segment_of(file, container) else {
+    let Some(seq) = seq else {
         return HlsBody::Resource(bytes);
     };
     HlsBody::Resource(hls_runtime::server::event::present_segment(
-        trunk,
-        media_plane::ids::SegmentSeq::new(seq),
-        bytes,
-        cache,
+        trunk, seq, bytes, cache,
     ))
 }
 
@@ -490,25 +495,70 @@ mod tests {
     /// byte range is measured on the unmodified stored bytes.
     #[test]
     fn segment_of_forms() {
-        assert_eq!(segment_of("seg-1-7.m4s", Container::Fmp4), Some(7));
+        let route = route_numbered_from(0);
+        route.publish_new_program(crate::route::SPTS_PROGRAM_ID);
+        let origin = route.ll_hls(crate::route::SPTS_PROGRAM_ID).expect("origin");
         assert_eq!(
-            segment_of("seg-1-1792634126579-3.m4s", Container::Fmp4),
-            Some(3)
+            segment_sequence(&origin, "seg-1-7.m4s", Container::Fmp4),
+            Some(SegmentSeq::new(7))
         );
-        assert_eq!(segment_of("seg-2-9-12.m4s", Container::Fmp4), Some(12));
+        assert_eq!(
+            segment_sequence(&origin, "seg-1-1792634126579-3.m4s", Container::Fmp4),
+            Some(SegmentSeq::new(3))
+        );
+        assert_eq!(
+            segment_sequence(&origin, "seg-2-9-12.m4s", Container::Fmp4),
+            Some(SegmentSeq::new(12))
+        );
         // I-frame resources are a different family and never match.
         assert_eq!(
-            segment_of("iframe-seg-1-1792634126579-3.m4s", Container::Fmp4),
+            segment_sequence(&origin, "iframe-seg-1-1792634126579-3.m4s", Container::Fmp4),
             None
         );
         // Wrong extension, extra field, non-numeric parts, parts, init.
-        assert_eq!(segment_of("seg-1-7.ts", Container::Fmp4), None);
-        assert_eq!(segment_of("seg-1-2-3-4.m4s", Container::Fmp4), None);
-        assert_eq!(segment_of("seg-1-x-3.m4s", Container::Fmp4), None);
-        assert_eq!(segment_of("seg-1-2-y.m4s", Container::Fmp4), None);
-        assert_eq!(segment_of("seg-x-2.m4s", Container::Fmp4), None);
-        assert_eq!(segment_of("part-1-2.0.m4s", Container::Fmp4), None);
-        assert_eq!(segment_of("init-1-2-1.mp4", Container::Fmp4), None);
+        assert_eq!(
+            segment_sequence(&origin, "seg-1-7.ts", Container::Fmp4),
+            None
+        );
+        assert_eq!(
+            segment_sequence(&origin, "seg-1-2-3-4.m4s", Container::Fmp4),
+            None
+        );
+        assert_eq!(
+            segment_sequence(&origin, "seg-1-x-3.m4s", Container::Fmp4),
+            None
+        );
+        assert_eq!(
+            segment_sequence(&origin, "seg-1-2-y.m4s", Container::Fmp4),
+            None
+        );
+        assert_eq!(
+            segment_sequence(&origin, "seg-x-2.m4s", Container::Fmp4),
+            None
+        );
+        assert_eq!(
+            segment_sequence(&origin, "part-1-2.0.m4s", Container::Fmp4),
+            None
+        );
+        assert_eq!(
+            segment_sequence(&origin, "init-1-2-1.mp4", Container::Fmp4),
+            None
+        );
+
+        let shifted = route_numbered_from(300);
+        shifted.publish_new_program(crate::route::SPTS_PROGRAM_ID);
+        let shifted = shifted
+            .ll_hls(crate::route::SPTS_PROGRAM_ID)
+            .expect("origin");
+        assert_eq!(
+            segment_sequence(&shifted, "seg-1-307.m4s", Container::Fmp4),
+            Some(SegmentSeq::new(7))
+        );
+        assert_eq!(
+            segment_sequence(&shifted, "seg-1-7.m4s", Container::Fmp4),
+            None,
+            "a number below the offset names no segment of this origin"
+        );
     }
 
     use super::*;
@@ -949,6 +999,55 @@ mod tests {
         assert_open_and_closed_segments_serve(&route, offset).await;
     }
 
+    /// R11-h: the SCTE-35 events of a segment are looked up by its Trunk
+    /// sequence, not by the public number its name carries.
+    #[tokio::test]
+    async fn a_whole_segment_is_spliced_with_its_own_events_at_a_media_sequence_offset() {
+        const OFFSET: u64 = 300;
+        let program = crate::route::SPTS_PROGRAM_ID;
+        let route = route_numbered_from(OFFSET);
+        let trunk = route.publish_new_program(program);
+        let writer = trunk.writer().expect("writer");
+        let seg_writer = trunk.segment_writer().expect("segment writer");
+        seg_writer.set_time_anchor(TimeAnchor {
+            pts_90k: 0,
+            utc_epoch_ms: 1_000_000_000_000,
+        });
+        let splice_bytes = test_fixtures::read("scte35/splice-insert-2002.bin");
+        let mut timeline = timed_metadata::Timeline::default();
+        let ev = timeline.push_scte35(&splice_bytes).unwrap();
+        writer.publish_event(
+            ev.clone(),
+            EventAnchor::Media(ev.at.unwrap_or(MediaTime::from_90khz_ticks(0))),
+        );
+        seg_writer.note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(0));
+        seg_writer.note_segment_start(SegmentSeq::new(2), MediaTime::from_90khz_ticks(4_000_000));
+        let mut raw = vec![0, 0, 0, 12, b's', b't', b'y', b'p', b'm', b's', b'd', b'h'];
+        raw.extend_from_slice(b"moof_placeholder");
+        seg_writer
+            .try_publish_segment(media_plane::trunk::SegmentEntry::new(
+                Bytes::from(raw.clone()),
+                SegmentSeq::new(1),
+                std::time::Duration::from_secs(4),
+                broadcast_core::stage::Instant::from_nanos(0),
+                false,
+            ))
+            .expect("publish segment");
+
+        let resp = dynamic_file(
+            State(route),
+            HeaderMap::new(),
+            Path(format!("seg-1-{}.m4s", OFFSET + 1)),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let served = body_bytes(resp).await;
+        assert!(
+            served.len() > raw.len(),
+            "segment 1's event is spliced in at offset {OFFSET}"
+        );
+    }
+
     #[tokio::test]
     async fn dynamic_file_future_segment_within_bound_blocks_then_streams_once_started() {
         // Segment 3 hasn't started at all (latest_progress() == (2, 2), so 3
@@ -1120,7 +1219,7 @@ mod tests {
         seg.extend_from_slice(b"moof_placeholder");
         let body = HlsBody::Resource(Bytes::from(seg));
         let splice = |body: &HlsBody| {
-            present_segment(&trunk, &cache, "seg-1-1.m4s", Container::Fmp4, body.clone())
+            present_segment(&trunk, &cache, Some(SegmentSeq::new(1)), body.clone())
         };
         let first = splice(&body);
         assert_ne!(
@@ -1152,13 +1251,7 @@ mod tests {
         seg_bytes.extend_from_slice(moof);
 
         let body = HlsBody::Resource(Bytes::from(seg_bytes));
-        let result = present_segment(
-            &trunk,
-            &spliced_segments(),
-            "seg-1-1.m4s",
-            Container::Fmp4,
-            body,
-        );
+        let result = present_segment(&trunk, &spliced_segments(), Some(SegmentSeq::new(1)), body);
 
         let HlsBody::Resource(result_bytes) = result else {
             panic!("expected Resource body");
@@ -1240,8 +1333,7 @@ mod tests {
         let result = present_segment(
             &trunk,
             &spliced_segments(),
-            "seg-1-1.m4s",
-            Container::Fmp4,
+            Some(SegmentSeq::new(1)),
             HlsBody::Resource(Bytes::from(seg_bytes)),
         );
         let HlsBody::Resource(out) = result else {
@@ -1284,13 +1376,7 @@ mod tests {
         let trunk = event_trunk();
 
         let init_body = HlsBody::Resource(Bytes::from(vec![0xAA; 8]));
-        let init_result = present_segment(
-            &trunk,
-            &spliced_segments(),
-            "init-1.mp4",
-            Container::Fmp4,
-            init_body,
-        );
+        let init_result = present_segment(&trunk, &spliced_segments(), None, init_body);
         let HlsBody::Resource(init_bytes) = init_result else {
             panic!("init expected Resource body");
         };
@@ -1303,8 +1389,7 @@ mod tests {
         let seg_result = present_segment(
             &trunk,
             &spliced_segments(),
-            "seg-1-2.m4s",
-            Container::Fmp4,
+            Some(SegmentSeq::new(2)),
             seg_body,
         );
         let HlsBody::Resource(seg_bytes) = seg_result else {
@@ -1654,13 +1739,7 @@ mod tests {
         seg_bytes.extend_from_slice(&styp);
         seg_bytes.extend_from_slice(b"moof_placeholder");
         let body = HlsBody::Resource(Bytes::from(seg_bytes.clone()));
-        let spliced = present_segment(
-            &trunk,
-            &spliced_segments(),
-            "seg-1-1.m4s",
-            Container::Fmp4,
-            body,
-        );
+        let spliced = present_segment(&trunk, &spliced_segments(), Some(SegmentSeq::new(1)), body);
         let HlsBody::Resource(spliced_bytes) = spliced else {
             panic!("expected resource");
         };
@@ -1731,13 +1810,7 @@ mod tests {
 
         // compute spliced bytes
         let body = HlsBody::Resource(Bytes::from(seg_bytes.clone()));
-        let spliced = present_segment(
-            &trunk,
-            &spliced_segments(),
-            "seg-1-1.m4s",
-            Container::Fmp4,
-            body,
-        );
+        let spliced = present_segment(&trunk, &spliced_segments(), Some(SegmentSeq::new(1)), body);
         let HlsBody::Resource(spliced_bytes) = spliced else {
             panic!("expected resource");
         };
