@@ -42,7 +42,8 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CacheLimits {
-    /// Most parsed period playlists cached.
+    /// Most parsed period playlists cached, and most damaged periods whose
+    /// rebuilt floor [`FsArchive::find`] remembers.
     pub entries: usize,
     /// Most segments all cached playlists hold in total.
     pub segments: usize,
@@ -1302,6 +1303,16 @@ struct Stamp {
     inode: u64,
 }
 
+impl Stamp {
+    fn of(metadata: &fs::Metadata) -> Self {
+        Self {
+            mtime: metadata.modified().ok(),
+            len: metadata.len(),
+            inode: inode_of(metadata),
+        }
+    }
+}
+
 fn inode_of(metadata: &fs::Metadata) -> u64 {
     #[cfg(unix)]
     {
@@ -1321,9 +1332,17 @@ struct CacheEntry {
     last_used: u64,
 }
 
+struct DamagedBound {
+    playlist: Stamp,
+    media: Stamp,
+    bound: SegmentSeq,
+    last_used: u64,
+}
+
 #[derive(Default)]
 struct Cache {
     entries: BTreeMap<PeriodNum, CacheEntry>,
+    damaged: BTreeMap<PeriodNum, DamagedBound>,
     tick: u64,
 }
 
@@ -1460,33 +1479,115 @@ impl FsArchive {
     pub fn find(&self, seq: SegmentSeq) -> Result<Option<ArchivedSegment>, ReadError> {
         let mut unreadable: Option<ReadError> = None;
         for period in self.periods()?.into_iter().rev() {
+            if self.known_above_damaged_bound(period, seq) {
+                continue;
+            }
             match self.period(period) {
                 Ok(playlist) => {
                     if let Some(segment) = playlist.segments.iter().find(|s| s.seq == seq) {
                         return Ok(Some(*segment));
+                    }
+                    if playlist
+                        .segments
+                        .iter()
+                        .map(|s| s.seq)
+                        .min()
+                        .is_some_and(|lowest| lowest <= seq)
+                    {
+                        break;
                     }
                 }
                 Err(PlaylistError::NotFound) => {}
                 Err(error @ (PlaylistError::Io { .. } | PlaylistError::TooLarge { .. })) => {
                     unreadable.get_or_insert(error.into());
                 }
-                Err(error) => match self.repaired_floor(period, error) {
-                    Ok(SeqFloor { floor, repair }) => {
-                        if let Some(repair) = repair
-                            && floor.is_none_or(|bound| seq <= bound)
-                        {
-                            unreadable.get_or_insert(repair.cause.into());
+                Err(error) => {
+                    let stamps = self.damaged_stamps(period);
+                    match self.repaired_floor(period, error) {
+                        Ok(SeqFloor { floor, repair }) => {
+                            if let Some(repair) = repair {
+                                if let (Some(stamps), Some(bound)) = (stamps, floor) {
+                                    self.remember_damaged_bound(period, stamps, bound);
+                                }
+                                if floor.is_none_or(|bound| seq <= bound) {
+                                    unreadable.get_or_insert(repair.cause.into());
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            unreadable.get_or_insert(error);
                         }
                     }
-                    Err(error) => {
-                        unreadable.get_or_insert(error);
-                    }
-                },
+                }
             }
         }
         match unreadable {
             Some(error) => Err(error),
             None => Ok(None),
+        }
+    }
+
+    fn damaged_stamps(&self, period: PeriodNum) -> Option<(Stamp, Stamp)> {
+        let playlist = fs::metadata(self.dir.join(layout::playlist_file_name(period))).ok()?;
+        let media = fs::metadata(
+            self.dir
+                .join(layout::media_file_name(period, self.container)),
+        )
+        .ok()?;
+        Some((Stamp::of(&playlist), Stamp::of(&media)))
+    }
+
+    fn known_above_damaged_bound(&self, period: PeriodNum, seq: SegmentSeq) -> bool {
+        let cached = {
+            let cache = self.lock_cache();
+            cache
+                .damaged
+                .get(&period)
+                .map(|d| (d.playlist, d.media, d.bound))
+        };
+        let Some((playlist, media, bound)) = cached else {
+            return false;
+        };
+        if seq <= bound || self.damaged_stamps(period) != Some((playlist, media)) {
+            return false;
+        }
+        let mut cache = self.lock_cache();
+        let tick = cache.tick;
+        cache.tick = tick.wrapping_add(1);
+        if let Some(entry) = cache.damaged.get_mut(&period) {
+            entry.last_used = tick;
+        }
+        true
+    }
+
+    fn remember_damaged_bound(
+        &self,
+        period: PeriodNum,
+        (playlist, media): (Stamp, Stamp),
+        bound: SegmentSeq,
+    ) {
+        let mut cache = self.lock_cache();
+        let tick = cache.tick;
+        cache.tick = tick.wrapping_add(1);
+        cache.damaged.insert(
+            period,
+            DamagedBound {
+                playlist,
+                media,
+                bound,
+                last_used: tick,
+            },
+        );
+        while cache.damaged.len() > self.limits.entries {
+            let Some(oldest) = cache
+                .damaged
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(period, _)| *period)
+            else {
+                break;
+            };
+            cache.damaged.remove(&oldest);
         }
     }
 

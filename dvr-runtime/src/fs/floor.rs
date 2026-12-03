@@ -24,6 +24,7 @@ use crate::layout;
 use crate::read::{PlaylistError, ReadError, parse_period_playlist};
 use crate::recover::RecoveredBox;
 use crate::{ArchiveContainer, PeriodNum};
+use mpeg_ts::ts::TS_PACKET_SIZE;
 
 /// What the floor was bounded by when the playlist could not be read in full.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,9 +34,10 @@ pub enum FloorBasis {
     /// headers alone ([`FloorRepair::counted`] is that count).
     FragmentCount,
     /// A TS period: a segment boundary cannot be recovered from the media, so
-    /// every byte after the last record that parsed counts as one segment
-    /// ([`FloorRepair::counted`] is that byte count). The floor is then an
-    /// upper bound, which is safe: a floor too high only skips numbers.
+    /// every whole or partial 188-byte packet after the last record that
+    /// parsed counts as one segment, the most a segment can be at least one
+    /// packet ([`FloorRepair::counted`] is the byte count). The floor is then
+    /// an upper bound, which is safe: a floor too high only skips numbers.
     UnindexedBytes,
 }
 
@@ -134,7 +136,7 @@ impl FsArchive {
             ArchiveContainer::Ts => {
                 let unindexed = media_len.saturating_sub(prefix.indexed_end);
                 (
-                    records.saturating_add(unindexed),
+                    records.saturating_add(unindexed.div_ceil(TS_PACKET_SIZE as u64)),
                     FloorBasis::UnindexedBytes,
                     unindexed,
                 )
@@ -146,7 +148,11 @@ impl FsArchive {
             .and_then(|last| u32::try_from(last).ok())
             .map(SegmentSeq::new);
         let Some(floor) = last else {
-            return Err(cause.into());
+            return Err(ReadError::FloorBeyondSequenceSpace {
+                period,
+                counted,
+                cause: Box::new(cause),
+            });
         };
         Ok(SeqFloor {
             floor: Some(floor),
