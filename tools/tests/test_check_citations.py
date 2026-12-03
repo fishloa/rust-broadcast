@@ -434,3 +434,12 @@ def test_m_iso15_2024_listed_clause_passes(tmp_path, monkeypatch) -> None:
 def test_m_iso15_2024_skipped_without_private(tmp_path, monkeypatch) -> None:
     _scratch(tmp_path, {"a.md": "ISO/IEC 14496-15:2024 §11.3.99\n"})
     assert _run(monkeypatch, tmp_path, {"SKIP_PRIVATE_FIXTURES": "1"}) == 0
+
+
+def test_m_iso15_2024_contents_missing_from_present_private_fails(tmp_path, monkeypatch) -> None:
+    _scratch(tmp_path, {
+        "a.md": "ISO/IEC 14496-15:2024 §11.2.4\n",
+        "private/specs-verified/mpeg/other.md": "x\n",
+    })
+    monkeypatch.delenv("SKIP_PRIVATE_FIXTURES", raising=False)
+    assert _run(monkeypatch, tmp_path) == 1

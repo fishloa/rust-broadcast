@@ -511,10 +511,15 @@ def main() -> int:
                 )
 
         # m. a clause cited against ISO/IEC 14496-15:2024 must be in the held contents list
-        if rel not in RETIRED_EXEMPT and iso15_2024_clauses is not None:
+        if rel not in RETIRED_EXEMPT and not skip_private:
             for m in ISO15_2024_CLAUSE.finditer(text):
                 clause = m.group(1).rstrip(".")
-                if clause not in iso15_2024_clauses:
+                if iso15_2024_clauses is None:
+                    errors.append(
+                        f"{rel}: 14496-15:2024 clause {clause} cannot be checked: "
+                        f"{ISO15_2024_PREVIEW} is missing from the private checkout"
+                    )
+                elif clause not in iso15_2024_clauses:
                     errors.append(
                         f"{rel}: 14496-15:2024 clause {clause} is not in the held contents list "
                         f"({ISO15_2024_PREVIEW}); cite to the depth the list confirms"
