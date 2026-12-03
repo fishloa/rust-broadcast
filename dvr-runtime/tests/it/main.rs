@@ -2,6 +2,7 @@ mod support;
 
 mod config;
 mod crash_recovery;
+#[cfg(feature = "fs")]
 mod discontinuity_count;
 mod golden;
 mod plan_store;
