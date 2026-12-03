@@ -221,6 +221,8 @@ pub struct IoConfig {
     /// additionally stops draining it while the sender holds a full flow window of
     /// unacknowledged packets (see `Driver::send_window_open`).
     pub send_channel_capacity: usize,
+    /// The LiveCC bandwidth cap each connection paces its DATA packets to.
+    pub max_bw: MaxBwConfig,
 }
 
 impl IoConfig {
@@ -238,6 +240,7 @@ impl IoConfig {
         rx_channel_capacity: usize,
         unrouted_channel_capacity: usize,
         send_channel_capacity: usize,
+        max_bw: MaxBwConfig,
     ) -> Self {
         IoConfig {
             max_datagram: max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM),
@@ -250,6 +253,7 @@ impl IoConfig {
             rx_channel_capacity,
             unrouted_channel_capacity,
             send_channel_capacity,
+            max_bw,
         }
     }
 
@@ -524,6 +528,7 @@ struct ConnParams {
     cadence: LinkCadence,
     arq: crate::arq::ArqBounds,
     send_channel_capacity: usize,
+    max_bw: MaxBwConfig,
     handshake: Duration,
     key_refresh_seed: Vec<u8>,
 }
@@ -579,8 +584,18 @@ impl SrtSocket {
         remote_addr: A,
         config: SrtSocketConfig,
     ) -> Result<Self> {
-        let local = std::net::SocketAddr::from(([0, 0, 0, 0], 0));
-        Self::connect_from(local, remote_addr, config).await
+        let peer = bounded(
+            config.io.timeouts.connect,
+            "resolve",
+            resolve_one(remote_addr, None),
+        )
+        .await?;
+        let local = if peer.is_ipv4() {
+            std::net::SocketAddr::from(([0, 0, 0, 0], 0))
+        } else {
+            std::net::SocketAddr::from(([0u16; 8], 0))
+        };
+        Self::connect_from(local, peer, config).await
     }
 
     /// Connect from a specific local address.
@@ -619,7 +634,13 @@ impl SrtSocket {
             ..
         } = config;
         let max_datagram = io.max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM);
-        let peer = bounded(io.timeouts.connect, "resolve", resolve_one(remote_addr)).await?;
+        let local_addr = socket.local_addr().map_err(|e| io_err("local_addr", e))?;
+        let peer = bounded(
+            io.timeouts.connect,
+            "resolve",
+            resolve_one(remote_addr, Some(local_addr)),
+        )
+        .await?;
         let socket = Arc::new(socket);
 
         // Both this Caller's own Socket ID and its ISN must be freshly
@@ -805,6 +826,7 @@ impl SrtSocket {
             cadence: io.cadence,
             arq: io.arq,
             send_channel_capacity: io.send_channel_capacity,
+            max_bw: io.max_bw,
             handshake: io.timeouts.handshake,
             key_refresh_seed: random_seed()?,
         }))
@@ -852,7 +874,13 @@ impl SrtSocket {
             ..
         } = config;
         let max_datagram = io.max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM);
-        let peer = bounded(io.timeouts.connect, "resolve", resolve_one(remote_addr)).await?;
+        let local_addr = socket.local_addr().map_err(|e| io_err("local_addr", e))?;
+        let peer = bounded(
+            io.timeouts.connect,
+            "resolve",
+            resolve_one(remote_addr, Some(local_addr)),
+        )
+        .await?;
         let socket = Arc::new(socket);
 
         // Fresh per-connection Socket ID, ISN and cookie (a zero cookie is
@@ -1232,7 +1260,7 @@ impl Driver {
             p.key_refresh_seed,
         )
         .with_damage_policy(p.damage_policy.clone())
-        .with_max_bw(MaxBwConfig::default())
+        .with_max_bw(p.max_bw)
         .with_km_refresh_thresholds(p.crypto_thresholds);
         let mut link = Link::new(link_epoch, &setup, &params);
         let concluded_at = Instant::now();
@@ -2333,6 +2361,7 @@ impl ListenerCore {
             cadence: self.io.cadence,
             arq: self.io.arq,
             send_channel_capacity: self.io.send_channel_capacity,
+            max_bw: self.io.max_bw,
             handshake: self.io.timeouts.handshake,
             key_refresh_seed: random_seed().ok()?,
         });
@@ -2654,14 +2683,21 @@ fn bind_first(addrs: &[std::net::SocketAddr], udp: &UdpOptions) -> Result<UdpSoc
     Err(last)
 }
 
-async fn resolve_one<A: tokio::net::ToSocketAddrs>(addr: A) -> Result<std::net::SocketAddr> {
+/// The first address `addr` resolves to that the socket bound to `local` can reach (the same
+/// family), or the first of all when no socket is named.
+async fn resolve_one<A: tokio::net::ToSocketAddrs>(
+    addr: A,
+    local: Option<std::net::SocketAddr>,
+) -> Result<std::net::SocketAddr> {
     let mut addrs = tokio::net::lookup_host(addr)
         .await
         .map_err(|e| io_err("resolve", e))?;
-    addrs.next().ok_or(Error::Io {
-        kind: std::io::ErrorKind::AddrNotAvailable,
-        context: "resolve: no addresses",
-    })
+    addrs
+        .find(|candidate| local.is_none_or(|local| local.is_ipv4() == candidate.is_ipv4()))
+        .ok_or(Error::Io {
+            kind: std::io::ErrorKind::AddrNotAvailable,
+            context: "resolve: no address the local socket can reach",
+        })
 }
 
 /// The fields of the peer's final handshake packet the adapter seeds its
@@ -3299,6 +3335,37 @@ mod adapter_tests {
             (0..PAYLOADS).map(|index| SPACING * index).collect::<Vec<_>>(),
             "stamps follow the hand-over instants, not the {QUEUE_WAIT:?} the queue held them"
         );
+    }
+
+    /// A name that resolves to an address the local socket cannot reach first is not the one used.
+    #[tokio::test]
+    async fn a_resolved_address_of_another_family_is_skipped() {
+        let mut listener = SrtListener::bind(
+            "127.0.0.1:0",
+            SrtSocketConfig::new(
+                HandshakeConfig::default(),
+                crate::test_support::io_config(),
+                UdpOptions::new(),
+            ),
+        )
+        .await
+        .expect("bind");
+        let listener_addr = listener.local_addr().expect("local addr");
+        let unreachable: std::net::SocketAddr = "[::1]:9".parse().expect("address");
+        let candidates = [unreachable, listener_addr];
+        let accept = tokio::spawn(async move { listener.accept().await.map(|s| (listener, s)) });
+        let _caller = SrtSocket::connect_from(
+            "0.0.0.0:0".parse().expect("address"),
+            &candidates[..],
+            SrtSocketConfig::new(
+                HandshakeConfig::default(),
+                crate::test_support::io_config(),
+                UdpOptions::new(),
+            ),
+        )
+        .await
+        .expect("connect to the IPv4 address");
+        accept.await.expect("join").expect("accept");
     }
 
     /// A [`ListenerCore`] over a throwaway socket, never spawned: tests drive

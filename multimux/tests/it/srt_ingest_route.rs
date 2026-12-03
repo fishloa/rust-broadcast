@@ -157,5 +157,6 @@ fn srt_io_config() -> srt_runtime::io::IoConfig {
         multimux::client_defaults::SRT_RX_CHANNEL_CAPACITY,
         multimux::client_defaults::SRT_UNROUTED_CHANNEL_CAPACITY,
         1024,
+        srt_runtime::livecc::MaxBwConfig::Set(125_000_000),
     )
 }

@@ -304,6 +304,9 @@ pub const SRT_UNROUTED_CHANNEL_CAPACITY: usize = 1024;
 pub const MAX_REFUSED_REASON_BYTES: usize = 256;
 /// Capacity of an SRT connection's application-to-driver payload channel.
 pub const SRT_SEND_CHANNEL_CAPACITY: usize = 1024;
+/// LiveCC `MAXBW` of every SRT connection the origin runs, 1 Gbit/s.
+pub const SRT_MAX_BW: srt_runtime::livecc::MaxBwConfig =
+    srt_runtime::livecc::MaxBwConfig::Set(125_000_000);
 
 const SRT_MTU: u32 = 1500;
 const SRT_FLOW_WINDOW: u32 = 8192;
