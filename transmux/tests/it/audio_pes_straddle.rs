@@ -390,11 +390,12 @@ fn aac_mp2_and_dts_straddling_pes_match_the_aligned_demux() {
 /// Real capture (`m6-single.ts`, a French broadcast): its three E-AC-3 tracks
 /// carry syncframes that straddle PES boundaries on the wire. Before #1160 only
 /// 4/5/1 survived; every complete frame is now recovered, and each emitted
-/// sample is a whole syncframe (`0x0B77`, length from its own `frmsiz`).
+/// sample is a whole syncframe (`0x0B77`, length from its own `frmsiz`). Runs
+/// under `DeliverFlagged`: the capture's E-AC-3 units are all damaged.
 #[test]
 fn real_capture_eac3_recovers_straddling_syncframes() {
     let ts = test_fixtures::read("ts/m6-single.ts");
-    let media = test_harness::collect::media_from_ts(ts.as_slice()).expect("demux");
+    let media = test_harness::collect::media_from_ts_delivering(ts.as_slice()).expect("demux");
     let mut counts: Vec<usize> = Vec::new();
     for t in media
         .tracks
@@ -415,7 +416,11 @@ fn real_capture_eac3_recovers_straddling_syncframes() {
     // a `0B 77` pair inside the payload whose byte 5 reads as bsid <= 8 used to
     // be parsed as an E-AC-3 header with a garbage length and swallow it; such a
     // pair is now an AC-3-shaped candidate and is rejected by its CRC.
-    assert_eq!(counts, [3, 6, 8]);
+    // The capture lost most of its E-AC-3 packets, so under the default
+    // policy every unit is dropped; `DeliverFlagged` hands on each complete
+    // frame the damaged units still carry (the former [3, 6, 8] counted only
+    // the units that reached the demuxer before the PMT).
+    assert_eq!(counts, [42, 45, 50]);
 }
 
 /// Drop the first PES of `pid` (from its first start packet up to, but not

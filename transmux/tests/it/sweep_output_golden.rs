@@ -531,7 +531,12 @@ const TS_FIXTURES: &[(&str, u64)] = &[
     // stalled that track, and in PMT order every track behind it, on a live feed
     // (zenith regression). The config is built from that first frame, as 0.26.0
     // did, so its `bsmod` is the isolated frame's (see #1186 note above).
-    ("ts/m6-single.ts", 0xf1c0bc83662f59e7),
+    // Re-pinned for #4717 (0xf1c0bc83662f59e7 before): the default policy drops
+    // a unit that lost packets, pre-PMT units included, so the three E-AC-3
+    // tracks (every unit damaged) are absent and the Data track on PID 140
+    // loses one unit; no surviving sample changed (verified sample by sample
+    // against the previous output).
+    ("ts/m6-single.ts", 0x424e322fec26c74c),
     // 0x322faa14c5c28795 before #1161: the capture is field-coded (PAFF), and
     // is now one sample per field pair (293 fields -> 147 samples) instead of
     // one per field. Every other fixture is unchanged.

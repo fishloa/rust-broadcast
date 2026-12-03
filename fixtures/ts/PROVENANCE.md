@@ -370,3 +370,26 @@ Its `demux-baseline.txt` section was recorded from the streaming demuxer
 (the whole-input demuxer that produced the other sections no longer exists) at
 1-byte, 188-byte and 64 KiB feeds, and its per-stream sample counts were
 checked against the `ffprobe` counts above.
+
+## `demux-baseline.txt` re-pin for the damaged-unit policy (#4717)
+
+Owner decision 2026-12-03: one policy for a unit that lost packets, default `Drop`, the same for
+packets held from before the PMT and live ones (the pre-PMT replay used to deliver damaged units).
+Five sections changed tracks or reports; the rest are byte-identical.
+
+Checked by dumping every sample (PID, codec, dts, pts, length, FNV of the bytes) of every public and
+private baseline capture before and after, and requiring each sample of each surviving track to equal
+one of the earlier output (no sample appears that was not there, none changed):
+
+- `m6-single.ts`, `m6-discontinuity.ts`, `m6-duplicate.ts`: the three E-AC-3 tracks (PIDs 0x82 0x83
+  0x84, 8/6/3 samples) are gone, every unit of those PIDs being damaged; the Data track on PID 0x8C
+  keeps 1 of its 2 samples (the other was a damaged pre-PMT unit). Each section gains three
+  `stream without an intact unit` reports, one per E-AC-3 PID. The other three Data tracks are identical.
+- `france-pcr-discontinuity.ts`, `france-tnt-pcr.ts`, `ts-midpacket-phase.ts`: tracks and samples
+  identical; only `degraded=` gains `stream without an intact unit` reports for declared PIDs that
+  never yielded an intact unit.
+- `lossless-synthetic.ts` is new (see its section).
+
+`fixtures/golden/mp4/track-ids.txt` and the `ts/m6-single.ts` hash in
+`transmux/tests/it/sweep_output_golden.rs` moved for the same reason.
+

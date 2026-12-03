@@ -26,8 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `InputDegradation::StreamNeverIntact { stream_type, units_dropped }`: one report, with the PID as provenance, for a PMT-declared elementary stream that never yielded an intact unit and so announced no track; raised at the end of the input and when the PMT drops or replaces the stream, never for a stream that configures (#4717).
 - `UnitLossPolicy` (`Drop`, the default; `DeliverFlagged`): what a streaming demuxer does with a unit that lost packets. `DeliverFlagged` delivers it with `SampleFlags::damaged` set beside a `DamageKind::MediaUnitDamaged` report; a muxer does not write the flag, it stops at the mux boundary. `StreamingTsDemux` takes it through `TsDemuxLimits`, the `transmux` CLI through `--damaged-units <drop|deliver-flagged>` and `cli::Opts::damaged_units` (#4717).
 - `fixtures/ts/lossless-synthetic.ts`, a synthetic lossless programme (H.264 with B-frames, AAC, AC-3, E-AC-3), the primary TS fixture for new tests; `m6-single.ts` stays the damage fixture (#4717).
+
+### Changed
+
+- Re-pinned for the damaged-unit policy (#4717, owner-approved): the demux baselines (`fixtures/ts/demux-baseline.txt` and its private twin), `fixtures/golden/mp4/track-ids.txt` and the `ts/m6-single.ts` hash of `sweep_output_golden`. Under the default `Drop` the E-AC-3 PIDs of the decimated `m6-*.ts` captures announce no track; no surviving sample changed. The notes are in the PROVENANCE files.
 
 ### Fixed
 

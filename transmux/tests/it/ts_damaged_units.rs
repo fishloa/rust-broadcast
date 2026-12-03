@@ -9,6 +9,11 @@ use broadcast_core::ids::TrackId;
 use test_harness::collect::{Collected, media_from_ts_units};
 use transmux::{AfdPersistence, UnitLossPolicy};
 
+/// `(PID, stream_type, units dropped)`: the three E-AC-3 PIDs (stream_type 6,
+/// private PES); the Data PIDs configure and report nothing.
+const EXPECTED_NEVER_INTACT: [(u16, Option<u8>, u64); 3] =
+    [(130, Some(6), 21), (131, Some(6), 22), (132, Some(6), 22)];
+
 const CHUNK: usize = 64 * 1024;
 
 /// `(PID, samples, flagged)`: the three E-AC-3 PIDs (0x82 0x83 0x84) lose every
@@ -222,4 +227,36 @@ fn the_cli_policy_changes_what_a_lossy_capture_packages() {
         "every audio unit of the capture is damaged, so Drop has no media to package"
     );
     run(UnitLossPolicy::DeliverFlagged).expect("DeliverFlagged packages the damaged audio");
+}
+
+fn never_intact(media: &Collected) -> Vec<(u16, Option<u8>, u64)> {
+    let mut rows: Vec<(u16, Option<u8>, u64)> = media
+        .degraded_at
+        .iter()
+        .filter_map(|record| match record.kind {
+            transmux::InputDegradation::StreamNeverIntact {
+                stream_type,
+                units_dropped,
+            } => Some((
+                record.provenance.pid.expect("names the PID").value(),
+                stream_type,
+                units_dropped,
+            )),
+            _ => None,
+        })
+        .collect();
+    rows.sort_unstable();
+    rows
+}
+
+#[test]
+fn drop_reports_each_declared_stream_that_never_yielded_an_intact_unit() {
+    let rows = never_intact(&demux(UnitLossPolicy::Drop));
+    assert_eq!(rows, EXPECTED_NEVER_INTACT);
+}
+
+#[test]
+fn deliver_flagged_and_a_lossless_stream_report_none() {
+    assert_eq!(never_intact(&demux(UnitLossPolicy::DeliverFlagged)), vec![]);
+    assert_eq!(never_intact(&lossless(UnitLossPolicy::Drop)), vec![]);
 }

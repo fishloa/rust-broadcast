@@ -605,6 +605,23 @@ pub fn media_from_ts(bytes: &[u8]) -> Result<Collected, transmux::Error> {
     media_from_ts_chunked(bytes, WHOLE_INPUT)
 }
 
+/// [`media_from_ts`] with damaged units delivered flagged, for a test about
+/// what the demuxer does with a lossy capture's damaged data.
+pub fn media_from_ts_delivering(bytes: &[u8]) -> Result<Collected, transmux::Error> {
+    media_from_ts_units(
+        bytes,
+        WHOLE_INPUT,
+        AfdPersistence::UntilReplaced,
+        broadcast_core::damage::DamagePolicy::default(),
+        UnitLossPolicy::DeliverFlagged,
+    )
+}
+
+/// [`ts_limits`] with damaged units delivered flagged.
+pub const fn ts_limits_delivering() -> transmux::TsDemuxLimits {
+    ts_limits().with_damaged_units(UnitLossPolicy::DeliverFlagged)
+}
+
 /// [`media_from_ts`] fed in `chunk`-sized pieces (the streaming-gate form).
 pub fn media_from_ts_chunked(bytes: &[u8], chunk: usize) -> Result<Collected, transmux::Error> {
     media_from_ts_with_afd(bytes, chunk, AfdPersistence::UntilReplaced)

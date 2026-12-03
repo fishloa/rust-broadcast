@@ -1921,6 +1921,12 @@ struct StreamState {
     unit_lost: bool,
     /// The unit now being handed on lost bytes: its samples carry the flag.
     unit_damaged: bool,
+    /// PES units of this PID dropped whole because they lost bytes.
+    units_dropped: u64,
+    /// Whether the unit in progress is already counted in `units_dropped`.
+    unit_drop_counted: bool,
+    /// Whether [`report_never_intact`] has already spoken for this PID.
+    never_intact_reported: bool,
 }
 
 /// Report a completed PES unit dropped whole because bytes were lost from it.
@@ -2049,6 +2055,14 @@ impl StreamState {
         }
         let pts = i64::try_from(self.fallback.0).ok()?;
         Some(MediaTimeRange::at(VIDEO_TIMESCALE, pts))
+    }
+
+    /// Count the unit in progress as dropped, once.
+    fn note_unit_dropped(&mut self) {
+        if !self.unit_drop_counted {
+            self.unit_drop_counted = true;
+            self.units_dropped = self.units_dropped.saturating_add(1);
+        }
     }
 
     /// Report a degradation on this PID.
@@ -5207,6 +5221,9 @@ pub struct StreamingTsDemux {
     backlog_estimate: usize,
     /// What each [`Damage`] this demuxer publishes means to the caller.
     damage_policy: DamagePolicy,
+    /// The `stream_type` each declared PID's PMT entry last stated, for the
+    /// report of a stream that never yielded an intact unit.
+    es_stream_types: BTreeMap<Pid, u8>,
 }
 
 /// Per-PMT-PID reassembly + version-diffing state (issue #774): the
@@ -5382,6 +5399,7 @@ impl StreamingTsDemux {
             limits,
             backlog_estimate: 0,
             damage_policy: DamagePolicy::default(),
+            es_stream_types: BTreeMap::new(),
         }
     }
 
@@ -5835,6 +5853,8 @@ impl StreamingTsDemux {
                         let descriptors = stream.es_info.raw().to_vec();
                         let codec = Codec::from_stream_type(stream.stream_type.to_u8())
                             .refine_with_descriptors(stream.stream_type.to_u8(), &descriptors);
+                        self.es_stream_types
+                            .insert(stream.elementary_pid, stream.stream_type.to_u8());
                         es_list.push((stream.elementary_pid, codec, descriptors));
                     }
                     pmt_state.last_applied_version = Some(pmt.version_number);
@@ -5993,6 +6013,7 @@ impl StreamingTsDemux {
                     harvest_damaged_au(stream, pid, &bytes, &mut self.events);
                 }
                 stream.pes_assembly = PesAssembly::Damaged;
+                stream.note_unit_dropped();
                 clear_audio_carry(stream, &mut self.events)?;
             } else if matches!(stream.carrier, Carrier::Pes(_)) {
                 completed_pes = feed_pes_bounded(
@@ -6034,6 +6055,7 @@ impl StreamingTsDemux {
                 && !completed_intact
             {
                 events_dropped_unit(stream, unit_start, completed, &mut self.events);
+                stream.note_unit_dropped();
             }
             if completed_pes.is_some() && !completed_intact {
                 // A dropped unit loses its bytes, so an audio frame tail held
@@ -6069,6 +6091,7 @@ impl StreamingTsDemux {
                     // A new unit begins whole from its first byte.
                     stream.pes_assembly = PesAssembly::Whole;
                     stream.unit_lost = false;
+                    stream.unit_drop_counted = false;
                 } else if gap && deliver {
                     stream.unit_lost = true;
                 } else if gap_here {
@@ -6083,6 +6106,7 @@ impl StreamingTsDemux {
                     // count what this PID is buffering, so a runaway PES is
                     // still bounded.
                     stream.pes_assembly = PesAssembly::Damaged;
+                    stream.note_unit_dropped();
                     if let Carrier::Pes(assembler) = &mut stream.carrier {
                         let _ = assembler.flush();
                     }
@@ -6524,6 +6548,9 @@ impl StreamingTsDemux {
             unit_released: false,
             unit_lost: false,
             unit_damaged: false,
+            units_dropped: 0,
+            unit_drop_counted: false,
+            never_intact_reported: false,
         };
         let buffered = self.take_unattributed(es_pid);
         self.streams.insert(es_pid, stream);
@@ -6617,6 +6644,12 @@ impl StreamingTsDemux {
                 &mut self.events,
             )?;
             flush_stream_live_tail(pid, &mut stream, &mut self.events)?;
+            report_never_intact(
+                pid,
+                self.es_stream_types.remove(&pid),
+                &mut stream,
+                &mut self.events,
+            );
             if let Some(TrackState::Live(live)) = stream.track {
                 self.events.push_back(DemuxEvent::TrackRemoved {
                     track_id: live.track_id,
@@ -7322,6 +7355,14 @@ impl StreamingTsDemux {
             }
         }
 
+        for (&pid, stream) in self.streams.iter_mut() {
+            report_never_intact(
+                pid,
+                self.es_stream_types.get(&pid).copied(),
+                stream,
+                &mut self.events,
+            );
+        }
         self.flush_live_tails()?;
         self.enforce_degraded_cap();
         demux_damage::admit_new(&self.events, &self.damage_policy, from)
@@ -7454,6 +7495,7 @@ fn drop_scrambled_payload(
     }
     if pusi {
         flush_stream_pes_tail(pid, stream, epoch, policy, events)?;
+        stream.unit_drop_counted = false;
     } else if let Carrier::Pes(assembler) = &mut stream.carrier
         && let Some(bytes) = assembler.flush()
         && matches!(stream.codec, Codec::H264 | Codec::Hevc)
@@ -7461,9 +7503,39 @@ fn drop_scrambled_payload(
         harvest_damaged_au(stream, pid, &bytes, events);
     }
     stream.pes_assembly = PesAssembly::Damaged;
+    stream.note_unit_dropped();
     stream.last_payload_full = false;
     clear_audio_carry(stream, events)?;
     Ok(())
+}
+
+/// One report for a declared PID that never yielded an intact unit: it has
+/// dropped units and no track. A PID whose track resolved says nothing.
+fn report_never_intact(
+    pid: Pid,
+    stream_type: Option<u8>,
+    stream: &mut StreamState,
+    events: &mut VecDeque<DemuxEvent>,
+) {
+    let configured = matches!(stream.track, Some(TrackState::Live(_)));
+    if configured || stream.units_dropped == 0 || stream.never_intact_reported {
+        return;
+    }
+    stream.never_intact_reported = true;
+    report_degradation(
+        events,
+        None,
+        None,
+        InputDegradation::StreamNeverIntact {
+            stream_type,
+            units_dropped: stream.units_dropped,
+        },
+        EventProvenance {
+            pid: Some(pid),
+            packet_index: None,
+            program_number: None,
+        },
+    );
 }
 
 /// Complete one PID's buffered PES payload at end of a timeline.
@@ -7524,6 +7596,7 @@ fn flush_stream_pes_tail(
                 "PES packet",
                 Some(range),
             )));
+            stream.note_unit_dropped();
             if matches!(stream.codec, Codec::H264 | Codec::Hevc) {
                 harvest_damaged_au(stream, pid, &completed, events);
             }
@@ -19078,6 +19151,96 @@ pub(crate) mod tests {
                 assert_eq!(reports(&events, DamageKind::MediaUnitDropped), 0);
             }
         }
+    }
+
+    fn never_intact(events: &[DemuxEvent]) -> Vec<(u16, Option<u8>, u64)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                DemuxEvent::InputDegraded {
+                    kind:
+                        InputDegradation::StreamNeverIntact {
+                            stream_type,
+                            units_dropped,
+                        },
+                    provenance,
+                    ..
+                } => Some((
+                    provenance.pid.map_or(0, |pid| pid.value()),
+                    *stream_type,
+                    *units_dropped,
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    const EVERY_FIFTH_PACKET: usize = 5;
+
+    #[test]
+    fn a_stream_whose_every_unit_is_damaged_is_reported_once_at_the_end() {
+        for arrival in ARRIVALS {
+            let events = capture(arrival, UnitLossPolicy::Drop, |i, _| {
+                i % EVERY_FIFTH_PACKET != 1
+            });
+            assert_eq!(samples(&events), 0, "{arrival:?}");
+            assert_eq!(
+                never_intact(&events),
+                vec![(
+                    AUDIO_PID_UNDER_TEST.value(),
+                    Some(STREAM_TYPE_MPEG2_AUDIO),
+                    PES_PER_CAPTURE as u64
+                )],
+                "{arrival:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stream_that_later_configures_is_not_reported() {
+        for arrival in ARRIVALS {
+            let events = capture(arrival, UnitLossPolicy::Drop, |i, _| {
+                i != SECOND_PACKET_OF_FIRST_FRAME
+            });
+            assert!(samples(&events) > 0, "{arrival:?}");
+            assert_eq!(never_intact(&events), vec![], "{arrival:?}");
+        }
+    }
+
+    #[test]
+    fn delivering_damaged_units_reports_no_stream_as_never_intact() {
+        let events = capture(Arrival::AfterPmt, UnitLossPolicy::DeliverFlagged, |i, _| {
+            i % EVERY_FIFTH_PACKET != 1
+        });
+        assert_eq!(never_intact(&events), vec![]);
+    }
+
+    #[test]
+    fn a_stream_dropped_by_the_pmt_is_reported_when_it_goes() {
+        let mut demux = StreamingTsDemux::new(test_limits());
+        let mut ts = pat_version(0, &[(1, FIRST_PROGRAMME_PMT)]);
+        ts.extend(pmt_version(FIRST_PROGRAMME_PMT, 1, 0, AUDIO_PID_UNDER_TEST));
+        let run = audio_run(AUDIO_PID_UNDER_TEST, 0, 0);
+        for (i, packet) in run.chunks_exact(TS_PACKET_SIZE).enumerate() {
+            if i % EVERY_FIFTH_PACKET != 1 {
+                ts.extend_from_slice(packet);
+            }
+        }
+        demux.feed(&padded(ts)).expect("first programme");
+        let before: Vec<DemuxEvent> = std::iter::from_fn(|| demux.poll_event()).collect();
+        assert_eq!(
+            never_intact(&before),
+            vec![],
+            "nothing before the PMT drops it"
+        );
+        let mut ts = pat_version(1, &[(2, SECOND_PROGRAMME_PMT)]);
+        ts.extend(pmt_version(SECOND_PROGRAMME_PMT, 2, 1, FIRST_PROGRAMME_PMT));
+        demux.feed(&padded(ts)).expect("second programme");
+        let after: Vec<DemuxEvent> = std::iter::from_fn(|| demux.poll_event()).collect();
+        let reports = never_intact(&after);
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert_eq!(reports[0].0, AUDIO_PID_UNDER_TEST.value());
+        assert!(reports[0].2 >= 1);
     }
 
     #[test]

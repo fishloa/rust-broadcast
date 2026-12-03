@@ -167,7 +167,7 @@ fn intact_frames(es: &[u8]) -> Vec<(usize, bool, Option<u8>)> {
 
 /// `dec3.bsmod` per PID from a live (chunked) `StreamingTsDemux` run.
 fn demuxed_bsmod(ts: &[u8]) -> BTreeMap<u16, u8> {
-    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits_delivering());
     let mut out = BTreeMap::new();
     for c in ts.chunks(188 * 7) {
         d.feed(c).expect("valid timing");
@@ -334,7 +334,7 @@ fn check_programs(name: &str, rel: &str) {
     }
 
     // Every announced track belongs to the one PAT-referenced program.
-    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits());
+    let mut d = StreamingTsDemux::new(test_harness::collect::ts_limits_delivering());
     d.feed(&ts).expect("valid timing");
     d.finish().expect("valid timing");
     let mut announced = Vec::new();
