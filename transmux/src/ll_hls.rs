@@ -1677,6 +1677,7 @@ impl LlHlsSegmenter {
                 PartEnd::At(end) => end,
             }
         };
+        let anchor_base = self.tracks[anchor].part_base_decode;
         let part_span = if final_part {
             u64::MAX
         } else {
@@ -1704,8 +1705,15 @@ impl LlHlsSegmenter {
                 if i == anchor {
                     return anchor_end;
                 }
-                let track_scale = t.spec.timescale.get() as u64;
-                take_span(t, part_span.saturating_mul(track_scale) / anchor_scale)
+                let track_scale = u128::from(t.spec.timescale.get());
+                let window = |ticks: u64| u128::from(ticks) * track_scale / u128::from(anchor_scale);
+                let lead = u128::from(t.part_base_decode)
+                    .saturating_sub(window(anchor_base));
+                let target = window(part_span).saturating_sub(lead);
+                if target == 0 {
+                    return t.part_start;
+                }
+                take_span(t, u64::try_from(target).unwrap_or(u64::MAX))
             })
             .collect();
 

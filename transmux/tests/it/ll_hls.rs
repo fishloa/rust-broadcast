@@ -2430,3 +2430,81 @@ fn a_part_carries_the_span_a_duration_less_sample_adds_after_a_flush() {
     assert!(parts[0].duration.is_zero());
     assert_eq!(parts[1].duration, segments[1].duration);
 }
+
+const AUDIO_FRAME: u64 = 1024;
+const AUDIO_RATE: u64 = 48_000;
+const VIDEO_RATE: u64 = 90_000;
+
+/// A track that joins after the first part opened starts at its real offset
+/// on the shared timeline; every part must then carry only the audio whose
+/// start lies inside the part's own window, so the parts tile the segment and
+/// no audio is pulled forward into an earlier part than its time.
+#[test]
+fn a_late_track_lands_in_the_part_that_covers_its_time() {
+    const JOIN_FRAME: u64 = 12;
+    const AUDIO_LEAD_FRAMES: u64 = 8;
+    const FRAMES: u8 = 60;
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![video_track(), audio_track()],
+        timescale(1000),
+        Duration::from_secs(1),
+        Duration::from_millis(334),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+
+    let join_ticks = JOIN_FRAME * u64::from(VID_DUR) * AUDIO_RATE / VIDEO_RATE;
+    let mut audio_ticks = join_ticks;
+    let mut audio_pushed = 0usize;
+    for i in 0..FRAMES {
+        if u64::from(i) == JOIN_FRAME {
+            seg.set_start_decode_time(TrackId::new(2), join_ticks)
+                .unwrap();
+        }
+        if u64::from(i) >= JOIN_FRAME {
+            let video_end = (u64::from(i) + 1 + AUDIO_LEAD_FRAMES) * u64::from(VID_DUR) * AUDIO_RATE / VIDEO_RATE;
+            while audio_ticks < video_end {
+                seg.push(
+                    TrackId::new(2),
+                    Sample::new(vec![audio_pushed as u8; 8], None, None, Some(1024), true)
+                        .expect("valid timing"),
+                )
+                .unwrap();
+                audio_ticks += AUDIO_FRAME;
+                audio_pushed += 1;
+            }
+        }
+        seg.push(TrackId::new(1), vsample(i % 30 == 0, i)).unwrap();
+    }
+    seg.flush().unwrap();
+    let parts = seg.take_ready_parts();
+    let mut audio_seen = 0usize;
+    for (i, p) in parts.iter().enumerate() {
+        let Some(audio_start) = part_tfdt_for(&p.bytes, 2) else {
+            continue;
+        };
+        audio_seen += part_sample_count(&p.bytes, 2);
+        let closes_segment = parts
+            .get(i + 1)
+            .is_none_or(|next| next.segment_seq != p.segment_seq);
+        if closes_segment {
+            continue;
+        }
+        let video_start = part_tfdt_for(&p.bytes, 1).expect("video in every part");
+        let video_len =
+            part_sample_count(&p.bytes, 1) as u64 * u64::from(VID_DUR) * AUDIO_RATE / VIDEO_RATE;
+        let window_start = video_start * AUDIO_RATE / VIDEO_RATE;
+        let window_end = window_start + video_len;
+        let audio_len = part_sample_count(&p.bytes, 2) as u64 * AUDIO_FRAME;
+        assert!(
+            audio_start + AUDIO_FRAME > window_start && audio_start < window_end,
+            "part {i}: audio starts at {audio_start} outside the part window {window_start}..{window_end}"
+        );
+        assert!(
+            audio_start + audio_len < window_end + AUDIO_FRAME,
+            "part {i}: audio ends at {} past the part window end {window_end}",
+            audio_start + audio_len
+        );
+    }
+    assert_eq!(audio_seen, audio_pushed, "every audio sample in exactly one part");
+}
