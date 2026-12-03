@@ -107,3 +107,22 @@ fn strict_mode_refuses_a_description_index_that_names_nothing() {
         assert!(read(&bytes, Mode::Strict).is_err(), "index {broken}");
     }
 }
+
+/// `isobmff_whole_file` crash-722066ff: a progressive track whose `stsc` names
+/// a description far past its `stsd`. The strict read refuses it, where it read
+/// it and the writer's output (one `stsd` entry) then failed the same read.
+#[test]
+fn whole_file_crash_722066ff_is_refused_in_strict_mode() {
+    let bytes = test_fixtures::read(
+        "../fuzz/corpus/isobmff_whole_file/regress-4704-stsc-description-past-stsd",
+    );
+    match read(&bytes, Mode::Strict) {
+        Err(isobmff::Error::InvalidValue(value)) => {
+            assert_eq!(value.field, "stsc.sample_description_index");
+        }
+        other => panic!(
+            "expected a refused description index, got {:?}",
+            other.map(|_| ())
+        ),
+    }
+}

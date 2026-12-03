@@ -4043,15 +4043,17 @@ impl Reader {
                         &self.config.limits,
                         file_len,
                         iv_size,
+                        Some(info.entries.len()),
                     )?
                 } else {
                     (
-                        Some(CursorState::new_with_aux(
+                        Some(CursorState::new_counted(
                             stbl,
                             info.track_id,
                             &self.config.limits,
                             file_len,
                             iv_size,
+                            Some(info.entries.len()),
                         )?),
                         Vec::new(),
                     )

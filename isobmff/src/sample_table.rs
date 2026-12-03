@@ -716,6 +716,27 @@ impl CursorState {
         file_len: Option<u64>,
         aux_input: Option<AuxInput<'_>>,
     ) -> Result<Self> {
+        Self::new_counted(
+            stbl,
+            track,
+            limits,
+            file_len,
+            aux_input,
+            description_count(&stbl.children),
+        )
+    }
+
+    /// [`CursorState::new_with_aux`] with the number of `stsd` entries the
+    /// caller knows the track states (the reader's own entry list, which does
+    /// not depend on the `stsd` box having parsed as a typed one).
+    pub(crate) fn new_counted(
+        stbl: &SampleTableBox,
+        track: TrackId,
+        limits: &Limits,
+        file_len: Option<u64>,
+        aux_input: Option<AuxInput<'_>>,
+        descriptions: Option<usize>,
+    ) -> Result<Self> {
         let layout = Layout::resolve(&stbl.children)?;
         let stsc = layout.stsc(stbl)?;
         let size_table = layout.size_table(stbl)?;
@@ -748,7 +769,6 @@ impl CursorState {
                 Ok(())
             }
         })?;
-        let descriptions = description_count(&stbl.children);
         validate_stsc(&stsc.entries, descriptions)?;
         let needed = chunks_needed(&stsc.entries, total_samples)?;
         if u64::from(needed) > chunk_offsets.len() as u64 {
@@ -817,6 +837,7 @@ impl CursorState {
         limits: &Limits,
         file_len: Option<u64>,
         aux_input: Option<AuxInput<'_>>,
+        descriptions: Option<usize>,
     ) -> Result<(Option<Self>, Vec<SampleTableDefect>)> {
         let mut defects = Vec::new();
         let Some(layout) = Layout::resolve_lenient(&stbl.children, &mut defects) else {
@@ -856,7 +877,6 @@ impl CursorState {
                 return Ok((None, defects));
             }
         };
-        let descriptions = description_count(&stbl.children);
         let repair_descriptions = stsc
             .entries
             .iter()
@@ -1456,7 +1476,7 @@ fn description_count(children: &[StblChild]) -> Option<usize> {
 
 /// Whether the one-based `index` names an `stsd` entry (any non-zero index
 /// when the entry count is not known).
-fn names_description(index: u32, descriptions: Option<usize>) -> bool {
+pub(crate) fn names_description(index: u32, descriptions: Option<usize>) -> bool {
     index != 0
         && descriptions.is_none_or(|count| usize::try_from(index).is_ok_and(|index| index <= count))
 }
@@ -1906,6 +1926,7 @@ mod tolerant_senc_tests {
             &limits,
             Some(1 << 20),
             Some(AuxInput::new(IV_SIZE)),
+            None,
         )
         .expect("tolerant walk");
         assert!(state.is_some(), "the samples stay addressable");

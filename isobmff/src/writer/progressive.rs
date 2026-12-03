@@ -1254,8 +1254,23 @@ fn sample_table(
         let descriptions: Vec<u32> = chunks.iter().map(|chunk| chunk.description_index).collect();
         build_stsc_with_descriptions(&counts, &descriptions)?
     };
+    let stsd = sample_description(track)?;
+    for entry in &stsc.entries {
+        if !crate::sample_table::names_description(
+            entry.sample_description_index,
+            Some(stsd.entries.len()),
+        ) {
+            return Err(Error::InvalidValue(
+                broadcast_core::error::InvalidValue::new(
+                    "stsc.sample_description_index",
+                    u64::from(entry.sample_description_index),
+                    "a chunk names an stsd entry the track does not have (ISO/IEC 14496-12:2026 §8.7.4)",
+                ),
+            ));
+        }
+    }
     let mut children = vec![
-        StblChild::Stsd(sample_description(track)?),
+        StblChild::Stsd(stsd),
         StblChild::Stts(track.tables.stts.clone()),
         StblChild::Stsc(stsc),
         sizes,
