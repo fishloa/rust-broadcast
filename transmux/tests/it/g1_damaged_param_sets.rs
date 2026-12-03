@@ -154,5 +154,8 @@ fn g1_audio_only_stray_damaged_video_yields_no_video_track() {
         return;
     };
     let media = test_harness::collect::media_from_ts(&bytes).unwrap();
-    assert_eq!(media.tracks.len(), 26, "phantom video track added");
+    // 26 -> 28: a unit held from before the PMT now follows the live rule, so
+    // a damaged video unit there promotes its PID from its own parameter sets
+    // as a live one does (PIDs 620 and 720, beside the AVC track on 120).
+    assert_eq!(media.tracks.len(), 28, "phantom video track added");
 }

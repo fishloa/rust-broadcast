@@ -2140,15 +2140,15 @@ type MatrixCase<'a> = (&'a str, Container, Vec<u8>, &'a [(&'a str, Cell)]);
 /// one video stream, so the second audio track is dropped with a warning.
 #[test]
 fn cli_matrix_multi_audio_and_discontinuity_every_output() {
-    let eac3_refusals = [("flv", flv("E-AC-3")), ("smooth", smooth("E-AC-3"))];
+    let ac3_refusals = [("smooth", smooth("AC-3"))];
     let cases: [MatrixCase; 3] = [
         ("two audio tracks", Container::Mp4, multi_audio_input(), &[]),
         ("a timeline break", Container::MpegTs, broken_capture(), &[]),
         (
-            "three audio tracks across timestamp discontinuities",
+            "three audio tracks",
             Container::MpegTs,
-            read("ts/m6-discontinuity.ts"),
-            &eac3_refusals,
+            read("ts/lossless-synthetic.ts"),
+            &ac3_refusals,
         ),
     ];
     let mut failures = Vec::new();

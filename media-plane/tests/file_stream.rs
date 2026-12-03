@@ -1206,3 +1206,122 @@ fn mp4_streaming_session_matches_the_stage() {
         );
     }
 }
+
+const REMOVED_TRACK: u32 = 2;
+const SAMPLES_PER_TRACK: usize = 60;
+const FRAME_TICKS: u32 = 3_600;
+
+/// A TS of three data tracks whose second is removed from the programme half
+/// way through (the muxer re-signals the PMT without its PID).
+fn ts_with_a_track_removed() -> (Vec<u8>, usize) {
+    let tracks: Vec<IrTrack> = (1..=3u32)
+        .map(|id| {
+            data_track(
+                id,
+                (0..SAMPLES_PER_TRACK)
+                    .map(|i| {
+                        timed_sample(id as u8, i, i as i64 * i64::from(FRAME_TICKS), FRAME_TICKS)
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    let mut stage = transmux::TsMuxStage::new(
+        Some(transmux::DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
+    let mut bytes = Vec::new();
+    let mut collect = |stage: &mut transmux::TsMuxStage| {
+        while let Some(output) = stage.poll() {
+            if let transmux::mux_stage::MuxOutput::Bytes(chunk) = output {
+                bytes.extend_from_slice(&chunk);
+            }
+        }
+    };
+    for track in &tracks {
+        stage
+            .feed(
+                transmux::mux_stage::MuxInput::Track(Box::new(track.spec.clone())),
+                stage::Instant::ZERO,
+            )
+            .expect("announce");
+    }
+    let half = SAMPLES_PER_TRACK / 2;
+    for index in 0..SAMPLES_PER_TRACK {
+        if index == half {
+            stage
+                .feed(
+                    transmux::mux_stage::MuxInput::TrackRemoved {
+                        track: TrackId::new(REMOVED_TRACK),
+                    },
+                    stage::Instant::ZERO,
+                )
+                .expect("remove");
+        }
+        for track in &tracks {
+            if track.spec.track_id.value() == REMOVED_TRACK && index >= half {
+                continue;
+            }
+            stage
+                .feed(
+                    transmux::mux_stage::MuxInput::Sample {
+                        track: track.spec.track_id,
+                        sample: track.samples[index].clone(),
+                    },
+                    stage::Instant::ZERO,
+                )
+                .expect("sample");
+        }
+        collect(&mut stage);
+    }
+    stage.finish().expect("finish");
+    collect(&mut stage);
+    (bytes, half)
+}
+
+#[test]
+fn samples_queued_for_a_removed_track_are_delivered_before_the_removal() {
+    let (bytes, removed_samples) = ts_with_a_track_removed();
+    let mut session = StreamingFileSession::new(
+        StreamContainer::MpegTs,
+        ProgramId::new(0),
+        Looping::Once,
+        false,
+        limits(),
+    );
+    session
+        .feed(FileInput::Bytes(&bytes), stage::Instant::ZERO)
+        .expect("feed");
+    session
+        .feed(FileInput::Eof, stage::Instant::ZERO)
+        .expect("eof");
+    let mut announced: Vec<Vec<u32>> = Vec::new();
+    let mut per_track: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut damage = 0usize;
+    while let Some(event) = session.poll() {
+        match event {
+            SessionEvent::NewProgram { tracks, .. } => {
+                announced.push(tracks.iter().map(|t| t.track_id.value()).collect());
+            }
+            SessionEvent::Sample { track_id, .. } => {
+                assert!(
+                    announced
+                        .last()
+                        .is_some_and(|set| set.contains(&track_id.value())),
+                    "a sample of track {track_id:?} outside the announced set {announced:?}"
+                );
+                *per_track.entry(track_id.value()).or_default() += 1;
+            }
+            SessionEvent::Damage { .. } => damage += 1,
+            _ => {}
+        }
+    }
+    assert_eq!(
+        per_track.get(&REMOVED_TRACK).copied().unwrap_or(0) + damage,
+        removed_samples,
+        "every sample of the removed track is delivered or reported: {per_track:?}"
+    );
+    assert_eq!(per_track.get(&1), Some(&SAMPLES_PER_TRACK));
+    assert_eq!(per_track.get(&3), Some(&SAMPLES_PER_TRACK));
+}

@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Cea708Decoder::delay_commands_ignored(service)`: how many `DLY` and `DLC` commands a service has carried, which the decoder reads past without applying a delay (R12-16, #4730).
+
 - `CcData::consumed_len`: the byte length of one structure on the wire (header,
   `cc_count` triplets, marker byte), the same length `Serialize` writes, so a
   caller walking a buffer of concatenated `cc_data()` structures advances by
@@ -28,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - dependencies only tests/examples use moved to dev-dependencies (#4414).
+
+### Fixed
+
+- CEA-708: `DefineWindow` on an existing window with another row count keeps the text on screen and leaves the pen writable; the grid grows with blank rows or shrinks keeping the rows the pen needs, and the pen is clamped into it (R12-4, #4730).
+- CEA-708: `BS` erases the one cell it backs over instead of truncating the rest of the row (R12-9, #4730).
+- CEA-708: an extended service block header carrying a number below 7, which §6.2.2 does not permit, is ignored instead of being routed to service 1-6 (R12-14, #4730).
 
 ## [0.11.0] - 2026-11-22
 ### Breaking

@@ -45,6 +45,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ### Fixed
 
+- `TimedEvent::from_scte35` no longer takes a vendor's private descriptor that reuses tag 0x02 as the cue's segmentation event (follows `scte35-splice`'s identifier check; R12-2, #4730).
 - `convert::unique_id` folds a media time past the 32-bit id space into it
   (`% u32::MAX`) again instead of saturating at `0xFFFFFFFF`, so cues without
   their own id keep distinct ids after about 13 hours of live stream.

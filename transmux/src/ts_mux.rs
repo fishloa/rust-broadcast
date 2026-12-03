@@ -385,6 +385,22 @@ fn pcr_gap_damage(track: TrackId, breaks: u64) -> Damage {
         .with_location(DamageLocation::new().with_track(track).with_ordinal(breaks))
 }
 
+pub(crate) const CLAMPED_SAMPLE_DAMAGE: &str =
+    "sample decode time before the stream origin, stamped at the origin";
+
+fn clamped_damage(track: TrackId, samples: u64) -> Damage {
+    Damage::new(
+        DamageKind::TimelineRepaired,
+        Severity::Degraded,
+        CLAMPED_SAMPLE_DAMAGE,
+    )
+    .with_location(
+        DamageLocation::new()
+            .with_track(track)
+            .with_ordinal(samples),
+    )
+}
+
 /// The PCR fill limit on the 90 kHz clock, floored at the maximum PCR
 /// interval: a gap that needs no fill is never over the limit.
 fn fill_limit_ticks(limit: Duration) -> u64 {
@@ -627,6 +643,9 @@ struct TaggedPacket {
     /// [`TIELESS`], so it follows every real packet keyed at the same time.
     track_index: u32,
     packet: [u8; TS_PACKET_SIZE],
+    /// A placeholder, not a packet: the PAT/PMT of the current track set are
+    /// written where it stands (a track change signalled in stream order).
+    psi: bool,
 }
 
 /// Tie-break index of a packet that belongs to no track (a PCR-only packet).
@@ -643,7 +662,9 @@ const PSI_SECTIONS_PER_REPEAT: usize = 2;
 /// emitting whole 188-byte TS packets as [`MuxOutput::Bytes`].
 ///
 /// A single program (PAT PID `0x0000` → PMT PID `0x1000`) enumerates every
-/// carriable track as an elementary stream (PID `0x0100+`); the PCR rides the
+/// carriable track as an elementary stream (PID `0x0100+`, allocated once per
+/// track: a track keeps its PID and `stream_id` for its whole life, and a
+/// removed track's PID is never given to another stream); the PCR rides the
 /// first video PID (or, absent video, the first continuous-audio track, else
 /// the first non-section-carried ES). Each sample becomes one PES packet,
 /// packetised into 188-byte TS packets, interleaved in ascending decode-time
@@ -654,14 +675,16 @@ const PSI_SECTIONS_PER_REPEAT: usize = 2;
 /// - **One time origin**: the first sample carrying a `dts`; every later
 ///   sample is stamped from its own absolute `dts`/`pts` shifted by that same
 ///   origin, so inter-track offsets survive. A sample decoding *before* the
-///   origin clamps to it, so feed samples in (roughly) decode order.
+///   origin is stamped at it and reported by [`TsMuxStage::take_damage`], so
+///   feed samples in (roughly) decode order.
 /// - **PSI**: the PAT/PMT are written once at the start and then repeated
 ///   every constructor-supplied interval of media time, never inside a PES
 ///   packet (ETSI TR 101 290 indicators 1.3/1.5 require PAT/PMT at least every
 ///   0.5 s). `None` (or a zero interval) writes them once only.
-/// - **A track announced or updated mid-stream** emits a new PMT with
-///   `version_number` incremented modulo 32 (§2.4.4.9) at the next repetition,
-///   and the stream continues.
+/// - **A track announced, updated or removed mid-stream** emits a new PAT/PMT,
+///   with `version_number` incremented modulo 32 (§2.4.4.9), where the change
+///   falls in the output (before the first packet of an announced track),
+///   whatever the repetition interval, and the stream continues.
 ///
 /// The stage holds at most one window of built packets: packets may only be
 /// released once no further PCR-only packet can be inserted before them, so it
@@ -676,8 +699,7 @@ pub struct TsMuxStage {
     held_limit_bytes: u64,
     max_pcr_fill_ticks: u64,
     psi_interval_ticks: Option<u64>,
-    /// Announced tracks, in announcement order (the PID / `stream_id`
-    /// assignment order).
+    /// Announced tracks, in announcement order.
     tracks: Vec<StageTrack>,
     /// The stream's time origin: the first sample `dts` and its timescale.
     origin: Option<(i64, Timescale)>,
@@ -713,6 +735,14 @@ pub struct TsMuxStage {
     discontinuity_marks: Vec<Pid>,
     pcr_gap_breaks: u64,
     damage: Option<Damage>,
+    /// Samples stamped earlier than the stream origin and clamped to it, and
+    /// the report of those not yet taken.
+    clamped_samples: u64,
+    clamp_damage: Option<Damage>,
+    /// Each track's PID and `stream_id`, kept for the track's whole life.
+    ids: IdAllocator,
+    /// The PAT/PMT were written since the last packet left the muxer.
+    psi_fresh: bool,
     out: VecDeque<MuxOutput>,
 }
 
@@ -740,6 +770,9 @@ struct StageTrack {
     /// A section-carried `Data` track's next `continuity_counter`, which
     /// persists across its samples (§2.4.3.3). `None` for a PES-carried ES.
     sections_cc: Option<u8>,
+    /// The track's PMT entry is new: a PAT/PMT must stand ahead of its first
+    /// packet.
+    awaiting_psi: bool,
 }
 
 impl StageTrack {
@@ -750,6 +783,7 @@ impl StageTrack {
             next: 0,
             last_order: 0,
             sections_cc: None,
+            awaiting_psi: false,
         }
     }
 }
@@ -803,18 +837,23 @@ impl TsMuxStage {
             discontinuity_marks: Vec::new(),
             pcr_gap_breaks: 0,
             damage: None,
+            clamped_samples: 0,
+            clamp_damage: None,
+            ids: IdAllocator::retaining(),
+            psi_fresh: false,
             out: VecDeque::new(),
         }
     }
 
-    /// The report of PCR gaps left unfilled since the last call, or `None`
-    /// when no gap passed the `max_pcr_fill` given to [`Self::new`].
+    /// The report of PCR gaps left unfilled since the last call (or, once
+    /// none is waiting, of samples stamped at the stream origin because they
+    /// decoded before it), or `None` when there is nothing to report.
     ///
     /// Reports coalesce: one report covers every break since the previous
     /// call, names the track of the latest, and its ordinal is the running
-    /// count of breaks.
+    /// count of breaks. A call returns one report; call again for the next.
     pub fn take_damage(&mut self) -> Option<Damage> {
-        self.damage.take()
+        self.damage.take().or_else(|| self.clamp_damage.take())
     }
 
     /// The configured PAT/PMT repetition interval (`None` = written once).
@@ -829,36 +868,39 @@ impl TsMuxStage {
     }
 
     /// Announce or update one track. A new or changed track set is written
-    /// with a new PMT `version_number` (§2.4.4.9) at the next PSI repetition.
+    /// with a new PMT `version_number` (§2.4.4.9) ahead of the next packet.
     fn announce(&mut self, spec: TrackSpec) -> Result<()> {
-        let changed = match self
-            .tracks
-            .iter()
-            .position(|t| t.spec.track_id == spec.track_id)
-        {
+        let track_id = spec.track_id;
+        match self.tracks.iter().position(|t| t.spec.track_id == track_id) {
             Some(index) => {
                 if self.tracks[index].spec == spec {
                     return Ok(());
                 }
                 self.tracks[index].spec = spec;
-                true
             }
-            None => {
-                self.tracks.push(StageTrack::new(spec));
-                true
-            }
-        };
-        if changed {
-            self.rebuild_plans()?;
+            None => self.tracks.push(StageTrack::new(spec)),
         }
+        self.rebuild_plans()?;
+        let live = self.started || !self.pending.is_empty();
+        for track in &mut self.tracks {
+            if track.spec.track_id == track_id {
+                track.awaiting_psi = live && track.plan.is_some();
+            }
+        }
+        self.signal_track_change();
         Ok(())
     }
 
     /// Drop `track` and re-signal the program without its elementary stream:
     /// the next PAT/PMT carries the reduced set (ISO/IEC 13818-1 §2.4.4). Bytes
-    /// an already-accepted sample produced are not withdrawn — they are on the
-    /// wire — so only the track's future is removed.
+    /// an already-accepted sample produced are not withdrawn, they are on the
+    /// wire, so only the track's future is removed. Its PID is retired.
     fn remove_track(&mut self, track: TrackId) -> Result<()> {
+        let retired = self
+            .tracks
+            .iter()
+            .find(|t| t.spec.track_id == track)
+            .and_then(|t| t.plan.as_ref().map(|p| p.pid));
         let before = self.tracks.len();
         self.tracks.retain(|t| t.spec.track_id != track);
         if self.tracks.len() == before {
@@ -869,29 +911,45 @@ impl TsMuxStage {
                 "ts: the last track was removed, so there is no program left to signal",
             ));
         }
-        self.rebuild_plans()
+        self.ids.retire(track);
+        if let Some(pid) = retired {
+            self.discontinuity_marks.retain(|&held| held != pid);
+        }
+        self.rebuild_plans()?;
+        self.signal_track_change();
+        Ok(())
     }
 
-    /// Re-derive each announced track's elementary stream, PID assignment, the
-    /// PCR PID and the PAT/PMT sections. A track whose codec the TS layer
-    /// cannot carry gets no plan.
+    /// Queue a PAT/PMT where the track change falls in the output order, so a
+    /// receiver sees the new set before any packet that depends on it, with or
+    /// without a repetition interval. A change before the first packet needs
+    /// none: the leading PSI is built from the set as it then stands.
+    fn signal_track_change(&mut self) {
+        if !self.started && self.pending.is_empty() {
+            return;
+        }
+        if self.pending.last().is_some_and(|held| held.psi) {
+            return;
+        }
+        let key = self.last_fed_at.unwrap_or(0);
+        insert_psi_marker(&mut self.pending, key, TIELESS);
+    }
+
+    /// Re-derive each announced track's elementary stream, the PCR PID and the
+    /// PAT/PMT sections. A track whose codec the TS layer cannot carry gets no
+    /// plan; every other track keeps the PID and `stream_id` it was given.
     fn rebuild_plans(&mut self) -> Result<()> {
         let specs: Vec<TrackSpec> = self.tracks.iter().map(|t| t.spec.clone()).collect();
-        let (plans, planned_idx) = plan_plans(&specs)?;
+        let (plans, planned_idx) = plan_plans_with(&specs, &mut self.ids)?;
         for track in &mut self.tracks {
             track.plan = None;
         }
         for (plan, &index) in plans.into_iter().zip(&planned_idx) {
             let track = &mut self.tracks[index];
-            let same_section_pid = track
-                .plan
-                .as_ref()
-                .is_some_and(|old| old.kind.is_section_carried() && old.pid == plan.pid);
-            if !same_section_pid {
-                track.sections_cc = plan
-                    .kind
-                    .is_section_carried()
-                    .then(|| self.continuity.next_for(plan.pid));
+            if !plan.kind.is_section_carried() {
+                track.sections_cc = None;
+            } else if track.sections_cc.is_none() {
+                track.sections_cc = Some(self.continuity.next_for(plan.pid));
             }
             track.plan = Some(plan);
         }
@@ -1001,12 +1059,24 @@ impl TsMuxStage {
         let duration = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
         self.tracks[index].next = local.saturating_add(duration);
 
+        if local < 0 {
+            self.clamped_samples = self.clamped_samples.saturating_add(1);
+            self.clamp_damage = Some(clamped_damage(track_id, self.clamped_samples));
+        }
         let dts_local = local.max(0) as u64;
         let dts90 = rescale(dts_local, timescale) + PCR_LEAD_TICKS;
         let sort_key =
             rescale_for_ordering(dts_local, timescale).max(self.tracks[index].last_order);
         self.tracks[index].last_order = sort_key;
         self.last_fed_at = Some(self.last_fed_at.map_or(sort_key, |fed| fed.max(sort_key)));
+        if core::mem::take(&mut self.tracks[index].awaiting_psi)
+            && !self
+                .pending
+                .iter()
+                .any(|held| held.psi && (held.order, held.track_index) < (sort_key, index as u32))
+        {
+            insert_psi_marker(&mut self.pending, sort_key, 0);
+        }
 
         if self.tracks[index]
             .plan
@@ -1151,6 +1221,16 @@ impl TsMuxStage {
         let mut pending = core::mem::take(&mut self.pending);
         for tagged in pending.drain(..ready) {
             let key = tagged.order;
+            if tagged.psi {
+                if !(self.started && self.psi_fresh && self.pat.is_some()) {
+                    self.write_psi(&mut bytes)?;
+                    self.started = true;
+                    self.psi_due = self
+                        .psi_interval_ticks
+                        .map(|interval| key.saturating_add(interval));
+                }
+                continue;
+            }
             if !self.started {
                 self.started = true;
                 self.write_psi(&mut bytes)?;
@@ -1165,10 +1245,13 @@ impl TsMuxStage {
                 self.psi_due = Some(key.saturating_add(interval));
             }
             self.prev_at = Some(key);
+            self.psi_fresh = false;
             bytes.extend_from_slice(&tagged.packet);
         }
         self.pending = pending;
-        self.out.push_back(MuxOutput::Bytes(bytes.into()));
+        if !bytes.is_empty() {
+            self.out.push_back(MuxOutput::Bytes(bytes.into()));
+        }
         Ok(())
     }
 
@@ -1207,6 +1290,7 @@ impl TsMuxStage {
         }
         self.continuity.set_next_for(PMT_PID, pmt_cc);
         self.pmt = Some(pmt);
+        self.psi_fresh = true;
         Ok(())
     }
 }
@@ -1285,6 +1369,23 @@ fn insert_packet(
             order: sort_key,
             track_index,
             packet,
+            psi: false,
+        },
+    );
+}
+
+/// Insert a PSI placeholder at `sort_key`, ordered among that key's packets by
+/// `track_index` like a packet of that track.
+fn insert_psi_marker(pending: &mut Vec<TaggedPacket>, sort_key: u64, track_index: u32) {
+    let at =
+        pending.partition_point(|held| (held.order, held.track_index) <= (sort_key, track_index));
+    pending.insert(
+        at,
+        TaggedPacket {
+            order: sort_key,
+            track_index,
+            packet: [STUFFING_BYTE; TS_PACKET_SIZE],
+            psi: true,
         },
     );
 }
@@ -1365,10 +1466,18 @@ fn refused_codec(config: &CodecConfig) -> Option<(&'static str, &'static str)> {
 /// [`plan_elementary_streams`] without the "nothing carriable" rejection, for
 /// a caller that only announced tracks and has not fed a sample yet.
 fn plan_plans(specs: &[TrackSpec]) -> Result<(Vec<EsPlan>, Vec<usize>)> {
+    plan_plans_with(specs, &mut IdAllocator::positional())
+}
+
+/// [`plan_plans`] assigning PIDs and `stream_id`s through `ids`: a positional
+/// allocator numbers the carriable tracks in order, a retaining one keeps each
+/// track's identifiers for as long as the track lives.
+fn plan_plans_with(
+    specs: &[TrackSpec],
+    ids: &mut IdAllocator,
+) -> Result<(Vec<EsPlan>, Vec<usize>)> {
     let mut plans: Vec<EsPlan> = Vec::new();
     let mut planned_idx: Vec<usize> = Vec::new();
-    let mut next_pid = ES_PID_BASE.value();
-    let (mut n_video, mut n_audio) = (0u8, 0u8);
     for (idx, spec) in specs.iter().enumerate() {
         // A data track carries the identity of the container it came from;
         // the TS muxer places only a TS elementary-stream identity. The other
@@ -1386,51 +1495,7 @@ fn plan_plans(specs: &[TrackSpec]) -> Result<(Vec<EsPlan>, Vec<usize>)> {
         let Some(kind) = EsKind::from_config(&spec.config) else {
             continue; // uncarriable codec: skip, never fatal.
         };
-        // `stream_id` families (ISO/IEC 13818-1 Table 2-22): video and audio
-        // get the next sequential ID in their `0xEx`/`0xCx` family; an opaque
-        // PES-carried Data stream always gets the fixed `private_stream_1`
-        // (issue #576); a section-carried Data stream emits no PES at all, so
-        // its `stream_id` is never serialized (value irrelevant).
-        let stream_id = if kind.is_video() {
-            // `0xE0..=0xEF` (Table 2-22) is the whole video family; a 17th video
-            // ES would take `0xF0` (`ECM_stream`) and a 33rd would wrap past
-            // `0xFF` — so the count is bounded rather than narrowed (r05-W22).
-            if n_video >= MAX_VIDEO_STREAMS {
-                return Err(Error::TooManyElementaryStreams {
-                    family: "video",
-                    max: MAX_VIDEO_STREAMS,
-                });
-            }
-            let id = StreamId::new(STREAM_ID_VIDEO_BASE + n_video);
-            n_video += 1;
-            id
-        } else {
-            match kind {
-                EsKind::Data {
-                    carriage: DataCarriage::Pes,
-                    ..
-                }
-                | EsKind::Ac4 => StreamId::new(STREAM_ID_PRIVATE_1),
-                EsKind::Data {
-                    carriage: DataCarriage::Sections,
-                    ..
-                } => StreamId::new(0),
-                _ => {
-                    // `0xC0..=0xDF` is the audio family; `0xC0 + 32 = 0xE0` would
-                    // collide with the video range (`0xE0..`) and the demuxer
-                    // would classify it as video (r05-W22).
-                    if n_audio >= MAX_AUDIO_STREAMS {
-                        return Err(Error::TooManyElementaryStreams {
-                            family: "audio",
-                            max: MAX_AUDIO_STREAMS,
-                        });
-                    }
-                    let id = StreamId::new(STREAM_ID_AUDIO_BASE + n_audio);
-                    n_audio += 1;
-                    id
-                }
-            }
-        };
+        let (pid, stream_id) = ids.assign(spec.track_id, kind)?;
         let asc = match &spec.config {
             CodecConfig::Aac { esds, .. } => Some(esds.audio_specific_config()?),
             _ => None,
@@ -1487,9 +1552,7 @@ fn plan_plans(specs: &[TrackSpec]) -> Result<(Vec<EsPlan>, Vec<usize>)> {
         };
         let descriptors = merge_es_info_descriptors(inherited, &synthesized)?;
         plans.push(EsPlan {
-            pid: Pid::try_new(next_pid).map_err(|_| {
-                Error::InvalidInput("too many tracks: elementary PID exceeds 0x1FFF")
-            })?,
+            pid,
             stream_id,
             kind,
             asc,
@@ -1499,9 +1562,151 @@ fn plan_plans(specs: &[TrackSpec]) -> Result<(Vec<EsPlan>, Vec<usize>)> {
             descriptors,
         });
         planned_idx.push(idx);
-        next_pid += 1;
     }
     Ok((plans, planned_idx))
+}
+
+/// Which `stream_id` family (ISO/IEC 13818-1 Table 2-22) a track takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IdFamily {
+    Video,
+    Audio,
+    PrivateStream1,
+    Unwritten,
+}
+
+impl IdFamily {
+    fn of(kind: EsKind) -> Self {
+        if kind.is_video() {
+            return Self::Video;
+        }
+        match kind {
+            EsKind::Data {
+                carriage: DataCarriage::Pes,
+                ..
+            }
+            | EsKind::Ac4 => Self::PrivateStream1,
+            EsKind::Data {
+                carriage: DataCarriage::Sections,
+                ..
+            } => Self::Unwritten,
+            _ => Self::Audio,
+        }
+    }
+}
+
+/// One track's elementary-stream identifiers. `track` is `None` once the track
+/// was removed: the PID stays spent, the `stream_id` becomes reusable.
+#[derive(Debug, Clone)]
+struct IdEntry {
+    track: Option<TrackId>,
+    family: IdFamily,
+    pid: Pid,
+    stream_id: StreamId,
+}
+
+/// Hands out elementary PIDs and `stream_id`s. A retaining allocator gives a
+/// track the same pair for as long as it lives and never gives a retired
+/// track's PID to another stream (a receiver keys its decoder on the PID, and
+/// the PID's continuity counter belongs to one stream); a positional one
+/// numbers the carriable tracks of one fixed track list in order.
+#[derive(Debug, Clone)]
+struct IdAllocator {
+    retain: bool,
+    entries: Vec<IdEntry>,
+    next_pid: u16,
+    next_video: u8,
+    next_audio: u8,
+}
+
+impl IdAllocator {
+    fn positional() -> Self {
+        Self::new(false)
+    }
+
+    fn retaining() -> Self {
+        Self::new(true)
+    }
+
+    fn new(retain: bool) -> Self {
+        Self {
+            retain,
+            entries: Vec::new(),
+            next_pid: ES_PID_BASE.value(),
+            next_video: 0,
+            next_audio: 0,
+        }
+    }
+
+    fn retire(&mut self, track: TrackId) {
+        for entry in &mut self.entries {
+            if entry.track == Some(track) {
+                entry.track = None;
+            }
+        }
+    }
+
+    fn assign(&mut self, track: TrackId, kind: EsKind) -> Result<(Pid, StreamId)> {
+        let family = IdFamily::of(kind);
+        if self.retain
+            && let Some(entry) = self
+                .entries
+                .iter()
+                .find(|e| e.track == Some(track) && e.family == family)
+        {
+            return Ok((entry.pid, entry.stream_id));
+        }
+        if self.retain {
+            self.retire(track);
+        }
+        let stream_id = self.stream_id(family)?;
+        let pid = Pid::try_new(self.next_pid)
+            .map_err(|_| Error::InvalidInput("too many tracks: elementary PID exceeds 0x1FFF"))?;
+        self.next_pid += 1;
+        self.entries.push(IdEntry {
+            track: Some(track),
+            family,
+            pid,
+            stream_id,
+        });
+        Ok((pid, stream_id))
+    }
+
+    /// The next `stream_id` of `family`. A family's counter is monotonic; once
+    /// it is spent the lowest value no live track holds is taken again, since
+    /// only the PID identifies a stream to a receiver.
+    fn stream_id(&mut self, family: IdFamily) -> Result<StreamId> {
+        let (base, max, counter, name) = match family {
+            IdFamily::Video => (
+                STREAM_ID_VIDEO_BASE,
+                MAX_VIDEO_STREAMS,
+                &mut self.next_video,
+                "video",
+            ),
+            IdFamily::Audio => (
+                STREAM_ID_AUDIO_BASE,
+                MAX_AUDIO_STREAMS,
+                &mut self.next_audio,
+                "audio",
+            ),
+            IdFamily::PrivateStream1 => return Ok(StreamId::new(STREAM_ID_PRIVATE_1)),
+            IdFamily::Unwritten => return Ok(StreamId::new(0)),
+        };
+        if *counter < max {
+            let id = StreamId::new(base + *counter);
+            *counter += 1;
+            return Ok(id);
+        }
+        (0..max)
+            .map(|offset| StreamId::new(base + offset))
+            .find(|candidate| {
+                !self
+                    .entries
+                    .iter()
+                    .any(|e| e.track.is_some() && e.family == family && e.stream_id == *candidate)
+            })
+            .ok_or(Error::TooManyElementaryStreams { family: name, max })
+    }
 }
 
 /// Merge a track's inherited PMT `ES_info` descriptor-loop bytes with this
@@ -1916,6 +2121,7 @@ fn mux_tracks_timed_with_cc(
                         order: sort_key,
                         track_index: track_idx as u32,
                         packet: pkt,
+                        psi: false,
                     });
                 }
             } else {
@@ -2117,6 +2323,7 @@ fn emit_pcr_only_packets(
             order: t,
             track_index: TIELESS,
             packet: pkt,
+            psi: false,
         });
     }
 }
@@ -2651,6 +2858,7 @@ fn packetise_pes(
             order: sort_key,
             track_index: TIELESS,
             packet: pkt,
+            psi: false,
         });
         first = false;
     }
@@ -2954,11 +3162,13 @@ mod tests {
                 order: GAP_START,
                 track_index: 0,
                 packet: payload_packet(pcr_pid, PCR_PID_CC),
+                psi: false,
             },
             TaggedPacket {
                 order: GAP_START,
                 track_index: 1,
                 packet: payload_packet(other_pid, OTHER_PID_CC),
+                psi: false,
             },
         ];
         emit_pcr_only_packets(pcr_pid, &mut [GAP_START, GAP_END], u64::MAX, &mut tagged);

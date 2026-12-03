@@ -847,7 +847,7 @@ mod tests {
         Sample {
             data: vec![index as u8; SAMPLE_BYTES].into(),
             timing: Some(SampleTiming::timed_with_duration(dts, dts, 100)),
-            flags: SampleFlags { is_sync: sync },
+            flags: SampleFlags::new(sync),
             provenance: None,
             display: None,
             protection: None,

@@ -41,28 +41,38 @@ macro_rules! converter_tail {
             self.extractor.into_cues()
         }
 
-        /// Consume the converter, rendering a standalone WebVTT document.
+        /// Consume the converter, rendering a standalone WebVTT document and
+        /// the report of what it left out: cues that never had a duration,
+        /// timeline breaks, styling, unmappable characters and, for every
+        /// cue, the position the source gave it.
         #[must_use]
-        pub fn into_webvtt(self) -> alloc::string::String {
-            crate::write_document(&self.into_cues())
+        pub fn into_webvtt(mut self) -> crate::Converted {
+            let report = self.extractor.take_report();
+            crate::report::converted(report, &self.extractor.into_cues(), crate::write_document)
         }
 
         /// Consume the converter, rendering an IMSC 1.1 Text document in
         /// `language` (`xml:lang`; empty when unknown), with a region per
-        /// distinct CEA-608 caption-grid placement.
+        /// distinct CEA-608 caption-grid placement. The report carries what
+        /// extraction left out as well as what the writer did.
         ///
         /// # Errors
         ///
         /// As [`write_imsc_text`](crate::write_imsc_text).
         #[cfg(feature = "ttml")]
-        pub fn into_imsc_text(self, language: &str) -> Result<crate::Converted, crate::Error> {
-            crate::write_imsc_text(&self.extractor.into_placed_cues(), language)
+        pub fn into_imsc_text(mut self, language: &str) -> Result<crate::Converted, crate::Error> {
+            let extraction = self.extractor.take_report();
+            let mut out = crate::write_imsc_text(&self.extractor.into_placed_cues(), language)?;
+            out.report.merge(extraction);
+            Ok(out)
         }
 
-        /// Consume the converter, rendering an SRT document.
+        /// Consume the converter, rendering an SRT document and the report of
+        /// what it left out, as [`into_webvtt`](Self::into_webvtt).
         #[must_use]
-        pub fn into_srt(self) -> alloc::string::String {
-            crate::srt::write_srt(&self.into_cues())
+        pub fn into_srt(mut self) -> crate::Converted {
+            let report = self.extractor.take_report();
+            crate::report::converted(report, &self.extractor.into_cues(), crate::write_srt)
         }
     };
 }
@@ -70,8 +80,7 @@ macro_rules! converter_tail {
 mod cue;
 pub mod error;
 pub mod matrix;
-#[cfg(feature = "ttml")]
-#[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
+#[cfg(any(feature = "ttml", feature = "cc-data", feature = "teletext"))]
 pub mod report;
 mod srt;
 mod text;
@@ -117,8 +126,7 @@ pub use cue::{Cue, PlacedCue, Placement};
 #[cfg(feature = "ttml")]
 #[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
 pub use imsc::{imsc_text_from_cues, imsc_text_from_srt, imsc_text_from_webvtt, write_imsc_text};
-#[cfg(feature = "ttml")]
-#[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]
+#[cfg(any(feature = "ttml", feature = "cc-data", feature = "teletext"))]
 pub use report::{ConversionReport, Converted, Feature, ReportItem};
 #[cfg(feature = "ttml")]
 #[cfg_attr(docsrs, doc(cfg(feature = "ttml")))]

@@ -7,12 +7,18 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::reserved::ReservedOnes;
 
 use crate::error::{Error, Result};
 use crate::time::BreakDuration;
 use crate::traits::CommandDef;
 use crate::{CANCEL_INDICATOR_MASK, U16_LEN, U32_LEN, be};
 use broadcast_core::{Parse, Serialize};
+
+/// Width in bits of the `reserved` run after the compliance flag.
+const HEADER_RESERVED_WIDTH: u32 = HEADER_RESERVED_BITS.count_ones();
+/// Width in bits of the `reserved` run ending the flags byte.
+const FLAGS_RESERVED_WIDTH: u32 = FLAGS_RESERVED_BITS.count_ones();
 
 /// `splice_command_type` for splice_schedule (§9.6.1, Table 7).
 pub const COMMAND_TYPE: u8 = 0x04;
@@ -79,6 +85,14 @@ pub struct SpliceScheduleEvent {
     pub avail_num: u8,
     /// `avails_expected`.
     pub avails_expected: u8,
+    /// The 6 `reserved` bits after the compliance flag, written back as
+    /// parsed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub header_reserved: ReservedOnes<HEADER_RESERVED_WIDTH>,
+    /// The 5 `reserved` bits at the end of the flags byte, written back as
+    /// parsed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub flags_reserved: ReservedOnes<FLAGS_RESERVED_WIDTH>,
 }
 
 impl Default for SpliceScheduleEvent {
@@ -95,6 +109,8 @@ impl Default for SpliceScheduleEvent {
             unique_program_id: 0,
             avail_num: 0,
             avails_expected: 0,
+            header_reserved: ReservedOnes::FILL,
+            flags_reserved: ReservedOnes::FILL,
         }
     }
 }
@@ -140,6 +156,7 @@ impl SpliceScheduleEvent {
             splice_event_id,
             splice_event_cancel_indicator: cancel,
             event_id_compliance_flag: compliance,
+            header_reserved: ReservedOnes::from_bits(u64::from(b & HEADER_RESERVED_BITS)),
             ..Self::default()
         };
         if cancel {
@@ -152,6 +169,7 @@ impl SpliceScheduleEvent {
         ev.out_of_network_indicator = flags & OUT_OF_NETWORK_MASK != 0;
         ev.program_splice_flag = flags & PROGRAM_SPLICE_MASK != 0;
         let duration_flag = flags & DURATION_FLAG_MASK != 0;
+        ev.flags_reserved = ReservedOnes::from_bits(u64::from(flags & FLAGS_RESERVED_BITS));
 
         if ev.program_splice_flag {
             let (t, _) = bytes[*pos..]
@@ -217,7 +235,7 @@ impl SpliceScheduleEvent {
         buf[*pos + SPLICE_EVENT_ID_LEN] = (u8::from(self.splice_event_cancel_indicator)
             << TOP_BIT_SHIFT)
             | (u8::from(self.event_id_compliance_flag) << COMPLIANCE_SHIFT)
-            | HEADER_RESERVED_BITS;
+            | self.header_reserved.get() as u8;
         *pos += EVENT_HEADER_LEN;
         if self.splice_event_cancel_indicator {
             return Ok(());
@@ -228,7 +246,7 @@ impl SpliceScheduleEvent {
         buf[*pos] = (u8::from(self.out_of_network_indicator) << TOP_BIT_SHIFT)
             | (u8::from(self.program_splice_flag) << PROGRAM_SPLICE_SHIFT)
             | (u8::from(duration_flag) << DURATION_FLAG_SHIFT)
-            | FLAGS_RESERVED_BITS;
+            | self.flags_reserved.get() as u8;
         *pos += 1;
 
         if self.program_splice_flag {
@@ -371,10 +389,7 @@ mod tests {
                     splice_event_id: 1,
                     out_of_network_indicator: true,
                     utc_splice_time: Some(0x1234_5678),
-                    break_duration: Some(BreakDuration {
-                        auto_return: false,
-                        duration: 100,
-                    }),
+                    break_duration: Some(BreakDuration::new(false, 100)),
                     unique_program_id: 5,
                     avail_num: 1,
                     avails_expected: 2,
@@ -409,5 +424,21 @@ mod tests {
                 ..Default::default()
             }],
         });
+    }
+
+    /// R12-10: reserved bits written as zero survive a round trip.
+    #[test]
+    fn zero_reserved_bits_round_trip() {
+        let cmd = SpliceSchedule {
+            events: vec![SpliceScheduleEvent::default()],
+        };
+        let mut bytes = cmd.try_to_bytes().unwrap();
+        let header = 1 + SPLICE_EVENT_ID_LEN;
+        bytes[header] &= !HEADER_RESERVED_BITS;
+        bytes[header + 1] &= !FLAGS_RESERVED_BITS;
+        let parsed = SpliceSchedule::parse(&bytes).unwrap();
+        assert_eq!(parsed.events[0].header_reserved.get(), 0);
+        assert_eq!(parsed.events[0].flags_reserved.get(), 0);
+        assert_eq!(parsed.try_to_bytes().unwrap(), bytes);
     }
 }

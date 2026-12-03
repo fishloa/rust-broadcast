@@ -99,7 +99,9 @@ assert!(check(SourceFormat::DvbBitmapSubtitle, TargetFormat::WebVtt).is_err());
 
 CEA-608 (feature `cc-data`): `Cea608ToWebVtt::new(Cea608Channel::Cc1)`, then
 `push_cc_data(pts_90k, &cc_data_bytes)` per access unit, `finalize(end_pts)`, and
-`into_webvtt()` / `into_srt()`. See `examples/cc_to_webvtt.rs`.
+`into_webvtt()` / `into_srt()`, each returning `Converted { text, report }`: the
+report lists what the conversion did not carry (positions, styling, unmappable
+characters, 708 delays, timeline breaks). See `examples/cc_to_webvtt.rs`.
 
 ## What is implemented
 

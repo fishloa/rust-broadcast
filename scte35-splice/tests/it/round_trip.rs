@@ -76,10 +76,7 @@ fn splice_insert_section() {
         mode: SpliceMode::Program(ProgramSplice::At(SpliceTime::at(
             broadcast_common::clock33::Clock33::try_new(0x0_1111_2222).expect("in range"),
         ))),
-        break_duration: Some(BreakDuration {
-            auto_return: false,
-            duration: 90_000 * 15,
-        }),
+        break_duration: Some(BreakDuration::new(false, 90_000 * 15)),
         unique_program_id: 0xBEEF,
         avail_num: 2,
         avails_expected: 5,
@@ -134,6 +131,7 @@ fn section_with_full_descriptor_loop() {
             identifier: CUEI,
             preroll: 50,
             dtmf_chars: vec![b'1', b'2', b'#'],
+            ..DtmfDescriptor::default()
         }
         .try_to_bytes()
         .unwrap(),
@@ -175,6 +173,7 @@ fn section_with_full_descriptor_loop() {
                 num_channels: 0b0010,
                 full_srvc_audio: true,
             }],
+            ..AudioDescriptor::default()
         }
         .try_to_bytes()
         .unwrap(),

@@ -155,7 +155,8 @@ pub const MATRIX: &[MatrixEntry] = &[
                  (Cea608CueExtractor, issue \
                  #568); PAC row/column placement, mid-row style attributes, \
                  and colour are dropped (no line/position cue settings or \
-                 <i>/<u>/<c> tags are emitted)",
+                 <i>/<u>/<c> tags are emitted); the returned report counts each, and \
+                 a PTS that steps back is a counted timeline break",
     },
     MatrixEntry {
         from: Cea608,

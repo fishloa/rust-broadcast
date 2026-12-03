@@ -126,11 +126,12 @@ struct OwnedTrack {
     seek_pre_roll_ns: Option<u64>,
 }
 
-/// Convert a tick value in `timescale` units to Matroska ticks.
-fn to_matroska_ticks(ticks: i64, timescale: broadcast_core::timescale::Timescale) -> i64 {
+/// Convert a tick value in `timescale` units to Matroska ticks; `None` when
+/// the result does not fit the signed 64-bit timestamp.
+fn to_matroska_ticks(ticks: i64, timescale: broadcast_core::timescale::Timescale) -> Option<i64> {
     let ns = (ticks as i128) * i128::from(broadcast_core::units::NANOS_PER_SEC)
         / i128::from(timescale.get());
-    (ns / i128::from(TIMESTAMP_SCALE_NS)) as i64
+    i64::try_from(ns / i128::from(TIMESTAMP_SCALE_NS)).ok()
 }
 
 /// Map one IR track to the writer's `TrackEntry` fields, `number` supplying the
@@ -406,13 +407,15 @@ impl MkvMuxStage {
 
     /// A sample's Block timestamp in Matroska ticks: its presentation time,
     /// else its decode time, in the track's own timescale.
-    fn block_ticks(&self, index: usize, sample: &Sample) -> i64 {
+    fn block_ticks(&self, index: usize, sample: &Sample) -> Result<i64> {
         let pts = sample
             .timing
             .and_then(|timing| timing.pts())
             .or_else(|| sample.timing.and_then(|timing| timing.dts()))
             .unwrap_or(0);
-        to_matroska_ticks(pts, self.tracks[index].timescale)
+        to_matroska_ticks(pts, self.tracks[index].timescale).ok_or(Error::SampleTimeOutOfRange {
+            track: self.tracks[index].track_id,
+        })
     }
 
     fn push(&mut self, track: TrackId, sample: Sample) -> Result<Vec<Write>> {
@@ -425,7 +428,7 @@ impl MkvMuxStage {
         };
         let track_timescale = self.tracks[index].timescale;
         let number = self.tracks[index].number;
-        let raw_ticks = self.block_ticks(index, &sample);
+        let raw_ticks = self.block_ticks(index, &sample)?;
         let pts_ticks = self.rebase[index].apply(raw_ticks);
         let pts = sample
             .timing
@@ -436,7 +439,8 @@ impl MkvMuxStage {
             .timing
             .and_then(|timing| timing.duration())
             .unwrap_or(0);
-        let end_ticks = to_matroska_ticks(pts.saturating_add(i64::from(duration)), track_timescale);
+        let end_ticks = to_matroska_ticks(pts.saturating_add(i64::from(duration)), track_timescale)
+            .ok_or(Error::SampleTimeOutOfRange { track })?;
         let ticks = u64::try_from(end_ticks.saturating_sub(raw_ticks)).unwrap_or(0);
         self.last_end[index] = Some(pts_ticks.saturating_add(i64::try_from(ticks).unwrap_or(0)));
         let Some(writer) = self.writer.as_mut() else {
@@ -485,7 +489,7 @@ impl Stage for MkvMuxStage {
                     .position(|announced| announced.track_id == track)
                     .ok_or(Error::UnannouncedTrack { track })?;
                 if self.awaiting_break[index] {
-                    let natural = self.block_ticks(index, &sample);
+                    let natural = self.block_ticks(index, &sample)?;
                     let last_end = self.last_end[index];
                     self.rebase[index] = last_end.map_or(BreakRebase::NONE, |last_end| {
                         BreakRebase::backwards(last_end, natural)
@@ -1028,6 +1032,44 @@ mod tests {
         assert!(
             times.windows(2).all(|window| window[1] >= window[0]),
             "CueTimes must be non-decreasing, got {times:?}"
+        );
+    }
+
+    /// A sample time whose Matroska timestamp does not fit 64 bits (timescale
+    /// 1 and 9.3e15 ticks, a thousand times that in milliseconds) is refused
+    /// with a typed error; it was written wrapped.
+    #[test]
+    fn a_sample_time_past_the_timestamp_range_is_a_typed_error() {
+        use crate::collect::CollectedTrack as Track;
+        use crate::ir::{Sample, SampleFlags, SampleTiming};
+        use bytes::Bytes;
+
+        const FAR_TICKS: i64 = 9_300_000_000_000_000;
+        let spec = IrTrackSpec::new(
+            TrackId::new(1),
+            timescale(1),
+            CodecConfig::Vp8 {
+                config: crate::matroska_demux::webm_vpcc(),
+                width: 16,
+                height: 16,
+            },
+        );
+        let sample = Sample {
+            data: Bytes::from_static(&[0u8; 4]),
+            timing: Some(SampleTiming::timed_with_duration(FAR_TICKS, FAR_TICKS, 1)),
+            flags: SampleFlags::new(true),
+            provenance: None,
+            display: None,
+            protection: None,
+            trim: crate::ir::SampleTrim::NONE,
+        };
+        let media = Media::new(vec![Track::new(spec, vec![sample])], timescale(1));
+        let mut stage = MkvMuxStage::new(core::time::Duration::from_millis(TEST_CLUSTER_SPAN_MS));
+        assert_eq!(
+            crate::collect::drive(&mut stage, &media, Instant::ZERO).err(),
+            Some(Error::SampleTimeOutOfRange {
+                track: TrackId::new(1)
+            })
         );
     }
 

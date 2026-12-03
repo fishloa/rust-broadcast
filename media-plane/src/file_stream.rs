@@ -342,6 +342,9 @@ struct StreamTrack {
     timescale: f64,
     queue: VecDeque<QueuedSample>,
     queued_bytes: usize,
+    /// The container removed the track: its queued samples still go out, then
+    /// the track is dropped.
+    removed: bool,
     /// The largest presentation time currently queued on this track.
     latest_due: Option<f64>,
     /// Previous raw/widened presentation time, for the 33-bit wrap unroller.
@@ -362,6 +365,7 @@ impl StreamTrack {
             spec,
             queue: VecDeque::new(),
             queued_bytes: 0,
+            removed: false,
             latest_due: None,
             unroll: None,
             range_min: None,
@@ -659,7 +663,11 @@ impl StreamingFileSession {
                     self.upsert_track(spec);
                 }
                 DemuxEvent::TrackRemoved { track_id, .. } => {
-                    self.tracks.retain(|track| track.spec.track_id != track_id);
+                    for track in &mut self.tracks {
+                        if track.spec.track_id == track_id {
+                            track.removed = true;
+                        }
+                    }
                 }
                 DemuxEvent::TracksResolved { .. } => self.tracks_resolved = true,
                 DemuxEvent::Sample {
@@ -685,6 +693,7 @@ impl StreamingFileSession {
             .find(|track| track.spec.track_id == spec.track_id)
         {
             track.spec = spec;
+            track.removed = false;
         } else {
             self.tracks
                 .push(StreamTrack::new(spec, self.limits.pts_window));
@@ -699,7 +708,7 @@ impl StreamingFileSession {
         let Some(index) = self
             .tracks
             .iter()
-            .position(|track| track.spec.track_id == track_id)
+            .position(|track| track.spec.track_id == track_id && !track.removed)
         else {
             return Ok(());
         };
@@ -980,6 +989,8 @@ impl Stage for StreamingFileSession {
         if matches!(self.phase, Phase::Rewinding | Phase::Done) {
             return None;
         }
+        self.tracks
+            .retain(|track| !track.removed || !track.queue.is_empty());
         if self.start_window_closed() && !self.tracks.is_empty() {
             let specs: Vec<TrackSpec> =
                 self.tracks.iter().map(|track| track.spec.clone()).collect();

@@ -122,6 +122,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `RetentionDriver` surfaces the segments its pin loses before it can offer them: `lost_segment_count()` (running total), `take_damage()` (one coalesced report, its ordinal the running count) and `is_terminated()`. It discarded the `Gap`/`Lagged` counts and the termination (R13-9, #4729).
+- `IngestDriver` reports a `TracksChanged` for a program that was never admitted (`DamageKind::TrackDropped`), and remembers the (program, track) pairs it has reported only up to `max_programs`, the oldest forgotten first, so a session cycling refused programs no longer grows the set with its input; a pair forgotten and seen again is reported again (R13-10, #4729).
+- `IngestDriver::took_input` and `AdmittedDriver::took_input` read true after a feed to a running session; they were false after every `feed` (R13-5, #4729).
+- `segmenter::audio::AudioFollower::finish` publishes no gap padding for a follower no leader boundary ever anchored; it published one empty segment for every segment number the leader had reached (R13 extra read, #4729).
+- `SegmentWriter::publish_segment` terminates an `ArchiveOverrun::Terminate` pin only once the eviction is committed, as `try_publish_segment` does; it terminated it while a `StallIngest` pin still held the publisher parked (R13-4, #4729).
+- `StreamingFileSession` delivers the samples still queued for a track the container removes before it drops the track and re-announces the programme; they were discarded without a report (R13-3, #4729).
 - The TS-HLS IDR gate decides a protected sample from its readable NAL headers or the container's sync flag, never from ciphertext (#4599).
 - The segmenter's leader duration history is pruned on the gap-placeholder path too, so repeated gaps cannot grow it past `SegmenterLimits::leader_duration_history`. #4489
 - A finished TS-HLS segment reaches the trunk as the segmenter's shared `Bytes` instead of a copy (#4363).

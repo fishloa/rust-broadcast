@@ -312,6 +312,15 @@ pub enum Error {
         got_len: u64,
     },
 
+    /// A sample's time does not fit the signed 64-bit timestamp the container
+    /// states it in. The sample is refused rather than written wrapped.
+    #[error("a sample time of track {track} does not fit the container's timestamp")]
+    #[non_exhaustive]
+    SampleTimeOutOfRange {
+        /// The track the sample belongs to.
+        track: TrackId,
+    },
+
     /// A sample's `dts` and `pts` differ by more than `i64`, so the
     /// composition offset cannot be represented.
     #[error("sample timestamps span more than i64")]

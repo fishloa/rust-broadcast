@@ -51,7 +51,7 @@ pub(crate) fn be<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N]>
 }
 pub use section::{ClearPayload, SpliceInfoSection};
 pub use tracker::{
-    CueTiming, FeedOutcome, NoCue, SpliceEvent, SpliceObservation, SpliceSanity, SpliceTracker,
-    TrackerLimits, classify_cue_timing, judge_splice_time, kind_label, splice_event,
+    CueTiming, NoCue, SpliceEvent, SpliceObservation, SpliceSanity, SpliceTracker, TrackerLimits,
+    classify_cue_timing, judge_splice_time, kind_label, splice_event,
 };
 pub use traits::{CommandDef, SpliceDescriptorDef};

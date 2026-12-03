@@ -1884,6 +1884,7 @@ fn spawn_ingest(
     let name = route.name.clone();
     let timeouts = crate::source::ingest_timeouts(config);
     let max_pes_unit_bytes = config.max_ingest_pes_unit_bytes;
+    let damaged_units = config.damaged_units;
     let limits = config.pull_limits();
     let ctx = IngestSpawn {
         name: name.clone(),
@@ -1892,6 +1893,7 @@ fn spawn_ingest(
         window_segments: config.window_segments,
         timeouts,
         damage_policy: route.damage_policy.policy(),
+        damaged_units,
         healthy_connection: config.healthy_connection,
         reconnect: crate::source::ReconnectPacing {
             first_wait: config.reconnect_first_wait,
@@ -1969,11 +1971,13 @@ fn spawn_ingest(
                     .with_socket_options(bind)
                     .with_timeouts(timeouts)
                     .with_max_pes_unit_bytes(max_pes_unit_bytes)
+                    .with_damaged_units(damaged_units)
                     .with_live_event_queue_bytes(limits.live_event_queue_bytes),
                 None => crate::source::ts_udp::TsUdpRoute::new(name, addr.clone())
                     .with_socket_options(bind)
                     .with_timeouts(timeouts)
                     .with_max_pes_unit_bytes(max_pes_unit_bytes)
+                    .with_damaged_units(damaged_units)
                     .with_live_event_queue_bytes(limits.live_event_queue_bytes),
             };
             spawn_supervised(
@@ -2037,6 +2041,7 @@ fn spawn_ingest(
             )
             .with_timeouts(timeouts)
             .with_max_pes_unit_bytes(max_pes_unit_bytes)
+            .with_damaged_units(damaged_units)
             .with_live_event_queue_bytes(limits.live_event_queue_bytes);
             spawn_supervised(
                 srt_route,
@@ -2271,6 +2276,8 @@ struct IngestSpawn {
     timeouts: broadcast_net::timeouts::Timeouts,
     /// The route's own damage policy, handed to each input that carries one.
     damage_policy: broadcast_core::damage::DamagePolicy,
+    /// What the TS demuxers do with a damaged access unit.
+    damaged_units: transmux::UnitLossPolicy,
     /// How long a connection must stay up before its reconnect series restarts.
     healthy_connection: Duration,
     /// The supervisor's reconnect pacing for a pull route.
@@ -2346,6 +2353,7 @@ fn pull_route<K: PullDrive>(
         .with_limits(limits)
         .with_timeouts(ctx.timeouts)
         .with_max_pes_unit_bytes(max_pes_unit_bytes)
+        .with_damaged_units(ctx.damaged_units)
         .with_damage_policy(ctx.damage_policy.clone())
         .with_reconnect(ctx.reconnect)
         .with_auth(auth.as_ref().map(crate::config::AuthSpec::to_credentials))
