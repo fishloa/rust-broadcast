@@ -441,18 +441,18 @@ pub(crate) fn build_init_segment(
         out.extend_from_slice(&ftyp.try_to_bytes()?);
     }
     if let Some(shell) = shell {
-        for bytes in shell.top_level_bytes(crate::plan::BoxPosition::AfterFtyp)? {
+        for bytes in shell.top_level_bytes(crate::plan::BoxPosition::AfterFtyp, false)? {
             out.extend_from_slice(&bytes);
         }
     }
     if let Some(shell) = shell {
-        for bytes in shell.top_level_bytes(crate::plan::BoxPosition::BeforeMoov)? {
+        for bytes in shell.top_level_bytes(crate::plan::BoxPosition::BeforeMoov, false)? {
             out.extend_from_slice(&bytes);
         }
     }
     out.extend_from_slice(&moov.try_to_bytes()?);
     if let Some(shell) = shell {
-        for bytes in shell.top_level_bytes(crate::plan::BoxPosition::AfterMoov)? {
+        for bytes in shell.top_level_bytes(crate::plan::BoxPosition::AfterMoov, false)? {
             out.extend_from_slice(&bytes);
         }
     }
