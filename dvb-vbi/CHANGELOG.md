@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PacketAddress`, `NationalOption` and `latin_g0_char`. `TXT_DATA_BLOCK_LEN`
   keeps its path and meaning. A carriage-only consumer turns the feature off.
 
+### Fixed
+
+- `PageAssembler::push`: a row-0 header on the tracked magazine whose Hamming 8/4 bytes do not decode now ends the tracked page, so the rows that follow it (another page's) are no longer shown as subtitle text (R12-1, #4730).
+- `PageAssembler::push` ignores a data field whose `framing_code` is not the EBU Teletext one (R12-15, #4730).
+
 ## [0.9.0] - 2026-11-22
 ### Breaking
 

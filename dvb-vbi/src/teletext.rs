@@ -53,7 +53,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::payload::{TXT_DATA_BLOCK_LEN, TeletextDataField};
+use crate::payload::{FRAMING_CODE_EBU, TXT_DATA_BLOCK_LEN, TeletextDataField};
 
 /// Wire bit positions of the Hamming-8/4 protection bits P1-P4
 /// (ETSI EN 300 706 §8.2, transmission order, LSB first).
@@ -599,9 +599,14 @@ impl PageAssembler {
         }
     }
 
-    /// Feed one data field. Fields of another magazine, of another page, or
-    /// of a row outside `Y=1..=24` are ignored.
+    /// Feed one data field. Fields of another magazine, of another page, of a
+    /// row outside `Y=1..=24`, or whose `framing_code` is not the EBU one are
+    /// ignored; a header on this magazine that does not decode ends the
+    /// tracked page, since the page in transmission is then unknown.
     pub fn push(&mut self, field: &TeletextDataField) {
+        if field.framing_code != FRAMING_CODE_EBU {
+            return;
+        }
         // EN 300 706 transmits each byte of the magazine/packet address and
         // data block LSB-first (§7.1.2/§8.1/§8.2's "bslbf" fields, EN 301 775
         // §4.5) — `txt_data_block_logical()` undoes that wire order; run
@@ -617,6 +622,7 @@ impl PageAssembler {
         }
         if addr.row == 0 {
             let Some(header) = PageHeader::parse(block) else {
+                self.active = false;
                 return;
             };
             self.active = header.page == self.page;
@@ -659,7 +665,6 @@ impl PageAssembler {
 mod tests {
     use super::*;
     use crate::line_header::LineHeader;
-    use crate::payload::FRAMING_CODE_EBU;
     use alloc::vec;
 
     #[test]
@@ -1315,6 +1320,44 @@ mod tests {
             framing_code: FRAMING_CODE_EBU,
             txt_data_block: block.map(u8::reverse_bits),
         }
+    }
+
+    #[test]
+    fn undecodable_foreign_header_ends_the_tracked_page() {
+        let mut asm = PageAssembler::new(8, 0x88);
+        asm.push(&field_from_block(
+            build_header_block(8, 0x88, true, false, false, NationalOption::English),
+            0,
+        ));
+        asm.push(&field_from_block(build_row_block(8, 1, "subtitle"), 1));
+        let mut foreign = build_header_block(8, 0x01, true, false, false, NationalOption::English);
+        foreign[PAGE_TENS_OFFSET] ^= 0b11;
+        asm.push(&field_from_block(foreign, 0));
+        asm.push(&field_from_block(build_row_block(8, 2, "index page"), 2));
+        assert_eq!(asm.display_text(), "subtitle");
+    }
+
+    #[test]
+    fn field_without_the_ebu_framing_code_is_not_decoded() {
+        let mut asm = PageAssembler::new(8, 0x88);
+        let mut header = field_from_block(
+            build_header_block(8, 0x88, true, false, false, NationalOption::English),
+            0,
+        );
+        header.framing_code = crate::payload::FRAMING_CODE_INVERTED;
+        asm.push(&header);
+        asm.push(&field_from_block(build_row_block(8, 1, "text"), 1));
+        assert_eq!(asm.display_text(), "");
+
+        let mut asm = PageAssembler::new(8, 0x88);
+        asm.push(&field_from_block(
+            build_header_block(8, 0x88, true, false, false, NationalOption::English),
+            0,
+        ));
+        let mut row = field_from_block(build_row_block(8, 1, "text"), 1);
+        row.framing_code = 0;
+        asm.push(&row);
+        assert_eq!(asm.display_text(), "");
     }
 
     #[test]
