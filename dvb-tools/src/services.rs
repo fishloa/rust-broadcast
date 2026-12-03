@@ -19,7 +19,9 @@ use std::process::ExitCode;
 
 use dvb_si::collect::SectionSetCollector;
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
-use dvb_si::services::{Absorbed, ServiceInfo, ServiceList, logical_channel_registry};
+use dvb_si::services::{
+    Absorbed, ServiceInfo, ServiceList, ServiceListLimits, logical_channel_registry,
+};
 
 use crate::util::PacketReader;
 
@@ -47,6 +49,9 @@ fn print_row(row: &ServiceInfo) {
 /// at the value the library used to impose.
 const MAX_PARTIAL_KEYS: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.saturating_add(255);
 
+/// Services the list keeps: this tool's chosen bound, above any real multiplex.
+const MAX_SERVICES: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.saturating_add(65_535);
+
 pub fn run(path: &str) -> ExitCode {
     let mut packets = match PacketReader::open(path, "dvb-tools services") {
         Ok(p) => p,
@@ -55,7 +60,9 @@ pub fn run(path: &str) -> ExitCode {
 
     let mut demux = SiDemux::new(SiDemuxConfig::new(crate::util::SI_GATE_CAPACITY));
     let mut collector = SectionSetCollector::new(MAX_PARTIAL_KEYS);
-    let mut services = ServiceList::new();
+    let mut services = ServiceList::new(ServiceListLimits {
+        max_services: MAX_SERVICES,
+    });
     let lcn_registry = logical_channel_registry();
     let mut sdt_seen = 0u32;
     let mut nit_seen = 0u32;
