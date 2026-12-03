@@ -2485,9 +2485,7 @@ impl ListenerCore {
         let concluded_at = entry.concluded_at.unwrap_or_else(Instant::now);
         let epoch = entry.created_at;
         let tsbpd_time_base = tsbpd_time_base_at(epoch, concluded_at, entry.peer_timestamp_us);
-        let Some(drift_window) = NonZeroU32::new(self.io.drift_sample_count) else {
-            return None;
-        };
+        let drift_window = NonZeroU32::new(self.io.drift_sample_count)?;
 
         if let Some(response) = entry.last_response.clone() {
             self.remember_accept(
