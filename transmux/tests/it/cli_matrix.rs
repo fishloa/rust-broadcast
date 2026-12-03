@@ -2046,17 +2046,19 @@ fn same_shape(src: &Collected, dst: &Collected) -> Result<(), String> {
 /// one video stream, so the second audio track is dropped with a warning.
 #[test]
 fn cli_matrix_multi_audio_and_discontinuity_every_output() {
-    let cases: [(&str, Container, Vec<u8>); 3] = [
-        ("two audio tracks", Container::Mp4, multi_audio_input()),
-        ("a timeline break", Container::MpegTs, broken_capture()),
+    let eac3_refusals = [("flv", flv("E-AC-3")), ("smooth", smooth("E-AC-3"))];
+    let cases: [(&str, Container, Vec<u8>, &[(&str, Cell)]); 3] = [
+        ("two audio tracks", Container::Mp4, multi_audio_input(), &[]),
+        ("a timeline break", Container::MpegTs, broken_capture(), &[]),
         (
             "three audio tracks across timestamp discontinuities",
             Container::MpegTs,
             read("ts/m6-discontinuity.ts"),
+            &eac3_refusals,
         ),
     ];
     let mut failures = Vec::new();
-    for (name, container, input) in &cases {
+    for (name, container, input, refused) in &cases {
         let source = collect_input(*container, input);
         for kind in OUTPUTS {
             let seekable = run_bytes(input, &opts(kind));
@@ -2070,7 +2072,13 @@ fn cli_matrix_multi_audio_and_discontinuity_every_output() {
                 let output = match result {
                     Ok(output) => output,
                     Err(error) => {
-                        failures.push(format!("{what}: refused: {error}"));
+                        let documented = refused.iter().any(|(output, cell)| {
+                            *output == kind.name
+                                && matches!(cell, Cell::Refused(refusal) if refusal.matches(&error))
+                        });
+                        if !documented {
+                            failures.push(format!("{what}: refused: {error}"));
+                        }
                         continue;
                     }
                 };

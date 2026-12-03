@@ -118,10 +118,62 @@ pub fn is_anchor_capable(config: &CodecConfig) -> bool {
     )
 }
 
+/// The one media type a segment states its durations from, in order of
+/// preference.
+///
+/// RFC 8216bis, Media Segment formats, general rules
+/// (`private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md`
+/// section 1): the duration of a segment is the total presentation duration of
+/// the samples of a single media type; when the segment carries several, the
+/// values of one type are used, "preferring video media over audio over
+/// subtitles". Apple's HLS Authoring Specification item 8.1
+/// (`private/specs-verified/hls/apple/hls-authoring-spec.md`) bounds the
+/// accuracy: the `EXTINF` sum of any contiguous group of segments is within
+/// one video frame duration of the content's actual duration. A track of
+/// another type that leads or trails the preferred one is therefore not part
+/// of the stated duration; the player places it by its own timestamps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum MediaPreference {
+    Video,
+    Audio,
+    Other,
+}
+
+impl MediaPreference {
+    pub(crate) fn of(config: &CodecConfig) -> Self {
+        if config.is_video() {
+            Self::Video
+        } else if config.is_audio() {
+            Self::Audio
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// Which of a segment's tracks states its duration: the anchor when it holds
+/// any presentation time in the segment, else the track of the most preferred
+/// media type that does (the first of its type), so a segment whose anchor
+/// has no samples is still measured, never stated as zero. `spans` holds, per
+/// track in the segmenter's order, its preference and its span in the segment
+/// in any one unit; `None` when no track has any time.
+pub(crate) fn stating_track(anchor: usize, spans: &[(MediaPreference, u64)]) -> Option<usize> {
+    if spans.get(anchor).is_some_and(|&(_, span)| span > 0) {
+        return Some(anchor);
+    }
+    spans
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, span))| *span > 0)
+        .min_by_key(|(index, (preference, _))| (*preference, *index))
+        .map(|(index, _)| index)
+}
+
 /// Choose the anchor track index used for segment-cut boundaries: the first
-/// video track (any `CodecConfig::is_video` codec — issue #628; that predicate
-/// is crate-internal), else the
-/// first [`is_anchor_capable`] track.
+/// track of the most preferred media type ([`MediaPreference`]: video, else
+/// audio, else any other) that is [`is_anchor_capable`] (any
+/// `CodecConfig::is_video` codec counts as video — issue #628; that predicate
+/// is crate-internal).
 ///
 /// Never silently falls back to track 0 when no track qualifies: that would
 /// pick a track whose clock can never advance (e.g. a section-only,
@@ -137,11 +189,11 @@ pub fn choose_anchor<'a, I>(configs: I) -> Result<usize>
 where
     I: Iterator<Item = &'a CodecConfig>,
 {
-    let configs: Vec<&CodecConfig> = configs.collect();
     configs
-        .iter()
-        .position(|c| c.is_video())
-        .or_else(|| configs.iter().position(|c| is_anchor_capable(c)))
+        .enumerate()
+        .filter(|(_, config)| is_anchor_capable(config))
+        .min_by_key(|&(index, config)| (MediaPreference::of(config), index))
+        .map(|(index, _)| index)
         .ok_or(Error::InvalidInput(
             "no anchor-capable track: segmentation needs a video track, or at least one \
              track whose samples carry a real duration or decode time — a track set of \
@@ -582,7 +634,7 @@ impl Segmenter {
     /// Cut the buffered samples across all tracks into one media segment, advance
     /// each track's `base_decode`, and clear the buffers.
     fn cut_segment(&mut self) -> Result<()> {
-        let (seg, anchor_duration) = {
+        let seg = {
             let frags: Vec<FragmentTrackData<'_>> = self
                 .tracks
                 .iter()
@@ -596,16 +648,8 @@ impl Segmenter {
             if frags.is_empty() {
                 return Ok(());
             }
-            let bytes = build_media_segment(self.next_seq, &frags)?;
-            let mut anchor_clock =
-                MediaClock::resumed_at(self.tracks[self.anchor].flush_clock.last_dts());
-            let anchor_duration = self.tracks[self.anchor]
-                .pending
-                .iter()
-                .map(|s| anchor_clock.tick(s))
-                .sum();
-            (bytes, anchor_duration)
-        }; // immutable borrow of `self.tracks` ends here, before the mutation below
+            build_media_segment(self.next_seq, &frags)?
+        };
 
         // The discontinuity flag is the explicit `MuxInput::Discontinuity`
         // request only: `Segmenter` has no API that changes a track's
@@ -635,13 +679,26 @@ impl Segmenter {
                 }
             })
             .collect();
-        let track = self.tracks[self.anchor].spec.track_id;
-        let timescale = self.tracks[self.anchor].spec.timescale.get();
-        let start = self.tracks[self.anchor].base_decode;
-        let independent = self.tracks[self.anchor]
-            .pending
-            .first()
-            .is_some_and(|s| s.flags.is_sync);
+        let spans: Vec<(MediaPreference, u64)> = self
+            .tracks
+            .iter()
+            .map(|t| {
+                let span = tracks
+                    .iter()
+                    .find(|part| part.track == t.spec.track_id)
+                    .map_or(0, |part| part.duration);
+                (MediaPreference::of(&t.spec.config), span)
+            })
+            .collect();
+        let stating = &self.tracks[stating_track(self.anchor, &spans).unwrap_or(self.anchor)];
+        let track = stating.spec.track_id;
+        let timescale = stating.spec.timescale.get();
+        let start = stating.base_decode;
+        let anchor_duration = tracks
+            .iter()
+            .find(|part| part.track == track)
+            .map_or(0, |part| part.duration);
+        let independent = stating.pending.first().is_some_and(|s| s.flags.is_sync);
 
         self.next_seq += 1;
         for t in &mut self.tracks {
