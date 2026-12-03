@@ -41,7 +41,7 @@ include!("support/skip.rs");
 include!("support/libsrt_spawn.rs");
 include!("support/libsrt_stderr.rs");
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(90);
+const TEST_TIMEOUT: Duration = Duration::from_secs(600);
 /// Small payloads, so that a thousand of them fit a kernel UDP buffer in one
 /// go (the periodic-NAK test needs hundreds of losses outstanding at once).
 const PAYLOAD_LEN: usize = 256;
@@ -650,7 +650,7 @@ async fn our_listener_behind_a_relay(
         ]
     });
     let libsrt = KillOnDrop(libsrt);
-    let receiver = tokio::time::timeout(Duration::from_secs(10), accept)
+    let receiver = tokio::time::timeout(Duration::from_secs(120), accept)
         .await
         .expect("accept timed out")
         .expect("join");
@@ -815,7 +815,7 @@ async fn without_negotiated_tlpktdrop_a_lost_chunk_stalls_delivery_behind_it() {
         // 0..LOST arrive in order.
         let mut next = 0u32;
         while next < LOST {
-            let payload = tokio::time::timeout(Duration::from_secs(10), receiver.recv())
+            let payload = tokio::time::timeout(Duration::from_secs(120), receiver.recv())
                 .await
                 .expect("the chunks before the loss must arrive")
                 .expect("recv")

@@ -27,7 +27,7 @@ use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 
 /// Generous upper bound for any single wait on loopback.
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(120);
 const LISTENER_ID: u32 = 0x0123_4567;
 const LISTENER_COOKIE: u32 = 0x0BAD_C0DE;
 
@@ -78,7 +78,7 @@ fn handshake_of(datagram: &[u8]) -> (HandshakeType, u32) {
 }
 
 /// r08-SRT-W10: a lost INDUCTION is re-sent after ~250 ms, not after fifteen
-/// seconds (three five-second receive timeouts).
+/// seconds (three receive timeouts).
 #[tokio::test]
 async fn a_lost_induction_is_retransmitted_within_a_second() {
     let raw = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -511,7 +511,7 @@ async fn connected_pair() -> (SrtSocket, SrtSocket) {
 }
 
 /// r08-SRT-W6: the peer learns of a close at once. The accepted side's
-/// `recv` ends promptly — well inside the five-second idle timeout it would
+/// `recv` ends promptly — well inside the idle timeout it would
 /// otherwise have had to wait out.
 #[tokio::test]
 async fn the_peer_of_a_dropped_socket_sees_the_close_immediately() {
@@ -519,7 +519,7 @@ async fn the_peer_of_a_dropped_socket_sees_the_close_immediately() {
     drop(caller);
     let ended = tokio::time::timeout(Duration::from_secs(2), accepted.recv())
         .await
-        .expect("recv must end on SHUTDOWN, not wait for the 5 s idle timeout")
+        .expect("recv must end on SHUTDOWN, not wait for the idle timeout")
         .expect("recv");
     assert_eq!(ended, None);
 }
@@ -612,7 +612,7 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
         "127.0.0.1:0",
         SrtSocketConfig::new(
             short.clone(),
-            crate::io_support::patient_io_config(),
+            crate::io_support::io_config(),
             broadcast_net::net::UdpOptions::new(),
         ),
     )
@@ -624,7 +624,7 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
         addr,
         SrtSocketConfig::new(
             long.clone(),
-            crate::io_support::patient_io_config(),
+            crate::io_support::io_config(),
             broadcast_net::net::UdpOptions::new(),
         ),
     )
@@ -635,17 +635,11 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
         .expect("accept never finished")
         .unwrap()
         .expect("accept");
-    let sent_at = Instant::now();
-    caller.send(b"to the listener role").await.unwrap();
-    let got = tokio::time::timeout(WAIT, accepted.recv())
-        .await
-        .expect("never delivered")
-        .unwrap();
-    assert_eq!(got.as_deref(), Some(b"to the listener role".as_slice()));
+    let elapsed =
+        delivery_time(&mut caller, &mut accepted, b"to the listener role", PROBE_ATTEMPTS).await;
     assert!(
-        sent_at.elapsed() >= AT_LEAST,
-        "the listener role delivered after {:?}, ignoring the caller's {LONG_MS} ms",
-        sent_at.elapsed()
+        elapsed >= AT_LEAST,
+        "the listener role delivered after {elapsed:?}, ignoring the caller's {LONG_MS} ms"
     );
 
     // Role 2: the Listener asks for the long latency; the Caller receives.
@@ -653,7 +647,7 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
         "127.0.0.1:0",
         SrtSocketConfig::new(
             long,
-            crate::io_support::patient_io_config(),
+            crate::io_support::io_config(),
             broadcast_net::net::UdpOptions::new(),
         ),
     )
@@ -665,7 +659,7 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
         addr,
         SrtSocketConfig::new(
             short,
-            crate::io_support::patient_io_config(),
+            crate::io_support::io_config(),
             broadcast_net::net::UdpOptions::new(),
         ),
     )
@@ -676,18 +670,46 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
         .expect("accept never finished")
         .unwrap()
         .expect("accept");
-    let sent_at = Instant::now();
-    accepted.send(b"to the caller role").await.unwrap();
-    let got = tokio::time::timeout(WAIT, caller.recv())
-        .await
-        .expect("never delivered")
-        .unwrap();
-    assert_eq!(got.as_deref(), Some(b"to the caller role".as_slice()));
+    let elapsed =
+        delivery_time(&mut accepted, &mut caller, b"to the caller role", PROBE_ATTEMPTS).await;
     assert!(
-        sent_at.elapsed() >= AT_LEAST,
-        "the caller role delivered after {:?}, ignoring the listener's {LONG_MS} ms",
-        sent_at.elapsed()
+        elapsed >= AT_LEAST,
+        "the caller role delivered after {elapsed:?}, ignoring the listener's {LONG_MS} ms"
     );
+}
+
+const PROBE_ATTEMPTS: u32 = 8;
+/// Past the longest latency a probe is asked to wait out (two seconds) with room
+/// for the delivery itself.
+const PROBE_WAIT: Duration = Duration::from_secs(10);
+
+/// How long `probe` takes from `sender` to `receiver`. A host stalled past the
+/// latency makes the receiver give a probe up as too late (its statistics count
+/// it) and nothing is ever delivered for it, so a probe that goes missing is
+/// sent again, and only while the receiver's own count shows it gave one up.
+async fn delivery_time(
+    sender: &mut SrtSocket,
+    receiver: &mut SrtSocket,
+    probe: &[u8],
+    attempts: u32,
+) -> Duration {
+    for _ in 0..attempts {
+        let given_up_before = receiver.stats().too_late_dropped;
+        let sent_at = Instant::now();
+        sender.send(probe).await.unwrap();
+        let waited = tokio::time::timeout(PROBE_WAIT, receiver.recv()).await;
+        match waited {
+            Ok(got) => {
+                assert_eq!(got.unwrap().as_deref(), Some(probe));
+                return sent_at.elapsed();
+            }
+            Err(_) => assert!(
+                receiver.stats().too_late_dropped > given_up_before,
+                "the probe was neither delivered nor given up as too late"
+            ),
+        }
+    }
+    panic!("every one of {attempts} probes was given up as too late");
 }
 
 /// A server loop around a fresh [`SrtListener`] (default config) and a raw

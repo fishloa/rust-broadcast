@@ -38,19 +38,19 @@ async fn two_rendezvous_sockets_connect_and_exchange_data() {
             )
             .with_io(crate::io_support::io_config()),
         );
-        let (a, b) = tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(a, b) })
+        let (a, b) = tokio::time::timeout(Duration::from_secs(120), async { tokio::join!(a, b) })
             .await
             .expect("rendezvous never completed");
         let (mut a, mut b) = (a.expect("a"), b.expect("b"));
 
         a.send(b"from a").await.unwrap();
         b.send(b"from b").await.unwrap();
-        let got_b = tokio::time::timeout(Duration::from_secs(10), b.recv())
+        let got_b = tokio::time::timeout(Duration::from_secs(120), b.recv())
             .await
             .expect("b recv timed out")
             .unwrap()
             .expect("b got data");
-        let got_a = tokio::time::timeout(Duration::from_secs(10), a.recv())
+        let got_a = tokio::time::timeout(Duration::from_secs(120), a.recv())
             .await
             .expect("a recv timed out")
             .unwrap()

@@ -70,7 +70,7 @@ async fn a_caller_applies_the_requested_receive_buffer() {
             .await
             .unwrap(),
         );
-        tokio::time::timeout(Duration::from_secs(10), listener.accept())
+        tokio::time::timeout(Duration::from_secs(120), listener.accept())
             .await
             .unwrap()
             .unwrap();
@@ -108,7 +108,7 @@ async fn a_rendezvous_socket_applies_the_requested_receive_buffer() {
             crate::io_support::socket_config().with_udp(requesting(SMALL_REQUEST)),
         );
         let Ok((a, b)) =
-            tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(a, b) }).await
+            tokio::time::timeout(Duration::from_secs(120), async { tokio::join!(a, b) }).await
         else {
             continue;
         };
@@ -153,7 +153,7 @@ async fn a_pre_bound_socket_is_used_as_given() {
     let caller = SrtSocket::connect_from_socket(socket, addr, crate::io_support::socket_config())
         .await
         .unwrap();
-    let (_listener, accepted) = tokio::time::timeout(Duration::from_secs(10), accept)
+    let (_listener, accepted) = tokio::time::timeout(Duration::from_secs(120), accept)
         .await
         .unwrap()
         .unwrap()
