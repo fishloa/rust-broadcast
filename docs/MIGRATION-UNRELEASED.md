@@ -484,5 +484,8 @@ loses `Read`, `WriterUnavailable`, `NotARegularFile`, `FileChangedContainer`
 and `Cancelled`, which are `multimux::MultimuxError::{FileRead,
 FileWriterUnavailable, FileNotRegular, FileChangedContainer,
 FileReaderCancelled}`. `FlvDemuxLimits`, `PsDemuxLimits`, `RtpStreamLimits`,
-`TsDemuxLimits`, dvr-runtime's `RetentionLimits` and `CacheLimits` and
+`TsDemuxLimits` (which also takes `max_programs`, `max_es_pids` and
+`max_pes_total_bytes`: `TsDemuxLimits::new(pes_unit, probe, probe_total,
+unattributed, degraded, 512, 2048, 64 << 20)` keeps the application values;
+a struct literal names the three fields), dvr-runtime's `RetentionLimits` and `CacheLimits` and
 broadcast-matroska's `Limits` are no longer `#[non_exhaustive]`.
