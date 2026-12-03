@@ -213,13 +213,13 @@ impl TopLevelExtras {
         let Some(shell) = shell else {
             return Ok(Self::default());
         };
-        let mut after_ftyp = serialized(shell, BoxPosition::AfterFtyp)?;
+        let mut after_ftyp = serialized(shell, BoxPosition::AfterFtyp, false)?;
         let mut after_mdat = if fragments_follow {
             Vec::new()
         } else {
-            serialized(shell, BoxPosition::AfterMdat)?
+            serialized(shell, BoxPosition::AfterMdat, faststart)?
         };
-        let before_moov = serialized(shell, BoxPosition::BeforeMoov)?;
+        let before_moov = serialized(shell, BoxPosition::BeforeMoov, false)?;
         if faststart {
             after_ftyp.extend(before_moov);
         } else {
@@ -227,7 +227,7 @@ impl TopLevelExtras {
         }
         Ok(Self {
             after_ftyp,
-            after_moov: serialized(shell, BoxPosition::AfterMoov)?,
+            after_moov: serialized(shell, BoxPosition::AfterMoov, false)?,
             after_mdat,
         })
     }
@@ -269,8 +269,8 @@ impl TopLevelExtras {
 }
 
 /// The shell's carried boxes at one position, as complete box bytes.
-fn serialized(shell: &MovieShell, position: BoxPosition) -> Result<Vec<Vec<u8>>> {
-    shell.top_level_bytes(position)
+fn serialized(shell: &MovieShell, position: BoxPosition, ends_file: bool) -> Result<Vec<Vec<u8>>> {
+    shell.top_level_bytes(position, ends_file)
 }
 
 /// One planned chunk: a run of consecutive samples of one track.

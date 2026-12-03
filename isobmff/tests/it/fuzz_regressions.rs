@@ -913,3 +913,68 @@ fn reader_fragmented_crash_f995d362_never_requests_past_the_offset_space() {
         }
     }
 }
+
+#[test]
+fn ipma_entry_ending_at_its_item_id_is_a_typed_error_not_an_index_panic() {
+    let body = [0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 1, 1, 0, 2];
+    let bytes = boxed(*b"ipma", &body);
+    assert!(isobmff::item::ItemPropertyAssociationBox::parse(&bytes).is_err());
+}
+
+#[test]
+fn vp08_with_an_extends_to_end_vpcc_is_carried_not_retyped() {
+    use isobmff::vp_codec::Vp8SampleEntry;
+    let hex = "00000000000000010600f1600218000000000000000000000040003000480000004800000000000000010a56504320436f64696e672800000000000000000000000000000000000700f1600218fe000000007670634301000000010a800000010000000000000000000000000014627472740000040100000000ffffff0100008e300076756964008e30";
+    let body: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+        .collect();
+    let bytes = boxed(*b"vp08", &body);
+    if let Ok(entry) = Vp8SampleEntry::parse(&bytes) {
+        assert_eq!(entry.try_to_bytes().expect("serializes"), bytes);
+    }
+}
+
+#[test]
+fn two_tracks_with_one_track_id_never_reach_the_plan_twice() {
+    use isobmff::reader::{Mode, Reader, ReaderConfig, SampleOrder, Step};
+    let data: &[u8] =
+        include_bytes!("../../../fuzz/corpus/isobmff_whole_file/regress-4715-duplicate-track-id");
+    for mode in [Mode::Strict, Mode::Permissive] {
+        let mut reader = Reader::new(
+            ReaderConfig::new(test_harness::isobmff_limits())
+                .with_total_len(Some(data.len() as u64))
+                .with_order(SampleOrder::File)
+                .with_mode(mode),
+        );
+        for _ in 0..100_000 {
+            match reader.step() {
+                Ok(Step::Need(range)) => {
+                    let start = usize::try_from(range.offset()).expect("offset");
+                    let end = usize::try_from(range.end().expect("end"))
+                        .expect("end")
+                        .min(data.len());
+                    if reader.supply(range.offset(), &data[start..end]).is_err() {
+                        break;
+                    }
+                }
+                Ok(Step::Tracks(tracks)) => {
+                    let mut ids: Vec<u32> = tracks.iter().map(|t| t.track_id.value()).collect();
+                    ids.sort_unstable();
+                    ids.dedup();
+                    assert_eq!(
+                        ids.len(),
+                        tracks.len(),
+                        "{mode:?} {:?}",
+                        tracks
+                            .iter()
+                            .map(|t| t.track_id.value())
+                            .collect::<Vec<_>>()
+                    );
+                }
+                Ok(Step::Done) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+    }
+}
