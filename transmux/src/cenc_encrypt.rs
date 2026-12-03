@@ -401,7 +401,7 @@ impl TrackNal {
             match found {
                 Ok(end) => return Some(end),
                 Err(broadcast_bitstream::Error::BufferTooShort(_)) if window < nal.len() => {
-                    window = window.saturating_mul(2);
+                    window = window.saturating_mul(HEADER_PROBE_GROWTH);
                 }
                 Err(_) => return None,
             }
@@ -1040,6 +1040,8 @@ fn clears_slice_header(codec: NalCodec, scheme: CencScheme) -> bool {
 /// past them, so a longer header is still found and the cost follows the header,
 /// not the NAL unit (a probe size, not a limit).
 const HEADER_PROBE_BYTES: usize = 16;
+/// The factor the probe window grows by while the header runs past it.
+const HEADER_PROBE_GROWTH: usize = 2;
 
 /// What a [`Damage`] from [`CencEncryptStage::take_damage`] names.
 const UNLOCATED_SLICE_HEADER: &str = "slice header end (kept protected)";
