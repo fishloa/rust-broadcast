@@ -836,12 +836,38 @@ impl IngestConfig {
 /// embeds one of these per admitted session, so this is also where an
 /// accepted connection's per-program `Trunk` bookkeeping actually lives.
 /// The damage bookkeeping one driver keeps: the reports it has not handed the
-/// host yet, and the tracks it has already reported undeliverable (one report
-/// per track, however many samples of it arrive).
+/// host yet, and the (program, track) pairs it has already reported
+/// undeliverable (one report per pair, however many samples of it arrive). The
+/// pairs are remembered up to the driver's `max_programs`, the oldest
+/// forgotten first, so a session rotating refused programs and tracks cannot
+/// grow the set with its input.
 #[derive(Default)]
 struct IngestDamage {
     reports: VecDeque<SessionEvent>,
-    dropped_tracks: std::collections::HashSet<(ProgramId, TrackId)>,
+    dropped: DroppedPairs,
+}
+
+#[derive(Default)]
+struct DroppedPairs {
+    order: VecDeque<(ProgramId, Option<TrackId>)>,
+    seen: std::collections::HashSet<(ProgramId, Option<TrackId>)>,
+}
+
+impl DroppedPairs {
+    /// Remember `pair`, holding at most `cap` of them; `true` when it was not
+    /// already remembered.
+    fn note(&mut self, pair: (ProgramId, Option<TrackId>), cap: usize) -> bool {
+        if !self.seen.insert(pair) {
+            return false;
+        }
+        self.order.push_back(pair);
+        while self.order.len() > cap {
+            if let Some(oldest) = self.order.pop_front() {
+                self.seen.remove(&oldest);
+            }
+        }
+        true
+    }
 }
 
 pub struct IngestDriver<S: IngestSession> {
@@ -942,7 +968,7 @@ impl<S: IngestSession> IngestDriver<S> {
     /// A no-op once the session has reached a terminal state — it is never
     /// fed again.
     pub fn feed(&mut self, input: S::In<'_>, now: stage::Instant) {
-        self.touched = false;
+        self.touched = self.health.is_running();
         if !self.health.is_running() {
             return;
         }
@@ -1040,7 +1066,8 @@ impl<S: IngestSession> IngestDriver<S> {
         &self.health
     }
 
-    /// Whether the last [`Self::feed`] carried input from the peer — see
+    /// Whether the last [`Self::feed`] carried input from the peer: a feed to
+    /// a running session does, one to a finished session does not — see
     /// [`Self::note_activity`].
     pub fn took_input(&self) -> bool {
         self.touched
@@ -1139,15 +1166,34 @@ impl<S: IngestSession> IngestDriver<S> {
     /// host will not see, told once per track (a run of frames is one
     /// report), with the program it named when it named one.
     fn report_dropped_sample(&mut self, program: ProgramId, track_id: TrackId) {
-        if !self.damage.dropped_tracks.insert((program, track_id)) {
+        self.report_unadmitted(
+            program,
+            Some(track_id),
+            "ingest sample (program not admitted)",
+        );
+    }
+
+    fn report_unadmitted(
+        &mut self,
+        program: ProgramId,
+        track_id: Option<TrackId>,
+        what: &'static str,
+    ) {
+        if !self
+            .damage
+            .dropped
+            .note((program, track_id), self.max_programs.get())
+        {
             return;
         }
-        let damage = broadcast_core::damage::Damage::new(
+        let mut damage = broadcast_core::damage::Damage::new(
             broadcast_core::damage::DamageKind::TrackDropped,
             broadcast_core::damage::Severity::Degraded,
-            "ingest sample (program not admitted)",
-        )
-        .with_track(track_id);
+            what,
+        );
+        if let Some(track_id) = track_id {
+            damage = damage.with_track(track_id);
+        }
         self.damage_reports = self.damage_reports.saturating_add(1);
         self.damage.reports.push_back(SessionEvent::Damage {
             program: Some(program),
@@ -1235,6 +1281,12 @@ impl<S: IngestSession> IngestDriver<S> {
                     // drop path.
                     if let Some(writer) = self.writers.get(&program) {
                         writer.set_tracks(tracks);
+                    } else {
+                        self.report_unadmitted(
+                            program,
+                            None,
+                            "ingest track change (program not admitted)",
+                        );
                     }
                 }
                 SessionEvent::Damage { .. } => {
@@ -2266,6 +2318,44 @@ mod tests {
         assert!(
             driver.take_damage().is_empty(),
             "draining empties the queue"
+        );
+    }
+
+    /// A track change for a program that was never admitted is reported, once
+    /// per program, and the pairs the driver remembers stay within
+    /// `max_programs` however many distinct refused programs and tracks a
+    /// session cycles through.
+    #[test]
+    fn unadmitted_programs_are_reported_and_the_remembered_set_is_bounded() {
+        let bound = max_programs().get();
+        let mut events = vec![SessionEvent::TracksChanged {
+            program: ProgramId::new(500),
+            tracks: vec![opaque_track(TrackId::new(1))],
+        }];
+        let cycled = bound * 20;
+        events.extend((0..cycled).map(|n| SessionEvent::Sample {
+            program: ProgramId::new(1000 + n as u32),
+            track_id: TrackId::new(1 + n as u32),
+            retention: RetentionClass::Timed,
+            sample: sample(0x11),
+        }));
+        let session = ScriptedSession::new(vec![FeedOutcome::Events(events)]);
+        let mut dialer = ScriptedDialer {
+            sessions: VecDeque::from(vec![session]),
+            fail_with: FakeError("unused"),
+        };
+        let mut driver = run_dial(&mut dialer, trunk_config(), handshake(), max_programs())
+            .expect("fake dial succeeds");
+        driver.feed(b"x", stage::Instant::from_nanos(0));
+        assert_eq!(
+            driver.damage_report_count(),
+            1 + cycled as u64,
+            "the track change and every distinct refused sample are reported"
+        );
+        assert!(
+            driver.damage.dropped.seen.len() <= bound,
+            "the remembered set is {} against a bound of {bound}",
+            driver.damage.dropped.seen.len()
         );
     }
 
@@ -3876,9 +3966,8 @@ mod tests {
         );
     }
 
-    /// `IngestDriver` reports its configured bound, and `note_activity` is
-    /// what marks a peer heard (`feed` itself cannot inspect a generic
-    /// `Stage::In`, so it clears the flag rather than guess).
+    /// `IngestDriver` reports its configured bound, and `note_activity` marks
+    /// a peer heard by a path other than `feed`.
     #[test]
     fn ingest_driver_reports_its_bound_and_activity() {
         let mut driver = IngestDriver::new(
@@ -3889,6 +3978,20 @@ mod tests {
         assert!(!driver.took_input(), "a fresh driver heard nothing");
         driver.note_activity();
         assert!(driver.took_input(), "note_activity marks the peer heard");
+    }
+
+    /// A feed to a running session is input from the peer: `took_input` reads
+    /// true after it, through the driver and through `AdmittedDriver`, and
+    /// false for a session that never heard anything.
+    #[test]
+    fn a_feed_to_a_running_session_is_input_from_the_peer() {
+        let mut driver = IngestDriver::new(
+            ScriptedSession::new(vec![FeedOutcome::Events(vec![])]),
+            IngestConfig::for_test(handshake()),
+        );
+        assert!(!driver.took_input());
+        driver.feed(b"bytes", stage::Instant::ZERO);
+        assert!(driver.took_input(), "the feed carried input");
     }
 
     /// `AdmittedDriver`'s wrappers read the underlying session: progress
