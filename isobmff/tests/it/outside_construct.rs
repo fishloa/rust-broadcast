@@ -73,7 +73,7 @@ fn every_reviewed_writable_type_is_built_and_read_back() {
     let gh = Avs3AudioGhConfig::new(3, 2, 7, 4, 1024, 1, vec![1, 2, 3]).expect("gh");
     let ll = Avs3AudioLlConfig::new(0xF, Some(44_100), false, 1, 2, 1, Vec::new()).expect("ll");
     for config in [
-        Ca3Config::GeneralBitrate(ga.clone()),
+        Ca3Config::GeneralBitrate(ga),
         Ca3Config::GeneralHigh(gh.clone()),
         Ca3Config::Lossless(ll.clone()),
     ] {
