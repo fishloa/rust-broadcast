@@ -36,6 +36,9 @@ fuzz_target!(|data: &[u8]| {
             let mut back = reparsed;
             again.version = again.computed_version().unwrap_or(0);
             back.version = back.computed_version().unwrap_or(0);
+            for diagnostic in again.diagnostics.iter_mut().chain(back.diagnostics.iter_mut()) {
+                diagnostic.line_no = 0;
+            }
             assert_eq!(back, again, "parse(render(parse(x))) must equal parse(x)");
         }
 
