@@ -170,7 +170,7 @@ pub(crate) fn stating_track(anchor: usize, spans: &[(MediaPreference, u64)]) -> 
 }
 
 /// Choose the anchor track index used for segment-cut boundaries: the first
-/// track of the most preferred media type ([`MediaPreference`]: video, else
+/// track of the most preferred media type (video, else
 /// audio, else any other) that is [`is_anchor_capable`] (any
 /// `CodecConfig::is_video` codec counts as video — issue #628; that predicate
 /// is crate-internal).
