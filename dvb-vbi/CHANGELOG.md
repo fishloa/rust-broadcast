@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `PageAssembler::unrendered_attributes()`: the control codes (colour, flash, size, concealment) inside the displayed area, each rendered as a space, so a converter can report the attributes it did not carry (R12-16, #4730).
+
 - `teletext` (on by default): the ETSI EN 300 706 decode of a carried
   `TeletextDataField`'s `txt_data_block`, moved here from `timed-metadata` so
   the crate that carries a Teletext page also decodes it — `PageAssembler`

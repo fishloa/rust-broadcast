@@ -469,11 +469,18 @@ struct Service {
     windows: [Option<Window>; NUM_WINDOWS],
     /// Current window ID (0–7), or `None` when unknown.
     current_window: Option<usize>,
+    /// DLY and DLC commands met on this service (§8.10.5.12, §8.10.5.13),
+    /// which this decoder does not apply; a running total that survives a
+    /// reset.
+    delay_commands_ignored: usize,
 }
 
 impl Service {
     fn reset(&mut self) {
-        *self = Service::default();
+        *self = Service {
+            delay_commands_ignored: self.delay_commands_ignored,
+            ..Service::default()
+        };
     }
 
     fn current(&mut self) -> Option<&mut Window> {
@@ -813,8 +820,14 @@ impl Cea708Decoder {
             C1_TGW => Self::window_map_cmd(service, data, WindowMapOp::Toggle),
             C1_DLW => Self::window_map_cmd(service, data, WindowMapOp::Delete),
             // DLY: command + tenths-of-seconds.
-            C1_DLY => 2,
-            C1_DLC => 1, // DLC: no parameters
+            C1_DLY => {
+                service.delay_commands_ignored += 1;
+                2
+            }
+            C1_DLC => {
+                service.delay_commands_ignored += 1;
+                1
+            }
             C1_RST => {
                 service.reset();
                 1
@@ -1091,6 +1104,18 @@ impl Cea708Decoder {
             return &EMPTY;
         }
         &self.services[service_number - 1].windows
+    }
+
+    /// How many `DLY` and `DLC` commands service `service_number` (`1`–`6`)
+    /// has carried. The decoder reads past them and applies no delay, so text
+    /// shows at the time its packet arrives, not after the delay the source
+    /// asked for. `0` for an out-of-range service number.
+    #[must_use]
+    pub fn delay_commands_ignored(&self, service_number: usize) -> usize {
+        if service_number == 0 || service_number > NUM_SERVICES {
+            return 0;
+        }
+        self.services[service_number - 1].delay_commands_ignored
     }
 
     /// All decoded text for a service (`1`–`6`), visible-window text joined with
