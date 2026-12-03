@@ -6246,9 +6246,29 @@ impl StreamingTsDemux {
     /// The blacklist is lifted by [`Self::register_new_es`] the moment a PMT
     /// declares the PID again.
     fn remove_track(&mut self, pid: Pid) -> Result<()> {
+        self.remove_tracks(&[pid])
+    }
+
+    /// [`Self::remove_track`] for several PIDs, dropping them from the
+    /// declaration-order lists in one pass instead of one scan each.
+    fn remove_tracks(&mut self, pids: &[Pid]) -> Result<()> {
+        let gone: BTreeSet<Pid> = pids.iter().copied().collect();
+        self.codec_order.retain(|p| {
+            record_promote_visit();
+            !gone.contains(p)
+        });
+        self.data_order.retain(|p| {
+            record_promote_visit();
+            !gone.contains(p)
+        });
+        for &pid in pids {
+            self.remove_track_state(pid)?;
+        }
+        Ok(())
+    }
+
+    fn remove_track_state(&mut self, pid: Pid) -> Result<()> {
         self.es_seen.remove(&pid);
-        self.codec_order.retain(|&p| p != pid);
-        self.data_order.retain(|&p| p != pid);
         self.resolved.remove(&pid);
         self.skipped.remove(&pid);
         if let Some(buffered) = self.unattributed.remove(&pid) {
@@ -6333,6 +6353,7 @@ impl StreamingTsDemux {
             .copied()
             .filter(|p| !new_pids.contains(p))
             .collect();
+        let mut torn_down: Vec<Pid> = Vec::new();
         for pid in removed {
             // Refcounted by declaring PMT (`es_declarers`): the same
             // elementary PID may legally appear in more than one program's
@@ -6353,9 +6374,10 @@ impl StreamingTsDemux {
                 None => false,
             };
             if !still_declared {
-                self.remove_track(pid)?;
+                torn_down.push(pid);
             }
         }
+        self.remove_tracks(&torn_down)?;
 
         for (es_pid, codec, descriptors) in es_list {
             self.es_declarers.entry(es_pid).or_default().insert(pmt_pid);
@@ -18027,5 +18049,54 @@ pub(crate) mod tests {
         assert_eq!(demux.streams.len(), limit);
         assert_eq!(demux.es_seen.len(), limit);
         assert_eq!(limit_reports(&mut demux), 1);
+    }
+
+    #[test]
+    fn dropping_many_pids_in_one_pmt_version_scans_the_order_lists_once() {
+        const DECLARED: usize = 150;
+        let mut demux = StreamingTsDemux::new(test_limits());
+        let pids: Vec<(Pid, u8)> = (0..DECLARED)
+            .map(|i| {
+                (
+                    Pid::from_wire_masked(0x0200 + i as u16),
+                    STREAM_TYPE_MPEG2_AUDIO,
+                )
+            })
+            .collect();
+        let mut ts = psi_section_packets(PAT_PID_UNDER_TEST, 0, TABLE_ID_PAT, &pat_body());
+        let v0 = pmt_body_multi(&pids);
+        ts.extend(psi_section_packets_versioned(
+            PMT_PID_UNDER_TEST,
+            0,
+            TABLE_ID_PMT,
+            PROGRAM_NUMBER_UNDER_TEST,
+            0,
+            &v0,
+        ));
+        for _ in 0..LOCK_PADDING_PACKETS {
+            ts.extend_from_slice(&null_packet());
+        }
+        demux.feed(&ts).expect("v0");
+        assert_eq!(demux.streams.len(), DECLARED);
+        let survivor = [(Pid::from_wire_masked(0x0200), STREAM_TYPE_MPEG2_AUDIO)];
+        let before = probe_counter::promote_visits();
+        let mut v1 = psi_section_packets_versioned(
+            PMT_PID_UNDER_TEST,
+            1,
+            TABLE_ID_PMT,
+            PROGRAM_NUMBER_UNDER_TEST,
+            1,
+            &pmt_body_multi(&survivor),
+        );
+        for _ in 0..LOCK_PADDING_PACKETS {
+            v1.extend_from_slice(&null_packet());
+        }
+        demux.feed(&v1).expect("v1");
+        assert_eq!(demux.streams.len(), 1);
+        let visits = probe_counter::promote_visits() - before;
+        assert!(
+            visits <= (DECLARED * 4) as u64,
+            "{visits} visits to drop {DECLARED} PIDs"
+        );
     }
 }
