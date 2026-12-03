@@ -536,7 +536,7 @@ async fn retransmissions_to_libsrt_carry_the_first_transmission_timestamp() {
     skip_unless_tools!("srt-live-transmit" => "-version");
     tokio::time::timeout(TEST_TIMEOUT, async {
         const CHUNKS: u32 = 60;
-        const LATENCY_MS: u32 = 1000;
+        const LATENCY_MS: u32 = 5000;
         let discard = TokioUdpSocket::bind("127.0.0.1:0").await.unwrap();
         let discard_port = discard.local_addr().unwrap().port();
         let (libsrt, listen_port) = spawn_libsrt_ready(&[LIBSRT_BOUND_LINE], |port| {
