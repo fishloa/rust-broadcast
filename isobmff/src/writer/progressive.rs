@@ -1096,6 +1096,9 @@ fn planned_chunks(track: &PlannedTrack) -> Result<Vec<(u64, u32, u32, u32)>> {
     Ok(pending)
 }
 
+/// One track's chunks in sample order and how many of them the merge has taken.
+type PendingChunks<K> = (Vec<(K, usize, usize, usize)>, usize);
+
 /// Order the per-track chunks into the `mdat` interleave.
 ///
 /// The cross-track order is by `key`; the per-track order is **sample order**,
@@ -1106,7 +1109,7 @@ fn planned_chunks(track: &PlannedTrack) -> Result<Vec<(u64, u32, u32, u32)>> {
 fn interleave_order<K: Ord + Copy>(
     pending: Vec<(K, usize, usize, usize)>,
 ) -> Vec<(K, usize, usize, usize)> {
-    let mut per_track: BTreeMap<usize, (Vec<(K, usize, usize, usize)>, usize)> = BTreeMap::new();
+    let mut per_track: BTreeMap<usize, PendingChunks<K>> = BTreeMap::new();
     for entry in pending {
         per_track.entry(entry.1).or_default().0.push(entry);
     }
