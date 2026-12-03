@@ -49,6 +49,10 @@
 - The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).
 - Internal: value-named constants were renamed for the field or role they describe, one definition now covers the shared bits-per-byte and integer-width concepts, and multi-byte fields are read through slices (`wire::be_u16`) instead of index arithmetic. No output byte change.
 
+### Fixed
+
+- `TotSection::parse` rejects a `descriptors_loop_length` shorter than the section (bytes between the loop and the CRC belonged to no field and were dropped on serialize), and `SatSection::parse` rejects a beamhopping `plan_length` longer than the plan's fields and bytes after the last plan, for the same reason: a section that parses now writes back byte for byte. Found by a table round-trip sweep over captures and CRC-sealed synthetic sections for every `table_id` (#4713).
+
 ## [16.0.1] - 2026-11-23
 ### Changed
 - Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.

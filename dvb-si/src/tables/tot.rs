@@ -155,6 +155,11 @@ impl<'a> Parse<'a> for TotSection<'a> {
                 available: (total - CRC_LEN).saturating_sub(d_start),
             });
         }
+        super::check_loop_reaches_crc(
+            d_end,
+            total - CRC_LEN,
+            "TotSection trailing bytes after descriptor loop",
+        )?;
         Ok(TotSection {
             utc_time_raw,
             descriptors: DescriptorLoop::new(&bytes[d_start..d_end]),
@@ -346,6 +351,21 @@ mod tests {
             }
             other => panic!("expected SectionLengthOverflow, got {other:?}"),
         }
+    }
+
+    /// A descriptor loop shorter than the section leaves bytes that belong to
+    /// no field: a parse would accept them and a serialize drop them, so the
+    /// section is rejected.
+    #[test]
+    fn parse_rejects_bytes_between_the_descriptor_loop_and_the_crc() {
+        let desc = vec![0xAAu8; 20];
+        let mut bytes = build_tot(&desc);
+        bytes[8] = 0xF0;
+        bytes[9] = 19;
+        assert!(matches!(
+            TotSection::parse(&bytes),
+            Err(Error::BufferTooShort(_))
+        ));
     }
 
     /// A descriptor loop that exactly fills the section is accepted.

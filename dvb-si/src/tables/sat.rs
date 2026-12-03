@@ -1710,6 +1710,15 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
                 ),
             ));
         }
+        if !matches!(mode, BeamhoppingMode::Reserved(_)) && r.bits_consumed() < plan_end_bits {
+            return Err(Error::BufferTooShort(
+                broadcast_core::error::BufferTooShort::new(
+                    plan_end_bits - r.bits_consumed(),
+                    0,
+                    "SatSection Beamhopping plan_length longer than plan fields",
+                ),
+            ));
+        }
         r.seek_forward(plan_end_bits);
         plans.push(BeamhoppingPlan {
             beamhopping_time_plan_id,
@@ -1724,6 +1733,15 @@ fn sat_parse_beamhopping_time_plan(r: &mut BitReader<'_>, data: &[u8]) -> Result
             time_of_application_reserved_zero_future_use: ReservedZero::from_bits(u64::from(toa_r)),
             cycle_duration_reserved_zero_future_use: ReservedZero::from_bits(u64::from(cycle_r)),
         });
+    }
+    if r.remaining_bits() != 0 {
+        return Err(Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort::new(
+                r.remaining_bits().div_ceil(u8::BITS as usize),
+                0,
+                "SatSection Beamhopping bytes after the last plan",
+            ),
+        ));
     }
     Ok(SatBody::BeamhoppingTimePlan(BeamhoppingTimePlanBody {
         plans,
@@ -2429,6 +2447,39 @@ mod tests {
         assert!(
             matches!(err, Error::BufferTooShort(broadcast_core::error::BufferTooShort { what, .. }) if what.contains("plan_length")),
             "expected a plan_length error, got {err:?}"
+        );
+    }
+
+    /// A `plan_length` larger than the fields the plan carries left bytes that
+    /// no field holds: the serialiser could not write them back, so the
+    /// section found by the table sweep (valid CRC, `plan_length` 691) is
+    /// rejected.
+    #[test]
+    fn beamhopping_plan_length_longer_than_fields_is_rejected() {
+        let bytes = [
+            0x4D, 0xF0, 0x35, 0x0F, 0x5B, 0x11, 0x11, 0x0D, 0xC5, 0x90, 0x31, 0x7B, 0xA7, 0xA2,
+            0xB3, 0xE6, 0xFF, 0x7A, 0xB0, 0xAD, 0x1C, 0x06, 0xBA, 0x29, 0xD3, 0xE0, 0x37, 0x1B,
+            0xE3, 0xA8, 0x37, 0x59, 0x5F, 0x1B, 0x67, 0x05, 0x89, 0xCA, 0xB7, 0xBE, 0x43, 0xB5,
+            0x38, 0x8C, 0xAB, 0xEC, 0x19, 0x47, 0x7F, 0x69, 0x77, 0xE7, 0x9B, 0xDE, 0xFC, 0x7C,
+        ];
+        let err = SatSection::parse(&bytes).unwrap_err();
+        assert!(
+            matches!(err, Error::BufferTooShort(broadcast_core::error::BufferTooShort { what, .. }) if what.contains("plan_length longer")),
+            "expected a plan_length error, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn beamhopping_bytes_after_the_last_plan_are_rejected() {
+        let body = SatBody::BeamhoppingTimePlan(BeamhoppingTimePlanBody { plans: Vec::new() });
+        let mut bytes = build_sat(3, 0, &body);
+        let crc_at = bytes.len() - CRC_LEN;
+        bytes.splice(crc_at..crc_at, [0xAA, 0xBB, 0xCC]);
+        bytes[2] += 3;
+        let err = SatSection::parse(&bytes).unwrap_err();
+        assert!(
+            matches!(err, Error::BufferTooShort(broadcast_core::error::BufferTooShort { what, .. }) if what.contains("after the last plan")),
+            "expected a trailing-bytes error, got {err:?}"
         );
     }
 
