@@ -1100,6 +1100,10 @@ struct CliStream {
     rebase: Option<RebaseStage>,
     specs: Vec<TrackSpec>,
     opts: Opts,
+    origin: TimelineOrigin,
+    /// Tracks that had no timed sample when the output started: each is placed
+    /// at its real offset from `origin` when its first one arrives.
+    unplaced: Vec<TrackId>,
     /// The `--decrypt` stage, standing between the demux events and the
     /// interleave/mux path. `None` when the caller did not ask to decrypt.
     #[cfg(feature = "cenc")]
@@ -1286,12 +1290,19 @@ impl CliStream {
                 }
                 RebaseStage::with_origin(origins)
             });
+        let unplaced = specs
+            .iter()
+            .map(|spec| spec.track_id)
+            .filter(|track| starts.first(*track).is_none())
+            .collect();
         Ok(Self {
             kind,
             interleave,
             rebase,
             specs,
             opts: opts.clone(),
+            origin,
+            unplaced,
             #[cfg(feature = "cenc")]
             decrypt,
         })
@@ -1347,7 +1358,42 @@ impl CliStream {
         Ok(())
     }
 
+    /// Place a track that had no timed sample when the output started at its
+    /// real offset from the origin the other tracks established, in the
+    /// output's own terms. A sample that precedes the origin cannot be placed
+    /// before it: the track starts at the origin and the shift is reported.
+    fn place_late_track(&mut self, track: TrackId, sample: &Sample) -> CliResult<()> {
+        let Some(at) = self.unplaced.iter().position(|unplaced| *unplaced == track) else {
+            return Ok(());
+        };
+        let Some(dts) = sample.timing.and_then(|timing| timing.dts()) else {
+            return Ok(());
+        };
+        self.unplaced.swap_remove(at);
+        let Some(spec) = self.specs.iter().find(|spec| spec.track_id == track) else {
+            return Ok(());
+        };
+        let ahead = dts.saturating_sub(self.origin.in_timescale(spec.timescale));
+        let offset = u64::try_from(ahead).unwrap_or(0);
+        if ahead < 0 {
+            eprintln!(
+                "warning: track {} first appeared {} ticks before the output's origin and starts at the origin",
+                track.value(),
+                ahead.unsigned_abs()
+            );
+        }
+        match &mut self.kind {
+            Kind::Hls { segmenter, .. } => segmenter.set_start_decode_time(track, offset)?,
+            Kind::TsHls(segmenter) => segmenter.set_start_decode_time(track, offset)?,
+            Kind::LlHls(stream) => stream.segmenter.set_start_decode_time(track, offset)?,
+            Kind::Dash(stage) => stage.place_track(track, offset)?,
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn sample(&mut self, track: TrackId, sample: Sample, emit: &mut dyn Emit) -> CliResult<()> {
+        self.place_late_track(track, &sample)?;
         #[cfg(feature = "cenc")]
         if let Some(stage) = self.decrypt.as_mut() {
             if !self.specs.iter().any(|kept| kept.track_id == track) {
@@ -1810,6 +1856,34 @@ impl DashStream {
         }
     }
 
+    /// Put a track that had no sample when the output started at `offset`
+    /// ticks after the origin, and state the Representations on a
+    /// `SegmentTimeline` when that offset needs one.
+    fn place_track(&mut self, track: TrackId, offset: u64) -> CliResult<()> {
+        self.segmenter.set_start_decode_time(track, offset)?;
+        let anchor_base = self.tracks[self.anchor].base;
+        let segment = u64::from(self.opts.segment_duration.max(1));
+        let anchor_scale = self.anchor_scale;
+        let Some(state) = self
+            .tracks
+            .iter_mut()
+            .find(|state| state.spec.track_id == track && !state.opened)
+        else {
+            return Ok(());
+        };
+        state.base = offset;
+        state.elapsed = offset;
+        let scale = u64::from(state.spec.timescale.get());
+        let beyond_tolerance = offset.saturating_mul(PERCENT)
+            > DASH_DEFAULT_TOLERANCE_PERCENT
+                .saturating_mul(segment)
+                .saturating_mul(scale);
+        let leads_anchor = u128::from(offset) * u128::from(anchor_scale)
+            < u128::from(anchor_base) * u128::from(scale);
+        self.timeline |= beyond_tolerance || leads_anchor;
+        Ok(())
+    }
+
     fn process_segments(&mut self) -> CliResult<()> {
         while let Some(output) = self.segmenter.poll() {
             match output {
@@ -1886,6 +1960,10 @@ impl DashStream {
                     let Some(count) = plan_consume(state, end, last, final_input) else {
                         break;
                     };
+                    if count == 0 {
+                        state.boundaries.pop_front();
+                        continue;
+                    }
                     let samples: Vec<Sample> = state.pending.drain(0..count).collect();
                     let sequence = state.next_segment.saturating_add(1);
                     let bytes = build_media_segment(
