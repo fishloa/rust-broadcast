@@ -541,6 +541,7 @@ fn cenc_aux_emits_senc_saiz_saio_in_the_traf() {
         }],
         encryption_group: None,
         multi_key: None,
+        key_index_guessed: false,
     };
     let meta = SampleMeta {
         duration: 1,
@@ -1367,6 +1368,7 @@ fn key_rotation_groups_emit_sgpd_sbgp_and_per_sample_iv_widths() {
             subsamples: Vec::new(),
             encryption_group: group.cloned(),
             multi_key: None,
+            key_index_guessed: false,
         })
     };
     let metas: Vec<SampleMeta> = [
@@ -1458,6 +1460,7 @@ fn an_iv_that_disagrees_with_its_group_is_refused() {
             subsamples: Vec::new(),
             encryption_group: Some(group),
             multi_key: None,
+            key_index_guessed: false,
         }),
         description_index: 1,
     };

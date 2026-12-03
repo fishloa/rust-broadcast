@@ -2817,10 +2817,12 @@ mod tests {
 
     #[test]
     fn an_entry_read_with_8_bit_key_indices_is_written_with_them() {
-        let narrow = [
-            0u8, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0,
-            0, 1, 0, 1, 0, 22, 0, 0, 0, 16,
-        ];
+        let mut narrow = alloc::vec![0u8, 2, 1];
+        narrow.extend_from_slice(&[1; 16]);
+        narrow.push(2);
+        narrow.extend_from_slice(&[2; 8]);
+        narrow.extend_from_slice(&1u32.to_be_bytes());
+        narrow.extend_from_slice(&[0, 1, 0, 22, 0, 0, 0, 16]);
         let (parsed, next) =
             MultiKeySampleInfo::parse_at(&narrow, 0, &two_keys(), KeyIndexWidth::Narrow)
                 .expect("parse");
