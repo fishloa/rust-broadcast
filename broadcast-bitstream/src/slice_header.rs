@@ -916,7 +916,7 @@ impl AvcParamSets {
     /// is malformed.
     #[must_use]
     pub fn parse_slice(&self, nal: &[u8]) -> Option<(AvcSliceHeader, AvcSliceSps)> {
-        let pps = self.pps.get(&peek_pps_id(nal)?)?;
+        let pps = self.pps.get(&peek_pps_id(nal, SLICE_PREFIX_BYTES)?)?;
         let sps = self.sps.get(&pps.sps_id)?;
         parse_avc_slice_header(nal, sps, pps)
             .ok()
@@ -930,7 +930,7 @@ impl AvcParamSets {
         nal: &[u8],
         max_header_bytes: usize,
     ) -> Result<AvcSliceHeaderLen> {
-        let pps = peek_pps_id(nal)
+        let pps = peek_pps_id(nal, PPS_ID_PEEK_BYTES)
             .and_then(|id| self.pps.get(&id))
             .ok_or(Error::InvalidInput("slice refers to an unseen PPS"))?;
         let sps = self
@@ -942,7 +942,7 @@ impl AvcParamSets {
 
     fn classify_slice(&self, nal: &[u8]) -> AvcPicture {
         // pic_parameter_set_id is the third ue(v); peek it to select the PPS.
-        let Some(pps_id) = peek_pps_id(nal) else {
+        let Some(pps_id) = peek_pps_id(nal, SLICE_PREFIX_BYTES) else {
             return AvcPicture::Unknown;
         };
         let Some(pps) = self.pps.get(&pps_id) else {
@@ -964,8 +964,13 @@ impl AvcParamSets {
     }
 }
 
-fn peek_pps_id(nal: &[u8]) -> Option<u8> {
-    let end = nal.len().min(1 + SLICE_PREFIX_BYTES);
+/// NAL bytes after the header that hold `first_mb_in_slice`, `slice_type` and
+/// `pic_parameter_set_id` of any conforming slice (an Exp-Golomb code of at
+/// most 65 bits, 7 bits and 15 bits: 87 bits, §7.3.3).
+const PPS_ID_PEEK_BYTES: usize = 16;
+
+fn peek_pps_id(nal: &[u8], window: usize) -> Option<u8> {
+    let end = nal.len().min(1usize.saturating_add(window));
     let mut r = BitReader::with_unescape(nal.get(1..end)?, "H.264 slice header").ok()?;
     r.read_ue("first_mb_in_slice").ok()?;
     r.read_ue("slice_type").ok()?;
