@@ -14,7 +14,7 @@ const MAX_PAYLOAD: usize = 24;
 const START_DTS: [i64; 6] = [0, 0, 1_000, 90_000, -90_000, 1 << 40];
 const HUGE_STEP: i64 = 1 << 36;
 const GOP_RESERVE: usize = 32;
-const FILLER_KIND: u8 = 5;
+const FILLER_KIND: u8 = 6;
 
 pub struct Cursor<'a>(&'a [u8]);
 
