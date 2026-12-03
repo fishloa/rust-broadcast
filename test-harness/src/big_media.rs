@@ -1826,7 +1826,7 @@ pub fn write_big_mkv(path: &Path, source_fixture: &Path, target_bytes: u64) -> B
 /// the known size mkvmerge and ffmpeg write by default.
 pub fn seal_mkv_segment_size(path: &Path) {
     const EBML_ID_LEN: u64 = 4;
-    const SEGMENT_ID: [u8; 4] = [0x18, 0x53, 0x80, 0x67];
+    const SEGMENT_ID: [u8; 4] = broadcast_matroska::matroska::ids::SEGMENT.to_be_bytes();
     const WIDE_MARKER: u8 = 0x01;
     const WIDE_SIZE_LEN: usize = 8;
     let mut file = expect(

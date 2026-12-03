@@ -324,10 +324,10 @@ enum OwnedStep {
 /// Block record that carries it, so a hold bound counts the memory the held
 /// Blocks occupy and not only the bytes they carry.
 const HELD_FRAME_OVERHEAD: usize =
-    core::mem::size_of::<HeldBlock>() + MIN_FRAMES_CAPACITY * core::mem::size_of::<Bytes>();
+    core::mem::size_of::<HeldBlock>() + FRAME_HANDLE_SLOTS * core::mem::size_of::<Bytes>();
 
-/// The capacity a `Vec` of handles allocates for its first frame.
-const MIN_FRAMES_CAPACITY: usize = 4;
+/// The handle slots a `Vec` of frames reserves when its first frame arrives.
+const FRAME_HANDLE_SLOTS: usize = 4;
 
 fn held_cost(data: &Bytes) -> usize {
     data.len().saturating_add(HELD_FRAME_OVERHEAD)
