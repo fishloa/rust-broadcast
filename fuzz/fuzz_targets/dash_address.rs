@@ -1,10 +1,10 @@
 #![no_main]
 
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use dash_runtime::address::{PlanOptions, plan_representation};
 use dash_runtime::selection::RepRef;
 use dash_runtime::timing::live_edge::{join_index, newest_complete, oldest_in_window, window};
-use broadcast_core::ParseWith;
 use libfuzzer_sys::fuzz_target;
 
 const NS: &str = "urn:mpeg:dash:schema:mpd:2011";

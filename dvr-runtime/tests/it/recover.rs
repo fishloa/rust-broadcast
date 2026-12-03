@@ -75,6 +75,40 @@ fn three_moof_mdat_pairs_recover_exact_spans() {
     );
 }
 
+fn uuid_box(usertype: &[u8; 16], payload: &[u8]) -> Vec<u8> {
+    let size = u32::try_from(8 + 16 + payload.len()).expect("size");
+    let mut bytes = size.to_be_bytes().to_vec();
+    bytes.extend_from_slice(b"uuid");
+    bytes.extend_from_slice(usertype);
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+/// R11-i (#4711): a top-level `uuid` box carries a 16-byte usertype after its
+/// header; the scan steps over it by its size like any other box and keeps
+/// every fragment after it.
+#[test]
+fn a_top_level_uuid_box_does_not_end_the_scan() {
+    let init = init();
+    let uuid = uuid_box(&[0x5A; 16], &[0x33; 12]);
+    let first = pair(0xAA);
+    let second = pair(0xBB);
+    let mut data = init.clone();
+    data.extend_from_slice(&first);
+    data.extend_from_slice(&uuid);
+    data.extend_from_slice(&second);
+    let recovered = scan(&data).expect("recovers");
+    let (init_len, pair_len) = (init.len() as u64, first.len() as u64);
+    assert_eq!(
+        spans(&recovered),
+        vec![
+            (0, init_len),
+            (init_len, pair_len),
+            (init_len + pair_len + uuid.len() as u64, pair_len),
+        ]
+    );
+}
+
 #[test]
 fn a_segment_type_box_before_a_moof_belongs_to_that_fragment() {
     let init = init();

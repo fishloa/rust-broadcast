@@ -130,12 +130,16 @@ fuzz_target!(|data: &[u8]| {
             use isobmff::threegpp::{MediaClassificationBox, MediaRatingBox};
             if let Ok(rtng) = MediaRatingBox::parse_body(body) {
                 let mut out = vec![0u8; rtng.serialized_len()];
-                let n = rtng.serialize_into(&mut out).expect("a parsed rtng serializes");
+                let n = rtng
+                    .serialize_into(&mut out)
+                    .expect("a parsed rtng serializes");
                 assert_eq!(&out[..n], &boxed(b"rtng", body)[..]);
             }
             if let Ok(clsf) = MediaClassificationBox::parse_body(body) {
                 let mut out = vec![0u8; clsf.serialized_len()];
-                let n = clsf.serialize_into(&mut out).expect("a parsed clsf serializes");
+                let n = clsf
+                    .serialize_into(&mut out)
+                    .expect("a parsed clsf serializes");
                 assert_eq!(&out[..n], &boxed(b"clsf", body)[..]);
             }
         }

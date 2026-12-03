@@ -32,6 +32,9 @@ fn limits(max_degraded_events: usize) -> transmux::ts_demux::TsDemuxLimits {
         usize::MAX,
         PROBE_BYTES,
         max_degraded_events,
+        512,
+        2048,
+        64 << 20,
     )
 }
 

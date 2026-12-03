@@ -84,7 +84,9 @@ fuzz_target!(|data: &[u8]| {
         12 => {
             if let Ok(hvcc) = isobmff::HEVCConfigurationBox::parse_body(body) {
                 let mut out = vec![0u8; hvcc.serialized_len()];
-                let n = hvcc.serialize_into(&mut out).expect("a parsed hvcC serializes");
+                let n = hvcc
+                    .serialize_into(&mut out)
+                    .expect("a parsed hvcC serializes");
                 assert_eq!(&out[..n], &boxed(b"hvcC", body)[..]);
             }
         }

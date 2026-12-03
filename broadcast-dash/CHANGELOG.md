@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The model, parser and citations follow the published ISO/IEC 23009-1:2026 text (`private/specs-verified/dash/23009-1-2026/`); Table numbers cited are the sixth edition's.
 
+### Fixed
+
+- `xs_datetime::format_xs_datetime` writes every nanosecond the instant holds (it cut the fraction to six digits): an `availabilityStartTime`, `availabilityEndTime` or `publishTime` stated to more than six digits (xs:dateTime allows any number, the reader keeps the first nine and truncates, never rounds) now parses to the same model after `to_xml`. Found by the `broadcast_dash_round_trip` fuzz target (#4713).
+
 ## [0.3.0] - 2026-11-22
 ### Breaking
 

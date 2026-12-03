@@ -352,3 +352,42 @@ fn the_publish_body_reproduces_a_real_publishers_metadata_message() {
         .expect("the publisher's onMetaData");
     assert_eq!(metadata.publish_body().expect("publish form"), data.payload);
 }
+
+/// A muxer that writes `PreviousTagSize` as `DataSize` (without the 11-byte header) on every
+/// tag: the field is redundant (§E.4.1), so the tolerant walk keeps every tag and reports each
+/// disagreement instead of losing the walk.
+fn stream_with_bad_previous_tag_sizes(tags: usize) -> (Vec<u8>, Vec<usize>) {
+    let mut stream = FlvHeader::new(false, true).try_to_bytes().unwrap();
+    let mut starts = Vec::new();
+    for index in 0..tags {
+        starts.push(stream.len());
+        let body = [index as u8; RESYNC_BODY_LEN];
+        let mut tag = FlvTag::new(TagType::from_byte(9), index as u32, &body)
+            .try_to_bytes()
+            .unwrap();
+        let at = tag.len() - 4;
+        tag[at..].copy_from_slice(&(RESYNC_BODY_LEN as u32).to_be_bytes());
+        stream.extend_from_slice(&tag);
+    }
+    (stream, starts)
+}
+
+#[test]
+fn tags_resync_keeps_every_tag_when_previous_tag_size_is_wrong_and_reports_it() {
+    let (stream, starts) = stream_with_bad_previous_tag_sizes(4);
+    let header = FlvHeader::parse(&stream).unwrap();
+    let walk = rtmp_runtime::flv::tags_resync(&stream, &header)
+        .expect("a redundant field must not lose the walk");
+    let offsets: Vec<usize> = walk.tags.iter().map(|(off, _)| *off).collect();
+    assert_eq!(offsets, starts);
+    assert_eq!(walk.bad_previous_tag_sizes, starts);
+    assert_eq!(walk.damaged, Vec::<usize>::new());
+    assert_eq!(walk.damage().len(), starts.len());
+}
+
+#[test]
+fn the_strict_walk_still_refuses_a_wrong_previous_tag_size() {
+    let (stream, _) = stream_with_bad_previous_tag_sizes(2);
+    let header = FlvHeader::parse(&stream).unwrap();
+    assert!(rtmp_runtime::flv::tags(&stream, &header).any(|tag| tag.is_err()));
+}

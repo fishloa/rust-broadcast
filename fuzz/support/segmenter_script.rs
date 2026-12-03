@@ -129,7 +129,9 @@ impl TrackClock {
     }
 
     fn clean(&mut self, video: bool, reorder: bool, gop_triples: i64) -> (i64, i64, bool) {
-        let dts = self.start.saturating_add(self.index.saturating_mul(self.frame));
+        let dts = self
+            .start
+            .saturating_add(self.index.saturating_mul(self.frame));
         if !(video && reorder) {
             self.index += 1;
             return (dts, dts, true);
@@ -139,7 +141,11 @@ impl TrackClock {
             self.gop_len = 1 + 3 * gop_triples;
         }
         let j = self.index - self.gop_base;
-        let display = if j == 0 { 0 } else { (j - 1) / 3 * 3 + [3, 1, 2][((j - 1) % 3) as usize] };
+        let display = if j == 0 {
+            0
+        } else {
+            (j - 1) / 3 * 3 + [3, 1, 2][((j - 1) % 3) as usize]
+        };
         let pts = self
             .start
             .saturating_add((self.gop_base + display + 2).saturating_mul(self.frame));
@@ -213,7 +219,10 @@ impl Script {
         let video_track = video_index.unwrap_or(0);
         loop {
             let open = clean
-                && clocks.iter().enumerate().any(|(i, k)| !k.gop_closed(video_index == Some(i), reorder));
+                && clocks
+                    .iter()
+                    .enumerate()
+                    .any(|(i, k)| !k.gop_closed(video_index == Some(i), reorder));
             let past = ops.len() >= MAX_OPS;
             if past && !open || ops.len() >= MAX_OPS + GOP_RESERVE {
                 break;
@@ -228,10 +237,11 @@ impl Script {
             };
             let track = usize::from(kind >> 4) % specs.len();
             match kind & 0xf {
-                0 | 1 | 2 if clean
-                    && !specs.iter().enumerate().all(|(i, _)| {
-                        clocks[i].gop_closed(video_index == Some(i), reorder)
-                    }) => {}
+                0 | 1 | 2
+                    if clean
+                        && !specs.iter().enumerate().all(|(i, _)| {
+                            clocks[i].gop_closed(video_index == Some(i), reorder)
+                        }) => {}
                 0 => ops.push(Op::Flush),
                 1 => ops.push(Op::Discontinuity(None)),
                 2 => ops.push(Op::Discontinuity(Some(track))),
@@ -239,14 +249,32 @@ impl Script {
                 4 => ops.push(Op::Remove(track)),
                 5 => ops.push(Op::StartAt {
                     track,
-                    base: u64::try_from(ops.len()).ok()?.saturating_mul(clocks[track].frame.unsigned_abs()),
+                    base: u64::try_from(ops.len())
+                        .ok()?
+                        .saturating_mul(clocks[track].frame.unsigned_abs()),
                 }),
                 _ => {
                     let (Some(step), Some(shape), Some(dur), Some(size)) = (
-                        if synthetic { Some(0) } else { c.byte().or(open.then_some(0)) },
-                        if synthetic { Some(0) } else { c.byte().or(open.then_some(0)) },
-                        if synthetic { Some(0) } else { c.byte().or(open.then_some(0)) },
-                        if synthetic { Some(0) } else { c.byte().or(open.then_some(0)) },
+                        if synthetic {
+                            Some(0)
+                        } else {
+                            c.byte().or(open.then_some(0))
+                        },
+                        if synthetic {
+                            Some(0)
+                        } else {
+                            c.byte().or(open.then_some(0))
+                        },
+                        if synthetic {
+                            Some(0)
+                        } else {
+                            c.byte().or(open.then_some(0))
+                        },
+                        if synthetic {
+                            Some(0)
+                        } else {
+                            c.byte().or(open.then_some(0))
+                        },
                     ) else {
                         break;
                     };
@@ -260,9 +288,10 @@ impl Script {
                     } else {
                         clock.dts = clock.dts.saturating_add(step_ticks(step, clock.frame, ts));
                         if step & 0x40 != 0 {
-                            clock.dts = clock
-                                .dts
-                                .saturating_sub(step_ticks(step >> 3, clock.frame, ts));
+                            clock.dts =
+                                clock
+                                    .dts
+                                    .saturating_sub(step_ticks(step >> 3, clock.frame, ts));
                         }
                         let offset = match (reorder, shape & 7) {
                             (false, _) | (_, 0) => 0,
@@ -282,7 +311,11 @@ impl Script {
                             6 => Some(u32::MAX),
                             _ => Some(1),
                         };
-                        let sync = if video { (shape >> 3) & 3 == 0 } else { shape & 0x80 == 0 };
+                        let sync = if video {
+                            (shape >> 3) & 3 == 0
+                        } else {
+                            shape & 0x80 == 0
+                        };
                         (clock.dts, clock.dts.saturating_add(offset), sync, duration)
                     };
                     let payload = usize::from(size) % MAX_PAYLOAD;
@@ -290,7 +323,14 @@ impl Script {
                     bytes.resize(ID_LEN + payload, 0xAB);
                     sent.insert(
                         next_id,
-                        Sent { track, len: bytes.len(), sync, dts, pts, duration },
+                        Sent {
+                            track,
+                            len: bytes.len(),
+                            sync,
+                            dts,
+                            pts,
+                            duration,
+                        },
                     );
                     next_id += 1;
                     let sample = Sample::new(bytes, Some(dts), Some(pts), duration, sync).ok()?;
@@ -298,7 +338,15 @@ impl Script {
                 }
             }
         }
-        Some(Self { specs, video_index, clean, ops, sent, limits, flags })
+        Some(Self {
+            specs,
+            video_index,
+            clean,
+            ops,
+            sent,
+            limits,
+            flags,
+        })
     }
 
     pub fn ids_in_mdat(&self, bytes: &[u8]) -> Vec<u32> {
@@ -306,7 +354,10 @@ impl Script {
         let mut at = 0;
         while at + 8 <= bytes.len() {
             let size = u32::from_be_bytes(bytes[at..at + 4].try_into().expect("four")) as usize;
-            assert!(size >= 8 && at + size <= bytes.len(), "malformed box in output");
+            assert!(
+                size >= 8 && at + size <= bytes.len(),
+                "malformed box in output"
+            );
             if &bytes[at + 4..at + 8] == b"mdat" {
                 let mut p = at + 8;
                 while p < at + size {
@@ -337,8 +388,10 @@ pub fn model_ticks(samples: &[&Sent], mut previous_dts: Option<i64>) -> u64 {
 }
 
 pub fn presented_span(samples: &[&Sent]) -> Option<u64> {
-    let mut run: Vec<(i64, u32)> =
-        samples.iter().map(|s| (s.pts, s.duration.unwrap_or(0))).collect();
+    let mut run: Vec<(i64, u32)> = samples
+        .iter()
+        .map(|s| (s.pts, s.duration.unwrap_or(0)))
+        .collect();
     run.sort_unstable();
     let contiguous = run
         .windows(2)
@@ -351,8 +404,11 @@ pub fn presented_span(samples: &[&Sent]) -> Option<u64> {
 pub fn track_spans(script: &Script, ids: &[u32], previous: &[Option<i64>]) -> Vec<u64> {
     (0..script.specs.len())
         .map(|track| {
-            let samples: Vec<&Sent> =
-                ids.iter().map(|id| &script.sent[id]).filter(|s| s.track == track).collect();
+            let samples: Vec<&Sent> = ids
+                .iter()
+                .map(|id| &script.sent[id])
+                .filter(|s| s.track == track)
+                .collect();
             model_ticks(&samples, previous[track])
         })
         .collect()

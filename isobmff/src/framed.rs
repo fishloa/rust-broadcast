@@ -62,13 +62,13 @@ impl<T> Framed<T> {
 
     /// The header form the bytes used.
     #[must_use]
-    pub fn form(&self) -> HeaderForm {
+    pub const fn form(&self) -> HeaderForm {
         self.form
     }
 
     /// The typed box.
     #[must_use]
-    pub fn inner(&self) -> &T {
+    pub const fn inner(&self) -> &T {
         &self.inner
     }
 

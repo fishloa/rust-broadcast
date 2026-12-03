@@ -90,12 +90,17 @@ fuzz_target!(|data: &[u8]| {
     };
     let mut registry = BoxRegistry::new();
     registry.register::<Plain>().expect("a private four-CC");
-    registry.register_with::<Table>().expect("a private four-CC");
+    registry
+        .register_with::<Table>()
+        .expect("a private four-CC");
     let Ok(Some(entry)) = registry.parse(None, bytes, &limits) else {
         return;
     };
     if let Some(table) = entry.downcast_ref::<Table>() {
-        assert!(table.0.len() <= usize::from(cap), "the table exceeds the limit");
+        assert!(
+            table.0.len() <= usize::from(cap),
+            "the table exceeds the limit"
+        );
     }
     let written = entry.try_to_bytes().expect("a parsed box writes back");
     let again = registry

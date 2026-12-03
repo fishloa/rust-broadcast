@@ -6,9 +6,9 @@ use url::Url;
 
 use broadcast_auth::Credentials;
 use broadcast_client::{Action, ConnId, Event, Session, Status, TransportError};
+use broadcast_core::ParseWith;
 use broadcast_core::stage::Instant;
 use dash_runtime::client::config::DashClockPolicy;
-use broadcast_core::ParseWith;
 use libfuzzer_sys::fuzz_target;
 use test_fixtures::fuzz::{
     CAPS, DEFAULT_PUBLISH_US, DashWorld, GRACE_US, MAX_INPUT, MICROS, PIN_ORIGIN, PREFER_HOST,
@@ -436,7 +436,10 @@ fuzz_target!(|data: &[u8]| {
             .saturating_add(i64::try_from(now).unwrap_or(0))
             .saturating_add(skew);
         let read = i64::try_from(unix.max(0)).unwrap_or(i64::MAX);
-        session.set_wall_clock(jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH), Instant::from_micros(now),);
+        session.set_wall_clock(
+            jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
+            Instant::from_micros(now),
+        );
     };
     match head[5] % 4 {
         1 => give_clock(&mut session, 0, 0),
@@ -479,7 +482,10 @@ fuzz_target!(|data: &[u8]| {
                 let _ = session.select_variant(usize::from(aux % 4), Instant::from_micros(now));
             }
             1 => {
-                let _ = session.select_audio_rendition(Some(usize::from(aux % 3)).filter(|_| aux % 5 != 0), Instant::from_micros(now),);
+                let _ = session.select_audio_rendition(
+                    Some(usize::from(aux % 3)).filter(|_| aux % 5 != 0),
+                    Instant::from_micros(now),
+                );
             }
             2 => session.reconnect(Instant::from_micros(now)),
             3 if aux == u8::MAX => {

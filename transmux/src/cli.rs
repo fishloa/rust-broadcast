@@ -2187,13 +2187,17 @@ const CLI_PENDING_LIMITS: PendingLimits = PendingLimits {
 
 /// The CLI's Transport Stream bounds: a 64 MiB PES unit, 4 MiB of probe
 /// backlog per PID, 64 MiB across all PIDs and 4 MiB of payload for PIDs no
-/// PMT has claimed yet.
+/// PMT has claimed yet, with at most 512 programmes, 2048 elementary PIDs and
+/// 64 MiB of in-progress PES buffers across all PIDs.
 const CLI_TS_DEMUX_LIMITS: TsDemuxLimits = TsDemuxLimits::new(
     CLI_TS_MAX_PES_UNIT_BYTES,
     4 << 20,
     64 << 20,
     4 << 20,
     1 << 20,
+    512,
+    2048,
+    64 << 20,
 );
 
 /// The CLI's read window for a forward-only MP4 (standard input): samples are

@@ -33,6 +33,9 @@ fuzz_target!(|data: &[u8]| {
             1 << 20,
             256 << 10,
             1 << 20,
+            512,
+            2048,
+            64 << 20,
         ),
         test_harness::limits::hls(),
         hls_runtime::client::ClientBounds {

@@ -36,16 +36,16 @@ fuzz_target!(|data: &[u8]| {
         let _ = broadcast_core::Serialize::serialize_into(&entry, &mut written);
         if entry.is_multi_key() {
             let mut at = 0;
-            while let Ok((info, next)) =
-                isobmff::cenc::MultiKeySampleInfo::parse_at(
-                    body,
-                    at,
-                    entry.keys(),
-                    isobmff::cenc::KeyIndexWidth::Wide,
-                )
-            {
+            while let Ok((info, next)) = isobmff::cenc::MultiKeySampleInfo::parse_at(
+                body,
+                at,
+                entry.keys(),
+                isobmff::cenc::KeyIndexWidth::Wide,
+            ) {
                 let mut again = vec![0u8; info.encoded_len()];
-                let wrote = info.write_into(&mut again, 0).expect("a parsed entry writes");
+                let wrote = info
+                    .write_into(&mut again, 0)
+                    .expect("a parsed entry writes");
                 assert_eq!(wrote, again.len());
                 assert_eq!(again[..], body[at..next]);
                 at = next;

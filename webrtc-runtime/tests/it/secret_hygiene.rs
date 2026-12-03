@@ -219,3 +219,32 @@ fn media_transport_config_debug_hides_the_ice_passwords() {
     assert!(!text.contains("remote-ice-password"), "{text}");
     assert!(text.contains("lufrag"), "{text}");
 }
+
+#[test]
+fn http_request_and_response_debug_never_print_header_values_or_userinfo() {
+    let mut request = client::HttpRequest::new(
+        http::Method::POST,
+        url::Url::parse("https://user:urlpass@whip.example.com/pub?token=querysecret").unwrap(),
+    );
+    request.headers.insert(
+        "Authorization",
+        http::HeaderValue::from_str(&format!("Bearer {TOKEN}")).unwrap(),
+    );
+    request.headers.insert(
+        "Cookie",
+        http::HeaderValue::from_static("session=cookiesecret"),
+    );
+    let rendered = format!("{request:?}");
+    for secret in [TOKEN, "urlpass", "querysecret", "cookiesecret"] {
+        assert!(!rendered.contains(secret), "{rendered}");
+    }
+    assert!(rendered.contains("whip.example.com"), "{rendered}");
+
+    let mut response = client::HttpResponse::new(StatusCode::CREATED);
+    response.headers.insert(
+        "Set-Cookie",
+        http::HeaderValue::from_static("session=setcookiesecret"),
+    );
+    let rendered = format!("{response:?}");
+    assert!(!rendered.contains("setcookiesecret"), "{rendered}");
+}

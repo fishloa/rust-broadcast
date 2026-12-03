@@ -351,6 +351,7 @@ pub mod error;
 pub mod quality_access_unit;
 mod registry_names;
 pub mod services;
+pub mod sub_table;
 pub mod table_id;
 pub mod tables;
 pub mod text;

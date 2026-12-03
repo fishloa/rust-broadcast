@@ -1,7 +1,7 @@
 //! Stateful challenge->response computation across a session.
 
 use headers::{Authorization, Header};
-use http_auth::{PasswordClient, PasswordParams};
+use http_auth::{ChallengeParser, DigestClient, PasswordClient, PasswordParams};
 
 use crate::credentials::Credentials;
 use crate::error::{Error, HttpAuthError, Result};
@@ -30,23 +30,76 @@ pub struct Authenticator {
     state: SchemeState,
 }
 
+/// A Digest hash algorithm (RFC 7616 §3.3), ordered weakest to strongest, for the floor a caller
+/// sets on what it will answer ([`Authenticator::from_challenge_with_floor`]).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DigestAlgorithm {
+    /// `MD5`.
+    Md5,
+    /// `SHA-256`.
+    Sha256,
+    /// `SHA-512-256`.
+    Sha512Trunc256,
+}
+
+impl DigestAlgorithm {
+    /// The registered algorithm token.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Md5 => "MD5",
+            Self::Sha256 => "SHA-256",
+            Self::Sha512Trunc256 => "SHA-512-256",
+        }
+    }
+
+    fn of(client: &DigestClient) -> Option<Self> {
+        match client.algorithm() {
+            http_auth::digest::Algorithm::Md5 => Some(Self::Md5),
+            http_auth::digest::Algorithm::Sha256 => Some(Self::Sha256),
+            http_auth::digest::Algorithm::Sha512Trunc256 => Some(Self::Sha512Trunc256),
+            _ => None,
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(DigestAlgorithm);
+
 impl Authenticator {
     /// Builds an authenticator from a `WWW-Authenticate` challenge value and
-    /// the caller's credentials.
+    /// the caller's credentials, answering any Digest algorithm.
     ///
-    /// For `Credentials::Basic`/`Digest`, the challenge is parsed by
-    /// [`http_auth`], which itself decides the wire scheme (Basic or Digest)
-    /// from the challenge content — not from which `Credentials` variant was
-    /// passed in. For `Credentials::Bearer`, the challenge value is not
-    /// inspected: RFC 6750 needs no challenge round-trip, so the token is
-    /// used as-is.
+    /// The caller's [`Credentials`] variant pins the wire scheme and the server's challenge never
+    /// overrides it: `Basic` answers only a Basic challenge, `Digest` only a Digest one,
+    /// `Password` either (Digest preferred). Among several Digest challenges the strongest
+    /// algorithm wins. A Bearer token needs no challenge round-trip (RFC 6750), so the challenge
+    /// is not inspected.
+    ///
+    /// # Errors
+    /// [`Error::ChallengeParse`] for an unparsable challenge, and [`Error::SchemeNotOffered`]
+    /// when the challenge offers no scheme the credentials allow.
     pub fn from_challenge(www_authenticate: &str, credentials: Credentials) -> Result<Self> {
+        Self::from_challenge_with_floor(www_authenticate, credentials, DigestAlgorithm::Md5)
+    }
+
+    /// As [`Self::from_challenge`], refusing any Digest challenge whose algorithm is below
+    /// `floor`: a server cannot talk the caller down to a weaker hash.
+    ///
+    /// # Errors
+    /// As [`Self::from_challenge`]; [`Error::SchemeNotOffered`] also when every Digest challenge
+    /// is below `floor`.
+    pub fn from_challenge_with_floor(
+        www_authenticate: &str,
+        credentials: Credentials,
+        floor: DigestAlgorithm,
+    ) -> Result<Self> {
         let state = match &credentials {
             Credentials::Bearer { .. } => SchemeState::Bearer,
-            Credentials::Basic { .. } | Credentials::Digest { .. } => {
-                let client = PasswordClient::try_from(www_authenticate)
-                    .map_err(|e| Error::ChallengeParse(HttpAuthError(e)))?;
-                SchemeState::Password(client)
+            Credentials::Basic { .. }
+            | Credentials::Digest { .. }
+            | Credentials::Password { .. } => {
+                SchemeState::Password(choose_client(www_authenticate, &credentials, floor)?)
             }
         };
         Ok(Authenticator { credentials, state })
@@ -91,12 +144,73 @@ impl Authenticator {
     }
 }
 
+fn choose_client(
+    www_authenticate: &str,
+    credentials: &Credentials,
+    floor: DigestAlgorithm,
+) -> Result<PasswordClient> {
+    let (allows_basic, allows_digest) = match credentials {
+        Credentials::Basic { .. } => (true, false),
+        Credentials::Digest { .. } => (false, true),
+        Credentials::Password { .. } | Credentials::Bearer { .. } => (true, true),
+    };
+    let mut basic: Option<PasswordClient> = None;
+    let mut digest: Option<(DigestAlgorithm, PasswordClient)> = None;
+    let mut parse_error = None;
+    for challenge in ChallengeParser::new(www_authenticate) {
+        let challenge = match challenge {
+            Ok(challenge) => challenge,
+            Err(e) => {
+                parse_error.get_or_insert_with(|| e.to_string());
+                break;
+            }
+        };
+        let is_digest = challenge.scheme.eq_ignore_ascii_case("Digest");
+        let is_basic = challenge.scheme.eq_ignore_ascii_case("Basic");
+        if !(is_digest && allows_digest || is_basic && allows_basic) {
+            continue;
+        }
+        let client = match PasswordClient::try_from(&challenge) {
+            Ok(client) => client,
+            Err(e) => {
+                parse_error.get_or_insert(e);
+                continue;
+            }
+        };
+        match &client {
+            PasswordClient::Digest(inner) => {
+                let Some(algorithm) = DigestAlgorithm::of(inner).filter(|a| *a >= floor) else {
+                    continue;
+                };
+                if digest.as_ref().is_none_or(|(best, _)| algorithm > *best) {
+                    digest = Some((algorithm, client));
+                }
+            }
+            PasswordClient::Basic(_) => {
+                basic.get_or_insert(client);
+            }
+            _ => {}
+        }
+    }
+    if let Some((_, client)) = digest {
+        return Ok(client);
+    }
+    if let Some(client) = basic {
+        return Ok(client);
+    }
+    match parse_error {
+        Some(message) => Err(Error::ChallengeParse(HttpAuthError(message))),
+        None => Err(Error::SchemeNotOffered),
+    }
+}
+
 impl core::fmt::Debug for Authenticator {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         // PasswordClient is not Debug; avoid leaking the password/token too.
         let scheme = match &self.credentials {
             Credentials::Basic { .. } => "Basic",
             Credentials::Digest { .. } => "Digest",
+            Credentials::Password { .. } => "Password",
             Credentials::Bearer { .. } => "Bearer",
         };
         f.debug_struct("Authenticator")

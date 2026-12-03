@@ -38,7 +38,8 @@ fuzz_target!(|data: &[u8]| {
     } else {
         Some(data[5..].to_vec())
     };
-    let tenc = TrackEncryptionBox { wire: Default::default(),
+    let tenc = TrackEncryptionBox {
+        wire: Default::default(),
         version: 0,
         default_crypt_byte_block: data[6] & 0x0f,
         default_skip_byte_block: data[7] & 0x0f,
