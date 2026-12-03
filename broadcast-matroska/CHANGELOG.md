@@ -113,6 +113,7 @@ This crate has never been published: there is no earlier release to migrate from
   `BlockStep` literal must set it.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
 - `Document`, `EbmlHeader`, `EbmlHeaderChild`, `DocTypeExtension` and every master type implement `broadcast_core::ParseWith` (`Limits = Limits`) instead of an inherent `parse_with`: call sites import the trait.
+- `Limits` is no longer `#[non_exhaustive]` (its fields were already private; `LimitValues` is the literal a caller builds).
 
 ### Fixed
 

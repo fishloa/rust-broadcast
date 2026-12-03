@@ -119,6 +119,7 @@ pub fn record_into(root: test_fixtures::process::Scratch) -> Fmp4Recording {
             },
             pending: test_harness::pending_limits(),
             ts_max_pcr_fill: test_harness::limits::ts_max_pcr_fill(),
+            ts_catch_up_hold: test_harness::limits::ts_hls_timings().catch_up_hold,
             trunk: test_harness::plane::trunk_limits(),
             leader_duration_history: 512,
         },

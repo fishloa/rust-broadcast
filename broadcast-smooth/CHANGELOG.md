@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `SmoothParseError::TooLarge` carries `broadcast_core::error::LimitExceeded` (`what` is the bound name) instead of `{ limit: XmlLimit, max }`.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
+- `StreamIndex::resolve_fragment_url`, `expand_fragment_url` and `FragmentUrlPattern::expand` take the `&QualityLevel` instead of a bitrate, so the one expansion fills `{CustomAttributes}` (MS-SSTR §2.2.2.4, §2.2.3) with the level's `<name>=<value>` pairs, comma-separated, in document order. `QualityLevel` gains `custom_attributes: Vec<CustomAttribute>` (parsed from, and written as, the `CustomAttributes` child, round-trip exact) and `with_custom_attribute`; `FragmentUrlPattern` gains `with_custom_attributes`/`has_custom_attributes` and parses and prints the placeholder. A client no longer requests the literal `{CustomAttributes}`.
 
 ### Added
 

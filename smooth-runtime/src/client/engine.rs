@@ -400,9 +400,7 @@ impl SmoothClient {
     /// [`Dropped::FragmentUrl`] and is never requested.
     fn issue_fragment(&mut self, si: usize, chunk: Chunk) {
         let stream = &self.streams[si];
-        let relative = stream
-            .index
-            .resolve_fragment_url(stream.quality.bitrate, chunk.0);
+        let relative = stream.index.resolve_fragment_url(&stream.quality, chunk.0);
         let Ok(url) = url_ref::resolve_http(&self.config.manifest_url, &relative) else {
             self.streams[si].cursor = Cursor::Idle;
             self.outputs

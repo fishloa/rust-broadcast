@@ -11,7 +11,9 @@
 //!    `*Timings`, `*Tuning` or `*Budget` type, and a `Default` impl of a
 //!    `*Config`/`*Policy`/`*Options` type whose body carries a numeric literal
 //!    other than `0`/`1`, a `Duration::from_*` or a `NonZero*::new(<literal>)`;
-//! 2. a `const`/`static` named `DEFAULT_*`, `MAX_*`, `*_MAX`, `*_LIMIT`,
+//! 2. a `const`/`static` named `DEFAULT_*`, `MAX_*`, `*_MAX`, `*_MAX_<time unit>`
+//!    (a maximum duration with the maximum in the middle of the name, as
+//!    `CATCH_UP_MAX_SECS`), `*_LIMIT`,
 //!    `*_CAP`, `*_CAPACITY`, `*_TIMEOUT*`, `*_INTERVAL*`, `*_RETRIES`,
 //!    `*_ATTEMPTS` or `*_BUDGET` whose doc comment cites no specification;
 //! 3. `usize::MAX`/`u64::MAX`/`u32::MAX`/`NonZero*::MAX` used as a value other
@@ -23,6 +25,10 @@
 //! 5. `.unwrap_or(<literal>)`, `.unwrap_or(Duration::from_*(..))` and a
 //!    `Duration::from_{secs,millis,micros,nanos}(<literal>)` outside a `const`
 //!    whose doc comment cites a specification.
+//!
+//! 6. `#[non_exhaustive]` on a `pub struct` named `*Limits`, `*Timings` or
+//!    `*Bounds`: the caller builds those as a literal and passes them to `new`
+//!    (`docs/API-CONVENTIONS.md`, "Construction").
 //!
 //! "Cites a specification" is [`cites_a_specification`]: a `private/specs` path,
 //! a `§`, an `RFC <n>`, or a named standards body with a number.
@@ -62,6 +68,14 @@ const LIMIT_NAME_SUFFIXES: &[&str] = &[
     "_MAX",
 ];
 const LIMIT_NAME_INFIXES: &[&str] = &["_TIMEOUT", "_INTERVAL"];
+const LIMIT_NAME_TIMED_MAX_SUFFIXES: &[&str] = &[
+    "_MAX_SECS",
+    "_MAX_MS",
+    "_MAX_MILLIS",
+    "_MAX_MICROS",
+    "_MAX_US",
+    "_MAX_NANOS",
+];
 const NARROW_FIELD_TYPES: &[&str] = &["u8", "u16", "i8", "i16"];
 const FIELD_NAME_SUFFIXES: &[&str] = &["_BITS", "_BIT", "_SHIFT", "_MASK", "_OFFSET", "_DIVISOR"];
 const ERROR_REPORT_FIELDS: &[&str] = &["need:", "have:", "got:", "found:"];
@@ -96,6 +110,8 @@ pub const KIND_CONST: &str = "const";
 pub const KIND_SENTINEL: &str = "max-sentinel";
 pub const KIND_OPTION: &str = "optional-limit";
 pub const KIND_LITERAL: &str = "literal";
+pub const KIND_NON_EXHAUSTIVE: &str = "non-exhaustive-value-struct";
+const VALUE_STRUCT_SUFFIXES: &[&str] = &["Limits", "Timings", "Bounds"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Hit {
@@ -264,10 +280,39 @@ fn detect_defaults(src: &Source, hits: &mut Vec<Hit>) {
     }
 }
 
+fn detect_non_exhaustive_value_structs(src: &Source, hits: &mut Vec<Hit>) {
+    for (i, line) in src.code.iter().enumerate() {
+        let t = line.trim();
+        let Some(name) = t
+            .strip_prefix("pub struct ")
+            .and_then(|rest| ident_after(rest, ""))
+        else {
+            continue;
+        };
+        if !ends_with_any(name, VALUE_STRUCT_SUFFIXES) {
+            continue;
+        }
+        let attributed = src.code[..i]
+            .iter()
+            .rev()
+            .map(|l| l.trim())
+            .take_while(|l| l.is_empty() || l.starts_with("#["))
+            .any(|l| l == "#[non_exhaustive]");
+        if attributed {
+            hits.push(Hit {
+                line: i + 1,
+                kind: KIND_NON_EXHAUSTIVE,
+                text: src.docs[i].trim().to_string(),
+            });
+        }
+    }
+}
+
 fn limit_named(name: &str) -> bool {
     name.starts_with("DEFAULT_")
         || name.starts_with("MAX_")
         || ends_with_any(name, LIMIT_NAME_SUFFIXES)
+        || ends_with_any(name, LIMIT_NAME_TIMED_MAX_SUFFIXES)
         || LIMIT_NAME_INFIXES.iter().any(|i| name.contains(i))
 }
 
@@ -535,6 +580,7 @@ pub fn detect(text: &str) -> Vec<Hit> {
     let src = Source::new(text);
     let mut hits = Vec::new();
     detect_defaults(&src, &mut hits);
+    detect_non_exhaustive_value_structs(&src, &mut hits);
     detect_consts(&src, &mut hits);
     detect_sentinels(&src, &mut hits);
     detect_option_fields(&src, &mut hits);
@@ -641,6 +687,30 @@ fn kinds(src: &str) -> Vec<&'static str> {
 }
 
 #[test]
+fn detector_non_exhaustive_value_structs() {
+    assert_eq!(
+        kinds(
+            "#[derive(Clone)]\n#[non_exhaustive]\npub struct PsDemuxLimits {\n    pub a: usize,\n}\n"
+        ),
+        [KIND_NON_EXHAUSTIVE]
+    );
+    assert_eq!(
+        kinds("/// docs\n#[non_exhaustive]\npub struct SessionTimings {\n    pub a: u32,\n}\n"),
+        [KIND_NON_EXHAUSTIVE]
+    );
+    assert!(
+        kinds("#[derive(Clone)]\npub struct PsDemuxLimits {\n    pub a: usize,\n}\n").is_empty()
+    );
+    assert!(
+        kinds("#[non_exhaustive]\npub struct IngestConfig {\n    pub a: usize,\n}\n").is_empty()
+    );
+    assert!(
+        kinds("#[non_exhaustive]\npub enum DemuxLimits {\n    A,\n}\n").is_empty(),
+        "only a struct is a value struct"
+    );
+}
+
+#[test]
 fn detector_default_limits_type() {
     assert_eq!(
         kinds("impl Default for ChunkLimits {\n    fn default() -> Self { Self { a: x } }\n}\n"),
@@ -684,6 +754,10 @@ fn detector_limit_named_const_needs_a_citation() {
         [KIND_CONST]
     );
     assert_eq!(kinds("const POLL_INTERVAL: u32 = 5;\n"), [KIND_CONST]);
+    assert_eq!(kinds("const CATCH_UP_MAX_SECS: u64 = 3;\n"), [KIND_CONST]);
+    assert_eq!(kinds("const DRIFT_MAX_US: i64 = 5_000;\n"), [KIND_CONST]);
+    assert!(kinds("const ORBITAL_POSITION_MAX_DEG: f64 = 6_553.5;\n").is_empty());
+    assert!(kinds("/// RFC 3550 §6.2: five seconds.\nconst RTCP_MAX_SECS: u64 = 5;\n").is_empty());
     assert!(
         kinds("/// RFC 6265 §6.1: at least 50 cookies.\npub const MAX_COOKIES: usize = 50;\n")
             .is_empty()

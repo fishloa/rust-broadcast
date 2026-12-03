@@ -8,6 +8,7 @@
 - `client_defaults::SRT_MAX_BW` (1 Gbit/s, the value the SRT adapter used to choose) is the LiveCC cap passed to every SRT connection (#4679).
 - An HTTP pull whose action names an empty byte range fails the request with a typed error instead of sending a `Range` header (#4672).
 - Push sessions and TS-HLS segments fill at most 10 s of PCR gap with PCR-only packets; a larger gap is marked discontinuous and reported as segmenter damage, where it used to ask for output in proportion to the jump (#4668).
+- The TS-HLS catch-up hold (1 s, the value the library used to choose) is the origin's own `TS_CATCH_UP_HOLD` and is passed through `SegmenterLimits::ts_catch_up_hold`.
 
 ### Changed
 - README and test comments describe CMAF output as accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg, with constraints from DASH-IF IOP v4.3 and CTA-5001-E, and cite no ISO/IEC 23000-19 clause (#4649).
@@ -63,6 +64,7 @@
   transport's own muxer must frame (a TS `discontinuity_indicator`, an RTMP
   timestamp rebase). A third-party transport now states what it does with a
   break instead of dropping it.
+- `MultimuxError` gains the file route's own failures: `FileRead`, `FileWriterUnavailable`, `FileNotRegular` (built directly, no constructor), `FileChangedContainer` and `FileReaderCancelled`, which `media_plane::file_source::FileReaderError` no longer carries; its probe, demux and playout failures stay `MultimuxError::FileRoute`. `FileReader::run` and `SpawnedReader::handle` return `MultimuxError`.
 
 ### Added
 

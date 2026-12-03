@@ -230,12 +230,23 @@ struct DeferredCut {
     next_start_secs: f64,
 }
 
-/// Longest the streaming segmenter holds a cut for lagging audio, in seconds
-/// of further anchor media. Beyond it the segment is cut with whatever audio
-/// arrived, so a silent or stalled audio track cannot stop segments.
-const CATCH_UP_MAX_SECS: u64 = 1;
+/// The two times a [`StreamingTsHlsSegmenter`] is given: the caller owns both
+/// numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TsHlsTimings {
+    /// The largest gap between two PCR stamps a segment fills with PCR-only
+    /// packets; a larger gap is left unfilled, marked discontinuous and
+    /// reported.
+    pub max_pcr_fill: Duration,
+    /// Longest the segmenter holds a cut for lagging audio, in further anchor
+    /// media. Beyond it the segment is cut with whatever audio arrived, so a
+    /// silent or stalled audio track cannot stop segments.
+    pub catch_up_hold: Duration,
+}
 
 struct StreamTrackState {
+    /// A sample has been pushed: the decode clock is running.
+    started: bool,
     spec: TrackSpec,
     /// Samples buffered so far that have not yet been flushed into a
     /// segment, in decode order.
@@ -301,7 +312,7 @@ struct StreamTrackState {
 /// #     max_samples: core::num::NonZeroUsize::MIN.saturating_add(7199),
 /// #     max_bytes: core::num::NonZeroUsize::MIN.saturating_add((1 << 30) - 1),
 /// # };
-/// let mut seg = StreamingTsHlsSegmenter::new(vec![spec()], 2, 3, pending, core::time::Duration::from_secs(10)).unwrap();
+/// let mut seg = StreamingTsHlsSegmenter::new(vec![spec()], 2, 3, pending, transmux::TsHlsTimings { max_pcr_fill: core::time::Duration::from_secs(10), catch_up_hold: core::time::Duration::from_secs(1) }).unwrap();
 /// Stage::feed(
 ///     &mut seg,
 ///     MuxInput::Sample { track: broadcast_core::ids::TrackId::new(1), sample: au(true) },
@@ -322,7 +333,7 @@ struct StreamTrackState {
 /// ```
 pub struct StreamingTsHlsSegmenter {
     pending_limits: PendingLimits,
-    max_pcr_fill: Duration,
+    timings: TsHlsTimings,
     pcr_gap_breaks: u64,
     damage: Option<Damage>,
     tracks: Vec<StreamTrackState>,
@@ -434,32 +445,32 @@ fn audio_discontinuity_trigger(old: &CodecConfig, new: &CodecConfig) -> bool {
 impl StreamingTsHlsSegmenter {
     /// Start `track_id`'s decode clock at `base` media-timescale ticks instead
     /// of zero, so a track that starts later than the others keeps that offset
-    /// on the one timeline every track of a programme shares. Call before that
-    /// track's first sample; a no-op once the track holds samples.
+    /// on the one timeline every track of a programme shares. Set it once per
+    /// track, before that track's first sample.
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] when `track_id` is not one of the segmenter's
-    /// tracks.
+    /// [`Error::UnannouncedTrack`] when `track_id` is not one of the
+    /// segmenter's tracks; [`Error::TrackAlreadyStarted`] once the track has
+    /// taken a sample.
     pub fn set_start_decode_time(&mut self, track_id: TrackId, base: u64) -> Result<()> {
         let track = self
             .tracks
             .iter_mut()
             .find(|t| t.spec.track_id == track_id)
-            .ok_or(Error::InvalidInput(
-                "set_start_decode_time: unknown track_id",
-            ))?;
-        if track.pending.is_empty() {
-            track.base_decode = base;
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        if track.started {
+            return Err(Error::TrackAlreadyStarted { track: track_id });
         }
+        track.base_decode = base;
         Ok(())
     }
 
     /// Start every track's decode clock at `start` instead of zero, so a run
     /// that continues an earlier one (a source reconnect) carries on from
     /// where it ended. Call before the first sample; a no-op
-    /// once any track holds samples.
+    /// once any track has taken one.
     pub fn set_start_time(&mut self, start: Duration) {
-        if self.tracks.iter().any(|t| !t.pending.is_empty()) {
+        if self.tracks.iter().any(|t| t.started) {
             return;
         }
         for t in &mut self.tracks {
@@ -494,7 +505,7 @@ impl StreamingTsHlsSegmenter {
         target_secs: u32,
         window: usize,
         pending_limits: PendingLimits,
-        max_pcr_fill: Duration,
+        timings: TsHlsTimings,
     ) -> Result<Self> {
         if tracks.is_empty() {
             return Err(Error::InvalidInput(
@@ -517,6 +528,7 @@ impl StreamingTsHlsSegmenter {
         let tracks = tracks
             .into_iter()
             .map(|spec| StreamTrackState {
+                started: false,
                 spec,
                 pending: PendingBuf::new(),
                 base_decode: 0,
@@ -526,7 +538,7 @@ impl StreamingTsHlsSegmenter {
 
         Ok(Self {
             pending_limits,
-            max_pcr_fill,
+            timings,
             pcr_gap_breaks: 0,
             damage: None,
             tracks,
@@ -577,9 +589,9 @@ impl StreamingTsHlsSegmenter {
         window: usize,
         next_sequence: u64,
         pending_limits: PendingLimits,
-        max_pcr_fill: Duration,
+        timings: TsHlsTimings,
     ) -> Result<Self> {
-        let mut seg = Self::new(tracks, target_secs, window, pending_limits, max_pcr_fill)?;
+        let mut seg = Self::new(tracks, target_secs, window, pending_limits, timings)?;
         seg.total_segments = next_sequence;
         Ok(seg)
     }
@@ -694,7 +706,8 @@ impl StreamingTsHlsSegmenter {
             .tracks
             .iter()
             .position(|t| t.spec.track_id == track_id)
-            .ok_or(Error::InvalidInput("push: unknown track_id"))?;
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        self.tracks[idx].started = true;
 
         if self.awaiting_idr {
             if idx != self.anchor {
@@ -784,7 +797,13 @@ impl StreamingTsHlsSegmenter {
             return Ok(());
         };
         let scale = self.tracks[self.anchor].spec.timescale.get() as u64;
-        let waited_out = self.anchor_pending_dur >= CATCH_UP_MAX_SECS.saturating_mul(scale);
+        let hold_ticks = self
+            .timings
+            .catch_up_hold
+            .as_nanos()
+            .saturating_mul(u128::from(scale))
+            / u128::from(broadcast_core::units::NANOS_PER_SEC);
+        let waited_out = u128::from(self.anchor_pending_dur) >= hold_ticks;
         if waited_out || !self.audio_lags(cut.next_start_secs) {
             self.complete_deferred()?;
         }
@@ -915,6 +934,7 @@ impl StreamingTsHlsSegmenter {
 
         let new_index = self.tracks.len();
         self.tracks.push(StreamTrackState {
+            started: false,
             spec,
             pending: PendingBuf::new(),
             base_decode: 0,
@@ -1098,7 +1118,7 @@ impl StreamingTsHlsSegmenter {
             &sample_slices,
             &base_dts,
             &mut self.continuity,
-            self.max_pcr_fill,
+            self.timings.max_pcr_fill,
         )?;
         if breaks > 0 {
             self.pcr_gap_breaks = self.pcr_gap_breaks.saturating_add(breaks);
@@ -1156,7 +1176,7 @@ impl StreamingTsHlsSegmenter {
                 (MediaPreference::of(&t.spec.config), span)
             })
             .collect();
-        let stating = stating_track(anchor, &spans).unwrap_or(anchor);
+        let stating = stating_track(Some(anchor), &spans).unwrap_or(anchor);
         let stated_spec = &self.tracks[stating].spec;
         let stated_track = stated_spec.track_id;
         let stated_scale = stated_spec.timescale;
@@ -1268,6 +1288,13 @@ impl Stage for StreamingTsHlsSegmenter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_timings() -> TsHlsTimings {
+        TsHlsTimings {
+            max_pcr_fill: test_harness::limits::ts_max_pcr_fill(),
+            catch_up_hold: Duration::from_secs(1),
+        }
+    }
     use crate::pipeline::{CodecConfig, DataCarriage, DataIdentity};
 
     fn feed_sample(seg: &mut StreamingTsHlsSegmenter, track: TrackId, sample: Sample) {
@@ -1405,7 +1432,7 @@ mod tests {
             TARGET_SECS,
             usize::MAX,
             crate::segmenter::test_pending_limits(),
-            test_harness::limits::ts_max_pcr_fill(),
+            test_timings(),
         )
         .expect("construct: audio is anchor-capable even though it isn't first");
 
@@ -1478,7 +1505,7 @@ mod tests {
             1,
             usize::MAX,
             crate::segmenter::test_pending_limits(),
-            test_harness::limits::ts_max_pcr_fill(),
+            test_timings(),
         );
         match result {
             Err(Error::InvalidInput(_)) => {}
@@ -1499,7 +1526,7 @@ mod tests {
             1000,
             usize::MAX,
             crate::segmenter::test_pending_limits(),
-            test_harness::limits::ts_max_pcr_fill(),
+            test_timings(),
         )
         .expect("construct");
 
@@ -1540,7 +1567,7 @@ mod tests {
             usize::MAX,
             SEED,
             crate::segmenter::test_pending_limits(),
-            test_harness::limits::ts_max_pcr_fill(),
+            test_timings(),
         )
         .expect("construct");
 
@@ -1610,7 +1637,7 @@ mod tests {
             1,
             usize::MAX,
             crate::segmenter::test_pending_limits(),
-            test_harness::limits::ts_max_pcr_fill(),
+            test_timings(),
         )
         .expect("construct");
         let video_dts = [900_000i64, 990_000, 1_080_000, 1_170_000];

@@ -107,7 +107,7 @@ fn streaming_reproduces_batch_segment_boundaries_and_bytes() {
         1,
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct streaming segmenter");
     let streamed = feed_all(&ir, &mut seg);
@@ -137,7 +137,7 @@ fn streaming_emits_segments_progressively_and_loses_nothing() {
         1,
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct streaming segmenter");
 
@@ -189,7 +189,7 @@ fn rolling_playlist_windows_and_advances_media_sequence() {
         1,
         window,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct segmenter");
 
@@ -293,7 +293,7 @@ fn build_worked_example(window: usize) -> (StreamingTsHlsSegmenter, Vec<String>)
         1,
         window,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct segmenter");
     let mut snapshots = Vec::new();
@@ -526,7 +526,7 @@ fn set_start_time_moves_a_90_khz_anchor_to_ten_seconds() {
         1,
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     seg.set_start_time(core::time::Duration::from_secs(10));
@@ -550,7 +550,7 @@ fn set_start_time_moves_a_48_khz_audio_anchor_to_ten_seconds() {
         1,
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     seg.set_start_time(core::time::Duration::from_secs(10));
@@ -575,7 +575,7 @@ fn set_start_time_after_a_push_is_a_no_op() {
         1,
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     push_avc(&mut seg, id, &data, 90_000);
@@ -599,7 +599,7 @@ fn streaming_playlist_pins_extinf_version_and_target_duration() {
         2,
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     for i in 0..8 {
@@ -644,7 +644,7 @@ fn demand_saturates_at_the_pending_sample_bound() {
         1,
         usize::MAX,
         test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     assert!(

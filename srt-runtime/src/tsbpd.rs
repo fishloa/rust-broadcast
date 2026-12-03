@@ -72,9 +72,10 @@ use crate::arq::seq;
 pub const DRIFT_SAMPLE_COUNT: u32 = 1000;
 
 /// The most a drift correction may move `Drift` itself, in microseconds; any
-/// excess of the window average is folded into `TsbpdTimeBase` instead
-/// (libsrt's tracer bound, 5 ms — implementation-defined, see
-/// [`DRIFT_SAMPLE_COUNT`]).
+/// excess of the window average is folded into `TsbpdTimeBase` instead.
+/// `private/specs-verified/rules/srt-tsbpd.md` rules 26-27 describe the
+/// correction but give no bound: the 5 ms is implementation-defined, matching
+/// libsrt's tracer (see [`DRIFT_SAMPLE_COUNT`]).
 pub const DRIFT_MAX_US: i64 = 5_000;
 
 /// Minimum negotiated `TsbpdDelay` — 120 milliseconds

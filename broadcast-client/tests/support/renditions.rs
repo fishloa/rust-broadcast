@@ -43,7 +43,7 @@ fn restream(spec: &TrackSpec, samples: &[Sample]) -> TrackStream {
         TARGET_SECS,
         WINDOW,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter");
     for s in samples {

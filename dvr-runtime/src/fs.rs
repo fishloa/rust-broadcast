@@ -40,7 +40,6 @@ use crate::{
 /// The caller's bounds on one [`FsArchive`]'s parsed-playlist cache: the
 /// least recently used playlist is dropped while either is exceeded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct CacheLimits {
     /// Most parsed period playlists cached, and most damaged periods whose
     /// rebuilt floor [`FsArchive::find`] remembers.

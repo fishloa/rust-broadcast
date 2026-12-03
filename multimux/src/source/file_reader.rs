@@ -51,7 +51,7 @@
 //! `multimux/tests/it/file_reader.rs`'s `loop_preserves_dts_monotonicity_across_boundary`).
 //! The streaming path re-opens and re-probes the file for each pass: a file
 //! replaced by a different container is
-//! [`FileReaderError::FileChangedContainer`], while a longer file simply plays
+//! [`MultimuxError::FileChangedContainer`], while a longer file simply plays
 //! longer.
 //!
 //! With `loop_file: false`, the reader stops after the first pass and reports
@@ -116,6 +116,7 @@ const FILE_READ_CHUNK: usize = 64 << 10;
 /// samples, so the id never reaches an output.
 const STANDALONE_PROGRAM: media_plane::ingress::ProgramId = media_plane::ingress::ProgramId::new(0);
 
+use crate::MultimuxError;
 use broadcast_core::stage;
 use broadcast_core::stage::Stage as _;
 use container_probe::DEFAULT_BUDGET;
@@ -211,11 +212,11 @@ impl FileReaderConfig {
 /// rather than detaching it, so a reader whose owner goes away stops instead
 /// of playing a file forever in the background. Awaiting [`Self::handle`]
 /// still yields the outcome; a cancelled run resolves to
-/// [`FileReaderError::Cancelled`].
+/// [`MultimuxError::FileReaderCancelled`].
 #[non_exhaustive]
 pub struct SpawnedReader {
     /// The tokio task's join handle — awaiting it yields the run's outcome.
-    pub handle: JoinHandle<Result<(), FileReaderError>>,
+    pub handle: JoinHandle<Result<(), MultimuxError>>,
     /// Cancels the run when this `SpawnedReader` is dropped.
     cancel: tokio_util::sync::CancellationToken,
 }
@@ -254,7 +255,7 @@ impl FileReader {
     /// the beginning of the file, then announces, paces, and writes the
     /// samples, looping per `loop_file`/`max_loops`. Returns success when the
     /// pass(es) ended cleanly, or the first unrecoverable `FileReaderError`.
-    pub async fn run(self) -> Result<(), FileReaderError> {
+    pub async fn run(self) -> Result<(), MultimuxError> {
         let mut connection = broadcast_net::backoff::ConnectionState::new(
             self.retry_schedule(),
             crate::config::DEFAULT_HEALTHY_CONNECTION,
@@ -263,7 +264,7 @@ impl FileReader {
         for _ in 0..self.config.max_retries {
             match self.run_once().await {
                 Ok(()) => return Ok(()),
-                Err(FileReaderError::Read { .. }) => {
+                Err(MultimuxError::FileRead { .. }) => {
                     let now = tokio::time::Instant::now();
                     let since = now.saturating_duration_since(epoch);
                     let retry = connection.disconnected(stage::Instant::from_micros(
@@ -304,7 +305,7 @@ impl FileReader {
         let run_cancel = cancel.clone();
         let handle = tokio::spawn(async move {
             tokio::select! {
-                () = run_cancel.cancelled() => Err(FileReaderError::Cancelled),
+                () = run_cancel.cancelled() => Err(MultimuxError::FileReaderCancelled),
                 outcome = self.run() => outcome,
             }
         });
@@ -313,12 +314,12 @@ impl FileReader {
 
     /// One open/probe/play attempt: every supported container streams from
     /// disk.
-    async fn run_once(&self) -> Result<(), FileReaderError> {
+    async fn run_once(&self) -> Result<(), MultimuxError> {
         let probed = open_probed(&self.config.path).await?;
         let demuxer = probed.demuxer;
         match stream_container(demuxer) {
             Some(container) => self.publish_streaming(probed, container).await,
-            None => Err(FileReaderError::unsupported_format(demuxer.name())),
+            None => Err(FileReaderError::unsupported_format(demuxer.name()).into()),
         }
     }
 
@@ -328,12 +329,12 @@ impl FileReader {
         &self,
         probed: OpenFile,
         container: StreamContainer,
-    ) -> Result<(), FileReaderError> {
+    ) -> Result<(), MultimuxError> {
         let writer = self
             .config
             .trunk
             .writer()
-            .ok_or(FileReaderError::WriterUnavailable)?;
+            .ok_or(MultimuxError::FileWriterUnavailable)?;
         let limits = file_stream_limits(probed.len);
         let mut session = StreamingFileSession::new(
             container,
@@ -424,7 +425,7 @@ fn stream_container(demuxer: DemuxerKind) -> Option<StreamContainer> {
 
 /// Open `path`, reject anything that is not a regular file, and identify its
 /// container from a bounded leading prefix.
-async fn open_probed(path: &Path) -> Result<OpenFile, FileReaderError> {
+async fn open_probed(path: &Path) -> Result<OpenFile, MultimuxError> {
     let mut file = tokio::fs::File::open(path)
         .await
         .map_err(|source| read_error(path, source))?;
@@ -433,10 +434,10 @@ async fn open_probed(path: &Path) -> Result<OpenFile, FileReaderError> {
         .await
         .map_err(|source| read_error(path, source))?;
     if !metadata.is_file() {
-        return Err(FileReaderError::not_aregular_file(
-            path.to_path_buf(),
-            file_type_label(metadata.file_type()),
-        ));
+        return Err(MultimuxError::FileNotRegular {
+            path: path.to_path_buf(),
+            kind: file_type_label(metadata.file_type()),
+        });
     }
     let len = metadata.len();
     let demuxer = probe_from_prefix(path, &mut file, len).await?;
@@ -451,11 +452,13 @@ async fn open_probed(path: &Path) -> Result<OpenFile, FileReaderError> {
 async fn reprobe_stream_file(
     path: &Path,
     expected: StreamContainer,
-) -> Result<OpenFile, FileReaderError> {
+) -> Result<OpenFile, MultimuxError> {
     let open = open_probed(path).await?;
     match stream_container(open.demuxer) {
         Some(container) if container == expected => Ok(open),
-        _ => Err(FileReaderError::file_changed_container(path.to_path_buf())),
+        _ => Err(MultimuxError::FileChangedContainer {
+            path: path.to_path_buf(),
+        }),
     }
 }
 
@@ -466,7 +469,7 @@ async fn probe_from_prefix(
     path: &Path,
     file: &mut tokio::fs::File,
     len: u64,
-) -> Result<DemuxerKind, FileReaderError> {
+) -> Result<DemuxerKind, MultimuxError> {
     let limit = usize::try_from(len).unwrap_or(usize::MAX);
     let mut prefix = Vec::new();
     let mut want = limit.min(DEFAULT_BUDGET);
@@ -477,7 +480,7 @@ async fn probe_from_prefix(
             ProbeStep::NeedPrefix { prefix_len } => {
                 want = prefix_len.min(PROBE_PREFIX_MAX);
             }
-            _ => return Err(FileReaderError::UnknownProbe),
+            _ => return Err(FileReaderError::UnknownProbe.into()),
         }
     }
 }
@@ -488,7 +491,7 @@ async fn fill_prefix(
     file: &mut tokio::fs::File,
     prefix: &mut Vec<u8>,
     want: usize,
-) -> Result<(), FileReaderError> {
+) -> Result<(), MultimuxError> {
     while prefix.len() < want {
         let start = prefix.len();
         prefix.resize(want, 0);
@@ -509,7 +512,7 @@ async fn read_chunk(
     path: &Path,
     file: &mut tokio::fs::File,
     buffer: &mut [u8],
-) -> Result<usize, FileReaderError> {
+) -> Result<usize, MultimuxError> {
     file.read(buffer)
         .await
         .map_err(|source| read_error(path, source))
@@ -686,7 +689,7 @@ async fn read_at(
     file: &mut tokio::fs::File,
     offset: u64,
     len: usize,
-) -> Result<Vec<u8>, FileReaderError> {
+) -> Result<Vec<u8>, MultimuxError> {
     file.seek(std::io::SeekFrom::Start(offset))
         .await
         .map_err(|source| read_error(path, source))?;
@@ -698,12 +701,13 @@ async fn read_at(
 }
 
 /// Feed a read: the bytes just read, or end of input for a zero-length read.
-fn feed_read(session: &mut StreamingFileSession, bytes: &[u8]) -> Result<(), FileReaderError> {
+fn feed_read(session: &mut StreamingFileSession, bytes: &[u8]) -> Result<(), MultimuxError> {
     if bytes.is_empty() {
         session.feed(FileInput::Eof, stage::Instant::ZERO)
     } else {
         session.feed(FileInput::Bytes(bytes), stage::Instant::ZERO)
     }
+    .map_err(MultimuxError::from)
 }
 
 /// Publish one session event into the standalone reader's caller-supplied
@@ -721,8 +725,11 @@ fn publish_standalone(writer: &TrunkWriter, event: SessionEvent) {
     }
 }
 
-fn read_error(path: &Path, source: std::io::Error) -> FileReaderError {
-    FileReaderError::read(path.to_path_buf(), source)
+fn read_error(path: &Path, source: std::io::Error) -> MultimuxError {
+    MultimuxError::FileRead {
+        path: path.to_path_buf(),
+        source,
+    }
 }
 
 fn file_type_label(ft: std::fs::FileType) -> &'static str {
@@ -805,11 +812,11 @@ pub(crate) async fn run_file_source(
 ) -> crate::MultimuxError {
     let probed = match open_probed(std::path::Path::new(path)).await {
         Ok(probed) => probed,
-        Err(e) => return e.into(),
+        Err(e) => return e,
     };
 
     let Some(container) = stream_container(probed.demuxer) else {
-        return FileReaderError::unsupported_format(probed.demuxer.name()).into();
+        return MultimuxError::from(FileReaderError::unsupported_format(probed.demuxer.name()));
     };
     run_streaming_file_route(
         std::path::Path::new(path),
@@ -853,14 +860,14 @@ async fn run_streaming_file_route(
             FileDemand::Bytes => {
                 let read = match read_chunk(path, &mut file, &mut buffer).await {
                     Ok(read) => read,
-                    Err(error) => return error.into(),
+                    Err(error) => return error,
                 };
                 feed_route(&mut driver, &buffer[..read], now);
             }
             FileDemand::BytesAt { offset, len } => {
                 let bytes = match read_at(path, &mut file, offset, len).await {
                     Ok(bytes) => bytes,
-                    Err(error) => return error.into(),
+                    Err(error) => return error,
                 };
                 driver.feed(
                     FileInput::At {
@@ -874,7 +881,7 @@ async fn run_streaming_file_route(
             FileDemand::Rewind => {
                 let next = match reprobe_stream_file(path, container).await {
                     Ok(next) => next,
-                    Err(error) => return error.into(),
+                    Err(error) => return error,
                 };
                 file = next.file;
                 if container == StreamContainer::Mp4 {
@@ -882,7 +889,7 @@ async fn run_streaming_file_route(
                 } else {
                     let read = match read_chunk(path, &mut file, &mut buffer).await {
                         Ok(read) => read,
-                        Err(error) => return error.into(),
+                        Err(error) => return error,
                     };
                     feed_route(&mut driver, &buffer[..read], now);
                 }
@@ -942,7 +949,7 @@ fn now_timestamp(start: std::time::Instant) -> stage::Instant {
 /// Surface a driver's terminal failure as the route's typed error.
 fn terminal_health(driver: IngestDriver<StreamingFileIngest>) -> crate::MultimuxError {
     match driver.into_health() {
-        media_plane::ingress::HealthState::Failed(error) => error.into(),
+        media_plane::ingress::HealthState::Failed(error) => crate::MultimuxError::FileRoute(error),
         other => crate::MultimuxError::Connect {
             reason: format!("file session ended: {:?}", std::mem::discriminant(&other)),
         },
@@ -1040,7 +1047,7 @@ mod playout_tests {
             .expect("a cancelled reader must not run forever")
             .expect("the task must not panic");
         assert!(
-            matches!(outcome, Err(FileReaderError::Cancelled)),
+            matches!(outcome, Err(MultimuxError::FileReaderCancelled)),
             "cancelling the SpawnedReader must cancel the run, got {outcome:?}"
         );
         drop(spawned);
