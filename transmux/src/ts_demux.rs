@@ -1561,9 +1561,11 @@ impl WrapState {
                 }
                 _ => raw_dts as i128,
             };
+            self.discontinuity_offset = epoch.splice_offset.unwrap_or(0);
             return (
-                pts_on_dts(self.prev_dts_uw, raw_dts, raw_pts),
-                self.prev_dts_uw,
+                pts_on_dts(self.prev_dts_uw, raw_dts, raw_pts)
+                    .saturating_add(self.discontinuity_offset),
+                self.prev_dts_uw.saturating_add(self.discontinuity_offset),
             );
         }
         let dts_uw = if self.dts_seen_real {
@@ -9931,9 +9933,11 @@ pub(crate) mod tests {
             input.extend_from_slice(&packets);
         };
 
+        let mut cc2 = 0u8;
         for i in 0..FRAMES {
             let au = annexb[(i as usize) % annexb.len()].clone();
             push_au(&mut input, &mut cc, ES1, &au, BASE_A + i * FRAME_PERIOD);
+            push_au(&mut input, &mut cc2, ES2, &au, BASE_A + i * FRAME_PERIOD);
         }
         let mut pkt = [0xFFu8; TS_PACKET_SIZE];
         pkt[0] = 0x47;
@@ -9948,14 +9952,15 @@ pub(crate) mod tests {
             let au = annexb[(i as usize) % annexb.len()].clone();
             push_au(&mut input, &mut cc, ES1, &au, BASE_B + i * FRAME_PERIOD);
         }
-        for i in 0..FRAMES * 2 {
+        for i in 0..FRAMES {
             let au = annexb[(i as usize) % annexb.len()].clone();
-            let dts = if i < FRAMES {
-                BASE_A + i * FRAME_PERIOD
-            } else {
-                BASE_B + NEW_BASE_SKEW + (i - FRAMES) * FRAME_PERIOD
-            };
-            push_au(&mut input, &mut cc, ES2, &au, dts);
+            push_au(
+                &mut input,
+                &mut cc2,
+                ES2,
+                &au,
+                BASE_B + NEW_BASE_SKEW + i * FRAME_PERIOD,
+            );
         }
 
         let mut demux = StreamingTsDemux::new(test_limits());
@@ -9987,6 +9992,110 @@ pub(crate) mod tests {
             second[n] - first[n],
             NEW_BASE_SKEW,
             "the new base's A/V skew must survive the splice: ES1 {first:?} ES2 {second:?}"
+        );
+    }
+
+    /// The splice offset belongs to the programme's clock, so a stream whose
+    /// first stamp arrives after the discontinuity takes it too: its skew to
+    /// its siblings is the one the new base carries.
+    #[test]
+    fn a_stream_first_stamped_after_a_splice_takes_the_programmes_lift() {
+        const PMT: Pid = Pid::from_const(0x1000);
+        const ES1: Pid = Pid::from_const(0x1100);
+        const ES2: Pid = Pid::from_const(0x1101);
+        const PROGRAM: u16 = 1;
+        const FRAME_PERIOD: i64 = 3600;
+        const FRAMES: i64 = 8;
+        const BASE_A: i64 = 900_000;
+        const BASE_B: i64 = 40_000;
+        const NEW_BASE_SKEW: i64 = 1800;
+
+        let annexb = real_annexb_frames();
+        let mut cc = 0u8;
+        let mut input = Vec::new();
+        for _ in 0..mpeg_ts::resync::LOCK_CONFIRMATIONS + 1 {
+            input.extend_from_slice(&null_packet());
+        }
+        let mut pat = Vec::new();
+        pat.extend_from_slice(&PROGRAM.to_be_bytes());
+        pat.extend_from_slice(&(0xE000 | PMT.value()).to_be_bytes());
+        input.extend_from_slice(&psi_section_packets_for(
+            PAT_PID_UNDER_TEST,
+            0,
+            TABLE_ID_PAT,
+            0,
+            &pat,
+        ));
+        input.extend_from_slice(&psi_section_packets_for(
+            PMT,
+            0,
+            TABLE_ID_PMT,
+            PROGRAM,
+            &pmt_body_two_es_with_pcr_pid(ES1, STREAM_TYPE_AVC, ES2, STREAM_TYPE_AVC, ES1),
+        ));
+        let push_au = |input: &mut Vec<u8>, cc: &mut u8, pid: Pid, au: &[u8], dts: i64| {
+            let pes = pes_packet(ES_STREAM_ID_VIDEO, dts, Some(dts), au);
+            let packets = pes_packets(pid, *cc, &pes);
+            *cc = cc.wrapping_add((packets.len() / TS_PACKET_SIZE) as u8);
+            input.extend_from_slice(&packets);
+        };
+        for i in 0..FRAMES {
+            let au = annexb[(i as usize) % annexb.len()].clone();
+            push_au(&mut input, &mut cc, ES1, &au, BASE_A + i * FRAME_PERIOD);
+        }
+        let mut pkt = [0xFFu8; TS_PACKET_SIZE];
+        pkt[0] = 0x47;
+        pkt[1] = (ES1.value() >> 8) as u8 & PID_HI_MASK;
+        pkt[2] = (ES1.value() & 0xFF) as u8;
+        pkt[3] = 0x20 | (cc & 0x0F);
+        pkt[4] = 8;
+        pkt[5] = 0x80;
+        input.extend_from_slice(&pkt);
+        cc = cc.wrapping_add(1);
+        for i in 0..FRAMES {
+            let au = annexb[(i as usize) % annexb.len()].clone();
+            push_au(&mut input, &mut cc, ES1, &au, BASE_B + i * FRAME_PERIOD);
+        }
+        let mut cc2 = 0u8;
+        for i in 0..FRAMES {
+            let au = annexb[(i as usize) % annexb.len()].clone();
+            push_au(
+                &mut input,
+                &mut cc2,
+                ES2,
+                &au,
+                BASE_B + NEW_BASE_SKEW + i * FRAME_PERIOD,
+            );
+        }
+
+        let mut demux = StreamingTsDemux::new(test_limits());
+        demux.feed(&input).expect("valid timing");
+        demux.finish().expect("valid timing");
+        let events: Vec<DemuxEvent> = std::iter::from_fn(|| demux.poll_event()).collect();
+        let ids: BTreeMap<TrackId, Pid> = events
+            .iter()
+            .filter_map(|e| match e {
+                DemuxEvent::TrackAdded(spec) => spec.source_pid.map(|pid| (spec.track_id, pid)),
+                _ => None,
+            })
+            .collect();
+        let mut by_pid: BTreeMap<Pid, Vec<i64>> = BTreeMap::new();
+        for event in &events {
+            if let DemuxEvent::Sample { track_id, sample } = event
+                && let Some(pid) = ids.get(track_id)
+                && let Some(dts) = sample.timing.and_then(|t| t.dts())
+            {
+                by_pid.entry(*pid).or_default().push(dts);
+            }
+        }
+        let first = by_pid.get(&ES1).expect("ES1 samples");
+        let late = by_pid.get(&ES2).expect("ES2 samples");
+        let n = FRAMES as usize;
+        assert!(first.len() > n && !late.is_empty(), "{first:?} {late:?}");
+        assert_eq!(
+            late[0] - first[n],
+            NEW_BASE_SKEW,
+            "a stream stamped after the splice keeps the new base's skew: ES1 {first:?} ES2 {late:?}"
         );
     }
 
@@ -15727,6 +15836,14 @@ pub(crate) mod tests {
         // Seed at 90 000 ticks (one second of the 90 kHz clock).
         assert_eq!(state.push(0, 0, &mut epoch), (0, 0));
         assert_eq!(state.push(90_000, 90_000, &mut epoch), (90_000, 90_000));
+        // The other streams of the programme are already stamped in the old
+        // base when the splice is signalled.
+        let mut other = WrapState::default();
+        assert_eq!(other.push(0, 0, &mut epoch), (0, 0));
+        assert_eq!(other.push(90_000, 90_000, &mut epoch), (90_000, 90_000));
+        let mut third = WrapState::default();
+        assert_eq!(third.push(0, 0, &mut epoch), (0, 0));
+        assert_eq!(third.push(90_000, 90_000, &mut epoch), (90_000, 90_000));
 
         // A stamp exactly one nominal period (step) behind the last emitted one
         // is the new time base, not the old one's cadence: it is lifted to one
@@ -15747,9 +15864,6 @@ pub(crate) mod tests {
         // first stamp at 99 000; a shared offset that lands exactly on the last
         // stamp emitted (90 000, a zero-length step) is refused in favour of
         // that own lift.
-        let mut other = WrapState::default();
-        assert_eq!(other.push(0, 0, &mut epoch), (0, 0));
-        assert_eq!(other.push(90_000, 90_000, &mut epoch), (90_000, 90_000));
         epoch.splice_offset = Some(90_000);
         assert_eq!(
             other.rebase_at_discontinuity(0, 9_000, &mut epoch),
@@ -15763,9 +15877,6 @@ pub(crate) mod tests {
         // A shared offset landing exactly half the 33-bit range past the last
         // stamp is ambiguous (the unroll cannot tell it from a wrap), so it is
         // refused too: the own lift stands.
-        let mut third = WrapState::default();
-        assert_eq!(third.push(0, 0, &mut epoch), (0, 0));
-        assert_eq!(third.push(90_000, 90_000, &mut epoch), (90_000, 90_000));
         epoch.splice_offset = Some(90_000 + broadcast_common::clock33::WRAP_33BIT_HALF as i128);
         assert_eq!(
             third.rebase_at_discontinuity(0, 9_000, &mut epoch),
