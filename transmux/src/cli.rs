@@ -1049,7 +1049,7 @@ impl SmoothStream {
     }
 
     fn place_fragments(&self, specs: &[TrackSpec], emit: &mut dyn Emit) -> CliResult<()> {
-        let bitrates = SmoothPackager.stream_bitrates(specs, &self.log)?;
+        let qualities = SmoothPackager.stream_quality_levels(specs, &self.log)?;
         for fragment in &self.staged {
             let index = specs
                 .iter()
@@ -1057,16 +1057,19 @@ impl SmoothStream {
                 .ok_or(CliError::Transmux(crate::Error::InvalidInput(
                     "smooth: a fragment names a track that was not announced",
                 )))?;
-            let bitrate = bitrates.get(index).copied().ok_or(CliError::Transmux(
-                crate::Error::InvalidInput("smooth: a track has no quality level"),
-            ))?;
+            let quality =
+                qualities
+                    .get(index)
+                    .ok_or(CliError::Transmux(crate::Error::InvalidInput(
+                        "smooth: a track has no quality level",
+                    )))?;
             let path = broadcast_smooth::FragmentUrlPattern::new(self.stream_name(fragment.track)?)
                 .map_err(|_| {
                     CliError::Transmux(crate::Error::InvalidInput(
                         "smooth: a stream name is not a URI-safe track name",
                     ))
                 })?
-                .expand(bitrate, fragment.start);
+                .expand(quality, fragment.start);
             emit.rename_side(&fragment.staged_name, &path)?;
         }
         Ok(())

@@ -259,21 +259,21 @@ impl SmoothPackager {
         self.render_manifest(&streams)
     }
 
-    /// The `QualityLevel@Bitrate` the manifest of `tracks` states for each
-    /// track, in order: the bitrate that, with a stream name from
-    /// [`Self::stream_names`], names a fragment's request path.
+    /// The `QualityLevel` the manifest of `tracks` states for each track, in
+    /// order: the level that, with a stream name from [`Self::stream_names`],
+    /// names a fragment's request path.
     ///
     /// # Errors
     /// As [`Self::render`].
-    pub fn stream_bitrates(
+    pub fn stream_quality_levels(
         &self,
         tracks: &[TrackSpec],
         log: &SegmentSummaryLog,
-    ) -> Result<Vec<u64>> {
+    ) -> Result<Vec<QualityLevel>> {
         Ok(self
             .stream_infos(tracks, log)?
             .iter()
-            .map(|stream| stream.bitrate)
+            .map(quality_level)
             .collect())
     }
 

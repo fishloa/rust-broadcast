@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use broadcast_bitstream::aac_asc::AudioSpecificConfig;
 use broadcast_core::Parse;
 use broadcast_smooth::FourCc;
-use broadcast_smooth::{SmoothManifest, StreamType};
+use broadcast_smooth::{QualityLevel, SmoothManifest, StreamType};
 use isobmff::box_types::parse_box;
 use isobmff::smooth::TFXD_UUID;
 use test_harness::collect::Collected as Media;
@@ -631,7 +631,7 @@ fn every_written_url_is_in_the_grammar_and_paths_are_unique() {
     for stream in &parsed.streams {
         let pattern = broadcast_smooth::FragmentUrlPattern::parse(&stream.url)
             .unwrap_or_else(|error| panic!("{error}"));
-        paths.push(pattern.expand(128_000, 0));
+        paths.push(pattern.expand(&QualityLevel::new("AACL", 128_000, Vec::new()), 0));
     }
     let mut sorted = paths.clone();
     sorted.sort();

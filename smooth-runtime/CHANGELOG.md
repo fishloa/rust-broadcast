@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MP4 reader's own `DemuxEvent::Damage`, with its kind, box and byte offset,
   instead of that report plus a `MediaUnitDropped` one derived from the
   demuxer's degradation signal.
+- The client fetches a quality level that carries custom attributes by its expanded request path, never the literal `{CustomAttributes}` placeholder.
 
 ## [0.4.0] - 2026-11-22
 ### Breaking
