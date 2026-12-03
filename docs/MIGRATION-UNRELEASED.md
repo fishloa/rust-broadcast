@@ -445,3 +445,28 @@ directories). The `transmux` binary writes Smooth fragments at
 output directory, as the manifest's `Url` states. `broadcast-smooth` adds
 `FragmentUrlPattern`, `stream_name`, `FIRST_STREAM_ORDINAL` and
 `expand_fragment_url`.
+
+## 12. Configuration is refused, never repaired; values with one canonical form (#4702)
+
+Breaking, by crate. `srt-runtime`: `IoConfig::new` returns `Result` and takes
+one `io::ChannelCapacities { rx, unrouted, send, deliver, accept }` (all
+`NonZeroUsize`) in place of the three capacity integers; `with_max_datagram` no
+longer clamps (`IoConfig::validate` refuses an out-of-range size, zero listener
+bounds and a zero ARQ bound). `broadcast-client`: `TsHttpConfig::new` returns
+`Result<_, TsHttpConfigError>`, `TsHttpConfig::clamped` is deleted, and
+`Config::validate` (run by `Session::open`) refuses a zero `min_span`, a timer
+below it, zero `max_inflight_segments` and zero `max_key_failures`.
+`caption-convert`: `parse_ttml`, `ttml_to_webvtt` and `ttml_to_srt` take
+`TtmlLimits { xml, max_style_depth }` where they took `XmlLimits`.
+`scte35-splice`: `TrackerLimits::max_open_events` is a `NonZeroUsize`.
+`rtsp-runtime`: `Method::from(&str)` is `Method::try_from`, `StatusCode::from`
+and `from_code` are fallible, and `Method::Extension` / `StatusCode::Extension`
+hold private newtypes. `broadcast-common`: `SdpMediaType::from(&str)` is
+`SdpMediaType::parse`.
+
+```rust
+// before
+let io = IoConfig::new(1500, timeouts, cadence, listener, arq, 4096, 1024, 1024, max_bw);
+// after
+let io = IoConfig::new(1500, timeouts, cadence, listener, arq, channels, max_bw)?;
+```
