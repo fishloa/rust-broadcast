@@ -1932,7 +1932,7 @@ struct HevcSliceFacts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HevcSliceSps {
-    sps_id: u8,
+    sps_id: u64,
     chroma_array_type: u8,
     separate_colour_plane: bool,
     pic_size_in_ctbs: u64,
@@ -1968,7 +1968,7 @@ impl HevcSliceSps {
         let ctb = 1u64 << facts.ctb_log2_size.min(HEVC_CTB_LOG2_SIZE_MAX);
         let pic_size_in_ctbs = width.div_ceil(ctb).saturating_mul(height.div_ceil(ctb));
         Self {
-            sps_id: u8::try_from(sps_id).unwrap_or(u8::MAX),
+            sps_id,
             chroma_array_type: if separate_colour_plane {
                 0
             } else {
@@ -1988,8 +1988,8 @@ impl HevcSliceSps {
         }
     }
 
-    /// `sps_seq_parameter_set_id`, saturated at 255.
-    pub fn sps_id(&self) -> u8 {
+    /// `sps_seq_parameter_set_id`.
+    pub fn sps_id(&self) -> u64 {
         self.sps_id
     }
 

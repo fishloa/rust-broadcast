@@ -56,8 +56,8 @@ const WEIGHTED_BIPRED_EXPLICIT: u8 = 1;
 /// `disable_deblocking_filter_idc` value that omits the offsets (§7.4.3).
 const DEBLOCKING_FILTER_DISABLED: u64 = 1;
 /// `slice_group_map_type` values 3..=5 carry `slice_group_change_cycle`.
-const SLICE_GROUP_MAP_TYPE_CHANGING: u8 = 3;
-const SLICE_GROUP_MAP_TYPE_CHANGING_LAST: u8 = 5;
+const SLICE_GROUP_MAP_TYPE_CHANGING: u64 = 3;
+const SLICE_GROUP_MAP_TYPE_CHANGING_LAST: u64 = 5;
 /// Chroma components with explicit weights (`Cb`, `Cr`).
 const CHROMA_COMPONENTS: usize = 2;
 /// `modification_of_pic_nums_idc` values (Table 7-7).
@@ -89,10 +89,10 @@ pub struct AvcSlicePps {
     bottom_field_pic_order_in_frame_present: bool,
     redundant_pic_cnt_present: bool,
     num_slice_groups_minus1: u8,
-    slice_group_map_type: u8,
+    slice_group_map_type: u64,
     slice_group_change_rate: u64,
-    num_ref_idx_l0_default_active_minus1: u8,
-    num_ref_idx_l1_default_active_minus1: u8,
+    num_ref_idx_l0_default_active_minus1: u64,
+    num_ref_idx_l1_default_active_minus1: u64,
     weighted_pred: bool,
     weighted_bipred_idc: u8,
     deblocking_filter_control_present: bool,
@@ -137,7 +137,7 @@ impl AvcSlicePps {
 
     /// `slice_group_map_type` (0 when there is one slice group).
     #[must_use]
-    pub fn slice_group_map_type(&self) -> u8 {
+    pub fn slice_group_map_type(&self) -> u64 {
         self.slice_group_map_type
     }
 
@@ -147,15 +147,15 @@ impl AvcSlicePps {
         self.slice_group_change_rate
     }
 
-    /// `num_ref_idx_l0_default_active_minus1`, saturated at 255.
+    /// `num_ref_idx_l0_default_active_minus1`.
     #[must_use]
-    pub fn num_ref_idx_l0_default_active_minus1(&self) -> u8 {
+    pub fn num_ref_idx_l0_default_active_minus1(&self) -> u64 {
         self.num_ref_idx_l0_default_active_minus1
     }
 
-    /// `num_ref_idx_l1_default_active_minus1`, saturated at 255.
+    /// `num_ref_idx_l1_default_active_minus1`.
     #[must_use]
-    pub fn num_ref_idx_l1_default_active_minus1(&self) -> u8 {
+    pub fn num_ref_idx_l1_default_active_minus1(&self) -> u64 {
         self.num_ref_idx_l1_default_active_minus1
     }
 
@@ -176,10 +176,6 @@ impl AvcSlicePps {
     pub fn deblocking_filter_control_present(&self) -> bool {
         self.deblocking_filter_control_present
     }
-}
-
-fn saturate_u8(v: u64) -> u8 {
-    u8::try_from(v).unwrap_or(u8::MAX)
 }
 
 /// Decode the slice-header-relevant prefix of a PPS NAL unit (1-byte NAL
@@ -244,10 +240,8 @@ pub fn decode_avc_slice_pps(pps_nal: &[u8]) -> Result<AvcSlicePps> {
             _ => {}
         }
     }
-    let num_ref_idx_l0_default_active_minus1 =
-        saturate_u8(r.read_ue("num_ref_idx_l0_default_active_minus1")?);
-    let num_ref_idx_l1_default_active_minus1 =
-        saturate_u8(r.read_ue("num_ref_idx_l1_default_active_minus1")?);
+    let num_ref_idx_l0_default_active_minus1 = r.read_ue("num_ref_idx_l0_default_active_minus1")?;
+    let num_ref_idx_l1_default_active_minus1 = r.read_ue("num_ref_idx_l1_default_active_minus1")?;
     let weighted_pred = r.read_flag("weighted_pred_flag")?;
     let weighted_bipred_idc = r.read_bits(WEIGHTED_BIPRED_IDC_BITS, "weighted_bipred_idc")? as u8;
     r.read_se("pic_init_qp_minus26")?;
@@ -264,7 +258,7 @@ pub fn decode_avc_slice_pps(pps_nal: &[u8]) -> Result<AvcSlicePps> {
         bottom_field_pic_order_in_frame_present,
         redundant_pic_cnt_present,
         num_slice_groups_minus1: num_slice_groups_minus1 as u8,
-        slice_group_map_type: saturate_u8(slice_group_map_type),
+        slice_group_map_type,
         slice_group_change_rate,
         num_ref_idx_l0_default_active_minus1,
         num_ref_idx_l1_default_active_minus1,
@@ -604,8 +598,8 @@ fn read_after_redundant_pic_cnt(
     if is_b {
         r.read_flag("direct_spatial_mv_pred_flag")?;
     }
-    let mut num_ref_idx_l0_minus1 = u64::from(pps.num_ref_idx_l0_default_active_minus1);
-    let mut num_ref_idx_l1_minus1 = u64::from(pps.num_ref_idx_l1_default_active_minus1);
+    let mut num_ref_idx_l0_minus1 = pps.num_ref_idx_l0_default_active_minus1;
+    let mut num_ref_idx_l1_minus1 = pps.num_ref_idx_l1_default_active_minus1;
     if (is_p || is_sp || is_b) && r.read_flag("num_ref_idx_active_override_flag")? {
         num_ref_idx_l0_minus1 = r.read_ue("num_ref_idx_l0_active_minus1")?;
         if is_b {

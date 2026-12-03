@@ -34,13 +34,19 @@ const IDR_W_RADL: u8 = 19;
 const IDR_N_LP: u8 = 20;
 const SLICE_B: u64 = 0;
 const SLICE_P: u64 = 1;
+/// Largest `slice_type` (ITU-T H.265 Table 7-7).
 const SLICE_TYPE_MAX: u64 = 2;
+/// Largest `pps_pic_parameter_set_id` (ITU-T H.265 §7.4.3.3).
 const PPS_ID_MAX: u64 = 63;
+/// Largest `pps_seq_parameter_set_id` (ITU-T H.265 §7.4.3.3).
 const SPS_ID_MAX: u64 = 15;
 const NUM_EXTRA_SLICE_HEADER_BITS: usize = 3;
 const COLOUR_PLANE_ID_BITS: usize = 2;
+/// Largest `num_ref_idx_lX_active_minus1` (ITU-T H.265 §7.4.7.1).
 const NUM_REF_IDX_MINUS1_MAX: u64 = 14;
+/// Largest `num_long_term_pics`, bounded by the SPS candidate count (ITU-T H.265 §7.4.7.1).
 const MAX_LONG_TERM_ENTRIES: u64 = 32;
+/// Largest `offset_len_minus1 + 1` (ITU-T H.265 §7.4.7.1).
 const OFFSET_LEN_MAX: u64 = 32;
 const CHROMA_COMPONENTS: usize = 2;
 const BYTE_BITS: usize = u8::BITS as usize;
@@ -616,8 +622,10 @@ impl HevcParamSets {
         };
         match (first >> NAL_TYPE_SHIFT) & HEVC_NAL_TYPE_MASK {
             HEVC_SPS_NUT => {
-                if let Ok(sps) = decode_hevc_slice_sps(nal) {
-                    self.sps.insert(sps.sps_id(), sps);
+                if let Ok(sps) = decode_hevc_slice_sps(nal)
+                    && let Ok(id) = u8::try_from(sps.sps_id())
+                {
+                    self.sps.insert(id, sps);
                 }
             }
             HEVC_PPS_NUT => {
