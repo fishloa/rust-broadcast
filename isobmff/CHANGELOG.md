@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Rewriting a fragment under its recorded layout keeps a later `traf` that states no base (neither `base_data_offset` nor default-base-is-moof) addressed from the end of the previous `traf`'s data, so the output reads back.
+- A VP sample entry (`vp08`/`vp09`) whose `vpcC` uses the extends-to-end or 64-bit size form is no longer typed (the typed entry wrote the explicit 32-bit size back, changing the bytes); it is carried (#4714).
 - A fragmented file that carries `senc` (a CENC fragment read with its recorded layout) rewrites through `FragmentedWriter::set_fragment_layout`: the carried protection boxes are reproduced, not refused as "new CENC aux" and not re-derived on top.
 - `ItemPropertyAssociationBox::parse` returns a typed error, not an index-out-of-bounds panic, for an `ipma` entry that ends at its `item_ID` (no `association_count` byte).
 - An `stsd` entry that states more than the table holds (or runs to the end with `size == 0`) is carried into a rewrite with an explicit size equal to the bytes present and its `uuid` usertype kept; it was carried with `size == 0` (legal only for a last top-level box) and without the usertype. Verified by walking the carried entry with `BoxIter` (`tests/it/stsd_entry_overrun.rs`).

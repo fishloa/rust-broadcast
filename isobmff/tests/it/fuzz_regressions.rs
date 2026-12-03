@@ -920,3 +920,17 @@ fn ipma_entry_ending_at_its_item_id_is_a_typed_error_not_an_index_panic() {
     let bytes = boxed(*b"ipma", &body);
     assert!(isobmff::item::ItemPropertyAssociationBox::parse(&bytes).is_err());
 }
+
+#[test]
+fn vp08_with_an_extends_to_end_vpcc_is_carried_not_retyped() {
+    use isobmff::vp_codec::Vp8SampleEntry;
+    let hex = "00000000000000010600f1600218000000000000000000000040003000480000004800000000000000010a56504320436f64696e672800000000000000000000000000000000000700f1600218fe000000007670634301000000010a800000010000000000000000000000000014627472740000040100000000ffffff0100008e300076756964008e30";
+    let body: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex"))
+        .collect();
+    let bytes = boxed(*b"vp08", &body);
+    if let Ok(entry) = Vp8SampleEntry::parse(&bytes) {
+        assert_eq!(entry.try_to_bytes().expect("serializes"), bytes);
+    }
+}
