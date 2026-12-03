@@ -57,6 +57,15 @@ jobs:
         shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v5
+      # The real captures seed every target (fuzz/seed-corpus.py); a fork run
+      # without the deploy key, or SKIP_PRIVATE_FIXTURES=1, seeds from the
+      # public fixtures only and the script says so.
+      - name: Private fixtures (real-capture seeds)
+        uses: ./.github/actions/private-fixtures
+        with:
+          mode: use
+          deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
+          skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
       - uses: dtolnay/rust-toolchain@nightly
       - uses: Swatinem/rust-cache@v2
         with:
@@ -67,8 +76,8 @@ jobs:
       - name: Build all fuzz targets
         working-directory: fuzz
         run: cargo +nightly fuzz build --target x86_64-unknown-linux-gnu
-      - name: Seed fuzz corpora from tracked fixtures
-        run: python3 fuzz/seed-corpus.py
+      - name: Seed fuzz corpora from public and private fixtures
+        run: python3 fuzz/seed-corpus.py --stats
       - name: Fuzz this shard's targets (60 s each)
         run: tools/fuzz-smoke.sh ${{ matrix.shard }} 4 60
 
