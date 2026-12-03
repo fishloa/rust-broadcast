@@ -877,6 +877,22 @@ fn counted_scan<T>(_data: &[u8], walk: impl FnOnce(&mut FrameScan<'_>) -> T) -> 
 /// hostile input can never grow this buffer.
 const AUDIO_CARRY_MAX_BYTES: usize = 16_384;
 
+/// Largest AC-4 sync frame: the 24-bit `frame_size` of the extended form (ETSI
+/// TS 103 190-1 Annex G.3, transcribed in
+/// `private/specs-verified/mpeg/transmux/codec/ac4-dac4.md`) plus the sync
+/// word, the 16-bit size field, the 24-bit extension and the `crc_word`.
+/// AC-4 is the one framing here whose frames are not bounded by
+/// [`AUDIO_CARRY_MAX_BYTES`].
+const AC4_CARRY_MAX_BYTES: usize = 0x00FF_FFFF + 2 + 2 + 3 + 2;
+
+/// The most one audio PID's carry may hold for `kind`.
+fn audio_carry_limit(kind: &AudioKind) -> usize {
+    match kind {
+        AudioKind::Ac4 { .. } => AC4_CARRY_MAX_BYTES,
+        _ => AUDIO_CARRY_MAX_BYTES,
+    }
+}
+
 /// A long-form PSI section's `current_next_indicator` (§2.4.4.1, byte 5 bit 0):
 /// `true` when the table is applicable now, `false` for a not-yet-applicable
 /// "next" table. Only ever called on a section that already cleared
@@ -1078,7 +1094,7 @@ struct AudioAnchor {
     /// header (or a 1..`HEADER_LEN` byte prefix of one) but run past that
     /// payload. Prepended to the next PES payload of the *same* PID by
     /// [`emit_audio_au`], for every audio family (MPEG audio, ADTS, AC-3,
-    /// E-AC-3, DTS core). Strictly bounded by [`AUDIO_CARRY_MAX_BYTES`]; empty
+    /// E-AC-3, DTS core). Strictly bounded by [`audio_carry_limit`]; empty
     /// after a continuity gap, a dropped PES, a codec-config change or a
     /// re-anchor ([`clear_audio_carry`]); a dangling tail at end of stream is
     /// simply never emitted.
@@ -2770,6 +2786,7 @@ fn emit_audio_au(
     // access unit may still gain a dependent substream from the next PES, so it
     // is carried instead of emitted — together with whatever partial tail
     // follows it, provided the two are contiguous and fit the carry bound.
+    let carry_limit = audio_carry_limit(kind);
     let held_from: Option<usize> = plan.as_ref().and_then(|p| {
         let last = p.frames.last()?;
         let tail_start = data.len() - p.tail.len();
@@ -2777,7 +2794,7 @@ fn emit_audio_au(
             && anchor.hold_final_au
             && last.data.is_some()
             && last.end == tail_start
-            && data.len() - last.start <= AUDIO_CARRY_MAX_BYTES)
+            && data.len() - last.start <= carry_limit)
             .then_some(last.start)
     });
     // Every frame split out of this access unit came from the same PES packet,
@@ -2857,15 +2874,24 @@ fn emit_audio_au(
         ticks_since_anchor: ticks_since_anchor + elapsed as i64,
     });
     // Hold the unfinished tail for the next PES of this PID — never more than
-    // one frame's worth (see [`AUDIO_CARRY_MAX_BYTES`]).
+    // one frame's worth (see [`audio_carry_limit`]).
     if let Some(from) = held_from {
         anchor.carry = data[from..].to_vec();
         anchor.carry_provenance = Some(au_provenance);
-    } else if let Some(plan) = &plan
-        && plan.tail.len() <= AUDIO_CARRY_MAX_BYTES
-    {
-        anchor.carry = plan.tail.to_vec();
-        anchor.carry_provenance = Some(au_provenance);
+    } else if let Some(plan) = &plan {
+        if plan.tail.len() <= carry_limit {
+            anchor.carry = plan.tail.to_vec();
+            anchor.carry_provenance = Some(au_provenance);
+        } else {
+            events.push_back(DemuxEvent::damage(
+                Damage::new(
+                    DamageKind::MediaUnitDropped,
+                    Severity::Degraded,
+                    "audio frame tail",
+                )
+                .with_track(track_id),
+            ));
+        }
     }
     Ok(track_id)
 }
@@ -18557,5 +18583,12 @@ pub(crate) mod tests {
                 assert_eq!(damage, reports, "gap {gap}");
             }
         }
+    }
+
+    #[test]
+    fn only_ac4_carries_more_than_the_other_framings_largest_frame() {
+        assert!(audio_carry_limit(&AudioKind::Ac4 { sample_delta: 1 }) > AUDIO_CARRY_MAX_BYTES);
+        assert_eq!(audio_carry_limit(&AudioKind::Eac3), AUDIO_CARRY_MAX_BYTES);
+        assert_eq!(audio_carry_limit(&AudioKind::Dts), AUDIO_CARRY_MAX_BYTES);
     }
 }
