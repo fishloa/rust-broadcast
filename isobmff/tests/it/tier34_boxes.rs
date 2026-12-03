@@ -323,3 +323,48 @@ fn the_reader_addresses_samples_through_an_identified_media_data_box() {
     assert_eq!(samples[0].offset, payload_start);
     assert_eq!(samples[0].size, payload.len() as u32);
 }
+
+fn read_without_the_imda(
+    mode: isobmff::Mode,
+) -> Result<(usize, Vec<broadcast_core::damage::Damage>), isobmff::Error> {
+    let (mut file, payload_start) = imda_referenced_progressive_file(&[0xDE, 0xAD, 0xBE, 0xEF]);
+    let at = usize::try_from(payload_start).expect("offset") - 8 - 4 + 4;
+    file[at..at + 4].copy_from_slice(b"free");
+    let mut reader = Reader::new(
+        ReaderConfig::new(test_harness::isobmff_limits())
+            .with_total_len(Some(file.len() as u64))
+            .with_mode(mode),
+    );
+    let mut samples = 0usize;
+    let mut damage = Vec::new();
+    loop {
+        match reader.step()? {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset()).unwrap_or(usize::MAX);
+                let end = usize::try_from(range.end().expect("range end")).unwrap_or(usize::MAX);
+                reader.supply(range.offset(), file.get(start..end).unwrap_or(&[]))?;
+            }
+            Step::Sample(_) => samples += 1,
+            Step::Damage(report) => damage.push(report),
+            Step::Done => return Ok((samples, damage)),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn samples_whose_identified_media_data_never_turns_up_are_reported() {
+    let (samples, damage) = read_without_the_imda(isobmff::Mode::Permissive).expect("best effort");
+    assert_eq!(samples, 0);
+    assert_eq!(damage.len(), 1, "{damage:?}");
+    assert_eq!(
+        damage[0].kind(),
+        broadcast_core::damage::DamageKind::MediaUnitDropped
+    );
+    assert_eq!(damage[0].location().ordinal(), Some(1));
+}
+
+#[test]
+fn strict_mode_refuses_samples_whose_identified_media_data_never_turns_up() {
+    assert!(read_without_the_imda(isobmff::Mode::Strict).is_err());
+}

@@ -60,6 +60,7 @@ mod seek_sidx;
 mod serialize_field_width;
 mod short_buffers;
 mod structural_trailing;
+mod stsc_description_index;
 mod stsd_entry_overrun;
 mod threegpp_fixtures;
 mod tier1_boxes;

@@ -13,12 +13,15 @@
 use alloc::vec::Vec;
 
 use broadcast_core::damage::{Damage, DamageKind, Severity};
-use broadcast_core::timescale::{Rounding, Timescale, rescale_i64};
+use broadcast_core::timescale::{Rounding, Timescale, rescale, rescale_i64};
 
 use crate::timing::EditListEntry;
 
 const EMPTY_EDIT: i64 = -1;
 const NORMAL_RATE: i16 = 1;
+/// The largest composition offset a sample time can carry past its decode
+/// time; a shift must leave room for it.
+const COMPOSITION_MARGIN: i64 = i32::MAX as i64;
 
 /// One thing in an edit list that the resolved shift does not express.
 #[non_exhaustive]
@@ -46,8 +49,8 @@ pub enum EditFinding {
     },
     /// The shift the list resolves to cannot be added to the track's sample
     /// times without leaving the 64-bit timeline (a leading empty edit of
-    /// near-unbounded length); the shift is ignored and the track plays from
-    /// the times its sample tables state.
+    /// near-unbounded length); the shift is ignored for the whole track, which
+    /// plays from the times its sample tables state.
     ShiftNotRepresentable,
 }
 
@@ -85,6 +88,11 @@ pub struct EditTimeline {
 }
 
 impl EditTimeline {
+    fn unrepresentable(mut findings: Vec<EditFinding>) -> Self {
+        findings.push(EditFinding::ShiftNotRepresentable);
+        Self { shift: 0, findings }
+    }
+
     /// Media ticks to add to a decode or composition time to read it on the
     /// presentation timeline: the leading empty edits, less the media time the
     /// first media edit starts at. Zero for a track with no edit list.
@@ -124,19 +132,26 @@ pub fn resolve_edit_list(
     let mut findings = Vec::new();
     let mut media_end: Option<i64> = None;
     for (index, entry) in edits.iter().enumerate() {
-        let span = rescale_i64(
-            i64::try_from(entry.segment_duration).unwrap_or(i64::MAX),
+        let exact = rescale(
+            i128::from(entry.segment_duration),
             movie,
             media,
             Rounding::Nearest,
         );
+        let span = i64::try_from(exact).unwrap_or(i64::MAX);
         if entry.media_time < EMPTY_EDIT {
             findings.push(EditFinding::InvalidMediaTime { index });
             continue;
         }
         if entry.media_time == EMPTY_EDIT {
             if first.is_none() {
-                delay = delay.saturating_add(span);
+                match i64::try_from(exact)
+                    .ok()
+                    .and_then(|span| delay.checked_add(span))
+                {
+                    Some(total) => delay = total,
+                    None => return EditTimeline::unrepresentable(findings),
+                }
             } else {
                 findings.push(EditFinding::NotContiguous { index });
             }
@@ -160,7 +175,10 @@ pub fn resolve_edit_list(
         }
     }
     let shift = match first {
-        Some((_, entry)) if is_unit_rate(entry) => delay.saturating_sub(entry.media_time),
+        Some((_, entry)) if is_unit_rate(entry) => match delay.checked_sub(entry.media_time) {
+            Some(shift) => shift,
+            None => return EditTimeline::unrepresentable(findings),
+        },
         Some(_) => delay,
         None => {
             if !edits.is_empty() {
@@ -179,6 +197,10 @@ pub struct TrackEdits<'a> {
     pub edits: &'a [EditListEntry],
     /// The track's `mdhd` timescale.
     pub timescale: Timescale,
+    /// The track's `mdhd` duration in that timescale, `0` when it is not
+    /// known: the shift must leave the track's last time on the 64-bit
+    /// timeline.
+    pub duration: u64,
 }
 
 /// Resolve every track's edit list of one movie onto a common presentation
@@ -207,12 +229,35 @@ pub fn resolve_movie_edits(movie: Timescale, tracks: &[TrackEdits<'_>]) -> Vec<E
         .map(|(track, timeline)| (track.timescale, timeline.shift));
     if let Some((origin_scale, origin_shift)) = earliest {
         for (track, timeline) in tracks.iter().zip(&mut timelines) {
-            timeline.shift = timeline.shift.saturating_sub(rescale_i64(
-                origin_shift,
+            let moved = rescale(
+                i128::from(origin_shift),
                 origin_scale,
                 track.timescale,
                 Rounding::Nearest,
-            ));
+            );
+            match i64::try_from(moved)
+                .ok()
+                .and_then(|origin| timeline.shift.checked_sub(origin))
+            {
+                Some(shift) => timeline.shift = shift,
+                None => {
+                    *timeline =
+                        EditTimeline::unrepresentable(core::mem::take(&mut timeline.findings))
+                }
+            }
+        }
+    }
+    for (track, timeline) in tracks.iter().zip(&mut timelines) {
+        let horizon = i64::try_from(track.duration).unwrap_or(i64::MAX);
+        if horizon
+            .checked_add(COMPOSITION_MARGIN)
+            .and_then(|end| end.checked_add(timeline.shift))
+            .is_none()
+            && !timeline
+                .findings
+                .contains(&EditFinding::ShiftNotRepresentable)
+        {
+            *timeline = EditTimeline::unrepresentable(core::mem::take(&mut timeline.findings));
         }
     }
     timelines
@@ -303,10 +348,12 @@ mod tests {
                 TrackEdits {
                     edits: &video,
                     timescale: ts(90_000),
+                    duration: 0,
                 },
                 TrackEdits {
                     edits: &audio,
                     timescale: ts(44_100),
+                    duration: 0,
                 },
             ],
         );
@@ -322,6 +369,7 @@ mod tests {
             &[TrackEdits {
                 edits: &video,
                 timescale: ts(90_000),
+                duration: 0,
             }],
         );
         assert_eq!(timelines[0].shift(), 2070);
@@ -332,5 +380,56 @@ mod tests {
         let timeline = resolve_edit_list(&[edit(10, -1)], ts(1000), ts(90_000));
         assert_eq!(timeline.shift(), 0);
         assert_eq!(timeline.findings(), &[EditFinding::NoMediaEdit]);
+    }
+
+    #[test]
+    fn an_unbounded_empty_edit_is_reported_and_shifts_nothing() {
+        let timeline =
+            resolve_edit_list(&[edit(u64::MAX, -1), edit(3000, 0)], ts(1000), ts(90_000));
+        assert_eq!(timeline.shift(), 0);
+        assert_eq!(timeline.findings(), &[EditFinding::ShiftNotRepresentable]);
+    }
+
+    #[test]
+    fn two_empty_edits_that_overflow_together_are_reported() {
+        let timeline = resolve_edit_list(
+            &[
+                edit(i64::MAX as u64, -1),
+                edit(i64::MAX as u64, -1),
+                edit(10, 0),
+            ],
+            ts(1000),
+            ts(1000),
+        );
+        assert_eq!(timeline.shift(), 0);
+        assert_eq!(timeline.findings(), &[EditFinding::ShiftNotRepresentable]);
+    }
+
+    #[test]
+    fn a_shift_that_leaves_no_room_for_the_track_is_reported_for_the_whole_track() {
+        let late = [edit(i64::MAX as u64, -1), edit(10, 0)];
+        let normal = [edit(23, -1), edit(3000, 0)];
+        let timelines = resolve_movie_edits(
+            ts(1000),
+            &[
+                TrackEdits {
+                    edits: &late,
+                    timescale: ts(1000),
+                    duration: 10,
+                },
+                TrackEdits {
+                    edits: &normal,
+                    timescale: ts(1000),
+                    duration: 10,
+                },
+            ],
+        );
+        assert_eq!(timelines[0].shift(), 0);
+        assert_eq!(
+            timelines[0].findings(),
+            &[EditFinding::ShiftNotRepresentable]
+        );
+        assert_eq!(timelines[1].shift(), 23);
+        assert!(timelines[1].findings().is_empty());
     }
 }

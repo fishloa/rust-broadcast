@@ -127,6 +127,8 @@ const WHAT_TABLE_IGNORED: &str = "table-ignored";
 const WHAT_KEY_INDEX_WIDTH_UNSETTLED: &str = "key-index-width-unsettled";
 /// What samples the tables could not address are reported as.
 const WHAT_SAMPLES_DROPPED: &str = "samples-dropped";
+/// What an `stsc` run that names no `stsd` entry is reported as.
+const WHAT_DESCRIPTION_INDEX_REPAIRED: &str = "description-index-repaired";
 /// What a track with no usable sample table is reported as.
 const WHAT_TRACK_DROPPED: &str = "track-dropped";
 /// What a track whose sample data is in another file is reported as.
@@ -2237,6 +2239,12 @@ impl Reader {
                     broadcast_core::damage::Severity::Degraded,
                     0,
                 ),
+                crate::sample_table::SampleTableDefectKind::DescriptionRepaired => (
+                    broadcast_core::damage::DamageKind::MetadataSkipped,
+                    WHAT_DESCRIPTION_INDEX_REPAIRED,
+                    broadcast_core::damage::Severity::Degraded,
+                    0,
+                ),
                 crate::sample_table::SampleTableDefectKind::Unusable => (
                     broadcast_core::damage::DamageKind::TrackDropped,
                     WHAT_TRACK_DROPPED,
@@ -2329,6 +2337,7 @@ impl Reader {
             });
         }
         self.done = true;
+        self.report_stalled_tracks()?;
         if self.movie.is_none() && !self.saw_moof && self.saw_mdat && !self.saw_file_meta {
             // A file with media but no track table has nothing to play. A
             // still image is the item reader's, a file of type declarations
@@ -2341,6 +2350,44 @@ impl Reader {
             return Ok(Step::Damage(damage));
         }
         Ok(Step::Done)
+    }
+
+    /// A progressive track whose samples were never reached (the identified
+    /// media data box its sample entry addresses never turned up) has lost
+    /// them: said once, and an error in strict mode.
+    fn report_stalled_tracks(&mut self) -> Result<()> {
+        let tolerated = self.tolerated();
+        let mut lost = Vec::new();
+        for slot in &mut self.cursors {
+            let remaining = slot.state.stalled();
+            if remaining == 0 {
+                continue;
+            }
+            slot.state.abandon();
+            if let Some(info) = self.tracks.get(slot.track_index) {
+                lost.push((info.track_id, remaining));
+            }
+        }
+        if lost.is_empty() {
+            return Ok(());
+        }
+        if !tolerated {
+            return Err(Error::InvalidInput(
+                "a track's samples address media data that is not in the file",
+            ));
+        }
+        for (track, remaining) in lost {
+            self.reports.push_back(
+                broadcast_core::damage::Damage::new(
+                    broadcast_core::damage::DamageKind::MediaUnitDropped,
+                    broadcast_core::damage::Severity::Degraded,
+                    WHAT_SAMPLES_DROPPED,
+                )
+                .with_track(track)
+                .with_ordinal(u64::from(remaining)),
+            );
+        }
+        Ok(())
     }
 
     fn take_warning(&mut self) -> Option<Warning> {

@@ -611,6 +611,10 @@ pub struct CursorState {
     done: bool,
     aux: Option<ProgressiveAux>,
     keys: Option<crate::seig::KeyGroups>,
+    /// The `stsd` entries the track states, when the box is typed.
+    descriptions: Option<usize>,
+    /// A run that names no `stsd` entry reads as the first one.
+    repair_descriptions: bool,
 }
 
 /// What a tolerant sample-table walk found wrong with one track's tables.
@@ -638,6 +642,9 @@ pub(crate) enum SampleTableDefectKind {
     /// The multi-key `senc` entries fit neither key index width; the 16-bit
     /// form was read.
     KeyIndexWidthUnsettled,
+    /// An `stsc` run names no `stsd` entry; the track has one description, so
+    /// those runs are read as naming it.
+    DescriptionRepaired,
 }
 
 /// The first sample index whose size exceeds `cap`, when one does.
@@ -741,7 +748,8 @@ impl CursorState {
                 Ok(())
             }
         })?;
-        validate_stsc(&stsc.entries)?;
+        let descriptions = description_count(&stbl.children);
+        validate_stsc(&stsc.entries, descriptions)?;
         let needed = chunks_needed(&stsc.entries, total_samples)?;
         if u64::from(needed) > chunk_offsets.len() as u64 {
             return Err(Error::InvalidInput(
@@ -787,6 +795,8 @@ impl CursorState {
             done: false,
             aux,
             keys,
+            descriptions,
+            repair_descriptions: false,
         };
         state.pos = state.start(stbl)?;
         Ok(state)
@@ -846,6 +856,26 @@ impl CursorState {
                 return Ok((None, defects));
             }
         };
+        let descriptions = description_count(&stbl.children);
+        let repair_descriptions = stsc
+            .entries
+            .iter()
+            .any(|entry| !names_description(entry.sample_description_index, descriptions));
+        if repair_descriptions {
+            if descriptions.is_some_and(|count| count != 1) {
+                defects.push(SampleTableDefect {
+                    fourcc: *b"stsc",
+                    kind: SampleTableDefectKind::Unusable,
+                    dropped: u64::from(total),
+                });
+                return Ok((None, defects));
+            }
+            defects.push(SampleTableDefect {
+                fourcc: *b"stsc",
+                kind: SampleTableDefectKind::DescriptionRepaired,
+                dropped: 0,
+            });
+        }
         let covered =
             u32::try_from(coverable_samples(&stsc.entries, chunk_count)).unwrap_or(u32::MAX);
         if covered < total {
@@ -933,6 +963,8 @@ impl CursorState {
             done: false,
             aux,
             keys,
+            descriptions,
+            repair_descriptions,
         };
         match state.start(stbl) {
             Ok(pos) => state.pos = pos,
@@ -961,6 +993,12 @@ impl CursorState {
     /// Whether every sample has been yielded.
     pub fn is_empty(&self) -> bool {
         self.remaining() == 0
+    }
+
+    /// Samples the walk never reached and was not told to drop: what a track
+    /// lost when its data never turned up.
+    pub(crate) fn stalled(&self) -> u32 {
+        if self.done { 0 } else { self.remaining() }
     }
 
     /// Zero-based index of the next sample.
@@ -1166,7 +1204,15 @@ impl CursorState {
     fn current_description_index(&self, stbl: &SampleTableBox) -> Result<u32> {
         let stsc = self.layout.stsc(stbl)?;
         Ok(match stsc.entries.get(self.pos.stsc_run) {
-            Some(e) if e.first_chunk <= self.pos.chunk_no => e.sample_description_index,
+            Some(e) if e.first_chunk <= self.pos.chunk_no => {
+                if self.repair_descriptions
+                    && !names_description(e.sample_description_index, self.descriptions)
+                {
+                    DEFAULT_SAMPLE_DESCRIPTION_INDEX
+                } else {
+                    e.sample_description_index
+                }
+            }
             _ => DEFAULT_SAMPLE_DESCRIPTION_INDEX,
         })
     }
@@ -1400,12 +1446,27 @@ impl Iterator for TrackCursor<'_> {
     }
 }
 
+/// The number of `stsd` entries, when the box is typed.
+fn description_count(children: &[StblChild]) -> Option<usize> {
+    children.iter().find_map(|child| match child {
+        StblChild::Stsd(stsd) => Some(stsd.entries.len()),
+        _ => None,
+    })
+}
+
+/// Whether the one-based `index` names an `stsd` entry (any non-zero index
+/// when the entry count is not known).
+fn names_description(index: u32, descriptions: Option<usize>) -> bool {
+    index != 0
+        && descriptions.is_none_or(|count| usize::try_from(index).is_ok_and(|index| index <= count))
+}
+
 /// One-based `stsd` index used when no `stsc` run names the current chunk.
 const DEFAULT_SAMPLE_DESCRIPTION_INDEX: u32 = 1;
 
 /// Validate `stsc`'s run table (§8.7.4): `first_chunk` starts at 1 and rises
 /// strictly, and every run names a real `stsd` entry.
-fn validate_stsc(entries: &[StscEntry]) -> Result<()> {
+fn validate_stsc(entries: &[StscEntry], descriptions: Option<usize>) -> Result<()> {
     let mut previous = 0u32;
     for entry in entries {
         if entry.first_chunk <= previous {
@@ -1417,12 +1478,12 @@ fn validate_stsc(entries: &[StscEntry]) -> Result<()> {
                 ),
             ));
         }
-        if entry.sample_description_index == 0 {
+        if !names_description(entry.sample_description_index, descriptions) {
             return Err(Error::InvalidValue(
                 broadcast_core::error::InvalidValue::new(
                     "stsc.sample_description_index",
-                    0,
-                    "sample_description_index is one-based (ISO/IEC 14496-12:2026 §8.7.4)",
+                    u64::from(entry.sample_description_index),
+                    "sample_description_index is one-based and names an stsd entry (ISO/IEC 14496-12:2026 §8.7.4)",
                 ),
             ));
         }
