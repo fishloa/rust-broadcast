@@ -1490,6 +1490,7 @@ pub const IENC: [u8; 4] = *b"ienc";
 #[non_exhaustive]
 pub struct ItemEncryptionBox {
     version: u8,
+    flags: u32,
     reserved: u8,
     pattern: u8,
     keys: Vec<SeigKey>,
@@ -1502,6 +1503,7 @@ impl ItemEncryptionBox {
     pub fn new(keys: Vec<SeigKey>) -> Self {
         Self {
             version: 0,
+            flags: 0,
             reserved: 0,
             pattern: 0,
             keys,
@@ -1515,6 +1517,7 @@ impl ItemEncryptionBox {
     pub fn with_pattern(crypt_byte_block: u8, skip_byte_block: u8, keys: Vec<SeigKey>) -> Self {
         Self {
             version: 1,
+            flags: 0,
             reserved: 0,
             pattern: ((crypt_byte_block & NIBBLE_MASK) << CRYPT_BLOCK_SHIFT)
                 | (skip_byte_block & NIBBLE_MASK),
@@ -1527,6 +1530,12 @@ impl ItemEncryptionBox {
     #[must_use]
     pub const fn version(&self) -> u8 {
         self.version
+    }
+
+    /// The FullBox flags, carried as read.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
     }
 
     /// `crypt_byte_block` (0 in a version 0 box, whose byte is reserved).
@@ -1570,7 +1579,7 @@ impl<'a> Parse<'a> for ItemEncryptionBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let (compact, version, _flags) = fullbox_header(bytes, &IENC, "ienc")?;
+        let (compact, version, flags) = fullbox_header(bytes, &IENC, "ienc")?;
         let body = &compact[BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE..];
         need_in(body, IENC_HEAD_LEN + 1, "ienc body")?;
         let count = usize::from(body[IENC_HEAD_LEN]);
@@ -1589,6 +1598,7 @@ impl<'a> Parse<'a> for ItemEncryptionBox {
         }
         Ok(Self {
             version,
+            flags,
             reserved: body[0],
             pattern: body[1],
             keys,
@@ -1616,7 +1626,7 @@ impl Serialize for ItemEncryptionBox {
         let need = self.serialized_len();
         need_out(buf, need, "ItemEncryptionBox")?;
         let mut c =
-            crate::box_types::write_full_box_header(buf, &IENC, need, self.version, 0, false)?;
+            crate::box_types::write_full_box_header(buf, &IENC, need, self.version, self.flags, false)?;
         buf[c] = self.reserved;
         buf[c + 1] = self.pattern;
         buf[c + IENC_HEAD_LEN] = broadcast_core::len::fit_u8(self.keys.len(), "ienc num_keys")?;
