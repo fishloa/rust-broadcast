@@ -2026,7 +2026,7 @@ impl MediaPlaylist {
                 "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD={}",
                 if ll.can_block_reload { "YES" } else { "NO" },
             ));
-            if let Some(phb) = ll.effective_part_hold_back() {
+            if let Some(phb) = ll.part_hold_back.and(ll.effective_part_hold_back()) {
                 s.push_str(&format!(",PART-HOLD-BACK={}", format_secs(phb)));
             }
             if let Some(hb) = ll.hold_back {
@@ -2900,9 +2900,11 @@ impl MediaPlaylist {
                 hold_back,
                 can_skip_dateranges,
             };
-            // A render states the effective value (never below three part
-            // targets), so the parsed model states it too.
-            config.part_hold_back = config.effective_part_hold_back();
+            // A stated value is raised to the floor a render would write; an
+            // absent one stays absent.
+            if config.part_hold_back.is_some() {
+                config.part_hold_back = config.effective_part_hold_back();
+            }
             Some(config)
         } else {
             None

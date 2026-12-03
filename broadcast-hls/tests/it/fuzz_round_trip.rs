@@ -108,3 +108,24 @@ fn a_dangling_extinf_after_a_part_stays_after_the_part() {
         "#EXTM3U\n#EXS\n#EXT-X-TARGETDURATION:4\n#EXT-X-PART:DURATION=2,EN=YES,URI=\"70Z\"\n#EXT-X-RUSTBROADCAST-TIMING:Z\n#EXTINF:2\n",
     );
 }
+
+#[test]
+fn an_absent_part_hold_back_parses_as_absent_and_a_low_one_is_raised() {
+    let limits = crate::support::limits();
+    let absent = MediaPlaylist::parse(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES\n#EXT-X-PART-INF:PART-TARGET=0.5\n",
+        &limits,
+    )
+    .expect("parse");
+    assert_eq!(
+        absent.low_latency.expect("low latency").part_hold_back,
+        None
+    );
+    let low = MediaPlaylist::parse(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-SERVER-CONTROL:PART-HOLD-BACK=1\n#EXT-X-PART-INF:PART-TARGET=2\n",
+        &limits,
+    )
+    .expect("parse");
+    let held = low.low_latency.expect("low latency").part_hold_back;
+    assert_eq!(held.map(|h| h.get()), Some(6.0));
+}
