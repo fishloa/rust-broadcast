@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Checked arithmetic on file-supplied times and offsets: a `trun` duration that runs a decode time past `u64`, a `sidx` reference end past `u64` or a `dref` bias that runs a sample offset past `u64` is reported as `DamageKind::MediaUnitDropped` and dropped (typed `Error::ArithmeticOverflow` in `Mode::Strict`), never pinned to a maximum or zero. The fragmented writer refuses a negative sync time, a decode time past `u64` or a fragment whose end leaves the file offset range instead of emitting a wrong timestamp (#4704).
+
+### Breaking
+
+- `Error::ArithmeticOverflow` and `Error::TimeOverflow` are new variants.
+
 ### Added
 
 - Constructors for writable types that a crate outside `isobmff` could serialise but not build (their fields are private, or the struct is `#[non_exhaustive]`): `TemporalLayerEntry::new`, `Avs3AudioGaConfig::new`/`Avs3AudioGhConfig::new`/`Avs3AudioLlConfig::new` (each refuses a field wider than its bits with the shared `FieldOverflow`, the lossless one also a `sampling_frequency` that disagrees with the index) and `Ca3SpecificBox::new`, `GpmfStructureField::new`, `GpmfStructure::new`, `GpmfEntry::new`, `Jp2File::new`, `FreeformValue::new`, `CoverArt::new`, `Chapter::new` (refuses a title over 255 bytes), `KeyEntry::new`, `UdtaTextTranslation::new`, `UdtaText::new`, `Loci::new`, `Timecode::new`, `AlacWave::new` and `AvsVideoSampleEntry::new`. `tests/it/outside_construction.rs` builds them through the public API only, writes them and reads the parsable ones back equal (#4702, R6-5).

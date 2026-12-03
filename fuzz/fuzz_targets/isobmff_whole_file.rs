@@ -153,11 +153,13 @@ fn file_type(data: &[u8]) -> FileType {
     }
 }
 
-/// A refusal the rewrite is skipped for: the caller's own size bounds, or a
-/// movie with no track, which the writer documents as unwritable. Every other failure of the write path is a defect and stops the run.
+/// A refusal the rewrite is skipped for: the caller's own size bounds, a
+/// movie with no track, or a timeline the writer cannot state. Every other
+/// failure of the write path is a defect and stops the run.
 enum Refusal {
     SizeLimit,
     NoTracks,
+    BadTimeline,
 }
 
 type Rewrite<T> = Result<T, Refusal>;
@@ -168,6 +170,7 @@ fn judged<T>(result: Result<T, isobmff::Error>, what: &str) -> Rewrite<T> {
         Err(isobmff::Error::LimitExceeded(_) | isobmff::Error::FragmentTooLarge { .. }) => {
             Err(Refusal::SizeLimit)
         }
+        Err(isobmff::Error::TimeOverflow { .. }) => Err(Refusal::BadTimeline),
         Err(err) => panic!("{what}: {err:?}"),
     }
 }

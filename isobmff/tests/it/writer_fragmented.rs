@@ -1483,3 +1483,112 @@ fn an_iv_that_disagrees_with_its_group_is_refused() {
     );
     assert!(result.is_err());
 }
+
+fn writer_with_one_track() -> FragmentedWriter {
+    Writer::fragmented(
+        vec![raw_video_setup()],
+        broadcast_core::timescale::Timescale::try_new(1000).expect("timescale"),
+        test_harness::isobmff_limits(),
+    )
+    .expect("writer")
+}
+
+#[test]
+fn a_negative_sync_time_is_refused_instead_of_being_pinned_to_zero() {
+    let mut writer = writer_with_one_track();
+    writer
+        .push(
+            TrackId::new(1),
+            SampleMeta {
+                duration: 1,
+                composition_offset: -1,
+                sync: true,
+                aux: None,
+                description_index: 1,
+            },
+            &[9],
+        )
+        .expect("push");
+    let error = writer
+        .flush()
+        .expect_err("a negative sync time is not writable");
+    assert!(
+        matches!(
+            error,
+            isobmff::Error::TimeOverflow {
+                what: "sync time",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("-1"), "{error}");
+}
+
+#[test]
+fn a_decode_time_past_u64_is_refused_instead_of_wrapping() {
+    let mut writer = writer_with_one_track();
+    writer
+        .set_base_decode_time(TrackId::new(1), u64::MAX)
+        .expect("anchor");
+    writer
+        .push(
+            TrackId::new(1),
+            SampleMeta {
+                duration: 1,
+                composition_offset: 0,
+                sync: false,
+                aux: None,
+                description_index: 1,
+            },
+            &[9],
+        )
+        .expect("push");
+    let error = writer.flush().expect_err("the decode time does not fit");
+    assert!(
+        matches!(
+            error,
+            isobmff::Error::TimeOverflow {
+                what: "decode time",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("{}", i128::from(u64::MAX) + 1)),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_fragment_past_the_file_offset_range_is_refused() {
+    let mut writer = writer_with_one_track();
+    writer.set_position(u64::MAX);
+    writer
+        .push(
+            TrackId::new(1),
+            SampleMeta {
+                duration: 1,
+                composition_offset: 0,
+                sync: false,
+                aux: None,
+                description_index: 1,
+            },
+            &[9],
+        )
+        .expect("push");
+    let error = writer
+        .flush()
+        .expect_err("the fragment cannot be placed at this offset");
+    assert!(
+        matches!(error, isobmff::Error::InvalidInput(_)),
+        "{error:?}"
+    );
+    assert!(
+        error.to_string().contains("fragment end overflows"),
+        "{error}"
+    );
+}

@@ -468,11 +468,14 @@ impl FragmentedWriter {
         let fragment = fragmented_segment(&fragment_tracks, &options)?;
         let written = self.written_fragment(&fragment_tracks, layout.as_ref(), start, &fragment)?;
         self.record_written(written);
-        self.position =
-            self.position
-                .saturating_add(u64::try_from(fragment.bytes.len()).map_err(|_| {
-                    Error::InvalidInput("fragment is past the 64-bit offset range")
-                })?);
+        let length = u64::try_from(fragment.bytes.len())
+            .map_err(|_| Error::InvalidInput("fragment is past the 64-bit offset range"))?;
+        self.position = self
+            .position
+            .checked_add(length)
+            .ok_or(Error::InvalidInput(
+                "fragment end overflows the file offset range",
+            ))?;
         for state in &mut self.tracks {
             state.samples.clear();
             state.active = false;
@@ -546,11 +549,14 @@ impl FragmentedWriter {
                 &runs,
                 traf_number,
                 entries,
-            ));
+            )?);
         }
+        let end = start.checked_add(length).ok_or(Error::InvalidInput(
+            "fragment end overflows the file offset range",
+        ))?;
         Ok(WrittenFragment {
             moof_offset: fragment.moof_offset,
-            end: start.saturating_add(length),
+            end,
             tracks: written,
         })
     }
@@ -563,7 +569,7 @@ impl FragmentedWriter {
         runs: &[usize],
         traf_number: u32,
         entries: TfraEntries,
-    ) -> WrittenTrack {
+    ) -> Result<WrittenTrack> {
         let mut decode_time = ft.base_decode_time;
         let mut duration = 0u64;
         let mut syncs = Vec::new();
@@ -585,25 +591,41 @@ impl FragmentedWriter {
             };
             if listed {
                 let time = i128::from(decode_time) + i128::from(sample.meta.composition_offset);
+                let sync_time = u64::try_from(time).map_err(|_| Error::TimeOverflow {
+                    value: time,
+                    what: "sync time",
+                })?;
                 syncs.push((
                     u32::try_from(run.saturating_add(1)).unwrap_or(u32::MAX),
                     in_run.saturating_add(1),
-                    u64::try_from(time).unwrap_or(0),
+                    sync_time,
                 ));
             }
-            duration = duration.saturating_add(u64::from(sample.meta.duration));
-            decode_time = decode_time.saturating_add(u64::from(sample.meta.duration));
+            let next_duration = duration
+                .checked_add(u64::from(sample.meta.duration))
+                .ok_or(Error::TimeOverflow {
+                    value: i128::from(duration) + i128::from(sample.meta.duration),
+                    what: "fragment duration",
+                })?;
+            let next_decode_time = decode_time
+                .checked_add(u64::from(sample.meta.duration))
+                .ok_or(Error::TimeOverflow {
+                    value: i128::from(decode_time) + i128::from(sample.meta.duration),
+                    what: "decode time",
+                })?;
+            duration = next_duration;
+            decode_time = next_decode_time;
             in_run = in_run.saturating_add(1);
             left = left.saturating_sub(1);
         }
-        WrittenTrack {
+        Ok(WrittenTrack {
             track_id: ft.track_id,
             timescale,
             traf_number,
             duration,
             starts_with_sync: ft.samples.first().is_some_and(|sample| sample.meta.sync),
             syncs,
-        }
+        })
     }
 
     fn track_mut(&mut self, track: TrackId) -> Result<&mut TrackState> {
@@ -856,8 +878,20 @@ fn layout_moof(
                 .get(..before)
                 .unwrap_or_default()
                 .iter()
-                .map(|sample| u64::from(sample.meta.duration))
-                .sum();
+                .try_fold(0u64, |sum, sample| {
+                    sum.checked_add(u64::from(sample.meta.duration))
+                })
+                .ok_or(Error::TimeOverflow {
+                    value: i128::from(ft.base_decode_time) + i128::from(u64::MAX),
+                    what: "preceding decode time",
+                })?;
+            let base_decode_time =
+                ft.base_decode_time
+                    .checked_add(preceding)
+                    .ok_or(Error::TimeOverflow {
+                        value: i128::from(ft.base_decode_time) + i128::from(preceding),
+                        what: "preceding decode time",
+                    })?;
             FragmentTrack {
                 samples: ft.samples.get(before..end).ok_or(Error::LayoutMismatch {
                     field: "sample_count",
@@ -866,7 +900,7 @@ fn layout_moof(
                     expected: u64::try_from(end).unwrap_or(u64::MAX),
                     actual: u64::try_from(ft.samples.len()).unwrap_or(u64::MAX),
                 })?,
-                base_decode_time: ft.base_decode_time.saturating_add(preceding),
+                base_decode_time,
                 ..*ft
             }
         } else {

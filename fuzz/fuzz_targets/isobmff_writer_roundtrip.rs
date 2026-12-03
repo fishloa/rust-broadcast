@@ -97,8 +97,11 @@ fuzz_target!(|data: &[u8]| {
         payloads.push(track_payloads);
     }
 
-    let Some(fragment) = writer.flush().expect("flush") else {
-        return;
+    let fragment = match writer.flush() {
+        Ok(Some(fragment)) => fragment,
+        Ok(None) => return,
+        Err(isobmff::Error::TimeOverflow { .. }) => return,
+        Err(err) => panic!("flush: {err:?}"),
     };
     let moof_item = isobmff::box_types::BoxIter::new(&fragment.bytes)
         .filter_map(|b| b.ok())
