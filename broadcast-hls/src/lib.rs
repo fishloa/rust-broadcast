@@ -2583,7 +2583,10 @@ impl MediaPlaylist {
                 if let Some(v) = attrs.get("PART-TARGET") {
                     part_target = Some(parse_decimal_seconds(v, line_no, line, "PART-TARGET")?);
                 }
-                pi_extra_attrs.extend(filter_extra_attrs(&attrs, &["PART-TARGET"], &quoted)?);
+                merge_extra_attrs(
+                    &mut pi_extra_attrs,
+                    filter_extra_attrs(&attrs, &["PART-TARGET"], &quoted)?,
+                );
                 saw_ll_tag = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-SERVER-CONTROL:") {
                 let (attrs, quoted) = attributes_strict(rest)?;
@@ -2601,17 +2604,20 @@ impl MediaPlaylist {
                 if let Some(v) = attrs.get("HOLD-BACK") {
                     hold_back = Some(parse_decimal_seconds(v, line_no, line, "HOLD-BACK")?);
                 }
-                sc_extra_attrs.extend(filter_extra_attrs(
-                    &attrs,
-                    &[
-                        "PART-HOLD-BACK",
-                        "CAN-SKIP-UNTIL",
-                        "CAN-BLOCK-RELOAD",
-                        "HOLD-BACK",
-                        "CAN-SKIP-DATERANGES",
-                    ],
-                    &quoted,
-                )?);
+                merge_extra_attrs(
+                    &mut sc_extra_attrs,
+                    filter_extra_attrs(
+                        &attrs,
+                        &[
+                            "PART-HOLD-BACK",
+                            "CAN-SKIP-UNTIL",
+                            "CAN-BLOCK-RELOAD",
+                            "HOLD-BACK",
+                            "CAN-SKIP-DATERANGES",
+                        ],
+                        &quoted,
+                    )?,
+                );
                 saw_ll_tag = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-PART:") {
                 let (attrs, quoted) = attributes_strict(rest)?;
@@ -2664,11 +2670,14 @@ impl MediaPlaylist {
                     preload_hint_byte_range_length =
                         Some(parse_decimal_int(v, line_no, line, "BYTERANGE-LENGTH")?);
                 }
-                ph_extra_attrs.extend(filter_extra_attrs(
-                    &attrs,
-                    &["TYPE", "URI", "BYTERANGE-START", "BYTERANGE-LENGTH"],
-                    &quoted,
-                )?);
+                merge_extra_attrs(
+                    &mut ph_extra_attrs,
+                    filter_extra_attrs(
+                        &attrs,
+                        &["TYPE", "URI", "BYTERANGE-START", "BYTERANGE-LENGTH"],
+                        &quoted,
+                    )?,
+                );
                 saw_ll_tag = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-RENDITION-REPORT:") {
                 let (attrs, quoted) = attributes_strict(rest)?;
@@ -4279,6 +4288,18 @@ pub(crate) fn is_scte35_hexadecimal_sequence(value: &str) -> bool {
 /// (a bare token's own scan stops at the next `,`, so it can hold those; a
 /// quoted token's content can never contain an unescaped `"`, and neither
 /// form can span a CR/LF since input is split into lines first).
+/// Fold a repeated tag's unmodelled attributes into the ones already seen:
+/// one rendered line states each name once, so a later value replaces the
+/// earlier one in its place.
+fn merge_extra_attrs(target: &mut Vec<(String, AttrValue)>, new: Vec<(String, AttrValue)>) {
+    for (name, value) in new {
+        match target.iter_mut().find(|(seen, _)| *seen == name) {
+            Some(slot) => slot.1 = value,
+            None => target.push((name, value)),
+        }
+    }
+}
+
 fn filter_extra_attrs(
     attrs: &BTreeMap<String, String>,
     known: &[&str],

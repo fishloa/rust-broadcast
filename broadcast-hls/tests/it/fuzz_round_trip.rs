@@ -55,3 +55,24 @@ fn unmodelled_attributes_keep_file_order_across_repeated_tags() {
         "#EXTM3U\n#5\n#EXT-X-TARGETDURATION:3\n\n#EXT-X-SERVER-CONTROL:CANE=-I8\n#EXT-X-SERVER-CONTROL:C=\"2\"",
     );
 }
+
+#[test]
+fn a_repeated_server_control_states_each_unmodelled_attribute_once() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EX\n#EXT-X-SERVER-CONTROL:CN=Y,P)RT-HOLD-BACK=\n#EXT-X-SERVER-CONTROL:AD=Y,P)RT-HOLD-BACK=4ce",
+    );
+}
+
+#[test]
+fn a_repeated_preload_hint_states_each_unmodelled_attribute_once() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#El\"\n#EXT-X-PRELOAD-HINT:\u{1}\0\0\0\0\0\0\u{6}TYPE=E,URI=\"m27p4\"\n#EXT-X-PRELOAD-HINT:\u{1}\0\0\0\0\0\0\u{6}TYPE=PART,URI=\"\0\0\0\08\",LA1\n",
+    );
+}
+
+#[test]
+fn a_repeated_part_inf_states_each_unmodelled_attribute_once() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PART-INF:PART-TARGET=1,X=1\n#EXT-X-PART-INF:Y=2,X=3\n",
+    );
+}
