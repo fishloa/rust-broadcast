@@ -8,6 +8,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `ClientEvent::AuthRetry::request` is a `RequestBytes` (derefs to `[u8]`, `into_bytes()`), whose `Debug` prints only its length; `ClientSession`'s `Debug` no longer prints a pending request's `Authorization` header (R8-6, #4707).
+- `PlayPlan` sends every request to the authority the caller connected to: a `Content-Base` or `Content-Location` on another authority (a camera behind NAT) supplies its path only; an absolute control on another authority is skipped and reported, for a session control as `PlayPlan::skipped_session_control` and a damage report (R8-5, #4707).
 - The `tls` feature names no TLS library type: `AsyncRtspClient::connect_tls` takes `&tls::TlsClientConfig`, `AsyncRtspServer::accept_tls` takes `&tls::TlsServerConfig`, both over the crate's own `tls::{TlsRoots, TlsIdentity}` (roots, client identity, ALPN; certificates and the PKCS#8 key as DER), and the connected types are `AsyncRtspClient<tls::TlsClientStream<TcpStream>>` and `AsyncRtspServer<tls::TlsServerStream<TcpStream>>`. `io::default_tls_client_config` is `TlsClientConfig::platform_roots()`; `tls::connect` and `tls::accept` run a handshake over any stream. A configuration the TLS library refuses is `Error::TlsConfig` when the handshake starts, not when the value is built.
 - `ClientSession::poll_timeout` is `next_deadline` and `handle_timeout` is `on_deadline`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
@@ -51,6 +53,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The server ignores a client-chosen `destination`, `source` and `ttl` in `Transport`, and always answers a UDP `SETUP` with its configured `server_port` (RFC 2326 section 12.39, R8-11, #4707).
+- The client adopts a `Session` id only from a `SETUP` response; a different id on a later response is reported and ignored instead of overwriting the session's (R8-12, #4707).
 - A message head whose lines end in a bare LF, a lone CR or a mix is accepted: the framing rewrites it to CRLF inside the head cap (and the cap applies to the rewritten head) instead of refusing it (#4488, RFC 2326 section 4). `MessageParseError::BareLineFeed` is deleted. A lone CR as the very last byte of the buffer stays undecided until the next byte arrives.
 - The doubled, fused `control_url` doc sentence is one sentence (#4479).
 - The framing check and the parser share one head terminator, CRLF CRLF: a bare line feed in a header block is refused at once with the new `MessageParseError::BareLineFeed` instead of a head the parser calls incomplete growing the server codec's buffer without limit; an incomplete head past the head cap is `TooLarge` (#4366).

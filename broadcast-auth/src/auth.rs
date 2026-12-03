@@ -323,7 +323,9 @@ impl AuthState {
                 Credentials::Bearer { token } => {
                     headers.push((name.to_string(), format!("Bearer {token}")));
                 }
-                Credentials::Basic { .. } | Credentials::Digest { .. } => {
+                Credentials::Basic { .. }
+                | Credentials::Digest { .. }
+                | Credentials::Password { .. } => {
                     if let Some(auth) = &mut self.authenticator {
                         let target = &url[url::Position::BeforePath..url::Position::AfterQuery];
                         let ctx = crate::RequestContext::new("GET", target);
