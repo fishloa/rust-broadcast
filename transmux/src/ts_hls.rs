@@ -1154,7 +1154,7 @@ impl StreamingTsHlsSegmenter {
                 (MediaPreference::of(&t.spec.config), span)
             })
             .collect();
-        let stating = stating_track(anchor, &spans).unwrap_or(anchor);
+        let stating = stating_track(Some(anchor), &spans).unwrap_or(anchor);
         let stated_spec = &self.tracks[stating].spec;
         let stated_track = stated_spec.track_id;
         let stated_scale = stated_spec.timescale;

@@ -133,14 +133,19 @@ pub fn is_anchor_capable(config: &CodecConfig) -> bool {
 /// another type that leads or trails the preferred one is therefore not part
 /// of the stated duration; the player places it by its own timestamps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum MediaPreference {
+pub enum MediaPreference {
+    /// A video track.
     Video,
+    /// An audio track.
     Audio,
+    /// Any other track.
     Other,
 }
 
 impl MediaPreference {
-    pub(crate) fn of(config: &CodecConfig) -> Self {
+    /// The preference of a track carrying `config`.
+    #[must_use]
+    pub fn of(config: &CodecConfig) -> Self {
         if config.is_video() {
             Self::Video
         } else if config.is_audio() {
@@ -156,9 +161,14 @@ impl MediaPreference {
 /// media type that does (the first of its type), so a segment whose anchor
 /// has no samples is still measured, never stated as zero. `spans` holds, per
 /// track in the segmenter's order, its preference and its span in the segment
-/// in any one unit; `None` when no track has any time.
-pub(crate) fn stating_track(anchor: usize, spans: &[(MediaPreference, u64)]) -> Option<usize> {
-    if spans.get(anchor).is_some_and(|&(_, span)| span > 0) {
+/// in any one unit; `None` when no track has any time. A reader that does not
+/// know the segmenter's anchor passes `None`: the anchor is the first track of
+/// the most preferred type, which is the rule applied here to every track.
+#[must_use]
+pub fn stating_track(anchor: Option<usize>, spans: &[(MediaPreference, u64)]) -> Option<usize> {
+    if let Some(anchor) =
+        anchor.filter(|&anchor| spans.get(anchor).is_some_and(|&(_, span)| span > 0))
+    {
         return Some(anchor);
     }
     spans
@@ -688,7 +698,7 @@ impl Segmenter {
                 (MediaPreference::of(&t.spec.config), span)
             })
             .collect();
-        let stating = &self.tracks[stating_track(self.anchor, &spans).unwrap_or(self.anchor)];
+        let stating = &self.tracks[stating_track(Some(self.anchor), &spans).unwrap_or(self.anchor)];
         let track = stating.spec.track_id;
         let timescale = stating.spec.timescale.get();
         let start = stating.base_decode;

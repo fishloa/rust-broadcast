@@ -427,7 +427,7 @@ impl CmafMuxStage {
                 (MediaPreference::of(&spec.config), span)
             })
             .collect();
-        let summary = match stating_track(anchor_index, &spans) {
+        let summary = match stating_track(Some(anchor_index), &spans) {
             Some(index) if self.tracks[index].track_id != anchor => {
                 let spec = &self.tracks[index];
                 SegmentSummary {

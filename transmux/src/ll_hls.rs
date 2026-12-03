@@ -1475,7 +1475,7 @@ impl LlHlsSegmenter {
             .enumerate()
             .map(|(i, t)| (MediaPreference::of(&t.spec.config), span(i, t)))
             .collect();
-        match stating_track(self.anchor, &spans) {
+        match stating_track(Some(self.anchor), &spans) {
             Some(index) => (index, spans[index].1),
             None => (self.anchor, 0),
         }
