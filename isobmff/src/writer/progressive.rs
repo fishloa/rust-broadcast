@@ -29,7 +29,7 @@ use crate::init_segment::{
     SampleEntryVariant, SampleSizeBox, SampleTableBox, StblChild,
 };
 use crate::limits::Limits;
-use crate::plan::{BoxPosition, MovieShell, OwnedPlan, PlannedTrack, SampleSizes};
+use crate::plan::{BoxPosition, MdatHeaderForm, MovieShell, OwnedPlan, PlannedTrack, SampleSizes};
 use crate::sample_table::build_stsc_with_descriptions;
 use crate::segments::{FileTypeBox, MDAT};
 use crate::timing::{EditListBox, EditListEntry};
@@ -434,7 +434,18 @@ impl ProgressiveWriter {
         }
 
         let payload_len = planned.payload_len;
-        let mdat = BoxHeader::for_payload(BoxType::from_bytes(MDAT), None, payload_len);
+        let mdat_form = plan
+            .shell()
+            .map_or(MdatHeaderForm::Compact, |shell| shell.mdat_header);
+        let mdat_form = match mdat_form {
+            MdatHeaderForm::ToEnd
+                if !layout.faststart || layout.fragments_follow || extras.after_mdat_len() > 0 =>
+            {
+                MdatHeaderForm::Compact
+            }
+            form => form,
+        };
+        let mdat = mdat_box_header(mdat_form, payload_len);
         let mut mdat_header = vec![0u8; mdat.header_size()];
         mdat.serialize_into(&mut mdat_header)?;
 
@@ -462,6 +473,7 @@ impl ProgressiveWriter {
                 payload_len,
                 layout.faststart,
                 layout.leading_mdats,
+                mdat_form,
             );
             if !use_co64 && needs_co64(payload_offset, &planned.tracks) {
                 use_co64 = true;
@@ -1129,6 +1141,7 @@ fn mdat_payload_offset(
     mdat_payload_len: u64,
     faststart: bool,
     leading_mdats: u64,
+    form: MdatHeaderForm,
 ) -> u64 {
     let mut before = ftyp_len
         .saturating_add(extras.after_ftyp_len())
@@ -1138,8 +1151,26 @@ fn mdat_payload_offset(
             .saturating_add(moov_len)
             .saturating_add(extras.after_moov_len());
     }
-    let header = BoxHeader::for_payload(BoxType::from_bytes(MDAT), None, mdat_payload_len);
+    let header = mdat_box_header(form, mdat_payload_len);
     before + header.header_size() as u64
+}
+
+/// The `mdat` header for a payload of `payload_len` bytes: in the form the
+/// source used where the box allows it, else the 32-bit `size`, widened to
+/// `largesize` when the box needs it (§4.2).
+fn mdat_box_header(form: MdatHeaderForm, payload_len: u64) -> BoxHeader {
+    match form {
+        MdatHeaderForm::Largesize => {
+            BoxHeader::for_payload_largesize(BoxType::from_bytes(MDAT), None, payload_len)
+        }
+        MdatHeaderForm::ToEnd
+            if BoxHeader::for_payload(BoxType::from_bytes(MDAT), None, payload_len).size
+                <= u64::from(u32::MAX) =>
+        {
+            BoxHeader::new(0, BoxType::from_bytes(MDAT), None)
+        }
+        _ => BoxHeader::for_payload(BoxType::from_bytes(MDAT), None, payload_len),
+    }
 }
 
 /// Whether any chunk's absolute offset needs the 64-bit `co64` (§8.7.5).
@@ -1553,16 +1584,23 @@ mod tests {
         let over = fits + 1;
         let none = TopLevelExtras::default();
         assert_eq!(
-            mdat_payload_offset(24, 1000, &none, fits, true, 0),
+            mdat_payload_offset(24, 1000, &none, fits, true, 0, MdatHeaderForm::Compact),
             24 + 1000 + 8
         );
-        assert_eq!(mdat_payload_offset(24, 1000, &none, fits, false, 0), 24 + 8);
         assert_eq!(
-            mdat_payload_offset(24, 1000, &none, over, true, 0),
+            mdat_payload_offset(24, 1000, &none, fits, false, 0, MdatHeaderForm::Compact),
+            24 + 8
+        );
+        assert_eq!(
+            mdat_payload_offset(24, 1000, &none, fits, false, 0, MdatHeaderForm::Largesize),
+            24 + 16
+        );
+        assert_eq!(
+            mdat_payload_offset(24, 1000, &none, over, true, 0, MdatHeaderForm::Compact),
             24 + 1000 + 16
         );
         assert_eq!(
-            mdat_payload_offset(24, 1000, &none, over, false, 0),
+            mdat_payload_offset(24, 1000, &none, over, false, 0, MdatHeaderForm::Compact),
             24 + 16
         );
     }
@@ -1577,11 +1615,11 @@ mod tests {
             after_mdat: alloc::vec![alloc::vec![0u8; 2]],
         };
         assert_eq!(
-            mdat_payload_offset(24, 1000, &extras, 10, true, 0),
+            mdat_payload_offset(24, 1000, &extras, 10, true, 0, MdatHeaderForm::Compact),
             24 + 8 + 1000 + 4 + 8
         );
         assert_eq!(
-            mdat_payload_offset(24, 1000, &extras, 10, false, 0),
+            mdat_payload_offset(24, 1000, &extras, 10, false, 0, MdatHeaderForm::Compact),
             24 + 8 + 8
         );
         assert_eq!(extras.total_len(), 14);

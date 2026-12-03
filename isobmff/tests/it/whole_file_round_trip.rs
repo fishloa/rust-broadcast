@@ -402,6 +402,11 @@ fn drive(bytes: &[u8]) -> Run {
                 samples.push(sample);
             }
             Step::Done => break,
+            Step::Damage(d) => {
+                if std::env::var("DUMP_FILE").is_ok() {
+                    eprintln!("DAMAGE {d:?}");
+                }
+            }
             _ => {}
         }
     }
@@ -581,6 +586,7 @@ fn typed_plan(run: &Run) -> OwnedPlan {
         if let Some(first) = track.entries.first() {
             track.setup.entry = first.clone();
         }
+        track.setup.further_entries = track.entries.iter().skip(1).cloned().collect();
     }
     let mut plan = OwnedPlan::new(tracks);
     plan.set_shell(run.plan.shell().cloned());
@@ -622,12 +628,38 @@ fn source_init_segment(bytes: &[u8]) -> &[u8] {
     &bytes[..moov.start + moov.size]
 }
 
+/// The init segment, the segment index when the source had one (placed ahead of
+/// the fragments, so the writer is run twice: the first run only measures the
+/// index), then the fragments and the trailer.
 fn rebuild_fragmented(bytes: &[u8], run: &Run) -> Vec<u8> {
     let mut writer = fragmented_writer(bytes, run);
-    let mut out = writer.init().expect("init segment");
-    writer.set_position(u64::try_from(out.len()).expect("init length"));
-    write_fragments(bytes, run, &mut writer, &mut out);
-    out
+    let init = writer.init().expect("init segment");
+    let init_len = u64::try_from(init.len()).expect("init length");
+    writer.set_position(init_len);
+    let mut measured = Vec::new();
+    write_fragments(bytes, run, &mut writer, &mut measured);
+    let Some(index_len) = writer
+        .segment_index()
+        .expect("segment index")
+        .map(|index| u64::try_from(index.len()).expect("index length"))
+    else {
+        return [init, measured].concat();
+    };
+    let mut writer = fragmented_writer(bytes, run);
+    writer.init().expect("init segment");
+    writer.set_position(init_len + index_len);
+    let mut fragments = Vec::new();
+    write_fragments(bytes, run, &mut writer, &mut fragments);
+    let index = writer
+        .segment_index()
+        .expect("segment index")
+        .expect("the same writer states the index again");
+    assert_eq!(
+        index.len() as u64,
+        index_len,
+        "the index size is position independent"
+    );
+    [init, index, fragments].concat()
 }
 
 /// A hybrid file: the progressive part through the progressive writer, then
@@ -1741,6 +1773,7 @@ fn sweep_class(outcome: &Sweep) -> Option<String> {
 fn every_movie_fixture_rewrites_identically_or_is_a_listed_class() {
     let mut identical = 0usize;
     let mut listed = 0usize;
+    let mut problems: Vec<String> = Vec::new();
     for (name, path) in sweep_files() {
         let bytes = std::fs::read(&path).expect("read");
         let outcome = sweep_one(&bytes);
@@ -1752,20 +1785,26 @@ fn every_movie_fixture_rewrites_identically_or_is_a_listed_class() {
                 }
             }
             (None, Some(_)) => {
-                panic!("{name}: now rewrites identically, so it leaves NOT_IDENTICAL")
+                problems.push(format!(
+                    "{name}: now rewrites identically, so it leaves NOT_IDENTICAL"
+                ));
             }
             (Some(class), None) => {
-                panic!("{name}: rewrite differs ({outcome:?}) and is not listed (class {class})")
+                problems.push(format!(
+                    "{name}: rewrite differs ({outcome:?}) and is not listed (class {class})"
+                ));
             }
             (Some(class), Some((_, expected))) => {
-                assert_eq!(
-                    class, *expected,
-                    "{name}: the class of difference changed ({outcome:?})"
-                );
+                if class != *expected {
+                    problems.push(format!(
+                        "{name}: the class of difference changed to {class} ({outcome:?})"
+                    ));
+                }
                 listed += 1;
             }
         }
     }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
     assert!(
         identical > MIN_SWEEP_IDENTICAL,
         "{identical} files rewrote identically"
@@ -2119,7 +2158,10 @@ fn zz_scratch_dump_all() {
             let run = drive(&bytes);
             let init_only = run.fragments.is_empty() && run.samples.is_empty();
             if init_only {
-                (rebuild_init_segment(&bytes, &run), source_init_segment(&bytes).to_vec())
+                (
+                    rebuild_init_segment(&bytes, &run),
+                    source_init_segment(&bytes).to_vec(),
+                )
             } else {
                 (rebuild(&bytes, &run), bytes.clone())
             }
@@ -2145,7 +2187,14 @@ fn zz_scratch_one() {
             f.sequence_number,
             f.samples
                 .iter()
-                .map(|s| (s.track.value(), s.index, s.decode_time, s.duration, s.size, s.description_index))
+                .map(|s| (
+                    s.track.value(),
+                    s.index,
+                    s.decode_time,
+                    s.duration,
+                    s.size,
+                    s.description_index
+                ))
                 .collect::<Vec<_>>()
         );
         for t in &f.layout.tracks {

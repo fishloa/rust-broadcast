@@ -78,6 +78,7 @@ pub struct MdatRange {
     start: u64,
     end: u64,
     identifier: Option<u32>,
+    to_end: bool,
 }
 
 impl MdatRange {
@@ -89,6 +90,7 @@ impl MdatRange {
             start,
             end,
             identifier: None,
+            to_end: false,
         }
     }
 
@@ -118,6 +120,19 @@ impl MdatRange {
     #[must_use]
     pub const fn box_start(&self) -> u64 {
         self.box_start
+    }
+
+    /// This range for a box whose header used the `size = 0` to-end form.
+    #[must_use]
+    pub const fn with_to_end(mut self) -> Self {
+        self.to_end = true;
+        self
+    }
+
+    /// Whether the box's header used the `size = 0` to-end form.
+    #[must_use]
+    pub const fn to_end(&self) -> bool {
+        self.to_end
     }
 
     /// File offset of the payload's first byte.

@@ -1270,7 +1270,9 @@ fn place_payload(
         if traf.tfhd.base_data_offset.is_some() {
             delta = delta.max(
                 i64::try_from(moof_offset)
-                    .map_err(|_| Error::InvalidInput("moof offset is past the signed 64-bit range"))?
+                    .map_err(|_| {
+                        Error::InvalidInput("moof offset is past the signed 64-bit range")
+                    })?
                     .saturating_neg(),
             );
             traf.tfhd.base_data_offset = Some(absolute_base(moof_offset, delta)?);

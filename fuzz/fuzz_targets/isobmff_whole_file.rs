@@ -233,6 +233,7 @@ fn typed_plan(run: &Run) -> OwnedPlan {
         if let Some(first) = track.entries.first() {
             track.setup.entry = first.clone();
         }
+        track.setup.further_entries = track.entries.iter().skip(1).cloned().collect();
     }
     let mut plan = OwnedPlan::new(tracks);
     plan.set_shell(run.plan.shell().cloned());

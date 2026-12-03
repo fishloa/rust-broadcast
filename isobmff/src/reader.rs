@@ -1765,6 +1765,7 @@ pub struct Reader {
     media_lead: Option<ByteRange>,
     leading_mdats: Option<ByteRange>,
     first_chunk: Option<u64>,
+    mdat_header: crate::plan::MdatHeaderForm,
     last_mdat: Option<MdatRange>,
     earlier_mdats: alloc::collections::VecDeque<MdatRange>,
     behind_claimed: u64,
@@ -1831,6 +1832,7 @@ impl Reader {
             media_lead: None,
             leading_mdats: None,
             first_chunk: None,
+            mdat_header: crate::plan::MdatHeaderForm::Compact,
             last_mdat: None,
             earlier_mdats: alloc::collections::VecDeque::new(),
             behind_claimed: 0,
@@ -2196,6 +2198,7 @@ impl Reader {
                 &self.progressive_iv_sizes,
                 self.media_lead,
                 self.leading_mdats,
+                self.mdat_header,
             )
         })
     }
@@ -2705,6 +2708,7 @@ impl Reader {
                 timescale,
                 earliest_presentation_time: index.earliest_presentation_time,
                 reference_type: index.references.first().map_or(0, |r| r.reference_type),
+                sap_type: index.references.first().map_or(0, |r| r.sap_type),
             });
         }
         let current = SegmentIndex {
@@ -3427,7 +3431,10 @@ impl Reader {
             self.saw_mdat = true;
             let payload = offset.saturating_add(header.header_size() as u64);
             self.between_at_mdat = self.between.len();
-            let range = MdatRange::new(payload, end).with_box_start(offset);
+            let mut range = MdatRange::new(payload, end).with_box_start(offset);
+            if header.size == 0 {
+                range = range.with_to_end();
+            }
             self.last_mdat = Some(range);
             self.remember_mdat(range);
             self.note_media_lead(range);
@@ -3484,6 +3491,20 @@ impl Reader {
     /// Note the bytes of an `mdat` that precede the first chunk any track
     /// addresses, once both are known.
     fn note_media_lead(&mut self, range: MdatRange) {
+        if let Some(first) = self.first_chunk
+            && range.start() <= first
+            && first < range.end()
+        {
+            self.mdat_header = if range.to_end() {
+                crate::plan::MdatHeaderForm::ToEnd
+            } else if range.start() - range.box_start()
+                > crate::box_types::BOX_HEADER_MIN_SIZE as u64
+            {
+                crate::plan::MdatHeaderForm::Largesize
+            } else {
+                crate::plan::MdatHeaderForm::Compact
+            };
+        }
         if self.media_lead.is_some() {
             return;
         }
@@ -4289,6 +4310,16 @@ impl Reader {
             layout.media = crate::frag_layout::MediaPlacement::BeforeMoof;
             let split = state.before_split.min(layout.before.len());
             layout.between = layout.before.split_off(split);
+        }
+        if resolved.truncated {
+            let mut delivered: Vec<(TrackId, usize)> = Vec::new();
+            for sample in &resolved.samples {
+                match delivered.iter_mut().find(|(id, _)| *id == sample.track) {
+                    Some((_, count)) => *count += 1,
+                    None => delivered.push((sample.track, 1)),
+                }
+            }
+            resolved.info.layout = resolved.info.layout.clone().truncated_to(&delivered);
         }
         for traf in &moof.traf {
             let track_id = traf.tfhd.track_id;

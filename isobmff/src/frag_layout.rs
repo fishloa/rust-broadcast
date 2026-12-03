@@ -326,6 +326,36 @@ impl FragmentLayout {
         self
     }
 
+    /// The layout with each track's runs cut to the samples that were
+    /// delivered: a fragment whose `mdat` ends early states more samples than
+    /// the input holds, and a rewrite can carry only the ones it has. Runs
+    /// are cut in `traf` order; a run left with no sample stays, so the child
+    /// order still lists every run.
+    #[must_use]
+    pub fn truncated_to(mut self, delivered: &[(TrackId, usize)]) -> Self {
+        let mut left: Vec<(TrackId, usize)> = delivered.to_vec();
+        for track in &mut self.tracks {
+            let remaining = left
+                .iter_mut()
+                .find(|(id, _)| *id == track.track_id)
+                .map(|(_, count)| count);
+            let Some(remaining) = remaining else {
+                for run in &mut track.runs {
+                    run.sample_count = 0;
+                    run.sample_flags.clear();
+                }
+                continue;
+            };
+            for run in &mut track.runs {
+                let take = run.sample_count.min(*remaining);
+                run.sample_count = take;
+                run.sample_flags.truncate(take);
+                *remaining -= take;
+            }
+        }
+        self
+    }
+
     /// The layout a parsed `moof` states, recorded at the absolute offset it
     /// was read from so an explicit `base_data_offset` becomes relative.
     pub fn from_moof(moof: &MovieFragmentBox, moof_offset: u64) -> Result<Self> {
@@ -425,6 +455,9 @@ pub struct SegmentIndexForm {
     /// `reference_type`: 0 for a media segment. A nested sub-segment index (1)
     /// is not reproduced.
     pub reference_type: u8,
+    /// `SAP_type` (§8.14.3) each reference states for a segment that starts
+    /// with a stream access point; 0 states none.
+    pub sap_type: u8,
 }
 
 impl SegmentIndexForm {
@@ -438,6 +471,7 @@ impl SegmentIndexForm {
             timescale,
             earliest_presentation_time: 0,
             reference_type: 0,
+            sap_type: crate::writer::index::SIDX_SAP_TYPE_CLOSED_GOP,
         }
     }
 }

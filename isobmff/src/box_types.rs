@@ -310,6 +310,29 @@ impl BoxHeader {
         };
         Self::new(size, box_type, usertype)
     }
+
+    /// As [`BoxHeader::for_payload`], but always in the `size = 1` + 64-bit
+    /// `largesize` form, the extra 8 header bytes counted in `size`: the form
+    /// a source used for a box that would have fitted in 32 bits.
+    pub fn for_payload_largesize(
+        box_type: BoxType,
+        usertype: Option<[u8; UUID_TYPE_SIZE]>,
+        payload_len: u64,
+    ) -> Self {
+        let uuid = if box_type.is(b"uuid") {
+            UUID_TYPE_SIZE as u64
+        } else {
+            0
+        };
+        let size =
+            (BOX_HEADER_MIN_SIZE as u64 + LARGESIZE_SIZE as u64 + uuid).saturating_add(payload_len);
+        Self {
+            size,
+            box_type,
+            usertype,
+            has_largesize: true,
+        }
+    }
 }
 
 // Test seam (#1147): while a [`ForceLargesize`] guard is alive on this

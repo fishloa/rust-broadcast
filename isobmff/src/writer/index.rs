@@ -25,7 +25,7 @@ use broadcast_core::timescale::Timescale;
 /// The `sap_type` of a subsegment that starts with a closed GOP: every sample
 /// of a written fragment is independently decodable from its first sync sample
 /// (§8.14.3).
-const SIDX_SAP_TYPE_CLOSED_GOP: u8 = 1;
+pub(crate) const SIDX_SAP_TYPE_CLOSED_GOP: u8 = 1;
 /// The `mfro`: 8 header bytes, 4 version/flags bytes and the 32-bit size.
 const MFRO_LEN: usize = 16;
 
@@ -97,7 +97,7 @@ pub(crate) fn segment_index(
                 None => 0,
             },
             starts_with_sap: u8::from(track.is_some_and(|track| track.starts_with_sync)),
-            sap_type: SIDX_SAP_TYPE_CLOSED_GOP,
+            sap_type: form.sap_type,
             sap_delta_time: 0,
         });
     }
