@@ -2707,15 +2707,24 @@ impl MediaPlaylist {
                     extra_attrs,
                 });
             } else if let Some(rest) = line.strip_prefix("#EXT-X-PROGRAM-DATE-TIME:") {
-                // A value that is not an ISO 8601 date-time does not fail the playlist: the tag is
-                // dropped (its segment has no program date time) and reported.
+                // A value that is not an ISO 8601 date-time does not fail the playlist: it is
+                // reported, and its line is kept verbatim so a render reproduces it.
                 match ProgramDateTime::parse(rest.trim()) {
                     Ok(pdt) => pending_program_date_time = Some(pdt),
-                    Err(_) => diagnostics.push(ParseDiagnostic {
-                        kind: ParseDiagnosticKind::InvalidProgramDateTime,
-                        line_no,
-                        line: line.to_string(),
-                    }),
+                    Err(_) => {
+                        diagnostics.push(ParseDiagnostic {
+                            kind: ParseDiagnosticKind::InvalidProgramDateTime,
+                            line_no,
+                            line: line.to_string(),
+                        });
+                        pending_pre_tags.push(line.to_string());
+                        if !pending_parts.is_empty() {
+                            pending_trailing_tags.push(OpenTag {
+                                pre_tag_index: pending_pre_tags.len() - 1,
+                                parts_before: pending_parts.len(),
+                            });
+                        }
+                    }
                 }
             } else if let Some(rest) = line.strip_prefix("#EXT") {
                 let _ = rest;
