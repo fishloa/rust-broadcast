@@ -4,6 +4,10 @@
 
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
+### Fixed
+
+- `url_ref::resolve` refuses (as `Error::Parse`) a `file:` base whose last path segment beyond the first looks like a Windows drive letter (`file:///a/p:`): the `url` crate's join trips an assertion in its parser there (debug builds) and in a release build returns a URL that keeps the segment (`file:///a/p:/b` for `../b`). Found by the `dash_base_url` fuzz target (#4713).
+
 ### Added
 
 - `range::range_header(ByteRange)` renders the `Range: bytes=` value of `broadcast_core::range::ByteRange`, the one resolved byte-range type (the former `ByteSpan` is not carried over from `broadcast-common`); an empty range, or one whose last position does not fit a `u64`, is a typed `InclusiveRangeError` and is never rendered as a request. `range_request::Selection::Partial` carries a `ByteRange`, and `Selection::bytes` answers `None` for an empty partial span so `over` serves the whole representation. (#4672)
