@@ -185,7 +185,7 @@ fn packetiser_takes_a_typed_pid_and_emits_it_on_every_packet() {
 fn si_mux_upsert_takes_typed_pids() {
     let section = tiny_section();
     let pid = Pid::try_new(0x0123).unwrap();
-    let mut mux = SiMux::new();
+    let mut mux = new_mux();
     mux.upsert(
         pid,
         section.clone(),
@@ -196,9 +196,15 @@ fn si_mux_upsert_takes_typed_pids() {
     assert!(!pkts.is_empty());
     assert!(pkts.iter().all(|p| raw_pid(p) == 0x0123));
     // PMT PID goes through the same typed path.
-    let mut mux = SiMux::new();
+    let mut mux = new_mux();
     mux.upsert_pmt(Pid::try_new(0x1000).unwrap(), pmt_section())
         .expect("PMT is schedulable");
     let pkts = mux.poll(Instant::ZERO);
     assert!(pkts.iter().all(|p| raw_pid(p) == 0x1000));
+}
+
+fn new_mux() -> dvb_si::mux::SiMux {
+    dvb_si::mux::SiMux::new(dvb_si::mux::SiMuxLimits {
+        max_rejected: core::num::NonZeroUsize::new(8).expect("non-zero"),
+    })
 }

@@ -46,7 +46,7 @@ fn upsert_pmt_emits_the_registered_section_on_its_pid() {
         .serialize()
         .expect("serialize");
 
-    let mut mux = SiMux::new();
+    let mut mux = new_mux();
     mux.upsert_pmt(Pid::from_const(0x100), pmt)
         .expect("PMT accepted");
 
@@ -69,7 +69,7 @@ fn upsert_pmt_emits_the_registered_section_on_its_pid() {
 #[test]
 fn upsert_pmt_rejects_a_section_of_another_table() {
     let pat = long_form(0x00, 0x0001, &[]);
-    let mut mux = SiMux::new();
+    let mut mux = new_mux();
     assert_eq!(
         mux.upsert_pmt(Pid::from_const(0x100), pat),
         Err(SectionRejection::WrongTableId {
@@ -95,7 +95,7 @@ fn packetise_into_and_poll_into_return_the_packets_they_appended() {
     assert_eq!(n, out.len());
     assert_eq!(packetiser.continuity_counter().value(), 1);
 
-    let mut mux = SiMux::new();
+    let mut mux = new_mux();
     mux.upsert_pmt(Pid::from_const(0x200), pmt)
         .expect("PMT accepted");
     let mut polled = Vec::new();
@@ -135,4 +135,10 @@ fn section_rejection_labels_are_pinned() {
         assert_eq!(rejection.name(), label);
         assert_eq!(rejection.to_string(), label);
     }
+}
+
+fn new_mux() -> dvb_si::mux::SiMux {
+    dvb_si::mux::SiMux::new(dvb_si::mux::SiMuxLimits {
+        max_rejected: core::num::NonZeroUsize::new(8).expect("non-zero"),
+    })
 }
