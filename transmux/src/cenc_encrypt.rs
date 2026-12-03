@@ -563,7 +563,7 @@ impl CencEncryptStage {
 
     fn encrypt_sample(&mut self, track: TrackId, mut sample: crate::ir::Sample) -> Result<()> {
         if !self.tracks.contains_key(&track) {
-            return Err(Error::CencUnannouncedTrack { track });
+            return Err(Error::UnannouncedTrack { track });
         }
         let iv = self.resolve_iv(track)?;
         if iv.len() != usize::from(self.tenc.default_per_sample_iv_size) {
@@ -1641,7 +1641,7 @@ mod tests {
                 Instant::ZERO,
             )
             .expect_err("track not announced");
-        assert!(matches!(err, Error::CencUnannouncedTrack { .. }));
+        assert!(matches!(err, Error::UnannouncedTrack { .. }));
     }
 
     #[test]

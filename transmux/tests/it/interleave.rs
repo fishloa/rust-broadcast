@@ -230,10 +230,7 @@ fn a_sample_of_an_unannounced_track_is_a_typed_error() {
             Instant::ZERO,
         )
         .expect_err("refused");
-    assert!(matches!(
-        error,
-        transmux::Error::InterleaveUnannouncedTrack { .. }
-    ));
+    assert!(matches!(error, transmux::Error::UnannouncedTrack { .. }));
 }
 
 #[test]

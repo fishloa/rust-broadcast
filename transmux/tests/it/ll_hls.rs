@@ -2462,7 +2462,9 @@ fn a_late_track_lands_in_the_part_that_covers_its_time() {
                 .unwrap();
         }
         if u64::from(i) >= JOIN_FRAME {
-            let video_end = (u64::from(i) + 1 + AUDIO_LEAD_FRAMES) * u64::from(VID_DUR) * AUDIO_RATE / VIDEO_RATE;
+            let video_end =
+                (u64::from(i) + 1 + AUDIO_LEAD_FRAMES) * u64::from(VID_DUR) * AUDIO_RATE
+                    / VIDEO_RATE;
             while audio_ticks < video_end {
                 seg.push(
                     TrackId::new(2),
@@ -2506,7 +2508,10 @@ fn a_late_track_lands_in_the_part_that_covers_its_time() {
             audio_start + audio_len
         );
     }
-    assert_eq!(audio_seen, audio_pushed, "every audio sample in exactly one part");
+    assert_eq!(
+        audio_seen, audio_pushed,
+        "every audio sample in exactly one part"
+    );
 }
 
 fn ll_hls_playlist_over(samples: Vec<(bool, Sample)>) -> (String, Vec<(String, Vec<u8>)>) {
@@ -2536,17 +2541,20 @@ fn ll_hls_playlist_over(samples: Vec<(bool, Sample)>) -> (String, Vec<(String, V
     let mut open_parts = Vec::new();
     let mut segments = Vec::new();
     let drain = |stage: &mut LlHlsSegmenter,
-                     files: &mut Vec<(String, Vec<u8>)>,
-                     open_parts: &mut Vec<broadcast_hls::PartSpec>,
-                     segments: &mut Vec<MediaSegment>| {
+                 files: &mut Vec<(String, Vec<u8>)>,
+                 open_parts: &mut Vec<broadcast_hls::PartSpec>,
+                 segments: &mut Vec<MediaSegment>| {
         while let Some(out) = stage.poll() {
             match out {
                 LlHlsStageOutput::Part(part) => {
                     let name = format!("seg{}.{}.m4s", part.segment_seq, part.part_index.value());
                     files.push((name.clone(), part.bytes.to_vec()));
                     open_parts.push(
-                        broadcast_hls::PartSpec::new(name, DecimalSeconds::from_duration(part.duration))
-                            .with_independent(part.independent),
+                        broadcast_hls::PartSpec::new(
+                            name,
+                            DecimalSeconds::from_duration(part.duration),
+                        )
+                        .with_independent(part.independent),
                     );
                 }
                 LlHlsStageOutput::Segment(segment) => {
@@ -2570,7 +2578,9 @@ fn ll_hls_playlist_over(samples: Vec<(bool, Sample)>) -> (String, Vec<(String, V
         }
     };
     for (flush_after, sample) in samples {
-        stage.feed(MuxInput::Sample { track, sample }, Instant::ZERO).unwrap();
+        stage
+            .feed(MuxInput::Sample { track, sample }, Instant::ZERO)
+            .unwrap();
         if flush_after {
             stage.feed(MuxInput::Flush, Instant::ZERO).unwrap();
         }
@@ -2615,7 +2625,9 @@ fn ll_hls_playlist_over(samples: Vec<(bool, Sample)>) -> (String, Vec<(String, V
 #[test]
 fn a_segment_with_no_time_passes_the_hls_validator_with_no_part() {
     if !test_fixtures::process::msv::available() {
-        eprintln!("SKIP a_segment_with_no_time_passes_the_hls_validator_with_no_part: mediastreamvalidator is not installed");
+        eprintln!(
+            "SKIP a_segment_with_no_time_passes_the_hls_validator_with_no_part: mediastreamvalidator is not installed"
+        );
         return;
     }
     let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
@@ -2628,7 +2640,12 @@ fn a_segment_with_no_time_passes_the_hls_validator_with_no_part() {
     let mut first = video.samples[0].clone();
     first.timing = None;
     let mut samples = vec![(true, first)];
-    samples.extend(video.samples[1..].iter().cloned().map(|sample| (false, sample)));
+    samples.extend(
+        video.samples[1..]
+            .iter()
+            .cloned()
+            .map(|sample| (false, sample)),
+    );
     let (text, files) = ll_hls_playlist_over(samples);
     let first_segment: Vec<&str> = text
         .lines()
@@ -2639,7 +2656,9 @@ fn a_segment_with_no_time_passes_the_hls_validator_with_no_part() {
         "the first segment states no time: {text}"
     );
     assert!(
-        !first_segment.iter().any(|line| line.starts_with("#EXT-X-PART:")),
+        !first_segment
+            .iter()
+            .any(|line| line.starts_with("#EXT-X-PART:")),
         "and lists no part: {text}"
     );
     let dir = test_fixtures::process::scratch_dir("ll-hls-zero-segment");

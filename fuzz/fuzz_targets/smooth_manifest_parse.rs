@@ -31,6 +31,23 @@ fuzz_target!(|data: &[u8]| {
                 reparsed, manifest,
                 "the model round-trips through its serializer"
             );
+            for stream in &manifest.streams {
+                if broadcast_smooth::FragmentUrlPattern::parse(&stream.url).is_err() {
+                    continue;
+                }
+                for quality in &stream.qualities {
+                    let url = stream.resolve_fragment_url(quality, u64::MAX);
+                    for token in [
+                        "{bitrate}",
+                        "{Bitrate}",
+                        "{CustomAttributes}",
+                        "{start time}",
+                        "{start_time}",
+                    ] {
+                        assert!(!url.contains(token), "{token} left in {url}");
+                    }
+                }
+            }
         }
     }
 });

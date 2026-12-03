@@ -1605,7 +1605,10 @@ fn a_sample_needing_the_wide_saiz_form_is_reported_degraded() {
     for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
         let mut narrow = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
         crate::cenc_support::run(&mut narrow, &clear).expect("encrypt");
-        assert!(narrow.take_damage().is_none(), "{scheme}: 8-bit saiz, no report");
+        assert!(
+            narrow.take_damage().is_none(),
+            "{scheme}: 8-bit saiz, no report"
+        );
 
         let wide = with_every_sample_repeated(&clear, SLICES_PAST_THE_8_BIT_SAIZ);
         let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");

@@ -933,7 +933,7 @@ fn smooth_streams(text: &str, segments: &Files) -> Result<Vec<Stream>, String> {
         let pattern = broadcast_smooth::FragmentUrlPattern::parse(&stream.url)
             .map_err(|error| format!("{name}: the manifest's Url breaks the grammar: {error}"))?;
         let first = chunks.first().ok_or("a StreamIndex has no chunk")?.0;
-        let first_path = stream.resolve_fragment_url(quality.bitrate, first);
+        let first_path = stream.resolve_fragment_url(quality, first);
         let first_bytes = file(segments, &first_path)?;
         let id = fragment_track_id(first_bytes)
             .ok_or_else(|| format!("{name}: the first fragment has no tfhd"))?;
@@ -949,8 +949,8 @@ fn smooth_streams(text: &str, segments: &Files) -> Result<Vec<Stream>, String> {
                 .map_err(|error| format!("{name}: {error}"))?;
         let mut fragments = Vec::new();
         for (start, _) in &chunks {
-            let path = stream.resolve_fragment_url(quality.bitrate, *start);
-            if path != pattern.expand(quality.bitrate, *start) {
+            let path = stream.resolve_fragment_url(quality, *start);
+            if path != pattern.expand(quality, *start) {
                 return Err(format!("{name}: the two expansions disagree on {path}"));
             }
             fragments.push(
@@ -2258,8 +2258,8 @@ fn staggered_ts() -> Vec<u8> {
         test_harness::limits::ts_max_pcr_fill(),
     );
     let mut ts = Vec::new();
-    for output in collect::drive(&mut mux, &media, broadcast_core::stage::Instant::ZERO)
-        .expect("mux TS")
+    for output in
+        collect::drive(&mut mux, &media, broadcast_core::stage::Instant::ZERO).expect("mux TS")
     {
         if let transmux::mux_stage::MuxOutput::Bytes(bytes) = output {
             ts.extend_from_slice(&bytes);
@@ -2336,7 +2336,10 @@ fn check_dash_periods(mpd: &broadcast_dash::Mpd, segments: &Files) -> Result<(),
                 latest = latest.max((first + total) as f64 / scale);
             }
         }
-        if offsets.windows(2).any(|w| (w[0] - w[1]).abs() > ROUNDING_SECS) {
+        if offsets
+            .windows(2)
+            .any(|w| (w[0] - w[1]).abs() > ROUNDING_SECS)
+        {
             return Err(format!(
                 "Period {index}: the Representations' presentationTimeOffsets differ in seconds: {offsets:?}"
             ));
@@ -2559,8 +2562,11 @@ fn a_track_first_heard_before_the_origin_starts_there_with_a_warning() {
         "the seekable read knows every start and warns of none"
     );
     let read_cmaf = |path: &Path| {
-        collect::media_from_mp4(&std::fs::read(path).expect("read the output"), CollectMode::Seekable)
-            .expect("the output demuxes")
+        collect::media_from_mp4(
+            &std::fs::read(path).expect("read the output"),
+            CollectMode::Seekable,
+        )
+        .expect("the output demuxes")
     };
     let forward = read_cmaf(&forward_out);
     let seeked = read_cmaf(&seekable_out);
@@ -2568,10 +2574,17 @@ fn a_track_first_heard_before_the_origin_starts_there_with_a_warning() {
     let mut seekable_starts = first_decode_secs(&seeked);
     forward_starts.sort_by(|a, b| a.0.cmp(&b.0));
     seekable_starts.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(forward_starts, seekable_starts, "forward and seekable place the tracks alike");
+    assert_eq!(
+        forward_starts, seekable_starts,
+        "forward and seekable place the tracks alike"
+    );
     let source_starts = first_decode_secs(&source);
     assert!(
-        source_starts.iter().any(|(_, secs)| *secs < source_starts.iter().map(|(_, s)| *s).fold(f64::MIN, f64::max)),
+        source_starts.iter().any(|(_, secs)| *secs
+            < source_starts
+                .iter()
+                .map(|(_, s)| *s)
+                .fold(f64::MIN, f64::max)),
         "the input starts one track before the other: {source_starts:?}"
     );
     let counts = |media: &Collected| {
@@ -2584,5 +2597,9 @@ fn a_track_first_heard_before_the_origin_starts_there_with_a_warning() {
         shape.sort_unstable();
         shape
     };
-    assert_eq!(counts(&forward), counts(&source), "no sample is lost to the shift");
+    assert_eq!(
+        counts(&forward),
+        counts(&source),
+        "no sample is lost to the shift"
+    );
 }

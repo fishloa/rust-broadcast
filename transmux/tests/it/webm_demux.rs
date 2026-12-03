@@ -1675,7 +1675,11 @@ fn a_vp8_track_is_configured_from_the_first_key_frame_that_parses() {
         .filter(|d| d.kind() == broadcast_core::damage::DamageKind::MediaUnitDropped)
         .map(|d| d.location().ordinal().unwrap_or(1))
         .collect();
-    assert_eq!(dropped, [2], "the unreadable key frame and the frame after it, one report");
+    assert_eq!(
+        dropped,
+        [0, 1],
+        "the unreadable key frame is reported at once by its ordinal, the frame after it when the track announces"
+    );
 }
 
 #[test]

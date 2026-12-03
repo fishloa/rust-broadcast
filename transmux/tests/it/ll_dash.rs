@@ -1201,10 +1201,14 @@ fn chunk_spans_of_dts_only_input_do_not_count_from_the_track_base() {
     let other = TrackId::new(3);
     seg.push(video, dts_only_sample(0, ORIGIN_DTS)).unwrap();
     for i in 0..6 {
-        seg.push(other, dts_only_sample(10 + i as u8, ORIGIN_DTS + OTHER_OFFSET + i * STEP))
-            .unwrap();
+        seg.push(
+            other,
+            dts_only_sample(10 + i as u8, ORIGIN_DTS + OTHER_OFFSET + i * STEP),
+        )
+        .unwrap();
     }
-    seg.push(video, dts_only_sample(1, ORIGIN_DTS + STEP)).unwrap();
+    seg.push(video, dts_only_sample(1, ORIGIN_DTS + STEP))
+        .unwrap();
     let first = view_chunks(drain(&mut seg));
     assert_eq!(first.len(), 1, "one chunk after the second anchor sample");
     assert_eq!(
@@ -1212,8 +1216,10 @@ fn chunk_spans_of_dts_only_input_do_not_count_from_the_track_base() {
         2,
         "the second track gives the chunk its span of two samples, not everything it holds"
     );
-    seg.push(video, dts_only_sample(2, ORIGIN_DTS + 2 * STEP)).unwrap();
-    seg.push(video, dts_only_sample(3, ORIGIN_DTS + 3 * STEP)).unwrap();
+    seg.push(video, dts_only_sample(2, ORIGIN_DTS + 2 * STEP))
+        .unwrap();
+    seg.push(video, dts_only_sample(3, ORIGIN_DTS + 3 * STEP))
+        .unwrap();
     let second = view_chunks(drain(&mut seg));
     assert_eq!(second.len(), 1);
     assert_eq!(
@@ -1237,9 +1243,16 @@ fn a_segment_whose_samples_all_left_in_chunks_is_still_logged_by_the_flush() {
     let video = TrackId::new(1);
     seg.push(video, av_sample(0, 3600)).unwrap();
     seg.push(video, av_sample(1, 3600)).unwrap();
-    assert_eq!(view_chunks(drain(&mut seg)).len(), 2, "each sample is its own chunk");
+    assert_eq!(
+        view_chunks(drain(&mut seg)).len(),
+        2,
+        "each sample is its own chunk"
+    );
     seg.flush().unwrap();
-    let track = seg.segment_log().track(video).expect("the closed segment is logged");
+    let track = seg
+        .segment_log()
+        .track(video)
+        .expect("the closed segment is logged");
     assert_eq!(track.segments, 1);
     assert_eq!(track.duration, 7200);
     assert_eq!(track.samples, 2);

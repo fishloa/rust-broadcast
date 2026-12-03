@@ -21,6 +21,7 @@ use broadcast_net::url_ref;
 use isobmff::cenc::KEY_LEN;
 use transmux::sample_aes::{BLOCK_LEN, aes128_decrypt_segment};
 use transmux::segment_demux::{SegmentDemux, SegmentEvents, TrackChange, skipped_from_reason};
+use transmux::segmenter::{MediaPreference, stating_track};
 use transmux::{AbandonReason, DemuxEvent, Sample, StreamingTsDemux, TrackSpec, TsDemuxLimits};
 
 use super::action::{Action, BlockingReload, KeyId, ResourceId};
@@ -681,7 +682,8 @@ pub struct HlsClient {
     segment_durations: BTreeMap<broadcast_hls::MediaSequence, DecimalSeconds>,
     /// The media span accumulated per (segment, track) while that segment's
     /// bytes are processed.
-    duration_spans: BTreeMap<(broadcast_hls::MediaSequence, u32), (Timescale, i64, i64)>,
+    duration_spans:
+        BTreeMap<(broadcast_hls::MediaSequence, u32), (Timescale, i64, i64, MediaPreference)>,
     /// The segment whose bytes are being processed right now, so a drain can
     /// attribute the samples it sees to it.
     draining_msn: Option<broadcast_hls::MediaSequence>,
@@ -1085,7 +1087,12 @@ impl HlsClient {
                 let entry = self
                     .duration_spans
                     .entry((id_msn, track_id.value()))
-                    .or_insert((spec.timescale, start, end));
+                    .or_insert((
+                        spec.timescale,
+                        start,
+                        end,
+                        MediaPreference::of(&spec.config),
+                    ));
                 entry.1 = entry.1.min(start);
                 entry.2 = entry.2.max(end);
             }
@@ -1095,9 +1102,11 @@ impl HlsClient {
     /// Compare a completed segment's demuxed media span with the `EXTINF` it
     /// declared, when the caller set a tolerance.
     ///
-    /// The span is the longest track's, from its first sample's presentation
-    /// time to the end of its last, in that track's own timescale — a segment
-    /// with audio and video is as long as the longer of the two.
+    /// The span is the stating track's ([`stating_track`], the rule the
+    /// segmenters state a segment's duration by: video, then audio, then any
+    /// other), from its first sample's presentation time to the end of its
+    /// last, in that track's own timescale — audio that outlasts the video is
+    /// not part of the stated duration.
     fn check_declared_duration(&mut self, id: ResourceId) -> Result<()> {
         let ResourceId::Segment { msn } = id else {
             return Ok(());
@@ -1105,11 +1114,13 @@ impl HlsClient {
         let Some(tolerance) = self.segment_duration_tolerance else {
             return Ok(());
         };
-        let spans: Vec<(u32, Timescale, i64, i64)> = self
+        let spans: Vec<(u32, Timescale, i64, i64, MediaPreference)> = self
             .duration_spans
             .iter()
             .filter(|((key, _), _)| *key == msn)
-            .map(|((_, track), (timescale, start, end))| (*track, *timescale, *start, *end))
+            .map(|((_, track), (timescale, start, end, preference))| {
+                (*track, *timescale, *start, *end, *preference)
+            })
             .collect();
         let stale: Vec<(broadcast_hls::MediaSequence, u32)> = self
             .duration_spans
@@ -1123,16 +1134,21 @@ impl HlsClient {
         let Some(expected) = self.segment_durations.get(&msn).copied() else {
             return Ok(());
         };
-        let mut longest: Option<(u32, Timescale, i64, i64)> = None;
-        for (track, timescale, start, end) in spans {
-            let span = end.saturating_sub(start);
-            if longest.is_none_or(|(_, _, _, kept)| span > kept) {
-                longest = Some((track, timescale, start, span));
-            }
-        }
-        let Some((track, timescale, start, span)) = longest else {
+        let measured: Vec<(MediaPreference, u64)> = spans
+            .iter()
+            .map(|&(_, _, start, end, preference)| {
+                (
+                    preference,
+                    u64::try_from(end.saturating_sub(start)).unwrap_or(0),
+                )
+            })
+            .collect();
+        let Some(&(track, timescale, start, end, _)) =
+            stating_track(None, &measured).and_then(|index| spans.get(index))
+        else {
             return Ok(());
         };
+        let span = end.saturating_sub(start);
         let actual = span as f64 / f64::from(timescale.get());
         if (actual - expected.get()).abs() <= tolerance.as_secs_f64() {
             return Ok(());
@@ -5646,5 +5662,70 @@ mod tests {
             client.pending_actions
         );
         assert!(matches!(client.next_output(), Some(Output::Discontinuity)));
+    }
+
+    const STATED_VIDEO_SECONDS: f64 = 3.0;
+    const OUTLASTING_AUDIO_TICKS: i64 = 148_368;
+    const VIDEO_TIMESCALE: u32 = 1_000;
+    const AUDIO_TIMESCALE: u32 = 48_000;
+
+    fn duration_check(expected: f64) -> Vec<broadcast_core::damage::Damage> {
+        let msn = broadcast_hls::MediaSequence::new(7);
+        let mut client = HlsClient::new(
+            config("http://o/v/index.m3u8")
+                .with_segment_duration_tolerance(Some(Duration::from_millis(50))),
+        );
+        client.segment_durations.insert(
+            msn,
+            broadcast_hls::DecimalSeconds::new(expected).expect("duration"),
+        );
+        let timescale = |value| broadcast_core::timescale::Timescale::try_new(value).expect("rate");
+        client.duration_spans.insert(
+            (msn, 1),
+            (
+                timescale(VIDEO_TIMESCALE),
+                0,
+                (STATED_VIDEO_SECONDS * f64::from(VIDEO_TIMESCALE)) as i64,
+                MediaPreference::Video,
+            ),
+        );
+        client.duration_spans.insert(
+            (msn, 2),
+            (
+                timescale(AUDIO_TIMESCALE),
+                0,
+                OUTLASTING_AUDIO_TICKS,
+                MediaPreference::Audio,
+            ),
+        );
+        client
+            .check_declared_duration(ResourceId::Segment { msn })
+            .expect("no policy stops the check");
+        core::iter::from_fn(|| client.next_output())
+            .filter_map(|output| match output {
+                Output::Damage(damage) => Some(damage),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_declared_duration_is_the_stating_tracks_span_not_the_longest() {
+        let audio = OUTLASTING_AUDIO_TICKS as f64 / f64::from(AUDIO_TIMESCALE);
+        assert!(
+            audio > STATED_VIDEO_SECONDS + 0.05,
+            "audio outlasts the video"
+        );
+        assert!(
+            duration_check(STATED_VIDEO_SECONDS).is_empty(),
+            "the segmenters state the video span: audio running past it is no finding"
+        );
+        let reported = duration_check(STATED_VIDEO_SECONDS + 0.5);
+        assert_eq!(
+            reported.len(),
+            1,
+            "a duration the video span misses by more than the tolerance is a finding"
+        );
+        assert_eq!(reported[0].location().track(), Some(TrackId::new(1)));
     }
 }

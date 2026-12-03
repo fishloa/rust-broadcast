@@ -1481,7 +1481,11 @@ impl DashPackager {
             if period_reprs.is_empty() {
                 continue;
             }
-            let begin = spans.iter().map(|span| span.0).min().unwrap_or(Duration::ZERO);
+            let begin = spans
+                .iter()
+                .map(|span| span.0)
+                .min()
+                .unwrap_or(Duration::ZERO);
             let duration = spans
                 .iter()
                 .map(|span| span.1)
@@ -1489,7 +1493,9 @@ impl DashPackager {
                 .unwrap_or(Duration::ZERO)
                 .saturating_sub(begin);
             for r in &mut period_reprs {
-                let ticks = begin.as_nanos().saturating_mul(u128::from(r.timescale.get()))
+                let ticks = begin
+                    .as_nanos()
+                    .saturating_mul(u128::from(r.timescale.get()))
                     / broadcast_core::units::NANOS_PER_SEC as u128;
                 r.presentation_time_offset = Some(u64::try_from(ticks).unwrap_or(u64::MAX));
             }

@@ -92,6 +92,8 @@ const TS_MUX_HELD_LIMIT_BYTES: u64 = 64 << 20;
 /// The largest PCR gap the `transmux` binary's TS output fills with PCR-only
 /// packets (10 s, about 47 kB); a larger gap is marked discontinuous.
 const TS_MUX_MAX_PCR_FILL: Duration = Duration::from_secs(10);
+/// The CLI's hold for lagging audio when cutting a TS-HLS segment.
+const TS_HLS_CATCH_UP_HOLD: Duration = Duration::from_secs(1);
 /// Bytes in one mebibyte.
 const MIB: u64 = 1 << 20;
 
@@ -1029,15 +1031,17 @@ impl SmoothStream {
             .iter()
             .find(|(candidate, _)| *candidate == track)
             .map(|(_, name)| name.as_str())
-            .ok_or(CliError::Transmux(crate::Error::InvalidInput(
-                "smooth: a fragment names a track that was not announced",
-            )))
+            .ok_or(CliError::Transmux(crate::Error::UnannouncedTrack { track }))
     }
 
     fn stage(&mut self, segment: &SegmentOut, emit: &mut dyn Emit) -> CliResult<()> {
         let track = segment.summary.track;
         let start = segment.summary.start;
-        let staged_name = format!("{}-{start}.fragment", self.stream_name(track)?);
+        let staged_name = format!(
+            "{}-{}.fragment",
+            self.stream_name(track)?,
+            segment.summary.sequence
+        );
         emit.side(&staged_name, &segment.bytes)?;
         self.staged.push(StagedFragment {
             track,
@@ -1049,24 +1053,27 @@ impl SmoothStream {
     }
 
     fn place_fragments(&self, specs: &[TrackSpec], emit: &mut dyn Emit) -> CliResult<()> {
-        let bitrates = SmoothPackager.stream_bitrates(specs, &self.log)?;
+        let qualities = SmoothPackager.stream_quality_levels(specs, &self.log)?;
         for fragment in &self.staged {
             let index = specs
                 .iter()
                 .position(|spec| spec.track_id == fragment.track)
-                .ok_or(CliError::Transmux(crate::Error::InvalidInput(
-                    "smooth: a fragment names a track that was not announced",
-                )))?;
-            let bitrate = bitrates.get(index).copied().ok_or(CliError::Transmux(
-                crate::Error::InvalidInput("smooth: a track has no quality level"),
-            ))?;
+                .ok_or(CliError::Transmux(crate::Error::UnannouncedTrack {
+                    track: fragment.track,
+                }))?;
+            let quality =
+                qualities
+                    .get(index)
+                    .ok_or(CliError::Transmux(crate::Error::InvalidInput(
+                        "smooth: a track has no quality level",
+                    )))?;
             let path = broadcast_smooth::FragmentUrlPattern::new(self.stream_name(fragment.track)?)
                 .map_err(|_| {
                     CliError::Transmux(crate::Error::InvalidInput(
                         "smooth: a stream name is not a URI-safe track name",
                     ))
                 })?
-                .expand(bitrate, fragment.start);
+                .expand(quality, fragment.start);
             emit.rename_side(&fragment.staged_name, &path)?;
         }
         Ok(())
@@ -1196,7 +1203,10 @@ impl CliStream {
                     opts.segment_duration,
                     usize::MAX,
                     CLI_PENDING_LIMITS,
-                    TS_MUX_MAX_PCR_FILL,
+                    crate::TsHlsTimings {
+                        max_pcr_fill: TS_MUX_MAX_PCR_FILL,
+                        catch_up_hold: TS_HLS_CATCH_UP_HOLD,
+                    },
                 )?;
                 for (spec, base) in specs.iter().zip(&offsets) {
                     segmenter.set_start_decode_time(spec.track_id, *base)?;

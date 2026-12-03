@@ -36,6 +36,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `TrackDropped`, and the remaining sections still play. `start_play` now does
   this instead of failing the whole flow on the first refusal, and ends with
   `Error::UnexpectedResponse` only when no section could be set up.
+- `StatusCode` names the four RFC 2326 §7.1.1 codes it was missing: `Created` (201), `LowOnStorageSpace` (250), `MultipleChoices` (300) and `LengthRequired` (411); `from_code` used to return `Extension(n)` for them, and `StatusCode` is `#[non_exhaustive]`.
 
 ### Changed
 

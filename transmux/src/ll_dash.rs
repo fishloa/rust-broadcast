@@ -326,7 +326,7 @@ impl LlSegmenter {
             .tracks
             .iter()
             .position(|t| t.spec.track_id == track_id)
-            .ok_or(Error::InvalidInput("push: unknown track_id"))?;
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
 
         // Segment boundary: anchor keyframe past target → flush the segment.
         if idx == self.anchor

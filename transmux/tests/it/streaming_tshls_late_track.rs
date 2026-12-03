@@ -82,7 +82,7 @@ fn add_track_registers_audio_after_video_only_segments_were_already_cut() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct video-only streaming segmenter");
 
@@ -244,7 +244,7 @@ fn add_track_before_output_reanchors_to_video_without_a_discontinuity() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     seg.add_track(video).expect("add video");
@@ -272,7 +272,7 @@ fn adding_a_non_video_track_before_output_keeps_the_anchor() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     seg.add_track(audio_spec_b()).expect("add second audio");
@@ -295,7 +295,7 @@ fn adding_video_after_buffered_audio_keeps_the_anchor() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     ts_hls_stage::feed(&mut seg, id, sample_of(24_000, true));
@@ -320,7 +320,7 @@ fn adding_video_after_a_cut_keeps_the_existing_anchor() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     for i in 0..=10u32 {

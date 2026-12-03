@@ -1884,7 +1884,7 @@ mod tests {
         let origin = origin(&route);
         let manifest = manifest(&route);
         let second = &manifest.streams[1];
-        let url = second.resolve_fragment_url(second.qualities[0].bitrate, 0);
+        let url = second.resolve_fragment_url(&second.qualities[0], 0);
         let path = format!("/cam/{url}");
         let request = SmoothRequest::parse(&path, &keys(&route))
             .unwrap_or_else(|| panic!("request parses: {path} from {:?}", keys(&route)));
