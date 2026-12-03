@@ -18,11 +18,16 @@ pub struct LimitValues {
     /// Maximum element-tree depth (the Segment, its masters, nested
     /// `ChapterAtom`/`SimpleTag`, and their leaves).
     pub max_depth: u32,
-    /// Maximum size of one element's payload, in bytes.
+    /// Maximum size of one element body a caller must hold whole: a
+    /// `SimpleBlock`/`Block` (its frames are read through one range) and any
+    /// leaf the reader requests. A master the reader walks without buffering
+    /// (`Segment`, `Cluster`, `BlockGroup`) and an element it skips
+    /// (`Chapters`, `Tags`, `Attachments`, `Void`) are never judged by it.
     pub max_element_bytes: u64,
     /// Maximum children in one master element.
     pub max_children: u32,
-    /// Maximum bytes of one buffered level-1 master element.
+    /// Maximum bytes of one buffered level-1 master element (`SeekHead`,
+    /// `Info`, `Tracks`, `Cues`) and of the `EBML` header.
     pub max_master_bytes: u64,
     /// Maximum tracks in one Segment.
     pub max_tracks: u32,
@@ -85,7 +90,8 @@ impl Limits {
         self
     }
 
-    /// Set the maximum size of one element's payload, in bytes.
+    /// Set the maximum size of one element body a caller holds whole
+    /// (see [`LimitValues::max_element_bytes`]).
     #[must_use]
     pub const fn with_max_element_bytes(mut self, max_element_bytes: u64) -> Self {
         self.max_element_bytes = max_element_bytes;
@@ -105,7 +111,7 @@ impl Limits {
         self.max_depth
     }
 
-    /// The maximum size of one element's payload, in bytes.
+    /// The maximum size of one element body a caller holds whole.
     #[must_use]
     pub const fn max_element_bytes(&self) -> u64 {
         self.max_element_bytes
