@@ -274,7 +274,7 @@ fn build_progressive(source: &[u8], run: &Run) -> Vec<u8> {
     let mut writer = Writer::progressive(
         plan,
         layout,
-        FileType::default(),
+        FileType::fragmented(),
         MovieHeader::new(timescale(TIMESCALE)),
         limits(),
     )
@@ -463,7 +463,7 @@ fn without_the_registry_they_are_opaque_and_the_file_still_round_trips() {
     let mut writer = Writer::progressive(
         opaque.plan.clone(),
         layout,
-        FileType::default(),
+        FileType::fragmented(),
         MovieHeader::with_times(
             shell.mvhd.timescale.expect("a non-zero movie timescale"),
             shell.mvhd.creation_time,

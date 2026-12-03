@@ -2157,12 +2157,6 @@ fn rewrite_difference(label: &str, bytes: &[u8]) -> Option<String> {
     })
 }
 
-fn assert_rewrites_identically(label: &str, bytes: &[u8]) {
-    if let Some(difference) = rewrite_difference(label, bytes) {
-        panic!("{difference}");
-    }
-}
-
 /// `av-prog.mp4` is `ftyp`, `free`, `mdat`, `moov`. Of the five slots a box can be
 /// added at (before each of the four, or after the last), a rewrite reproduces
 /// the file for the slot between the `mdat` and the `moov` only; the others

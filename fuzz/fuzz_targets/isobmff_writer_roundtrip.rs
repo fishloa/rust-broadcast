@@ -239,7 +239,7 @@ fn progressive_arm(data: &[u8]) {
     let mut writer = isobmff::writer::Writer::progressive(
         plan,
         layout,
-        isobmff::writer::FileType::default(),
+        isobmff::writer::FileType::fragmented(),
         isobmff::writer::MovieHeader::new(timescale()),
         isobmff_limits::base(),
     )
