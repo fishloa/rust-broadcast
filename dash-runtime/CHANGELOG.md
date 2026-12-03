@@ -4,6 +4,11 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A `SegmentTimeline` `Pattern` repeat is one run with arithmetic index and time lookup, not one run per segment; `AddressBounds::max_timeline_segments` documents what it bounds. A `@startNumber` near `u64::MAX` is a typed `AddressError::Overflow` at the first unrepresentable number instead of a repeated URL (R10-4, R10-15, #4710).
+
+
 ### Breaking
 
 - `PullLimits::validate` refuses `max_inflight_segments == 0` (field `max_inflight_segments`); the window was silently read as 1 (#4702, R6-7).

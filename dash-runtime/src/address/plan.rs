@@ -635,7 +635,9 @@ impl SegmentPlan {
                 } else {
                     *d
                 };
-                let number = start_number.saturating_add(index);
+                let number = start_number
+                    .checked_add(index)
+                    .ok_or(AddressError::Overflow)?;
                 (
                     number,
                     start,

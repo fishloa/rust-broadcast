@@ -152,3 +152,31 @@ mod sequences {
         ));
     }
 }
+
+#[test]
+fn a_start_number_near_the_top_is_a_typed_overflow_not_a_repeated_number() {
+    let plain = timeline(
+        vec![pattern(0, vec![run(1, 0), run(2, 0)])],
+        vec![entry(Some(0), 0, None, 9)],
+    );
+    assert!(matches!(
+        TimelineIndex::build(&plain, u64::MAX - 5, None, 100),
+        Err(AddressError::Overflow)
+    ));
+    let ix = TimelineIndex::build(&plain, u64::MAX - 20, None, 100).expect("fits");
+    let numbers: Vec<_> = ix.iter().map(|s| s.number).collect();
+    assert_eq!(numbers.len(), 10);
+    assert!(numbers.windows(2).all(|w| w[0] + 1 == w[1]));
+}
+
+#[test]
+fn a_run_of_plain_segments_with_a_start_number_near_the_top_is_a_typed_overflow() {
+    let mut e = TimelineEntry::new(5);
+    e.r = 9;
+    let mut tl = SegmentTimeline::default();
+    tl.entries = vec![e];
+    assert!(matches!(
+        TimelineIndex::build(&tl, u64::MAX - 5, None, 100),
+        Err(AddressError::Overflow)
+    ));
+}
