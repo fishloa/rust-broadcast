@@ -243,7 +243,7 @@ fn h264_payload(media: &Media) -> Option<(u8, &str)> {
 
 /// The section `media` as this crate's own model.
 fn media_from_wire(media: &Media) -> SdpMedia {
-    let mut out = SdpMedia::rtp_avp(SdpMediaType::from(media.media.as_str()), media.fmt.clone());
+    let mut out = SdpMedia::rtp_avp(SdpMediaType::Video, media.fmt.clone());
     out.port = media.port;
     out.protocol = media.proto.clone();
     out.attributes = media

@@ -782,7 +782,15 @@ impl ClientSession {
                     self.publish(events, damage)?;
                     return Ok(());
                 };
-                let status = StatusCode::from_wire(response.status());
+                let Some(status) = StatusCode::from_wire(response.status()) else {
+                    let damage = Damage::new(
+                        broadcast_core::damage::DamageKind::MetadataSkipped,
+                        broadcast_core::damage::Severity::Informational,
+                        "RTSP response (status is not three digits)",
+                    );
+                    self.publish(events, damage)?;
+                    return Ok(());
+                };
 
                 if let Some(challenge) = header_value(response.header(&headers::WWW_AUTHENTICATE))
                     .or_else(|| header_value(response.header(&headers::PROXY_AUTHENTICATE)))

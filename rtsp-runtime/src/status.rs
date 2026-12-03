@@ -4,6 +4,8 @@
 
 use core::fmt;
 
+const FIRST_CODE: u16 = 100;
+const LAST_CODE: u16 = 999;
 const INFORMATIONAL: core::ops::Range<u16> = 100..200;
 const SUCCESS: core::ops::Range<u16> = 200..300;
 const REDIRECTION: core::ops::Range<u16> = 300..400;
@@ -111,8 +113,35 @@ pub enum StatusCode {
     /// 553 Proxy Unavailable
     ProxyUnavailable,
     /// A status code outside the RFC 2326 table.
-    Extension(u16),
+    /// A three-digit code outside the lists above (RFC 2326 §7.1.1 `Status-Code`): built only by
+    /// [`StatusCode::from_code`], so it never holds a named code and always renders three digits.
+    Extension(ExtensionStatus),
 }
+
+/// A status code in `100..=999` that this crate does not name; built only by
+/// [`StatusCode::from_code`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ExtensionStatus(u16);
+
+impl ExtensionStatus {
+    /// The code.
+    #[must_use]
+    pub const fn code(self) -> u16 {
+        self.0
+    }
+}
+
+/// A number that is not a three-digit RFC 2326 status code (`100..=999`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidStatusCode(pub u16);
+
+impl fmt::Display for InvalidStatusCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} is not a three-digit status code", self.0)
+    }
+}
+
+impl core::error::Error for InvalidStatusCode {}
 
 impl StatusCode {
     /// The numeric status code.
@@ -166,13 +195,13 @@ impl StatusCode {
             Self::RTSPVersionNotSupported => 505,
             Self::OptionNotSupported => 551,
             Self::ProxyUnavailable => 553,
-            Self::Extension(code) => code,
+            Self::Extension(code) => code.code(),
         }
     }
 
     /// The status code for a number.
-    pub fn from_code(code: u16) -> Self {
-        match code {
+    pub fn from_code(code: u16) -> Result<Self, InvalidStatusCode> {
+        Ok(match code {
             100 => Self::Continue,
             200 => Self::Ok,
             301 => Self::MovedPermanently,
@@ -221,12 +250,13 @@ impl StatusCode {
             505 => Self::RTSPVersionNotSupported,
             551 => Self::OptionNotSupported,
             553 => Self::ProxyUnavailable,
-            other => Self::Extension(other),
-        }
+            FIRST_CODE..=LAST_CODE => Self::Extension(ExtensionStatus(code)),
+            _ => return Err(InvalidStatusCode(code)),
+        })
     }
 
-    pub(crate) fn from_wire(status: rtsp_types::StatusCode) -> Self {
-        Self::from_code(u16::from(status))
+    pub(crate) fn from_wire(status: rtsp_types::StatusCode) -> Option<Self> {
+        Self::from_code(u16::from(status)).ok()
     }
 
     pub(crate) fn to_wire(self) -> rtsp_types::StatusCode {
@@ -314,8 +344,10 @@ impl StatusCode {
     }
 }
 
-impl From<u16> for StatusCode {
-    fn from(code: u16) -> Self {
+impl TryFrom<u16> for StatusCode {
+    type Error = InvalidStatusCode;
+
+    fn try_from(code: u16) -> Result<Self, InvalidStatusCode> {
         Self::from_code(code)
     }
 }
@@ -329,7 +361,7 @@ impl From<StatusCode> for u16 {
 impl fmt::Display for StatusCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Extension(code) => write!(f, "Status Code {code}"),
+            Self::Extension(code) => write!(f, "Status Code {}", code.code()),
             other => f.write_str(other.name()),
         }
     }
@@ -340,9 +372,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_listed_code_round_trips() {
-        for code in 0..=999u16 {
-            assert_eq!(StatusCode::from_code(code).code(), code);
+    fn every_three_digit_code_round_trips_and_has_one_value() {
+        for code in FIRST_CODE..=LAST_CODE {
+            let status = StatusCode::from_code(code).expect("three digits");
+            assert_eq!(status.code(), code);
+            assert_eq!(StatusCode::from_code(status.code()), Ok(status));
+        }
+        assert_eq!(StatusCode::from_code(200), Ok(StatusCode::Ok));
+    }
+
+    #[test]
+    fn a_code_that_is_not_three_digits_is_refused() {
+        for bad in [0, 5, 99, 1000, u16::MAX] {
+            assert_eq!(StatusCode::from_code(bad), Err(InvalidStatusCode(bad)));
         }
     }
 
