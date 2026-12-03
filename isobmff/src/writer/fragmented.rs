@@ -692,19 +692,29 @@ pub fn fragmented_segment(
     let written = moof.serialize_into(&mut moof_bytes)?;
     moof_bytes.truncate(written);
 
-    if options.layout.is_some() {
-        // A recorded layout reproduces the source's own protection boxes; the
-        // samples' aux info is not re-derived on top of them.
-        if tracks
-            .iter()
-            .any(|track| track.samples.iter().any(|sample| sample.meta.aux.is_some()))
-        {
-            return Err(Error::InvalidInput(
-                "a recorded fragment layout cannot carry new CENC aux",
-            ));
+    if let Some(layout) = options.layout {
+        // A recorded layout carries the source's own protection boxes
+        // verbatim; the samples' aux info is not re-derived on top of them,
+        // and aux with no carried `senc` to account for it is new.
+        for track in tracks {
+            let carried = layout.tracks.iter().any(|recorded| {
+                recorded.track_id == track.track_id
+                    && recorded.children.iter().any(|child| {
+                        matches!(child, TrafChild::Opaque(opaque) if opaque.box_type == crate::cenc::SENC)
+                    })
+            });
+            if !carried && track.samples.iter().any(|sample| sample.meta.aux.is_some()) {
+                return Err(Error::InvalidInput(
+                    "a recorded fragment layout cannot carry new CENC aux",
+                ));
+            }
         }
     }
-    let protections = ProtectionSets::build(tracks)?;
+    let protections = if options.layout.is_some() {
+        ProtectionSets::none()
+    } else {
+        ProtectionSets::build(tracks)?
+    };
     if media_first && !protections.is_empty() {
         return Err(Error::InvalidInput(
             "a fragment whose media precedes its moof cannot be protected",
@@ -1404,6 +1414,16 @@ impl ProtectionSets {
             track_ids,
             per_sample_iv_sizes,
         })
+    }
+
+    fn none() -> Self {
+        Self {
+            entries: Vec::new(),
+            keyed: Vec::new(),
+            groups: Vec::new(),
+            track_ids: Vec::new(),
+            per_sample_iv_sizes: Vec::new(),
+        }
     }
 
     fn is_empty(&self) -> bool {

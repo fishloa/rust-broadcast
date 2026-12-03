@@ -24,7 +24,7 @@ use isobmff::writer::{
 use isobmff::{Reader, ReaderConfig, SampleOrder, Step, TrackInfo};
 
 /// At least this many files must round-trip byte-identically.
-const MIN_BYTE_IDENTICAL: usize = 33;
+const MIN_BYTE_IDENTICAL: usize = 34;
 
 /// The fixture files that must come back byte for byte: every progressive
 /// fixture this workspace's muxer wrote, every one ffmpeg wrote, the tag files,
@@ -69,6 +69,7 @@ const BYTE_IDENTICAL: &[&str] = &[
     "mp4/cmaf/av-frag.mp4",
     "mp4/cmaf-tools/bento4-frag-file/avc-aac.mp4",
     "mp4/cmaf-tools/bento4-frag-file/hevc-ac3.mp4",
+    "mp4/cenc-interop/b4-cbc1-aac.mp4",
 ];
 
 /// One file that cannot be byte-identical, the exact reason, and a check that
