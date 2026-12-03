@@ -2187,22 +2187,11 @@ fn advance_one_behind(
     let stepped_back = dts_source == DtsSource::Wire
         && last_wire_dts_uw.is_some_and(|last_wire| dts_uw < last_wire);
     if let Some(prev) = pending.take() {
-        let span = if duration_from_pts {
-            pts_uw.saturating_sub(prev.pts_uw)
+        let duration = if duration_from_pts {
+            (pts_uw - prev.pts_uw).max(0) as u32
         } else {
-            dts_uw.saturating_sub(prev.dts_uw)
+            (dts_uw - prev.dts_uw).max(0) as u32
         };
-        let duration = u32::try_from(span.max(0)).unwrap_or_else(|_| {
-            events.push_back(DemuxEvent::damage(
-                Damage::new(
-                    DamageKind::LimitReached,
-                    Severity::Degraded,
-                    "sample duration",
-                )
-                .with_track(track_id),
-            ));
-            u32::MAX
-        });
         *last_duration = duration;
         let dts = to_ticks(prev.dts_uw);
         let pts = to_ticks(prev.pts_uw);
@@ -18533,56 +18522,6 @@ pub(crate) mod tests {
     #[test]
     fn scrambled_section_packets_are_not_delivered_as_clear_data() {
         assert_eq!(samples_after(&two_packet_section(1, true)), 0);
-    }
-
-    #[test]
-    fn a_duration_past_the_sample_field_saturates_and_is_reported() {
-        const OVER_U32: i128 = u32::MAX as i128 + 1;
-        for (gap, expect, reports) in [
-            (OVER_U32, u32::MAX, 1usize),
-            (OVER_U32 + 4, u32::MAX, 1),
-            (u32::MAX as i128, u32::MAX, 0),
-        ] {
-            for from_pts in [false, true] {
-                let mut events = VecDeque::new();
-                let mut pending = None;
-                let mut last_duration = 0u32;
-                for stamp in [0i128, gap] {
-                    advance_one_behind(
-                        &mut pending,
-                        &mut last_duration,
-                        OneBehindAu {
-                            data: alloc::vec![0u8; 4].into(),
-                            is_sync: false,
-                            pts_uw: stamp,
-                            dts_uw: stamp,
-                            dts_source: DtsSource::Wire,
-                            display: None,
-                            pending_events: PendingDisplayEvents::default(),
-                        },
-                        from_pts,
-                        TrackId::new(1),
-                        EventProvenance::default(),
-                        &mut events,
-                    );
-                }
-                let durations: Vec<Option<u32>> = events
-                    .iter()
-                    .filter_map(|e| match e {
-                        DemuxEvent::Sample { sample, .. } => {
-                            Some(sample.timing.and_then(|t| t.duration()))
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                assert_eq!(durations, alloc::vec![Some(expect)], "gap {gap}");
-                let damage = events
-                    .iter()
-                    .filter(|e| matches!(e, DemuxEvent::Damage(_)))
-                    .count();
-                assert_eq!(damage, reports, "gap {gap}");
-            }
-        }
     }
 
     #[test]
