@@ -104,6 +104,12 @@ fn drive(data: &[u8]) -> Option<Run> {
             Step::Done => {
                 let index = reader.fragment_index().clone();
                 let plan = reader.plan()?.to_owned_plan(&isobmff_limits::base()).ok()?;
+                for fragment in &mut fragments {
+                    fragment.samples.retain(|sample| {
+                        plan.track(sample.track)
+                            .is_none_or(|track| sample.index >= track.tables.sample_count)
+                    });
+                }
                 return Some(Run {
                     tracks,
                     samples,

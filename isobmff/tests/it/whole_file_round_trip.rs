@@ -411,6 +411,12 @@ fn drive(bytes: &[u8]) -> Run {
         .expect("a progressive or fragmented movie has a plan")
         .to_owned_plan(&test_harness::isobmff_limits())
         .expect("owned plan");
+    for fragment in &mut fragments {
+        fragment.samples.retain(|sample| {
+            plan.track(sample.track)
+                .is_none_or(|track| sample.index >= track.tables.sample_count)
+        });
+    }
     Run {
         tracks,
         samples,
@@ -2257,4 +2263,25 @@ fn fragments_finished_together_by_the_mdat_range_allowance_all_deliver() {
         }
     }
     assert_eq!(indices, vec![0, 1, 2]);
+}
+
+/// `isobmff_whole_file` input: a hybrid movie whose `moov` follows its
+/// fragments, so the reader delivers the `moov` table samples after the last
+/// fragment's step. They belong to no fragment, and the rewrite must not hand
+/// them to the last one.
+#[test]
+fn table_samples_read_after_the_last_fragment_belong_to_no_fragment() {
+    let name = "regress-4704-hybrid-table-samples-after-the-last-fragment";
+    let source = fuzz_regression(name);
+    let run = drive(&source);
+    assert!(is_hybrid(&run), "the input is a hybrid movie");
+    let delivered: usize = run.fragments.iter().map(|f| f.samples.len()).sum();
+    let table: u32 = run
+        .plan
+        .tracks()
+        .iter()
+        .map(|track| track.tables.sample_count)
+        .sum();
+    assert_eq!(delivered + table as usize, run.samples.len());
+    assert_rewrite_keeps_every_sample(name);
 }
