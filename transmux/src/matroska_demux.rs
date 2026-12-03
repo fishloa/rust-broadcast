@@ -82,7 +82,7 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_core::Parse;
-use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Severity};
+use broadcast_core::damage::{Damage, DamageKind, DamageLocation, DamagePolicy, Severity};
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::len::need_in;
 use broadcast_core::range::ByteRange;
@@ -385,6 +385,9 @@ struct TrackState {
     abandoned: bool,
     /// Announced without a frame: the hold bound released it.
     released: bool,
+    /// Blocks the codec configuration could not be read from, dropped before
+    /// the track announced: reported once, with this count.
+    unconfigured_blocks: u64,
     nominal: Option<u64>,
     blocks: VecDeque<HeldBlock>,
     held_bytes: usize,
@@ -799,6 +802,7 @@ impl MatroskaDemux {
                 emitted: false,
                 abandoned: false,
                 released: false,
+                unconfigured_blocks: 0,
                 nominal: (default_duration_ir > 0).then_some(default_duration_ir),
                 blocks: VecDeque::new(),
                 held_bytes: 0,
@@ -863,6 +867,19 @@ impl MatroskaDemux {
         track.config = Some((config, nal_length_size));
         track.announced = true;
         Ok(())
+    }
+
+    /// Report the Blocks a track dropped before it could be configured as one
+    /// damage report carrying their count.
+    fn report_unconfigured_blocks(&mut self, index: usize) {
+        let count = core::mem::take(&mut self.tracks[index].unconfigured_blocks);
+        if count == 0 {
+            return;
+        }
+        self.events.push_back(DemuxEvent::damage(
+            Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, "Block")
+                .with_location(DamageLocation::new().with_ordinal(count)),
+        ));
     }
 
     /// Drop one track whose codec configuration cannot be reconstructed and
@@ -949,11 +966,8 @@ impl MatroskaDemux {
                 Ok(Some(mapped)) => mapped,
                 Ok(None) => (data_config(&self.tracks[index].info), None),
                 Err(_) if is_ac3_family(&self.tracks[index].info) => {
-                    self.events.push_back(DemuxEvent::damage(Damage::new(
-                        DamageKind::MediaUnitDropped,
-                        Severity::Degraded,
-                        "Block",
-                    )));
+                    self.tracks[index].unconfigured_blocks =
+                        self.tracks[index].unconfigured_blocks.saturating_add(1);
                     return Ok(());
                 }
                 Err(error) => {
@@ -967,6 +981,7 @@ impl MatroskaDemux {
                 }
             };
             self.announce(index, config, nal_length_size)?;
+            self.report_unconfigured_blocks(index);
             self.flush_announcements();
         }
         self.tracks[index].push_frame(&block, data, &mut self.events)?;
@@ -1039,6 +1054,7 @@ impl MatroskaDemux {
         }
         self.flushed = true;
         for index in 0..self.tracks.len() {
+            self.report_unconfigured_blocks(index);
             if self.tracks[index].emitted {
                 continue;
             }
