@@ -32,6 +32,7 @@ pub struct TsUdpRoute {
     /// Config-supplied ceiling on one PID's in-progress PES unit; `None` (the
     /// demux default) is unlimited.
     max_pes_unit_bytes: Option<NonZeroUsize>,
+    damaged_units: transmux::DamagedUnitPolicy,
     /// Sample bytes the session may hold queued for the host.
     live_event_queue_bytes: usize,
     /// A socket bound by the caller (SP7.1): a test binds `127.0.0.1:0`, reads
@@ -61,6 +62,7 @@ impl TsUdpRoute {
             socket: broadcast_net::net::UdpOptions::default(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
+            damaged_units: transmux::DamagedUnitPolicy::default(),
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(None)),
         }
@@ -86,6 +88,7 @@ impl TsUdpRoute {
             socket: broadcast_net::net::UdpOptions::default(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
+            damaged_units: transmux::DamagedUnitPolicy::default(),
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(Some(socket))),
         }
@@ -102,6 +105,13 @@ impl TsUdpRoute {
     #[must_use]
     pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
         self.timeouts = timeouts;
+        self
+    }
+
+    /// Sets what the TS demuxer does with a damaged access unit.
+    #[must_use]
+    pub fn with_damaged_units(mut self, damaged_units: transmux::DamagedUnitPolicy) -> Self {
+        self.damaged_units = damaged_units;
         self
     }
 
@@ -140,7 +150,8 @@ impl TsUdpRoute {
         let mut config = crate::client_defaults::config().into_relay();
         config.kind = SourceKind::Udp;
         config.max_queued_bytes = self.live_event_queue_bytes;
-        config.ts_http.ts_demux = crate::source::ts_demux_limits(self.max_pes_unit_bytes);
+        config.ts_http.ts_demux =
+            crate::source::ts_demux_limits(self.max_pes_unit_bytes, self.damaged_units);
         crate::source::udp::apply_socket_options(&mut config, &self.socket)?;
         Ok(config)
     }

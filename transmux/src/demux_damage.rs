@@ -44,6 +44,8 @@ pub(crate) fn admit_new<E: From<DamageError>>(
 /// packets and packets held from before their PMT alike. A scrambled packet is
 /// dropped and reported under both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 #[non_exhaustive]
 pub enum DamagedUnitPolicy {
     /// Drop the unit and report it as dropped.

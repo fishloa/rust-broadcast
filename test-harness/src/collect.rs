@@ -644,11 +644,10 @@ pub fn media_from_ts_units(
     policy: broadcast_core::damage::DamagePolicy,
     units: DamagedUnitPolicy,
 ) -> Result<Collected, transmux::Error> {
-    let mut demux = StreamingTsDemux::new(ts_limits())
+    let mut demux = StreamingTsDemux::new(ts_limits().with_damaged_units(units))
         .with_afd_persistence(afd)
         .with_strict_pmt_order()
-        .with_damage_policy(policy)
-        .with_damaged_unit_policy(units);
+        .with_damage_policy(policy);
     for piece in bytes.chunks(chunk.max(1)) {
         demux.feed(piece)?;
     }

@@ -741,7 +741,9 @@ complete, runnable example.
   `max_request_body_bytes`); connect/read timeouts on every ingest source
   (`ingest_connect_timeout_secs`/`ingest_read_timeout_secs`); and a PES unit
   ceiling on every network TS source (`max_ingest_pes_unit_bytes`, default
-  4 MiB, `null` for unlimited).
+  4 MiB, `null` for unlimited); `damaged_units` (`"drop"` by default,
+  `"deliver-flagged"`) sets what every TS demuxer does with an access unit that
+  lost packets or ended short of its declared length.
 - **Structured errors + secret redaction + `tracing`** — no credential ever
   reaches a log line, error message, or `Debug` output.
 - **Prometheus metrics + health/readiness** — see the served-endpoints

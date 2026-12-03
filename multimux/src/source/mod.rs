@@ -127,6 +127,7 @@ const TS_PES_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 /// without a ceiling) and this crate's backlog bounds.
 pub(crate) fn ts_demux_limits(
     max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
+    damaged_units: transmux::DamagedUnitPolicy,
 ) -> transmux::TsDemuxLimits {
     transmux::TsDemuxLimits::new(
         max_pes_unit_bytes.unwrap_or(core::num::NonZeroUsize::MAX),
@@ -138,6 +139,7 @@ pub(crate) fn ts_demux_limits(
         TS_ES_PIDS_MAX,
         TS_PES_TOTAL_BYTES,
     )
+    .with_damaged_units(damaged_units)
 }
 
 /// Samples a TS-carrying input holds for tracks the demux announced before
@@ -170,9 +172,10 @@ pub(crate) const TS_READ_BYTES: usize = 65_536;
 /// [`held_limits`] and the silent-PID settle.
 pub(crate) fn ts_session_limits(
     max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
+    damaged_units: transmux::DamagedUnitPolicy,
 ) -> media_plane::ts_session::TsSessionLimits {
     media_plane::ts_session::TsSessionLimits {
-        demux: ts_demux_limits(max_pes_unit_bytes),
+        demux: ts_demux_limits(max_pes_unit_bytes, damaged_units),
         held: held_limits(),
         silent_pid_settle: TS_SILENT_PID_SETTLE,
         read_bytes: const_nz(TS_READ_BYTES),

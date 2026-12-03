@@ -5207,9 +5207,6 @@ pub struct StreamingTsDemux {
     backlog_estimate: usize,
     /// What each [`Damage`] this demuxer publishes means to the caller.
     damage_policy: DamagePolicy,
-    /// What becomes of a unit that lost packets or ended short of its
-    /// declared length.
-    damaged_units: DamagedUnitPolicy,
 }
 
 /// Per-PMT-PID reassembly + version-diffing state (issue #774): the
@@ -5286,6 +5283,17 @@ pub struct TsDemuxLimits {
     /// [`DiscontinuityKind::BudgetExceeded`] and a
     /// [`DamageKind::LimitReached`], and resynchronises at its next PUSI.
     pub max_pes_total_bytes: usize,
+    /// What becomes of an elementary-stream unit that lost packets (a
+    /// continuity gap inside it) or ended short of its declared length, for
+    /// live packets and for packets held from before their PMT alike. Not a
+    /// bound: it rides in this struct because every consumer already passes
+    /// the struct down. [`DamagedUnitPolicy::Drop`], the default of
+    /// [`TsDemuxLimits::new`], drops the unit and reports the loss;
+    /// [`DamagedUnitPolicy::DeliverFlagged`] delivers it with
+    /// [`SampleFlags::damaged`] set and a [`DamageKind::MediaUnitDamaged`]
+    /// report. A scrambled packet is dropped and reported under both.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub damaged_units: DamagedUnitPolicy,
 }
 
 impl TsDemuxLimits {
@@ -5310,7 +5318,15 @@ impl TsDemuxLimits {
             max_programs,
             max_es_pids,
             max_pes_total_bytes,
+            damaged_units: DamagedUnitPolicy::Drop,
         }
+    }
+
+    /// These limits with the damaged-unit policy set to `damaged_units`.
+    #[must_use]
+    pub const fn with_damaged_units(mut self, damaged_units: DamagedUnitPolicy) -> Self {
+        self.damaged_units = damaged_units;
+        self
     }
 }
 
@@ -5366,7 +5382,6 @@ impl StreamingTsDemux {
             limits,
             backlog_estimate: 0,
             damage_policy: DamagePolicy::default(),
-            damaged_units: DamagedUnitPolicy::default(),
         }
     }
 
@@ -5400,19 +5415,6 @@ impl StreamingTsDemux {
     #[must_use]
     pub fn with_damage_policy(mut self, damage_policy: DamagePolicy) -> Self {
         self.damage_policy = damage_policy;
-        self
-    }
-
-    /// Set what becomes of an elementary-stream unit that lost packets or
-    /// ended short of its declared length, for live packets and for packets
-    /// held from before their PMT alike: [`DamagedUnitPolicy::Drop`] (the
-    /// default) drops it and reports the loss; [`DamagedUnitPolicy::DeliverFlagged`]
-    /// delivers it with [`SampleFlags::damaged`] set and a
-    /// [`DamageKind::MediaUnitDamaged`] report. A scrambled packet is dropped
-    /// and reported under both.
-    #[must_use]
-    pub fn with_damaged_unit_policy(mut self, policy: DamagedUnitPolicy) -> Self {
-        self.damaged_units = policy;
         self
     }
 
@@ -5917,7 +5919,7 @@ impl StreamingTsDemux {
                     pusi,
                     idx,
                     epoch,
-                    self.damaged_units,
+                    self.limits.damaged_units,
                     &mut self.events,
                 )?;
                 return Ok(0);
@@ -5958,7 +5960,7 @@ impl StreamingTsDemux {
             //    or a bounded PES short of its declared length, damages it.
             //
             // A `payload_unit_start` always begins a *new*, whole unit.
-            let deliver = self.damaged_units == DamagedUnitPolicy::DeliverFlagged;
+            let deliver = self.limits.damaged_units == DamagedUnitPolicy::DeliverFlagged;
             let gap = cc_verdict == CcVerdict::Gap;
             let gap_here = gap && !deliver;
             // An independent, length-based check: a *bounded* PES
@@ -6611,7 +6613,7 @@ impl StreamingTsDemux {
                 pid,
                 &mut stream,
                 epoch,
-                self.damaged_units,
+                self.limits.damaged_units,
                 &mut self.events,
             )?;
             flush_stream_live_tail(pid, &mut stream, &mut self.events)?;
@@ -7371,7 +7373,13 @@ impl StreamingTsDemux {
         self.process_resynced(&tail)?;
         for (&pid, stream) in self.streams.iter_mut() {
             let epoch = self.program_epochs.entry(stream.epoch_key).or_default();
-            flush_stream_pes_tail(pid, stream, epoch, self.damaged_units, &mut self.events)?;
+            flush_stream_pes_tail(
+                pid,
+                stream,
+                epoch,
+                self.limits.damaged_units,
+                &mut self.events,
+            )?;
         }
         Ok(())
     }
@@ -18981,7 +18989,7 @@ pub(crate) mod tests {
         if arrival == Arrival::BeforePmt {
             ts.extend(audio_tables_ts());
         }
-        let mut demux = StreamingTsDemux::new(test_limits()).with_damaged_unit_policy(policy);
+        let mut demux = StreamingTsDemux::new(test_limits().with_damaged_units(policy));
         demux.feed(&ts).expect("capture");
         demux.finish().expect("finish");
         std::iter::from_fn(|| demux.poll_event()).collect()

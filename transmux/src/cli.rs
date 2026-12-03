@@ -2320,7 +2320,7 @@ fn drive_seekable<R: Read + Seek>(
     match container {
         Container::MpegTs => {
             let mut demux =
-                StreamingTsDemux::new(CLI_TS_DEMUX_LIMITS).with_damaged_unit_policy(damaged_units);
+                StreamingTsDemux::new(CLI_TS_DEMUX_LIMITS.with_damaged_units(damaged_units));
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -2432,7 +2432,7 @@ fn drive_forward<R: Read>(
     match container {
         Container::MpegTs => {
             let mut demux =
-                StreamingTsDemux::new(CLI_TS_DEMUX_LIMITS).with_damaged_unit_policy(damaged_units);
+                StreamingTsDemux::new(CLI_TS_DEMUX_LIMITS.with_damaged_units(damaged_units));
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {

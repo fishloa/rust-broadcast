@@ -2561,6 +2561,13 @@ pub struct Config {
     /// remove it. File playout keeps the demux's unlimited default.
     #[serde(default = "default_max_ingest_pes_unit_bytes")]
     pub max_ingest_pes_unit_bytes: Option<std::num::NonZeroUsize>,
+    /// What the MPEG-TS demuxer of every TS-carrying input (`ts_udp`, `ts_http`,
+    /// `srt`, `hls_pull` segments) does with an access unit that lost packets
+    /// or ended short of its declared length: `"drop"` (the default) drops it
+    /// and reports it, `"deliver-flagged"` delivers it with its sample marked
+    /// damaged. A config without the key behaves as it did before it existed.
+    #[serde(default)]
+    pub damaged_units: transmux::DamagedUnitPolicy,
     /// Largest resource or manifest response body one pull input (`hls_pull`,
     /// `dash_pull`, `smooth_pull`) reads into memory, in bytes; a larger or
     /// longer body is refused. Defaults to
@@ -2943,6 +2950,7 @@ impl Default for Config {
             whep_media_sockets_per_ip: default_whep_media_sockets_per_ip(),
             max_request_body_bytes: crate::origin::DEFAULT_MAX_REQUEST_BODY_BYTES,
             max_ingest_pes_unit_bytes: default_max_ingest_pes_unit_bytes(),
+            damaged_units: transmux::DamagedUnitPolicy::default(),
             max_http_body_bytes: default_max_http_body_bytes(),
             max_inflight_fetches: default_max_inflight_fetches(),
             live_event_queue_bytes: default_live_event_queue_bytes(),
@@ -3064,6 +3072,13 @@ impl Config {
         max_ingest_pes_unit_bytes: Option<std::num::NonZeroUsize>,
     ) -> Self {
         self.max_ingest_pes_unit_bytes = max_ingest_pes_unit_bytes;
+        self
+    }
+
+    /// Set what the TS demuxers do with a damaged access unit.
+    #[must_use]
+    pub fn with_damaged_units(mut self, damaged_units: transmux::DamagedUnitPolicy) -> Self {
+        self.damaged_units = damaged_units;
         self
     }
 

@@ -140,6 +140,7 @@ pub struct SrtRoute {
     /// Config-supplied ceiling on one PID's in-progress PES unit; `None` (the
     /// demux default) is unlimited.
     max_pes_unit_bytes: Option<std::num::NonZeroUsize>,
+    damaged_units: transmux::DamagedUnitPolicy,
     /// Sample bytes the session may hold queued for the host.
     live_event_queue_bytes: usize,
     /// Bind-once, reuse-forever (listener mode only) — see the module doc.
@@ -175,6 +176,7 @@ impl SrtRoute {
             udp: UdpOptions::new(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
+            damaged_units: transmux::DamagedUnitPolicy::default(),
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             listener: OnceCell::new(),
         }
@@ -191,6 +193,7 @@ impl SrtRoute {
             udp: UdpOptions::new(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
+            damaged_units: transmux::DamagedUnitPolicy::default(),
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             listener: OnceCell::new(),
         }
@@ -223,6 +226,13 @@ impl SrtRoute {
     #[must_use]
     pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
         self.timeouts = timeouts;
+        self
+    }
+
+    /// Sets what the TS demuxer does with a damaged access unit.
+    #[must_use]
+    pub fn with_damaged_units(mut self, damaged_units: transmux::DamagedUnitPolicy) -> Self {
+        self.damaged_units = damaged_units;
         self
     }
 
@@ -310,13 +320,24 @@ impl Source for SrtRoute {
 pub struct SrtDialer {
     /// The route's config-supplied PES unit ceiling; `None` is unlimited.
     max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
+    damaged_units: transmux::DamagedUnitPolicy,
 }
 
 impl SrtDialer {
     /// A dialer whose session bounds one PID's in-progress PES unit at `max`
     /// bytes; `None` is the demux's unlimited default.
     pub fn new(max_pes_unit_bytes: Option<core::num::NonZeroUsize>) -> Self {
-        SrtDialer { max_pes_unit_bytes }
+        SrtDialer {
+            max_pes_unit_bytes,
+            damaged_units: transmux::DamagedUnitPolicy::default(),
+        }
+    }
+
+    /// This dialer with the policy for a damaged access unit set.
+    #[must_use]
+    pub fn with_damaged_units(mut self, damaged_units: transmux::DamagedUnitPolicy) -> Self {
+        self.damaged_units = damaged_units;
+        self
     }
 }
 
@@ -327,10 +348,11 @@ impl Dialer for SrtDialer {
     type Error = Infallible;
 
     fn dial(&mut self) -> core::result::Result<TsIngestSession, Infallible> {
-        Ok(
-            TsIngestSession::new(crate::source::ts_session_limits(self.max_pes_unit_bytes))
-                .with_backlog_drop_observer(crate::source::count_ts_backlog_dropped),
-        )
+        Ok(TsIngestSession::new(crate::source::ts_session_limits(
+            self.max_pes_unit_bytes,
+            self.damaged_units,
+        ))
+        .with_backlog_drop_observer(crate::source::count_ts_backlog_dropped))
     }
 }
 
@@ -426,12 +448,13 @@ pub async fn drive_socket(
     sock: SrtSocket,
     read_timeout: Duration,
     max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
+    damaged_units: transmux::DamagedUnitPolicy,
     trunk_config: TrunkConfig,
     handshake: HandshakePolicy,
     route_handle: &std::sync::Arc<crate::route::RouteHandle>,
     on_driver: impl FnOnce(&IngestDriver<TsIngestSession>) + Send,
 ) -> Result<()> {
-    let mut dialer = SrtDialer::new(max_pes_unit_bytes);
+    let mut dialer = SrtDialer::new(max_pes_unit_bytes).with_damaged_units(damaged_units);
     let session = dialer
         .dial()
         .unwrap_or_else(|never: Infallible| match never {});
@@ -490,7 +513,8 @@ pub async fn run_srt_caller(
     let mut config = crate::client_defaults::config().into_relay();
     config.kind = broadcast_client::SourceKind::Srt;
     config.max_queued_bytes = route.live_event_queue_bytes;
-    config.ts_http.ts_demux = crate::source::ts_demux_limits(route.max_pes_unit_bytes);
+    config.ts_http.ts_demux =
+        crate::source::ts_demux_limits(route.max_pes_unit_bytes, route.damaged_units);
     config.srt.stream_id.clone_from(&route.stream_id);
     config.srt.udp = route.udp.clone();
     if let Some(latency) = route.latency {
@@ -552,6 +576,7 @@ pub async fn run_srt_listener_once(
         sock,
         route.timeouts.read_idle,
         route.max_pes_unit_bytes,
+        route.damaged_units,
         trunk_config,
         handshake,
         route_handle,
@@ -651,6 +676,7 @@ mod tests {
                 sock,
                 Duration::from_secs(2),
                 None,
+                transmux::DamagedUnitPolicy::Drop,
                 trunk_config(),
                 handshake(),
                 &route_handle,
@@ -739,6 +765,7 @@ mod tests {
                 sock,
                 READ_IDLE,
                 None,
+                transmux::DamagedUnitPolicy::Drop,
                 trunk_config(),
                 handshake(),
                 &route_handle,
@@ -1109,6 +1136,7 @@ mod tests {
                 sock,
                 Duration::from_secs(2),
                 None,
+                transmux::DamagedUnitPolicy::Drop,
                 trunk_config(),
                 handshake(),
                 &route_handle,
@@ -1132,6 +1160,7 @@ mod tests {
                 sock,
                 Duration::from_millis(200),
                 None,
+                transmux::DamagedUnitPolicy::Drop,
                 trunk_config(),
                 handshake(),
                 &route_handle,
