@@ -1595,6 +1595,10 @@ struct DashTrack {
     clock: MediaClock,
     elapsed: u64,
     next_segment: u32,
+    /// Where this track's first sample sits on the shared timeline, in its
+    /// timescale: its first segment starts there, whatever the anchor's grid.
+    base: u64,
+    opened: bool,
 }
 
 /// The DASH writer: a multi-track [`Segmenter`] decides the shared segment
@@ -1676,6 +1680,8 @@ impl DashStream {
                 clock: MediaClock::new(),
                 elapsed: *base,
                 next_segment: 0,
+                base: *base,
+                opened: false,
             })
             .collect();
         Ok(Self {
@@ -1769,11 +1775,17 @@ impl DashStream {
             acc = acc.saturating_add(self.anchor_clock.tick(&sample));
         }
         let end = self.prev_end.saturating_add(acc);
+        let broke = segment.summary.discontinuous || core::mem::take(&mut self.pending_boundary);
         for state in &mut self.tracks {
             let scale = u64::from(state.spec.timescale.get());
-            let start = self.prev_end.saturating_mul(scale) / self.anchor_scale;
+            let grid_start = self.prev_end.saturating_mul(scale) / self.anchor_scale;
             let end_ticks = end.saturating_mul(scale) / self.anchor_scale;
-            if segment.summary.discontinuous || core::mem::take(&mut self.pending_boundary) {
+            if !state.opened && end_ticks <= state.base {
+                continue;
+            }
+            let start = if state.opened { grid_start } else { state.base };
+            state.opened = true;
+            if broke {
                 self.log.push_boundary(PeriodBoundary {
                     sequence: segment.summary.sequence,
                     track: state.spec.track_id,
@@ -1870,6 +1882,7 @@ impl DashStream {
             )?;
             packager.base.dynamic = false;
             packager.base.availability_start_time = None;
+            self.state_starts(&mut packager.base);
             if let Some(url) = &self.opts.utc_timing_url {
                 packager =
                     packager.with_utc_timing(crate::ll_dash::UTCTIMING_HTTP_HEAD_2014, url.clone());
@@ -1879,8 +1892,35 @@ impl DashStream {
             if self.opts.utc_timing_url.is_some() {
                 return Err(CliError::UtcTimingNeedsLl);
             }
-            Ok(DashPackager::new(DASH_MIN_BUFFER_TIME).render(&self.specs, &self.log)?)
+            let mut packager = DashPackager::new(DASH_MIN_BUFFER_TIME);
+            self.state_starts(&mut packager);
+            Ok(packager.render(&self.specs, &self.log)?)
         }
+    }
+
+    /// A `$Number$` template with one `@duration` places segment `n` at
+    /// `(n - startNumber) * @duration` on the Period's timeline, so it cannot
+    /// say that a track starts after the Period does; once any track does, the
+    /// Representations state their segments on a `SegmentTimeline` (ISO/IEC
+    /// 23009-1:2026 §5.3.9.6), still addressed by number.
+    fn state_starts(&self, packager: &mut DashPackager) {
+        if self.tracks.iter().all(|state| state.base == 0) {
+            return;
+        }
+        packager.addressing = crate::dash::Addressing::Timeline;
+        packager.media_template_time = packager.media_template.clone();
+        packager.segments = self
+            .specs
+            .iter()
+            .filter_map(|spec| {
+                self.log
+                    .track(spec.track_id)
+                    .map(|summary| crate::dash::TrackSegments {
+                        track_id: spec.track_id,
+                        durations: summary.segment_durations().collect(),
+                    })
+            })
+            .collect();
     }
 }
 

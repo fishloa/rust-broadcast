@@ -37,7 +37,7 @@ use std::process::Command;
 
 use broadcast_core::ids::TrackId;
 use serde_json::Value;
-use test_harness::cli_run::{Output, run_bytes};
+use test_harness::cli_run::{Output, run_bytes, run_bytes_forward};
 use test_harness::collect::{self, CollectMode, Collected, CollectedTrack};
 use transmux::CodecConfig;
 use transmux::cli::{CliError, Container, Opts, OutputFormat, detect_container};
@@ -468,6 +468,7 @@ fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
             let streams = dash_streams(segments)?;
             let back = read_back_streams(streams)?;
             check_dash_timeline(&mpd, &back.media)?;
+            check_dash_starts(&mpd, &back.media)?;
             check_dash_addresses(&mpd, segments)?;
             Ok(back)
         }
@@ -524,6 +525,62 @@ fn check_dash_timeline(mpd: &broadcast_dash::Mpd, media: &Collected) -> Result<(
     Ok(())
 }
 
+/// Each Representation states the media time its first segment starts at as
+/// the first `S@t` of its `SegmentTimeline` (ISO/IEC 23009-1:2026 §5.3.9.6,
+/// `private/specs-verified/dash/23009-1-2026/05-3-9-6-segment-timeline.md`:
+/// `S@t` minus `@presentationTimeOffset` is the MPD start time), which is the
+/// decode time its first fragment's `tfdt` holds. A `$Number$` template with a
+/// `@duration` places segment 1 at the Period's start, so a Representation that
+/// starts later states a timeline instead.
+fn check_dash_starts(mpd: &broadcast_dash::Mpd, media: &Collected) -> Result<(), String> {
+    let mut reps: Vec<&broadcast_dash::Representation> = mpd
+        .periods
+        .iter()
+        .flat_map(|period| &period.adaptation_sets)
+        .flat_map(|set| &set.representations)
+        .collect();
+    reps.sort_by_key(|rep| rep.id.parse::<u32>().unwrap_or(0));
+    if reps.len() != media.tracks.len() {
+        return Err(format!(
+            "the MPD has {} Representations, the files {} tracks",
+            reps.len(),
+            media.tracks.len()
+        ));
+    }
+    for (rep, track) in reps.iter().zip(&media.tracks) {
+        let template = rep
+            .segment
+            .template
+            .as_ref()
+            .ok_or("a Representation has no SegmentTemplate")?;
+        let offset = template.multi.base.presentation_time_offset.unwrap_or(0);
+        let tfdt = track.start_decode_time;
+        let stated = match &template.multi.timeline {
+            Some(timeline) => timeline
+                .entries
+                .first()
+                .and_then(|entry| entry.t)
+                .unwrap_or(0),
+            None => {
+                if tfdt != offset {
+                    return Err(format!(
+                        "Representation {} addresses by $Number$ with no timeline but starts at tfdt {tfdt} (presentationTimeOffset {offset})",
+                        rep.id
+                    ));
+                }
+                continue;
+            }
+        };
+        if stated != tfdt {
+            return Err(format!(
+                "Representation {}: the first S@t is {stated} but the first fragment's tfdt is {tfdt}",
+                rep.id
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Every segment address a reader derives from the MPD alone was written, and
 /// every written media segment is one of them. For `$Number$` addressing with
 /// `@duration` (ISO/IEC 23009-1:2022 5th edition, 5.3.9.5.3,
@@ -549,6 +606,34 @@ fn check_dash_addresses(mpd: &broadcast_dash::Mpd, segments: &Files) -> Result<(
                     .as_ref()
                     .ok_or("a Representation has no SegmentTemplate")?;
                 let multi = &template.multi;
+                if let Some(timeline) = &multi.timeline {
+                    let media = template
+                        .media
+                        .as_deref()
+                        .ok_or("a template has no @media")?;
+                    let mut number = multi.start_number.unwrap_or(1);
+                    let mut time = 0u64;
+                    for entry in &timeline.entries {
+                        time = entry.t.unwrap_or(time);
+                        let duration = entry.d.ok_or("a timeline entry states no @d")?;
+                        let repeats = u64::try_from(entry.r.max(0)).map_err(|e| e.to_string())?;
+                        for _ in 0..=repeats {
+                            derived_all.push(
+                                broadcast_dash::template::substitute(
+                                    media,
+                                    &rep.id,
+                                    Some(number),
+                                    Some(time),
+                                    rep.bandwidth,
+                                )
+                                .map_err(|e| format!("{media}: {e:?}"))?,
+                            );
+                            number += 1;
+                            time += duration;
+                        }
+                    }
+                    continue;
+                }
                 let duration = multi.duration.ok_or("a template states no @duration")?;
                 let scale = u128::from(
                     multi
@@ -1568,4 +1653,112 @@ fn opus_pre_skip_survives_every_output() {
             assert_eq!(pre_roll, want_pre_roll, "{}: the seek pre-roll", kind.name);
         }
     }
+}
+
+/// How far one track of a staggered input starts after the other, in seconds.
+const STAGGER_SECS: i64 = 1;
+
+/// Which track of a staggered input starts late.
+#[derive(Clone, Copy, Debug)]
+enum Late {
+    Video,
+    Audio,
+}
+
+/// `ts/h264-aac.ts` re-muxed as fragmented MP4 with one track's timestamps
+/// moved [`STAGGER_SECS`] later, so the other track starts first (audio leading
+/// the video is what a TS capture often does).
+fn staggered_input(late: Late) -> Vec<u8> {
+    let mut media = collect::media_from_ts(&read("ts/h264-aac.ts")).expect("demux TS");
+    for track in &mut media.tracks {
+        let moves = match late {
+            Late::Video => track.spec.config.is_video(),
+            Late::Audio => track.spec.config.is_audio(),
+        };
+        if !moves {
+            continue;
+        }
+        let delta = STAGGER_SECS * i64::from(track.spec.timescale.get());
+        for sample in &mut track.samples {
+            if let Some(timing) = sample.timing.as_mut() {
+                timing.shift(delta);
+            }
+        }
+    }
+    collect::cmaf_from_media(&media, std::time::Duration::from_secs(1))
+        .expect("segment the staggered media")
+        .to_contiguous()
+}
+
+fn by_codec(media: &Collected, offsets: &[f64]) -> (Collected, Vec<f64>) {
+    let mut paired: Vec<_> = media.tracks.iter().cloned().zip(offsets.iter().copied()).collect();
+    paired.sort_by_key(|(track, _)| track.spec.config.name());
+    let (tracks, offsets) = paired.into_iter().unzip();
+    (Collected::new(tracks, media.movie_timescale), offsets)
+}
+
+fn verify_by_codec(kind: OutputKind, input: &[u8], output: &Output) -> Result<(), String> {
+    let src = collect_input(Container::Mp4, input);
+    let back = read_back(kind, output)?;
+    let (src, src_offsets) = by_codec(&src, &vec![0.0; src.tracks.len()]);
+    let (dst, dst_offsets) = by_codec(&back.media, &back.offsets_secs);
+    compare(&src, &src_offsets, &dst, &dst_offsets, "the input", "the output")
+}
+
+fn first_decode_secs(media: &Collected) -> Vec<(String, f64)> {
+    media
+        .tracks
+        .iter()
+        .filter(is_av)
+        .filter_map(|track| {
+            let dts = track.samples.first()?.timing?.dts()?;
+            Some((
+                track.spec.config.name().to_string(),
+                dts as f64 / f64::from(track.spec.timescale.get()),
+            ))
+        })
+        .collect()
+}
+
+#[test]
+fn cli_matrix_staggered_starts_every_output_seekable_and_forward() {
+    let mut failures = Vec::new();
+    for late in [Late::Video, Late::Audio] {
+        let input = staggered_input(late);
+        let source = collect_input(Container::Mp4, &input);
+        let starts = first_decode_secs(&source);
+        let spread = starts.iter().map(|(_, s)| *s).fold(f64::MIN, f64::max)
+            - starts.iter().map(|(_, s)| *s).fold(f64::MAX, f64::min);
+        assert!(
+            (spread - STAGGER_SECS as f64).abs() < 0.1,
+            "{late:?}: the input staggers its tracks: {starts:?}"
+        );
+        for kind in OUTPUTS {
+            let what = format!("staggered ({late:?}) -> {}", kind.name);
+            let seekable = match run_bytes(&input, &opts(kind)) {
+                Ok(output) => output,
+                Err(error) => {
+                    failures.push(format!("{what}: refused: {error}"));
+                    continue;
+                }
+            };
+            if let Err(why) = verify_by_codec(kind, &input, &seekable) {
+                failures.push(format!("{what}: read-back disagrees: {why}"));
+            }
+            if kind.format == OutputFormat::Progressive {
+                continue;
+            }
+            let forward = match run_bytes_forward(&input, &opts(kind)) {
+                Ok(output) => output,
+                Err(error) => {
+                    failures.push(format!("{what} (forward): refused: {error}"));
+                    continue;
+                }
+            };
+            if let Err(why) = verify_by_codec(kind, &input, &forward) {
+                failures.push(format!("{what} (forward): read-back disagrees: {why}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
