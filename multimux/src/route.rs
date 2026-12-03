@@ -1745,6 +1745,9 @@ pub struct RouteConfig {
     pub closed_caption_overrides: Vec<hls_runtime::server::ClosedCaptionDecl>,
     pub audio_profiles: Vec<transmux::audio_profile::AudioProfileOverride>,
     pub subtitles: bool,
+    /// How long a request waits for something not produced yet; see
+    /// [`RouteHandle::blocking_wait`].
+    pub blocking_wait: Duration,
     /// Concurrency bound for cold-egress warm-ups; see
     /// [`RouteHandle::with_max_concurrent_warms`].
     pub warms: Arc<tokio::sync::Semaphore>,
@@ -1767,6 +1770,7 @@ impl Default for RouteConfig {
             closed_caption_overrides: Vec::new(),
             audio_profiles: Vec::new(),
             subtitles: true,
+            blocking_wait: crate::defaults::BLOCKING_WAIT_TIMEOUT,
             warms: Arc::new(tokio::sync::Semaphore::new(DEFAULT_MAX_CONCURRENT_WARMS)),
         }
     }
@@ -1790,6 +1794,14 @@ impl RouteConfig {
     #[must_use]
     pub fn with_window_segments(mut self, segments: usize) -> Self {
         self.window_segments = segments;
+        self
+    }
+
+    /// Sets how long a request waits for a part, segment or playlist that does
+    /// not exist yet ([`crate::config::Config::blocking_wait`]).
+    #[must_use]
+    pub fn with_blocking_wait(mut self, v: Duration) -> Self {
+        self.blocking_wait = v;
         self
     }
 
@@ -1893,6 +1905,7 @@ pub struct RouteHandle {
     /// found archived (see [`Self::catchup_archive`]).
     catchup_archives: Mutex<BTreeMap<crate::dvr::ProgramArchive, Arc<dvr_runtime::fs::FsArchive>>>,
     /// See [`Self::with_max_concurrent_warms`].
+    blocking_wait: Duration,
     warms: Arc<tokio::sync::Semaphore>,
     /// Fires when this route is replaced or removed; see [`Self::retire`].
     retired: tokio_util::sync::CancellationToken,
@@ -2056,6 +2069,7 @@ impl RouteHandle {
             closed_caption_overrides,
             audio_profiles,
             subtitles,
+            blocking_wait,
             warms,
             ..
         } = config;
@@ -2063,6 +2077,7 @@ impl RouteHandle {
             catchup_scans: std::sync::OnceLock::new(),
             catchup_archives: Mutex::new(BTreeMap::new()),
             warms,
+            blocking_wait,
             retired: tokio_util::sync::CancellationToken::new(),
             health: Mutex::new(HealthState::Connecting),
             target_duration,
@@ -2367,6 +2382,13 @@ impl RouteHandle {
     pub fn with_hold_cold_playlist(mut self, hold: bool) -> Self {
         self.hold_cold_playlist = hold;
         self
+    }
+
+    /// How long a request waits for a part, segment or playlist reload that
+    /// does not exist yet ([`crate::config::Config::blocking_wait`]).
+    #[must_use]
+    pub fn blocking_wait(&self) -> Duration {
+        self.blocking_wait
     }
 
     pub(crate) fn holds_cold_playlist(&self) -> bool {

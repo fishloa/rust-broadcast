@@ -47,7 +47,7 @@ use hls_runtime::server::{HlsBody, HlsOrigin, HlsRequest, InProgressSegment, Res
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::Trunk;
 
-use crate::http::{self, BLOCKING_RELOAD_TIMEOUT};
+use crate::http::{self};
 use crate::origin::limit;
 use crate::route::{ProgramServing, RouteHandle};
 
@@ -196,29 +196,34 @@ async fn dynamic_file(
     let request = HlsRequest::Resource { name: file.clone() };
     let priority = ll_hls.http_priority(&request);
     let priority_value = header::HeaderValue::from_str(&format!("u={}", priority.urgency)).ok();
-    let (mut resp, would_wait) = http::resolve_blocking_timed(
-        &trunk,
-        serving.warms(),
-        &ll_hls,
-        request.clone(),
-        crate::defaults::PARK_PROBE,
-        BlockingRequestGuard::new,
-    )
-    .await;
-    if would_wait {
-        if let Err(shed) = limit::park() {
-            return *shed;
+    let shed = Arc::new(parking_lot::Mutex::new(None));
+    let shed_signal = Arc::new(tokio::sync::Notify::new());
+    let on_enter_wait = {
+        let (shed, shed_signal) = (Arc::clone(&shed), Arc::clone(&shed_signal));
+        move || {
+            if let Err(response) = limit::park() {
+                *shed.lock() = Some(response);
+                shed_signal.notify_one();
+            }
+            BlockingRequestGuard::new()
         }
+    };
+    let resp = tokio::select! {
         resp = http::resolve_blocking(
             &trunk,
             serving.warms(),
             &ll_hls,
             request.clone(),
-            BLOCKING_RELOAD_TIMEOUT,
-            BlockingRequestGuard::new,
-        )
-        .await;
-    }
+            route.blocking_wait(),
+            on_enter_wait,
+        ) => resp,
+        () = shed_signal.notified() => {
+            if let Some(response) = shed.lock().take() {
+                return *response;
+            }
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    };
     let mut resp = match http::into_response(resp, StatusCode::NOT_FOUND, |body| {
         let seq = segment_sequence(&ll_hls, &file, container);
         let body = present_segment(&trunk, &serving.spliced, seq, body);
@@ -238,6 +243,7 @@ async fn dynamic_file(
                 Arc::clone(&trunk),
                 container,
                 &file,
+                route.blocking_wait(),
             )
             .await
             {
@@ -401,6 +407,7 @@ async fn stream_in_progress_segment(
     trunk: Arc<Trunk>,
     container: transmux::Container,
     file: &str,
+    wait: std::time::Duration,
 ) -> Option<Response> {
     let segment = serving
         .ll_hls()
@@ -420,7 +427,7 @@ async fn stream_in_progress_segment(
         return None;
     }
 
-    let first = fetch_part(&serving, &trunk, part(0)).await;
+    let first = fetch_part(&serving, &trunk, part(0), wait).await;
     let first_bytes = first?;
 
     let cursor = PartCursor {
@@ -428,6 +435,7 @@ async fn stream_in_progress_segment(
         trunk,
         segment,
         ext: ext.to_owned(),
+        wait,
         next_index: 1,
         pending_first: Some(first_bytes),
     };
@@ -438,7 +446,7 @@ async fn stream_in_progress_segment(
         let name = cursor
             .segment
             .part_name(PartIndex::new(cursor.next_index), &cursor.ext);
-        match fetch_part(&cursor.serving, &cursor.trunk, name).await {
+        match fetch_part(&cursor.serving, &cursor.trunk, name, cursor.wait).await {
             Some(bytes) => {
                 cursor.next_index += 1;
                 Some((Ok(bytes), cursor))
@@ -462,13 +470,14 @@ async fn fetch_part(
     serving: &Arc<ProgramServing>,
     trunk: &Arc<Trunk>,
     name: String,
+    wait: std::time::Duration,
 ) -> Option<bytes::Bytes> {
     let resp = http::resolve_blocking(
         trunk,
         serving.warms(),
         &serving.ll_hls(),
         HlsRequest::Resource { name },
-        BLOCKING_RELOAD_TIMEOUT,
+        wait,
         BlockingRequestGuard::new,
     )
     .await;
@@ -487,6 +496,7 @@ struct PartCursor {
     trunk: Arc<Trunk>,
     segment: InProgressSegment,
     ext: String,
+    wait: std::time::Duration,
     /// The 0-based index of the next part to fetch once `pending_first` is
     /// drained.
     next_index: u32,
@@ -812,7 +822,7 @@ mod tests {
         .await;
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
         assert!(
-            started.elapsed() < BLOCKING_RELOAD_TIMEOUT,
+            started.elapsed() < crate::defaults::BLOCKING_WAIT_TIMEOUT,
             "must 404 promptly on segment close, not wait out the timeout"
         );
     }
@@ -1103,7 +1113,7 @@ mod tests {
             "a near-future segment must be waited for, not rejected"
         );
         assert!(
-            started.elapsed() < BLOCKING_RELOAD_TIMEOUT,
+            started.elapsed() < crate::defaults::BLOCKING_WAIT_TIMEOUT,
             "must resolve once the part lands, not idle out the full timeout"
         );
         // Only one part exists so far; the response completes once segment 3
@@ -1112,6 +1122,30 @@ mod tests {
             .add_segment(crate::route::SPTS_PROGRAM_ID, seg(3))
             .expect("add_segment");
         assert_eq!(body_bytes(resp).await, vec![0x77; 4]);
+    }
+
+    /// R11-k (#4711): the wait for a part that does not exist yet ends at the
+    /// route's configured blocking wait, not a fixed 5 s.
+    #[tokio::test]
+    async fn a_parked_part_wait_ends_at_the_configured_blocking_wait() {
+        const WAIT: std::time::Duration = std::time::Duration::from_millis(200);
+        let route = Arc::new(RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(std::time::Duration::from_secs(4))
+                .with_part_target(std::time::Duration::from_millis(500))
+                .with_window_segments(4)
+                .with_blocking_wait(WAIT),
+        ));
+        route.publish_new_program(crate::route::SPTS_PROGRAM_ID);
+        route.set_init(crate::route::SPTS_PROGRAM_ID, vec![0xAA; 8]);
+        route
+            .add_segment(crate::route::SPTS_PROGRAM_ID, seg(1))
+            .expect("add_segment");
+        let part_uri = "part-1-2.0.m4s".to_string();
+        let started = std::time::Instant::now();
+        let resp = dynamic_file(State(route), HeaderMap::new(), Path(part_uri)).await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert!(started.elapsed() >= WAIT && started.elapsed() < std::time::Duration::from_secs(3));
     }
 
     #[tokio::test]

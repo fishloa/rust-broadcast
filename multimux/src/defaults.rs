@@ -34,8 +34,7 @@ pub(crate) const SPLICED_SEGMENTS_KEPT: usize = 16;
 #[cfg(feature = "whep")]
 pub(crate) const WHEP_INBOUND_SILENCE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How long an unparked resource request may wait on its first resolve to
-/// learn whether the resource is one it must park for (a part or segment not
-/// produced yet). It only has to be long enough for the engine to answer
-/// `Await` once; the real wait, under the route's blocking pool, follows.
-pub(crate) const PARK_PROBE: Duration = Duration::from_millis(1);
+/// How long a request may wait for a part, segment or playlist reload that
+/// does not exist yet (RFC 8216bis §6.2.5.2 speaks of three target durations;
+/// this is the default `blocking_wait_timeout_secs`).
+pub(crate) const BLOCKING_WAIT_TIMEOUT: Duration = Duration::from_secs(5);

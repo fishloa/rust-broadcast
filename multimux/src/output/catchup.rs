@@ -2897,10 +2897,14 @@ mod tests {
 
     /// MUST-level (requirement level 1) findings in the validator's JSON.
     fn validator_errors(dir: &std::path::Path, entry: &str) -> Vec<String> {
+        let spawn_fence = crate::testutil::PROCESS_SPAWN_FENCE
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let json = test_fixtures::process::msv::MsvRun::new(dir, entry)
             .timeout(std::time::Duration::from_secs(VALIDATOR_TIMEOUT_SECS))
             .deadline(std::time::Duration::from_secs(VALIDATOR_TIMEOUT_SECS) + VALIDATOR_MARGIN)
             .run();
+        drop(spawn_fence);
         let compact: String = json
             .to_string()
             .chars()

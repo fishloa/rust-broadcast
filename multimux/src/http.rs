@@ -33,7 +33,6 @@ use crate::route::ProgramServing;
 /// Upper bound on how long [`resolve_blocking`] parks a caller waiting for a
 /// [`ServedEgress::resolve`] to stop answering [`EgressResponse::Await`] — no
 /// call site may wait longer than this.
-pub(crate) const BLOCKING_RELOAD_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Resolves `route`'s single-program-route [`ProgramServing`] bundle
 /// ([`crate::route::SPTS_PROGRAM_ID`]) against its registry, handling the
@@ -84,14 +83,14 @@ pub(crate) fn resolution_response(
 }
 
 /// [`resolve_route_program`] for a playlist request: a request made before the route announces
-/// its program is held up to [`BLOCKING_RELOAD_TIMEOUT`] (RFC 8216bis section 6.2.5.2: a Server
+/// its program is held up to the route's blocking wait (RFC 8216bis section 6.2.5.2: a Server
 /// that cannot provide the Playlist after blocking SHOULD answer 503) when the route holds cold
 /// playlist requests, and a give-up is a `503` with `Retry-After`.
 pub(crate) async fn resolve_route_program_held(
     route: &crate::route::RouteHandle,
 ) -> core::result::Result<Arc<ProgramServing>, Box<Response>> {
     match route
-        .resolve_program_held(crate::route::SPTS_PROGRAM_ID, BLOCKING_RELOAD_TIMEOUT)
+        .resolve_program_held(crate::route::SPTS_PROGRAM_ID, route.blocking_wait())
         .await
     {
         crate::route::ProgramResolution::Found(serving) => Ok(serving),

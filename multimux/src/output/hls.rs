@@ -50,7 +50,7 @@ pub(crate) async fn media_playlist_inner(
     };
     let priority = origin.http_priority(&request);
     let playlist_timeout =
-        hls_runtime::server::playlist_reload_timeout(&origin, http::BLOCKING_RELOAD_TIMEOUT);
+        hls_runtime::server::playlist_reload_timeout(&origin, route.blocking_wait());
     let remaining = playlist_timeout.saturating_sub(started.elapsed());
     let (resp, timed_out) = http::resolve_blocking_timed(
         &trunk,
@@ -330,6 +330,7 @@ pub(crate) async fn audio_playlist(
         &audio.origin,
         audio.track_id,
         q,
+        state.route.blocking_wait(),
     )
     .await
 }
@@ -354,6 +355,7 @@ pub(crate) async fn subtitle_playlist(
         &subtitle.origin,
         subtitle.track_id,
         q,
+        state.route.blocking_wait(),
     )
     .await
 }
@@ -364,6 +366,7 @@ async fn sibling_playlist(
     origin: &Arc<hls_runtime::server::HlsOrigin>,
     track_id: broadcast_core::ids::TrackId,
     q: BlockingReloadQuery,
+    wait: std::time::Duration,
 ) -> Response {
     let request = HlsRequest::Playlist {
         track_id,
@@ -375,7 +378,7 @@ async fn sibling_playlist(
         warms,
         origin,
         request,
-        hls_runtime::server::playlist_reload_timeout(origin, http::BLOCKING_RELOAD_TIMEOUT),
+        hls_runtime::server::playlist_reload_timeout(origin, wait),
         BlockingRequestGuard::new,
     )
     .await;
@@ -418,7 +421,7 @@ pub(crate) async fn iframe_playlist(
         serving.warms(),
         &ll_hls,
         request,
-        hls_runtime::server::playlist_reload_timeout(&ll_hls, http::BLOCKING_RELOAD_TIMEOUT),
+        hls_runtime::server::playlist_reload_timeout(&ll_hls, state.route.blocking_wait()),
         BlockingRequestGuard::new,
     )
     .await;
@@ -497,11 +500,15 @@ mod tests {
                 }
             }
         }
+        let spawn_fence = crate::testutil::PROCESS_SPAWN_FENCE
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let report = test_fixtures::process::msv::run_report(
             &scratch,
             "media.m3u8",
             Duration::from_secs(60),
         );
+        drop(spawn_fence);
         let findings = test_fixtures::process::msv::findings(&report);
         for f in &findings {
             eprintln!("VALIDATOR[{tag}]: {} level={} {}", f.0, f.1, f.2);
