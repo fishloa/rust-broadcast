@@ -65,6 +65,9 @@ pub struct FragmentSampleRange {
     /// field is unsigned under `trun` version 0 (§8.8.8.2) and so can exceed
     /// `i32::MAX`.
     pub composition_offset: i64,
+    /// The `tfhd.sample_description_index` of the track fragment the sample
+    /// belongs to; `None` leaves it to the `trex` default.
+    pub description_index: Option<u32>,
 }
 
 /// An `mdat` payload range (the box's first payload byte through its last),
@@ -421,6 +424,7 @@ pub fn sample_ranges_in_run_located(
                         duration,
                         flags,
                         composition_offset,
+                        description_index: tfhd.sample_description_index,
                     });
                 }
                 cursor = cursor

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `frag_offsets::FragmentSampleRange` gains `description_index: Option<u32>` (the `tfhd.sample_description_index` of the track fragment the sample belongs to).
 - `SvcDependencyRangeBox`, `PriorityRangeBox`, `RectRegionBox`, `TierInfoBox` and `TierBitRateBox` are no longer `Copy` (they carry `trailing` bytes). (#4713)
 - `writer::FileType` has no `Default`: a progressive file's brands depend on the boxes it carries, so its caller states them. `FileType::fragmented()` (major `iso6`, compatible `iso6`) is what a fragmented file this crate writes may state and is what `FragmentedWriter` and `Writer::init_segment` write; the old default listed `iso5` and `mp41` beside `iso6`, which the `default-base-is-moof` flag every fragment sets (not for brands earlier than `iso5`, Annex E.8) and the version 1 `trun` and fragment `sgpd` boxes it may carry (`iso6`, Annex E.9) exclude. Add `cmfc` or `dash` yourself where you follow those specifications (#4704).
 - `reader::Warning::RepeatedTrackFragment`, `reader::Warning::DecodeTimeRegressed` (an informational `Damage` of kind `MediaUnitDamaged`, fourcc `tfdt`).
@@ -45,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+
+- The samples of a second `traf` for one track in a `moof` took the first `traf`'s `sample_description_index` (or the `trex` default) in place of the one their own `tfhd` states, so a rewrite whose recorded layout stated the second's refused to flush. (#4704)
 
 - The fragmented writer refused a recorded fragment layout whose `tfhd.base_data_offset` lay further before its `moof` than the rewritten `moof` lies from the start of the file (`tfhd.base_data_offset leaves the 64-bit offset range`). The base is stated as 0 then and the runs' `data_offset` carries the distance. (#4704)
 

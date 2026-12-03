@@ -4449,16 +4449,17 @@ impl Reader {
             if self.played.get(index).copied().unwrap_or(false) && stated < running {
                 regressions.push((track_id, stated, running));
             }
+            let default_description = self
+                .trex
+                .iter()
+                .find(|trex| trex.track_id == track_id)
+                .map_or(DEFAULT_DESCRIPTION_INDEX, |trex| {
+                    trex.default_sample_description_index
+                });
             let description_index = traf
                 .tfhd
                 .sample_description_index
-                .or_else(|| {
-                    self.trex
-                        .iter()
-                        .find(|trex| trex.track_id == track_id)
-                        .map(|trex| trex.default_sample_description_index)
-                })
-                .unwrap_or(DEFAULT_DESCRIPTION_INDEX);
+                .unwrap_or(default_description);
             let bases = self
                 .sample_references
                 .get(index)
@@ -4511,7 +4512,7 @@ impl Reader {
                     offset: range.start,
                     size: u32::try_from(range.end.saturating_sub(range.start))
                         .map_err(|_| Error::InvalidInput("sample size leaves the 32-bit range"))?,
-                    description_index,
+                    description_index: range.description_index.unwrap_or(default_description),
                     aux,
                     encryption_group,
                     location: data_reference_location(

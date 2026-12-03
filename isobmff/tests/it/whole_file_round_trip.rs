@@ -2104,3 +2104,86 @@ fn an_explicit_base_before_the_start_of_the_rewrite_is_stated_from_the_start_of_
         "the rewrite describes different samples"
     );
 }
+
+#[test]
+fn zz_scratch_dump_all() {
+    let Ok(dir) = std::env::var("DUMP_DIR") else {
+        return;
+    };
+    for (name, path) in sweep_files() {
+        if !NOT_IDENTICAL.iter().any(|(listed, _)| *listed == name) {
+            continue;
+        }
+        let bytes = std::fs::read(&path).expect("read");
+        let result = std::panic::catch_unwind(|| {
+            let run = drive(&bytes);
+            let init_only = run.fragments.is_empty() && run.samples.is_empty();
+            if init_only {
+                (rebuild_init_segment(&bytes, &run), source_init_segment(&bytes).to_vec())
+            } else {
+                (rebuild(&bytes, &run), bytes.clone())
+            }
+        });
+        let flat = name.replace(['/', ':'], "_");
+        if let Ok((written, source)) = result {
+            std::fs::write(format!("{dir}/{flat}.src"), source).expect("w");
+            std::fs::write(format!("{dir}/{flat}.rw"), written).expect("w");
+        }
+    }
+}
+
+#[test]
+fn zz_scratch_one() {
+    let Ok(path) = std::env::var("DUMP_FILE") else {
+        return;
+    };
+    let bytes = std::fs::read(&path).expect("read");
+    let run = drive(&bytes);
+    for f in &run.fragments {
+        eprintln!(
+            "SRCFRAG seq {} {:?}",
+            f.sequence_number,
+            f.samples
+                .iter()
+                .map(|s| (s.track.value(), s.index, s.decode_time, s.duration, s.size, s.description_index))
+                .collect::<Vec<_>>()
+        );
+        for t in &f.layout.tracks {
+            eprintln!("  LAYOUT track {} tfhd {:?}", t.track_id.value(), t.tfhd);
+        }
+    }
+    let out = std::env::var("DUMP_OUT").expect("out");
+    std::fs::write(format!("{out}.src"), &bytes).expect("w");
+    let written = rebuild(&bytes, &run);
+    std::fs::write(format!("{out}.rw"), &written).expect("w");
+}
+
+/// `isobmff_whole_file` input: two `traf` for one track in one `moof`, the
+/// second stating its own `sample_description_index`. Every sample was given the
+/// first `traf`'s description, so the rewrite's recorded layout disagreed with
+/// the samples it was handed.
+#[test]
+fn the_samples_of_a_second_traf_carry_its_own_description_index() {
+    let name = "regress-4704-description-index-of-a-second-traf";
+    let source = fuzz_regression(name);
+    let run = drive(&source);
+    let fragment = run.fragments.first().expect("a fragment");
+    assert!(
+        fragment.layout.tracks.len() > 1,
+        "the fragment has two track fragments"
+    );
+    let described: Vec<u32> = fragment
+        .layout
+        .tracks
+        .iter()
+        .filter_map(|track| track.tfhd.sample_description_index)
+        .collect();
+    assert!(
+        fragment
+            .samples
+            .iter()
+            .any(|sample| described.contains(&sample.description_index)),
+        "a sample carries the description its traf states"
+    );
+    assert_rewrite_keeps_every_sample(name);
+}
