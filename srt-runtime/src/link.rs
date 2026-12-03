@@ -2280,6 +2280,104 @@ mod caller_link_tests {
         );
     }
 
+    const SLOW_START_US: u64 = 300_000;
+    const SLOW_CONCLUDED_US: u64 = 800_000;
+
+    /// A caller whose handshake took 800 ms, against a listener that began it 300 ms in. Returns
+    /// the connected caller and the peer's initial sequence number.
+    fn slow_connected_caller(params: &CallerParams) -> (CallerLink, u32) {
+        let mut caller = CallerLink::new(params, alloc::vec![7; KEY_LEN], 0);
+        caller.connect(Instant::ZERO);
+        let induction = caller.take_sent().into_iter().next().expect("induction");
+        let mut listener =
+            ListenerHandshake::new(0x1234_5678, 0xC0FF_EE00, HandshakeConfig::default());
+        listener.set_elapsed(Duration::ZERO);
+        let response = handshake_send(&listener.feed_bytes(&induction).expect("induction response"));
+        let _ = caller.on_datagram(&response, at(SLOW_START_US + 100_000));
+        let conclusion = caller.take_sent().into_iter().next().expect("conclusion");
+        listener.set_elapsed(Duration::from_micros(SLOW_CONCLUDED_US - SLOW_START_US));
+        let outputs = listener.feed_bytes(&conclusion).expect("conclusion response");
+        let response = handshake_send(&outputs);
+        let Ok(SrtPacket::Control(ControlPacket::Handshake(hp))) = SrtPacket::parse(&response)
+        else {
+            panic!("the listener answers with a handshake");
+        };
+        let isn = hp.initial_seq_number;
+        let _ = caller.on_datagram(&response, at(SLOW_CONCLUDED_US));
+        assert!(caller.link().is_some(), "connected");
+        (caller, isn)
+    }
+
+    /// The handshake's timestamps and the link's counted from `started_us`: a payload sent 100 ms
+    /// after a handshake that took 800 ms carries 900 ms, not 100 ms, which the peer would take
+    /// to mean it was sent 800 ms earlier and release early.
+    #[test]
+    fn payloads_are_stamped_from_the_handshakes_start() {
+        let (mut caller, _) = slow_connected_caller(&params());
+        let sent_at = at(SLOW_CONCLUDED_US + 100_000);
+        let link = caller.link_mut().expect("connected");
+        link.send(b"payload", sent_at);
+        let mut out = Vec::new();
+        link.flush(sent_at, &mut out);
+        let stamp = out
+            .iter()
+            .find_map(|d| match SrtPacket::parse(d) {
+                Ok(SrtPacket::Data(dp)) => Some(u64::from(dp.timestamp.value())),
+                _ => None,
+            })
+            .expect("a data packet");
+        assert_eq!(stamp, SLOW_CONCLUDED_US + 100_000);
+    }
+
+    /// The peer's timestamps map onto the link's clock through the signed time base: a payload
+    /// stamped when the peer sent it is released one latency after it arrived (zero flight).
+    #[test]
+    fn a_peers_payload_is_released_one_latency_after_it_was_sent() {
+        let (mut caller, isn) = slow_connected_caller(&params());
+        let sent_at_us = SLOW_CONCLUDED_US + 100_000;
+        let peer_elapsed_us = sent_at_us - SLOW_START_US;
+        let dp = crate::packet::DataPacket {
+            seq_number: isn,
+            position: crate::packet::PacketPosition::Solo,
+            in_order: true,
+            key_flag: EncryptionKeyField::NotEncrypted,
+            retransmitted: false,
+            message_number: 1,
+            timestamp: SrtTimestamp::from_wire(u32::try_from(peer_elapsed_us).expect("fits")),
+            dest_socket_id: SocketId::from_wire(2),
+            data: b"payload",
+        };
+        let mut wire = alloc::vec![0u8; dp.serialized_len()];
+        dp.serialize_into(&mut wire).expect("serialize");
+        let release_us = sent_at_us + LATENCY_MS * 1_000;
+        let _ = caller.on_datagram(&wire, at(sent_at_us));
+        let early = caller.poll(at(release_us - 1_000));
+        assert_eq!(early.payloads().count(), 0, "not before the latency has passed");
+        let due = caller.poll(at(release_us));
+        assert_eq!(due.payloads().collect::<Vec<_>>(), [b"payload".as_slice()]);
+    }
+
+    /// The silence clock starts when the connection is made, not at the handshake's start: a
+    /// silent peer ends it one `read_idle` after the conclusion.
+    #[test]
+    fn the_idle_clock_starts_at_the_conclusion() {
+        let (mut caller, _) = slow_connected_caller(&params());
+        let idle_us = micros(TEST_TIMERS.read_idle);
+        let before = caller.poll(at(SLOW_CONCLUDED_US + idle_us - 1_000));
+        assert!(
+            !before
+                .items()
+                .iter()
+                .any(|item| matches!(item, DeliveredItem::Ended(LinkEnd::PeerIdle))),
+            "alive just inside the bound"
+        );
+        let after = caller.poll(at(SLOW_CONCLUDED_US + idle_us));
+        assert!(after
+            .items()
+            .iter()
+            .any(|item| matches!(item, DeliveredItem::Ended(LinkEnd::PeerIdle))));
+    }
+
     /// A caller whose budget runs out before any resolution ends the attempt
     /// once, and names why.
     #[test]
