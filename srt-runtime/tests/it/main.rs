@@ -30,6 +30,7 @@ mod numbers;
 mod pacing_throughput;
 mod packet_edges;
 mod rendezvous_round_trip;
+mod retransmit_timestamp;
 mod rfc_vectors;
 mod send_sync;
 mod tokio_crypto_interop;
