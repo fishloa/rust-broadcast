@@ -4669,9 +4669,6 @@ impl Reader {
             let ready = self.ready.take()?;
             self.last_fragment = Some((ready.info.moof.offset(), ready.samples));
             self.ready = self.ready_queue.pop_front();
-            if self.ready.is_none() {
-                return None;
-            }
         }
     }
 
