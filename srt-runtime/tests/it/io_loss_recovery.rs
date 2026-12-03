@@ -39,7 +39,7 @@ const NUM_PAYLOADS: usize = 40;
 const DROP_MODULUS: usize = 7;
 const DROP_REMAINDER: usize = 3;
 const DROP_WINDOW: usize = NUM_PAYLOADS - 10;
-const TEST_TIMEOUT: Duration = Duration::from_secs(60);
+const TEST_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// A minimal loss-injecting UDP relay: forwards datagrams in both directions
 /// between a "client-facing" socket (the address the Caller connects to) and

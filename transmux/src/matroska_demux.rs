@@ -408,6 +408,9 @@ struct TrackState {
     /// The id the track's first damage report named, kept for its
     /// announcement.
     reserved_id: Option<TrackId>,
+    /// The first reason a Block could not configure the track, kept so a
+    /// track none of whose Blocks configure it still ends with that error.
+    config_error: Option<Error>,
     nominal: Option<u64>,
     blocks: VecDeque<HeldBlock>,
     held_bytes: usize,
@@ -826,6 +829,7 @@ impl MatroskaDemux {
                 unconfigured_first_reported: false,
                 unconfigured_latest: None,
                 reserved_id: None,
+                config_error: None,
                 nominal: (default_duration_ir > 0).then_some(default_duration_ir),
                 blocks: VecDeque::new(),
                 held_bytes: 0,
@@ -1006,6 +1010,14 @@ impl MatroskaDemux {
             return Ok(());
         }
         if !self.tracks[index].announced
+            && is_vp8(&self.tracks[index].info)
+            && self.tracks[index].config_error.is_some()
+            && !block.keyframe
+        {
+            self.drop_unconfigured_block(index, ordinal);
+            return Ok(());
+        }
+        if !self.tracks[index].announced
             && !data.is_empty()
             && self.tracks[index].requires_frame_config
             && (block.keyframe || self.tracks[index].info.track_type_value() == TRACK_TYPE_AUDIO)
@@ -1016,6 +1028,11 @@ impl MatroskaDemux {
                 Ok(None) => (data_config(&self.tracks[index].info), None),
                 Err(_) if is_ac3_family(&self.tracks[index].info) => {
                     self.drop_unconfigured_block(index, ordinal);
+                    return Ok(());
+                }
+                Err(error) if is_vp8(&self.tracks[index].info) => {
+                    self.drop_unconfigured_block(index, ordinal);
+                    self.tracks[index].config_error.get_or_insert(error);
                     return Ok(());
                 }
                 Err(error) => {
@@ -1107,6 +1124,15 @@ impl MatroskaDemux {
                 continue;
             }
             if !self.tracks[index].has_frames() {
+                if !self.tracks[index].announced
+                    && let Some(error) = self.tracks[index].config_error.take()
+                {
+                    if self.tracks.len() == 1 {
+                        return Err(error);
+                    }
+                    self.abandon(index, AbandonReason::UnsupportedCodec);
+                    continue;
+                }
                 self.tracks[index].abandoned = true;
                 continue;
             }
@@ -1502,6 +1528,13 @@ fn codec_needs_first_frame(info: &TrackInfo) -> bool {
         TRACK_TYPE_AUDIO => matches!(info.codec_id(), CODEC_A_AC3 | CODEC_A_EAC3),
         _ => false,
     }
+}
+
+/// Whether the track is `V_VP8`, whose key-frame header carries its
+/// dimensions, so a key frame that cannot be read leaves a later one to
+/// configure the track.
+fn is_vp8(info: &TrackInfo) -> bool {
+    info.track_type_value() == TRACK_TYPE_VIDEO && info.codec_id() == CODEC_V_VP8
 }
 
 /// Whether the track is `A_AC3` or `A_EAC3`, whose Blocks are each one

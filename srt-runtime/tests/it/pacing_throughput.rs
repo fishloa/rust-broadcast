@@ -42,7 +42,7 @@ use core::time::Duration;
 
 use srt_runtime::io::{SrtListener, SrtSocket, SrtSocketConfig};
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(60);
+const TEST_TIMEOUT: Duration = Duration::from_secs(600);
 const PAYLOAD_LEN: usize = 1316;
 const NOMINAL_DURATION: Duration = Duration::from_secs(2);
 const TARGET_BITS_PER_SEC: u64 = 50_000_000; // 50 Mbit/s

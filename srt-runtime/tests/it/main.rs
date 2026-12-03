@@ -87,11 +87,14 @@ mod io_support {
     use srt_runtime::io::{IoConfig, ListenerLimits, SrtSocketConfig};
     use srt_runtime::link::LinkCadence;
 
+    /// Every bound is far above what a healthy exchange needs, so a host
+    /// stalled by other work cannot turn a slow handshake or a slow read into
+    /// a failure; a test whose subject is a timeout sets its own.
     pub const SRT_TIMEOUTS: Timeouts = Timeouts::new(
-        Duration::from_secs(10),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
-        Duration::from_secs(5),
+        Duration::from_secs(120),
+        Duration::from_secs(120),
+        Duration::from_secs(120),
+        Duration::from_secs(120),
     );
 
     pub const CADENCE: LinkCadence = LinkCadence {

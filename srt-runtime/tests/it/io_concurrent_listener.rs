@@ -28,7 +28,7 @@ use core::time::Duration;
 use srt_runtime::io::{SrtListener, SrtSocket};
 use tokio::net::UdpSocket as TokioUdpSocket;
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(30);
+const TEST_TIMEOUT: Duration = Duration::from_secs(600);
 const NUM_PAYLOADS: usize = 30;
 
 /// A recognizable, position- and stream-dependent payload — not all-zero, so
@@ -134,7 +134,7 @@ async fn two_concurrent_callers_do_not_cross_talk() {
 
         let mut received_a = Vec::with_capacity(NUM_PAYLOADS);
         while received_a.len() < NUM_PAYLOADS {
-            match tokio::time::timeout(Duration::from_secs(10), recv_a.recv())
+            match tokio::time::timeout(Duration::from_secs(120), recv_a.recv())
                 .await
                 .expect("recv_a timed out")
                 .expect("recv_a")
@@ -145,7 +145,7 @@ async fn two_concurrent_callers_do_not_cross_talk() {
         }
         let mut received_b = Vec::with_capacity(NUM_PAYLOADS);
         while received_b.len() < NUM_PAYLOADS {
-            match tokio::time::timeout(Duration::from_secs(10), recv_b.recv())
+            match tokio::time::timeout(Duration::from_secs(120), recv_b.recv())
                 .await
                 .expect("recv_b timed out")
                 .expect("recv_b")

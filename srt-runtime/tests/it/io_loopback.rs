@@ -19,7 +19,7 @@ use srt_runtime::io::{SrtListener, SrtSocket, SrtSocketConfig};
 const CALLER_ISN: u32 = 500;
 const LISTENER_ISN: u32 = 1000;
 const NUM_PAYLOADS: usize = 20;
-const TEST_TIMEOUT: Duration = Duration::from_secs(60);
+const TEST_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Loopback test: listener binds, caller connects, they exchange N payloads,
 /// receiver gets them all in order, byte-identical.

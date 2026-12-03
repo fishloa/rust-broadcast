@@ -14,7 +14,7 @@ const MAX_PAYLOAD: usize = 24;
 const START_DTS: [i64; 6] = [0, 0, 1_000, 90_000, -90_000, 1 << 40];
 const HUGE_STEP: i64 = 1 << 36;
 const GOP_RESERVE: usize = 32;
-const FILLER_KIND: u8 = 5;
+const FILLER_KIND: u8 = 6;
 
 pub struct Cursor<'a>(&'a [u8]);
 
@@ -91,6 +91,7 @@ pub enum Op {
     Flush,
     Announce(usize),
     Remove(usize),
+    StartAt { track: usize, base: u64 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -246,6 +247,12 @@ impl Script {
                 2 => ops.push(Op::Discontinuity(Some(track))),
                 3 => ops.push(Op::Announce(track)),
                 4 => ops.push(Op::Remove(track)),
+                5 => ops.push(Op::StartAt {
+                    track,
+                    base: u64::try_from(ops.len())
+                        .ok()?
+                        .saturating_mul(clocks[track].frame.unsigned_abs()),
+                }),
                 _ => {
                     let (Some(step), Some(shape), Some(dur), Some(size)) = (
                         if synthetic {

@@ -1632,3 +1632,61 @@ fn default_duration_times_a_laced_block() {
         .collect();
     assert_eq!(durations, vec![23, 23, 23]);
 }
+
+const VP8_GOOD_KEYFRAME: [u8; 11] = [
+    0x00, 0x00, 0x00, 0x9D, 0x01, 0x2A, 0x40, 0x01, 0xF0, 0x00, 0x00,
+];
+const VP8_SHORT_KEYFRAME: [u8; 9] = [0x00, 0x00, 0x00, 0x9D, 0x01, 0x2A, 0x40, 0x01, 0xF0];
+const VP8_INTERFRAME: [u8; 4] = [0x01, 0x00, 0x00, 0x00];
+
+fn vp8_file(blocks: &[(u8, &[u8])]) -> Vec<u8> {
+    let simple: Vec<Vec<u8>> = blocks
+        .iter()
+        .enumerate()
+        .map(|(i, (flags, data))| synth_mkv::simple_block(1, i as i16 * 40, *flags, data))
+        .collect();
+    synth_mkv::file(
+        &synth_mkv::vp8_video_track(),
+        &synth_mkv::cluster(0, &simple),
+    )
+}
+
+#[test]
+fn a_vp8_track_is_configured_from_the_first_key_frame_that_parses() {
+    let bytes = vp8_file(&[
+        (synth_mkv::KEYFRAME, &VP8_SHORT_KEYFRAME),
+        (0, &VP8_INTERFRAME),
+        (synth_mkv::KEYFRAME, &VP8_GOOD_KEYFRAME),
+        (0, &VP8_INTERFRAME),
+    ]);
+    let media = demux_webm(&bytes).expect("one unreadable key frame must not refuse the track");
+    let CodecConfig::Vp8 { width, height, .. } = &media.tracks[0].spec.config else {
+        panic!("track is not VP8: {:?}", media.tracks[0].spec.config);
+    };
+    assert_eq!((*width, *height), (320, 240));
+    assert_eq!(
+        media.tracks[0].samples.len(),
+        2,
+        "the key frame that configures and the frame after it play; the skipped ones do not"
+    );
+    let dropped: Vec<u64> = media
+        .damages
+        .iter()
+        .filter(|d| d.kind() == broadcast_core::damage::DamageKind::MediaUnitDropped)
+        .map(|d| d.location().ordinal().unwrap_or(1))
+        .collect();
+    assert_eq!(
+        dropped,
+        [0, 1],
+        "the unreadable key frame is reported at once by its ordinal, the frame after it when the track announces"
+    );
+}
+
+#[test]
+fn a_vp8_track_none_of_whose_key_frames_parse_is_still_refused() {
+    let bytes = vp8_file(&[
+        (synth_mkv::KEYFRAME, &VP8_SHORT_KEYFRAME),
+        (synth_mkv::KEYFRAME, &VP8_SHORT_KEYFRAME),
+    ]);
+    assert!(demux_webm(&bytes).is_err());
+}

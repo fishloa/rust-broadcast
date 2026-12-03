@@ -361,13 +361,14 @@ impl LlSegmenter {
         Ok(())
     }
 
-    /// Finalize the trailing segment at end-of-stream. A no-op if nothing is
+    /// Finalize the trailing segment at end-of-stream, also when every one of
+    /// its samples already left in chunks. A no-op if nothing is open or
     /// buffered. Any remaining chunks are appended to the ready queue.
     ///
     /// # Errors
     /// Propagates a chunk-build failure.
     pub fn flush(&mut self) -> Result<()> {
-        if self.tracks.iter().any(|t| !t.pending.is_empty()) {
+        if self.segment_open || self.tracks.iter().any(|t| !t.pending.is_empty()) {
             self.finish_segment()?;
         }
         Ok(())
@@ -451,10 +452,7 @@ impl LlSegmenter {
             u64::MAX
         } else {
             let t = &self.tracks[anchor];
-            let mut clock =
-                MediaClock::resumed_at(Some(i64::try_from(t.base_decode).unwrap_or(i64::MAX)));
-            // Seed with the anchor's own first pending sample's real dts so the
-            // delta fallback measures from the right baseline.
+            let mut clock = MediaClock::resumed_at(t.flush_clock.last_dts());
             let mut span: u64 = 0;
             for s in &t.pending[..anchor_take] {
                 span += clock.tick(s);
@@ -546,7 +544,7 @@ fn take_span(t: &TrackState, target_ticks: u64) -> usize {
     if t.pending.is_empty() {
         return 0;
     }
-    let mut clock = MediaClock::resumed_at(Some(i64::try_from(t.base_decode).unwrap_or(i64::MAX)));
+    let mut clock = MediaClock::resumed_at(t.flush_clock.last_dts());
     let mut span: u64 = 0;
     let mut end = 0usize;
     for s in &*t.pending {
