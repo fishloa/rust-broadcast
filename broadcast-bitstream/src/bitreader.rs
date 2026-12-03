@@ -91,6 +91,12 @@ impl BitReader {
         })
     }
 
+    /// Bits consumed so far.
+    #[must_use]
+    pub fn bit_position(&self) -> usize {
+        self.bit_pos
+    }
+
     fn has_bits(&self, n: usize) -> bool {
         self.bit_pos + n <= self.data.len() * u8::BITS as usize
     }

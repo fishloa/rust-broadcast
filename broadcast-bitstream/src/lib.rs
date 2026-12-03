@@ -149,8 +149,8 @@ pub use nal::{avc_pps_ids, avc_slice_pps_id, avc_sps_id};
 pub use nal::{hevc_pps_ids, hevc_slice_pps_id, hevc_sps_id};
 #[cfg(feature = "h264")]
 pub use slice_header::{
-    AvcFieldInfo, AvcParamSets, AvcPicture, AvcSliceHeader, AvcSlicePps, decode_avc_slice_pps,
-    parse_avc_slice_header,
+    AvcFieldInfo, AvcParamSets, AvcPicture, AvcSliceHeader, AvcSliceHeaderLen, AvcSlicePps,
+    avc_slice_header_len, decode_avc_slice_pps, parse_avc_slice_header,
 };
 #[cfg(any(feature = "h264", feature = "hevc"))]
 pub use sps::SpsDisplayFacts;

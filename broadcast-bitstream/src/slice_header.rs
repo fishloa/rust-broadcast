@@ -41,6 +41,44 @@ const DELTA_PIC_ORDER_CNT_LEN: usize = 2;
 /// Largest `slice_type` (Table 7-6).
 const SLICE_TYPE_MAX: u64 = 9;
 
+/// `slice_type % 5` classes (Table 7-6).
+const SLICE_TYPE_CLASSES: u64 = 5;
+const SLICE_P: u8 = 0;
+const SLICE_B: u8 = 1;
+const SLICE_I: u8 = 2;
+const SLICE_SP: u8 = 3;
+const SLICE_SI: u8 = 4;
+/// Largest `num_ref_idx_lX_active_minus1` of a frame and of a field (§7.4.3).
+const NUM_REF_IDX_MINUS1_MAX_FRAME: u64 = 15;
+const NUM_REF_IDX_MINUS1_MAX_FIELD: u64 = 31;
+/// `weighted_bipred_idc` value selecting explicit weights (§7.4.2.2).
+const WEIGHTED_BIPRED_EXPLICIT: u8 = 1;
+/// `disable_deblocking_filter_idc` value that omits the offsets (§7.4.3).
+const DEBLOCKING_FILTER_DISABLED: u64 = 1;
+/// `slice_group_map_type` values 3..=5 carry `slice_group_change_cycle`.
+const SLICE_GROUP_MAP_TYPE_CHANGING: u8 = 3;
+const SLICE_GROUP_MAP_TYPE_CHANGING_LAST: u8 = 5;
+/// Chroma components with explicit weights (`Cb`, `Cr`).
+const CHROMA_COMPONENTS: usize = 2;
+/// `modification_of_pic_nums_idc` values (Table 7-7).
+const MODIFICATION_SHORT_TERM_SUB: u64 = 0;
+const MODIFICATION_SHORT_TERM_ADD: u64 = 1;
+const MODIFICATION_LONG_TERM: u64 = 2;
+const MODIFICATION_END: u64 = 3;
+/// `memory_management_control_operation` values (Table 7-9).
+const MMCO_END: u64 = 0;
+const MMCO_UNMARK_SHORT_TERM: u64 = 1;
+const MMCO_UNMARK_LONG_TERM: u64 = 2;
+const MMCO_SHORT_TO_LONG: u64 = 3;
+const MMCO_MAX_LONG_TERM_IDX: u64 = 4;
+const MMCO_CLEAR_ALL: u64 = 5;
+const MMCO_CURRENT_TO_LONG: u64 = 6;
+/// `nal_unit_type` values with their own slice header syntax.
+const AVC_NAL_PARTITION_A: u8 = 2;
+const AVC_NAL_PARTITION_C: u8 = 4;
+const AVC_NAL_SLICE_EXT: u8 = 20;
+const AVC_NAL_SLICE_EXT_3D: u8 = 21;
+
 /// The PPS fields a slice-header parser needs (§7.3.2.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -50,27 +88,17 @@ pub struct AvcSlicePps {
     entropy_coding_mode: bool,
     bottom_field_pic_order_in_frame_present: bool,
     redundant_pic_cnt_present: bool,
+    num_slice_groups_minus1: u8,
+    slice_group_map_type: u8,
+    slice_group_change_rate: u64,
+    num_ref_idx_l0_default_active_minus1: u8,
+    num_ref_idx_l1_default_active_minus1: u8,
+    weighted_pred: bool,
+    weighted_bipred_idc: u8,
+    deblocking_filter_control_present: bool,
 }
 
 impl AvcSlicePps {
-    /// The fields a slice-header parser needs from a PPS.
-    #[must_use]
-    pub fn new(
-        pps_id: u8,
-        sps_id: u8,
-        entropy_coding_mode: bool,
-        bottom_field_pic_order_in_frame_present: bool,
-        redundant_pic_cnt_present: bool,
-    ) -> Self {
-        Self {
-            pps_id,
-            sps_id,
-            entropy_coding_mode,
-            bottom_field_pic_order_in_frame_present,
-            redundant_pic_cnt_present,
-        }
-    }
-
     /// `pic_parameter_set_id`.
     #[must_use]
     pub fn pps_id(&self) -> u8 {
@@ -100,6 +128,58 @@ impl AvcSlicePps {
     pub fn redundant_pic_cnt_present(&self) -> bool {
         self.redundant_pic_cnt_present
     }
+
+    /// `num_slice_groups_minus1`.
+    #[must_use]
+    pub fn num_slice_groups_minus1(&self) -> u8 {
+        self.num_slice_groups_minus1
+    }
+
+    /// `slice_group_map_type` (0 when there is one slice group).
+    #[must_use]
+    pub fn slice_group_map_type(&self) -> u8 {
+        self.slice_group_map_type
+    }
+
+    /// `SliceGroupChangeRate` (`slice_group_change_rate_minus1 + 1`; 1 when the map type does not carry it).
+    #[must_use]
+    pub fn slice_group_change_rate(&self) -> u64 {
+        self.slice_group_change_rate
+    }
+
+    /// `num_ref_idx_l0_default_active_minus1`, saturated at 255.
+    #[must_use]
+    pub fn num_ref_idx_l0_default_active_minus1(&self) -> u8 {
+        self.num_ref_idx_l0_default_active_minus1
+    }
+
+    /// `num_ref_idx_l1_default_active_minus1`, saturated at 255.
+    #[must_use]
+    pub fn num_ref_idx_l1_default_active_minus1(&self) -> u8 {
+        self.num_ref_idx_l1_default_active_minus1
+    }
+
+    /// `weighted_pred_flag`.
+    #[must_use]
+    pub fn weighted_pred(&self) -> bool {
+        self.weighted_pred
+    }
+
+    /// `weighted_bipred_idc`.
+    #[must_use]
+    pub fn weighted_bipred_idc(&self) -> u8 {
+        self.weighted_bipred_idc
+    }
+
+    /// `deblocking_filter_control_present_flag`.
+    #[must_use]
+    pub fn deblocking_filter_control_present(&self) -> bool {
+        self.deblocking_filter_control_present
+    }
+}
+
+fn saturate_u8(v: u64) -> u8 {
+    u8::try_from(v).unwrap_or(u8::MAX)
 }
 
 /// Decode the slice-header-relevant prefix of a PPS NAL unit (1-byte NAL
@@ -128,8 +208,11 @@ pub fn decode_avc_slice_pps(pps_nal: &[u8]) -> Result<AvcSlicePps> {
             "out of range 0..=7 (H.264 §7.4.2.2)",
         )));
     }
+    let mut slice_group_map_type = 0u64;
+    let mut slice_group_change_rate = 1u64;
     if num_slice_groups_minus1 > 0 {
         let map_type = r.read_ue("slice_group_map_type")?;
+        slice_group_map_type = map_type;
         match map_type {
             0 => {
                 for _ in 0..=num_slice_groups_minus1 {
@@ -144,7 +227,9 @@ pub fn decode_avc_slice_pps(pps_nal: &[u8]) -> Result<AvcSlicePps> {
             }
             3..=5 => {
                 r.read_flag("slice_group_change_direction_flag")?;
-                r.read_ue("slice_group_change_rate_minus1")?;
+                slice_group_change_rate = r
+                    .read_ue("slice_group_change_rate_minus1")?
+                    .saturating_add(1);
             }
             6 => {
                 let n = r.read_ue("pic_size_in_map_units_minus1")?;
@@ -159,23 +244,34 @@ pub fn decode_avc_slice_pps(pps_nal: &[u8]) -> Result<AvcSlicePps> {
             _ => {}
         }
     }
-    r.read_ue("num_ref_idx_l0_default_active_minus1")?;
-    r.read_ue("num_ref_idx_l1_default_active_minus1")?;
-    r.read_flag("weighted_pred_flag")?;
-    r.read_bits(WEIGHTED_BIPRED_IDC_BITS, "weighted_bipred_idc")?;
+    let num_ref_idx_l0_default_active_minus1 =
+        saturate_u8(r.read_ue("num_ref_idx_l0_default_active_minus1")?);
+    let num_ref_idx_l1_default_active_minus1 =
+        saturate_u8(r.read_ue("num_ref_idx_l1_default_active_minus1")?);
+    let weighted_pred = r.read_flag("weighted_pred_flag")?;
+    let weighted_bipred_idc = r.read_bits(WEIGHTED_BIPRED_IDC_BITS, "weighted_bipred_idc")? as u8;
     r.read_se("pic_init_qp_minus26")?;
     r.read_se("pic_init_qs_minus26")?;
     r.read_se("chroma_qp_index_offset")?;
-    r.read_flag("deblocking_filter_control_present_flag")?;
+    let deblocking_filter_control_present =
+        r.read_flag("deblocking_filter_control_present_flag")?;
     r.read_flag("constrained_intra_pred_flag")?;
     let redundant_pic_cnt_present = r.read_flag("redundant_pic_cnt_present_flag")?;
-    Ok(AvcSlicePps::new(
-        pps_id as u8,
-        sps_id as u8,
+    Ok(AvcSlicePps {
+        pps_id: pps_id as u8,
+        sps_id: sps_id as u8,
         entropy_coding_mode,
         bottom_field_pic_order_in_frame_present,
         redundant_pic_cnt_present,
-    ))
+        num_slice_groups_minus1: num_slice_groups_minus1 as u8,
+        slice_group_map_type: saturate_u8(slice_group_map_type),
+        slice_group_change_rate,
+        num_ref_idx_l0_default_active_minus1,
+        num_ref_idx_l1_default_active_minus1,
+        weighted_pred,
+        weighted_bipred_idc,
+        deblocking_filter_control_present,
+    })
 }
 
 /// The slice-header prefix of one coded slice NAL (§7.3.3 through
@@ -302,6 +398,63 @@ pub fn parse_avc_slice_header(
     sps: &AvcSliceSps,
     pps: &AvcSlicePps,
 ) -> Result<AvcSliceHeader> {
+    walk_slice_header(nal, sps, pps, SLICE_PREFIX_BYTES, false).map(|(header, _)| header)
+}
+
+/// Where the slice header of one slice NAL ends (§7.3.3 through the last
+/// syntax element before `slice_data()`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AvcSliceHeaderLen {
+    rbsp_bits: usize,
+    nal_bytes: usize,
+}
+
+impl AvcSliceHeaderLen {
+    /// Bits of the slice header in the unescaped RBSP, after the NAL header
+    /// byte.
+    #[must_use]
+    pub fn rbsp_bits(&self) -> usize {
+        self.rbsp_bits
+    }
+
+    /// Bytes of the NAL unit, as they stand in the stream (the NAL header
+    /// byte first, emulation-prevention bytes inside the run counted), that
+    /// hold the slice header: the last of them is the byte holding the last
+    /// header bit, so under CAVLC it can also hold the first bits of
+    /// `slice_data()`, and under CABAC it ends where `slice_data()` begins
+    /// after its `cabac_alignment_one_bit` run.
+    #[must_use]
+    pub fn nal_bytes(&self) -> usize {
+        self.nal_bytes
+    }
+}
+
+/// The length of the slice header of one slice NAL (`nal_unit_type` 1 or 5;
+/// 1-byte NAL header included) against its SPS and PPS: every syntax element
+/// of §7.3.3 is read, `ref_pic_list_modification()`, `pred_weight_table()` and
+/// `dec_ref_pic_marking()` included. `max_header_bytes` bounds the NAL bytes
+/// read after the header byte; a header that does not end inside it is
+/// [`Error::BufferTooShort`]. Slice NAL units of the extensions (`nal_unit_type`
+/// 20, 21) and of data partitions (2..=4) are [`Error::Unsupported`].
+/// Transcription: `private/specs-verified/mpeg/transmux/codec/h264-slice-header-full.md`.
+pub fn avc_slice_header_len(
+    nal: &[u8],
+    sps: &AvcSliceSps,
+    pps: &AvcSlicePps,
+    max_header_bytes: usize,
+) -> Result<AvcSliceHeaderLen> {
+    walk_slice_header(nal, sps, pps, max_header_bytes, true)
+        .and_then(|(_, len)| len.ok_or(Error::InvalidInput("slice header length not computed")))
+}
+
+fn walk_slice_header(
+    nal: &[u8],
+    sps: &AvcSliceSps,
+    pps: &AvcSlicePps,
+    window: usize,
+    full: bool,
+) -> Result<(AvcSliceHeader, Option<AvcSliceHeaderLen>)> {
     let header = *nal
         .first()
         .ok_or(Error::BufferTooShort(BufferTooShort::new(
@@ -310,6 +463,14 @@ pub fn parse_avc_slice_header(
             "H.264 slice NAL header",
         )))?;
     let nal_type = header & NAL_TYPE_MASK;
+    if full && matches!(nal_type, AVC_NAL_SLICE_EXT | AVC_NAL_SLICE_EXT_3D) {
+        return Err(Error::Unsupported(
+            "H.264 slice extension NAL unit (Annex F/G/J slice header)",
+        ));
+    }
+    if full && (AVC_NAL_PARTITION_A..=AVC_NAL_PARTITION_C).contains(&nal_type) {
+        return Err(Error::Unsupported("H.264 slice data partition"));
+    }
     if nal_type != AVC_NAL_SLICE && nal_type != AVC_NAL_IDR {
         return Err(Error::InvalidValue(InvalidValue::new(
             "nal_unit_type",
@@ -319,7 +480,7 @@ pub fn parse_avc_slice_header(
     }
     let idr = nal_type == AVC_NAL_IDR;
     let nal_ref_idc = (header & NAL_REF_IDC_MASK) >> NAL_REF_IDC_SHIFT;
-    let end = nal.len().min(1 + SLICE_PREFIX_BYTES);
+    let end = nal.len().min(1usize.saturating_add(window));
     let mut r = BitReader::with_unescape(&nal[1..end], "H.264 slice header")?;
     let first_mb_in_slice = to_u32(r.read_ue("first_mb_in_slice")?, "first_mb_in_slice")?;
     let slice_type = r.read_ue("slice_type")?;
@@ -387,7 +548,7 @@ pub fn parse_avc_slice_header(
     } else {
         0
     };
-    Ok(AvcSliceHeader {
+    let parsed = AvcSliceHeader {
         nal_ref_idc,
         idr,
         first_mb_in_slice,
@@ -402,7 +563,220 @@ pub fn parse_avc_slice_header(
         delta_pic_order_cnt_bottom,
         delta_pic_order_cnt,
         redundant_pic_cnt,
-    })
+    };
+    if !full {
+        return Ok((parsed, None));
+    }
+    read_after_redundant_pic_cnt(
+        &mut r,
+        (slice_type % SLICE_TYPE_CLASSES) as u8,
+        nal_ref_idc,
+        idr,
+        field_pic_flag,
+        sps,
+        pps,
+    )?;
+    let rbsp_bits = r.bit_position();
+    let rbsp_bytes = rbsp_bits.div_ceil(u8::BITS as usize);
+    let escaped = crate::rbsp::escaped_len_of_rbsp_prefix(&nal[1..end], rbsp_bytes).ok_or(
+        Error::InvalidInput("slice header bytes outside the unescaped window"),
+    )?;
+    let len = AvcSliceHeaderLen {
+        rbsp_bits,
+        nal_bytes: 1 + escaped,
+    };
+    Ok((parsed, Some(len)))
+}
+
+fn read_after_redundant_pic_cnt(
+    r: &mut BitReader,
+    slice_type: u8,
+    nal_ref_idc: u8,
+    idr: bool,
+    field_pic_flag: bool,
+    sps: &AvcSliceSps,
+    pps: &AvcSlicePps,
+) -> Result<()> {
+    let is_p = slice_type == SLICE_P;
+    let is_b = slice_type == SLICE_B;
+    let is_sp = slice_type == SLICE_SP;
+    let is_intra = slice_type == SLICE_I || slice_type == SLICE_SI;
+    if is_b {
+        r.read_flag("direct_spatial_mv_pred_flag")?;
+    }
+    let mut num_ref_idx_l0_minus1 = u64::from(pps.num_ref_idx_l0_default_active_minus1);
+    let mut num_ref_idx_l1_minus1 = u64::from(pps.num_ref_idx_l1_default_active_minus1);
+    if (is_p || is_sp || is_b) && r.read_flag("num_ref_idx_active_override_flag")? {
+        num_ref_idx_l0_minus1 = r.read_ue("num_ref_idx_l0_active_minus1")?;
+        if is_b {
+            num_ref_idx_l1_minus1 = r.read_ue("num_ref_idx_l1_active_minus1")?;
+        }
+    }
+    let ref_idx_max = if field_pic_flag {
+        NUM_REF_IDX_MINUS1_MAX_FIELD
+    } else {
+        NUM_REF_IDX_MINUS1_MAX_FRAME
+    };
+    if num_ref_idx_l0_minus1 > ref_idx_max || (is_b && num_ref_idx_l1_minus1 > ref_idx_max) {
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "num_ref_idx_active_minus1",
+            num_ref_idx_l0_minus1.max(num_ref_idx_l1_minus1),
+            "out of range (H.264 §7.4.3: 0..=15 frame, 0..=31 field)",
+        )));
+    }
+    if !is_intra {
+        read_pic_nums_modification(r, "ref_pic_list_modification_flag_l0")?;
+    }
+    if is_b {
+        read_pic_nums_modification(r, "ref_pic_list_modification_flag_l1")?;
+    }
+    if (pps.weighted_pred && (is_p || is_sp))
+        || (pps.weighted_bipred_idc == WEIGHTED_BIPRED_EXPLICIT && is_b)
+    {
+        read_pred_weight_table(
+            r,
+            sps.chroma_array_type() != 0,
+            num_ref_idx_l0_minus1,
+            is_b.then_some(num_ref_idx_l1_minus1),
+        )?;
+    }
+    if nal_ref_idc != 0 {
+        read_dec_ref_pic_marking(r, idr)?;
+    }
+    if pps.entropy_coding_mode && !is_intra {
+        r.read_ue("cabac_init_idc")?;
+    }
+    r.read_se("slice_qp_delta")?;
+    if is_sp || slice_type == SLICE_SI {
+        if is_sp {
+            r.read_flag("sp_for_switch_flag")?;
+        }
+        r.read_se("slice_qs_delta")?;
+    }
+    if pps.deblocking_filter_control_present
+        && r.read_ue("disable_deblocking_filter_idc")? != DEBLOCKING_FILTER_DISABLED
+    {
+        r.read_se("slice_alpha_c0_offset_div2")?;
+        r.read_se("slice_beta_offset_div2")?;
+    }
+    if pps.num_slice_groups_minus1 > 0
+        && (SLICE_GROUP_MAP_TYPE_CHANGING..=SLICE_GROUP_MAP_TYPE_CHANGING_LAST)
+            .contains(&pps.slice_group_map_type)
+    {
+        let bits =
+            slice_group_change_cycle_bits(sps.pic_size_in_map_units(), pps.slice_group_change_rate);
+        r.read_bits(bits, "slice_group_change_cycle")?;
+    }
+    Ok(())
+}
+
+fn slice_group_change_cycle_bits(pic_size_in_map_units: u64, change_rate: u64) -> usize {
+    let target = u128::from(pic_size_in_map_units) + u128::from(change_rate);
+    let rate = u128::from(change_rate.max(1));
+    let mut bits = 0usize;
+    while (rate << bits) < target && bits < u64::BITS as usize {
+        bits += 1;
+    }
+    bits
+}
+
+fn read_pic_nums_modification(r: &mut BitReader, flag: &'static str) -> Result<()> {
+    if !r.read_flag(flag)? {
+        return Ok(());
+    }
+    loop {
+        let idc = r.read_ue("modification_of_pic_nums_idc")?;
+        match idc {
+            MODIFICATION_END => return Ok(()),
+            MODIFICATION_SHORT_TERM_SUB | MODIFICATION_SHORT_TERM_ADD => {
+                r.read_ue("abs_diff_pic_num_minus1")?;
+            }
+            MODIFICATION_LONG_TERM => {
+                r.read_ue("long_term_pic_num")?;
+            }
+            other => {
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "modification_of_pic_nums_idc",
+                    other,
+                    "out of range 0..=3 (H.264 Table 7-7)",
+                )));
+            }
+        }
+    }
+}
+
+fn read_pred_weight_table(
+    r: &mut BitReader,
+    has_chroma: bool,
+    num_ref_idx_l0_minus1: u64,
+    num_ref_idx_l1_minus1: Option<u64>,
+) -> Result<()> {
+    r.read_ue("luma_log2_weight_denom")?;
+    if has_chroma {
+        r.read_ue("chroma_log2_weight_denom")?;
+    }
+    read_weight_list(r, has_chroma, num_ref_idx_l0_minus1)?;
+    if let Some(l1) = num_ref_idx_l1_minus1 {
+        read_weight_list(r, has_chroma, l1)?;
+    }
+    Ok(())
+}
+
+fn read_weight_list(r: &mut BitReader, has_chroma: bool, num_ref_idx_minus1: u64) -> Result<()> {
+    for _ in 0..=num_ref_idx_minus1 {
+        if r.read_flag("luma_weight_flag")? {
+            r.read_se("luma_weight")?;
+            r.read_se("luma_offset")?;
+        }
+        if has_chroma && r.read_flag("chroma_weight_flag")? {
+            for _ in 0..CHROMA_COMPONENTS {
+                r.read_se("chroma_weight")?;
+                r.read_se("chroma_offset")?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_dec_ref_pic_marking(r: &mut BitReader, idr: bool) -> Result<()> {
+    if idr {
+        r.read_flag("no_output_of_prior_pics_flag")?;
+        r.read_flag("long_term_reference_flag")?;
+        return Ok(());
+    }
+    if !r.read_flag("adaptive_ref_pic_marking_mode_flag")? {
+        return Ok(());
+    }
+    loop {
+        let mmco = r.read_ue("memory_management_control_operation")?;
+        match mmco {
+            MMCO_END => return Ok(()),
+            MMCO_UNMARK_SHORT_TERM => {
+                r.read_ue("difference_of_pic_nums_minus1")?;
+            }
+            MMCO_UNMARK_LONG_TERM => {
+                r.read_ue("long_term_pic_num")?;
+            }
+            MMCO_SHORT_TO_LONG => {
+                r.read_ue("difference_of_pic_nums_minus1")?;
+                r.read_ue("long_term_frame_idx")?;
+            }
+            MMCO_MAX_LONG_TERM_IDX => {
+                r.read_ue("max_long_term_frame_idx_plus1")?;
+            }
+            MMCO_CLEAR_ALL => {}
+            MMCO_CURRENT_TO_LONG => {
+                r.read_ue("long_term_frame_idx")?;
+            }
+            other => {
+                return Err(Error::InvalidValue(InvalidValue::new(
+                    "memory_management_control_operation",
+                    other,
+                    "out of range 0..=6 (H.264 Table 7-9)",
+                )));
+            }
+        }
+    }
 }
 
 /// What an access unit's coded picture is, for field-pairing purposes.
@@ -553,6 +927,23 @@ impl AvcParamSets {
         parse_avc_slice_header(nal, sps, pps)
             .ok()
             .map(|h| (h, *sps))
+    }
+
+    /// [`avc_slice_header_len`] against the cached parameter sets; a slice whose
+    /// PPS or SPS has not been observed is [`Error::InvalidInput`].
+    pub fn slice_header_len(
+        &self,
+        nal: &[u8],
+        max_header_bytes: usize,
+    ) -> Result<AvcSliceHeaderLen> {
+        let pps = peek_pps_id(nal)
+            .and_then(|id| self.pps.get(&id))
+            .ok_or(Error::InvalidInput("slice refers to an unseen PPS"))?;
+        let sps = self
+            .sps
+            .get(&pps.sps_id)
+            .ok_or(Error::InvalidInput("slice refers to an unseen SPS"))?;
+        avc_slice_header_len(nal, sps, pps, max_header_bytes)
     }
 
     fn classify_slice(&self, nal: &[u8]) -> AvcPicture {

@@ -441,6 +441,8 @@ pub struct AvcSliceSps {
     delta_pic_order_always_zero: bool,
     frame_mbs_only: bool,
     mb_adaptive_frame_field: bool,
+    chroma_array_type: u8,
+    pic_size_in_map_units: u64,
     pic_timing: Option<AvcPicTimingLayout>,
 }
 
@@ -485,6 +487,18 @@ impl AvcSliceSps {
     /// `frame_mbs_only_flag` is 1 — H.264 §7.3.2.1.1).
     pub fn mb_adaptive_frame_field(&self) -> bool {
         self.mb_adaptive_frame_field
+    }
+
+    /// `ChromaArrayType`: `chroma_format_idc`, or 0 when
+    /// `separate_colour_plane_flag` is 1 (H.264 §7.4.2.1.1).
+    pub fn chroma_array_type(&self) -> u8 {
+        self.chroma_array_type
+    }
+
+    /// `PicSizeInMapUnits` (`PicWidthInMbs * PicHeightInMapUnits`, H.264
+    /// (7-17)), saturating.
+    pub fn pic_size_in_map_units(&self) -> u64 {
+        self.pic_size_in_map_units
     }
 
     /// How to read `pic_struct` out of a picture timing SEI for this SPS, or
@@ -937,6 +951,8 @@ fn decode_avc_sps_inner(
             delta_pic_order_always_zero,
             frame_mbs_only,
             mb_adaptive_frame_field,
+            chroma_array_type,
+            pic_size_in_map_units: pic_width_in_mbs.saturating_mul(pic_height_in_map_units),
             pic_timing: vui.pic_timing,
         },
         display,

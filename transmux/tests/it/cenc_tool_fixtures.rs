@@ -916,3 +916,101 @@ fn a_16_byte_cenc_iv_carries_into_its_upper_half_as_gpac_writes_it() {
 fn hex_of(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
+
+const SLICE_HEADER_DIR: &str = "mp4/avc-slice-headers";
+const SLICE_HEADER_CLIPS: [&str; 7] = [
+    "cavlc-p",
+    "cabac-b-weightp",
+    "cabac-slices",
+    "cabac-mbaff",
+    "cabac-gray",
+    "cabac-444",
+    "cavlc-b-weightp",
+];
+
+fn demux_slice_clip(name: &str) -> Collected {
+    let bytes = test_fixtures::read(&format!("{SLICE_HEADER_DIR}/{name}.mp4"));
+    media_from_mp4(bytes.as_slice(), CollectMode::Seekable)
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn avc_param_sets(media: &Collected) -> broadcast_bitstream::slice_header::AvcParamSets {
+    let mut sets = broadcast_bitstream::slice_header::AvcParamSets::new();
+    let transmux::CodecConfig::Avc { config, .. } = &media.tracks[0].spec.config else {
+        panic!("not an AVC track");
+    };
+    for nal in config
+        .config
+        .sps
+        .iter()
+        .map(|n| n.get())
+        .chain(config.config.pps.iter().map(|n| n.get()))
+    {
+        sets.observe_nal(nal);
+    }
+    sets
+}
+
+const SLICE_HEADER_WINDOW: usize = 1 << 16;
+
+fn avc_slice_header_lengths(media: &Collected) -> Vec<Vec<Option<usize>>> {
+    let sets = avc_param_sets(media);
+    media.tracks[0]
+        .samples
+        .iter()
+        .map(|sample| {
+            broadcast_bitstream::annexb::iter_length_prefixed_nals(&sample.data)
+                .expect("length-prefixed")
+                .into_iter()
+                .map(|nal| {
+                    let ty = nal[0] & 0x1f;
+                    (1..=5).contains(&ty).then(|| {
+                        sets.slice_header_len(nal, SLICE_HEADER_WINDOW)
+                            .expect("slice header")
+                            .nal_bytes()
+                    })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn assert_header_lengths_are_the_clear_runs(
+    label: &str,
+    clip: &str,
+    theirs: &[Vec<NalShape>],
+) -> usize {
+    let lengths = avc_slice_header_lengths(&demux_slice_clip(clip));
+    assert_eq!(lengths.len(), theirs.len(), "{label}: sample count");
+    let mut compared = 0usize;
+    for (s, (mine, tool)) in lengths.iter().zip(theirs).enumerate() {
+        for (n, (len, shape)) in mine.iter().zip(tool).enumerate() {
+            if let Some(len) = len {
+                assert_eq!(*len, shape.clear_prefix, "{label}: sample {s} NAL {n}");
+                compared += 1;
+            }
+        }
+    }
+    compared
+}
+
+/// The slice-header length of every VCL NAL unit of the committed AVC clips
+/// (CAVLC and CABAC; P, B and I slices; weighted prediction; reference list
+/// modification; adaptive reference picture marking; MBAFF; several slices per
+/// picture; monochrome and 4:4:4) is the clear run, after the NAL length
+/// field, that Bento4 and GPAC both write under `cbcs`.
+#[test]
+fn avc_slice_header_length_is_the_clear_run_both_tools_write_under_cbcs() {
+    let mut compared = 0usize;
+    for clip in SLICE_HEADER_CLIPS {
+        for prefix in ["b4", "gp"] {
+            let theirs = nal_shapes(&demux_slice_clip(&format!("{prefix}-cbcs-{clip}")), false);
+            compared += assert_header_lengths_are_the_clear_runs(
+                &format!("{prefix} {clip}"),
+                clip,
+                &theirs,
+            );
+        }
+    }
+    assert!(compared > 400, "{compared} slice headers compared");
+}

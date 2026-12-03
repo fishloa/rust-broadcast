@@ -37,6 +37,12 @@ pub enum Error {
     #[error(transparent)]
     Isobmff(#[from] isobmff::Error),
 
+    /// A syntax the parser does not implement (a profile extension whose
+    /// syntax is not transcribed): the data may be valid, the caller treats it
+    /// as "cannot parse".
+    #[error("unsupported: {0}")]
+    Unsupported(&'static str),
+
     /// A caller-supplied argument violated a documented precondition.
     #[error("invalid input: {0}")]
     InvalidInput(&'static str),
