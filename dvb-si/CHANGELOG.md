@@ -66,6 +66,9 @@
 
 ### Fixed
 
+
+- `AtscCaptionServiceDescriptor` serializes any service count its 5-bit `number_of_services` can carry (up to 31): the parser accepted 17 to 31 services and the serializer refused them, so a descriptor that parsed could not be written back. A/65's 1 to 16 range is a validation concern, not a wire limit; a count above 31 is still `FieldOverflow` (#4713).
+- `TotSection::parse` rejects a `descriptors_loop_length` shorter than the section (bytes between the loop and the CRC belonged to no field and were dropped on serialize), and `SatSection::parse` rejects a beamhopping `plan_length` longer than the plan's fields, for the same reason: a section that parses now writes back byte for byte. Found by a table round-trip sweep over captures and CRC-sealed synthetic sections for every `table_id` (#4713).
 - `mux::SiMux` no longer leaks every section it schedules: it keeps the serialised section bytes instead of a leaked payload, so dropping the mux frees them. A section that cannot be serialised is now rejected as `Malformed` when scheduled rather than skipped silently on every poll.
 
 ## [16.0.1] - 2026-11-23

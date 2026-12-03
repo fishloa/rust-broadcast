@@ -4,13 +4,12 @@ use crate::constant_time_eq;
 
 /// Credentials for one of the supported auth schemes.
 ///
-/// `Basic` and `Digest` both carry a username/password and are treated
-/// identically by [`crate::respond`]/[`crate::Authenticator`]: which wire
-/// scheme is actually used is decided by the server's challenge, not by which
-/// variant was constructed (RFC 7235 content negotiation — a server may offer
-/// either, or both, in `WWW-Authenticate`). Use [`Credentials::new`] for the
-/// common password case; construct `Basic`/`Digest` directly only when the
-/// caller must pin one scheme.
+/// The variant is the caller's choice of wire scheme, and a server's challenge
+/// never overrides it: [`Credentials::Basic`] answers only a Basic challenge,
+/// [`Credentials::Digest`] only a Digest one, so a Digest-only caller is never
+/// downgraded to a cleartext Basic by whoever sends the `401`.
+/// [`Credentials::Password`] (what [`Credentials::new`] builds) is the explicit
+/// opt-in to either: the strongest scheme the server offers.
 #[non_exhaustive]
 #[derive(Clone)]
 pub enum Credentials {
@@ -25,6 +24,14 @@ pub enum Credentials {
     /// Username/password for HTTP Digest auth (RFC 7616) — or RTSP's reuse of
     /// it (RFC 2326 §14).
     Digest {
+        /// Account username.
+        username: String,
+        /// Account password.
+        password: String,
+    },
+    /// Username/password the caller allows to answer a Basic or a Digest
+    /// challenge, whichever the server offers, Digest preferred.
+    Password {
         /// Account username.
         username: String,
         /// Account password.
@@ -65,6 +72,16 @@ impl PartialEq for Credentials {
                     username: ub,
                     password: pb,
                 },
+            )
+            | (
+                Credentials::Password {
+                    username: ua,
+                    password: pa,
+                },
+                Credentials::Password {
+                    username: ub,
+                    password: pb,
+                },
             ) => ua == ub && ct(pa, pb),
             (Credentials::Bearer { token: a }, Credentials::Bearer { token: b }) => ct(a, b),
             _ => false,
@@ -80,7 +97,9 @@ impl Drop for Credentials {
     fn drop(&mut self) {
         use zeroize::Zeroize;
         match self {
-            Credentials::Basic { password, .. } | Credentials::Digest { password, .. } => {
+            Credentials::Basic { password, .. }
+            | Credentials::Digest { password, .. }
+            | Credentials::Password { password, .. } => {
                 password.zeroize();
             }
             Credentials::Bearer { token } => token.zeroize(),
@@ -89,17 +108,11 @@ impl Drop for Credentials {
 }
 
 impl Credentials {
-    /// Convenience constructor for the common password-based case.
-    ///
-    /// Does not commit to Basic or Digest: [`crate::respond`]/
-    /// [`crate::Authenticator::from_challenge`] answer whichever scheme the
-    /// server's `WWW-Authenticate` challenge advertises. Internally this
-    /// builds a `Digest` value (the superset — `http-auth`'s challenge
-    /// parser inspects the challenge itself, not this variant, to pick the
-    /// wire scheme), so `new("u", "p")` behaves identically to a
-    /// hand-constructed `Basic`/`Digest` with the same username/password.
+    /// Convenience constructor for the common password-based case: a
+    /// [`Credentials::Password`], which answers whichever of Basic or Digest
+    /// the server's `WWW-Authenticate` challenge offers (Digest preferred).
     pub fn new(username: impl Into<String>, password: impl Into<String>) -> Self {
-        Credentials::Digest {
+        Credentials::Password {
             username: username.into(),
             password: password.into(),
         }
@@ -117,7 +130,8 @@ impl Credentials {
     pub(crate) fn username_password(&self) -> Option<(&str, &str)> {
         match self {
             Credentials::Basic { username, password }
-            | Credentials::Digest { username, password } => Some((username, password)),
+            | Credentials::Digest { username, password }
+            | Credentials::Password { username, password } => Some((username, password)),
             Credentials::Bearer { .. } => None,
         }
     }
@@ -136,6 +150,11 @@ impl core::fmt::Debug for Credentials {
                 .finish(),
             Credentials::Digest { username, .. } => f
                 .debug_struct("Credentials::Digest")
+                .field("username", username)
+                .field("password", &"***")
+                .finish(),
+            Credentials::Password { username, .. } => f
+                .debug_struct("Credentials::Password")
                 .field("username", username)
                 .field("password", &"***")
                 .finish(),

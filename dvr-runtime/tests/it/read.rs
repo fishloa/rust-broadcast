@@ -585,3 +585,29 @@ fn catch_up_plans_over_an_untimed_segment() {
     let windowed = window(&planned, Some(Duration::from_secs(3)));
     assert_eq!(windowed.segments.len(), 2);
 }
+
+/// Found by the `dvr_playlist` fuzz target: two `EXT-X-SERVER-CONTROL` lines
+/// naming the same unmodelled attribute were read into one list twice, so the
+/// playlist rendered from them did not parse back.
+#[test]
+fn a_playlist_with_a_repeated_server_control_attribute_renders_and_parses_back() {
+    let text = b"#EXTM3U\n#\n#EXT-X-TARGETDURATION:3\n\
+#EXT-X-RUSTBROADCAST-ARCHIVE:VERSION=1,CONTAINER=TS,PERIOD=4\n\n\
+#EXT-X-SERVER-CONTROL:C1\0\0\0\0TS=0,\n\
+#EXT-X-SERVER-CONTROL:C1\0\0\0\0TS=\n";
+    let limits = test_harness::limits::hls();
+    let period = PeriodNum::new(4);
+    let playlist = parse_period_playlist(period, ArchiveContainer::Ts, text, &limits)
+        .expect("the archive playlist parses");
+    let name = CustomTagName::new("EXT-X-RUSTBROADCAST-TIMING").expect("tag name");
+    let options = ParseOptions::default().with_segment_scoped_tag(name);
+    let complete = &text[..text.len() - 1];
+    let complete = std::str::from_utf8(complete).expect("text");
+    let parsed = MediaPlaylist::parse_with_options(&format!("{complete}\n"), &limits, &options)
+        .expect("parses");
+    let rendered = parsed.to_m3u8().expect("renders");
+    let again = parse_period_playlist(period, ArchiveContainer::Ts, rendered.as_bytes(), &limits)
+        .expect("a rendered archive playlist parses back");
+    assert_eq!(again.segments, playlist.segments);
+    assert_eq!(again.closed, playlist.closed);
+}

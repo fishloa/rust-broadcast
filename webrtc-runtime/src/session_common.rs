@@ -266,8 +266,10 @@ impl SessionCore {
         self.auth.preauthorize_basic();
         if broadcast_net::url_ref::same_origin(&self.endpoint_url, &out.url)
             && let Some(value) = self.authorization(&out)?
-            && (!matches!(self.auth.credentials(), Some(Credentials::Digest { .. }))
-                || is_digest(&value))
+            && (!matches!(
+                self.auth.credentials(),
+                Some(Credentials::Digest { .. } | Credentials::Password { .. })
+            ) || is_digest(&value))
         {
             insert_authorization(&mut out.headers, &value)?;
             authed = true;

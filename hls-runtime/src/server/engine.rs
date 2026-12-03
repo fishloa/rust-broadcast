@@ -3935,7 +3935,7 @@ impl HlsOrigin {
                 .unwrap_or(SegmentSeq::new(0));
             if msn
                 > self
-                    .public_msn(last_closed.saturating_next())
+                    .public_msn(last_closed)
                     .value()
                     .saturating_add(ABUSE_MSN_FUTURE_BOUND)
             {
@@ -4723,6 +4723,37 @@ mod tests {
         assert!(
             matches!(outcome, EgressResponse::BadRequest { .. }),
             "got {outcome:?}"
+        );
+    }
+
+    /// RFC 8216bis §6.2.5.2: the I-frame playlist has no Partial Segments, so its last segment is
+    /// the last closed one and `_HLS_msn` may be at most that plus two: with segment 1 closed,
+    /// 3 is held and 4 is a Bad Request.
+    #[test]
+    fn iframe_msn_bound_is_the_last_closed_segment_plus_two() {
+        let (_trunk, origin, writer) = make_origin();
+        seg(&writer, 1, Duration::from_secs_f64(4.0), false);
+        let at_bound = resolve_now(
+            &origin,
+            iframe_playlist_request(BlockingQuery {
+                hls_msn: Some(3),
+                ..Default::default()
+            }),
+        );
+        assert!(
+            !matches!(at_bound, EgressResponse::BadRequest { .. }),
+            "last_closed + 2 must be accepted: {at_bound:?}"
+        );
+        let past_bound = resolve_now(
+            &origin,
+            iframe_playlist_request(BlockingQuery {
+                hls_msn: Some(4),
+                ..Default::default()
+            }),
+        );
+        assert!(
+            matches!(past_bound, EgressResponse::BadRequest { .. }),
+            "last_closed + 3 must be rejected: {past_bound:?}"
         );
     }
 

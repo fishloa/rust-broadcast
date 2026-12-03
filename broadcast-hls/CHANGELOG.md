@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A repeated `#EXT-X-SERVER-CONTROL`, `#EXT-X-PART-INF` or `#EXT-X-PRELOAD-HINT` tag no longer collects the same unmodelled attribute twice: a later occurrence replaces an attribute of that name (as it does the modelled ones) and the list stays one entry per name, sorted, so the playlist rendered from it parses back instead of failing with `DuplicateAttribute`. Found by the `dvr_playlist` fuzz target (#4713).
 - A dangling `EXTINF` or `EXT-X-BYTERANGE` (no URI follows) is still reported as `DanglingSegmentTags`, and its line is now kept in the next segment's (or the open segment's) `pre_tags`, so a render reproduces it and a re-parse reports it again (#4712).
 - Unmodelled attributes of every attribute-list tag are carried in file order, not sorted by name, so a render reproduces them in place; a parsed `EXT-X-PART-INF` with no `PART-TARGET` keeps its extra attributes; a stated `PART-HOLD-BACK` parses to the value a render writes (never below three part targets) while an absent one stays absent and is no longer fabricated by a render; a `MAP` before any part is not recorded on the open segment; a dangling `EXTINF`/`BYTERANGE` keeps its wire position among the pre-tags.
 - A malformed `EXT-X-PROGRAM-DATE-TIME` is still reported as `InvalidProgramDateTime`, and its line is now kept verbatim in the segment's tags so a render reproduces it and a re-parse reports it again: `parse(render(parse(x)))` equals `parse(x)` (#4706).

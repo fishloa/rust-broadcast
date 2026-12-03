@@ -15,6 +15,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - README describes the fMP4/CMAF segments as accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg; no ISO/IEC 23000-19 clause is claimed (#4548).
 ### Fixed
+- The I-frame playlist rejects an `_HLS_msn` more than two past its last segment (it has no Partial Segments), where it accepted three (RFC 8216bis section 6.2.5.2, R8-16, #4707).
 - A segment, part and init resource name has one spelling: a track, instance, generation, number or part index with a sign or a leading zero (`seg-1-+7.m4s`, `seg-1-07.m4s`) names nothing and no longer aliases the canonical name (#4622).
 - The opt-in segment-duration check measures the stating track's span (`transmux::segmenter::stating_track`: video, then audio, then any other, the rule every segmenter states a segment's duration by) instead of the longest track, so audio running past the video is no finding.
 
