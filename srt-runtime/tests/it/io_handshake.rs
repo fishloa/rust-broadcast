@@ -612,7 +612,7 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
         "127.0.0.1:0",
         SrtSocketConfig::new(
             short.clone(),
-            crate::io_support::io_config(),
+            crate::io_support::patient_io_config(),
             broadcast_net::net::UdpOptions::new(),
         ),
     )
@@ -624,7 +624,7 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
         addr,
         SrtSocketConfig::new(
             long.clone(),
-            crate::io_support::io_config(),
+            crate::io_support::patient_io_config(),
             broadcast_net::net::UdpOptions::new(),
         ),
     )
@@ -653,7 +653,7 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
         "127.0.0.1:0",
         SrtSocketConfig::new(
             long,
-            crate::io_support::io_config(),
+            crate::io_support::patient_io_config(),
             broadcast_net::net::UdpOptions::new(),
         ),
     )
@@ -665,7 +665,7 @@ async fn the_negotiated_latency_is_the_greater_of_both_sides() {
         addr,
         SrtSocketConfig::new(
             short,
-            crate::io_support::io_config(),
+            crate::io_support::patient_io_config(),
             broadcast_net::net::UdpOptions::new(),
         ),
     )
