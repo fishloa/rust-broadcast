@@ -386,6 +386,18 @@ fn write_fragments(
                 )?;
             }
         }
+        for track in &fragment.layout.tracks {
+            if let Some(base) = track.base_decode_time
+                && !based.contains(&track.track_id)
+                && run.tracks.iter().any(|info| info.track_id == track.track_id)
+            {
+                based.push(track.track_id);
+                judged(
+                    writer.set_base_decode_time(track.track_id, base),
+                    "the base decode time of a traf with no sample",
+                )?;
+            }
+        }
         for sample in samples {
             judged(
                 writer.push(

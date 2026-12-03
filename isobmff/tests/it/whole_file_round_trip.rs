@@ -695,6 +695,20 @@ fn write_fragments(
                     .expect("base decode time");
             }
         }
+        for track in &fragment.layout.tracks {
+            if let Some(base) = track.base_decode_time
+                && !based.contains(&track.track_id)
+                && run
+                    .tracks
+                    .iter()
+                    .any(|info| info.track_id == track.track_id)
+            {
+                based.push(track.track_id);
+                writer
+                    .set_base_decode_time(track.track_id, base)
+                    .expect("base decode time of a traf with no sample");
+            }
+        }
         for sample in samples {
             writer
                 .push(
@@ -2292,4 +2306,62 @@ fn table_samples_read_after_the_last_fragment_belong_to_no_fragment() {
 #[test]
 fn a_track_after_one_with_no_chunks_is_interleaved() {
     assert_rewrite_keeps_every_sample("regress-4704-interleave-of-a-track-after-an-empty-one");
+}
+
+/// One `moof` whose only `traf` states a `tfdt` and holds no run.
+fn empty_traf_moof(sequence: u32, tfdt: u64) -> Vec<u8> {
+    let mfhd = plain_box(
+        b"mfhd",
+        &[0u32.to_be_bytes(), sequence.to_be_bytes()].concat(),
+    );
+    let tfhd = plain_box(
+        b"tfhd",
+        &[
+            DEFAULT_BASE_IS_MOOF.to_be_bytes(),
+            FRAGMENT_TRACK.to_be_bytes(),
+        ]
+        .concat(),
+    );
+    let tfdt = plain_box(
+        b"tfdt",
+        &[
+            TFDT_VERSION_1.to_be_bytes().to_vec(),
+            tfdt.to_be_bytes().to_vec(),
+        ]
+        .concat(),
+    );
+    let traf = plain_box(b"traf", &[tfhd, tfdt].concat());
+    plain_box(b"moof", &[mfhd, traf].concat())
+}
+
+/// `isobmff_whole_file` finding: a `traf` with no sample states a `tfdt`, and the
+/// next fragment, with none, continues from it. The rewrite wrote 0 for the empty
+/// `traf`, so the fragment after it moved back in time.
+#[test]
+fn the_tfdt_of_a_traf_with_no_sample_survives_the_rewrite() {
+    let init = fuzz_regression("regress-4704-moofs-queued-ahead-of-a-shared-mdat");
+    let mut source = init[..INIT_SEGMENT_LEN].to_vec();
+    let first = single_sample_moof(1, Some(0), 0).len();
+    source.extend(single_sample_moof(
+        1,
+        Some(0),
+        i32::try_from(first + 8).expect("offset"),
+    ));
+    source.extend(plain_box(b"mdat", &[0xA5; 4]));
+    source.extend(empty_traf_moof(2, FAR_FUTURE_TFDT));
+    let last = single_sample_moof(3, None, 0).len();
+    source.extend(single_sample_moof(
+        3,
+        None,
+        i32::try_from(last + 8).expect("offset"),
+    ));
+    source.extend(plain_box(b"mdat", &[0xA5; 4]));
+    let run = drive(&source);
+    let times: Vec<u64> = run
+        .samples
+        .iter()
+        .map(|sample| sample.decode_time)
+        .collect();
+    assert_eq!(times, vec![0, FAR_FUTURE_TFDT]);
+    assert_bytes_rewrite_keeps_every_sample("empty-traf-tfdt", &source);
 }

@@ -192,6 +192,10 @@ pub struct TrackFragmentLayout {
     /// `tfdt` version (§8.8.12), meaningful only when `children` lists a
     /// [`TrafChild::Tfdt`].
     pub tfdt_version: u8,
+    /// The `base_media_decode_time` the `tfdt` stated, when the source had one.
+    /// A track fragment with no sample carries no other trace of its time, and
+    /// the next fragment without a `tfdt` continues from it.
+    pub base_decode_time: Option<u64>,
     /// The `trun`s, in the order they appear in `children`.
     pub runs: Vec<RunLayout>,
     /// Every `traf` child in wire order, opaque ones (`sdtp`, `sbgp`, `sgpd`,
@@ -222,6 +226,7 @@ impl TrackFragmentLayout {
             track_id: traf.tfhd.track_id,
             tfhd: TrackFragmentHeaderLayout::from_tfhd(&traf.tfhd, moof_offset)?,
             tfdt_version: traf.tfdt.map_or(0, |tfdt| tfdt.version()),
+            base_decode_time: traf.tfdt.map(|tfdt| tfdt.base_media_decode_time()),
             runs,
             children: traf.order.clone(),
         })
@@ -579,6 +584,7 @@ impl TrackFragmentLayout {
             track_id: track.track_id,
             tfhd,
             tfdt_version: 1,
+            base_decode_time: Some(track.base_decode_time),
             runs: alloc::vec![RunLayout {
                 version: if negative_offset { 1 } else { 0 },
                 fields,
@@ -677,6 +683,7 @@ mod tests {
             track_id: TrackId::new(id),
             tfhd: TrackFragmentHeaderLayout::default(),
             tfdt_version: 1,
+            base_decode_time: None,
             children: (0..runs.len()).map(TrafChild::Trun).collect(),
             runs,
         };

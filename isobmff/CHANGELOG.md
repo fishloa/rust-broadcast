@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `frag_layout::TrackFragmentLayout` gains `base_decode_time: Option<u64>`.
 - `writer::TrackSetup` gains `further_entries: Vec<SampleEntry>` (the `stsd` entries after the first, which a fragmented init declares). `plan::MovieShell` gains `mdat_header: MdatHeaderForm` (new, `Compact`/`Largesize`/`ToEnd`). `frag_layout::SegmentIndexForm` gains `sap_type`. `frag_layout::MfraTrackForm::every_sync` is replaced by `entries: TfraEntries` (new, `FirstSync`/`EverySync`/`FragmentStart`) and `traf_number: Option<u32>`. `frag_offsets::MdatRange` gains `with_to_end`/`to_end`; `frag_layout::FragmentLayout` gains `truncated_to`. `box_types::BoxHeader` gains `for_payload_largesize`.
 - `frag_offsets::FragmentSampleRange` gains `description_index: Option<u32>` (the `tfhd.sample_description_index` of the track fragment the sample belongs to).
 - `SvcDependencyRangeBox`, `PriorityRangeBox`, `RectRegionBox`, `TierInfoBox` and `TierBitRateBox` are no longer `Copy` (they carry `trailing` bytes). (#4713)
@@ -48,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 
+- A rewrite lost the `tfdt` of a track fragment with no sample (the next fragment without one continues from it, so it moved back in time). `frag_layout::TrackFragmentLayout::base_decode_time` states the `tfdt` the source had; a caller passes it to `FragmentedWriter::set_base_decode_time` for a track it has no sample for. (#4704)
 - The progressive writer panicked (`index out of bounds`) interleaving the chunks of a track whose index was not below the number of tracks that have chunks (a movie whose first track holds none). (#4704)
 - A rewrite reproduces a fragmented init whose `stsd` holds several sample entries (a second one used by a fragment's `sample_description_index`), whose `stbl` states an empty `stss` or `ctts`, a `sidx` whose `SAP_type` is 0, a `tfra` that lists every fragment's first sample or numbers every `traf` the same, an `mdat` with a 64-bit `largesize` or a to-end header, and a fragment cut short by the end of the input (its layout is cut to the samples delivered, where it was refused). 28 of the 59 movie files that did not rewrite byte for byte now do; the other 31 are listed by class in the README. (#4704)
 - The samples of a second `traf` for one track in a `moof` took the first `traf`'s `sample_description_index` (or the `trex` default) in place of the one their own `tfhd` states, so a rewrite whose recorded layout stated the second's refused to flush. (#4704)
