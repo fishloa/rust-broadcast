@@ -72,7 +72,6 @@ use broadcast_core::stage::Instant as LinkInstant;
 use broadcast_net::net::UdpOptions;
 use broadcast_net::timeouts::Timeouts;
 use broadcast_net::udp_bind;
-use std::hash::{Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -88,8 +87,9 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use crate::caller::CallerHandshake;
+use crate::cookie::{derive_cookie, derive_listener_ids, validate_cookie};
 use crate::error::{Error, Result};
-use crate::handshake_sm::{self, HandshakeConfig, HandshakeOutput, RejectionReason, derive_cookie};
+use crate::handshake_sm::{self, HandshakeConfig, HandshakeOutput, RejectionReason};
 use crate::link::{CallerParams, Link, LinkCadence, LinkSetup, LinkTimers, shutdown_datagram};
 use crate::listener::{ListenerHandshake, ListenerHandshakeState};
 use crate::livecc::MaxBwConfig;
@@ -1077,11 +1077,14 @@ impl SrtSocket {
                     hs.set_elapsed(epoch.elapsed());
                     match SrtPacket::parse(&bytes) {
                         Ok(SrtPacket::Control(ControlPacket::Handshake(hp))) => {
-                            last_peer_hs = Some(PeerHandshake {
-                                initial_seq_number: hp.initial_seq_number,
-                                timestamp_us: hp.timestamp.value(),
-                            });
-                            match hs.feed_bytes(&bytes) {
+                            let fed = hs.feed_bytes(&bytes);
+                            if hs.peer_socket_id() == Some(hp.srt_socket_id) {
+                                last_peer_hs = Some(PeerHandshake {
+                                    initial_seq_number: hp.initial_seq_number,
+                                    timestamp_us: hp.timestamp.value(),
+                                });
+                            }
+                            match fed {
                                 Ok(o) => o,
                                 Err(_) => continue,
                             }
@@ -1841,7 +1844,7 @@ impl CookieKeys {
 
     /// Every key a CONCLUSION-phase cookie may have been issued under: the
     /// current one and the one it replaced on the last rotation.
-    fn acceptable(&self) -> impl Iterator<Item = u128> + '_ {
+    fn acceptable(&self) -> impl Iterator<Item = u128> + Clone + '_ {
         core::iter::once(self.current).chain(self.previous)
     }
 
@@ -2327,11 +2330,11 @@ impl ListenerCore {
         src: std::net::SocketAddr,
         hp: &HandshakePacket<'_>,
     ) -> Result<()> {
-        let peer_key = cookie_peer_key(&src, hp.srt_socket_id);
         let time_bucket = unix_time_bucket();
         let secret = self.cookie_keys.current();
-        let syn_cookie = derive_cookie(peer_key, time_bucket, secret);
-        let (own_socket_id, our_initial_seq) = self.connection_ids(peer_key, time_bucket, secret);
+        let syn_cookie = derive_cookie(&src, hp.srt_socket_id, time_bucket, secret);
+        let (own_socket_id, our_initial_seq) =
+            self.connection_ids(&src, hp.srt_socket_id, time_bucket, secret);
         let mut per_conn_config = self.config.clone();
         per_conn_config.initial_seq_number = our_initial_seq;
         let mut handshake = ListenerHandshake::new(own_socket_id, syn_cookie, per_conn_config);
@@ -2357,24 +2360,28 @@ impl ListenerCore {
         if syn_cookie == 0 {
             return None;
         }
-        let peer_key = cookie_peer_key(&src, caller_socket_id);
-        let now = unix_time_bucket();
-        for time_bucket in [now, now.wrapping_sub(1)] {
-            for secret in self.cookie_keys.acceptable() {
-                if derive_cookie(peer_key, time_bucket, secret) == syn_cookie {
-                    return Some(self.connection_ids(peer_key, time_bucket, secret));
-                }
-            }
-        }
-        None
+        let origin = validate_cookie(
+            &src,
+            caller_socket_id,
+            syn_cookie,
+            unix_time_bucket(),
+            self.cookie_keys.acceptable(),
+        )?;
+        Some(self.connection_ids(&src, caller_socket_id, origin.time_bucket, origin.secret))
     }
 
     /// This listener's per-connection Socket ID and ISN for a cookie issued
-    /// over `(peer_key, time_bucket, secret)`, kept in libsrt's allocation
+    /// over `(peer, caller socket id, time_bucket, secret)`, kept in libsrt's allocation
     /// range for the Socket ID (see [`MAX_SRT_SOCKET_ID`]).
-    fn connection_ids(&self, peer_key: u64, time_bucket: u32, secret: u128) -> (u32, u32) {
+    fn connection_ids(
+        &self,
+        peer: &std::net::SocketAddr,
+        caller_socket_id: u32,
+        time_bucket: u32,
+        secret: u128,
+    ) -> (u32, u32) {
         let (socket_id, initial_seq) =
-            handshake_sm::derive_listener_ids(peer_key, time_bucket, secret);
+            derive_listener_ids(peer, caller_socket_id, time_bucket, secret);
         (socket_id % MAX_SRT_SOCKET_ID + 1, initial_seq)
     }
 
@@ -2520,11 +2527,15 @@ impl ListenerCore {
         Some(Ok(conn))
     }
 
+    /// Remove and return what is queued for `addr`: a queue is a staging area, so a source that
+    /// is not pending keeps no entry once it is sent (or fails to be).
+    fn take_queued(&mut self, addr: &std::net::SocketAddr) -> VecDeque<Vec<u8>> {
+        self.outbound_queue.remove(addr).unwrap_or_default()
+    }
+
     async fn flush_for_peer(&mut self, addr: std::net::SocketAddr) -> Result<()> {
-        if let Some(queue) = self.outbound_queue.get_mut(&addr) {
-            while let Some(bytes) = queue.pop_front() {
-                send_bounded(&self.udp, &bytes, addr, self.io.timeouts.write, "send_to").await?;
-            }
+        for bytes in self.take_queued(&addr) {
+            send_bounded(&self.udp, &bytes, addr, self.io.timeouts.write, "send_to").await?;
         }
         Ok(())
     }
@@ -2701,35 +2712,11 @@ fn handshake_err(stage: &'static str, source: Error) -> Error {
     }
 }
 
-/// Mixes a [`std::net::SocketAddr`] into a `u64` for use as `derive_cookie`'s
-/// `peer_key` input (§4.3.1.1: the cookie is "crafted based on host,
-/// port..."). Not a spec-defined algorithm — any stable, well-distributed
-/// mix of the peer's address is sufficient here: the secrecy of the cookie
-/// rests on the keyed hash in [`derive_cookie`], not on this.
-fn addr_to_u64(addr: &std::net::SocketAddr) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    addr.hash(&mut hasher);
-    hasher.finish()
-}
-
-/// The `peer_key` a listener binds a SYN cookie to: the source address and the
-/// Caller's own SRT Socket ID. §4.3.1.1's cookie is "crafted based on host,
-/// port and current time"; binding the ID as well means a captured
-/// CONCLUSION replayed with a rewritten Socket ID no longer validates, while
-/// the same host may still reconnect from the same port under a fresh ID
-/// (its INDUCTION issues a cookie for that ID).
 /// Bits a `u64` must be shifted to occupy a `u128`'s high half.
 const U128_HIGH_SHIFT: u32 = 64;
 
-/// Shift placing the Caller's Socket ID in the high half of the peer key.
-const SOCKET_ID_SHIFT: u32 = 32;
-
 /// Seconds in the SYN cookie's one-minute time bucket (§4.3.1.1).
 const SECONDS_PER_MINUTE: u64 = 60;
-
-fn cookie_peer_key(addr: &std::net::SocketAddr, caller_socket_id: u32) -> u64 {
-    addr_to_u64(addr) ^ (u64::from(caller_socket_id) << SOCKET_ID_SHIFT)
-}
 
 /// The current UNIX time, bucketed to 1-minute accuracy — the `time_bucket`
 /// input `derive_cookie` expects (§4.3.1.1: "...and current time with 1
@@ -3245,7 +3232,7 @@ mod adapter_tests {
         buf
     }
 
-    fn induction_bytes(socket_id: u32) -> Vec<u8> {
+    pub(super) fn induction_bytes(socket_id: u32) -> Vec<u8> {
         let hp = HandshakePacket {
             timestamp: crate::packet::SrtTimestamp::ZERO,
             dest_socket_id: crate::packet::SocketId::CONNECTION_REQUEST,
@@ -3296,7 +3283,7 @@ mod adapter_tests {
     /// Drives a real [`CallerHandshake`] through its INDUCTION against `core`
     /// and returns the CONCLUSION bytes it produces, leaving `core` with no
     /// queued handshake datagram for `src`.
-    fn listener_conclusion(
+    pub(super) fn listener_conclusion(
         core: &mut ListenerCore,
         src: std::net::SocketAddr,
         caller_socket_id: u32,
@@ -3680,7 +3667,7 @@ mod adapter_tests {
 
     /// A [`ListenerCore`] over a throwaway socket, never spawned: tests drive
     /// `handle_datagram`/`tick_pending` and read its state directly.
-    async fn test_core(config: HandshakeConfig) -> ListenerCore {
+    pub(super) async fn test_core(config: HandshakeConfig) -> ListenerCore {
         test_core_with_channels(config).await.0
     }
 
@@ -4096,10 +4083,9 @@ mod adapter_tests {
     async fn a_conclusion_cookie_survives_a_key_rotation_and_a_bucket_boundary() {
         let mut core = test_core(HandshakeConfig::default()).await;
         let src = peer_addr();
-        let peer_key = cookie_peer_key(&src, 5);
         let bucket = unix_time_bucket();
         let old_secret = core.cookie_keys.current();
-        let old_key_cookie = derive_cookie(peer_key, bucket, old_secret);
+        let old_key_cookie = derive_cookie(&src, 5, bucket, old_secret);
 
         core.cookie_keys.drawn_at =
             Instant::now() - crate::test_support::DEFAULT_COOKIE_KEY_ROTATION;
@@ -4113,7 +4099,7 @@ mod adapter_tests {
         );
 
         let previous_bucket_cookie =
-            derive_cookie(peer_key, bucket.wrapping_sub(1), core.cookie_keys.current());
+            derive_cookie(&src, 5, bucket.wrapping_sub(1), core.cookie_keys.current());
         assert!(
             core.validated_conclusion_ids(src, 5, previous_bucket_cookie)
                 .is_some(),
@@ -4932,11 +4918,11 @@ mod adapter_tests {
         // validated CONCLUSION's allocation passes through — stalled by
         // inserting it directly (no public path leaves it there).
         let stalling_src = std::net::SocketAddr::from(([203, 0, 113, 1], 1234));
-        let peer_key = addr_to_u64(&stalling_src);
         let bucket = unix_time_bucket();
         let secret = listener.cookie_keys.current();
-        let cookie = derive_cookie(peer_key, bucket, secret);
-        let (own_socket_id, our_initial_seq) = listener.connection_ids(peer_key, bucket, secret);
+        let cookie = derive_cookie(&stalling_src, 0, bucket, secret);
+        let (own_socket_id, our_initial_seq) =
+            listener.connection_ids(&stalling_src, 0, bucket, secret);
         let mut stalled_config = listener.config.clone();
         stalled_config.initial_seq_number = our_initial_seq;
         listener.pending.insert(
@@ -6439,27 +6425,11 @@ mod adapter_tests {
 }
 
 #[cfg(test)]
+mod listener_flood_tests;
+
+#[cfg(test)]
 mod cookie_binding_tests {
     use super::*;
-
-    #[test]
-    fn addr_to_u64_distinguishes_host_and_port() {
-        let a: std::net::SocketAddr = "127.0.0.1:4001".parse().unwrap();
-        let b: std::net::SocketAddr = "127.0.0.1:4002".parse().unwrap();
-        let c: std::net::SocketAddr = "127.0.0.2:4001".parse().unwrap();
-        assert_ne!(addr_to_u64(&a), addr_to_u64(&b));
-        assert_ne!(addr_to_u64(&a), addr_to_u64(&c));
-        assert_eq!(addr_to_u64(&a), addr_to_u64(&a));
-    }
-
-    #[test]
-    fn cookie_peer_key_binds_the_address_and_the_socket_id() {
-        let a: std::net::SocketAddr = "127.0.0.1:4001".parse().unwrap();
-        let b: std::net::SocketAddr = "127.0.0.1:4002".parse().unwrap();
-        assert_ne!(cookie_peer_key(&a, 1), cookie_peer_key(&a, 2));
-        assert_ne!(cookie_peer_key(&a, 1), cookie_peer_key(&b, 1));
-        assert_eq!(cookie_peer_key(&a, 1), cookie_peer_key(&a, 1));
-    }
 
     #[test]
     fn unix_time_bucket_tracks_the_current_minute() {

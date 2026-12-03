@@ -1773,23 +1773,6 @@ impl Serialize for ModuleInfo<'_> {
     }
 }
 
-/// Ceiling on the decompressed size of a `compressed_module_descriptor`
-/// payload (TR 101 202 §4.6.6.10 / EN 301 192 §10.2.11), used by
-/// [`decompress_zlib`]. 64 MiB is generously above any real DSM-CC carousel
-/// module — broadcast object-carousel delivery is MTU/bandwidth-bound, so a
-/// module anywhere near this size is not a realistic broadcast — while still
-/// bounding the allocation a corrupt or oversized zlib stream can force.
-#[cfg(feature = "flate2")]
-pub const MAX_DECOMPRESSED_MODULE_SIZE: usize = 64 * 1024 * 1024;
-
-/// The [`Limit`] [`decompress_zlib`] applies: [`MAX_DECOMPRESSED_MODULE_SIZE`]
-/// named for the document it bounds.
-#[cfg(feature = "flate2")]
-pub const MAX_DECOMPRESSED_MODULE_LIMIT: Limit = Limit::new(
-    "decompressed carousel module",
-    MAX_DECOMPRESSED_MODULE_SIZE as u64,
-);
-
 /// Decompress a zlib-encoded module payload, stopping once the output would
 /// exceed `limit`.
 ///
@@ -1797,7 +1780,9 @@ pub const MAX_DECOMPRESSED_MODULE_LIMIT: Limit = Limit::new(
 /// and the workspace's one bounded read ([`broadcast_common::bounded`]): a
 /// stream that would inflate past the limit is caught after reading one byte
 /// beyond it, rather than after allocating the full (potentially
-/// many-gigabyte) output. Returns an error if the zlib stream is invalid, or
+/// many-gigabyte) output. The caller states the limit: a
+/// `compressed_module_descriptor`'s `original_size`, or the application's own
+/// ceiling. Returns an error if the zlib stream is invalid, or
 /// [`Error::TooLarge`] naming the limit the decompressed output exceeded.
 #[cfg(feature = "flate2")]
 pub fn decompress_zlib_bounded(data: &[u8], limit: Limit) -> Result<Vec<u8>> {
@@ -1827,19 +1812,6 @@ pub fn decompress_zlib_bounded(data: &[u8], limit: Limit) -> Result<Vec<u8>> {
             "zlib decompression failed",
         )),
     })
-}
-
-/// Decompress a zlib-encoded module payload.
-///
-/// Uses [`flate2`](https://crates.io/crates/flate2) (optional feature `flate2`).
-/// Bounded by [`MAX_DECOMPRESSED_MODULE_LIMIT`] — see
-/// [`decompress_zlib_bounded`] for the general form (e.g. when a
-/// `carousel_identifier_descriptor`'s declared `OriginalSize` is available
-/// and should be used as a tighter cap). Returns the decompressed bytes, or
-/// an error if the zlib stream is invalid or the output exceeds the cap.
-#[cfg(feature = "flate2")]
-pub fn decompress_zlib(data: &[u8]) -> Result<Vec<u8>> {
-    decompress_zlib_bounded(data, MAX_DECOMPRESSED_MODULE_LIMIT)
 }
 
 // ── ServiceGatewayInfo ────────────────────────────────────────────────────────
@@ -2224,7 +2196,8 @@ mod tests {
         encoder.write_all(&original).unwrap();
         let compressed = encoder.finish().unwrap();
 
-        let decompressed = decompress_zlib(&compressed).unwrap();
+        let decompressed =
+            decompress_zlib_bounded(&compressed, Limit::new("test module", 1 << 20)).unwrap();
         assert_eq!(decompressed.as_slice(), original.as_slice());
     }
 

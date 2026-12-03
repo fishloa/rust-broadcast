@@ -446,6 +446,19 @@ output directory, as the manifest's `Url` states. `broadcast-smooth` adds
 `FragmentUrlPattern`, `stream_name`, `FIRST_STREAM_ORDINAL` and
 `expand_fragment_url`.
 
+`srt-runtime`: `handshake_sm::derive_cookie` and `derive_listener_ids` are in the
+new `cookie` module (feature `link`) and take the peer's address and Socket ID
+instead of a pre-mixed `u64`; `KmRefreshThresholds::new` refuses a refresh
+period at or above 2^31 packets minus the pre-announcement; match `LinkEnd`
+with the new `KeyExhausted` arm.
+
+```rust
+// before
+let cookie = handshake_sm::derive_cookie(peer_key, bucket, secret);
+// after
+let cookie = cookie::derive_cookie(&peer_addr, caller_socket_id, bucket, secret);
+```
+
 ## 12. Review R5 follow-ups (#4700)
 
 `broadcast-smooth`: `StreamIndex::resolve_fragment_url`, `expand_fragment_url`
@@ -487,7 +500,28 @@ FileReaderCancelled}`. `FlvDemuxLimits`, `PsDemuxLimits`, `RtpStreamLimits`,
 `TsDemuxLimits`, dvr-runtime's `RetentionLimits` and `CacheLimits` and
 broadcast-matroska's `Limits` are no longer `#[non_exhaustive]`.
 
-## 13. Configuration is refused, never repaired; values with one canonical form (#4702)
+## 13. The decompressed-module bound, and what `max_element_bytes` bounds (#4708)
+
+`dvb-si`: `decompress_zlib`, `MAX_DECOMPRESSED_MODULE_SIZE` and
+`MAX_DECOMPRESSED_MODULE_LIMIT` are deleted. The caller names the bound.
+
+```rust
+// before
+let module = decompress_zlib(&compressed)?;                  // 64 MiB, the library's number
+// after
+let module = decompress_zlib_bounded(&compressed, Limit::new("carousel module", original_size))?;
+```
+
+`broadcast-matroska`: `max_element_bytes` is the largest body of one element a
+caller holds whole (a `SimpleBlock` or `Block`). The `Segment`, `Cluster` and
+`BlockGroup` the reader walks, and elements it skips, are not judged by it, so
+a file with a known-size `Segment` over the cap now reads instead of yielding
+nothing. Callers need change nothing; a cap sized for the largest Block you
+accept is now enough.
+
+`transmux`: `PsDemuxLimits::new(max_probe_bytes, max_held_samples, max_held_bytes, max_total_held_bytes, max_streams, max_unit_bytes, fallback_frame_duration, scanner)` gains the two aggregate bounds; pass the sum you can afford across all streams and the number of distinct streams you will track.
+
+## 14. Configuration is refused, never repaired; values with one canonical form (#4702)
 
 Breaking, by crate. `srt-runtime`: `IoConfig::new` returns `Result` and takes
 one `io::ChannelCapacities { rx, unrouted, send, deliver, accept }` (all

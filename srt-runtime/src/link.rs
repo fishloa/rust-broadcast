@@ -274,6 +274,9 @@ pub enum LinkEnd {
     PeerIdle,
     /// The peer sent `SHUTDOWN` (§3.2.7).
     PeerShutdown,
+    /// The send key reached the packet count after which its keystream would repeat, and no
+    /// refreshed key was confirmed: sending on would reuse keystream, so the link stops.
+    KeyExhausted,
 }
 
 impl LinkEnd {
@@ -285,6 +288,7 @@ impl LinkEnd {
             LinkEnd::HandshakeTimedOut => "HandshakeTimedOut",
             LinkEnd::PeerIdle => "PeerIdle",
             LinkEnd::PeerShutdown => "PeerShutdown",
+            LinkEnd::KeyExhausted => "KeyExhausted",
         }
     }
 }
@@ -529,10 +533,13 @@ enum CountedCause {
     MalformedDatagram,
     /// A key refresh could not be announced.
     KeyRefreshFailed,
+    /// A refresh key reached its switchover point without the peer confirming it, so the old
+    /// key stays in use.
+    KeyRefreshUnconfirmed,
 }
 
 /// How many [`CountedCause`]s a link tracks a report for, one per slot below.
-const COUNTED_CAUSES: usize = 6;
+const COUNTED_CAUSES: usize = 7;
 /// Every count-based cause in slot order.
 #[cfg(test)]
 const COUNTED_BY_SLOT: [CountedCause; COUNTED_CAUSES] = [
@@ -542,6 +549,7 @@ const COUNTED_BY_SLOT: [CountedCause; COUNTED_CAUSES] = [
     CountedCause::PeerError,
     CountedCause::MalformedDatagram,
     CountedCause::KeyRefreshFailed,
+    CountedCause::KeyRefreshUnconfirmed,
 ];
 
 impl CountedCause {
@@ -553,6 +561,7 @@ impl CountedCause {
             CountedCause::PeerError => 3,
             CountedCause::MalformedDatagram => 4,
             CountedCause::KeyRefreshFailed => 5,
+            CountedCause::KeyRefreshUnconfirmed => 6,
         }
     }
 
@@ -564,6 +573,9 @@ impl CountedCause {
             CountedCause::PeerError => "SRT peer error",
             CountedCause::MalformedDatagram => "SRT datagram (unparseable)",
             CountedCause::KeyRefreshFailed => "SRT key refresh (key material not announced)",
+            CountedCause::KeyRefreshUnconfirmed => {
+                "SRT key refresh (switchover without confirmation)"
+            }
         }
     }
 }
@@ -588,6 +600,9 @@ pub struct LinkCounts {
     /// Key refreshes that could not be announced (no key-refresh entropy, or the key material
     /// could not be built); each is retried on the next send.
     pub key_refresh_failed: u64,
+    /// Refresh keys that reached their switchover point unconfirmed by the peer, so the old key
+    /// stayed in use.
+    pub key_refresh_unconfirmed: u64,
 }
 
 /// Which count-based causes a link has already reported.
@@ -748,6 +763,9 @@ pub struct Link {
     key_refresh_seed: Zeroizing<Vec<u8>>,
     key_refresh_counter: u64,
     key_refresh_retry: Option<KeyParity>,
+    tx_key_sent: u64,
+    tx_key_limit: u64,
+    key_exhausted: bool,
 }
 
 impl Link {
@@ -830,6 +848,9 @@ impl Link {
             key_refresh_seed: params.key_refresh_seed.clone(),
             key_refresh_counter: 0,
             key_refresh_retry: None,
+            tx_key_sent: 0,
+            tx_key_limit: KEYSTREAM_PACKETS,
+            key_exhausted: false,
         }
     }
 
@@ -1190,7 +1211,7 @@ impl Link {
     /// [`Link::poll`] or [`Link::poll_io`].
     pub fn send(&mut self, payload: &[u8], now: Instant) {
         let now_us = now.as_micros();
-        if self.ended {
+        if self.ended || self.key_exhausted {
             return;
         }
         self.livecc
@@ -1198,6 +1219,13 @@ impl Link {
 
         self.advance_key_refresh_step(now_us);
 
+        if self.tx_keys.get(self.tx_parity).is_some() {
+            if self.tx_key_sent >= self.tx_key_limit {
+                self.key_exhausted = true;
+                return;
+            }
+            self.tx_key_sent = self.tx_key_sent.saturating_add(1);
+        }
         let encrypted: Option<Vec<u8>> = match self.tx_keys.get(self.tx_parity) {
             Some((sek, salt)) => {
                 let mut enc = payload.to_vec();
@@ -1538,6 +1566,17 @@ impl Link {
             return;
         }
         let now = self.elapsed(now_us);
+        if self.key_exhausted {
+            batch.end(LinkEnd::KeyExhausted);
+            return;
+        }
+        if self.counts.key_refresh_unconfirmed > 0 {
+            self.report_counted(
+                CountedCause::KeyRefreshUnconfirmed,
+                self.counts.key_refresh_unconfirmed,
+                batch,
+            );
+        }
         if self.counts.key_refresh_failed > 0 {
             self.report_counted(
                 CountedCause::KeyRefreshFailed,
@@ -1658,12 +1697,21 @@ impl Link {
                 KmRefreshEvent::PreAnnounce { next_parity } => {
                     self.announce_key(next_parity, now_us);
                 }
-                KmRefreshEvent::Switchover { .. } => {}
+                KmRefreshEvent::Switchover { .. } => {
+                    if self.km_pending.is_some() {
+                        self.counts.key_refresh_unconfirmed =
+                            self.counts.key_refresh_unconfirmed.saturating_add(1);
+                    }
+                }
                 KmRefreshEvent::Decommission { retired } => self.retire_deferred = Some(retired),
             }
         }
         if self.km_pending.is_none() {
-            self.tx_parity = self.km_refresh.active_parity();
+            let active = self.km_refresh.active_parity();
+            if active != self.tx_parity {
+                self.tx_parity = active;
+                self.tx_key_sent = 0;
+            }
         }
         if let Some(retired) = self.retire_deferred
             && retired != self.tx_parity
@@ -1687,7 +1735,7 @@ impl Link {
         } else {
             self.crypto_key_len
         };
-        if self.key_refresh_seed.is_empty() || key_len > KEY_LEN {
+        if self.key_refresh_seed.len() < MIN_KEY_REFRESH_SEED_LEN || key_len > KEY_LEN {
             self.key_refresh_failed(parity);
             return;
         }
@@ -1820,6 +1868,12 @@ impl Link {
 
 /// Width of a derived value: a SHA-256 digest, and the seed the tokio adapter gives it.
 pub const KEY_LEN: usize = 32;
+
+/// Fewest bytes of entropy a link's key-refresh seed may hold: a shorter seed would let the
+/// publicly derived refresh keys be enumerated.
+const MIN_KEY_REFRESH_SEED_LEN: usize = 16;
+
+const KEYSTREAM_PACKETS: u64 = crate::km_refresh::KEYSTREAM_PACKETS;
 /// Largest Socket ID either side may draw: the 30-bit field's range (§3).
 const MAX_OWN_SOCKET_ID: u32 = 0x3FFF_FFFF;
 /// Width of the Packet Sequence Number field (§3.1).
@@ -2745,3 +2799,9 @@ mod link_key_tests {
         <LinkCadence as AmbiguousIfDefault<_>>::some_item();
     }
 }
+
+#[cfg(test)]
+mod retransmit_tests;
+
+#[cfg(test)]
+mod key_lifetime_tests;
