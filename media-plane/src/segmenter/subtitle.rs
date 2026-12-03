@@ -336,7 +336,7 @@ impl<D: CueDecoder> Core<D> {
         });
         let Some(delta) = cut.start_dts.checked_sub(origin_dts.0) else {
             self.damage.push(Damage::new(
-                DamageKind::TimelineRepaired,
+                DamageKind::MediaUnitDropped,
                 Severity::Degraded,
                 "subtitle leader cut decode time",
             ));
@@ -1525,8 +1525,8 @@ mod tests {
             anchor
                 .damage
                 .drain(..)
-                .any(|report| report.kind() == DamageKind::TimelineRepaired),
-            "the skipped cut must be reported as timeline damage"
+                .any(|report| report.kind() == DamageKind::MediaUnitDropped),
+            "the skipped cut must be reported as a dropped unit"
         );
 
         let mut replay = core();
