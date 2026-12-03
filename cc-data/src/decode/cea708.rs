@@ -413,10 +413,10 @@ impl Window {
     fn back_space(&mut self) {
         if self.pen_col > 0 {
             self.pen_col -= 1;
-            if let Some(row) = self.rows.get_mut(self.pen_row) {
-                if let Some((at, old)) = row.char_indices().nth(self.pen_col) {
-                    row.replace_range(at..at + old.len_utf8(), " ");
-                }
+            if let Some(row) = self.rows.get_mut(self.pen_row)
+                && let Some((at, old)) = row.char_indices().nth(self.pen_col)
+            {
+                row.replace_range(at..at + old.len_utf8(), " ");
             }
         }
     }
