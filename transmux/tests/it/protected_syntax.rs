@@ -9,8 +9,11 @@
 //!
 //! Inputs: the committed clear `fixtures/ts/h264/interlaced.ts` and
 //! `fixtures/ts/hevc/main.ts`, encrypted by this crate's own encryptor with a
-//! NAL-aware subsample map (everything after each NAL header is ciphertext,
-//! slice headers included) and with a full-sample map; the real ffmpeg
+//! NAL-aware subsample map that leaves only the NAL header clear (the encryptor
+//! writes that map for a slice whose parameter sets it has not seen: slice
+//! headers are ciphertext) and with a full-sample map; the map it writes for a
+//! slice it can read leaves the slice header clear, so its facts are readable
+//! before decryption; the real ffmpeg
 //! `fixtures/mp4/cenc.mp4`; and MPEG's file-format conformance files
 //! (`cens`, `cbc1`: now typed schemes), read in place through `test_fixtures::conformance`.
 //!
@@ -19,7 +22,7 @@
 #![cfg(all(feature = "std", feature = "cenc"))]
 
 use broadcast_bitstream::annexb::NAL_LENGTH_SIZE;
-use broadcast_bitstream::nal::{NalCodec, is_vcl_nal};
+use broadcast_bitstream::nal::{HEVC_PPS_NUT, NalCodec, is_vcl_nal};
 use broadcast_core::cenc::CencScheme;
 use test_harness::collect::{
     CollectMode, Collected as Media, CollectedSelectExt, media_from_mp4, media_from_ts,
@@ -67,10 +70,67 @@ fn codec_of(media: &Media) -> NalCodec {
     }
 }
 
+fn without_pps(media: &Media) -> Media {
+    let mut stripped = media.clone();
+    match &mut stripped.tracks[0].spec.config {
+        CodecConfig::Avc { config, .. } => config.config.pps.clear(),
+        CodecConfig::Hevc { config, .. } => config
+            .config
+            .arrays
+            .retain(|array| array.nal_unit_type != HEVC_PPS_NUT),
+        _ => panic!("not a NAL-carried track"),
+    }
+    stripped
+}
+
 fn encrypt(media: &Media, scheme: CencScheme, policy: SubsamplePolicy) -> Media {
     let mut stage =
         CencEncryptStage::new(KEY, EncryptConfig::new(scheme, KID, policy)).expect("encryptor");
     crate::cenc_support::run(&mut stage, media).expect("encrypt")
+}
+
+fn without_in_band_parameter_sets(media: &Media) -> Media {
+    let mut stripped = media.clone();
+    let codec = codec_of(media);
+    for sample in &mut stripped.tracks[0].samples {
+        let mut data = Vec::with_capacity(sample.data.len());
+        for nal in broadcast_bitstream::annexb::iter_length_prefixed_nals(&sample.data)
+            .expect("length-prefixed")
+        {
+            let parameter_set = match codec {
+                NalCodec::Avc => matches!(nal[0] & 0x1f, 7 | 8),
+                _ => matches!((nal[0] >> 1) & 0x3f, 32..=34),
+            };
+            if !parameter_set {
+                data.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+                data.extend_from_slice(nal);
+            }
+        }
+        sample.data = bytes::Bytes::from(data);
+    }
+    stripped
+}
+
+/// The clear stream a case encrypts: the header-only map is what the encryptor
+/// writes for a slice whose parameter sets it never saw (the clip without its
+/// in-band parameter sets, and its config without the PPS).
+fn comparison_base(media: &Media, case: Case) -> Media {
+    match case.map {
+        MapKind::Whole => media.clone(),
+        MapKind::HeaderOnly => without_in_band_parameter_sets(media),
+    }
+}
+
+fn encrypt_case(media: &Media, case: Case) -> Media {
+    match case.map {
+        MapKind::Whole => encrypt(media, case.scheme, SubsamplePolicy::WholeSample),
+        MapKind::HeaderOnly => {
+            let base = without_in_band_parameter_sets(media);
+            let mut protected = encrypt(&without_pps(&base), case.scheme, SubsamplePolicy::Video);
+            protected.tracks[0].spec.config = media.tracks[0].spec.config.clone();
+            protected
+        }
+    }
 }
 
 fn decrypt(media: &Media, keys: KeyMap) -> Result<Media, Error> {
@@ -125,11 +185,32 @@ fn clear_facts(media: &Media) -> Vec<Option<broadcast_bitstream::interlace::Pict
 
 const CASES: [&str; 2] = ["ts/h264/interlaced.ts", "ts/hevc/main.ts"];
 
-fn policies() -> [(CencScheme, SubsamplePolicy); 3] {
+#[derive(Debug, Clone, Copy)]
+enum MapKind {
+    HeaderOnly,
+    Whole,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Case {
+    scheme: CencScheme,
+    map: MapKind,
+}
+
+fn policies() -> [Case; 3] {
     [
-        (CencScheme::Cenc, SubsamplePolicy::Video),
-        (CencScheme::Cbcs, SubsamplePolicy::Video),
-        (CencScheme::Cenc, SubsamplePolicy::WholeSample),
+        Case {
+            scheme: CencScheme::Cenc,
+            map: MapKind::HeaderOnly,
+        },
+        Case {
+            scheme: CencScheme::Cbcs,
+            map: MapKind::HeaderOnly,
+        },
+        Case {
+            scheme: CencScheme::Cenc,
+            map: MapKind::Whole,
+        },
     ]
 }
 
@@ -140,11 +221,11 @@ fn ciphertext_slice_headers_yield_no_facts_and_the_container_flag_decides_the_ke
         let codec = codec_of(&clear);
         let want = clear_facts(&clear);
         assert!(want.iter().all(Option::is_some), "{rel}: clear facts exist");
-        for (scheme, policy) in policies() {
-            let protected = encrypt(&clear, scheme, policy);
+        for case in policies() {
+            let protected = encrypt_case(&clear, case);
             let track = &protected.tracks[0];
             for (index, sample) in track.samples.iter().enumerate() {
-                let who = format!("{rel} {scheme:?} {policy:?} sample {index}");
+                let who = format!("{rel} {case:?} sample {index}");
                 assert!(sample.protection.is_some(), "{who}");
                 assert_no_fact_from_ciphertext(
                     video_picture_facts(&track.spec.config, sample),
@@ -156,7 +237,7 @@ fn ciphertext_slice_headers_yield_no_facts_and_the_container_flag_decides_the_ke
                     original.opens_idr(codec, NAL_LENGTH_SIZE),
                     "{who}: IDR from the clear NAL headers, else the container flag"
                 );
-                if matches!(policy, SubsamplePolicy::WholeSample) {
+                if matches!(case.map, MapKind::Whole) {
                     assert!(sample.readable_prefix().is_empty(), "{who}");
                     assert!(sample.readable_nals(NAL_LENGTH_SIZE).is_none(), "{who}");
                 } else {
@@ -181,12 +262,13 @@ fn pass_through_keeps_facts_unknown_and_decrypt_restores_the_clear_facts() {
         let clear = video_only(rel);
         let codec = codec_of(&clear);
         let want = clear_facts(&clear);
-        for (scheme, policy) in policies() {
-            let repackaged = through_cmaf(&encrypt(&clear, scheme, policy));
+        for case in policies() {
+            let base = comparison_base(&clear, case);
+            let repackaged = through_cmaf(&encrypt_case(&clear, case));
             let track = &repackaged.tracks[0];
             assert_eq!(track.samples.len(), clear.tracks[0].samples.len());
             for (index, sample) in track.samples.iter().enumerate() {
-                let who = format!("{rel} {scheme:?} {policy:?} sample {index}");
+                let who = format!("{rel} {case:?} sample {index}");
                 assert_no_fact_from_ciphertext(
                     video_picture_facts(&track.spec.config, sample),
                     &who,
@@ -199,10 +281,10 @@ fn pass_through_keeps_facts_unknown_and_decrypt_restores_the_clear_facts() {
             let decrypted = decrypt(&repackaged, keys()).expect("decrypt");
             let track = &decrypted.tracks[0];
             for (index, sample) in track.samples.iter().enumerate() {
-                let who = format!("{rel} {scheme:?} {policy:?} sample {index}");
+                let who = format!("{rel} {case:?} sample {index}");
                 let original = &clear.tracks[0].samples[index];
                 assert!(sample.protection.is_none(), "{who}");
-                assert_eq!(sample.data, original.data, "{who}");
+                assert_eq!(sample.data, base.tracks[0].samples[index].data, "{who}");
                 assert_eq!(
                     video_picture_facts(&track.spec.config, sample),
                     want[index],
@@ -212,6 +294,29 @@ fn pass_through_keeps_facts_unknown_and_decrypt_restores_the_clear_facts() {
                     sample.opens_idr(codec, NAL_LENGTH_SIZE),
                     original.opens_idr(codec, NAL_LENGTH_SIZE),
                     "{who}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_map_the_encryptor_writes_leaves_the_slice_header_readable_before_decryption() {
+    for rel in CASES {
+        let clear = video_only(rel);
+        let want = clear_facts(&clear);
+        for scheme in [CencScheme::Cenc, CencScheme::Cens, CencScheme::Cbcs] {
+            let protected = encrypt(&clear, scheme, SubsamplePolicy::Video);
+            let track = &protected.tracks[0];
+            for (index, sample) in track.samples.iter().enumerate() {
+                assert!(
+                    sample.protection.is_some(),
+                    "{rel} {scheme:?} sample {index}"
+                );
+                assert_eq!(
+                    video_picture_facts(&track.spec.config, sample),
+                    want[index],
+                    "{rel} {scheme:?} sample {index}: the slice header is clear"
                 );
             }
         }
@@ -578,16 +683,17 @@ fn derived_alone(encrypted: &Media) -> Result<test_harness::collect::CollectedTr
 
 #[test]
 fn trick_play_of_protected_video_stays_decryptable_sample_by_sample() {
-    for case in CASES {
-        let clear = video_only(case);
-        let keyframes: Vec<&Sample> = clear.tracks[0]
-            .samples
-            .iter()
-            .filter(|sample| sample.flags.is_sync)
-            .collect();
-        for (scheme, policy) in policies() {
-            let who = format!("{case} {scheme:?} {policy:?}");
-            let encrypted = encrypt(&clear, scheme, policy);
+    for rel in CASES {
+        let clear = video_only(rel);
+        for case in policies() {
+            let who = format!("{rel} {case:?}");
+            let base = comparison_base(&clear, case);
+            let keyframes: Vec<&Sample> = base.tracks[0]
+                .samples
+                .iter()
+                .filter(|sample| sample.flags.is_sync)
+                .collect();
+            let encrypted = encrypt_case(&clear, case);
             let derived = derived_alone(&encrypted).expect("derive");
             assert!(
                 derived.spec.protection.is_some(),
