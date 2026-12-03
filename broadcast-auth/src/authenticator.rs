@@ -96,7 +96,9 @@ impl Authenticator {
     ) -> Result<Self> {
         let state = match &credentials {
             Credentials::Bearer { .. } => SchemeState::Bearer,
-            Credentials::Basic { .. } | Credentials::Digest { .. } | Credentials::Password { .. } => {
+            Credentials::Basic { .. }
+            | Credentials::Digest { .. }
+            | Credentials::Password { .. } => {
                 SchemeState::Password(choose_client(www_authenticate, &credentials, floor)?)
             }
         };

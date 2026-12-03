@@ -72,11 +72,8 @@ fn the_strongest_offered_digest_algorithm_wins() {
 
 #[test]
 fn a_floor_refuses_a_downgrade_to_a_weaker_algorithm() {
-    let refused = Authenticator::from_challenge_with_floor(
-        DIGEST_MD5,
-        digest(),
-        DigestAlgorithm::Sha256,
-    );
+    let refused =
+        Authenticator::from_challenge_with_floor(DIGEST_MD5, digest(), DigestAlgorithm::Sha256);
     assert!(matches!(refused, Err(Error::SchemeNotOffered)));
     let header = format!("{DIGEST_MD5}, {DIGEST_SHA256}");
     let mut accepted =
@@ -91,7 +88,10 @@ fn a_floor_refuses_a_downgrade_to_a_weaker_algorithm() {
 #[test]
 fn a_malformed_allowed_challenge_is_a_parse_error_not_a_missing_scheme() {
     let result = Authenticator::from_challenge("Digest realm=\"x\"", digest());
-    assert!(matches!(result, Err(Error::ChallengeParse(_))), "{result:?}");
+    assert!(
+        matches!(result, Err(Error::ChallengeParse(_))),
+        "{result:?}"
+    );
 }
 
 fn origin() -> Url {
@@ -128,7 +128,10 @@ fn credentials_never_leave_the_origin_after_a_redirect() {
     let (mut state, decision) = challenged(digest(), DIGEST_MD5);
     assert!(matches!(decision, AuthDecision::Replay));
     let same = state.request_headers(&origin(), Instant::from_micros(0));
-    assert!(same.iter().any(|(n, _)| n.eq_ignore_ascii_case("authorization")));
+    assert!(
+        same.iter()
+            .any(|(n, _)| n.eq_ignore_ascii_case("authorization"))
+    );
     for elsewhere in [
         "https://other.test/live",
         "http://cameras.test/live",
