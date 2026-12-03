@@ -1471,8 +1471,8 @@ fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 fn sweep_files() -> Vec<(String, std::path::PathBuf)> {
     let mut found = Vec::new();
     let mut tiers: Vec<(&str, std::path::PathBuf)> = vec![("public", test_fixtures::root())];
-    if let Some(private) = test_fixtures::private_root() {
-        tiers.push(("private", private.join("fixtures")));
+    if let Some(private) = test_fixtures::private("") {
+        tiers.push(("private", private));
     }
     if let Some(suite) = test_fixtures::conformance("whole_file_round_trip") {
         tiers.push(("conformance", suite.join("data")));

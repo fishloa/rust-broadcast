@@ -1955,7 +1955,8 @@ impl Reader {
     }
 
     /// Declare that the bytes supplied so far end one self-contained unit of
-    /// sequential input: a media segment.
+    /// sequential input: a media segment. A unit boundary also ends the
+    /// continuity a `tfdt` regression is measured against.
     ///
     /// `unit_end` is the absolute offset one past the unit's last byte, the
     /// caller's running sequential position. A top-level box whose declared end
@@ -1990,6 +1991,7 @@ impl Reader {
                 ),
             ));
         }
+        self.played.iter_mut().for_each(|played| *played = false);
         if let Some(ready) = self.ready.take() {
             self.retime_after_cut(&ready.samples, unit_end);
             let emitted = ready.next;

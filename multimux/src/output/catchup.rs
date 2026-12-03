@@ -944,7 +944,7 @@ mod tests {
         // segment wrote display geometry (Phase 4a-1) plus 19 for the `colr`
         // nclx box its SPS now earns (the SPS signals BT.709 colour): box
         // header 8 + colour_type 4 + three u16 code points 6 + full-range byte 1.
-        const INIT_LEN: usize = 652 + 19;
+        const INIT_LEN: usize = 644 + 19;
 
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()

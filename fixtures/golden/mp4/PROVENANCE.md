@@ -45,3 +45,8 @@ The `cmaf` hashes of `transmux/tests/it/sweep_output_golden.rs` (`fragment_write
 `hevc_and_dolby_muxer_outputs_are_unchanged`) were re-pinned for the same reason; with the old
 brand set restored in the writer every one of them, and this file, reproduced byte for byte, so
 the `ftyp` is the only difference.
+
+The `ftyp` shrank by 8 bytes (28 to 20), so three expectations moved with it and nothing else:
+`DAMAGED_FRAGMENT_OFFSET` in `smooth-runtime/tests/it/engine_faults.rs` (8725 to 8717), `INIT_LEN`
+in `multimux/src/output/catchup.rs` (652 to 644 plus its 19) and `NON_SPLIT_DIGEST` in
+`multimux/tests/it/split_audio.rs`.

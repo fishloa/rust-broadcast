@@ -289,6 +289,7 @@ pub fn sample_ranges_in_run_until(
 
 /// Where a track fragment's data is addressed from (ISO/IEC 14496-12:2026
 /// §8.8.7.1 Table 6, condition C and §8.7.2).
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DataOrigin {
     /// This file: offsets are file offsets, the base follows Table 6's
@@ -303,6 +304,20 @@ pub enum DataOrigin {
     /// `None` while its payload is not located, so the run cannot be placed.
     Identified(Option<u64>),
 }
+
+impl DataOrigin {
+    /// A short, stable label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::ThisFile => "this file",
+            Self::External => "another file",
+            Self::Identified(_) => "identified media data",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(DataOrigin);
 
 /// [`sample_ranges_in_run_until`] with each track fragment's data origin named
 /// by `origin_of`, so a fragment whose sample entry references an `imda`

@@ -69,8 +69,7 @@ fn through_imda(original: &[u8], reference: Reference) -> Vec<u8> {
     let payloads = mdat_ranges(original);
     let mut out = Vec::new();
     let mut moof_sequence = 0u32;
-    let mut items = BoxIter::new(original).filter_map(Result::ok).peekable();
-    while let Some(item) = items.next() {
+    for item in BoxIter::new(original).filter_map(Result::ok) {
         match item.four_cc() {
             kind if CONTAINERS.contains(&kind) => {
                 out.extend_from_slice(&boxed(&kind, &swap_dref(item.body, reference)));
