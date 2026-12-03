@@ -1001,7 +1001,6 @@ fn read_aux_entry(
                     subsamples: entry.subsamples,
                     encryption_group: None,
                     multi_key: None,
-                    key_index_guessed: false,
                 },
                 next,
             ))
@@ -1010,7 +1009,7 @@ fn read_aux_entry(
             let (info, next) = MultiKeySampleInfo::parse_at(bytes, offset, keys, width)?;
             Ok((
                 crate::writer::SampleAux {
-                    multi_key: Some(info),
+                    multi_key: Some(alloc::sync::Arc::new(info)),
                     ..Default::default()
                 },
                 next,
@@ -1104,8 +1103,11 @@ pub(crate) fn read_aux_entries(
     })?;
     let (mut entries, _) = read(width)?;
     if !settled {
-        for entry in entries.iter_mut().filter(|entry| entry.multi_key.is_some()) {
-            entry.key_index_guessed = true;
+        for info in entries
+            .iter_mut()
+            .filter_map(|entry| entry.multi_key.as_mut())
+        {
+            alloc::sync::Arc::make_mut(info).width_guessed = true;
         }
     }
     Ok(AuxEntries {
@@ -1207,7 +1209,7 @@ pub struct KeyedSubSample {
 /// one keeps the width it was read with and writes it back. An IV is as wide as the
 /// `Per_Sample_IV_Size` of the key it names, so a constant-IV key contributes
 /// none.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct MultiKeySampleInfo {
     pub ivs: Vec<KeyIv>,
@@ -1216,7 +1218,21 @@ pub struct MultiKeySampleInfo {
     /// read with, and the one it is written with, so a box that carries 8-bit
     /// indices is rewritten byte for byte.
     pub index_width: KeyIndexWidth,
+    /// `index_width` was a guess: the box's size matched neither width. How the
+    /// entry was read, not what it states, so it is left out of equality; a
+    /// decryption refuses an entry with it set rather than rely on the guess.
+    pub width_guessed: bool,
 }
+
+impl PartialEq for MultiKeySampleInfo {
+    fn eq(&self, other: &Self) -> bool {
+        self.ivs == other.ivs
+            && self.subsamples == other.subsamples
+            && self.index_width == other.index_width
+    }
+}
+
+impl Eq for MultiKeySampleInfo {}
 
 /// Width of the IV count of a multi-key `senc` entry.
 const MULTI_KEY_IV_COUNT_LEN: usize = 2;
@@ -1337,6 +1353,7 @@ impl MultiKeySampleInfo {
                 ivs,
                 subsamples,
                 index_width: width,
+                width_guessed: false,
             },
             c,
         ))
@@ -2820,6 +2837,7 @@ mod tests {
                 },
             ],
             index_width: KeyIndexWidth::Wide,
+            width_guessed: false,
         };
         let mut buf = alloc::vec![0u8; info.encoded_len()];
         assert_eq!(info.write_into(&mut buf, 0).expect("write"), buf.len());
@@ -4126,6 +4144,7 @@ mod tests {
             }],
             subsamples: Vec::new(),
             index_width: KeyIndexWidth::Wide,
+            width_guessed: false,
         };
         let senc =
             KeyedSampleEncryptionBox::new(SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION, alloc::vec![info]);

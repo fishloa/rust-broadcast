@@ -205,13 +205,15 @@ fn a_multi_key_sample_with_an_unsettled_key_index_width_is_not_decrypted() {
     };
     let source = demux(&input);
     let damaged = demux(&with_unsettled_senc(&source));
-    assert!(
-        damaged.tracks[0].samples.iter().all(|s| s
-            .protection
+    assert!(damaged.tracks[0].samples.iter().all(|s| {
+        s.protection
             .as_deref()
             .unwrap()
-            .key_index_guessed)
-    );
+            .keyed_entry
+            .as_deref()
+            .unwrap()
+            .width_guessed
+    }));
     let mut stage =
         CencDecryptStage::new(both_keys(), test_harness::isobmff_limits().max_need_bytes());
     let refused = crate::cenc_support::run(&mut stage, &damaged);
@@ -223,13 +225,15 @@ fn a_multi_key_sample_with_an_unsettled_key_index_width_is_not_decrypted() {
         "{:?}",
         refused.map(|_| ())
     );
-    assert!(
-        source.tracks[0].samples.iter().all(|s| !s
-            .protection
+    assert!(source.tracks[0].samples.iter().all(|s| {
+        !s.protection
             .as_deref()
             .unwrap()
-            .key_index_guessed)
-    );
+            .keyed_entry
+            .as_deref()
+            .unwrap()
+            .width_guessed
+    }));
 }
 
 #[test]

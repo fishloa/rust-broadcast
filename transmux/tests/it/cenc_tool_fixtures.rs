@@ -524,3 +524,342 @@ fn constant_iv_rotation_8_byte_iv_and_pssh_files_decrypt_to_the_clear_clip() {
         }
     }
 }
+
+struct NalShape {
+    vcl: bool,
+    length_clear: bool,
+    header_clear: bool,
+    whole_clear: bool,
+    clear_prefix: usize,
+    protected: usize,
+}
+
+fn nal_shapes(media: &Collected, hevc: bool) -> Vec<Vec<NalShape>> {
+    let header_len = if hevc { 2 } else { 1 };
+    media.tracks[0]
+        .samples
+        .iter()
+        .map(|sample| {
+            let mut mask = vec![false; sample.data.len()];
+            let subsamples = sample
+                .protection
+                .as_deref()
+                .map_or(&[][..], |p| p.subsamples.as_slice());
+            if subsamples.is_empty() {
+                mask.iter_mut().for_each(|m| *m = true);
+            } else {
+                let mut at = 0;
+                for sub in subsamples {
+                    at += usize::from(sub.bytes_of_clear_data);
+                    let end = at + sub.bytes_of_protected_data as usize;
+                    mask[at..end].iter_mut().for_each(|m| *m = true);
+                    at = end;
+                }
+            }
+            let mut shapes = Vec::new();
+            let mut at = 0;
+            while at + 4 <= sample.data.len() {
+                let len = u32::from_be_bytes(sample.data[at..at + 4].try_into().expect("length"))
+                    as usize;
+                let (start, end) = (at + 4, at + 4 + len);
+                let first = sample.data[start];
+                let (ty, vcl) = if hevc {
+                    let ty = (first >> 1) & 0x3f;
+                    (ty, ty < 32)
+                } else {
+                    let ty = first & 0x1f;
+                    (ty, (1..=5).contains(&ty))
+                };
+                let _ = ty;
+                let nal = &mask[start..end];
+                shapes.push(NalShape {
+                    vcl,
+                    length_clear: mask[at..start].iter().all(|m| !m),
+                    header_clear: nal[..header_len].iter().all(|m| !m),
+                    whole_clear: nal.iter().all(|m| !m),
+                    clear_prefix: nal.iter().take_while(|m| !**m).count(),
+                    protected: nal.iter().filter(|m| **m).count(),
+                });
+                at = end;
+            }
+            shapes
+        })
+        .collect()
+}
+
+fn our_shapes(codec: &str, scheme: CencScheme) -> Vec<Vec<NalShape>> {
+    let clear = demux(&format!("src-{codec}.mp4"));
+    let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+    let media = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+    nal_shapes(&media, codec == "hevc")
+}
+
+const NON_VCL_CLEAR_SCHEMES: [CencScheme; 3] =
+    [CencScheme::Cenc, CencScheme::Cens, CencScheme::Cbcs];
+
+/// What every compared tool agrees on, whatever the scheme: the NAL length
+/// field is clear, and the encryptor leaves clear nothing the tool protects
+/// (Bento4's `cbc1` on HEVC counts its block-aligned range back from the NAL
+/// end into the second header byte; such a NAL is not compared byte for byte). `tool_clears_non_vcl` and `ours_clears_non_vcl` are the
+/// recorded behaviours of each side for this scheme.
+fn assert_agrees(
+    label: &str,
+    ours: &[Vec<NalShape>],
+    theirs: &[Vec<NalShape>],
+    tool_clears_non_vcl: bool,
+    ours_clears_non_vcl: bool,
+) -> usize {
+    assert_eq!(ours.len(), theirs.len(), "{label}: sample count");
+    let mut non_vcl = 0usize;
+    for (index, (mine, tool)) in ours.iter().zip(theirs).enumerate() {
+        assert_eq!(mine.len(), tool.len(), "{label}: sample {index} NAL count");
+        for (nal, (m, t)) in mine.iter().zip(tool).enumerate() {
+            let who = format!("{label}: sample {index} NAL {nal}");
+            assert_eq!(m.vcl, t.vcl, "{who}");
+            assert!(
+                m.length_clear && t.length_clear,
+                "{who}: length field clear"
+            );
+            assert!(m.header_clear, "{who}: our NAL header is clear");
+            if m.vcl {
+                let counted_back_from_the_nal_end = !t.header_clear;
+                assert!(
+                    counted_back_from_the_nal_end || t.clear_prefix >= m.clear_prefix,
+                    "{who}: we clear {} bytes, the tool {}",
+                    m.clear_prefix,
+                    t.clear_prefix
+                );
+                assert!(
+                    t.protected > 0 && m.protected > 0,
+                    "{who}: slice data protected"
+                );
+            } else {
+                non_vcl += 1;
+                assert_eq!(t.whole_clear, tool_clears_non_vcl, "{who}: tool non-VCL");
+                assert_eq!(m.whole_clear, ours_clears_non_vcl, "{who}: our non-VCL");
+            }
+        }
+    }
+    non_vcl
+}
+
+/// Committed tool output against our map for the same clip: GPAC leaves
+/// non-VCL NAL units clear under every scheme, Bento4 under all but `cbc1`;
+/// we do under `cenc`, `cens` and `cbcs`, where both tools agree (the
+/// `cbc1` disagreement is recorded in the evidence note and not followed).
+#[test]
+fn our_subsample_map_agrees_with_the_committed_tool_files() {
+    for codec in ["avc", "hevc"] {
+        for scheme in [
+            CencScheme::Cenc,
+            CencScheme::Cens,
+            CencScheme::Cbc1,
+            CencScheme::Cbcs,
+        ] {
+            let ours = our_shapes(codec, scheme);
+            let ours_clears = NON_VCL_CLEAR_SCHEMES.contains(&scheme);
+            for (prefix, tool_clears) in [("b4", ours_clears), ("gp", true)] {
+                let name = format!("{prefix}-{}-{codec}.mp4", scheme.name());
+                let theirs = nal_shapes(&demux(&name), codec == "hevc");
+                let non_vcl = assert_agrees(&name, &ours, &theirs, tool_clears, ours_clears);
+                assert!(
+                    non_vcl > 0 || codec == "hevc",
+                    "{name}: the AVC clip carries an SEI NAL unit"
+                );
+            }
+        }
+    }
+}
+
+/// FFmpeg leaves one byte of the NAL header clear and protects non-VCL NAL
+/// units; recorded as a disagreement, not followed.
+#[test]
+fn ffmpeg_protects_non_vcl_nal_units_and_clears_one_header_byte() {
+    for codec in ["avc", "hevc"] {
+        let theirs = nal_shapes(&demux(&format!("ff-cenc-{codec}.mp4")), codec == "hevc");
+        let mut non_vcl = 0usize;
+        for sample in &theirs {
+            for nal in sample {
+                assert!(nal.length_clear && nal.clear_prefix == 1, "{codec}");
+                if !nal.vcl {
+                    non_vcl += 1;
+                    assert!(!nal.whole_clear, "{codec}: FFmpeg protects non-VCL");
+                }
+            }
+        }
+        assert!(non_vcl > 0 || codec == "hevc");
+    }
+}
+
+/// Where Bento4 and GPAC both clear the slice header (`cbcs`), their maps
+/// are the same bytes: the clear run after the length field is the NAL header
+/// and the slice header, nothing more.
+#[test]
+fn bento4_and_gpac_write_the_same_cbcs_map() {
+    for codec in ["avc", "hevc"] {
+        let b4 = nal_shapes(&demux(&format!("b4-cbcs-{codec}.mp4")), codec == "hevc");
+        let gp = nal_shapes(&demux(&format!("gp-cbcs-{codec}.mp4")), codec == "hevc");
+        for (sample, (a, b)) in b4.iter().zip(&gp).enumerate() {
+            for (nal, (x, y)) in a.iter().zip(b).enumerate() {
+                assert_eq!(
+                    (x.clear_prefix, x.protected, x.whole_clear),
+                    (y.clear_prefix, y.protected, y.whole_clear),
+                    "{codec} sample {sample} NAL {nal}"
+                );
+            }
+        }
+    }
+}
+
+const CONFORMANCE_HEVC: [(&str, CencScheme); 4] = [
+    ("video_cenc_64iv.mp4", CencScheme::Cenc),
+    ("video_cens_64iv.mp4", CencScheme::Cens),
+    ("video_cbc1.mp4", CencScheme::Cbc1),
+    ("video_cbcs.mp4", CencScheme::Cbcs),
+];
+
+/// MPEG's conformance files (GPAC-authored HEVC): non-VCL NAL units wholly
+/// clear, the length field and NAL header clear, slice data protected.
+#[test]
+fn the_conformance_files_leave_non_vcl_nal_units_clear() {
+    let Some(root) = test_fixtures::conformance("transmux cenc_tool_fixtures clear map") else {
+        return;
+    };
+    for (file, scheme) in CONFORMANCE_HEVC {
+        let path = root
+            .join("data/file_features/under_consideration/cenc")
+            .join(file);
+        let bytes = std::fs::read(&path).expect("conformance file");
+        let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+        assert_eq!(media.tracks[0].spec.config.name(), "HEVC", "{file}");
+        let mut non_vcl = 0usize;
+        for sample in nal_shapes(&media, true) {
+            for nal in sample {
+                assert!(nal.length_clear && nal.header_clear, "{file} ({scheme:?})");
+                if nal.vcl {
+                    assert!(nal.protected > 0, "{file}: slice data protected");
+                } else {
+                    non_vcl += 1;
+                    assert!(nal.whole_clear, "{file}: non-VCL wholly clear");
+                }
+            }
+        }
+        assert!(non_vcl > 0, "{file}");
+    }
+}
+
+/// The comparison again, against the tools run now over the clear clip: the
+/// committed files are what the tools write today.
+#[test]
+fn our_subsample_map_agrees_with_bento4_and_gpac_run_now() {
+    let b4 = require_tool_lenient("mp4encrypt", "--version", "REQUIRE_MP4ENCRYPT");
+    let gp = require_tool("gpac", "-h", "REQUIRE_GPAC");
+    if !(b4 || gp) {
+        return;
+    }
+    let dir = test_fixtures::process::scratch_dir("cenc_clear_map_live");
+    for codec in ["avc", "hevc"] {
+        let source = test_fixtures::root()
+            .join(DIR)
+            .join(format!("src-{codec}.mp4"));
+        for scheme in [CencScheme::Cenc, CencScheme::Cens, CencScheme::Cbcs] {
+            let ours = our_shapes(codec, scheme);
+            if b4 {
+                let output = dir.join(format!("b4-{}-{codec}.mp4", scheme.name()));
+                let method = format!("MPEG-{}", scheme.name().to_uppercase());
+                run_tool(
+                    Command::new(tool("mp4encrypt"))
+                        .args(["--method", &method, "--key"])
+                        .arg(format!("1:{}:0123456789abcdef", hex(&KEY)))
+                        .arg("--property")
+                        .arg(format!("1:KID:{}", hex(&KID)))
+                        .arg(&source)
+                        .arg(&output),
+                    "mp4encrypt",
+                );
+                let bytes = std::fs::read(&output).expect("read");
+                let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+                let theirs = nal_shapes(&media, codec == "hevc");
+                let non_vcl = assert_agrees(
+                    &format!("live b4 {}-{codec}", scheme.name()),
+                    &ours,
+                    &theirs,
+                    true,
+                    true,
+                );
+                assert!(non_vcl > 0 || codec == "hevc");
+            }
+            if gp {
+                let drm = dir.join("drm.xml");
+                std::fs::write(&drm, gpac_drm(scheme, true)).expect("drm");
+                let output = dir.join(format!("gp-{}-{codec}.mp4", scheme.name()));
+                run_tool(
+                    Command::new(tool("gpac"))
+                        .arg("-i")
+                        .arg(&source)
+                        .arg(format!("cecrypt:cfile={}", drm.display()))
+                        .arg("-o")
+                        .arg(format!("{}:frag:cdur=0.5", output.display())),
+                    "gpac cecrypt",
+                );
+                let bytes = std::fs::read(&output).expect("read");
+                let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+                let theirs = nal_shapes(&media, codec == "hevc");
+                let non_vcl = assert_agrees(
+                    &format!("live gp {}-{codec}", scheme.name()),
+                    &ours,
+                    &theirs,
+                    true,
+                    true,
+                );
+                assert!(non_vcl > 0 || codec == "hevc");
+            }
+        }
+    }
+}
+
+const MANY_SLICES: usize = 60;
+const SLICE_PAYLOAD: usize = 30;
+const SAIZ_VERSION_OFFSET: usize = 4;
+const SAIZ_VERSION_16_BIT: u8 = 1;
+
+/// A sample of many slices carries more than 255 bytes of auxiliary
+/// information, which `saiz` states in its 16-bit form (ISO/IEC 14496-12:2026
+/// §8.7.8.2); the packaged file decrypts to the clear sample.
+#[test]
+fn a_sample_of_many_slices_is_packaged_with_a_16_bit_saiz_and_decrypts() {
+    let mut clear = demux("src-avc.mp4");
+    clear.tracks[0].samples.truncate(1);
+    let mut data = Vec::new();
+    for slice in 0..MANY_SLICES {
+        let mut nal = vec![0x21u8, slice as u8];
+        nal.resize(SLICE_PAYLOAD, slice as u8);
+        data.extend_from_slice(&u32::try_from(nal.len()).expect("length").to_be_bytes());
+        data.extend_from_slice(&nal);
+    }
+    clear.tracks[0].samples[0].data = bytes::Bytes::from(data.clone());
+    let mut stage =
+        CencEncryptStage::new(KEY, config(CencScheme::Cenc, true, false)).expect("config");
+    let media = crate::cenc_support::run(&mut stage, &clear).expect("encrypt");
+    let subsamples = &media.tracks[0].samples[0]
+        .protection
+        .as_deref()
+        .expect("protected")
+        .subsamples;
+    assert_eq!(subsamples.len(), MANY_SLICES);
+    let track_id = media.tracks[0].spec.track_id;
+    let protection = media.tracks[0].spec.protection.clone().expect("protection");
+    let raw = crate::cmaf::package(&media).expect("package");
+    let file = protect_init_segment(&raw, track_id, &protection, &test_harness::isobmff_limits())
+        .expect("protect init");
+    let saiz = file.windows(4).position(|w| w == b"saiz").expect("saiz");
+    assert_eq!(file[saiz + SAIZ_VERSION_OFFSET], SAIZ_VERSION_16_BIT);
+    let packaged = demux_bytes(&file);
+    let keys = KeyMap::new().with_key(KID, KEY);
+    let clear_again = decrypt(&packaged, keys).expect("decrypt");
+    assert!(clear_again.tracks[0].samples[0].data.as_ref() == data.as_slice());
+}
+
+fn demux_bytes(bytes: &[u8]) -> Collected {
+    media_from_mp4(bytes, CollectMode::Seekable).expect("demux")
+}

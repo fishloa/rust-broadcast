@@ -2101,7 +2101,6 @@ mod equality_tests {
             subsamples: Vec::new(),
             key_group: None,
             keyed_entry: None,
-            key_index_guessed: false,
         }));
         assert!(!same(&base, &m), "sample protection");
     }

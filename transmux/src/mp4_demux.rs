@@ -946,7 +946,6 @@ impl Mp4Demux {
                         subsamples: Vec::new(),
                         key_group: sref.encryption_group.clone(),
                         keyed_entry: None,
-                        key_index_guessed: false,
                     }))
                 }
                 None => None,

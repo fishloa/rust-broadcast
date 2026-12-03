@@ -534,7 +534,6 @@ mod tests {
             subsamples: Vec::new(),
             key_group: None,
             keyed_entry: None,
-            key_index_guessed: false,
         });
         let mut idr_looking = sample(au(4, &[IDR_SLICE.to_vec()]), 0);
         idr_looking.protection = Some(protection.clone());

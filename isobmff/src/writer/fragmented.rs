@@ -1380,7 +1380,7 @@ impl ProtectionSets {
                     },
                 }
                 track_groups.push(aux.encryption_group.clone());
-                track_keyed.push(aux.multi_key.clone());
+                track_keyed.push(aux.multi_key.as_deref().cloned());
                 track_entries.push(SampleEncryptionEntry {
                     initialization_vector: aux.initialization_vector.clone(),
                     subsamples: aux.subsamples.clone(),
