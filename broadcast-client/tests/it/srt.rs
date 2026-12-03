@@ -901,6 +901,62 @@ fn a_peer_clock_far_from_zero_still_releases_its_first_packet_after_the_latency(
     assert_eq!(first_sample_at, Some(242_000));
 }
 
+const SLOW_HANDSHAKE_US: u64 = 800_000;
+
+fn first_sample_delay_after_streaming_starts(slow_handshake: bool) -> u64 {
+    let ts = small();
+    let mut sim = SrtSim::open(
+        URL,
+        cfg(|_| {}),
+        SrtPeer::new(Cipher::Clear, None, LATENCY_MS),
+    );
+    if slow_handshake {
+        sim.peer_listening = false;
+        sim.advance_by(SLOW_HANDSHAKE_US);
+        sim.peer_listening = true;
+        sim.advance_by(SECOND_US);
+    }
+    sim.connect();
+    let streaming_from = sim.now;
+    stream(&mut sim, &ts, 7);
+    sim.advance_by(SECOND_US);
+    let first = sim
+        .events
+        .iter()
+        .find(|t| matches!(t.event, Event::Sample { .. }))
+        .map(|t| t.at_us)
+        .expect("a sample");
+    first - streaming_from
+}
+
+#[test]
+fn control_timestamps_count_from_the_start_of_a_slow_handshake() {
+    let mut sim = SrtSim::open(
+        URL,
+        cfg(|_| {}),
+        SrtPeer::new(Cipher::Clear, None, LATENCY_MS),
+    );
+    sim.peer_listening = false;
+    sim.advance_by(SLOW_HANDSHAKE_US);
+    sim.peer_listening = true;
+    sim.advance_by(SECOND_US);
+    sim.connect();
+    stream(&mut sim, &small(), 7);
+    let first_ack = sim.peer().first_ack_timestamp_us.expect("an ACK");
+    assert!(
+        u64::from(first_ack) >= SLOW_HANDSHAKE_US,
+        "the first ACK carries {first_ack} us, less than the {SLOW_HANDSHAKE_US} us handshake before it"
+    );
+}
+
+#[test]
+fn a_handshake_that_took_long_does_not_change_when_the_first_packet_is_released() {
+    assert_eq!(
+        first_sample_delay_after_streaming_starts(true),
+        first_sample_delay_after_streaming_starts(false)
+    );
+}
+
 #[test]
 fn an_ackack_brings_the_advertised_rtt_down_to_the_link_round_trip() {
     let sim = play(clear_sim(), &small());

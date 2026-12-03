@@ -46,6 +46,7 @@ pub(crate) fn io_config() -> crate::io::IoConfig {
         RX_CHANNEL_CAPACITY,
         UNROUTED_CHANNEL_CAPACITY,
         1024,
+        crate::livecc::MaxBwConfig::Set(125_000_000),
     )
 }
 
