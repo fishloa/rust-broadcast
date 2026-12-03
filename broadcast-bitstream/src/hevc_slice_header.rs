@@ -665,3 +665,386 @@ fn peek_pps_id(nal: &[u8]) -> Option<u8> {
 }
 
 const PEEK_BYTES: usize = 8;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use test_fixtures::bits::BitWriter;
+
+    const TRAIL_R: u8 = 1;
+    const IDR_W_RADL_NUT: u8 = 19;
+    const CRA_NUT: u8 = 21;
+    const POC_BITS: u32 = 8;
+
+    fn nal(nal_type: u8, rbsp: Vec<u8>) -> Vec<u8> {
+        let mut v = vec![nal_type << 1, 1];
+        v.extend(rbsp);
+        v
+    }
+
+    fn sps(chroma_format_idc: u64, long_term: bool) -> Vec<u8> {
+        let mut w = BitWriter::new();
+        w.u(4, 0).u(3, 0).u(1, 1);
+        w.u(8, 1).u(32, 0x6000_0000).u(48, 0).u(8, 93);
+        w.ue(0).ue(chroma_format_idc);
+        if chroma_format_idc == 3 {
+            w.u(1, 0);
+        }
+        w.ue(256).ue(128).u(1, 0);
+        w.ue(0).ue(0).ue(u64::from(POC_BITS) - 4);
+        w.u(1, 1).ue(4).ue(2).ue(0);
+        w.ue(0).ue(3).ue(0).ue(3).ue(1).ue(1);
+        w.u(1, 0).u(1, 1).u(1, 1).u(1, 0);
+        w.ue(2);
+        w.ue(2).ue(1).ue(0).u(1, 1).ue(1).u(1, 1).ue(1).u(1, 0);
+        w.u(1, 1).u(1, 1).ue(0);
+        w.u(1, 1).u(1, 0).u(1, 1).u(1, 0).u(1, 1).u(1, 0).u(1, 0);
+        w.u(1, u64::from(long_term));
+        if long_term {
+            w.ue(2);
+            w.u(POC_BITS, 5).u(1, 1);
+            w.u(POC_BITS, 9).u(1, 0);
+        }
+        w.u(1, 1).u(1, 1).u(1, 0).u(1, 0);
+        nal(33, w.trailing())
+    }
+
+    struct PpsSpec {
+        dependent: bool,
+        output_flag: bool,
+        extra_bits: u64,
+        cabac_init: bool,
+        chroma_offsets: bool,
+        weighted: bool,
+        sync: bool,
+        lists_modification: bool,
+        header_extension: bool,
+        extension: Option<[bool; 4]>,
+    }
+
+    impl Default for PpsSpec {
+        fn default() -> Self {
+            Self {
+                dependent: false,
+                output_flag: false,
+                extra_bits: 0,
+                cabac_init: true,
+                chroma_offsets: true,
+                weighted: true,
+                sync: true,
+                lists_modification: true,
+                header_extension: false,
+                extension: None,
+            }
+        }
+    }
+
+    fn pps(spec: &PpsSpec) -> Vec<u8> {
+        let mut w = BitWriter::new();
+        w.ue(0).ue(0);
+        w.u(1, u64::from(spec.dependent))
+            .u(1, u64::from(spec.output_flag));
+        w.u(3, spec.extra_bits)
+            .u(1, 0)
+            .u(1, u64::from(spec.cabac_init));
+        w.ue(0).ue(0).se(0).u(1, 0).u(1, 0).u(1, 0);
+        w.se(0).se(0).u(1, u64::from(spec.chroma_offsets));
+        w.u(1, u64::from(spec.weighted))
+            .u(1, u64::from(spec.weighted));
+        w.u(1, 0).u(1, 0).u(1, u64::from(spec.sync));
+        w.u(1, 1);
+        w.u(1, 1).u(1, 1).u(1, 0).se(0).se(0);
+        w.u(1, 0);
+        w.u(1, u64::from(spec.lists_modification)).ue(0);
+        w.u(1, u64::from(spec.header_extension));
+        match spec.extension {
+            None => {
+                w.u(1, 0);
+            }
+            Some(flags) => {
+                w.u(1, 1);
+                for flag in flags {
+                    w.u(1, u64::from(flag));
+                }
+                w.u(4, 0);
+                if flags[0] {
+                    w.u(1, 0).u(1, 1).ue(0).ue(0).se(1).se(1).ue(0).ue(0);
+                }
+            }
+        }
+        nal(34, w.trailing())
+    }
+
+    fn sets(sps: &[u8], pps: &[u8]) -> HevcParamSets {
+        let mut sets = HevcParamSets::new();
+        sets.observe_nal(sps);
+        sets.observe_nal(pps);
+        sets
+    }
+
+    fn weights(w: &mut BitWriter, entries: &[(bool, bool)]) {
+        for (luma, _) in entries {
+            w.u(1, u64::from(*luma));
+        }
+        for (_, chroma) in entries {
+            w.u(1, u64::from(*chroma));
+        }
+        for (luma, chroma) in entries {
+            if *luma {
+                w.se(2).se(-1);
+            }
+            if *chroma {
+                w.se(1).se(1).se(-2).se(3);
+            }
+        }
+    }
+
+    fn finish(mut w: BitWriter, nal_type: u8) -> (Vec<u8>, usize) {
+        w.u(1, 1);
+        w.align_zero();
+        let bits = w.bit_len();
+        w.u(8, 0xA5);
+        (nal(nal_type, w.finish()), bits)
+    }
+
+    fn b_slice_with_candidate_set_and_long_term() -> (Vec<u8>, usize) {
+        let mut w = BitWriter::new();
+        w.u(1, 1).ue(0).ue(0).u(POC_BITS, 77);
+        w.u(1, 1).u(1, 1);
+        w.ue(1)
+            .ue(1)
+            .u(1, 0)
+            .u(1, 0)
+            .u(POC_BITS, 12)
+            .u(1, 1)
+            .u(1, 1)
+            .ue(3);
+        w.u(1, 1);
+        w.u(1, 1).u(1, 0);
+        w.u(1, 1).ue(1).ue(0);
+        w.u(1, 1).u(2, 3).u(2, 0).u(1, 0);
+        w.u(1, 1).u(1, 0).u(1, 1).ue(0);
+        w.ue(1).se(-1);
+        weights(&mut w, &[(true, false), (false, true)]);
+        weights(&mut w, &[(true, true)]);
+        w.ue(2).se(-3).se(1).se(-1);
+        w.u(1, 1).u(1, 0).se(2).se(-2);
+        w.u(1, 1);
+        w.ue(2).ue(7).u(8, 3).u(8, 9);
+        finish(w, TRAIL_R)
+    }
+
+    #[test]
+    fn a_b_slice_with_a_candidate_set_long_term_pictures_and_list_modification() {
+        let sets = sets(&sps(1, true), &pps(&PpsSpec::default()));
+        let (slice, bits) = b_slice_with_candidate_set_and_long_term();
+        let len = sets.slice_header_len(&slice, slice.len()).unwrap();
+        assert_eq!(len.rbsp_bits(), bits);
+        assert_eq!(len.nal_bytes(), 2 + bits / 8);
+    }
+
+    fn check(sets: &HevcParamSets, slice: &[u8], bits: usize) {
+        let len = sets.slice_header_len(slice, slice.len()).unwrap();
+        assert_eq!(len.rbsp_bits(), bits);
+        assert_eq!(len.nal_bytes(), 2 + bits / 8);
+    }
+
+    fn idr_i_slice_header(w: &mut BitWriter, extra_bits: u32, output_flag: bool) {
+        w.u(1, 1).u(1, 0).ue(0);
+        for _ in 0..extra_bits {
+            w.u(1, 0);
+        }
+        w.ue(2);
+        if output_flag {
+            w.u(1, 1);
+        }
+        w.u(1, 1).u(1, 0);
+    }
+
+    #[test]
+    fn an_inline_inter_predicted_set_counts_its_used_pictures_for_the_list_entries() {
+        let sets = sets(&sps(1, false), &pps(&PpsSpec::default()));
+        let mut w = BitWriter::new();
+        w.u(1, 1).ue(0).ue(1).u(POC_BITS, 3);
+        w.u(1, 0);
+        w.u(1, 1).ue(0).u(1, 0).ue(0);
+        w.u(1, 0).u(1, 1);
+        w.u(1, 1);
+        w.u(1, 0).u(1, 0);
+        w.u(1, 1);
+        w.u(1, 1);
+        w.u(1, 1).u(1, 0);
+        w.u(1, 1).ue(1);
+        w.u(1, 1).u(1, 1).u(1, 0);
+        w.u(1, 0);
+        w.ue(0);
+        w.ue(1).se(0);
+        weights(&mut w, &[(false, false), (true, true)]);
+        w.ue(1).se(-1).se(0).se(0);
+        w.u(1, 0);
+        w.u(1, 1);
+        w.ue(0);
+        let (slice, bits) = finish(w, TRAIL_R);
+        check(&sets, &slice, bits);
+    }
+
+    #[test]
+    fn an_idr_slice_skips_the_reference_picture_syntax() {
+        let sets = sets(&sps(1, true), &pps(&PpsSpec::default()));
+        let mut w = BitWriter::new();
+        idr_i_slice_header(&mut w, 0, false);
+        w.se(-2).se(0).se(0);
+        w.u(1, 0);
+        w.u(1, 1);
+        w.ue(0);
+        let (slice, bits) = finish(w, IDR_W_RADL_NUT);
+        check(&sets, &slice, bits);
+    }
+
+    #[test]
+    fn a_dependent_segment_has_only_its_address_entry_points_and_extension() {
+        let spec = PpsSpec {
+            dependent: true,
+            header_extension: true,
+            ..PpsSpec::default()
+        };
+        let sets = sets(&sps(1, false), &pps(&spec));
+        let mut w = BitWriter::new();
+        w.u(1, 0).ue(0);
+        w.u(1, 1);
+        w.u(3, 5);
+        w.ue(1).ue(7).u(8, 1);
+        w.ue(2).u(8, 0xAB).u(8, 0xCD);
+        let (slice, bits) = finish(w, TRAIL_R);
+        check(&sets, &slice, bits);
+    }
+
+    #[test]
+    fn extra_slice_header_bits_and_the_output_flag_are_read() {
+        let spec = PpsSpec {
+            output_flag: true,
+            extra_bits: 3,
+            ..PpsSpec::default()
+        };
+        let sets = sets(&sps(1, false), &pps(&spec));
+        let mut w = BitWriter::new();
+        idr_i_slice_header(&mut w, 3, true);
+        w.se(0).se(0).se(0);
+        w.u(1, 0);
+        w.u(1, 1);
+        w.ue(0);
+        let (idr, bits) = finish(w, IDR_W_RADL_NUT);
+        check(&sets, &idr, bits);
+    }
+
+    #[test]
+    fn the_range_extension_adds_the_chroma_qp_offset_flag_and_scc_is_unsupported() {
+        let range = PpsSpec {
+            extension: Some([true, false, false, false]),
+            ..PpsSpec::default()
+        };
+        let decoded = decode_hevc_slice_pps(&pps(&range)).unwrap();
+        assert!(decoded.chroma_qp_offset_list_enabled());
+        let sets = sets(&sps(1, false), &pps(&range));
+        let mut w = BitWriter::new();
+        idr_i_slice_header(&mut w, 0, false);
+        w.se(0).se(0).se(0);
+        w.u(1, 1);
+        w.u(1, 0);
+        w.u(1, 1);
+        w.ue(0);
+        let (slice, bits) = finish(w, IDR_W_RADL_NUT);
+        check(&sets, &slice, bits);
+
+        let scc = PpsSpec {
+            extension: Some([false, false, false, true]),
+            ..PpsSpec::default()
+        };
+        let decoded = decode_hevc_slice_pps(&pps(&scc)).unwrap();
+        assert!(decoded.unsupported().is_some());
+        let sets = self::sets(&sps(1, false), &pps(&scc));
+        assert!(matches!(
+            sets.slice_header_len(&slice, slice.len()),
+            Err(Error::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn the_length_counts_emulation_prevention_bytes_inside_the_header() {
+        let sets = sets(&sps(1, false), &pps(&PpsSpec::default()));
+        let mut w = BitWriter::new();
+        idr_i_slice_header(&mut w, 0, false);
+        w.se(1 << 29).se(0).se(0);
+        w.u(1, 0);
+        w.u(1, 1);
+        w.ue(0);
+        w.u(1, 1);
+        w.align_zero();
+        let bits = w.bit_len();
+        w.u(8, 0xA5);
+        let rbsp = w.finish();
+        let escaped = crate::rbsp::escape(&rbsp);
+        assert!(escaped.len() > rbsp.len());
+        let mut slice = vec![IDR_W_RADL_NUT << 1, 1];
+        slice.extend(&escaped);
+        let len = sets.slice_header_len(&slice, slice.len()).unwrap();
+        assert_eq!(len.rbsp_bits(), bits);
+        assert!(len.nal_bytes() > 2 + bits / 8);
+        assert_eq!(
+            crate::rbsp::unescape(&slice[2..len.nal_bytes()]).len(),
+            bits / 8
+        );
+    }
+
+    #[test]
+    fn unsupported_and_hostile_input_is_a_typed_error() {
+        let sets = sets(&sps(1, true), &pps(&PpsSpec::default()));
+        let (good, _) = b_slice_with_candidate_set_and_long_term();
+
+        let mut layered = good.clone();
+        layered[1] = 1 | (1 << 3);
+        assert!(matches!(
+            sets.slice_header_len(&layered, layered.len()),
+            Err(Error::Unsupported(_))
+        ));
+        let mut sei = good.clone();
+        sei[0] = 39 << 1;
+        assert!(matches!(
+            sets.slice_header_len(&sei, sei.len()),
+            Err(Error::Unsupported(_))
+        ));
+        for cut in 3..good.len() {
+            if let Ok(len) = sets.slice_header_len(&good[..cut], cut) {
+                assert!(len.nal_bytes() <= cut);
+            }
+        }
+        assert!(matches!(
+            sets.slice_header_len(&good, 2),
+            Err(Error::BufferTooShort(_))
+        ));
+        assert!(matches!(
+            HevcParamSets::new().slice_header_len(&good, good.len()),
+            Err(Error::InvalidInput(_))
+        ));
+
+        let mut many_refs = BitWriter::new();
+        many_refs.u(1, 1).ue(0).ue(0).u(POC_BITS, 3);
+        many_refs.u(1, 1).u(1, 0);
+        many_refs.ue(0).ue(0);
+        many_refs.u(1, 1);
+        many_refs.u(1, 1).u(1, 1);
+        many_refs.u(1, 1).ue(40).ue(0);
+        let (many_refs, _) = finish(many_refs, TRAIL_R);
+        assert!(matches!(
+            sets.slice_header_len(&many_refs, many_refs.len()),
+            Err(Error::InvalidValue(_))
+        ));
+
+        let mut huge = BitWriter::new();
+        huge.u(40, 0);
+        huge.u(1, 1);
+        let huge = nal(TRAIL_R, huge.finish());
+        assert!(sets.slice_header_len(&huge, huge.len()).is_err());
+    }
+}
