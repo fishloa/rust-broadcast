@@ -1517,6 +1517,11 @@ impl CencFragmentBoxes {
 /// `saio.offsets[0]` is a placeholder (`0`) — [`protect_media_segment`]
 /// back-patches it once every box's final position in the rebuilt `moof` is
 /// known.
+/// `saiz` versions by the width of the sizes they carry (ISO/IEC 14496-12:2026 8.7.8.2).
+const SAIZ_VERSION_8_BIT: u8 = 0;
+const SAIZ_VERSION_16_BIT: u8 = 1;
+const SAIZ_VERSION_32_BIT: u8 = 2;
+
 fn build_cenc_fragment_boxes(
     p: &FragmentProtection<'_>,
     keyed: &[Option<MultiKeySampleInfo>],
@@ -1568,12 +1573,13 @@ fn build_cenc_fragment_boxes(
     }
     let widest = sizes.iter().copied().max().unwrap_or(0);
     let saiz_version = if widest <= u32::from(u8::MAX) {
-        0
+        SAIZ_VERSION_8_BIT
     } else if widest <= u32::from(u16::MAX) {
-        1
+        SAIZ_VERSION_16_BIT
     } else {
-        2
+        SAIZ_VERSION_32_BIT
     };
+
     let uniform = sizes
         .first()
         .copied()
