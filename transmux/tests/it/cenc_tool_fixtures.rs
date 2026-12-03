@@ -1187,3 +1187,71 @@ fn avc_slice_header_lengths_equal_the_values_recorded_in_the_evidence_note() {
         assert_eq!(slice_header_histogram(&media), want.trim(), "{name}");
     }
 }
+
+/// The same comparison as `avc_slice_header_length_is_the_clear_run_both_tools_write_under_cbcs`
+/// with the tools run now over the committed clear clips.
+#[test]
+fn avc_slice_header_length_is_the_clear_run_of_the_tools_run_now() {
+    let b4 = require_tool_lenient("mp4encrypt", "--version", "REQUIRE_MP4ENCRYPT");
+    let gp = require_tool("gpac", "-h", "REQUIRE_GPAC");
+    if !(b4 || gp) {
+        return;
+    }
+    let dir = test_fixtures::process::scratch_dir("avc_slice_header_live");
+    let drm = dir.join("drm.xml");
+    std::fs::write(&drm, gpac_drm(CencScheme::Cbcs, true)).expect("drm");
+    let mut compared = 0usize;
+    for clip in SLICE_HEADER_CLIPS {
+        let source = test_fixtures::root()
+            .join(SLICE_HEADER_DIR)
+            .join(format!("{clip}.mp4"));
+        if b4 {
+            let fragmented = dir.join(format!("frag-{clip}.mp4"));
+            run_tool(
+                Command::new(tool("mp4fragment"))
+                    .args(["--fragment-duration", "500"])
+                    .arg(&source)
+                    .arg(&fragmented),
+                "mp4fragment",
+            );
+            let output = dir.join(format!("b4-{clip}.mp4"));
+            run_tool(
+                Command::new(tool("mp4encrypt"))
+                    .args(["--method", "MPEG-CBCS", "--key"])
+                    .arg(format!("1:{}:0123456789abcdef", hex(&KEY)))
+                    .arg("--property")
+                    .arg(format!("1:KID:{}", hex(&KID)))
+                    .arg(&fragmented)
+                    .arg(&output),
+                "mp4encrypt",
+            );
+            let bytes = std::fs::read(&output).expect("read");
+            let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+            compared += assert_header_lengths_are_the_clear_runs(
+                &format!("live b4 {clip}"),
+                clip,
+                &nal_shapes(&media, false),
+            );
+        }
+        if gp {
+            let output = dir.join(format!("gp-{clip}.mp4"));
+            run_tool(
+                Command::new(tool("gpac"))
+                    .arg("-i")
+                    .arg(&source)
+                    .arg(format!("cecrypt:cfile={}", drm.display()))
+                    .arg("-o")
+                    .arg(format!("{}:frag:cdur=0.5", output.display())),
+                "gpac cecrypt",
+            );
+            let bytes = std::fs::read(&output).expect("read");
+            let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+            compared += assert_header_lengths_are_the_clear_runs(
+                &format!("live gp {clip}"),
+                clip,
+                &nal_shapes(&media, false),
+            );
+        }
+    }
+    assert!(compared > 0);
+}
