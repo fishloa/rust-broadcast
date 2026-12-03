@@ -2282,12 +2282,20 @@ fn drive_forward<R: Read>(
                 Mp4DemuxConfig::new(ISOBMFF_LIMITS)
                     .with_read_window(core::num::NonZeroUsize::new(CLI_MP4_READ_WINDOW)),
             );
+            let mut declared = false;
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
                     break;
                 }
                 demux.feed(Mp4Input::Next(&buf[..read]), Instant::ZERO)?;
+                if !declared {
+                    let specs: Vec<TrackSpec> = demux.init_tracks().cloned().collect();
+                    declared = !specs.is_empty();
+                    for spec in specs {
+                        sink(DemuxEvent::TrackAdded(spec), demux.movie_timescale())?;
+                    }
+                }
                 while let Some(event) = demux.poll() {
                     sink(event, demux.movie_timescale())?;
                 }
@@ -2375,6 +2383,13 @@ impl TrackStarts {
         if let Some(dts) = sample.timing.and_then(|timing| timing.dts()) {
             self.first_dts.push((track, dts));
         }
+    }
+
+    /// Whether every one of `specs` has given its first timed sample.
+    fn covers(&self, specs: &[TrackSpec]) -> bool {
+        specs
+            .iter()
+            .all(|spec| self.first(spec.track_id).is_some())
     }
 
     fn first(&self, track: TrackId) -> Option<i64> {
@@ -2806,20 +2821,34 @@ fn run_forward_keyed<R: Read>(
     let mut collector = SpecCollector::default();
     let mut pending: Vec<DemuxEvent> = Vec::new();
     let mut pending_bytes = 0u64;
+    let mut resolved = false;
     let mut stream: Option<CliStream> = None;
     let mut keys = keys;
     drive_forward(reader, container, &mut |event, movie| {
         collector.movie(movie);
         if let Some(stream) = stream.as_mut() {
+            if let DemuxEvent::TrackAdded(spec) = &event
+                && !collector
+                    .specs
+                    .iter()
+                    .any(|seen| seen.track_id == spec.track_id)
+            {
+                eprintln!(
+                    "warning: track {} first appeared after the output began and is dropped",
+                    spec.track_id.value()
+                );
+            }
             return stream.event(event, emit);
         }
         collector.event(&event);
         if let DemuxEvent::Sample { sample, .. } = &event {
             pending_bytes = pending_bytes.saturating_add(sample.data.len() as u64);
         }
+        resolved |= matches!(event, DemuxEvent::TracksResolved { .. });
+        let settled = pending_bytes >= FLV_TRACK_SETTLE_BYTES;
         let trigger = match container {
-            Container::Flv | Container::MpegPs => pending_bytes >= FLV_TRACK_SETTLE_BYTES,
-            _ => matches!(event, DemuxEvent::TracksResolved { .. }),
+            Container::Flv | Container::MpegPs => settled,
+            _ => settled || (resolved && collector.starts.covers(&collector.specs)),
         };
         pending.push(event);
         if trigger {
