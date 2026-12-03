@@ -644,8 +644,10 @@ fn ceil_secs(secs: f64) -> u32 {
 /// The playlist never sees a sample: `tracks` is the track set, and `log` the
 /// [`SegmentSummary`]s [`CmafMuxStage`] emitted for it. What those describe is
 /// one multi-track CMAF artifact, so the playlist carries a single `#EXTINF`
-/// entry whose duration is the presentation span across every timed track,
-/// pointing at `{uri_prefix}{track_id}.m4s` named after the first timed track.
+/// entry whose duration is the presentation span of the preferred media type
+/// (the first video track, else the first audio track, see
+/// [`crate::segmenter::choose_anchor`]; RFC 8216bis, Media Segment formats,
+/// general rules), pointing at `{uri_prefix}{track_id}.m4s` named after the first timed track.
 /// Segments in a media playlist play one after another (RFC 8216 §3), so one
 /// entry per track would play the content once per track.
 #[cfg(feature = "hls")]
@@ -738,7 +740,8 @@ impl HlsPackager {
         // One segment for the one multi-track CMAF artifact: RFC 8216 §3 plays
         // a media playlist's segments one after another, so a per-track entry
         // would repeat the content once per track.
-        let duration = presentation_span_secs_from_log(&kept)?;
+        let stating = choose_anchor(kept.iter().map(|(spec, _)| &spec.config))?;
+        let duration = presentation_span_secs_from_log(&kept[stating..=stating])?;
         // EXTINF rounded to the nearest integer must not exceed the target
         // duration (RFC 8216 §4.3.3.1); the ceiling always satisfies that.
         let target_secs = ceil_secs(duration);
