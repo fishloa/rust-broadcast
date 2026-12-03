@@ -185,6 +185,67 @@ fn cursor_matches_the_pre_move_digest_table() {
 
 const DIGESTS: &[(&str, u32, u64)] = &[
     (
+        "public/avc-slice-headers/cabac-444.mp4",
+        24,
+        0x70915168158d1b44,
+    ),
+    (
+        "public/avc-slice-headers/cabac-b-weightp.mp4",
+        24,
+        0x979d9c111939c365,
+    ),
+    (
+        "public/avc-slice-headers/cabac-gray.mp4",
+        24,
+        0x7bf512424a3026e1,
+    ),
+    (
+        "public/avc-slice-headers/cabac-mbaff.mp4",
+        24,
+        0x93eda3f85c6b1725,
+    ),
+    (
+        "public/avc-slice-headers/cabac-slices.mp4",
+        24,
+        0xb5623d26f05ed1ce,
+    ),
+    (
+        "public/avc-slice-headers/cavlc-b-weightp.mp4",
+        24,
+        0x438aa62741dada28,
+    ),
+    (
+        "public/avc-slice-headers/cavlc-p.mp4",
+        24,
+        0x8ad88cd93f407f40,
+    ),
+    (
+        "public/hevc-slice-headers/bframes-weighted.mp4",
+        24,
+        0x5156daab7ddd6bd0,
+    ),
+    ("public/hevc-slice-headers/gray.mp4", 24, 0xddbd0d9b28dda7fc),
+    (
+        "public/hevc-slice-headers/main10-scaling.mp4",
+        24,
+        0xc513f315b1e5e0e1,
+    ),
+    (
+        "public/hevc-slice-headers/no-wpp.mp4",
+        24,
+        0x7934f9dde357bfe2,
+    ),
+    (
+        "public/hevc-slice-headers/slices.mp4",
+        24,
+        0xa9d39901f01de910,
+    ),
+    (
+        "public/hevc-slice-headers/yuv444.mp4",
+        24,
+        0x64f7c88b22f8b2e1,
+    ),
+    (
         "public/nal-video/bento4-avc-base.mp4",
         4,
         0x3de3b4f20db77b25,

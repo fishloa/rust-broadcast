@@ -105,7 +105,7 @@ WHOLE_FILE_GLOBS: dict[str, tuple[str, ...]] = {
         "fixtures/candidates/h264.annexb",
         "fixtures/mp4/avc-slice-headers/*.annexb",
     ),
-    "broadcast_bitstream_hevc_slice_header_len": ("fixtures/mp4/hevc-slice-headers/*.annexb",),
+    "broadcast_bitstream_hevc_slice_header_len": ("fixtures/mp4/hevc-slice-headers/*.h265",),
     "hls_client_feed": ("fixtures/hls/handbuilt/*.m3u8", "fixtures/hls/*.m3u8"),
     "rtmp_flv_tags": ("fixtures/flv/*.flv",),
 }

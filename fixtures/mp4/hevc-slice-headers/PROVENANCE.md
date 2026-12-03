@@ -22,5 +22,5 @@ cover those in the reader's unit tests).
 `fixtures/mp4/avc-slice-headers/PROVENANCE.md`. Key and KID are test-only constants. Evidence verdicts:
 `private/specs-verified/de-facto/isobmff/cenc.md` section 3.2.
 
-`seed-bframes-weighted.annexb`: the first 9000 bytes of `bframes-weighted.mp4` as Annex B (`ffmpeg -c copy -bsf:v hevc_mp4toannexb -f hevc`), the seed of the
+`seed-bframes-weighted.h265`: the first 9000 bytes of `bframes-weighted.mp4` as Annex B (`ffmpeg -c copy -bsf:v hevc_mp4toannexb -f hevc`), the seed of the
 `broadcast_bitstream_hevc_slice_header_len` fuzz target (`fuzz/seed-corpus.py`).
