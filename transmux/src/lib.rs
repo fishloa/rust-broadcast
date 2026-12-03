@@ -292,6 +292,7 @@ pub use ir::{
     INFERRED_VIDEO_FORMAT, MPEG2_INFERRED_COLOUR_CODE, MixType, ProgramNumber, ReadableNals,
     SampleTrim, SupplementaryAudio, UnrecognisedProtection, UserDataCarriage,
 };
+pub use demux_damage::DamagedUnitPolicy;
 pub use live_join::{DropReason, JoinDecision, JoinPolicy, JoinState, LiveJoin};
 #[cfg(feature = "std")]
 pub use ll_dash::LlDashPackager;

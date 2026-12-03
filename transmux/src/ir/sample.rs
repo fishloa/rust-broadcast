@@ -38,14 +38,31 @@ use broadcast_bitstream::annexb::annexb_to_length_prefixed;
 pub struct SampleFlags {
     /// Whether this is a sync sample (random-access point / keyframe).
     pub is_sync: bool,
+    /// Whether the access unit lost bytes in transport (a continuity gap or a
+    /// PES short of its declared length) and was delivered anyway, under
+    /// [`DamagedUnitPolicy::DeliverFlagged`](crate::DamagedUnitPolicy::DeliverFlagged).
+    /// A container muxer does not write it: the flag stops at the mux boundary.
+    pub damaged: bool,
 }
 
 impl SampleFlags {
     /// A sync sample (random-access point / keyframe).
-    pub const SYNC: SampleFlags = SampleFlags { is_sync: true };
-    /// `SampleFlags` for the given sync-sample state.
+    pub const SYNC: SampleFlags = SampleFlags {
+        is_sync: true,
+        damaged: false,
+    };
+    /// `SampleFlags` for the given sync-sample state, not damaged.
     pub fn new(is_sync: bool) -> Self {
-        Self { is_sync }
+        Self {
+            is_sync,
+            damaged: false,
+        }
+    }
+    /// These flags with the damaged state set to `damaged`.
+    #[must_use]
+    pub fn with_damaged(mut self, damaged: bool) -> Self {
+        self.damaged = damaged;
+        self
     }
 }
 

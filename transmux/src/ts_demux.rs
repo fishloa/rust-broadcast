@@ -262,6 +262,7 @@ use mpeg_ts::ts::{
     ContinuityCounter, ScramblingControl, SectionReassembler, TS_PACKET_SIZE, TsPacket,
 };
 
+use crate::DamagedUnitPolicy;
 use crate::demux_damage;
 use crate::error::Result;
 use crate::media::lame_padding;
@@ -918,6 +919,8 @@ struct BufferedAu {
     dts_source: DtsSource,
     /// Input byte offset of the PES packet the access unit arrived in.
     pes_offset: u64,
+    /// Whether the access unit lost bytes and is delivered flagged.
+    damaged: bool,
 }
 
 /// What holding one access unit costs against a probe backlog bound: its bytes
@@ -956,7 +959,6 @@ struct EsPacket<'a> {
     cc_verdict: CcVerdict,
     index: u64,
     payload: &'a [u8],
-    replay: bool,
 }
 
 impl PendingPacket {
@@ -1268,6 +1270,7 @@ fn dts_behind_program_clock(dts: u64, pcr_base: u64) -> bool {
 struct PendingOneBehind {
     data: bytes::Bytes,
     is_sync: bool,
+    damaged: bool,
     pts_uw: i128,
     dts_uw: i128,
     /// The most recent decode timestamp this track observed on the wire (the
@@ -1450,6 +1453,9 @@ struct LiveTrack {
     skip_next_reprobe: bool,
     /// Whether the first access unit carried an HDR10+ T.35 prefix SEI.
     hdr10plus: bool,
+    /// Whether the access unit being applied lost bytes; its samples carry
+    /// [`SampleFlags::damaged`].
+    damaged_au: bool,
 }
 
 impl LiveTrack {
@@ -1909,6 +1915,12 @@ struct StreamState {
     /// sent nothing: it no longer blocks the PIDs behind it, even after it
     /// starts sending.
     unit_released: bool,
+    /// Bytes were lost from the unit being assembled (a continuity gap on one
+    /// of its own continuation packets), under
+    /// [`DamagedUnitPolicy::DeliverFlagged`].
+    unit_lost: bool,
+    /// The unit now being handed on lost bytes: its samples carry the flag.
+    unit_damaged: bool,
 }
 
 /// Report a completed PES unit dropped whole because bytes were lost from it.
@@ -2155,6 +2167,7 @@ impl StreamState {
 struct OneBehindAu {
     data: bytes::Bytes,
     is_sync: bool,
+    damaged: bool,
     pts_uw: i128,
     dts_uw: i128,
     dts_source: DtsSource,
@@ -2186,6 +2199,7 @@ fn advance_one_behind(
     let OneBehindAu {
         data,
         is_sync,
+        damaged,
         pts_uw,
         dts_uw,
         dts_source,
@@ -2253,7 +2267,7 @@ fn advance_one_behind(
                 timing: Some(crate::ir::SampleTiming::timed_with_duration(
                     dts, pts, duration,
                 )),
-                flags: SampleFlags::new(prev.is_sync),
+                flags: SampleFlags::new(prev.is_sync).with_damaged(prev.damaged),
                 provenance: Some(ts_provenance(dts, pts)),
                 display: prev.display,
                 protection: None,
@@ -2272,6 +2286,7 @@ fn advance_one_behind(
     *pending = Some(PendingOneBehind {
         data,
         is_sync,
+        damaged,
         pts_uw,
         dts_uw,
         last_wire_dts_uw: match dts_source {
@@ -2343,7 +2358,7 @@ fn flush_one_behind(
                     pts,
                     last_duration,
                 )),
-                flags: SampleFlags::new(p.is_sync),
+                flags: SampleFlags::new(p.is_sync).with_damaged(p.damaged),
                 provenance: Some(ts_provenance(dts, pts)),
                 display: p.display,
                 protection: None,
@@ -3005,6 +3020,7 @@ fn push_live_au(
 ) -> Result<()> {
     (|| -> Result<()> {
         let track_id = live.track_id;
+        let live_damaged = live.damaged_au;
         match &mut live.kind {
             LiveKind::Video {
                 pending,
@@ -3039,6 +3055,7 @@ fn push_live_au(
                         let mut merged = p.data.to_vec();
                         merged.extend_from_slice(&annexb_to_length_prefixed_no_aud(data));
                         p.data = merged.into();
+                        p.damaged |= live_damaged;
                         p.pending_events = raised;
                         paff.first_field = None;
                         return Ok(());
@@ -3052,6 +3069,7 @@ fn push_live_au(
                     OneBehindAu {
                         data: bytes,
                         is_sync,
+                        damaged: live_damaged,
                         pts_uw,
                         dts_uw,
                         dts_source,
@@ -3074,6 +3092,7 @@ fn push_live_au(
                     OneBehindAu {
                         data: data.clone(),
                         is_sync: true,
+                        damaged: live_damaged,
                         pts_uw,
                         dts_uw,
                         dts_source,
@@ -3096,6 +3115,7 @@ fn push_live_au(
                 // `emit_audio_au` also sets it on seeing one (a track promoted from
                 // an unverified first frame announces no dependent substream).
                 anchor.hold_final_au |= eac3_has_dependent_substreams(&live.config);
+                let first_new = events.len();
                 emit_audio_au(
                     kind,
                     *sample_rate,
@@ -3107,6 +3127,13 @@ fn push_live_au(
                     provenance,
                     events,
                 )?;
+                if live_damaged {
+                    for event in events.iter_mut().skip(first_new) {
+                        if let DemuxEvent::Sample { sample, .. } = event {
+                            sample.flags = sample.flags.with_damaged(true);
+                        }
+                    }
+                }
             }
             LiveKind::MpegH {
                 pending,
@@ -3119,6 +3146,7 @@ fn push_live_au(
                     OneBehindAu {
                         data: data.clone(),
                         is_sync,
+                        damaged: live_damaged,
                         pts_uw,
                         dts_uw,
                         dts_source,
@@ -4055,6 +4083,7 @@ fn advance_track(
                 packet_index: Some(stream.pes_start_offset / TS_PACKET_BYTES),
                 program_number: None,
             };
+            live.damaged_au = stream.unit_damaged;
             if let Some((config, timescale)) = new_config {
                 live.config = config;
                 live.timescale = timescale;
@@ -4101,6 +4130,7 @@ fn advance_track(
                 dts_uw,
                 dts_source,
                 pes_offset: stream.pes_start_offset,
+                damaged: stream.unit_damaged,
             });
             if stream.backlog_bytes > stream.max_backlog_bytes {
                 abandon_backlog(stream, pid, events)
@@ -4119,6 +4149,7 @@ fn advance_track(
                 dts_uw,
                 dts_source,
                 pes_offset: stream.pes_start_offset,
+                damaged: stream.unit_damaged,
             });
             // `backlog` is never empty here: the newest access unit was just
             // pushed above. Degrade to "not resolvable yet" rather than
@@ -5176,6 +5207,9 @@ pub struct StreamingTsDemux {
     backlog_estimate: usize,
     /// What each [`Damage`] this demuxer publishes means to the caller.
     damage_policy: DamagePolicy,
+    /// What becomes of a unit that lost packets or ended short of its
+    /// declared length.
+    damaged_units: DamagedUnitPolicy,
 }
 
 /// Per-PMT-PID reassembly + version-diffing state (issue #774): the
@@ -5332,6 +5366,7 @@ impl StreamingTsDemux {
             limits,
             backlog_estimate: 0,
             damage_policy: DamagePolicy::default(),
+            damaged_units: DamagedUnitPolicy::default(),
         }
     }
 
@@ -5365,6 +5400,19 @@ impl StreamingTsDemux {
     #[must_use]
     pub fn with_damage_policy(mut self, damage_policy: DamagePolicy) -> Self {
         self.damage_policy = damage_policy;
+        self
+    }
+
+    /// Set what becomes of an elementary-stream unit that lost packets or
+    /// ended short of its declared length, for live packets and for packets
+    /// held from before their PMT alike: [`DamagedUnitPolicy::Drop`] (the
+    /// default) drops it and reports the loss; [`DamagedUnitPolicy::DeliverFlagged`]
+    /// delivers it with [`SampleFlags::damaged`] set and a
+    /// [`DamageKind::MediaUnitDamaged`] report. A scrambled packet is dropped
+    /// and reported under both.
+    #[must_use]
+    pub fn with_damaged_unit_policy(mut self, policy: DamagedUnitPolicy) -> Self {
+        self.damaged_units = policy;
         self
     }
 
@@ -5820,7 +5868,6 @@ impl StreamingTsDemux {
                         cc_verdict,
                         index: idx,
                         payload,
-                        replay: false,
                     },
                 )?;
             } else if pid != NULL_PACKET_PID && !self.removed_pids.contains(&pid) {
@@ -5844,11 +5891,10 @@ impl StreamingTsDemux {
     /// One payload-bearing packet of a PID the PMT declares, whether it arrives
     /// live or is replayed from the pre-PMT buffer: the one place the
     /// continuity, declared-length and scrambling rules meet elementary-stream
-    /// bytes. A replayed packet (`replay`) predates the PMT, so a capture that
-    /// opens mid-stream is not refused for what it never had: a continuity gap
-    /// or a PES short of its declared length is reported as damage and the unit
-    /// is still delivered; scrambled bytes are dropped either way. Returns how
-    /// far the PID's probe backlog grew.
+    /// bytes. A unit that lost packets or ended short of its declared length is
+    /// dropped or delivered flagged by the caller's [`DamagedUnitPolicy`], the
+    /// same for both arrivals; scrambled bytes are dropped under either.
+    /// Returns how far the PID's probe backlog grew.
     fn feed_es_packet(&mut self, pid: Pid, packet: EsPacket<'_>) -> Result<usize> {
         let EsPacket {
             pusi,
@@ -5856,7 +5902,6 @@ impl StreamingTsDemux {
             cc_verdict,
             index: idx,
             payload,
-            replay,
         } = packet;
         {
             let Some(stream) = self.streams.get_mut(&pid) else {
@@ -5866,7 +5911,15 @@ impl StreamingTsDemux {
             stream.payload_packets = stream.payload_packets.saturating_add(1);
             let epoch = self.program_epochs.entry(stream.epoch_key).or_default();
             if scrambled {
-                drop_scrambled_payload(stream, pid, pusi, idx, epoch, &mut self.events)?;
+                drop_scrambled_payload(
+                    stream,
+                    pid,
+                    pusi,
+                    idx,
+                    epoch,
+                    self.damaged_units,
+                    &mut self.events,
+                )?;
                 return Ok(0);
             }
             let unit_start = Some(ByteRange::new(stream.pes_start_offset, 0));
@@ -5905,15 +5958,9 @@ impl StreamingTsDemux {
             //    or a bounded PES short of its declared length, damages it.
             //
             // A `payload_unit_start` always begins a *new*, whole unit.
-            let gap_here = cc_verdict == CcVerdict::Gap && !replay;
-            if replay && cc_verdict == CcVerdict::Gap {
-                self.events.push_back(DemuxEvent::damage(stream.damage(
-                    DamageKind::MediaUnitDamaged,
-                    Severity::Degraded,
-                    "pre-PMT TS packet after a continuity gap",
-                    Some(ByteRange::new(idx.saturating_mul(TS_PACKET_BYTES), 0)),
-                )));
-            }
+            let deliver = self.damaged_units == DamagedUnitPolicy::DeliverFlagged;
+            let gap = cc_verdict == CcVerdict::Gap;
+            let gap_here = gap && !deliver;
             // An independent, length-based check: a *bounded* PES
             // (`PES_packet_length != 0`) that received fewer bytes than its own
             // header declared is truncated, whatever the continuity counter
@@ -5923,18 +5970,15 @@ impl StreamingTsDemux {
             // last packet's `0xFF` stuffing, so the test is `<`.
             let short_of_declared = stream.pes_declared_len > 0
                 && stream.pes_received < PES_LENGTH_FIELD_END + stream.pes_declared_len as usize;
-            let short_replayed = replay && short_of_declared;
-            let short_of_declared = short_of_declared && !replay;
             // A unit is damaged only by something that actually lost bytes from
             // it: a continuity-counter gap on one of its own packets (the mark)
             // or a bounded PES that arrived short of its declared length. A
             // `discontinuity_indicator` is *not* such evidence on its own —
             // see the rule above.
-            let tail_lost =
-                gap_here && pusi && stream.pes_declared_len == 0 && stream.last_payload_full;
-            let completed_intact = matches!(stream.pes_assembly, PesAssembly::Whole)
-                && !short_of_declared
-                && !tail_lost;
+            let tail_lost = gap && pusi && stream.pes_declared_len == 0 && stream.last_payload_full;
+            let damaged_unit = stream.unit_lost || short_of_declared || tail_lost;
+            let completed_intact =
+                matches!(stream.pes_assembly, PesAssembly::Whole) && (deliver || !damaged_unit);
             let mut completed_pes = None;
             if gap_here
                 && !pusi
@@ -5958,7 +6002,7 @@ impl StreamingTsDemux {
                     &mut self.events,
                 )?;
             } else if let Carrier::Section(reasm) = &mut stream.carrier {
-                if gap_here {
+                if gap {
                     *reasm = SectionReassembler::default();
                 }
                 reasm.feed(payload, pusi);
@@ -5966,14 +6010,16 @@ impl StreamingTsDemux {
                     sections.push(s);
                 }
             }
-            if short_replayed && completed_pes.is_some() {
+            let deliver_flagged = deliver && damaged_unit && completed_pes.is_some();
+            if deliver_flagged {
                 self.events.push_back(DemuxEvent::damage(stream.damage(
                     DamageKind::MediaUnitDamaged,
                     Severity::Degraded,
-                    "pre-PMT PES packet short of its declared length",
+                    "PES unit that lost packets or ended short of its declared length",
                     unit_start,
                 )));
             }
+            stream.unit_damaged = deliver_flagged;
             account_pes_held(
                 stream,
                 pid,
@@ -6007,6 +6053,7 @@ impl StreamingTsDemux {
             {
                 harvest_damaged_au(stream, pid, &completed, &mut self.events);
             }
+            stream.unit_damaged = false;
             if gap_here {
                 // Bytes were lost on this PID: whatever frame tail an audio
                 // track holds (including the one the unit just completed
@@ -6019,6 +6066,9 @@ impl StreamingTsDemux {
                 if pusi {
                     // A new unit begins whole from its first byte.
                     stream.pes_assembly = PesAssembly::Whole;
+                    stream.unit_lost = false;
+                } else if gap && deliver {
+                    stream.unit_lost = true;
                 } else if gap_here {
                     // The unit in progress lost bytes. Two things are needed:
                     // the mark (so the unit is dropped, never delivered
@@ -6470,6 +6520,8 @@ impl StreamingTsDemux {
             damaged_promotion: false,
             declared_at_packet: self.packet_index,
             unit_released: false,
+            unit_lost: false,
+            unit_damaged: false,
         };
         let buffered = self.take_unattributed(es_pid);
         self.streams.insert(es_pid, stream);
@@ -6487,7 +6539,6 @@ impl StreamingTsDemux {
                     },
                     index: packet.index,
                     payload: &packet.payload,
-                    replay: true,
                 },
             )?;
             grown = grown.saturating_add(delta);
@@ -6556,7 +6607,13 @@ impl StreamingTsDemux {
             // assembler, the one-behind pending sample and any held audio
             // carry go out before `TrackRemoved`, as `finish()` would emit them.
             let epoch = self.program_epochs.entry(stream.epoch_key).or_default();
-            flush_stream_pes_tail(pid, &mut stream, epoch, &mut self.events)?;
+            flush_stream_pes_tail(
+                pid,
+                &mut stream,
+                epoch,
+                self.damaged_units,
+                &mut self.events,
+            )?;
             flush_stream_live_tail(pid, &mut stream, &mut self.events)?;
             if let Some(TrackState::Live(live)) = stream.track {
                 self.events.push_back(DemuxEvent::TrackRemoved {
@@ -6880,6 +6937,7 @@ impl StreamingTsDemux {
                         damaged_promotion: stream.damaged_promotion,
                         skip_next_reprobe: stream.damaged_promotion,
                         hdr10plus,
+                        damaged_au: false,
                     };
                     // Geometry-only seed state (active format filled in below from
                     // the first access unit, if any).
@@ -6995,6 +7053,7 @@ impl StreamingTsDemux {
                     for au in backlog {
                         let mut findings = broadcast_bitstream::Findings::new();
                         let display = live.display(&au.data, &mut findings);
+                        live.damaged_au = au.damaged;
                         report_parse_findings(
                             &mut self.events,
                             findings,
@@ -7312,7 +7371,7 @@ impl StreamingTsDemux {
         self.process_resynced(&tail)?;
         for (&pid, stream) in self.streams.iter_mut() {
             let epoch = self.program_epochs.entry(stream.epoch_key).or_default();
-            flush_stream_pes_tail(pid, stream, epoch, &mut self.events)?;
+            flush_stream_pes_tail(pid, stream, epoch, self.damaged_units, &mut self.events)?;
         }
         Ok(())
     }
@@ -7364,6 +7423,7 @@ fn drop_scrambled_payload(
     pusi: bool,
     packet_index: u64,
     epoch: &mut ProgramEpoch,
+    policy: DamagedUnitPolicy,
     events: &mut VecDeque<DemuxEvent>,
 ) -> Result<()> {
     let track = match &stream.track {
@@ -7385,7 +7445,7 @@ fn drop_scrambled_payload(
         *reasm = SectionReassembler::default();
     }
     if pusi {
-        flush_stream_pes_tail(pid, stream, epoch, events)?;
+        flush_stream_pes_tail(pid, stream, epoch, policy, events)?;
     } else if let Carrier::Pes(assembler) = &mut stream.carrier
         && let Some(bytes) = assembler.flush()
         && matches!(stream.codec, Codec::H264 | Codec::Hevc)
@@ -7403,6 +7463,7 @@ fn flush_stream_pes_tail(
     pid: Pid,
     stream: &mut StreamState,
     epoch: &mut ProgramEpoch,
+    policy: DamagedUnitPolicy,
     events: &mut VecDeque<DemuxEvent>,
 ) -> Result<()> {
     // Only a PES assembler has a trailing partial payload to flush; a trailing
@@ -7420,15 +7481,30 @@ fn flush_stream_pes_tail(
         // input would deliver that truncation as if it were complete.
         let short_of_declared = stream.pes_declared_len > 0
             && completed.len() < PES_LENGTH_FIELD_END + stream.pes_declared_len as usize;
-        if matches!(stream.pes_assembly, PesAssembly::Whole) && !short_of_declared {
-            on_completed_pes(
+        let deliver = policy == DamagedUnitPolicy::DeliverFlagged;
+        let damaged_unit = stream.unit_lost || short_of_declared;
+        stream.unit_lost = false;
+        if matches!(stream.pes_assembly, PesAssembly::Whole) && (deliver || !damaged_unit) {
+            let unit_start = Some(ByteRange::new(stream.pes_start_offset, 0));
+            stream.unit_damaged = deliver && damaged_unit;
+            if stream.unit_damaged {
+                events.push_back(DemuxEvent::damage(stream.damage(
+                    DamageKind::MediaUnitDamaged,
+                    Severity::Degraded,
+                    "PES unit that lost packets or ended short of its declared length",
+                    unit_start,
+                )));
+            }
+            let delivered = on_completed_pes(
                 stream,
                 pid,
-                Some(ByteRange::new(stream.pes_start_offset, 0)),
+                unit_start,
                 &bytes::Bytes::from(completed),
                 epoch,
                 events,
-            )?;
+            );
+            stream.unit_damaged = false;
+            delivered?;
         } else {
             let range = ByteRange::new(
                 stream.pes_start_offset,
