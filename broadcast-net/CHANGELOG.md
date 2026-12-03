@@ -6,7 +6,7 @@ This crate has never been published: there is no earlier release to migrate from
 
 ### Fixed
 
-- `url_ref::resolve` refuses (as `Error::Parse`) a `file:` base whose last path segment beyond the first looks like a Windows drive letter (`file:///a/p:`): the `url` crate's join trips an assertion in its parser there (debug builds) and in a release build returns a URL that keeps the segment (`file:///a/p:/b` for `../b`). Found by the `dash_base_url` fuzz target (#4713).
+- `url_ref::resolve` refuses (as `Error::Parse`) a `file:` base whose last path segment beyond the first looks like a Windows drive letter (`file:///a/p:`): the `url` crate's join trips an assertion in its parser there (debug builds) and in a release build returns a URL that keeps the segment (`file:///a/p:/b` for a parent-directory reference). Found by the `dash_base_url` fuzz target (#4713).
 
 ### Added
 

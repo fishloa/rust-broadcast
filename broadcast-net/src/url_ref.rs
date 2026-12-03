@@ -76,7 +76,7 @@ const DRIVE_DELIMITERS: [u8; 2] = [b':', b'|'];
 /// Windows drive letter (`p:`). The `url` crate's join mishandles `..` against
 /// it: a debug build fails an assertion in the parser and a release build
 /// returns a URL that keeps the drive-letter segment (`file:///a/p:` joined
-/// with `../b` gives `file:///a/p:/b`, not `file:///b`). No manifest lives in
+/// with a parent-directory reference gives `file:///a/p:/b`, not `file:///b`). No manifest lives in
 /// such a file, so the base is refused rather than resolved wrongly.
 fn ends_in_drive_letter_segment(base: &Url) -> bool {
     if base.scheme() != FILE_SCHEME {
