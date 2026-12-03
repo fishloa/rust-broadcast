@@ -257,6 +257,22 @@ impl SmoothPackager {
     /// [`Error::InvalidInput`] when `tracks` is empty, or a track's codec has
     /// no Smooth description ([`resolve_codec`]).
     pub fn render(&self, tracks: &[TrackSpec], log: &SegmentSummaryLog) -> Result<String> {
+        self.render_with_fragment_url(tracks, log, &default_fragment_url)
+    }
+
+    /// [`Self::render`] with each stream's `StreamIndex@Url` template taken
+    /// from `fragment_url`, called with the stream's name (see
+    /// [`Self::stream_names`]); a writer that lays its fragments out as files
+    /// states the paths it wrote.
+    ///
+    /// # Errors
+    /// As [`Self::render`].
+    pub fn render_with_fragment_url(
+        &self,
+        tracks: &[TrackSpec],
+        log: &SegmentSummaryLog,
+        fragment_url: &dyn Fn(&str) -> String,
+    ) -> Result<String> {
         if tracks.is_empty() {
             return Err(Error::InvalidInput(
                 "cannot render a manifest with no tracks",
@@ -266,7 +282,7 @@ impl SmoothPackager {
         for spec in tracks {
             streams.push(self.stream_info(spec, log.track(spec.track_id))?);
         }
-        self.render_manifest(&streams)
+        self.render_manifest(&streams, fragment_url)
     }
 
     /// One track's manifest parameters: its codec description from the spec,
@@ -376,13 +392,17 @@ impl SmoothPackager {
     /// Build the Smooth client Manifest for the resolved streams and render
     /// it with the model's serializer
     /// ([`broadcast_smooth::SmoothManifest::to_xml`]).
-    fn render_manifest(&self, streams: &[StreamInfo]) -> Result<String> {
+    fn render_manifest(
+        &self,
+        streams: &[StreamInfo],
+        fragment_url: &dyn Fn(&str) -> String,
+    ) -> Result<String> {
         let duration = streams.iter().map(|s| s.total_duration).max().unwrap_or(0);
         let ordinals = stream_ordinals(streams.iter().map(|stream| stream.stream_type));
         let streams = streams
             .iter()
             .zip(ordinals)
-            .map(|(stream, ordinal)| self.stream_manifest_index(stream, ordinal))
+            .map(|(stream, ordinal)| self.stream_manifest_index(stream, ordinal, fragment_url))
             .collect();
         Ok(SmoothManifest::new(streams)
             .with_duration(duration)
@@ -391,9 +411,14 @@ impl SmoothPackager {
 
     /// The manifest `StreamIndex` for one resolved track; `ordinal` is its
     /// 1-based position among the streams of the same `Type`.
-    fn stream_manifest_index(&self, stream: &StreamInfo, ordinal: usize) -> StreamIndex {
+    fn stream_manifest_index(
+        &self,
+        stream: &StreamInfo,
+        ordinal: usize,
+        fragment_url: &dyn Fn(&str) -> String,
+    ) -> StreamIndex {
         let name = stream_name(stream.stream_type, ordinal);
-        let url = format!("QualityLevels({{bitrate}})/Fragments({name}={{start time}})");
+        let url = fragment_url(&name);
         let subtype = if stream.stream_type == SmoothStreamType::Text {
             SUBTYPE_SUBT.to_string()
         } else {
@@ -413,6 +438,11 @@ impl SmoothPackager {
         }
         index
     }
+}
+
+/// The `StreamIndex@Url` template a server addresses fragments by.
+fn default_fragment_url(name: &str) -> String {
+    format!("QualityLevels({{bitrate}})/Fragments({name}={{start time}})")
 }
 
 /// The `StreamIndex@Type` token for a packager stream kind.

@@ -964,8 +964,8 @@ enum Kind {
 }
 
 /// The Smooth Streaming writer: [`SmoothSegmenter`] cuts each stream's
-/// fragments, which go beside the manifest as `<stream>-<start time>.m4s`; the
-/// manifest is rendered from the summaries once the input has ended.
+/// fragments, which go beside the manifest at the paths the manifest's `Url`
+/// templates state; the manifest is rendered from the summaries once the input has ended.
 struct SmoothStream {
     segmenter: SmoothSegmenter,
     log: SegmentSummaryLog,
@@ -1001,8 +1001,18 @@ impl SmoothStream {
             .ok_or(crate::Error::InvalidInput(
                 "smooth: a fragment names a track that was not announced",
             ))?;
-        Ok(format!("{name}-{}.m4s", segment.summary.start))
+        Ok(smooth_fragment_url(name).replace(
+            broadcast_smooth::TOKEN_START_TIME,
+            &segment.summary.start.to_string(),
+        ))
     }
+}
+
+/// The `StreamIndex@Url` template of the fragments this writer lays beside the
+/// manifest: the manifest states the path each fragment was written at, so a
+/// client that expands it finds the file.
+fn smooth_fragment_url(name: &str) -> String {
+    format!("{name}-{}.m4s", broadcast_smooth::TOKEN_START_TIME)
 }
 
 /// The LL-HLS writer: [`LlHlsSegmenter`] cuts parts and segments, written
@@ -1537,7 +1547,11 @@ impl CliStream {
                 emit.text(&text)?;
             }
             Kind::Smooth(stream) => {
-                let text = SmoothPackager.render(&self.specs, &stream.log)?;
+                let text = SmoothPackager.render_with_fragment_url(
+                    &self.specs,
+                    &stream.log,
+                    &smooth_fragment_url,
+                )?;
                 emit.text(&text)?;
             }
             Kind::LlHls(stream) => {
@@ -1581,6 +1595,10 @@ struct DashTrack {
     clock: MediaClock,
     elapsed: u64,
     next_segment: u32,
+    /// Where this track's first sample sits on the shared timeline, in its
+    /// timescale: its first segment starts there, whatever the anchor's grid.
+    base: u64,
+    opened: bool,
 }
 
 /// The DASH writer: a multi-track [`Segmenter`] decides the shared segment
@@ -1596,6 +1614,9 @@ struct DashStream {
     anchor_buf: std::collections::VecDeque<Sample>,
     anchor_clock: MediaClock,
     prev_end: u64,
+    /// Whether the Representations state their segments on a
+    /// `SegmentTimeline` ([`Self::state_starts`]).
+    timeline: bool,
     tracks: Vec<DashTrack>,
     log: SegmentSummaryLog,
     files: Vec<(String, Vec<u8>)>,
@@ -1652,6 +1673,18 @@ impl DashStream {
             )?;
             files.push((format!("init-stream{}.m4s", spec.track_id.value()), init));
         }
+        let segment = u64::from(opts.segment_duration.max(1));
+        let beyond_tolerance = specs.iter().zip(offsets).any(|(spec, base)| {
+            base.saturating_mul(PERCENT)
+                > DASH_DEFAULT_TOLERANCE_PERCENT
+                    .saturating_mul(segment)
+                    .saturating_mul(u64::from(spec.timescale.get()))
+        });
+        let leads_anchor = specs.iter().zip(offsets).any(|(spec, base)| {
+            u128::from(*base) * u128::from(anchor_ts.get())
+                < u128::from(offsets[anchor]) * u128::from(spec.timescale.get())
+        });
+        let timeline = beyond_tolerance || leads_anchor;
         let tracks = specs
             .iter()
             .zip(offsets)
@@ -1662,6 +1695,8 @@ impl DashStream {
                 clock: MediaClock::new(),
                 elapsed: *base,
                 next_segment: 0,
+                base: *base,
+                opened: false,
             })
             .collect();
         Ok(Self {
@@ -1673,6 +1708,7 @@ impl DashStream {
             anchor_buf: std::collections::VecDeque::new(),
             anchor_clock: MediaClock::new(),
             prev_end: offsets[anchor],
+            timeline,
             tracks,
             log: SegmentSummaryLog::with_capacity(crate::segment_log::LogCapacity::Unbounded),
             files,
@@ -1755,11 +1791,13 @@ impl DashStream {
             acc = acc.saturating_add(self.anchor_clock.tick(&sample));
         }
         let end = self.prev_end.saturating_add(acc);
+        let broke = segment.summary.discontinuous || core::mem::take(&mut self.pending_boundary);
         for state in &mut self.tracks {
             let scale = u64::from(state.spec.timescale.get());
-            let start = self.prev_end.saturating_mul(scale) / self.anchor_scale;
+            let grid_start = self.prev_end.saturating_mul(scale) / self.anchor_scale;
             let end_ticks = end.saturating_mul(scale) / self.anchor_scale;
-            if segment.summary.discontinuous || core::mem::take(&mut self.pending_boundary) {
+            let start = grid_start;
+            if broke {
                 self.log.push_boundary(PeriodBoundary {
                     sequence: segment.summary.sequence,
                     track: state.spec.track_id,
@@ -1781,6 +1819,15 @@ impl DashStream {
                 let state = &mut self.tracks[index];
                 while let Some(&(grid_start, end)) = state.boundaries.front() {
                     let last = final_input && state.boundaries.len() == 1;
+                    if self.timeline && !state.opened && end <= state.base && !last {
+                        state.boundaries.pop_front();
+                        continue;
+                    }
+                    let grid_start = if self.timeline && !state.opened {
+                        state.base
+                    } else {
+                        grid_start
+                    };
                     let decode_time = state.elapsed;
                     let Some(count) = plan_consume(state, end, last, final_input) else {
                         break;
@@ -1819,6 +1866,7 @@ impl DashStream {
                         bytes,
                     ));
                     state.next_segment = sequence;
+                    state.opened = true;
                     state.boundaries.pop_front();
                 }
             }
@@ -1856,6 +1904,7 @@ impl DashStream {
             )?;
             packager.base.dynamic = false;
             packager.base.availability_start_time = None;
+            self.state_starts(&mut packager.base);
             if let Some(url) = &self.opts.utc_timing_url {
                 packager =
                     packager.with_utc_timing(crate::ll_dash::UTCTIMING_HTTP_HEAD_2014, url.clone());
@@ -1865,8 +1914,38 @@ impl DashStream {
             if self.opts.utc_timing_url.is_some() {
                 return Err(CliError::UtcTimingNeedsLl);
             }
-            Ok(DashPackager::new(DASH_MIN_BUFFER_TIME).render(&self.specs, &self.log)?)
+            let mut packager = DashPackager::new(DASH_MIN_BUFFER_TIME);
+            self.state_starts(&mut packager);
+            Ok(packager.render(&self.specs, &self.log)?)
         }
+    }
+
+    /// A `$Number$` template with one `@duration` places segment `n` at
+    /// `(n - startNumber) * @duration` on the Period's timeline, and may be off
+    /// by `@tolerance` percent (default 50) of `@duration` (ISO/IEC
+    /// 23009-1:2026 §7,
+    /// `private/specs-verified/dash/23009-1-2026/07-combined-semantics.md`); a
+    /// track that starts later than that is not stated truthfully, so the
+    /// Representations state their segments on a `SegmentTimeline` (§5.3.9.6),
+    /// whose `S@t` is exact, still addressed by number.
+    fn state_starts(&self, packager: &mut DashPackager) {
+        if !self.timeline {
+            return;
+        }
+        packager.addressing = crate::dash::Addressing::Timeline;
+        packager.media_template_time = packager.media_template.clone();
+        packager.segments = self
+            .specs
+            .iter()
+            .filter_map(|spec| {
+                self.log
+                    .track(spec.track_id)
+                    .map(|summary| crate::dash::TrackSegments {
+                        track_id: spec.track_id,
+                        durations: summary.segment_durations().collect(),
+                    })
+            })
+            .collect();
     }
 }
 
@@ -1947,6 +2026,12 @@ const CLI_PENDING_MAX_BYTES: core::num::NonZeroUsize = match core::num::NonZeroU
     Some(bytes) => bytes,
     None => core::num::NonZeroUsize::MIN,
 };
+
+/// `SegmentTemplate@tolerance` when absent: the percentage of `@duration` a
+/// segment's MPD start time may differ from its presentation time (ISO/IEC
+/// 23009-1:2026 Table 19).
+const DASH_DEFAULT_TOLERANCE_PERCENT: u64 = 50;
+const PERCENT: u64 = 100;
 
 /// What every segmenter the CLI builds may hold un-cut per track.
 const CLI_PENDING_LIMITS: PendingLimits = PendingLimits {
@@ -2228,12 +2313,20 @@ fn drive_forward<R: Read>(
                 Mp4DemuxConfig::new(ISOBMFF_LIMITS)
                     .with_read_window(core::num::NonZeroUsize::new(CLI_MP4_READ_WINDOW)),
             );
+            let mut declared = false;
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
                     break;
                 }
                 demux.feed(Mp4Input::Next(&buf[..read]), Instant::ZERO)?;
+                if !declared {
+                    let specs: Vec<TrackSpec> = demux.init_tracks().cloned().collect();
+                    declared = !specs.is_empty();
+                    for spec in specs {
+                        sink(DemuxEvent::TrackAdded(spec), demux.movie_timescale())?;
+                    }
+                }
                 while let Some(event) = demux.poll() {
                     sink(event, demux.movie_timescale())?;
                 }
@@ -2321,6 +2414,11 @@ impl TrackStarts {
         if let Some(dts) = sample.timing.and_then(|timing| timing.dts()) {
             self.first_dts.push((track, dts));
         }
+    }
+
+    /// Whether every one of `specs` has given its first timed sample.
+    fn covers(&self, specs: &[TrackSpec]) -> bool {
+        specs.iter().all(|spec| self.first(spec.track_id).is_some())
     }
 
     fn first(&self, track: TrackId) -> Option<i64> {
@@ -2453,6 +2551,31 @@ fn apply_specs(
             if specs.is_empty() {
                 return Err(crate::Error::InvalidInput("track filter kept no track").into());
             }
+        }
+    }
+    if format == OutputFormat::Flv {
+        let mut seen_audio = false;
+        let mut seen_video = false;
+        let extra: Vec<TrackId> = specs
+            .iter()
+            .filter(|spec| {
+                let seen = if spec.config.is_audio() {
+                    &mut seen_audio
+                } else if spec.config.is_video() {
+                    &mut seen_video
+                } else {
+                    return false;
+                };
+                core::mem::replace(seen, true)
+            })
+            .map(|spec| spec.track_id)
+            .collect();
+        if !extra.is_empty() {
+            eprintln!(
+                "warning: dropping track(s) {extra:?} from {format} output \
+                 (an FLV stream carries one audio and one video track; select others with --tracks)"
+            );
+            specs.retain(|spec| !extra.contains(&spec.track_id));
         }
     }
     Ok(specs)
@@ -2752,20 +2875,34 @@ fn run_forward_keyed<R: Read>(
     let mut collector = SpecCollector::default();
     let mut pending: Vec<DemuxEvent> = Vec::new();
     let mut pending_bytes = 0u64;
+    let mut resolved = false;
     let mut stream: Option<CliStream> = None;
     let mut keys = keys;
     drive_forward(reader, container, &mut |event, movie| {
         collector.movie(movie);
         if let Some(stream) = stream.as_mut() {
+            if let DemuxEvent::TrackAdded(spec) = &event
+                && !collector
+                    .specs
+                    .iter()
+                    .any(|seen| seen.track_id == spec.track_id)
+            {
+                eprintln!(
+                    "warning: track {} first appeared after the output began and is dropped",
+                    spec.track_id.value()
+                );
+            }
             return stream.event(event, emit);
         }
         collector.event(&event);
         if let DemuxEvent::Sample { sample, .. } = &event {
             pending_bytes = pending_bytes.saturating_add(sample.data.len() as u64);
         }
+        resolved |= matches!(event, DemuxEvent::TracksResolved { .. });
+        let settled = pending_bytes >= FLV_TRACK_SETTLE_BYTES;
         let trigger = match container {
-            Container::Flv | Container::MpegPs => pending_bytes >= FLV_TRACK_SETTLE_BYTES,
-            _ => matches!(event, DemuxEvent::TracksResolved { .. }),
+            Container::Flv | Container::MpegPs => settled,
+            _ => settled || (resolved && collector.starts.covers(&collector.specs)),
         };
         pending.push(event);
         if trigger {

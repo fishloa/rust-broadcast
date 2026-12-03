@@ -37,6 +37,7 @@ All notable changes to this crate will be documented in this file.
 
 ### Security
 
+- The DTLS certificate-curve check ran on every datagram from the selected pair, so one spoofed plaintext epoch-0 Certificate with an unsupported curve tore down an established session; it now runs only until the SRTP keys are installed, and a later record of that shape is left to the DTLS endpoint (R3-4, #4684).
 - A client configured with `Credentials::Digest` (including `Credentials::new`) sent the password as `Authorization: Basic` on every request; the `401` challenge flow was never used (#4226). Every `Authorization` header is now computed by `broadcast-auth`: `Basic` and `Bearer` pre-emptively as before, `Digest` never before a challenge and never downgraded to `Basic`. The first request goes without credentials; a `401` carrying a `Digest` challenge is answered for the request's own method and request-target (POST offer, PATCH trickle/ICE restart/counter-offer answer, DELETE). Credentials still go only to the endpoint's origin.
 
 ## [0.10.0] - 2026-11-22

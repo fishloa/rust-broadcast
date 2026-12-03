@@ -1531,7 +1531,9 @@ impl MediaTransport {
         if self.selected_pair_addr != Some(peer) {
             return Ok(());
         }
-        if let Some(curve) = super::peer_cert::unsupported_curve_in_datagram(data) {
+        if self.srtp_write.is_none()
+            && let Some(curve) = super::peer_cert::unsupported_curve_in_datagram(data)
+        {
             self.dtls.stop(now, peer);
             return Err(Error::Media(MediaError::UnsupportedCertificateCurve {
                 curve,
@@ -3771,6 +3773,31 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, MediaEvent::Rtp(_) | MediaEvent::DtlsHandshakeComplete)),
             "{a_events:?}"
+        );
+    }
+
+    #[test]
+    fn a_spoofed_unsupported_curve_flight_after_the_handshake_leaves_the_session_up() {
+        let mut pair = loopback_pair();
+        pump_until_both_complete(&mut pair, Duration::from_secs(8));
+
+        let flight = super::super::peer_cert::certificate_flight(&test_fixtures::read(
+            "webrtc/p224-self-signed.der",
+        ));
+        let events = pair
+            .b
+            .handle_datagram(pair.a_addr, &flight, test_now())
+            .expect("a plaintext flight after the handshake is ignored, not a teardown");
+        assert!(events.is_empty(), "{events:?}");
+
+        let protected = pair.a.encrypt_rtp(&rtp_test_packet(9)).unwrap();
+        let events = pair
+            .b
+            .handle_datagram(pair.a_addr, &protected, test_now())
+            .unwrap();
+        assert!(
+            matches!(&events[..], [MediaEvent::Rtp(rtp)] if rtp.sequence_number == 9),
+            "media must still flow after the spoofed flight: {events:?}"
         );
     }
 

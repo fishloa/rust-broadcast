@@ -1,7 +1,9 @@
 use std::io::Cursor;
 
 use broadcast_core::stage::Stage;
-use transmux::cli::{CliResult, Emit, Opts, detect_container, run_seekable, run_seekable_with};
+use transmux::cli::{
+    CliResult, Emit, Opts, detect_container, run_forward, run_seekable, run_seekable_with,
+};
 use transmux::mux_stage::MuxInput;
 
 /// The whole output of a [`run_bytes`] run, held in memory.
@@ -95,6 +97,19 @@ pub fn run_bytes(input: &[u8], opts: &Opts) -> CliResult<Output> {
         opts,
         &mut emit,
     )?;
+    Ok(emit.output())
+}
+
+/// [`run_bytes`] over [`transmux::cli::run_forward`]: the input is read once,
+/// front to back, as standard input is.
+///
+/// # Errors
+/// As [`transmux::cli::run_forward`].
+pub fn run_bytes_forward(input: &[u8], opts: &Opts) -> CliResult<Output> {
+    let container = detect_container(input)?;
+    let mut cursor = Cursor::new(input);
+    let mut emit = MemoryEmit::default();
+    run_forward(&mut cursor, container, opts, &mut emit)?;
     Ok(emit.output())
 }
 

@@ -195,8 +195,6 @@ const ROLE_MAIN: &str = "main";
 /// `Period@id` of the single Period this packager emits.
 const PERIOD_ID: &str = "0";
 
-/// Milliseconds in one tenth of a second.
-const MILLIS_PER_TENTH: u64 = 100;
 /// Ends of the RFC 9562 §4 UUID text groups in hex digits (8-4-4-4-12).
 const UUID_GROUP_1_END: usize = 8;
 const UUID_GROUP_2_END: usize = 12;
@@ -939,17 +937,25 @@ impl DashPackager {
                 .map(|v| parse_span("MPD@suggestedPresentationDelay", v))
                 .transpose()?;
         } else if periods.len() == 1 && periods[0].2.is_none() {
-            let max_millis = periods[0]
+            let millis = |ticks: u64| ticks.saturating_mul(broadcast_core::units::MILLIS_PER_SEC);
+            let latest_end = periods[0]
                 .0
                 .iter()
                 .map(|r| {
-                    r.total_duration
-                        .saturating_mul(broadcast_core::units::MILLIS_PER_SEC)
+                    millis(r.timeline_start.saturating_add(r.total_duration))
                         .div_ceil(u64::from(r.timescale))
                 })
                 .max()
                 .unwrap_or(0);
-            mpd.media_presentation_duration = Some(Duration::from_millis(max_millis));
+            let earliest_start = periods[0]
+                .0
+                .iter()
+                .map(|r| millis(r.timeline_start) / u64::from(r.timescale))
+                .min()
+                .unwrap_or(0);
+            mpd.media_presentation_duration = Some(Duration::from_millis(
+                latest_end.saturating_sub(earliest_start),
+            ));
         } else {
             let total = periods
                 .iter()
@@ -957,12 +963,11 @@ impl DashPackager {
                 .fold(Duration::ZERO, |total, duration| {
                     total.saturating_add(duration)
                 });
-            let tenths = div_round(
-                u64::try_from(total.as_millis()).unwrap_or(u64::MAX),
-                MILLIS_PER_TENTH,
-            );
+            let millis = total
+                .as_nanos()
+                .div_ceil(u128::from(broadcast_core::units::NANOS_PER_MILLI));
             mpd.media_presentation_duration = Some(Duration::from_millis(
-                tenths.saturating_mul(MILLIS_PER_TENTH),
+                u64::try_from(millis).unwrap_or(u64::MAX),
             ));
         }
 
@@ -1328,7 +1333,7 @@ impl DashPackager {
 
     /// The single-period MPD the packager has always written (and whose
     /// output the goldens pin): one `Period` starting at zero.
-    fn render_single(&self, reprs: Vec<ReprInfo<'_>>) -> Result<Mpd> {
+    fn render_single(&self, mut reprs: Vec<ReprInfo<'_>>) -> Result<Mpd> {
         // Addressing::Timeline needs an explicit, non-empty duration list per
         // track (ISO/IEC 23009-1 §5.3.9.6) — there is no whole-track fallback
         // for $Time$/SegmentTimeline the way there is for $Number$.
@@ -1342,7 +1347,46 @@ impl DashPackager {
                 }
             }
         }
+        self.state_own_starts(&mut reprs);
         self.render_mpd(&[(reprs, Duration::ZERO, None)])
+    }
+
+    /// Each Representation's timeline states the media time its own first
+    /// segment starts at (`S@t` equals the earliest presentation time of the
+    /// segment, ISO/IEC 23009-1:2026 §5.3.9.6,
+    /// `private/specs-verified/dash/23009-1-2026/05-3-9-6-segment-timeline.md`),
+    /// and the earliest of those is the media time the Period starts at
+    /// (`@presentationTimeOffset` maps media time to the Period timeline,
+    /// §5.3.9.4.4): a track that starts after the first one starts later on the
+    /// Period's timeline instead of at its start.
+    fn state_own_starts(&self, reprs: &mut [ReprInfo<'_>]) {
+        let first_start = |r: &ReprInfo<'_>| {
+            r.segments
+                .and_then(|s| s.runs().next().map(|run| run.start))
+        };
+        let earliest = reprs
+            .iter()
+            .filter_map(|r| first_start(r).map(|start| (start, r.timescale)))
+            .min_by_key(|(start, timescale)| duration_from_ticks(*start, *timescale));
+        for r in reprs.iter_mut() {
+            let Some(start) = first_start(r) else {
+                continue;
+            };
+            r.timeline_start = start;
+            if let Some((ticks, timescale)) = earliest
+                && ticks > 0
+            {
+                r.presentation_time_offset = Some(
+                    rescale_i64(
+                        i64::try_from(ticks).unwrap_or(i64::MAX),
+                        timescale,
+                        r.timescale,
+                        Rounding::Floor,
+                    )
+                    .max(0) as u64,
+                );
+            }
+        }
     }
 
     /// Slice the log into presentation periods at every recorded boundary
