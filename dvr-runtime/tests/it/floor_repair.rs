@@ -172,7 +172,7 @@ fn a_corrupt_middle_line_in_a_ts_period_bounds_the_floor_from_above() {
     let outcome = archive(&root, container).seq_floor().expect("floor");
     let unindexed = u64::from(SEGMENTS - 2) * TS_SEGMENT_LEN as u64;
     let floor = outcome.floor.expect("floor");
-    assert_eq!(u64::from(floor.value()), 2 + unindexed - 1);
+    assert_eq!(u64::from(floor.value()), 2 + u64::from(SEGMENTS - 2) - 1);
     assert!(floor.value() >= LAST, "never below the true last sequence");
     let repair = outcome.repair.expect("reported as a repair");
     assert_eq!(repair.basis, FloorBasis::UnindexedBytes);
@@ -319,5 +319,138 @@ fn a_damaged_period_only_blocks_the_numbers_it_may_hold() {
             matches!(find(&root, 2), Err(ReadError::Playlist(_))),
             "{container:?}: still inside the damaged range"
         );
+    }
+}
+
+const GIB: u64 = 1 << 30;
+const MULTI_GIB_TAIL: u64 = 6 * GIB;
+const BEYOND_SEQUENCE_SPACE_TAIL: u64 = 1024 * GIB;
+const INDEXED_RECORDS: u64 = 2;
+
+fn media_path(root: &Path, container: ArchiveContainer) -> std::path::PathBuf {
+    root.join("route")
+        .join(format!("p0.{}", extension(container)))
+}
+
+fn set_media_len(root: &Path, container: ArchiveContainer, len: u64) {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(media_path(root, container))
+        .expect("media")
+        .set_len(len)
+        .expect("sparse length");
+}
+
+#[test]
+fn a_ts_tail_counts_one_segment_per_packet_not_per_byte() {
+    let container = ArchiveContainer::Ts;
+    let (root, _) = repaired(container);
+    let indexed_end = INDEXED_RECORDS * TS_SEGMENT_LEN as u64;
+    for (tail, packets) in [
+        (1, 1),
+        (TS_SEGMENT_LEN as u64, 1),
+        (TS_SEGMENT_LEN as u64 + 1, 2),
+    ] {
+        set_media_len(&root, container, indexed_end + tail);
+        let outcome = archive(&root, container).seq_floor().expect("floor");
+        assert_eq!(
+            u64::from(outcome.floor.expect("floor").value()),
+            INDEXED_RECORDS + packets - 1,
+            "tail {tail}"
+        );
+        assert_eq!(outcome.repair.expect("repair").counted, tail);
+    }
+}
+
+#[test]
+fn a_multi_gib_unindexed_ts_tail_still_gives_a_floor_at_or_above_the_last_sequence() {
+    let container = ArchiveContainer::Ts;
+    let (root, _) = repaired(container);
+    let indexed_end = INDEXED_RECORDS * TS_SEGMENT_LEN as u64;
+    set_media_len(&root, container, indexed_end + MULTI_GIB_TAIL);
+    let outcome = archive(&root, container).seq_floor().expect("floor");
+    let floor = outcome.floor.expect("floor");
+    assert!(floor.value() >= LAST);
+    assert_eq!(
+        u64::from(floor.value()),
+        INDEXED_RECORDS + MULTI_GIB_TAIL.div_ceil(TS_SEGMENT_LEN as u64) - 1
+    );
+}
+
+#[test]
+fn a_floor_beyond_the_sequence_space_is_a_typed_error_naming_the_cause() {
+    let container = ArchiveContainer::Ts;
+    let (root, _) = repaired(container);
+    set_media_len(&root, container, BEYOND_SEQUENCE_SPACE_TAIL);
+    let result = archive(&root, container).seq_floor();
+    assert!(
+        matches!(
+            &result,
+            Err(ReadError::FloorBeyondSequenceSpace { cause, .. })
+                if matches!(**cause, PlaylistError::ForeignUri { .. })
+        ),
+        "{result:?}"
+    );
+}
+
+fn lock_out(root: &Path, container: ArchiveContainer) {
+    set_mode(&playlist_path(root), 0o000);
+    set_mode(&media_path(root, container), 0o000);
+}
+
+fn unlock(root: &Path, container: ArchiveContainer) {
+    set_mode(&playlist_path(root), 0o644);
+    set_mode(&media_path(root, container), 0o644);
+}
+
+#[test]
+fn a_second_find_above_a_damaged_period_does_no_repair_work() {
+    if running_as_root() {
+        return;
+    }
+    for container in [ArchiveContainer::Fmp4, ArchiveContainer::Ts] {
+        let (root, _) = repaired(container);
+        let archive = archive(&root, container);
+        let above = SegmentSeq::new(LAST + 10);
+        assert!(matches!(archive.find(above), Ok(None)), "{container:?}");
+        lock_out(&root, container);
+        let second = archive.find(above);
+        unlock(&root, container);
+        assert!(matches!(second, Ok(None)), "{container:?}: {second:?}");
+    }
+}
+
+#[test]
+fn a_changed_damaged_period_invalidates_its_remembered_floor() {
+    let container = ArchiveContainer::Ts;
+    let (root, _) = repaired(container);
+    let archive = archive(&root, container);
+    let seq = SegmentSeq::new(LAST + 10);
+    assert!(matches!(archive.find(seq), Ok(None)));
+    let grown = INDEXED_RECORDS * TS_SEGMENT_LEN as u64 + 20 * TS_SEGMENT_LEN as u64;
+    set_media_len(&root, container, grown);
+    assert!(matches!(archive.find(seq), Err(ReadError::Playlist(_))));
+}
+
+#[test]
+fn find_stops_at_the_readable_period_that_decides_it() {
+    if running_as_root() {
+        return;
+    }
+    for container in [ArchiveContainer::Fmp4, ArchiveContainer::Ts] {
+        let root = scratch("find-early-stop");
+        record(&root, container, 0, SEGMENTS);
+        record(&root, container, u64::from(SEGMENTS), 2);
+        let oldest = playlist_path(&root);
+        set_mode(&oldest, 0o000);
+        let archive = archive(&root, container);
+        let live_tail = archive.find(SegmentSeq::new(SEGMENTS + 10));
+        let newest = archive.find(SegmentSeq::new(SEGMENTS + 1));
+        set_mode(&oldest, 0o644);
+        assert!(
+            matches!(live_tail, Ok(None)),
+            "{container:?}: {live_tail:?}"
+        );
+        assert!(matches!(newest, Ok(Some(_))), "{container:?}");
     }
 }
