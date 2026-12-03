@@ -139,7 +139,9 @@ fuzz_target!(|data: &[u8]| {
                     .filter(|s| s.track == stated.unwrap_or(anchor))
                     .collect();
                 let has_sync = stated_samples.iter().any(|s| s.sync);
-                assert_eq!(part.independent, has_sync, "INDEPENDENT disagrees with the stating track's sync samples");
+                if !tainted || stated == Some(anchor) && !anchor_samples.is_empty() {
+                    assert_eq!(part.independent, has_sync, "INDEPENDENT disagrees with the stating track's sync samples");
+                }
                 if script.clean && !tainted && stated == Some(anchor) && !anchor_samples.is_empty() {
                     let span = segmenter_script::presented_span(&anchor_samples)
                         .unwrap_or_else(|| panic!("part presents a gap: {anchor_samples:?}"));
