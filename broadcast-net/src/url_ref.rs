@@ -226,7 +226,12 @@ mod tests {
                 assert_eq!(resolve(&base, r), Err(Error::Parse), "{base} + {r:?}");
             }
         }
-        for base in ["file:///p:", "file:///p:/a", "file:///a/p:/", "file:///a/pp:"] {
+        for base in [
+            "file:///p:",
+            "file:///p:/a",
+            "file:///a/p:/",
+            "file:///a/pp:",
+        ] {
             let base = Url::parse(base).expect("parses");
             assert!(resolve(&base, "../b").is_ok(), "{base}");
         }
