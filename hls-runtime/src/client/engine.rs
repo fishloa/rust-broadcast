@@ -155,6 +155,7 @@ pub enum FailureVerdict {
     },
 }
 
+const HINT_LAST_BYTE_POS: u64 = (1 << 53) - 1;
 const STATUS_NOT_FOUND: u16 = 404;
 const STATUS_GONE: u16 = 410;
 
@@ -658,6 +659,7 @@ pub struct HlsClient {
     discontinuous_msns: BTreeSet<broadcast_hls::MediaSequence>,
     discontinuity_emitted: BTreeSet<broadcast_hls::MediaSequence>,
     byte_range_cursor: BTreeMap<String, u64>,
+    delivered_ranges: BTreeMap<String, Vec<(u64, u64)>>,
 
     outstanding_fetches: u64,
     /// Part/Segment fetches handed out and not yet answered, at most
@@ -867,6 +869,7 @@ impl HlsClient {
             discontinuous_msns: BTreeSet::new(),
             discontinuity_emitted: BTreeSet::new(),
             byte_range_cursor: BTreeMap::new(),
+            delivered_ranges: BTreeMap::new(),
             outstanding_fetches: 0,
             issued: BTreeSet::new(),
             retry_queue: VecDeque::new(),
@@ -1400,16 +1403,16 @@ impl HlsClient {
                         && !self.delivered_parts.contains(&(next_msn, part_index))
                         && let Ok(url) = url_ref::resolve_http(self.base(), hint_uri)
                     {
-                        let byte_range = self.resolve_hint_byte_range(url.as_str(), ll)?;
+                        let byte_range = Self::hint_byte_range(url.as_str(), ll)?;
                         self.request_resource(id, url, byte_range);
                     }
                 }
                 PreloadHintType::Map => {
                     let map = MapTag {
                         uri: hint_uri.clone(),
-                        byte_range: ll.preload_hint_byte_range_length.map(|length| SubRange {
-                            length,
-                            offset: ll.preload_hint_byte_range_start,
+                        byte_range: Self::hint_byte_range(hint_uri, ll)?.map(|range| SubRange {
+                            length: range.len(),
+                            offset: Some(range.offset()),
                         }),
                         extra_attrs: Vec::new(),
                     };
@@ -1885,9 +1888,15 @@ impl HlsClient {
         match id {
             ResourceId::Init => self.accept_init(bytes)?,
             ResourceId::Part { .. } | ResourceId::Segment { .. } => {
-                let processed = self.accept_media_resource(id, bytes);
+                let processed = match self.undelivered_span(id, bytes) {
+                    Some(fresh) => self.accept_media_resource(id, fresh),
+                    None => {
+                        self.mark_delivered(id);
+                        Ok(())
+                    }
+                };
                 match processed {
-                    Ok(()) => {}
+                    Ok(()) => self.record_delivered(id, bytes.len()),
                     Err(e @ Error::PendingKeyedOverflow { .. })
                     | Err(e @ Error::PendingDemuxOverflow { .. }) => return Err(e),
                     Err(e) => {
@@ -1900,6 +1909,18 @@ impl HlsClient {
         }
         self.maybe_emit_end_of_stream()?;
         Ok(())
+    }
+
+    fn mark_delivered(&mut self, id: ResourceId) {
+        match id {
+            ResourceId::Part { msn, part } => {
+                self.delivered_parts.insert((msn, part));
+            }
+            ResourceId::Segment { msn } => {
+                self.delivered_segments.insert(msn);
+            }
+            ResourceId::Init => {}
+        }
     }
 
     fn accept_init(&mut self, bytes: &[u8]) -> Result<()> {
@@ -2874,21 +2895,106 @@ impl HlsClient {
         Ok(Some(ByteRange::new(offset, br.length)))
     }
 
-    /// Same overflow contract as [`Self::resolve_byte_range`] — see
-    /// [`Error::ByteRangeOverflow`].
-    fn resolve_hint_byte_range(
-        &mut self,
+    /// The range a `PRELOAD-HINT` names: `BYTERANGE-START` defaults to 0 and
+    /// an absent `BYTERANGE-LENGTH` runs to the last byte position a range
+    /// request can name. A hint never moves the sub-range cursor of
+    /// [`Self::resolve_byte_range`]: the part it announces may never appear.
+    ///
+    /// # Errors
+    /// [`Error::ByteRangeOverflow`] if `start + length` overflows `u64`.
+    fn hint_byte_range(
         url: &str,
         ll: &broadcast_hls::LowLatencyConfig,
     ) -> Result<Option<ByteRange>> {
+        let start = ll.preload_hint_byte_range_start;
         let Some(length) = ll.preload_hint_byte_range_length else {
+            return Ok(start.map(|start| {
+                ByteRange::new(
+                    start,
+                    HINT_LAST_BYTE_POS.saturating_sub(start).saturating_add(1),
+                )
+            }));
+        };
+        let offset = start.unwrap_or(0);
+        offset
+            .checked_add(length)
+            .ok_or_else(|| Error::ByteRangeOverflow {
+                url: url.to_string(),
+                offset,
+                length,
+            })?;
+        if length == 0 {
             return Ok(None);
+        }
+        Ok(Some(ByteRange::new(offset, length)))
+    }
+
+    /// The span of `bytes`, delivered for `id`, that no earlier delivery of
+    /// the same resource already covered: `None` when all of it was
+    /// delivered. Only resources whose URL is addressed by byte ranges are
+    /// tracked, so a rewritten whole-file URL is never mistaken for a repeat.
+    fn undelivered_span<'b>(&self, id: ResourceId, bytes: &'b [u8]) -> Option<&'b [u8]> {
+        let Some((url, range)) = self.resource_requests.get(&id) else {
+            return Some(bytes);
         };
-        let br = SubRange {
-            length,
-            offset: ll.preload_hint_byte_range_start,
+        let Some(held) = self.delivered_ranges.get(url.as_str()) else {
+            return Some(bytes);
         };
-        self.resolve_byte_range(url, &Some(br))
+        if resource_msn(&id).is_some_and(|msn| self.segment_crypto.contains_key(&msn)) {
+            return Some(bytes);
+        }
+        let start = range.map_or(0, ByteRange::offset);
+        let end = start.saturating_add(index_u64(bytes.len()));
+        let mut first = end;
+        let mut last = start;
+        let mut cursor = start;
+        for &(a, b) in held {
+            if b <= cursor {
+                continue;
+            }
+            if a >= end {
+                break;
+            }
+            if a > cursor {
+                first = first.min(cursor);
+                last = last.max(a);
+            }
+            cursor = cursor.max(b);
+        }
+        if cursor < end {
+            first = first.min(cursor);
+            last = end;
+        }
+        if first >= last {
+            return None;
+        }
+        let from = usize::try_from(first - start).ok()?;
+        let to = usize::try_from(last - start).ok()?;
+        bytes.get(from..to)
+    }
+
+    /// Remember that `bytes` of `id`'s resource were delivered.
+    fn record_delivered(&mut self, id: ResourceId, delivered: usize) {
+        let Some((url, range)) = self.resource_requests.get(&id).cloned() else {
+            return;
+        };
+        let tracked = self.delivered_ranges.contains_key(url.as_str());
+        if range.is_none() && !tracked {
+            return;
+        }
+        let start = range.map_or(0, ByteRange::offset);
+        let end = start.saturating_add(index_u64(delivered));
+        let held = self.delivered_ranges.entry(url.to_string()).or_default();
+        held.push((start, end));
+        held.sort_unstable();
+        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(held.len());
+        for &(a, b) in held.iter() {
+            match merged.last_mut() {
+                Some(last) if a <= last.1 => last.1 = last.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        *held = merged;
     }
 
     /// Start a fresh streaming MP4 stage on `plain` for `slot`, replaying the
@@ -3436,6 +3542,7 @@ impl HlsClient {
                 live.insert(url::resolve(base, hint));
             }
             self.byte_range_cursor.retain(|u, _| live.contains(u));
+            self.delivered_ranges.retain(|u, _| live.contains(u));
         }
     }
 
@@ -3629,6 +3736,7 @@ impl HlsClient {
         self.discontinuous_msns.clear();
         self.discontinuity_emitted.clear();
         self.byte_range_cursor.clear();
+        self.delivered_ranges.clear();
         self.resource_requests.clear();
         self.resource_failures.clear_all();
         self.last_media_sequence = None;
