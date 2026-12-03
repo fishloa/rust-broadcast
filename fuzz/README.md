@@ -56,25 +56,37 @@ cargo +nightly fuzz build
 
 ## Corpus
 
-Seed corpora live under `fuzz/corpus/<target>/`. They are derived from
-real broadcast captures in the workspace fixtures:
-
-- `fixtures/ts/m6-single.ts`
-- `fixtures/ts/tnt-5w-12732v-isi6-10s.ts`
-- `fixtures/t2mi/colombia-capital-t2mi.ts`
-- `fixtures/bbframe/rai-5w-12606v-bbframe.ts`
-- `fixtures/bbframe/tnt-5w-12732v-bbframe.ts`
-
-### Re-seeding from fixtures
-
-To add more seeds from a `.ts` fixture, split it into 188-byte packets and drop
-them into the target's corpus directory:
+Seed corpora live under `fuzz/corpus/<target>/` (gitignored) and are generated, not committed:
 
 ```bash
-INPUT=../fixtures/ts/m6-single.ts
-CORPUS=fuzz/corpus/si_table_section
-dd if="$INPUT" bs=188 count=50 2>/dev/null | split -b 188 - "$CORPUS/m6_"
+python3 fuzz/seed-corpus.py            # regenerate every corpus
+python3 fuzz/seed-corpus.py --stats    # ...and print seeds (public, private, legacy) and bytes per target
+python3 fuzz/seed-corpus.py --check    # validate fixtures and the target table; writes nothing
 ```
+
+Every target gets seeds from every fixture of the kind it consumes, public and, when the private
+checkout is present (`private/fixtures/`, or `RUST_BROADCAST_PRIVATE`), private. Without it, or
+with `SKIP_PRIVATE_FIXTURES=1`, the script says so on stderr and seeds from the public fixtures
+only. Nothing private is committed: the corpus directory is ignored and the script only names
+private paths.
+
+- `fuzz/seed_targets.py` is the reviewable table: target -> recipes (extractor, argument,
+  control-byte prefixes). A target with no recipe is listed in `NO_SEEDS` with its reason, and
+  `tools/tests/test_seed_corpus.py` fails when a new target is in neither.
+- `fuzz/seed_extract.py` holds the extractors (standard library only, deterministic): TS packets,
+  packet runs, CRC-checked reassembled PSI/SI sections, PES packets, elementary-stream heads,
+  audio frames and NAL units, descriptor loops, ISOBMFF boxes at any depth, init segments and
+  fragments, selector-byte box bodies (the arms are read from the target's own source), EBML
+  elements, FLV tags, Program Stream packs and PES, MXF KLV items, playlists and manifests,
+  pcap/rtpdump datagrams. Where a faithful parser would be long, the unit is a bounded slice at
+  packet, box or sync alignment.
+- Bounds: at most `MAX_SEEDS` seeds, `TOTAL_BYTES` per target and `MAX_SEED_BYTES` per seed
+  (whole-file targets raise the per-seed cap), spread round-robin over the source files.
+- Names come from a content hash, so re-running writes the same files and never grows the corpus;
+  generated seeds that are no longer produced are removed.
+
+The nightly fuzz job restores the pinned private fixtures before seeding; the PR smoke job seeds
+from the public fixtures.
 
 Fuzzing also grows the corpus automatically — `cargo fuzz` persists
 interesting inputs for future runs.
