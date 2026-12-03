@@ -1441,3 +1441,32 @@ fn a_sample_to_chunk_run_longer_than_the_track_is_trimmed_by_the_rewrite() {
     let read_back = drive(&written);
     assert_eq!(read_back.samples.len(), run.samples.len(), "sample count");
 }
+
+#[test]
+fn a_rewritten_omit_base_multi_run_fragment_reads_back() {
+    let source = load("mp4/cenc-layouts/clear-multitrun-omit-implicit.mp4").unwrap();
+    let run = drive(&source);
+    let written = rebuild(&source, &run);
+    let length = written.len() as u64;
+    let mut reader = Reader::new(
+        ReaderConfig::new(isobmff::Limits {
+            max_carried_box_bytes: length,
+            ..test_harness::isobmff_limits()
+        })
+        .with_total_len(Some(length))
+        .with_order(SampleOrder::File)
+        .with_mode(isobmff::Mode::Strict),
+    );
+    loop {
+        match reader.step() {
+            Err(e) => panic!("the rewrite does not read back: {e:?}"),
+            Ok(Step::Need(range)) => {
+                let start = range.offset() as usize;
+                let end = (range.end().unwrap() as usize).min(written.len());
+                reader.supply(range.offset(), &written[start..end]).unwrap();
+            }
+            Ok(Step::Done) => break,
+            _ => {}
+        }
+    }
+}

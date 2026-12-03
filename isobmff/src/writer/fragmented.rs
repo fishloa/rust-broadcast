@@ -1091,6 +1091,7 @@ fn place_payload(
     payload_start: i64,
 ) -> Result<()> {
     let mut cursor = payload_start;
+    let mut first_traf = true;
     for child in moof.child_order_for_rewrite() {
         let MoofChild::Traf(index) = child else {
             continue;
@@ -1118,6 +1119,13 @@ fn place_payload(
         {
             delta = cursor;
         }
+        if traf.tfhd.base_data_offset.is_none()
+            && traf.tfhd.flags & TFHD_DEFAULT_BASE_IS_MOOF == 0
+            && !first_traf
+        {
+            delta = cursor;
+        }
+        first_traf = false;
         if traf.tfhd.base_data_offset.is_some() {
             traf.tfhd.base_data_offset = Some(absolute_base(moof_offset, delta)?);
         }
