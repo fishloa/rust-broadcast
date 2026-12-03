@@ -180,6 +180,28 @@ pub enum Error {
         track: broadcast_core::ids::TrackId,
     },
 
+    /// Arithmetic on a value read from the file left the 64-bit range. The
+    /// value cannot be emitted: it would pin a clock or point outside the
+    /// file. The best-effort reader reports it and drops what it described;
+    /// a writer refuses it.
+    #[error("a value read from the file overflows the writable range: {what}")]
+    #[non_exhaustive]
+    ArithmeticOverflow {
+        /// What addition overflowed (`sidx reference end`, `sample offset`...).
+        what: &'static str,
+    },
+
+    /// A writer's composition time or accumulated duration left the range the
+    /// format could state, so no timestamp could be emitted.
+    #[error("timeline value {value} for {what} is outside the writable range")]
+    #[non_exhaustive]
+    TimeOverflow {
+        /// The value that could not be written.
+        value: i128,
+        /// What the value described (`sync time`, `fragment duration`, ...).
+        what: &'static str,
+    },
+
     /// The input needs a feature this crate does not implement yet.
     ///
     /// Distinct from a codec/scheme this crate has no handling for at all:

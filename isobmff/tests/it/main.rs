@@ -75,6 +75,7 @@ mod tier34_schemes;
 mod tier34_signalling;
 mod tier5_boxes;
 mod tier5_fixtures;
+mod time_overflow;
 mod timed_text_dims_3gpp2;
 mod timing;
 mod timing_groups;

@@ -136,6 +136,12 @@ const WHAT_EXTERNAL_DATA: &str = "external-data-reference";
 const WHAT_UNKNOWN_DATA_ENTRY: &str = "unknown-data-reference";
 /// What a duration derived from the samples is reported as.
 const WHAT_DURATION_DERIVED: &str = "duration-derived";
+/// What a `trun` duration that runs past the 64-bit range is reported as.
+const WHAT_DECODE_TIME_OVERFLOW: &str = "decode-time-overflow";
+/// What a `dref` bias that runs a sample past the 64-bit range is reported as.
+const WHAT_SAMPLE_OFFSET_OVERFLOW: &str = "sample-offset-overflow";
+/// What a `sidx` reference whose end runs past the 64-bit range is reported as.
+const WHAT_INDEX_END_OVERFLOW: &str = "index-end-overflow";
 
 /// A header's zero `timescale`: no time in it can mean anything.
 fn zero_timescale() -> Error {
@@ -180,6 +186,20 @@ fn unknown_data_entry(track: TrackId) -> broadcast_core::damage::Damage {
     )
     .with_fourcc(*b"dref")
     .with_track(track)
+}
+
+/// The report for a value from the input that cannot be represented in a
+/// sample's time or byte offset: the affected item is dropped, not pinned.
+fn overflow_damage(
+    what: &'static str,
+    fourcc: [u8; BOX_TYPE_SIZE],
+) -> broadcast_core::damage::Damage {
+    broadcast_core::damage::Damage::new(
+        broadcast_core::damage::DamageKind::MediaUnitDropped,
+        broadcast_core::damage::Severity::Degraded,
+        what,
+    )
+    .with_fourcc(fourcc)
 }
 
 /// The report for a duration derived from the samples because the header
@@ -1999,7 +2019,7 @@ impl Reader {
         }
         self.played.iter_mut().for_each(|played| *played = false);
         if let Some(ready) = self.ready.take() {
-            self.retime_after_cut(&ready.samples, unit_end);
+            self.retime_after_cut(&ready.samples, unit_end)?;
             let emitted = ready.next;
             let samples: Vec<SampleRef> = ready
                 .samples
@@ -2020,7 +2040,7 @@ impl Reader {
                 self.last_fragment = Some((ready.info.moof.offset(), samples));
             }
         } else if let Some((offset, samples)) = self.last_fragment.take() {
-            self.retime_after_cut(&samples, unit_end);
+            self.retime_after_cut(&samples, unit_end)?;
             self.last_fragment = Some((offset, samples));
         }
         if truncated {
@@ -2050,7 +2070,7 @@ impl Reader {
     /// Recompute each track's running decode time and sample count from the
     /// samples that survive a cut, so a following fragment without `tfdt`
     /// continues from the last kept sample rather than from a dropped one.
-    fn retime_after_cut(&mut self, samples: &[SampleRef], unit_end: u64) {
+    fn retime_after_cut(&mut self, samples: &[SampleRef], unit_end: u64) -> Result<()> {
         let mut base: Vec<(usize, u64, u32)> = Vec::new();
         let mut advanced: Vec<(usize, u64, u32)> = Vec::new();
         for sample in samples {
@@ -2069,9 +2089,17 @@ impl Reader {
                 None => base.push((index, sample.decode_time, sample.index)),
             }
             if extent(sample) <= unit_end {
-                let decode_time = sample
-                    .decode_time
-                    .saturating_add(u64::from(sample.duration));
+                let Some(decode_time) = sample.decode_time.checked_add(u64::from(sample.duration))
+                else {
+                    if !self.tolerated() {
+                        return Err(Error::ArithmeticOverflow {
+                            what: WHAT_DECODE_TIME_OVERFLOW,
+                        });
+                    }
+                    self.reports
+                        .push_back(overflow_damage(WHAT_DECODE_TIME_OVERFLOW, *b"trun"));
+                    continue;
+                };
                 let count = sample.index.saturating_add(1);
                 match advanced.iter_mut().find(|slot| slot.0 == index) {
                     Some(slot) => {
@@ -2090,6 +2118,7 @@ impl Reader {
             self.decode_times[index] = decode_time;
             self.sample_counts[index] = count;
         }
+        Ok(())
     }
 
     /// The file's extended type declarations (`etyp`, §5.3.2), once the walk
@@ -2463,7 +2492,7 @@ impl Reader {
             tail: None,
             clamp: false,
         };
-        if let Some(entry) = self.indexed_target(&request, None) {
+        if let Some(entry) = self.indexed_target(&request, None)? {
             return self.follow(request, entry);
         }
         let farthest = self
@@ -2512,74 +2541,100 @@ impl Reader {
     /// `clamp`), the reference before it, else the first when it precedes
     /// every index (§8.14.3).
     fn indexed_target(
-        &self,
+        &mut self,
         request: &SeekRequest,
         extra: Option<&SegmentIndex>,
-    ) -> Option<IndexEntry> {
+    ) -> Result<Option<IndexEntry>> {
         let track_timescale = self
             .tracks
             .iter()
-            .find(|info| info.track_id == request.track)?
+            .find(|info| info.track_id == request.track)
+            .ok_or(Error::NoIndex {
+                track: request.track,
+            })?
             .timescale;
         let mut leaf = None;
         let mut nested = None;
         let mut before: Option<IndexEntry> = None;
         let mut after: Option<IndexEntry> = None;
-        for index in self.indexes.iter().chain(extra) {
-            if index.index.reference_id != request.track.value() {
-                continue;
-            }
-            let Some(timescale) = index.index.timescale else {
-                continue;
-            };
-            let time = rescale_u64(
-                request.decode_time,
-                track_timescale,
-                timescale,
-                Rounding::Floor,
-            );
-            let located = match locate_in_index(index, time) {
-                Located::Covers(entry) | Located::Before(entry) | Located::After(entry)
-                    if entry.nested && entry.offset < request.floor =>
-                {
-                    Located::Empty
+        let mut overflowed = false;
+        {
+            let indexes = &self.indexes;
+            for index in indexes.iter().chain(extra) {
+                if index.index.reference_id != request.track.value() {
+                    continue;
                 }
-                other => other,
-            };
-            match located {
-                Located::Covers(entry) if entry.nested => {
-                    nested.get_or_insert(entry);
-                }
-                Located::Covers(entry) => {
-                    leaf.get_or_insert(entry);
-                }
-                Located::Before(entry) => {
-                    before = Some(before.map_or(entry, |held| {
-                        if entry.offset < held.offset {
-                            entry
-                        } else {
-                            held
+                let Some(timescale) = index.index.timescale else {
+                    continue;
+                };
+                let time = rescale_u64(
+                    request.decode_time,
+                    track_timescale,
+                    timescale,
+                    Rounding::Floor,
+                );
+                let located = match locate_in_index(index, time) {
+                    Ok(located) => located,
+                    Err(err) => {
+                        overflowed = true;
+                        if !self.tolerated() {
+                            return Err(err);
                         }
-                    }));
+                        continue;
+                    }
+                };
+                let located = match located {
+                    Located::Covers(entry) | Located::Before(entry) | Located::After(entry)
+                        if entry.nested && entry.offset < request.floor =>
+                    {
+                        Located::Empty
+                    }
+                    other => other,
+                };
+                match located {
+                    Located::Covers(entry) if entry.nested => {
+                        nested.get_or_insert(entry);
+                    }
+                    Located::Covers(entry) => {
+                        leaf.get_or_insert(entry);
+                    }
+                    Located::Before(entry) => {
+                        before = Some(before.map_or(entry, |held| {
+                            if entry.offset < held.offset {
+                                entry
+                            } else {
+                                held
+                            }
+                        }));
+                    }
+                    Located::After(entry) => {
+                        after = Some(after.map_or(entry, |held| {
+                            if entry.offset > held.offset {
+                                entry
+                            } else {
+                                held
+                            }
+                        }));
+                    }
+                    Located::Empty => {}
                 }
-                Located::After(entry) => {
-                    after = Some(after.map_or(entry, |held| {
-                        if entry.offset > held.offset {
-                            entry
-                        } else {
-                            held
-                        }
-                    }));
-                }
-                Located::Empty => {}
             }
         }
-        leaf.or(nested).or(match (before, after) {
+        if overflowed {
+            if !self.tolerated() {
+                return Err(Error::ArithmeticOverflow {
+                    what: WHAT_INDEX_END_OVERFLOW,
+                });
+            }
+            self.reports
+                .push_back(overflow_damage(WHAT_INDEX_END_OVERFLOW, *b"sidx"));
+        }
+        Ok(leaf.or(nested).or(match (before, after) {
             (Some(_), Some(entry)) => Some(entry),
             (None, Some(entry)) if request.clamp => Some(entry),
             (Some(entry), None) => Some(entry),
             _ => None,
-        })
+        }))
     }
 
     fn seek_phase_scanning(&self) -> bool {
@@ -2732,7 +2787,7 @@ impl Reader {
                     request.tail = last_entry(&current);
                 }
             }
-            let target = self.indexed_target(&request, reading);
+            let target = self.indexed_target(&request, reading)?;
             if target.is_none() {
                 // Another track's index (or none of them reaches the time):
                 // keep scanning.
@@ -2988,10 +3043,10 @@ fn table_decode_end(stbl: &crate::init_segment::SampleTableBox) -> u64 {
 /// the `sidx`, and each later reference follows the previous one's
 /// `referenced_size`; each covers `subsegment_duration` from the end of the
 /// one before, the first from `earliest_presentation_time`.
-fn locate_in_index(index: &SegmentIndex, time: u64) -> Located {
+fn locate_in_index(index: &SegmentIndex, time: u64) -> Result<Located> {
     let mut start = index.index.earliest_presentation_time;
     let Some(mut offset) = index.anchor.checked_add(index.index.first_offset) else {
-        return Located::Empty;
+        return Ok(Located::Empty);
     };
     let mut last = None;
     for (position, reference) in index.index.references.iter().enumerate() {
@@ -3000,11 +3055,15 @@ fn locate_in_index(index: &SegmentIndex, time: u64) -> Located {
             nested: reference.reference_type != 0,
         };
         if position == 0 && time < start {
-            return Located::Before(entry);
+            return Ok(Located::Before(entry));
         }
-        let end = start.saturating_add(u64::from(reference.subsegment_duration));
+        let Some(end) = start.checked_add(u64::from(reference.subsegment_duration)) else {
+            return Err(Error::ArithmeticOverflow {
+                what: WHAT_INDEX_END_OVERFLOW,
+            });
+        };
         if time < end {
-            return Located::Covers(entry);
+            return Ok(Located::Covers(entry));
         }
         last = Some(entry);
         start = end;
@@ -3013,7 +3072,7 @@ fn locate_in_index(index: &SegmentIndex, time: u64) -> Located {
         };
         offset = next;
     }
-    last.map_or(Located::Empty, Located::After)
+    Ok(last.map_or(Located::Empty, Located::After))
 }
 
 /// The offset one past the last byte a `sidx` references.
@@ -4279,6 +4338,13 @@ impl Reader {
             self.fragment_resolutions += 1;
         }
         let first = self.resolve_fragment(&state, &state.mdats, moof, partial);
+        if let Err(Error::ArithmeticOverflow { what }) = &first {
+            if !self.tolerated() {
+                return first.map(|_| ());
+            }
+            self.reports.push_back(overflow_damage(what, *b"trun"));
+            return Ok(());
+        }
         let incomplete = match &first {
             Ok(resolved) => resolved.truncated,
             Err(_) => true,
@@ -4311,6 +4377,13 @@ impl Reader {
         let resolved = match first {
             Ok(resolved) => resolved,
             Err(err) => {
+                if let Error::ArithmeticOverflow { what } = &err {
+                    if !self.tolerated() {
+                        return Err(err);
+                    }
+                    self.reports.push_back(overflow_damage(what, *b"trun"));
+                    return Ok(());
+                }
                 if unresolved == Unresolved::Keep {
                     let mut state = state;
                     state.tried_mdats = state.mdats.len();
@@ -4605,7 +4678,12 @@ impl Reader {
                 };
                 count = count.saturating_add(1);
                 rows.push((index, sample));
-                decode_time = decode_time.saturating_add(u64::from(range.duration));
+                let Some(next_time) = decode_time.checked_add(u64::from(range.duration)) else {
+                    return Err(Error::ArithmeticOverflow {
+                        what: WHAT_DECODE_TIME_OVERFLOW,
+                    });
+                };
+                decode_time = next_time;
             }
             match cursors.iter_mut().find(|slot| slot.0 == index) {
                 Some(slot) => {
@@ -4729,7 +4807,20 @@ impl Reader {
                 continue;
             };
             let mut sample = sample;
-            sample.offset = sample.offset.saturating_add(base);
+            let Some(offset) = sample.offset.checked_add(base) else {
+                if !tolerated {
+                    return Err(Error::ArithmeticOverflow {
+                        what: WHAT_SAMPLE_OFFSET_OVERFLOW,
+                    });
+                }
+                self.reports.push_back(
+                    overflow_damage(WHAT_SAMPLE_OFFSET_OVERFLOW, *b"dref")
+                        .with_track(info.track_id),
+                );
+                dropped.push((info.track_id, slot.state.remaining()));
+                continue;
+            };
+            sample.offset = offset;
             sample.location = data_reference_location(bases, sample.description_index);
             if bases.contains(&DataReferenceBase::External)
                 && Self::lies_outside_file(total_len, &sample)
