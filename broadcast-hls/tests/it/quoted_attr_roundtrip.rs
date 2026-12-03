@@ -153,8 +153,8 @@ fn unknown_x_attribute_quoting_round_trips_byte_exact() {
     assert_eq!(
         parsed.variants[0].extra_attrs,
         vec![
-            ("X-BAR".to_string(), AttrValue::bare("baz").unwrap()),
             ("X-FOO".to_string(), AttrValue::quoted("bar").unwrap()),
+            ("X-BAR".to_string(), AttrValue::bare("baz").unwrap()),
         ]
     );
 
