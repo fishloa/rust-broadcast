@@ -1253,6 +1253,15 @@ pub enum Warning {
         /// Absolute offset of the `moof`.
         offset: u64,
     },
+    /// A `moof` carried more than one `traf` for a track. The track's samples
+    /// of every such `traf` are resolved once, from the first one's header.
+    /// One warning per track at the fragment.
+    RepeatedTrackFragment {
+        /// The `tfhd` track identifier carried more than once.
+        track_id: TrackId,
+        /// Absolute offset of the `moof`.
+        offset: u64,
+    },
     /// A `senc` with multi-key entries whose size matches neither key index
     /// width (8 or 16 bits before each IV): the first width that reads was
     /// used, and the samples read with it are marked so a decryption refuses them.
@@ -1362,6 +1371,7 @@ impl Warning {
             Self::UnrepresentableBox { .. } => "unrepresentable-box",
             Self::UndeclaredTrack { .. } => "undeclared-track",
             Self::DecodeTimeRegressed { .. } => "decode-time-regressed",
+            Self::RepeatedTrackFragment { .. } => "repeated-track-fragment",
             Self::KeyIndexWidthUnsettled { .. } => "key-index-width-unsettled",
         }
     }
@@ -1391,6 +1401,7 @@ impl Warning {
             | Self::UnrepresentableBox { offset, .. }
             | Self::UndeclaredTrack { offset, .. }
             | Self::DecodeTimeRegressed { offset, .. }
+            | Self::RepeatedTrackFragment { offset, .. }
             | Self::KeyIndexWidthUnsettled { offset } => *offset,
         }
     }
@@ -1619,6 +1630,8 @@ struct ResolvedFragment {
     /// A `tfdt` that states a time before the track's running time: the
     /// track, the stated time and the running time.
     regressions: Vec<(TrackId, u64, u64)>,
+    /// Tracks the `moof` carries more than one `traf` for.
+    repeated: Vec<TrackId>,
 }
 
 /// What the walk does with a fragment whose runs do not all resolve inside the
@@ -4280,6 +4293,12 @@ impl Reader {
                 offset: state.offset,
             });
         }
+        for track_id in resolved.repeated {
+            self.warn(Warning::RepeatedTrackFragment {
+                track_id,
+                offset: state.offset,
+            });
+        }
         for (track_id, stated, expected) in resolved.regressions {
             self.warn(Warning::DecodeTimeRegressed {
                 track_id,
@@ -4380,6 +4399,7 @@ impl Reader {
         let mut present: Vec<TrackId> = Vec::new();
         let mut cursors: Vec<(usize, u64, u32)> = Vec::new();
         let mut regressions: Vec<(TrackId, u64, u64)> = Vec::new();
+        let mut repeated: Vec<TrackId> = Vec::new();
         for traf in &moof.traf {
             let track_id = traf.tfhd.track_id;
             let Some(index) = self
@@ -4389,6 +4409,12 @@ impl Reader {
             else {
                 continue;
             };
+            if present.contains(&track_id) {
+                if !repeated.contains(&track_id) {
+                    repeated.push(track_id);
+                }
+                continue;
+            }
             present.push(track_id);
             let running = cursors
                 .iter()
@@ -4521,6 +4547,7 @@ impl Reader {
             truncated,
             key_index_width_unsettled,
             regressions,
+            repeated,
             cursors,
         })
     }
