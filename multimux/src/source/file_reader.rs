@@ -616,6 +616,8 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
             FILE_PS_PROBE_BYTES,
             FILE_PS_HELD_SAMPLES,
             FILE_PS_HELD_BYTES,
+            512 << 20,
+            256,
             FILE_PS_MAX_ACCESS_UNIT_BYTES,
             FILE_PS_FALLBACK_FRAME_DURATION,
             mpeg_ps::PsLimits {

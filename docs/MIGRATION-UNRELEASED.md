@@ -505,3 +505,5 @@ caller holds whole (a `SimpleBlock` or `Block`). The `Segment`, `Cluster` and
 a file with a known-size `Segment` over the cap now reads instead of yielding
 nothing. Callers need change nothing; a cap sized for the largest Block you
 accept is now enough.
+
+`transmux`: `PsDemuxLimits::new(max_probe_bytes, max_held_samples, max_held_bytes, max_total_held_bytes, max_streams, max_unit_bytes, fallback_frame_duration, scanner)` gains the two aggregate bounds; pass the sum you can afford across all streams and the number of distinct streams you will track.
