@@ -2082,10 +2082,16 @@ type HevcSpsParts = (
     HevcSliceSps,
 );
 
+/// What [`decode_ptl`] returns: `(general_profile_space, general_tier_flag,
+/// general_profile_idc, general_profile_compatibility_flags,
+/// general_constraint_indicator_flags, general_level_idc)`.
+#[cfg(feature = "hevc")]
+type HevcPtl = (u8, bool, u8, u32, u64, u8);
+
 /// `sps_video_parameter_set_id` through `sps_seq_parameter_set_id` of an H.265
 /// SPS: the profile/tier/level and the id.
 #[cfg(feature = "hevc")]
-fn read_hevc_sps_head(r: &mut BitReader) -> Result<((u8, bool, u8, u32, u64, u8), u64, u8)> {
+fn read_hevc_sps_head(r: &mut BitReader) -> Result<(HevcPtl, u64, u8)> {
     // sps_video_parameter_set_id — u(4)
     let _ = r.read_bits(U4_BITS, "sps_video_parameter_set_id")?;
     // sps_max_sub_layers_minus1 — u(3)

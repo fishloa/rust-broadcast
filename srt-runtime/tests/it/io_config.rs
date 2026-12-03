@@ -51,7 +51,7 @@ async fn time_to_deliver_a_burst(max_bw: srt_runtime::livecc::MaxBwConfig) -> Du
     let socket = || {
         srt_runtime::io::SrtSocketConfig::new(
             crate::without_tlpktdrop().with_latency(PACED_LATENCY),
-            io.clone(),
+            io,
             broadcast_net::net::UdpOptions::new(),
         )
     };
