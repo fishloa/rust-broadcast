@@ -20,7 +20,8 @@
 ### Changed
 - README and test comments describe CMAF output as accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg, with constraints from DASH-IF IOP v4.3 and CTA-5001-E, and cite no ISO/IEC 23000-19 clause (#4649).
 ### Added
-- A WHIP publisher or WHEP viewer whose DTLS certificate key is on a curve the DTLS library cannot verify (a GnuTLS-built ffmpeg offers P-224) is logged with the curve's name, its session ends, and `multimux_webrtc_dtls_refused_total{protocol,reason="unsupported_certificate_curve",curve}` counts it (#4610).
+
+- `blocking_wait_timeout_secs` (`Config::blocking_wait`, `RouteConfig::with_blocking_wait`, default 5 s in `defaults`) replaces the fixed 5 s wait of every playlist, part, segment, DASH and Smooth wait; `request_timeout_secs` must exceed it (R11-k, #4711). The catch-up playlists carry the archive's persisted Discontinuity Sequence Number (R11-a).- A WHIP publisher or WHEP viewer whose DTLS certificate key is on a curve the DTLS library cannot verify (a GnuTLS-built ffmpeg offers P-224) is logged with the curve's name, its session ends, and `multimux_webrtc_dtls_refused_total{protocol,reason="unsupported_certificate_curve",curve}` counts it (#4610).
 ### Fixed
 - After a restart over a damaged newest archive period, a catch-up request for a live-tail segment is served from the live trunk again (it answered `500` for every such request); a number the damaged period may hold answers `500`, logged and counted in the new `multimux_dvr_archive_read_errors_total` (#4637).
 - `GET /catchup/init-p{N}.mp4` and `GET /vod/p{N}.m3u8` answer `500` (logged, counted) when the period's playlist exists but cannot be read or is rejected; only an absent or evicted period is `404` (#4638).
