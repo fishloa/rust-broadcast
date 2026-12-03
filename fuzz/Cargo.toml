@@ -782,6 +782,18 @@ test = false
 doc  = false
 
 [[bin]]
+name = "broadcast_bitstream_avc_slice_header_len"
+path = "fuzz_targets/broadcast_bitstream_avc_slice_header_len.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "broadcast_bitstream_hevc_slice_header_len"
+path = "fuzz_targets/broadcast_bitstream_hevc_slice_header_len.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "broadcast_bitstream_hdr10plus"
 path = "fuzz_targets/broadcast_bitstream_hdr10plus.rs"
 test = false

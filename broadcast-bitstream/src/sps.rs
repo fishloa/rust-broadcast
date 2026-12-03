@@ -126,8 +126,8 @@ const LOG2_MAX_FRAME_NUM_MINUS4_MAX: u64 = 12;
 /// Offset from `log2_max_frame_num_minus4` to `log2_max_frame_num`.
 #[cfg(feature = "h264")]
 const LOG2_MAX_FRAME_NUM_MINUS4_OFFSET: u8 = 4;
-/// Largest `log2_max_pic_order_cnt_lsb_minus4` (§7.4.2.1.1).
-#[cfg(feature = "h264")]
+/// Largest `log2_max_pic_order_cnt_lsb_minus4` (H.264 §7.4.2.1.1, H.265 §7.4.3.2.1).
+#[cfg(any(feature = "h264", feature = "hevc"))]
 const LOG2_MAX_POC_LSB_MINUS4_MAX: u64 = 12;
 /// Offset from `log2_max_pic_order_cnt_lsb_minus4` to
 /// `log2_max_pic_order_cnt_lsb`.
@@ -441,6 +441,8 @@ pub struct AvcSliceSps {
     delta_pic_order_always_zero: bool,
     frame_mbs_only: bool,
     mb_adaptive_frame_field: bool,
+    chroma_array_type: u8,
+    pic_size_in_map_units: u64,
     pic_timing: Option<AvcPicTimingLayout>,
 }
 
@@ -485,6 +487,18 @@ impl AvcSliceSps {
     /// `frame_mbs_only_flag` is 1 — H.264 §7.3.2.1.1).
     pub fn mb_adaptive_frame_field(&self) -> bool {
         self.mb_adaptive_frame_field
+    }
+
+    /// `ChromaArrayType`: `chroma_format_idc`, or 0 when
+    /// `separate_colour_plane_flag` is 1 (H.264 §7.4.2.1.1).
+    pub fn chroma_array_type(&self) -> u8 {
+        self.chroma_array_type
+    }
+
+    /// `PicSizeInMapUnits` (`PicWidthInMbs * PicHeightInMapUnits`, H.264
+    /// (7-17)), saturating.
+    pub fn pic_size_in_map_units(&self) -> u64 {
+        self.pic_size_in_map_units
     }
 
     /// How to read `pic_struct` out of a picture timing SEI for this SPS, or
@@ -678,7 +692,7 @@ pub fn decode_avc_display_facts(sps_bytes: &[u8]) -> Result<SpsDisplayFacts> {
 /// included).
 #[cfg(feature = "hevc")]
 pub fn decode_hevc_display_facts(sps_bytes: &[u8]) -> Result<SpsDisplayFacts> {
-    decode_hevc_sps_inner(sps_bytes).map(|(_, _, d, _, _)| d)
+    decode_hevc_sps_inner(sps_bytes).map(|(_, _, d, _, _, _)| d)
 }
 
 #[cfg(feature = "h264")]
@@ -937,6 +951,8 @@ fn decode_avc_sps_inner(
             delta_pic_order_always_zero,
             frame_mbs_only,
             mb_adaptive_frame_field,
+            chroma_array_type,
+            pic_size_in_map_units: pic_width_in_mbs.saturating_mul(pic_height_in_map_units),
             pic_timing: vui.pic_timing,
         },
         display,
@@ -1317,7 +1333,7 @@ impl HevcSpsInfo {
 /// ```
 #[cfg(feature = "hevc")]
 pub fn decode_hevc_sps(sps_bytes: &[u8]) -> Result<HevcSpsInfo> {
-    decode_hevc_sps_inner(sps_bytes).map(|(info, _, _, _, _)| info)
+    decode_hevc_sps_inner(sps_bytes).map(|(info, _, _, _, _, _)| info)
 }
 
 #[cfg(feature = "hevc")]
@@ -1525,7 +1541,7 @@ impl HevcVpsTiming {
 /// unit (2-byte NAL header included).
 #[cfg(feature = "hevc")]
 pub fn decode_hevc_vui_timing(sps_bytes: &[u8]) -> Result<Option<HevcVuiTiming>> {
-    let (info, interlace, _, hrd_fixed, _) = decode_hevc_sps_inner(sps_bytes)?;
+    let (info, interlace, _, hrd_fixed, _, _) = decode_hevc_sps_inner(sps_bytes)?;
     match (info.num_units_in_tick, info.time_scale) {
         (Some(n), Some(ts)) => Ok(Some(HevcVuiTiming {
             num_units_in_tick: n,
@@ -1613,7 +1629,7 @@ pub fn decode_hevc_vps_timing(vps_nal: &[u8]) -> Result<Option<HevcVpsTiming>> {
 /// NAL unit (2-byte NAL header included).
 #[cfg(feature = "hevc")]
 pub fn decode_hevc_interlace_sps(sps_bytes: &[u8]) -> Result<HevcInterlaceSps> {
-    decode_hevc_sps_inner(sps_bytes).map(|(_, i, _, _, _)| i)
+    decode_hevc_sps_inner(sps_bytes).map(|(_, i, _, _, _, _)| i)
 }
 
 /// The per-sub-layer reorder facts of an H.265 SPS: `sps_max_num_reorder_pics`
@@ -1686,6 +1702,368 @@ fn read_hevc_sub_layer_ordering(
     Ok(reorder)
 }
 
+/// Smallest `MinCbLog2SizeY` (`log2_min_luma_coding_block_size_minus3 + 3`,
+/// H.265 (7-10)).
+#[cfg(feature = "hevc")]
+const HEVC_MIN_CB_LOG2_OFFSET: u64 = 3;
+/// Largest `num_long_term_ref_pics_sps` (H.265 §7.4.3.2).
+#[cfg(feature = "hevc")]
+const NUM_LONG_TERM_REF_PICS_SPS_MAX: u64 = 32;
+/// Largest `CtbLog2SizeY` this reader accepts (H.265 §7.4.3.2: `CtbLog2SizeY` is
+/// 4..=6 for every profile).
+#[cfg(feature = "hevc")]
+const HEVC_CTB_LOG2_SIZE_MAX: u64 = 6;
+
+/// One candidate short-term reference picture set (H.265 §7.3.7, §7.4.8) as the
+/// slice header needs it: `DeltaPocS0/S1` and their `UsedByCurrPicS0/S1` flags.
+#[cfg(feature = "hevc")]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct HevcStRps {
+    pub(crate) delta_s0: Vec<i64>,
+    pub(crate) used_s0: Vec<bool>,
+    pub(crate) delta_s1: Vec<i64>,
+    pub(crate) used_s1: Vec<bool>,
+}
+
+#[cfg(feature = "hevc")]
+impl HevcStRps {
+    fn num_delta_pocs(&self) -> usize {
+        self.delta_s0.len() + self.delta_s1.len()
+    }
+
+    /// The pictures of this set the current picture uses for reference
+    /// (the first two loops of `NumPicTotalCurr`, H.265 (7-57)).
+    pub(crate) fn used_by_curr(&self) -> usize {
+        self.used_s0
+            .iter()
+            .chain(&self.used_s1)
+            .filter(|used| **used)
+            .count()
+    }
+}
+
+/// `st_ref_pic_set( st_rps_idx )` (H.265 §7.3.7) with the inter-RPS derivation
+/// (7-61, 7-62). `num_sets` is `num_short_term_ref_pic_sets`; `st_rps_idx ==
+/// num_sets` is the slice-header form (`delta_idx_minus1` present), and
+/// `sets` the candidate sets of the SPS.
+#[cfg(feature = "hevc")]
+pub(crate) fn read_hevc_st_ref_pic_set(
+    r: &mut BitReader,
+    st_rps_idx: usize,
+    num_sets: usize,
+    sets: &[HevcStRps],
+) -> Result<HevcStRps> {
+    let inter_ref = if st_rps_idx != 0 {
+        r.read_flag("inter_ref_pic_set_prediction_flag")?
+    } else {
+        false
+    };
+    let set = if inter_ref {
+        let delta_idx_minus1 = if st_rps_idx == num_sets {
+            r.read_ue("delta_idx_minus1")?
+        } else {
+            0
+        };
+        let ref_idx = u64::try_from(st_rps_idx)
+            .ok()
+            .and_then(|idx| idx.checked_sub(delta_idx_minus1.saturating_add(1)))
+            .and_then(|idx| usize::try_from(idx).ok())
+            .filter(|idx| *idx < sets.len())
+            .ok_or(Error::InvalidValue(InvalidValue::new(
+                "delta_idx_minus1",
+                delta_idx_minus1,
+                "RefRpsIdx outside the candidate sets (H.265 (7-59))",
+            )))?;
+        let reference = &sets[ref_idx];
+        let delta_rps_sign = r.read_flag("delta_rps_sign")?;
+        let abs_delta_rps_minus1 = r.read_ue("abs_delta_rps_minus1")?;
+        if abs_delta_rps_minus1 >= ABS_DELTA_RPS_MINUS1_LIMIT {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "abs_delta_rps_minus1",
+                abs_delta_rps_minus1,
+                "out of range 0..=2^15-1 (H.265 §7.4.8)",
+            )));
+        }
+        let magnitude = abs_delta_rps_minus1 as i64 + 1;
+        let delta_rps = if delta_rps_sign {
+            -magnitude
+        } else {
+            magnitude
+        };
+        let num_delta_pocs = reference.num_delta_pocs();
+        let mut used_by_curr = Vec::with_capacity(num_delta_pocs + 1);
+        let mut use_delta = Vec::with_capacity(num_delta_pocs + 1);
+        for _j in 0..=num_delta_pocs {
+            let used = r.read_flag("used_by_curr_pic_flag")?;
+            used_by_curr.push(used);
+            use_delta.push(used || r.read_flag("use_delta_flag")?);
+        }
+        let n0 = reference.delta_s0.len();
+        let n1 = reference.delta_s1.len();
+        let mut out = HevcStRps::default();
+        for j in (0..n1).rev() {
+            let d = reference.delta_s1[j] + delta_rps;
+            if d < 0 && use_delta[n0 + j] {
+                out.delta_s0.push(d);
+                out.used_s0.push(used_by_curr[n0 + j]);
+            }
+        }
+        if delta_rps < 0 && use_delta[num_delta_pocs] {
+            out.delta_s0.push(delta_rps);
+            out.used_s0.push(used_by_curr[num_delta_pocs]);
+        }
+        for j in 0..n0 {
+            let d = reference.delta_s0[j] + delta_rps;
+            if d < 0 && use_delta[j] {
+                out.delta_s0.push(d);
+                out.used_s0.push(used_by_curr[j]);
+            }
+        }
+        for j in (0..n0).rev() {
+            let d = reference.delta_s0[j] + delta_rps;
+            if d > 0 && use_delta[j] {
+                out.delta_s1.push(d);
+                out.used_s1.push(used_by_curr[j]);
+            }
+        }
+        if delta_rps > 0 && use_delta[num_delta_pocs] {
+            out.delta_s1.push(delta_rps);
+            out.used_s1.push(used_by_curr[num_delta_pocs]);
+        }
+        for j in 0..n1 {
+            let d = reference.delta_s1[j] + delta_rps;
+            if d > 0 && use_delta[n0 + j] {
+                out.delta_s1.push(d);
+                out.used_s1.push(used_by_curr[n0 + j]);
+            }
+        }
+        out
+    } else {
+        let num_negative = r.read_ue("num_negative_pics")?;
+        let num_positive = r.read_ue("num_positive_pics")?;
+        if num_negative > HEVC_MAX_RPS_PICS || num_positive > HEVC_MAX_RPS_PICS {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "num_negative_pics/num_positive_pics",
+                num_negative.max(num_positive),
+                "out of range 0..=16 (H.265 §7.4.8)",
+            )));
+        }
+        let mut out = HevcStRps::default();
+        let mut acc = 0i64;
+        for _j in 0..num_negative {
+            acc -= r.read_ue("delta_poc_s0_minus1")? as i64 + 1;
+            out.delta_s0.push(acc);
+            out.used_s0.push(r.read_flag("used_by_curr_pic_s0_flag")?);
+        }
+        let mut acc = 0i64;
+        for _j in 0..num_positive {
+            acc += r.read_ue("delta_poc_s1_minus1")? as i64 + 1;
+            out.delta_s1.push(acc);
+            out.used_s1.push(r.read_flag("used_by_curr_pic_s1_flag")?);
+        }
+        out
+    };
+    if set.delta_s0.len() > HEVC_MAX_RPS_PICS as usize
+        || set.delta_s1.len() > HEVC_MAX_RPS_PICS as usize
+    {
+        return Err(Error::InvalidValue(InvalidValue::new(
+            "NumNegativePics/NumPositivePics",
+            set.delta_s0.len().max(set.delta_s1.len()) as u64,
+            "derived RPS larger than 16 entries (H.265 §7.4.8)",
+        )));
+    }
+    Ok(set)
+}
+
+/// `scaling_list_data()` (H.265 §7.3.4), walked to its end.
+#[cfg(feature = "hevc")]
+pub(crate) fn read_hevc_scaling_list_data(r: &mut BitReader) -> Result<()> {
+    for size_id in 0u32..SCALING_LIST_SIZE_ID_COUNT {
+        let matrix_count = if size_id == SCALING_LIST_MAX_SIZE_ID {
+            SCALING_LIST_MATRIX_COUNT_4X4
+        } else {
+            SCALING_LIST_MATRIX_COUNT
+        };
+        for _matrix_id in 0..matrix_count {
+            let pred_mode = r.read_flag("scaling_list_pred_mode_flag")?;
+            if !pred_mode {
+                let _ = r.read_ue("scaling_list_pred_matrix_id_delta")?;
+            } else {
+                let coef_num = core::cmp::min(
+                    SCALING_COEF_NUM_MAX,
+                    1 << (SCALING_COEF_BITS_BASE + (size_id << 1)),
+                );
+                if size_id > 1 {
+                    let _ = r.read_ue("scaling_list_dc_coef_minus8")?;
+                }
+                for _i in 0..coef_num {
+                    let _ = r.read_ue("scaling_list_delta_coef")?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What the SPS walk collects for the slice header, before it is validated into a
+/// [`HevcSliceSps`].
+#[cfg(feature = "hevc")]
+#[derive(Default)]
+struct HevcSliceFacts {
+    ctb_log2_size: u64,
+    sample_adaptive_offset: bool,
+    st_sets: Vec<HevcStRps>,
+    long_term_present: bool,
+    long_term_used: Vec<bool>,
+    temporal_mvp: bool,
+    walk_complete: bool,
+    unsupported_extension: bool,
+}
+
+/// The SPS fields an H.265 slice segment header is read against
+/// (§7.3.6.1; syntax in
+/// `private/specs-verified/mpeg/transmux/codec/h265-slice-segment-header.md`).
+///
+/// `None` accessors never occur: an SPS whose slice-header facts cannot be
+/// established (truncated before its extension flags, a multilayer, 3D or
+/// screen-content extension) yields no `HevcSliceSps`; see
+/// [`decode_hevc_slice_sps`].
+#[cfg(feature = "hevc")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HevcSliceSps {
+    sps_id: u64,
+    chroma_array_type: u8,
+    separate_colour_plane: bool,
+    pic_size_in_ctbs: u64,
+    log2_max_poc_lsb: u8,
+    sample_adaptive_offset: bool,
+    st_sets: Vec<HevcStRps>,
+    long_term_present: bool,
+    long_term_used: Vec<bool>,
+    temporal_mvp: bool,
+    unsupported: Option<&'static str>,
+}
+
+#[cfg(feature = "hevc")]
+impl HevcSliceSps {
+    fn new(
+        sps_id: u64,
+        chroma_format_idc: u8,
+        separate_colour_plane: bool,
+        width: u64,
+        height: u64,
+        log2_max_poc_lsb_minus4: Option<u64>,
+        facts: HevcSliceFacts,
+    ) -> Self {
+        let unsupported = if !facts.walk_complete {
+            Some("H.265 SPS not walked to its extension flags")
+        } else if facts.unsupported_extension {
+            Some("H.265 SPS multilayer, 3D or screen-content extension")
+        } else if facts.ctb_log2_size > HEVC_CTB_LOG2_SIZE_MAX {
+            Some("H.265 CtbLog2SizeY out of range")
+        } else {
+            None
+        };
+        let ctb = 1u64 << facts.ctb_log2_size.min(HEVC_CTB_LOG2_SIZE_MAX);
+        let pic_size_in_ctbs = width.div_ceil(ctb).saturating_mul(height.div_ceil(ctb));
+        Self {
+            sps_id,
+            chroma_array_type: if separate_colour_plane {
+                0
+            } else {
+                chroma_format_idc
+            },
+            separate_colour_plane,
+            pic_size_in_ctbs,
+            log2_max_poc_lsb: log2_max_poc_lsb_minus4.map_or(0, |v| {
+                (v.min(LOG2_MAX_POC_LSB_MINUS4_MAX) + LOG2_MAX_POC_LSB_MINUS4_OFFSET) as u8
+            }),
+            sample_adaptive_offset: facts.sample_adaptive_offset,
+            st_sets: facts.st_sets,
+            long_term_present: facts.long_term_present,
+            long_term_used: facts.long_term_used,
+            temporal_mvp: facts.temporal_mvp,
+            unsupported,
+        }
+    }
+
+    /// `sps_seq_parameter_set_id`.
+    pub fn sps_id(&self) -> u64 {
+        self.sps_id
+    }
+
+    /// `ChromaArrayType`: `chroma_format_idc`, or 0 when
+    /// `separate_colour_plane_flag` is 1 (H.265 §7.4.3.2.1).
+    pub fn chroma_array_type(&self) -> u8 {
+        self.chroma_array_type
+    }
+
+    /// `separate_colour_plane_flag`.
+    pub fn separate_colour_plane(&self) -> bool {
+        self.separate_colour_plane
+    }
+
+    /// `PicSizeInCtbsY` (H.265 (7-19)), saturating.
+    pub fn pic_size_in_ctbs(&self) -> u64 {
+        self.pic_size_in_ctbs
+    }
+
+    /// `log2_max_pic_order_cnt_lsb_minus4 + 4`, the width of
+    /// `slice_pic_order_cnt_lsb`.
+    pub fn log2_max_poc_lsb(&self) -> u8 {
+        self.log2_max_poc_lsb
+    }
+
+    /// `sample_adaptive_offset_enabled_flag`.
+    pub fn sample_adaptive_offset(&self) -> bool {
+        self.sample_adaptive_offset
+    }
+
+    pub(crate) fn st_sets(&self) -> &[HevcStRps] {
+        &self.st_sets
+    }
+
+    /// `num_short_term_ref_pic_sets`.
+    pub fn num_short_term_ref_pic_sets(&self) -> usize {
+        self.st_sets.len()
+    }
+
+    /// `long_term_ref_pics_present_flag`.
+    pub fn long_term_ref_pics_present(&self) -> bool {
+        self.long_term_present
+    }
+
+    /// `num_long_term_ref_pics_sps`.
+    pub fn num_long_term_ref_pics_sps(&self) -> usize {
+        self.long_term_used.len()
+    }
+
+    /// `used_by_curr_pic_lt_sps_flag[ index ]`.
+    pub fn used_by_curr_pic_lt_sps(&self, index: usize) -> Option<bool> {
+        self.long_term_used.get(index).copied()
+    }
+
+    /// `sps_temporal_mvp_enabled_flag`.
+    pub fn temporal_mvp(&self) -> bool {
+        self.temporal_mvp
+    }
+
+    /// Why the slice header of a stream with this SPS is not read, when it is
+    /// not (an extension whose syntax is not transcribed).
+    pub fn unsupported(&self) -> Option<&'static str> {
+        self.unsupported
+    }
+}
+
+/// The [`HevcSliceSps`] of an H.265 SPS NAL unit (2-byte NAL header included).
+/// A truncated SPS, or one that sets the multilayer, 3D or screen-content
+/// extension flag, still decodes: [`HevcSliceSps::unsupported`] names the reason.
+#[cfg(feature = "hevc")]
+pub fn decode_hevc_slice_sps(sps_bytes: &[u8]) -> Result<HevcSliceSps> {
+    decode_hevc_sps_inner(sps_bytes).map(|(_, _, _, _, _, slice)| slice)
+}
+
 /// `general_progressive_source_flag` — bit 47 of the 48-bit
 /// `general_constraint_indicator_flags` as read MSB-first (H.265 §7.3.3).
 #[cfg(feature = "hevc")]
@@ -1701,6 +2079,7 @@ type HevcSpsParts = (
     SpsDisplayFacts,
     Option<u32>,
     Result<HevcReorderDepth>,
+    HevcSliceSps,
 );
 
 #[cfg(feature = "hevc")]
@@ -1727,7 +2106,7 @@ fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
     ) = decode_ptl(&mut r, true, sps_max_sub_layers_minus1)?;
 
     // sps_seq_parameter_set_id — ue(v)
-    let _ = r.read_ue("sps_seq_parameter_set_id")?;
+    let sps_id = r.read_ue("sps_seq_parameter_set_id")?;
     // chroma_format_idc — ue(v)
     // H.265 §7.4.3.2 / Table 6-1: chroma_format_idc shall be 0..=3.
     let chroma_format_idc = ue_to_u8(
@@ -1735,9 +2114,8 @@ fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
         u64::from(CHROMA_FORMAT_IDC_MAX),
         "chroma_format_idc",
     )?;
-    if chroma_format_idc == CHROMA_FORMAT_IDC_MAX {
-        let _ = r.read_flag("separate_colour_plane_flag")?;
-    }
+    let separate_colour_plane =
+        chroma_format_idc == CHROMA_FORMAT_IDC_MAX && r.read_flag("separate_colour_plane_flag")?;
     // pic_width_in_luma_samples — ue(v)
     let pic_width_in_luma_samples = r.read_ue("pic_width_in_luma_samples")?;
     // pic_height_in_luma_samples — ue(v)
@@ -1825,6 +2203,7 @@ fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
             && general_constraint_indicator_flags & PTL_INTERLACED_SOURCE_BIT != 0,
     };
     let mut vui_colour = HevcVuiColour::default();
+    let mut slice_facts = HevcSliceFacts::default();
     let HevcWalkTiming {
         num_units_in_tick,
         time_scale,
@@ -1837,10 +2216,24 @@ fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
             sps_max_sub_layers_minus1,
             &mut interlace,
             &mut vui_colour,
+            &mut slice_facts,
         ),
         Err(_) => HevcWalkTiming::default(),
     };
+    let log2_max_poc_lsb = ordering
+        .as_ref()
+        .ok()
+        .map(|(log2_max_poc_lsb_minus4, _)| *log2_max_poc_lsb_minus4);
     let reorder = ordering.map(|(_, reorder)| reorder);
+    let slice_sps = HevcSliceSps::new(
+        sps_id,
+        chroma_format_idc,
+        separate_colour_plane,
+        pic_width_in_luma_samples,
+        pic_height_in_luma_samples,
+        log2_max_poc_lsb,
+        slice_facts,
+    );
     let clamp_u32 = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
 
     // default display window: conformance offsets PLUS def_disp offsets (E-78..E-81)
@@ -1895,6 +2288,7 @@ fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
         display,
         hrd_fixed_pic_rate,
         reorder,
+        slice_sps,
     ))
 }
 
@@ -2002,6 +2396,7 @@ fn parse_hevc_sps_to_vui_timing(
     sps_max_sub_layers_minus1: u8,
     interlace: &mut HevcInterlaceSps,
     colour: &mut HevcVuiColour,
+    slice: &mut HevcSliceFacts,
 ) -> HevcWalkTiming {
     parse_hevc_sps_to_vui_timing_inner(
         r,
@@ -2009,6 +2404,7 @@ fn parse_hevc_sps_to_vui_timing(
         sps_max_sub_layers_minus1,
         interlace,
         colour,
+        slice,
     )
     .unwrap_or_default()
 }
@@ -2057,11 +2453,13 @@ fn parse_hevc_sps_to_vui_timing_inner(
     sps_max_sub_layers_minus1: u8,
     interlace: &mut HevcInterlaceSps,
     colour: &mut HevcVuiColour,
+    slice: &mut HevcSliceFacts,
 ) -> Result<HevcWalkTiming> {
-    // log2_min_luma_coding_block_size_minus3  ue(v)
-    let _ = r.read_ue("log2_min_luma_coding_block_size_minus3")?;
-    // log2_diff_max_min_luma_coding_block_size  ue(v)
-    let _ = r.read_ue("log2_diff_max_min_luma_coding_block_size")?;
+    let log2_min_cb_minus3 = r.read_ue("log2_min_luma_coding_block_size_minus3")?;
+    let log2_diff_max_min_cb = r.read_ue("log2_diff_max_min_luma_coding_block_size")?;
+    slice.ctb_log2_size = log2_min_cb_minus3
+        .saturating_add(HEVC_MIN_CB_LOG2_OFFSET)
+        .saturating_add(log2_diff_max_min_cb);
     // log2_min_luma_transform_block_size_minus2  ue(v)
     let _ = r.read_ue("log2_min_luma_transform_block_size_minus2")?;
     // log2_diff_max_min_luma_transform_block_size  ue(v)
@@ -2071,43 +2469,16 @@ fn parse_hevc_sps_to_vui_timing_inner(
     // max_transform_hierarchy_depth_intra  ue(v)
     let _ = r.read_ue("max_transform_hierarchy_depth_intra")?;
 
-    // scaling_list_enabled_flag  u(1)
-    let scaling_list_enabled = r.read_flag("scaling_list_enabled_flag")?;
-    if scaling_list_enabled {
-        let sps_scaling_list_data_present = r.read_flag("sps_scaling_list_data_present_flag")?;
-        if sps_scaling_list_data_present {
-            // scaling_list_data() — §7.3.4
-            for size_id in 0u32..SCALING_LIST_SIZE_ID_COUNT {
-                let matrix_count = if size_id == SCALING_LIST_MAX_SIZE_ID {
-                    SCALING_LIST_MATRIX_COUNT_4X4
-                } else {
-                    SCALING_LIST_MATRIX_COUNT
-                };
-                for _matrix_id in 0..matrix_count {
-                    let pred_mode = r.read_flag("scaling_list_pred_mode_flag")?;
-                    if !pred_mode {
-                        let _ = r.read_ue("scaling_list_pred_matrix_id_delta")?;
-                    } else {
-                        let coef_num = core::cmp::min(
-                            SCALING_COEF_NUM_MAX,
-                            1 << (SCALING_COEF_BITS_BASE + (size_id << 1)),
-                        );
-                        if size_id > 1 {
-                            let _ = r.read_ue("scaling_list_dc_coef_minus8")?;
-                        }
-                        for _i in 0..coef_num {
-                            let _ = r.read_ue("scaling_list_delta_coef")?;
-                        }
-                    }
-                }
-            }
-        }
+    if r.read_flag("scaling_list_enabled_flag")?
+        && r.read_flag("sps_scaling_list_data_present_flag")?
+    {
+        read_hevc_scaling_list_data(r)?;
     }
 
     // amp_enabled_flag  u(1)
     let _ = r.read_flag("amp_enabled_flag")?;
     // sample_adaptive_offset_enabled_flag  u(1)
-    let _ = r.read_flag("sample_adaptive_offset_enabled_flag")?;
+    slice.sample_adaptive_offset = r.read_flag("sample_adaptive_offset_enabled_flag")?;
 
     // pcm_enabled_flag  u(1)
     let pcm_enabled = r.read_flag("pcm_enabled_flag")?;
@@ -2132,144 +2503,63 @@ fn parse_hevc_sps_to_vui_timing_inner(
             "out of range 0..=64 (H.265 §7.4.3.2)",
         )));
     }
-    // st_ref_pic_set() — §7.3.7, including inter-RPS prediction (7-61/7-62),
-    // so the walk can reach the VUI (`field_seq_flag`) on every stream.
-    let mut rps_sets: Vec<(Vec<i64>, Vec<i64>)> = Vec::new();
+    let mut rps_sets: Vec<HevcStRps> = Vec::new();
     for i in 0..num_short_term {
-        let inter_ref = if i != 0 {
-            r.read_flag("inter_ref_pic_set_prediction_flag")?
-        } else {
-            false
-        };
-        let set = if inter_ref {
-            // delta_idx_minus1 is absent in the SPS (it is only coded in the
-            // slice header, stRpsIdx == num_short_term_ref_pic_sets), so
-            // RefRpsIdx = stRpsIdx - 1.
-            let (ref_s0, ref_s1) = &rps_sets[rps_sets.len() - 1];
-            let delta_rps_sign = r.read_flag("delta_rps_sign")?;
-            let abs_delta_rps_minus1 = r.read_ue("abs_delta_rps_minus1")?;
-            if abs_delta_rps_minus1 >= ABS_DELTA_RPS_MINUS1_LIMIT {
-                return Err(Error::InvalidValue(InvalidValue::new(
-                    "abs_delta_rps_minus1",
-                    abs_delta_rps_minus1,
-                    "out of range 0..=2^15-1 (H.265 §7.4.8)",
-                )));
-            }
-            let magnitude = abs_delta_rps_minus1 as i64 + 1;
-            let delta_rps = if delta_rps_sign {
-                -magnitude
-            } else {
-                magnitude
-            };
-            let num_delta_pocs = ref_s0.len() + ref_s1.len();
-            // use_delta_flag[j] for j in 0..=NumDeltaPocs[Ref] (inferred 1
-            // when used_by_curr_pic_flag[j] is 1).
-            let mut use_delta = Vec::with_capacity(num_delta_pocs + 1);
-            for _j in 0..=num_delta_pocs {
-                let used_by_curr = r.read_flag("used_by_curr_pic_flag")?;
-                use_delta.push(if used_by_curr {
-                    true
-                } else {
-                    r.read_flag("use_delta_flag")?
-                });
-            }
-            let (n0, n1) = (ref_s0.len(), ref_s1.len());
-            let mut s0: Vec<i64> = Vec::new();
-            let mut s1: Vec<i64> = Vec::new();
-            // (7-61)
-            for j in (0..n1).rev() {
-                let d = ref_s1[j] + delta_rps;
-                if d < 0 && use_delta[n0 + j] {
-                    s0.push(d);
-                }
-            }
-            if delta_rps < 0 && use_delta[num_delta_pocs] {
-                s0.push(delta_rps);
-            }
-            for j in 0..n0 {
-                let d = ref_s0[j] + delta_rps;
-                if d < 0 && use_delta[j] {
-                    s0.push(d);
-                }
-            }
-            // (7-62)
-            for j in (0..n0).rev() {
-                let d = ref_s0[j] + delta_rps;
-                if d > 0 && use_delta[j] {
-                    s1.push(d);
-                }
-            }
-            if delta_rps > 0 && use_delta[num_delta_pocs] {
-                s1.push(delta_rps);
-            }
-            for j in 0..n1 {
-                let d = ref_s1[j] + delta_rps;
-                if d > 0 && use_delta[n0 + j] {
-                    s1.push(d);
-                }
-            }
-            (s0, s1)
-        } else {
-            let num_negative = r.read_ue("num_negative_pics")?;
-            let num_positive = r.read_ue("num_positive_pics")?;
-            // §7.4.8: each is at most sps_max_dec_pic_buffering_minus1 (<= 15).
-            if num_negative > HEVC_MAX_RPS_PICS || num_positive > HEVC_MAX_RPS_PICS {
-                return Err(Error::InvalidValue(InvalidValue::new(
-                    "num_negative_pics/num_positive_pics",
-                    num_negative.max(num_positive),
-                    "out of range 0..=16 (H.265 §7.4.8)",
-                )));
-            }
-            let mut s0 = Vec::new();
-            let mut acc = 0i64;
-            for _j in 0..num_negative {
-                acc -= r.read_ue("delta_poc_s0_minus1")? as i64 + 1;
-                let _ = r.read_flag("used_by_curr_pic_s0_flag")?;
-                s0.push(acc);
-            }
-            let mut s1 = Vec::new();
-            let mut acc = 0i64;
-            for _j in 0..num_positive {
-                acc += r.read_ue("delta_poc_s1_minus1")? as i64 + 1;
-                let _ = r.read_flag("used_by_curr_pic_s1_flag")?;
-                s1.push(acc);
-            }
-            (s0, s1)
-        };
-        if set.0.len() > HEVC_MAX_RPS_PICS as usize || set.1.len() > HEVC_MAX_RPS_PICS as usize {
-            return Err(Error::InvalidValue(InvalidValue::new(
-                "NumNegativePics/NumPositivePics",
-                set.0.len().max(set.1.len()) as u64,
-                "derived RPS larger than 16 entries (H.265 §7.4.8)",
-            )));
-        }
+        let set = read_hevc_st_ref_pic_set(r, i as usize, num_short_term as usize, &rps_sets)?;
         rps_sets.push(set);
     }
+    slice.st_sets = rps_sets;
 
     // long_term_ref_pics_present_flag  u(1)
     let ltrp_present = r.read_flag("long_term_ref_pics_present_flag")?;
+    slice.long_term_present = ltrp_present;
     if ltrp_present {
         let num_lt = r.read_ue("num_long_term_ref_pics_sps")?;
+        if num_lt > NUM_LONG_TERM_REF_PICS_SPS_MAX {
+            return Err(Error::InvalidValue(InvalidValue::new(
+                "num_long_term_ref_pics_sps",
+                num_lt,
+                "out of range 0..=32 (H.265 §7.4.3.2)",
+            )));
+        }
         // Each entry: lt_ref_pic_poc_lsb_sps u(log2_max_poc_lsb+4)
         //            + used_by_curr_pic_lt_sps_flag u(1)
         let poc_bits = log2_max_poc_lsb + LOG2_MAX_POC_LSB_MINUS4_OFFSET;
         for _i in 0..num_lt {
             let _ = r.read_bits(poc_bits as usize, "lt_ref_pic_poc_lsb_sps")?;
-            let _ = r.read_flag("used_by_curr_pic_lt_sps_flag")?;
+            slice
+                .long_term_used
+                .push(r.read_flag("used_by_curr_pic_lt_sps_flag")?);
         }
     }
 
     // sps_temporal_mvp_enabled_flag  u(1)
-    let _ = r.read_flag("sps_temporal_mvp_enabled_flag")?;
+    slice.temporal_mvp = r.read_flag("sps_temporal_mvp_enabled_flag")?;
     // strong_intra_smoothing_enabled_flag  u(1)
     let _ = r.read_flag("strong_intra_smoothing_enabled_flag")?;
 
-    // vui_parameters_present_flag  u(1)
     let vui_present = r.read_flag("vui_parameters_present_flag")?;
-    if !vui_present {
-        return Ok(HevcWalkTiming::default());
+    let (timing, vui_complete) = if vui_present {
+        read_hevc_vui(r, sps_max_sub_layers_minus1, interlace, colour)?
+    } else {
+        (HevcWalkTiming::default(), true)
+    };
+    if vui_complete {
+        read_hevc_sps_extension_flags(r, slice);
     }
+    Ok(timing)
+}
 
+/// `vui_parameters()` (ITU-T H.265 §E.2.1) through `bitstream_restriction`: the timing
+/// facts, and whether the walk reached the end of the VUI (a truncated
+/// `bitstream_restriction` leaves the timing usable).
+#[cfg(feature = "hevc")]
+fn read_hevc_vui(
+    r: &mut BitReader,
+    sps_max_sub_layers_minus1: u8,
+    interlace: &mut HevcInterlaceSps,
+    colour: &mut HevcVuiColour,
+) -> Result<(HevcWalkTiming, bool)> {
     // vui_parameters() — ITU-T H.265 §E.2.1.  Walk in syntax order to reach
     // vui_timing_info_present_flag; stop after reading vui_time_scale.
 
@@ -2318,43 +2608,82 @@ fn parse_hevc_sps_to_vui_timing_inner(
 
     // vui_timing_info_present_flag  u(1)
     let timing_present = r.read_flag("vui_timing_info_present_flag")?;
-    if !timing_present {
-        return Ok(HevcWalkTiming::default());
+    let mut timing = HevcWalkTiming::default();
+    if timing_present {
+        let num_units = r.read_bits(u32::BITS as usize, "vui_num_units_in_tick")? as u32;
+        let ts = r.read_bits(u32::BITS as usize, "vui_time_scale")? as u32;
+
+        // vui_poc_proportional_to_timing_flag  u(1) — parsed past, not used for
+        // frame rate (private/specs-verified/mpeg/transmux/codec/vui-timing-frame-rate.md §2.7).
+        let poc_prop = r.read_flag("vui_poc_proportional_to_timing_flag")?;
+        if poc_prop {
+            let _ = r.read_ue("vui_num_ticks_poc_diff_one_minus1")?;
+        }
+
+        // vui_hrd_parameters_present_flag  u(1)
+        let hrd_present = r.read_flag("vui_hrd_parameters_present_flag")?;
+        let hrd_fixed = if hrd_present {
+            parse_hevc_hrd(r, sps_max_sub_layers_minus1)?
+        } else {
+            None
+        };
+
+        // HEVC: the clock tick rate is the convention-tier frame rate only; the
+        // normative tier comes from the HRD fixed_pic_rate path. Keep the legacy
+        // f32 as the convention value.
+        let fps = if num_units > 0 {
+            Some(ts as f32 / num_units as f32)
+        } else {
+            None
+        };
+
+        timing = HevcWalkTiming {
+            num_units_in_tick: Some(num_units),
+            time_scale: Some(ts),
+            fps,
+            hrd_fixed_pic_rate: hrd_fixed,
+        };
     }
+    Ok((timing, read_hevc_vui_restriction(r).is_ok()))
+}
 
-    let num_units = r.read_bits(u32::BITS as usize, "vui_num_units_in_tick")? as u32;
-    let ts = r.read_bits(u32::BITS as usize, "vui_time_scale")? as u32;
-
-    // vui_poc_proportional_to_timing_flag  u(1) — parsed past, not used for
-    // frame rate (private/specs-verified/mpeg/transmux/codec/vui-timing-frame-rate.md §2.7).
-    let poc_prop = r.read_flag("vui_poc_proportional_to_timing_flag")?;
-    if poc_prop {
-        let _ = r.read_ue("vui_num_ticks_poc_diff_one_minus1")?;
+/// `bitstream_restriction_flag` and its fields (ITU-T H.265 §E.2.1), read only
+/// to reach what follows the VUI.
+#[cfg(feature = "hevc")]
+fn read_hevc_vui_restriction(r: &mut BitReader) -> Result<()> {
+    if r.read_flag("bitstream_restriction_flag")? {
+        r.read_flag("tiles_fixed_structure_flag")?;
+        r.read_flag("motion_vectors_over_pic_boundaries_flag")?;
+        r.read_flag("restricted_ref_pic_lists_flag")?;
+        r.read_ue("min_spatial_segmentation_idc")?;
+        r.read_ue("max_bytes_per_pic_denom")?;
+        r.read_ue("max_bits_per_min_cu_denom")?;
+        r.read_ue("log2_max_mv_length_horizontal")?;
+        r.read_ue("log2_max_mv_length_vertical")?;
     }
+    Ok(())
+}
 
-    // vui_hrd_parameters_present_flag  u(1)
-    let hrd_present = r.read_flag("vui_hrd_parameters_present_flag")?;
-    let hrd_fixed = if hrd_present {
-        parse_hevc_hrd(r, sps_max_sub_layers_minus1)?
-    } else {
-        None
+/// `sps_extension_present_flag` and the four extension flags (ITU-T H.265
+/// §7.3.2.2.1): records whether a multilayer, 3D or screen-content extension
+/// follows, which change the slice header, and that the walk got here.
+#[cfg(feature = "hevc")]
+fn read_hevc_sps_extension_flags(r: &mut BitReader, slice: &mut HevcSliceFacts) {
+    let Ok(present) = r.read_flag("sps_extension_present_flag") else {
+        return;
     };
-
-    // HEVC: the clock tick rate is the convention-tier frame rate only; the
-    // normative tier comes from the HRD fixed_pic_rate path. Keep the legacy
-    // f32 as the convention value.
-    let fps = if num_units > 0 {
-        Some(ts as f32 / num_units as f32)
-    } else {
-        None
-    };
-
-    Ok(HevcWalkTiming {
-        num_units_in_tick: Some(num_units),
-        time_scale: Some(ts),
-        fps,
-        hrd_fixed_pic_rate: hrd_fixed,
-    })
+    if present {
+        let (Ok(_range), Ok(multilayer), Ok(three_d), Ok(scc)) = (
+            r.read_flag("sps_range_extension_flag"),
+            r.read_flag("sps_multilayer_extension_flag"),
+            r.read_flag("sps_3d_extension_flag"),
+            r.read_flag("sps_scc_extension_flag"),
+        ) else {
+            return;
+        };
+        slice.unsupported_extension = multilayer || three_d || scc;
+    }
+    slice.walk_complete = true;
 }
 
 // ---------------------------------------------------------------------------

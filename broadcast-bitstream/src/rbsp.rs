@@ -38,6 +38,41 @@ pub fn unescape(escaped: &[u8]) -> Vec<u8> {
     out
 }
 
+/// How many bytes of `escaped` it takes to produce its first `rbsp_len`
+/// unescaped bytes: every byte of the run, the emulation-prevention bytes
+/// inside it included, and none that follows the last of those bytes. `None`
+/// when `escaped` unescapes to fewer than `rbsp_len` bytes.
+#[must_use]
+pub fn escaped_len_of_rbsp_prefix(escaped: &[u8], rbsp_len: usize) -> Option<usize> {
+    let n = escaped.len();
+    let mut produced = 0usize;
+    let mut i = 0usize;
+    while produced < rbsp_len {
+        if i >= n {
+            return None;
+        }
+        let triple = i + EMULATION_BYTE_RUN_LEN < n
+            && escaped[i] == 0
+            && escaped[i + 1] == 0
+            && escaped[i + EMULATION_BYTE_RUN_LEN] == EMULATION_PREVENTION_BYTE;
+        if triple {
+            produced += 1;
+            i += 1;
+            if produced < rbsp_len {
+                produced += 1;
+                i += 1;
+                if produced < rbsp_len {
+                    i += 1;
+                }
+            }
+        } else {
+            produced += 1;
+            i += 1;
+        }
+    }
+    Some(i)
+}
+
 /// Escape RBSP into EBSP: insert `03` before `00..=03` after `00 00`, and after
 /// a trailing `00 00`.
 pub fn escape(unescaped: &[u8]) -> Vec<u8> {

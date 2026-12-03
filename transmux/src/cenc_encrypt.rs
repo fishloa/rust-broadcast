@@ -28,15 +28,22 @@
 //! contributes one [`isobmff::cenc::SubSampleEntry`]: the 4-byte length prefix
 //! plus the codec's NAL header (1 byte AVC, 2 bytes HEVC/VVC — ITU-T H.264
 //! §7.3.1 / H.265 §7.3.1.2 / H.266 §7.3.1.2) is left clear, and the rest of
-//! the NAL (its payload, the slice header included) is protected. Under `cenc`,
+//! the NAL (its payload) is protected, except that under `cenc`, `cens` and `cbcs`
+//! the slice header is left clear too (below). Under `cenc`,
 //! `cens` and `cbcs`, AVC and HEVC non-VCL NAL units (SEI, parameter sets,
 //! delimiters) are left wholly clear instead, their bytes joining the clear run
 //! of the next protected range: verified against Bento4 `mp4encrypt` 1.6.0.0,
 //! GPAC `gpac cecrypt` 26.07 and MPEG's HEVC conformance files (FFmpeg 8.1.2
 //! protects them; for `cbc1` the tools differ, so `cbc1` protects them), in
-//! `private/specs-verified/de-facto/isobmff/cenc.md` section 3. GPAC and
-//! Bento4 also leave the slice header clear; this encryptor does not, as no
-//! parser here names the end of a whole slice header. Any other track, or
+//! `private/specs-verified/de-facto/isobmff/cenc.md` section 3.
+//!
+//! The slice header of an AVC slice is found with
+//! [`broadcast_bitstream::slice_header::AvcParamSets::slice_header_len`] from the
+//! parameter sets of the track's `avcC` and of the sample itself. A slice whose
+//! header cannot be located (a parameter set the stage has not seen, a slice
+//! header outside the syntax the reader implements, a malformed one) keeps the
+//! map of the NAL header only and is counted for [`CencEncryptStage::take_damage`];
+//! the sample is never refused for it. Any other track, or
 //! [`SubsamplePolicy::WholeSample`], protects the whole sample in one range
 //! (an empty subsample map — Common Encryption (de facto), "no subsample structure").
 //!
@@ -76,8 +83,11 @@ use crate::ir::{SampleProtection, TrackProtection};
 use crate::mux_stage::MuxInput;
 use crate::pipeline::CodecConfig;
 use broadcast_bitstream::annexb::{NAL_LENGTH_SIZE, iter_length_prefixed_nals};
+use broadcast_bitstream::hevc_slice_header::HevcParamSets;
 use broadcast_bitstream::nal::{NalCodec, is_vcl_nal};
+use broadcast_bitstream::slice_header::AvcParamSets;
 use broadcast_core::cenc::CencScheme;
+use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::ids::TrackId;
 use bytes::Bytes;
 use isobmff::cenc::{KEY_LEN, SampleEncryptionEntry, SubSampleEntry, TrackEncryptionBox};
@@ -193,8 +203,11 @@ pub use super::ir::ConstantIvSenc;
 #[non_exhaustive]
 pub enum SubsamplePolicy {
     /// NAL-aware: for AVC/HEVC/VVC tracks, clear the length-prefix + NAL
-    /// header of every NAL unit and protect the remainder (see the module
-    /// docs); any other track falls back to whole-sample protection.
+    /// header of every NAL unit and protect the remainder, except that
+    /// under `cenc`, `cens` and `cbcs` an AVC or HEVC slice header and every
+    /// non-VCL NAL unit are left clear too (see the module docs); `cbc1` and
+    /// VVC keep the NAL header only. Any other track falls back to
+    /// whole-sample protection.
     Video,
     /// Protect every sample in full (no subsample structure).
     WholeSample,
@@ -313,8 +326,87 @@ pub struct CencEncryptStage {
     explicit_pos: usize,
     ranges: BTreeMap<u128, u128>,
     counter_end: u128,
-    tracks: BTreeMap<TrackId, Option<NalCodec>>,
+    tracks: BTreeMap<TrackId, Option<TrackNal>>,
     ready: VecDeque<MuxInput>,
+    unlocated_slice_headers: u64,
+    damage: Option<Damage>,
+}
+
+/// The NAL layout of a track and the parameter sets its slice headers need.
+#[derive(Debug)]
+struct TrackNal {
+    codec: NalCodec,
+    avc: Option<AvcParamSets>,
+    hevc: Option<HevcParamSets>,
+}
+
+impl TrackNal {
+    fn for_config(config: &CodecConfig) -> Option<Self> {
+        let codec = nal_codec_for(config)?;
+        let avc = match config {
+            CodecConfig::Avc { config, .. } => {
+                let mut sets = AvcParamSets::new();
+                for nal in config
+                    .config
+                    .sps
+                    .iter()
+                    .map(|n| n.get())
+                    .chain(config.config.pps.iter().map(|n| n.get()))
+                {
+                    sets.observe_nal(nal);
+                }
+                Some(sets)
+            }
+            _ => None,
+        };
+        let hevc = match config {
+            CodecConfig::Hevc { config, .. } => {
+                let mut sets = HevcParamSets::new();
+                for nal in config
+                    .config
+                    .arrays
+                    .iter()
+                    .flat_map(|array| array.nalus.iter())
+                {
+                    sets.observe_nal(nal.get());
+                }
+                Some(sets)
+            }
+            _ => None,
+        };
+        Some(Self { codec, avc, hevc })
+    }
+
+    fn observe(&mut self, nal: &[u8]) {
+        if let Some(sets) = &mut self.avc {
+            sets.observe_nal(nal);
+        }
+        if let Some(sets) = &mut self.hevc {
+            sets.observe_nal(nal);
+        }
+    }
+
+    fn slice_header_len(&self, nal: &[u8]) -> Option<usize> {
+        let mut window = HEADER_PROBE_BYTES;
+        loop {
+            let found = match (&self.avc, &self.hevc) {
+                (Some(sets), _) => sets
+                    .slice_header_len(nal, window)
+                    .map(|len| len.nal_bytes()),
+                (None, Some(sets)) => sets
+                    .slice_header_len(nal, window)
+                    .map(|len| len.nal_bytes()),
+                (None, None) => return None,
+            };
+            match found {
+                Ok(end) => return Some(end),
+                Err(broadcast_bitstream::Error::BufferTooShort(_)) if window < nal.len() => {
+                    window = window.saturating_mul(HEADER_PROBE_GROWTH);
+                }
+                Err(_) => return None,
+            }
+        }
+    }
 }
 
 /// Manual `Debug`: redacts the bound content key (a derived `Debug` would
@@ -386,7 +478,29 @@ impl CencEncryptStage {
             counter_end: 0,
             tracks: BTreeMap::new(),
             ready: VecDeque::new(),
+            unlocated_slice_headers: 0,
+            damage: None,
         })
+    }
+
+    /// The report of slice headers whose end could not be found since the last
+    /// call, or `None` when every one was located.
+    ///
+    /// Each such NAL unit keeps its slice header protected (the map of the
+    /// NAL header only) and the sample is encrypted as usual. Reports
+    /// coalesce: one report covers every such NAL unit since the previous
+    /// call, names the track of the latest, and its ordinal is the running
+    /// count, so a stream whose parameter sets never arrive costs one pending
+    /// report, not one per sample.
+    pub fn take_damage(&mut self) -> Option<Damage> {
+        self.damage.take()
+    }
+
+    /// The number of slice headers whose end could not be found, over the
+    /// stage's life.
+    #[must_use]
+    pub fn unlocated_slice_headers(&self) -> u64 {
+        self.unlocated_slice_headers
     }
 
     /// The next [`IvGen::Counter`] value this stage will hand out.
@@ -429,10 +543,9 @@ impl CencEncryptStage {
     }
 
     fn encrypt_sample(&mut self, track: TrackId, mut sample: crate::ir::Sample) -> Result<()> {
-        let nal = *self
-            .tracks
-            .get(&track)
-            .ok_or(Error::CencUnannouncedTrack { track })?;
+        if !self.tracks.contains_key(&track) {
+            return Err(Error::CencUnannouncedTrack { track });
+        }
         let iv = self.resolve_iv(track)?;
         if iv.len() != usize::from(self.tenc.default_per_sample_iv_size) {
             return Err(Error::CencIvSizeMismatch {
@@ -441,15 +554,47 @@ impl CencEncryptStage {
                 sample: iv.len(),
             });
         }
-        let subsamples = match (self.cfg.subsample, nal) {
-            (SubsamplePolicy::Video, Some(codec)) => nal_subsamples(
-                codec,
-                &sample.data,
-                matches!(self.cfg.scheme, CencScheme::Cens | CencScheme::Cbc1),
-                clears_non_vcl(codec, self.cfg.scheme),
-            )?,
-            _ => Vec::new(),
+        let scheme = self.cfg.scheme;
+        let nal = self.tracks.get_mut(&track).and_then(|nal| nal.as_mut());
+        let (subsamples, unlocated) = match (self.cfg.subsample, nal) {
+            (SubsamplePolicy::Video, Some(nal)) => {
+                let codec = nal.codec;
+                let mut locate = |unit: &[u8], vcl: bool| {
+                    if vcl {
+                        nal.slice_header_len(unit)
+                    } else {
+                        nal.observe(unit);
+                        None
+                    }
+                };
+                let locator: Option<&mut SliceHeaderLocator<'_>> =
+                    clears_slice_header(codec, scheme).then_some(&mut locate);
+                let map = nal_subsamples(
+                    codec,
+                    &sample.data,
+                    alignment_for(scheme),
+                    clears_non_vcl(codec, scheme),
+                    locator,
+                )?;
+                (map.entries, map.unlocated)
+            }
+            _ => (Vec::new(), 0),
         };
+        if unlocated > 0 {
+            self.unlocated_slice_headers = self.unlocated_slice_headers.saturating_add(unlocated);
+            self.damage = Some(
+                Damage::new(
+                    DamageKind::MetadataUninterpreted,
+                    Severity::Informational,
+                    UNLOCATED_SLICE_HEADER,
+                )
+                .with_location(
+                    DamageLocation::new()
+                        .with_track(track)
+                        .with_ordinal(self.unlocated_slice_headers),
+                ),
+            );
+        }
         self.check_ctr_range(&iv, sample.data.len(), &subsamples)?;
         let entry = SampleEncryptionEntry {
             initialization_vector: iv,
@@ -600,7 +745,7 @@ impl Stage for CencEncryptStage {
                         "does not build: use SubsamplePolicy::WholeSample to protect it in full",
                     )));
                 }
-                let nal = nal_codec_for(&spec.config);
+                let nal = TrackNal::for_config(&spec.config);
                 spec.protection = Some(TrackProtection::new(
                     self.cfg.scheme,
                     self.tenc.clone(),
@@ -728,6 +873,36 @@ fn nal_codec_for(config: &CodecConfig) -> Option<NalCodec> {
     }
 }
 
+/// Called for every NAL unit of a sample in order: for a VCL unit it returns the
+/// NAL bytes, header included, that hold its slice header (`None` when it
+/// cannot be located); for any other unit (`false`) it only observes it, so a
+/// parameter set reaches the slices that follow it.
+pub(crate) type SliceHeaderLocator<'a> = dyn FnMut(&[u8], bool) -> Option<usize> + 'a;
+
+/// Which protected ranges of a subsample map are whole 16-byte blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Alignment {
+    None,
+    Always,
+    WithSliceHeader,
+}
+
+fn alignment_for(scheme: CencScheme) -> Alignment {
+    match scheme {
+        CencScheme::Cens | CencScheme::Cbc1 => Alignment::Always,
+        CencScheme::Cenc => Alignment::WithSliceHeader,
+        _ => Alignment::None,
+    }
+}
+
+/// The subsample map of one sample and how many slice headers it could not
+/// locate.
+#[derive(Debug)]
+pub(crate) struct NalMap {
+    pub(crate) entries: Vec<SubSampleEntry>,
+    pub(crate) unlocated: u64,
+}
+
 /// Build a NAL-aware subsample map for one sample's length-prefixed NAL data:
 /// each VCL NAL's 4-byte length prefix + `codec`'s NAL header is clear, and the
 /// remainder of the NAL (its payload) is protected (Common Encryption, de
@@ -736,16 +911,24 @@ fn nal_codec_for(config: &CodecConfig) -> Option<NalCodec> {
 /// next protected range, or a clear-only entry when none follows. Evidence:
 /// `private/specs-verified/de-facto/isobmff/cenc.md` section 3.
 ///
-/// With `block_aligned` the protected range of each NAL is the whole 16-byte
-/// blocks counted back from its end, and the leading remainder joins the
-/// clear range: `cens` and `cbc1` tools write only whole blocks (a partial
+/// With a `slice_header` locator the clear run of a VCL NAL covers its slice
+/// header too: the locator returns the NAL bytes (header byte(s) included) that
+/// hold it, and a NAL it returns `None` for keeps the header-only run and is
+/// counted in [`NalMap::unlocated`].
+///
+/// With [`Alignment::Always`] the protected range of each NAL is the whole
+/// 16-byte blocks counted back from its end, and the leading remainder joins
+/// the clear range: `cens` and `cbc1` tools write only whole blocks (a partial
 /// block under `cbc1` is not read back by Bento4 `mp4decrypt`).
+/// [`Alignment::WithSliceHeader`] does so only for a NAL whose slice header the
+/// locator found, as GPAC writes `cenc`.
 pub(crate) fn nal_subsamples(
     codec: NalCodec,
     data: &[u8],
-    block_aligned: bool,
+    alignment: Alignment,
     non_vcl_clear: bool,
-) -> Result<Vec<SubSampleEntry>> {
+    mut slice_header: Option<&mut SliceHeaderLocator<'_>>,
+) -> Result<NalMap> {
     let header_len: usize = match codec {
         NalCodec::Avc => 1,
         NalCodec::Hevc | NalCodec::Vvc => 2,
@@ -754,16 +937,33 @@ pub(crate) fn nal_subsamples(
     let nals = iter_length_prefixed_nals(data)?;
     let mut out = Vec::with_capacity(nals.len());
     let mut pending_clear = 0usize;
+    let mut unlocated = 0u64;
     for nal in nals {
-        if non_vcl_clear && !is_vcl_nal(codec, nal) {
+        let vcl = is_vcl_nal(codec, nal);
+        if !vcl && let Some(locate) = slice_header.as_mut() {
+            locate(nal, false);
+        }
+        if non_vcl_clear && !vcl {
             pending_clear += NAL_LENGTH_SIZE + nal.len();
             continue;
         }
-        // A NAL too short to carry its own header (should not occur in a
-        // well-formed stream) is left entirely clear rather than under- or
-        // over-running the header boundary.
-        let clear_header = header_len.min(nal.len());
+        let mut clear_header = header_len.min(nal.len());
+        let mut header_located = false;
+        if let Some(locate) = slice_header.as_mut() {
+            match locate(nal, true) {
+                Some(end) => {
+                    clear_header = end.min(nal.len());
+                    header_located = true;
+                }
+                None => unlocated += 1,
+            }
+        }
         let payload = nal.len() - clear_header;
+        let block_aligned = match alignment {
+            Alignment::None => false,
+            Alignment::Always => true,
+            Alignment::WithSliceHeader => header_located,
+        };
         let protected = if block_aligned {
             payload - payload % KEY_LEN
         } else {
@@ -786,7 +986,10 @@ pub(crate) fn nal_subsamples(
             "NAL subsample map does not cover the whole sample",
         ));
     }
-    Ok(out)
+    Ok(NalMap {
+        entries: out,
+        unlocated,
+    })
 }
 
 /// Append one subsample, splitting a clear run longer than the 16-bit
@@ -820,6 +1023,28 @@ fn clears_non_vcl(codec: NalCodec, scheme: CencScheme) -> bool {
             CencScheme::Cenc | CencScheme::Cens | CencScheme::Cbcs
         )
 }
+
+/// Whether the clear run of a VCL NAL unit covers its slice header: `cenc`,
+/// `cens` and `cbcs` on the codecs whose slice header a reader here locates,
+/// where Bento4 and GPAC both leave it clear. `cbc1` (the tools differ), HEVC
+/// (no reader yet) and VVC (no evidence) keep the NAL header only.
+fn clears_slice_header(codec: NalCodec, scheme: CencScheme) -> bool {
+    matches!(codec, NalCodec::Avc | NalCodec::Hevc)
+        && matches!(
+            scheme,
+            CencScheme::Cenc | CencScheme::Cens | CencScheme::Cbcs
+        )
+}
+
+/// NAL bytes a slice header is first read from; doubled while the header runs
+/// past them, so a longer header is still found and the cost follows the header,
+/// not the NAL unit (a probe size, not a limit).
+const HEADER_PROBE_BYTES: usize = 16;
+/// The factor the probe window grows by while the header runs past it.
+const HEADER_PROBE_GROWTH: usize = 2;
+
+/// What a [`Damage`] from [`CencEncryptStage::take_damage`] names.
+const UNLOCATED_SLICE_HEADER: &str = "slice header end (kept protected)";
 
 /// Derive `tenc`'s `(default_per_sample_iv_size, default_constant_IV)` pair
 /// from the chosen [`IvGen`] and [`ConstantIvSenc`] choice (Common Encryption, de facto):

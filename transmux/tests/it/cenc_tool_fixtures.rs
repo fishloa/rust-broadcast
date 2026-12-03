@@ -427,14 +427,14 @@ fn encrypted_avc(scheme: CencScheme) -> (Collected, Collected) {
     (clear, protected)
 }
 
-/// Content protected under the earliest edition of ISO/IEC 23001-7 may leave
-/// only the NAL header clear and encrypt the slice header behind it (#4599);
-/// this crate's own encryptor writes that shape, and Bento4, GPAC and FFmpeg
-/// decrypt it (`our_encrypted_files_are_decrypted_by_bento4_gpac_and_ffmpeg`).
-/// Before decryption a reader sees the clear NAL headers and no byte of
-/// ciphertext, under every scheme.
+/// Under `cenc`, `cens` and `cbcs` the slice header is clear (as Bento4 and
+/// GPAC write it, #4688), so a reader of the protected file sees every slice
+/// header without decrypting; under `cbc1`, where the tools differ, only the
+/// NAL header is clear and the slice header is ciphertext. In every case a
+/// readable byte is a clear byte and the payload is not.
 #[test]
-fn encrypted_slice_headers_are_not_readable_before_decryption() {
+fn slice_headers_are_readable_before_decryption_except_under_cbc1() {
+    let lengths = avc_slice_header_lengths(&demux("src-avc.mp4"));
     for scheme in [
         CencScheme::Cenc,
         CencScheme::Cens,
@@ -443,6 +443,7 @@ fn encrypted_slice_headers_are_not_readable_before_decryption() {
     ] {
         let (clear, protected) = encrypted_avc(scheme);
         let mut hidden = 0usize;
+        let mut headers = 0usize;
         for (index, (have, want)) in protected.tracks[0]
             .samples
             .iter()
@@ -458,7 +459,7 @@ fn encrypted_slice_headers_are_not_readable_before_decryption() {
                 "{scheme} sample {index}: a NAL is partly ciphertext"
             );
             let mut at = 0usize;
-            for nal in &readable.nals {
+            for (n, nal) in readable.nals.iter().enumerate() {
                 let length =
                     u32::from_be_bytes(want.data[at..at + 4].try_into().expect("prefix")) as usize;
                 assert_eq!(
@@ -466,6 +467,17 @@ fn encrypted_slice_headers_are_not_readable_before_decryption() {
                     &want.data[at + 4..at + 4 + nal.len()],
                     "{scheme} sample {index}: a readable byte is a clear byte"
                 );
+                if let Some(slice) = lengths[index][n] {
+                    if scheme == CencScheme::Cbc1 {
+                        assert!(
+                            nal.len() <= AVC_NAL_HEADER_LEN + BLOCK_REMAINDER_MAX,
+                            "{scheme}: the NAL header and an alignment remainder only"
+                        );
+                    } else {
+                        assert!(nal.len() >= slice, "{scheme}: slice header is readable");
+                        headers += 1;
+                    }
+                }
                 hidden += length - nal.len();
                 at += 4 + length;
             }
@@ -475,6 +487,7 @@ fn encrypted_slice_headers_are_not_readable_before_decryption() {
             );
         }
         assert!(hidden > 0, "{scheme}: some slice bytes are hidden");
+        assert_eq!(headers > 0, scheme != CencScheme::Cbc1, "{scheme}");
     }
 }
 
@@ -748,6 +761,45 @@ fn the_conformance_files_leave_non_vcl_nal_units_clear() {
     }
 }
 
+/// The slice segment header sits in the clear in MPEG's conformance files, so
+/// its length is read from the protected sample itself: it is the clear run
+/// under `cbcs`, and the clear run less an alignment remainder of at most 15
+/// bytes under `cenc`, `cens` and `cbc1`.
+#[test]
+fn the_conformance_files_clear_run_is_the_slice_segment_header() {
+    let Some(root) = test_fixtures::conformance("transmux cenc_tool_fixtures slice header") else {
+        return;
+    };
+    let mut compared = 0usize;
+    for (file, scheme) in CONFORMANCE_HEVC {
+        let path = root
+            .join("data/file_features/under_consideration/cenc")
+            .join(file);
+        let bytes = std::fs::read(&path).expect("conformance file");
+        let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+        let lengths = hevc_slice_header_lengths(&media);
+        let shapes = nal_shapes(&media, true);
+        for (s, (mine, tool)) in lengths.iter().zip(&shapes).enumerate() {
+            for (n, (len, shape)) in mine.iter().zip(tool).enumerate() {
+                let Some(len) = len else { continue };
+                let who = format!("{file} ({scheme:?}) sample {s} NAL {n}");
+                if scheme == CencScheme::Cbcs {
+                    assert_eq!(*len, shape.clear_prefix, "{who}");
+                } else {
+                    let remainder = shape.clear_prefix.checked_sub(*len);
+                    assert!(
+                        remainder.is_some_and(|r| r < BLOCK_REMAINDER_MAX + 1),
+                        "{who}: clear {} slice header {len}",
+                        shape.clear_prefix
+                    );
+                }
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared > 0);
+}
+
 /// The comparison again, against the tools run now over the clear clip: the
 /// committed files are what the tools write today.
 #[test]
@@ -915,4 +967,573 @@ fn a_16_byte_cenc_iv_carries_into_its_upper_half_as_gpac_writes_it() {
 
 fn hex_of(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+const SLICE_HEADER_DIR: &str = "mp4/avc-slice-headers";
+const SLICE_HEADER_CLIPS: [&str; 7] = [
+    "cavlc-p",
+    "cabac-b-weightp",
+    "cabac-slices",
+    "cabac-mbaff",
+    "cabac-gray",
+    "cabac-444",
+    "cavlc-b-weightp",
+];
+
+fn demux_slice_clip(name: &str) -> Collected {
+    let bytes = test_fixtures::read(&format!("{SLICE_HEADER_DIR}/{name}.mp4"));
+    media_from_mp4(bytes.as_slice(), CollectMode::Seekable)
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn avc_param_sets(media: &Collected) -> broadcast_bitstream::slice_header::AvcParamSets {
+    let mut sets = broadcast_bitstream::slice_header::AvcParamSets::new();
+    let transmux::CodecConfig::Avc { config, .. } = &media.tracks[0].spec.config else {
+        panic!("not an AVC track");
+    };
+    for nal in config
+        .config
+        .sps
+        .iter()
+        .map(|n| n.get())
+        .chain(config.config.pps.iter().map(|n| n.get()))
+    {
+        sets.observe_nal(nal);
+    }
+    sets
+}
+
+const AVC_NAL_HEADER_LEN: usize = 1;
+const BLOCK_REMAINDER_MAX: usize = 15;
+const SLICE_HEADER_WINDOW: usize = 1 << 16;
+
+fn avc_slice_header_lengths(media: &Collected) -> Vec<Vec<Option<usize>>> {
+    let sets = avc_param_sets(media);
+    media.tracks[0]
+        .samples
+        .iter()
+        .map(|sample| {
+            broadcast_bitstream::annexb::iter_length_prefixed_nals(&sample.data)
+                .expect("length-prefixed")
+                .into_iter()
+                .map(|nal| {
+                    let ty = nal[0] & 0x1f;
+                    (1..=5).contains(&ty).then(|| {
+                        sets.slice_header_len(nal, SLICE_HEADER_WINDOW)
+                            .expect("slice header")
+                            .nal_bytes()
+                    })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn assert_header_lengths_are_the_clear_runs(
+    label: &str,
+    clip: &str,
+    theirs: &[Vec<NalShape>],
+) -> usize {
+    let lengths = avc_slice_header_lengths(&demux_slice_clip(clip));
+    assert_eq!(lengths.len(), theirs.len(), "{label}: sample count");
+    let mut compared = 0usize;
+    for (s, (mine, tool)) in lengths.iter().zip(theirs).enumerate() {
+        for (n, (len, shape)) in mine.iter().zip(tool).enumerate() {
+            if let Some(len) = len {
+                assert_eq!(*len, shape.clear_prefix, "{label}: sample {s} NAL {n}");
+                compared += 1;
+            }
+        }
+    }
+    compared
+}
+
+/// The slice-header length of every VCL NAL unit of the committed AVC clips
+/// (CAVLC and CABAC; P, B and I slices; weighted prediction; reference list
+/// modification; adaptive reference picture marking; MBAFF; several slices per
+/// picture; monochrome and 4:4:4) is the clear run, after the NAL length
+/// field, that Bento4 and GPAC both write under `cbcs`.
+#[test]
+fn avc_slice_header_length_is_the_clear_run_both_tools_write_under_cbcs() {
+    let mut compared = 0usize;
+    for clip in SLICE_HEADER_CLIPS {
+        for prefix in ["b4", "gp"] {
+            let theirs = nal_shapes(&demux_slice_clip(&format!("{prefix}-cbcs-{clip}")), false);
+            compared += assert_header_lengths_are_the_clear_runs(
+                &format!("{prefix} {clip}"),
+                clip,
+                &theirs,
+            );
+        }
+    }
+    assert!(compared > 400, "{compared} slice headers compared");
+}
+fn subsample_lists(media: &Collected) -> Vec<Vec<(u16, u32)>> {
+    media.tracks[0]
+        .samples
+        .iter()
+        .map(|sample| {
+            sample.protection.as_deref().map_or(Vec::new(), |p| {
+                p.subsamples
+                    .iter()
+                    .map(|s| (s.bytes_of_clear_data, s.bytes_of_protected_data))
+                    .collect()
+            })
+        })
+        .collect()
+}
+
+fn encrypted_with_ours(clear: &Collected, scheme: CencScheme) -> Collected {
+    let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+    crate::cenc_support::run(&mut stage, clear).expect("encrypt")
+}
+
+/// The map this encryptor writes is, entry for entry, the one Bento4 and GPAC
+/// write under `cbcs`, and the one GPAC writes under `cenc` and `cens`
+/// (Bento4 clears a larger run there; recorded in the evidence note).
+#[test]
+fn our_avc_subsample_map_is_the_tools_map_byte_for_byte() {
+    let mut compared = 0usize;
+    let mut clips: Vec<(String, Collected, String)> = vec![(
+        "cenc-interop".to_owned(),
+        demux("src-avc.mp4"),
+        format!("{DIR}/"),
+    )];
+    for clip in SLICE_HEADER_CLIPS {
+        clips.push((
+            clip.to_owned(),
+            demux_slice_clip(clip),
+            format!("{SLICE_HEADER_DIR}/"),
+        ));
+    }
+    for (name, clear, _) in &clips {
+        let load = |tool: &str, scheme: &str| {
+            if name == "cenc-interop" {
+                demux(&format!("{tool}-{scheme}-avc.mp4"))
+            } else {
+                demux_slice_clip(&format!("{tool}-{scheme}-{name}"))
+            }
+        };
+        for (scheme, tools) in [
+            (CencScheme::Cbcs, &["b4", "gp"][..]),
+            (CencScheme::Cenc, &["gp"][..]),
+            (CencScheme::Cens, &["gp"][..]),
+        ] {
+            if name != "cenc-interop" && scheme != CencScheme::Cbcs {
+                continue;
+            }
+            let ours = subsample_lists(&encrypted_with_ours(clear, scheme));
+            for tool in tools {
+                let theirs = subsample_lists(&load(tool, scheme.name()));
+                assert_eq!(ours.len(), theirs.len(), "{tool} {scheme} {name}: samples");
+                for (index, (mine, tool_map)) in ours.iter().zip(&theirs).enumerate() {
+                    assert_eq!(mine, tool_map, "{tool} {scheme} {name}: sample {index}");
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert!(compared > 100, "{compared} sample maps compared");
+}
+
+fn without_pps(media: &Collected) -> Collected {
+    let mut stripped = media.clone();
+    let transmux::CodecConfig::Avc { config, .. } = &mut stripped.tracks[0].spec.config else {
+        panic!("not an AVC track");
+    };
+    config.config.pps.clear();
+    stripped
+}
+
+/// A slice whose parameter sets the stage never saw keeps the map of the NAL
+/// header only, is reported once through `take_damage`, and the sample is
+/// still encrypted and decrypts to the clear clip.
+#[test]
+fn a_slice_whose_header_cannot_be_located_is_reported_and_still_encrypted() {
+    let clear = demux("src-avc.mp4");
+    for scheme in [CencScheme::Cenc, CencScheme::Cens, CencScheme::Cbcs] {
+        let mut located = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+        crate::cenc_support::run(&mut located, &clear).expect("encrypt");
+        assert!(located.take_damage().is_none(), "{scheme}");
+        assert_eq!(located.unlocated_slice_headers(), 0, "{scheme}");
+
+        let stripped = without_pps(&clear);
+        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+        let protected = crate::cenc_support::run(&mut stage, &stripped).expect("encrypt");
+        let damage = stage.take_damage().expect("a report");
+        assert_eq!(
+            damage.kind(),
+            broadcast_core::damage::DamageKind::MetadataUninterpreted
+        );
+        assert!(stage.take_damage().is_none(), "{scheme}: reports coalesce");
+        let vcl = nal_shapes(&clear, false)
+            .iter()
+            .flatten()
+            .filter(|n| n.vcl)
+            .count() as u64;
+        assert_eq!(stage.unlocated_slice_headers(), vcl, "{scheme}");
+        assert_eq!(damage.location().ordinal(), Some(vcl), "{scheme}");
+        for sample in nal_shapes(&protected, false) {
+            for nal in sample.iter().filter(|n| n.vcl) {
+                assert!(nal.clear_prefix < AVC_NAL_HEADER_LEN + BLOCK_REMAINDER_MAX + 1);
+            }
+        }
+        let plain = decrypt(&protected, KeyMap::new().with_key(KID, KEY)).expect("decrypt");
+        assert_eq!(samples(&plain), samples(&clear), "{scheme}");
+    }
+}
+
+const SLICE_HEADER_NOTE: &str = "de-facto/isobmff/cenc.md";
+const SLICE_HEADER_NOTE_TAG: &str = "AVC slice header lengths";
+
+fn slice_header_histogram(media: &Collected) -> String {
+    let mut counts = std::collections::BTreeMap::new();
+    for len in avc_slice_header_lengths(media)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        *counts.entry(len).or_insert(0usize) += 1;
+    }
+    counts
+        .iter()
+        .map(|(len, count)| format!("{len}x{count}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The slice-header length of every VCL NAL unit of each committed AVC clip
+/// equals the value recorded in the private evidence note, which both tools'
+/// `cbcs` maps were measured against (no tool is run here).
+#[test]
+fn avc_slice_header_lengths_equal_the_values_recorded_in_the_evidence_note() {
+    let Some(note) = test_fixtures::spec_string(SLICE_HEADER_NOTE, WHO) else {
+        return;
+    };
+    let mut clips = vec![("cenc-interop-src".to_owned(), demux("src-avc.mp4"))];
+    for clip in SLICE_HEADER_CLIPS {
+        clips.push((clip.to_owned(), demux_slice_clip(clip)));
+    }
+    for (name, media) in clips {
+        let want = note
+            .lines()
+            .find_map(|l| {
+                l.strip_prefix(SLICE_HEADER_NOTE_TAG)
+                    .and_then(|rest| rest.trim_start().strip_prefix(name.as_str()))
+                    .and_then(|rest| rest.strip_prefix(':'))
+            })
+            .unwrap_or_else(|| panic!("{name}: no `{SLICE_HEADER_NOTE_TAG}` line in the note"));
+        assert_eq!(slice_header_histogram(&media), want.trim(), "{name}");
+    }
+}
+
+/// The same comparison as `avc_slice_header_length_is_the_clear_run_both_tools_write_under_cbcs`
+/// with the tools run now over the committed clear clips.
+#[test]
+fn avc_slice_header_length_is_the_clear_run_of_the_tools_run_now() {
+    let b4 = require_tool_lenient("mp4encrypt", "--version", "REQUIRE_MP4ENCRYPT");
+    let gp = require_tool("gpac", "-h", "REQUIRE_GPAC");
+    if !(b4 || gp) {
+        return;
+    }
+    let dir = test_fixtures::process::scratch_dir("avc_slice_header_live");
+    let drm = dir.join("drm.xml");
+    std::fs::write(&drm, gpac_drm(CencScheme::Cbcs, true)).expect("drm");
+    let mut compared = 0usize;
+    for clip in SLICE_HEADER_CLIPS {
+        let source = test_fixtures::root()
+            .join(SLICE_HEADER_DIR)
+            .join(format!("{clip}.mp4"));
+        if b4 {
+            let fragmented = dir.join(format!("frag-{clip}.mp4"));
+            run_tool(
+                Command::new(tool("mp4fragment"))
+                    .args(["--fragment-duration", "500"])
+                    .arg(&source)
+                    .arg(&fragmented),
+                "mp4fragment",
+            );
+            let output = dir.join(format!("b4-{clip}.mp4"));
+            run_tool(
+                Command::new(tool("mp4encrypt"))
+                    .args(["--method", "MPEG-CBCS", "--key"])
+                    .arg(format!("1:{}:0123456789abcdef", hex(&KEY)))
+                    .arg("--property")
+                    .arg(format!("1:KID:{}", hex(&KID)))
+                    .arg(&fragmented)
+                    .arg(&output),
+                "mp4encrypt",
+            );
+            let bytes = std::fs::read(&output).expect("read");
+            let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+            compared += assert_header_lengths_are_the_clear_runs(
+                &format!("live b4 {clip}"),
+                clip,
+                &nal_shapes(&media, false),
+            );
+        }
+        if gp {
+            let output = dir.join(format!("gp-{clip}.mp4"));
+            run_tool(
+                Command::new(tool("gpac"))
+                    .arg("-i")
+                    .arg(&source)
+                    .arg(format!("cecrypt:cfile={}", drm.display()))
+                    .arg("-o")
+                    .arg(format!("{}:frag:cdur=0.5", output.display())),
+                "gpac cecrypt",
+            );
+            let bytes = std::fs::read(&output).expect("read");
+            let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+            compared += assert_header_lengths_are_the_clear_runs(
+                &format!("live gp {clip}"),
+                clip,
+                &nal_shapes(&media, false),
+            );
+        }
+    }
+    assert!(compared > 0);
+}
+
+const HEVC_VCL_LIMIT: u8 = 32;
+
+fn hevc_slice_header_lengths(media: &Collected) -> Vec<Vec<Option<usize>>> {
+    let mut sets = broadcast_bitstream::hevc_slice_header::HevcParamSets::new();
+    let transmux::CodecConfig::Hevc { config, .. } = &media.tracks[0].spec.config else {
+        panic!("not an HEVC track");
+    };
+    for nal in config.config.arrays.iter().flat_map(|a| a.nalus.iter()) {
+        sets.observe_nal(nal.get());
+    }
+    media.tracks[0]
+        .samples
+        .iter()
+        .map(|sample| {
+            broadcast_bitstream::annexb::iter_length_prefixed_nals(&sample.data)
+                .expect("length-prefixed")
+                .into_iter()
+                .map(|nal| {
+                    let ty = (nal[0] >> 1) & 0x3f;
+                    (ty < HEVC_VCL_LIMIT).then(|| {
+                        sets.slice_header_len(nal, SLICE_HEADER_WINDOW)
+                            .expect("slice header")
+                            .nal_bytes()
+                    })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+const HEVC_SLICE_HEADER_DIR: &str = "mp4/hevc-slice-headers";
+const HEVC_SLICE_HEADER_CLIPS: [&str; 6] = [
+    "bframes-weighted",
+    "slices",
+    "no-wpp",
+    "gray",
+    "yuv444",
+    "main10-scaling",
+];
+
+fn demux_hevc_slice_clip(name: &str) -> Collected {
+    let bytes = test_fixtures::read(&format!("{HEVC_SLICE_HEADER_DIR}/{name}.mp4"));
+    media_from_mp4(bytes.as_slice(), CollectMode::Seekable)
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn assert_hevc_header_lengths_are_the_clear_runs(
+    label: &str,
+    clear: &Collected,
+    theirs: &[Vec<NalShape>],
+) -> usize {
+    let lengths = hevc_slice_header_lengths(clear);
+    assert_eq!(lengths.len(), theirs.len(), "{label}: sample count");
+    let mut compared = 0usize;
+    for (s, (mine, tool)) in lengths.iter().zip(theirs).enumerate() {
+        for (n, (len, shape)) in mine.iter().zip(tool).enumerate() {
+            if let Some(len) = len {
+                assert_eq!(*len, shape.clear_prefix, "{label}: sample {s} NAL {n}");
+                compared += 1;
+            }
+        }
+    }
+    compared
+}
+
+/// The slice-segment-header length of every VCL NAL unit of the HEVC clips
+/// (I, P and B slices; weighted prediction; wavefront entry points; three
+/// slices per picture; monochrome, 4:4:4 and 10-bit) is the clear run Bento4
+/// and GPAC both write under `cbcs`.
+#[test]
+fn hevc_slice_header_length_is_the_clear_run_both_tools_write_under_cbcs() {
+    let mut compared = 0usize;
+    let mut clips = vec![(
+        "cenc-interop".to_owned(),
+        demux("src-hevc.mp4"),
+        None::<&str>,
+    )];
+    for clip in HEVC_SLICE_HEADER_CLIPS {
+        clips.push((clip.to_owned(), demux_hevc_slice_clip(clip), Some(clip)));
+    }
+    for (name, clear, clip) in &clips {
+        for prefix in ["b4", "gp"] {
+            let theirs = match clip {
+                None => demux(&format!("{prefix}-cbcs-hevc.mp4")),
+                Some(clip) => demux_hevc_slice_clip(&format!("{prefix}-cbcs-{clip}")),
+            };
+            compared += assert_hevc_header_lengths_are_the_clear_runs(
+                &format!("{prefix} {name}"),
+                clear,
+                &nal_shapes(&theirs, true),
+            );
+        }
+    }
+    assert!(compared > 300, "{compared} slice headers compared");
+}
+
+/// The HEVC map this encryptor writes is the tools' map entry for entry under
+/// `cbcs` (Bento4 and GPAC) and under `cenc` and `cens` (GPAC).
+#[test]
+fn our_hevc_subsample_map_is_the_tools_map_byte_for_byte() {
+    let mut compared = 0usize;
+    let mut clips = vec![("cenc-interop".to_owned(), demux("src-hevc.mp4"))];
+    for clip in HEVC_SLICE_HEADER_CLIPS {
+        clips.push((clip.to_owned(), demux_hevc_slice_clip(clip)));
+    }
+    for (name, clear) in &clips {
+        let load = |tool: &str, scheme: &str| {
+            if name == "cenc-interop" {
+                demux(&format!("{tool}-{scheme}-hevc.mp4"))
+            } else {
+                demux_hevc_slice_clip(&format!("{tool}-{scheme}-{name}"))
+            }
+        };
+        for (scheme, tools) in [
+            (CencScheme::Cbcs, &["b4", "gp"][..]),
+            (CencScheme::Cenc, &["gp"][..]),
+            (CencScheme::Cens, &["gp"][..]),
+        ] {
+            if name != "cenc-interop" && scheme != CencScheme::Cbcs {
+                continue;
+            }
+            let ours = subsample_lists(&encrypted_with_ours(clear, scheme));
+            for tool in tools {
+                let theirs = subsample_lists(&load(tool, scheme.name()));
+                assert_eq!(ours.len(), theirs.len(), "{tool} {scheme} {name}: samples");
+                for (index, (mine, tool_map)) in ours.iter().zip(&theirs).enumerate() {
+                    assert_eq!(mine, tool_map, "{tool} {scheme} {name}: sample {index}");
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert!(compared > 100, "{compared} sample maps compared");
+}
+
+const HEVC_NOTE_TAG: &str = "HEVC slice header lengths";
+
+fn hevc_histogram(media: &Collected) -> String {
+    let mut counts = std::collections::BTreeMap::new();
+    for len in hevc_slice_header_lengths(media)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        *counts.entry(len).or_insert(0usize) += 1;
+    }
+    counts
+        .iter()
+        .map(|(len, count)| format!("{len}x{count}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn hevc_slice_header_lengths_equal_the_values_recorded_in_the_evidence_note() {
+    let Some(note) = test_fixtures::spec_string(SLICE_HEADER_NOTE, WHO) else {
+        return;
+    };
+    let mut clips = vec![("cenc-interop-src".to_owned(), demux("src-hevc.mp4"))];
+    for clip in HEVC_SLICE_HEADER_CLIPS {
+        clips.push((clip.to_owned(), demux_hevc_slice_clip(clip)));
+    }
+    for (name, media) in clips {
+        let want = note
+            .lines()
+            .find_map(|l| {
+                l.strip_prefix(HEVC_NOTE_TAG)
+                    .and_then(|rest| rest.trim_start().strip_prefix(name.as_str()))
+                    .and_then(|rest| rest.strip_prefix(':'))
+            })
+            .unwrap_or_else(|| panic!("{name}: no `{HEVC_NOTE_TAG}` line in the note"));
+        assert_eq!(hevc_histogram(&media), want.trim(), "{name}");
+    }
+}
+
+/// The same comparison as `hevc_slice_header_length_is_the_clear_run_both_tools_write_under_cbcs`
+/// with the tools run now over the committed clear clips.
+#[test]
+fn hevc_slice_header_length_is_the_clear_run_of_the_tools_run_now() {
+    let b4 = require_tool_lenient("mp4encrypt", "--version", "REQUIRE_MP4ENCRYPT");
+    let gp = require_tool("gpac", "-h", "REQUIRE_GPAC");
+    if !(b4 || gp) {
+        return;
+    }
+    let dir = test_fixtures::process::scratch_dir("hevc_slice_header_live");
+    let drm = dir.join("drm.xml");
+    std::fs::write(&drm, gpac_drm(CencScheme::Cbcs, true)).expect("drm");
+    let mut compared = 0usize;
+    for clip in HEVC_SLICE_HEADER_CLIPS {
+        let source = test_fixtures::root()
+            .join(HEVC_SLICE_HEADER_DIR)
+            .join(format!("{clip}.mp4"));
+        if b4 {
+            let fragmented = dir.join(format!("frag-{clip}.mp4"));
+            run_tool(
+                Command::new(tool("mp4fragment"))
+                    .args(["--fragment-duration", "500"])
+                    .arg(&source)
+                    .arg(&fragmented),
+                "mp4fragment",
+            );
+            let output = dir.join(format!("b4-{clip}.mp4"));
+            run_tool(
+                Command::new(tool("mp4encrypt"))
+                    .args(["--method", "MPEG-CBCS", "--key"])
+                    .arg(format!("1:{}:0123456789abcdef", hex(&KEY)))
+                    .arg("--property")
+                    .arg(format!("1:KID:{}", hex(&KID)))
+                    .arg(&fragmented)
+                    .arg(&output),
+                "mp4encrypt",
+            );
+            let bytes = std::fs::read(&output).expect("read");
+            let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+            compared += assert_hevc_header_lengths_are_the_clear_runs(
+                &format!("live b4 {clip}"),
+                &demux_hevc_slice_clip(clip),
+                &nal_shapes(&media, true),
+            );
+        }
+        if gp {
+            let output = dir.join(format!("gp-{clip}.mp4"));
+            run_tool(
+                Command::new(tool("gpac"))
+                    .arg("-i")
+                    .arg(&source)
+                    .arg(format!("cecrypt:cfile={}", drm.display()))
+                    .arg("-o")
+                    .arg(format!("{}:frag:cdur=0.5", output.display())),
+                "gpac cecrypt",
+            );
+            let bytes = std::fs::read(&output).expect("read");
+            let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+            compared += assert_hevc_header_lengths_are_the_clear_runs(
+                &format!("live gp {clip}"),
+                &demux_hevc_slice_clip(clip),
+                &nal_shapes(&media, true),
+            );
+        }
+    }
+    assert!(compared > 0);
 }

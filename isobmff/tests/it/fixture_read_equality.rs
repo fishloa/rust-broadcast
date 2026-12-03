@@ -264,15 +264,19 @@ fn totals() -> Totals {
 /// Bento4; 40 files) add 40 files, 25 tracks and 774 samples.
 /// The 58 files under `mp4/cenc-interop/` (five clear clips and 53 clips protected
 /// by Bento4, GPAC and FFmpeg; one track each) add 58 files, 58 tracks and 1743 samples.
+/// The 39 slice-header clips under `mp4/avc-slice-headers/` (seven clear AVC clips
+/// and 14 `cbcs` files) and `mp4/hevc-slice-headers/` (six clear HEVC clips and 12
+/// `cbcs` files; one track each, 24 samples each) add 39 files, 39 tracks and 936
+/// samples.
 const EXPECTED: Totals = Totals {
-    files: 485,
-    movie_reads: 485,
+    files: 524,
+    movie_reads: 524,
     item_reads: 26,
-    tracks: 409,
-    samples: 274_791,
+    tracks: 448,
+    samples: 275_727,
     items: 56,
     properties: 217,
-    digest: 12_045_606_411_131_574_459,
+    digest: 17_247_390_238_965_880_117,
 };
 
 #[test]

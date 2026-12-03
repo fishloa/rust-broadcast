@@ -1107,8 +1107,9 @@ fn vvc_media() -> Media {
 const HEVC_FIRST_NON_VCL: u8 = 32;
 
 /// Assert the subsample map of every sample: each VCL NAL unit clears exactly
-/// the 4-byte length prefix plus `header_len` header bytes (2 for HEVC/VVC —
-/// ITU-T H.265 §7.3.1.2 / H.266 §7.3.1.2) and protects the rest. With
+/// the 4-byte length prefix plus `header_len(nal)` bytes (2 for VVC — ITU-T
+/// H.266 §7.3.1.2; for HEVC the NAL header and the slice segment header,
+/// ITU-T H.265 §7.3.1.2 and §7.3.6.1) and protects the rest. With
 /// `non_vcl_clear` (HEVC), a non-VCL NAL unit is wholly clear and joins the
 /// clear run of the next protected range, or a clear-only entry at the end
 /// (evidence: `private/specs-verified/de-facto/isobmff/cenc.md` section 3).
@@ -1116,7 +1117,7 @@ const HEVC_FIRST_NON_VCL: u8 = 32;
 fn assert_nal_subsample_map(
     original: &Media,
     encrypted: &Media,
-    header_len: usize,
+    header_len: &dyn Fn(&[u8]) -> usize,
     non_vcl_clear: bool,
 ) {
     let mut nals = 0usize;
@@ -1155,10 +1156,11 @@ fn assert_nal_subsample_map(
                     continue;
                 }
                 let sub = subs.next().expect("a subsample per protected NAL unit");
+                let header_len = header_len(&orig.data[off + 4..off + 4 + nal_len]);
                 assert_eq!(
                     sub.bytes_of_clear_data as usize,
                     pending + 4 + header_len,
-                    "clear run is the length prefix plus the {header_len}-byte NAL header"
+                    "clear run is the length prefix plus the {header_len}-byte header"
                 );
                 assert_eq!(
                     sub.bytes_of_protected_data as usize,
@@ -1201,12 +1203,24 @@ fn assert_nal_subsample_map(
 }
 
 #[test]
-fn nal_aware_subsampling_clears_the_two_byte_hevc_header() {
+fn nal_aware_subsampling_clears_the_hevc_header_and_slice_segment_header() {
     let original = hevc_media();
     let mut media = hevc_media();
     let cfg = EncryptConfig::new(CencScheme::Cbcs, KID_A, SubsamplePolicy::Video);
     encrypt_into(KEY_A, &mut media, &cfg).expect("encrypt HEVC");
-    assert_nal_subsample_map(&original, &media, 2, true);
+    let mut sets = broadcast_bitstream::hevc_slice_header::HevcParamSets::new();
+    let CodecConfig::Hevc { config, .. } = &original.tracks[0].spec.config else {
+        panic!("not an HEVC track");
+    };
+    for nal in config.config.arrays.iter().flat_map(|a| a.nalus.iter()) {
+        sets.observe_nal(nal.get());
+    }
+    let slice_header = |nal: &[u8]| {
+        sets.slice_header_len(nal, nal.len())
+            .expect("slice segment header")
+            .nal_bytes()
+    };
+    assert_nal_subsample_map(&original, &media, &slice_header, true);
 }
 
 #[test]
@@ -1215,5 +1229,5 @@ fn nal_aware_subsampling_clears_the_two_byte_vvc_header() {
     let mut media = vvc_media();
     let cfg = EncryptConfig::new(CencScheme::Cbcs, KID_A, SubsamplePolicy::Video);
     encrypt_into(KEY_A, &mut media, &cfg).expect("encrypt VVC");
-    assert_nal_subsample_map(&original, &media, 2, false);
+    assert_nal_subsample_map(&original, &media, &|_| 2, false);
 }

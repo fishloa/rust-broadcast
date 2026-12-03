@@ -75,7 +75,7 @@ impl ParseFinding {
             Error::OutputBufferTooSmall(_) => None,
             #[cfg(feature = "isobmff")]
             Error::Isobmff(_) => None,
-            Error::InvalidInput(_) => None,
+            Error::InvalidInput(_) | Error::Unsupported(_) => None,
         };
         Self::ParameterSet { what, cause }
     }
