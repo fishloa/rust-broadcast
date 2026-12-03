@@ -460,7 +460,7 @@ fn a_changed_map_byte_range_on_the_same_uri_requests_the_new_init() {
                 id: ResourceId::Init,
                 byte_range: Some(br),
                 ..
-            } if br.offset == 0 && br.len.get() == 100
+            } if br.offset() == 0 && br.len() == 100
         )),
         "{first:?}"
     );
@@ -476,7 +476,7 @@ fn a_changed_map_byte_range_on_the_same_uri_requests_the_new_init() {
                 id: ResourceId::Init,
                 byte_range: Some(br),
                 ..
-            } if br.offset == 100 && br.len.get() == 100
+            } if br.offset() == 100 && br.len() == 100
         )),
         "{second:?}"
     );

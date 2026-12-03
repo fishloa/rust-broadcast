@@ -107,8 +107,8 @@ use super::resource::{
 use broadcast_core::stage;
 use broadcast_core::stage::Stage;
 use broadcast_hls::{
-    ByteRange, ClosedCaptionsRef, DecimalSeconds, FrameRate, LowLatencyConfig, MapTag,
-    MasterPlaylist, MediaPlaylist, MediaRendition, MediaSegment, MediaType, OpenSegment, PartSpec,
+    ClosedCaptionsRef, DecimalSeconds, FrameRate, LowLatencyConfig, MapTag, MasterPlaylist,
+    MediaPlaylist, MediaRendition, MediaSegment, MediaType, OpenSegment, PartSpec, SubRange,
     Variant, VideoRange,
 };
 use bytes::Bytes;
@@ -4013,7 +4013,7 @@ impl HlsOrigin {
                 ),
                 duration: DecimalSeconds::from_duration(s.duration),
                 discontinuous: s.discontinuous,
-                byte_range: Some(ByteRange {
+                byte_range: Some(SubRange {
                     length: *len,
                     offset: Some(0),
                 }),

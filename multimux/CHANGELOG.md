@@ -4,10 +4,10 @@
 
 ### Changed
 
+- An HTTP pull whose action names an empty byte range fails the request with a typed error instead of sending a `Range` header (#4672).
 - Push sessions and TS-HLS segments fill at most 600 s of PCR gap with PCR-only packets; a larger gap is marked discontinuous and reported as segmenter damage, where it used to ask for output in proportion to the jump (#4668).
 
 ### Changed
-
 - README and test comments describe CMAF output as accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg, with constraints from DASH-IF IOP v4.3 and CTA-5001-E, and cite no ISO/IEC 23000-19 clause (#4649).
 ### Added
 - A WHIP publisher or WHEP viewer whose DTLS certificate key is on a curve the DTLS library cannot verify (a GnuTLS-built ffmpeg offers P-224) is logged with the curve's name, its session ends, and `multimux_webrtc_dtls_refused_total{protocol,reason="unsupported_certificate_curve",curve}` counts it (#4610).

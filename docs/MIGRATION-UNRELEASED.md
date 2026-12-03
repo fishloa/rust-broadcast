@@ -370,6 +370,27 @@ transport frames sample by sample through its `media_muxer`, and a transport
 with none is `MuxError::NoMuxer`); the default public API carries no test seam
 (`test-seams` feature).
 
+## 8. One byte-range type
+
+A resolved range of a resource is `broadcast_core::range::ByteRange` (offset
+and length, private fields, `offset()`, `len()`, `end()`, `last()`,
+`from_inclusive`). `broadcast_net::range::ByteSpan` is deleted. The two
+manifest syntax types keep their fields and wire forms and lose the shared
+name.
+| Was | Now |
+|---|---|
+| `broadcast_net::range::ByteSpan` | `broadcast_core::range::ByteRange` |
+| `ByteSpan::new(offset, NonZeroU64)` | `ByteRange::new(offset, len)` (may be empty) |
+| `span.offset`, `span.len.get()` | `range.offset()`, `range.len()` |
+| `span.range_header()` | `broadcast_net::range::range_header(range)?` (an empty range is `InclusiveRangeError`) |
+| `ByteSpan::from_inclusive` | `ByteRange::from_inclusive` |
+| `broadcast_hls::ByteRange` | `broadcast_hls::SubRange` |
+| `broadcast_dash::ByteRange` | `broadcast_dash::ByteRangeSpec` |
+| `broadcast_net::span_conv` (`From`/`TryFrom`) | `broadcast_net::range_conv` functions |
+Where the type used to guarantee a non-empty range, the empty case is a typed
+error at the point that needs one: `range_header`, `dvr_runtime::read::checked_range`
+(`ReadError::EmptyRange`), and `broadcast-client`'s response check. The
+serialised form `{ "offset", "len" }` is unchanged.
 `transmux`: `TsMuxStage::new(psi_interval, held_limit_bytes, max_pcr_fill)` and
 `StreamingTsHlsSegmenter::new`/`with_start_sequence(.., pending_limits,
 max_pcr_fill)` take the largest PCR gap filled with PCR-only packets (a

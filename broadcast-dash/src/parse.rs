@@ -164,7 +164,7 @@ fn opt_time(e: &Elem<Ns>, name: &'static str) -> Result<Option<jiff::Timestamp>,
         .transpose()
 }
 
-pub(crate) fn parse_range(name: &'static str, v: &str) -> Result<ByteRange, MpdError> {
+pub(crate) fn parse_range(name: &'static str, v: &str) -> Result<ByteRangeSpec, MpdError> {
     let v = v.trim();
     let (first, last) = v.split_once('-').ok_or_else(|| invalid(name, v))?;
     let first = first.parse::<u64>().map_err(|_| invalid(name, v))?;
@@ -178,10 +178,10 @@ pub(crate) fn parse_range(name: &'static str, v: &str) -> Result<ByteRange, MpdE
     {
         return Err(invalid(name, v));
     }
-    Ok(ByteRange { first, last })
+    Ok(ByteRangeSpec { first, last })
 }
 
-fn opt_range(e: &Elem<Ns>, name: &'static str) -> Result<Option<ByteRange>, MpdError> {
+fn opt_range(e: &Elem<Ns>, name: &'static str) -> Result<Option<ByteRangeSpec>, MpdError> {
     e.attr(name).map(|v| parse_range(name, v)).transpose()
 }
 

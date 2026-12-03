@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The HLS playlist writer names `broadcast_hls::SubRange` (was `ByteRange`) (#4672).
 - `SubsamplePolicy::Video` on an AV1 track is refused with `Error::InvalidInput`: the AV1 ISOBMFF binding 1.3.0 requires OBU headers, frame headers and tile-size fields to stay clear, which this crate does not build, so it no longer writes a whole-sample map under that name (`WholeSample` still protects it in full).
 - A multi-key protected stream (`SampleProtection::keyed_entry`) passes through a CMAF/fMP4 repackage without keys: the group descriptions, the version 1 `senc` and the matching auxiliary-information sizes are written, and the keyed IVs, subsample maps and sample bytes read back equal on MPEG's multi-key conformance files; decrypting after the repackage equals decrypting before (#4559).
 

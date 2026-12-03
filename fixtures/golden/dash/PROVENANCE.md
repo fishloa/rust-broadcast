@@ -252,3 +252,7 @@ one of: a new field at its default, `d` wrapped in `Some`, or an MPD whose `S` e
 added. Every changed row is one of: a new list at its empty default, an option turned into a
 one-element list, or a `ServiceDescription` child the old model dropped and the corpus fixtures
 carry. Nothing outside a `ServiceDescription` moved.
+
+`mpd-parse.golden` was edited when the DASH range type was renamed from `ByteRange` to
+`ByteRangeSpec` (#4672). The file records the model's `Debug` output, which prints the type name:
+the 36 changed rows are that name and nothing else. It was substituted, not re-recorded.

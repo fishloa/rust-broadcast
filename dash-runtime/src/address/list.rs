@@ -3,7 +3,7 @@
 use super::AddressError;
 use super::timeline::TimelineIndex;
 use broadcast_dash::inherit::ListInfo;
-use broadcast_dash::{ByteRange, SegmentUrl};
+use broadcast_dash::{ByteRangeSpec, SegmentUrl};
 
 /// One listed segment with its timing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +18,7 @@ pub struct ListSegment {
     /// `@media` reference (empty: the BaseURL itself).
     pub reference: String,
     /// `@mediaRange`.
-    pub range: Option<ByteRange>,
+    pub range: Option<ByteRangeSpec>,
     /// The entry's own `SegmentURL`.
     pub entry: SegmentUrl,
 }

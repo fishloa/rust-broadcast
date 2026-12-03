@@ -471,13 +471,13 @@ fn recover_spans_walks_a_recorded_period() {
         .expect("recover");
     assert_eq!(recovered.len(), 3);
     assert!(
-        matches!(recovered[0], RecoveredBox::Init(span) if span.offset == 0 && span.len.get() == init.len() as u64)
+        matches!(recovered[0], RecoveredBox::Init(span) if span.offset() == 0 && span.len() == init.len() as u64)
     );
     assert!(
-        matches!(recovered[1], RecoveredBox::Fragment(span) if span.offset == init.len() as u64 && span.len.get() == pair.len() as u64)
+        matches!(recovered[1], RecoveredBox::Fragment(span) if span.offset() == init.len() as u64 && span.len() == pair.len() as u64)
     );
     assert!(
-        matches!(recovered[2], RecoveredBox::Fragment(span) if span.offset == (init.len() + pair.len()) as u64)
+        matches!(recovered[2], RecoveredBox::Fragment(span) if span.offset() == (init.len() + pair.len()) as u64)
     );
 }
 

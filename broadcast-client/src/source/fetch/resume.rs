@@ -185,7 +185,7 @@ pub(crate) fn accept_head(
     resume_from: &mut Option<u64>,
     status: StatusCode,
     headers: &HeaderMap,
-    byte_range: Option<broadcast_net::range::ByteSpan>,
+    byte_range: Option<broadcast_core::range::ByteRange>,
 ) -> HeadOutcome {
     if let Some(received) = resume_from.take() {
         let outcome = basis
@@ -231,7 +231,7 @@ pub(crate) fn accept_head(
 #[derive(Debug)]
 pub(crate) struct Parked {
     pub(crate) url: String,
-    pub(crate) byte_range: Option<broadcast_net::range::ByteSpan>,
+    pub(crate) byte_range: Option<broadcast_core::range::ByteRange>,
     pub(crate) body: BodyAcc,
     pub(crate) basis: Basis,
 }
@@ -292,7 +292,7 @@ impl<K: PartialEq> Stash<K> {
         &mut self,
         key: &K,
         url: &str,
-        byte_range: Option<broadcast_net::range::ByteSpan>,
+        byte_range: Option<broadcast_core::range::ByteRange>,
     ) -> Option<Parked> {
         let at = self.items.iter().position(|(k, _)| k == key)?;
         let parked = self.take_at(at);
@@ -584,10 +584,7 @@ mod tests {
                 .take(
                     &1,
                     "http://a/x",
-                    Some(broadcast_net::range::ByteSpan::new(
-                        0,
-                        core::num::NonZeroU64::new(1).expect("non-zero"),
-                    )),
+                    Some(broadcast_core::range::ByteRange::new(0, 1)),
                 )
                 .is_none()
         );

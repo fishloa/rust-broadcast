@@ -10,15 +10,15 @@
 //! period whose playlist is lost stays unusable (documented, not worked
 //! around).
 
-use std::num::NonZeroU64;
-
 use broadcast_core::Parse;
-use broadcast_net::range::ByteSpan;
+use broadcast_core::range::ByteRange;
 use isobmff::box_types::{BOX_HEADER_MIN_SIZE, BoxHeader, LARGESIZE_SIZE, SIZE_TO_EOF};
 use isobmff::emsg::EMSG_BOX_TYPE as EMSG;
 use isobmff::init_segment::MOOV;
 use isobmff::sample_groups::PRFT;
 use isobmff::segments::{FTYP, MDAT, MOOF, STYP};
+
+use crate::read::span;
 
 /// Whether a top-level box belongs to the segment a following `moof` opens
 /// rather than to the init.
@@ -31,11 +31,11 @@ fn leads_a_fragment(kind: &[u8; isobmff::box_types::BOX_TYPE_SIZE]) -> bool {
 #[non_exhaustive]
 pub enum RecoveredBox {
     /// The period's single init, from byte 0.
-    Init(ByteSpan),
+    Init(ByteRange),
     /// One segment: the `moof` plus the `mdat` that immediately follows (or
     /// the `moof` alone when no `mdat` does) and any `styp`/`emsg`/`prft` run
     /// directly before it.
-    Fragment(ByteSpan),
+    Fragment(ByteRange),
 }
 
 /// Why a recovery scan failed.
@@ -74,11 +74,6 @@ impl RecoverError {
 
 /// Bytes of a box header: 32-bit size, type, 64-bit largesize.
 pub const BOX_HEADER_MAX: usize = BOX_HEADER_MIN_SIZE + LARGESIZE_SIZE;
-
-/// The span at `offset` for `len` bytes, or `None` for an empty one.
-fn span(offset: u64, len: u64) -> Option<ByteSpan> {
-    NonZeroU64::new(len).map(|len| ByteSpan::new(offset, len))
-}
 
 /// One round of [`Fmp4Scan`]: read one box header, or report the spans.
 #[derive(Debug, Clone, PartialEq, Eq)]

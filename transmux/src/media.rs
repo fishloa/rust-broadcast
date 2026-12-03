@@ -39,7 +39,7 @@ use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, rescale_i64};
 
 use broadcast_bitstream::codec_config_ext::VvcRecordCodecInfo;
 #[cfg(feature = "hls")]
-use broadcast_hls::{ByteRange, DecimalSeconds, MapTag, MediaPlaylist, MediaSegment};
+use broadcast_hls::{DecimalSeconds, MapTag, MediaPlaylist, MediaSegment, SubRange};
 use isobmff::ac3::{Ac3SpecificBox, Ec3SpecificBox};
 
 use crate::display_track::{SpsTracker, TrackCodec};
@@ -709,7 +709,7 @@ impl HlsPackager {
         let segments = vec![MediaSegment {
             map: Some(MapTag {
                 uri: uri.clone(),
-                byte_range: Some(ByteRange {
+                byte_range: Some(SubRange {
                     length: init_len,
                     offset: Some(0),
                 }),

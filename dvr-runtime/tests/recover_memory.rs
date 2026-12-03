@@ -78,9 +78,7 @@ fn spans(boxes: &[RecoveredBox]) -> Vec<(u64, u64)> {
     boxes
         .iter()
         .map(|recovered| match recovered {
-            RecoveredBox::Init(span) | RecoveredBox::Fragment(span) => {
-                (span.offset, span.len.get())
-            }
+            RecoveredBox::Init(span) | RecoveredBox::Fragment(span) => (span.offset(), span.len()),
             _ => panic!("unknown recovered box"),
         })
         .collect()

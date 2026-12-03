@@ -4,7 +4,7 @@
 use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use broadcast_dash::error::MpdError;
-use broadcast_dash::model::ByteRange;
+use broadcast_dash::model::ByteRangeSpec;
 
 const HEAD: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:xlink="http://www.w3.org/1999/xlink" type="static" minBufferTime="PT1S" mediaPresentationDuration="PT1S">"#;
 const TAIL: &str = "</MPD>";
@@ -78,7 +78,7 @@ fn segment_base(index_range: &str) -> Mpd {
     ))
 }
 
-fn index_range(mpd: &Mpd) -> Option<ByteRange> {
+fn index_range(mpd: &Mpd) -> Option<ByteRangeSpec> {
     mpd.periods[0].adaptation_sets[0].representations[0]
         .segment
         .base
@@ -91,11 +91,11 @@ fn index_range(mpd: &Mpd) -> Option<ByteRange> {
 #[test]
 fn a_byte_range_is_inclusive_and_may_be_open_ended() {
     let mpd = segment_base("5-5");
-    assert_eq!(index_range(&mpd), Some(ByteRange::new(5, 5)));
+    assert_eq!(index_range(&mpd), Some(ByteRangeSpec::new(5, 5)));
     let mpd = segment_base("5-9");
-    assert_eq!(index_range(&mpd), Some(ByteRange::new(5, 9)));
+    assert_eq!(index_range(&mpd), Some(ByteRangeSpec::new(5, 9)));
     let mpd = segment_base("5-");
-    let mut open = ByteRange::default();
+    let mut open = ByteRangeSpec::default();
     open.first = 5;
     assert_eq!(index_range(&mpd), Some(open));
 }

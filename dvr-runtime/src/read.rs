@@ -11,22 +11,21 @@
 //! [`PeriodPlaylist::untimed_segments`]) and its sequence is continuous, and no segment carries a gap, a key or a part. A failure
 //! makes that one period unreadable; it never affects another period.
 
-use std::num::NonZeroU64;
 use std::time::Duration;
 
+use broadcast_core::range::ByteRange;
 use broadcast_core::stage::Instant;
 use broadcast_core::timescale::{Rounding, Timescale, rescale};
 use broadcast_hls::{MediaPlaylist, ParseDiagnosticKind, ParseOptions};
-use broadcast_net::range::ByteSpan;
 use media_plane::ids::SegmentSeq;
 
 use crate::format;
 use crate::{ArchiveContainer, PeriodNum};
 
-/// The number of a byte range, or `None` for a zero length (which
-/// [`ByteSpan`] cannot hold).
-fn span(offset: u64, length: u64) -> Option<ByteSpan> {
-    NonZeroU64::new(length).map(|len| ByteSpan::new(offset, len))
+/// The byte range at `offset` for `length` bytes, or `None` for a zero length:
+/// an archive never records an empty range.
+pub(crate) fn span(offset: u64, length: u64) -> Option<ByteRange> {
+    (length > 0).then(|| ByteRange::new(offset, length))
 }
 
 /// One archived segment, with the exact values it was written with and the
@@ -45,10 +44,10 @@ pub struct ArchivedSegment {
     /// The period this segment's bytes live in.
     pub period: PeriodNum,
     /// The segment's bytes within the period's media file.
-    pub span: ByteSpan,
+    pub span: ByteRange,
     /// The period's init bytes (fMP4 only), located within the same media
     /// file.
-    pub init: Option<ByteSpan>,
+    pub init: Option<ByteRange>,
     /// The wall-clock time the segment was recorded with, if the host
     /// supplied one.
     pub wall: Option<jiff::Timestamp>,
@@ -255,13 +254,20 @@ pub enum ReadError {
         period: PeriodNum,
     },
     /// The recorded byte range is not backed by the media file.
-    #[error("byte range {span} is beyond the {file_len}-byte period file")]
+    #[error("{span} is beyond the {file_len}-byte period file")]
     #[non_exhaustive]
     RangeBeyondFile {
         /// The recorded range.
-        span: ByteSpan,
+        span: ByteRange,
         /// The media file's real length.
         file_len: u64,
+    },
+    /// The requested range covers no bytes; an archive records none.
+    #[error("{span} covers no bytes")]
+    #[non_exhaustive]
+    EmptyRange {
+        /// The requested range.
+        span: ByteRange,
     },
     /// The period's playlist is unreadable.
     #[error(transparent)]
@@ -287,7 +293,7 @@ impl ReadError {
 
     /// Builds [`Self::RangeBeyondFile`].
     #[must_use]
-    pub fn range_beyond_file(span: ByteSpan, file_len: u64) -> Self {
+    pub fn range_beyond_file(span: ByteRange, file_len: u64) -> Self {
         Self::RangeBeyondFile { span, file_len }
     }
 }
@@ -300,7 +306,7 @@ impl ArchivedSegment {
         start: Instant,
         duration: Duration,
         period: PeriodNum,
-        span: ByteSpan,
+        span: ByteRange,
     ) -> Self {
         Self {
             seq,
@@ -324,7 +330,7 @@ impl ArchivedSegment {
 
     /// Set the period's init span (fMP4).
     #[must_use]
-    pub fn with_init(mut self, init: Option<ByteSpan>) -> Self {
+    pub fn with_init(mut self, init: Option<ByteRange>) -> Self {
         self.init = init;
         self
     }
@@ -761,7 +767,7 @@ pub enum InitRef<G> {
         /// The period.
         period: PeriodNum,
         /// The init's bytes within the period's media file.
-        span: ByteSpan,
+        span: ByteRange,
     },
     /// The live origin's init generation `G`.
     Live(G),
@@ -892,11 +898,15 @@ fn ticks_to_nanos(ticks: u64, timescale: u64) -> Option<u64> {
 ///
 /// # Errors
 ///
+/// [`ReadError::EmptyRange`] for a range covering no bytes;
+/// [`ReadError::EmptyRange`] for a range covering no bytes;
 /// [`ReadError::RangeBeyondFile`] when the range's end overflows or lies past
 /// the file.
-pub fn checked_range(span: ByteSpan, file_len: u64) -> Result<ByteSpan, ReadError> {
-    let end = span.offset.checked_add(span.len.get());
-    if end.is_none_or(|end| end > file_len) {
+pub fn checked_range(span: ByteRange, file_len: u64) -> Result<ByteRange, ReadError> {
+    if span.is_empty() {
+        return Err(ReadError::EmptyRange { span });
+    }
+    if span.end().is_none_or(|end| end > file_len) {
         return Err(ReadError::RangeBeyondFile { span, file_len });
     }
     Ok(span)
@@ -1006,11 +1016,11 @@ pub fn parse_period_playlist(
             .and_then(|range| span(range.offset?, range.length))
             .ok_or(PlaylistError::MissingOffset { index })?;
         if let Some(end) = previous_end
-            && byte_range.offset < end
+            && byte_range.offset() < end
         {
             return Err(PlaylistError::Overlap { index });
         }
-        previous_end = Some(byte_range.offset.saturating_add(byte_range.len.get()));
+        previous_end = Some(byte_range.offset().saturating_add(byte_range.len()));
 
         let timing_tags = segment
             .pre_tags
@@ -1160,7 +1170,7 @@ mod stream_tests {
     }
 
     fn period_segments(period: u32) -> Vec<ArchivedSegment> {
-        let span = ByteSpan::new(0, NonZeroU64::MIN);
+        let span = ByteRange::new(0, 1);
         (0..PER_PERIOD)
             .map(|i| {
                 let seq = period * PER_PERIOD + i;

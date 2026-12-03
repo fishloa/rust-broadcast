@@ -14,7 +14,7 @@ Binding for every public API in the workspace. New code follows them; a lane tha
 ## Types
 
 - No raw bytes or bare integers for structured data: `Pid`, track/stream ids, sequence numbers use their types; constructors check ranges and never silently mask. A track is `broadcast_core::ids::TrackId` in every crate.
-- Byte ranges: an absolute range of the input is `broadcast_core::range::ByteRange` (its end is checked); an HTTP byte span is one `ByteSpan`; never `(u64, u64)`.
+- Byte ranges: an absolute range of the input is `broadcast_core::range::ByteRange` (its end is checked); an HTTP `Range` header is rendered from it by `broadcast_net::range::range_header`, which refuses an empty range; never `(u64, u64)`.
 - URLs as `url::Url`; HTTP method/headers as `http` types.
 - Units of one quantity are the same across crates.
 
@@ -29,7 +29,7 @@ One name per job across `hls-runtime`, `dash-runtime`, `smooth-runtime`, `rtsp-r
 
 One type per concept:
 
-- A byte range of the input is `broadcast_core::range::ByteRange`; an HTTP byte span is `broadcast_net::range::ByteSpan` (non-empty, `Range:` header form). `broadcast_hls::ByteRange` (`<n>[@<o>]`, the offset optional) and `broadcast_dash::ByteRange` (`first-last`, open-ended allowed) are manifest grammars the two types above cannot hold; they convert at the parser edge through `broadcast_net::span_conv` and are never used by an engine.
+- A resolved byte range, of the input or of an HTTP resource, is `broadcast_core::range::ByteRange` (it may be empty; a site that needs a non-empty range returns a typed error for the empty one). `broadcast_hls::SubRange` (`<n>[@<o>]`, the offset optional) and `broadcast_dash::ByteRangeSpec` (`first-last`, open-ended allowed) are manifest grammars it cannot hold; they convert at the parser edge through `broadcast_net::range_conv` and are never used by an engine.
 - `media_plane::ingress::SessionId` is a numeric ingest session; `rtsp_runtime::SessionId` is the RTSP `Session` protocol token. They are different concepts and are not merged; no consumer imports both unqualified.
 - A newtype over a wire number or byte string keeps its field private and has `new` (or the type's existing named constructor) and `get`; key material (`dvb_csa::ControlWord`) has a constructor and no accessor and prints no bytes in `Debug`.
 

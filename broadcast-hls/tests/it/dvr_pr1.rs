@@ -963,7 +963,7 @@ fn render_prefix_is_stable_as_segments_are_appended() {
             uri: format!("seg{i}.m4s"),
             duration: broadcast_hls::DecimalSeconds::new(4.0).expect("valid"),
             discontinuous: i == 2,
-            byte_range: Some(broadcast_hls::ByteRange {
+            byte_range: Some(broadcast_hls::SubRange {
                 length: 100,
                 offset: Some(812 + i * 100),
             }),

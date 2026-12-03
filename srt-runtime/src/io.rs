@@ -1763,8 +1763,8 @@ impl SrtListener {
             udp,
             damage_policy,
         } = config;
-        let addr = bounded(io.timeouts.connect, "resolve", resolve_one(addr)).await?;
-        let socket = Arc::new(bind_socket(addr, &udp)?);
+        let addrs = bounded(io.timeouts.connect, "resolve", resolve_all(addr)).await?;
+        let socket = Arc::new(bind_first(&addrs, &udp)?);
         let local = socket.local_addr().map_err(|e| io_err("local_addr", e))?;
         let routes: RouteTable = Arc::new(Mutex::new(std::collections::HashMap::new()));
         let (unrouted_tx, unrouted_rx) = mpsc::channel(io.unrouted_channel_capacity);
@@ -2616,6 +2616,27 @@ fn random_socket_id() -> Result<u32> {
 /// unpredictable per connection, same as the Socket ID above.
 fn random_isn() -> Result<u32> {
     Ok(random_u32()? & SEQ_NUMBER_MASK)
+}
+
+async fn resolve_all<A: tokio::net::ToSocketAddrs>(addr: A) -> Result<Vec<std::net::SocketAddr>> {
+    Ok(tokio::net::lookup_host(addr)
+        .await
+        .map_err(|e| io_err("resolve", e))?
+        .collect())
+}
+
+fn bind_first(addrs: &[std::net::SocketAddr], udp: &UdpOptions) -> Result<UdpSocket> {
+    let mut last = Error::Io {
+        kind: std::io::ErrorKind::AddrNotAvailable,
+        context: "resolve: no addresses",
+    };
+    for addr in addrs {
+        match bind_socket(*addr, udp) {
+            Ok(socket) => return Ok(socket),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 async fn resolve_one<A: tokio::net::ToSocketAddrs>(addr: A) -> Result<std::net::SocketAddr> {

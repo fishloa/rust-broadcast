@@ -759,7 +759,7 @@ fn http_request(
     method: &http::Method,
     url: &url::Url,
     headers: &http::HeaderMap,
-    byte_range: Option<broadcast_net::range::ByteSpan>,
+    byte_range: Option<broadcast_core::range::ByteRange>,
 ) -> Result<reqwest::RequestBuilder, String> {
     let method =
         reqwest::Method::from_bytes(method.as_str().as_bytes()).map_err(|e| e.to_string())?;
@@ -768,7 +768,10 @@ fn http_request(
         request = request.header(name, value);
     }
     if let Some(span) = byte_range {
-        request = request.header(reqwest::header::RANGE, span.range_header());
+        request = request.header(
+            reqwest::header::RANGE,
+            broadcast_net::range::range_header(span).map_err(|e| e.to_string())?,
+        );
     }
     Ok(request)
 }
@@ -1028,6 +1031,20 @@ mod tests {
     use crate::route::RouteConfig;
     use broadcast_client::ErrorKind;
     use std::num::NonZeroU32;
+
+    #[test]
+    fn an_empty_byte_range_is_never_sent_as_a_request() {
+        let client = http_client().unwrap();
+        let url: url::Url = "http://127.0.0.1/seg.m4s".parse().unwrap();
+        let headers = http::HeaderMap::new();
+        let request = |range| http_request(&client, &http::Method::GET, &url, &headers, range);
+        assert!(request(Some(broadcast_core::range::ByteRange::new(8, 0))).is_err());
+        let built = request(Some(broadcast_core::range::ByteRange::new(8, 4)))
+            .unwrap()
+            .build()
+            .unwrap();
+        assert_eq!(built.headers()[reqwest::header::RANGE], "bytes=8-11");
+    }
 
     #[tokio::test]
     async fn a_connected_datagram_socket_applies_the_session_s_socket_options() {
