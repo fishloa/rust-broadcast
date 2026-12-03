@@ -32,7 +32,7 @@ fn pf_sections() -> BTreeMap<SectionKey, Vec<u8>> {
             }
             let section = Section::parse(event.bytes()).expect("a CRC-checked section");
             let key = SectionKey::new(EIT_PID, section.table_id, section.section_number)
-                .in_sub_table(SubTableId::of_section(&section).expect("an EIT payload"));
+                .in_sub_table(SubTableId::of_section(&section));
             latest.insert(key, event.bytes().to_vec());
         }
     }
@@ -75,7 +75,7 @@ fn every_services_present_following_survives_mux_demux_and_collect() {
             use broadcast_core::Parse;
             let section = Section::parse(event.bytes()).expect("section");
             let key = SectionKey::new(EIT_PID, section.table_id, section.section_number)
-                .in_sub_table(SubTableId::of_section(&section).expect("EIT"));
+                .in_sub_table(SubTableId::of_section(&section));
             round_trip.insert(key, event.bytes().to_vec());
             if collector
                 .push_section_with_pid(Some(EIT_PID), event.bytes())

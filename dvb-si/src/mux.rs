@@ -419,10 +419,7 @@ impl SiMux {
             }
         };
         let sub_table = if owned.section_syntax_indicator {
-            match SubTableId::of_section(&owned) {
-                Ok(sub_table) => Some(sub_table),
-                Err(_) => return Some(SectionRejection::Malformed),
-            }
+            Some(SubTableId::of_section(&owned))
         } else {
             None
         };
@@ -632,10 +629,7 @@ fn sections_are_distinct(sections: &[&[u8]]) -> bool {
             return true;
         };
         let sub_table = if section.section_syntax_indicator {
-            match SubTableId::of_section(&section) {
-                Ok(sub_table) => Some(sub_table),
-                Err(_) => return true,
-            }
+            Some(SubTableId::of_section(&section))
         } else {
             None
         };

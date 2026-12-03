@@ -40,28 +40,27 @@ const EIT_LAST_TABLE_ID: u8 = 0x6F;
 impl SubTableQualifier {
     /// The qualifier of a long-form section of `table_id` whose payload (the
     /// bytes after the 8-byte long-form header, before the CRC) is `payload`:
-    /// `None` for a table the extension alone identifies.
-    ///
-    /// # Errors
-    ///
-    /// A payload too short to hold the fields its table carries.
-    pub fn of(table_id: u8, payload: &[u8]) -> crate::Result<Option<Self>> {
-        let be16 = |at: usize| crate::wire::be_u16(payload, at, "sub_table qualifier");
+    /// `None` for a table the extension alone identifies, and for a payload
+    /// too short to hold the fields its table carries: such a section is
+    /// keyed as best it can be rather than refused.
+    #[must_use]
+    pub fn of(table_id: u8, payload: &[u8]) -> Option<Self> {
+        let be16 = |at: usize| crate::wire::be_u16(payload, at, "sub_table qualifier").ok();
         if table_id == TableId::ServiceDescriptionActual as u8
             || table_id == TableId::ServiceDescriptionOther as u8
         {
-            return Ok(Some(Self {
+            return Some(Self {
                 transport_stream_id: None,
                 original_network_id: be16(ONID_AT)?,
-            }));
+            });
         }
         if (EIT_FIRST_TABLE_ID..=EIT_LAST_TABLE_ID).contains(&table_id) {
-            return Ok(Some(Self {
+            return Some(Self {
                 transport_stream_id: Some(be16(EIT_TSID_AT)?),
                 original_network_id: be16(EIT_ONID_AT)?,
-            }));
+            });
         }
-        Ok(None)
+        None
     }
 }
 
@@ -92,16 +91,13 @@ impl SubTableId {
     }
 
     /// The sub_table of the long-form section `section`.
-    ///
-    /// # Errors
-    ///
-    /// A payload too short for its table's qualifier fields.
-    pub fn of_section(section: &mpeg_ts::section::Section<'_>) -> crate::Result<Self> {
-        Ok(Self {
+    #[must_use]
+    pub fn of_section(section: &mpeg_ts::section::Section<'_>) -> Self {
+        Self {
             table_id_extension: section.extension_id,
             current_next_indicator: section.current_next_indicator,
-            qualifier: SubTableQualifier::of(section.table_id, section.payload)?,
-        })
+            qualifier: SubTableQualifier::of(section.table_id, section.payload),
+        }
     }
 
     /// This sub_table with `qualifier`.

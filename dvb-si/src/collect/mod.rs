@@ -404,7 +404,7 @@ impl SectionSetCollector {
             table_id: section.table_id,
             extension_id: section.extension_id,
             current_next_indicator: section.current_next_indicator,
-            qualifier: SubTableQualifier::of(section.table_id, section.payload)?,
+            qualifier: SubTableQualifier::of(section.table_id, section.payload),
         };
         let meta = SectionSetMeta {
             key,
