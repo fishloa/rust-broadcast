@@ -2652,7 +2652,7 @@ fn a_segment_with_no_time_passes_the_hls_validator_with_no_part() {
         .take_while(|line| !line.starts_with("seg1.m4s"))
         .collect();
     assert!(
-        first_segment.iter().any(|line| *line == "#EXTINF:0,"),
+        first_segment.contains(&"#EXTINF:0,"),
         "the first segment states no time: {text}"
     );
     assert!(
