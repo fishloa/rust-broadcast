@@ -1759,11 +1759,12 @@ impl LlHlsSegmenter {
             .iter()
             .any(|s| s.flags.is_sync);
         let part_duration = ticks_duration(stated_ticks, stated.spec.timescale);
-        let stated_anchor_ticks = u64::try_from(
-            u128::from(stated_ticks) * u128::from(anchor_scale)
-                / u128::from(stated.spec.timescale.get()),
-        )
-        .unwrap_or(u64::MAX);
+        let stated_anchor_ticks = broadcast_core::timescale::rescale_u64(
+            stated_ticks,
+            stated.spec.timescale,
+            self.tracks[anchor].spec.timescale,
+            broadcast_core::timescale::Rounding::Floor,
+        );
         let finding = self.unfit_part(part_start, stated_anchor_ticks, independent, final_part);
 
         let seq = self.next_seq;
