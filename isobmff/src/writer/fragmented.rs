@@ -444,7 +444,11 @@ impl FragmentedWriter {
                 },
             )
             .collect();
-        let pending = self.layout.take();
+        let declared: Vec<TrackId> = self.tracks.iter().map(|t| t.setup.track_id).collect();
+        let pending = self
+            .layout
+            .take()
+            .map(|layout| layout.without_undeclared(&declared));
         let compact = self.compact;
         let layout = match pending {
             Some(layout) => Some(layout),

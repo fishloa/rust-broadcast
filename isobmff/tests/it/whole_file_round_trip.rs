@@ -1470,3 +1470,23 @@ fn a_rewritten_omit_base_multi_run_fragment_reads_back() {
         }
     }
 }
+
+#[test]
+fn a_layout_with_a_traf_for_an_undeclared_track_still_rewrites() {
+    let source: &[u8] = include_bytes!(
+        "../../../fuzz/corpus/isobmff_whole_file/regress-4715-undeclared-traf-in-layout"
+    );
+    let run = drive(source);
+    let written = rebuild(source, &run);
+    assert!(!written.is_empty());
+}
+
+#[test]
+fn a_layout_with_an_empty_traf_for_a_declared_track_still_rewrites() {
+    let source: &[u8] = include_bytes!(
+        "../../../fuzz/corpus/isobmff_whole_file/regress-4715-empty-traf-in-recorded-layout"
+    );
+    let run = drive(source);
+    let written = rebuild(source, &run);
+    assert!(!written.is_empty());
+}
