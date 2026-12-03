@@ -223,7 +223,6 @@ pub const TABLE: &[Crate] = &[
         &[
             "ArchiveName",
             "PeriodNum",
-            "RetentionLimits",
             "InitGeneration",
             "WriterCounters",
             "Plan",
