@@ -4018,7 +4018,13 @@ mod tests {
                 },
             );
             assert!(
-                matches!(result, Err(Error::Media(MediaError::Other(_)))),
+                matches!(
+                    result,
+                    Err(Error::Media(MediaError::InvalidBounds {
+                        field: "replay_window",
+                        ..
+                    }))
+                ),
                 "window {window}"
             );
         }
