@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `StreamingTsHlsSegmenter` stated `SegmentSummary::start` as the segment's end; it states the first decode time of the track the summary names.
 - A `max_pcr_fill` below the 40 ms maximum PCR interval (or zero) no longer marks every PCR packet with `discontinuity_indicator` and reports damage per sample: the limit acts as at least that interval, because a gap that needs no fill is never over the limit (#4680).
 - Smooth output: a track whose samples precede the origin, or a repeated keyframe decode time, no longer gives two fragments one start time (which overwrote one staged file and failed the CLI run with no manifest). A track that begins before the origin is measured from its first sample (its durations survive), a fragment never starts before the previous one ends, and the CLI stages each fragment under its per-stream sequence number.
+- Matroska: Blocks dropped for want of a codec configuration (AC-3 / E-AC-3) are reported with the track and the Block's own ordinal instead of a count in `ordinal` with no track: the first at once (so a live stream is not silent until it ends), and at most one more, for the latest, when the track announces or the input ends. The demuxer now mints a track's id at its first report rather than at announcement.
 
 ### Changed
 
