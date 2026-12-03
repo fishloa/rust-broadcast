@@ -3953,6 +3953,14 @@ impl Reader {
             // still play.
             let built = raw_stsd_entries(source, index, &self.config.limits, range.offset())
                 .and_then(|raw| {
+                    if tracks
+                        .iter()
+                        .any(|seen: &TrackInfo| seen.track_id == trak.tkhd.track_id)
+                    {
+                        return Err(Error::InvalidInput(
+                            "two tracks state the same track_ID (ISO/IEC 14496-12:2026 §8.3.2)",
+                        ));
+                    }
                     self.check_opaque_stsd(trak, &raw)?;
                     self.check_wave_esds(trak, &raw)?;
                     self.check_uncompressed_ycbcr(trak, &raw);

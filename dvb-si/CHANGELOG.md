@@ -49,6 +49,10 @@
 - The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).
 - Internal: value-named constants were renamed for the field or role they describe, one definition now covers the shared bits-per-byte and integer-width concepts, and multi-byte fields are read through slices (`wire::be_u16`) instead of index arithmetic. No output byte change.
 
+### Fixed
+
+- `mux::SiMux` no longer leaks every section it schedules: it keeps the serialised section bytes instead of a leaked payload, so dropping the mux frees them. A section that cannot be serialised is now rejected as `Malformed` when scheduled rather than skipped silently on every poll.
+
 ## [16.0.1] - 2026-11-23
 ### Changed
 - Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
