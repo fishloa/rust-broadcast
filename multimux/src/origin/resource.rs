@@ -385,15 +385,12 @@ async fn stream_in_progress_segment(
     // Abuse/malformed-request bound (see `SEGMENT_ABUSE_FUTURE_BOUND`) --
     // checked before ever registering a blocking wait.
     let ext = container.segment_extension();
-    let number = segment.number;
     let part = |idx: u32| segment.part_name(PartIndex::new(idx), ext);
     let (in_progress_seg_seq, _) = serving.latest_progress();
+    let internal = serving.ll_hls().internal_sequence(segment.number)?;
     if in_progress_seg_seq
         .checked_add(SEGMENT_ABUSE_FUTURE_BOUND)
-        .is_some_and(|limit| {
-            u32::try_from(number.value())
-                .is_ok_and(|n| media_plane::ids::SegmentSeq::new(n) > limit)
-        })
+        .is_some_and(|limit| internal > limit)
     {
         return None;
     }
@@ -852,6 +849,104 @@ mod tests {
             "streamed body must be part 0 + part 1 concatenated in order, \
              including the part that only landed after the response started"
         );
+    }
+
+    fn route_numbered_from(floor: u64) -> Arc<RouteHandle> {
+        Arc::new(
+            RouteHandle::new(
+                RouteConfig::default()
+                    .with_target_duration(std::time::Duration::from_secs(4))
+                    .with_part_target(std::time::Duration::from_millis(500))
+                    .with_window_segments(4),
+            )
+            .with_archive_floor(broadcast_hls::MediaSequence::new(floor)),
+        )
+    }
+
+    async fn assert_open_and_closed_segments_serve(route: &Arc<RouteHandle>, offset: u64) {
+        let program = crate::route::SPTS_PROGRAM_ID;
+        let closed = dynamic_file(
+            State(route.clone()),
+            HeaderMap::new(),
+            Path(format!("seg-1-{}.m4s", offset + 1)),
+        )
+        .await;
+        assert_eq!(closed.status(), StatusCode::OK, "offset {offset}: closed");
+        assert_eq!(body_bytes(closed).await, vec![0x21; 8]);
+
+        let open = dynamic_file(
+            State(route.clone()),
+            HeaderMap::new(),
+            Path(format!("seg-1-{}.m4s", offset + 2)),
+        )
+        .await;
+        assert_eq!(
+            open.status(),
+            StatusCode::OK,
+            "offset {offset}: the open segment streams"
+        );
+        route.add_part(program, part(2, 1));
+        route.add_segment(program, seg(2)).expect("add_segment");
+        assert_eq!(
+            body_bytes(open).await,
+            [vec![0x10; 4], vec![0x11; 4]].concat(),
+            "offset {offset}"
+        );
+
+        let beyond = dynamic_file(
+            State(route.clone()),
+            HeaderMap::new(),
+            Path(format!("seg-1-{}.m4s", offset + 99)),
+        )
+        .await;
+        assert_eq!(
+            beyond.status(),
+            StatusCode::NOT_FOUND,
+            "offset {offset}: the abuse bound still applies"
+        );
+    }
+
+    /// R11-h (#4711): an in-progress whole segment is served whatever Media
+    /// Sequence offset the route runs at (an archive floor, or a source
+    /// reconnect continuing the numbering).
+    #[tokio::test]
+    async fn dynamic_file_in_progress_segment_streams_at_every_offset() {
+        let program = crate::route::SPTS_PROGRAM_ID;
+        for offset in [0u64, 1, 2, 3, 300] {
+            let route = route_numbered_from(offset);
+            route.publish_new_program(program);
+            route.set_init(program, vec![0xAA; 8]);
+            route.add_segment(program, seg(1)).expect("add_segment");
+            route.add_part(program, part(2, 0));
+            assert_open_and_closed_segments_serve(&route, offset).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn dynamic_file_in_progress_segment_streams_after_a_source_reconnect() {
+        let program = crate::route::SPTS_PROGRAM_ID;
+        let route = route_numbered_from(0);
+        let first = route.publish_new_program(program);
+        route.add_segment(program, seg(1)).expect("add_segment");
+        route.add_segment(program, seg(2)).expect("add_segment");
+        let offset = route
+            .ll_hls(program)
+            .expect("origin")
+            .next_media_sequence()
+            .value();
+        route.release_program(program, &first);
+        route.publish_new_program(program);
+        route.set_init(program, vec![0xAA; 8]);
+        assert_eq!(
+            route
+                .ll_hls(program)
+                .expect("origin")
+                .media_sequence_offset(),
+            offset
+        );
+        route.add_segment(program, seg(1)).expect("add_segment");
+        route.add_part(program, part(2, 0));
+        assert_open_and_closed_segments_serve(&route, offset).await;
     }
 
     #[tokio::test]
