@@ -67,7 +67,8 @@ pub async fn run_ts_http(
     let mut config = crate::client_defaults::config().into_relay();
     config.kind = SourceKind::TsHttp;
     config.max_queued_bytes = route.target.limits.live_event_queue_bytes;
-    config.ts_http.ts_demux = crate::source::ts_demux_limits(route.target.max_pes_unit_bytes);
+    config.ts_http.ts_demux =
+        crate::source::ts_demux_limits(route.target.max_pes_unit_bytes, route.target.damaged_units);
     let mut config = config.with_timeouts(timeouts);
     route.target.reconnect.apply_healthy(&mut config);
     let mut step = SessionStep::open(

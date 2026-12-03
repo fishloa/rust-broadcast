@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `Config::damaged_units` (`"drop"` by default, `"deliver-flagged"`; `with_damaged_units`), and `with_damaged_units` on the TS UDP, SRT and pull routes: what every TS demuxer does with an access unit that lost packets or ended short of its declared length. A config without the key behaves as before (#4717).
+
 ### Breaking
 
 - `output_auth` signed URLs cover the method, path and whole query (broadcast-auth, #4711): tokens minted before this release stop verifying and must be re-minted with every parameter the client sends (see `broadcast_auth::SignedUrlKeySet::sign`).

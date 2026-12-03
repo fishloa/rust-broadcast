@@ -42,6 +42,10 @@ fn demux(data: &[u8]) -> Media {
     test_harness::collect::media_from_ts(data).expect("TS demux must succeed")
 }
 
+fn demux_delivering(data: &[u8]) -> Media {
+    test_harness::collect::media_from_ts_delivering(data).expect("TS demux must succeed")
+}
+
 // ── Independent PES-reassembly oracle ────────────────────────────────────────
 
 /// Bytes of PES optional header before its `PES_header_data_length` region:
@@ -576,9 +580,12 @@ fn data_track_subtitle_pes_passthrough() {
     // units across 68 payload-bearing packets, of which only 30 are contiguous
     // — so the demux must keep the handful of units whose packets really did
     // arrive together. Two is the measured outcome of the rule on this
-    // capture, asserted as a floor so a regression to zero is caught.
-    assert!(
-        data_track.samples.len() >= 2,
+    // capture, asserted as a floor so a regression to zero is caught. One of
+    // the two was a unit held from before the PMT, which the default policy
+    // now drops like a live one: the measured outcome is one.
+    assert_eq!(
+        data_track.samples.len(),
+        1,
         "the units whose packets arrived intact must survive: {} of {} PES          delivered",
         data_track.samples.len(),
         all_pes.len()
@@ -862,7 +869,7 @@ fn data_track_errors_named_by_cmaf_unlike_vorbis() {
     // tracks: `CmafMuxStage` must reject it naming one of the Data tracks, and
     // only succeed once the caller explicitly filters them out.
     let ts = read_fixture("m6-single.ts");
-    let media = demux(&ts);
+    let media = demux_delivering(&ts);
     assert!(
         media
             .tracks

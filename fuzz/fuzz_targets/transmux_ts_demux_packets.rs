@@ -52,16 +52,27 @@ fn drain(d: &mut transmux::StreamingTsDemux) {
 // arbitrary, so PAT/PMT section bytes, CRC words, and PES headers are all
 // fuzzer-controlled.
 fuzz_target!(|data: &[u8]| {
-    let mut d = transmux::StreamingTsDemux::new(transmux::TsDemuxLimits::new(
-        core::num::NonZeroUsize::new(1 << 20).unwrap(),
-        256 << 10,
-        1 << 20,
-        256 << 10,
-        1 << 20,
-        512,
-        2048,
-        64 << 20,
-    ));
+    let Some((&mode, data)) = data.split_first() else {
+        return;
+    };
+    let policy = if mode & 1 == 0 {
+        transmux::UnitLossPolicy::Drop
+    } else {
+        transmux::UnitLossPolicy::DeliverFlagged
+    };
+    let mut d = transmux::StreamingTsDemux::new(
+        transmux::TsDemuxLimits::new(
+            core::num::NonZeroUsize::new(1 << 20).unwrap(),
+            256 << 10,
+            1 << 20,
+            256 << 10,
+            1 << 20,
+            512,
+            2048,
+            64 << 20,
+        )
+        .with_damaged_units(policy),
+    );
     let mut packet = [0xFFu8; TS_PACKET_SIZE];
     for chunk in data.chunks(TS_PACKET_SIZE - 1) {
         packet[0] = SYNC_BYTE;

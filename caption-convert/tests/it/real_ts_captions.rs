@@ -115,9 +115,9 @@ fn real_captures_yield_cues_and_renderings_agree() {
         let conv = convert(ts, Cea608Channel::Cc1);
         let cues = conv.cues().len();
         assert!(cues > 0, "{ts}: CC1 produced no cues");
-        let vtt = conv.into_webvtt();
+        let vtt = conv.into_webvtt().text;
         assert!(vtt.starts_with("WEBVTT\n\n"));
-        let srt = convert(ts, Cea608Channel::Cc1).into_srt();
+        let srt = convert(ts, Cea608Channel::Cc1).into_srt().text;
         assert_eq!(
             srt.matches(" --> ").count(),
             cues,

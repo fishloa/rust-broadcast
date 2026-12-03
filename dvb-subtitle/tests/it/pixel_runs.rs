@@ -384,7 +384,10 @@ fn character_payload_parses_and_serializes() {
     assert_eq!(seg.object_version_number, 0xB);
     assert_eq!(seg.object_coding_method, ObjectCodingMethod::Characters);
     assert!(seg.non_modifying_colour_flag);
-    let ObjectDataPayload::Characters { character_codes } = &seg.payload else {
+    let ObjectDataPayload::Characters {
+        character_codes, ..
+    } = &seg.payload
+    else {
         panic!("expected characters");
     };
     assert_eq!(character_codes, &[0x0041, 0x20AC]);
@@ -393,7 +396,10 @@ fn character_payload_parses_and_serializes() {
     // One character code needs 3 payload bytes.
     let one = segment(0x04, &[0x01, 0x00, 0x42]);
     let seg = ObjectDataSegment::parse(&one).unwrap();
-    let ObjectDataPayload::Characters { character_codes } = &seg.payload else {
+    let ObjectDataPayload::Characters {
+        character_codes, ..
+    } = &seg.payload
+    else {
         panic!("expected characters");
     };
     assert_eq!(character_codes, &[0x0042]);

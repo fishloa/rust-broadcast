@@ -53,6 +53,6 @@ fn main() {
     }
     conv.finalize(45_000);
 
-    let vtt = conv.into_webvtt();
+    let vtt = conv.into_webvtt().text;
     println!("--- WebVTT ---\n{vtt}");
 }

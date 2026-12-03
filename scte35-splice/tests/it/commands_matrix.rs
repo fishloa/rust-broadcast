@@ -11,10 +11,7 @@ use scte35_splice::commands::{
 use scte35_splice::time::{BreakDuration, SpliceTime};
 
 fn break_duration() -> BreakDuration {
-    BreakDuration {
-        auto_return: true,
-        duration: 0x1_0203_0405,
-    }
+    BreakDuration::new(true, 0x1_0203_0405)
 }
 
 fn schedule() -> SpliceSchedule {

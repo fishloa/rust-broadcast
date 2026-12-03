@@ -196,7 +196,7 @@ fn release_silent_heads_unblocks_a_unit_whose_declared_video_never_came() {
         let data = test_fixtures::read(rel);
         let data = &data[..data.len() / 188 * 188];
 
-        let mut waiting = StreamingTsDemux::new(test_harness::collect::ts_limits());
+        let mut waiting = StreamingTsDemux::new(test_harness::collect::ts_limits_delivering());
         waiting.feed(data).expect("valid timing");
         assert_eq!(
             samples_after(&mut waiting),
@@ -204,7 +204,7 @@ fn release_silent_heads_unblocks_a_unit_whose_declared_video_never_came() {
             "{rel}: nothing before finish"
         );
 
-        let mut released = StreamingTsDemux::new(test_harness::collect::ts_limits());
+        let mut released = StreamingTsDemux::new(test_harness::collect::ts_limits_delivering());
         released.feed(data).expect("valid timing");
         released.release_silent_heads().expect("valid timing");
         assert!(

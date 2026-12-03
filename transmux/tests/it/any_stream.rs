@@ -342,7 +342,8 @@ fn find_data_track_exact<'a>(media: &'a Media, stream_type: u8, descriptors: &[u
 #[test]
 fn demux_completeness_every_live_pmt_stream_becomes_a_track() {
     let data = read_fixture("m6-single.ts");
-    let media = demux(&data);
+    let media =
+        test_harness::collect::media_from_ts_delivering(&data).expect("TS demux must succeed");
     let live = live_pmt_es(&data);
 
     // This fixture's own reality (see module docs): exactly 6 PMT-listed

@@ -87,26 +87,51 @@ fn false_ac3_headers_in_the_real_payload_are_rejected_by_crc2() {
     }
 }
 
+/// The first E-AC-3 syncframe starting after `after` in a payload, by an
+/// independent walk: a sync word whose header parses as E-AC-3 with a valid
+/// `crc2` is a frame and the walk jumps its `frmsiz`; anything else (a false
+/// header) is stepped over a byte.
+fn first_frame_after(es: &[u8], after: usize) -> Option<Vec<u8>> {
+    let mut off = 0;
+    while off + 1 < es.len() {
+        if es[off..off + 2] == [0x0B, 0x77]
+            && let Ok(info) = Ec3SyncframeInfo::from_es(&es[off..])
+        {
+            let len = (usize::from(info.frmsiz()) + 1) * 2;
+            if off > after {
+                return es.get(off..off + len).map(<[u8]>::to_vec);
+            }
+            off += len;
+            continue;
+        }
+        off += 1;
+    }
+    None
+}
+
+/// The capture loses packets, so only the stretch before its first lost
+/// packet holds a false header followed by an intact frame: the first false
+/// header's offset. The other three lie inside lost stretches, where the
+/// frame after them is not carried whole.
 #[test]
 fn the_real_eac3_frame_after_a_false_header_is_recovered() {
     for name in CAPTURES {
-        let media = test_harness::collect::media_from_ts(&capture(name)).expect("demux");
+        let ts = capture(name);
+        let media = test_harness::collect::media_from_ts_delivering(&ts).expect("demux");
         let track = media
             .tracks
             .iter()
             .find(|t| {
-                t.spec.track_id.value() == 1 && matches!(t.spec.config, CodecConfig::Eac3 { .. })
+                t.spec.source_pid.is_some_and(|p| p.value() == PID)
+                    && matches!(t.spec.config, CodecConfig::Eac3 { .. })
             })
-            .unwrap_or_else(|| panic!("{name}: E-AC-3 track 1"));
-        assert_eq!(
-            track.samples.len(),
-            8,
-            "{name}: 7 before the crc2 check, the eighth frame was swallowed by a false header"
+            .unwrap_or_else(|| panic!("{name}: E-AC-3 track on PID {PID:#x}"));
+        let first_false = FALSE_HEADER_OFFSETS[0];
+        let real = first_frame_after(&payload_of(&ts, PID), first_false)
+            .unwrap_or_else(|| panic!("{name}: a frame after the false header"));
+        assert!(
+            track.samples.iter().any(|s| s.data[..] == real[..]),
+            "{name}: the real frame after the false header at {first_false} was swallowed"
         );
-        for (i, s) in track.samples.iter().enumerate() {
-            let info = Ec3SyncframeInfo::from_es(&s.data)
-                .unwrap_or_else(|e| panic!("{name}: sample {i} not an E-AC-3 frame: {e}"));
-            assert_eq!(info.bsid(), 16, "{name}: sample {i} is E-AC-3 syntax");
-        }
     }
 }

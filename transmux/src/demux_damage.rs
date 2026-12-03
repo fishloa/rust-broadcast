@@ -35,3 +35,46 @@ pub(crate) fn admit_new<E: From<DamageError>>(
     }
     Ok(())
 }
+
+/// What a streaming demuxer does with an access unit that lost packets (a
+/// continuity gap inside it) or ended short of its declared length.
+///
+/// Distinct from [`DamagePolicy`], which decides what a *report* means (log or
+/// fail): this decides what becomes of the *unit*. One value governs live
+/// packets and packets held from before their PMT alike. A scrambled packet is
+/// dropped and reported under both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
+#[non_exhaustive]
+pub enum UnitLossPolicy {
+    /// Drop the unit and report it as dropped.
+    #[default]
+    Drop,
+    /// Deliver the unit with [`SampleFlags::damaged`](crate::SampleFlags::damaged)
+    /// set, beside a `MediaUnitDamaged` report.
+    DeliverFlagged,
+}
+
+impl UnitLossPolicy {
+    /// The short label.
+    pub fn name(&self) -> &'static str {
+        match self {
+            UnitLossPolicy::Drop => "drop",
+            UnitLossPolicy::DeliverFlagged => "deliver-flagged",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(UnitLossPolicy);
+
+impl core::str::FromStr for UnitLossPolicy {
+    type Err = alloc::string::String;
+
+    fn from_str(text: &str) -> core::result::Result<Self, Self::Err> {
+        [Self::Drop, Self::DeliverFlagged]
+            .into_iter()
+            .find(|policy| policy.name() == text)
+            .ok_or_else(|| alloc::format!("expected `drop` or `deliver-flagged`, found `{text}`"))
+    }
+}

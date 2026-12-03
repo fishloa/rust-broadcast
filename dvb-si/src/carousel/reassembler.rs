@@ -7,7 +7,13 @@ use alloc::collections::BTreeMap;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+use broadcast_core::damage::{Damage, DamageKind, Severity};
+
 use super::messages::{Dii, DownloadDataBlock};
+
+/// Most blocks one module can have: `blockNumber` is 16 bits, so a module
+/// announced with more blocks could never complete.
+const MAX_MODULE_BLOCKS: usize = u16::MAX as usize + 1;
 
 /// Identifies one module instance on the carousel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -102,6 +108,8 @@ pub struct ModuleReassembler {
     epoch: u64,
     refused_blocks: u64,
     evicted_slots: u64,
+    refused_modules: u64,
+    refusal: Option<Damage>,
 }
 
 impl ModuleReassembler {
@@ -117,7 +125,15 @@ impl ModuleReassembler {
             epoch: 0,
             refused_blocks: 0,
             evicted_slots: 0,
+            refused_modules: 0,
+            refusal: None,
         }
+    }
+
+    fn refuse_module(&mut self, kind: DamageKind, what: &'static str) {
+        self.refused_modules += 1;
+        self.refusal =
+            Some(Damage::new(kind, Severity::Degraded, what).with_ordinal(self.refused_modules));
     }
 
     fn evict_idle(&mut self) {
@@ -147,10 +163,25 @@ impl ModuleReassembler {
         self.epoch += 1;
         self.evict_idle();
         for m in &dii.modules {
-            if m.module_size == 0
-                || m.module_size > self.limits.max_module_size
-                || dii.block_size == 0
-            {
+            if m.module_size == 0 || dii.block_size == 0 {
+                self.refuse_module(
+                    DamageKind::MetadataSkipped,
+                    "carousel module announced with a zero size or block size",
+                );
+                continue;
+            }
+            if m.module_size > self.limits.max_module_size {
+                self.refuse_module(
+                    DamageKind::LimitReached,
+                    "carousel module over the module size limit",
+                );
+                continue;
+            }
+            if (m.module_size as usize).div_ceil(dii.block_size as usize) > MAX_MODULE_BLOCKS {
+                self.refuse_module(
+                    DamageKind::MetadataSkipped,
+                    "carousel module with more blocks than blockNumber can number",
+                );
                 continue;
             }
             let key: SlotKey = (dii.download_id, m.module_id);
@@ -175,6 +206,10 @@ impl ModuleReassembler {
             if self.total_bytes + SLOT_OVERHEAD > self.limits.max_total_bytes
                 || self.slots.len() >= self.limits.max_slots
             {
+                self.refuse_module(
+                    DamageKind::LimitReached,
+                    "carousel module past the slot or byte limit",
+                );
                 continue;
             }
             self.total_bytes += SLOT_OVERHEAD;
@@ -324,6 +359,20 @@ impl ModuleReassembler {
         self.refused_blocks
     }
 
+    /// Announced modules a DII named that were refused: a zero size, a size
+    /// over `max_module_size`, more blocks than `blockNumber` can number, or
+    /// no slot or byte budget left.
+    #[must_use]
+    pub fn refused_modules(&self) -> u64 {
+        self.refused_modules
+    }
+
+    /// The report of modules refused since the last call, its ordinal the
+    /// running [`Self::refused_modules`]; `None` when none was refused.
+    pub fn take_damage(&mut self) -> Option<Damage> {
+        self.refusal.take()
+    }
+
     /// Slots evicted for being idle longer than `max_idle`.
     #[must_use]
     pub fn evicted_slots(&self) -> u64 {
@@ -346,6 +395,22 @@ mod tests {
             max_slots: usize::MAX,
             max_idle: u64::MAX,
         }
+    }
+
+    #[test]
+    fn a_module_with_more_blocks_than_a_block_number_can_name_is_refused_and_reported() {
+        let mut r = ModuleReassembler::new(roomy());
+        let too_many = (MAX_MODULE_BLOCKS as u32 + 1) * 4;
+        r.note_dii(&dii(1, 4, vec![module(1, too_many, 0)]));
+        assert_eq!(r.pending_bytes(), 0, "no slot was opened");
+        assert_eq!(r.refused_modules(), 1);
+        let report = r.take_damage().expect("the refusal is reported");
+        assert_eq!(report.location().ordinal(), Some(1));
+        assert!(r.take_damage().is_none(), "taken once");
+        let exactly = MAX_MODULE_BLOCKS as u32 * 4;
+        r.note_dii(&dii(1, 4, vec![module(2, exactly, 0)]));
+        assert_eq!(r.refused_modules(), 1, "65536 blocks is the largest module");
+        assert!(r.pending_bytes() > 0, "and it gets a slot");
     }
 
     fn dii(download_id: u32, block_size: u16, modules: Vec<DiiModule<'static>>) -> Dii<'static> {

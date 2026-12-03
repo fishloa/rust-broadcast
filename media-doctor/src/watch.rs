@@ -1434,10 +1434,8 @@ pub(crate) mod tests {
                     mode: scte35_splice::commands::SpliceMode::Program(
                         scte35_splice::commands::ProgramSplice::Immediate,
                     ),
-                    break_duration: auto_return.map(|auto_return| BreakDuration {
-                        auto_return,
-                        duration: 90_000,
-                    }),
+                    break_duration: auto_return
+                        .map(|auto_return| BreakDuration::new(auto_return, 90_000)),
                     ..SpliceInsert::default()
                 }),
                 SpliceDescriptorLoop::new(&[]),

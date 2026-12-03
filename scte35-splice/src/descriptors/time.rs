@@ -124,6 +124,7 @@ impl crate::traits::sealed::Sealed for TimeDescriptor {}
 
 impl SpliceDescriptorDef<'_> for TimeDescriptor {
     const TAG: u8 = TAG;
+    const IDENTIFIER: u32 = CUEI;
     const NAME: &'static str = "TIME";
 }
 

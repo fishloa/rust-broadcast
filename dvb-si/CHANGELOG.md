@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `carousel::ModuleReassembler::note_dii` refuses a module announced with more blocks than the 16-bit `blockNumber` can number (it could never complete and held its budget until `max_idle`), and reports every module a DII had refused, including a zero size, a size over `max_module_size` and no slot or byte budget left, through the new `refused_modules()` and `take_damage()` (R13-8, #4729).
 - `SiDemux`'s version gate keys an SDT by `original_network_id` and an EIT by `transport_stream_id` and `original_network_id` too, so two networks sharing a `transport_stream_id` are suppressed independently (#4711).
 - `demux::SiDemux` forgets the version gate of a PMT PID the PAT dropped, so a returning programme's unchanged PMT is emitted again (R11-e, #4711).
 - `carousel::biop::fs::CarouselFs::from_modules` skips a BIOP message it cannot parse by its declared size, keeps the rest of the module and reports it through `damage()` (R11-l, #4711).

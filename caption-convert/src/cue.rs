@@ -124,6 +124,30 @@ fn cea608_placement(screen: &cc_data::decode::Cea608Screen) -> Option<Placement>
     })
 }
 
+#[cfg(feature = "cc-data")]
+fn cea608_styled(screen: &cc_data::decode::Cea608Screen) -> bool {
+    use cc_data::decode::Cea608Color;
+    screen.rows().iter().any(|row| {
+        row.styled_cells()
+            .iter()
+            .any(|(_, c)| c.italics || c.underline || c.color != Cea608Color::White)
+    })
+}
+
+#[cfg(feature = "cc-data")]
+fn cea708_styled(windows: &[Option<cc_data::decode::Window>]) -> bool {
+    use cc_data::decode::{EdgeType, FontStyle, PenOffset, PenSize, WindowState};
+    windows.iter().flatten().any(|w| {
+        w.state == WindowState::Visible
+            && (w.italics
+                || w.underline
+                || w.edge_type != EdgeType::None
+                || w.pen_size != PenSize::Standard
+                || w.pen_offset != PenOffset::Normal
+                || w.font_style != FontStyle::Default)
+    })
+}
+
 /// The cue currently on screen: its start and text, not yet closed by an
 /// erase or replace.
 #[cfg(any(feature = "cc-data", feature = "teletext"))]
@@ -136,14 +160,33 @@ pub struct OpenCue {
     pub text: String,
 }
 
+/// The cue on screen: its start on the effective timeline, text, position
+/// and whether the source styled it.
+#[cfg(any(feature = "cc-data", feature = "teletext"))]
+struct Open {
+    start: u64,
+    text: String,
+    placement: Option<Placement>,
+    styled: bool,
+}
+
 /// Shared diff-based boundary tracker used by the 608, 708, and Teletext
 /// extractors: unrolls the 33-bit PTS and turns "displayed text changed"
 /// transitions into completed [`Cue`]s.
+///
+/// Frames are fed in presentation order, so a PTS that steps back is a break
+/// in the source's timeline (a splice, a programme change, an encoder
+/// restart). The open cue is closed at the last time seen before the step and
+/// the timeline continues from there: `offset` is what the unrolled PTS is
+/// shifted by so that no cue starts before the last one ended.
 #[cfg(any(feature = "cc-data", feature = "teletext"))]
 struct DiffState {
     unroller: timed_metadata::PtsUnroller,
-    open: Option<(u64, String, Option<Placement>)>,
+    open: Option<Open>,
     placements: Vec<Option<Placement>>,
+    last: u64,
+    offset: u64,
+    report: crate::report::ConversionReport,
 }
 
 #[cfg(any(feature = "cc-data", feature = "teletext"))]
@@ -153,11 +196,27 @@ impl DiffState {
             unroller: timed_metadata::PtsUnroller::default(),
             open: None,
             placements: Vec::new(),
+            last: 0,
+            offset: 0,
+            report: crate::report::ConversionReport::default(),
         }
     }
 
-    fn unroll(&mut self, pts33: u64) -> u64 {
-        self.unroller.unroll(pts33)
+    fn advance(&mut self, pts33: u64, cues: &mut Vec<Cue>) -> u64 {
+        let raw = self.unroller.unroll(pts33);
+        let effective = raw.saturating_add(self.offset);
+        if effective >= self.last {
+            self.last = effective;
+            return effective;
+        }
+        let last = self.last;
+        if let Some(open) = self.open.take() {
+            self.close(cues, open, last);
+        }
+        self.report
+            .record(crate::report::Feature::TimelineDiscontinuity, None);
+        self.offset = last.saturating_sub(raw);
+        last
     }
 
     /// Observe the decoded text at `ticks`; push a completed cue into `cues`
@@ -168,72 +227,78 @@ impl DiffState {
         ticks: u64,
         text: String,
         placement: Option<Placement>,
+        styled: bool,
         cues: &mut Vec<Cue>,
     ) {
         let changed = match &self.open {
-            Some((_, cur, _)) => *cur != text,
+            Some(open) => open.text != text,
             None => !text.is_empty(),
         };
         if !changed {
+            if let Some(open) = &mut self.open {
+                open.styled |= styled;
+            }
             return;
         }
-        if let Some((start, prev, prev_placement)) = self.open.take() {
-            self.close(cues, start, ticks, prev, prev_placement);
+        if let Some(open) = self.open.take() {
+            self.close(cues, open, ticks);
         }
         if !text.is_empty() {
-            self.open = Some((ticks, text, placement));
+            self.open = Some(Open {
+                start: ticks,
+                text,
+                placement,
+                styled,
+            });
         }
     }
 
-    fn close(
-        &mut self,
-        cues: &mut Vec<Cue>,
-        start: u64,
-        end: u64,
-        text: String,
-        placement: Option<Placement>,
-    ) {
-        let before = cues.len();
-        push_if_displayed(cues, start, end, text);
-        if cues.len() > before {
-            self.placements.push(placement);
+    fn close(&mut self, cues: &mut Vec<Cue>, open: Open, end: u64) {
+        use crate::report::Feature;
+        if open.text.is_empty() {
+            return;
         }
+        if end <= open.start {
+            self.report.record(Feature::BelowTimeResolution, None);
+            return;
+        }
+        if open.styled {
+            self.report.record(Feature::Style, None);
+        }
+        let unmapped = open.text.chars().filter(|&c| c == '\u{FFFD}').count();
+        if unmapped > 0 {
+            self.report
+                .record_many(Feature::UnmappableCharacter, None, unmapped);
+        }
+        self.placements.push(open.placement);
+        cues.push(Cue {
+            start: MediaTime::from_90khz_ticks(open.start),
+            end: MediaTime::from_90khz_ticks(end),
+            text: open.text,
+        });
     }
 
     fn take_placements(&mut self) -> Vec<Option<Placement>> {
         core::mem::take(&mut self.placements)
     }
 
+    fn take_report(&mut self) -> crate::report::ConversionReport {
+        core::mem::take(&mut self.report)
+    }
+
     fn open_cue(&self) -> Option<OpenCue> {
-        self.open.as_ref().map(|(start, text, _)| OpenCue {
-            start_pts_90k: *start,
-            text: text.clone(),
+        self.open.as_ref().map(|open| OpenCue {
+            start_pts_90k: open.start,
+            text: open.text.clone(),
         })
     }
 
     /// Close any still-open cue at end of stream (or a channel/service reset).
     fn finalize(&mut self, ticks: u64, cues: &mut Vec<Cue>) {
-        if let Some((start, prev, placement)) = self.open.take() {
-            self.close(cues, start, ticks, prev, placement);
+        if let Some(open) = self.open.take() {
+            self.close(cues, open, ticks);
         }
     }
-}
-
-/// Push `text` as a cue over `start..end` unless it was never on screen: empty
-/// text, or a zero-length interval. Real captures carry several caption
-/// updates under one access-unit PTS (the mux.js multi-channel capture has 21
-/// such cues on CC1), and a cue whose end equals its start is invisible
-/// (WebVTT requires the end time to be after the start time).
-#[cfg(any(feature = "cc-data", feature = "teletext"))]
-fn push_if_displayed(cues: &mut Vec<Cue>, start: u64, end: u64, text: String) {
-    if text.is_empty() || end <= start {
-        return;
-    }
-    cues.push(Cue {
-        start: MediaTime::from_90khz_ticks(start),
-        end: MediaTime::from_90khz_ticks(end),
-        text,
-    });
 }
 
 /// Extracts [`Cue`]s from a single CEA-608 data channel (CTA-608-E),
@@ -300,18 +365,28 @@ impl Cea608CueExtractor {
     /// `cc_data()`), tagged with that access unit's raw 33-bit PTS. Non-608
     /// triplets in `triplets` are ignored.
     pub fn push_frame(&mut self, pts33: u64, triplets: &[cc_data::CcTriplet]) {
-        let ticks = self.state.unroll(pts33);
+        let ticks = self.state.advance(pts33, &mut self.cues);
         self.decoder
             .push_triplets(triplets.iter().filter(|t| t.cc_type.is_cea608()));
         let text = self.decoder.channel_text(self.channel);
-        let placement = cea608_placement(self.decoder.screen(self.channel));
-        self.state.observe(ticks, text, placement, &mut self.cues);
+        let screen = self.decoder.screen(self.channel);
+        let placement = cea608_placement(screen);
+        let styled = cea608_styled(screen);
+        self.state
+            .observe(ticks, text, placement, styled, &mut self.cues);
     }
 
     /// Close any still-open cue at end of stream, at `end_pts33`.
     pub fn finalize(&mut self, end_pts33: u64) {
-        let ticks = self.state.unroll(end_pts33);
+        let ticks = self.state.advance(end_pts33, &mut self.cues);
         self.state.finalize(ticks, &mut self.cues);
+    }
+
+    /// What extraction left out since the last call: cues that never had a
+    /// duration, a timeline break, styling and unmappable characters. Reading
+    /// it clears it.
+    pub fn take_report(&mut self) -> crate::report::ConversionReport {
+        self.state.take_report()
     }
 
     /// Remove and return every cue whose end is already known, in start-time
@@ -374,6 +449,7 @@ impl Cea608CueExtractor {
 pub struct Cea708CueExtractor {
     decoder: cc_data::decode::Cea708Decoder,
     service_number: usize,
+    delays_seen: usize,
     state: DiffState,
     cues: Vec<Cue>,
 }
@@ -387,6 +463,7 @@ impl Cea708CueExtractor {
         Cea708CueExtractor {
             decoder: cc_data::decode::Cea708Decoder::new(),
             service_number,
+            delays_seen: 0,
             state: DiffState::new(),
             cues: Vec::new(),
         }
@@ -396,17 +473,33 @@ impl Cea708CueExtractor {
     /// `cc_data()`), tagged with that access unit's raw 33-bit PTS. Non-708
     /// triplets in `triplets` are ignored.
     pub fn push_frame(&mut self, pts33: u64, triplets: &[cc_data::CcTriplet]) {
-        let ticks = self.state.unroll(pts33);
+        let ticks = self.state.advance(pts33, &mut self.cues);
         self.decoder
             .push_triplets(triplets.iter().filter(|t| t.cc_type.is_cea708()));
+        let delays = self.decoder.delay_commands_ignored(self.service_number);
+        self.state.report.record_many(
+            crate::report::Feature::DelayIgnored,
+            None,
+            delays - self.delays_seen,
+        );
+        self.delays_seen = delays;
         let text = self.decoder.service_text(self.service_number);
-        self.state.observe(ticks, text, None, &mut self.cues);
+        let styled = cea708_styled(self.decoder.windows(self.service_number));
+        self.state
+            .observe(ticks, text, None, styled, &mut self.cues);
     }
 
     /// Close any still-open cue at end of stream, at `end_pts33`.
     pub fn finalize(&mut self, end_pts33: u64) {
-        let ticks = self.state.unroll(end_pts33);
+        let ticks = self.state.advance(end_pts33, &mut self.cues);
         self.state.finalize(ticks, &mut self.cues);
+    }
+
+    /// What extraction left out since the last call: cues that never had a
+    /// duration, a timeline break, styling and unmappable characters. Reading
+    /// it clears it.
+    pub fn take_report(&mut self) -> crate::report::ConversionReport {
+        self.state.take_report()
     }
 
     /// Remove and return every cue whose end is already known, in start-time
@@ -552,18 +645,27 @@ impl TeletextCueExtractor {
     /// tagged with that access unit's raw 33-bit PTS. Fields for other
     /// magazines/pages are ignored.
     pub fn push_frame(&mut self, pts33: u64, fields: &[dvb_vbi::TeletextDataField]) {
-        let ticks = self.state.unroll(pts33);
+        let ticks = self.state.advance(pts33, &mut self.cues);
         for field in fields {
             self.assembler.push(field);
         }
         let text = self.assembler.display_text();
-        self.state.observe(ticks, text, None, &mut self.cues);
+        let styled = self.assembler.unrendered_attributes() > 0;
+        self.state
+            .observe(ticks, text, None, styled, &mut self.cues);
     }
 
     /// Close any still-open cue at end of stream, at `end_pts33`.
     pub fn finalize(&mut self, end_pts33: u64) {
-        let ticks = self.state.unroll(end_pts33);
+        let ticks = self.state.advance(end_pts33, &mut self.cues);
         self.state.finalize(ticks, &mut self.cues);
+    }
+
+    /// What extraction left out since the last call: cues that never had a
+    /// duration, a timeline break, styling and unmappable characters. Reading
+    /// it clears it.
+    pub fn take_report(&mut self) -> crate::report::ConversionReport {
+        self.state.take_report()
     }
 
     /// Remove and return every cue whose end is already known, in start-time
@@ -683,6 +785,127 @@ mod tests {
         assert_eq!(ex.cues()[0].start, MediaTime::from_90khz_ticks(3));
         assert_eq!(ex.cues()[0].end, MediaTime::from_90khz_ticks(4));
         assert_eq!(ex.cues()[0].text, "HI");
+    }
+
+    fn frames(ex: &mut Cea608CueExtractor, pts: u64, words: &[(u8, u8)]) {
+        for (i, &(a, b)) in words.iter().enumerate() {
+            ex.push_frame(pts + i as u64, &[t608(a, b)]);
+        }
+    }
+
+    /// R12-3: a PTS restart under an open cue closes the cue at its last good
+    /// time, later cues follow on, and every cue stays in time order.
+    #[test]
+    fn a_pts_discontinuity_closes_the_open_cue_and_keeps_order() {
+        let mut ex = Cea608CueExtractor::new(cc_data::decode::Cea608Channel::Cc1);
+        let before = 36_000_000;
+        frames(&mut ex, before, &[(0x14, 0x20), (0x14, 0x70), (b'H', b'I')]);
+        ex.push_frame(before + 3, &[t608(0x14, 0x2F)]);
+        ex.push_frame(before + 90_000, &[t608(0, 0)]);
+        ex.push_frame(90_000, &[t608(0x14, 0x2C)]);
+        frames(
+            &mut ex,
+            100_000,
+            &[(0x14, 0x20), (0x14, 0x70), (b'Y', b'O')],
+        );
+        ex.push_frame(100_003, &[t608(0x14, 0x2F)]);
+        ex.push_frame(190_000, &[t608(0x14, 0x2C)]);
+        let cues = ex.cues();
+        let texts: Vec<&str> = cues.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["HI", "YO"], "{cues:?}");
+        assert_eq!(cues[0].start, MediaTime::from_90khz_ticks(before + 3));
+        assert_eq!(cues[0].end, MediaTime::from_90khz_ticks(before + 90_000));
+        assert!(
+            cues[0].end.ticks_90khz() <= cues[1].start.ticks_90khz(),
+            "{cues:?}"
+        );
+        assert!(
+            cues[1].start.ticks_90khz() < cues[1].end.ticks_90khz(),
+            "{cues:?}"
+        );
+        let report = ex.take_report();
+        assert_eq!(
+            report
+                .get(crate::report::Feature::TimelineDiscontinuity)
+                .map(|i| i.occurrences),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn a_cue_with_no_time_left_before_a_discontinuity_is_reported_not_dropped_silently() {
+        use crate::report::Feature;
+        let mut ex = Cea608CueExtractor::new(cc_data::decode::Cea608Channel::Cc1);
+        frames(
+            &mut ex,
+            36_000_000,
+            &[(0x14, 0x20), (0x14, 0x70), (b'H', b'I')],
+        );
+        ex.push_frame(36_000_003, &[t608(0x14, 0x2F)]);
+        ex.push_frame(90_000, &[t608(0x14, 0x2C)]);
+        assert!(ex.cues().is_empty());
+        let report = ex.take_report();
+        assert_eq!(
+            report
+                .get(Feature::BelowTimeResolution)
+                .map(|i| i.occurrences),
+            Some(1)
+        );
+        assert_eq!(
+            report
+                .get(Feature::TimelineDiscontinuity)
+                .map(|i| i.occurrences),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn an_underlined_608_cue_is_reported_as_styled() {
+        use crate::report::Feature;
+        let mut ex = Cea608CueExtractor::new(cc_data::decode::Cea608Channel::Cc1);
+        frames(
+            &mut ex,
+            0,
+            &[(0x14, 0x20), (0x14, 0x71), (b'H', b'I'), (0x14, 0x2F)],
+        );
+        ex.push_frame(10, &[t608(0x14, 0x2C)]);
+        assert_eq!(ex.cues().len(), 1);
+        let report = ex.take_report();
+        assert_eq!(report.get(Feature::Style).map(|i| i.occurrences), Some(1));
+        assert!(report.get(Feature::TimelineDiscontinuity).is_none());
+    }
+
+    #[test]
+    fn a_plain_608_cue_reports_no_style() {
+        let mut ex = Cea608CueExtractor::new(cc_data::decode::Cea608Channel::Cc1);
+        frames(
+            &mut ex,
+            0,
+            &[(0x14, 0x20), (0x14, 0x70), (b'H', b'I'), (0x14, 0x2F)],
+        );
+        ex.push_frame(10, &[t608(0x14, 0x2C)]);
+        assert_eq!(ex.cues().len(), 1);
+        assert!(ex.take_report().is_lossless());
+    }
+
+    #[test]
+    fn a_708_delay_command_is_reported() {
+        use crate::report::Feature;
+        let mut ex = Cea708CueExtractor::new(1);
+        ex.push_frame(0, &ccp_triplets(0, &[0x8D, 0x32, 0x8E]));
+        let report = ex.take_report();
+        assert_eq!(
+            report.get(Feature::DelayIgnored).map(|i| i.occurrences),
+            Some(2)
+        );
+        ex.push_frame(1, &ccp_triplets(1, &[0x8D, 0x01]));
+        assert_eq!(
+            ex.take_report()
+                .get(Feature::DelayIgnored)
+                .map(|i| i.occurrences),
+            Some(1),
+            "the report counts what happened since it was last read"
+        );
     }
 
     /// An unclosed cue is closed by `finalize` at end of stream.
@@ -863,5 +1086,43 @@ mod teletext_tests {
         assert_eq!(ex.cues()[0].text, "HI");
         assert_eq!(ex.cues()[0].start, MediaTime::from_90khz_ticks(1));
         assert_eq!(ex.cues()[0].end, MediaTime::from_90khz_ticks(2));
+    }
+
+    fn row_with(codes: &[u8], break_parity_at: Option<usize>) -> dvb_vbi::TeletextDataField {
+        let mut b = [0u8; 42];
+        b[0] = encode_hamming_8_4(1 << 3);
+        b[1] = encode_hamming_8_4(0);
+        for (i, &code) in codes.iter().enumerate() {
+            b[2 + i] = set_odd_parity(code);
+        }
+        for byte in b.iter_mut().skip(2 + codes.len()) {
+            *byte = set_odd_parity(0x20);
+        }
+        if let Some(i) = break_parity_at {
+            b[2 + i] ^= 0x80;
+        }
+        field(b)
+    }
+
+    #[test]
+    fn teletext_parity_failures_and_control_codes_are_reported() {
+        use crate::report::Feature;
+        let mut ex = TeletextCueExtractor::new(8, 0x88);
+        ex.push_frame(0, &[header()]);
+        ex.push_frame(
+            1,
+            &[row_with(&[0x0B, 0x0B, 0x01, b'H', b'I', 0x0A], Some(4))],
+        );
+        ex.finalize(2);
+        assert_eq!(ex.cues().len(), 1);
+        assert_eq!(ex.cues()[0].text, "H\u{FFFD}");
+        let report = ex.take_report();
+        assert_eq!(
+            report
+                .get(Feature::UnmappableCharacter)
+                .map(|i| i.occurrences),
+            Some(1)
+        );
+        assert_eq!(report.get(Feature::Style).map(|i| i.occurrences), Some(1));
     }
 }
