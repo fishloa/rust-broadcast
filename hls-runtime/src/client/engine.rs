@@ -1450,25 +1450,23 @@ impl HlsClient {
                         }
                     }
                 }
-                PreloadHintType::Map => {
-                    match Self::hint_byte_range(hint_uri, ll) {
-                        Ok(range) => {
-                            let map = MapTag {
-                                uri: hint_uri.clone(),
-                                byte_range: range.map(|range| SubRange {
-                                    length: range.len(),
-                                    offset: Some(range.offset()),
-                                }),
-                                extra_attrs: Vec::new(),
-                            };
-                            let outcome = self.ensure_init_requested(&map);
-                            absorb(&mut first_error, outcome)?;
-                        }
-                        Err(error) => {
-                            first_error.get_or_insert(error);
-                        }
+                PreloadHintType::Map => match Self::hint_byte_range(hint_uri, ll) {
+                    Ok(range) => {
+                        let map = MapTag {
+                            uri: hint_uri.clone(),
+                            byte_range: range.map(|range| SubRange {
+                                length: range.len(),
+                                offset: Some(range.offset()),
+                            }),
+                            extra_attrs: Vec::new(),
+                        };
+                        let outcome = self.ensure_init_requested(&map);
+                        absorb(&mut first_error, outcome)?;
                     }
-                }
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
+                },
                 _ => {
                     // RFC 8216bis §4.4.5.3 defines only PART/MAP today; a
                     // future hint type from a newer transmux is simply not
@@ -1485,13 +1483,12 @@ impl HlsClient {
             // advertises `CAN-BLOCK-RELOAD=YES` — `low_latency.is_some()`
             // alone is not enough (an origin sending `CAN-BLOCK-RELOAD=NO`
             // still carries parts/PART-INF, e.g. while ramping up support).
-            let open_parts = playlist
-                .open_segment
+            let open_parts = playlist.open_segment.as_ref().map_or(0, |o| o.parts.len());
+            let has_parts = playlist
+                .low_latency
                 .as_ref()
-                .map_or(0, |o| o.parts.len());
-            let has_parts = playlist.low_latency.as_ref().is_some_and(|ll| {
-                ll.part_target.is_some()
-            }) || open_parts > 0
+                .is_some_and(|ll| ll.part_target.is_some())
+                || open_parts > 0
                 || playlist.segments.iter().any(|seg| !seg.parts.is_empty());
             let blocking = playlist
                 .low_latency
@@ -1500,9 +1497,7 @@ impl HlsClient {
                 .map(|_| BlockingReload {
                     msn: next_msn,
                     part: has_parts.then(|| {
-                        broadcast_hls::PartIndex::new(
-                            u32::try_from(open_parts).unwrap_or(u32::MAX),
-                        )
+                        broadcast_hls::PartIndex::new(u32::try_from(open_parts).unwrap_or(u32::MAX))
                     }),
                 });
             let position = (next_msn, open_parts);
@@ -2581,7 +2576,10 @@ impl HlsClient {
             .saturating_sub(self.limits.max_segments);
         let from_prefix = excess.min(prefix.len());
         let from_delta = excess - from_prefix;
-        let dropped_head = prev.segments.get(..prefix_start + from_prefix).unwrap_or(&[]);
+        let dropped_head = prev
+            .segments
+            .get(..prefix_start + from_prefix)
+            .unwrap_or(&[]);
         let dropped_delta = merged.segments.get(..from_delta).unwrap_or(&[]);
         let carried = carried_key_tags(dropped_head.iter().chain(dropped_delta));
         let mut segments: Vec<MediaSegment> =
@@ -3619,7 +3617,10 @@ impl HlsClient {
             return;
         }
         if seg.parts.is_empty() {
-            if !self.resource_requests.contains_key(&ResourceId::Segment { msn }) {
+            if !self
+                .resource_requests
+                .contains_key(&ResourceId::Segment { msn })
+            {
                 let url = url::resolve(self.base(), &seg.uri);
                 self.advance_cursor(&url, &seg.byte_range);
             }
@@ -5552,7 +5553,9 @@ mod tests {
         client
             .delivered_segments
             .insert(broadcast_hls::MediaSequence::new(7));
-        client.init_for_map(&map).expect("a delivered slot makes room");
+        client
+            .init_for_map(&map)
+            .expect("a delivered slot makes room");
         assert!(client.inits.contains_key(&0), "the one in flight stays");
         assert!(!client.inits.contains_key(&1));
     }
@@ -5598,7 +5601,11 @@ mod tests {
                 break;
             };
             if let Action::FetchResource { id, .. } = action {
-                let body = if id == ResourceId::Init { &init } else { &segment };
+                let body = if id == ResourceId::Init {
+                    &init
+                } else {
+                    &segment
+                };
                 client.on_resource(id, body).expect("delivered");
             }
             peak = peak.max(client.inits.len());

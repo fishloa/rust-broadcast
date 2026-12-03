@@ -224,9 +224,7 @@ impl Expansion {
             .ok_or(AddressError::Overflow)?;
         let last_start = self
             .time
-            .checked_add(
-                cycle.time_at(last_pos).ok_or(AddressError::Overflow)? - phase,
-            )
+            .checked_add(cycle.time_at(last_pos).ok_or(AddressError::Overflow)? - phase)
             .ok_or(AddressError::Overflow)?;
         let last_d = cycle.duration_at(last_pos).ok_or(AddressError::Overflow)?;
         let cuts = end.is_some() && next_t.is_some();
@@ -318,7 +316,14 @@ impl TimelineIndex {
                     total,
                     max_segments,
                 };
-                state.pattern_entry(&mut runs, &mut cycles, s, pattern, next_t, period_end_ticks)?;
+                state.pattern_entry(
+                    &mut runs,
+                    &mut cycles,
+                    s,
+                    pattern,
+                    next_t,
+                    period_end_ticks,
+                )?;
                 let last = i + 1 == entries.len();
                 time = if s.r < 0 && next_t.is_some() && !last {
                     next_t.unwrap_or(state.time)

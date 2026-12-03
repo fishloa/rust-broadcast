@@ -41,7 +41,7 @@ fn timeline(repeats: i64, entry: Option<u64>, t: u64) -> SegmentTimeline {
 fn expected(k: u64, entry: u64, t: u64, start: u64) -> (u64, u64, u64) {
     let pos = entry + k;
     let at = |p: u64| (p / 2) * 3 + if p % 2 == 1 { 1 } else { 0 };
-    let duration = if pos % 2 == 0 { 1 } else { 2 };
+    let duration = if pos.is_multiple_of(2) { 1 } else { 2 };
     (start + k, t + at(pos) - at(entry), duration)
 }
 
@@ -62,10 +62,22 @@ fn a_pattern_costs_one_run_whatever_it_repeats() {
         let ix = TimelineIndex::build(&timeline(repeats, Some(entry), 100), 1, None, BOUND)
             .expect("build");
         assert_eq!(ix.len(), repeats as u64 + 1);
-        for k in [0u64, 1, 2, 3, 1_000_001, (repeats as u64) / 2, repeats as u64] {
+        for k in [
+            0u64,
+            1,
+            2,
+            3,
+            1_000_001,
+            (repeats as u64) / 2,
+            repeats as u64,
+        ] {
             let s = ix.segment(k).expect("segment");
             let (number, time, duration) = expected(k, entry, 100, 1);
-            assert_eq!((s.number, s.time, s.duration), (number, time, duration), "k={k}");
+            assert_eq!(
+                (s.number, s.time, s.duration),
+                (number, time, duration),
+                "k={k}"
+            );
             assert_eq!(ix.index_at_or_before(s.time), Some(k), "time {}", s.time);
         }
         assert!(ix.segment(repeats as u64 + 1).is_none());

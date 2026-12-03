@@ -32,10 +32,7 @@ fn head() -> &'static str {
 fn requests(client: &mut HlsClient) -> Vec<(ResourceId, Option<ByteRange>)> {
     let mut out = Vec::new();
     while let Some(action) = client.poll() {
-        if let Action::FetchResource {
-            id, byte_range, ..
-        } = action
-        {
+        if let Action::FetchResource { id, byte_range, .. } = action {
             out.push((id, byte_range));
         }
     }

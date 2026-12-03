@@ -616,6 +616,9 @@ fn a_start_number_near_the_top_never_repeats_a_url() {
         let segment = plan.get(index).expect("representable").expect("segment");
         urls.push(segment.number);
     }
-    assert_eq!(urls.iter().collect::<std::collections::BTreeSet<_>>().len(), 6);
+    assert_eq!(
+        urls.iter().collect::<std::collections::BTreeSet<_>>().len(),
+        6
+    );
     assert!(matches!(plan.get(6), Err(AddressError::Overflow)));
 }

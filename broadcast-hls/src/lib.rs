@@ -2857,10 +2857,11 @@ impl MediaPlaylist {
             reason: "missing required #EXT-X-TARGETDURATION".to_string(),
         })?;
 
-        let mut dangling: Vec<(usize, String, usize)> = [pending_extinf_line, pending_byte_range_line]
-            .into_iter()
-            .flatten()
-            .collect();
+        let mut dangling: Vec<(usize, String, usize)> =
+            [pending_extinf_line, pending_byte_range_line]
+                .into_iter()
+                .flatten()
+                .collect();
         dangling.sort_by_key(|(line_no, _, _)| *line_no);
         for (_, line, at) in dangling.iter().rev() {
             keep_verbatim_at(
@@ -8552,7 +8553,9 @@ seg0.m4s\n";
                 offset: Some(u64::MAX)
             })
         );
-        let again = MediaPlaylist::parse(&playlist.to_m3u8().expect("render"), &crate::test_limits()).expect("again");
+        let again =
+            MediaPlaylist::parse(&playlist.to_m3u8().expect("render"), &crate::test_limits())
+                .expect("again");
         assert_eq!(again.segments, playlist.segments);
     }
 

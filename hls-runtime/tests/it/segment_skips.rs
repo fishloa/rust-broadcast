@@ -55,9 +55,7 @@ fn requested(actions: &[Action]) -> Vec<(ResourceId, Option<ByteRange>)> {
     actions
         .iter()
         .filter_map(|a| match a {
-            Action::FetchResource {
-                id, byte_range, ..
-            } => Some((*id, *byte_range)),
+            Action::FetchResource { id, byte_range, .. } => Some((*id, *byte_range)),
             _ => None,
         })
         .collect()

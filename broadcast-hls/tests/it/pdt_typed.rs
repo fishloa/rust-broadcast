@@ -53,7 +53,10 @@ s0.m4s\n";
     assert_eq!(diagnostic.line_no, 4);
     assert_eq!(diagnostic.line, "#EXT-X-PROGRAM-DATE-TIME:not-a-date");
     assert_eq!(diagnostic.kind.to_string(), "invalid_program_date_time");
-    assert_eq!(pl.segments[0].pre_tags, ["#EXT-X-PROGRAM-DATE-TIME:not-a-date"]);
+    assert_eq!(
+        pl.segments[0].pre_tags,
+        ["#EXT-X-PROGRAM-DATE-TIME:not-a-date"]
+    );
     assert!(
         pl.to_m3u8()
             .unwrap()

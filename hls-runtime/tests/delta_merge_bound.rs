@@ -73,7 +73,9 @@ fn delta(skipped: usize, tail: usize) -> String {
 #[test]
 fn delta_updates_over_a_long_session_stay_bounded_and_flat() {
     let mut client = client();
-    client.on_playlist(full(WINDOW - 1).as_bytes()).expect("full");
+    client
+        .on_playlist(full(WINDOW - 1).as_bytes())
+        .expect("full");
     let held = WINDOW - 1;
     let mut early = 0;
     let mut late = 0;

@@ -25,6 +25,7 @@ mod failure_verdict;
 #[cfg(feature = "server")]
 mod frame_rate;
 mod golden_client;
+mod hint_ranges;
 #[cfg(feature = "std")]
 #[cfg(feature = "server")]
 mod hls_skip_delta;
@@ -32,7 +33,6 @@ mod hls_skip_delta;
 mod iframe_master;
 #[cfg(feature = "server")]
 mod iframe_playlist;
-mod hint_ranges;
 mod key_after_init;
 mod map_runs;
 #[cfg(feature = "server")]

@@ -82,7 +82,11 @@ fn a_ts_map_supplies_the_pat_and_pmt_the_segments_lack() {
             body,
         )
         .expect("the segment waits for its map");
-    assert_eq!(samples_of(&mut client), 0, "nothing without the PAT and PMT");
+    assert_eq!(
+        samples_of(&mut client),
+        0,
+        "nothing without the PAT and PMT"
+    );
     client
         .on_resource(ResourceId::Init, map)
         .expect("a TS map is an initialization section");
