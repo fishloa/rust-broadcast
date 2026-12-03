@@ -948,6 +948,14 @@ impl MatroskaDemux {
             {
                 Ok(Some(mapped)) => mapped,
                 Ok(None) => (data_config(&self.tracks[index].info), None),
+                Err(_) if codec_needs_first_frame(&self.tracks[index].info) => {
+                    self.events.push_back(DemuxEvent::damage(Damage::new(
+                        DamageKind::MediaUnitDropped,
+                        Severity::Degraded,
+                        "Block",
+                    )));
+                    return Ok(());
+                }
                 Err(error) => {
                     if self.tracks.len() == 1 {
                         return Err(error);

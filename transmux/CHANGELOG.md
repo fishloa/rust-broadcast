@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `MatroskaDemux` read a track whose configuration comes from its first Block (`A_AC3`, `A_EAC3`, VP8 key frames) and let one damaged first Block abandon the track, or refuse a single-track file, though every later Block was good; the Block is now dropped with a `MediaUnitDropped` damage report and the track is configured from the next one that parses, within the existing hold limits (R3-5, #4684).
 - The CMAF validator's `media.sample.non-sync-first` check now ends its sample-flags precedence at the init segment's `trex.default_sample_flags`, as it already did for durations; a fragment that left its flags to a non-sync `trex` default passed unflagged (R3-6, #4684).
 - `Segmenter` stated a first segment of duration-less samples as long as its anchor's absolute decode time: the cut measured each span from the track's `tfdt` instead of the previous sample's decode time. The segment's and each track part's `duration` now follow the same clock as the cut decision (#4660).
 - `SmoothSegmenter` and `SmoothPackager::package_track_fragment` stated the coded sample bytes as `SegmentSummary::bytes`, which is the size of the segment's bytes (a 22-byte payload in a 190-byte fragment); it is now the fragment's size, and `TrackPart::bytes` keeps the coded bytes (#4660).

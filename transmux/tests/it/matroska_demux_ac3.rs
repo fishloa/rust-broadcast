@@ -96,3 +96,32 @@ fn the_config_does_not_depend_on_how_the_input_is_fed() {
         assert_eq!(payloads(audio(&whole)), payloads(audio(&piecewise)));
     }
 }
+
+fn with_damaged_first_syncframe(fixture: &str, syncword: [u8; 2]) -> Vec<u8> {
+    let mut bytes = test_fixtures::read(fixture);
+    let at = bytes
+        .windows(syncword.len())
+        .position(|w| w == syncword)
+        .expect("the fixture holds a syncframe");
+    bytes[at] ^= 0xFF;
+    bytes
+}
+
+#[test]
+fn a_damaged_first_block_is_skipped_and_the_track_is_configured_from_the_next() {
+    for (fixture, syncword) in [("mkv/ac3.mkv", [0x0B, 0x77]), ("mkv/eac3.mkv", [0x0B, 0x77])] {
+        let bytes = with_damaged_first_syncframe(fixture, syncword);
+        let media = media_from_matroska(&bytes, CollectMode::Seekable)
+            .unwrap_or_else(|e| panic!("{fixture}: one bad first Block refused the file: {e}"));
+        let track = audio(&media);
+        assert_eq!(track.samples.len(), PACKETS - 1, "{fixture}: the later Blocks play");
+        assert!(
+            media
+                .damages
+                .iter()
+                .any(|d| d.kind() == broadcast_core::damage::DamageKind::MediaUnitDropped),
+            "{fixture}: the skipped Block is reported: {:?}",
+            media.damages
+        );
+    }
+}
