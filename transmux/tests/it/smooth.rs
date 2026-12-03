@@ -615,6 +615,30 @@ fn same_type_tracks_get_distinct_stream_names_and_urls() {
     assert!(second.url.contains("Fragments(audio_2="), "{}", second.url);
 }
 
+/// Every `Url` the packager writes conforms to the strict `UrlPattern`
+/// grammar, and two streams that state the same bitrate and the same fragment
+/// start still name different request paths.
+#[test]
+fn every_written_url_is_in_the_grammar_and_paths_are_unique() {
+    let mut media = demux_media();
+    let mut second = audio_track(&media).clone();
+    second.spec.track_id = broadcast_core::ids::TrackId::new(99);
+    media.tracks.push(second);
+    let manifest = crate::packagers::smooth(&SmoothPackager, &media).expect("package Smooth");
+    let parsed = SmoothManifest::parse(&manifest, test_harness::limits::smooth_limits())
+        .expect("parse manifest");
+    let mut paths = Vec::new();
+    for stream in &parsed.streams {
+        let pattern = broadcast_smooth::FragmentUrlPattern::parse(&stream.url)
+            .unwrap_or_else(|error| panic!("{error}"));
+        paths.push(pattern.expand(128_000, 0));
+    }
+    let mut sorted = paths.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(sorted.len(), paths.len(), "{paths:?}");
+}
+
 // ── Issue #4154: a break is stated in tfxd and the Manifest's c@t ──────────
 
 /// Smooth has no discontinuity element: a break closes the open fragment and

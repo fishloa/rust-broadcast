@@ -2082,31 +2082,62 @@ type HevcSpsParts = (
     HevcSliceSps,
 );
 
+/// What [`decode_ptl`] returns: `(general_profile_space, general_tier_flag,
+/// general_profile_idc, general_profile_compatibility_flags,
+/// general_constraint_indicator_flags, general_level_idc)`.
 #[cfg(feature = "hevc")]
-fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
-    need_in(sps_bytes, HEVC_NAL_HEADER_LEN, "HEVC SPS header")?;
+type HevcPtl = (u8, bool, u8, u32, u64, u8);
 
-    let mut r = BitReader::with_unescape(&sps_bytes[HEVC_NAL_HEADER_LEN..], "HEVC SPS")?;
-
+/// `sps_video_parameter_set_id` through `sps_seq_parameter_set_id` of an H.265
+/// SPS: the profile/tier/level and the id.
+#[cfg(feature = "hevc")]
+fn read_hevc_sps_head(r: &mut BitReader) -> Result<(HevcPtl, u64, u8)> {
     // sps_video_parameter_set_id — u(4)
     let _ = r.read_bits(U4_BITS, "sps_video_parameter_set_id")?;
     // sps_max_sub_layers_minus1 — u(3)
     let sps_max_sub_layers_minus1 = r.read_bits(U3_BITS, "sps_max_sub_layers_minus1")? as u8;
     // sps_temporal_id_nesting_flag — u(1)
     let _ = r.read_flag("sps_temporal_id_nesting_flag")?;
-
     // profile_tier_level(1, sps_max_sub_layers_minus1)
-    let (
-        general_profile_space,
-        general_tier_flag,
-        general_profile_idc,
-        general_profile_compatibility_flags,
-        general_constraint_indicator_flags,
-        general_level_idc,
-    ) = decode_ptl(&mut r, true, sps_max_sub_layers_minus1)?;
-
+    let ptl = decode_ptl(r, true, sps_max_sub_layers_minus1)?;
     // sps_seq_parameter_set_id — ue(v)
     let sps_id = r.read_ue("sps_seq_parameter_set_id")?;
+    Ok((ptl, sps_id, sps_max_sub_layers_minus1))
+}
+
+/// The `sps_seq_parameter_set_id` of an H.265 SPS NAL unit (2-byte NAL header
+/// included), `None` when the NAL unit ends or breaks before it.
+#[cfg(feature = "hevc")]
+pub(crate) fn peek_hevc_sps_id(sps_bytes: &[u8]) -> Option<u8> {
+    let mut r = BitReader::with_unescape(sps_bytes.get(HEVC_NAL_HEADER_LEN..)?, "HEVC SPS").ok()?;
+    u8::try_from(read_hevc_sps_head(&mut r).ok()?.1).ok()
+}
+
+/// The `seq_parameter_set_id` of an H.264 SPS NAL unit (1-byte NAL header
+/// included), `None` when the NAL unit ends before it.
+#[cfg(feature = "h264")]
+pub(crate) fn peek_avc_sps_id(sps_bytes: &[u8]) -> Option<u8> {
+    let mut r = BitReader::with_unescape(sps_bytes.get(AVC_SPS_HEADER_LEN..)?, "H.264 SPS").ok()?;
+    u8::try_from(r.read_ue("seq_parameter_set_id").ok()?).ok()
+}
+
+#[cfg(feature = "hevc")]
+fn decode_hevc_sps_inner(sps_bytes: &[u8]) -> Result<HevcSpsParts> {
+    need_in(sps_bytes, HEVC_NAL_HEADER_LEN, "HEVC SPS header")?;
+
+    let mut r = BitReader::with_unescape(&sps_bytes[HEVC_NAL_HEADER_LEN..], "HEVC SPS")?;
+    let (
+        (
+            general_profile_space,
+            general_tier_flag,
+            general_profile_idc,
+            general_profile_compatibility_flags,
+            general_constraint_indicator_flags,
+            general_level_idc,
+        ),
+        sps_id,
+        sps_max_sub_layers_minus1,
+    ) = read_hevc_sps_head(&mut r)?;
     // chroma_format_idc — ue(v)
     // H.265 §7.4.3.2 / Table 6-1: chroma_format_idc shall be 0..=3.
     let chroma_format_idc = ue_to_u8(

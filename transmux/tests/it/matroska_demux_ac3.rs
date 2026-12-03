@@ -132,3 +132,66 @@ fn a_damaged_first_block_is_skipped_and_the_track_is_configured_from_the_next() 
         );
     }
 }
+
+fn with_every_syncword_damaged(fixture: &str) -> Vec<u8> {
+    let mut bytes = test_fixtures::read(fixture);
+    let mut at = 0;
+    while at + 1 < bytes.len() {
+        if bytes[at] == 0x0B && bytes[at + 1] == 0x77 {
+            bytes[at] ^= 0xFF;
+            at += 2;
+        } else {
+            at += 1;
+        }
+    }
+    bytes
+}
+
+fn dropped_blocks(media: &Collected) -> Vec<u64> {
+    media
+        .damages
+        .iter()
+        .filter(|d| d.kind() == broadcast_core::damage::DamageKind::MediaUnitDropped)
+        .map(|d| d.location().ordinal().unwrap_or(1))
+        .collect()
+}
+
+/// A track none of whose Blocks can be configured reports one damage for the
+/// whole track with the number of Blocks dropped, not one per Block.
+#[test]
+fn blocks_of_a_track_that_never_configures_are_reported_once_with_their_count() {
+    for fixture in ["mkv/ac3.mkv", "mkv/eac3.mkv"] {
+        let bytes = with_every_syncword_damaged(fixture);
+        let media = media_from_matroska(&bytes, CollectMode::Seekable)
+            .unwrap_or_else(|e| panic!("{fixture}: {e}"));
+        assert_eq!(
+            dropped_blocks(&media),
+            [PACKETS as u64],
+            "{fixture}: {:?}",
+            media.damages
+        );
+    }
+}
+
+/// The leading Blocks dropped before the track configures are one report too.
+#[test]
+fn leading_blocks_dropped_before_the_track_configures_are_one_report_with_their_count() {
+    let bytes = test_fixtures::read("mkv/ac3.mkv");
+    let mut damaged = bytes.clone();
+    let mut hits = 0;
+    let mut at = 0;
+    while at + 1 < damaged.len() && hits < LEADING_DAMAGED {
+        if damaged[at] == 0x0B && damaged[at + 1] == 0x77 {
+            damaged[at] ^= 0xFF;
+            hits += 1;
+            at += 2;
+        } else {
+            at += 1;
+        }
+    }
+    let media = media_from_matroska(&damaged, CollectMode::Seekable).expect("demux");
+    assert_eq!(dropped_blocks(&media), [LEADING_DAMAGED as u64]);
+    assert_eq!(audio(&media).samples.len(), PACKETS - LEADING_DAMAGED);
+}
+
+const LEADING_DAMAGED: usize = 5;

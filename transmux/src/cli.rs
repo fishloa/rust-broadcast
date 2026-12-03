@@ -820,6 +820,13 @@ pub trait Emit {
     /// # Errors
     /// The sink's own failure, as a [`CliError`].
     fn side(&mut self, name: &str, bytes: &[u8]) -> CliResult<()>;
+    /// Move a file written with [`Emit::side`] to a path beside the main
+    /// output (`to` may name subdirectories), for a writer that learns a
+    /// file's final path only after the file was written.
+    ///
+    /// # Errors
+    /// The sink's own failure, as a [`CliError`].
+    fn rename_side(&mut self, from: &str, to: &str) -> CliResult<()>;
     /// Write the run's text manifest.
     ///
     /// # Errors
@@ -888,6 +895,15 @@ impl Emit for FileEmit {
         Ok(())
     }
 
+    fn rename_side(&mut self, from: &str, to: &str) -> CliResult<()> {
+        let target = self.dir.join(to);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::rename(self.dir.join(from), target)?;
+        Ok(())
+    }
+
     fn text(&mut self, text: &str) -> CliResult<()> {
         self.ensure_dir()?;
         std::fs::write(&self.main_path, text)?;
@@ -924,6 +940,10 @@ impl Emit for StdoutEmit {
     }
 
     fn side(&mut self, _name: &str, _bytes: &[u8]) -> CliResult<()> {
+        Err(CliError::ManifestToStdout)
+    }
+
+    fn rename_side(&mut self, _from: &str, _to: &str) -> CliResult<()> {
         Err(CliError::ManifestToStdout)
     }
 
@@ -964,12 +984,22 @@ enum Kind {
 }
 
 /// The Smooth Streaming writer: [`SmoothSegmenter`] cuts each stream's
-/// fragments, which go beside the manifest at the paths the manifest's `Url`
-/// templates state; the manifest is rendered from the summaries once the input has ended.
+/// fragments. A fragment is written under a provisional name as it arrives and
+/// moved, once the input has ended and the quality levels' bitrates are known,
+/// to the path the manifest's `Url` pattern names for it
+/// (`QualityLevels(<bitrate>)/Fragments(<name>=<start time>)`, MS-SSTR
+/// §2.2.2.4); the manifest is rendered from the summaries at the same point.
 struct SmoothStream {
     segmenter: SmoothSegmenter,
     log: SegmentSummaryLog,
     names: Vec<(TrackId, String)>,
+    staged: Vec<StagedFragment>,
+}
+
+struct StagedFragment {
+    track: TrackId,
+    start: u64,
+    staged_name: String,
 }
 
 impl SmoothStream {
@@ -990,29 +1020,57 @@ impl SmoothStream {
             segmenter,
             log: SegmentSummaryLog::with_capacity(crate::segment_log::LogCapacity::Unbounded),
             names,
+            staged: Vec::new(),
         })
     }
 
-    fn file_name(&self, segment: &SegmentOut) -> CliResult<String> {
-        let (_, name) = self
-            .names
+    fn stream_name(&self, track: TrackId) -> CliResult<&str> {
+        self.names
             .iter()
-            .find(|(track, _)| *track == segment.summary.track)
-            .ok_or(crate::Error::InvalidInput(
+            .find(|(candidate, _)| *candidate == track)
+            .map(|(_, name)| name.as_str())
+            .ok_or(CliError::Transmux(crate::Error::InvalidInput(
                 "smooth: a fragment names a track that was not announced",
-            ))?;
-        Ok(smooth_fragment_url(name).replace(
-            broadcast_smooth::TOKEN_START_TIME,
-            &segment.summary.start.to_string(),
-        ))
+            )))
     }
-}
 
-/// The `StreamIndex@Url` template of the fragments this writer lays beside the
-/// manifest: the manifest states the path each fragment was written at, so a
-/// client that expands it finds the file.
-fn smooth_fragment_url(name: &str) -> String {
-    format!("{name}-{}.m4s", broadcast_smooth::TOKEN_START_TIME)
+    fn stage(&mut self, segment: &SegmentOut, emit: &mut dyn Emit) -> CliResult<()> {
+        let track = segment.summary.track;
+        let start = segment.summary.start;
+        let staged_name = format!("{}-{start}.fragment", self.stream_name(track)?);
+        emit.side(&staged_name, &segment.bytes)?;
+        self.staged.push(StagedFragment {
+            track,
+            start,
+            staged_name,
+        });
+        self.log.push(segment)?;
+        Ok(())
+    }
+
+    fn place_fragments(&self, specs: &[TrackSpec], emit: &mut dyn Emit) -> CliResult<()> {
+        let bitrates = SmoothPackager.stream_bitrates(specs, &self.log)?;
+        for fragment in &self.staged {
+            let index = specs
+                .iter()
+                .position(|spec| spec.track_id == fragment.track)
+                .ok_or(CliError::Transmux(crate::Error::InvalidInput(
+                    "smooth: a fragment names a track that was not announced",
+                )))?;
+            let bitrate = bitrates.get(index).copied().ok_or(CliError::Transmux(
+                crate::Error::InvalidInput("smooth: a track has no quality level"),
+            ))?;
+            let path = broadcast_smooth::FragmentUrlPattern::new(self.stream_name(fragment.track)?)
+                .map_err(|_| {
+                    CliError::Transmux(crate::Error::InvalidInput(
+                        "smooth: a stream name is not a URI-safe track name",
+                    ))
+                })?
+                .expand(bitrate, fragment.start);
+            emit.rename_side(&fragment.staged_name, &path)?;
+        }
+        Ok(())
+    }
 }
 
 /// The LL-HLS writer: [`LlHlsSegmenter`] cuts parts and segments, written
@@ -1042,6 +1100,10 @@ struct CliStream {
     rebase: Option<RebaseStage>,
     specs: Vec<TrackSpec>,
     opts: Opts,
+    origin: TimelineOrigin,
+    /// Tracks that had no timed sample when the output started: each is placed
+    /// at its real offset from `origin` when its first one arrives.
+    unplaced: Vec<TrackId>,
     /// The `--decrypt` stage, standing between the demux events and the
     /// interleave/mux path. `None` when the caller did not ask to decrypt.
     #[cfg(feature = "cenc")]
@@ -1228,12 +1290,19 @@ impl CliStream {
                 }
                 RebaseStage::with_origin(origins)
             });
+        let unplaced = specs
+            .iter()
+            .map(|spec| spec.track_id)
+            .filter(|track| starts.first(*track).is_none())
+            .collect();
         Ok(Self {
             kind,
             interleave,
             rebase,
             specs,
             opts: opts.clone(),
+            origin,
+            unplaced,
             #[cfg(feature = "cenc")]
             decrypt,
         })
@@ -1289,7 +1358,42 @@ impl CliStream {
         Ok(())
     }
 
+    /// Place a track that had no timed sample when the output started at its
+    /// real offset from the origin the other tracks established, in the
+    /// output's own terms. A sample that precedes the origin cannot be placed
+    /// before it: the track starts at the origin and the shift is reported.
+    fn place_late_track(&mut self, track: TrackId, sample: &Sample) -> CliResult<()> {
+        let Some(at) = self.unplaced.iter().position(|unplaced| *unplaced == track) else {
+            return Ok(());
+        };
+        let Some(dts) = sample.timing.and_then(|timing| timing.dts()) else {
+            return Ok(());
+        };
+        self.unplaced.swap_remove(at);
+        let Some(spec) = self.specs.iter().find(|spec| spec.track_id == track) else {
+            return Ok(());
+        };
+        let ahead = dts.saturating_sub(self.origin.in_timescale(spec.timescale));
+        let offset = u64::try_from(ahead).unwrap_or(0);
+        if ahead < 0 {
+            eprintln!(
+                "warning: track {} first appeared {} ticks before the output's origin and starts at the origin",
+                track.value(),
+                ahead.unsigned_abs()
+            );
+        }
+        match &mut self.kind {
+            Kind::Hls { segmenter, .. } => segmenter.set_start_decode_time(track, offset)?,
+            Kind::TsHls(segmenter) => segmenter.set_start_decode_time(track, offset)?,
+            Kind::LlHls(stream) => stream.segmenter.set_start_decode_time(track, offset)?,
+            Kind::Dash(stage) => stage.place_track(track, offset)?,
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn sample(&mut self, track: TrackId, sample: Sample, emit: &mut dyn Emit) -> CliResult<()> {
+        self.place_late_track(track, &sample)?;
         #[cfg(feature = "cenc")]
         if let Some(stage) = self.decrypt.as_mut() {
             if !self.specs.iter().any(|kept| kept.track_id == track) {
@@ -1495,9 +1599,7 @@ impl CliStream {
                 }
                 (OutputFormat::Smooth, MuxOutput::Segment(segment)) => {
                     if let Kind::Smooth(stream) = &mut self.kind {
-                        let name = stream.file_name(segment)?;
-                        emit.side(&name, &segment.bytes)?;
-                        stream.log.push(segment)?;
+                        stream.stage(segment, emit)?;
                     }
                 }
                 (_, MuxOutput::Text(text)) => emit.text(text)?,
@@ -1548,11 +1650,8 @@ impl CliStream {
                 emit.text(&text)?;
             }
             Kind::Smooth(stream) => {
-                let text = SmoothPackager.render_with_fragment_url(
-                    &self.specs,
-                    &stream.log,
-                    &smooth_fragment_url,
-                )?;
+                stream.place_fragments(&self.specs, emit)?;
+                let text = SmoothPackager.render(&self.specs, &stream.log)?;
                 emit.text(&text)?;
             }
             Kind::LlHls(stream) => {
@@ -1757,6 +1856,34 @@ impl DashStream {
         }
     }
 
+    /// Put a track that had no sample when the output started at `offset`
+    /// ticks after the origin, and state the Representations on a
+    /// `SegmentTimeline` when that offset needs one.
+    fn place_track(&mut self, track: TrackId, offset: u64) -> CliResult<()> {
+        self.segmenter.set_start_decode_time(track, offset)?;
+        let anchor_base = self.tracks[self.anchor].base;
+        let segment = u64::from(self.opts.segment_duration.max(1));
+        let anchor_scale = self.anchor_scale;
+        let Some(state) = self
+            .tracks
+            .iter_mut()
+            .find(|state| state.spec.track_id == track && !state.opened)
+        else {
+            return Ok(());
+        };
+        state.base = offset;
+        state.elapsed = offset;
+        let scale = u64::from(state.spec.timescale.get());
+        let beyond_tolerance = offset.saturating_mul(PERCENT)
+            > DASH_DEFAULT_TOLERANCE_PERCENT
+                .saturating_mul(segment)
+                .saturating_mul(scale);
+        let leads_anchor = u128::from(offset) * u128::from(anchor_scale)
+            < u128::from(anchor_base) * u128::from(scale);
+        self.timeline |= beyond_tolerance || leads_anchor;
+        Ok(())
+    }
+
     fn process_segments(&mut self) -> CliResult<()> {
         while let Some(output) = self.segmenter.poll() {
             match output {
@@ -1833,6 +1960,10 @@ impl DashStream {
                     let Some(count) = plan_consume(state, end, last, final_input) else {
                         break;
                     };
+                    if count == 0 {
+                        state.boundaries.pop_front();
+                        continue;
+                    }
                     let samples: Vec<Sample> = state.pending.drain(0..count).collect();
                     let sequence = state.next_segment.saturating_add(1);
                     let bytes = build_media_segment(

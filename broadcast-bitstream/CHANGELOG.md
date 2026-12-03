@@ -11,6 +11,7 @@ This crate has never been published: there is no earlier release to migrate from
 
 ### Breaking
 
+- `avc_slice_header_len`, `hevc_slice_header_len` and `AvcParamSets::slice_header_len` / `HevcParamSets::slice_header_len` take a last argument, `scratch: &mut Vec<u8>`, the buffer the unescaped slice header bytes go into: a caller that reads many NAL units passes the same one and allocates once (R4-5, #4696). `BitReader::with_unescape_in` and `release_into`, and `rbsp::unescape_into`, are the pieces.
 - `AvcSlicePps::new` is removed: `decode_avc_slice_pps` is the one constructor, and the type holds more fields than the argument list could carry.
 
 ### Added
@@ -23,6 +24,8 @@ This crate has never been published: there is no earlier release to migrate from
 
 ### Fixed
 
+- Reading a slice header allocated per NAL unit (a PPS id peek, the unescaped copy per probe round, two vectors per H.265 `pred_weight_table` list); none remains, and the parameter-set caches keep their few entries in a small id table instead of a tree node sized for eleven. `iter_length_prefixed_nals` sizes its list from a first walk of the length fields instead of growing it (R4-5, #4696).
+- `AvcParamSets::observe_nal` and `HevcParamSets::observe_nal` keep the previous entry for an id when a re-sent SPS or PPS fails to decode; they now remove it (the id is read from the unusable NAL unit when it can be), so the slices that follow are not measured against a set the stream replaced and are counted as unlocated instead (R4-7, #4697).
 - `vvc_config_from_parameter_sets` writes `num_bytes_constraint_info` 1 with a zero `general_constraint_info` byte (the form FFmpeg and MPEG's conformance files carry; GPAC writes 12), where it wrote 0 that no evidence writer produces. The GPAC comparison test now compares `general_constraint_info` and a tool-free test pins the length against the muxer's own record (`private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`).
 - `vvc_config_from_parameter_sets` writes `ptl_present_flag` 1 with the PTL record, chroma format, bit depth, maximum picture size and sublayer count read from the SPS, as GPAC and FFmpeg do; the old record (parameter sets only) left GPAC without profile, chroma or bit depth. An SPS with subpicture information before its bit depth keeps the old form (#4548).
 - `AudioSpecificConfig::serialize_into` refuses an object type, sampling-frequency index, channel configuration, explicit rate or trailing bits wider than their fields with `FieldOverflow` instead of masking them (#4624).

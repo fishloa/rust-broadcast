@@ -337,6 +337,7 @@ pub struct CencEncryptStage {
 struct TrackNal {
     codec: NalCodec,
     avc: Option<AvcParamSets>,
+    scratch: Vec<u8>,
     hevc: Option<HevcParamSets>,
 }
 
@@ -374,7 +375,12 @@ impl TrackNal {
             }
             _ => None,
         };
-        Some(Self { codec, avc, hevc })
+        Some(Self {
+            codec,
+            avc,
+            hevc,
+            scratch: Vec::new(),
+        })
     }
 
     fn observe(&mut self, nal: &[u8]) {
@@ -386,15 +392,15 @@ impl TrackNal {
         }
     }
 
-    fn slice_header_len(&self, nal: &[u8]) -> Option<usize> {
+    fn slice_header_len(&mut self, nal: &[u8]) -> Option<usize> {
         let mut window = HEADER_PROBE_BYTES;
         loop {
             let found = match (&self.avc, &self.hevc) {
                 (Some(sets), _) => sets
-                    .slice_header_len(nal, window)
+                    .slice_header_len(nal, window, &mut self.scratch)
                     .map(|len| len.nal_bytes()),
                 (None, Some(sets)) => sets
-                    .slice_header_len(nal, window)
+                    .slice_header_len(nal, window, &mut self.scratch)
                     .map(|len| len.nal_bytes()),
                 (None, None) => return None,
             };
@@ -1025,9 +1031,9 @@ fn clears_non_vcl(codec: NalCodec, scheme: CencScheme) -> bool {
 }
 
 /// Whether the clear run of a VCL NAL unit covers its slice header: `cenc`,
-/// `cens` and `cbcs` on the codecs whose slice header a reader here locates,
-/// where Bento4 and GPAC both leave it clear. `cbc1` (the tools differ), HEVC
-/// (no reader yet) and VVC (no evidence) keep the NAL header only.
+/// `cens` and `cbcs` on AVC and HEVC, whose slice headers a reader here
+/// locates, where Bento4 and GPAC both leave it clear. `cbc1` (the tools
+/// differ) and VVC (no evidence) keep the NAL header only.
 fn clears_slice_header(codec: NalCodec, scheme: CencScheme) -> bool {
     matches!(codec, NalCodec::Avc | NalCodec::Hevc)
         && matches!(

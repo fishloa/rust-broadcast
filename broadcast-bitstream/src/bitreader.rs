@@ -91,6 +91,33 @@ impl BitReader {
         })
     }
 
+    /// [`Self::with_unescape`] writing the unescaped bytes into `scratch`, so a
+    /// caller that reads many NAL units reuses one buffer: the reader takes it
+    /// (an error leaves it in `scratch`) and [`Self::release_into`] gives it
+    /// back.
+    pub fn with_unescape_in(
+        scratch: &mut Vec<u8>,
+        nal_body: &[u8],
+        what: &'static str,
+    ) -> Result<Self> {
+        let mut rbsp = core::mem::take(scratch);
+        crate::rbsp::unescape_into(&mut rbsp, nal_body);
+        if rbsp.is_empty() {
+            *scratch = rbsp;
+            return Err(Error::BufferTooShort(BufferTooShort::new(1, 0, what)));
+        }
+        Ok(Self {
+            data: rbsp,
+            bit_pos: 0,
+        })
+    }
+
+    /// Give the reader's buffer back to `scratch` for the next
+    /// [`Self::with_unescape_in`].
+    pub fn release_into(self, scratch: &mut Vec<u8>) {
+        *scratch = self.data;
+    }
+
     /// Bits consumed so far.
     #[must_use]
     pub fn bit_position(&self) -> usize {

@@ -70,6 +70,13 @@ impl Emit for MemoryEmit {
         Ok(())
     }
 
+    fn rename_side(&mut self, from: &str, to: &str) -> CliResult<()> {
+        if let Some(entry) = self.side.iter_mut().find(|(name, _)| name == from) {
+            entry.0 = to.to_string();
+        }
+        Ok(())
+    }
+
     fn text(&mut self, text: &str) -> CliResult<()> {
         self.text = Some(text.to_string());
         Ok(())

@@ -930,6 +930,8 @@ fn smooth_streams(text: &str, segments: &Files) -> Result<Vec<Stream>, String> {
         if stream.chunks.map(|advertised| advertised as usize) != Some(chunks.len()) {
             return Err(format!("{name}: Chunks disagrees with the c list"));
         }
+        let pattern = broadcast_smooth::FragmentUrlPattern::parse(&stream.url)
+            .map_err(|error| format!("{name}: the manifest's Url breaks the grammar: {error}"))?;
         let first = chunks.first().ok_or("a StreamIndex has no chunk")?.0;
         let first_path = stream.resolve_fragment_url(quality.bitrate, first);
         let first_bytes = file(segments, &first_path)?;
@@ -948,6 +950,9 @@ fn smooth_streams(text: &str, segments: &Files) -> Result<Vec<Stream>, String> {
         let mut fragments = Vec::new();
         for (start, _) in &chunks {
             let path = stream.resolve_fragment_url(quality.bitrate, *start);
+            if path != pattern.expand(quality.bitrate, *start) {
+                return Err(format!("{name}: the two expansions disagree on {path}"));
+            }
             fragments.push(
                 file(segments, &path)
                     .map_err(|error| {
@@ -1326,7 +1331,10 @@ fn write_output(dir: &Path, kind: OutputKind, output: &Output) -> PathBuf {
             };
             std::fs::write(dir.join(name), text).expect("write manifest");
             for (segment, bytes) in segments {
-                std::fs::write(dir.join(segment), bytes).expect("write segment");
+                let path = dir.join(segment);
+                std::fs::create_dir_all(path.parent().expect("a file path has a parent"))
+                    .expect("create segment directory");
+                std::fs::write(path, bytes).expect("write segment");
             }
             dir.join(name)
         }
@@ -1859,6 +1867,90 @@ fn cli_matrix_staggered_starts_every_output_seekable_and_forward() {
                 verify_by_codec(kind, &input, &forward),
                 &mut failures,
             );
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The sample bytes the forward CLI buffers before it starts the output
+/// without waiting for every track's first sample (`FLV_TRACK_SETTLE_BYTES`).
+const SETTLE_BUDGET_BYTES: usize = 1 << 20;
+
+/// `ts/h264-aac.ts` with its video repeated until it holds more than the
+/// forward CLI's settle budget before the audio's first sample: the audio
+/// starts at two thirds of the video's span, a track that is silent while the
+/// video fills the budget (a second language that comes on air late).
+fn audio_after_the_budget_input() -> Vec<u8> {
+    let mut media = collect::media_from_ts(&read("ts/h264-aac.ts")).expect("demux TS");
+    let video = media
+        .tracks
+        .iter_mut()
+        .find(|track| track.spec.config.is_video())
+        .expect("a video track");
+    let one_copy: Vec<_> = video.samples.clone();
+    let copy_bytes: usize = one_copy.iter().map(|sample| sample.data.len()).sum();
+    let first = one_copy[0].timing.and_then(|t| t.dts()).expect("a dts");
+    let last = one_copy.last().expect("samples");
+    let covered = last.timing.and_then(|t| t.dts()).expect("a dts") - first;
+    let span = covered + covered / (one_copy.len() as i64 - 1);
+    let copies = (3 * SETTLE_BUDGET_BYTES).div_ceil(copy_bytes);
+    for copy in 1..copies {
+        for sample in &one_copy {
+            let mut sample = sample.clone();
+            if let Some(timing) = sample.timing.as_mut() {
+                timing.shift(span * copy as i64);
+            }
+            video.samples.push(sample);
+        }
+    }
+    let video_scale = i64::from(video.spec.timescale.get());
+    let late_secs = (span * copies as i64 * 2 / 3) as f64 / video_scale as f64;
+    let audio = media
+        .tracks
+        .iter_mut()
+        .find(|track| track.spec.config.is_audio())
+        .expect("an audio track");
+    let delta = (late_secs * f64::from(audio.spec.timescale.get())) as i64;
+    for sample in &mut audio.samples {
+        if let Some(timing) = sample.timing.as_mut() {
+            timing.shift(delta);
+        }
+    }
+    collect::cmaf_from_media(&media, std::time::Duration::from_secs(1))
+        .expect("segment the late-audio media")
+        .to_contiguous()
+}
+
+/// The forward CLI starts its output once the settle budget is spent even if a
+/// track has not produced a sample; that track's first sample, arriving later,
+/// is placed at its real offset from the origin, as the seekable read places
+/// it.
+#[test]
+fn a_track_first_heard_after_the_settle_budget_keeps_its_offset() {
+    let input = audio_after_the_budget_input();
+    let source = collect_input(Container::Mp4, &input);
+    let starts = first_decode_secs(&source);
+    let spread = starts.iter().map(|(_, s)| *s).fold(f64::MIN, f64::max)
+        - starts.iter().map(|(_, s)| *s).fold(f64::MAX, f64::min);
+    assert!(spread > 1.0, "the input staggers its tracks: {starts:?}");
+    let mut failures = Vec::new();
+    for kind in OUTPUTS
+        .iter()
+        .filter(|kind| kind.format != OutputFormat::Progressive)
+    {
+        let what = format!("late audio -> {}", kind.name);
+        for (how, run) in [
+            ("seekable", run_bytes(&input, &opts(*kind))),
+            ("forward", run_bytes_forward(&input, &opts(*kind))),
+        ] {
+            match run {
+                Ok(output) => {
+                    if let Err(why) = verify_by_codec(*kind, &input, &output) {
+                        failures.push(format!("{what} ({how}): read-back disagrees: {why}"));
+                    }
+                }
+                Err(error) => failures.push(format!("{what} ({how}): refused: {error}")),
+            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

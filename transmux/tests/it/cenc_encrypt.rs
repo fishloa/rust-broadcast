@@ -1202,25 +1202,71 @@ fn assert_nal_subsample_map(
     assert!(nals > 0, "fixture must carry length-prefixed NAL units");
 }
 
+/// The `(BytesOfClearData, BytesOfProtectedData)` of each sample of
+/// `ts/hevc/main.ts` (one coded slice per sample) as Bento4 `mp4encrypt` 1.6
+/// and GPAC `gpac cecrypt` 26.07 write them under `cbcs` (1:9 pattern), the
+/// two tools agreeing entry for entry: the clip stream-copied to MP4 with
+/// FFmpeg (`-c:v copy -tag:v hvc1`) and fragmented with `mp4fragment`, the
+/// entries read from `mp4dump`. The first sample's clear run holds the
+/// parameter sets and SEI wholly (the tools' MP4 lacks the access unit
+/// delimiter and in-band parameter sets the TS sample carries, so only that
+/// sample's protected run is comparable); each later one is the length prefix
+/// and the slice segment header.
+const HEVC_MAIN_TS_CBCS_TOOL_SUBSAMPLES: [(u16, u32); 15] = [
+    (2334, 3638),
+    (25, 1703),
+    (24, 565),
+    (26, 2091),
+    (25, 936),
+    (25, 484),
+    (25, 448),
+    (28, 1569),
+    (26, 884),
+    (25, 353),
+    (25, 350),
+    (27, 910),
+    (28, 1029),
+    (25, 688),
+    (25, 469),
+];
+
 #[test]
-fn nal_aware_subsampling_clears_the_hevc_header_and_slice_segment_header() {
+fn the_hevc_cbcs_subsample_map_is_the_one_both_tools_write() {
     let original = hevc_media();
     let mut media = hevc_media();
     let cfg = EncryptConfig::new(CencScheme::Cbcs, KID_A, SubsamplePolicy::Video);
     encrypt_into(KEY_A, &mut media, &cfg).expect("encrypt HEVC");
-    let mut sets = broadcast_bitstream::hevc_slice_header::HevcParamSets::new();
-    let CodecConfig::Hevc { config, .. } = &original.tracks[0].spec.config else {
-        panic!("not an HEVC track");
-    };
-    for nal in config.config.arrays.iter().flat_map(|a| a.nalus.iter()) {
-        sets.observe_nal(nal.get());
+    let protections = sample_protections(&media.tracks[0]);
+    assert_eq!(protections.len(), HEVC_MAIN_TS_CBCS_TOOL_SUBSAMPLES.len());
+    for (index, ((entry, sample), orig)) in protections
+        .iter()
+        .zip(&media.tracks[0].samples)
+        .zip(&original.tracks[0].samples)
+        .enumerate()
+    {
+        let (clear, protected) = HEVC_MAIN_TS_CBCS_TOOL_SUBSAMPLES[index];
+        let got: Vec<(u16, u32)> = entry
+            .subsamples
+            .iter()
+            .map(|sub| (sub.bytes_of_clear_data, sub.bytes_of_protected_data))
+            .collect();
+        let clear = if index == 0 {
+            assert_eq!(got.len(), 1, "sample {index}");
+            assert_eq!(got[0].1, protected, "sample {index}");
+            assert_eq!(
+                got[0].0 as usize + got[0].1 as usize,
+                sample.data.len(),
+                "sample {index}"
+            );
+            got[0].0
+        } else {
+            assert_eq!(got, [(clear, protected)], "sample {index}");
+            clear
+        };
+        let clear = usize::from(clear);
+        assert_eq!(&sample.data[..clear], &orig.data[..clear], "sample {index}");
+        assert_ne!(&sample.data[clear..], &orig.data[clear..], "sample {index}");
     }
-    let slice_header = |nal: &[u8]| {
-        sets.slice_header_len(nal, nal.len())
-            .expect("slice segment header")
-            .nal_bytes()
-    };
-    assert_nal_subsample_map(&original, &media, &slice_header, true);
 }
 
 #[test]

@@ -158,16 +158,17 @@ const KEY: [u8; 16] = [
 /// - 65 / 3_904 / 102 (2026-12-02) — `TrackEncryptionBox` gained the 8-byte
 ///   `wire` pointer carrying a `tenc`'s reserved bytes, flags and trailing
 ///   bytes (#4642); the one track spec's `tenc` is 8 bytes wider.
-/// - 101 / 6_576 / 138 (2026-12-03) — #4688: the map now covers each slice
-///   header, so the stage decodes the track's parameter sets once and reads each
-///   VCL NAL's first 16 bytes (doubling while the header runs on): about 2.7 KB
-///   of one-off and per-NAL scratch, independent of the payload size.
+/// - 71 / 5_152 / 108 (2026-12-03) — #4688, #4696: the map now covers each slice
+///   header, so the stage decodes the track's parameter sets once (two
+///   small id tables) and reads every VCL NAL's header through one scratch
+///   buffer it owns: about 1.2 KB of one-off allocation, none per NAL unit
+///   (`encrypt_allocations_do_not_grow_with_the_number_of_slices`).
 ///
 /// Re-measure and update these (with a fresh date) if a legitimate change
 /// moves them; do not widen a tolerance instead.
-const CENC_MEASURED_ALLOCS: usize = 101;
-const CENC_MEASURED_ALLOC_BYTES: usize = 6_576;
-const CENC_MEASURED_DEALLOCS: usize = 138;
+const CENC_MEASURED_ALLOCS: usize = 71;
+const CENC_MEASURED_ALLOC_BYTES: usize = 5_152;
+const CENC_MEASURED_DEALLOCS: usize = 108;
 // NOTE: the three pinned metrics (allocs/alloc_bytes/deallocs) are asserted
 // with `assert_eq!` below, not a tolerance band. A tolerance multiple (e.g.
 // "within 2x") is wide enough that short-circuiting the `CencEncryptStage` feed
@@ -217,11 +218,11 @@ fn cenc_encrypt_allocation_count_over_real_fixture() {
     // fixture is 4040/22927 ≈ 17.6% — a quarter of the payload gives ~1.4x
     // headroom over that measured ratio (tolerating platform/measurement
     // jitter) while still catching a copy regression by a wide margin (which
-    // would land at or above 100%, not 33%; the ceiling was a quarter before #4688 added the slice-header reader's scratch, which does not grow with the payload).
+    // would land at or above 100%, not 25%).
     assert!(
-        alloc_bytes < total_payload / 3,
+        alloc_bytes < total_payload / 4,
         "encrypt allocated {alloc_bytes} bytes over a {total_payload}-byte payload \
-         (>33%) — looks like a per-sample or per-subsample payload copy regression"
+         (>25%) — looks like a per-sample or per-subsample payload copy regression"
     );
     assert_eq!(
         alloc_bytes, CENC_MEASURED_ALLOC_BYTES,
@@ -241,6 +242,70 @@ fn cenc_encrypt_allocation_count_over_real_fixture() {
         "dealloc count {deallocs} drifted from the pinned measurement of \
          {CENC_MEASURED_DEALLOCS} — re-measure and update the const if this is a legitimate \
          change"
+    );
+}
+
+const AVC_NAL_LENGTH_FIELD: usize = 4;
+const AVC_NAL_TYPE_MASK: u8 = 0x1f;
+const AVC_FIRST_SLICE_TYPE: u8 = 1;
+const AVC_IDR_SLICE_TYPE: u8 = 5;
+const FEW_SLICES_PER_PICTURE: usize = 2;
+const MANY_SLICES_PER_PICTURE: usize = 16;
+
+/// `media` with every coded slice NAL unit of each sample repeated
+/// `slices_per_picture` times: the same pictures cut into more slices.
+fn with_slices_repeated(media: &Media, slices_per_picture: usize) -> Media {
+    let mut sliced = media.clone();
+    for sample in &mut sliced.tracks[0].samples {
+        let mut data = Vec::new();
+        let mut at = 0;
+        while at + AVC_NAL_LENGTH_FIELD <= sample.data.len() {
+            let len = u32::from_be_bytes(
+                sample.data[at..at + AVC_NAL_LENGTH_FIELD]
+                    .try_into()
+                    .expect("length field"),
+            ) as usize;
+            let end = at + AVC_NAL_LENGTH_FIELD + len;
+            let kind = sample.data[at + AVC_NAL_LENGTH_FIELD] & AVC_NAL_TYPE_MASK;
+            let copies = if (AVC_FIRST_SLICE_TYPE..=AVC_IDR_SLICE_TYPE).contains(&kind) {
+                slices_per_picture
+            } else {
+                1
+            };
+            for _ in 0..copies {
+                data.extend_from_slice(&sample.data[at..end]);
+            }
+            at = end;
+        }
+        sample.data = data.into();
+    }
+    sliced
+}
+
+fn encrypt_allocations(media: Media) -> (usize, usize) {
+    let cfg = EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::Video);
+    reset_counters();
+    encrypt_through_stage(media, cfg);
+    let (allocs, _, _) = snapshot_counters();
+    (allocs, ThreadCounting::snapshot().bytes)
+}
+
+/// Reading each slice header must not allocate per NAL unit: cutting every
+/// picture into eight times as many slices (two to sixteen) leaves the
+/// allocation count where it was.
+#[test]
+fn encrypt_allocations_do_not_grow_with_the_number_of_slices() {
+    let media = clear_video_media();
+    let (few, _) = encrypt_allocations(with_slices_repeated(&media, FEW_SLICES_PER_PICTURE));
+    let (many, _) = encrypt_allocations(with_slices_repeated(&media, MANY_SLICES_PER_PICTURE));
+    eprintln!(
+        "MEASUREMENT slices: {FEW_SLICES_PER_PICTURE} per picture {few} allocs, \
+         {MANY_SLICES_PER_PICTURE} per picture {many} allocs"
+    );
+    assert_eq!(
+        few, many,
+        "{MANY_SLICES_PER_PICTURE} slices per picture instead of {FEW_SLICES_PER_PICTURE} \
+         changed the allocation count"
     );
 }
 
@@ -270,11 +335,11 @@ fn cenc_encrypt_allocation_count_over_real_fixture() {
 ///   history above).
 /// - 65 / 4_024 / 102 (2026-12-02) — the `tenc` `wire` pointer (see the `cenc`
 ///   history above).
-/// - 101 / 6_696 / 138 (2026-12-03) — the slice-header reader's scratch (see the
-///   `cenc` history above).
-const CBCS_MEASURED_ALLOCS: usize = 101;
-const CBCS_MEASURED_ALLOC_BYTES: usize = 6_696;
-const CBCS_MEASURED_DEALLOCS: usize = 138;
+/// - 71 / 5_272 / 108 (2026-12-03) — the slice-header reader's one-off
+///   allocations (see the `cenc` history above).
+const CBCS_MEASURED_ALLOCS: usize = 71;
+const CBCS_MEASURED_ALLOC_BYTES: usize = 5_272;
+const CBCS_MEASURED_DEALLOCS: usize = 108;
 
 /// Same measurement for `cbcs` (AES-CBC pattern) — a different code path
 /// through `cenc_crypto::cbcs_sample` with its own subsample walk.
@@ -302,9 +367,9 @@ fn cbcs_encrypt_allocation_count_over_real_fixture() {
     // fixture/measured ratio: 4040/22927 ≈ 17.6%, so a quarter of the payload
     // gives the same ~1.4x headroom).
     assert!(
-        alloc_bytes < total_payload / 3,
+        alloc_bytes < total_payload / 4,
         "cbcs encrypt allocated {alloc_bytes} bytes over a {total_payload}-byte payload \
-         (>33%) — looks like a per-sample or per-subsample payload copy regression"
+         (>25%) — looks like a per-sample or per-subsample payload copy regression"
     );
     assert_eq!(
         alloc_bytes, CBCS_MEASURED_ALLOC_BYTES,

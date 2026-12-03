@@ -13,12 +13,12 @@
 
 use crate::bitreader::BitReader;
 use crate::error::{Error, Result};
+use crate::id_table::IdTable;
 use crate::nal::{HEVC_NAL_HEADER_LEN, HEVC_NAL_TYPE_MASK, HEVC_PPS_NUT, HEVC_SPS_NUT};
 use crate::sps::{
-    HevcSliceSps, HevcStRps, decode_hevc_slice_sps, read_hevc_scaling_list_data,
+    HevcSliceSps, HevcStRps, decode_hevc_slice_sps, peek_hevc_sps_id, read_hevc_scaling_list_data,
     read_hevc_st_ref_pic_set,
 };
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 
@@ -271,6 +271,7 @@ pub fn hevc_slice_header_len(
     sps: &HevcSliceSps,
     pps: &HevcSlicePps,
     max_header_bytes: usize,
+    scratch: &mut Vec<u8>,
 ) -> Result<HevcSliceHeaderLen> {
     if nal.len() < HEVC_NAL_HEADER_LEN {
         return Err(Error::BufferTooShort(BufferTooShort::new(
@@ -299,10 +300,15 @@ pub fn hevc_slice_header_len(
     let end = nal
         .len()
         .min(HEVC_NAL_HEADER_LEN.saturating_add(max_header_bytes));
-    let mut r =
-        BitReader::with_unescape(&nal[HEVC_NAL_HEADER_LEN..end], "H.265 slice segment header")?;
-    walk(&mut r, nal_type, sps, pps)?;
+    let mut r = BitReader::with_unescape_in(
+        scratch,
+        &nal[HEVC_NAL_HEADER_LEN..end],
+        "H.265 slice segment header",
+    )?;
+    let walked = walk(&mut r, nal_type, sps, pps);
     let rbsp_bits = r.bit_position();
+    r.release_into(scratch);
+    walked?;
     let escaped = crate::rbsp::escaped_len_of_rbsp_prefix(
         &nal[HEVC_NAL_HEADER_LEN..end],
         rbsp_bits / BYTE_BITS,
@@ -574,22 +580,19 @@ fn inter_part(
 }
 
 fn weights(r: &mut BitReader, chroma: bool, num_ref_idx_minus1: u64) -> Result<()> {
-    let mut luma = Vec::new();
-    for _ in 0..=num_ref_idx_minus1 {
-        luma.push(r.read_flag("luma_weight_flag")?);
-    }
-    let mut chroma_flags = Vec::new();
-    if chroma {
-        for _ in 0..=num_ref_idx_minus1 {
-            chroma_flags.push(r.read_flag("chroma_weight_flag")?);
-        }
-    }
-    for (index, luma_flag) in luma.iter().enumerate() {
-        if *luma_flag {
+    let entries = num_ref_idx_minus1 + 1;
+    let luma = read_flags(r, entries, "luma_weight_flag")?;
+    let chroma_flags = if chroma {
+        read_flags(r, entries, "chroma_weight_flag")?
+    } else {
+        0
+    };
+    for index in 0..entries {
+        if luma >> index & 1 == 1 {
             r.read_se("delta_luma_weight")?;
             r.read_se("luma_offset")?;
         }
-        if chroma_flags.get(index).copied().unwrap_or(false) {
+        if chroma_flags >> index & 1 == 1 {
             for _ in 0..CHROMA_COMPONENTS {
                 r.read_se("delta_chroma_weight")?;
                 r.read_se("delta_chroma_offset")?;
@@ -599,12 +602,22 @@ fn weights(r: &mut BitReader, chroma: bool, num_ref_idx_minus1: u64) -> Result<(
     Ok(())
 }
 
+/// `entries` flags (at most [`NUM_REF_IDX_MINUS1_MAX`] + 1, which the caller
+/// has checked) as a bit set, the first flag in bit 0.
+fn read_flags(r: &mut BitReader, entries: u64, name: &'static str) -> Result<u32> {
+    let mut set = 0u32;
+    for index in 0..entries {
+        set |= u32::from(r.read_flag(name)?) << index;
+    }
+    Ok(set)
+}
+
 /// SPS/PPS cache for locating slice segment headers, fed from the stream's
 /// parameter sets.
 #[derive(Debug, Clone, Default)]
 pub struct HevcParamSets {
-    sps: BTreeMap<u8, HevcSliceSps>,
-    pps: BTreeMap<u8, HevcSlicePps>,
+    sps: IdTable<HevcSliceSps>,
+    pps: IdTable<HevcSlicePps>,
 }
 
 impl HevcParamSets {
@@ -614,25 +627,37 @@ impl HevcParamSets {
         Self::default()
     }
 
-    /// Record an SPS or PPS NAL unit (any other NAL type, or a malformed one, is
-    /// ignored; the previous entry for that id is kept on a parse failure).
+    /// Record an SPS or PPS NAL unit. Any other NAL type is ignored. A set
+    /// that fails to decode removes the entry its id names (when the id is
+    /// readable): the slices that follow refer to content that could not be
+    /// read, so they must not be measured against an older set.
     pub fn observe_nal(&mut self, nal: &[u8]) {
         let Some(first) = nal.first() else {
             return;
         };
         match (first >> NAL_TYPE_SHIFT) & HEVC_NAL_TYPE_MASK {
-            HEVC_SPS_NUT => {
-                if let Ok(sps) = decode_hevc_slice_sps(nal)
-                    && let Ok(id) = u8::try_from(sps.sps_id())
-                {
-                    self.sps.insert(id, sps);
+            HEVC_SPS_NUT => match decode_hevc_slice_sps(nal) {
+                Ok(sps) => {
+                    if let Ok(id) = u8::try_from(sps.sps_id()) {
+                        self.sps.insert(id, sps);
+                    }
                 }
-            }
-            HEVC_PPS_NUT => {
-                if let Ok(pps) = decode_hevc_slice_pps(nal) {
+                Err(_) => {
+                    if let Some(id) = peek_hevc_sps_id(nal) {
+                        self.sps.remove(&id);
+                    }
+                }
+            },
+            HEVC_PPS_NUT => match decode_hevc_slice_pps(nal) {
+                Ok(pps) => {
                     self.pps.insert(pps.pps_id(), pps);
                 }
-            }
+                Err(_) => {
+                    if let Some(id) = peek_pps_set_id(nal) {
+                        self.pps.remove(&id);
+                    }
+                }
+            },
             _ => {}
         }
     }
@@ -643,8 +668,10 @@ impl HevcParamSets {
         &self,
         nal: &[u8],
         max_header_bytes: usize,
+        scratch: &mut Vec<u8>,
     ) -> Result<HevcSliceHeaderLen> {
-        let pps_id = peek_pps_id(nal).ok_or(Error::InvalidInput("slice header has no PPS id"))?;
+        let pps_id =
+            peek_pps_id(nal, scratch).ok_or(Error::InvalidInput("slice header has no PPS id"))?;
         let pps = self
             .pps
             .get(&pps_id)
@@ -653,18 +680,30 @@ impl HevcParamSets {
             .sps
             .get(&pps.sps_id)
             .ok_or(Error::InvalidInput("slice refers to an unseen SPS"))?;
-        hevc_slice_header_len(nal, sps, pps, max_header_bytes)
+        hevc_slice_header_len(nal, sps, pps, max_header_bytes, scratch)
     }
 }
 
-fn peek_pps_id(nal: &[u8]) -> Option<u8> {
+fn peek_pps_set_id(nal: &[u8]) -> Option<u8> {
+    let mut r = BitReader::with_unescape(nal.get(HEVC_NAL_HEADER_LEN..)?, "H.265 PPS").ok()?;
+    u8::try_from(r.read_ue("pps_pic_parameter_set_id").ok()?).ok()
+}
+
+fn peek_pps_id(nal: &[u8], scratch: &mut Vec<u8>) -> Option<u8> {
     let nal_type = (nal.first()? >> NAL_TYPE_SHIFT) & HEVC_NAL_TYPE_MASK;
-    let mut r = BitReader::with_unescape(
+    let mut r = BitReader::with_unescape_in(
+        scratch,
         nal.get(HEVC_NAL_HEADER_LEN..)?
             .get(..PEEK_BYTES.min(nal.len() - HEVC_NAL_HEADER_LEN))?,
         "H.265 slice segment header",
     )
     .ok()?;
+    let id = read_pps_id(&mut r, nal_type);
+    r.release_into(scratch);
+    id
+}
+
+fn read_pps_id(r: &mut BitReader, nal_type: u8) -> Option<u8> {
     r.read_flag("first_slice_segment_in_pic_flag").ok()?;
     if (FIRST_IRAP_TYPE..=LAST_IRAP_TYPE).contains(&nal_type) {
         r.read_flag("no_output_of_prior_pics_flag").ok()?;
@@ -681,6 +720,9 @@ mod tests {
     use test_fixtures::bits::BitWriter;
 
     const TRAIL_R: u8 = 1;
+    const SPS_NUT: u8 = 33;
+    const PPS_NUT: u8 = 34;
+    const CHROMA_FORMAT_IDC_BEYOND_RANGE: u64 = 4;
     const IDR_W_RADL_NUT: u8 = 19;
     const POC_BITS: u32 = 8;
 
@@ -846,13 +888,51 @@ mod tests {
     fn a_b_slice_with_a_candidate_set_long_term_pictures_and_list_modification() {
         let sets = sets(&sps(1, true), &pps(&PpsSpec::default()));
         let (slice, bits) = b_slice_with_candidate_set_and_long_term();
-        let len = sets.slice_header_len(&slice, slice.len()).unwrap();
+        let len = sets
+            .slice_header_len(&slice, slice.len(), &mut Vec::new())
+            .unwrap();
         assert_eq!(len.rbsp_bits(), bits);
         assert_eq!(len.nal_bytes(), 2 + bits / 8);
     }
 
+    #[test]
+    fn a_parameter_set_that_fails_to_decode_forgets_the_entry_it_names() {
+        let mut sets = sets(&sps(1, true), &pps(&PpsSpec::default()));
+        let (slice, _) = b_slice_with_candidate_set_and_long_term();
+        assert!(
+            sets.slice_header_len(&slice, slice.len(), &mut Vec::new())
+                .is_ok()
+        );
+
+        let mut w = BitWriter::new();
+        w.ue(0).ue(0);
+        sets.observe_nal(&nal(PPS_NUT, w.finish()));
+        assert!(
+            sets.slice_header_len(&slice, slice.len(), &mut Vec::new())
+                .is_err()
+        );
+
+        sets.observe_nal(&pps(&PpsSpec::default()));
+        assert!(
+            sets.slice_header_len(&slice, slice.len(), &mut Vec::new())
+                .is_ok()
+        );
+
+        let mut w = BitWriter::new();
+        w.u(4, 0).u(3, 0).u(1, 1);
+        w.u(8, 1).u(32, 0x6000_0000).u(48, 0).u(8, 93);
+        w.ue(0).ue(CHROMA_FORMAT_IDC_BEYOND_RANGE);
+        sets.observe_nal(&nal(SPS_NUT, w.finish()));
+        assert!(
+            sets.slice_header_len(&slice, slice.len(), &mut Vec::new())
+                .is_err()
+        );
+    }
+
     fn check(sets: &HevcParamSets, slice: &[u8], bits: usize) {
-        let len = sets.slice_header_len(slice, slice.len()).unwrap();
+        let len = sets
+            .slice_header_len(slice, slice.len(), &mut Vec::new())
+            .unwrap();
         assert_eq!(len.rbsp_bits(), bits);
         assert_eq!(len.nal_bytes(), 2 + bits / 8);
     }
@@ -972,7 +1052,7 @@ mod tests {
         assert!(decoded.unsupported().is_some());
         let sets = self::sets(&sps(1, false), &pps(&scc));
         assert!(matches!(
-            sets.slice_header_len(&slice, slice.len()),
+            sets.slice_header_len(&slice, slice.len(), &mut Vec::new()),
             Err(Error::Unsupported(_))
         ));
     }
@@ -995,7 +1075,9 @@ mod tests {
         assert!(escaped.len() > rbsp.len());
         let mut slice = vec![IDR_W_RADL_NUT << 1, 1];
         slice.extend(&escaped);
-        let len = sets.slice_header_len(&slice, slice.len()).unwrap();
+        let len = sets
+            .slice_header_len(&slice, slice.len(), &mut Vec::new())
+            .unwrap();
         assert_eq!(len.rbsp_bits(), bits);
         assert!(len.nal_bytes() > 2 + bits / 8);
         assert_eq!(
@@ -1012,26 +1094,26 @@ mod tests {
         let mut layered = good.clone();
         layered[1] = 1 | (1 << 3);
         assert!(matches!(
-            sets.slice_header_len(&layered, layered.len()),
+            sets.slice_header_len(&layered, layered.len(), &mut Vec::new()),
             Err(Error::Unsupported(_))
         ));
         let mut sei = good.clone();
         sei[0] = 39 << 1;
         assert!(matches!(
-            sets.slice_header_len(&sei, sei.len()),
+            sets.slice_header_len(&sei, sei.len(), &mut Vec::new()),
             Err(Error::Unsupported(_))
         ));
         for cut in 3..good.len() {
-            if let Ok(len) = sets.slice_header_len(&good[..cut], cut) {
+            if let Ok(len) = sets.slice_header_len(&good[..cut], cut, &mut Vec::new()) {
                 assert!(len.nal_bytes() <= cut);
             }
         }
         assert!(matches!(
-            sets.slice_header_len(&good, 2),
+            sets.slice_header_len(&good, 2, &mut Vec::new()),
             Err(Error::BufferTooShort(_))
         ));
         assert!(matches!(
-            HevcParamSets::new().slice_header_len(&good, good.len()),
+            HevcParamSets::new().slice_header_len(&good, good.len(), &mut Vec::new()),
             Err(Error::InvalidInput(_))
         ));
 
@@ -1044,7 +1126,7 @@ mod tests {
         many_refs.u(1, 1).ue(40).ue(0);
         let (many_refs, _) = finish(many_refs, TRAIL_R);
         assert!(matches!(
-            sets.slice_header_len(&many_refs, many_refs.len()),
+            sets.slice_header_len(&many_refs, many_refs.len(), &mut Vec::new()),
             Err(Error::InvalidValue(_))
         ));
 
@@ -1052,6 +1134,9 @@ mod tests {
         huge.u(40, 0);
         huge.u(1, 1);
         let huge = nal(TRAIL_R, huge.finish());
-        assert!(sets.slice_header_len(&huge, huge.len()).is_err());
+        assert!(
+            sets.slice_header_len(&huge, huge.len(), &mut Vec::new())
+                .is_err()
+        );
     }
 }

@@ -1269,13 +1269,13 @@ impl LlHlsSegmenter {
     /// of zero, so a track that starts later than the others keeps that offset
     /// on the one timeline every track of a programme shares: its first segment's
     /// `tfdt` (and its first part's) is `base`. Call before the first
-    /// [`push`](Self::push); a no-op for a segmenter that already holds samples.
+    /// [`push`](Self::push) of that track's first sample; a no-op for a track
+    /// that already holds samples.
     ///
     /// # Errors
     /// [`Error::InvalidInput`] when `track_id` is not one of the segmenter's
     /// tracks.
     pub fn set_start_decode_time(&mut self, track_id: TrackId, base: u64) -> Result<()> {
-        let held = self.tracks.iter().any(|t| !t.pending.is_empty());
         let track = self
             .tracks
             .iter_mut()
@@ -1283,7 +1283,7 @@ impl LlHlsSegmenter {
             .ok_or(Error::InvalidInput(
                 "set_start_decode_time: unknown track_id",
             ))?;
-        if !held {
+        if track.pending.is_empty() {
             track.seg_base_decode = base;
             track.part_base_decode = base;
         }

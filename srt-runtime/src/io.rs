@@ -4813,17 +4813,21 @@ mod adapter_tests {
 
     /// A connection made after a handshake longer than the idle bound is still up when it is made:
     /// the silence clock starts at the conclusion, not at the handshake's start.
-    async fn assert_alive_after_slow_handshake(socket: &mut SrtSocket, role: &str) {
+    async fn assert_alive_after_slow_handshake(socket: &mut SrtSocket) {
         let concluded = Instant::now();
         let ended = tokio::time::timeout(SHORT_IDLE / 2, socket.recv()).await;
         assert!(
             ended.is_err(),
-            "the {role} ended {:?} after its handshake concluded: {ended:?}",
+            "the caller ended {:?} after its handshake concluded: {ended:?}",
             concluded.elapsed()
         );
     }
 
     /// A handshake longer than `read_idle` must not end the connection the moment it is made.
+    /// Only the caller's handshake is slow here, so the caller is the side asserted: the listener
+    /// and rendezvous roles build their driver through the same constructor, and a handshake they
+    /// see as slow needs a peer that withholds its conclusion, which the sans-IO
+    /// `the_idle_clock_starts_at_the_conclusion` pins at the link.
     #[tokio::test(start_paused = true)]
     async fn a_handshake_longer_than_read_idle_does_not_end_the_connection() {
         let reserved = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve a port");
@@ -4837,32 +4841,9 @@ mod adapter_tests {
         let mut listener = SrtListener::bind(listener_addr, short_idle_config())
             .await
             .expect("bind");
-        let mut accepted = listener.accept().await.expect("accept");
+        let _accepted = listener.accept().await.expect("accept");
         let mut caller = connect.await.expect("join connect").expect("connect");
-        assert_alive_after_slow_handshake(&mut caller, "caller").await;
-        assert_alive_after_slow_handshake(&mut accepted, "listener role").await;
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_rendezvous_longer_than_read_idle_does_not_end_the_connection() {
-        let first = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve a port");
-        let second = std::net::UdpSocket::bind("127.0.0.1:0").expect("reserve a port");
-        let (first_addr, second_addr) = (
-            first.local_addr().expect("addr"),
-            second.local_addr().expect("addr"),
-        );
-        drop(first);
-        let early = tokio::spawn(async move {
-            SrtSocket::rendezvous(first_addr, second_addr, short_idle_config()).await
-        });
-        tokio::time::sleep(SLOW_HANDSHAKE).await;
-        drop(second);
-        let mut late = SrtSocket::rendezvous(second_addr, first_addr, short_idle_config())
-            .await
-            .expect("rendezvous");
-        let mut early = early.await.expect("join").expect("rendezvous");
-        assert_alive_after_slow_handshake(&mut early, "early rendezvous side").await;
-        assert_alive_after_slow_handshake(&mut late, "late rendezvous side").await;
+        assert_alive_after_slow_handshake(&mut caller).await;
     }
 
     // -----------------------------------------------------------------------

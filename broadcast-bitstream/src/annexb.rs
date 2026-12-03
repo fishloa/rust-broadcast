@@ -195,7 +195,7 @@ pub fn iter_length_prefixed_nals_with(lp: &[u8], length_size: usize) -> Result<V
             "must be 1, 2 or 4 (lengthSizeMinusOne 0/1/3; 2 is reserved)",
         )));
     }
-    let mut nals = Vec::new();
+    let mut nals = Vec::with_capacity(count_length_prefixed(lp, length_size));
     let mut off = 0usize;
     while off < lp.len() {
         let prefix_end =
@@ -225,6 +225,33 @@ pub fn iter_length_prefixed_nals_with(lp: &[u8], length_size: usize) -> Result<V
         off = end;
     }
     Ok(nals)
+}
+
+/// How many NAL units the well-formed head of a length-prefixed buffer holds:
+/// the walk stops at the first prefix that does not fit, so the count sizes a
+/// list without a reallocation and never decides what is an error.
+fn count_length_prefixed(lp: &[u8], length_size: usize) -> usize {
+    let mut count = 0usize;
+    let mut off = 0usize;
+    while let Some(prefix) = off
+        .checked_add(length_size)
+        .and_then(|end| lp.get(off..end))
+    {
+        let len = prefix.iter().fold(0usize, |len, byte| {
+            (len << u8::BITS as usize) | usize::from(*byte)
+        });
+        match off
+            .checked_add(length_size)
+            .and_then(|start| start.checked_add(len))
+        {
+            Some(end) if end <= lp.len() => {
+                count += 1;
+                off = end;
+            }
+            _ => break,
+        }
+    }
+    count
 }
 
 /// Rewrite a length-prefixed access unit whose NAL length prefixes are

@@ -422,3 +422,26 @@ located; they keep the old map. `broadcast-bitstream`: `AvcSlicePps::new` is
 removed (use `decode_avc_slice_pps`), `Error` has the variant `Unsupported`, and
 `AvcSlicePps`/`AvcSliceSps` have new accessors; the new readers are
 `slice_header::avc_slice_header_len` and `hevc_slice_header::hevc_slice_header_len`.
+
+## 11. Slice-header readers take a scratch buffer; the CLI's Smooth output and `Emit` (#4696, #4697)
+
+`broadcast-bitstream`: `avc_slice_header_len`, `hevc_slice_header_len` and the
+two `ParamSets::slice_header_len` methods take a last argument, `scratch: &mut
+Vec<u8>` (pass the same one for every NAL unit, or `&mut Vec::new()`); a
+re-sent SPS or PPS that fails to decode now removes the cached entry it names.
+
+```rust
+// before
+let len = sets.slice_header_len(nal, window)?;
+// after
+let mut scratch = Vec::new();
+let len = sets.slice_header_len(nal, window, &mut scratch)?;
+```
+
+`transmux`: `cli::Emit` has a required method `rename_side(from, to)`; a sink
+that collects files moves the entry, a file sink renames (creating parent
+directories). The `transmux` binary writes Smooth fragments at
+`QualityLevels(<bitrate>)/Fragments(<stream name>=<start time>)` under the
+output directory, as the manifest's `Url` states. `broadcast-smooth` adds
+`FragmentUrlPattern`, `stream_name`, `FIRST_STREAM_ORDINAL` and
+`expand_fragment_url`.
