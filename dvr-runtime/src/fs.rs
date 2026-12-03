@@ -1342,6 +1342,7 @@ struct DamagedBound {
 struct Cache {
     entries: BTreeMap<PeriodNum, CacheEntry>,
     damaged: BTreeMap<PeriodNum, DamagedBound>,
+    rebuilt_bases: BTreeMap<PeriodNum, u64>,
     tick: u64,
 }
 
@@ -1396,7 +1397,10 @@ impl FsArchive {
     ///
     /// A period whose segments end the walk is the first one at which the
     /// segments read so far, less the newest, last longer than `window`, so
-    /// `read::window` over the result and over a whole scan agree.
+    /// `read::window` over the result and over a whole scan agree. The
+    /// discontinuities of the periods left unread are in
+    /// [`ArchiveScan::leading_discontinuities`], from the first read period's
+    /// marker.
     ///
     /// # Errors
     ///
@@ -1433,9 +1437,17 @@ impl FsArchive {
     fn scan_periods(&self, periods: Vec<PeriodNum>) -> ArchiveScan {
         let mut scan = ArchiveScan::default();
         let mut owner: BTreeMap<SegmentSeq, PeriodNum> = BTreeMap::new();
+        let mut based = false;
         for period in periods {
             match self.period(period) {
                 Ok(playlist) => {
+                    if !core::mem::replace(&mut based, true) {
+                        let (base, rebuilt) = self.discontinuity_base(period, &playlist);
+                        scan.leading_discontinuities = base;
+                        if rebuilt {
+                            scan.rebuilt_bases.push(period);
+                        }
+                    }
                     for segment in &playlist.segments {
                         match owner.get(&segment.seq) {
                             Some(kept) => {
@@ -1454,6 +1466,70 @@ impl FsArchive {
         }
         scan.segments.sort_by_key(|segment| segment.seq);
         scan
+    }
+
+    /// How many segments flagged discontinuous came before `period`'s first
+    /// segment, and whether that was rebuilt. A version 2 playlist states it
+    /// in its marker. A version 1 playlist does not, so the count is rebuilt
+    /// once from the older periods (the marker's count where an older period
+    /// has one, plus each one's own flagged segments) and remembered; an
+    /// older period that cannot be read counts for nothing.
+    fn discontinuity_base(&self, period: PeriodNum, playlist: &PeriodPlaylist) -> (u64, bool) {
+        if let Some(base) = playlist.discontinuities_before {
+            return (base, false);
+        }
+        if let Some(base) = self.lock_cache().rebuilt_bases.get(&period) {
+            return (*base, true);
+        }
+        let mut running = 0u64;
+        for older in self.periods().unwrap_or_default() {
+            if older >= period {
+                break;
+            }
+            if let Ok(earlier) = self.period(older) {
+                if let Some(base) = earlier.discontinuities_before {
+                    running = base;
+                }
+                running = running.saturating_add(earlier.discontinuities());
+            }
+        }
+        self.lock_cache().rebuilt_bases.insert(period, running);
+        (running, true)
+    }
+
+    /// How many segments flagged discontinuous came before `period`'s first
+    /// segment, evicted periods included (see [`ArchiveScan::leading_discontinuities`]).
+    ///
+    /// # Errors
+    ///
+    /// [`PlaylistError`] when `period`'s playlist cannot be read.
+    pub fn period_discontinuity_base(&self, period: PeriodNum) -> Result<u64, PlaylistError> {
+        let playlist = self.period(period)?;
+        Ok(self.discontinuity_base(period, &playlist).0)
+    }
+
+    /// How many segments flagged discontinuous the archive holds in all,
+    /// evicted periods included: what a restarted recorder passes to
+    /// [`ArchiveConfig::with_discontinuity_base`] so its numbering continues.
+    /// Reads the newest period only (and the older ones once for a version 1
+    /// archive).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::scan`]; [`ReadError::Playlist`] when the newest period's
+    /// playlist cannot be read.
+    pub fn discontinuity_total(&self) -> Result<u64, ReadError> {
+        for period in self.periods()?.into_iter().rev() {
+            match self.period(period) {
+                Ok(playlist) => {
+                    let (base, _) = self.discontinuity_base(period, &playlist);
+                    return Ok(base.saturating_add(playlist.discontinuities()));
+                }
+                Err(PlaylistError::NotFound) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(0)
     }
 
     /// The archived segment numbered `seq`, if any. Newest periods are tried
@@ -2026,6 +2102,7 @@ mod tests {
             torn_bytes: 0,
             torn_records: 0,
             untimed_segments: 0,
+            discontinuities_before: Some(0),
         })
     }
 

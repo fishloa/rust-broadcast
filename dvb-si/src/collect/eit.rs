@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use mpeg_ts::pid::Pid;
 
 use crate::descriptors::DescriptorRegistry;
+use crate::sub_table::SubTableQualifier;
 use crate::tables::RunningStatus;
 use crate::tables::eit;
 use broadcast_core::Parse;
@@ -514,6 +515,10 @@ impl PartialEitSectionSet {
                     table_id: self.meta.key.table_id,
                     extension_id: self.meta.key.logical_key.service_id,
                     current_next_indicator: self.meta.key.logical_key.current_next_indicator,
+                    qualifier: Some(SubTableQualifier {
+                        transport_stream_id: Some(self.meta.key.logical_key.transport_stream_id),
+                        original_network_id: self.meta.key.logical_key.original_network_id,
+                    }),
                 },
                 version_number: self.meta.version_number,
                 last_section_number: self.meta.last_section_number,

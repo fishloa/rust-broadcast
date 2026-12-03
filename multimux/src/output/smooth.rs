@@ -62,7 +62,7 @@ use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use smooth_runtime::server::{SmoothBody, SmoothOrigin, SmoothOriginConfig, SmoothRequest};
 use tokio::sync::Semaphore;
 
-use crate::http::{self, BLOCKING_RELOAD_TIMEOUT};
+use crate::http::{self};
 use crate::origin::resource::cors_preflight;
 use crate::output::{Output, OutputKind};
 use crate::route::{ProgramServing, RouteHandle};
@@ -115,7 +115,7 @@ async fn manifest(State(route): State<Arc<RouteHandle>>) -> Response {
         serving.warms(),
         &smooth.origin,
         SmoothRequest::Manifest,
-        BLOCKING_RELOAD_TIMEOUT,
+        route.blocking_wait(),
         || (),
     )
     .await;
@@ -167,7 +167,7 @@ async fn fragment_fallback(State(route): State<Arc<RouteHandle>>, uri: OriginalU
         serving.warms(),
         &smooth.origin,
         request,
-        BLOCKING_RELOAD_TIMEOUT,
+        route.blocking_wait(),
         || (),
     )
     .await;

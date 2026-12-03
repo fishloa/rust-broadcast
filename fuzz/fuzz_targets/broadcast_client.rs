@@ -757,7 +757,10 @@ fn wall_clock(session: &mut Session, now: u64, chunk: &[u8]) {
     };
     let unix = WALL_UNIX_US[byte(4) % WALL_UNIX_US.len()];
     let read = i64::try_from(unix).unwrap_or(i64::MAX);
-    session.set_wall_clock(jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH), Instant::from_micros(mono),);
+    session.set_wall_clock(
+        jiff::Timestamp::from_microsecond(read).unwrap_or(jiff::Timestamp::UNIX_EPOCH),
+        Instant::from_micros(mono),
+    );
 }
 
 fn split_header(data: &[u8]) -> (&[u8], &[u8]) {
@@ -859,11 +862,14 @@ fn drive(url: &str, data: &[u8]) {
             10 => player(&mut session, now, chunk),
             11 => storm(&mut session, &mut watch, now, chunk),
             _ => {
-                let _ = session.select_audio_rendition(chunk
+                let _ = session.select_audio_rendition(
+                    chunk
                         .get(1)
                         .copied()
                         .filter(|b| b % 4 != 0)
-                        .map(|b| usize::from(b % 4)), Instant::from_micros(now),);
+                        .map(|b| usize::from(b % 4)),
+                    Instant::from_micros(now),
+                );
             }
         }
         if pick == u8::MAX {

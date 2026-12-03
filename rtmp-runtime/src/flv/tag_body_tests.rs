@@ -377,7 +377,9 @@ fn a_session_body_keeps_the_source_bytes_and_the_file_size() {
     let built = OnMetadata::with_session(&tracks, Some(3.099), None, Some(7)).expect("builds");
     assert_eq!(built.file_size(), Some(7));
     let rebuilt = built.try_to_bytes().expect("serialises");
-    let values = amf0_parse_values_with(&rebuilt, TEST_AMF0_LIMITS).expect("parses");
+    let values = amf0_parse_values_with(&rebuilt, TEST_AMF0_LIMITS)
+        .expect("parses")
+        .0;
     let Some(Amf0Value::EcmaArray(properties)) = values.last() else {
         panic!("no property array in {values:?}");
     };
@@ -451,4 +453,28 @@ fn on_metadata_serialises_its_retained_body_and_a_stated_file_size() {
     )
     .expect("parses");
     assert_eq!(reparsed.file_size(), Some(62_474));
+}
+
+#[test]
+fn metadata_with_a_zoned_creation_date_parses_and_reports_the_zone() {
+    let mut body = Amf0Value::String("onMetaData".into())
+        .try_to_bytes()
+        .unwrap();
+    let array = Amf0Value::EcmaArray(vec![
+        ("duration".into(), Amf0Value::Number(2.0)),
+        (
+            "creationdate".into(),
+            Amf0Value::ZonedDate {
+                millis: 1.0e12,
+                time_zone: 0xFFC4,
+            },
+        ),
+    ]);
+    body.extend(array.try_to_bytes().unwrap());
+    let (metadata, diagnostics) =
+        OnMetadata::parse_body_with_diagnostics(&body, false, TEST_AMF0_LIMITS)
+            .expect("a Date time zone must not lose the metadata");
+    assert_eq!(metadata.duration(), Some(2.0));
+    assert_eq!(diagnostics.len(), 1);
+    assert!(OnMetadata::parse(&body, TEST_AMF0_LIMITS).is_some());
 }

@@ -8,6 +8,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `amf0_parse_values_with` returns `(Vec<Amf0Value>, Vec<Damage>)`: the defects a value carried that did not stop it being usable (an ECMA Array whose count disagrees with its entries, a Date with a time zone) are returned, not dropped; `Amf0Value::parse_with_diagnostics` and `OnMetadata::parse_body_with_diagnostics` are the single-value forms (R8-14, #4707).
+- `Amf0Value` gains `ZonedDate { millis, time_zone }`, and `RtmpError::Amf0DateTimeZone` is deleted: a Date whose reserved time-zone field is not zero is kept, reported, and written back as read (R8-15, #4707).
+- `flv::ResyncWalk` gains `bad_previous_tag_sizes`; `FlvTag::parse_tolerant` is the parse that accepts a wrong `PreviousTagSize` (R8-9, #4707).
+- `Timestamp::checked_add` is `Timestamp::wrapping_add`, and `ids::TIMESTAMP_SPACE` is the 32-bit circle a consumer carries an `broadcast_common::modular::Unwrapper` over. The `broadcast-common` dependency is back, for `modular` (R8-2, #4707).
 - `AudioTagHeader::first_byte` returns `Result<u8, RtmpError>`: a code that does not fit its field is `FieldOverflow`.
 - `handshake::Version` keeps its byte private: `Version::new(byte)` and `get()`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
@@ -86,6 +90,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Chunk timestamps and deltas wrap at 32 bits (RFC 1982 serial arithmetic, per the RTMP specification) instead of ending the session with `FieldOverflow` at 2^32 ms or after a Type 0 chunk at or above 2^31 followed by a new-message Type 3 (R8-2, #4707).
+- An aborted, interrupted or discarded in-progress message gives its payload allocation back, so a peer cannot make a connection keep `max_csids` x message size while the in-progress accounting reads 0; `ChunkAssembler::retained_payload_bytes` reports what is held (R8-3, #4707).
+- A discarded over-limit message is dropped as its chunks arrive, so it no longer has to fit the receive buffer whole, and a caller limit of `usize::MAX` no longer overflows the backstop (R8-10, #4707).
+- The tolerant FLV walk keeps a tag whose `PreviousTagSize` disagrees with its size and reports each disagreement; the strict walk still refuses it (R8-9, #4707).
+- An aggregate delivers only audio, video and data sub-messages; any other type is reported as uninterpreted (R8-13, #4707).
 - `FrameType`, `CodecId` and `SoundFormat` codes wider than their nibble, and `SoundRate`/`SoundSize`/`SoundType` codes wider than their bits, are refused with `FieldOverflow` when a tag header is written, not masked. `AudioTagHeader::to_bytes` no longer relies on a side effect inside `debug_assert_eq!`, so a release build writes the bytes too (#4624).
 - The publisher's metadata message (`OnMetadata::publish_body`, `ClientSession::send_metadata`) sends `@setDataFrame`, `onMetaData` and the properties as one ECMA array, as a real publisher does (`fixtures/rtmp/obs-publish.bin`), instead of an object wrapping the array (#4477).
 - `VideoTagHeader::serialize_into` enforces the signed 24-bit `CompositionTime` range and the stray-composition-time rule that `to_bytes` did, and `to_bytes` no longer skips its serialisation in a release build (#4463).

@@ -563,15 +563,14 @@ fn whep_router_with_cap(
             "/whep/session/{id}",
             patch(whep_patch).delete(whep_delete).options(whep_options),
         )
+        // Inside the auth layer: an auth scheme sees the real peer or none,
+        // never the default this injects for the handlers' extractor.
+        .layer(axum::middleware::from_fn(ensure_connect_info))
         .layer(axum::middleware::from_fn(move |req, next| {
             let auth = output_auth.clone();
             async move { whep_auth_middleware(auth, req, next).await }
         }))
         .layer(axum::middleware::from_fn(crate::webrtc_session::add_cors))
-        // A test harness driving the router with `oneshot` has no accepted
-        // stream, so `ConnectInfo` is absent; the peer only picks the
-        // unspecified bind family, so a v4 default is harmless.
-        .layer(axum::middleware::from_fn(ensure_connect_info))
         // ONE shared concurrency pool across every route on this listener —
         // `GlobalConcurrencyLimitLayer` owns the `Arc<Semaphore>` and every
         // `layer()` clone shares it (I4).
@@ -1620,6 +1619,33 @@ mod tests {
     use test_harness::values::timescale;
     use tokio::io::AsyncWriteExt as _;
     use tokio::net::TcpStream;
+
+    /// R11-n (#4711): a request served without connect info reaches output
+    /// auth with no peer, never a fabricated `0.0.0.0` that a trusted-proxy
+    /// entry covering the unspecified address would accept.
+    #[cfg(feature = "test-hooks")]
+    #[tokio::test]
+    async fn a_peer_restricted_verifier_never_sees_a_fabricated_peer() {
+        use tower::ServiceExt as _;
+        let verifier = crate::config::OutputAuthSpec::Forwarded {
+            user_header: "X-Forwarded-User".into(),
+            forwarded_for_header: None,
+            trusted_proxies: Some(vec!["0.0.0.0/8".to_string()]),
+        }
+        .build_verifier("multimux")
+        .expect("verifier");
+        let (tx, _rx) = mpsc::channel(ACCEPT_QUEUE_CAPACITY);
+        let state = Arc::new(WhepServeState::without_trunk(tx, DEFAULT_WHEP_MAX_SESSIONS));
+        let app = whep_router(state, Some(Arc::new(verifier)));
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/whep")
+            .header("X-Forwarded-User", "alice")
+            .body(axum::body::Body::empty())
+            .expect("request");
+        let response = app.oneshot(request).await.expect("response");
+        assert_eq!(response.status(), axum::http::StatusCode::UNAUTHORIZED);
+    }
 
     /// A well-formed SHA-256 SDP fingerprint (RFC 8122 §5) — the shape
     /// `MediaTransport::new` validates; see `crate::source::whip`'s

@@ -468,6 +468,7 @@ struct SegmentPost {
     clear_next_reason: bool,
     rolled: bool,
     new_period: PeriodNum,
+    discontinuous: bool,
     old_close_op: Option<usize>,
     create_data_op: Option<usize>,
     record_op: usize,
@@ -509,6 +510,7 @@ pub struct ArchiveWriter {
     current_init: Option<Bytes>,
     last_input_consumed: bool,
     periods_exhausted: bool,
+    discontinuities: u64,
 }
 
 impl ArchiveWriter {
@@ -520,7 +522,9 @@ impl ArchiveWriter {
     /// [`ArchiveError::Config`] when the configuration is invalid.
     pub fn new(config: ArchiveConfig) -> Result<Self, ArchiveError> {
         config.validate()?;
+        let discontinuities = config.discontinuity_base;
         Ok(Self {
+            discontinuities,
             config,
             next_period: PeriodNum::new(0),
             open: None,
@@ -1274,7 +1278,7 @@ impl ArchiveWriter {
         msn: u64,
         segment: MediaSegment,
     ) -> Result<String, ArchiveError> {
-        let marker = format::render_marker(self.config.container, period)?;
+        let marker = format::render_marker(self.config.container, period, self.discontinuities)?;
         let mut playlist = MediaPlaylist {
             target_duration,
             msn: MediaSequence::new(msn),
@@ -1585,6 +1589,7 @@ impl ArchiveWriter {
             clear_next_reason: self.open.is_none() && self.next_reason.is_some(),
             rolled,
             new_period: period,
+            discontinuous,
             old_close_op,
             create_data_op,
             record_op,
@@ -1640,6 +1645,9 @@ impl ArchiveWriter {
             self.attach_programme = false;
         }
         self.starts_run = false;
+        self.discontinuities = self
+            .discontinuities
+            .saturating_add(u64::from(post.discontinuous));
         for _ in 0..post.consumed_inits {
             if !self.pending_inits.is_empty() {
                 self.pending_inits.remove(0);

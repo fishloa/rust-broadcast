@@ -105,6 +105,6 @@ pub use demux::SocketDemux;
 pub use transport::certificate_fingerprint;
 pub use transport::{
     Datagram, DecryptedRtp, DecryptedRtpExtension, IceCandidate, IceConnectionState,
-    MAX_REMOTE_CANDIDATES, MediaEvent, MediaTransport, MediaTransportBounds, MediaTransportConfig,
-    SetupRole, parse_remote_fingerprint,
+    MAX_REMOTE_CANDIDATES, MIN_REPLAY_WINDOW, MediaEvent, MediaTransport, MediaTransportBounds,
+    MediaTransportConfig, SetupRole, parse_remote_fingerprint,
 };

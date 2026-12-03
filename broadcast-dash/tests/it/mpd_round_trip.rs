@@ -772,3 +772,20 @@ fn an_absent_timescale_stays_absent_in_the_model_and_resolves_to_one() {
     let rewritten = String::from_utf8(mpd.to_xml().unwrap().into_bytes()).unwrap();
     assert!(!rewritten.contains("timescale="), "{rewritten}");
 }
+
+#[test]
+fn an_over_precise_fraction_is_truncated_once_and_survives_the_writer() {
+    let nines = "9".repeat(99);
+    let xml = format!(
+        r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" availabilityStartTime="2026-10-26T09:18:36.{nines}438Z" publishTime="2026-10-26T09:18:36.{nines}438Z"/>"#
+    );
+    let mpd = Mpd::parse_with(xml.as_bytes(), &crate::support::limits()).expect("parses");
+    let published = mpd.publish_time.expect("publishTime").to_string();
+    assert_eq!(published, "2026-10-26T09:18:36.999999999Z");
+    let again = Mpd::parse_with(
+        mpd.to_xml().expect("writes").as_bytes(),
+        &crate::support::limits(),
+    )
+    .expect("reparses");
+    assert_eq!(again, mpd);
+}
