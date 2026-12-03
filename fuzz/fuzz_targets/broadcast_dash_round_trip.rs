@@ -1,8 +1,8 @@
 #![no_main]
 
+use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use broadcast_dash::error::{MpdError, Unsupported};
-use broadcast_core::ParseWith;
 use libfuzzer_sys::fuzz_target;
 use test_fixtures::fuzz::MAX_INPUT;
 

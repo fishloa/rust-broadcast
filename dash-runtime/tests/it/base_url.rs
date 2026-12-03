@@ -438,3 +438,10 @@ fn the_public_entry_points_resolve_the_same_reference() {
         Some("http://a/s.m4s")
     );
 }
+
+#[test]
+fn a_file_reference_chain_ending_in_a_drive_letter_segment_does_not_panic() {
+    let fuzz_input = "file:../../'\\transmux-relap:..htt/../p:";
+    let chain = [fuzz_input.to_owned()];
+    assert!(resolve_chain(None, &chain, fuzz_input).is_err());
+}

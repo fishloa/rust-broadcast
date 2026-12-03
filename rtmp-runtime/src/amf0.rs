@@ -162,6 +162,15 @@ pub enum Amf0Value {
     StrictArray(Vec<Amf0Value>),
     /// Date (§2.13): milliseconds since the Unix epoch, UTC.
     Date(f64),
+    /// A Date whose reserved time-zone field is not `0x0000` (§2.13 says it SHOULD be zero, but
+    /// older encoders wrote their offset there): the value is kept with the field as the wire
+    /// carried it, so it round-trips.
+    ZonedDate {
+        /// Milliseconds since the Unix epoch.
+        millis: f64,
+        /// The reserved field, big-endian, as read.
+        time_zone: u16,
+    },
     /// Long String (§2.14): `U32`-length UTF-8, for strings over 65535
     /// bytes.
     LongString(String),
@@ -408,13 +417,17 @@ fn parse_value(
             let mut b = [0u8; NUMBER_LEN];
             b.copy_from_slice(&body[..NUMBER_LEN]);
             let tz = u16::from_be_bytes([body[NUMBER_LEN], body[NUMBER_LEN + 1]]);
-            if tz != 0 {
-                return Err(RtmpError::Amf0DateTimeZone { value: tz });
-            }
-            Ok((
-                Amf0Value::Date(f64::from_be_bytes(b)),
-                MARKER_LEN + NUMBER_LEN + DATE_RESERVED_LEN,
-            ))
+            let millis = f64::from_be_bytes(b);
+            let value = if tz == 0 {
+                Amf0Value::Date(millis)
+            } else {
+                diagnostics.push(crate::damage::uninterpreted("AMF0 Date time zone"));
+                Amf0Value::ZonedDate {
+                    millis,
+                    time_zone: tz,
+                }
+            };
+            Ok((value, MARKER_LEN + NUMBER_LEN + DATE_RESERVED_LEN))
         }
         marker::LONG_STRING => {
             let (s, len) = read_utf8_long(body)?;
@@ -483,10 +496,25 @@ impl ParseWith<'_> for Amf0Value {
     /// [`RtmpError::BufferTooShort`] or [`RtmpError::Malformed`] for input that is not AMF0,
     /// [`RtmpError::Amf0DepthExceeded`] and [`RtmpError::Amf0TooManyValues`] naming `limits`.
     fn parse_with(bytes: &[u8], limits: &Amf0Limits) -> Result<Self> {
+        Self::parse_with_diagnostics(bytes, limits).map(|(value, _)| value)
+    }
+}
+
+impl Amf0Value {
+    /// [`Amf0Value::parse_with`], also returning every defect the value carried that did not
+    /// stop it being usable (an ECMA Array whose count disagrees with its entries, a Date with
+    /// a time-zone field), as reports the caller can publish.
+    ///
+    /// # Errors
+    /// Exactly as [`Amf0Value::parse_with`].
+    pub fn parse_with_diagnostics(
+        bytes: &[u8],
+        limits: &Amf0Limits,
+    ) -> Result<(Self, Vec<broadcast_core::damage::Damage>)> {
         let mut values = Budget::new(*limits);
         let mut diagnostics = Vec::new();
         let (value, _) = parse_value(bytes, 0, &mut values, &mut diagnostics)?;
-        Ok(value)
+        Ok((value, diagnostics))
     }
 }
 
@@ -496,7 +524,9 @@ impl Serialize for Amf0Value {
     fn serialized_len(&self) -> usize {
         MARKER_LEN
             + match self {
-                Amf0Value::Number(_) | Amf0Value::Date(_) => NUMBER_LEN,
+                Amf0Value::Number(_) | Amf0Value::Date(_) | Amf0Value::ZonedDate { .. } => {
+                    NUMBER_LEN
+                }
                 Amf0Value::Boolean(_) => BOOLEAN_LEN,
                 Amf0Value::String(s) => U16_LEN + s.len(),
                 Amf0Value::LongString(s) => U32_LEN + s.len(),
@@ -508,7 +538,7 @@ impl Serialize for Amf0Value {
                 }
             }
             + match self {
-                Amf0Value::Date(_) => DATE_RESERVED_LEN,
+                Amf0Value::Date(_) | Amf0Value::ZonedDate { .. } => DATE_RESERVED_LEN,
                 _ => 0,
             }
     }
@@ -567,6 +597,12 @@ impl Serialize for Amf0Value {
                 marker_byte[0] = marker::DATE;
                 body[..NUMBER_LEN].copy_from_slice(&v.to_be_bytes());
                 body[NUMBER_LEN..NUMBER_LEN + DATE_RESERVED_LEN].copy_from_slice(&[0, 0]);
+            }
+            Amf0Value::ZonedDate { millis, time_zone } => {
+                marker_byte[0] = marker::DATE;
+                body[..NUMBER_LEN].copy_from_slice(&millis.to_be_bytes());
+                body[NUMBER_LEN..NUMBER_LEN + DATE_RESERVED_LEN]
+                    .copy_from_slice(&time_zone.to_be_bytes());
             }
         }
         Ok(written)
@@ -702,7 +738,13 @@ impl Command {
 ///
 /// [`RtmpError::BufferTooShort`] when a value runs past `body`, and the limits of
 /// [`Amf0Value::parse_with`].
-pub fn amf0_parse_values_with(body: &[u8], limits: Amf0Limits) -> Result<Vec<Amf0Value>> {
+///
+/// The defects the values carried that did not stop them being usable come back beside them (see
+/// [`Amf0Value::parse_with_diagnostics`]).
+pub fn amf0_parse_values_with(
+    body: &[u8],
+    limits: Amf0Limits,
+) -> Result<(Vec<Amf0Value>, Vec<broadcast_core::damage::Damage>)> {
     let mut values_out = Vec::new();
     let mut offset = 0usize;
     let mut count = Budget::new(limits);
@@ -718,7 +760,7 @@ pub fn amf0_parse_values_with(body: &[u8], limits: Amf0Limits) -> Result<Vec<Amf
             ),
         ))?;
     }
-    Ok(values_out)
+    Ok((values_out, diagnostics))
 }
 
 /// Encode `values` in order as one AMF0 byte sequence: what a message body
@@ -790,7 +832,9 @@ mod tests {
         ];
         let body = amf0_values(&values).expect("encode");
         assert_eq!(
-            amf0_parse_values_with(&body, DEFAULT_AMF0_LIMITS).expect("parse"),
+            amf0_parse_values_with(&body, DEFAULT_AMF0_LIMITS)
+                .expect("parse")
+                .0,
             values
         );
     }
@@ -1120,14 +1164,49 @@ mod tests {
     }
 
     #[test]
-    fn date_rejects_nonzero_reserved_timezone() {
+    fn date_with_a_nonzero_reserved_timezone_is_kept_reported_and_round_trips() {
         let mut bytes = vec![marker::DATE];
-        bytes.extend_from_slice(&0.0f64.to_be_bytes());
-        bytes.extend_from_slice(&1u16.to_be_bytes()); // reserved must be 0
-        assert!(matches!(
-            parse_value_default(&bytes),
-            Err(RtmpError::Amf0DateTimeZone { value: 1 })
-        ));
+        bytes.extend_from_slice(&1.0e12f64.to_be_bytes());
+        bytes.extend_from_slice(&0xFFC4u16.to_be_bytes());
+        let (value, diagnostics) =
+            Amf0Value::parse_with_diagnostics(&bytes, &DEFAULT_AMF0_LIMITS).unwrap();
+        assert_eq!(
+            value,
+            Amf0Value::ZonedDate {
+                millis: 1.0e12,
+                time_zone: 0xFFC4
+            }
+        );
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(value.try_to_bytes().unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_command_carrying_a_zoned_date_still_parses_and_reports() {
+        let mut payload = Amf0Value::String("onStatus".into()).try_to_bytes().unwrap();
+        payload.extend(Amf0Value::Number(0.0).try_to_bytes().unwrap());
+        payload.push(marker::DATE);
+        payload.extend_from_slice(&2.0e12f64.to_be_bytes());
+        payload.extend_from_slice(&60u16.to_be_bytes());
+        let (command, diagnostics) =
+            Command::parse_with_diagnostics(&payload, &DEFAULT_AMF0_LIMITS).unwrap();
+        assert_eq!(command.arguments.len(), 1);
+        assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn an_ecma_array_count_mismatch_in_a_value_sequence_is_returned_not_dropped() {
+        let mut body = Amf0Value::String("onMetaData".into())
+            .try_to_bytes()
+            .unwrap();
+        body.push(marker::ECMA_ARRAY);
+        body.extend_from_slice(&5u32.to_be_bytes());
+        body.extend_from_slice(&[0, 1, b'k']);
+        body.extend(Amf0Value::Number(1.0).try_to_bytes().unwrap());
+        body.extend_from_slice(&[0, 0, marker::OBJECT_END]);
+        let (values, diagnostics) = amf0_parse_values_with(&body, DEFAULT_AMF0_LIMITS).unwrap();
+        assert_eq!(values.len(), 2);
+        assert_eq!(diagnostics.len(), 1);
     }
 
     #[test]

@@ -69,17 +69,46 @@ pub fn same_origin(a: &Url, b: &Url) -> bool {
     a.origin() == b.origin()
 }
 
+const FILE_SCHEME: &str = "file";
+const DRIVE_DELIMITERS: [u8; 2] = [b':', b'|'];
+
+/// A `file:` base whose last path segment, beyond the first, looks like a
+/// Windows drive letter (`p:`). The `url` crate's join mishandles `..` against
+/// it: a debug build fails an assertion in the parser and a release build
+/// returns a URL that keeps the drive-letter segment (`file:///a/p:` joined
+/// with a parent-directory reference gives `file:///a/p:/b`, not `file:///b`). No manifest lives in
+/// such a file, so the base is refused rather than resolved wrongly.
+fn ends_in_drive_letter_segment(base: &Url) -> bool {
+    if base.scheme() != FILE_SCHEME {
+        return false;
+    }
+    let Some(segments) = base.path_segments() else {
+        return false;
+    };
+    let segments: alloc::vec::Vec<&str> = segments.collect();
+    segments.len() > 1
+        && segments.last().is_some_and(|last| {
+            matches!(last.as_bytes(), [letter, delimiter]
+                if letter.is_ascii_alphabetic() && DRIVE_DELIMITERS.contains(delimiter))
+        })
+}
+
 /// Resolve `reference` against `base`, per RFC 3986 §5.2.
 ///
 /// # Errors
 /// [`Error::ForbiddenChar`] when the reference or the base contains a control
-/// character; [`Error::Parse`] when the two do not join into a URL.
+/// character; [`Error::Parse`] when the two do not join into a URL, or when a
+/// `file:` base ends in a drive-letter-shaped segment (see the `url` crate's
+/// join defect noted on that refusal).
 pub fn resolve(base: &Url, reference: &str) -> Result<Url> {
     if let Some(c) = first_forbidden_char(reference) {
         return Err(Error::ForbiddenChar(c));
     }
     if let Some(c) = first_forbidden_char(base.as_str()) {
         return Err(Error::ForbiddenChar(c));
+    }
+    if ends_in_drive_letter_segment(base) {
+        return Err(Error::Parse);
     }
     base.join(reference).map_err(|_| Error::Parse)
 }
@@ -187,6 +216,25 @@ mod tests {
             Err(Error::ForbiddenChar(' ')),
             "a space would be percent-encoded into a different URL"
         );
+    }
+
+    #[test]
+    fn a_file_base_ending_in_a_drive_letter_segment_is_refused() {
+        for base in ["file:///a/p:", "file://host/a/b/Z:", "file:///a/p|"] {
+            let base = Url::parse(base).expect("parses");
+            for r in ["../b", "..", "../../b", "b"] {
+                assert_eq!(resolve(&base, r), Err(Error::Parse), "{base} + {r:?}");
+            }
+        }
+        for base in [
+            "file:///p:",
+            "file:///p:/a",
+            "file:///a/p:/",
+            "file:///a/pp:",
+        ] {
+            let base = Url::parse(base).expect("parses");
+            assert!(resolve(&base, "../b").is_ok(), "{base}");
+        }
     }
 
     #[test]

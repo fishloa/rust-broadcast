@@ -532,6 +532,9 @@ pub const fn ts_limits() -> transmux::TsDemuxLimits {
         usize::MAX,
         4 << 20,
         1 << 20,
+        usize::MAX,
+        usize::MAX,
+        usize::MAX,
     )
 }
 
@@ -544,6 +547,8 @@ pub const fn ps_limits() -> transmux::PsDemuxLimits {
         1 << 20,
         4096,
         256 << 20,
+        512 << 20,
+        256,
         64 << 20,
         3600,
         mpeg_ps::PsLimits {

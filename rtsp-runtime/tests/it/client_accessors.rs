@@ -201,3 +201,53 @@ fn stale_401s_retry_exactly_three_times_then_reach_the_caller() {
     assert_eq!(retries, 3, "stale=true earns a bounded number of replays");
     assert_eq!(final_status, Some(StatusCode::Unauthorized));
 }
+
+#[test]
+fn a_later_response_cannot_change_the_session_id() {
+    let mut c = client_in_ready();
+    assert_eq!(
+        c.session_id(),
+        rtsp_runtime::SessionId::parse("abc123").ok()
+    );
+    c.options(BASE).expect("keepalive");
+    let events = c
+        .handle_data_strict(&wire(
+            "RTSP/1.0 200 OK\nCSeq: 2\nSession: other999;timeout=5\n\n",
+        ))
+        .expect("keepalive response");
+    assert_eq!(
+        c.session_id(),
+        rtsp_runtime::SessionId::parse("abc123").ok()
+    );
+    assert_eq!(
+        c.session_timeout(),
+        None,
+        "a foreign session's timeout is not adopted"
+    );
+    assert!(
+        events.iter().any(|e| matches!(e, ClientEvent::Damage(_))),
+        "{events:?}"
+    );
+    assert!(!c.session_warnings().is_empty());
+}
+
+#[test]
+fn only_a_setup_response_creates_the_session_id() {
+    let mut c = crate::support::session();
+    c.options(BASE).expect("OPTIONS");
+    c.handle_data_strict(&wire(
+        "RTSP/1.0 200 OK\nCSeq: 1\nPublic: SETUP\nSession: beef1234\n\n",
+    ))
+    .expect("OPTIONS response");
+    assert!(c.session_id().is_none());
+    c.setup(BASE, &tcp_transport()).expect("SETUP");
+    c.handle_data_strict(&wire(
+        "RTSP/1.0 200 OK\nCSeq: 2\nSession: abc123\n\
+         Transport: RTP/AVP/TCP;unicast;interleaved=0-1\n\n",
+    ))
+    .expect("SETUP response");
+    assert_eq!(
+        c.session_id(),
+        rtsp_runtime::SessionId::parse("abc123").ok()
+    );
+}

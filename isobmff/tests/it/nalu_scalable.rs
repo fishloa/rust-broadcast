@@ -4,6 +4,7 @@
 //! the corpus carries them) and written back byte for byte.
 
 use broadcast_core::{Parse, Serialize};
+use isobmff::framed::HeaderForm;
 use isobmff::nalu_config_ext::NaluEntryBox;
 use isobmff::nalu_scalable::{
     CameraParameter, DepthGridExtension, ExtrinsicCameraParametersBox, GridPosition,
@@ -320,9 +321,8 @@ fn sample_dependency_and_view_priority_run_to_the_end() {
 #[test]
 fn group_relation_holds_its_attribute_box() {
     let mvra = MultiviewRelationAttributeBox::parse(&{
-        let mut b = vec![0, 0, 0, 24, b'm', b'v', b'r', b'a', 0, 0, 0, 0, 0, 0, 0, 1];
-        b.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0]);
-        b[3] = 24;
+        let mut b = vec![0, 0, 0, 24, b'm', b'v', b'r', b'a', 0, 0, 0, 0, 0, 1];
+        b.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 2, 0, 0]);
         b
     })
     .expect("mvra");
@@ -352,4 +352,34 @@ fn depth_resolution_with_and_without_the_grid_fields() {
     );
     let parsed = round_trip(&value);
     assert_eq!(parsed.extension().expect("grid").grid_positions.len(), 2);
+}
+
+#[test]
+fn a_size_zero_attribute_box_keeps_its_header_form() {
+    let mut bytes = vec![0, 0, 0, 0, b's', b'w', b't', b'c', 0, 0, 0, 0, 0, 0, 0, 0];
+    bytes.extend_from_slice(&[0, 0, 0, 0, b'm', b'v', b'r', b'a', 0, 0, 0, 0, 0, 0, 0, 0]);
+    let len = u32::try_from(bytes.len()).expect("small");
+    bytes[..4].copy_from_slice(&len.to_be_bytes());
+    let parsed = MultiviewGroupRelationBox::parse(&bytes).expect("parses");
+    assert_eq!(parsed.relation_attributes_form(), HeaderForm::ToEnd);
+    assert_eq!(bytes_of(&parsed), bytes);
+}
+
+/// Found by the `isobmff_registered_families` fuzz target: the `mvra` child
+/// had `size == 0` and ran on into bytes its fields do not describe, which a
+/// rewrite dropped and re-framed; they are carried now.
+#[test]
+fn a_swtc_whose_attribute_box_runs_into_stray_bytes_round_trips() {
+    let bytes = [
+        0x00, 0x00, 0x00, 0x6E, 0x73, 0x77, 0x74, 0x63, 0x47, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x6D, 0x76, 0x72, 0x61, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x01, 0x00, 0x00, 0x06, 0x89, 0xFD, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2B,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x06, 0x89, 0xFD, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x89, 0xFD, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x89, 0xFD, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x06, 0x89, 0xFD,
+    ];
+    let parsed = MultiviewGroupRelationBox::parse(&bytes).expect("parses");
+    assert_eq!(bytes_of(&parsed), bytes);
 }

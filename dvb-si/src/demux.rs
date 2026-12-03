@@ -106,6 +106,17 @@ const LONG_FORM_EXTRA: usize = 5;
 const CURRENT_NEXT_MASK: u8 = 0x01;
 /// Gate-key bit position of `current_next_indicator` (above the 8-bit
 /// `section_number` field at bit 37).
+/// A gate key: the packed `(pid, table_id, extension, section_number,
+/// current_next)` tuple and the SDT/EIT qualifier ([`GateQualifier`]).
+type GateKey = (u64, u32);
+
+/// The identifying fields an SDT or EIT carries beyond the generic header
+/// (see [`crate::sub_table`]), packed `transport_stream_id << 16 | original_network_id`;
+/// zero for any other table.
+type GateQualifier = u32;
+
+const QUALIFIER_TSID_SHIFT: u32 = 16;
+
 const KEY_CURRENT_NEXT_SHIFT: u32 = 45;
 /// Gate-key bit position of `table_id_extension` / `section_number`.
 const KEY_EXT_SHIFT: u32 = 21;
@@ -349,11 +360,11 @@ pub struct SiDemux {
     // A `BTreeMap` (no hasher at all, so `no_std`+`alloc` needs no hash-map
     // dependency): the gate costs ~20-110 ns per section for 200..65k keys,
     // against microseconds of CRC-32 + reassembly per section (#1189).
-    gate: BTreeMap<u64, GateEntry>,
+    gate: BTreeMap<GateKey, GateEntry>,
     // FIFO admission order per PID, so an eviction can be charged to the PID
     // that is occupying the most of the gate rather than to whichever
     // legitimate PID happened to be admitted first.
-    gate_order: BTreeMap<Pid, VecDeque<u64>>,
+    gate_order: BTreeMap<Pid, VecDeque<GateKey>>,
     cfg: Config,
     stats: Stats,
     scratch: Vec<SectionEvent>,
@@ -530,6 +541,18 @@ impl SiDemux {
             | ((section_number as u64) << KEY_SECTION_NUMBER_SHIFT)
             | (u64::from(current) << KEY_CURRENT_NEXT_SHIFT);
 
+        let qualifier: GateQualifier =
+            if long_form && section.len() >= MIN_SECTION_LEN + LONG_FORM_EXTRA + CRC_LEN {
+                let payload = &section[MIN_SECTION_LEN + LONG_FORM_EXTRA..section.len() - CRC_LEN];
+                crate::sub_table::SubTableQualifier::of(table_id, payload).map_or(0, |q| {
+                    u32::from(q.transport_stream_id.unwrap_or(0)) << QUALIFIER_TSID_SHIFT
+                        | u32::from(q.original_network_id)
+                })
+            } else {
+                0
+            };
+        let key = (key, qualifier);
+
         let entry = GateEntry {
             version,
             crc: change_crc,
@@ -622,6 +645,16 @@ impl SiDemux {
         self.stats.gate_evictions += 1;
     }
 
+    /// Drop what the version gate remembers of `pid`, so a section returning
+    /// on it is emitted as new.
+    fn forget_gate(&mut self, pid: Pid) {
+        if let Some(keys) = self.gate_order.remove(&pid) {
+            for key in keys {
+                self.gate.remove(&key);
+            }
+        }
+    }
+
     /// Parse a *current* PAT section on PID 0 and register each programme's
     /// PMT PID with a fresh reassembler. A PAT may span several sections
     /// (ISO/IEC 13818-1 §2.4.4.3), so the followed set is the union over every
@@ -670,10 +703,15 @@ impl SiDemux {
         let complete = (0..=last_section).all(|n| self.pat_sections.contains_key(&n));
         let mut union: BTreeSet<Pid> = self.pat_sections.values().flatten().copied().collect();
         if complete {
-            for old_pid in self.pmt_pids.difference(&union) {
-                if !self.protected_pids.contains(old_pid) {
-                    self.pids.remove(old_pid);
-                }
+            let dropped: Vec<Pid> = self
+                .pmt_pids
+                .difference(&union)
+                .copied()
+                .filter(|pid| !self.protected_pids.contains(pid))
+                .collect();
+            for old_pid in dropped {
+                self.pids.remove(&old_pid);
+                self.forget_gate(old_pid);
             }
             self.pmt_pids = union;
         } else {
@@ -864,6 +902,62 @@ mod tests {
             AnyTableSection::PmtSection(p) => assert_eq!(p.program_number, 1),
             other => panic!("expected PmtSection, got {other:?}"),
         }
+    }
+
+    /// Two networks' SDT-other sections share a PID, `table_id`,
+    /// `transport_stream_id` and section number; the gate keeps them apart, so
+    /// a repeat of either is suppressed instead of the pair re-emitting each
+    /// other as "changed".
+    #[test]
+    fn two_networks_sdt_sections_do_not_flap_the_gate() {
+        let sdt = |onid: u16, tag: u8| {
+            let mut payload = onid.to_be_bytes().to_vec();
+            payload.extend_from_slice(&[0xFF, tag]);
+            long_section(0x46, 1000, 0, 0, &payload)
+        };
+        let (a, b) = (sdt(1, 0xA1), sdt(2, 0xB2));
+        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        for section in [&a, &b] {
+            assert_eq!(demux.feed(&ts_packet(0x0011, section)).count(), 1);
+        }
+        for section in [&a, &b, &a, &b] {
+            assert_eq!(
+                demux.feed(&ts_packet(0x0011, section)).count(),
+                0,
+                "an unchanged repeat is suppressed"
+            );
+        }
+    }
+
+    /// R11-e (#4711): a PMT PID the PAT dropped and later lists again starts
+    /// with no memory of what it carried, so the returning programme's
+    /// unchanged PMT is emitted again.
+    #[test]
+    fn a_programme_the_pat_dropped_and_re_adds_emits_its_unchanged_pmt_again() {
+        let mut demux = SiDemux::new(SiDemuxConfig::new(core::num::NonZeroUsize::MAX));
+        let pmt = pmt_section(1, 0, 0x0100);
+
+        demux
+            .feed(&ts_packet(0x0000, &pat_section(0x0001, 0, &[(1, 0x0100)])))
+            .for_each(drop);
+        assert_eq!(demux.feed(&ts_packet(0x0100, &pmt)).count(), 1);
+        assert_eq!(
+            demux.feed(&ts_packet(0x0100, &pmt)).count(),
+            0,
+            "an unchanged PMT is suppressed while the programme stays"
+        );
+
+        demux
+            .feed(&ts_packet(0x0000, &pat_section(0x0001, 1, &[(2, 0x0200)])))
+            .for_each(drop);
+        demux
+            .feed(&ts_packet(0x0000, &pat_section(0x0001, 2, &[(1, 0x0100)])))
+            .for_each(drop);
+        assert_eq!(
+            demux.feed(&ts_packet(0x0100, &pmt)).count(),
+            1,
+            "the returning programme's unchanged PMT is emitted again"
+        );
     }
 
     /// Regression for r02-W8: a PID watched for another reason (a

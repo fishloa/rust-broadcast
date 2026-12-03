@@ -41,9 +41,9 @@ pub(crate) fn validate_credentials(creds: &Credentials) -> Result<(), Error> {
         Credentials::Bearer { token } => {
             clean(token) && HeaderValue::from_str(&format!("Bearer {token}")).is_ok()
         }
-        Credentials::Basic { username, password } | Credentials::Digest { username, password } => {
-            clean(username) && clean(password)
-        }
+        Credentials::Basic { username, password }
+        | Credentials::Digest { username, password }
+        | Credentials::Password { username, password } => clean(username) && clean(password),
         _ => true,
     };
     if valid {

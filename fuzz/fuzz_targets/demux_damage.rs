@@ -87,6 +87,9 @@ fn drive_ts(bytes: &[u8]) {
         1 << 20,
         256 << 10,
         1 << 20,
+        512,
+        2048,
+        64 << 20,
     ));
     let _ = demux.feed(bytes);
     while demux.poll_event().is_some() {}
@@ -101,6 +104,8 @@ fn drive_ps(bytes: &[u8]) {
         64 << 10,
         256,
         16 << 20,
+        512 << 20,
+        256,
         1 << 20,
         3600,
         mpeg_ps::PsLimits {

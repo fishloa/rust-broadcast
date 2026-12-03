@@ -113,6 +113,15 @@ const TS_UNATTRIBUTED_BYTES: usize = 4 * 1024 * 1024;
 /// and drops the rest: 1,048,576.
 const TS_DEGRADED_EVENTS_MAX: usize = 1024 * 1024;
 
+/// Programmes a TS input tracks: 512, far above a real multiplex.
+const TS_PROGRAMMES_MAX: usize = 512;
+
+/// Elementary PIDs a TS input tracks: 2048.
+const TS_ES_PIDS_MAX: usize = 2048;
+
+/// In-progress PES bytes held across every PID of a TS input: 64 MiB.
+const TS_PES_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
 /// The TS demux bounds of every TS-carrying input: the route's PES ceiling
 /// (`max_ingest_pes_unit_bytes`, where a route that sets none holds a unit
 /// without a ceiling) and this crate's backlog bounds.
@@ -125,6 +134,9 @@ pub(crate) fn ts_demux_limits(
         TS_PROBE_BACKLOG_TOTAL_BYTES,
         TS_UNATTRIBUTED_BYTES,
         TS_DEGRADED_EVENTS_MAX,
+        TS_PROGRAMMES_MAX,
+        TS_ES_PIDS_MAX,
+        TS_PES_TOTAL_BYTES,
     )
 }
 

@@ -131,15 +131,6 @@ pub enum RtmpError {
         expected: u8,
     },
 
-    /// An AMF0 Date carried a non-zero reserved time-zone field (`[AMF0]`
-    /// §2.13: it MUST be `0x0000`).
-    #[error("AMF0 date reserved time zone is {value}, must be 0")]
-    #[non_exhaustive]
-    Amf0DateTimeZone {
-        /// The offending field.
-        value: u16,
-    },
-
     /// An AMF0 value was not valid UTF-8 where the format requires text
     /// (`[AMF0]` §2.4/§2.5/§2.14).
     #[error("invalid AMF0 {what}")]

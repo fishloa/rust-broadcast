@@ -10,6 +10,7 @@ mod http_auth_rfc7616;
 mod hygiene;
 mod limits;
 mod no_clock_guard;
+mod scheme_pinning;
 mod signed_url_expiry;
 mod signed_url_kid;
 mod support;

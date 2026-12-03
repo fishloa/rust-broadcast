@@ -191,6 +191,8 @@ struct TrackState {
     /// sample reaches the pipeline (r04-W43). `None` until a sequence header
     /// resolves the track.
     nal_length_size: Option<usize>,
+    /// Whether a timeline fault is refused rather than repaired and reported.
+    strict: bool,
 }
 
 impl Default for TrackState {
@@ -201,6 +203,7 @@ impl Default for TrackState {
             last_duration: MIN_SAMPLE_SPAN,
             config_bytes: Vec::new(),
             nal_length_size: None,
+            strict: false,
         }
     }
 }
@@ -210,9 +213,11 @@ impl TrackState {
     /// `timing`, emitting the *previous* pending sample now that its duration
     /// (this tag's DTS minus the previous sample's DTS) is known.
     ///
-    /// The span is a tick count, so a tag whose DTS moved backwards inside one
-    /// unroll epoch (the FLV clock only unrolls the 32-bit wrap, Annex E
-    /// §E.4.1) is refused rather than reported as a zero-length span.
+    /// The span is a tick count, so a tag whose DTS did not move forward inside
+    /// one unroll epoch (the FLV clock only unrolls the 32-bit wrap, Annex E
+    /// §E.4.1), or moved forward further than a span can state, is refused by a
+    /// strict demuxer; a best-effort one reports the repaired timeline, gives
+    /// the earlier sample the last span it knew and carries on.
     fn advance(
         &mut self,
         track_id: TrackId,
@@ -227,21 +232,33 @@ impl TrackState {
                     next: timing.dts(),
                 });
             };
-            let Some(delta) = dts.checked_sub(previous) else {
-                return Err(FlvError::TimestampBackwards {
+            let span = dts
+                .checked_sub(previous)
+                .ok_or(FlvError::TimestampBackwards {
                     previous: Some(previous),
                     next: Some(dts),
-                });
-            };
-            let Some(duration) = u32::try_from(delta).ok().and_then(NonZeroU32::new) else {
-                return Err(if delta <= 0 {
-                    FlvError::TimestampBackwards {
-                        previous: Some(previous),
-                        next: Some(dts),
-                    }
-                } else {
-                    FlvError::SampleDurationTooLarge { ticks: delta }
-                });
+                })
+                .and_then(
+                    |delta| match u32::try_from(delta).ok().and_then(NonZeroU32::new) {
+                        Some(duration) => Ok(duration),
+                        None if delta <= 0 => Err(FlvError::TimestampBackwards {
+                            previous: Some(previous),
+                            next: Some(dts),
+                        }),
+                        None => Err(FlvError::SampleDurationTooLarge { ticks: delta }),
+                    },
+                );
+            let duration = match span {
+                Ok(duration) => duration,
+                Err(error) if self.strict => return Err(error),
+                Err(_) => {
+                    events.push_back(DemuxEvent::damage(Damage::new(
+                        DamageKind::TimelineRepaired,
+                        Severity::Informational,
+                        "tag timestamp",
+                    )));
+                    self.last_duration
+                }
             };
             self.last_duration = duration;
             let mut emitted = prev.sample;
@@ -394,10 +411,11 @@ impl StreamingFlvDemux {
     /// default ([`new`](Self::new)) is best-effort.
     #[must_use]
     pub fn strict(limits: FlvDemuxLimits) -> Self {
-        Self {
-            strict: true,
-            ..Self::new(limits)
-        }
+        let mut demux = Self::new(limits);
+        demux.strict = true;
+        demux.video.strict = true;
+        demux.audio.strict = true;
+        demux
     }
 
     /// Set what each damage report this demuxer publishes means: the default
@@ -2162,26 +2180,30 @@ mod tests {
     ///
     /// `PendingSample` also holds its timing itself, so the duration path has
     /// no "no timing" branch left to fabricate `dts = pts = 0` from.
-    #[test]
-    fn a_backwards_tag_timestamp_is_a_typed_error() {
+    fn flv_with_video_timestamps(stamps: &[u32]) -> Vec<u8> {
         let mut out = flv_header();
         let mut seq_body = vec![
             (1u8 << 4) | codec_id_avc(),
             avc_packet_type::sequence_header(),
         ];
-        seq_body.extend_from_slice(&[0, 0, 0]); // CompositionTime = 0
+        seq_body.extend_from_slice(&[0, 0, 0]);
         seq_body.extend_from_slice(&minimal_avcc_bytes());
         write_tag(&mut out, tag_type::VIDEO, 0, &seq_body);
-        for (i, ts) in [1u32, 0].into_iter().enumerate() {
+        for (i, ts) in stamps.iter().enumerate() {
             let mut body = vec![(1u8 << 4) | codec_id_avc(), avc_packet_type::nalu()];
-            body.extend_from_slice(&[0, 0, 0]); // CompositionTime = 0
-            body.extend_from_slice(&1u32.to_be_bytes()); // NAL length = 1
+            body.extend_from_slice(&[0, 0, 0]);
+            body.extend_from_slice(&1u32.to_be_bytes());
             body.push(i as u8);
-            write_tag(&mut out, tag_type::VIDEO, ts, &body);
+            write_tag(&mut out, tag_type::VIDEO, *ts, &body);
         }
-
         write_tag(&mut out, tag_type::SCRIPT, 2, &[0, 0, 0, 0]);
-        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        out
+    }
+
+    #[test]
+    fn a_backwards_tag_timestamp_is_a_typed_error_in_strict_mode() {
+        let out = flv_with_video_timestamps(&[1, 0]);
+        let mut demux = StreamingFlvDemux::strict(TEST_FLV_LIMITS);
         assert_eq!(
             demux.feed(&out),
             Err(FlvError::TimestampBackwards {
@@ -2190,6 +2212,27 @@ mod tests {
             }),
             "a rewind is reported, not emitted as a zero-length sample"
         );
+    }
+
+    #[test]
+    fn a_best_effort_demuxer_repairs_a_backwards_or_repeated_timestamp() {
+        let out = flv_with_video_timestamps(&[1, 0, 0, 40, 80]);
+        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        demux.feed(&out).expect("a rewind does not end the stream");
+        demux.finish().expect("finish");
+        let mut samples = 0;
+        let mut repaired = 0;
+        while let Some(event) = demux.poll_event() {
+            match event {
+                DemuxEvent::Sample { .. } => samples += 1,
+                DemuxEvent::Damage(damage) if damage.kind() == DamageKind::TimelineRepaired => {
+                    repaired += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(samples, 5, "every tag still yields its sample");
+        assert_eq!(repaired, 2, "the rewind and the repeat are each reported");
     }
 
     /// A buffered sample keeps its own clock all the way out, instead of

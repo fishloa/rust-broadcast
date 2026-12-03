@@ -100,6 +100,9 @@ fn a_registered_plugin_decodes_each_ts_data_track_sample() {
         1 << 22,
         1 << 20,
         1 << 10,
+        512,
+        2048,
+        64 << 20,
     );
     let mut decoded = Vec::new();
     decode_ts(&ts, limits, &registry, &mut |sample| {

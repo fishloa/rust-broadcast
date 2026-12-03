@@ -34,6 +34,9 @@ const TS_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::new(
     64 << 20,
     4 << 20,
     1 << 20,
+    512,
+    2048,
+    64 << 20,
 );
 
 const PLAYLIST_URL: &str = "http://origin/live/media.m3u8";

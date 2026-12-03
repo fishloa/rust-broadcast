@@ -186,3 +186,74 @@ fn the_reserved_bits_of_the_range_boxes_are_carried() {
     let svpr = PriorityRangeBox::new(0, 0);
     assert_eq!(svpr.reserved(), [0, 0]);
 }
+
+#[test]
+fn a_box_keeps_the_bytes_after_its_fields() {
+    for (fourcc, body) in [
+        (*b"ldep", vec![0u8, 1, 0, 2, 9]),
+        (*b"svdr", vec![0x10, 0x82, 0x44, 0x0A, 9]),
+        (*b"svpr", vec![0xFF, 0xC0, 9, 8]),
+    ] {
+        let mut boxed = (8u32 + body.len() as u32).to_be_bytes().to_vec();
+        boxed.extend_from_slice(&fourcc);
+        boxed.extend_from_slice(&body);
+        let (written, trailing) = match &fourcc {
+            b"ldep" => {
+                let v = TierDependencyBox::parse(&boxed).expect("ldep");
+                (bytes(&v), v.trailing().to_vec())
+            }
+            b"svdr" => {
+                let v = SvcDependencyRangeBox::parse(&boxed).expect("svdr");
+                (bytes(&v), v.trailing().to_vec())
+            }
+            _ => {
+                let v = PriorityRangeBox::parse(&boxed).expect("svpr");
+                (bytes(&v), v.trailing().to_vec())
+            }
+        };
+        assert_eq!(written, boxed, "{}", String::from_utf8_lossy(&fourcc));
+        assert!(!trailing.is_empty());
+    }
+}
+
+#[test]
+fn svpr_is_two_bytes_as_the_syntax_states() {
+    let boxed = [
+        0,
+        0,
+        0,
+        10,
+        b's',
+        b'v',
+        b'p',
+        b'r',
+        0b0100_0011,
+        0b1100_1001,
+    ];
+    let svpr = PriorityRangeBox::parse(&boxed).expect("two-byte svpr");
+    assert_eq!((svpr.min_priority_id(), svpr.max_priority_id()), (3, 9));
+    assert_eq!(svpr.reserved(), [1, 3]);
+    assert_eq!(bytes(&svpr), boxed);
+}
+
+#[test]
+fn mvcg_view_entries_keep_their_six_reserved_bits_and_trailing_bytes() {
+    let mut boxed = vec![
+        0, 0, 0, 0, b'm', b'v', b'c', b'g', 0, 0, 0, 0, 0, 0, 0, 7, 0, 2, 0,
+    ];
+    boxed.extend_from_slice(&[2, 0xFF, 0xFF]);
+    boxed.extend_from_slice(&[3, 0xFC, 0x05, 0, 4]);
+    boxed.extend_from_slice(&[0xAA, 0xBB]);
+    let len = u32::try_from(boxed.len()).expect("small");
+    boxed[..4].copy_from_slice(&len.to_be_bytes());
+    let parsed = MultiviewGroupBox::parse(&boxed).expect("parses");
+    assert_eq!(
+        parsed.entries()[0],
+        MultiviewGroupEntry::OutputView {
+            output_view_id: 0x3FF,
+            reserved: 0x3F
+        }
+    );
+    assert_eq!(parsed.trailing(), [0xAA, 0xBB]);
+    assert_eq!(bytes(&parsed), boxed);
+}

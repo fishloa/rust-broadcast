@@ -417,7 +417,8 @@ fn sgi_serde_json() {
 #[cfg(feature = "flate2")]
 #[test]
 fn zlib_decompress_round_trip() {
-    use dvb_si::carousel::biop::message::decompress_zlib;
+    use broadcast_common::bounded::Limit;
+    use dvb_si::carousel::biop::message::decompress_zlib_bounded;
     use flate2::{Compression, write::ZlibEncoder};
     use std::io::Write;
 
@@ -426,7 +427,8 @@ fn zlib_decompress_round_trip() {
     enc.write_all(&original).unwrap();
     let compressed = enc.finish().unwrap();
 
-    let decompressed = decompress_zlib(&compressed).unwrap();
+    let decompressed =
+        decompress_zlib_bounded(&compressed, Limit::new("test module", 1 << 20)).unwrap();
     assert_eq!(
         decompressed.as_slice(),
         original.as_slice(),

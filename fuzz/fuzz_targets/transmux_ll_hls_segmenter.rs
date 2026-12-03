@@ -27,11 +27,16 @@ fn run_ids<'a>(script: &'a Script, ids: &[u32]) -> Vec<&'a Sent> {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let Some(script) = Script::parse(data) else { return };
+    let Some(script) = Script::parse(data) else {
+        return;
+    };
     let target = Duration::from_millis(TARGETS_MS[usize::from(script.flags & 3)]);
-    let part_target =
-        Duration::from_millis(PART_TARGETS_MS[usize::from((script.flags >> 2) & 7) % PART_TARGETS_MS.len()]);
-    let Ok(movie) = Timescale::try_new(1_000) else { return };
+    let part_target = Duration::from_millis(
+        PART_TARGETS_MS[usize::from((script.flags >> 2) & 7) % PART_TARGETS_MS.len()],
+    );
+    let Ok(movie) = Timescale::try_new(1_000) else {
+        return;
+    };
     let Ok(mut stage) = LlHlsSegmenter::with_part_target(
         script.specs.clone(),
         movie,
@@ -56,7 +61,10 @@ fuzz_target!(|data: &[u8]| {
                 debug_assert_eq!(id, next_id);
                 next_id += 1;
                 let r = stage.feed(
-                    MuxInput::Sample { track: script.specs[*track].track_id, sample: sample.clone() },
+                    MuxInput::Sample {
+                        track: script.specs[*track].track_id,
+                        sample: sample.clone(),
+                    },
                     Instant::ZERO,
                 );
                 if r.is_ok() {
@@ -66,13 +74,18 @@ fuzz_target!(|data: &[u8]| {
             }
             Op::Flush => stage.feed(MuxInput::Flush, Instant::ZERO),
             Op::Discontinuity(track) => stage.feed(
-                MuxInput::Discontinuity { track: track.map(|t| script.specs[t].track_id) },
+                MuxInput::Discontinuity {
+                    track: track.map(|t| script.specs[t].track_id),
+                },
                 Instant::ZERO,
             ),
             Op::Announce(track) => {
                 assert!(
                     stage
-                        .feed(MuxInput::Track(Box::new(script.specs[*track].clone())), Instant::ZERO)
+                        .feed(
+                            MuxInput::Track(Box::new(script.specs[*track].clone())),
+                            Instant::ZERO
+                        )
                         .is_err(),
                     "a track announcement must be refused by a fixed-track stage"
                 );
@@ -81,7 +94,12 @@ fuzz_target!(|data: &[u8]| {
             Op::Remove(track) => {
                 assert!(
                     stage
-                        .feed(MuxInput::TrackRemoved { track: script.specs[*track].track_id }, Instant::ZERO)
+                        .feed(
+                            MuxInput::TrackRemoved {
+                                track: script.specs[*track].track_id
+                            },
+                            Instant::ZERO
+                        )
                         .is_err(),
                     "a track removal must be refused"
                 );
@@ -116,17 +134,27 @@ fuzz_target!(|data: &[u8]| {
         }
         match item {
             LlHlsStageOutput::Part(part) => {
-                assert_eq!(part.segment_seq, expected_segment, "part names the wrong segment");
-                assert_eq!(part.part_index.value(), parts.len() as u32, "part index not contiguous");
+                assert_eq!(
+                    part.segment_seq, expected_segment,
+                    "part names the wrong segment"
+                );
+                assert_eq!(
+                    part.part_index.value(),
+                    parts.len() as u32,
+                    "part index not contiguous"
+                );
                 let ids = script.ids_in_mdat(&part.bytes);
                 assert!(!ids.is_empty(), "an empty part");
-                let anchor_samples: Vec<&Sent> =
-                    run_ids(&script, &ids).into_iter().filter(|s| s.track == anchor).collect();
+                let anchor_samples: Vec<&Sent> = run_ids(&script, &ids)
+                    .into_iter()
+                    .filter(|s| s.track == anchor)
+                    .collect();
                 let spans = track_spans(&script, &ids, &part_dts);
                 let stated = stating(&script, anchor, &spans);
                 if !tainted {
-                    let (ticks, scale) = stated
-                        .map_or((0, anchor_scale), |t| (spans[t], script.specs[t].timescale.get()));
+                    let (ticks, scale) = stated.map_or((0, anchor_scale), |t| {
+                        (spans[t], script.specs[t].timescale.get())
+                    });
                     assert_eq!(
                         part.duration.as_nanos(),
                         ticks_nanos(ticks, scale),
@@ -140,9 +168,13 @@ fuzz_target!(|data: &[u8]| {
                     .collect();
                 let has_sync = stated_samples.iter().any(|s| s.sync);
                 if !tainted || stated == Some(anchor) && !anchor_samples.is_empty() {
-                    assert_eq!(part.independent, has_sync, "INDEPENDENT disagrees with the stating track's sync samples");
+                    assert_eq!(
+                        part.independent, has_sync,
+                        "INDEPENDENT disagrees with the stating track's sync samples"
+                    );
                 }
-                if script.clean && !tainted && stated == Some(anchor) && !anchor_samples.is_empty() {
+                if script.clean && !tainted && stated == Some(anchor) && !anchor_samples.is_empty()
+                {
                     let span = segmenter_script::presented_span(&anchor_samples)
                         .unwrap_or_else(|| panic!("part presents a gap: {anchor_samples:?}"));
                     assert_eq!(
@@ -155,12 +187,20 @@ fuzz_target!(|data: &[u8]| {
                 parts.push((ids, part.duration, part.independent, part.finding.is_some()));
             }
             LlHlsStageOutput::Segment(segment) => {
-                assert_eq!(segment.segment_seq, expected_segment, "segment numbers not contiguous");
-                assert_eq!(segment.part_count as usize, parts.len(), "part_count disagrees");
+                assert_eq!(
+                    segment.segment_seq, expected_segment,
+                    "segment numbers not contiguous"
+                );
+                assert_eq!(
+                    segment.part_count as usize,
+                    parts.len(),
+                    "part_count disagrees"
+                );
                 let seg_ids = script.ids_in_mdat(&segment.bytes);
                 assert!(!seg_ids.is_empty(), "an empty segment");
                 assert!(!parts.is_empty(), "a segment lists no part");
-                let mut part_ids: Vec<u32> = parts.iter().flat_map(|p| p.0.iter().copied()).collect();
+                let mut part_ids: Vec<u32> =
+                    parts.iter().flat_map(|p| p.0.iter().copied()).collect();
                 let mut sorted_seg = seg_ids.clone();
                 part_ids.sort_unstable();
                 sorted_seg.sort_unstable();
@@ -169,14 +209,17 @@ fuzz_target!(|data: &[u8]| {
                     "a sample sits in two parts"
                 );
                 assert!(
-                    part_ids.iter().all(|id| sorted_seg.binary_search(id).is_ok()),
+                    part_ids
+                        .iter()
+                        .all(|id| sorted_seg.binary_search(id).is_ok()),
                     "a part holds a sample its segment does not"
                 );
                 let spans = track_spans(&script, &seg_ids, &segment_dts);
                 let stated = stating(&script, anchor, &spans);
                 if !tainted {
-                    let (ticks, scale) = stated
-                        .map_or((0, anchor_scale), |t| (spans[t], script.specs[t].timescale.get()));
+                    let (ticks, scale) = stated.map_or((0, anchor_scale), |t| {
+                        (spans[t], script.specs[t].timescale.get())
+                    });
                     assert_eq!(
                         segment.duration.as_nanos(),
                         ticks_nanos(ticks, scale),
@@ -196,7 +239,10 @@ fuzz_target!(|data: &[u8]| {
                 for id in &seg_ids {
                     assert!(seen.insert(*id), "sample {id} emitted twice");
                     let track = script.sent[id].track;
-                    assert!(last_per_track[track].is_none_or(|l| l < *id), "decode order broken");
+                    assert!(
+                        last_per_track[track].is_none_or(|l| l < *id),
+                        "decode order broken"
+                    );
                     last_per_track[track] = Some(*id);
                 }
                 parts.clear();
@@ -205,8 +251,14 @@ fuzz_target!(|data: &[u8]| {
             _ => {}
         }
     }
-    assert!(tainted || parts.is_empty(), "parts left without a segment after finish");
+    assert!(
+        tainted || parts.is_empty(),
+        "parts left without a segment after finish"
+    );
     if !tainted {
-        assert_eq!(seen, fed, "samples fed and not refused did not each appear exactly once");
+        assert_eq!(
+            seen, fed,
+            "samples fed and not refused did not each appear exactly once"
+        );
     }
 });

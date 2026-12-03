@@ -65,7 +65,7 @@ use axum::routing::get;
 use media_plane::egress::{AwaitPolicy, CachePolicy, EgressResponse, ServedEgress};
 use transmux::TrackSpec;
 
-use crate::http::{self, BLOCKING_RELOAD_TIMEOUT};
+use crate::http::{self};
 use crate::origin::resource::cors_preflight;
 use crate::output::{Output, OutputKind};
 use crate::route::RouteHandle;
@@ -109,16 +109,9 @@ pub(crate) async fn serve_mpd(route: Arc<RouteHandle>, flavour: DashFlavour) -> 
         Err(resp) => return *resp,
     };
     let trunk = serving.trunk();
+    let wait = route.blocking_wait();
     let origin = Arc::new(MpdOrigin { route, flavour });
-    let resp = http::resolve_blocking(
-        &trunk,
-        serving.warms(),
-        &origin,
-        (),
-        BLOCKING_RELOAD_TIMEOUT,
-        || (),
-    )
-    .await;
+    let resp = http::resolve_blocking(&trunk, serving.warms(), &origin, (), wait, || ()).await;
     http::into_response(resp, StatusCode::SERVICE_UNAVAILABLE, |body| {
         ([(header::CONTENT_TYPE, DASH_MANIFEST_CONTENT_TYPE)], body).into_response()
     })

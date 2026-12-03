@@ -8,11 +8,13 @@
 //!
 //! Spec: `private/specs-verified/dvb/dvb-si/text/iso_13818_6/` (ETSI TR 101 202 §4.7.4).
 
-use super::message::{BiopMessage, DirectoryMessage};
+use super::message::{BiopMessage, DirectoryMessage, biop_frame_len};
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 use broadcast_core::ParsePrefix;
+use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
+use broadcast_core::range::ByteRange;
 
 // ── CarouselObject ────────────────────────────────────────────────────────────
 
@@ -84,16 +86,22 @@ pub struct CarouselFs {
     objects: BTreeMap<ObjectKey, CarouselObject>,
     /// Key of the ServiceGateway (root) object, if found.
     root_key: Option<ObjectKey>,
+    damage: Vec<Damage>,
 }
 
 impl CarouselFs {
     /// Build a `CarouselFs` from module `(module_id, data)` pairs.
     ///
-    /// Each module's bytes are walked via `BiopMessage::parse_prefix`.
-    /// Unknown message kinds are silently skipped.
+    /// Each module's bytes are walked via `BiopMessage::parse_prefix`. A
+    /// message that cannot be parsed (a damaged body, a kind this crate does
+    /// not model) is skipped by its declared size and reported by
+    /// [`damage`](Self::damage), and the walk continues with the next
+    /// message; a module whose next message cannot even be framed ends there,
+    /// with the rest reported as one [`Damage`].
     pub fn from_modules(modules: &[(u16, &[u8])]) -> Self {
         let mut objects: BTreeMap<ObjectKey, CarouselObject> = BTreeMap::new();
         let mut root_key: Option<ObjectKey> = None;
+        let mut damage_list: Vec<Damage> = Vec::new();
 
         for &(module_id, data) in modules {
             let mut pos = 0;
@@ -115,12 +123,54 @@ impl CarouselFs {
                         }
                         pos += consumed;
                     }
-                    Err(_) => break,
+                    Err(_) => {
+                        let at = ByteRange::new(pos as u64, (data.len() - pos) as u64);
+                        let location = DamageLocation::new()
+                            .with_byte_range(at)
+                            .with_ordinal(u64::from(module_id));
+                        let damage = Damage::new(
+                            DamageKind::MetadataSkipped,
+                            Severity::Degraded,
+                            "BIOP message",
+                        )
+                        .with_location(location);
+                        match biop_frame_len(remaining) {
+                            Ok(frame) => {
+                                let skipped = ByteRange::new(pos as u64, frame as u64);
+                                damage_list
+                                    .push(damage.with_location(location.with_byte_range(skipped)));
+                                pos += frame;
+                            }
+                            Err(_) => {
+                                damage_list.push(
+                                    Damage::new(
+                                        DamageKind::Resynchronised,
+                                        Severity::Degraded,
+                                        "BIOP module tail",
+                                    )
+                                    .with_location(location),
+                                );
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        CarouselFs { objects, root_key }
+        CarouselFs {
+            objects,
+            root_key,
+            damage: damage_list,
+        }
+    }
+
+    /// What [`from_modules`](Self::from_modules) skipped, in module order: a
+    /// file that then fails to resolve is absent for this reason, not because
+    /// the carousel never carried it.
+    #[must_use]
+    pub fn damage(&self) -> &[Damage] {
+        &self.damage
     }
 
     /// Return the ServiceGateway (root) object, if present.
@@ -299,6 +349,40 @@ mod tests {
         // File lookup
         let content = fs.file_bytes(&["index.html"]);
         assert_eq!(content, Some(b"hello world".as_slice()));
+    }
+
+    /// R11-l (#4711): a message of a kind the walker cannot parse is skipped
+    /// by its declared size and reported; the message after it still lands.
+    #[test]
+    fn a_damaged_message_is_reported_and_the_rest_of_the_module_is_kept() {
+        let mut modules = build_test_carousel();
+        let good = modules[1].1.clone();
+        let mut bad = good.clone();
+        let kind_at = bad
+            .windows(4)
+            .position(|w| w == b"fil\0")
+            .expect("the object kind");
+        bad[kind_at..kind_at + 4].copy_from_slice(b"zzz\0");
+        modules[1].1 = [bad.clone(), good].concat();
+        let refs: Vec<(u16, &[u8])> = modules
+            .iter()
+            .map(|(id, data)| (*id, data.as_slice()))
+            .collect();
+        let fs = CarouselFs::from_modules(&refs);
+        assert_eq!(
+            fs.file_bytes(&["index.html"]),
+            Some(b"hello world".as_slice())
+        );
+        assert_eq!(fs.damage().len(), 1);
+        let range = fs.damage()[0].location().byte_range().expect("a range");
+        assert_eq!((range.offset(), range.len()), (0, bad.len() as u64));
+
+        modules[1].1.truncate(bad.len() + 5);
+        let refs: Vec<(u16, &[u8])> = modules
+            .iter()
+            .map(|(id, data)| (*id, data.as_slice()))
+            .collect();
+        assert_eq!(CarouselFs::from_modules(&refs).damage().len(), 2);
     }
 
     #[test]
