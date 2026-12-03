@@ -590,11 +590,12 @@ impl SrtSocket {
             resolve_one(remote_addr, None),
         )
         .await?;
-        let local = if peer.is_ipv4() {
-            std::net::SocketAddr::from(([0, 0, 0, 0], 0))
+        let unspecified = if peer.is_ipv4() {
+            std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)
         } else {
-            std::net::SocketAddr::from(([0u16; 8], 0))
+            std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED)
         };
+        let local = std::net::SocketAddr::new(unspecified, 0);
         Self::connect_from(local, peer, config).await
     }
 
