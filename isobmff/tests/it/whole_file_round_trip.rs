@@ -1490,3 +1490,37 @@ fn a_layout_with_an_empty_traf_for_a_declared_track_still_rewrites() {
     let written = rebuild(source, &run);
     assert!(!written.is_empty());
 }
+
+#[test]
+fn a_traf_left_first_by_a_dropped_one_still_reaches_its_media() {
+    let source: &[u8] = include_bytes!(
+        "../../../fuzz/corpus/isobmff_whole_file/regress-4715-first-traf-left-without-data-offset"
+    );
+    let run = drive(source);
+    let written = rebuild(source, &run);
+    let length = written.len() as u64;
+    let mut reader = Reader::new(
+        ReaderConfig::new(isobmff::Limits {
+            max_carried_box_bytes: length,
+            ..test_harness::isobmff_limits()
+        })
+        .with_total_len(Some(length))
+        .with_order(SampleOrder::File)
+        .with_mode(isobmff::Mode::Strict),
+    );
+    loop {
+        match reader.step().expect("the rewrite reads back strictly") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("end"))
+                    .expect("end")
+                    .min(written.len());
+                reader
+                    .supply(range.offset(), &written[start..end])
+                    .expect("supply");
+            }
+            Step::Done => break,
+            _ => {}
+        }
+    }
+}

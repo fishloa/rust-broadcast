@@ -819,11 +819,35 @@ fn layout_moof(
             ))?;
         traf_boxes.push(layout_track_fragment(ft, track_layout)?);
     }
-    Ok(MovieFragmentBox {
+    let mut moof = MovieFragmentBox {
         mfhd: MovieFragmentHeaderBox::new(sequence_number),
         traf: traf_boxes,
         order: layout.children.clone(),
-    })
+    };
+    state_anchored_data_offsets(&mut moof);
+    Ok(moof)
+}
+
+/// A `traf` whose base is the `moof` start (the first `traf` with no stated
+/// base, or one flagged default-base-is-moof) cannot reach its `mdat` without
+/// a `data_offset`. A source never lacks it there, but dropping a `traf` that
+/// preceded this one can leave it first, so the first run states one; the
+/// value is placed later.
+fn state_anchored_data_offsets(moof: &mut MovieFragmentBox) {
+    let mut first_traf = true;
+    for child in moof.child_order_for_rewrite() {
+        let MoofChild::Traf(index) = child else {
+            continue;
+        };
+        if let Some(traf) = moof.traf.get_mut(index) {
+            let anchored = traf.tfhd.base_data_offset.is_none()
+                && (traf.tfhd.flags & TFHD_DEFAULT_BASE_IS_MOOF != 0 || first_traf);
+            if anchored && let Some(run) = traf.trun.first_mut() {
+                run.data_offset.get_or_insert(0);
+            }
+        }
+        first_traf = false;
+    }
 }
 
 /// One `traf` as `track_layout` states it.
