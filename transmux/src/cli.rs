@@ -964,8 +964,8 @@ enum Kind {
 }
 
 /// The Smooth Streaming writer: [`SmoothSegmenter`] cuts each stream's
-/// fragments, which go beside the manifest as `<stream>-<start time>.m4s`; the
-/// manifest is rendered from the summaries once the input has ended.
+/// fragments, which go beside the manifest at the paths the manifest's `Url`
+/// templates state; the manifest is rendered from the summaries once the input has ended.
 struct SmoothStream {
     segmenter: SmoothSegmenter,
     log: SegmentSummaryLog,
@@ -1001,8 +1001,18 @@ impl SmoothStream {
             .ok_or(crate::Error::InvalidInput(
                 "smooth: a fragment names a track that was not announced",
             ))?;
-        Ok(format!("{name}-{}.m4s", segment.summary.start))
+        Ok(smooth_fragment_url(name).replace(
+            broadcast_smooth::TOKEN_START_TIME,
+            &segment.summary.start.to_string(),
+        ))
     }
+}
+
+/// The `StreamIndex@Url` template of the fragments this writer lays beside the
+/// manifest: the manifest states the path each fragment was written at, so a
+/// client that expands it finds the file.
+fn smooth_fragment_url(name: &str) -> String {
+    format!("{name}-{}.m4s", broadcast_smooth::TOKEN_START_TIME)
 }
 
 /// The LL-HLS writer: [`LlHlsSegmenter`] cuts parts and segments, written
@@ -1537,7 +1547,11 @@ impl CliStream {
                 emit.text(&text)?;
             }
             Kind::Smooth(stream) => {
-                let text = SmoothPackager.render(&self.specs, &stream.log)?;
+                let text = SmoothPackager.render_with_fragment_url(
+                    &self.specs,
+                    &stream.log,
+                    &smooth_fragment_url,
+                )?;
                 emit.text(&text)?;
             }
             Kind::LlHls(stream) => {

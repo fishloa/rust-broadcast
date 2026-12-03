@@ -782,7 +782,14 @@ fn smooth_streams(text: &str, segments: &Files) -> Result<Vec<Stream>, String> {
         let first = chunks.first().ok_or("a StreamIndex has no chunk")?.0;
         let mut fragments = Vec::new();
         for (start, _) in &chunks {
-            fragments.push(file(segments, &format!("{name}-{start}.m4s"))?.to_vec());
+            let path = stream.resolve_fragment_url(quality.bitrate, *start);
+            fragments.push(
+                file(segments, &path)
+                    .map_err(|error| {
+                        format!("{name}: the manifest's fragment URL {path} names no file: {error}")
+                    })?
+                    .to_vec(),
+            );
         }
         streams.push(Stream {
             init,
