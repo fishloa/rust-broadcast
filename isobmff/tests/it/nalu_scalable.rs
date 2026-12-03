@@ -367,9 +367,9 @@ fn a_size_zero_attribute_box_keeps_its_header_form() {
 
 /// Found by the `isobmff_registered_families` fuzz target: the `mvra` child
 /// had `size == 0` and ran on into bytes its fields do not describe, which a
-/// rewrite dropped and re-framed.
+/// rewrite dropped and re-framed; they are carried now.
 #[test]
-fn a_swtc_whose_attribute_box_runs_into_stray_bytes_is_refused() {
+fn a_swtc_whose_attribute_box_runs_into_stray_bytes_round_trips() {
     let bytes = [
         0x00, 0x00, 0x00, 0x6E, 0x73, 0x77, 0x74, 0x63, 0x47, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x6D, 0x76, 0x72, 0x61, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
@@ -380,5 +380,6 @@ fn a_swtc_whose_attribute_box_runs_into_stray_bytes_is_refused() {
         0x00, 0x00, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x89, 0xFD, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x06, 0x89, 0xFD,
     ];
-    assert!(MultiviewGroupRelationBox::parse(&bytes).is_err());
+    let parsed = MultiviewGroupRelationBox::parse(&bytes).expect("parses");
+    assert_eq!(bytes_of(&parsed), bytes);
 }

@@ -154,12 +154,10 @@ macro_rules! parse_serialize {
             type Error = Error;
             fn parse(bytes: &'a [u8]) -> Result<Self> {
                 let body = body_of(bytes, &$fourcc, "box type")?;
-                let value = Self::parse_body(body)?;
-                if value.body_len() != body.len() {
-                    return Err(Error::InvalidInput(concat!(
-                        stringify!($ty),
-                        " has bytes after its fields"
-                    )));
+                let mut value = Self::parse_body(body)?;
+                let used = value.body_len();
+                if used < body.len() {
+                    value.keep_extra(&body[used..]);
                 }
                 Ok(value)
             }
@@ -168,11 +166,15 @@ macro_rules! parse_serialize {
         impl Serialize for $ty {
             type Error = Error;
             fn serialized_len(&self) -> usize {
-                box_len(BOX_HEADER_MIN_SIZE + self.body_len())
+                box_len(BOX_HEADER_MIN_SIZE + self.body_len() + self.extra_bytes().len())
             }
             fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-                let body_len = self.body_len();
-                emit(buf, &$fourcc, body_len, |out| self.serialize_body(out))
+                let extra = self.extra_bytes();
+                emit(buf, &$fourcc, self.body_len() + extra.len(), |out| {
+                    let written = self.serialize_body(out)?;
+                    out[written..written + extra.len()].copy_from_slice(extra);
+                    Ok(written + extra.len())
+                })
             }
         }
     };
@@ -188,13 +190,31 @@ macro_rules! parse_serialize {
 #[non_exhaustive]
 pub struct TierDependencyBox {
     entries: Vec<u16>,
+    trailing: Vec<u8>,
 }
 
 impl TierDependencyBox {
+    /// The bytes after the fields the syntax defines, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn extra_bytes(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn keep_extra(&mut self, bytes: &[u8]) {
+        self.trailing = bytes.to_vec();
+    }
+
     /// Build one from its entry list.
     #[must_use]
     pub fn new(entries: Vec<u16>) -> Self {
-        Self { entries }
+        Self {
+            entries,
+            trailing: Vec::new(),
+        }
     }
 
     /// The dependency tier ids, in wire order.
@@ -217,7 +237,10 @@ impl TierDependencyBox {
         let entries = (0..count)
             .map(|_| reader.u16("ldep entry"))
             .collect::<core::result::Result<_, _>>()?;
-        Ok(Self { entries })
+        Ok(Self {
+            entries,
+            trailing: Vec::new(),
+        })
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
@@ -244,6 +267,7 @@ parse_serialize!(TierDependencyBox, LDEP);
 #[non_exhaustive]
 pub struct BufferingBox {
     entries: Vec<BufferingEntry>,
+    trailing: Vec<u8>,
 }
 
 /// One operating point of a [`BufferingBox`].
@@ -283,10 +307,27 @@ impl BufferingEntry {
 }
 
 impl BufferingBox {
+    /// The bytes after the fields the syntax defines, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn extra_bytes(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn keep_extra(&mut self, bytes: &[u8]) {
+        self.trailing = bytes.to_vec();
+    }
+
     /// Build one from its entries.
     #[must_use]
     pub fn new(entries: Vec<BufferingEntry>) -> Self {
-        Self { entries }
+        Self {
+            entries,
+            trailing: Vec::new(),
+        }
     }
 
     /// The operating point entries, in wire order.
@@ -322,7 +363,10 @@ impl BufferingBox {
                     .u32("buff init_dpb_delay")?,
             });
         }
-        Ok(Self { entries })
+        Ok(Self {
+            entries,
+            trailing: Vec::new(),
+        })
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
@@ -352,7 +396,7 @@ parse_serialize!(BufferingBox, BUFF);
 // ---------------------------------------------------------------------------
 
 /// `svdr`: the dependency, temporal and quality id range of a tier (G.3.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct SvcDependencyRangeBox {
@@ -363,13 +407,29 @@ pub struct SvcDependencyRangeBox {
     max_temporal_id: u8,
     max_quality_id: u8,
     reserved: [u8; U8_PAIR_LEN],
+    trailing: Vec<u8>,
 }
 
 impl SvcDependencyRangeBox {
+    /// The bytes after the fields the syntax defines, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn extra_bytes(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn keep_extra(&mut self, bytes: &[u8]) {
+        self.trailing = bytes.to_vec();
+    }
+
     /// Build one from the six ids.
     #[must_use]
     pub const fn new(min: (u8, u8, u8), max: (u8, u8, u8)) -> Self {
         Self {
+            trailing: Vec::new(),
             min_dependency_id: min.0,
             min_temporal_id: min.1,
             min_quality_id: min.2,
@@ -458,6 +518,7 @@ impl SvcDependencyRangeBox {
             QUALITY_ID_MAX,
         )?;
         Ok(Self {
+            trailing: Vec::new(),
             min_dependency_id,
             min_temporal_id,
             min_quality_id,
@@ -504,13 +565,29 @@ parse_serialize!(SvcDependencyRangeBox, SVDR);
 pub struct InitialParameterSetBox {
     sps_indices: Vec<u8>,
     pps_indices: Vec<u8>,
+    trailing: Vec<u8>,
 }
 
 impl InitialParameterSetBox {
+    /// The bytes after the fields the syntax defines, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn extra_bytes(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn keep_extra(&mut self, bytes: &[u8]) {
+        self.trailing = bytes.to_vec();
+    }
+
     /// Build one from its index lists.
     #[must_use]
     pub fn new(sps_indices: Vec<u8>, pps_indices: Vec<u8>) -> Self {
         Self {
+            trailing: Vec::new(),
             sps_indices,
             pps_indices,
         }
@@ -545,6 +622,7 @@ impl InitialParameterSetBox {
         need_in(body, at + 1 + pps_count, "svip PPS indices")
             .map_err(invalid_input("svip PPS indices"))?;
         Ok(Self {
+            trailing: Vec::new(),
             sps_indices,
             pps_indices: body[at + 1..at + 1 + pps_count].to_vec(),
         })
@@ -572,20 +650,36 @@ parse_serialize!(InitialParameterSetBox, SVIP);
 // ---------------------------------------------------------------------------
 
 /// `svpr`: the `priority_id` range of a view (G.3.5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct PriorityRangeBox {
     min_priority_id: u8,
     max_priority_id: u8,
     reserved: [u8; U8_PAIR_LEN],
+    trailing: Vec<u8>,
 }
 
 impl PriorityRangeBox {
+    /// The bytes after the fields the syntax defines, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn extra_bytes(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn keep_extra(&mut self, bytes: &[u8]) {
+        self.trailing = bytes.to_vec();
+    }
+
     /// Build one from the minimum and maximum priority.
     #[must_use]
     pub const fn new(min_priority_id: u8, max_priority_id: u8) -> Self {
         Self {
+            trailing: Vec::new(),
             min_priority_id,
             max_priority_id,
             reserved: [0; 2],
@@ -640,6 +734,7 @@ impl PriorityRangeBox {
             PRIORITY_ID_MAX,
         )?;
         Ok(Self {
+            trailing: Vec::new(),
             min_priority_id,
             max_priority_id,
             reserved: [first_reserved, second_reserved],
@@ -672,7 +767,7 @@ parse_serialize!(PriorityRangeBox, SVPR);
 // ---------------------------------------------------------------------------
 
 /// `rrgn`: the rectangular region a tier is decoded for (G.3.6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct RectRegionBox {
@@ -680,6 +775,7 @@ pub struct RectRegionBox {
     dynamic_rect: bool,
     reserved: u8,
     region: Option<RectRegionCoordinates>,
+    trailing: Vec<u8>,
 }
 
 /// The static rectangle a [`RectRegionBox`] carries.
@@ -697,10 +793,25 @@ pub struct RectRegionCoordinates {
 }
 
 impl RectRegionBox {
+    /// The bytes after the fields the syntax defines, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn extra_bytes(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn keep_extra(&mut self, bytes: &[u8]) {
+        self.trailing = bytes.to_vec();
+    }
+
     /// Build one for a static region.
     #[must_use]
     pub fn static_region(base_region_tier_id: u16, region: RectRegionCoordinates) -> Self {
         Self {
+            trailing: Vec::new(),
             base_region_tier_id,
             dynamic_rect: false,
             reserved: 0,
@@ -712,6 +823,7 @@ impl RectRegionBox {
     #[must_use]
     pub fn dynamic(base_region_tier_id: u16) -> Self {
         Self {
+            trailing: Vec::new(),
             base_region_tier_id,
             dynamic_rect: true,
             reserved: 0,
@@ -768,6 +880,7 @@ impl RectRegionBox {
             })
         };
         Ok(Self {
+            trailing: Vec::new(),
             base_region_tier_id,
             dynamic_rect,
             reserved,
@@ -810,7 +923,7 @@ parse_serialize!(RectRegionBox, RRGN);
 // ---------------------------------------------------------------------------
 
 /// `tiri`: a tier's profile, level, size and frame rate (F.8.10).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct TierInfoBox {
@@ -825,9 +938,24 @@ pub struct TierInfoBox {
     constant_frame_rate: u8,
     reserved_frames: u8,
     frame_rate: u16,
+    trailing: Vec<u8>,
 }
 
 impl TierInfoBox {
+    /// The bytes after the fields the syntax defines, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn extra_bytes(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn keep_extra(&mut self, bytes: &[u8]) {
+        self.trailing = bytes.to_vec();
+    }
+
     /// Build one from its fields; the reserved bits start zero.
     #[must_use]
     pub const fn new(
@@ -842,6 +970,7 @@ impl TierInfoBox {
         frame_rate: u16,
     ) -> Self {
         Self {
+            trailing: Vec::new(),
             tier_id,
             profile_indication,
             profile_compatibility,
@@ -947,6 +1076,7 @@ impl TierInfoBox {
         let flags = body[at];
         at += U8_LEN;
         Ok(Self {
+            trailing: Vec::new(),
             tier_id,
             profile_indication,
             profile_compatibility,
@@ -999,7 +1129,7 @@ parse_serialize!(TierInfoBox, TIRI);
 // ---------------------------------------------------------------------------
 
 /// `tibr`: the whole-stream and per-tier bit rates (F.8.11).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct TierBitRateBox {
@@ -1009,13 +1139,29 @@ pub struct TierBitRateBox {
     tier_base_bit_rate: u32,
     tier_max_bit_rate: u32,
     tier_avg_bit_rate: u32,
+    trailing: Vec<u8>,
 }
 
 impl TierBitRateBox {
+    /// The bytes after the fields the syntax defines, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn extra_bytes(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn keep_extra(&mut self, bytes: &[u8]) {
+        self.trailing = bytes.to_vec();
+    }
+
     /// Build one from its six rates.
     #[must_use]
     pub const fn new(rates: [u32; 6]) -> Self {
         Self {
+            trailing: Vec::new(),
             base_bit_rate: rates[0],
             max_bit_rate: rates[1],
             avg_bit_rate: rates[2],
@@ -1069,6 +1215,7 @@ impl TierBitRateBox {
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, TIBR_LEN, "tibr").map_err(invalid_input("tibr"))?;
         Ok(Self {
+            trailing: Vec::new(),
             base_bit_rate: Reader::at(body, 0).u32("tibr baseBitRate")?,
             max_bit_rate: Reader::at(body, U32_LEN).u32("tibr maxBitRate")?,
             avg_bit_rate: Reader::at(body, U32_PAIR_LEN).u32("tibr avgBitRate")?,
@@ -1159,6 +1306,12 @@ pub enum MultiviewGroupEntry {
 }
 
 impl MultiviewGroupBox {
+    fn extra_bytes(&self) -> &[u8] {
+        &[]
+    }
+
+    fn keep_extra(&mut self, _bytes: &[u8]) {}
+
     /// Build one with no entries or children.
     #[must_use]
     pub fn new(multiview_group_id: u32) -> Self {
@@ -1440,13 +1593,29 @@ pub struct MultiviewRelationAttributeBox {
     flags: u32,
     common: Vec<(u32, u32)>,
     differentiating: Vec<u32>,
+    trailing: Vec<u8>,
 }
 
 impl MultiviewRelationAttributeBox {
+    /// The bytes after the fields the syntax defines, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn extra_bytes(&self) -> &[u8] {
+        &self.trailing
+    }
+
+    fn keep_extra(&mut self, bytes: &[u8]) {
+        self.trailing = bytes.to_vec();
+    }
+
     /// Build one from its attribute lists.
     #[must_use]
     pub fn new(common: Vec<(u32, u32)>, differentiating: Vec<u32>) -> Self {
         Self {
+            trailing: Vec::new(),
             version: 0,
             flags: 0,
             common,
@@ -1521,6 +1690,7 @@ impl MultiviewRelationAttributeBox {
             .map(|i| Reader::at(body, at + i * U32_LEN).u32("mvra differentiating_attribute"))
             .collect::<core::result::Result<Vec<u32>, _>>()?;
         Ok(Self {
+            trailing: Vec::new(),
             version,
             flags,
             common,
@@ -1640,6 +1810,7 @@ mod tests {
             max_temporal_id: 5,
             max_quality_id: 6,
             reserved: [0, 0],
+            trailing: vec![],
         });
         assert_eq!(svdr.minimum(), (1, 2, 3));
         assert_eq!(svdr.maximum(), (4, 5, 6));
@@ -1652,6 +1823,7 @@ mod tests {
             min_priority_id: 2,
             max_priority_id: 9,
             reserved: [0, 0],
+            trailing: vec![],
         });
         assert_eq!(svpr.min_priority_id(), 2);
         assert_eq!(svpr.max_priority_id(), 9);

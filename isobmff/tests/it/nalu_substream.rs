@@ -188,21 +188,31 @@ fn the_reserved_bits_of_the_range_boxes_are_carried() {
 }
 
 #[test]
-fn a_box_with_bytes_after_its_fields_is_refused_not_trimmed() {
+fn a_box_keeps_the_bytes_after_its_fields() {
     for (fourcc, body) in [
         (*b"ldep", vec![0u8, 1, 0, 2, 9]),
         (*b"svdr", vec![0x10, 0x82, 0x44, 0x0A, 9]),
-        (*b"svpr", vec![0xFF, 0xC0, 9]),
+        (*b"svpr", vec![0xFF, 0xC0, 9, 8]),
     ] {
         let mut boxed = (8u32 + body.len() as u32).to_be_bytes().to_vec();
         boxed.extend_from_slice(&fourcc);
         boxed.extend_from_slice(&body);
-        let refused = match &fourcc {
-            b"ldep" => TierDependencyBox::parse(&boxed).is_err(),
-            b"svdr" => SvcDependencyRangeBox::parse(&boxed).is_err(),
-            _ => PriorityRangeBox::parse(&boxed).is_err(),
+        let (written, trailing) = match &fourcc {
+            b"ldep" => {
+                let v = TierDependencyBox::parse(&boxed).expect("ldep");
+                (bytes(&v), v.trailing().to_vec())
+            }
+            b"svdr" => {
+                let v = SvcDependencyRangeBox::parse(&boxed).expect("svdr");
+                (bytes(&v), v.trailing().to_vec())
+            }
+            _ => {
+                let v = PriorityRangeBox::parse(&boxed).expect("svpr");
+                (bytes(&v), v.trailing().to_vec())
+            }
         };
-        assert!(refused, "{}", String::from_utf8_lossy(&fourcc));
+        assert_eq!(written, boxed, "{}", String::from_utf8_lossy(&fourcc));
+        assert!(!trailing.is_empty());
     }
 }
 
