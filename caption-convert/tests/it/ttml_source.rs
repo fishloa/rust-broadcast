@@ -218,3 +218,30 @@ fn a_self_referencing_style_converts_at_once_and_reports_the_cycle() {
             .any(|i| i.feature == Feature::Source(ttml_subtitle::flatten::FindingKind::StyleCycle))
     );
 }
+
+fn one_paragraph(id: &str, body: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><tt {NS} xml:lang=\"en\"><body><div>\
+         <p xml:id=\"{id}\" begin=\"1s\" end=\"2s\" xml:space=\"preserve\">{body}</p></div></body></tt>"
+    )
+}
+
+#[test]
+fn an_id_that_starts_a_webvtt_block_is_not_written_as_the_cue_identifier() {
+    for id in ["NOTE", "STYLE", "REGION"] {
+        let out = ttml_to_webvtt(&one_paragraph(id, "hello"), ttml_limits()).expect("convert");
+        let parsed = parse_webvtt(&out.text).expect("our own output parses");
+        assert_eq!(parsed.cues.len(), 1, "{id}: {}", out.text);
+        assert!(!parsed.lossy, "{id}: {}", out.text);
+        assert!(out.report.get(Feature::Identifier).is_some(), "{id}");
+    }
+}
+
+#[test]
+fn a_lone_cr_in_preserved_text_does_not_end_the_cue_early() {
+    let out =
+        ttml_to_webvtt(&one_paragraph("c1", "one&#13;&#13;two"), ttml_limits()).expect("convert");
+    let parsed = parse_webvtt(&out.text).expect("our own output parses");
+    assert_eq!(parsed.cues.len(), 1, "{}", out.text);
+    assert_eq!(parsed.cues[0].text, "one\ntwo");
+}

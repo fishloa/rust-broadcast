@@ -39,6 +39,8 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ### Fixed
 
+- `TtmlCues::to_webvtt` no longer writes an `xml:id` of `NOTE`, `STYLE` or `REGION` as the cue identifier, which made a WebVTT reader read the cue as a comment, style or region block; it is dropped and counted as `Feature::Identifier`. Line endings in text are normalised and blank lines folded before writing, so `&#13;&#13;` in `xml:space="preserve"` text no longer ends the cue early in WebVTT or SRT (R12-13, #4730).
+
 - A PTS that steps back (a splice, a programme change, an encoder restart) no longer drops the cue open at the step or sends later cues back in time. The open cue is closed at the last time seen before the step, later cues continue from that time, the cues stay in time order and the step is counted as `Feature::TimelineDiscontinuity`; a cue left with no time is counted as `Feature::BelowTimeResolution` instead of vanishing (R12-3, #4730).
 
 ## [0.8.0] - 2026-11-22

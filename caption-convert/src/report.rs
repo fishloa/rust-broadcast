@@ -21,7 +21,9 @@ pub enum Feature {
     Placement,
     /// `tts:textAlign`, dropped for the same reason as [`Feature::Placement`].
     TextAlignment,
-    /// The paragraph's `xml:id`, which SRT has no place for.
+    /// The paragraph's `xml:id`, which SRT has no place for, or which is
+    /// `NOTE`, `STYLE` or `REGION` and would make a WebVTT reader take the cue
+    /// for a comment, style or region block.
     Identifier,
     /// A cue whose start and end fall on the same 90 kHz tick.
     BelowTimeResolution,
