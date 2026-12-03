@@ -482,6 +482,13 @@ pub struct SocketStats {
 // SrtSocket — a handle to an established SRT connection
 // ===========================================================================
 
+/// One payload on its way to the driver task, with the instant the application handed it over:
+/// its wire timestamp is that instant, however long it then waits in the queue.
+struct Outgoing {
+    payload: Bytes,
+    handed_over_at: Instant,
+}
+
 /// What [`SrtSocket::spawn`] needs to build one connection's engines and
 /// driver task.
 struct ConnParams {
@@ -533,7 +540,7 @@ struct ConnParams {
 pub struct SrtSocket {
     peer_addr: std::net::SocketAddr,
     /// Application payloads flowing to the driver task for transmission.
-    to_driver: mpsc::Sender<Bytes>,
+    to_driver: mpsc::Sender<Outgoing>,
     /// TSBPD/ARQ-delivered payloads and damage reports flowing back from the
     /// driver task, in delivery order.
     from_driver: mpsc::Receiver<Delivered>,
@@ -978,7 +985,7 @@ impl SrtSocket {
     /// Build the engine state, spawn its background driver task, and return
     /// the [`SrtSocket`] handle wired to it.
     fn spawn(p: ConnParams) -> Self {
-        let (to_driver, app_out) = mpsc::channel::<Bytes>(p.send_channel_capacity);
+        let (to_driver, app_out) = mpsc::channel::<Outgoing>(p.send_channel_capacity);
         let (deliver, from_driver) = mpsc::channel::<Delivered>(DELIVER_CHANNEL_CAPACITY);
 
         let udp = Arc::clone(&p.udp);
@@ -1018,7 +1025,12 @@ impl SrtSocket {
     /// Like [`send`](Self::send) but takes ownership of an already-built
     /// [`Bytes`], so the hand-off to the driver task does not copy it.
     pub async fn send_bytes(&mut self, payload: Bytes) -> Result<()> {
-        self.to_driver.send(payload).await.map_err(|_| Error::Io {
+        let handed_over_at = Instant::now();
+        let outgoing = Outgoing {
+            payload,
+            handed_over_at,
+        };
+        self.to_driver.send(outgoing).await.map_err(|_| Error::Io {
             kind: std::io::ErrorKind::BrokenPipe,
             context: "send",
         })
@@ -1281,7 +1293,7 @@ impl Driver {
     /// The select loop: socket RX, application-send, and a periodic engine
     /// tick — the tick arm is what keeps retransmit/ACK/NAK progressing when
     /// neither peer is actively sending application data.
-    async fn run(mut self, mut app_out: mpsc::Receiver<Bytes>) {
+    async fn run(mut self, mut app_out: mpsc::Receiver<Outgoing>) {
         let mut app_open = true;
 
         // Set when the application handle is gone (its `to_driver` sender was
@@ -1309,9 +1321,9 @@ impl Driver {
                 // Application handed us a payload to send.
                 maybe = app_out.recv(), if accept_app_data => {
                     match maybe {
-                        Some(payload) => {
-                            let handed_over_at = self.link_now(Instant::now());
-                            self.link.send(&payload, handed_over_at);
+                        Some(outgoing) => {
+                            let handed_over_at = self.link_now(outgoing.handed_over_at);
+                            self.link.send(&outgoing.payload, handed_over_at);
                         }
                         None => {
                             // Handle dropped its sender — no more app data
@@ -3225,7 +3237,10 @@ mod adapter_tests {
             tokio::task::yield_now().await;
         }
         app_tx
-            .send(Bytes::from_static(b"payload"))
+            .send(Outgoing {
+                payload: Bytes::from_static(b"payload"),
+                handed_over_at: Instant::now(),
+            })
             .await
             .expect("hand over");
         let mut buf = [0u8; 2048];
@@ -3242,6 +3257,47 @@ mod adapter_tests {
         assert!(
             stamp >= HANDED_OVER_AFTER,
             "the payload handed over {HANDED_OVER_AFTER:?} into the connection is stamped {stamp:?}"
+        );
+    }
+
+    /// Payloads queued while the driver cannot take them keep the spacing they were handed over
+    /// with: a queue wait is not part of the timestamp, so the receiver's latency stays constant.
+    #[tokio::test(start_paused = true)]
+    async fn queued_payloads_keep_their_hand_over_spacing() {
+        const SPACING: Duration = Duration::from_millis(10);
+        const QUEUE_WAIT: Duration = Duration::from_millis(500);
+        const PAYLOADS: u32 = 3;
+        let (mut driver, _rx, _tx) = test_driver_with_ingress(8192).await;
+        let peer = UdpSocket::bind("127.0.0.1:0").await.expect("peer bind");
+        driver.peer_addr = peer.local_addr().expect("peer addr");
+        let (app_tx, app_rx) = mpsc::channel(8);
+        let first = Instant::now();
+        for index in 0..PAYLOADS {
+            app_tx
+                .try_send(Outgoing {
+                    payload: Bytes::from_static(b"payload"),
+                    handed_over_at: first + SPACING * index,
+                })
+                .expect("queue");
+        }
+        tokio::time::advance(QUEUE_WAIT).await;
+        let handle = tokio::spawn(driver.run(app_rx));
+        let mut stamps = Vec::new();
+        let mut buf = [0u8; 2048];
+        while stamps.len() < PAYLOADS as usize {
+            peer.readable().await.expect("readable");
+            let Ok((n, _)) = peer.try_recv_from(&mut buf) else {
+                continue;
+            };
+            if let Ok(SrtPacket::Data(data)) = SrtPacket::parse(&buf[..n]) {
+                stamps.push(Duration::from_micros(u64::from(data.timestamp.value())));
+            }
+        }
+        handle.abort();
+        assert_eq!(
+            stamps,
+            (0..PAYLOADS).map(|index| SPACING * index).collect::<Vec<_>>(),
+            "stamps follow the hand-over instants, not the {QUEUE_WAIT:?} the queue held them"
         );
     }
 
@@ -4918,10 +4974,13 @@ mod adapter_tests {
         const QUEUED: usize = 24;
         let (mut driver, _rx, _datagrams) = test_driver_with_ingress(WINDOW).await;
         driver.peer_addr = "127.0.0.1:1".parse().unwrap();
-        let (app_tx, app_rx) = mpsc::channel::<Bytes>(crate::test_support::SEND_CHANNEL_CAPACITY);
+        let (app_tx, app_rx) = mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY);
         for _ in 0..QUEUED {
             app_tx
-                .try_send(Bytes::from(alloc::vec![0u8; 100]))
+                .try_send(Outgoing {
+                    payload: Bytes::from(alloc::vec![0u8; 100]),
+                    handed_over_at: Instant::now(),
+                })
                 .expect("queue payload");
         }
         let handle = tokio::spawn(driver.run(app_rx));
@@ -5212,7 +5271,8 @@ mod adapter_tests {
         let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let (mut driver, _rx, _datagrams) = test_driver_with_ingress(8192).await;
         driver.peer_addr = peer.local_addr().unwrap();
-        let (app_tx, app_rx) = mpsc::channel::<Bytes>(crate::test_support::SEND_CHANNEL_CAPACITY);
+        let (app_tx, app_rx) =
+            mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY);
         let handle = tokio::spawn(driver.run(app_rx));
         drop(app_tx);
         tokio::time::timeout(Duration::from_secs(5), handle)
