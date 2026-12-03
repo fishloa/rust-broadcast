@@ -158,8 +158,8 @@ async fn fetch_first_fragments(
         let Some((start_time, _)) = chunks.first() else {
             continue;
         };
-        let bitrate = stream.qualities.first().map(|q| q.bitrate).unwrap_or(0);
-        let url = stream.resolve_fragment_url(bitrate, *start_time);
+        let quality = stream.qualities.first().expect("a quality level");
+        let url = stream.resolve_fragment_url(quality, *start_time);
         let bytes = client
             .get(format!("{base}/{url}"))
             .send()

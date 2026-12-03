@@ -152,10 +152,54 @@ pub enum MultimuxError {
     /// supervisor so the route retries rather than dying silently.
     #[error("file route ingest failed: {0}")]
     FileRoute(
-        /// The underlying file-reader error (read / probe / demux).
+        /// The underlying file-reader error (probe / demux / playout).
         #[from]
         media_plane::file_source::FileReaderError,
     ),
+
+    /// A file route's media file could not be read from disk (missing,
+    /// permissions, I/O).
+    #[error("failed to read file {path:?}: {source}")]
+    #[non_exhaustive]
+    FileRead {
+        /// The path that failed to read.
+        path: PathBuf,
+        /// The underlying I/O error.
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// A file route's trunk had already given up its writer: a `Trunk` has
+    /// exactly one sample/event writer, so a second file reader over one
+    /// `Arc<Trunk>` cannot publish.
+    #[error("the configured trunk's writer is already claimed")]
+    FileWriterUnavailable,
+
+    /// A file route's path is not a regular file: a character device, FIFO,
+    /// socket or directory cannot be played as a bounded media file.
+    #[error("path {path:?} is not a regular file (kind: {kind})")]
+    #[non_exhaustive]
+    FileNotRegular {
+        /// The path that is not a regular file.
+        path: PathBuf,
+        /// The file-type label the metadata reported.
+        kind: &'static str,
+    },
+
+    /// A file route's file was a different container when the reader
+    /// re-probed it for the next pass: one streaming session drives one
+    /// demuxer for its whole run.
+    #[error("file {path:?} changed container between passes")]
+    #[non_exhaustive]
+    FileChangedContainer {
+        /// The path whose container changed.
+        path: PathBuf,
+    },
+
+    /// A file reader's run was cancelled (its spawned reader was dropped)
+    /// before it finished.
+    #[error("file reader cancelled")]
+    FileReaderCancelled,
 
     /// An output cannot carry a codec the ingested program delivered, so the
     /// output was failed instead of emitting an invalid stream (Apple HLS

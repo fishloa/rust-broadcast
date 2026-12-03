@@ -22,7 +22,10 @@ const FAMILY_SHIFT: u8 = 5;
 const TARGETS_MS: [u64; 4] = [500, 1_000, 2_000, 6_000];
 const CHUNK_SAMPLES: [usize; 3] = [1, 2, 5];
 const TS_WINDOW: usize = 3;
-const TS_MAX_PCR_FILL: Duration = Duration::from_secs(10);
+const TS_HLS_TIMINGS: transmux::TsHlsTimings = transmux::TsHlsTimings {
+    max_pcr_fill: Duration::from_secs(10),
+    catch_up_hold: Duration::from_secs(1),
+};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Family {
@@ -183,7 +186,7 @@ fuzz_target!(|data: &[u8]| {
             drive(&mut stage, &script, Family::Cmaf);
         }
         1 => {
-            let Ok(mut stage) = StreamingTsHlsSegmenter::new(specs, u32::from(script.flags & 3) + 1, TS_WINDOW, script.limits, TS_MAX_PCR_FILL) else { return };
+            let Ok(mut stage) = StreamingTsHlsSegmenter::new(specs, u32::from(script.flags & 3) + 1, TS_WINDOW, script.limits, TS_HLS_TIMINGS) else { return };
             drive(&mut stage, &script, Family::TsHls);
         }
         2 => {

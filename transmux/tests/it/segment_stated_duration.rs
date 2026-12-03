@@ -109,7 +109,7 @@ fn ts_hls() -> StreamingTsHlsSegmenter {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("ts-hls segmenter")
 }
@@ -230,7 +230,7 @@ fn ts_hls_states_the_video_span_when_audio_joins_late() {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter");
     let mut segments = drive_without_finish(&mut stage, video_feed(0, 2 * GOP + 1));

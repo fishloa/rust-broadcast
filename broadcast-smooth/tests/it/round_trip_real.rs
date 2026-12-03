@@ -96,3 +96,48 @@ fn mutating_a_parsed_manifest_changes_the_output() {
         assert_ne!(before, after, "{name}: a mutated TimeScale changed nothing");
     }
 }
+
+const CUSTOM_ATTRIBUTES_MANIFEST: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<SmoothStreamingMedia MajorVersion="2" MinorVersion="0" Duration="30000000" TimeScale="10000000">
+  <StreamIndex Type="video" Chunks="1" QualityLevels="2" MaxWidth="720" MaxHeight="480" Url="QualityLevels({bitrate},{CustomAttributes})/Fragments(video={start time})" Name="video">
+    <QualityLevel Index="0" Bitrate="307200" FourCC="WVC1" MaxWidth="720" MaxHeight="480">
+      <CustomAttributes>
+        <Attribute Name="Compatibility" Value="Desktop"/>
+      </CustomAttributes>
+    </QualityLevel>
+    <QualityLevel Index="1" Bitrate="307200" FourCC="WVC1" MaxWidth="720" MaxHeight="480">
+      <CustomAttributes>
+        <Attribute Name="Compatibility" Value="Handheld"/>
+        <Attribute Name="Tier" Value="b"/>
+      </CustomAttributes>
+    </QualityLevel>
+    <c t="0" d="30000000"/>
+  </StreamIndex>
+</SmoothStreamingMedia>"#;
+
+#[test]
+fn custom_attributes_parse_serialize_and_tell_two_levels_of_one_bitrate_apart() {
+    let manifest =
+        broadcast_smooth::SmoothManifest::parse(CUSTOM_ATTRIBUTES_MANIFEST, crate::test_limits())
+            .expect("parses");
+    let stream = &manifest.streams[0];
+    assert_eq!(stream.qualities[0].custom_attributes.len(), 1);
+    assert_eq!(stream.qualities[1].custom_attributes.len(), 2);
+    let urls: Vec<String> = stream
+        .qualities
+        .iter()
+        .map(|quality| stream.resolve_fragment_url(quality, 0))
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            "QualityLevels(307200,Compatibility=Desktop)/Fragments(video=0)",
+            "QualityLevels(307200,Compatibility=Handheld,Tier=b)/Fragments(video=0)",
+        ]
+    );
+    let xml = manifest.to_xml().expect("renders");
+    let again =
+        broadcast_smooth::SmoothManifest::parse(&xml, crate::test_limits()).expect("re-parses");
+    assert_eq!(again, manifest);
+    assert_eq!(again.to_xml().expect("renders"), xml);
+}
