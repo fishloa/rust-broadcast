@@ -143,6 +143,7 @@ impl SrtCaller {
             },
             self.config.arq,
             self.seed(),
+            self.config.drift_window,
         )
         .with_payload_admits(|payload| is_aligned_ts(payload, SyncCheck::Every));
         match &self.config.encryption {

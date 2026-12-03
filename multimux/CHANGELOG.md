@@ -8,6 +8,7 @@
 
 ### Breaking
 
+- The SRT origin supplies its TSBPD drift-sampling window through `client_defaults::SRT_DRIFT_SAMPLE_COUNT` and `SrtTimings::drift_window`; the library no longer chooses one (#4702).
 - `output_auth` signed URLs cover the method, path and whole query (broadcast-auth, #4711): tokens minted before this release stop verifying and must be re-minted with every parameter the client sends (see `broadcast_auth::SignedUrlKeySet::sign`).
 
 ### Fixed

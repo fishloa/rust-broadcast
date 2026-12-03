@@ -108,6 +108,7 @@ pub(crate) fn io_config() -> IoConfig {
         SRT_CADENCE,
         SRT_LISTENER,
         crate::client_defaults::SRT_ARQ_BOUNDS,
+        crate::client_defaults::SRT_DRIFT_SAMPLE_COUNT,
         crate::client_defaults::SRT_CHANNELS,
         crate::client_defaults::SRT_MAX_BW,
     )

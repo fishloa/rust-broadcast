@@ -40,6 +40,9 @@ mod tsbpd_delivery;
 #[cfg(feature = "std")]
 mod url_table;
 
+pub const DRIFT_WINDOW: core::num::NonZeroU32 =
+    core::num::NonZeroU32::new(1000).expect("non-zero test drift window");
+
 pub fn handshake_config() -> srt_runtime::handshake_sm::HandshakeConfig {
     srt_runtime::handshake_sm::HandshakeConfig::new(
         std::time::Duration::from_millis(120),
@@ -118,6 +121,7 @@ mod io_support {
             CADENCE,
             LISTENER,
             crate::ARQ_BOUNDS,
+            1000,
             srt_runtime::io::ChannelCapacities {
                 rx: std::num::NonZeroUsize::new(4096).expect("non-zero"),
                 unrouted: std::num::NonZeroUsize::new(1024).expect("non-zero"),

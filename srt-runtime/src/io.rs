@@ -72,7 +72,7 @@ use broadcast_core::stage::Instant as LinkInstant;
 use broadcast_net::net::UdpOptions;
 use broadcast_net::timeouts::Timeouts;
 use broadcast_net::udp_bind;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -209,6 +209,9 @@ pub struct IoConfig {
     pub listener: ListenerLimits,
     /// The ARQ receiver's and sender's bounds on every connection.
     pub arq: crate::arq::ArqBounds,
+    /// Fresh in-sequence packets per drift-sampling window (§4.7, rules 26-27).
+    /// The draft gives no number; zero is refused by [`IoConfig::validate`].
+    pub drift_sample_count: u32,
     /// The capacity of every bounded channel the adapter owns.
     pub channels: ChannelCapacities,
     /// The LiveCC bandwidth cap each connection paces its DATA packets to.
@@ -229,6 +232,7 @@ impl IoConfig {
         cadence: LinkCadence,
         listener: ListenerLimits,
         arq: crate::arq::ArqBounds,
+        drift_sample_count: u32,
         channels: ChannelCapacities,
         max_bw: MaxBwConfig,
     ) -> Result<Self> {
@@ -240,6 +244,7 @@ impl IoConfig {
             cadence,
             listener,
             arq,
+            drift_sample_count,
             channels,
             max_bw,
         };
@@ -277,6 +282,12 @@ impl IoConfig {
             return Err(Error::invalid_config(
                 "listener.cookie_key_rotation",
                 "must not be zero",
+            ));
+        }
+        if self.drift_sample_count == 0 {
+            return Err(Error::invalid_config(
+                "drift_sample_count",
+                "must be at least 1",
             ));
         }
         self.arq.validate()
@@ -650,6 +661,7 @@ struct ConnParams {
     crypto_thresholds: crate::km_refresh::KmRefreshThresholds,
     cadence: LinkCadence,
     arq: crate::arq::ArqBounds,
+    drift_window: NonZeroU32,
     send_channel_capacity: NonZeroUsize,
     deliver_channel_capacity: NonZeroUsize,
     max_bw: MaxBwConfig,
@@ -951,6 +963,8 @@ impl SrtSocket {
             crypto_thresholds: io.km_refresh_thresholds,
             cadence: io.cadence,
             arq: io.arq,
+            drift_window: NonZeroU32::new(io.drift_sample_count)
+                .ok_or_else(|| Error::invalid_config("drift_sample_count", "must be at least 1"))?,
             send_channel_capacity: io.channels.send,
             deliver_channel_capacity: io.channels.deliver,
             max_bw: io.max_bw,
@@ -1386,6 +1400,7 @@ impl Driver {
             },
             p.arq,
             p.key_refresh_seed,
+            p.drift_window,
         )
         .with_damage_policy(p.damage_policy.clone())
         .with_max_bw(p.max_bw)
@@ -2470,6 +2485,9 @@ impl ListenerCore {
         let concluded_at = entry.concluded_at.unwrap_or_else(Instant::now);
         let epoch = entry.created_at;
         let tsbpd_time_base = tsbpd_time_base_at(epoch, concluded_at, entry.peer_timestamp_us);
+        let Some(drift_window) = NonZeroU32::new(self.io.drift_sample_count) else {
+            return None;
+        };
 
         if let Some(response) = entry.last_response.clone() {
             self.remember_accept(
@@ -2518,6 +2536,7 @@ impl ListenerCore {
             crypto_thresholds: self.io.km_refresh_thresholds,
             cadence: self.io.cadence,
             arq: self.io.arq,
+            drift_window,
             send_channel_capacity: self.io.channels.send,
             deliver_channel_capacity: self.io.channels.deliver,
             max_bw: self.io.max_bw,
@@ -3100,6 +3119,7 @@ mod adapter_tests {
             },
             crate::test_support::ARQ_BOUNDS,
             vec![7; crate::link::KEY_LEN],
+            crate::test_support::TEST_DRIFT_WINDOW,
         )
     }
 
@@ -3365,20 +3385,21 @@ mod adapter_tests {
     #[test]
     fn io_config_new_refuses_every_zero_bound() {
         use crate::test_support as t;
-        let make = |listener: ListenerLimits, arq: crate::arq::ArqBounds| {
+        let make = |listener: ListenerLimits, arq: crate::arq::ArqBounds, drift: u32| {
             IoConfig::new(
                 1500,
                 t::SRT_TIMEOUTS,
                 t::DEFAULT_CADENCE,
                 listener,
                 arq,
+                drift,
                 t::CHANNELS,
                 crate::livecc::MaxBwConfig::Set(125_000_000),
             )
         };
         let listener = t::DEFAULT_LISTENER_LIMITS;
         let arq = t::ARQ_BOUNDS;
-        assert!(make(listener, arq).is_ok());
+        assert!(make(listener, arq, t::TEST_DRIFT_SAMPLE_COUNT).is_ok());
 
         let mut table: Vec<(&str, ListenerLimits, crate::arq::ArqBounds)> = Vec::new();
         let mut l = listener;
@@ -3405,15 +3426,22 @@ mod adapter_tests {
         let mut a = arq;
         a.sender.pacing_burst_packets = 0;
         table.push(("sender.pacing_burst_packets", listener, a));
+        match make(listener, arq, 0) {
+            Err(Error::InvalidConfig { field, .. }) => assert_eq!(field, "drift_sample_count"),
+            other => panic!("zero drift window: {other:?}"),
+        }
         for (field, l, a) in table {
-            match make(l, a) {
+            match make(l, a, t::TEST_DRIFT_SAMPLE_COUNT) {
                 Err(Error::InvalidConfig { field: got, .. }) => assert_eq!(got, field),
                 other => panic!("{field}: {other:?}"),
             }
         }
         let mut a = arq;
         a.sender.min_retransmit_interval = Duration::ZERO;
-        assert!(make(listener, a).is_ok(), "zero means no floor");
+        assert!(
+            make(listener, a, t::TEST_DRIFT_SAMPLE_COUNT).is_ok(),
+            "zero means no floor"
+        );
     }
 
     fn payload_item(byte: u8) -> crate::link::DeliveredItem {
@@ -4216,6 +4244,7 @@ mod adapter_tests {
             crate::link::TEST_TIMERS,
             crate::test_support::ARQ_BOUNDS,
             vec![7; crate::link::KEY_LEN],
+            crate::test_support::TEST_DRIFT_WINDOW,
         );
         let mut link = Link::new(LinkInstant::ZERO, &setup, &params);
         link.set_next_message_number(crate::packet::data::MESSAGE_NUMBER_MASK - 1);
