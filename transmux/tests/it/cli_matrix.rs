@@ -2133,32 +2133,75 @@ fn same_shape(src: &Collected, dst: &Collected) -> Result<(), String> {
     }
 }
 
-type MatrixCase<'a> = (&'a str, Container, Vec<u8>, &'a [(&'a str, Cell)]);
+type MatrixCase<'a> = (
+    &'a str,
+    Container,
+    Vec<u8>,
+    UnitLossPolicy,
+    &'a [(&'a str, Cell)],
+);
 
-/// Inputs the plain table cannot hold: two audio tracks, and a timeline break.
-/// Every output reads back with every audio and video track and every sample,
-/// from the seekable read and the forward read alike. FLV carries one audio and
-/// one video stream, so the second audio track is dropped with a warning.
+/// Inputs the plain table cannot hold: two audio tracks, timeline breaks, three
+/// audio tracks, and a lossy capture with its damaged units delivered. Every
+/// output reads back with every audio and video track and every sample, from
+/// the seekable read and the forward read alike. FLV carries one audio and one
+/// video stream, so the second audio track is dropped with a warning.
 #[test]
 fn cli_matrix_multi_audio_and_discontinuity_every_output() {
     let ac3_refusals = [("smooth", smooth("AC-3"))];
-    let cases: [MatrixCase; 3] = [
-        ("two audio tracks", Container::Mp4, multi_audio_input(), &[]),
-        ("a timeline break", Container::MpegTs, broken_capture(), &[]),
+    let lossy_refusals = [("flv", flv("E-AC-3")), ("smooth", smooth("E-AC-3"))];
+    let one = read("ts/lossless-synthetic.ts");
+    let cases: [MatrixCase; 5] = [
+        (
+            "two audio tracks",
+            Container::Mp4,
+            multi_audio_input(),
+            UnitLossPolicy::Drop,
+            &[],
+        ),
+        (
+            "a timeline break",
+            Container::MpegTs,
+            broken_capture(),
+            UnitLossPolicy::Drop,
+            &[],
+        ),
         (
             "three audio tracks",
             Container::MpegTs,
             read("ts/lossless-synthetic.ts"),
+            UnitLossPolicy::Drop,
+            &ac3_refusals,
+        ),
+        (
+            "a lossy capture with flagged units",
+            Container::MpegTs,
+            read("ts/m6-discontinuity.ts"),
+            UnitLossPolicy::DeliverFlagged,
+            &lossy_refusals,
+        ),
+        (
+            "a doubled lossless capture",
+            Container::MpegTs,
+            [one.as_slice(), one.as_slice()].concat(),
+            UnitLossPolicy::Drop,
             &ac3_refusals,
         ),
     ];
     let mut failures = Vec::new();
-    for (name, container, input, refused) in &cases {
-        let source = collect_input(*container, input);
+    for (name, container, input, policy, refused) in &cases {
+        let source = match (*container, *policy) {
+            (Container::MpegTs, UnitLossPolicy::DeliverFlagged) => {
+                collect::media_from_ts_delivering(input).expect("demux TS")
+            }
+            _ => collect_input(*container, input),
+        };
         for kind in OUTPUTS {
-            let seekable = run_bytes(input, &opts(kind));
+            let mut kind_opts = opts(kind);
+            kind_opts.damaged_units = *policy;
+            let seekable = run_bytes(input, &kind_opts);
             let forward = (kind.format != OutputFormat::Progressive)
-                .then(|| run_bytes_forward(input, &opts(kind)));
+                .then(|| run_bytes_forward(input, &kind_opts));
             for (how, result) in [("seekable", Some(seekable)), ("forward", forward)]
                 .into_iter()
                 .filter_map(|(how, result)| Some((how, result?)))
@@ -2637,4 +2680,78 @@ fn cli_matrix_lossy_dash_every_period_names_every_track() {
         back.tracks.len()
     );
     assert!(!segments.is_empty());
+}
+
+#[test]
+fn cli_matrix_doubled_lossless_ll_hls_extinf_matches_media() {
+    let one = test_fixtures::read("ts/lossless-synthetic.ts");
+    let input = [one.as_slice(), one.as_slice()].concat();
+    let output = run_bytes(&input, &opts(OUTPUTS[10])).expect("LL-HLS packaging");
+    let Output::Manifest { text, segments } = &output else {
+        panic!("the LL-HLS run wrote no manifest");
+    };
+    let playlist = parse_playlist(text).expect("parse playlist");
+    let init = file(segments, "init.mp4").expect("init segment");
+    let discontinuity_segments: Vec<_> = playlist
+        .segments
+        .iter()
+        .filter(|segment| segment.discontinuous)
+        .map(|segment| segment.uri.clone())
+        .collect();
+    let source = collect::media_from_ts(&input).expect("demux source");
+    let expected = preferred_tracks(&source)
+        .iter()
+        .map(|track| presentation_secs(track))
+        .fold(f64::MIN, f64::max);
+    let frame = preferred_tracks(&source)
+        .iter()
+        .map(|track| frame_secs(track))
+        .fold(f64::MIN, f64::max);
+    assert!(
+        !discontinuity_segments.is_empty(),
+        "the timeline break must carry #EXT-X-DISCONTINUITY"
+    );
+    assert!(
+        (playlist_secs(&playlist) - expected).abs() <= frame + 0.001,
+        "the playlist sums to {:.3} s but the media lasts {expected:.3} s (one frame {frame:.3} s)",
+        playlist_secs(&playlist)
+    );
+    for segment in &playlist.segments {
+        let bytes = file(segments, &segment.uri).expect("media segment");
+        let media = mp4_of(init, &[bytes]).expect("demux segment");
+        let duration = preferred_tracks(&media)
+            .iter()
+            .map(|track| presentation_secs(track))
+            .fold(f64::MIN, f64::max);
+        assert!(
+            (segment.duration.get() - duration).abs() <= 0.04 + 0.001,
+            "{}: EXTINF {:.3} s but media lasts {duration:.3} s",
+            segment.uri,
+            segment.duration.get()
+        );
+    }
+}
+
+#[test]
+fn cli_matrix_doubled_lossless_ll_hls_msv_agrees() {
+    if !test_fixtures::process::msv::available() {
+        eprintln!(
+            "SKIP cli_matrix_doubled_lossless_ll_hls_msv_agrees: mediastreamvalidator is not installed"
+        );
+        return;
+    }
+    let one = test_fixtures::read("ts/lossless-synthetic.ts");
+    let input = [one.as_slice(), one.as_slice()].concat();
+    let output = run_bytes(&input, &opts(OUTPUTS[10])).expect("LL-HLS packaging");
+    let dir = scratch("doubled-lossless-ll-hls-msv");
+    write_output(&dir, OUTPUTS[10], &output);
+    let json = test_fixtures::process::msv::MsvRun::new(&dir, "out.m3u8")
+        .timeout(std::time::Duration::from_secs(60))
+        .deadline(std::time::Duration::from_secs(120))
+        .run();
+    let errors: Vec<_> = test_fixtures::process::msv::findings(&json)
+        .into_iter()
+        .filter(|(_, level, comment)| *level <= 1 && comment != MSV_RENDITION_REPORT_COMMENT)
+        .collect();
+    assert!(errors.is_empty(), "mediastreamvalidator: {errors:?}");
 }

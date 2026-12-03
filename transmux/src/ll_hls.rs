@@ -37,15 +37,19 @@
 //!
 //! # Timeline discontinuity
 //!
-//! [`MuxInput::Discontinuity`] closes the open segment and its parts at the
-//! break. The segment that follows carries [`SegmentInfo::discontinuous`], so
-//! the caller renders `#EXT-X-DISCONTINUITY` before it and advances
+//! [`MuxInput::Discontinuity`] with no named track closes the open segment and
+//! its parts at the break. The segment that follows carries
+//! [`SegmentInfo::discontinuous`], so the caller renders
+//! `#EXT-X-DISCONTINUITY` before it and advances
 //! `#EXT-X-DISCONTINUITY-SEQUENCE` when a marked segment leaves the window
 //! (RFC 8216 §4.3.2.3 / §4.3.3.3; the transcription is
 //! `private/specs-verified/hls/ietf/rfc8216bis-playlist-tags.md`) — the tags
-//! themselves are rendered by `broadcast-hls`, never here. A break with no segment open marks the next
-//! one, so a break as the first input is stated too; a new `#EXT-X-MAP`
-//! follows from the caller's own init-change detection.
+//! themselves are rendered by `broadcast-hls`, never here. A break with no
+//! segment open marks the next one, so a break as the first input is stated
+//! too; a new `#EXT-X-MAP` follows from the caller's own init-change detection.
+//! A break naming one track marks the next segment without closing the others
+//! or resetting their clocks: a per-track reanchor is not a boundary of the
+//! programme's segment timeline.
 
 use crate::units::ROUNDING_DIVISOR;
 use alloc::collections::VecDeque;
@@ -1904,20 +1908,17 @@ impl Stage for LlHlsSegmenter {
     fn feed(&mut self, input: MuxInput, _now: Instant) -> Result<()> {
         match input {
             MuxInput::Sample { track, sample } => self.push(track, sample),
-            MuxInput::Discontinuity { .. } => {
-                // Close the open segment and its parts now: the break belongs
-                // between two segments, and the next one states it with the
-                // summary's discontinuous flag (rendered by `broadcast-hls`).
+            MuxInput::Discontinuity { track: None } => {
                 self.flush()?;
-                // Start the new segment's clock at its own first sample: on a
-                // duration-less stream the jump must not be counted as one
-                // long segment (or part), and the emitted `tfdt`s stay
-                // contiguous.
                 self.anchor_clock = MediaClock::new();
                 for track in &mut self.tracks {
                     track.part_clock = MediaClock::new();
                     track.seg_clock = MediaClock::new();
                 }
+                self.pending_discontinuity = true;
+                Ok(())
+            }
+            MuxInput::Discontinuity { track: Some(_) } => {
                 self.pending_discontinuity = true;
                 Ok(())
             }
