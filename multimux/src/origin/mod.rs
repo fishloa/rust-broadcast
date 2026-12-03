@@ -2276,7 +2276,7 @@ struct IngestSpawn {
     /// The route's own damage policy, handed to each input that carries one.
     damage_policy: broadcast_core::damage::DamagePolicy,
     /// What the TS demuxers do with a damaged access unit.
-    damaged_units: transmux::DamagedUnitPolicy,
+    damaged_units: transmux::UnitLossPolicy,
     /// How long a connection must stay up before its reconnect series restarts.
     healthy_connection: Duration,
     /// The supervisor's reconnect pacing for a pull route.

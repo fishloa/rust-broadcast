@@ -47,7 +47,7 @@ pub(crate) fn admit_new<E: From<DamageError>>(
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 #[non_exhaustive]
-pub enum DamagedUnitPolicy {
+pub enum UnitLossPolicy {
     /// Drop the unit and report it as dropped.
     #[default]
     Drop,
@@ -56,19 +56,19 @@ pub enum DamagedUnitPolicy {
     DeliverFlagged,
 }
 
-impl DamagedUnitPolicy {
+impl UnitLossPolicy {
     /// The short label.
     pub fn name(&self) -> &'static str {
         match self {
-            DamagedUnitPolicy::Drop => "drop",
-            DamagedUnitPolicy::DeliverFlagged => "deliver-flagged",
+            UnitLossPolicy::Drop => "drop",
+            UnitLossPolicy::DeliverFlagged => "deliver-flagged",
         }
     }
 }
 
-broadcast_core::impl_spec_display!(DamagedUnitPolicy);
+broadcast_core::impl_spec_display!(UnitLossPolicy);
 
-impl core::str::FromStr for DamagedUnitPolicy {
+impl core::str::FromStr for UnitLossPolicy {
     type Err = alloc::string::String;
 
     fn from_str(text: &str) -> core::result::Result<Self, Self::Err> {

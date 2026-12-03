@@ -67,7 +67,7 @@ const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::ne
     2048,
     64 << 20,
 )
-.with_damaged_units(transmux::DamagedUnitPolicy::DeliverFlagged);
+.with_damaged_units(transmux::UnitLossPolicy::DeliverFlagged);
 
 /// Open splice events each SCTE-35 PID tracker holds.
 const SCTE35_LIMITS: scte35_splice::TrackerLimits = scte35_splice::TrackerLimits {

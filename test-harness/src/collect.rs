@@ -15,9 +15,9 @@ use broadcast_core::stage::Stage;
 use broadcast_core::stage::{Demand, Instant};
 use broadcast_core::timescale::Timescale;
 use transmux::{
-    AbandonReason, AfdPersistence, DamagedUnitPolicy, DegradationRecord, DemuxEvent, GaplessSignal,
-    InputDegradation, PcrSample, Sample, SkippedTrack, SplicePlan, SplicePoint, SpliceStage,
-    StreamingFlvDemux, StreamingTsDemux, TrackSpec, TrickPlayStage,
+    AbandonReason, AfdPersistence, DegradationRecord, DemuxEvent, GaplessSignal, InputDegradation,
+    PcrSample, Sample, SkippedTrack, SplicePlan, SplicePoint, SpliceStage, StreamingFlvDemux,
+    StreamingTsDemux, TrackSpec, TrickPlayStage, UnitLossPolicy,
 };
 
 /// One elementary track in a [`Collected`] capture: its identity/config plus
@@ -625,7 +625,7 @@ pub fn media_from_ts_with_afd(
 /// [`media_from_ts_with_afd`] with the caller's damage policy, so a test can
 /// drive the fail-on-damage path.
 ///
-/// Damaged units follow the default policy ([`DamagedUnitPolicy::Drop`]);
+/// Damaged units follow the default policy ([`UnitLossPolicy::Drop`]);
 /// [`media_from_ts_units`] takes the policy explicitly.
 pub fn media_from_ts_with_policy(
     bytes: &[u8],
@@ -633,7 +633,7 @@ pub fn media_from_ts_with_policy(
     afd: AfdPersistence,
     policy: broadcast_core::damage::DamagePolicy,
 ) -> Result<Collected, transmux::Error> {
-    media_from_ts_units(bytes, chunk, afd, policy, DamagedUnitPolicy::default())
+    media_from_ts_units(bytes, chunk, afd, policy, UnitLossPolicy::default())
 }
 
 /// [`media_from_ts_with_policy`] with the policy for damaged units.
@@ -642,7 +642,7 @@ pub fn media_from_ts_units(
     chunk: usize,
     afd: AfdPersistence,
     policy: broadcast_core::damage::DamagePolicy,
-    units: DamagedUnitPolicy,
+    units: UnitLossPolicy,
 ) -> Result<Collected, transmux::Error> {
     let mut demux = StreamingTsDemux::new(ts_limits().with_damaged_units(units))
         .with_afd_persistence(afd)

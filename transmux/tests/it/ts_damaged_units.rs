@@ -7,7 +7,7 @@
 use broadcast_core::damage::DamagePolicy;
 use broadcast_core::ids::TrackId;
 use test_harness::collect::{Collected, media_from_ts_units};
-use transmux::{AfdPersistence, DamagedUnitPolicy};
+use transmux::{AfdPersistence, UnitLossPolicy};
 
 const CHUNK: usize = 64 * 1024;
 
@@ -23,7 +23,7 @@ const EXPECTED_DELIVER_FLAGGED: [(u16, usize, usize); 6] = [
     (171, 2, 0),
 ];
 
-fn demux(policy: DamagedUnitPolicy) -> Collected {
+fn demux(policy: UnitLossPolicy) -> Collected {
     let bytes = test_fixtures::read("ts/m6-single.ts");
     media_from_ts_units(
         &bytes,
@@ -57,15 +57,15 @@ fn by_pid(media: &Collected) -> Vec<(u16, usize, usize)> {
 
 #[test]
 fn drop_delivers_only_whole_units_and_flags_nothing() {
-    let rows = by_pid(&demux(DamagedUnitPolicy::Drop));
+    let rows = by_pid(&demux(UnitLossPolicy::Drop));
     assert!(rows.iter().all(|&(_, _, flagged)| flagged == 0), "{rows:?}");
     assert_eq!(rows, EXPECTED_DROP, "{rows:?}");
 }
 
 #[test]
 fn deliver_flagged_adds_the_damaged_units_and_keeps_every_dropped_policy_sample() {
-    let dropped = demux(DamagedUnitPolicy::Drop);
-    let delivered = demux(DamagedUnitPolicy::DeliverFlagged);
+    let dropped = demux(UnitLossPolicy::Drop);
+    let delivered = demux(UnitLossPolicy::DeliverFlagged);
     assert_eq!(by_pid(&delivered), EXPECTED_DELIVER_FLAGGED);
     for track in &dropped.tracks {
         let pid = track.spec.source_pid;
@@ -95,7 +95,7 @@ const LOSSLESS_TRACKS: [(u16, &str, usize); 4] = [
     (259, "E-AC-3", 125),
 ];
 
-fn lossless(policy: DamagedUnitPolicy) -> Collected {
+fn lossless(policy: UnitLossPolicy) -> Collected {
     let bytes = test_fixtures::read(LOSSLESS);
     media_from_ts_units(
         &bytes,
@@ -109,7 +109,7 @@ fn lossless(policy: DamagedUnitPolicy) -> Collected {
 
 #[test]
 fn the_lossless_fixture_carries_every_stream_with_no_damage_under_either_policy() {
-    for policy in [DamagedUnitPolicy::Drop, DamagedUnitPolicy::DeliverFlagged] {
+    for policy in [UnitLossPolicy::Drop, UnitLossPolicy::DeliverFlagged] {
         let media = lossless(policy);
         let mut rows: Vec<(u16, String, usize)> = media
             .tracks
@@ -146,8 +146,8 @@ fn the_lossless_fixture_carries_every_stream_with_no_damage_under_either_policy(
 
 #[test]
 fn the_lossless_fixture_is_identical_under_both_policies() {
-    let dropped = lossless(DamagedUnitPolicy::Drop);
-    let delivered = lossless(DamagedUnitPolicy::DeliverFlagged);
+    let dropped = lossless(UnitLossPolicy::Drop);
+    let delivered = lossless(UnitLossPolicy::DeliverFlagged);
     assert_eq!(dropped.tracks.len(), delivered.tracks.len());
     for (a, b) in dropped.tracks.iter().zip(&delivered.tracks) {
         assert_eq!(a.samples.len(), b.samples.len());
@@ -178,4 +178,48 @@ fn the_lossless_fixture_goes_through_every_output() {
         };
         run_bytes(&bytes, &opts).unwrap_or_else(|error| panic!("{format}: {error}"));
     }
+}
+
+#[test]
+fn the_cli_takes_the_policy_and_defaults_to_drop() {
+    use clap::Parser;
+    use transmux::cli::Args;
+
+    let argv = |extra: &[&str]| {
+        let mut argv = vec!["transmux", "-i", "in.ts", "-o", "out.cmaf"];
+        argv.extend_from_slice(extra);
+        Args::try_parse_from(argv)
+    };
+    assert_eq!(
+        argv(&[]).expect("parses").damaged_units,
+        UnitLossPolicy::Drop
+    );
+    assert_eq!(
+        argv(&["--damaged-units", "deliver-flagged"])
+            .expect("parses")
+            .damaged_units,
+        UnitLossPolicy::DeliverFlagged
+    );
+    assert!(argv(&["--damaged-units", "keep"]).is_err());
+}
+
+#[test]
+fn the_cli_policy_changes_what_a_lossy_capture_packages() {
+    use test_harness::cli_run::run_bytes;
+    use transmux::cli::{Opts, OutputFormat};
+
+    let bytes = test_fixtures::read("ts/m6-single.ts");
+    let run = |damaged_units| {
+        let opts = Opts {
+            format: OutputFormat::Cmaf,
+            damaged_units,
+            ..Opts::default()
+        };
+        run_bytes(&bytes, &opts)
+    };
+    assert!(
+        run(UnitLossPolicy::Drop).is_err(),
+        "every audio unit of the capture is damaged, so Drop has no media to package"
+    );
+    run(UnitLossPolicy::DeliverFlagged).expect("DeliverFlagged packages the damaged audio");
 }

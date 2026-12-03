@@ -489,3 +489,27 @@ FileReaderCancelled}`. `FlvDemuxLimits`, `PsDemuxLimits`, `RtpStreamLimits`,
 unattributed, degraded, 512, 2048, 64 << 20)` keeps the application values;
 a struct literal names the three fields), dvr-runtime's `RetentionLimits` and `CacheLimits` and
 broadcast-matroska's `Limits` are no longer `#[non_exhaustive]`.
+
+## 13. One policy for a damaged TS unit (#4717)
+
+A transport-stream unit that lost packets (a continuity gap inside it) or ends
+short of its declared length is dropped and reported by default, whether its
+packets arrived after the PMT or were held from before it. A caller that wants
+the unit anyway states `UnitLossPolicy::DeliverFlagged`; the sample then
+carries `SampleFlags::damaged` and a `DamageKind::MediaUnitDamaged` report
+names the unit. A scrambled packet is dropped under both.
+
+```rust
+// before: TsDemuxLimits had no policy; a packet held from before the PMT was
+// delivered even when damaged, a live one dropped
+let limits = TsDemuxLimits::new(max_pes, backlog, backlog_total, unattributed,
+    degraded, programs, es_pids, pes_total);
+// after: Drop is the default of `new`; ask for the damaged units explicitly
+let limits = limits.with_damaged_units(UnitLossPolicy::DeliverFlagged);
+```
+
+A struct literal of `TsDemuxLimits` names the new `damaged_units` field. The
+`transmux` CLI takes `--damaged-units <drop|deliver-flagged>`; `multimux` takes
+`damaged_units` in its config (a config without it behaves as before); the
+`media-doctor` CLI delivers flagged.
+

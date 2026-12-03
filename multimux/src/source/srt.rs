@@ -140,7 +140,7 @@ pub struct SrtRoute {
     /// Config-supplied ceiling on one PID's in-progress PES unit; `None` (the
     /// demux default) is unlimited.
     max_pes_unit_bytes: Option<std::num::NonZeroUsize>,
-    damaged_units: transmux::DamagedUnitPolicy,
+    damaged_units: transmux::UnitLossPolicy,
     /// Sample bytes the session may hold queued for the host.
     live_event_queue_bytes: usize,
     /// Bind-once, reuse-forever (listener mode only) — see the module doc.
@@ -176,7 +176,7 @@ impl SrtRoute {
             udp: UdpOptions::new(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
-            damaged_units: transmux::DamagedUnitPolicy::default(),
+            damaged_units: transmux::UnitLossPolicy::default(),
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             listener: OnceCell::new(),
         }
@@ -193,7 +193,7 @@ impl SrtRoute {
             udp: UdpOptions::new(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
-            damaged_units: transmux::DamagedUnitPolicy::default(),
+            damaged_units: transmux::UnitLossPolicy::default(),
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             listener: OnceCell::new(),
         }
@@ -231,7 +231,7 @@ impl SrtRoute {
 
     /// Sets what the TS demuxer does with a damaged access unit.
     #[must_use]
-    pub fn with_damaged_units(mut self, damaged_units: transmux::DamagedUnitPolicy) -> Self {
+    pub fn with_damaged_units(mut self, damaged_units: transmux::UnitLossPolicy) -> Self {
         self.damaged_units = damaged_units;
         self
     }
@@ -320,7 +320,7 @@ impl Source for SrtRoute {
 pub struct SrtDialer {
     /// The route's config-supplied PES unit ceiling; `None` is unlimited.
     max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
-    damaged_units: transmux::DamagedUnitPolicy,
+    damaged_units: transmux::UnitLossPolicy,
 }
 
 impl SrtDialer {
@@ -329,13 +329,13 @@ impl SrtDialer {
     pub fn new(max_pes_unit_bytes: Option<core::num::NonZeroUsize>) -> Self {
         SrtDialer {
             max_pes_unit_bytes,
-            damaged_units: transmux::DamagedUnitPolicy::default(),
+            damaged_units: transmux::UnitLossPolicy::default(),
         }
     }
 
     /// This dialer with the policy for a damaged access unit set.
     #[must_use]
-    pub fn with_damaged_units(mut self, damaged_units: transmux::DamagedUnitPolicy) -> Self {
+    pub fn with_damaged_units(mut self, damaged_units: transmux::UnitLossPolicy) -> Self {
         self.damaged_units = damaged_units;
         self
     }
@@ -448,7 +448,7 @@ pub async fn drive_socket(
     sock: SrtSocket,
     read_timeout: Duration,
     max_pes_unit_bytes: Option<core::num::NonZeroUsize>,
-    damaged_units: transmux::DamagedUnitPolicy,
+    damaged_units: transmux::UnitLossPolicy,
     trunk_config: TrunkConfig,
     handshake: HandshakePolicy,
     route_handle: &std::sync::Arc<crate::route::RouteHandle>,
@@ -676,7 +676,7 @@ mod tests {
                 sock,
                 Duration::from_secs(2),
                 None,
-                transmux::DamagedUnitPolicy::Drop,
+                transmux::UnitLossPolicy::Drop,
                 trunk_config(),
                 handshake(),
                 &route_handle,
@@ -765,7 +765,7 @@ mod tests {
                 sock,
                 READ_IDLE,
                 None,
-                transmux::DamagedUnitPolicy::Drop,
+                transmux::UnitLossPolicy::Drop,
                 trunk_config(),
                 handshake(),
                 &route_handle,
@@ -1136,7 +1136,7 @@ mod tests {
                 sock,
                 Duration::from_secs(2),
                 None,
-                transmux::DamagedUnitPolicy::Drop,
+                transmux::UnitLossPolicy::Drop,
                 trunk_config(),
                 handshake(),
                 &route_handle,
@@ -1160,7 +1160,7 @@ mod tests {
                 sock,
                 Duration::from_millis(200),
                 None,
-                transmux::DamagedUnitPolicy::Drop,
+                transmux::UnitLossPolicy::Drop,
                 trunk_config(),
                 handshake(),
                 &route_handle,

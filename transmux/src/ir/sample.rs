@@ -40,7 +40,7 @@ pub struct SampleFlags {
     pub is_sync: bool,
     /// Whether the access unit lost bytes in transport (a continuity gap or a
     /// PES short of its declared length) and was delivered anyway, under
-    /// [`DamagedUnitPolicy::DeliverFlagged`](crate::DamagedUnitPolicy::DeliverFlagged).
+    /// [`UnitLossPolicy::DeliverFlagged`](crate::UnitLossPolicy::DeliverFlagged).
     /// A container muxer does not write it: the flag stops at the mux boundary.
     pub damaged: bool,
 }

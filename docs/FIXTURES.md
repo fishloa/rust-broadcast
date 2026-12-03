@@ -89,7 +89,7 @@ never `include_bytes!`/`include_str!` a fixture.
 lossless programme (H.264 with B-frames, AAC, AC-3 and E-AC-3) with no continuity error on
 any PID. `fixtures/ts/m6-single.ts` and the other live captures are lossy (`m6-single.ts` lost
 about 80% of its E-AC-3 packets before it was committed) and are kept for the damage paths:
-what a demuxer does with a unit that lost packets (`DamagedUnitPolicy`). A test that wants
+what a demuxer does with a unit that lost packets (`UnitLossPolicy`). A test that wants
 a clean stream uses the lossless fixture; a test that wants damage names the lossy capture
 and states which policy it runs under.
 

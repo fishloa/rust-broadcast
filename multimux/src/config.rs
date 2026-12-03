@@ -2567,7 +2567,7 @@ pub struct Config {
     /// and reports it, `"deliver-flagged"` delivers it with its sample marked
     /// damaged. A config without the key behaves as it did before it existed.
     #[serde(default)]
-    pub damaged_units: transmux::DamagedUnitPolicy,
+    pub damaged_units: transmux::UnitLossPolicy,
     /// Largest resource or manifest response body one pull input (`hls_pull`,
     /// `dash_pull`, `smooth_pull`) reads into memory, in bytes; a larger or
     /// longer body is refused. Defaults to
@@ -2950,7 +2950,7 @@ impl Default for Config {
             whep_media_sockets_per_ip: default_whep_media_sockets_per_ip(),
             max_request_body_bytes: crate::origin::DEFAULT_MAX_REQUEST_BODY_BYTES,
             max_ingest_pes_unit_bytes: default_max_ingest_pes_unit_bytes(),
-            damaged_units: transmux::DamagedUnitPolicy::default(),
+            damaged_units: transmux::UnitLossPolicy::default(),
             max_http_body_bytes: default_max_http_body_bytes(),
             max_inflight_fetches: default_max_inflight_fetches(),
             live_event_queue_bytes: default_live_event_queue_bytes(),
@@ -3077,7 +3077,7 @@ impl Config {
 
     /// Set what the TS demuxers do with a damaged access unit.
     #[must_use]
-    pub fn with_damaged_units(mut self, damaged_units: transmux::DamagedUnitPolicy) -> Self {
+    pub fn with_damaged_units(mut self, damaged_units: transmux::UnitLossPolicy) -> Self {
         self.damaged_units = damaged_units;
         self
     }
@@ -4291,6 +4291,25 @@ mod tests {
         assert_eq!(cfg.max_concurrent_requests, 100);
         assert_eq!(cfg.max_request_body_bytes, 2048);
         cfg.validate().unwrap();
+    }
+
+    /// A config without `damaged_units` drops damaged TS units, as every TS
+    /// input did before the key existed; the key states the other choice.
+    #[test]
+    fn damaged_units_defaults_to_drop_and_parses_deliver_flagged() {
+        let omitted: Config = serde_json::from_str("{}").unwrap();
+        assert_eq!(omitted.damaged_units, transmux::UnitLossPolicy::Drop);
+        assert_eq!(
+            Config::default().damaged_units,
+            transmux::UnitLossPolicy::Drop
+        );
+        let delivered: Config =
+            serde_json::from_str(r#"{"damaged_units": "deliver-flagged"}"#).unwrap();
+        assert_eq!(
+            delivered.damaged_units,
+            transmux::UnitLossPolicy::DeliverFlagged
+        );
+        assert!(serde_json::from_str::<Config>(r#"{"damaged_units": "keep"}"#).is_err());
     }
 
     /// The ingest PES ceiling defaults to [`DEFAULT_MAX_INGEST_PES_UNIT_BYTES`]

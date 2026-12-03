@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `Config::damaged_units` (`"drop"` by default, `"deliver-flagged"`; `with_damaged_units`), and `with_damaged_units` on the TS UDP, SRT and pull routes: what every TS demuxer does with an access unit that lost packets or ended short of its declared length. A config without the key behaves as before (#4717).
+
 ### Changed
 
 - TS inputs (live and file) pass the demuxer's new totals: 512 programmes, 2048 elementary PIDs and 64 MiB of in-progress PES buffers across all PIDs.

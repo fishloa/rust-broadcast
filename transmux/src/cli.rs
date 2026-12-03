@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 
-use crate::DamagedUnitPolicy;
+use crate::UnitLossPolicy;
 use crate::dash::DashPackager;
 use crate::data_identity::{DataIdentityMap, DataIdentityStage};
 use crate::flv::{FlvError, FlvMuxStage};
@@ -519,7 +519,7 @@ pub struct Args {
     /// `deliver-flagged` delivers it with its sample marked damaged. Applies to
     /// transport-stream input only.
     #[arg(long = "damaged-units", value_name = "POLICY", default_value = "drop")]
-    pub damaged_units: DamagedUnitPolicy,
+    pub damaged_units: UnitLossPolicy,
 }
 
 /// Hand-written: a derived `Debug` would print `keys` (raw `<KID>:<key>`
@@ -794,7 +794,7 @@ pub struct Opts {
     /// Data-track identity mappings applied before the muxer.
     pub data_identity: DataIdentityMap,
     /// What the MPEG-TS demuxer does with a unit that lost packets.
-    pub damaged_units: DamagedUnitPolicy,
+    pub damaged_units: UnitLossPolicy,
 }
 
 impl Default for Opts {
@@ -806,7 +806,7 @@ impl Default for Opts {
             utc_timing_url: None,
             tracks: Vec::new(),
             data_identity: DataIdentityMap::new(),
-            damaged_units: DamagedUnitPolicy::default(),
+            damaged_units: UnitLossPolicy::default(),
         }
     }
 }
@@ -2313,7 +2313,7 @@ fn drive_seekable<R: Read + Seek>(
     reader: &mut R,
     container: Container,
     total_len: Option<u64>,
-    damaged_units: DamagedUnitPolicy,
+    damaged_units: UnitLossPolicy,
     sink: &mut EventSink<'_>,
 ) -> CliResult<()> {
     let mut buf = vec![0u8; READ_CHUNK_BYTES];
@@ -2425,7 +2425,7 @@ fn drive_seekable<R: Read + Seek>(
 fn drive_forward<R: Read>(
     reader: &mut R,
     container: Container,
-    damaged_units: DamagedUnitPolicy,
+    damaged_units: UnitLossPolicy,
     sink: &mut EventSink<'_>,
 ) -> CliResult<()> {
     let mut buf = vec![0u8; READ_CHUNK_BYTES];
@@ -3213,7 +3213,7 @@ fn progressive_plan<R: Read + Seek>(
     reader: &mut R,
     container: Container,
     total_len: Option<u64>,
-    damaged_units: DamagedUnitPolicy,
+    damaged_units: UnitLossPolicy,
     specs: &[TrackSpec],
     movie: Timescale,
 ) -> CliResult<isobmff::plan::OwnedPlan> {

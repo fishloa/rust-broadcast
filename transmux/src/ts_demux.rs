@@ -262,7 +262,7 @@ use mpeg_ts::ts::{
     ContinuityCounter, ScramblingControl, SectionReassembler, TS_PACKET_SIZE, TsPacket,
 };
 
-use crate::DamagedUnitPolicy;
+use crate::UnitLossPolicy;
 use crate::demux_damage;
 use crate::error::Result;
 use crate::media::lame_padding;
@@ -1917,7 +1917,7 @@ struct StreamState {
     unit_released: bool,
     /// Bytes were lost from the unit being assembled (a continuity gap on one
     /// of its own continuation packets), under
-    /// [`DamagedUnitPolicy::DeliverFlagged`].
+    /// [`UnitLossPolicy::DeliverFlagged`].
     unit_lost: bool,
     /// The unit now being handed on lost bytes: its samples carry the flag.
     unit_damaged: bool,
@@ -5287,13 +5287,13 @@ pub struct TsDemuxLimits {
     /// continuity gap inside it) or ended short of its declared length, for
     /// live packets and for packets held from before their PMT alike. Not a
     /// bound: it rides in this struct because every consumer already passes
-    /// the struct down. [`DamagedUnitPolicy::Drop`], the default of
+    /// the struct down. [`UnitLossPolicy::Drop`], the default of
     /// [`TsDemuxLimits::new`], drops the unit and reports the loss;
-    /// [`DamagedUnitPolicy::DeliverFlagged`] delivers it with
+    /// [`UnitLossPolicy::DeliverFlagged`] delivers it with
     /// [`SampleFlags::damaged`] set and a [`DamageKind::MediaUnitDamaged`]
     /// report. A scrambled packet is dropped and reported under both.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub damaged_units: DamagedUnitPolicy,
+    pub damaged_units: UnitLossPolicy,
 }
 
 impl TsDemuxLimits {
@@ -5318,13 +5318,13 @@ impl TsDemuxLimits {
             max_programs,
             max_es_pids,
             max_pes_total_bytes,
-            damaged_units: DamagedUnitPolicy::Drop,
+            damaged_units: UnitLossPolicy::Drop,
         }
     }
 
     /// These limits with the damaged-unit policy set to `damaged_units`.
     #[must_use]
-    pub const fn with_damaged_units(mut self, damaged_units: DamagedUnitPolicy) -> Self {
+    pub const fn with_damaged_units(mut self, damaged_units: UnitLossPolicy) -> Self {
         self.damaged_units = damaged_units;
         self
     }
@@ -5894,7 +5894,7 @@ impl StreamingTsDemux {
     /// live or is replayed from the pre-PMT buffer: the one place the
     /// continuity, declared-length and scrambling rules meet elementary-stream
     /// bytes. A unit that lost packets or ended short of its declared length is
-    /// dropped or delivered flagged by the caller's [`DamagedUnitPolicy`], the
+    /// dropped or delivered flagged by the caller's [`UnitLossPolicy`], the
     /// same for both arrivals; scrambled bytes are dropped under either.
     /// Returns how far the PID's probe backlog grew.
     fn feed_es_packet(&mut self, pid: Pid, packet: EsPacket<'_>) -> Result<usize> {
@@ -5960,7 +5960,7 @@ impl StreamingTsDemux {
             //    or a bounded PES short of its declared length, damages it.
             //
             // A `payload_unit_start` always begins a *new*, whole unit.
-            let deliver = self.limits.damaged_units == DamagedUnitPolicy::DeliverFlagged;
+            let deliver = self.limits.damaged_units == UnitLossPolicy::DeliverFlagged;
             let gap = cc_verdict == CcVerdict::Gap;
             let gap_here = gap && !deliver;
             // An independent, length-based check: a *bounded* PES
@@ -7431,7 +7431,7 @@ fn drop_scrambled_payload(
     pusi: bool,
     packet_index: u64,
     epoch: &mut ProgramEpoch,
-    policy: DamagedUnitPolicy,
+    policy: UnitLossPolicy,
     events: &mut VecDeque<DemuxEvent>,
 ) -> Result<()> {
     let track = match &stream.track {
@@ -7471,7 +7471,7 @@ fn flush_stream_pes_tail(
     pid: Pid,
     stream: &mut StreamState,
     epoch: &mut ProgramEpoch,
-    policy: DamagedUnitPolicy,
+    policy: UnitLossPolicy,
     events: &mut VecDeque<DemuxEvent>,
 ) -> Result<()> {
     // Only a PES assembler has a trailing partial payload to flush; a trailing
@@ -7489,7 +7489,7 @@ fn flush_stream_pes_tail(
         // input would deliver that truncation as if it were complete.
         let short_of_declared = stream.pes_declared_len > 0
             && completed.len() < PES_LENGTH_FIELD_END + stream.pes_declared_len as usize;
-        let deliver = policy == DamagedUnitPolicy::DeliverFlagged;
+        let deliver = policy == UnitLossPolicy::DeliverFlagged;
         let damaged_unit = stream.unit_lost || short_of_declared;
         stream.unit_lost = false;
         if matches!(stream.pes_assembly, PesAssembly::Whole) && (deliver || !damaged_unit) {
@@ -18966,7 +18966,7 @@ pub(crate) mod tests {
 
     fn capture(
         arrival: Arrival,
-        policy: DamagedUnitPolicy,
+        policy: UnitLossPolicy,
         mutate: impl Fn(usize, &mut [u8; TS_PACKET_SIZE]) -> bool,
     ) -> Vec<DemuxEvent> {
         let mut ts = Vec::new();
@@ -19022,7 +19022,7 @@ pub(crate) mod tests {
     #[test]
     fn drop_policy_treats_a_damaged_unit_the_same_before_and_after_the_pmt() {
         let outcome = |arrival| {
-            let events = capture(arrival, DamagedUnitPolicy::Drop, |i, _| {
+            let events = capture(arrival, UnitLossPolicy::Drop, |i, _| {
                 i != SECOND_PACKET_OF_FIRST_FRAME
             });
             (
@@ -19034,7 +19034,7 @@ pub(crate) mod tests {
         };
         let live = outcome(Arrival::AfterPmt);
         assert_eq!(outcome(Arrival::BeforePmt), live);
-        let clean = capture(Arrival::AfterPmt, DamagedUnitPolicy::Drop, |_, _| true);
+        let clean = capture(Arrival::AfterPmt, UnitLossPolicy::Drop, |_, _| true);
         assert!(live.0 < samples(&clean), "the damaged unit is dropped");
         assert_eq!(live.1, 0);
         assert!(live.2 >= 1, "the drop is reported");
@@ -19044,7 +19044,7 @@ pub(crate) mod tests {
     #[test]
     fn deliver_flagged_delivers_a_damaged_unit_the_same_before_and_after_the_pmt() {
         let outcome = |arrival| {
-            let events = capture(arrival, DamagedUnitPolicy::DeliverFlagged, |i, _| {
+            let events = capture(arrival, UnitLossPolicy::DeliverFlagged, |i, _| {
                 i != SECOND_PACKET_OF_FIRST_FRAME
             });
             (
@@ -19058,7 +19058,7 @@ pub(crate) mod tests {
         assert_eq!(outcome(Arrival::BeforePmt), live);
         assert!(live.1 >= 1, "a delivered damaged unit is flagged: {live:?}");
         assert!(live.3 >= 1, "and reported as damaged: {live:?}");
-        let dropped = capture(Arrival::AfterPmt, DamagedUnitPolicy::Drop, |i, _| {
+        let dropped = capture(Arrival::AfterPmt, UnitLossPolicy::Drop, |i, _| {
             i != SECOND_PACKET_OF_FIRST_FRAME
         });
         assert!(
@@ -19069,7 +19069,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_intact_unit_is_never_flagged_under_either_policy() {
-        for policy in [DamagedUnitPolicy::Drop, DamagedUnitPolicy::DeliverFlagged] {
+        for policy in [UnitLossPolicy::Drop, UnitLossPolicy::DeliverFlagged] {
             for arrival in ARRIVALS {
                 let events = capture(arrival, policy, |_, _| true);
                 assert!(samples(&events) >= 1);
@@ -19083,7 +19083,7 @@ pub(crate) mod tests {
     #[test]
     fn scrambled_packets_are_reported_and_dropped_under_either_policy_and_arrival() {
         const SCRAMBLED_FRAME_PACKETS: usize = 4;
-        for policy in [DamagedUnitPolicy::Drop, DamagedUnitPolicy::DeliverFlagged] {
+        for policy in [UnitLossPolicy::Drop, UnitLossPolicy::DeliverFlagged] {
             for arrival in ARRIVALS {
                 let events = capture(arrival, policy, |i, packet| {
                     if i < SCRAMBLED_FRAME_PACKETS {
