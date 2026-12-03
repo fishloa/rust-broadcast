@@ -20,6 +20,11 @@ use crate::traits::CommandDef;
 use crate::{CANCEL_INDICATOR_MASK, U16_LEN, U32_LEN, be};
 use broadcast_core::{Parse, Serialize};
 
+/// Width in bits of the `reserved` run after the cancel indicator.
+const CANCEL_RESERVED_WIDTH: u32 = CANCEL_RESERVED_BITS.count_ones();
+/// Width in bits of the `reserved` run ending the flags byte.
+const FLAGS_RESERVED_WIDTH: u32 = FLAGS_RESERVED_BITS.count_ones();
+
 /// `splice_command_type` for splice_insert (§9.6.1, Table 7).
 pub const COMMAND_TYPE: u8 = 0x05;
 
@@ -234,11 +239,11 @@ pub struct SpliceInsert {
     /// The 7 `reserved` bits after `splice_event_cancel_indicator`, written
     /// back as parsed.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub cancel_reserved: ReservedOnes<7>,
+    pub cancel_reserved: ReservedOnes<CANCEL_RESERVED_WIDTH>,
     /// The 3 `reserved` bits at the end of the flags byte, written back as
     /// parsed.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub flags_reserved: ReservedOnes<3>,
+    pub flags_reserved: ReservedOnes<FLAGS_RESERVED_WIDTH>,
 }
 
 impl Default for SpliceInsert {

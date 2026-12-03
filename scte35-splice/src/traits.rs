@@ -37,6 +37,9 @@ pub trait CommandDef<'a>: Parse<'a, Error = crate::error::Error> + sealed::Seale
 pub trait SpliceDescriptorDef<'a>: Parse<'a, Error = crate::error::Error> + sealed::Sealed {
     /// Wire `splice_descriptor_tag` (§10.1, Table 16).
     const TAG: u8;
+    /// The `identifier` for which `TAG` has this meaning (§10.1, Table 16):
+    /// a descriptor with the same tag and another identifier is a private one.
+    const IDENTIFIER: u32;
     /// Diagnostic name, SCREAMING_SNAKE, suffix-free: `AVAIL`, `DTMF`,
     /// `SEGMENTATION`, `TIME`, `AUDIO`.
     const NAME: &'static str;

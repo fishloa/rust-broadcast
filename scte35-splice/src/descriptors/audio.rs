@@ -12,6 +12,9 @@ use crate::error::{Error, Result};
 use crate::traits::SpliceDescriptorDef;
 use broadcast_core::{Parse, Serialize};
 
+/// Width in bits of the `reserved` run after `audio_count`.
+const AUDIO_COUNT_RESERVED_WIDTH: u32 = AUDIO_COUNT_RESERVED_BITS.count_ones();
+
 /// `splice_descriptor_tag` for audio_descriptor (§10.1, Table 16).
 pub const TAG: u8 = 0x04;
 
@@ -45,7 +48,7 @@ pub struct AudioDescriptor {
     pub components: Vec<AudioComponent>,
     /// The 4 `reserved` bits after `audio_count`, written back as parsed.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub reserved: ReservedOnes<4>,
+    pub reserved: ReservedOnes<AUDIO_COUNT_RESERVED_WIDTH>,
 }
 
 impl Default for AudioDescriptor {
@@ -169,6 +172,7 @@ impl crate::traits::sealed::Sealed for AudioDescriptor {}
 
 impl SpliceDescriptorDef<'_> for AudioDescriptor {
     const TAG: u8 = TAG;
+    const IDENTIFIER: u32 = CUEI;
     const NAME: &'static str = "AUDIO";
 }
 

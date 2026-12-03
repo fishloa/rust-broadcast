@@ -12,6 +12,11 @@ use broadcast_core::len::{need_in, need_out};
 use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 
+/// Width in bits of the `reserved` run in `splice_time()` without a `pts_time`.
+const NO_TIME_RESERVED_WIDTH: u32 = NO_TIME_RESERVED_MASK.count_ones();
+/// Width in bits of the `reserved` run in `break_duration()`.
+const BREAK_RESERVED_WIDTH: u32 = PTS_RESERVED_MASK.count_ones();
+
 /// One second of the program clock in 90 kHz ticks.
 pub const TICKS_PER_SECOND: u64 = broadcast_common::clock33::PTS_HZ;
 
@@ -99,7 +104,7 @@ pub struct SpliceTime {
     /// (above the top `pts_time` bit) when `pts_time` is present, 7 when it
     /// is not, so a value past 6 bits does not serialize with a `pts_time`.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub reserved: ReservedOnes<7>,
+    pub reserved: ReservedOnes<NO_TIME_RESERVED_WIDTH>,
 }
 
 impl SpliceTime {
@@ -213,7 +218,7 @@ pub struct BreakDuration {
     pub duration: u64,
     /// The 6 `reserved` bits after `auto_return`, written back as parsed.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub reserved: ReservedOnes<6>,
+    pub reserved: ReservedOnes<BREAK_RESERVED_WIDTH>,
 }
 
 impl BreakDuration {

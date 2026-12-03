@@ -35,6 +35,13 @@ use crate::error::{Error, Result};
 use crate::traits::SpliceDescriptorDef;
 use broadcast_core::{Parse, Serialize};
 
+/// Width in bits of the `reserved` run in a component's `pts_offset` byte.
+const COMPONENT_RESERVED_WIDTH: u32 = u8::BITS - 1;
+/// Width in bits of the `reserved` run after the compliance indicator.
+const EVENT_RESERVED_WIDTH: u32 = RESERVED_BITS_SET.count_ones();
+/// Width in bits of the `reserved` run after `delivery_not_restricted_flag`.
+const DELIVERY_RESERVED_WIDTH: u32 = DELIVERY_RESERVED_BITS.count_ones();
+
 /// Width in bits (and bytes) of the `format_identifier` field in MPU() (§10.3.3.3, Table 24).
 const MPU_FORMAT_IDENTIFIER_LEN: usize = 4; // 32 bits / 8
 
@@ -163,7 +170,7 @@ pub struct SegmentationComponent {
     pub pts_offset: u64,
     /// The 7 `reserved` bits before `pts_offset`, written back as parsed.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub reserved: ReservedOnes<7>,
+    pub reserved: ReservedOnes<COMPONENT_RESERVED_WIDTH>,
 }
 
 impl SegmentationComponent {
@@ -213,11 +220,11 @@ pub struct SegmentationDescriptor<'a> {
     /// The 6 `reserved` bits after the compliance indicator, written back as
     /// parsed.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub reserved: ReservedOnes<6>,
+    pub reserved: ReservedOnes<EVENT_RESERVED_WIDTH>,
     /// The 5 `reserved` bits that follow `delivery_not_restricted_flag` when
     /// it is set (`delivery_restrictions` is `None`), written back as parsed.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub delivery_reserved: ReservedOnes<5>,
+    pub delivery_reserved: ReservedOnes<DELIVERY_RESERVED_WIDTH>,
     /// `program_segmentation_flag`: `true` = Program mode (supported);
     /// `false` = Component mode (deprecated).
     pub program_segmentation_flag: bool,
@@ -711,6 +718,7 @@ impl<'a> crate::traits::sealed::Sealed for SegmentationDescriptor<'a> {}
 
 impl<'a> SpliceDescriptorDef<'a> for SegmentationDescriptor<'a> {
     const TAG: u8 = TAG;
+    const IDENTIFIER: u32 = CUEI;
     const NAME: &'static str = "SEGMENTATION";
 }
 

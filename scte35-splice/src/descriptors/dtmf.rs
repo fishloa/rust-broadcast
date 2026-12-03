@@ -12,6 +12,9 @@ use crate::error::{Error, Result};
 use crate::traits::SpliceDescriptorDef;
 use broadcast_core::{Parse, Serialize};
 
+/// Width in bits of the `reserved` run after `dtmf_count`.
+const DTMF_RESERVED_WIDTH: u32 = DTMF_RESERVED_BITS.count_ones();
+
 /// `splice_descriptor_tag` for DTMF_descriptor (§10.1, Table 16).
 pub const TAG: u8 = 0x01;
 
@@ -27,7 +30,7 @@ pub struct DtmfDescriptor {
     pub dtmf_chars: Vec<u8>,
     /// The 5 `reserved` bits after `dtmf_count`, written back as parsed.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub reserved: ReservedOnes<5>,
+    pub reserved: ReservedOnes<DTMF_RESERVED_WIDTH>,
 }
 
 impl Default for DtmfDescriptor {
@@ -129,6 +132,7 @@ impl crate::traits::sealed::Sealed for DtmfDescriptor {}
 
 impl SpliceDescriptorDef<'_> for DtmfDescriptor {
     const TAG: u8 = TAG;
+    const IDENTIFIER: u32 = CUEI;
     const NAME: &'static str = "DTMF";
 }
 

@@ -119,6 +119,8 @@ const C1_TGW: u8 = 0x8B;
 const C1_DLW: u8 = 0x8C;
 const C1_DLY: u8 = 0x8D;
 const C1_DLC: u8 = 0x8E;
+/// DLY is the command byte and one tenths-of-seconds byte.
+const C1_DLY_LEN: usize = 2;
 const C1_RST: u8 = 0x8F;
 const C1_SPA: u8 = 0x90;
 const C1_SPC: u8 = 0x91;
@@ -830,7 +832,7 @@ impl Cea708Decoder {
             // DLY: command + tenths-of-seconds.
             C1_DLY => {
                 service.delay_commands_ignored += 1;
-                2
+                C1_DLY_LEN
             }
             C1_DLC => {
                 service.delay_commands_ignored += 1;

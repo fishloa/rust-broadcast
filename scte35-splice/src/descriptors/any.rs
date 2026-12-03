@@ -12,7 +12,7 @@
 //! tags fall through to [`AnySpliceDescriptor::Unknown`] with the raw body, so a
 //! loop round-trips byte-for-byte.
 
-use crate::descriptors::header::CUEI;
+use crate::descriptors::header::IDENTIFIER_LEN;
 use crate::error::Result;
 use broadcast_core::len::need_out;
 
@@ -23,7 +23,7 @@ const DESCRIPTOR_HEADER_LEN: usize = 2;
 macro_rules! declare_splice_descriptors {
     (
         $lt:lifetime;
-        $( $variant:ident = $tag:literal, $identifier:expr => $($path:ident)::+ $(<$plt:lifetime>)? ),+ $(,)?
+        $( $variant:ident = $tag:literal => $($path:ident)::+ $(<$plt:lifetime>)? ),+ $(,)?
     ) => {
         /// Every crate-implemented splice descriptor, plus an `Unknown`
         /// fallthrough that preserves the raw body for lossless round-trips.
@@ -77,7 +77,7 @@ macro_rules! declare_splice_descriptors {
             }
 
             fn identifier_of(full: &[u8]) -> Option<u32> {
-                let (id, _) = full.get(DESCRIPTOR_HEADER_LEN..)?.split_first_chunk::<4>()?;
+                let (id, _) = full.get(DESCRIPTOR_HEADER_LEN..)?.split_first_chunk::<IDENTIFIER_LEN>()?;
                 Some(u32::from_be_bytes(*id))
             }
 
@@ -91,7 +91,9 @@ macro_rules! declare_splice_descriptors {
                 use broadcast_core::{Parse, Serialize};
                 match tag {
                     $(
-                        $tag if Self::identifier_of(full).is_none_or(|id| id == $identifier) => {
+                        $tag if Self::identifier_of(full).is_none_or(|id| {
+                            id == <$($path)::+ as crate::traits::SpliceDescriptorDef>::IDENTIFIER
+                        }) => {
                             let descriptor = <$($path)::+>::parse(full)?;
                             if descriptor.serialized_len() != full.len() {
                                 return Err(crate::error::Error::InvalidField(
@@ -161,12 +163,12 @@ macro_rules! declare_splice_descriptors {
 }
 
 declare_splice_descriptors! {'a;
-    Avail        = 0x00, CUEI => crate::descriptors::avail::AvailDescriptor,
-    Dtmf         = 0x01, CUEI => crate::descriptors::dtmf::DtmfDescriptor,
-    Segmentation = 0x02, CUEI => crate::descriptors::segmentation::SegmentationDescriptor<'a>,
-    Time         = 0x03, CUEI => crate::descriptors::time::TimeDescriptor,
-    Audio        = 0x04, CUEI => crate::descriptors::audio::AudioDescriptor,
-    DvbDas       = 0xF0, crate::dvb_ta::das_descriptor::DVB_IDENTIFIER => crate::dvb_ta::das_descriptor::DvbDasDescriptor<'a>,
+    Avail        = 0x00 => crate::descriptors::avail::AvailDescriptor,
+    Dtmf         = 0x01 => crate::descriptors::dtmf::DtmfDescriptor,
+    Segmentation = 0x02 => crate::descriptors::segmentation::SegmentationDescriptor<'a>,
+    Time         = 0x03 => crate::descriptors::time::TimeDescriptor,
+    Audio        = 0x04 => crate::descriptors::audio::AudioDescriptor,
+    DvbDas       = 0xF0 => crate::dvb_ta::das_descriptor::DvbDasDescriptor<'a>,
 }
 
 /// Lazily walk a raw splice descriptor loop, yielding one

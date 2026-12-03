@@ -22,6 +22,9 @@ use broadcast_core::len::need_out;
 use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 
+/// Width in bits of the `reserved` nibble beside `equivalent_segmentation_type`.
+const DAS_RESERVED_WIDTH: u32 = NIBBLE_MASK.count_ones();
+
 /// `splice_descriptor_tag` for `DVB_DAS_descriptor()` (§5.3.5.16). Shall be
 /// `0xF0` (the SCTE 35 private/DVB tag).
 pub const TAG: u8 = 0xF0;
@@ -205,7 +208,7 @@ pub struct DvbDasDescriptor<'a> {
     /// The 4 `reserved` bits beside `equivalent_segmentation_type`, written
     /// back as parsed.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub reserved: ReservedOnes<4>,
+    pub reserved: ReservedOnes<DAS_RESERVED_WIDTH>,
     /// `upid` (`N*8`) — variable-length UPID (URI per §5.3.5.11), borrowed.
     #[cfg_attr(feature = "serde", serde(borrow))]
     pub upid: &'a [u8],
@@ -328,6 +331,7 @@ impl<'a> crate::traits::sealed::Sealed for DvbDasDescriptor<'a> {}
 
 impl<'a> SpliceDescriptorDef<'a> for DvbDasDescriptor<'a> {
     const TAG: u8 = TAG;
+    const IDENTIFIER: u32 = DVB_IDENTIFIER;
     const NAME: &'static str = "DVB_DAS";
 }
 
