@@ -1441,6 +1441,10 @@ fn a_sample_to_chunk_run_longer_than_the_track_is_trimmed_by_the_rewrite() {
     assert_eq!(read_back.samples.len(), run.samples.len(), "sample count");
 }
 
+/// The public tier alone holds more than this many movie files that rewrite
+/// byte for byte.
+const MIN_SWEEP_IDENTICAL: usize = 100;
+
 const SWEEP_SUFFIXES: [&str; 8] = ["mp4", "m4a", "m4v", "mov", "m4s", "cmfv", "cmfa", "3gp"];
 
 fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -1484,44 +1488,733 @@ fn sweep_files() -> Vec<(String, std::path::PathBuf)> {
     found
 }
 
+/// What a rewrite of one file came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Sweep {
+    /// No `moov`: a media segment, which has no movie to rewrite.
+    NotAMovie,
+    /// The reader could not describe the file as tracks.
+    NoTracks,
+    Identical,
+    /// The first byte that differs, and the top-level box of the source it
+    /// falls in (`end` when it falls past the last box).
+    Different {
+        at: usize,
+        in_box: String,
+    },
+    /// The harness's rebuild stopped with this message.
+    Refused(String),
+}
+
+fn sweep_one(bytes: &[u8]) -> Sweep {
+    if !has_top_level(bytes, b"moov") {
+        return Sweep::NotAMovie;
+    }
+    let outcome = std::panic::catch_unwind(|| {
+        let run = drive(bytes);
+        if run.tracks.is_empty() {
+            return Sweep::NoTracks;
+        }
+        let init_only = run.fragments.is_empty() && run.samples.is_empty();
+        let (written, source) = if init_only {
+            (
+                rebuild_init_segment(bytes, &run),
+                source_init_segment(bytes).to_vec(),
+            )
+        } else {
+            (rebuild(bytes, &run), bytes.to_vec())
+        };
+        if written == source {
+            return Sweep::Identical;
+        }
+        let at = written
+            .iter()
+            .zip(&source)
+            .position(|(a, b)| a != b)
+            .unwrap_or_else(|| written.len().min(source.len()));
+        let in_box = top_boxes(&source)
+            .into_iter()
+            .find(|span| span.start <= at && at < span.start + span.size)
+            .map_or_else(
+                || "end".to_string(),
+                |span| String::from_utf8_lossy(&span.fourcc).to_string(),
+            );
+        Sweep::Different { at, in_box }
+    });
+    outcome.unwrap_or_else(|payload| {
+        let message = payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| {
+                payload
+                    .downcast_ref::<&str>()
+                    .map(|text| (*text).to_string())
+            })
+            .unwrap_or_default();
+        Sweep::Refused(message)
+    })
+}
+
+/// Every MP4 family file of the public fixtures and the conformance suite whose
+/// rewrite is not byte-identical, with where it differs: the top-level box of the
+/// source holding the first differing byte (`end` past the last box), or
+/// `panicked` for the protected-track files this harness's rebuild cannot
+/// carry. A file moves out of this table when its rewrite becomes identical and
+/// the class must stay exact, so a change of behaviour is seen.
+const NOT_IDENTICAL: &[(&str, &str)] = &[
+    ("public:dash/ondemand-gpac-pto-quirk/a_dashinit.mp4", "sidx"),
+    ("public:dash/ondemand-gpac-pto-quirk/v_dashinit.mp4", "sidx"),
+    ("public:dash/ondemand-sidx/a_dashinit.mp4", "sidx"),
+    ("public:dash/ondemand-sidx/v_dashinit.mp4", "sidx"),
+    (
+        "public:mp4/avc-slice-headers/b4-cbcs-cabac-444.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/avc-slice-headers/b4-cbcs-cabac-b-weightp.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/avc-slice-headers/b4-cbcs-cabac-gray.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/avc-slice-headers/b4-cbcs-cabac-mbaff.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/avc-slice-headers/b4-cbcs-cabac-slices.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/avc-slice-headers/b4-cbcs-cavlc-b-weightp.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/avc-slice-headers/b4-cbcs-cavlc-p.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/avc-slice-headers/gp-cbcs-cabac-444.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/avc-slice-headers/gp-cbcs-cabac-b-weightp.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/avc-slice-headers/gp-cbcs-cabac-gray.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/avc-slice-headers/gp-cbcs-cabac-mbaff.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/avc-slice-headers/gp-cbcs-cabac-slices.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/avc-slice-headers/gp-cbcs-cavlc-b-weightp.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/avc-slice-headers/gp-cbcs-cavlc-p.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    ("public:mp4/boxes/ssix-sidx.mp4", "sidx"),
+    (
+        "public:mp4/cenc-interop/b4-cbc1-aac.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cbc1-ac3.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cbc1-av1.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cbc1-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cbc1-hevc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cbcs-aac.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cbcs-ac3.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cbcs-av1.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cbcs-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cbcs-hevc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cenc-aac.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cenc-ac3.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cenc-av1.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cenc-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cenc-hevc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cenc-iv8-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cenc-pssh-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cens-aac.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cens-ac3.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cens-av1.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cens-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/b4-cens-hevc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/ff-cenc-aac.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/ff-cenc-av1.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/ff-cenc-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/ff-cenc-hevc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cbc1-aac.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cbc1-ac3.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cbc1-av1.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cbc1-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cbc1-hevc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cbcs-av1.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cbcs-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cbcs-constiv-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cbcs-constiv-roll-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cbcs-hevc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cenc-aac.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cenc-ac3.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cenc-av1.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cenc-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cenc-hevc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cenc-roll-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cens-aac.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cens-ac3.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cens-av1.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cens-avc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-interop/gp-cens-hevc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    ("public:mp4/cenc-layouts/clear-ffmpeg-base-moof.mp4", "mfra"),
+    ("public:mp4/cenc-layouts/clear-ffmpeg-default.mp4", "mfra"),
+    ("public:mp4/cenc-layouts/clear-ffmpeg-omit.mp4", "moof"),
+    (
+        "public:mp4/cenc-layouts/clear-multitrun-omit-implicit.mp4",
+        "moof",
+    ),
+    ("public:mp4/cenc-layouts/clear.mp4", "mfra"),
+    (
+        "public:mp4/cenc-layouts/enc-base-moof-explicit.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-layouts/enc-base-moof-implicit.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-layouts/enc-base-moof-none.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-layouts/enc-default-explicit.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-layouts/enc-default-implicit.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-layouts/enc-default-none.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-layouts/enc-omit-explicit.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-layouts/enc-omit-implicit.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cenc-layouts/enc-omit-none.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/cmaf-av-subtitle/av-aac-subtitle-frag.mp4",
+        "mfra",
+    ),
+    ("public:mp4/cmaf-av-subtitle/av-frag.mp4", "mfra"),
+    ("public:mp4/cmaf-av-subtitle/av-subtitle-frag.mp4", "mfra"),
+    ("public:mp4/cmaf-brands/cmf2-video-init.mp4", "moov"),
+    ("public:mp4/cmaf-brands/cmfc-video-init.mp4", "moov"),
+    ("public:mp4/cmaf-tools/ffmpeg-cmaf-file/avc-aac.mp4", "mfra"),
+    (
+        "public:mp4/cmaf-tools/ffmpeg-cmaf-file/hevc-ac3.mp4",
+        "mfra",
+    ),
+    (
+        "public:mp4/cmaf-tools/gpac-avc-aac/avc-aac_dash_track1_init.mp4",
+        "moov",
+    ),
+    (
+        "public:mp4/cmaf-tools/gpac-hevc-ac3/hevc-ac3_dash_track1_init.mp4",
+        "moov",
+    ),
+    ("public:mp4/frag/mpegh-stereo.frag.mp4", "sidx"),
+    ("public:mp4/h264-aac-frag.mp4", "mfra"),
+    (
+        "public:mp4/h264-cbcs.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/h264-cenc.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    ("public:mp4/hevc-frag.mp4", "mfra"),
+    (
+        "public:mp4/hevc-slice-headers/b4-cbcs-bframes-weighted.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/hevc-slice-headers/b4-cbcs-gray.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/hevc-slice-headers/b4-cbcs-main10-scaling.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/hevc-slice-headers/b4-cbcs-no-wpp.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/hevc-slice-headers/b4-cbcs-slices.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/hevc-slice-headers/b4-cbcs-yuv444.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/hevc-slice-headers/gp-cbcs-bframes-weighted.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/hevc-slice-headers/gp-cbcs-gray.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/hevc-slice-headers/gp-cbcs-main10-scaling.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/hevc-slice-headers/gp-cbcs-no-wpp.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/hevc-slice-headers/gp-cbcs-slices.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "public:mp4/hevc-slice-headers/gp-cbcs-yuv444.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    ("public:mp4/llcmaf/ll-chunked.mp4", "mfra"),
+    ("public:mp4/mpeg4/frag-mp4v-fragmented.mp4", "sidx"),
+    ("public:mp4/smooth/ffmpeg-ismv-lookahead.mp4", "mfra"),
+    ("public:mp4/uuid-boxes/moov-uuid.mp4", "mfra"),
+    ("public:mp4/uuid-boxes/segment-uuid.mp4", "mfra"),
+    (
+        "conformance:file_features/published/green/video_2500000bps_0.mp4",
+        "refused: flush: LayoutMismatch { field: \"sample_count\", track: 1, sample: 50, expected: 50, actual: 26 }",
+    ),
+    (
+        "conformance:file_features/published/isobmff/02_dref_edts_img.mp4",
+        "refused: range end index 9626 out of range for slice of length 3386",
+    ),
+    (
+        "conformance:file_features/published/isobmff/04_bifs_video.mp4",
+        "refused: range end index 4009 out of range for slice of length 3950",
+    ),
+    (
+        "conformance:file_features/published/isobmff/21_segment.mp4",
+        "styp",
+    ),
+    (
+        "conformance:file_features/published/isobmff/FX-VY-9436R.3_qhd-variant.mp4",
+        "sidx",
+    ),
+    (
+        "conformance:file_features/published/isobmff/FX-VY-9436R.3_qhd.mp4",
+        "refused: flush: LayoutMismatch { field: \"sample_count\", track: 1, sample: 123, expected: 123, actual: 122 }",
+    ),
+    (
+        "conformance:file_features/published/isobmff/a6_tone_multifile.mp4",
+        "refused: range end index 850 out of range for slice of length 844",
+    ),
+    (
+        "conformance:file_features/published/isobmff/a7-tone-oddities.mp4",
+        "mdat",
+    ),
+    (
+        "conformance:file_features/published/isobmff/sg-tl-st.mp4",
+        "sidx",
+    ),
+    (
+        "conformance:file_features/published/maf/vsaf/1.mp4",
+        "refused: finish: PlanIncomplete { track: 2, missing: 1 }",
+    ),
+    (
+        "conformance:file_features/published/nalu/hevc/hev1_clg1_header.mp4",
+        "moov",
+    ),
+    (
+        "conformance:file_features/published/nalu/hevc/hvc2_extractors.mp4",
+        "moov",
+    ),
+    (
+        "conformance:file_features/under_consideration/cenc/video_cbcs_const_iv_roll_frag1s.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "conformance:file_features/under_consideration/cenc/video_cenc_roll_frag1s.mp4",
+        "refused: flush: InvalidInput(\"a recorded fragment layout cannot carry new CENC aux\")",
+    ),
+    (
+        "conformance:file_features/under_consideration/compressed_boxes/comp_moof_nobrand.mp4",
+        "end",
+    ),
+    (
+        "conformance:file_features/under_consideration/compressed_boxes/comp_moof_otyp.mp4",
+        "end",
+    ),
+    (
+        "conformance:file_features/under_consideration/compressed_boxes/comp_moof_sidx_otyp.mp4",
+        "end",
+    ),
+    (
+        "conformance:file_features/under_consideration/compressed_boxes/comp_moof_sidx_ssix_otyp.mp4",
+        "end",
+    ),
+    (
+        "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_dcfi_1920x1080_qp37.mp4",
+        "moov",
+    ),
+    (
+        "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_inband_ps_1280x720_qp37.mp4",
+        "sidx",
+    ),
+    (
+        "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_outband_ps_1920x1080_qp37.mp4",
+        "sidx",
+    ),
+    (
+        "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_pase_unused_1280x720_qp37.mp4",
+        "moof",
+    ),
+    (
+        "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_pase_used_1920x1080_and_1280x720_qp37.mp4",
+        "moof",
+    ),
+    (
+        "conformance:file_features/under_consideration/vvc/vvc_basic_track.mp4",
+        "moov",
+    ),
+    (
+        "conformance:file_features/under_consideration/vvc/vvc_mixed_nal_subpicture_tracks.mp4",
+        "moov",
+    ),
+    (
+        "conformance:file_features/under_consideration/vvc/vvc_subpicture_tracks.mp4",
+        "moov",
+    ),
+    (
+        "conformance:file_features/under_consideration/vvc/vvc_subpicture_tracks_spor_ordered.mp4",
+        "moov",
+    ),
+    (
+        "conformance:file_features/under_consideration/vvc/vvc_substitute_subpicture_single_sample_track.mp4",
+        "moov",
+    ),
+    (
+        "conformance:file_features/under_consideration/vvc/vvc_substitute_subpictures_all_frames.mp4",
+        "moov",
+    ),
+    (
+        "conformance:file_features/under_consideration/vvc/vvc_substitute_subpictures_single_sample_track.mp4",
+        "moov",
+    ),
+    (
+        "conformance:file_features/under_consideration/vvc/vvc_substitute_subpictures_track.mp4",
+        "moov",
+    ),
+];
+
+fn sweep_class(outcome: &Sweep) -> Option<String> {
+    match outcome {
+        Sweep::NotAMovie | Sweep::NoTracks | Sweep::Identical => None,
+        Sweep::Refused(message) => Some(format!("refused: {message}")),
+        Sweep::Different { in_box, .. } => Some(in_box.clone()),
+    }
+}
+
 #[test]
-fn sweep_probe() {
-    let mut classes: BTreeMap<String, Vec<String>> = BTreeMap::new();
+fn every_movie_fixture_rewrites_identically_or_is_a_listed_class() {
+    let mut identical = 0usize;
+    let mut listed = 0usize;
     for (name, path) in sweep_files() {
         let bytes = std::fs::read(&path).expect("read");
-        let outcome = std::panic::catch_unwind(|| {
-            let run = drive(&bytes);
-            if run.tracks.is_empty() {
-                return "no tracks".to_string();
+        let outcome = sweep_one(&bytes);
+        let known = NOT_IDENTICAL.iter().find(|(listed, _)| *listed == name);
+        match (sweep_class(&outcome), known) {
+            (None, None) => {
+                if outcome == Sweep::Identical {
+                    identical += 1;
+                }
             }
-            let written = rebuild(&bytes, &run);
-            if written == bytes {
-                "identical".to_string()
-            } else {
-                let at = written
-                    .iter()
-                    .zip(&bytes)
-                    .position(|(a, b)| a != b)
-                    .unwrap_or(written.len().min(bytes.len()));
-                format!(
-                    "different at {at} (written {}, source {})",
-                    written.len(),
-                    bytes.len()
-                )
+            (None, Some(_)) => {
+                panic!("{name}: now rewrites identically, so it leaves NOT_IDENTICAL")
             }
-        });
-        let class = outcome.unwrap_or_else(|_| "panicked".to_string());
-        classes
-            .entry(class.split(" at").next().unwrap_or("").to_string())
-            .or_default()
-            .push(format!("{name}: {class}"));
-    }
-    for (class, names) in &classes {
-        eprintln!("SWEEP {class}: {}", names.len());
-        if class != "identical" {
-            for name in names {
-                eprintln!("SWEEP   {name}");
+            (Some(class), None) => {
+                panic!("{name}: rewrite differs ({outcome:?}) and is not listed (class {class})")
+            }
+            (Some(class), Some((_, expected))) => {
+                assert_eq!(
+                    class, *expected,
+                    "{name}: the class of difference changed ({outcome:?})"
+                );
+                listed += 1;
             }
         }
     }
+    assert!(
+        identical > MIN_SWEEP_IDENTICAL,
+        "{identical} files rewrote identically"
+    );
+    assert!(listed > 0, "no listed file was seen");
+}
+
+const BASE_PROGRESSIVE: &str = "mp4/progressive/av-prog.mp4";
+
+fn plain_box(fourcc: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut out = u32::try_from(8 + body.len())
+        .expect("size")
+        .to_be_bytes()
+        .to_vec();
+    out.extend_from_slice(fourcc);
+    out.extend_from_slice(body);
+    out
+}
+
+fn uuid_box(body: &[u8]) -> Vec<u8> {
+    let mut payload = vec![0xA5u8; 16];
+    payload.extend_from_slice(body);
+    plain_box(b"uuid", &payload)
+}
+
+/// The source with `extra` inserted before its top-level box number `index`
+/// (`usize::MAX` appends).
+fn with_box_before(bytes: &[u8], index: usize, extra: &[u8]) -> Vec<u8> {
+    let spans = top_boxes(bytes);
+    let at = spans.get(index).map_or(bytes.len(), |span| span.start);
+    let mut out = bytes[..at].to_vec();
+    out.extend_from_slice(extra);
+    out.extend_from_slice(&bytes[at..]);
+    out
+}
+
+fn rewrite_difference(label: &str, bytes: &[u8]) -> Option<String> {
+    let run = drive(bytes);
+    assert!(!run.tracks.is_empty(), "{label}: no tracks");
+    let written = rebuild(bytes, &run);
+    let at = written
+        .iter()
+        .zip(bytes)
+        .position(|(a, b)| a != b)
+        .unwrap_or_else(|| written.len().min(bytes.len()));
+    (written != bytes).then(|| {
+        format!(
+            "{label}: not byte-identical at {at} (written {} bytes, source {})",
+            written.len(),
+            bytes.len()
+        )
+    })
+}
+
+fn assert_rewrites_identically(label: &str, bytes: &[u8]) {
+    if let Some(difference) = rewrite_difference(label, bytes) {
+        panic!("{difference}");
+    }
+}
+
+/// `av-prog.mp4` is `ftyp`, `free`, `mdat`, `moov`. Of the five slots a box can be
+/// added at (before each of the four, or after the last), a rewrite reproduces
+/// the file for the slot between the `mdat` and the `moov` only; the others
+/// come back with the boxes elsewhere. Recorded on #4704 and pinned exactly.
+const PRESERVED_INSERTION_SLOTS: [usize; 1] = [3];
+
+#[test]
+fn unknown_free_skip_and_uuid_boxes_between_known_ones_rewrite_as_recorded() {
+    let base = load(BASE_PROGRESSIVE).expect("fixture");
+    let spans = top_boxes(&base);
+    assert_eq!(spans.len(), 4, "the base file is ftyp, free, mdat, moov");
+    let free = plain_box(b"free", &[0u8; 24]);
+    let skip = plain_box(b"skip", b"padding");
+    let unknown = plain_box(b"zzzz", b"not a box this crate knows");
+    let uuid = uuid_box(b"vendor payload");
+    let mut preserved: Vec<(&str, usize)> = Vec::new();
+    for (label, extra) in [
+        ("free", free.clone()),
+        ("skip", skip.clone()),
+        ("unknown", unknown.clone()),
+        ("uuid", uuid.clone()),
+        ("two free", [free.clone(), free.clone()].concat()),
+        ("mixed", [free, skip, unknown, uuid].concat()),
+    ] {
+        for index in 0..=spans.len() {
+            let at = if index == spans.len() {
+                usize::MAX
+            } else {
+                index
+            };
+            let source = with_box_before(&base, at, &extra);
+            if rewrite_difference(label, &source).is_none() {
+                preserved.push((label, index));
+            }
+        }
+    }
+    let expected: Vec<(&str, usize)> = ["free", "skip", "unknown", "uuid", "two free", "mixed"]
+        .into_iter()
+        .flat_map(|label| PRESERVED_INSERTION_SLOTS.map(|slot| (label, slot)))
+        .collect();
+    assert_eq!(preserved, expected);
+}
+
+#[test]
+fn bytes_after_the_last_box_are_dropped_by_a_rewrite() {
+    let original = load(BASE_PROGRESSIVE).expect("fixture");
+    let mut source = original.clone();
+    source.extend_from_slice(&[0, 0, 0]);
+    let run = drive(&source);
+    assert_eq!(
+        rebuild(&source, &run),
+        original,
+        "the three bytes are not a box and are not carried"
+    );
 }

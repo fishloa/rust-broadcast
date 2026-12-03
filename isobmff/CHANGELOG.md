@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Tests: `whole_file_round_trip::every_movie_fixture_rewrites_identically_or_is_a_listed_class` rewrites every movie file of the public fixtures, the private fixtures and the MPEG conformance suite (read in place) and pins the 142 that do not come back byte for byte with where they differ; hand-built `free`/`skip`/unknown/`uuid` boxes between the known ones and trailing bytes are pinned the same way (#4704).
 - A fragment whose `tfdt` states a decode time before the end of the track's previous fragment is reported (`Warning::DecodeTimeRegressed`) and keeps the time it states: a period restart and a splice do it legitimately (the DASH multi-period fixtures), so the reader does not move the fragment forward, as a comment claimed it did, and the samples go back with a report where they went back with none. The first fragment after a seek states its own time (#4704).
 - A progressive track whose `stsc` names a sample description that is not in the `stsd` (index 0, or past the entries) is reported in best-effort mode (`description-index-repaired`) and keeps its samples read as the one description when the track has one; with several it is dropped with the report. `Mode::Strict` refuses it, past the entries as well as at 0 (#4704).
 - A progressive track whose samples are never reached (the `imda` its sample entry addresses is not in the file) is reported as dropped samples when the walk ends, and is an error in strict mode, where it ended with no report (#4704).
