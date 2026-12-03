@@ -361,13 +361,14 @@ impl LlSegmenter {
         Ok(())
     }
 
-    /// Finalize the trailing segment at end-of-stream. A no-op if nothing is
+    /// Finalize the trailing segment at end-of-stream, also when every one of
+    /// its samples already left in chunks. A no-op if nothing is open or
     /// buffered. Any remaining chunks are appended to the ready queue.
     ///
     /// # Errors
     /// Propagates a chunk-build failure.
     pub fn flush(&mut self) -> Result<()> {
-        if self.tracks.iter().any(|t| !t.pending.is_empty()) {
+        if self.segment_open || self.tracks.iter().any(|t| !t.pending.is_empty()) {
             self.finish_segment()?;
         }
         Ok(())

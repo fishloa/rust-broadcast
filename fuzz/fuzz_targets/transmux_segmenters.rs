@@ -3,7 +3,7 @@
 #[path = "../support/segmenter_script.rs"]
 mod segmenter_script;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use broadcast_core::stage::{Instant, Stage};
@@ -18,6 +18,7 @@ use transmux::smooth::{SmoothOrigin, SmoothSegmenter};
 use transmux::ts_hls::StreamingTsHlsSegmenter;
 
 const TS_PACKET: usize = 188;
+const PES_START: [u8; 3] = [0, 0, 1];
 const FAMILY_SHIFT: u8 = 5;
 const TARGETS_MS: [u64; 4] = [500, 1_000, 2_000, 6_000];
 const CHUNK_SAMPLES: [usize; 3] = [1, 2, 5];
@@ -32,7 +33,10 @@ enum Family {
     Smooth,
 }
 
-fn drive(stage: &mut impl for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput, Error = transmux::Error>, script: &Script, family: Family) {
+fn drive<S>(stage: &mut S, script: &Script, family: Family, after: impl FnOnce(&S, &Script, &BTreeSet<u32>))
+where
+    S: for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput, Error = transmux::Error>,
+{
     let anchor = script.video_index.unwrap_or(0);
     let mut tainted = false;
     let mut fed: BTreeSet<u32> = BTreeSet::new();
@@ -83,16 +87,28 @@ fn drive(stage: &mut impl for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput, Erro
     }
     tainted |= stage.finish().is_err();
     drain(&mut || stage.poll(), &mut out);
+    if !tainted {
+        after(stage, script, &fed);
+    }
 
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
     let mut next_sequence: Option<u64> = None;
     let mut counted_samples: u64 = 0;
     let mut model_dts: Vec<Option<i64>> = vec![None; script.specs.len()];
+    let mut pes_per_pid: BTreeMap<u16, usize> = BTreeMap::new();
+    let mut smooth_end: BTreeMap<broadcast_core::ids::TrackId, u64> = BTreeMap::new();
     for item in &out {
         let bytes = match item {
             MuxOutput::Segment(segment) => {
                 check_segment(segment, script, family, &mut next_sequence);
+                if family == Family::Smooth && !tainted {
+                    let track = segment.summary.track;
+                    if let Some(end) = smooth_end.get(&track).filter(|_| !segment.summary.discontinuous) {
+                        assert_eq!(*end, segment.summary.start, "a Smooth fragment does not start where its track's last one ended");
+                    }
+                    smooth_end.insert(track, segment.summary.start.saturating_add(segment.summary.duration));
+                }
                 if family == Family::Cmaf && !tainted {
                     let ids = script.ids_in_mdat(&segment.bytes);
                     let spans = track_spans(script, &ids, &model_dts);
@@ -118,6 +134,7 @@ fn drive(stage: &mut impl for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput, Erro
         assert!(!bytes.is_empty(), "an empty output unit");
         if family == Family::TsHls {
             assert_eq!(bytes.len() % TS_PACKET, 0, "a TS segment that is not whole packets");
+            count_pes_starts(bytes, &mut pes_per_pid);
             continue;
         }
         let ids = script.ids_in_mdat(bytes);
@@ -132,8 +149,29 @@ fn drive(stage: &mut impl for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput, Erro
     if !tainted && family != Family::TsHls {
         assert_eq!(seen, fed, "samples fed and not refused did not each appear exactly once");
     }
+    if family == Family::TsHls && !tainted {
+        let mut fed_per_track: BTreeMap<usize, usize> = BTreeMap::new();
+        for id in &fed {
+            *fed_per_track.entry(script.sent[id].track).or_default() += 1;
+        }
+        let mut want: Vec<usize> = fed_per_track.into_values().collect();
+        let mut got: Vec<usize> = pes_per_pid.into_values().collect();
+        want.sort_unstable();
+        got.sort_unstable();
+        assert_eq!(got, want, "the TS segments carry other PES counts per stream than the samples fed per track");
+    }
     if family == Family::Cmaf || family == Family::Smooth {
         assert_eq!(counted_samples as usize, seen.len(), "TrackPart sample counts disagree with the bytes");
+    }
+}
+
+fn count_pes_starts(bytes: &[u8], per_pid: &mut BTreeMap<u16, usize>) {
+    for raw in bytes.chunks_exact(TS_PACKET) {
+        let Ok(packet) = mpeg_ts::ts::TsPacket::parse(raw) else { continue };
+        let starts_pes = packet.header.pusi && packet.payload.is_some_and(|p| p.starts_with(&PES_START));
+        if starts_pes {
+            *per_pid.entry(packet.header.pid.value()).or_default() += 1;
+        }
     }
 }
 
@@ -184,20 +222,30 @@ fuzz_target!(|data: &[u8]| {
     match (script.flags >> FAMILY_SHIFT) & 3 {
         0 => {
             let Ok(mut stage) = Segmenter::new(specs, movie, target, script.limits) else { return };
-            drive(&mut stage, &script, Family::Cmaf);
+            drive(&mut stage, &script, Family::Cmaf, |_, _, _| {});
         }
         1 => {
             let Ok(mut stage) = StreamingTsHlsSegmenter::new(specs, u32::from(script.flags & 3) + 1, TS_WINDOW, script.limits, TS_MAX_PCR_FILL) else { return };
-            drive(&mut stage, &script, Family::TsHls);
+            drive(&mut stage, &script, Family::TsHls, |_, _, _| {});
         }
         2 => {
             let chunk = CHUNK_SAMPLES[usize::from((script.flags >> 2) & 7) % CHUNK_SAMPLES.len()];
             let Ok(mut stage) = LlSegmenter::new(specs, movie, target, chunk, LogCapacity::Unbounded, script.limits) else { return };
-            drive(&mut stage, &script, Family::LlDash);
+            drive(&mut stage, &script, Family::LlDash, |stage, script, fed| {
+                for (index, spec) in script.specs.iter().enumerate() {
+                    let samples: Vec<&Sent> = fed
+                        .iter()
+                        .map(|id| &script.sent[id])
+                        .filter(|s| s.track == index)
+                        .collect();
+                    let logged = stage.segment_log().track(spec.track_id).map_or(0, |t| t.duration);
+                    assert_eq!(logged, segmenter_script::model_ticks(&samples, None), "the segment log states a span other than the track's clock");
+                }
+            });
         }
         _ => {
             let Ok(mut stage) = SmoothSegmenter::new(specs, SmoothOrigin::default(), target, script.limits) else { return };
-            drive(&mut stage, &script, Family::Smooth);
+            drive(&mut stage, &script, Family::Smooth, |_, _, _| {});
         }
     }
 });

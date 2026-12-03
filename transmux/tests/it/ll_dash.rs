@@ -1222,3 +1222,25 @@ fn chunk_spans_of_dts_only_input_do_not_count_from_the_track_base() {
         "the next chunk again takes its own span from the second track"
     );
 }
+
+#[test]
+fn a_segment_whose_samples_all_left_in_chunks_is_still_logged_by_the_flush() {
+    let mut seg = LlSegmenter::new(
+        vec![crate::hub_fixtures::video_track()],
+        ninety_k(1000),
+        Duration::from_secs(10),
+        1,
+        transmux::segment_log::LogCapacity::Unbounded,
+        test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
+    )
+    .expect("LlSegmenter constructor");
+    let video = TrackId::new(1);
+    seg.push(video, av_sample(0, 3600)).unwrap();
+    seg.push(video, av_sample(1, 3600)).unwrap();
+    assert_eq!(view_chunks(drain(&mut seg)).len(), 2, "each sample is its own chunk");
+    seg.flush().unwrap();
+    let track = seg.segment_log().track(video).expect("the closed segment is logged");
+    assert_eq!(track.segments, 1);
+    assert_eq!(track.duration, 7200);
+    assert_eq!(track.samples, 2);
+}
