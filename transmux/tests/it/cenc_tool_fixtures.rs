@@ -1143,3 +1143,47 @@ fn a_slice_whose_header_cannot_be_located_is_reported_and_still_encrypted() {
         assert_eq!(samples(&plain), samples(&clear), "{scheme}");
     }
 }
+
+const SLICE_HEADER_NOTE: &str = "de-facto/isobmff/cenc.md";
+const SLICE_HEADER_NOTE_TAG: &str = "AVC slice header lengths";
+
+fn slice_header_histogram(media: &Collected) -> String {
+    let mut counts = std::collections::BTreeMap::new();
+    for len in avc_slice_header_lengths(media)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        *counts.entry(len).or_insert(0usize) += 1;
+    }
+    counts
+        .iter()
+        .map(|(len, count)| format!("{len}x{count}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The slice-header length of every VCL NAL unit of each committed AVC clip
+/// equals the value recorded in the private evidence note, which both tools'
+/// `cbcs` maps were measured against (no tool is run here).
+#[test]
+fn avc_slice_header_lengths_equal_the_values_recorded_in_the_evidence_note() {
+    let Some(note) = test_fixtures::spec_string(SLICE_HEADER_NOTE, WHO) else {
+        return;
+    };
+    let mut clips = vec![("cenc-interop-src".to_owned(), demux("src-avc.mp4"))];
+    for clip in SLICE_HEADER_CLIPS {
+        clips.push((clip.to_owned(), demux_slice_clip(clip)));
+    }
+    for (name, media) in clips {
+        let want = note
+            .lines()
+            .find_map(|l| {
+                l.strip_prefix(SLICE_HEADER_NOTE_TAG)
+                    .and_then(|rest| rest.trim_start().strip_prefix(name.as_str()))
+                    .and_then(|rest| rest.strip_prefix(':'))
+            })
+            .unwrap_or_else(|| panic!("{name}: no `{SLICE_HEADER_NOTE_TAG}` line in the note"));
+        assert_eq!(slice_header_histogram(&media), want.trim(), "{name}");
+    }
+}
