@@ -101,6 +101,20 @@ fn config_validation_names_each_rule() {
         Err(ConfigError::ZeroTargetDuration)
     ));
 
+    let zero_playlist = ArchiveConfig::new(
+        ArchiveContainer::Ts,
+        Duration::from_secs(2),
+        retention(),
+        3,
+        std::num::NonZeroUsize::MAX,
+        0,
+    )
+    .with_period_duration(Some(Duration::from_secs(10)));
+    assert!(matches!(
+        zero_playlist.validate(),
+        Err(ConfigError::ZeroMaxPlaylistBytes)
+    ));
+
     let mut ok = ArchiveConfig::new(
         ArchiveContainer::Fmp4,
         Duration::from_secs(2),

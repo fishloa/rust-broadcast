@@ -6,6 +6,7 @@ All notable changes to this crate will be documented in this file.
 
 ### Breaking
 
+- `MediaTransport::new` refuses a `MediaTransportBounds` with a zero `timer_floor` (the floor that stops `on_deadline` spinning a core) or a zero `max_remote_candidates` (every datagram from every peer was dropped without an event) as the new `MediaError::InvalidBounds { field, rule }`; `MediaTransportBounds::validate` is added (#4702, R6-7).
 - `MediaTransport::poll_timeout` is `next_deadline`, `handle_timeout` is `on_deadline`, and `restart_ice` / `handle_datagram` take the clock last.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - The transport hands back the exact deadline it scheduled (a sub-microsecond part was dropped, so the deadline loop could spin on one instant).

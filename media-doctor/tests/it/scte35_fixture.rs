@@ -28,7 +28,7 @@ use media_doctor::{Diagnostic, Report, Scte35Check};
 
 fn scte35_check() -> Scte35Check {
     Scte35Check::new(scte35_splice::TrackerLimits {
-        max_open_events: 1024,
+        max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
     })
 }
 

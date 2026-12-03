@@ -8,6 +8,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Breaking
 
+- `ArchiveConfig::validate` refuses a zero `max_playlist_bytes` as the new `ConfigError::ZeroMaxPlaylistBytes`; with it every segment rolled a new period file (#4702, R6-7).
 - `read::ReadError::FloorBeyondSequenceSpace { period, counted, cause }` is returned when the floor rebuilt for a damaged period does not fit the 32-bit sequence space, naming the playlist error that caused the repair (#4681).
 - `read::ArchivedSegment::span`/`init`, `read::checked_range`, `fs::FsArchive::read_init`, `recover::RecoveredBox` and `ReadError::RangeBeyondFile` use `broadcast_core::range::ByteRange` (was `broadcast_net::range::ByteSpan`). `checked_range` refuses an empty range with the new `ReadError::EmptyRange` (an archive never records one), and the `RangeBeyondFile` message names the range as `bytes 10..15` (was `10-14`). (#4672)
 - `FsArchive::seq_floor` returns `fs::SeqFloor { floor, repair }` (was `Option<SegmentSeq>`) and `fs::family_seq_floors` maps each archive to a `SeqFloor`. A rejected newest period no longer fails the floor when one can be shown: it is rebuilt from the longest playlist prefix that parses and the media file (fMP4: the fragment count from box headers; TS: one segment per unindexed byte, an upper bound), never lower than the true last sequence, and reported as `fs::FloorRepair` / `LifecycleEvent::FloorRepaired`. The damaged playlist is left untouched. An unreadable playlist or media file, or a header that cannot be read, still fails (#4626).

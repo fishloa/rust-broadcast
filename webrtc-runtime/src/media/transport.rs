@@ -363,6 +363,31 @@ pub struct MediaTransportBounds {
     pub timer_floor: Duration,
 }
 
+impl MediaTransportBounds {
+    /// Refuse a bound that cannot work: a `timer_floor` of zero removes the floor that stops
+    /// [`MediaTransport::on_deadline`] spinning a core, and `max_remote_candidates == 0` drops
+    /// every datagram from every peer so ICE can never complete.
+    ///
+    /// # Errors
+    ///
+    /// [`MediaError::InvalidBounds`] naming the field.
+    pub fn validate(&self) -> Result<(), MediaError> {
+        if self.timer_floor.is_zero() {
+            return Err(MediaError::InvalidBounds {
+                field: "timer_floor",
+                rule: "must not be zero",
+            });
+        }
+        if self.max_remote_candidates == 0 {
+            return Err(MediaError::InvalidBounds {
+                field: "max_remote_candidates",
+                rule: "must be at least 1",
+            });
+        }
+        Ok(())
+    }
+}
+
 /// Manual `Debug`: the ICE passwords authenticate STUN connectivity checks and
 /// never render (issue #1142).
 impl core::fmt::Debug for MediaTransportConfig {
@@ -902,6 +927,7 @@ impl MediaTransport {
         now: stage::Instant,
         bounds: MediaTransportBounds,
     ) -> Result<Self, Error> {
+        bounds.validate().map_err(Error::Media)?;
         let epoch = bounds.epoch;
         let now = instant_at(epoch, now);
         let is_client = config.local_setup == SetupRole::Active;
@@ -2119,6 +2145,41 @@ mod tests {
         )
         .expect("Passive role must build");
         assert_eq!(mt.timer_floor(), Duration::from_millis(7));
+    }
+
+    #[test]
+    fn a_bound_that_cannot_work_is_refused_when_the_transport_is_built() {
+        let refused = |bounds: MediaTransportBounds| {
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), bounds).err()
+        };
+        assert!(matches!(
+            refused(MediaTransportBounds {
+                timer_floor: Duration::ZERO,
+                ..test_bounds()
+            }),
+            Some(Error::Media(MediaError::InvalidBounds {
+                field: "timer_floor",
+                ..
+            }))
+        ));
+        assert!(matches!(
+            refused(MediaTransportBounds {
+                max_remote_candidates: 0,
+                ..test_bounds()
+            }),
+            Some(Error::Media(MediaError::InvalidBounds {
+                field: "max_remote_candidates",
+                ..
+            }))
+        ));
+        assert!(
+            refused(MediaTransportBounds {
+                timer_floor: Duration::from_nanos(1),
+                max_remote_candidates: 1,
+                ..test_bounds()
+            })
+            .is_none()
+        );
     }
 
     #[test]
