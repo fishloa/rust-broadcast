@@ -133,6 +133,7 @@ pub fn is_anchor_capable(config: &CodecConfig) -> bool {
 /// another type that leads or trails the preferred one is therefore not part
 /// of the stated duration; the player places it by its own timestamps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum MediaPreference {
     /// A video track.
     Video,
@@ -143,6 +144,16 @@ pub enum MediaPreference {
 }
 
 impl MediaPreference {
+    /// The label of the media type.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Video => "video",
+            Self::Audio => "audio",
+            Self::Other => "other",
+        }
+    }
+
     /// The preference of a track carrying `config`.
     #[must_use]
     pub fn of(config: &CodecConfig) -> Self {
@@ -155,6 +166,8 @@ impl MediaPreference {
         }
     }
 }
+
+broadcast_core::impl_spec_display!(MediaPreference);
 
 /// Which of a segment's tracks states its duration: the anchor when it holds
 /// any presentation time in the segment, else the track of the most preferred

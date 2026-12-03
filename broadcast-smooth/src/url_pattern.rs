@@ -19,6 +19,7 @@ const CUSTOM_ATTRIBUTES_TOKEN: &str = "{CustomAttributes}";
 const PREDICATE_SEPARATOR: char = ',';
 const CUSTOM_ATTRIBUTE_KEY_VALUE_SEPARATOR: char = '=';
 const PERCENT: u8 = b'%';
+const ESCAPE_HEX_DIGITS: usize = 2;
 
 /// Why a string is not a conforming fragment-URL pattern or track name: the
 /// offending text and the grammar production it failed (§2.2.2.4).
@@ -230,8 +231,10 @@ fn push_uri_safe(out: &mut String, text: &str) {
     let bytes = text.as_bytes();
     for (i, &byte) in bytes.iter().enumerate() {
         let keeps_escape = byte == PERCENT
-            && bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
-            && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit);
+            && bytes
+                .get(i + 1..)
+                .and_then(|rest| rest.first_chunk::<ESCAPE_HEX_DIGITS>())
+                .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit));
         if keeps_escape || is_unreserved(byte) {
             out.push(char::from(byte));
         } else {

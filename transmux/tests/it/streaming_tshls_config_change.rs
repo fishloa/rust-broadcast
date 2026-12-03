@@ -78,7 +78,7 @@ fn audio_config_change_arms_discontinuity() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
 
@@ -173,7 +173,7 @@ fn audio_config_unchanged_is_noop() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
 
@@ -214,7 +214,7 @@ fn audio_config_unchanged_is_noop() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     for i in 0..n {
@@ -260,7 +260,7 @@ fn video_frame_rate_change_arms_discontinuity() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
 
@@ -327,7 +327,7 @@ fn audio_non_trigger_change_is_noop() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     let total = audio_samples.len();
@@ -389,7 +389,7 @@ fn aac_asc_change_at_the_same_rate_and_channels_arms_discontinuity() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
 
@@ -425,7 +425,7 @@ fn aac_asc_change_at_the_same_rate_and_channels_arms_discontinuity() {
         1,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     for sample in &audio_samples[..cut_at] {
@@ -465,7 +465,7 @@ fn anchor_timescale_change_recomputes_the_target_ticks() {
         2,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     assert_eq!(
@@ -499,7 +499,7 @@ fn a_display_only_change_keeps_the_cut_cadence() {
         2,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
     assert_eq!(seg.update_track(changed), Ok(UpdateTrackOutcome::Changed));

@@ -92,6 +92,8 @@ const TS_MUX_HELD_LIMIT_BYTES: u64 = 64 << 20;
 /// The largest PCR gap the `transmux` binary's TS output fills with PCR-only
 /// packets (10 s, about 47 kB); a larger gap is marked discontinuous.
 const TS_MUX_MAX_PCR_FILL: Duration = Duration::from_secs(10);
+/// The CLI's hold for lagging audio when cutting a TS-HLS segment.
+const TS_HLS_CATCH_UP_HOLD: Duration = Duration::from_secs(1);
 /// Bytes in one mebibyte.
 const MIB: u64 = 1 << 20;
 
@@ -1201,7 +1203,10 @@ impl CliStream {
                     opts.segment_duration,
                     usize::MAX,
                     CLI_PENDING_LIMITS,
-                    TS_MUX_MAX_PCR_FILL,
+                    crate::TsHlsTimings {
+                        max_pcr_fill: TS_MUX_MAX_PCR_FILL,
+                        catch_up_hold: TS_HLS_CATCH_UP_HOLD,
+                    },
                 )?;
                 for (spec, base) in specs.iter().zip(&offsets) {
                     segmenter.set_start_decode_time(spec.track_id, *base)?;

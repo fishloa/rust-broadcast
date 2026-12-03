@@ -55,7 +55,7 @@ fn segments(streamed: &Streamed) -> Vec<Vec<u8>> {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter")
     .with_cut_policy(SegmentCutPolicy::AnyRap);
@@ -161,6 +161,12 @@ fn audio_sample(duration: u32) -> Sample {
 }
 
 fn catch_up_segmenter() -> (StreamingTsHlsSegmenter, TrackId, TrackId) {
+    catch_up_segmenter_holding(test_harness::limits::ts_hls_timings().catch_up_hold)
+}
+
+fn catch_up_segmenter_holding(
+    catch_up_hold: core::time::Duration,
+) -> (StreamingTsHlsSegmenter, TrackId, TrackId) {
     let video = crate::hub_fixtures::video_track();
     let audio = crate::hub_fixtures::audio_track();
     let (vid, aud) = (video.track_id, audio.track_id);
@@ -169,7 +175,10 @@ fn catch_up_segmenter() -> (StreamingTsHlsSegmenter, TrackId, TrackId) {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        transmux::TsHlsTimings {
+            catch_up_hold,
+            ..test_harness::limits::ts_hls_timings()
+        },
     )
     .expect("construct");
     (seg, vid, aud)
@@ -213,7 +222,7 @@ fn a_lagging_audio_track_defers_the_cut_to_the_boundary() {
 }
 
 #[test]
-fn a_cut_is_waited_out_after_catch_up_max_secs_of_anchor_media() {
+fn a_cut_is_waited_out_after_the_callers_hold_of_anchor_media() {
     let (mut seg, vid, aud) = catch_up_segmenter();
     for _ in 0..42 {
         ts_hls_stage::feed(&mut seg, aud, audio_sample(1024));
@@ -230,6 +239,22 @@ fn a_cut_is_waited_out_after_catch_up_max_secs_of_anchor_media() {
     assert!(
         !ts_hls_stage::drain(&mut seg).is_empty(),
         "1 s of further anchor media must wait out the lagging audio"
+    );
+}
+
+#[test]
+fn the_hold_is_the_callers_not_a_library_constant() {
+    let (mut seg, vid, aud) = catch_up_segmenter_holding(core::time::Duration::from_millis(200));
+    for _ in 0..42 {
+        ts_hls_stage::feed(&mut seg, aud, audio_sample(1024));
+    }
+    push_video_frames(&mut seg, vid, 11, 0);
+    for _ in 0..3 {
+        ts_hls_stage::feed(&mut seg, vid, video_sample(9_000, false));
+    }
+    assert!(
+        !ts_hls_stage::drain(&mut seg).is_empty(),
+        "0.3 s of further anchor media outlasts a 0.2 s hold"
     );
 }
 
@@ -254,7 +279,7 @@ fn a_track_that_has_delivered_no_media_never_defers_the_cut() {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
 
@@ -299,7 +324,7 @@ fn a_non_anchor_section_track_with_samples_never_defers_the_cut() {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("construct");
 
@@ -311,7 +336,7 @@ fn a_non_anchor_section_track_with_samples_never_defers_the_cut() {
         Sample::new(vec![0xFC, 0x30, 0x11], None, None, None, true).expect("valid timing"),
     );
     // 0.1 s audio frames: the cut-triggering frame adds less than the
-    // CATCH_UP_MAX_SECS bound, so a false lag cannot be waited out on the
+    // caller's catch-up hold bound, so a false lag cannot be waited out on the
     // same push.
     for _ in 0..11 {
         ts_hls_stage::feed(&mut seg, aid, audio_sample(4_800));

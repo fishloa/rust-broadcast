@@ -11,7 +11,9 @@
 //!    `*Timings`, `*Tuning` or `*Budget` type, and a `Default` impl of a
 //!    `*Config`/`*Policy`/`*Options` type whose body carries a numeric literal
 //!    other than `0`/`1`, a `Duration::from_*` or a `NonZero*::new(<literal>)`;
-//! 2. a `const`/`static` named `DEFAULT_*`, `MAX_*`, `*_MAX`, `*_LIMIT`,
+//! 2. a `const`/`static` named `DEFAULT_*`, `MAX_*`, `*_MAX`, `*_MAX_<time unit>`
+//!    (a maximum duration with the maximum in the middle of the name, as
+//!    `CATCH_UP_MAX_SECS`), `*_LIMIT`,
 //!    `*_CAP`, `*_CAPACITY`, `*_TIMEOUT*`, `*_INTERVAL*`, `*_RETRIES`,
 //!    `*_ATTEMPTS` or `*_BUDGET` whose doc comment cites no specification;
 //! 3. `usize::MAX`/`u64::MAX`/`u32::MAX`/`NonZero*::MAX` used as a value other
@@ -62,6 +64,14 @@ const LIMIT_NAME_SUFFIXES: &[&str] = &[
     "_MAX",
 ];
 const LIMIT_NAME_INFIXES: &[&str] = &["_TIMEOUT", "_INTERVAL"];
+const LIMIT_NAME_TIMED_MAX_SUFFIXES: &[&str] = &[
+    "_MAX_SECS",
+    "_MAX_MS",
+    "_MAX_MILLIS",
+    "_MAX_MICROS",
+    "_MAX_US",
+    "_MAX_NANOS",
+];
 const NARROW_FIELD_TYPES: &[&str] = &["u8", "u16", "i8", "i16"];
 const FIELD_NAME_SUFFIXES: &[&str] = &["_BITS", "_BIT", "_SHIFT", "_MASK", "_OFFSET", "_DIVISOR"];
 const ERROR_REPORT_FIELDS: &[&str] = &["need:", "have:", "got:", "found:"];
@@ -268,6 +278,7 @@ fn limit_named(name: &str) -> bool {
     name.starts_with("DEFAULT_")
         || name.starts_with("MAX_")
         || ends_with_any(name, LIMIT_NAME_SUFFIXES)
+        || ends_with_any(name, LIMIT_NAME_TIMED_MAX_SUFFIXES)
         || LIMIT_NAME_INFIXES.iter().any(|i| name.contains(i))
 }
 
@@ -684,6 +695,10 @@ fn detector_limit_named_const_needs_a_citation() {
         [KIND_CONST]
     );
     assert_eq!(kinds("const POLL_INTERVAL: u32 = 5;\n"), [KIND_CONST]);
+    assert_eq!(kinds("const CATCH_UP_MAX_SECS: u64 = 3;\n"), [KIND_CONST]);
+    assert_eq!(kinds("const DRIFT_MAX_US: i64 = 5_000;\n"), [KIND_CONST]);
+    assert!(kinds("const ORBITAL_POSITION_MAX_DEG: f64 = 6_553.5;\n").is_empty());
+    assert!(kinds("/// RFC 3550 §6.2: five seconds.\nconst RTCP_MAX_SECS: u64 = 5;\n").is_empty());
     assert!(
         kinds("/// RFC 6265 §6.1: at least 50 cookies.\npub const MAX_COOKIES: usize = 50;\n")
             .is_empty()

@@ -81,6 +81,9 @@ const fn non_zero(n: usize) -> std::num::NonZeroUsize {
 /// The largest PCR gap a TS-HLS segment fills with PCR-only packets: 10 s; a
 /// larger gap is marked discontinuous and reported.
 const TS_MAX_PCR_FILL: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a TS-HLS cut waits for lagging audio, in further video: the
+/// origin's own default.
+const TS_CATCH_UP_HOLD: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The un-cut bounds of every segmenter this server builds.
 pub(crate) const PENDING_LIMITS: transmux::segmenter::PendingLimits =
@@ -109,6 +112,7 @@ pub(crate) const SEGMENTER_LIMITS: media_plane::segmenter::program::SegmenterLim
         publish: PUBLISH_QUEUE_LIMITS,
         pending: PENDING_LIMITS,
         ts_max_pcr_fill: TS_MAX_PCR_FILL,
+        ts_catch_up_hold: TS_CATCH_UP_HOLD,
         trunk: super::BASE_TRUNK_LIMITS,
         leader_duration_history: LEADER_DURATION_HISTORY,
     };

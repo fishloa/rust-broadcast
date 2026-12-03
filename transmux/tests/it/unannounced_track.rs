@@ -62,7 +62,7 @@ fn the_segmenters_name_the_unannounced_track() {
         2,
         usize::MAX,
         limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("ts hls");
     feed_stranger(&mut ts_hls, "StreamingTsHlsSegmenter");
