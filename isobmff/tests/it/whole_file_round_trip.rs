@@ -24,7 +24,7 @@ use isobmff::writer::{
 use isobmff::{Reader, ReaderConfig, SampleOrder, Step, TrackInfo};
 
 /// At least this many files must round-trip byte-identically.
-const MIN_BYTE_IDENTICAL: usize = 33;
+const MIN_BYTE_IDENTICAL: usize = 34;
 
 /// The fixture files that must come back byte for byte: every progressive
 /// fixture this workspace's muxer wrote, every one ffmpeg wrote, the tag files,
@@ -69,6 +69,7 @@ const BYTE_IDENTICAL: &[&str] = &[
     "mp4/cmaf/av-frag.mp4",
     "mp4/cmaf-tools/bento4-frag-file/avc-aac.mp4",
     "mp4/cmaf-tools/bento4-frag-file/hevc-ac3.mp4",
+    "mp4/cenc-interop/b4-cbc1-aac.mp4",
 ];
 
 /// One file that cannot be byte-identical, the exact reason, and a check that
@@ -1440,3 +1441,160 @@ fn a_sample_to_chunk_run_longer_than_the_track_is_trimmed_by_the_rewrite() {
     let read_back = drive(&written);
     assert_eq!(read_back.samples.len(), run.samples.len(), "sample count");
 }
+
+#[test]
+fn a_rewritten_omit_base_multi_run_fragment_reads_back() {
+    let source = load("mp4/cenc-layouts/clear-multitrun-omit-implicit.mp4").unwrap();
+    let run = drive(&source);
+    let written = rebuild(&source, &run);
+    let length = written.len() as u64;
+    let mut reader = Reader::new(
+        ReaderConfig::new(isobmff::Limits {
+            max_carried_box_bytes: length,
+            ..test_harness::isobmff_limits()
+        })
+        .with_total_len(Some(length))
+        .with_order(SampleOrder::File)
+        .with_mode(isobmff::Mode::Strict),
+    );
+    loop {
+        match reader.step() {
+            Err(e) => panic!("the rewrite does not read back: {e:?}"),
+            Ok(Step::Need(range)) => {
+                let start = range.offset() as usize;
+                let end = (range.end().unwrap() as usize).min(written.len());
+                reader.supply(range.offset(), &written[start..end]).unwrap();
+            }
+            Ok(Step::Done) => break,
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_layout_with_a_traf_for_an_undeclared_track_still_rewrites() {
+    let source: &[u8] = include_bytes!(
+        "../../../fuzz/corpus/isobmff_whole_file/regress-4715-undeclared-traf-in-layout"
+    );
+    let run = drive(source);
+    let written = rebuild(source, &run);
+    assert!(!written.is_empty());
+}
+
+#[test]
+fn a_layout_with_an_empty_traf_for_a_declared_track_still_rewrites() {
+    let source: &[u8] = include_bytes!(
+        "../../../fuzz/corpus/isobmff_whole_file/regress-4715-empty-traf-in-recorded-layout"
+    );
+    let run = drive(source);
+    let written = rebuild(source, &run);
+    assert!(!written.is_empty());
+}
+
+#[test]
+fn a_traf_left_first_by_a_dropped_one_still_reaches_its_media() {
+    let source: &[u8] = include_bytes!(
+        "../../../fuzz/corpus/isobmff_whole_file/regress-4715-first-traf-left-without-data-offset"
+    );
+    let run = drive(source);
+    let written = rebuild(source, &run);
+    let length = written.len() as u64;
+    let mut reader = Reader::new(
+        ReaderConfig::new(isobmff::Limits {
+            max_carried_box_bytes: length,
+            ..test_harness::isobmff_limits()
+        })
+        .with_total_len(Some(length))
+        .with_order(SampleOrder::File)
+        .with_mode(isobmff::Mode::Strict),
+    );
+    loop {
+        match reader.step().expect("the rewrite reads back strictly") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("end"))
+                    .expect("end")
+                    .min(written.len());
+                reader
+                    .supply(range.offset(), &written[start..end])
+                    .expect("supply");
+            }
+            Step::Done => break,
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_to_end_box_after_moov_is_sized_when_the_writer_places_moov_after_it() {
+    let source: &[u8] = &TO_END_BOX_AFTER_MOOV;
+    let run = drive(source);
+    let written = rebuild(source, &run);
+    assert!(
+        top_boxes(&written).iter().any(|top| &top.fourcc == b"moov"),
+        "the rewrite must still carry its moov"
+    );
+}
+
+/// The exact bytes `isobmff_whole_file` crashed on (a leading `mdat`, `moov`, then a `size == 0` box).
+const TO_END_BOX_AFTER_MOOV: [u8; 1563] = [
+    0, 0, 0, 28, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 2, 0, 105, 115, 111, 109, 105, 115,
+    111, 50, 109, 112, 52, 49, 0, 0, 0, 8, 102, 114, 101, 101, 0, 0, 0, 17, 109, 100, 97, 116, 0,
+    5, 104, 101, 108, 108, 111, 0, 0, 0, 0, 2, 198, 109, 111, 111, 118, 0, 0, 0, 108, 109, 118,
+    104, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 232, 0, 0, 0, 250, 0, 1, 0, 0, 1, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 116, 97, 65, 0, 1, 0, 1, 5, 65, 114, 105, 97, 108, 0,
+    0, 0, 20, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 32, 0, 0, 1, 32, 0, 0, 0, 32, 115, 116, 116, 115, 0,
+    0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 1, 240, 116, 114, 97, 107, 0, 0, 0,
+    92, 116, 107, 104, 100, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+    250, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 36, 101, 100, 116, 115, 0, 0, 0, 28, 108, 101, 115, 116, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+    250, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 104, 109, 100, 105, 97, 0, 0, 0, 32, 109, 100, 104, 100,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 66, 64, 0, 3, 208, 144, 85, 196, 0, 0, 0, 0, 0, 48,
+    104, 100, 108, 114, 0, 0, 0, 0, 0, 0, 0, 0, 115, 98, 116, 108, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 83, 117, 98, 116, 105, 116, 108, 101, 72, 97, 110, 100, 108, 101, 114, 0, 0, 0, 1, 16, 109,
+    105, 110, 102, 0, 0, 0, 12, 110, 101, 104, 100, 0, 0, 0, 0, 0, 0, 0, 36, 100, 105, 110, 102, 0,
+    0, 0, 28, 100, 114, 101, 102, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 12, 117, 114, 108, 32, 0, 0, 0,
+    1, 0, 0, 0, 216, 115, 116, 98, 108, 0, 0, 0, 100, 115, 116, 115, 100, 0, 0, 0, 0, 9, 0, 0, 0,
+    0, 0, 0, 8, 116, 120, 51, 103, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 255, 0, 0, 0, 255, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 16, 255, 255, 255, 255, 0, 0, 0, 18, 102, 116, 97, 65,
+    0, 1, 0, 1, 5, 65, 114, 105, 97, 108, 0, 0, 0, 1, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 1, 32, 0, 0,
+    1, 32, 0, 0, 0, 32, 115, 116, 116, 115, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 3, 208, 144, 0,
+    0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 28, 115, 116, 115, 99, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0,
+    0, 2, 0, 0, 0, 1, 0, 0, 0, 28, 115, 116, 115, 122, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0,
+    7, 0, 0, 0, 2, 0, 0, 0, 20, 115, 116, 99, 111, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 44, 0, 0, 0,
+    98, 117, 100, 28, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 2, 0, 105, 115, 111, 109, 105,
+    115, 111, 50, 109, 112, 52, 49, 0, 0, 0, 8, 102, 114, 101, 101, 0, 0, 0, 17, 109, 100, 97, 116,
+    0, 5, 104, 101, 108, 108, 111, 0, 0, 0, 0, 2, 198, 109, 111, 111, 118, 0, 0, 0, 108, 109, 118,
+    104, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 232, 0, 0, 0, 250, 0, 1, 0, 0, 1, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 116, 97, 65, 0, 1, 0, 1, 5, 65, 114, 105, 97, 108, 0,
+    0, 0, 20, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 32, 0, 0, 1, 32, 0, 0, 0, 32, 115, 116, 116, 115, 0,
+    0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 1, 240, 116, 114, 97, 107, 0, 0, 0,
+    92, 116, 107, 104, 100, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+    250, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 36, 101, 100, 116, 115, 0, 0, 0, 28, 108, 101, 115, 116, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+    250, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 104, 109, 100, 105, 97, 0, 0, 0, 32, 109, 100, 104, 100,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 66, 64, 0, 3, 208, 144, 85, 196, 0, 0, 0, 0, 0, 48,
+    104, 100, 108, 114, 0, 0, 0, 0, 0, 0, 0, 0, 115, 98, 116, 108, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 83, 117, 98, 116, 105, 116, 108, 101, 72, 97, 110, 100, 108, 101, 114, 0, 0, 0, 1, 16, 109,
+    105, 110, 102, 0, 0, 0, 12, 110, 101, 104, 100, 0, 0, 0, 0, 0, 0, 0, 36, 100, 105, 110, 102, 0,
+    0, 0, 28, 100, 114, 101, 102, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 12, 117, 114, 108, 32, 0, 0, 0,
+    1, 0, 0, 0, 216, 115, 116, 98, 108, 0, 0, 0, 100, 115, 116, 115, 100, 0, 0, 0, 0, 9, 0, 0, 0,
+    0, 0, 0, 8, 116, 120, 51, 103, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 255, 0, 0, 0, 255, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 16, 255, 255, 255, 255, 0, 0, 0, 18, 102, 116, 97, 65,
+    0, 1, 0, 1, 5, 65, 114, 105, 97, 108, 0, 0, 0, 1, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 1, 32, 0, 0,
+    1, 32, 0, 0, 0, 32, 115, 116, 116, 115, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 3, 208, 144, 0,
+    0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 28, 115, 116, 115, 99, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0,
+    0, 2, 0, 0, 0, 1, 0, 0, 0, 28, 115, 116, 115, 122, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0,
+    7, 0, 0, 0, 2, 0, 0, 0, 20, 115, 116, 99, 111, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 44, 0, 0, 0,
+    98, 117, 100, 116, 97, 0, 0, 0, 90, 109, 101, 116, 97, 0, 0, 0, 0, 0, 0, 0, 33, 104, 100, 108,
+    114, 0, 0, 0, 0, 0, 0, 0, 0, 116, 97, 0, 0, 0, 90, 109, 101, 116, 97, 0, 0, 0, 0, 0, 0, 0, 33,
+    104, 100, 108, 114, 0, 0, 0, 0, 0, 0, 0, 0, 109, 100, 105, 114, 97, 112, 112, 108, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 45, 32, 115, 116, 116, 115, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 2, 0, 0, 1, 240, 116, 114, 97, 107, 0, 0, 0, 92, 116, 107, 104, 100, 0, 0, 0, 105,
+    108, 115, 116, 0, 0, 0, 37, 169, 116, 111, 111, 0, 0, 0, 29, 100, 97, 116, 97, 0, 0, 0, 1, 0,
+    0, 0, 0, 76, 97, 118, 102, 54, 50, 46, 49, 50, 46, 49, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48, 50,
+];
