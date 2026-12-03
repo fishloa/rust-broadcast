@@ -24,6 +24,10 @@
 - The `splice_info_section` CRC seal and check go through `broadcast_common::crc32_mpeg2::{seal, verify}` (#4408).
 - `time::TICKS_PER_SECOND` and the nanosecond constant now come from `broadcast_common::clock33::PTS_HZ` and `units::NANOS_PER_SEC` (#4411).
 
+### Fixed
+
+- `AnySpliceDescriptor` types a descriptor by tag and `identifier`: tags 0x00-0x04 only for `CUEI` and tag 0xF0 only for `DVB_`; any other identifier is `Unknown` with the whole body, identifier included, so a private descriptor is never read as an avail, DTMF, segmentation, time or audio descriptor and round-trips untouched (R12-2, #4730).
+
 ## [8.0.0] - 2026-11-22
 ### Breaking
 

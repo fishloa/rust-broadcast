@@ -62,6 +62,25 @@ fn time_signal_reads_segmentation_descriptor() {
     assert_eq!(ev.duration, Some(MediaDuration::from_90khz_ticks(900_000)));
 }
 
+/// R12-2 (#4730): a descriptor with a standard tag but another identifier is
+/// a private descriptor; it must not become the cue's id, kind or duration.
+#[test]
+fn private_segmentation_tagged_descriptor_is_not_an_event() {
+    let raw = fixture("time-signal-segmentation.bin");
+    let section = scte35_splice::SpliceInfoSection::parse(&raw).unwrap();
+    let mut vendor = section.clear.as_ref().unwrap().descriptor_loop.raw().to_vec();
+    vendor[2..6].copy_from_slice(b"ABCD");
+    let private = scte35_splice::SpliceInfoSection::new_clear(
+        section.clear.as_ref().unwrap().command.clone(),
+        SpliceDescriptorLoop::new(&vendor),
+    );
+    let private_raw = private.try_to_bytes().unwrap();
+    let ev = TimedEvent::from_scte35(&private, &private_raw).unwrap();
+    assert_eq!(ev.id, None);
+    assert_eq!(ev.kind, EventKind::Unspecified);
+    assert_eq!(ev.duration, None);
+}
+
 /// #1040 (DATERANGE side): a `time_signal` cue with no segmentation
 /// descriptor -- and so no id -- must not silently become `ID=""` (RFC
 /// 8216bis §4.4.5.1 requires unique, non-conflicting `ID`s). Built from a
