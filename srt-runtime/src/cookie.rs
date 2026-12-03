@@ -25,12 +25,20 @@ const SECRET_LEN: usize = core::mem::size_of::<u128>();
 const WORD_LEN: usize = core::mem::size_of::<u32>();
 
 /// The key and the bucket a validated cookie was issued under.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct CookieOrigin {
     /// The time bucket the cookie was derived for.
     pub time_bucket: u32,
     /// The secret it was derived under.
     pub secret: u128,
+}
+
+impl core::fmt::Debug for CookieOrigin {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("CookieOrigin")
+            .field("time_bucket", &self.time_bucket)
+            .finish_non_exhaustive()
+    }
 }
 
 fn tag(
