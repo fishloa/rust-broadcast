@@ -47,9 +47,11 @@
 //! themselves are rendered by `broadcast-hls`, never here. A break with no
 //! segment open marks the next one, so a break as the first input is stated
 //! too; a new `#EXT-X-MAP` follows from the caller's own init-change detection.
-//! A break naming one track marks the next segment without closing the others
-//! or resetting their clocks: a per-track reanchor is not a boundary of the
-//! programme's segment timeline.
+//! A break naming one track closes the open segment only when that track has
+//! samples in it and no break is already pending; the other reanchors of the
+//! same join then mark the next segment without closing it again. Only the
+//! named track's clocks are reset, plus the shared anchor clock when a segment
+//! was closed.
 
 use crate::units::ROUNDING_DIVISOR;
 use alloc::collections::VecDeque;
@@ -1918,7 +1920,21 @@ impl Stage for LlHlsSegmenter {
                 self.pending_discontinuity = true;
                 Ok(())
             }
-            MuxInput::Discontinuity { track: Some(_) } => {
+            MuxInput::Discontinuity { track: Some(track) } => {
+                let Some(index) = self
+                    .tracks
+                    .iter()
+                    .position(|state| state.spec.track_id == track)
+                else {
+                    self.pending_discontinuity = true;
+                    return Ok(());
+                };
+                if !self.pending_discontinuity && !self.tracks[index].pending.is_empty() {
+                    self.flush()?;
+                    self.anchor_clock = MediaClock::new();
+                }
+                self.tracks[index].part_clock = MediaClock::new();
+                self.tracks[index].seg_clock = MediaClock::new();
                 self.pending_discontinuity = true;
                 Ok(())
             }
@@ -2162,6 +2178,11 @@ mod discontinuity_tests {
             .expect("valid timing")
     }
 
+    fn short_sample(dts: i64, sync: bool) -> Sample {
+        Sample::new(alloc::vec![0u8; 4], Some(dts), Some(dts), Some(200), sync)
+            .expect("valid timing")
+    }
+
     fn segmenter() -> LlHlsSegmenter {
         LlHlsSegmenter::with_part_target(
             alloc::vec![spec()],
@@ -2220,6 +2241,94 @@ mod discontinuity_tests {
         assert!(
             !trailing[0].discontinuous,
             "the break marks the segment after it, not every later one"
+        );
+    }
+
+    fn two_track_segmenter() -> LlHlsSegmenter {
+        let mut second = spec();
+        second.track_id = TrackId::new(2);
+        LlHlsSegmenter::with_part_target(
+            alloc::vec![spec(), second],
+            Timescale::try_new(1000).expect("non-zero timescale"),
+            Duration::from_secs(1),
+            Duration::from_millis(500),
+            crate::segmenter::test_pending_limits(),
+        )
+        .expect("two-track segmenter")
+    }
+
+    #[test]
+    fn named_breaks_at_one_join_close_only_one_segment() {
+        let mut seg = two_track_segmenter();
+        let (video, audio) = (TrackId::new(1), TrackId::new(2));
+        seg.push(video, short_sample(0, true)).expect("v0");
+        seg.push(audio, short_sample(0, true)).expect("a0");
+        seg.push(video, short_sample(200, true)).expect("v1");
+        seg.push(audio, short_sample(200, true)).expect("a1");
+        assert!(
+            segments(&mut seg).is_empty(),
+            "no segment is cut before the join"
+        );
+        seg.feed(
+            MuxInput::Discontinuity { track: Some(video) },
+            Instant::ZERO,
+        )
+        .expect("video break");
+        seg.feed(
+            MuxInput::Discontinuity { track: Some(audio) },
+            Instant::ZERO,
+        )
+        .expect("audio break, after the join was already closed");
+        let joined = segments(&mut seg);
+        assert_eq!(
+            joined.len(),
+            1,
+            "the second named break closed another segment"
+        );
+        assert!(!joined[0].discontinuous);
+        seg.push(video, sample(11_000, true)).expect("v3");
+        seg.push(video, sample(12_000, true))
+            .expect("v4 cuts the next segment");
+        let cut = segments(&mut seg);
+        assert_eq!(cut.len(), 1);
+        assert!(
+            cut[0].discontinuous,
+            "the segment after the join is unmarked"
+        );
+        assert!(
+            cut[0].duration.as_secs_f64() <= 2.0 + 0.04,
+            "EXTINF {} s exceeds its samples' 2.0 s by over one frame",
+            cut[0].duration.as_secs_f64()
+        );
+    }
+
+    #[test]
+    fn a_named_break_for_a_track_with_no_open_sample_does_not_flush() {
+        let mut seg = two_track_segmenter();
+        let (video, audio) = (TrackId::new(1), TrackId::new(2));
+        seg.push(video, short_sample(0, true)).expect("v0");
+        seg.feed(
+            MuxInput::Discontinuity { track: Some(audio) },
+            Instant::ZERO,
+        )
+        .expect("audio break");
+        assert!(
+            segments(&mut seg).is_empty(),
+            "the break closed the open segment"
+        );
+        seg.push(video, sample(1000, true)).expect("v1");
+        seg.push(video, sample(2000, true))
+            .expect("v2 cuts the segment");
+        let cut = segments(&mut seg);
+        assert_eq!(cut.len(), 1);
+        assert!(
+            cut[0].discontinuous,
+            "the segment after a named break is unmarked"
+        );
+        assert!(
+            cut[0].duration.as_secs_f64() <= 2.0 + 0.04,
+            "EXTINF {} s exceeds its samples' 2.0 s by over one frame",
+            cut[0].duration.as_secs_f64()
         );
     }
 }
