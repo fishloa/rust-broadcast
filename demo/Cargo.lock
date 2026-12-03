@@ -586,6 +586,7 @@ dependencies = [
 name = "rtmp-runtime"
 version = "0.12.0"
 dependencies = [
+ "broadcast-common",
  "broadcast-core",
  "broadcast-net",
  "subtle",
