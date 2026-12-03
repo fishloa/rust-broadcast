@@ -820,6 +820,13 @@ pub trait Emit {
     /// # Errors
     /// The sink's own failure, as a [`CliError`].
     fn side(&mut self, name: &str, bytes: &[u8]) -> CliResult<()>;
+    /// Move a file written with [`Emit::side`] to a path beside the main
+    /// output (`to` may name subdirectories), for a writer that learns a
+    /// file's final path only after the file was written.
+    ///
+    /// # Errors
+    /// The sink's own failure, as a [`CliError`].
+    fn rename_side(&mut self, from: &str, to: &str) -> CliResult<()>;
     /// Write the run's text manifest.
     ///
     /// # Errors
@@ -888,6 +895,15 @@ impl Emit for FileEmit {
         Ok(())
     }
 
+    fn rename_side(&mut self, from: &str, to: &str) -> CliResult<()> {
+        let target = self.dir.join(to);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::rename(self.dir.join(from), target)?;
+        Ok(())
+    }
+
     fn text(&mut self, text: &str) -> CliResult<()> {
         self.ensure_dir()?;
         std::fs::write(&self.main_path, text)?;
@@ -924,6 +940,10 @@ impl Emit for StdoutEmit {
     }
 
     fn side(&mut self, _name: &str, _bytes: &[u8]) -> CliResult<()> {
+        Err(CliError::ManifestToStdout)
+    }
+
+    fn rename_side(&mut self, _from: &str, _to: &str) -> CliResult<()> {
         Err(CliError::ManifestToStdout)
     }
 
@@ -964,12 +984,22 @@ enum Kind {
 }
 
 /// The Smooth Streaming writer: [`SmoothSegmenter`] cuts each stream's
-/// fragments, which go beside the manifest at the paths the manifest's `Url`
-/// templates state; the manifest is rendered from the summaries once the input has ended.
+/// fragments. A fragment is written under a provisional name as it arrives and
+/// moved, once the input has ended and the quality levels' bitrates are known,
+/// to the path the manifest's `Url` pattern names for it
+/// (`QualityLevels(<bitrate>)/Fragments(<name>=<start time>)`, MS-SSTR
+/// §2.2.2.4); the manifest is rendered from the summaries at the same point.
 struct SmoothStream {
     segmenter: SmoothSegmenter,
     log: SegmentSummaryLog,
     names: Vec<(TrackId, String)>,
+    staged: Vec<StagedFragment>,
+}
+
+struct StagedFragment {
+    track: TrackId,
+    start: u64,
+    staged_name: String,
 }
 
 impl SmoothStream {
@@ -990,29 +1020,57 @@ impl SmoothStream {
             segmenter,
             log: SegmentSummaryLog::with_capacity(crate::segment_log::LogCapacity::Unbounded),
             names,
+            staged: Vec::new(),
         })
     }
 
-    fn file_name(&self, segment: &SegmentOut) -> CliResult<String> {
-        let (_, name) = self
-            .names
+    fn stream_name(&self, track: TrackId) -> CliResult<&str> {
+        self.names
             .iter()
-            .find(|(track, _)| *track == segment.summary.track)
-            .ok_or(crate::Error::InvalidInput(
+            .find(|(candidate, _)| *candidate == track)
+            .map(|(_, name)| name.as_str())
+            .ok_or(CliError::Transmux(crate::Error::InvalidInput(
                 "smooth: a fragment names a track that was not announced",
-            ))?;
-        Ok(smooth_fragment_url(name).replace(
-            broadcast_smooth::TOKEN_START_TIME,
-            &segment.summary.start.to_string(),
-        ))
+            )))
     }
-}
 
-/// The `StreamIndex@Url` template of the fragments this writer lays beside the
-/// manifest: the manifest states the path each fragment was written at, so a
-/// client that expands it finds the file.
-fn smooth_fragment_url(name: &str) -> String {
-    format!("{name}-{}.m4s", broadcast_smooth::TOKEN_START_TIME)
+    fn stage(&mut self, segment: &SegmentOut, emit: &mut dyn Emit) -> CliResult<()> {
+        let track = segment.summary.track;
+        let start = segment.summary.start;
+        let staged_name = format!("{}-{start}.fragment", self.stream_name(track)?);
+        emit.side(&staged_name, &segment.bytes)?;
+        self.staged.push(StagedFragment {
+            track,
+            start,
+            staged_name,
+        });
+        self.log.push(segment)?;
+        Ok(())
+    }
+
+    fn place_fragments(&self, specs: &[TrackSpec], emit: &mut dyn Emit) -> CliResult<()> {
+        let bitrates = SmoothPackager.stream_bitrates(specs, &self.log)?;
+        for fragment in &self.staged {
+            let index = specs
+                .iter()
+                .position(|spec| spec.track_id == fragment.track)
+                .ok_or(CliError::Transmux(crate::Error::InvalidInput(
+                    "smooth: a fragment names a track that was not announced",
+                )))?;
+            let bitrate = bitrates.get(index).copied().ok_or(CliError::Transmux(
+                crate::Error::InvalidInput("smooth: a track has no quality level"),
+            ))?;
+            let path = broadcast_smooth::FragmentUrlPattern::new(self.stream_name(fragment.track)?)
+                .map_err(|_| {
+                    CliError::Transmux(crate::Error::InvalidInput(
+                        "smooth: a stream name is not a URI-safe track name",
+                    ))
+                })?
+                .expand(bitrate, fragment.start);
+            emit.rename_side(&fragment.staged_name, &path)?;
+        }
+        Ok(())
+    }
 }
 
 /// The LL-HLS writer: [`LlHlsSegmenter`] cuts parts and segments, written
@@ -1495,9 +1553,7 @@ impl CliStream {
                 }
                 (OutputFormat::Smooth, MuxOutput::Segment(segment)) => {
                     if let Kind::Smooth(stream) = &mut self.kind {
-                        let name = stream.file_name(segment)?;
-                        emit.side(&name, &segment.bytes)?;
-                        stream.log.push(segment)?;
+                        stream.stage(segment, emit)?;
                     }
                 }
                 (_, MuxOutput::Text(text)) => emit.text(text)?,
@@ -1548,11 +1604,8 @@ impl CliStream {
                 emit.text(&text)?;
             }
             Kind::Smooth(stream) => {
-                let text = SmoothPackager.render_with_fragment_url(
-                    &self.specs,
-                    &stream.log,
-                    &smooth_fragment_url,
-                )?;
+                stream.place_fragments(&self.specs, emit)?;
+                let text = SmoothPackager.render(&self.specs, &stream.log)?;
                 emit.text(&text)?;
             }
             Kind::LlHls(stream) => {

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FragmentUrlPattern` (the `UrlPattern` of MS-SSTR section 2.2.2.4, buildable only from a valid track name or parsed strictly, with `for_stream`, `track_name` and `expand`), `UrlPatternError`, `stream_name`, `FIRST_STREAM_ORDINAL` and `expand_fragment_url`: the one name, pattern and expansion that clients, origins and writers share (both token spellings the grammar allows are expanded); `StreamIndex::resolve_fragment_url` is that expansion (R4-1, #4697).
 - `FourCc`: the `QualityLevel@FourCC` values (`H264`, `AVC1`, `AACL`, `AACH`, `stpp`, `wvtt`, and the HEVC spellings) as a typed enum with `name()`, `Display`, case-insensitive `parse`/`matches` and `canonical`, replacing the string constants in `transmux` (#4246).
 
 ## [0.3.0] - 2026-11-22

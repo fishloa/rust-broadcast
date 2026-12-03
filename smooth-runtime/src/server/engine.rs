@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use broadcast_core::stage::Instant;
+use broadcast_smooth::FIRST_STREAM_ORDINAL;
 use broadcast_smooth::{C, QualityLevel, SmoothManifest, StreamIndex, StreamType};
 use bytes::Bytes;
 use media_plane::Trunk;
@@ -40,9 +41,6 @@ const AAC_BITS_PER_SAMPLE: u16 = 16;
 /// The quality-level count every stream this origin emits advertises: one
 /// `QualityLevel` per track, whose fragments are served at that one rate.
 const STREAM_QUALITY_LEVELS: u32 = 1;
-/// The 1-based ordinal of the first stream of a `Type`; its `Name` is the bare
-/// `Type`.
-const FIRST_STREAM_ORDINAL: usize = 1;
 /// `SmoothStreamingMedia@LookAheadFragmentCount`: this origin publishes a
 /// fragment only once its segment has closed, so it never runs ahead of the
 /// manifest it advertises.
@@ -92,21 +90,18 @@ impl StreamKey {
     /// The `StreamIndex@Name` this key is advertised under: the bare `Type` for
     /// the first stream of a kind, `TYPE_N` for the rest (MS-SSTR §2.2.2.3).
     pub fn name(&self) -> String {
-        let kind = self.kind.name();
-        match self.ordinal as usize {
-            FIRST_STREAM_ORDINAL => kind.to_string(),
-            ordinal => format!("{kind}_{ordinal}"),
-        }
+        broadcast_smooth::stream_name(manifest_stream_type(self.kind), self.ordinal as usize)
     }
 
     /// The `StreamIndex@Url` fragment-URL template whose `Fragments(N=...)`
     /// token carries this key's [`Self::name`], so each stream of a kind is
     /// addressed distinctly.
     pub fn url_template(&self) -> String {
-        format!(
-            "{QUALITY_LEVELS_PREFIX}{{bitrate}})/{FRAGMENTS_SEGMENT}{}={{start time}})",
-            self.name()
+        broadcast_smooth::FragmentUrlPattern::for_stream(
+            manifest_stream_type(self.kind),
+            self.ordinal as usize,
         )
+        .to_string()
     }
 }
 

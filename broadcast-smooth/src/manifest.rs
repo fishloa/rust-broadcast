@@ -878,14 +878,12 @@ impl StreamIndex {
         Ok(out)
     }
 
-    /// Resolve this stream's `Url` fragment-URL template (§2.2.4.1) by
-    /// literal substitution of the [`TOKEN_BITRATE`]/[`TOKEN_START_TIME`]
-    /// tokens with the given quality's bitrate and a fragment's start time
-    /// (the first element of one of [`Self::enumerate_chunks`]'s pairs).
+    /// Resolve this stream's `Url` fragment-URL template (§2.2.4.1) for the
+    /// given quality's bitrate and a fragment's start time (the first element
+    /// of one of [`Self::enumerate_chunks`]'s pairs), through
+    /// [`expand_fragment_url`](crate::expand_fragment_url).
     pub fn resolve_fragment_url(&self, bitrate: u64, start_time: u64) -> String {
-        self.url
-            .replace(TOKEN_BITRATE, &bitrate.to_string())
-            .replace(TOKEN_START_TIME, &start_time.to_string())
+        crate::url_pattern::expand_fragment_url(&self.url, bitrate, start_time)
     }
 }
 

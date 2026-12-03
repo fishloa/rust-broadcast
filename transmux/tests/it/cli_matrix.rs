@@ -930,6 +930,8 @@ fn smooth_streams(text: &str, segments: &Files) -> Result<Vec<Stream>, String> {
         if stream.chunks.map(|advertised| advertised as usize) != Some(chunks.len()) {
             return Err(format!("{name}: Chunks disagrees with the c list"));
         }
+        let pattern = broadcast_smooth::FragmentUrlPattern::parse(&stream.url)
+            .map_err(|error| format!("{name}: the manifest's Url breaks the grammar: {error}"))?;
         let first = chunks.first().ok_or("a StreamIndex has no chunk")?.0;
         let first_path = stream.resolve_fragment_url(quality.bitrate, first);
         let first_bytes = file(segments, &first_path)?;
@@ -948,6 +950,9 @@ fn smooth_streams(text: &str, segments: &Files) -> Result<Vec<Stream>, String> {
         let mut fragments = Vec::new();
         for (start, _) in &chunks {
             let path = stream.resolve_fragment_url(quality.bitrate, *start);
+            if path != pattern.expand(quality.bitrate, *start) {
+                return Err(format!("{name}: the two expansions disagree on {path}"));
+            }
             fragments.push(
                 file(segments, &path)
                     .map_err(|error| {
@@ -1326,7 +1331,10 @@ fn write_output(dir: &Path, kind: OutputKind, output: &Output) -> PathBuf {
             };
             std::fs::write(dir.join(name), text).expect("write manifest");
             for (segment, bytes) in segments {
-                std::fs::write(dir.join(segment), bytes).expect("write segment");
+                let path = dir.join(segment);
+                std::fs::create_dir_all(path.parent().expect("a file path has a parent"))
+                    .expect("create segment directory");
+                std::fs::write(path, bytes).expect("write segment");
             }
             dir.join(name)
         }
