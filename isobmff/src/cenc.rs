@@ -1625,8 +1625,14 @@ impl Serialize for ItemEncryptionBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "ItemEncryptionBox")?;
-        let mut c =
-            crate::box_types::write_full_box_header(buf, &IENC, need, self.version, self.flags, false)?;
+        let mut c = crate::box_types::write_full_box_header(
+            buf,
+            &IENC,
+            need,
+            self.version,
+            self.flags,
+            false,
+        )?;
         buf[c] = self.reserved;
         buf[c + 1] = self.pattern;
         buf[c + IENC_HEAD_LEN] = broadcast_core::len::fit_u8(self.keys.len(), "ienc num_keys")?;

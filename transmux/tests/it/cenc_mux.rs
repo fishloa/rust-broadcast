@@ -723,6 +723,50 @@ fn protect_media_segment_rejects_a_traf_that_already_carries_senc() {
     );
 }
 
+/// The pair a multi-key fragment carries (`aux_info_type` 0, parameter 1) is a
+/// CENC pair like the others: a `traf` that still holds one is rejected, not
+/// given a second pair whose `saio` offset is stale.
+#[test]
+fn protect_media_segment_rejects_a_traf_that_already_carries_a_multi_key_saiz() {
+    let Some(mut media) = clear_video_media() else {
+        return;
+    };
+    let cfg = cenc_cfg(SubsamplePolicy::WholeSample);
+    encrypt_into(&mut media, &cfg);
+    let raw = mux_without_fragment_protection(&media);
+    let enc = media.tracks[0]
+        .spec
+        .protection
+        .as_ref()
+        .expect("encryption");
+    let entries = sample_entries(&media.tracks[0]);
+    let with_protected_init =
+        protect_init_segment(&raw, TrackId::new(1), enc, &test_harness::isobmff_limits())
+            .expect("protect_init_segment");
+
+    let mut saiz = Vec::new();
+    saiz.extend_from_slice(&25u32.to_be_bytes());
+    saiz.extend_from_slice(b"saiz");
+    saiz.extend_from_slice(&1u32.to_be_bytes()); // version 0, flags 1: aux_info_type present
+    saiz.extend_from_slice(&0u32.to_be_bytes()); // aux_info_type 0
+    saiz.extend_from_slice(&1u32.to_be_bytes()); // aux_info_type_parameter 1
+    saiz.push(0); // default_sample_info_size
+    saiz.extend_from_slice(&0u32.to_be_bytes()); // sample_count
+    let spliced = splice_into_traf(&with_protected_init, &saiz);
+
+    let fp = FragmentProtection {
+        track_id: broadcast_core::ids::TrackId::new(1),
+        entries: &entries,
+        per_sample_iv_size: enc.tenc.default_per_sample_iv_size,
+    };
+    let err = protect_media_segment(&spliced, &[fp], &test_harness::isobmff_limits())
+        .expect_err("a traf with a multi-key saiz must be rejected");
+    assert!(
+        matches!(err, isobmff::Error::InvalidInput(what) if what.contains("already carries a CENC")),
+        "{err:?}"
+    );
+}
+
 /// The `trun.data_offset` shift must be checked: a fragment whose offset would
 /// leave the 32-bit field is an error, not a wrap.
 #[test]

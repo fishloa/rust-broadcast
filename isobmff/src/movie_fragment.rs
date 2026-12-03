@@ -1457,6 +1457,15 @@ pub fn aux_info_type_of(
     Some(aux_info_type)
 }
 
+/// The `aux_info_type_parameter` of a `saiz`/`saio` box's opaque payload, which
+/// follows `aux_info_type` and is present exactly when it is.
+pub fn aux_info_type_parameter_of(payload: &[u8], box_type: &[u8; BOX_TYPE_SIZE]) -> Option<u32> {
+    aux_info_type_of(payload, box_type)?;
+    Reader::at(payload, BOX_HEADER_MIN_SIZE)
+        .u32("aux_info_type_parameter")
+        .ok()
+}
+
 /// Fill what a `tfhd` leaves out from the track's `trex` (ISO/IEC
 /// 14496-12:2026 §8.8.3, §8.8.7): a sample's duration, size and flags default
 /// to the `tfhd` value, and when that is absent too, to the `trex` of the init

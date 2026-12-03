@@ -28,7 +28,7 @@ use crate::movie_fragment::{
     TRUN_DATA_OFFSET_PRESENT, TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT,
     TRUN_SAMPLE_DURATION_PRESENT, TRUN_SAMPLE_FLAGS_PRESENT, TRUN_SAMPLE_SIZE_PRESENT,
     TrackFragmentBaseMediaDecodeTimeBox, TrackFragmentBox, TrackFragmentHeaderBox,
-    TrackFragmentRunBox, TrafChild, TrunSample, aux_info_type_of,
+    TrackFragmentRunBox, TrafChild, TrunSample, aux_info_type_of, aux_info_type_parameter_of,
 };
 use crate::segments::{MOOF, MediaDataBox, SegmentTypeBox};
 use alloc::sync::Arc;
@@ -1703,8 +1703,15 @@ fn protect_within(
             };
             let collides = match o.box_type {
                 SENC => true,
-                SAIZ | SAIO => aux_info_type_of(&o.data, &o.box_type)
-                    .is_none_or(|ty| CENC_AUX_INFO_TYPES.contains(&ty)),
+                SAIZ | SAIO => {
+                    let multi_key_pair = aux_info_type_of(&o.data, &o.box_type)
+                        == Some([0; crate::box_types::BOX_TYPE_SIZE])
+                        && aux_info_type_parameter_of(&o.data, &o.box_type)
+                            == Some(crate::cenc::AUX_INFO_TYPE_PARAMETER_MULTI_KEY);
+                    multi_key_pair
+                        || aux_info_type_of(&o.data, &o.box_type)
+                            .is_none_or(|ty| CENC_AUX_INFO_TYPES.contains(&ty))
+                }
                 _ => false,
             };
             if collides {
