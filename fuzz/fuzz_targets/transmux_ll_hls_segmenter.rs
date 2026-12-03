@@ -78,6 +78,10 @@ fuzz_target!(|data: &[u8]| {
                 );
                 continue;
             }
+            Op::StartAt { track, base } => {
+                let _ = stage.set_start_decode_time(script.specs[*track].track_id, *base);
+                continue;
+            }
             Op::Remove(track) => {
                 assert!(
                     stage

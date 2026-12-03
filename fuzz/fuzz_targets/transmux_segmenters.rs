@@ -64,6 +64,10 @@ fn drive(stage: &mut impl for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput, Erro
                 let _ = stage.feed(MuxInput::Track(Box::new(script.specs[*track].clone())), Instant::ZERO);
                 Ok(())
             }
+            Op::StartAt { track, base } => {
+                let _ = (track, base);
+                Ok(())
+            }
             Op::Remove(track) => {
                 assert!(
                     stage

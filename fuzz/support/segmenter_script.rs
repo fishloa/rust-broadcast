@@ -91,6 +91,7 @@ pub enum Op {
     Flush,
     Announce(usize),
     Remove(usize),
+    StartAt { track: usize, base: u64 },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -236,6 +237,10 @@ impl Script {
                 2 => ops.push(Op::Discontinuity(Some(track))),
                 3 => ops.push(Op::Announce(track)),
                 4 => ops.push(Op::Remove(track)),
+                5 => ops.push(Op::StartAt {
+                    track,
+                    base: u64::try_from(ops.len()).ok()?.saturating_mul(clocks[track].frame.unsigned_abs()),
+                }),
                 _ => {
                     let (Some(step), Some(shape), Some(dur), Some(size)) = (
                         if synthetic { Some(0) } else { c.byte().or(open.then_some(0)) },
