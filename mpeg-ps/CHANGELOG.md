@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `PsScanner::poll` resumes its search for the next `pack_start_code` where the last poll stopped instead of rescanning a held PES from its start on every poll; a byte-at-a-time feed of a 60 kB PES examined 1.8 x 10^9 bytes and now examines about four per byte (#4708).
+
+
 - `ProgramStreamMap::serialize_into` refuses a `stream_id_extension` wider than its 7 bits (it was masked) and refuses an entry whose extension form is not the one parse reads: the extension is present exactly when `elementary_stream_id` is `0xFD` and `single_extension_stream_flag` is 0, so a map that would not read back equal is no longer written (#4640).
 - `ProgramStreamMap` writes back the carried `pseudo_descriptor_length`, and keeps the flags `reserved` bit and the 7 `reserved` bits before the marker in the new public fields `reserved_flag` and `reserved_bits` (a literal needs both, `Default::default()` is the spec fill), so a PSM re-serializes byte-identically (#4620).
 - The SCR packer no longer masks: `encode_scr_field` range-checks both fields and is the only way to pack one (#4624).

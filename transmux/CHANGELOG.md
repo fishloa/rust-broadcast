@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `PsDemuxLimits::new` takes two more bounds after `max_held_bytes`: `max_total_held_bytes` (what all streams together hold before announcement, each held sample charged its record as well as its payload; past it the stream that grew the hold is dropped with `TrackDropped`) and `max_streams` (distinct streams tracked; the rest share one skipped stream and are reported as `LimitReached`). The `transmux` CLI and multimux use 512 MiB and 256 (#4708).
+
 - `TsDemuxLimits::new` takes three more arguments, and the struct three more fields, all the caller's: `max_programs` (programmes the PAT may name, past which each is reported as `DamageKind::LimitReached` and not followed), `max_es_pids` (elementary PIDs the PMTs may declare, likewise) and `max_pes_total_bytes` (bytes allocated by every PID's in-progress PES buffer together, counted by capacity; past it the PID whose buffer grew loses its unit with a `DiscontinuityKind::BudgetExceeded` and damage, and resynchronises at its next PUSI). The `transmux` binary, `media-doctor` and `multimux` hold 512, 2048 and 64 MiB (audit R9-2, R9-6, #4708).
 - `cli::Emit` has a required method `rename_side(from, to)`, which moves a file written with `side` to a path (subdirectories allowed); the `transmux` binary's Smooth output places each fragment with it once the quality levels' bitrates are known (R4-1, #4697).
 - `TsMuxStage::new` takes a third argument, `max_pcr_fill: Duration`, and `StreamingTsHlsSegmenter::new`/`with_start_sequence` take a last one: the largest gap between two PCR stamps the muxer fills with PCR-only packets. A decode-time jump or sample duration past it is no longer filled (a 2^36-tick jump asked for about 3.6 GB inside one segment); the packet after the gap carries `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5) and `take_damage()` on either type reports a `DamageKind::LimitReached` (#4668). The `transmux` binary uses 10 s.
@@ -19,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FlvDemuxLimits`, `PsDemuxLimits`, `RtpStreamLimits` and `TsDemuxLimits` are no longer `#[non_exhaustive]`: a caller builds them as a literal, as `docs/API-CONVENTIONS.md` says of every `*Limits` value struct.
 
 ### Fixed
+
+- `Mp4Demux` applies `Limits::max_sample_bytes` to fragment samples: a sample over it is reported as `DamageKind::LimitReached` and skipped without being requested (seekable) or buffered (sequential), and the samples after it are delivered; `Mode::Strict` refuses it with `LimitExceeded`. A sequential stream used to end with `LimitExceeded("mp4 sequential buffer")` (R9-7, #4708).
+- `MatroskaDemux` hold bounds (`max_held_bytes`, `max_unspaced_hold_bytes`) charge each held frame its record and handle as well as its payload: 200 000 one-byte Blocks with no spacing held 47 MB against a 64 KiB bound and now hold under 1 MB (#4708).
+- `StreamingFlvDemux::new` (best effort) repairs a tag timestamp that does not advance, or advances further than a span can state, with a `DamageKind::TimelineRepaired` report and the track's last span, instead of ending the stream with `FlvError::TimestampBackwards`; `StreamingFlvDemux::strict` keeps the error (#4708).
 
 - `StreamingTsDemux` ran its promotion pass after every packet, null packets included, and the pass took the parked bytes of every other unresolved PID once per silent PID: a PAT/PMT set declaring a thousand programmes whose video PID never sends cost a million visits per null packet (368 ms per packet at 1000 programmes, 50 ms at 400, 3.6 ms at 100). The pass now runs only after a packet on a PID that still waits or when a stepped-over head's timeout is reached, and sums the parked bytes once (audit R9-2, #4708).
 - A PMT version dropping many PIDs scanned the declaration-order lists once per dropped PID; it scans them once (audit R9-14, #4708).

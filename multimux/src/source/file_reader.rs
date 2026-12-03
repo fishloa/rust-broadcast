@@ -583,6 +583,10 @@ const FILE_PS_HELD_SAMPLES: usize = 4096;
 /// Bytes a Program Stream holds per stream before its track is announced:
 /// 256 MiB.
 const FILE_PS_HELD_BYTES: usize = 256 * BYTES_PER_MIB;
+/// What all Program Stream elementary streams together may hold before their tracks are announced.
+const FILE_PS_TOTAL_HELD_BYTES: usize = 512 * BYTES_PER_MIB;
+/// Distinct Program Stream elementary streams tracked.
+const FILE_PS_MAX_STREAMS: usize = 256;
 
 /// The largest Program Stream access unit: 64 MiB.
 /// The session's looping from a route's `loop` flag and optional pass limit (no limit loops
@@ -628,6 +632,8 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
             FILE_PS_PROBE_BYTES,
             FILE_PS_HELD_SAMPLES,
             FILE_PS_HELD_BYTES,
+            FILE_PS_TOTAL_HELD_BYTES,
+            FILE_PS_MAX_STREAMS,
             FILE_PS_MAX_ACCESS_UNIT_BYTES,
             FILE_PS_FALLBACK_FRAME_DURATION,
             mpeg_ps::PsLimits {

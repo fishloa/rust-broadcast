@@ -168,6 +168,14 @@ pub struct PsDemuxLimits {
     /// Most bytes of access units one elementary stream may hold before its
     /// track is announced, enforced as [`Self::max_held_samples`] is.
     pub max_held_bytes: usize,
+    /// Most bytes all elementary streams together may hold before their tracks
+    /// are announced, each held sample charged its record as well as its
+    /// payload. Past it the stream that grew the hold is dropped and reported
+    /// and the others play on.
+    pub max_total_held_bytes: usize,
+    /// Most distinct elementary streams tracked; one past it shares a single
+    /// skipped stream, so what it carries is dropped and reported.
+    pub max_streams: usize,
     /// Largest single access unit: one H.264 NAL or access unit still open,
     /// or one MPEG-2 picture without its next `picture_start_code`. A larger
     /// unit is dropped and the stream resynchronises on the next unit.
@@ -186,6 +194,8 @@ impl PsDemuxLimits {
         max_probe_bytes: usize,
         max_held_samples: usize,
         max_held_bytes: usize,
+        max_total_held_bytes: usize,
+        max_streams: usize,
         max_unit_bytes: usize,
         fallback_frame_duration: u32,
         scanner: PsLimits,
@@ -194,6 +204,8 @@ impl PsDemuxLimits {
             max_probe_bytes,
             max_held_samples,
             max_held_bytes,
+            max_total_held_bytes,
+            max_streams,
             max_unit_bytes,
             fallback_frame_duration,
             scanner,
@@ -435,6 +447,7 @@ struct DemuxState {
     events: VecDeque<DemuxEvent>,
     streams: Vec<Stream>,
     by_key: BTreeMap<StreamKey, usize>,
+    overflow: Option<usize>,
     next_track: TrackId,
     /// Streams below this index have announced (or can never announce): the
     /// track order is first-seen order, as the whole-buffer demuxer's was.
@@ -451,6 +464,7 @@ impl DemuxState {
             events: VecDeque::new(),
             streams: Vec::new(),
             by_key: BTreeMap::new(),
+            overflow: None,
             next_track: TrackId::new(1),
             announce_cursor: 0,
             limits,
@@ -492,6 +506,9 @@ impl DemuxState {
         if let Some(&index) = self.by_key.get(&key) {
             return index;
         }
+        if self.streams.len() >= self.limits.max_streams {
+            return self.overflow_stream();
+        }
         let index = self.streams.len();
         let (codec, body) = if key.stream_id == STREAM_ID_PRIVATE_1 {
             (Codec::Private, Body::Ac3(Ac3State::new()))
@@ -502,6 +519,23 @@ impl DemuxState {
         };
         self.streams.push(Stream::new(codec, body));
         self.by_key.insert(key, index);
+        index
+    }
+
+    fn overflow_stream(&mut self) -> usize {
+        if let Some(index) = self.overflow {
+            return index;
+        }
+        let index = self.streams.len();
+        let mut stream = Stream::new(Codec::Video, Body::Skipped);
+        stream.abandon();
+        self.streams.push(stream);
+        self.overflow = Some(index);
+        self.events.push_back(DemuxEvent::damage(Damage::new(
+            DamageKind::LimitReached,
+            Severity::Degraded,
+            "Program Stream elementary streams past the caller's stream limit",
+        )));
         index
     }
 
@@ -701,7 +735,20 @@ impl DemuxState {
         let Some(stream) = self.streams.get(index) else {
             return;
         };
-        if stream.announced || stream.resolved || !stream.over_hold(&self.limits) {
+        if stream.announced || stream.resolved {
+            return;
+        }
+        let total = self
+            .streams
+            .iter()
+            .filter(|held| !held.announced && !held.resolved)
+            .fold(0usize, |sum, held| sum.saturating_add(held.held_cost()));
+        if total > self.limits.max_total_held_bytes {
+            self.abandon(index);
+            self.try_announce();
+            return;
+        }
+        if !stream.over_hold(&self.limits) {
             return;
         }
         if stream.config_ready() {
@@ -837,6 +884,26 @@ impl Stream {
             findings_base: 0,
             reports: Vec::new(),
         }
+    }
+
+    /// What the stream holds before its announcement, counting each held
+    /// sample's record as well as its payload.
+    fn held_cost(&self) -> usize {
+        let samples = self
+            .pending
+            .len()
+            .saturating_add(self.video.units.len())
+            .saturating_add(self.video.ready.len());
+        let probe = match &self.body {
+            Body::VideoProbe(probe) => probe.len(),
+            Body::Ac3(state) => state.buf.len(),
+            _ => 0,
+        };
+        self.pending
+            .bytes
+            .saturating_add(self.video.held_bytes)
+            .saturating_add(probe)
+            .saturating_add(samples.saturating_mul(core::mem::size_of::<Sample>()))
     }
 
     /// Whether the stream holds more than the caller allows before its track
@@ -2575,6 +2642,8 @@ fn test_limits() -> PsDemuxLimits {
         1 << 20,
         4096,
         256 << 20,
+        512 << 20,
+        256,
         64 << 20,
         3600,
         PsLimits {
@@ -2595,6 +2664,8 @@ mod unit_limit_tests {
             1 << 20,
             4096,
             256 << 20,
+            512 << 20,
+            256,
             64,
             3600,
             PsLimits {
