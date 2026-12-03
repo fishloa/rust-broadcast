@@ -68,6 +68,10 @@ pub struct DisplayDefinitionSegment {
     pub display_window_vertical_position_minimum: Option<u16>,
     /// Bottom line of the display window (present iff `display_window_flag`).
     pub display_window_vertical_position_maximum: Option<u16>,
+    /// Bytes `segment_length` counts after the fields above, kept so the
+    /// segment serializes back at its own length.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub trailing: alloc::vec::Vec<u8>,
 }
 
 impl<'a> Parse<'a> for DisplayDefinitionSegment {
@@ -100,6 +104,12 @@ impl<'a> Parse<'a> for DisplayDefinitionSegment {
         let display_width = Reader::at(body, DISPLAY_WIDTH_OFFSET).u16("DISPLAY_WIDTH")?;
         let display_height = Reader::at(body, DISPLAY_HEIGHT_OFFSET).u16("DISPLAY_HEIGHT")?;
 
+        let fields_len = if display_window_flag {
+            FIXED_BODY_LEN + WINDOW_LEN
+        } else {
+            FIXED_BODY_LEN
+        };
+        let trailing = body.iter().skip(fields_len).copied().collect();
         if display_window_flag {
             need_in(
                 body,
@@ -126,6 +136,7 @@ impl<'a> Parse<'a> for DisplayDefinitionSegment {
                 display_window_vertical_position_maximum: Some(
                     Reader::at(dw, WINDOW_VERTICAL_MAX_OFFSET).u16("WINDOW_VERTICAL_MAX")?,
                 ),
+                trailing,
             })
         } else {
             Ok(DisplayDefinitionSegment {
@@ -139,6 +150,7 @@ impl<'a> Parse<'a> for DisplayDefinitionSegment {
                 display_window_horizontal_position_maximum: None,
                 display_window_vertical_position_minimum: None,
                 display_window_vertical_position_maximum: None,
+                trailing,
             })
         }
     }
@@ -155,6 +167,7 @@ impl Serialize for DisplayDefinitionSegment {
             } else {
                 0
             }
+            + self.trailing.len()
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
@@ -200,6 +213,8 @@ impl Serialize for DisplayDefinitionSegment {
                 ..base + WINDOW_VERTICAL_MAX_OFFSET + WINDOW_FIELD_LEN]
                 .copy_from_slice(&vmax.to_be_bytes());
         }
+        let trailing_at = len - self.trailing.len();
+        buf[trailing_at..len].copy_from_slice(&self.trailing);
         Ok(len)
     }
 }
@@ -267,5 +282,16 @@ mod tests {
         assert_ne!(out2.len(), out.len());
         let reparse = DisplayDefinitionSegment::parse(&out2).unwrap();
         assert!(!reparse.display_window_flag);
+    }
+
+    /// R12-12: bytes the segment length counts beyond the fields are kept.
+    #[test]
+    fn bytes_after_the_fields_round_trip() {
+        let bytes = [
+            0x0F, 0x14, 0x00, 0x01, 0x00, 0x07, 0x30, 0x02, 0xCF, 0x01, 0x1F, 0xAA, 0xBB,
+        ];
+        let seg = DisplayDefinitionSegment::parse(&bytes).unwrap();
+        assert_eq!(seg.trailing, [0xAA, 0xBB]);
+        assert_eq!(seg.try_to_bytes().unwrap(), bytes);
     }
 }

@@ -14,7 +14,7 @@ pub const CUEI: u32 = 0x4355_4549;
 pub const HEADER_LEN: usize = 6;
 
 const TAG_AND_LENGTH_LEN: usize = 2;
-const IDENTIFIER_LEN: usize = core::mem::size_of::<u32>();
+pub(crate) const IDENTIFIER_LEN: usize = core::mem::size_of::<u32>();
 
 /// Validate a splice_descriptor header and return `(identifier, body)` where
 /// `body` is the bytes after the identifier, bounded by `descriptor_length`.

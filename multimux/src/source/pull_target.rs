@@ -22,6 +22,7 @@ pub(crate) struct PullTarget {
     pub(crate) timeouts: Timeouts,
     pub(crate) auth: Option<Credentials>,
     pub(crate) max_pes_unit_bytes: Option<NonZeroUsize>,
+    pub(crate) damaged_units: transmux::UnitLossPolicy,
     /// What each damage report from this route's input means (set from the
     /// route's config; the default reports everything and fails on nothing).
     pub(crate) damage_policy: broadcast_core::damage::DamagePolicy,
@@ -40,6 +41,7 @@ impl PullTarget {
             timeouts: crate::source::default_timeouts(),
             auth: None,
             max_pes_unit_bytes: None,
+            damaged_units: transmux::UnitLossPolicy::default(),
             damage_policy: broadcast_core::damage::DamagePolicy::default(),
             reconnect: crate::source::ReconnectPacing::default(),
             limits: crate::source::PullLimits::default(),
@@ -71,6 +73,11 @@ impl PullTarget {
         damage_policy: broadcast_core::damage::DamagePolicy,
     ) -> Self {
         self.damage_policy = damage_policy;
+        self
+    }
+
+    pub(crate) fn with_damaged_units(mut self, damaged_units: transmux::UnitLossPolicy) -> Self {
+        self.damaged_units = damaged_units;
         self
     }
 
@@ -169,6 +176,13 @@ impl<K: PullKind> PullRoute<K> {
     #[must_use]
     pub fn with_limits(mut self, limits: crate::source::PullLimits) -> Self {
         self.target = self.target.with_limits(limits);
+        self
+    }
+
+    /// Sets what the TS demuxer does with a damaged access unit.
+    #[must_use]
+    pub fn with_damaged_units(mut self, damaged_units: transmux::UnitLossPolicy) -> Self {
+        self.target = self.target.with_damaged_units(damaged_units);
         self
     }
 

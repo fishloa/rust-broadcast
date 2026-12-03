@@ -161,8 +161,11 @@ fn hls_case(bytes: Vec<u8>, what: &str) {
 }
 
 #[test]
-fn hls_live_m6_single_emits_without_endlist() {
-    hls_case(test_fixtures::read("ts/m6-single.ts"), "m6-single");
+fn hls_live_lossless_emits_without_endlist() {
+    hls_case(
+        test_fixtures::read("ts/lossless-synthetic.ts"),
+        "lossless-synthetic",
+    );
 }
 
 #[test]

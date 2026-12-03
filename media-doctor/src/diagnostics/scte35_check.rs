@@ -118,7 +118,7 @@ impl DiagnosticScan for Scte35Scan {
             .pid_states
             .entry(pid)
             .or_insert_with(|| SpliceTracker::new(self.limits));
-        let outcome = state.feed(
+        let outcomes = state.feed(
             payload,
             pkt.header.pusi,
             pkt.header.continuity_counter,
@@ -141,13 +141,15 @@ impl DiagnosticScan for Scte35Scan {
                 }
             },
         );
-        if let Err(NoCue::Malformed { error, .. }) = outcome {
-            report.push(Finding::new(
-                Severity::Error,
-                Location::at_pid(i, pid),
-                "scte35-malformed",
-                alloc::format!("corrupt splice_info_section: {error}"),
-            ));
+        for no_cue in outcomes {
+            if let NoCue::Malformed { error, .. } = no_cue {
+                report.push(Finding::new(
+                    Severity::Error,
+                    Location::at_pid(i, pid),
+                    "scte35-malformed",
+                    alloc::format!("corrupt splice_info_section: {error}"),
+                ));
+            }
         }
     }
 
@@ -221,10 +223,8 @@ mod tests {
             mode: scte35_splice::commands::SpliceMode::Program(
                 scte35_splice::commands::ProgramSplice::Immediate,
             ),
-            break_duration: break_duration.map(|(auto_return, duration)| BreakDuration {
-                auto_return,
-                duration,
-            }),
+            break_duration: break_duration
+                .map(|(auto_return, duration)| BreakDuration::new(auto_return, duration)),
             ..SpliceInsert::default()
         };
 

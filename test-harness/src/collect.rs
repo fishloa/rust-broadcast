@@ -17,7 +17,7 @@ use broadcast_core::timescale::Timescale;
 use transmux::{
     AbandonReason, AfdPersistence, DegradationRecord, DemuxEvent, GaplessSignal, InputDegradation,
     PcrSample, Sample, SkippedTrack, SplicePlan, SplicePoint, SpliceStage, StreamingFlvDemux,
-    StreamingTsDemux, TrackSpec, TrickPlayStage,
+    StreamingTsDemux, TrackSpec, TrickPlayStage, UnitLossPolicy,
 };
 
 /// One elementary track in a [`Collected`] capture: its identity/config plus
@@ -605,6 +605,23 @@ pub fn media_from_ts(bytes: &[u8]) -> Result<Collected, transmux::Error> {
     media_from_ts_chunked(bytes, WHOLE_INPUT)
 }
 
+/// [`media_from_ts`] with damaged units delivered flagged, for a test about
+/// what the demuxer does with a lossy capture's damaged data.
+pub fn media_from_ts_delivering(bytes: &[u8]) -> Result<Collected, transmux::Error> {
+    media_from_ts_units(
+        bytes,
+        WHOLE_INPUT,
+        AfdPersistence::UntilReplaced,
+        broadcast_core::damage::DamagePolicy::default(),
+        UnitLossPolicy::DeliverFlagged,
+    )
+}
+
+/// [`ts_limits`] with damaged units delivered flagged.
+pub const fn ts_limits_delivering() -> transmux::TsDemuxLimits {
+    ts_limits().with_damaged_units(UnitLossPolicy::DeliverFlagged)
+}
+
 /// [`media_from_ts`] fed in `chunk`-sized pieces (the streaming-gate form).
 pub fn media_from_ts_chunked(bytes: &[u8], chunk: usize) -> Result<Collected, transmux::Error> {
     media_from_ts_with_afd(bytes, chunk, AfdPersistence::UntilReplaced)
@@ -626,13 +643,27 @@ pub fn media_from_ts_with_afd(
 
 /// [`media_from_ts_with_afd`] with the caller's damage policy, so a test can
 /// drive the fail-on-damage path.
+///
+/// Damaged units follow the default policy ([`UnitLossPolicy::Drop`]);
+/// [`media_from_ts_units`] takes the policy explicitly.
 pub fn media_from_ts_with_policy(
     bytes: &[u8],
     chunk: usize,
     afd: AfdPersistence,
     policy: broadcast_core::damage::DamagePolicy,
 ) -> Result<Collected, transmux::Error> {
-    let mut demux = StreamingTsDemux::new(ts_limits())
+    media_from_ts_units(bytes, chunk, afd, policy, UnitLossPolicy::default())
+}
+
+/// [`media_from_ts_with_policy`] with the policy for damaged units.
+pub fn media_from_ts_units(
+    bytes: &[u8],
+    chunk: usize,
+    afd: AfdPersistence,
+    policy: broadcast_core::damage::DamagePolicy,
+    units: UnitLossPolicy,
+) -> Result<Collected, transmux::Error> {
+    let mut demux = StreamingTsDemux::new(ts_limits().with_damaged_units(units))
         .with_afd_persistence(afd)
         .with_strict_pmt_order()
         .with_damage_policy(policy);

@@ -53,7 +53,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::payload::{TXT_DATA_BLOCK_LEN, TeletextDataField};
+use crate::payload::{FRAMING_CODE_EBU, TXT_DATA_BLOCK_LEN, TeletextDataField};
 
 /// Wire bit positions of the Hamming-8/4 protection bits P1-P4
 /// (ETSI EN 300 706 §8.2, transmission order, LSB first).
@@ -523,11 +523,24 @@ fn decode_row_codes(txt_data_block: &[u8; TXT_DATA_BLOCK_LEN]) -> RowCodes {
     codes
 }
 
-fn push_code(out: &mut String, code: Option<u8>, option: NationalOption) {
+fn push_code(out: &mut String, code: Option<u8>, option: NationalOption, attributes: &mut usize) {
     match code {
-        Some(code) => out.push(latin_g0_char(code, option)),
+        Some(code) => {
+            if code < FIRST_GRAPHIC_CODE {
+                *attributes += 1;
+            }
+            out.push(latin_g0_char(code, option));
+        }
         None => out.push('\u{FFFD}'),
     }
+}
+
+/// A rendered row: its text and how many control codes (colour, flash, size,
+/// concealment and the like) it carried inside the displayed area, each of
+/// which renders as a space.
+struct RenderedRow {
+    text: String,
+    attributes: usize,
 }
 
 /// Render one row. On a boxed (C5 newsflash / C6 subtitle) page only the
@@ -537,8 +550,9 @@ fn push_code(out: &mut String, code: Option<u8>, option: NationalOption) {
 /// attribute cells and the padding at the box edges are not text and are
 /// trimmed; successive boxes on one row are separated by a single space. On any other page the whole row is rendered, trailing spaces
 /// trimmed.
-fn render_row(codes: &RowCodes, option: NationalOption, boxed_page: bool) -> String {
+fn render_row(codes: &RowCodes, option: NationalOption, boxed_page: bool) -> RenderedRow {
     let mut out = String::with_capacity(ROW_LEN);
+    let mut attributes = 0;
     if boxed_page {
         let mut in_box = false;
         for &code in codes {
@@ -550,16 +564,22 @@ fn render_row(codes: &RowCodes, option: NationalOption, boxed_page: bool) -> Str
                     in_box = true;
                 }
                 Some(END_BOX) => in_box = false,
-                _ if in_box => push_code(&mut out, code, option),
+                _ if in_box => push_code(&mut out, code, option, &mut attributes),
                 _ => {}
             }
         }
-        out.trim().into()
+        RenderedRow {
+            text: out.trim().into(),
+            attributes,
+        }
     } else {
         for &code in codes {
-            push_code(&mut out, code, option);
+            push_code(&mut out, code, option, &mut attributes);
         }
-        out.trim_end().into()
+        RenderedRow {
+            text: out.trim_end().into(),
+            attributes,
+        }
     }
 }
 
@@ -599,9 +619,14 @@ impl PageAssembler {
         }
     }
 
-    /// Feed one data field. Fields of another magazine, of another page, or
-    /// of a row outside `Y=1..=24` are ignored.
+    /// Feed one data field. Fields of another magazine, of another page, of a
+    /// row outside `Y=1..=24`, or whose `framing_code` is not the EBU one are
+    /// ignored; a header on this magazine that does not decode ends the
+    /// tracked page, since the page in transmission is then unknown.
     pub fn push(&mut self, field: &TeletextDataField) {
+        if field.framing_code != FRAMING_CODE_EBU {
+            return;
+        }
         // EN 300 706 transmits each byte of the magazine/packet address and
         // data block LSB-first (§7.1.2/§8.1/§8.2's "bslbf" fields, EN 301 775
         // §4.5) — `txt_data_block_logical()` undoes that wire order; run
@@ -617,6 +642,7 @@ impl PageAssembler {
         }
         if addr.row == 0 {
             let Some(header) = PageHeader::parse(block) else {
+                self.active = false;
                 return;
             };
             self.active = header.page == self.page;
@@ -648,10 +674,29 @@ impl PageAssembler {
             .rows
             .iter()
             .flatten()
-            .map(|codes| render_row(codes, self.national_option, self.boxed_page))
+            .map(|codes| render_row(codes, self.national_option, self.boxed_page).text)
             .filter(|r| !r.is_empty())
             .collect();
         lines.join("\n")
+    }
+
+    /// How many control codes (colour, flash, size, concealment and the
+    /// like) sit inside the displayed area of the rows
+    /// [`display_text`](Self::display_text) renders. Each is shown as a
+    /// space: the text is plain, the attribute is not carried. `0` when the
+    /// page is inhibited.
+    #[must_use]
+    pub fn unrendered_attributes(&self) -> usize {
+        if self.inhibited {
+            return 0;
+        }
+        self.rows
+            .iter()
+            .flatten()
+            .map(|codes| render_row(codes, self.national_option, self.boxed_page))
+            .filter(|r| !r.text.is_empty())
+            .map(|r| r.attributes)
+            .sum()
     }
 }
 
@@ -659,7 +704,6 @@ impl PageAssembler {
 mod tests {
     use super::*;
     use crate::line_header::LineHeader;
-    use crate::payload::FRAMING_CODE_EBU;
     use alloc::vec;
 
     #[test]
@@ -1315,6 +1359,44 @@ mod tests {
             framing_code: FRAMING_CODE_EBU,
             txt_data_block: block.map(u8::reverse_bits),
         }
+    }
+
+    #[test]
+    fn undecodable_foreign_header_ends_the_tracked_page() {
+        let mut asm = PageAssembler::new(8, 0x88);
+        asm.push(&field_from_block(
+            build_header_block(8, 0x88, true, false, false, NationalOption::English),
+            0,
+        ));
+        asm.push(&field_from_block(build_row_block(8, 1, "subtitle"), 1));
+        let mut foreign = build_header_block(8, 0x01, true, false, false, NationalOption::English);
+        foreign[PAGE_TENS_OFFSET] ^= 0b11;
+        asm.push(&field_from_block(foreign, 0));
+        asm.push(&field_from_block(build_row_block(8, 2, "index page"), 2));
+        assert_eq!(asm.display_text(), "subtitle");
+    }
+
+    #[test]
+    fn field_without_the_ebu_framing_code_is_not_decoded() {
+        let mut asm = PageAssembler::new(8, 0x88);
+        let mut header = field_from_block(
+            build_header_block(8, 0x88, true, false, false, NationalOption::English),
+            0,
+        );
+        header.framing_code = crate::payload::FRAMING_CODE_INVERTED;
+        asm.push(&header);
+        asm.push(&field_from_block(build_row_block(8, 1, "text"), 1));
+        assert_eq!(asm.display_text(), "");
+
+        let mut asm = PageAssembler::new(8, 0x88);
+        asm.push(&field_from_block(
+            build_header_block(8, 0x88, true, false, false, NationalOption::English),
+            0,
+        ));
+        let mut row = field_from_block(build_row_block(8, 1, "text"), 1);
+        row.framing_code = 0;
+        asm.push(&row);
+        assert_eq!(asm.display_text(), "");
     }
 
     #[test]

@@ -377,11 +377,11 @@ impl TimelineIndex {
             }
             let cut_at_next = s.r < 0 && entries.get(i + 1).is_some_and(|n| n.t.is_some());
             if count > 0 {
+                let last_start = time
+                    .checked_add((count - 1).checked_mul(d).ok_or(AddressError::Overflow)?)
+                    .ok_or(AddressError::Overflow)?;
                 let tail = match entries.get(i + 1).and_then(|n| n.t) {
-                    Some(next_t) if cut_at_next => {
-                        let last_start = time.saturating_add(d.saturating_mul(count - 1));
-                        next_t.saturating_sub(last_start).clamp(1, d)
-                    }
+                    Some(next_t) if cut_at_next => next_t.saturating_sub(last_start).clamp(1, d),
                     _ => d,
                 };
                 runs.push(Run {

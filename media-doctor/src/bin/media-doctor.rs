@@ -54,7 +54,9 @@ const CLI_TS_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
     };
 
 /// The CLI's Transport Stream bounds: a 64 MiB PES unit, 4 MiB of probe
-/// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
+/// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed. An
+/// analysis tool wants every unit, so a damaged one is delivered flagged
+/// rather than dropped.
 const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::new(
     CLI_TS_MAX_PES_UNIT_BYTES,
     4 << 20,
@@ -64,7 +66,8 @@ const CLI_TS_DEMUX_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::ne
     512,
     2048,
     64 << 20,
-);
+)
+.with_damaged_units(transmux::UnitLossPolicy::DeliverFlagged);
 
 /// Open splice events each SCTE-35 PID tracker holds.
 const SCTE35_LIMITS: scte35_splice::TrackerLimits = scte35_splice::TrackerLimits {

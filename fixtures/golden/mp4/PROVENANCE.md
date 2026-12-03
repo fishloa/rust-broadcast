@@ -53,3 +53,14 @@ The `ftyp` shrank by 8 bytes (28 to 20), so three expectations moved with it and
 `DAMAGED_FRAGMENT_OFFSET` in `smooth-runtime/tests/it/engine_faults.rs` (8725 to 8717), `INIT_LEN`
 in `multimux/src/output/catchup.rs` (652 to 644 plus its 19) and `NON_SPLIT_DIGEST` in
 `multimux/tests/it/split_audio.rs`.
+
+## `track-ids.txt`, TS damage policy (#4717)
+
+The three `m6-*.ts` lines changed from `1x8 2x6 3x3 4x2 5x1 6x2` to `1x1 2x1 3x2`. These captures lost
+most of their E-AC-3 packets, so every unit of the three E-AC-3 PIDs is damaged; the default
+damaged-unit policy (`Drop`) drops a damaged unit whether its packets arrived before or after the
+PMT, so those PIDs announce no track, and the Data track on PID 140 loses its one pre-PMT damaged
+unit (2 samples to 1). The remaining three Data tracks are unchanged (ids renumbered because the
+E-AC-3 tracks no longer precede them). Checked sample by sample against the previous demux output:
+every remaining sample is byte- and timestamp-identical to one the old output had.
+

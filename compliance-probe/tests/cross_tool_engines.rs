@@ -229,7 +229,7 @@ fn both_tools_agree_on_the_canonical_cues_splice_state() {
             false,
             |observation| observations.push(observation),
         ),
-        Ok(()),
+        [],
         "the canonical cue is not a malformed or foreign section"
     );
     assert_eq!(observations.len(), 1, "the fixture carries one cue");
