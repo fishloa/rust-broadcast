@@ -2434,10 +2434,10 @@ impl MediaPlaylist {
         let mut current_map: Option<MapTag> = None;
         let mut pending_discontinuous = false;
         let mut pending_byte_range: Option<SubRange> = None;
-        let mut pending_byte_range_line: Option<(usize, String, usize)> = None;
+        let mut pending_byte_range_line: Option<DanglingLine> = None;
         let mut pending_parts: Vec<PartSpec> = Vec::new();
         let mut pending_duration: Option<DecimalSeconds> = None;
-        let mut pending_extinf_line: Option<(usize, String, usize)> = None;
+        let mut pending_extinf_line: Option<DanglingLine> = None;
         // §4.4.4.7/§4.4.4.8 per-segment state (issue #872): GAP applies only
         // to the next segment; BITRATE carries forward like MAP.
         let mut pending_gap = false;
@@ -2530,38 +2530,33 @@ impl MediaPlaylist {
             } else if let Some(rest) = line.strip_prefix("#EXT-X-BITRATE:") {
                 current_bitrate = Some(parse_decimal_int(rest, line_no, line, "EXT-X-BITRATE")?);
             } else if let Some(rest) = line.strip_prefix("#EXT-X-BYTERANGE:") {
-                if let Some((line_no, line, at)) = pending_byte_range_line.take() {
+                if let Some(dangling) = pending_byte_range_line.take() {
                     place_dangling_line(
                         &mut pending_pre_tags,
                         &mut pending_trailing_tags,
-                        at,
-                        &line,
-                        pending_extinf_line.as_mut().map(|other| &mut other.2),
+                        &dangling,
+                        pending_extinf_line.as_mut(),
                     );
-                    diagnostics.push(ParseDiagnostic {
-                        kind: ParseDiagnosticKind::DanglingSegmentTags,
-                        line_no,
-                        line,
-                    });
+                    diagnostics.push(dangling.into_diagnostic());
                 }
                 pending_byte_range = Some(SubRange::parse(rest, line_no, line)?);
-                pending_byte_range_line = Some((line_no, line.to_string(), pending_pre_tags.len()));
+                pending_byte_range_line = Some(DanglingLine::new(
+                    line_no,
+                    line,
+                    pending_pre_tags.len(),
+                    pending_parts.len(),
+                ));
             } else if let Some(rest) = line.strip_prefix(EXT_X_MAP_PREFIX) {
                 current_map = Some(parse_map_tag(rest, line_no, line)?);
             } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
-                if let Some((line_no, line, at)) = pending_extinf_line.take() {
+                if let Some(dangling) = pending_extinf_line.take() {
                     place_dangling_line(
                         &mut pending_pre_tags,
                         &mut pending_trailing_tags,
-                        at,
-                        &line,
-                        pending_byte_range_line.as_mut().map(|other| &mut other.2),
+                        &dangling,
+                        pending_byte_range_line.as_mut(),
                     );
-                    diagnostics.push(ParseDiagnostic {
-                        kind: ParseDiagnosticKind::DanglingSegmentTags,
-                        line_no,
-                        line,
-                    });
+                    diagnostics.push(dangling.into_diagnostic());
                 }
                 let (dur_str, title) = match rest.split_once(',') {
                     Some((dur, title)) => (dur, title),
@@ -2573,7 +2568,12 @@ impl MediaPlaylist {
                     line,
                     "EXTINF duration",
                 )?);
-                pending_extinf_line = Some((line_no, line.to_string(), pending_pre_tags.len()));
+                pending_extinf_line = Some(DanglingLine::new(
+                    line_no,
+                    line,
+                    pending_pre_tags.len(),
+                    pending_parts.len(),
+                ));
                 // Audit BH-W11 (issue #1111): the title after the comma
                 // (RFC 8216bis §4.4.4.1) is part of the tag, so keep it —
                 // it used to be split off and thrown away.
@@ -2831,21 +2831,16 @@ impl MediaPlaylist {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
-        leftover.sort_by_key(|(line_no, _, at)| (*at, *line_no));
+        leftover.sort_by_key(|dangling| (dangling.at, dangling.line_no));
         for index in 0..leftover.len() {
-            let (line_no, line, at) = leftover[index].clone();
+            let dangling = leftover[index].clone();
             place_dangling_line(
                 &mut pending_pre_tags,
                 &mut pending_trailing_tags,
-                at,
-                &line,
-                leftover.get_mut(index + 1).map(|next| &mut next.2),
+                &dangling,
+                leftover.get_mut(index + 1),
             );
-            diagnostics.push(ParseDiagnostic {
-                kind: ParseDiagnosticKind::DanglingSegmentTags,
-                line_no,
-                line,
-            });
+            diagnostics.push(dangling.into_diagnostic());
         }
 
         // Any parts accumulated but never closed by a following #EXTINF/URI
@@ -3262,25 +3257,67 @@ fn known_attr_value_kind(name: &str) -> Option<AttrValueKind> {
     }
 }
 
-/// Put a dangling `EXTINF`/`EXT-X-BYTERANGE` line back among the pending
-/// pre-tags where it stood on the wire, so a render reproduces it in the
-/// same place. `other` is the position of a second dangling line recorded
-/// earlier, shifted when this one lands before it.
+/// An `EXTINF` or `EXT-X-BYTERANGE` line no URI has claimed yet, with where it
+/// stood among the pending pre-tags and how many parts preceded it.
+#[derive(Clone)]
+struct DanglingLine {
+    line_no: usize,
+    line: String,
+    at: usize,
+    parts_before: usize,
+}
+
+impl DanglingLine {
+    fn new(line_no: usize, line: &str, at: usize, parts_before: usize) -> Self {
+        Self {
+            line_no,
+            line: line.to_string(),
+            at,
+            parts_before,
+        }
+    }
+
+    fn into_diagnostic(self) -> ParseDiagnostic {
+        ParseDiagnostic {
+            kind: ParseDiagnosticKind::DanglingSegmentTags,
+            line_no: self.line_no,
+            line: self.line,
+        }
+    }
+}
+
+/// Put a dangling line back among the pending pre-tags where it stood on the
+/// wire (after the parts that preceded it), so a render reproduces it in the
+/// same place. `other` is a second dangling line recorded earlier; its
+/// position moves when this line lands before it.
 fn place_dangling_line(
     pre_tags: &mut Vec<String>,
-    trailing: &mut [OpenTag],
-    at: usize,
-    line: &str,
-    other: Option<&mut usize>,
+    trailing: &mut Vec<OpenTag>,
+    dangling: &DanglingLine,
+    other: Option<&mut DanglingLine>,
 ) {
-    pre_tags.insert(at, line.to_string());
+    let at = dangling.at;
+    pre_tags.insert(at, dangling.line.clone());
     for tag in trailing.iter_mut().filter(|tag| tag.pre_tag_index >= at) {
         tag.pre_tag_index += 1;
     }
+    if dangling.parts_before > 0 {
+        let position = trailing
+            .iter()
+            .position(|tag| tag.pre_tag_index > at)
+            .unwrap_or(trailing.len());
+        trailing.insert(
+            position,
+            OpenTag {
+                pre_tag_index: at,
+                parts_before: dangling.parts_before,
+            },
+        );
+    }
     if let Some(other) = other
-        && *other >= at
+        && (other.at > at || (other.at == at && other.line_no > dangling.line_no))
     {
-        *other += 1;
+        other.at += 1;
     }
 }
 

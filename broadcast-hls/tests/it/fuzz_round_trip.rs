@@ -88,3 +88,23 @@ fn diagnostics_are_reported_in_wire_order() {
 fn two_dangling_lines_at_the_end_keep_their_wire_order() {
     assert_round_trips("#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-BYTERANGE:1\n#EXTINF:2,");
 }
+
+#[test]
+fn dangling_lines_on_one_position_keep_the_order_they_had() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:2\n#EXT-X-BYTERANGE:5\n\n#EXT-X-BYTERANGE:6\n#S",
+    );
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#2,\n#EXT-X-BYTERANGE:821\n#EXTINF:2\n#EXTINF:2,",
+    );
+}
+
+#[test]
+fn a_dangling_extinf_after_a_part_stays_after_the_part() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PART:DURATION=00,URI=E4\n#EXT-X-RUSTBROADCAST-TIMING:\n#EXTINF:2",
+    );
+    assert_round_trips(
+        "#EXTM3U\n#EXS\n#EXT-X-TARGETDURATION:4\n#EXT-X-PART:DURATION=2,EN=YES,URI=\"70Z\"\n#EXT-X-RUSTBROADCAST-TIMING:Z\n#EXTINF:2\n",
+    );
+}
