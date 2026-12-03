@@ -961,6 +961,14 @@ impl PendingPacket {
     }
 }
 
+/// The sections of the PAT version in flight, by `section_number`.
+#[derive(Default)]
+struct PatReceiving {
+    version: Option<u8>,
+    last: u8,
+    sections: BTreeMap<u8, Vec<Pid>>,
+}
+
 /// Per-PID state accumulated while scanning access units for the codec
 /// config. The moment enough header data is seen, [`finalize_probe`] returns
 /// the finished [`CodecConfig`] and the owning [`TrackState`] moves to
@@ -5036,6 +5044,11 @@ pub struct StreamingTsDemux {
     degraded_queued: usize,
     pat_reasm: SectionReassembler,
     pmt_reasm: BTreeMap<Pid, PmtState>,
+    /// The PAT version being received, section by section.
+    pat_receiving: PatReceiving,
+    /// The PMT PIDs the last complete PAT listed: the baseline the next one
+    /// is diffed against.
+    pat_applied: BTreeSet<Pid>,
     es_seen: BTreeSet<Pid>,
     streams: BTreeMap<Pid, StreamState>,
     /// One 33-bit unroll epoch per program (keyed by PMT PID), shared by all
@@ -5261,6 +5274,8 @@ impl StreamingTsDemux {
             degraded_queued: 0,
             pat_reasm: SectionReassembler::default(),
             pmt_reasm: BTreeMap::new(),
+            pat_receiving: PatReceiving::default(),
+            pat_applied: BTreeSet::new(),
             es_seen: BTreeSet::new(),
             streams: BTreeMap::new(),
             program_epochs: BTreeMap::new(),
@@ -5674,11 +5689,19 @@ impl StreamingTsDemux {
                         continue;
                     }
                     if let Ok(pat) = dvb_si::tables::pat::PatSection::parse(&section) {
+                        let mut programme_pids = Vec::new();
                         for entry in pat.entries {
                             if entry.program_number != dvb_si::tables::pat::PROGRAM_NUMBER_NIT {
                                 self.learn_pmt_pid(entry.pid, entry.program_number);
+                                programme_pids.push(entry.pid);
                             }
                         }
+                        self.note_pat_section(
+                            pat.version_number,
+                            pat.section_number,
+                            pat.last_section_number,
+                            programme_pids,
+                        )?;
                     }
                 }
                 return Ok(());
@@ -6144,6 +6167,7 @@ impl StreamingTsDemux {
                     return;
                 }
                 self.programs_over = false;
+                self.removed_pids.remove(&pmt_pid);
                 self.pmt_reasm.insert(
                     pmt_pid,
                     PmtState {
@@ -6190,6 +6214,71 @@ impl StreamingTsDemux {
         self.unattributed_order
             .retain(|pid| held.contains_key(&Pid::from_wire_masked(*pid)));
         self.unattributed_stale = 0;
+    }
+
+    /// Collect one PAT section of the version being received and, once every
+    /// section of it has arrived, drop the programmes the previous complete PAT
+    /// carried and this one does not (ISO/IEC 13818-1 §2.4.4.4, transcribed in
+    /// `private/specs-verified/mpeg/mpeg-ts/tables/h222_0/psi_section.md`: the
+    /// PAT is the whole `program_number` to `program_map_PID` table of its
+    /// version, so a programme absent from it is gone).
+    fn note_pat_section(
+        &mut self,
+        version: u8,
+        section_number: u8,
+        last_section_number: u8,
+        programme_pids: Vec<Pid>,
+    ) -> Result<()> {
+        if self.pat_receiving.version != Some(version)
+            || self.pat_receiving.last != last_section_number
+        {
+            self.pat_receiving = PatReceiving {
+                version: Some(version),
+                last: last_section_number,
+                sections: BTreeMap::new(),
+            };
+        }
+        if section_number > last_section_number {
+            return Ok(());
+        }
+        self.pat_receiving
+            .sections
+            .insert(section_number, programme_pids);
+        if self.pat_receiving.sections.len() != usize::from(last_section_number) + 1 {
+            return Ok(());
+        }
+        let complete: BTreeSet<Pid> = core::mem::take(&mut self.pat_receiving.sections)
+            .into_values()
+            .flatten()
+            .collect();
+        let gone: Vec<Pid> = self
+            .pat_applied
+            .iter()
+            .filter(|pid| !complete.contains(pid))
+            .copied()
+            .collect();
+        self.pat_applied = complete;
+        if gone.is_empty() {
+            return Ok(());
+        }
+        for pmt_pid in gone {
+            self.drop_programme(pmt_pid)?;
+        }
+        self.try_promote_ready()
+    }
+
+    /// Forget a programme the PAT no longer lists: its PMT state goes, its
+    /// elementary streams are released as an empty PMT would release them
+    /// (`TrackRemoved` for each live one), and the PID is free to carry
+    /// whatever the current tables say it does.
+    fn drop_programme(&mut self, pmt_pid: Pid) -> Result<()> {
+        let Some(state) = self.pmt_reasm.remove(&pmt_pid) else {
+            return Ok(());
+        };
+        self.programs_over = false;
+        self.removed_pids.insert(pmt_pid);
+        self.cc_states.remove(&pmt_pid);
+        self.apply_pmt_diff(pmt_pid, &state.applied_es, Vec::new())
     }
 
     /// Enforce [`TsDemuxLimits::max_unattributed_bytes`] by FIFO-evicting the oldest buffered
@@ -18533,5 +18622,125 @@ pub(crate) mod tests {
         assert!(audio_carry_limit(&AudioKind::Ac4 { sample_delta: 1 }) > AUDIO_CARRY_MAX_BYTES);
         assert_eq!(audio_carry_limit(&AudioKind::Eac3), AUDIO_CARRY_MAX_BYTES);
         assert_eq!(audio_carry_limit(&AudioKind::Dts), AUDIO_CARRY_MAX_BYTES);
+    }
+
+    const FIRST_PROGRAMME_PMT: Pid = Pid::from_const(0x1000);
+    const SECOND_PROGRAMME_PMT: Pid = Pid::from_const(0x1001);
+    const THIRD_PROGRAMME_PMT: Pid = Pid::from_const(0x1002);
+    const AUDIO_FRAMES_PER_PHASE: usize = 30;
+
+    fn pat_version(version: u8, entries: &[(u16, Pid)]) -> Vec<u8> {
+        let mut body = Vec::new();
+        for (program, pid) in entries {
+            body.extend_from_slice(&program.to_be_bytes());
+            body.extend_from_slice(&(0xE000 | pid.value()).to_be_bytes());
+        }
+        psi_section_packets_versioned(
+            PAT_PID_UNDER_TEST,
+            version,
+            TABLE_ID_PAT,
+            PROGRAM_NUMBER_UNDER_TEST,
+            version,
+            &body,
+        )
+    }
+
+    fn pmt_version(pmt_pid: Pid, program: u16, version: u8, audio: Pid) -> Vec<u8> {
+        psi_section_packets_versioned(
+            pmt_pid,
+            version,
+            TABLE_ID_PMT,
+            program,
+            version,
+            &pmt_body(audio, STREAM_TYPE_MPEG2_AUDIO),
+        )
+    }
+
+    fn audio_run(pid: Pid, first_cc: u8, first_frame: usize) -> Vec<u8> {
+        let mut cc = first_cc;
+        let mut out = Vec::new();
+        for n in first_frame..first_frame + AUDIO_FRAMES_PER_PHASE {
+            let pes = pes_packet(
+                ES_STREAM_ID_MPEG_AUDIO,
+                CARRY_BASE_PTS_90K + n as i64 * 2160,
+                None,
+                &mp2_frame(n),
+            );
+            let packets = pes_packets(pid, cc, &pes);
+            cc = cc.wrapping_add((packets.len() / TS_PACKET_SIZE) as u8);
+            out.extend_from_slice(&packets);
+        }
+        out
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Roster {
+        Added(u16, u32),
+        Removed(u32),
+        Sample(u32),
+    }
+
+    fn roster(demux: &mut StreamingTsDemux) -> Vec<Roster> {
+        let mut out = Vec::new();
+        while let Some(event) = demux.poll_event() {
+            match event {
+                DemuxEvent::TrackAdded(spec) => out.push(Roster::Added(
+                    spec.source_pid.map_or(0, |p| p.value()),
+                    spec.track_id.value(),
+                )),
+                DemuxEvent::TrackRemoved { track_id, .. } => {
+                    out.push(Roster::Removed(track_id.value()));
+                }
+                DemuxEvent::Sample { track_id, .. } => out.push(Roster::Sample(track_id.value())),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn padded(mut ts: Vec<u8>) -> Vec<u8> {
+        for _ in 0..LOCK_PADDING_PACKETS {
+            ts.extend_from_slice(&null_packet());
+        }
+        ts
+    }
+
+    #[test]
+    fn a_programme_dropped_from_the_pat_loses_its_tracks_and_frees_its_pids() {
+        let mut demux = StreamingTsDemux::new(test_limits());
+        let mut ts = pat_version(0, &[(1, FIRST_PROGRAMME_PMT)]);
+        ts.extend(pmt_version(FIRST_PROGRAMME_PMT, 1, 0, AUDIO_PID_UNDER_TEST));
+        ts.extend(audio_run(AUDIO_PID_UNDER_TEST, 0, 0));
+        demux.feed(&padded(ts)).expect("first programme");
+        let first = roster(&mut demux);
+        assert!(first.contains(&Roster::Added(AUDIO_PID_UNDER_TEST.value(), 1)));
+        assert!(first.contains(&Roster::Sample(1)));
+
+        let mut ts = pat_version(1, &[(2, SECOND_PROGRAMME_PMT)]);
+        ts.extend(pmt_version(SECOND_PROGRAMME_PMT, 2, 1, FIRST_PROGRAMME_PMT));
+        ts.extend(audio_run(FIRST_PROGRAMME_PMT, 1, 0));
+        demux.feed(&padded(ts)).expect("second programme");
+        let second = roster(&mut demux);
+        assert!(
+            second.contains(&Roster::Removed(1)),
+            "the dropped programme's track is removed: {second:?}"
+        );
+        assert!(
+            second.contains(&Roster::Added(FIRST_PROGRAMME_PMT.value(), 2)),
+            "the old PMT PID now carries an elementary stream: {second:?}"
+        );
+        assert!(second.contains(&Roster::Sample(2)));
+
+        let mut ts = pat_version(2, &[(3, THIRD_PROGRAMME_PMT)]);
+        ts.extend(pmt_version(THIRD_PROGRAMME_PMT, 3, 2, AUDIO_PID_UNDER_TEST));
+        ts.extend(audio_run(AUDIO_PID_UNDER_TEST, 8, AUDIO_FRAMES_PER_PHASE));
+        demux.feed(&padded(ts)).expect("third programme");
+        let third = roster(&mut demux);
+        assert!(third.contains(&Roster::Removed(2)), "{third:?}");
+        assert!(
+            third.contains(&Roster::Added(AUDIO_PID_UNDER_TEST.value(), 3)),
+            "a programme returning on its old PID is announced again: {third:?}"
+        );
+        assert!(third.contains(&Roster::Sample(3)));
     }
 }
