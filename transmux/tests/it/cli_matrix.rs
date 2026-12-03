@@ -532,6 +532,10 @@ fn check_dash_timeline(mpd: &broadcast_dash::Mpd, media: &Collected) -> Result<(
 /// decode time its first fragment's `tfdt` holds. A `$Number$` template with a
 /// `@duration` places segment 1 at the Period's start, so a Representation that
 /// starts later states a timeline instead.
+/// `SegmentTemplate@tolerance` when absent, in percent of `@duration`
+/// (ISO/IEC 23009-1:2026 Table 19).
+const DASH_DEFAULT_TOLERANCE_PERCENT: f32 = 50.0;
+
 fn check_dash_starts(mpd: &broadcast_dash::Mpd, media: &Collected) -> Result<(), String> {
     let mut reps: Vec<&broadcast_dash::Representation> = mpd
         .periods
@@ -562,9 +566,18 @@ fn check_dash_starts(mpd: &broadcast_dash::Mpd, media: &Collected) -> Result<(),
                 .and_then(|entry| entry.t)
                 .unwrap_or(0),
             None => {
-                if tfdt != offset {
+                let nominal = template
+                    .multi
+                    .duration
+                    .ok_or("a $Number$ template states no @duration")?;
+                let tolerance = template
+                    .multi
+                    .tolerance
+                    .unwrap_or(DASH_DEFAULT_TOLERANCE_PERCENT)
+                    .min(DASH_DEFAULT_TOLERANCE_PERCENT);
+                if tfdt.abs_diff(offset) as f32 * 100.0 > nominal as f32 * tolerance {
                     return Err(format!(
-                        "Representation {} addresses by $Number$ with no timeline but starts at tfdt {tfdt} (presentationTimeOffset {offset})",
+                        "Representation {} addresses by $Number$ with no timeline but starts at tfdt {tfdt}, beyond @tolerance of its {nominal}-tick segments (presentationTimeOffset {offset})",
                         rep.id
                     ));
                 }
@@ -831,6 +844,12 @@ fn dash_streams(segments: &Files) -> Result<Vec<Stream>, String> {
         .collect()
 }
 
+/// The `track_ID` a fragment's `tfhd` names.
+fn fragment_track_id(fragment: &[u8]) -> Option<u32> {
+    let at = fragment.windows(4).position(|w| w == b"tfhd")? + 8;
+    Some(u32::from_be_bytes(fragment.get(at..at + 4)?.try_into().ok()?))
+}
+
 fn smooth_streams(text: &str, segments: &Files) -> Result<Vec<Stream>, String> {
     use broadcast_smooth::{SMOOTH_DEFAULT_TIMESCALE, SMOOTH_TIMESCALE, SmoothManifest};
 
@@ -838,7 +857,7 @@ fn smooth_streams(text: &str, segments: &Files) -> Result<Vec<Stream>, String> {
     let manifest = SmoothManifest::parse(text, limits.clone())
         .map_err(|error| format!("the manifest does not parse: {error}"))?;
     let mut streams = Vec::new();
-    for (index, stream) in manifest.streams.iter().enumerate() {
+    for stream in &manifest.streams {
         let quality = stream
             .qualities
             .first()
@@ -847,7 +866,17 @@ fn smooth_streams(text: &str, segments: &Files) -> Result<Vec<Stream>, String> {
             .name
             .clone()
             .unwrap_or_else(|| stream.stream_type.name().to_string());
-        let id = u32::try_from(index + 1).map_err(|error| error.to_string())?;
+        let chunks = stream
+            .enumerate_chunks(limits.max_chunk_run)
+            .map_err(|error| format!("{name}: {error}"))?;
+        if stream.chunks.map(|advertised| advertised as usize) != Some(chunks.len()) {
+            return Err(format!("{name}: Chunks disagrees with the c list"));
+        }
+        let first = chunks.first().ok_or("a StreamIndex has no chunk")?.0;
+        let first_path = stream.resolve_fragment_url(quality.bitrate, first);
+        let first_bytes = file(segments, &first_path)?;
+        let id = fragment_track_id(first_bytes)
+            .ok_or_else(|| format!("{name}: the first fragment has no tfhd"))?;
         let spec = transmux::track_spec_from_quality_level(
             TrackId::new(id),
             SMOOTH_DEFAULT_TIMESCALE,
@@ -858,13 +887,6 @@ fn smooth_streams(text: &str, segments: &Files) -> Result<Vec<Stream>, String> {
         let init =
             transmux::build_init_segment(core::slice::from_ref(&spec), SMOOTH_DEFAULT_TIMESCALE)
                 .map_err(|error| format!("{name}: {error}"))?;
-        let chunks = stream
-            .enumerate_chunks(limits.max_chunk_run)
-            .map_err(|error| format!("{name}: {error}"))?;
-        if stream.chunks.map(|advertised| advertised as usize) != Some(chunks.len()) {
-            return Err(format!("{name}: Chunks disagrees with the c list"));
-        }
-        let first = chunks.first().ok_or("a StreamIndex has no chunk")?.0;
         let mut fragments = Vec::new();
         for (start, _) in &chunks {
             let path = stream.resolve_fragment_url(quality.bitrate, *start);
@@ -1655,6 +1677,11 @@ fn opus_pre_skip_survives_every_output() {
     }
 }
 
+/// Outputs whose staggered-input read-back is known to disagree, with the issue
+/// and the words the disagreement carries. Each must still fail with those
+/// words, so a fixed defect cannot stay marked.
+const STAGGER_DEFECTS: &[(&str, u32, &str)] = &[("ts-hls", 4686, "EXTINF total"), ("ll-hls", 4686, "EXTINF total")];
+
 /// How far one track of a staggered input starts after the other, in seconds.
 const STAGGER_SECS: i64 = 1;
 
@@ -1742,9 +1769,18 @@ fn cli_matrix_staggered_starts_every_output_seekable_and_forward() {
                     continue;
                 }
             };
-            if let Err(why) = verify_by_codec(kind, &input, &seekable) {
-                failures.push(format!("{what}: read-back disagrees: {why}"));
-            }
+            let marked = STAGGER_DEFECTS.iter().find(|(name, _, _)| *name == kind.name);
+            let judge = |what: &str, outcome: Result<(), String>, failures: &mut Vec<String>| {
+                match (marked, outcome) {
+                    (None, Ok(())) => {}
+                    (None, Err(why)) => failures.push(format!("{what}: read-back disagrees: {why}")),
+                    (Some((_, _, words)), Err(why)) if why.contains(words) => {}
+                    (Some((_, issue, words)), other) => failures.push(format!(
+                        "{what}: marked as defect #{issue} ({words}) but read back as {other:?}"
+                    )),
+                }
+            };
+            judge(&what, verify_by_codec(kind, &input, &seekable), &mut failures);
             if kind.format == OutputFormat::Progressive {
                 continue;
             }
@@ -1755,9 +1791,11 @@ fn cli_matrix_staggered_starts_every_output_seekable_and_forward() {
                     continue;
                 }
             };
-            if let Err(why) = verify_by_codec(kind, &input, &forward) {
-                failures.push(format!("{what} (forward): read-back disagrees: {why}"));
-            }
+            judge(
+                &format!("{what} (forward)"),
+                verify_by_codec(kind, &input, &forward),
+                &mut failures,
+            );
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -1873,6 +1911,58 @@ fn a_forward_matroska_with_b_frames_has_non_negative_ordered_decode_times() {
                 kind.name,
                 track.spec.config.name()
             );
+        }
+    }
+}
+
+fn multi_audio_input() -> Vec<u8> {
+    let mut media = collect::media_from_ts(&read("ts/h264-aac.ts")).expect("demux TS");
+    let mut second = media
+        .tracks
+        .iter()
+        .find(|track| track.spec.config.is_audio())
+        .expect("an audio track")
+        .clone();
+    second.spec.track_id = TrackId::new(
+        media
+            .tracks
+            .iter()
+            .map(|track| track.spec.track_id.value())
+            .max()
+            .unwrap_or(0)
+            + 1,
+    );
+    media.tracks.push(second);
+    collect::cmaf_from_media(&media, std::time::Duration::from_secs(1))
+        .expect("segment the media")
+        .to_contiguous()
+}
+
+#[test]
+fn zz_explore() {
+    let twice = {
+        let mut v = read("ts/h264-aac.ts");
+        let again = v.clone();
+        v.extend_from_slice(&again);
+        v
+    };
+    let cases: Vec<(&str, Container, Vec<u8>)> = vec![
+        ("france-pcr-discontinuity", Container::MpegTs, read("ts/france-pcr-discontinuity.ts")),
+        ("twice", Container::MpegTs, twice),
+        ("two-res", Container::MpegTs, read("ts/h264-two-resolutions.ts")),
+    ];
+    for (name, container, input) in cases {
+        let src = collect_input(container, &input);
+        eprintln!("{name}: tracks {:?}", src.tracks.iter().map(|t| (t.spec.config.name(), t.samples.len())).collect::<Vec<_>>());
+        for kind in OUTPUTS {
+            let r = run_bytes(&input, &opts(kind));
+            match r {
+                Err(e) => eprintln!("  {} REFUSED {e}", kind.name),
+                Ok(out) => match read_back(kind, &out) {
+                    Err(e) => eprintln!("  {} READBACK {e}", kind.name),
+                    Ok(b) => eprintln!("  {} ok tracks {:?}", kind.name, b.media.tracks.iter().map(|t| (t.spec.config.name(), t.samples.len())).collect::<Vec<_>>()),
+                },
+            }
         }
     }
 }

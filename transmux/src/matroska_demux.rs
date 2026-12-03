@@ -948,7 +948,7 @@ impl MatroskaDemux {
             {
                 Ok(Some(mapped)) => mapped,
                 Ok(None) => (data_config(&self.tracks[index].info), None),
-                Err(_) if codec_needs_first_frame(&self.tracks[index].info) => {
+                Err(_) if is_ac3_family(&self.tracks[index].info) => {
                     self.events.push_back(DemuxEvent::damage(Damage::new(
                         DamageKind::MediaUnitDropped,
                         Severity::Degraded,
@@ -1438,6 +1438,14 @@ fn codec_needs_first_frame(info: &TrackInfo) -> bool {
         TRACK_TYPE_AUDIO => matches!(info.codec_id(), CODEC_A_AC3 | CODEC_A_EAC3),
         _ => false,
     }
+}
+
+/// Whether the track is `A_AC3` or `A_EAC3`, whose Blocks are each one
+/// syncframe or access unit, so a Block that is none leaves the next to
+/// configure the track.
+fn is_ac3_family(info: &TrackInfo) -> bool {
+    info.track_type_value() == TRACK_TYPE_AUDIO
+        && matches!(info.codec_id(), CODEC_A_AC3 | CODEC_A_EAC3)
 }
 
 /// The AC-3 configuration from the track's first Block, which is one

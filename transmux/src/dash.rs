@@ -195,8 +195,6 @@ const ROLE_MAIN: &str = "main";
 /// `Period@id` of the single Period this packager emits.
 const PERIOD_ID: &str = "0";
 
-/// Milliseconds in one tenth of a second.
-const MILLIS_PER_TENTH: u64 = 100;
 /// Ends of the RFC 9562 §4 UUID text groups in hex digits (8-4-4-4-12).
 const UUID_GROUP_1_END: usize = 8;
 const UUID_GROUP_2_END: usize = 12;
@@ -965,12 +963,11 @@ impl DashPackager {
                 .fold(Duration::ZERO, |total, duration| {
                     total.saturating_add(duration)
                 });
-            let tenths = div_round(
-                u64::try_from(total.as_millis()).unwrap_or(u64::MAX),
-                MILLIS_PER_TENTH,
-            );
+            let millis = total
+                .as_nanos()
+                .div_ceil(u128::from(broadcast_core::units::NANOS_PER_MILLI));
             mpd.media_presentation_duration = Some(Duration::from_millis(
-                tenths.saturating_mul(MILLIS_PER_TENTH),
+                u64::try_from(millis).unwrap_or(u64::MAX),
             ));
         }
 
