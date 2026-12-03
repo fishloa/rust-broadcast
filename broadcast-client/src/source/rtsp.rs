@@ -646,7 +646,7 @@ impl RtspSource {
                 if let Some(conn) = self.conn {
                     self.actions.push_back(Action::Send {
                         conn,
-                        bytes: request,
+                        bytes: request.into_bytes(),
                     });
                 }
             }

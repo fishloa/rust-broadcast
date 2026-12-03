@@ -493,7 +493,7 @@ impl Verifier {
     ///
     /// # Errors
     ///
-    /// [`crate::Error::DigestLimitsRequired`] for `Credentials::Digest`.
+    /// [`crate::Error::DigestLimitsRequired`] for `Credentials::Digest` and `Credentials::Password`.
     pub fn new(credentials: Credentials, realm: impl Into<String>) -> crate::Result<Self> {
         // Stored in the form it is rendered in, so the realm a client echoes
         // back (and hashes into HA1) is the realm the server compares.
@@ -508,7 +508,9 @@ impl Verifier {
                 password: core::mem::take(password),
                 realm,
             },
-            Credentials::Digest { .. } => return Err(crate::Error::DigestLimitsRequired),
+            Credentials::Digest { .. } | Credentials::Password { .. } => {
+                return Err(crate::Error::DigestLimitsRequired);
+            }
             Credentials::Bearer { token } => VerifierScheme::Bearer {
                 token: core::mem::take(token),
             },

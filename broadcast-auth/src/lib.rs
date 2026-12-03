@@ -16,7 +16,7 @@ mod trusted_proxy;
 mod userinfo;
 
 pub use auth::{AuthDecision, AuthEvent, AuthLimits, AuthState, CookieWatch, carries_credentials};
-pub use authenticator::{Authenticator, respond};
+pub use authenticator::{Authenticator, DigestAlgorithm, respond};
 pub use challenge::{
     BearerError, Challenge, ParsedChallenges, Scheme, is_stale_challenge, parse_challenges,
 };
