@@ -24,7 +24,9 @@ fn verify(uri: &str) -> AuthResult {
 #[test]
 fn the_wall_clock_rejects_an_expired_token() {
     let exp = now() - 60;
-    let query = keys().sign("k", "/s/m.m3u8", exp, None).unwrap();
+    let query = keys()
+        .sign("k", "GET", "/s/m.m3u8", &[], exp, None)
+        .unwrap();
     assert_eq!(
         verify(&format!("/s/m.m3u8?{query}")),
         AuthResult::Unauthorized
@@ -34,12 +36,14 @@ fn the_wall_clock_rejects_an_expired_token() {
 #[test]
 fn a_future_expiration_is_accepted() {
     let exp = now() + 3600;
-    let query = keys().sign("k", "/s/m.m3u8", exp, None).unwrap();
+    let query = keys()
+        .sign("k", "GET", "/s/m.m3u8", &[], exp, None)
+        .unwrap();
     assert_eq!(verify(&format!("/s/m.m3u8?{query}")), AuthResult::Ok);
 }
 
 #[test]
 fn exp_one_is_already_expired() {
-    let query = keys().sign("k", "/s", 1, None).unwrap();
+    let query = keys().sign("k", "GET", "/s", &[], 1, None).unwrap();
     assert_eq!(verify(&format!("/s?{query}")), AuthResult::Unauthorized);
 }

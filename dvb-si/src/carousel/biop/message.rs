@@ -338,6 +338,26 @@ pub struct ServiceContext<'a> {
     pub data: &'a [u8],
 }
 
+/// The number of bytes the BIOP message at the start of `bytes` occupies,
+/// from its magic and `message_size` alone, so a walker can step over a
+/// message whose body it could not parse.
+///
+/// # Errors
+///
+/// `bytes` does not start with a BIOP header, or declares more than it holds.
+pub fn biop_frame_len(bytes: &[u8]) -> Result<usize> {
+    let magic = crate::wire::be_u32(bytes, BIOP_MAGIC_OFFSET, "BIOP magic")?;
+    if magic != BIOP_MAGIC {
+        return Err(Error::InvalidSync(broadcast_core::error::InvalidSync::new(
+            "BIOP magic",
+            BIOP_MAGIC,
+            magic,
+        )));
+    }
+    let size = crate::wire::be_u32(bytes, BIOP_MESSAGE_SIZE_OFFSET, "message_size")?;
+    Ok(super::span(BIOP_HEADER_LEN, size, bytes.len())?.end)
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 /// Parse the common BIOP message header (magic, version, byte_order, message_type,

@@ -40,7 +40,9 @@ fuzz_target!(|data: &[u8]| {
         let again = parse_ttml(&imsc.text, XML_LIMITS)
             .unwrap_or_else(|e| panic!("own IMSC does not parse: {e:?}\n{:?}", imsc.text));
         let times = |c: &[caption_convert::Cue]| -> Vec<(u64, u64)> {
-            c.iter().map(|c| (c.start.ticks_90khz(), c.end.ticks_90khz())).collect()
+            c.iter()
+                .map(|c| (c.start.ticks_90khz(), c.end.ticks_90khz()))
+                .collect()
         };
         assert_eq!(times(&again.plain_cues()), times(&plain), "{:?}", imsc.text);
     }

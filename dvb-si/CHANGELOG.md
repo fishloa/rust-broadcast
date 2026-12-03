@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `SiDemux`'s version gate keys an SDT by `original_network_id` and an EIT by `transport_stream_id` and `original_network_id` too, so two networks sharing a `transport_stream_id` are suppressed independently (#4711).
+- `demux::SiDemux` forgets the version gate of a PMT PID the PAT dropped, so a returning programme's unchanged PMT is emitted again (R11-e, #4711).
+- `carousel::biop::fs::CarouselFs::from_modules` skips a BIOP message it cannot parse by its declared size, keeps the rest of the module and reports it through `damage()` (R11-l, #4711).
+
+### Breaking
+
+- `mux::SiMux::new` takes `SiMuxLimits { max_rejected }` (the `Default` impl is gone); `rejected()` is an iterator, `take_rejected()` drains it, `rejected_dropped()` counts what the bound dropped. `mux::SectionKey` gains `sub_table: Option<sub_table::SubTableId>` and `in_sub_table`: a section is keyed by `table_id_extension`, `current_next_indicator` and, for the SDT and EIT, `original_network_id` (and the EIT's `transport_stream_id`), so a second service's EIT present/following, a second PMT on one PID or a second network's SDT-other no longer replaces the first. A key from `SectionKey::new` names no sub_table and removes every one's section (R11-c, R11-g, #4711).
+- `collect::SectionSetCollector::new` takes a `NonZeroUsize`; `SectionSetKey` carries the `sub_table::SubTableQualifier`, so SDT sub_tables of two networks sharing a `transport_stream_id` are collected apart (R11-d, R11-m, #4711).
+- `services::ServiceList::new` takes `ServiceListLimits { max_services }`; a complete SDT replaces the services of its own `(original_network_id, transport_stream_id)`; `refused_for_capacity()` counts what the bound refused (R11-f, #4711).
+
 ### Breaking
 
 - `carousel::biop::message::decompress_zlib`, `MAX_DECOMPRESSED_MODULE_SIZE` and `MAX_DECOMPRESSED_MODULE_LIMIT` are deleted: the decompressed-size bound is the caller's. Call `decompress_zlib_bounded(data, Limit::new(name, bytes))`, for example with the `original_size` of the module's `compressed_module_descriptor`. Inflation stops one byte past the limit and the result is `Error::TooLarge` (R9-15, #4708).

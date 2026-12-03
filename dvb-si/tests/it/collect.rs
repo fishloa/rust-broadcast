@@ -640,6 +640,7 @@ fn collector_reemits_on_version_bump() {
     );
 }
 
-const TEST_MAX_PARTIAL_KEYS: usize = 256;
+const TEST_MAX_PARTIAL_KEYS: core::num::NonZeroUsize =
+    core::num::NonZeroUsize::MIN.saturating_add(255);
 
 const TEST_MAX_LOGICAL_KEYS: usize = 256;

@@ -14,7 +14,9 @@
 //! [`PMT_MAX_INTERVAL`]). The measurement side of the same intervals is
 //! TR 101 290 v1.4.1 Table 5.0c (`dvb_conformance::repetition`).
 
+use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 use core::time::Duration;
 
 use broadcast_core::Parse;
@@ -23,6 +25,8 @@ use mpeg_ts::mux::{SectionPacketiser, split_sections};
 use mpeg_ts::pid::{Pid, well_known};
 use mpeg_ts::section::Section;
 use mpeg_ts::ts::TS_PACKET_SIZE;
+
+use crate::sub_table::SubTableId;
 
 /// `table_id` of the PAT (ISO/IEC 13818-1 §2.4.4.3).
 const PAT_TABLE_ID: u8 = crate::table_id::TableId::Pat as u8;
@@ -158,13 +162,18 @@ pub const PMT_MAX_INTERVAL: SectionInterval =
 
 // ── SiMux ────────────────────────────────────────────────────────────────────
 
-/// The key one scheduled section is stored under: the PID it is carried on
-/// and its identity inside that PID — `table_id` plus `section_number`
-/// (ISO/IEC 13818-1 §2.4.4.4 / EN 300 468 §5.2). Several distinct tables
-/// share a PID by spec (TDT/TOT both on `0x0014`, SDT/BAT both on `0x0011`,
-/// EIT present/following vs. schedule sub-tables on `0x0012`), and a long
-/// table spans several sections told apart by `section_number`, so neither
-/// PID alone nor PID plus `table_id` names a section.
+/// The key one scheduled section is stored under: the PID it is carried on,
+/// its `table_id`, its `section_number` and, for a long-form section, the
+/// sub_table it belongs to (ISO/IEC 13818-1 §2.4.4 / EN 300 468 §5.2): the
+/// `table_id_extension`, `current_next_indicator` and, for the SDT and EIT,
+/// the identifying fields after the header (see [`crate::sub_table`]).
+/// Several distinct tables share a PID by spec (TDT/TOT both on `0x0014`,
+/// SDT/BAT both on `0x0011`, the present/following EIT of every service on
+/// `0x0012`, several program_map_sections on one PMT PID), so neither PID
+/// plus `table_id` nor PID plus `section_number` names a section.
+///
+/// [`SectionKey::new`] names no sub_table: [`SiMux::remove`] takes it to mean
+/// every sub_table's section `section_number` of that `table_id` on the PID.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -175,17 +184,35 @@ pub struct SectionKey {
     pub table_id: u8,
     /// `section_number`: the section's position in its table.
     pub section_number: u8,
+    /// The sub_table of a long-form section; `None` for a short-form one.
+    pub sub_table: Option<SubTableId>,
 }
 
 impl SectionKey {
-    /// The key of the section `section_number` of table `table_id` on `pid`.
+    /// The key of the section `section_number` of table `table_id` on `pid`,
+    /// naming no sub_table.
     #[must_use]
     pub const fn new(pid: Pid, table_id: u8, section_number: u8) -> Self {
         Self {
             pid,
             table_id,
             section_number,
+            sub_table: None,
         }
+    }
+
+    /// This key within `sub_table`.
+    #[must_use]
+    pub const fn in_sub_table(mut self, sub_table: SubTableId) -> Self {
+        self.sub_table = Some(sub_table);
+        self
+    }
+
+    fn covers(&self, stored: &Self) -> bool {
+        self.pid == stored.pid
+            && self.table_id == stored.table_id
+            && self.section_number == stored.section_number
+            && self.sub_table.is_none_or(|s| Some(s) == stored.sub_table)
     }
 }
 
@@ -220,7 +247,7 @@ pub enum SectionRejection {
     /// section, so a batch is ambiguous; register each on its own call.
     MoreThanOneSection,
     /// Several sections on one PID carried the same `(table_id,
-    /// section_number)`: the second would silently replace the first.
+    /// section_number)` and sub_table: the second would silently replace the first.
     DuplicateSection,
     /// The section bytes did not parse as a section header.
     Malformed,
@@ -258,7 +285,7 @@ broadcast_core::impl_spec_display!(SectionRejection);
 /// monotonically-increasing `now` values to get 188-byte TS packets for every
 /// entry whose interval has elapsed since its last emission.
 ///
-/// Entries are keyed by [`SectionKey`]: `(pid, table_id, section_number)`.
+/// Entries are keyed by [`SectionKey`]: the PID, `table_id`, `section_number` and sub_table.
 /// A section is given as a single `Section`: the length and CRC are derived
 /// from the section's own fields when it is packetised, so a caller cannot
 /// hand the scheduler bytes that are not a section, sections of mixed tables,
@@ -278,7 +305,9 @@ broadcast_core::impl_spec_display!(SectionRejection);
 /// [`upsert`](Self::upsert) at all.
 pub struct SiMux {
     entries: Vec<Entry>,
-    rejected: Vec<RejectedSection>,
+    rejected: VecDeque<RejectedSection>,
+    max_rejected: usize,
+    rejected_dropped: u64,
     /// One packetiser per distinct PID, shared across every table_id on it.
     packetisers: Vec<SectionPacketiser>,
 }
@@ -303,21 +332,40 @@ fn packetiser_for(packetisers: &mut Vec<SectionPacketiser>, pid: Pid) -> &mut Se
     }
 }
 
+/// The caller's bound on what a [`SiMux`] keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SiMuxLimits {
+    /// How many [`RejectedSection`]s [`SiMux::rejected`] holds; past it the
+    /// oldest is dropped and counted in [`SiMux::rejected_dropped`].
+    pub max_rejected: NonZeroUsize,
+}
+
 impl SiMux {
     /// Create an empty scheduler (no entries, no pending emissions).
-    pub fn new() -> Self {
+    #[must_use]
+    pub fn new(limits: SiMuxLimits) -> Self {
         Self {
             entries: Vec::new(),
-            rejected: Vec::new(),
+            rejected: VecDeque::new(),
+            max_rejected: limits.max_rejected.get(),
+            rejected_dropped: 0,
             packetisers: Vec::new(),
         }
+    }
+
+    fn reject(&mut self, pid: Pid, reason: SectionRejection) {
+        if self.rejected.len() >= self.max_rejected {
+            self.rejected.pop_front();
+            self.rejected_dropped = self.rejected_dropped.saturating_add(1);
+        }
+        self.rejected.push_back(RejectedSection { pid, reason });
     }
 
     /// Register or replace one section carried on `pid` at `interval` (a
     /// validated [`SectionInterval`]: EN 300 468 §5.1.4.1's 25 ms floor).
     ///
     /// The section is stored under its own [`SectionKey`], so re-calling for
-    /// the same `(pid, table_id, section_number)` updates that one section
+    /// the same key (`pid`, `table_id`, `section_number` and sub_table) updates that one section
     /// and its interval while preserving the PID's shared continuity counter;
     /// any other section becomes a second, independent entry.
     ///
@@ -341,7 +389,7 @@ impl SiMux {
         let rejection = self.register(pid, section, interval);
         match rejection {
             Some(reason) => {
-                self.rejected.push(RejectedSection { pid, reason });
+                self.reject(pid, reason);
                 Err(reason)
             }
             None => Ok(()),
@@ -370,10 +418,16 @@ impl SiMux {
                 return Some(SectionRejection::MoreThanOneSection);
             }
         };
+        let sub_table = if owned.section_syntax_indicator {
+            Some(SubTableId::of_section(&owned))
+        } else {
+            None
+        };
         let key = SectionKey {
             pid,
             table_id: owned.table_id,
             section_number: owned.section_number,
+            sub_table,
         };
         let Ok(stored) = owned.serialize() else {
             return Some(SectionRejection::Malformed);
@@ -395,12 +449,12 @@ impl SiMux {
         None
     }
 
-    /// Stop sending the section stored under `key`. Returns whether it was
-    /// scheduled. The PID's shared continuity counter is kept, so a later
+    /// Stop sending the section stored under `key` (every sub_table's, when
+    /// the key names none). Returns whether any was scheduled. The PID's shared continuity counter is kept, so a later
     /// section on that PID continues the count.
     pub fn remove(&mut self, key: SectionKey) -> bool {
         let before = self.entries.len();
-        self.entries.retain(|e| e.key != key);
+        self.entries.retain(|e| !key.covers(&e.key));
         self.entries.len() != before
     }
 
@@ -410,12 +464,25 @@ impl SiMux {
     }
 
     /// The sections that could not be scheduled, with why, in the order they
-    /// were refused. Never silently dropped: read it after
+    /// were refused, oldest first; at most [`SiMuxLimits::max_rejected`] are
+    /// held, and a dropped one is counted by
+    /// [`rejected_dropped`](Self::rejected_dropped). Read it after
     /// [`upsert`](Self::upsert) to surface a bad input instead of trusting the
     /// scheduler to have taken everything.
+    pub fn rejected(&self) -> impl ExactSizeIterator<Item = &RejectedSection> + '_ {
+        self.rejected.iter()
+    }
+
+    /// Take every held rejection, oldest first, leaving none.
+    pub fn take_rejected(&mut self) -> Vec<RejectedSection> {
+        self.rejected.drain(..).collect()
+    }
+
+    /// How many rejections were dropped to stay within
+    /// [`SiMuxLimits::max_rejected`].
     #[must_use]
-    pub fn rejected(&self) -> &[RejectedSection] {
-        &self.rejected
+    pub fn rejected_dropped(&self) -> u64 {
+        self.rejected_dropped
     }
 
     /// PAT at [`PAT_MAX_INTERVAL`] on PID 0x0000.
@@ -556,12 +623,17 @@ impl SiMux {
 }
 
 fn sections_are_distinct(sections: &[&[u8]]) -> bool {
-    let mut keys: Vec<(u8, u8)> = Vec::with_capacity(sections.len());
+    let mut keys: Vec<(u8, u8, Option<SubTableId>)> = Vec::with_capacity(sections.len());
     for bytes in sections {
         let Ok(section) = Section::parse(bytes) else {
             return true;
         };
-        let key = (section.table_id, section.section_number);
+        let sub_table = if section.section_syntax_indicator {
+            Some(SubTableId::of_section(&section))
+        } else {
+            None
+        };
+        let key = (section.table_id, section.section_number, sub_table);
         if keys.contains(&key) {
             return false;
         }
@@ -587,16 +659,10 @@ fn upsert_checked(
             expected: table_id,
             found: section.first().copied(),
         };
-        mux.rejected.push(RejectedSection { pid, reason });
+        mux.reject(pid, reason);
         return Err(reason);
     }
     mux.upsert(pid, section, interval)
-}
-
-impl Default for SiMux {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 #[cfg(test)]
@@ -605,6 +671,12 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
     use mpeg_ts::ts::{ContinuityCounter, SectionReassembler, TsPacket};
+
+    fn test_mux() -> SiMux {
+        SiMux::new(SiMuxLimits {
+            max_rejected: NonZeroUsize::new(8).expect("non-zero"),
+        })
+    }
 
     fn concat_sections(sections: &[Vec<u8>]) -> Vec<u8> {
         let total: usize = sections.iter().map(|s| s.len()).sum();
@@ -652,16 +724,15 @@ mod tests {
 
     #[test]
     fn new_and_default_simux_are_empty() {
-        for mut mux in [SiMux::new(), SiMux::default()] {
-            let pkts = mux.poll(Instant::ZERO);
-            assert!(pkts.is_empty());
-        }
+        let mut mux = test_mux();
+        let pkts = mux.poll(Instant::ZERO);
+        assert!(pkts.is_empty());
     }
 
     #[test]
     fn first_poll_always_emits() {
         let s = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0xAA; 10]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         mux.upsert(
             Pid::from_const(0x0100),
             s.clone(),
@@ -676,7 +747,7 @@ mod tests {
     fn first_poll_emits_all_entries() {
         let s1 = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x01; 5]);
         let s2 = test_fixtures::psi::long_section(0x46, 1, 0, 0, &[0x02; 5]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         mux.upsert(
             Pid::from_const(0x0100),
             s1.clone(),
@@ -704,7 +775,7 @@ mod tests {
     #[test]
     fn entry_emits_only_when_due() {
         let s = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0xAA; 10]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         mux.upsert(
             Pid::from_const(0x0100),
             s.clone(),
@@ -733,7 +804,7 @@ mod tests {
     fn two_entries_different_cadence() {
         let s1 = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x01; 5]);
         let s2 = test_fixtures::psi::long_section(0x46, 1, 0, 0, &[0x02; 5]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         mux.upsert(
             Pid::from_const(0x0100),
             concat_sections(&[s1]),
@@ -790,7 +861,7 @@ mod tests {
     #[test]
     fn entry_emits_again_after_full_interval() {
         let s = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0xAA; 20]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         mux.upsert(
             Pid::from_const(0x0100),
             s,
@@ -819,9 +890,10 @@ mod tests {
     fn upsert_updates_existing_entry() {
         // Same table_id (0x42, SDT actual) both times: this is a genuine
         // update of the same logical table, so it must replace, not add.
-        let s1 = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0xAA; 5]);
-        let s2 = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0xBB; 10]);
-        let mut mux = SiMux::new();
+        let s1 = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x00, 0x01, 0xFF, 0xAA, 0xAA]);
+        let s2 =
+            test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x00, 0x01, 0xFF, 0xBB, 0xBB, 0xBB]);
+        let mut mux = test_mux();
 
         mux.upsert(
             Pid::from_const(0x0100),
@@ -861,7 +933,7 @@ mod tests {
     fn upsert_tdt_then_tot_both_emitted_with_continuous_cc() {
         let tdt = test_fixtures::psi::long_section(0x70, 1, 0, 0, &[0xAA; 5]); // TDT
         let tot = test_fixtures::psi::long_section(0x73, 1, 0, 0, &[0xBB; 8]); // TOT
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
 
         mux.upsert_tdt(tdt.clone()).expect("scheduled section");
         mux.upsert_tot(tot.clone()).expect("scheduled section");
@@ -899,7 +971,7 @@ mod tests {
     fn upsert_sdt_and_bat_both_emitted() {
         let sdt = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0xCC; 5]);
         let bat = test_fixtures::psi::long_section(0x4A, 1, 0, 0, &[0xDD; 6]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
 
         mux.upsert_sdt_actual(sdt.clone())
             .expect("scheduled section");
@@ -925,12 +997,138 @@ mod tests {
         assert!(table_ids_seen.contains(&0x4A), "BAT missing");
     }
 
+    fn emitted_sections(mux: &mut SiMux) -> Vec<Vec<u8>> {
+        let mut reasm = SectionReassembler::default();
+        for raw in &mux.poll(Instant::ZERO) {
+            let pkt = TsPacket::parse(raw).unwrap();
+            reasm.feed(pkt.payload.unwrap(), pkt.header.pusi);
+        }
+        core::iter::from_fn(|| reasm.pop_section())
+            .map(|s| s.as_ref().to_vec())
+            .collect()
+    }
+
+    fn eit_pf(service_id: u16, tsid: u16, onid: u16, tag: u8) -> Vec<u8> {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&tsid.to_be_bytes());
+        payload.extend_from_slice(&onid.to_be_bytes());
+        payload.extend_from_slice(&[0x00, 0x4E, tag]);
+        test_fixtures::psi::long_section(0x4E, service_id, 0, 0, &payload)
+    }
+
+    fn sdt(tsid: u16, onid: u16, tag: u8) -> Vec<u8> {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&onid.to_be_bytes());
+        payload.extend_from_slice(&[0xFF, tag]);
+        test_fixtures::psi::long_section(0x46, tsid, 0, 0, &payload)
+    }
+
+    /// R11-c (#4711): the present/following EIT of several services shares
+    /// one PID, table_id and section_number; each is its own sub_table.
+    #[test]
+    fn every_services_eit_present_following_is_scheduled() {
+        let mut mux = test_mux();
+        let sections: Vec<Vec<u8>> = (1..=3u16)
+            .map(|svc| eit_pf(svc, 1000, 1, svc as u8))
+            .collect();
+        for section in &sections {
+            mux.upsert(
+                Pid::from_const(0x0012),
+                section.clone(),
+                EIT_PF_ACTUAL_MAX_INTERVAL,
+            )
+            .expect("scheduled");
+        }
+        assert_eq!(mux.keys().count(), 3);
+        let mut got = emitted_sections(&mut mux);
+        got.sort();
+        let mut want = sections;
+        want.sort();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn two_networks_sdt_other_with_one_transport_stream_id_are_both_scheduled() {
+        let mut mux = test_mux();
+        let (a, b) = (sdt(1000, 1, 0xA1), sdt(1000, 2, 0xB2));
+        for section in [&a, &b] {
+            mux.upsert(well_known::SDT_BAT, section.clone(), SDT_OTHER_MAX_INTERVAL)
+                .expect("scheduled");
+        }
+        let mut got = emitted_sections(&mut mux);
+        got.sort();
+        let mut want = vec![a, b];
+        want.sort();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn two_programmes_pmt_on_one_pid_are_both_scheduled() {
+        let mut mux = test_mux();
+        let (a, b) = (
+            test_fixtures::psi::long_section(0x02, 1, 0, 0, &[0xE1, 0x00, 0xF0, 0x00]),
+            test_fixtures::psi::long_section(0x02, 2, 0, 0, &[0xE1, 0x00, 0xF0, 0x00]),
+        );
+        for section in [&a, &b] {
+            mux.upsert(Pid::from_const(0x0100), section.clone(), PMT_MAX_INTERVAL)
+                .expect("scheduled");
+        }
+        assert_eq!(emitted_sections(&mut mux).len(), 2);
+    }
+
+    #[test]
+    fn a_newer_section_of_the_same_sub_table_replaces_only_its_own() {
+        let mut mux = test_mux();
+        let pid = Pid::from_const(0x0012);
+        for svc in [1u16, 2] {
+            mux.upsert(pid, eit_pf(svc, 1000, 1, 0x10), EIT_PF_ACTUAL_MAX_INTERVAL)
+                .expect("scheduled");
+        }
+        let newer = eit_pf(2, 1000, 1, 0x20);
+        mux.upsert(pid, newer.clone(), EIT_PF_ACTUAL_MAX_INTERVAL)
+            .expect("replaced");
+        assert_eq!(mux.keys().count(), 2);
+        let got = emitted_sections(&mut mux);
+        assert!(got.contains(&newer));
+        assert!(got.contains(&eit_pf(1, 1000, 1, 0x10)));
+    }
+
+    #[test]
+    fn removing_a_key_without_a_sub_table_removes_every_sub_table_section() {
+        let mut mux = test_mux();
+        let pid = Pid::from_const(0x0012);
+        for svc in [1u16, 2] {
+            mux.upsert(pid, eit_pf(svc, 1000, 1, 0x10), EIT_PF_ACTUAL_MAX_INTERVAL)
+                .expect("scheduled");
+        }
+        let one = mux.keys().next().expect("a key");
+        assert!(mux.remove(one));
+        assert_eq!(mux.keys().count(), 1);
+        assert!(mux.remove(SectionKey::new(pid, 0x4E, 0)));
+        assert_eq!(mux.keys().count(), 0);
+    }
+
+    #[test]
+    fn the_rejection_log_is_bounded_and_counts_what_it_drops() {
+        let mut mux = SiMux::new(SiMuxLimits {
+            max_rejected: NonZeroUsize::new(2).expect("non-zero"),
+        });
+        for _ in 0..5 {
+            mux.upsert(well_known::PAT, Vec::new(), PAT_MAX_INTERVAL)
+                .expect_err("empty input is no section");
+        }
+        assert_eq!(mux.rejected().len(), 2);
+        assert_eq!(mux.rejected_dropped(), 3);
+        assert_eq!(mux.take_rejected().len(), 2);
+        assert_eq!(mux.rejected().len(), 0);
+    }
+
     // ── convenience constructors ─────────────────────────────────────────────
 
     #[test]
     fn upsert_sdt_actual_uses_correct_pid() {
-        let s = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x01]);
-        let mut mux = SiMux::new();
+        let s = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x00, 0x01, 0xFF, 0x01]);
+        let mut mux = test_mux();
         mux.upsert_sdt_actual(s).expect("scheduled section");
         let pkts = mux.poll(Instant::ZERO);
         let pids: Vec<Pid> = pkts
@@ -943,7 +1141,7 @@ mod tests {
     #[test]
     fn upsert_pat_uses_correct_pid() {
         let s = test_fixtures::psi::long_section(0x00, 1, 0, 0, &[0x01, 0x02]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         mux.upsert_pat(s).expect("scheduled section");
         let pkts = mux.poll(Instant::ZERO);
         assert!(!pkts.is_empty());
@@ -969,7 +1167,7 @@ mod tests {
     #[test]
     fn upsert_nit_uses_correct_pid() {
         let s = test_fixtures::psi::long_section(0x40, 1, 0, 0, &[0x01]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         mux.upsert_nit(s).expect("scheduled section");
         let pkts = mux.poll(Instant::ZERO);
         assert!(!pkts.is_empty());
@@ -995,7 +1193,7 @@ mod tests {
     #[test]
     fn upsert_tdt_uses_correct_pid() {
         let s = test_fixtures::psi::long_section(0x70, 1, 0, 0, &[0x01]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         mux.upsert_tdt(s).expect("scheduled section");
         let pkts = mux.poll(Instant::ZERO);
         let pids: Vec<Pid> = pkts
@@ -1008,7 +1206,7 @@ mod tests {
     #[test]
     fn upsert_tot_uses_correct_pid() {
         let s = test_fixtures::psi::long_section(0x73, 1, 0, 0, &[0x01]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         mux.upsert_tot(s).expect("scheduled section");
         let pkts = mux.poll(Instant::ZERO);
         let pids: Vec<Pid> = pkts
@@ -1024,7 +1222,7 @@ mod tests {
     fn upsert_rejects_an_empty_input() {
         // `table_id_of(&[])` used to return 0, so an empty registration
         // collided with the PAT entry on PID 0 and re-armed its interval.
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         let pat = test_fixtures::psi::pat_section(1, 0, &[(1, 0x1000)]);
         mux.upsert_pat(pat.clone()).expect("PAT is schedulable");
         assert_eq!(
@@ -1032,7 +1230,7 @@ mod tests {
             Err(SectionRejection::NotASection)
         );
         assert_eq!(mux.rejected().len(), 1);
-        assert_eq!(mux.rejected()[0].pid, well_known::PAT);
+        assert_eq!(mux.rejected().next().expect("one").pid, well_known::PAT);
         let pkts = mux.poll(Instant::ZERO);
         let mut reasm = SectionReassembler::default();
         for raw in &pkts {
@@ -1046,9 +1244,9 @@ mod tests {
 
     #[test]
     fn upsert_rejects_two_sections_that_share_a_key() {
-        let a = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x01]);
-        let b = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x02]);
-        let mut mux = SiMux::new();
+        let a = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x00, 0x01, 0xFF, 0x01]);
+        let b = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x00, 0x01, 0xFF, 0x02]);
+        let mut mux = test_mux();
         assert_eq!(
             mux.upsert(
                 well_known::SDT_BAT,
@@ -1061,9 +1259,9 @@ mod tests {
 
     #[test]
     fn upsert_rejects_a_second_section_of_another_table() {
-        let sdt = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x01]);
+        let sdt = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x00, 0x01, 0xFF, 0x01]);
         let bat = test_fixtures::psi::long_section(0x4A, 1, 0, 0, &[0x02]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         assert_eq!(
             mux.upsert(
                 well_known::SDT_BAT,
@@ -1078,10 +1276,10 @@ mod tests {
     fn upsert_keeps_a_complete_section_and_rejects_a_trailing_fragment() {
         // A truncated final section used to be dropped without a word, and
         // the caller could not tell it never went out.
-        let whole = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x01]);
+        let whole = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x00, 0x01, 0xFF, 0x01]);
         let mut with_tail = whole.clone();
         with_tail.extend_from_slice(&[0x4A, 0x00]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         mux.upsert(well_known::SDT_BAT, with_tail, SDT_ACTUAL_MAX_INTERVAL)
             .expect("the complete section is schedulable");
         let pkts = mux.poll(Instant::ZERO);
@@ -1097,9 +1295,21 @@ mod tests {
 
     #[test]
     fn sections_of_one_table_are_keyed_by_their_section_number() {
-        let first = test_fixtures::psi::long_section(0x4E, 1, 0, 0, &[0x01]);
-        let second = test_fixtures::psi::long_section(0x4E, 1, 0, 1, &[0x02]);
-        let mut mux = SiMux::new();
+        let first = test_fixtures::psi::long_section(
+            0x4E,
+            1,
+            0,
+            0,
+            &[0x00, 0x01, 0x00, 0x01, 0x00, 0x4E, 0x01],
+        );
+        let second = test_fixtures::psi::long_section(
+            0x4E,
+            1,
+            0,
+            1,
+            &[0x00, 0x01, 0x00, 0x01, 0x00, 0x4E, 0x02],
+        );
+        let mut mux = test_mux();
         let pid = Pid::from_const(0x0012);
         mux.upsert(pid, first.clone(), EIT_SCHED_MAX_INTERVAL)
             .expect("first section");
@@ -1117,8 +1327,8 @@ mod tests {
 
     #[test]
     fn upsert_pat_rejects_a_section_of_another_table() {
-        let sdt = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x01]);
-        let mut mux = SiMux::new();
+        let sdt = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x00, 0x01, 0xFF, 0x01]);
+        let mut mux = test_mux();
         assert_eq!(
             mux.upsert_pat(sdt),
             Err(SectionRejection::WrongTableId {
@@ -1135,7 +1345,7 @@ mod tests {
     fn simux_round_trip_single_entry() {
         let s1 = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0xAA; 20]);
         let interval = SectionInterval::from_const(Duration::from_millis(100));
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         mux.upsert(Pid::from_const(0x0100), s1.clone(), interval)
             .expect("scheduled section");
 
@@ -1157,7 +1367,7 @@ mod tests {
     fn simux_round_trip_multi_pid() {
         let s_a = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0xA0; 10]);
         let s_b = test_fixtures::psi::long_section(0x46, 1, 0, 0, &[0xB0; 10]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         mux.upsert(
             Pid::from_const(0x0100),
             s_a.clone(),
@@ -1197,7 +1407,7 @@ mod tests {
     fn continuity_counter_continuous_across_polls() {
         // Section large enough to span at least 2 packets.
         let s = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0xAA; 250]);
-        let mut mux = SiMux::new();
+        let mut mux = test_mux();
         mux.upsert(
             Pid::from_const(0x0100),
             s,
@@ -1232,8 +1442,8 @@ mod tests {
 
     #[test]
     fn poll_into_clears_out_before_appending() {
-        let s = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0xAA; 5]);
-        let mut mux = SiMux::new();
+        let s = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x00, 0x01, 0xFF, 0xAA, 0xAA]);
+        let mut mux = test_mux();
         mux.upsert(
             Pid::from_const(0x0100),
             s,
@@ -1287,8 +1497,8 @@ mod tests {
 
     #[test]
     fn upsert_accepts_25ms_interval() {
-        let s = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0xAA; 5]);
-        let mut mux = SiMux::new();
+        let s = test_fixtures::psi::long_section(0x42, 1, 0, 0, &[0x00, 0x01, 0xFF, 0xAA, 0xAA]);
+        let mut mux = test_mux();
         mux.upsert(
             Pid::from_const(0x0100),
             s,

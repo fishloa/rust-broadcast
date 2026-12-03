@@ -2868,7 +2868,8 @@ impl HlsOrigin {
         if segment.instance.is_some_and(|e| e != self.instance) {
             return None;
         }
-        let number = self.public_msn(SegmentSeq::new(u32::try_from(segment.number).ok()?));
+        let number = broadcast_hls::MediaSequence::new(segment.number);
+        self.internal_sequence(number)?;
         Some(InProgressSegment {
             name: name.clone(),
             track: segment.track,
@@ -2887,8 +2888,12 @@ impl HlsOrigin {
 
     /// The origin sequence number a shown Media Sequence Number refers to, or
     /// `None` when it lies outside the `u32` range this origin numbers in.
-    fn internal_seq(&self, public: u64) -> Option<SegmentSeq> {
-        u32::try_from(public.checked_sub(self.media_sequence_offset)?)
+    ///
+    /// The one place a public number becomes a Trunk sequence: a caller that
+    /// holds a [`broadcast_hls::MediaSequence`] (a playlist or `seg-` name's
+    /// number) converts it here before comparing it with any Trunk progress.
+    pub fn internal_sequence(&self, public: broadcast_hls::MediaSequence) -> Option<SegmentSeq> {
+        u32::try_from(public.value().checked_sub(self.media_sequence_offset)?)
             .ok()
             .map(SegmentSeq::new)
     }
@@ -4134,7 +4139,8 @@ impl HlsOrigin {
             if epoch.is_some_and(|e| e != self.instance) {
                 return EgressResponse::NotFound;
             }
-            let Some(seq) = self.internal_seq(part.number) else {
+            let Some(seq) = self.internal_sequence(broadcast_hls::MediaSequence::new(part.number))
+            else {
                 return EgressResponse::NotFound;
             };
             if let Some(bytes) = self.trunk.part_bytes(seq, idx) {
@@ -4214,7 +4220,7 @@ impl HlsOrigin {
                 if segment.instance.is_none_or(|e| e == self.instance) =>
             {
                 (
-                    self.internal_seq(segment.number)
+                    self.internal_sequence(broadcast_hls::MediaSequence::new(segment.number))
                         .and_then(|s| locked(&self.window).bytes_of(s)),
                     if segment.instance.is_some() {
                         CachePolicy::Immutable
@@ -4374,6 +4380,12 @@ mod tests {
     /// `HlsOrigin` under test — `Fmp4` + low-latency, matching every
     /// pre-#873 test in this module (regression guard).
     fn make_origin() -> (Arc<Trunk>, HlsOrigin, media_plane::trunk::SegmentWriter) {
+        make_origin_at(0)
+    }
+
+    fn make_origin_at(
+        media_sequence_offset: u64,
+    ) -> (Arc<Trunk>, HlsOrigin, media_plane::trunk::SegmentWriter) {
         let trunk = Trunk::new(
             test_harness::plane::trunk_config()
                 .with_timed_capacity(nz(64))
@@ -4412,7 +4424,8 @@ mod tests {
                 8,
                 300_000,
             )
-            .with_low_latency(Duration::from_millis(500)),
+            .with_low_latency(Duration::from_millis(500))
+            .with_media_sequence_offset(media_sequence_offset),
         )
         .expect("valid configuration");
         origin.set_init(vec![0xAAu8; 8]);
@@ -4605,6 +4618,47 @@ mod tests {
                 }),
                 None,
                 "{other}"
+            );
+        }
+    }
+
+    /// R11-h (#4711): the number in a `seg-` name is the PUBLIC Media Sequence
+    /// Number, so the in-progress segment carries it unchanged whatever the
+    /// origin's offset, and its part names resolve against the Trunk's own
+    /// sequence after a reconnect or a recorder restart.
+    #[test]
+    fn an_in_progress_segment_keeps_the_public_number_at_every_offset() {
+        for offset in [0u64, 1, 2, 3, 300, 1 << 33] {
+            let (_trunk, origin, writer) = make_origin_at(offset);
+            seg(&writer, 1, Duration::from_secs_f64(4.0), false);
+            part(&writer, 2, 0, true);
+            let public = origin.next_media_sequence();
+            assert_eq!(public.value(), offset + 2, "offset {offset}");
+            let name = origin.segment_name(DEFAULT_TRACK_ID, SegmentSeq::new(2), "m4s");
+            let request = HlsRequest::Resource { name: name.clone() };
+            assert!(
+                matches!(
+                    resolve_now(&origin, request.clone()),
+                    EgressResponse::NotFound
+                ),
+                "offset {offset}: segment 2 has not closed"
+            );
+            let streamable = origin
+                .stream_in_progress_segment(&request)
+                .expect("an unclosed seg- resource is streamable");
+            assert_eq!(streamable.number, public, "offset {offset}");
+            assert_eq!(
+                origin.internal_sequence(streamable.number),
+                Some(SegmentSeq::new(2)),
+                "offset {offset}"
+            );
+            let first_part = streamable.part_name(PartIndex::new(0), "m4s");
+            assert!(
+                matches!(
+                    resolve_now(&origin, HlsRequest::Resource { name: first_part }),
+                    EgressResponse::Ready { .. }
+                ),
+                "offset {offset}: the part named from the segment resolves"
             );
         }
     }

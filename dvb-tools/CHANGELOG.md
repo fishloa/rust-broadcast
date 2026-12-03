@@ -4,6 +4,10 @@
 
 ### Changed
 
+- The `services` command passes its own `ServiceListLimits` (65 536 services).
+
+### Changed
+
 - the EPG store limits and the SDT collector cap are now this application's own constants (1024 services, 8192 events, 256 keys; unchanged behaviour) (#4560).
 - services and epg feed sections through `ServiceList::feed_section` / `EpgStore::feed_sdt_section`; `t2mi --pid` parses through `Pid::from_str` (#4405).
 - the capture reader wraps `mpeg_ts::reader::PacketReader` instead of a copy of its framing loop (#4401).

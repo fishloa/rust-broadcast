@@ -97,6 +97,19 @@ pub struct PeriodPlaylist {
     /// Segments the playlist carries no timing tag for, read as untimed (see
     /// [`ArchivedSegment::timed`]).
     pub untimed_segments: usize,
+    /// How many segments flagged discontinuous every older period of the
+    /// archive carried (the marker's `DISCONTINUITIES`), including those of
+    /// periods since evicted. `None` for a version 1 archive, which wrote no
+    /// count: the reader rebuilds it from the older periods.
+    pub discontinuities_before: Option<u64>,
+}
+
+impl PeriodPlaylist {
+    /// How many of this period's own segments are flagged discontinuous.
+    #[must_use]
+    pub fn discontinuities(&self) -> u64 {
+        u64::try_from(self.segments.iter().filter(|s| s.discontinuous).count()).unwrap_or(u64::MAX)
+    }
 }
 
 /// A tag an archive period never carries.
@@ -443,6 +456,13 @@ pub enum CatchupKind {
         /// off, which RFC 8216 §6.2.2 requires of a playlist that removes
         /// segments; otherwise it is `EVENT`.
         removes_leading: bool,
+        /// The Discontinuity Sequence Number of the playlist's first segment
+        /// (RFC 8216bis §6.2.2): how many discontinuities the segments removed
+        /// ahead of it carried: [`ArchiveScan::leading_discontinuities`] plus
+        /// [`Windowed::dropped_discontinuities`]. Written as
+        /// `#EXT-X-DISCONTINUITY-SEQUENCE` whenever leading segments can be
+        /// removed, even at zero (Apple authoring 8.17).
+        discontinuity_sequence: u64,
     },
     /// One archived period.
     Period {
@@ -458,6 +478,7 @@ impl CatchupKind {
         match self {
             Self::Live {
                 removes_leading: true,
+                ..
             } => None,
             Self::Live { .. } | Self::Period { closed: false } => {
                 Some(broadcast_hls::PlaylistType::Event)
@@ -468,6 +489,26 @@ impl CatchupKind {
 
     fn endlist(self) -> bool {
         matches!(self, Self::Period { closed: true })
+    }
+
+    fn discontinuity_sequence(self) -> u64 {
+        match self {
+            Self::Live {
+                discontinuity_sequence,
+                ..
+            } => discontinuity_sequence,
+            Self::Period { .. } => 0,
+        }
+    }
+
+    fn always_emits_discontinuity_sequence(self) -> bool {
+        matches!(
+            self,
+            Self::Live {
+                removes_leading: true,
+                ..
+            }
+        )
     }
 }
 
@@ -508,6 +549,8 @@ pub fn render_catchup<G: Copy>(
         segments: hls_segments(segments, uris),
         endlist: kind.endlist(),
         playlist_type: kind.playlist_type(),
+        discontinuity_sequence: kind.discontinuity_sequence(),
+        always_emit_discontinuity_sequence: kind.always_emits_discontinuity_sequence(),
         ..Default::default()
     };
     playlist.to_m3u8()
@@ -625,6 +668,8 @@ impl CatchupWriter {
                 version: summary.version,
                 endlist: kind.endlist(),
                 playlist_type: kind.playlist_type(),
+                discontinuity_sequence: kind.discontinuity_sequence(),
+                always_emit_discontinuity_sequence: kind.always_emits_discontinuity_sequence(),
                 ..Default::default()
             },
             previous: None,
@@ -848,6 +893,14 @@ pub struct ArchiveScan {
     /// Sequence numbers more than one period claimed. Only the earliest
     /// period's record is in `segments`; each later claim is reported here.
     pub conflicts: Vec<SeqConflict>,
+    /// How many segments flagged discontinuous came before the first read
+    /// period's own, in periods this scan did not read or that were evicted
+    /// (the first read period's marker count): the base of the Discontinuity
+    /// Sequence Number of a playlist built from `segments`.
+    pub leading_discontinuities: u64,
+    /// Periods whose marker carries no count (a version 1 archive) and whose
+    /// base was rebuilt from the older periods instead.
+    pub rebuilt_bases: Vec<PeriodNum>,
 }
 
 /// One sequence number claimed by two periods (a store that reported a
@@ -965,7 +1018,9 @@ pub fn parse_period_playlist(
         .iter()
         .find_map(|line| format::parse_marker(line))
         .ok_or(PlaylistError::NotAnArchive)?;
-    if marker.version != format::ARCHIVE_FORMAT_VERSION {
+    if !(format::OLDEST_READABLE_FORMAT_VERSION..=format::ARCHIVE_FORMAT_VERSION)
+        .contains(&marker.version)
+    {
         return Err(PlaylistError::UnsupportedVersion {
             found: marker.version,
         });
@@ -1115,6 +1170,7 @@ pub fn parse_period_playlist(
         torn_bytes,
         torn_records,
         untimed_segments,
+        discontinuities_before: marker.discontinuities_before,
     })
 }
 
@@ -1135,19 +1191,34 @@ pub fn merge<G: Copy>(
     combined
 }
 
+/// A [`window`] of a segment sequence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Windowed<G> {
+    /// The segments inside the window, ascending.
+    pub segments: Vec<CatchupSegment<G>>,
+    /// How many of the segments the window cut off carried a discontinuity:
+    /// the value for [`CatchupKind::Live`]'s `discontinuity_sequence`, counted
+    /// over the segments handed to [`window`].
+    pub dropped_discontinuities: u64,
+}
+
 /// Restrict an ascending sequence to the trailing window of `window` before
 /// the last segment's start, measured by walking back over the segments'
 /// durations (a segment's own start restarts after every reconnect, so it
 /// cannot anchor the window). `None` or a zero window returns everything.
-pub fn window<G: Copy>(
-    segments: &[CatchupSegment<G>],
-    window: Option<Duration>,
-) -> Vec<CatchupSegment<G>> {
+pub fn window<G: Copy>(segments: &[CatchupSegment<G>], window: Option<Duration>) -> Windowed<G> {
     let Some(window) = window.filter(|w| !w.is_zero()) else {
-        return segments.to_vec();
+        return Windowed {
+            segments: segments.to_vec(),
+            dropped_discontinuities: 0,
+        };
     };
     let Some((_edge, earlier)) = segments.split_last() else {
-        return Vec::new();
+        return Windowed {
+            segments: Vec::new(),
+            dropped_discontinuities: 0,
+        };
     };
     let mut keep_from = segments.len() - 1;
     let mut distance = Duration::ZERO;
@@ -1158,7 +1229,14 @@ pub fn window<G: Copy>(
         }
         keep_from = index;
     }
-    segments[keep_from..].to_vec()
+    let dropped = segments[..keep_from]
+        .iter()
+        .filter(|s| s.discontinuous)
+        .count();
+    Windowed {
+        segments: segments[keep_from..].to_vec(),
+        dropped_discontinuities: u64::try_from(dropped).unwrap_or(u64::MAX),
+    }
 }
 
 #[cfg(test)]
@@ -1232,6 +1310,7 @@ mod stream_tests {
     fn the_streamed_playlist_is_the_whole_playlist_and_holds_one_period() {
         let kind = CatchupKind::Live {
             removes_leading: false,
+            discontinuity_sequence: 0,
         };
         let live = live();
         let all: Vec<ArchivedSegment> = (0..PERIODS).flat_map(period_segments).collect();
