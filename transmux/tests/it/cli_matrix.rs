@@ -1762,3 +1762,117 @@ fn cli_matrix_staggered_starts_every_output_seekable_and_forward() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+fn decode_times_secs(track: &CollectedTrack) -> Vec<f64> {
+    let scale = f64::from(track.spec.timescale.get());
+    track
+        .samples
+        .iter()
+        .filter_map(|sample| Some(sample.timing?.dts()? as f64 / scale))
+        .collect()
+}
+
+/// Reading an input front to back (standard input) gives the output the
+/// seekable read gives: the same tracks, payloads and relative times, and the
+/// same first decode time per track.
+#[test]
+fn cli_matrix_forward_agrees_with_seekable() {
+    let mut failures = Vec::new();
+    for row in ROWS {
+        let input = read(row.fixture);
+        for kind in OUTPUTS {
+            if kind.format == OutputFormat::Progressive || !matches!(expected_cell(row, kind), Cell::Ok) {
+                continue;
+            }
+            let what = format!("{} -> {}", row.fixture, kind.name);
+            let seekable = run_bytes(&input, &opts(kind)).expect("the table says it is Ok");
+            let forward = match run_bytes_forward(&input, &opts(kind)) {
+                Ok(output) => output,
+                Err(CliError::Transmux(Error::UnsupportedFeature(why)))
+                    if why.contains("moov after mdat") =>
+                {
+                    continue;
+                }
+                Err(error) => {
+                    failures.push(format!("{what}: the forward read refused: {error}"));
+                    continue;
+                }
+            };
+            let (Ok(seek_back), Ok(fwd_back)) =
+                (read_back(kind, &seekable), read_back(kind, &forward))
+            else {
+                failures.push(format!("{what}: an output does not read back"));
+                continue;
+            };
+            let (seek_media, seek_offsets) = by_codec(&seek_back.media, &seek_back.offsets_secs);
+            let (fwd_media, fwd_offsets) = by_codec(&fwd_back.media, &fwd_back.offsets_secs);
+            if let Err(why) = compare(
+                &seek_media,
+                &seek_offsets,
+                &fwd_media,
+                &fwd_offsets,
+                "the seekable output",
+                "the forward output",
+            ) {
+                failures.push(format!("{what}: {why}"));
+            }
+            for (seek, fwd) in seek_media.tracks.iter().zip(&fwd_media.tracks).filter(|(t, _)| is_av(&t)) {
+                let (a, b) = (decode_times_secs(seek), decode_times_secs(fwd));
+                let delta = (a.first().copied().unwrap_or(0.0) - b.first().copied().unwrap_or(0.0)).abs();
+                if delta > START_TOLERANCE_MILLIS as f64 / MILLIS_PER_SEC {
+                    failures.push(format!(
+                        "{what}: the {} track starts at {:?} s seekable, {:?} s forward",
+                        seek.spec.config.name(),
+                        a.first(),
+                        b.first()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A Matroska H.264 input with B-frames read forward derives negative decode
+/// times for its first frames; the output starts at zero with decode times that
+/// never decrease, as the seekable read gives.
+#[test]
+fn a_forward_matroska_with_b_frames_has_non_negative_ordered_decode_times() {
+    let input = read("mkv/h264-aac.mkv");
+    let source = collect_input(Container::WebM, &input);
+    let video = source
+        .tracks
+        .iter()
+        .find(|track| track.spec.config.is_video())
+        .expect("a video track");
+    assert!(
+        video.samples.iter().any(|sample| {
+            sample
+                .timing
+                .is_some_and(|timing| timing.pts() != timing.dts())
+        }),
+        "the fixture reorders its frames"
+    );
+    for kind in OUTPUTS.iter().filter(|kind| {
+        matches!(kind.format, OutputFormat::Cmaf | OutputFormat::Mkv | OutputFormat::Ts)
+    }) {
+        let output = run_bytes_forward(&input, &opts(*kind)).expect("forward run");
+        let back = read_back(*kind, &output).expect("read back");
+        for track in back.media.tracks.iter().filter(is_av) {
+            let times = decode_times_secs(track);
+            assert!(
+                times.first().is_some_and(|first| *first >= 0.0),
+                "{}: {} starts at {:?}",
+                kind.name,
+                track.spec.config.name(),
+                times.first()
+            );
+            assert!(
+                times.windows(2).all(|pair| pair[0] <= pair[1]),
+                "{}: {} decode times are not ordered",
+                kind.name,
+                track.spec.config.name()
+            );
+        }
+    }
+}
