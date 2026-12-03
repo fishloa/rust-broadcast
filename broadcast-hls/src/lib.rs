@@ -2862,14 +2862,16 @@ impl MediaPlaylist {
             .flatten()
             .collect();
         dangling.sort_by_key(|(line_no, _, _)| *line_no);
-        for (line_no, line, at) in dangling {
+        for (_, line, at) in dangling.iter().rev() {
             keep_verbatim_at(
-                &line,
-                at,
+                line,
+                *at,
                 &mut pending_pre_tags,
                 &mut pending_trailing_tags,
                 pending_parts.len(),
             );
+        }
+        for (line_no, line, _) in dangling {
             diagnostics.push(ParseDiagnostic {
                 kind: ParseDiagnosticKind::DanglingSegmentTags,
                 line_no,
