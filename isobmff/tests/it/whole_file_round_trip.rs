@@ -2040,3 +2040,39 @@ fn a_moof_with_two_track_fragments_for_one_track_rewrites_byte_for_byte() {
         panic!("{difference}");
     }
 }
+
+fn assert_rewrite_keeps_every_sample(name: &str) {
+    let source = fuzz_regression(name);
+    let run = drive(&source);
+    assert!(!run.samples.is_empty(), "{name}: the input has samples");
+    let written = rebuild(&source, &run);
+    let read_back = drive(&written);
+    assert_eq!(
+        sample_map(&written, &read_back),
+        sample_map(&source, &run),
+        "{name}: the rewrite describes different samples"
+    );
+}
+
+/// `isobmff_whole_file` input: a `moof` ahead of a shared `mdat` queues behind
+/// the one before it, and the reader finished both when the next `moof`
+/// arrived, so the first's samples were consumed from the track cursor and never
+/// delivered (the rewrite then renumbered every later sample).
+#[test]
+fn every_moof_queued_ahead_of_a_shared_mdat_delivers_its_samples() {
+    let source = fuzz_regression("regress-4704-moofs-queued-ahead-of-a-shared-mdat");
+    let run = drive(&source);
+    let indices: Vec<u32> = run.samples.iter().map(|sample| sample.index).collect();
+    let expected: Vec<u32> = (0..u32::try_from(indices.len()).expect("count")).collect();
+    assert_eq!(indices, expected, "no sample index is skipped");
+    assert_rewrite_keeps_every_sample("regress-4704-moofs-queued-ahead-of-a-shared-mdat");
+}
+
+/// `isobmff_whole_file` input: the first `traf` states a base and holds no
+/// run, so the second, with no base of its own, starts where the data of the
+/// first ends, which is that base. The writer put it at the rewritten payload
+/// instead, and the rewrite did not read back.
+#[test]
+fn an_implicit_base_after_an_empty_traf_follows_that_traf_base() {
+    assert_rewrite_keeps_every_sample("regress-4704-implicit-base-after-an-empty-traf");
+}

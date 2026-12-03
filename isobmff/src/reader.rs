@@ -3360,12 +3360,14 @@ impl Reader {
             // A `moof` ends only a queued fragment whose `mdat` has already
             // arrived; a run of `moof`s ahead of their shared `mdat` (the CMF2
             // shape, one `moof` per track, §8.8.4) stays queued.
-            while self
+            if self
                 .fragments
                 .front()
                 .is_some_and(FragmentState::has_following_mdat)
             {
                 self.finish_fragment(Unresolved::Fail)?;
+                self.pos = offset;
+                return Ok(());
             }
             let limit = self.config.limits.max_fragment_bytes;
             let held: u64 = self.fragments.iter().fold(0u64, |total, fragment| {

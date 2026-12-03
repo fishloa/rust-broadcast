@@ -1233,6 +1233,7 @@ fn place_payload(
     payload_start: i64,
 ) -> Result<()> {
     let mut cursor = payload_start;
+    let mut data_end = 0i64;
     let mut first_traf = true;
     let slices = traf_samples(moof, tracks)?;
     for child in moof.child_order_for_rewrite() {
@@ -1263,9 +1264,10 @@ fn place_payload(
             && traf.tfhd.flags & TFHD_DEFAULT_BASE_IS_MOOF == 0
             && !first_traf
         {
-            delta = cursor;
+            delta = data_end;
         }
         first_traf = false;
+        let traf_base = delta;
         if traf.tfhd.base_data_offset.is_some() {
             traf.tfhd.base_data_offset = Some(absolute_base(moof_offset, delta)?);
         }
@@ -1285,6 +1287,7 @@ fn place_payload(
                 next = next.saturating_add(1);
             }
         }
+        data_end = data_end.max(if next == 0 { traf_base } else { cursor });
     }
     Ok(())
 }
