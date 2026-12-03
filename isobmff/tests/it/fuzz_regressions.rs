@@ -913,3 +913,10 @@ fn reader_fragmented_crash_f995d362_never_requests_past_the_offset_space() {
         }
     }
 }
+
+#[test]
+fn ipma_entry_ending_at_its_item_id_is_a_typed_error_not_an_index_panic() {
+    let body = [0, 0, 0, 0, 0, 0, 0, 1, 0, 7];
+    let bytes = boxed(*b"ipma", &body);
+    assert!(isobmff::item::ItemPropertyAssociationBox::parse(&bytes).is_err());
+}

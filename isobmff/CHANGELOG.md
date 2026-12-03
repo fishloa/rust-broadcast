@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `ItemPropertyAssociationBox::parse` returns a typed error, not an index-out-of-bounds panic, for an `ipma` entry that ends at its `item_ID` (no `association_count` byte).
 - An `stsd` entry that states more than the table holds (or runs to the end with `size == 0`) is carried into a rewrite with an explicit size equal to the bytes present and its `uuid` usertype kept; it was carried with `size == 0` (legal only for a last top-level box) and without the usertype. Verified by walking the carried entry with `BoxIter` (`tests/it/stsd_entry_overrun.rs`).
 - A multi-key `senc` whose size matches neither key index width is reported as `Degraded` damage (it was `Informational`), and its entries are marked `width_guessed`; a decryption refuses them.
 - `protect_media_segment` rejects a `traf` that already carries the multi-key `saiz`/`saio` pair (`aux_info_type` 0, parameter 1), as it does a CENC-typed pair.
