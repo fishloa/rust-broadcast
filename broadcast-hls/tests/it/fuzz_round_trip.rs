@@ -83,3 +83,8 @@ fn diagnostics_are_reported_in_wire_order() {
         "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#ET\n#EXTINF:2,\n#EXTINF:2,\n#EXT-X-PROGRAM-DATE-TIME:2240\np4",
     );
 }
+
+#[test]
+fn two_dangling_lines_at_the_end_keep_their_wire_order() {
+    assert_round_trips("#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-BYTERANGE:1\n#EXTINF:2,");
+}

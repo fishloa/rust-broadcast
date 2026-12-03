@@ -2831,7 +2831,7 @@ impl MediaPlaylist {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
-        leftover.sort_by_key(|(_, _, at)| *at);
+        leftover.sort_by_key(|(line_no, _, at)| (*at, *line_no));
         for index in 0..leftover.len() {
             let (line_no, line, at) = leftover[index].clone();
             place_dangling_line(
