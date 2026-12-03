@@ -236,7 +236,7 @@ fn only_a_setup_response_creates_the_session_id() {
     let mut c = crate::support::session();
     c.options(BASE).expect("OPTIONS");
     c.handle_data_strict(&wire(
-        "RTSP/1.0 200 OK\nCSeq: 1\nPublic: SETUP\nSession: early1\n\n",
+        "RTSP/1.0 200 OK\nCSeq: 1\nPublic: SETUP\nSession: beef1234\n\n",
     ))
     .expect("OPTIONS response");
     assert!(c.session_id().is_none());
