@@ -215,3 +215,42 @@ fn a_block_over_the_element_cap_is_skipped_with_a_warning_or_refused_in_strict()
     };
     assert!(matches!(error, broadcast_matroska::Error::LimitExceeded(_)));
 }
+
+#[test]
+fn ffprobe_agrees_on_the_track_and_packet_counts_of_every_shape() {
+    use test_fixtures::process::{output_bounded, tool, tool_available};
+
+    if !tool_available("ffprobe", "-version") {
+        eprintln!("SKIPPED: ffprobe is not available");
+        return;
+    }
+    let dir = test_fixtures::process::scratch_dir("matroska-streamed-masters");
+    for known_segment in [true, false] {
+        for known_cluster in [true, false] {
+            let bytes = file(known_segment, known_cluster);
+            let path = dir.join(format!("shape-{known_segment}-{known_cluster}.mkv"));
+            std::fs::write(&path, &bytes).expect("write");
+            let mut command = std::process::Command::new(tool("ffprobe"));
+            command
+                .args(["-v", "error", "-count_packets", "-show_entries"])
+                .arg("stream=index,nb_read_packets")
+                .args(["-of", "csv=p=0"])
+                .arg(&path);
+            let output = output_bounded(&mut command, std::time::Duration::from_secs(60))
+                .expect("ffprobe runs");
+            let text = String::from_utf8_lossy(&output.stdout);
+            let lines: Vec<&str> = text.lines().collect();
+            let packets = (CLUSTERS * BLOCKS_PER_CLUSTER).to_string();
+            assert_eq!(
+                lines.len(),
+                1,
+                "ffprobe reads one track ({known_segment}, {known_cluster}): {text}"
+            );
+            assert!(
+                lines[0].ends_with(&format!(",{packets}"))
+                    || lines[0].starts_with(&format!("{packets},")),
+                "ffprobe packet count ({known_segment}, {known_cluster}): {text}"
+            );
+        }
+    }
+}
