@@ -785,6 +785,15 @@ fn rescale_to_track(anchor_90k: i128, timescale: broadcast_core::timescale::Time
 mod probe_counter {
     thread_local! {
         static SYNC_PROBES: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+        static PROMOTE_VISITS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+    }
+
+    pub(super) fn record_promote_visit() {
+        PROMOTE_VISITS.with(|c| c.set(c.get().wrapping_add(1)));
+    }
+
+    pub(super) fn promote_visits() -> u64 {
+        PROMOTE_VISITS.with(|c| c.get())
     }
 
     pub(super) fn record() {
@@ -795,6 +804,19 @@ mod probe_counter {
         SYNC_PROBES.with(|c| c.get())
     }
 }
+
+/// Record one PID visited by [`StreamingTsDemux::try_promote_ready`] or by the
+/// parked-bytes sum it takes, so a per-packet cost that grows with the number
+/// of unresolved PIDs is measurable.
+#[cfg(test)]
+fn record_promote_visit() {
+    probe_counter::record_promote_visit();
+}
+
+/// Non-test build: nothing to record.
+#[cfg(not(test))]
+#[inline(always)]
+fn record_promote_visit() {}
 
 /// Record one pass of a codec-config probe over an access unit.
 ///
@@ -4939,6 +4961,11 @@ pub struct StreamingTsDemux {
     cc_states: BTreeMap<Pid, CcState>,
     afd_persistence: AfdPersistence,
     strict_pmt_order: bool,
+    /// The input-packet index from which a promotion pass can change its
+    /// outcome without a packet on a waiting PID (a stepped-over head's
+    /// timeout); `None` when only such a packet can. Recomputed by every
+    /// pass, so a packet on a PID already `Live` costs no pass.
+    promote_deadline: Option<u64>,
     /// The caller's memory bounds.
     limits: TsDemuxLimits,
     /// An upper bound on the bytes held across every PID's probe backlog:
@@ -5074,6 +5101,7 @@ impl StreamingTsDemux {
             cc_states: BTreeMap::new(),
             afd_persistence: AfdPersistence::UntilReplaced,
             strict_pmt_order: false,
+            promote_deadline: None,
             limits,
             backlog_estimate: 0,
             damage_policy: DamagePolicy::default(),
@@ -5437,7 +5465,6 @@ impl StreamingTsDemux {
             // baseline, exactly as the spec's "same continuity_counter as the
             // original" requires.)
             if cc_verdict == CcVerdict::Duplicate {
-                self.try_promote_ready()?;
                 return Ok(());
             }
             // A gap left the access unit currently in the reassembler short of
@@ -5555,7 +5582,7 @@ impl StreamingTsDemux {
                     && matches!(stream.carrier, Carrier::Pes(_))
                 {
                     drop_scrambled_payload(stream, pid, pusi, idx, epoch, &mut self.events)?;
-                    self.try_promote_ready()?;
+                    self.promote_if_due(pid)?;
                     return Ok(());
                 }
                 let unit_start = Some(ByteRange::new(stream.pes_start_offset, 0));
@@ -5712,7 +5739,7 @@ impl StreamingTsDemux {
                 self.evict_unattributed();
             }
             self.bound_backlog_total(pid, grown);
-            self.try_promote_ready()?;
+            self.promote_if_due(pid)?;
             Ok(())
         })()
     }
@@ -6316,6 +6343,9 @@ impl StreamingTsDemux {
     /// resolving is stepped over rather than stopped at, so one probe that
     /// cannot resolve never holds back every track behind it.
     fn try_promote_ready(&mut self) -> Result<()> {
+        let mut deadline: Option<u64> = None;
+        let mut complete = true;
+        let mut unresolved_backlog: Option<usize> = None;
         // PIDs still awaiting promotion, in PMT-declaration order. A snapshot:
         // nothing below adds or reorders PIDs.
         let pending: Vec<Pid> = self
@@ -6327,6 +6357,7 @@ impl StreamingTsDemux {
             .collect();
         let mut held_programs: BTreeSet<Option<Pid>> = BTreeSet::new();
         for next_pid in pending {
+            record_promote_visit();
             let program = self
                 .es_declarers
                 .get(&next_pid)
@@ -6336,11 +6367,13 @@ impl StreamingTsDemux {
                 continue;
             }
             let Some(stream) = self.streams.get_mut(&next_pid) else {
+                complete = false;
                 break;
             };
             // See `advance_track`: `track` is `None` only transiently, inside
             // these two functions. Degrade rather than panic.
             let Some(track) = stream.track.take() else {
+                complete = false;
                 break;
             };
             match track {
@@ -6546,6 +6579,9 @@ impl StreamingTsDemux {
                         )?;
                     }
                     stream.track = Some(TrackState::Live(Box::new(live)));
+                    if let Some(total) = unresolved_backlog.as_mut() {
+                        *total = total.saturating_sub(stream.backlog_bytes);
+                    }
                     stream.backlog_bytes = 0;
                     self.resolved.insert(next_pid);
                     if self.skipped.remove(&next_pid) {
@@ -6575,9 +6611,13 @@ impl StreamingTsDemux {
                             >= self.limits.max_probe_backlog_bytes / HEAD_STEP_OVER_DIVISOR;
                     let declared_at = stream.declared_at_packet;
                     let released = stream.unit_released;
-                    let silent = never_sent
-                        && self.parked_behind(next_pid)
-                            >= self.limits.max_probe_backlog_bytes / HEAD_STEP_OVER_DIVISOR;
+                    let own_backlog = stream.backlog_bytes;
+                    let silent = never_sent && {
+                        let total =
+                            *unresolved_backlog.get_or_insert_with(|| self.unresolved_backlog());
+                        total.saturating_sub(own_backlog)
+                            >= self.limits.max_probe_backlog_bytes / HEAD_STEP_OVER_DIVISOR
+                    };
                     let live_stuck = !self.strict_pmt_order
                         && (no_access_unit
                             || (!is_video
@@ -6604,6 +6644,10 @@ impl StreamingTsDemux {
                     if self.strict_pmt_order {
                         break;
                     }
+                    if !is_video {
+                        let due = declared_at.saturating_add(self.stuck_head_input_packets());
+                        deadline = Some(deadline.map_or(due, |d| d.min(due)));
+                    }
                     held_programs.insert(program);
                     continue;
                 }
@@ -6628,8 +6672,31 @@ impl StreamingTsDemux {
                 }
             }
         }
+        self.promote_deadline = if complete { deadline } else { Some(0) };
         self.maybe_signal_tracks_resolved();
         Ok(())
+    }
+
+    /// Run [`Self::try_promote_ready`] after a packet on `pid` only when it
+    /// can change the outcome: `pid` still waits (probing, parked or
+    /// abandoned, so its backlog or packet count moved) or a stepped-over
+    /// head's timeout has been reached. A packet on a track already `Live`, a
+    /// null packet or an unattributed PID leaves the pass's inputs as they
+    /// were, so a hostile PAT/PMT set costs nothing per packet it never sends
+    /// on.
+    fn promote_if_due(&mut self, pid: Pid) -> Result<()> {
+        let waiting = self
+            .streams
+            .get(&pid)
+            .is_some_and(|stream| !matches!(stream.track, Some(TrackState::Live(_))));
+        let due = self
+            .promote_deadline
+            .is_some_and(|deadline| self.packet_index >= deadline);
+        if waiting || due {
+            self.try_promote_ready()
+        } else {
+            Ok(())
+        }
     }
 
     /// Declare that the input fed so far is a complete, self-contained unit
@@ -6656,14 +6723,13 @@ impl StreamingTsDemux {
         self.try_promote_ready()
     }
 
-    /// Bytes currently held in the `Probing`/`Parked` backlogs of every
-    /// unresolved PID except `head` (the half the backlog bound
-    /// criterion).
-    fn parked_behind(&self, head: Pid) -> usize {
+    /// Bytes held in the backlogs of every unresolved PID.
+    fn unresolved_backlog(&self) -> usize {
         self.codec_order
             .iter()
             .chain(self.data_order.iter())
-            .filter(|p| **p != head && !self.resolved.contains(*p))
+            .filter(|p| !self.resolved.contains(*p))
+            .inspect(|_| record_promote_visit())
             .filter_map(|p| self.streams.get(p))
             .fold(0usize, |sum, s| sum.saturating_add(s.backlog_bytes))
     }
@@ -16805,7 +16871,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn parked_behind_counts_only_unresolved_other_pids() {
+    fn unresolved_backlog_counts_only_unresolved_other_pids() {
         let behind = Pid::from_const(0x0701);
         let (mut demux, head) = probing_stream(Codec::H264);
         demux
@@ -16817,7 +16883,9 @@ pub(crate) mod tests {
         behind_stream.backlog_bytes = SILENT_HEAD_PARKED_BYTES;
         demux.resolved.insert(behind);
         assert_eq!(
-            demux.parked_behind(head),
+            demux
+                .unresolved_backlog()
+                .saturating_sub(demux.streams.get(&head).map_or(0, |s| s.backlog_bytes)),
             0,
             "a resolved PID's stale backlog is not collateral"
         );
@@ -17621,5 +17689,136 @@ pub(crate) mod tests {
             }
             _ => panic!("expected audio"),
         }
+    }
+
+    const HOSTILE_PROGRAMS_PER_PAT_SECTION: usize = 250;
+    const HOSTILE_FIRST_PMT_PID: u16 = 0x0100;
+    const HOSTILE_FIRST_ES_PID: u16 = 0x1000;
+    const HOSTILE_VIDEO_PIDS_PER_PROGRAM_STREAM_TYPE: u8 = 0x1B;
+
+    /// `programs` programmes, each with its own PMT PID and one H.264 PID that
+    /// never sends a packet.
+    fn silent_programmes_ts(programs: usize) -> Vec<u8> {
+        let mut ts = Vec::new();
+        let mut pat_cc = 0u8;
+        for first in (0..programs).step_by(HOSTILE_PROGRAMS_PER_PAT_SECTION) {
+            let last = (first + HOSTILE_PROGRAMS_PER_PAT_SECTION).min(programs);
+            let mut body = Vec::new();
+            for i in first..last {
+                body.extend_from_slice(&((i + 1) as u16).to_be_bytes());
+                body.extend_from_slice(
+                    &(0xE000 | (HOSTILE_FIRST_PMT_PID + i as u16)).to_be_bytes(),
+                );
+            }
+            let packets = psi_section_packets(PAT_PID_UNDER_TEST, pat_cc, TABLE_ID_PAT, &body);
+            pat_cc = pat_cc.wrapping_add((packets.len() / TS_PACKET_SIZE) as u8);
+            ts.extend_from_slice(&packets);
+        }
+        for i in 0..programs {
+            ts.extend(psi_section_packets_for(
+                Pid::from_wire_masked(HOSTILE_FIRST_PMT_PID + i as u16),
+                0,
+                TABLE_ID_PMT,
+                (i + 1) as u16,
+                &pmt_body(
+                    Pid::from_wire_masked(HOSTILE_FIRST_ES_PID + i as u16),
+                    HOSTILE_VIDEO_PIDS_PER_PROGRAM_STREAM_TYPE,
+                ),
+            ));
+        }
+        ts
+    }
+
+    const HOSTILE_PROGRAMMES: usize = 1000;
+    const REAL_PMT_PID: Pid = Pid::from_const(0x0E00);
+    const REAL_AUDIO_PID: Pid = Pid::from_const(0x0E01);
+    const REAL_PROGRAM_NUMBER: u16 = 0x0E00;
+    const WARM_UP_FRAMES: usize = 40;
+    const STEADY_FRAMES: usize = 100;
+    const WALL_BOUND_SECS: u64 = 20;
+
+    fn hostile_set_with_a_real_audio_programme() -> Vec<u8> {
+        let mut ts = silent_programmes_ts(HOSTILE_PROGRAMMES);
+        let mut body = Vec::new();
+        body.extend_from_slice(&REAL_PROGRAM_NUMBER.to_be_bytes());
+        body.extend_from_slice(&(0xE000 | REAL_PMT_PID.value()).to_be_bytes());
+        ts.extend(psi_section_packets(
+            PAT_PID_UNDER_TEST,
+            15,
+            TABLE_ID_PAT,
+            &body,
+        ));
+        ts.extend(psi_section_packets_for(
+            REAL_PMT_PID,
+            0,
+            TABLE_ID_PMT,
+            REAL_PROGRAM_NUMBER,
+            &pmt_body(REAL_AUDIO_PID, STREAM_TYPE_MPEG2_AUDIO),
+        ));
+        ts
+    }
+
+    fn audio_frames(first: usize, count: usize, cc: &mut u8) -> Vec<u8> {
+        let mut out = Vec::new();
+        for n in first..first + count {
+            let pes = pes_packet(
+                ES_STREAM_ID_MPEG_AUDIO,
+                CARRY_BASE_PTS_90K + n as i64 * 2160,
+                None,
+                &mp2_frame(n),
+            );
+            let packets = pes_packets(REAL_AUDIO_PID, *cc, &pes);
+            *cc = cc.wrapping_add((packets.len() / TS_PACKET_SIZE) as u8);
+            out.extend_from_slice(&packets);
+        }
+        out
+    }
+
+    #[test]
+    fn silent_programmes_cost_no_promotion_work_per_null_packet() {
+        let mut demux = StreamingTsDemux::new(test_limits());
+        demux
+            .feed(&silent_programmes_ts(HOSTILE_PROGRAMMES))
+            .expect("setup");
+        let before = probe_counter::promote_visits();
+        let started = std::time::Instant::now();
+        let nulls: Vec<u8> = (0..HOSTILE_PROGRAMMES)
+            .flat_map(|_| null_packet())
+            .collect();
+        demux.feed(&nulls).expect("nulls");
+        assert_eq!(
+            probe_counter::promote_visits() - before,
+            0,
+            "a null packet must not run a promotion pass"
+        );
+        assert!(started.elapsed().as_secs() < WALL_BOUND_SECS);
+    }
+
+    #[test]
+    fn silent_programmes_cost_no_promotion_work_per_live_packet() {
+        let mut demux = StreamingTsDemux::new(test_limits());
+        demux
+            .feed(&hostile_set_with_a_real_audio_programme())
+            .expect("setup");
+        let mut cc = 0u8;
+        demux
+            .feed(&audio_frames(0, WARM_UP_FRAMES, &mut cc))
+            .expect("warm up");
+        let mut live = false;
+        while let Some(event) = demux.poll_event() {
+            live |= matches!(event, DemuxEvent::TrackAdded(_));
+        }
+        assert!(live, "the real audio track resolved");
+        let before = probe_counter::promote_visits();
+        let started = std::time::Instant::now();
+        demux
+            .feed(&audio_frames(WARM_UP_FRAMES, STEADY_FRAMES, &mut cc))
+            .expect("steady");
+        assert_eq!(
+            probe_counter::promote_visits() - before,
+            0,
+            "a packet on a Live track must not run a promotion pass"
+        );
+        assert!(started.elapsed().as_secs() < WALL_BOUND_SECS);
     }
 }
