@@ -446,6 +446,19 @@ output directory, as the manifest's `Url` states. `broadcast-smooth` adds
 `FragmentUrlPattern`, `stream_name`, `FIRST_STREAM_ORDINAL` and
 `expand_fragment_url`.
 
+`srt-runtime`: `handshake_sm::derive_cookie` and `derive_listener_ids` are in the
+new `cookie` module (feature `link`) and take the peer's address and Socket ID
+instead of a pre-mixed `u64`; `KmRefreshThresholds::new` refuses a refresh
+period at or above 2^31 packets minus the pre-announcement; match `LinkEnd`
+with the new `KeyExhausted` arm.
+
+```rust
+// before
+let cookie = handshake_sm::derive_cookie(peer_key, bucket, secret);
+// after
+let cookie = cookie::derive_cookie(&peer_addr, caller_socket_id, bucket, secret);
+```
+
 ## 12. Review R5 follow-ups (#4700)
 
 `broadcast-smooth`: `StreamIndex::resolve_fragment_url`, `expand_fragment_url`
