@@ -48,3 +48,10 @@ fn part_inf_attributes_survive_without_a_part_target() {
 fn a_part_target_without_hold_back_parses_to_the_value_a_render_states() {
     assert_round_trips("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PART-INF:PART-TARGET=05\n#a");
 }
+
+#[test]
+fn unmodelled_attributes_keep_file_order_across_repeated_tags() {
+    assert_round_trips(
+        "#EXTM3U\n#5\n#EXT-X-TARGETDURATION:3\n\n#EXT-X-SERVER-CONTROL:CANE=-I8\n#EXT-X-SERVER-CONTROL:C=\"2\"",
+    );
+}
