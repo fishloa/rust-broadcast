@@ -496,7 +496,13 @@ pub(crate) fn parse_vp_entry(bytes: &[u8], what: &'static str) -> Result<VpEntry
     let vpcc = crate::sample_entries::find_config_box(region, &VPCC_FOURCC).ok_or(
         Error::BufferTooShort(BufferTooShort::new(0, 0, "VP sample entry missing vpcC")),
     )?;
-    let config = Vp9ConfigurationBox::parse(crate::box_types::parse_box(vpcc)?.0.body)?;
+    let (vpcc_item, _) = crate::box_types::parse_box(vpcc)?;
+    if vpcc_item.to_end() || vpcc_item.has_largesize() {
+        return Err(Error::InvalidInput(
+            "a vpcC in the extends-to-end or 64-bit size form is carried, not typed",
+        ));
+    }
+    let config = Vp9ConfigurationBox::parse(vpcc_item.body)?;
     let children = crate::sample_entries::entry_children(region, &VPCC_FOURCC)?;
     Ok((visual, config, children))
 }

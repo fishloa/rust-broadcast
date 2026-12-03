@@ -1702,7 +1702,7 @@ const EXT_X_MAP_PREFIX: &str = "#EXT-X-MAP:";
 /// The `#EXT-X-MAP:<attribute-list>` value `rest` of line `line_no`
 /// (RFC 8216bis §4.4.4.5).
 fn parse_map_tag(rest: &str, line_no: usize, line: &str) -> Result<MapTag> {
-    let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+    let (attrs, quoted) = attributes_strict(rest)?;
     let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-MAP")?;
     let byte_range = match attrs.get("BYTERANGE") {
         Some(v) => Some(SubRange::parse(v, line_no, line)?),
@@ -2026,7 +2026,7 @@ impl MediaPlaylist {
                 "#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD={}",
                 if ll.can_block_reload { "YES" } else { "NO" },
             ));
-            if let Some(phb) = ll.effective_part_hold_back() {
+            if let Some(phb) = ll.part_hold_back.and(ll.effective_part_hold_back()) {
                 s.push_str(&format!(",PART-HOLD-BACK={}", format_secs(phb)));
             }
             if let Some(hb) = ll.hold_back {
@@ -2049,6 +2049,12 @@ impl MediaPlaylist {
                     format_secs(part_target),
                 ));
                 render_attribute_list(&mut s, &ll.pi_extra_attrs);
+                s.push('\n');
+            } else if !ll.pi_extra_attrs.is_empty() {
+                s.push_str("#EXT-X-PART-INF:");
+                let mark = s.len();
+                render_attribute_list(&mut s, &ll.pi_extra_attrs);
+                s.remove(mark);
                 s.push('\n');
             }
         }
@@ -2428,10 +2434,10 @@ impl MediaPlaylist {
         let mut current_map: Option<MapTag> = None;
         let mut pending_discontinuous = false;
         let mut pending_byte_range: Option<SubRange> = None;
-        let mut pending_byte_range_line: Option<(usize, String)> = None;
+        let mut pending_byte_range_line: Option<DanglingLine> = None;
         let mut pending_parts: Vec<PartSpec> = Vec::new();
         let mut pending_duration: Option<DecimalSeconds> = None;
-        let mut pending_extinf_line: Option<(usize, String)> = None;
+        let mut pending_extinf_line: Option<DanglingLine> = None;
         // §4.4.4.7/§4.4.4.8 per-segment state (issue #872): GAP applies only
         // to the next segment; BITRATE carries forward like MAP.
         let mut pending_gap = false;
@@ -2524,24 +2530,33 @@ impl MediaPlaylist {
             } else if let Some(rest) = line.strip_prefix("#EXT-X-BITRATE:") {
                 current_bitrate = Some(parse_decimal_int(rest, line_no, line, "EXT-X-BITRATE")?);
             } else if let Some(rest) = line.strip_prefix("#EXT-X-BYTERANGE:") {
-                if let Some((line_no, line)) = pending_byte_range_line.take() {
-                    diagnostics.push(ParseDiagnostic {
-                        kind: ParseDiagnosticKind::DanglingSegmentTags,
-                        line_no,
-                        line,
-                    });
+                if let Some(dangling) = pending_byte_range_line.take() {
+                    place_dangling_line(
+                        &mut pending_pre_tags,
+                        &mut pending_trailing_tags,
+                        &dangling,
+                        pending_extinf_line.as_mut(),
+                    );
+                    diagnostics.push(dangling.into_diagnostic());
                 }
                 pending_byte_range = Some(SubRange::parse(rest, line_no, line)?);
-                pending_byte_range_line = Some((line_no, line.to_string()));
+                pending_byte_range_line = Some(DanglingLine::new(
+                    line_no,
+                    line,
+                    pending_pre_tags.len(),
+                    pending_parts.len(),
+                ));
             } else if let Some(rest) = line.strip_prefix(EXT_X_MAP_PREFIX) {
                 current_map = Some(parse_map_tag(rest, line_no, line)?);
             } else if let Some(rest) = line.strip_prefix("#EXTINF:") {
-                if let Some((line_no, line)) = pending_extinf_line.take() {
-                    diagnostics.push(ParseDiagnostic {
-                        kind: ParseDiagnosticKind::DanglingSegmentTags,
-                        line_no,
-                        line,
-                    });
+                if let Some(dangling) = pending_extinf_line.take() {
+                    place_dangling_line(
+                        &mut pending_pre_tags,
+                        &mut pending_trailing_tags,
+                        &dangling,
+                        pending_byte_range_line.as_mut(),
+                    );
+                    diagnostics.push(dangling.into_diagnostic());
                 }
                 let (dur_str, title) = match rest.split_once(',') {
                     Some((dur, title)) => (dur, title),
@@ -2553,20 +2568,28 @@ impl MediaPlaylist {
                     line,
                     "EXTINF duration",
                 )?);
-                pending_extinf_line = Some((line_no, line.to_string()));
+                pending_extinf_line = Some(DanglingLine::new(
+                    line_no,
+                    line,
+                    pending_pre_tags.len(),
+                    pending_parts.len(),
+                ));
                 // Audit BH-W11 (issue #1111): the title after the comma
                 // (RFC 8216bis §4.4.4.1) is part of the tag, so keep it —
                 // it used to be split off and thrown away.
                 pending_title = (!title.is_empty()).then(|| title.to_string());
             } else if let Some(rest) = line.strip_prefix("#EXT-X-PART-INF:") {
-                let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+                let (attrs, quoted) = attributes_strict(rest)?;
                 if let Some(v) = attrs.get("PART-TARGET") {
                     part_target = Some(parse_decimal_seconds(v, line_no, line, "PART-TARGET")?);
                 }
-                pi_extra_attrs.extend(filter_extra_attrs(&attrs, &["PART-TARGET"], &quoted)?);
+                merge_extra_attrs(
+                    &mut pi_extra_attrs,
+                    filter_extra_attrs(&attrs, &["PART-TARGET"], &quoted)?,
+                );
                 saw_ll_tag = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-SERVER-CONTROL:") {
-                let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+                let (attrs, quoted) = attributes_strict(rest)?;
                 if let Some(v) = attrs.get("PART-HOLD-BACK") {
                     part_hold_back =
                         Some(parse_decimal_seconds(v, line_no, line, "PART-HOLD-BACK")?);
@@ -2581,20 +2604,23 @@ impl MediaPlaylist {
                 if let Some(v) = attrs.get("HOLD-BACK") {
                     hold_back = Some(parse_decimal_seconds(v, line_no, line, "HOLD-BACK")?);
                 }
-                sc_extra_attrs.extend(filter_extra_attrs(
-                    &attrs,
-                    &[
-                        "PART-HOLD-BACK",
-                        "CAN-SKIP-UNTIL",
-                        "CAN-BLOCK-RELOAD",
-                        "HOLD-BACK",
-                        "CAN-SKIP-DATERANGES",
-                    ],
-                    &quoted,
-                )?);
+                merge_extra_attrs(
+                    &mut sc_extra_attrs,
+                    filter_extra_attrs(
+                        &attrs,
+                        &[
+                            "PART-HOLD-BACK",
+                            "CAN-SKIP-UNTIL",
+                            "CAN-BLOCK-RELOAD",
+                            "HOLD-BACK",
+                            "CAN-SKIP-DATERANGES",
+                        ],
+                        &quoted,
+                    )?,
+                );
                 saw_ll_tag = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-PART:") {
-                let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+                let (attrs, quoted) = attributes_strict(rest)?;
                 let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-PART")?;
                 let duration_str = attrs.get("DURATION").ok_or_else(|| Error::HlsParse {
                     line_no,
@@ -2624,7 +2650,7 @@ impl MediaPlaylist {
                 });
                 saw_ll_tag = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-PRELOAD-HINT:") {
-                let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+                let (attrs, quoted) = attributes_strict(rest)?;
                 preload_hint_type = match attrs.get("TYPE").map(String::as_str) {
                     Some("MAP") => PreloadHintType::Map,
                     _ => PreloadHintType::Part,
@@ -2644,14 +2670,17 @@ impl MediaPlaylist {
                     preload_hint_byte_range_length =
                         Some(parse_decimal_int(v, line_no, line, "BYTERANGE-LENGTH")?);
                 }
-                ph_extra_attrs.extend(filter_extra_attrs(
-                    &attrs,
-                    &["TYPE", "URI", "BYTERANGE-START", "BYTERANGE-LENGTH"],
-                    &quoted,
-                )?);
+                merge_extra_attrs(
+                    &mut ph_extra_attrs,
+                    filter_extra_attrs(
+                        &attrs,
+                        &["TYPE", "URI", "BYTERANGE-START", "BYTERANGE-LENGTH"],
+                        &quoted,
+                    )?,
+                );
                 saw_ll_tag = true;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-RENDITION-REPORT:") {
-                let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+                let (attrs, quoted) = attributes_strict(rest)?;
                 let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-RENDITION-REPORT")?;
                 // Audit BH-W2 (issue #1111): LAST-MSN is REQUIRED
                 // (RFC 8216bis §4.4.5.3); defaulting it to 0 fabricated a
@@ -2682,7 +2711,7 @@ impl MediaPlaylist {
                     extra_attrs,
                 });
             } else if let Some(rest) = line.strip_prefix("#EXT-X-SKIP:") {
-                let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+                let (attrs, quoted) = attributes_strict(rest)?;
                 let skipped_segments_str =
                     require_attr(&attrs, "SKIPPED-SEGMENTS", line_no, line, "EXT-X-SKIP")?;
                 let skipped_segments =
@@ -2707,15 +2736,24 @@ impl MediaPlaylist {
                     extra_attrs,
                 });
             } else if let Some(rest) = line.strip_prefix("#EXT-X-PROGRAM-DATE-TIME:") {
-                // A value that is not an ISO 8601 date-time does not fail the playlist: the tag is
-                // dropped (its segment has no program date time) and reported.
+                // A value that is not an ISO 8601 date-time does not fail the playlist: it is
+                // reported, and its line is kept verbatim so a render reproduces it.
                 match ProgramDateTime::parse(rest.trim()) {
                     Ok(pdt) => pending_program_date_time = Some(pdt),
-                    Err(_) => diagnostics.push(ParseDiagnostic {
-                        kind: ParseDiagnosticKind::InvalidProgramDateTime,
-                        line_no,
-                        line: line.to_string(),
-                    }),
+                    Err(_) => {
+                        diagnostics.push(ParseDiagnostic {
+                            kind: ParseDiagnosticKind::InvalidProgramDateTime,
+                            line_no,
+                            line: line.to_string(),
+                        });
+                        pending_pre_tags.push(line.to_string());
+                        if !pending_parts.is_empty() {
+                            pending_trailing_tags.push(OpenTag {
+                                pre_tag_index: pending_pre_tags.len() - 1,
+                                parts_before: pending_parts.len(),
+                            });
+                        }
+                    }
                 }
             } else if let Some(rest) = line.strip_prefix("#EXT") {
                 let _ = rest;
@@ -2789,6 +2827,22 @@ impl MediaPlaylist {
             reason: "missing required #EXT-X-TARGETDURATION".to_string(),
         })?;
 
+        let mut leftover = [pending_extinf_line, pending_byte_range_line]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        leftover.sort_by_key(|dangling| (dangling.at, dangling.line_no));
+        for index in 0..leftover.len() {
+            let dangling = leftover[index].clone();
+            place_dangling_line(
+                &mut pending_pre_tags,
+                &mut pending_trailing_tags,
+                &dangling,
+                leftover.get_mut(index + 1),
+            );
+            diagnostics.push(dangling.into_diagnostic());
+        }
+
         // Any parts accumulated but never closed by a following #EXTINF/URI
         // are the in-progress (open) segment at the live edge
         // (RFC 8216bis §4.4.4.9).
@@ -2802,8 +2856,8 @@ impl MediaPlaylist {
         } else {
             let open = OpenSegment::new(core::mem::take(&mut pending_parts));
             let open = match &current_map {
-                Some(map) => open.with_map(map.clone()),
-                None => open,
+                Some(map) if !open.parts.is_empty() => open.with_map(map.clone()),
+                _ => open,
             };
             Some(OpenSegment {
                 pre_tags: core::mem::take(&mut pending_pre_tags),
@@ -2813,17 +2867,6 @@ impl MediaPlaylist {
                 ..open
             })
         };
-
-        for (line_no, line) in [pending_extinf_line, pending_byte_range_line]
-            .into_iter()
-            .flatten()
-        {
-            diagnostics.push(ParseDiagnostic {
-                kind: ParseDiagnosticKind::DanglingSegmentTags,
-                line_no,
-                line,
-            });
-        }
 
         if let (Some(start), Some(len)) = (
             preload_hint_byte_range_start,
@@ -2839,8 +2882,10 @@ impl MediaPlaylist {
             });
         }
 
+        diagnostics.sort_by_key(|diagnostic| diagnostic.line_no);
+
         let low_latency = if saw_ll_tag {
-            Some(LowLatencyConfig {
+            let mut config = LowLatencyConfig {
                 part_target,
                 part_hold_back,
                 preload_hint_part,
@@ -2854,7 +2899,13 @@ impl MediaPlaylist {
                 ph_extra_attrs,
                 hold_back,
                 can_skip_dateranges,
-            })
+            };
+            // A stated value is raised to the floor a render would write; an
+            // absent one stays absent.
+            if config.part_hold_back.is_some() {
+                config.part_hold_back = config.effective_part_hold_back();
+            }
+            Some(config)
         } else {
             None
         };
@@ -2953,7 +3004,7 @@ fn push_define_line(s: &mut String, def: &Define) -> Result<()> {
 /// Parse an `#EXT-X-DEFINE:<attribute-list>` value (RFC 8216bis §4.4.2.3):
 /// exactly one of `NAME` (+ required `VALUE`), `IMPORT`, `QUERYPARAM`.
 fn parse_define(rest: &str, line_no: usize, line: &str) -> Result<Define> {
-    let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+    let (attrs, quoted) = attributes_strict(rest)?;
     let present = [
         attrs.contains_key("NAME"),
         attrs.contains_key("IMPORT"),
@@ -3208,6 +3259,70 @@ fn known_attr_value_kind(name: &str) -> Option<AttrValueKind> {
     }
 }
 
+/// An `EXTINF` or `EXT-X-BYTERANGE` line no URI has claimed yet, with where it
+/// stood among the pending pre-tags and how many parts preceded it.
+#[derive(Clone)]
+struct DanglingLine {
+    line_no: usize,
+    line: String,
+    at: usize,
+    parts_before: usize,
+}
+
+impl DanglingLine {
+    fn new(line_no: usize, line: &str, at: usize, parts_before: usize) -> Self {
+        Self {
+            line_no,
+            line: line.to_string(),
+            at,
+            parts_before,
+        }
+    }
+
+    fn into_diagnostic(self) -> ParseDiagnostic {
+        ParseDiagnostic {
+            kind: ParseDiagnosticKind::DanglingSegmentTags,
+            line_no: self.line_no,
+            line: self.line,
+        }
+    }
+}
+
+/// Put a dangling line back among the pending pre-tags where it stood on the
+/// wire (after the parts that preceded it), so a render reproduces it in the
+/// same place. `other` is a second dangling line recorded earlier; its
+/// position moves when this line lands before it.
+fn place_dangling_line(
+    pre_tags: &mut Vec<String>,
+    trailing: &mut Vec<OpenTag>,
+    dangling: &DanglingLine,
+    other: Option<&mut DanglingLine>,
+) {
+    let at = dangling.at;
+    pre_tags.insert(at, dangling.line.clone());
+    for tag in trailing.iter_mut().filter(|tag| tag.pre_tag_index >= at) {
+        tag.pre_tag_index += 1;
+    }
+    if dangling.parts_before > 0 {
+        let position = trailing
+            .iter()
+            .position(|tag| tag.pre_tag_index > at)
+            .unwrap_or(trailing.len());
+        trailing.insert(
+            position,
+            OpenTag {
+                pre_tag_index: at,
+                parts_before: dangling.parts_before,
+            },
+        );
+    }
+    if let Some(other) = other
+        && (other.at > at || (other.at == at && other.line_no > dangling.line_no))
+    {
+        other.at += 1;
+    }
+}
+
 /// Append `,NAME=VALUE` (or `,NAME="VALUE"`) for each attribute in an HLS
 /// `<attribute-list>` (RFC 8216bis §4.2), in the given order, with no
 /// leading tag prefix and no trailing newline.
@@ -3390,7 +3505,7 @@ fn push_start_line(s: &mut String, start: &StartPoint) {
 
 /// Parse the `#EXT-X-START:<attribute-list>` value.
 fn parse_start(rest: &str, line_no: usize, line: &str) -> Result<StartPoint> {
-    let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+    let (attrs, quoted) = attributes_strict(rest)?;
     let time_offset_str = require_attr(&attrs, "TIME-OFFSET", line_no, line, "EXT-X-START")?;
     let time_offset = parse_signed_decimal_seconds(&time_offset_str, line_no, line, "TIME-OFFSET")?;
     let precise = attrs.get("PRECISE").map(String::as_str) == Some("YES");
@@ -3430,7 +3545,7 @@ fn push_session_data_line(s: &mut String, sd: &SessionData) -> Result<()> {
 
 /// Parse an `#EXT-X-SESSION-DATA:<attribute-list>` value.
 fn parse_session_data(rest: &str, line_no: usize, line: &str) -> Result<SessionData> {
-    let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+    let (attrs, quoted) = attributes_strict(rest)?;
     let data_id = require_attr(&attrs, "DATA-ID", line_no, line, "EXT-X-SESSION-DATA")?;
     let value = attrs.get("VALUE");
     let uri = attrs.get("URI");
@@ -3522,7 +3637,7 @@ fn parse_key_attributes(
     tag: &str,
     allow_none: bool,
 ) -> Result<SessionKey> {
-    let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+    let (attrs, quoted) = attributes_strict(rest)?;
     let method_str = require_attr(&attrs, "METHOD", line_no, line, tag)?;
     let method = match method_str.as_str() {
         "NONE" if allow_none => EncryptionMethod::None,
@@ -3944,7 +4059,8 @@ fn parse_signed_decimal_seconds(
 /// #1045 / audit BH-C1 — `filter_extra_attrs` uses the quoted-name set to
 /// build a lossless [`AttrValue`] per unmodeled attribute).
 pub fn parse_attribute_list(s: &str) -> (BTreeMap<String, String>, BTreeSet<String>) {
-    scan_attribute_list(s, false).unwrap_or_default()
+    let (map, names) = scan_attribute_list(s, false).unwrap_or_default();
+    (map, names.quoted)
 }
 
 /// Strict [`parse_attribute_list`]: an unterminated quoted-string is
@@ -3955,15 +4071,20 @@ pub fn parse_attribute_list(s: &str) -> (BTreeMap<String, String>, BTreeSet<Stri
 pub fn parse_attribute_list_strict(
     s: &str,
 ) -> Result<(BTreeMap<String, String>, BTreeSet<String>)> {
+    let (map, names) = scan_attribute_list(s, true)?;
+    Ok((map, names.quoted))
+}
+
+fn attributes_strict(s: &str) -> Result<(BTreeMap<String, String>, AttributeNames)> {
     scan_attribute_list(s, true)
 }
 
 fn scan_attribute_list(
     s: &str,
     strict: bool,
-) -> Result<(BTreeMap<String, String>, BTreeSet<String>)> {
+) -> Result<(BTreeMap<String, String>, AttributeNames)> {
     let mut map = BTreeMap::new();
-    let mut quoted_keys = BTreeSet::new();
+    let mut names = AttributeNames::default();
     let bytes = s.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -4011,12 +4132,30 @@ fn scan_attribute_list(
                 name: key.to_string(),
             });
         }
-        map.insert(key.to_string(), value.to_string());
+        if map.insert(key.to_string(), value.to_string()).is_none() {
+            names.order.push(key.to_string());
+        }
         if quoted {
-            quoted_keys.insert(key.to_string());
+            names.quoted.insert(key.to_string());
         }
     }
-    Ok((map, quoted_keys))
+    Ok((map, names))
+}
+
+/// Which attributes of a scanned list were quoted-strings, and the order the
+/// names first appeared on the wire (the value map is sorted by name).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AttributeNames {
+    quoted: BTreeSet<String>,
+    order: Vec<String>,
+}
+
+impl AttributeNames {
+    /// Whether `name` was written as a quoted-string.
+    #[must_use]
+    pub fn is_quoted(&self, name: &str) -> bool {
+        self.quoted.contains(name)
+    }
 }
 
 /// Scan an attribute list under the strict RFC 8216bis §4.2 grammar, keeping
@@ -4190,21 +4329,35 @@ pub(crate) fn is_scte35_hexadecimal_sequence(value: &str) -> bool {
 /// (a bare token's own scan stops at the next `,`, so it can hold those; a
 /// quoted token's content can never contain an unescaped `"`, and neither
 /// form can span a CR/LF since input is split into lines first).
+/// Fold a repeated tag's unmodelled attributes into the ones already seen:
+/// one rendered line states each name once, so a later value replaces the
+/// earlier one in its place.
+fn merge_extra_attrs(target: &mut Vec<(String, AttrValue)>, new: Vec<(String, AttrValue)>) {
+    for (name, value) in new {
+        match target.iter_mut().find(|(seen, _)| *seen == name) {
+            Some(slot) => slot.1 = value,
+            None => target.push((name, value)),
+        }
+    }
+}
+
 fn filter_extra_attrs(
     attrs: &BTreeMap<String, String>,
     known: &[&str],
-    quoted: &BTreeSet<String>,
+    names: &AttributeNames,
 ) -> Result<Vec<(String, AttrValue)>> {
-    attrs
+    names
+        .order
         .iter()
-        .filter(|(k, _)| !known.contains(&k.as_str()))
-        .map(|(k, v)| {
-            let value = if quoted.contains(k) {
-                AttrValue::quoted(v.clone())?
+        .filter(|name| !known.contains(&name.as_str()))
+        .filter_map(|name| attrs.get(name).map(|value| (name, value)))
+        .map(|(name, value)| {
+            let value = if names.is_quoted(name) {
+                AttrValue::quoted(value.clone())?
             } else {
-                AttrValue::bare(v.clone())?
+                AttrValue::bare(value.clone())?
             };
-            Ok((k.clone(), value))
+            Ok((name.clone(), value))
         })
         .collect()
 }
@@ -5095,7 +5248,7 @@ impl MasterPlaylist {
             } else if let Some(rest) = line.strip_prefix("#EXT-X-VERSION:") {
                 version = parse_decimal_int(rest, line_no, line, "EXT-X-VERSION")?;
             } else if let Some(rest) = line.strip_prefix("#EXT-X-STREAM-INF:") {
-                let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+                let (attrs, quoted) = attributes_strict(rest)?;
                 let bandwidth_str =
                     require_attr(&attrs, "BANDWIDTH", line_no, line, "EXT-X-STREAM-INF")?;
                 let bandwidth = parse_decimal_int(&bandwidth_str, line_no, line, "BANDWIDTH")?;
@@ -5157,7 +5310,7 @@ impl MasterPlaylist {
                     extra_attrs,
                 ));
             } else if let Some(rest) = line.strip_prefix("#EXT-X-I-FRAME-STREAM-INF:") {
-                let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+                let (attrs, quoted) = attributes_strict(rest)?;
                 let bandwidth_str = require_attr(
                     &attrs,
                     "BANDWIDTH",
@@ -5206,7 +5359,7 @@ impl MasterPlaylist {
             } else if let Some(rest) = line.strip_prefix("#EXT-X-SESSION-KEY:") {
                 session_keys.push(parse_session_key(rest, line_no)?);
             } else if let Some(rest) = line.strip_prefix("#EXT-X-CONTENT-STEERING:") {
-                let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+                let (attrs, quoted) = attributes_strict(rest)?;
                 let server_uri = require_attr(
                     &attrs,
                     "SERVER-URI",
@@ -5528,7 +5681,7 @@ fn check_rendition_groups(media: &[MediaRendition]) -> Result<()> {
 }
 
 fn parse_media_rendition(rest: &str, line_no: usize, line: &str) -> Result<MediaRendition> {
-    let (attrs, quoted) = parse_attribute_list_strict(rest)?;
+    let (attrs, quoted) = attributes_strict(rest)?;
 
     // TYPE (REQUIRED)
     let type_str = require_attr(&attrs, "TYPE", line_no, line, "EXT-X-MEDIA")?;

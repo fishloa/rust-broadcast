@@ -204,16 +204,6 @@ pub fn crc_ok(section: &[u8]) -> bool {
 }
 
 impl<'a> Section<'a> {
-    /// The same section owning its payload, so it can outlive the input
-    /// buffer it was parsed from.
-    #[must_use]
-    pub fn into_owned(self) -> Section<'static> {
-        Section {
-            payload: alloc::boxed::Box::leak(self.payload.to_vec().into_boxed_slice()),
-            ..self
-        }
-    }
-
     /// The section as its own bytes: header, payload and, for a long-form
     /// section, a freshly computed CRC_32.
     ///

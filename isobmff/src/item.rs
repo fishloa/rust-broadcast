@@ -3338,7 +3338,8 @@ impl<'a> Parse<'a> for ItemPropertyAssociationBox {
                 cursor += U16_LEN;
                 ItemId::new(u32::from(value))
             };
-            let association_count = usize::from(body[cursor]);
+            let association_count =
+                usize::from(Reader::at(body, cursor).u8("ipma association_count")?);
             cursor += 1;
             let width = this.index_width();
             crate::box_support::check_entry_count(
