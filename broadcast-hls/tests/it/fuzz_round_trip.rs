@@ -1,0 +1,45 @@
+//! Inputs the `hls_playlist` fuzz target found where
+//! `parse(render(parse(x))) != parse(x)`, each fed back verbatim.
+
+use broadcast_hls::{CustomTagName, MediaPlaylist, ParseOptions};
+
+pub fn assert_round_trips(text: &str) {
+    let name = CustomTagName::new("EXT-X-RUSTBROADCAST-TIMING").expect("tag name");
+    let options = ParseOptions::default().with_segment_scoped_tag(name);
+    let limits = crate::support::limits();
+    let first = MediaPlaylist::parse_with_options(text, &limits, &options).expect("parse");
+    let Ok(rendered) = first.to_m3u8() else {
+        return;
+    };
+    let second = MediaPlaylist::parse_with_options(&rendered, &limits, &options).expect("re-parse");
+    assert_eq!(
+        second.to_m3u8().expect("re-render"),
+        rendered,
+        "render(parse(render(x))) must equal render(x)"
+    );
+    let mut again = first.clone();
+    let mut back = second;
+    again.version = again.computed_version().unwrap_or(0);
+    back.version = back.computed_version().unwrap_or(0);
+    for diagnostic in again.diagnostics.iter_mut().chain(&mut back.diagnostics) {
+        diagnostic.line_no = 0;
+    }
+    assert_eq!(back, again, "{rendered:?}");
+}
+
+#[test]
+fn dangling_extinf_lines_keep_their_place_among_segment_scoped_tags() {
+    assert_round_trips(
+        "#EXTM3U\n#\n#EXT-X-TARGETDURATION:3\n#\n#EXTINF:9\n#EXTINF:9.90\n#EXT-X-RUSTBROADCAST-TIMING",
+    );
+}
+
+#[test]
+fn a_map_before_any_segment_or_part_is_dropped_by_both_parses() {
+    assert_round_trips("#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-MAP:URI=,0\n#EXT-X-KEY:\n");
+}
+
+#[test]
+fn part_inf_attributes_survive_without_a_part_target() {
+    assert_round_trips("#EXTM3U\n#EXT-X-TARGETDURATION:0\n#EXT-X-PART-INF:T=");
+}
