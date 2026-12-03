@@ -122,7 +122,9 @@ fn webvtt_and_srt_round_trip_through_imsc() {
     let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nHello &amp; <b>x</b>\nsecond\n\n00:00:03.000 --> 00:00:04.000\nlater\n";
     let out = imsc_text_from_webvtt(vtt, "en").expect("imsc");
     assert_imsc_text(&out.text);
-    let cues = parse_ttml(&out.text, ttml_limits()).expect("reads").plain_cues();
+    let cues = parse_ttml(&out.text, ttml_limits())
+        .expect("reads")
+        .plain_cues();
     assert_eq!(cues.len(), 2);
     assert_eq!(cues[0].start.ticks_90khz(), 90_000);
     assert_eq!(cues[0].end.ticks_90khz(), 225_000);

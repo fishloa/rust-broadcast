@@ -64,19 +64,34 @@ impl ArqBounds {
     pub fn validate(&self) -> crate::Result<()> {
         let rule = "must be at least 1";
         if self.receiver.max_tracked_window == 0 {
-            return Err(crate::Error::invalid_config("receiver.max_tracked_window", rule));
+            return Err(crate::Error::invalid_config(
+                "receiver.max_tracked_window",
+                rule,
+            ));
         }
         if self.receiver.max_pending_skips == 0 {
-            return Err(crate::Error::invalid_config("receiver.max_pending_skips", rule));
+            return Err(crate::Error::invalid_config(
+                "receiver.max_pending_skips",
+                rule,
+            ));
         }
         if self.receiver.max_outstanding_acks == 0 {
-            return Err(crate::Error::invalid_config("receiver.max_outstanding_acks", rule));
+            return Err(crate::Error::invalid_config(
+                "receiver.max_outstanding_acks",
+                rule,
+            ));
         }
         if self.sender.max_nak_seqs_per_packet == 0 {
-            return Err(crate::Error::invalid_config("sender.max_nak_seqs_per_packet", rule));
+            return Err(crate::Error::invalid_config(
+                "sender.max_nak_seqs_per_packet",
+                rule,
+            ));
         }
         if self.sender.pacing_burst_packets == 0 {
-            return Err(crate::Error::invalid_config("sender.pacing_burst_packets", rule));
+            return Err(crate::Error::invalid_config(
+                "sender.pacing_burst_packets",
+                rule,
+            ));
         }
         Ok(())
     }

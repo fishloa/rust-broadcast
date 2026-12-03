@@ -767,7 +767,10 @@ mod tests {
 
     #[test]
     fn display_carries_the_ordinal_and_the_fourcc() {
-        let text = dropped().with_ordinal(4711).with_fourcc(*b"trun").to_string();
+        let text = dropped()
+            .with_ordinal(4711)
+            .with_fourcc(*b"trun")
+            .to_string();
         assert!(text.contains(" #4711"), "{text}");
         assert!(text.contains(" [trun]"), "{text}");
         let raw = dropped().with_fourcc([0, b'a', b' ', 0xFF]).to_string();

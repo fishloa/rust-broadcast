@@ -58,10 +58,14 @@ pub(crate) const CHANNELS: crate::io::ChannelCapacities = crate::io::ChannelCapa
     accept: ACCEPT_CAPACITY,
 };
 
-pub(crate) const RX_CHANNEL_CAPACITY: std::num::NonZeroUsize = std::num::NonZeroUsize::new(4096).unwrap();
-pub(crate) const UNROUTED_CHANNEL_CAPACITY: std::num::NonZeroUsize = std::num::NonZeroUsize::new(1024).unwrap();
-pub(crate) const SEND_CHANNEL_CAPACITY: std::num::NonZeroUsize = std::num::NonZeroUsize::new(1024).unwrap();
-pub(crate) const DELIVER_CHANNEL_CAPACITY: std::num::NonZeroUsize = std::num::NonZeroUsize::new(4096).unwrap();
+pub(crate) const RX_CHANNEL_CAPACITY: std::num::NonZeroUsize =
+    std::num::NonZeroUsize::new(4096).unwrap();
+pub(crate) const UNROUTED_CHANNEL_CAPACITY: std::num::NonZeroUsize =
+    std::num::NonZeroUsize::new(1024).unwrap();
+pub(crate) const SEND_CHANNEL_CAPACITY: std::num::NonZeroUsize =
+    std::num::NonZeroUsize::new(1024).unwrap();
+pub(crate) const DELIVER_CHANNEL_CAPACITY: std::num::NonZeroUsize =
+    std::num::NonZeroUsize::new(4096).unwrap();
 pub(crate) const ACCEPT_CAPACITY: std::num::NonZeroUsize = std::num::NonZeroUsize::new(64).unwrap();
 pub(crate) const ARQ_BOUNDS: crate::arq::ArqBounds = crate::arq::ArqBounds {
     receiver: crate::arq::ReceiverBounds {

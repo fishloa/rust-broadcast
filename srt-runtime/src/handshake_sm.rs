@@ -1351,8 +1351,8 @@ mod tests {
     }
 
     /// r08-SRT-W7: the Caller's KMREQ carries `SE` = 2 (MPEG-TS/SRT), the
-    /// value libsrt's `hcryptCtx_Rx_ParseKM` requires (`km_msg[SE] ==
-    /// crypto->se`, `HCRYPT_SE_TSSRT`); `SE` = 0 is rejected as a bad KM.
+    /// value a real SRT listener requires: it rejects `SE` = 0 as a bad KM
+    /// (`tests/it/libsrt_crypto_interop.rs`).
     #[cfg(feature = "crypto")]
     #[test]
     fn caller_kmreq_declares_the_mpeg_ts_srt_encapsulation() {

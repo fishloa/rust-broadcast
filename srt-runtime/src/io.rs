@@ -268,7 +268,10 @@ impl IoConfig {
             return Err(Error::invalid_config("listener.max_pending", rule));
         }
         if self.listener.pending_tick.is_zero() {
-            return Err(Error::invalid_config("listener.pending_tick", "must not be zero"));
+            return Err(Error::invalid_config(
+                "listener.pending_tick",
+                "must not be zero",
+            ));
         }
         if self.listener.cookie_key_rotation.is_zero() {
             return Err(Error::invalid_config(
@@ -333,8 +336,7 @@ async fn recv_datagram(
 /// One [`RouteTable`] entry: the accepted connection's ingress channel, plus
 /// the source address it was accepted from. libsrt demultiplexes its
 /// multiplexed listener socket by Destination Socket ID, not source address
-/// (draft §4.3.1; `CRcvQueue::worker` dispatches on it in `srtcore/core.cpp`)
-/// — the address is kept here only to *check* it against the datagram that
+/// (draft §4.3.1) — the address is kept here only to *check* it against the datagram that
 /// claims this ID (see [`routing_pump`]), so a spoofed ID from
 /// the wrong peer cannot be injected into someone else's session.
 #[derive(Debug, Clone)]
@@ -477,7 +479,9 @@ async fn next_event(
             if let Some(event) = held.take_event() {
                 return Ok(Some(event));
             }
-            held.refusal.take().map_or(Ok(None), |e| Err(Error::Damage(e)))
+            held.refusal
+                .take()
+                .map_or(Ok(None), |e| Err(Error::Damage(e)))
         }
     }
 }
@@ -2536,8 +2540,7 @@ impl ListenerCore {
 
 /// The single task that ever calls `recv_from` on a [`SrtListener`]'s
 /// shared socket, demultiplexing every datagram the way libsrt does (item 2,
-/// draft §4.3.1; libsrt's `CRcvQueue::worker` dispatches on Destination
-/// Socket ID the same way): Destination Socket ID `0` always means "not yet
+/// draft §4.3.1): Destination Socket ID `0` always means "not yet
 /// an established connection" and goes to `unrouted_tx` (`accept`'s own
 /// input — every handshake packet this crate's Caller sends carries `0`
 /// there, see `caller.rs`); any other ID must match a `routes` entry *and*
@@ -2778,11 +2781,9 @@ fn random_u32() -> Result<u32> {
 /// Handshake Packet description — no transcription in this crate's `docs/`
 /// narrows that range further; there is no `docs/` directory at all yet). A
 /// real libsrt peer, though, only ever *allocates* an ID in `1..=`
-/// [`MAX_SRT_SOCKET_ID`]: libsrt's `CUDTUnited::generateSocketID`
-/// (`srtcore/core.cpp`) masks a freshly drawn 32-bit value down with `&
-/// 0x3FFFFFFF` before use — bit 30 (`0x40000000`) is libsrt's own "this ID
-/// names a socket group, not a plain socket" marker, and bit 31 would make
-/// the ID negative when read back as libsrt's signed C `int`. Generating
+/// [`MAX_SRT_SOCKET_ID`] (observed on the wire from `srt-live-transmit`): bit 30
+/// (`0x40000000`) marks a socket group there, and bit 31 would make the ID
+/// negative as a signed 32-bit value. Generating
 /// outside that range is wire-legal per the draft but not a value any real
 /// SRT implementation would ever send or expect, so this adapter matches
 /// libsrt's allocation range rather than exercising the full 32 bits.
@@ -3176,7 +3177,8 @@ mod adapter_tests {
         // timer before the real send completes.
         udp.writable().await.unwrap();
         let (deliver, rx) = mpsc::channel(crate::test_support::DELIVER_CHANNEL_CAPACITY.get());
-        let (datagram_tx, datagram_rx) = mpsc::channel(crate::test_support::RX_CHANNEL_CAPACITY.get());
+        let (datagram_tx, datagram_rx) =
+            mpsc::channel(crate::test_support::RX_CHANNEL_CAPACITY.get());
         let epoch = Instant::now();
         let driver = Driver {
             udp,
@@ -3518,7 +3520,11 @@ mod adapter_tests {
         match report {
             Ok(Some(SrtEvent::Damage(d))) => {
                 assert_eq!(d.kind(), DamageKind::MediaUnitDropped);
-                assert_eq!(d.location().ordinal(), Some(1), "the first payload not delivered");
+                assert_eq!(
+                    d.location().ordinal(),
+                    Some(1),
+                    "the first payload not delivered"
+                );
             }
             other => panic!("{other:?}"),
         }

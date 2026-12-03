@@ -89,8 +89,8 @@ fn authored_document_to_srt_keeps_text_and_italics_and_reports_placement() {
 
 #[test]
 fn document_example_flows_text_and_line_break() {
-    let out =
-        ttml_to_webvtt(&fixture("imsc1-document-example-822.ttml"), ttml_limits()).expect("convert");
+    let out = ttml_to_webvtt(&fixture("imsc1-document-example-822.ttml"), ttml_limits())
+        .expect("convert");
     let parsed = parse_webvtt(&out.text).expect("parses");
     assert_eq!(parsed.cues.len(), 1);
     assert_eq!(parsed.cues[0].end.ticks_90khz(), TICKS_PER_SECOND * 10);
