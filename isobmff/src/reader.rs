@@ -1755,6 +1755,7 @@ pub struct Reader {
     top_level: Vec<TopLevelBox>,
     carried_bytes: u64,
     ready: Option<ReadyFragment>,
+    ready_queue: alloc::collections::VecDeque<ReadyFragment>,
     last_fragment: Option<(u64, Vec<SampleRef>)>,
     open_box: Option<ByteRange>,
     indexes: Vec<SegmentIndex>,
@@ -1823,6 +1824,7 @@ impl Reader {
             top_level: Vec::new(),
             carried_bytes: 0,
             ready: None,
+            ready_queue: alloc::collections::VecDeque::new(),
             last_fragment: None,
             open_box: None,
             indexes: Vec::new(),
@@ -2642,6 +2644,7 @@ impl Reader {
         self.last_mdat = None;
         self.earlier_mdats.clear();
         self.ready = None;
+        self.ready_queue.clear();
         self.last_fragment = None;
         self.deferred_warning = None;
         // Progressive samples of a hybrid file are not re-read; the seek
@@ -4405,12 +4408,17 @@ impl Reader {
             }
         }
         self.last_fragment = None;
-        self.ready = Some(ReadyFragment {
+        let fragment = ReadyFragment {
             info: resolved.info,
             samples: resolved.samples,
             next: 0,
             emitted: false,
-        });
+        };
+        if self.ready.is_none() {
+            self.ready = Some(fragment);
+        } else {
+            self.ready_queue.push_back(fragment);
+        }
         Ok(())
     }
 
@@ -4646,20 +4654,25 @@ impl Reader {
     /// The next step of a resolved fragment, clearing it once its samples are
     /// exhausted.
     fn next_fragment_step(&mut self) -> Option<FragmentStep> {
-        {
-            let ready = self.ready.as_mut()?;
-            if !ready.emitted {
-                ready.emitted = true;
-                return Some(FragmentStep::Fragment(ready.info.clone()));
+        loop {
+            {
+                let ready = self.ready.as_mut()?;
+                if !ready.emitted {
+                    ready.emitted = true;
+                    return Some(FragmentStep::Fragment(ready.info.clone()));
+                }
+                if let Some(sample) = ready.samples.get(ready.next).cloned() {
+                    ready.next += 1;
+                    return Some(FragmentStep::Sample(sample));
+                }
             }
-            if let Some(sample) = ready.samples.get(ready.next).cloned() {
-                ready.next += 1;
-                return Some(FragmentStep::Sample(sample));
+            let ready = self.ready.take()?;
+            self.last_fragment = Some((ready.info.moof.offset(), ready.samples));
+            self.ready = self.ready_queue.pop_front();
+            if self.ready.is_none() {
+                return None;
             }
         }
-        let ready = self.ready.take()?;
-        self.last_fragment = Some((ready.info.moof.offset(), ready.samples));
-        None
     }
 
     fn at_end(&self, offset: u64) -> bool {

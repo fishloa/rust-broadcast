@@ -2218,3 +2218,43 @@ fn a_far_future_tfdt_in_a_queued_moof_is_delivered_and_rewritten() {
     );
     assert_bytes_rewrite_keeps_every_sample("far-future-tfdt", &source);
 }
+
+/// Every moof ahead of a shared `mdat` is finished when a second `mdat` fills
+/// the per-fragment range allowance; each fragment's samples are still
+/// delivered, in order.
+#[test]
+fn fragments_finished_together_by_the_mdat_range_allowance_all_deliver() {
+    let mut source = moofs_ahead_of_a_shared_mdat();
+    let cut =
+        source.len() - single_sample_moof(4, None, 0).len() - (8 + FRAGMENT_SAMPLE_BYTES as usize);
+    source.truncate(cut);
+    source.extend(plain_box(b"mdat", &[0xA5; 4]));
+    let length = u64::try_from(source.len()).expect("length");
+    let mut reader = Reader::new(
+        ReaderConfig::new(isobmff::Limits {
+            max_carried_box_bytes: length,
+            max_mdat_ranges_per_fragment: 1,
+            ..test_harness::isobmff_limits()
+        })
+        .with_total_len(Some(length))
+        .with_order(SampleOrder::File),
+    );
+    let mut indices = Vec::new();
+    loop {
+        match reader.step().expect("reader step") {
+            Step::Need(range) => {
+                let start = usize::try_from(range.offset()).expect("offset");
+                let end = usize::try_from(range.end().expect("range end"))
+                    .expect("end")
+                    .min(source.len());
+                reader
+                    .supply(range.offset(), &source[start..end])
+                    .expect("supply");
+            }
+            Step::Sample(sample) => indices.push(sample.index),
+            Step::Done => break,
+            _ => {}
+        }
+    }
+    assert_eq!(indices, vec![0, 1, 2]);
+}
