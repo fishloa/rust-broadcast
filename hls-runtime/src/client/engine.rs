@@ -268,7 +268,7 @@ fn without_query(uri: &str) -> &str {
 /// The `EXT-X-KEY` tags in effect after `dropped` segments, one per
 /// `KEYFORMAT`: when a playlist's window slides past the segment carrying a
 /// key tag, a merged view must state that key again on its new first segment.
-fn carried_key_tags(dropped: &[MediaSegment]) -> Vec<String> {
+fn carried_key_tags<'a>(dropped: impl IntoIterator<Item = &'a MediaSegment>) -> Vec<String> {
     let mut latest: BTreeMap<String, &str> = BTreeMap::new();
     for segment in dropped {
         for (tag, key) in segment.key_tags() {
@@ -1301,7 +1301,17 @@ impl HlsClient {
         if !playlist.defines.is_empty() {
             return Err(Error::UnsupportedDefine);
         }
+        let delta_msn = playlist.msn;
         let playlist = self.merge_delta(playlist);
+        if playlist.skip.is_none() && playlist.msn > delta_msn {
+            let damage = broadcast_core::damage::Damage::new(
+                broadcast_core::damage::DamageKind::MetadataSkipped,
+                broadcast_core::damage::Severity::Degraded,
+                "HLS delta update over the segment bound",
+            )
+            .with_ordinal(playlist.msn.value());
+            self.publish_damage(damage)?;
+        }
         if playlist.skip.is_some() {
             // The delta could not be spliced into the view this client holds:
             // the reload it stands for is lost, a full playlist is requested
@@ -2518,15 +2528,28 @@ impl HlsClient {
             return playlist;
         };
         let mut merged = playlist;
-        let mut segments = prefix.to_vec();
-        if let (Some(first), Some(dropped)) =
-            (segments.first_mut(), prev.segments.get(..prefix_start))
-        {
-            let mut carried = carried_key_tags(dropped);
-            carried.append(&mut first.pre_tags);
-            first.pre_tags = carried;
+        let excess = prefix
+            .len()
+            .saturating_add(merged.segments.len())
+            .saturating_sub(self.limits.max_segments);
+        let from_prefix = excess.min(prefix.len());
+        let from_delta = excess - from_prefix;
+        let dropped_head = prev.segments.get(..prefix_start + from_prefix).unwrap_or(&[]);
+        let dropped_delta = merged.segments.get(..from_delta).unwrap_or(&[]);
+        let carried = carried_key_tags(dropped_head.iter().chain(dropped_delta));
+        let mut segments: Vec<MediaSegment> =
+            Vec::with_capacity(prefix.len() - from_prefix + merged.segments.len() - from_delta);
+        segments.extend_from_slice(&prefix[from_prefix..]);
+        segments.extend(merged.segments.drain(from_delta..));
+        if let Some(first) = segments.first_mut() {
+            let mut tags = carried;
+            tags.append(&mut first.pre_tags);
+            first.pre_tags = tags;
         }
-        segments.extend(merged.segments);
+        merged.msn = merged
+            .msn
+            .checked_add(index_u64(excess))
+            .unwrap_or(merged.msn);
         merged.segments = segments;
         merged.skip = None;
         merged
@@ -5720,6 +5743,48 @@ mod tests {
         assert!(
             behind.skip.is_some(),
             "a delta below the previous window cannot be spliced"
+        );
+    }
+
+    #[test]
+    fn a_merged_delta_is_trimmed_from_the_old_end_to_the_segment_bound() {
+        let mut limits = test_harness::limits::hls();
+        limits.max_segments = 4;
+        let mut client = HlsClient::new(config("http://example.com/p.m3u8").with_limits(limits));
+        let keyed = |uri: &str, key: &str| {
+            let mut s = seg(uri);
+            s.pre_tags.push(key.to_string());
+            s
+        };
+        client.last_full_playlist = Some(MediaPlaylist {
+            msn: broadcast_hls::MediaSequence::new(10),
+            segments: vec![
+                keyed("a.ts", "#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\""),
+                seg("b.ts"),
+                seg("c.ts"),
+            ],
+            ..Default::default()
+        });
+        let merged = client.merge_delta(MediaPlaylist {
+            msn: broadcast_hls::MediaSequence::new(10),
+            skip: Some(broadcast_hls::SkipInfo::new(3)),
+            segments: vec![seg("d.ts"), seg("e.ts"), seg("f.ts")],
+            ..Default::default()
+        });
+        assert_eq!(merged.skip, None);
+        assert_eq!(merged.msn.value(), 12, "two segments left the window");
+        assert_eq!(
+            merged
+                .segments
+                .iter()
+                .map(|s| s.uri.as_str())
+                .collect::<Vec<_>>(),
+            vec!["c.ts", "d.ts", "e.ts", "f.ts"]
+        );
+        assert_eq!(
+            merged.segments[0].pre_tags,
+            vec!["#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\"".to_string()],
+            "the key in effect is restated on the new first segment"
         );
     }
 
