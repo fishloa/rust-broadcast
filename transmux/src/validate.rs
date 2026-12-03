@@ -476,7 +476,7 @@ fn validate_media_inner(
     origin: SegmentOrigin,
     video_tracks: &[TrackId],
     cmf2_video: Option<&[TrackId]>,
-    trex_durations: &[(TrackId, u32)],
+    trex_defaults: &[TrexDefaults],
     limits: &isobmff::Limits,
     issues: &mut Vec<ConformanceIssue>,
 ) -> Option<MediaInfo> {
@@ -568,7 +568,7 @@ fn validate_media_inner(
             &|id: TrackId| video_tracks.contains(&id),
             video_tracks,
             cmf2_video,
-            trex_durations,
+            trex_defaults,
             limits,
             issues,
         );
@@ -735,7 +735,7 @@ fn validate_moof(
     video_track: &dyn Fn(TrackId) -> bool,
     video_tracks: &[TrackId],
     cmf2_video: Option<&[TrackId]>,
-    trex_durations: &[(TrackId, u32)],
+    trex_defaults: &[TrexDefaults],
     limits: &isobmff::Limits,
     issues: &mut Vec<ConformanceIssue>,
 ) -> (Option<u32>, Vec<TrafInfo>) {
@@ -802,12 +802,7 @@ fn validate_moof(
             origin,
             is_video,
             cmf2_is_video,
-            traf_track.and_then(|id| {
-                trex_durations
-                    .iter()
-                    .find(|(t, _)| *t == id)
-                    .map(|(_, d)| *d)
-            }),
+            traf_track.and_then(|id| trex_defaults.iter().find(|t| t.track_id == id).copied()),
             limits,
             issues,
         ));
@@ -823,7 +818,7 @@ fn validate_traf(
     origin: SegmentOrigin,
     video_track: Option<bool>,
     cmf2_is_video: Option<bool>,
-    trex_duration: Option<u32>,
+    trex: Option<TrexDefaults>,
     limits: &isobmff::Limits,
     issues: &mut Vec<ConformanceIssue>,
 ) -> TrafInfo {
@@ -840,7 +835,7 @@ fn validate_traf(
     let default_duration = tfhd
         .as_ref()
         .and_then(|h| h.default_sample_duration)
-        .or(trex_duration);
+        .or(trex.map(|t| t.duration));
 
     // DASH-IF IOP 4.3 3.2.1: `default-base-is-moof` is set and `data_offset` is
     // used, never `base-data-offset-present`; GPAC, FFmpeg and Bento4 all write it.
@@ -978,6 +973,7 @@ fn validate_traf(
             .or_else(|| {
                 tfhd.as_ref()
                     .and_then(|h| h.default_sample_flags)
+                    .or(trex.map(|t| t.flags))
                     .map(|f| f & SAMPLE_FLAGS_IS_NON_SYNC == 0)
             });
         if sync == Some(false) {
@@ -1177,9 +1173,16 @@ fn init_track_ids(init: &[u8]) -> Vec<TrackId> {
         .collect()
 }
 
-/// The `default_sample_duration` each `moov > mvex > trex` states (§8.8.3), by
-/// track id.
-fn init_trex_durations(init: &[u8]) -> Vec<(TrackId, u32)> {
+/// The sample defaults one `moov > mvex > trex` states (§8.8.3).
+#[derive(Clone, Copy)]
+struct TrexDefaults {
+    track_id: TrackId,
+    duration: u32,
+    flags: u32,
+}
+
+/// The sample defaults each `moov > mvex > trex` states (§8.8.3).
+fn init_trex_defaults(init: &[u8]) -> Vec<TrexDefaults> {
     use broadcast_core::Parse;
     use isobmff::init_segment::TrackExtendsBox;
     let Some(mvex) = child_body(init, &MOOV).and_then(|moov| child_body(moov, &MVEX)) else {
@@ -1192,7 +1195,11 @@ fn init_trex_durations(init: &[u8]) -> Vec<(TrackId, u32)> {
             let whole = styp_whole(mvex, &trex)?;
             TrackExtendsBox::parse(whole).ok()
         })
-        .map(|trex| (trex.track_id, trex.default_sample_duration))
+        .map(|trex| TrexDefaults {
+            track_id: trex.track_id,
+            duration: trex.default_sample_duration,
+            flags: trex.default_sample_flags,
+        })
         .collect()
 }
 
@@ -1229,7 +1236,7 @@ pub fn validate_cmaf_track(
         .is_some_and(|ftyp| CmafBrands::from_file_type(&ftyp).has(Brand::Cmf2))
         .then(|| video_tracks.clone());
 
-    let trex_durations = init_trex_durations(init);
+    let trex_defaults = init_trex_defaults(init);
     let mut infos: Vec<MediaInfo> = Vec::with_capacity(segments.len());
     // Any zero span on a video track is the "span unknown" case, even where
     // the init segment cannot be walked to type its tracks.
@@ -1244,7 +1251,7 @@ pub fn validate_cmaf_track(
             origin,
             &video_tracks,
             cmf2_video.as_deref(),
-            &trex_durations,
+            &trex_defaults,
             limits,
             &mut issues,
         ) {
