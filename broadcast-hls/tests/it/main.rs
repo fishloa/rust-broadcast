@@ -1,8 +1,10 @@
 mod audit_1485;
 mod audit_prerelease;
+mod dangling_round_trip;
 mod dvr_pr1;
 mod ext_x_key_line;
 mod ext_x_media;
+mod fuzz_round_trip;
 mod hls_fixture_corpus;
 mod hls_playlist;
 mod hls_tag_completeness;

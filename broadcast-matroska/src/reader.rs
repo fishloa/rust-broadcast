@@ -31,6 +31,7 @@ use broadcast_core::range::ByteRange;
 use broadcast_core::{ParsePrefix, ParseWith};
 
 use crate::ebml::document::EbmlHeader;
+use crate::ebml::scalar::MAX_INTEGER_OCTETS;
 use crate::ebml::vint::{MAX_ELEMENT_ID_OCTETS, MAX_VINT_OCTETS};
 use broadcast_core::Parse;
 
@@ -65,6 +66,9 @@ const BLOCK_NAME: &str = "Block";
 
 /// The `what` of a report about the input ending inside an element.
 const INPUT_NAME: &str = "input";
+
+/// The widest legal integer body (RFC 8794 §7.1, §7.2).
+const SCALAR_MAX_LEN: u64 = MAX_INTEGER_OCTETS as u64;
 
 /// The offset one past `range`, or an error when the input declares a range
 /// that ends past the largest 64-bit offset (it cannot be read).
@@ -1094,37 +1098,20 @@ impl Reader {
                 return Err(Error::UnknownSizeNotAllowed { id });
             }
             self.warned(Warning::UnknownSizeElement { id, offset });
+            let resync_at = match at {
+                Where::Group { .. } => {
+                    self.finish_group()?;
+                    Where::Cluster
+                }
+                other => other,
+            };
             self.pos = self.pos.max(offset.saturating_add(1));
             self.resync_carry_len = 0;
             self.phase = Phase::Resync {
                 remaining: self.limits.max_resync_bytes(),
-                at,
+                at: resync_at,
             };
             return Ok(());
-        }
-        if let Some(len) = payload_len
-            && len > self.limits.max_element_bytes()
-        {
-            if self.tolerated() {
-                // A size larger than the element cap cannot be buffered; it is
-                // a broken size field, so skip the element and resynchronise
-                // rather than refusing the whole input.
-                self.warned(Warning::MalformedElement { offset });
-                self.pos = offset.saturating_add(1);
-                self.resync_carry_len = 0;
-                self.phase = Phase::Resync {
-                    remaining: self.limits.max_resync_bytes(),
-                    at,
-                };
-                return Ok(());
-            }
-            return Err(Error::LimitExceeded(
-                broadcast_core::error::LimitExceeded::new(
-                    "max_element_bytes",
-                    self.limits.max_element_bytes(),
-                    len,
-                ),
-            ));
         }
         match at {
             Where::Top => self.dispatch_top(header, offset, payload_len),
@@ -1477,6 +1464,13 @@ impl Reader {
             };
             return self.malformed(at, offset, Error::UnknownSizeNotAllowed { id });
         };
+        if len > SCALAR_MAX_LEN {
+            let at = match kind {
+                UnsignedKind::ClusterTimestamp => Where::Cluster,
+                UnsignedKind::BlockDuration => self.group_where(),
+            };
+            return self.refuse_scalar_width(at, offset, len);
+        }
         let body = ByteRange::new(self.pos, len);
         self.phase = Phase::Unsigned {
             kind,
@@ -1496,8 +1490,15 @@ impl Reader {
     ) -> Result<()> {
         let id = header.id().value();
         let Some(len) = payload_len else {
-            return Err(Error::UnknownSizeNotAllowed { id });
+            return self.malformed(
+                self.group_where(),
+                offset,
+                Error::UnknownSizeNotAllowed { id },
+            );
         };
+        if len > SCALAR_MAX_LEN {
+            return self.refuse_scalar_width(self.group_where(), offset, len);
+        }
         let body = ByteRange::new(self.pos, len);
         self.phase = Phase::Signed {
             kind,
@@ -1506,6 +1507,16 @@ impl Reader {
             body,
         };
         self.request(body)
+    }
+
+    fn refuse_scalar_width(&mut self, at: Where, offset: u64, len: u64) -> Result<()> {
+        if !self.tolerated() {
+            return Err(Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new("integer octets", SCALAR_MAX_LEN, len),
+            ));
+        }
+        self.warned(Warning::MalformedElement { offset });
+        self.skip(Some(len), offset, at)
     }
 
     fn start_block(
@@ -1523,6 +1534,23 @@ impl Reader {
             };
             return self.malformed(at, offset, Error::UnknownSizeNotAllowed { id });
         };
+        if len > self.limits.max_element_bytes() {
+            let at = match owner {
+                BlockOwner::Cluster => Where::Cluster,
+                BlockOwner::Group => self.group_where(),
+            };
+            if !self.tolerated() {
+                return Err(Error::LimitExceeded(
+                    broadcast_core::error::LimitExceeded::new(
+                        "max_element_bytes",
+                        self.limits.max_element_bytes(),
+                        len,
+                    ),
+                ));
+            }
+            self.warned(Warning::MalformedBlock { offset });
+            return self.skip(Some(len), offset, at);
+        }
         let payload = ByteRange::new(self.pos, len);
         let end = end_of(payload)?;
         if let BlockOwner::Group = owner {
@@ -1948,7 +1976,18 @@ impl Reader {
                 )),
             );
         }
-        let value = crate::ebml::scalar::Signed::parse(bytes)?.value();
+        let value = match crate::ebml::scalar::Signed::parse(bytes) {
+            Ok(value) => value.value(),
+            Err(_error) if self.tolerated() => {
+                self.warned(Warning::MalformedElement { offset });
+                self.pos = end_of(body)?;
+                self.phase = Phase::Header {
+                    at: self.group_where(),
+                };
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
         match kind {
             SignedKind::DiscardPadding => {
                 if let Some(group) = self.group.as_mut() {
@@ -1999,12 +2038,20 @@ impl Reader {
         };
         match kind {
             UnsignedKind::ClusterTimestamp => {
-                let timestamp = i64::try_from(value).map_err(|_| {
-                    Error::InvalidField(broadcast_core::error::InvalidField::new(
-                        "Timestamp",
-                        "does not fit a signed tick",
-                    ))
-                })?;
+                let Ok(timestamp) = i64::try_from(value) else {
+                    if !self.tolerated() {
+                        return Err(Error::InvalidField(
+                            broadcast_core::error::InvalidField::new(
+                                "Timestamp",
+                                "does not fit a signed tick",
+                            ),
+                        ));
+                    }
+                    self.warned(Warning::MalformedElement { offset });
+                    self.pos = end_of(body)?;
+                    self.phase = Phase::Header { at: Where::Cluster };
+                    return Ok(());
+                };
                 self.cluster_timestamp = timestamp;
                 if let Some(index) = self.current_cluster
                     && let Some(entry) = self.cluster_index.get_mut(index)
@@ -2041,15 +2088,17 @@ impl Reader {
         match parsed {
             Ok((block_header, frames)) => {
                 let relative = i64::from(block_header.relative_timestamp());
-                let timestamp =
-                    self.cluster_timestamp
-                        .checked_add(relative)
-                        .ok_or(Error::InvalidField(
-                            broadcast_core::error::InvalidField::new(
-                                "Block timestamp",
-                                "cluster timestamp plus relative timestamp overflowed",
-                            ),
-                        ))?;
+                let Some(timestamp) = self.cluster_timestamp.checked_add(relative) else {
+                    return self.block_failed(
+                        owner,
+                        element.offset(),
+                        payload,
+                        Error::InvalidField(broadcast_core::error::InvalidField::new(
+                            "Block timestamp",
+                            "cluster timestamp plus relative timestamp overflowed",
+                        )),
+                    );
+                };
                 let pending = PendingFrames {
                     track: block_header.track(),
                     timestamp,

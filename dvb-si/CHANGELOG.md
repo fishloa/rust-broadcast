@@ -4,6 +4,9 @@
 
 ### Breaking
 
+- `carousel::biop::message::decompress_zlib`, `MAX_DECOMPRESSED_MODULE_SIZE` and `MAX_DECOMPRESSED_MODULE_LIMIT` are deleted: the decompressed-size bound is the caller's. Call `decompress_zlib_bounded(data, Limit::new(name, bytes))`, for example with the `original_size` of the module's `compressed_module_descriptor`. Inflation stops one byte past the limit and the result is `Error::TooLarge` (R9-15, #4708).
+
+
 - `RunningStatus::Reserved` and `descriptors::ait::Visibility::Other` carry a `broadcast_core::reserved::FieldValue` (3 and 2 bits) instead of a `u8`: an out-of-range value is refused when the arm is built and `to_u8` no longer masks one into a different value. Build the arm with `from_u8` (#4632).
 - `descriptors::scoped::ScopedDescriptorLoop` is sealed (the INT/UNT/RNT loop wrappers are its only implementors). `DescriptorDef`, `TableDef` and `ExtensionBodyDef` stay open on purpose, as the bounds of `DescriptorRegistry`, `TableRegistry` and `ExtensionRegistry`; their documentation says so.
 - `LangCode`, `MacAddress` and `Checksum` keep their bytes private: `new(bytes)` and `get()` replace the tuple constructor and `.0` (`MacAddress::as_bytes` and `Checksum::as_bytes` stay).
@@ -48,6 +51,10 @@
 - `carousel::biop::message::decompress_zlib_bounded` takes the `broadcast_common::bounded::Limit` it inflates under instead of a `usize`, and `decompress_zlib` uses the new `MAX_DECOMPRESSED_MODULE_LIMIT`. A stream inflating past the limit now fails with the new `Error::TooLarge { limit_name, limit_bytes }`, naming the limit, instead of an `InvalidField` whose message only said a limit existed.
 - The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).
 - Internal: value-named constants were renamed for the field or role they describe, one definition now covers the shared bits-per-byte and integer-width concepts, and multi-byte fields are read through slices (`wire::be_u16`) instead of index arithmetic. No output byte change.
+
+### Fixed
+
+- `mux::SiMux` no longer leaks every section it schedules: it keeps the serialised section bytes instead of a leaked payload, so dropping the mux frees them. A section that cannot be serialised is now rejected as `Malformed` when scheduled rather than skipped silently on every poll.
 
 ## [16.0.1] - 2026-11-23
 ### Changed

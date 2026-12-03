@@ -2228,6 +2228,8 @@ const CLI_PS_DEMUX_LIMITS: PsDemuxLimits = PsDemuxLimits::new(
     1 << 20,
     4096,
     256 << 20,
+    512 << 20,
+    256,
     64 << 20,
     CLI_PS_FALLBACK_FRAME_DURATION,
     mpeg_ps::PsLimits {
