@@ -725,6 +725,10 @@ pub struct SampleAux {
     /// The keyed IVs and subsamples of a sample whose `seig` group is the
     /// multi-key form; `initialization_vector` and `subsamples` are then empty.
     pub multi_key: Option<crate::cenc::MultiKeySampleInfo>,
+    /// `multi_key` was read with a key index width the box's size did not
+    /// settle (neither width made its entries add up to the box), so its IVs
+    /// are a guess a decryption must not rely on.
+    pub key_index_guessed: bool,
 }
 
 /// One sample's metadata for the fragment's `trun`.

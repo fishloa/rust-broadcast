@@ -1581,7 +1581,11 @@ mod count_validation_tests {
 
     #[test]
     fn mismatched_counts_are_a_typed_error() {
-        assert!(refused(&record(3, alloc::vec![true, false], alloc::vec![40, 41])));
+        assert!(refused(&record(
+            3,
+            alloc::vec![true, false],
+            alloc::vec![40, 41]
+        )));
         assert!(refused(&record(3, alloc::vec![true, false], Vec::new())));
         assert!(refused(&record(3, alloc::vec![true], alloc::vec![40])));
         assert!(refused(&record(1, alloc::vec![false], Vec::new())));

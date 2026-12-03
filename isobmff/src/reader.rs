@@ -1238,7 +1238,8 @@ pub enum Warning {
         offset: u64,
     },
     /// A `senc` with multi-key entries whose size matches neither key index
-    /// width (8 or 16 bits before each IV): the 16-bit form was read.
+    /// width (8 or 16 bits before each IV): the first width that reads was
+    /// used, and the samples read with it are marked so a decryption refuses them.
     KeyIndexWidthUnsettled {
         /// Absolute offset of the `moof`.
         offset: u64,
@@ -2202,7 +2203,7 @@ impl Reader {
                 crate::sample_table::SampleTableDefectKind::KeyIndexWidthUnsettled => (
                     broadcast_core::damage::DamageKind::MetadataUninterpreted,
                     WHAT_KEY_INDEX_WIDTH_UNSETTLED,
-                    broadcast_core::damage::Severity::Informational,
+                    broadcast_core::damage::Severity::Degraded,
                     0,
                 ),
                 crate::sample_table::SampleTableDefectKind::Unusable => (
@@ -4802,7 +4803,10 @@ fn carried_entry(item: &BoxItem<'_>) -> Vec<u8> {
     if fits {
         return item.bytes.to_vec();
     }
-    let tail = item.bytes.get(item.header.header_size()..).unwrap_or_default();
+    let tail = item
+        .bytes
+        .get(item.header.header_size()..)
+        .unwrap_or_default();
     let usertype = item.header.usertype.as_ref().map_or(&[][..], |u| &u[..]);
     let compact = BOX_HEADER_MIN_SIZE + usertype.len() + tail.len();
     let total = crate::box_types::box_len(compact);

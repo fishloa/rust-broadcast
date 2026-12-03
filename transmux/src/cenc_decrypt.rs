@@ -473,10 +473,16 @@ fn decrypt_multi_key(
         sample.protection = None;
         return Ok(());
     }
-    let info = sample
+    let protection = sample
         .protection
         .as_ref()
-        .and_then(|protection| protection.keyed_entry.clone())
+        .ok_or(Error::CencMissingSampleProtection { track })?;
+    if protection.key_index_guessed {
+        return Err(Error::CencKeyIndexWidthUnsettled { track });
+    }
+    let info = protection
+        .keyed_entry
+        .clone()
         .ok_or(Error::CencMissingSampleProtection { track })?;
     let seig_keys = group.keys();
     let mut wanted: BTreeSet<u16> = BTreeSet::new();
@@ -683,6 +689,7 @@ mod tests {
             subsamples: subs,
             key_group: None,
             keyed_entry: None,
+            key_index_guessed: false,
         }));
         sample
     }
@@ -778,6 +785,7 @@ mod tests {
             subsamples: Vec::new(),
             key_group: None,
             keyed_entry: None,
+            key_index_guessed: false,
         }));
         let err = stage
             .feed(sample_of(TrackId::new(7), sample), Instant::ZERO)

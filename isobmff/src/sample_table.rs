@@ -1198,6 +1198,7 @@ impl CursorState {
         let (mut entry, _) = senc.entry_at(self.pos.senc_offset, self.aux_layout(aux)?)?;
         entry.encryption_group =
             crate::seig::entry_for(self.pos.sample, self.keys.as_ref())?.cloned();
+        entry.key_index_guessed = !aux.key_index_settled && entry.multi_key.is_some();
         Ok(Some(entry))
     }
 

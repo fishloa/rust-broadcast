@@ -231,6 +231,7 @@ fn a_map_that_leaves_the_slice_header_clear_lets_it_be_read() {
             }],
             key_group: None,
             keyed_entry: None,
+            key_index_guessed: false,
         };
         sample.protection = Some(std::sync::Arc::new(protection.clone()));
         assert_eq!(
