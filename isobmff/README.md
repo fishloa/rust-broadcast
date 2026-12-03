@@ -557,14 +557,23 @@ and flags, `hdlr` fields, `gmhd`, `tref`), the `moov`'s extra children
 movie (`free`, `wide`, `uuid`, `skip`). A plan a `PlanBuilder` made carries
 none of it and writes this crate's own conventional layout.
 
-The `isobmff/tests/it/whole_file_round_trip.rs` test asserts the invariant over
-every committed progressive fixture, the tagged `.m4a` set, the GoPro captures
-and the QuickTime `.mov` set. Files that cannot be byte-identical are listed
-there with the exact reason and compared structurally instead: the fragmented
-fixtures state their sample layout differently in `moof` (a `tfhd` with sample
-defaults or `base_data_offset`, a `trun` with a per-run keyframe flag) and end
-with a trailing `mfra`, and one carries a top-level `sidx`; the writer emits
-per-sample `trun` fields under `default-base-is-moof`, no `mfra` and no `sidx`.
+The `isobmff/tests/it/whole_file_round_trip.rs` tests state exactly which
+shapes a rewrite reproduces byte for byte. `every_movie_fixture_rewrites_identically_or_is_a_listed_class`
+rewrites every movie file of the public fixtures, the private fixtures and the
+MPEG conformance suite (read in place): 656 files; every movie file but 59 rewrites byte for
+byte (media segments with no `moov` are not movies); those 59 are listed by
+name with where the first differing byte falls (`NOT_IDENTICAL`), and any change
+in either direction fails the test. Those 59 are: 17 whose trailing `mfra` is
+regenerated (a source `tfra` that numbers a second `traf` 1 is rewritten with
+the number the standard gives it), 15 whose `moov` is rewritten differently,
+13 whose `sidx` is not regenerated, 4 compressed-box files, 2 `moof`, 1 `styp`,
+1 `mdat`, and 6 that the test's rebuild refuses (data in another file, a
+recorded layout that disagrees with its samples). Boxes the writer does not
+model (`free`, `skip`, unknown, `uuid`) are carried in place only between the
+`mdat` and the `moov` of a `moov`-last file; elsewhere, and bytes after the last
+box, a rewrite moves or drops them (`unknown_free_skip_and_uuid_boxes_between_known_ones_rewrite_as_recorded`).
+A `moof` with several `traf` for one track, an `edts` with unknown children and
+protected (CENC) fragments rewrite byte for byte.
 
 ## Coming from `mp4` or `mp4parse`
 
