@@ -22,7 +22,7 @@ const FAMILY_SHIFT: u8 = 5;
 const TARGETS_MS: [u64; 4] = [500, 1_000, 2_000, 6_000];
 const CHUNK_SAMPLES: [usize; 3] = [1, 2, 5];
 const TS_WINDOW: usize = 3;
-const TS_MAX_PCR_FILL: Duration = Duration::from_secs(600);
+const TS_MAX_PCR_FILL: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Family {
