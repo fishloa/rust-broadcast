@@ -402,11 +402,6 @@ fn drive(bytes: &[u8]) -> Run {
                 samples.push(sample);
             }
             Step::Done => break,
-            Step::Damage(d) => {
-                if std::env::var("DUMP_FILE").is_ok() {
-                    eprintln!("DAMAGE {d:?}");
-                }
-            }
             _ => {}
         }
     }
@@ -1550,10 +1545,12 @@ fn sweep_one(bytes: &[u8]) -> Sweep {
         }
         let init_only = run.fragments.is_empty() && run.samples.is_empty();
         let (written, source) = if init_only {
-            (
-                rebuild_init_segment(bytes, &run),
-                source_init_segment(bytes).to_vec(),
-            )
+            let written = rebuild_init_segment(bytes, &run);
+            let kept = written
+                .len()
+                .max(source_init_segment(bytes).len())
+                .min(bytes.len());
+            (written, bytes[..kept].to_vec())
         } else {
             (rebuild(bytes, &run), bytes.to_vec())
         };
@@ -1596,48 +1593,24 @@ fn sweep_one(bytes: &[u8]) -> Sweep {
 /// the class must stay exact, so a change of behaviour is seen.
 const NOT_IDENTICAL: &[(&str, &str)] = &[
     ("public:dash/ondemand-gpac-pto-quirk/a_dashinit.mp4", "sidx"),
-    ("public:dash/ondemand-gpac-pto-quirk/v_dashinit.mp4", "sidx"),
     ("public:dash/ondemand-sidx/a_dashinit.mp4", "sidx"),
-    ("public:dash/ondemand-sidx/v_dashinit.mp4", "sidx"),
     ("public:mp4/boxes/ssix-sidx.mp4", "sidx"),
-    ("public:mp4/cenc-layouts/clear-ffmpeg-base-moof.mp4", "mfra"),
-    ("public:mp4/cenc-layouts/clear-ffmpeg-default.mp4", "mfra"),
-    ("public:mp4/cenc-layouts/clear-ffmpeg-omit.mp4", "mfra"),
-    ("public:mp4/cenc-layouts/clear.mp4", "mfra"),
     (
         "public:mp4/cmaf-av-subtitle/av-aac-subtitle-frag.mp4",
         "mfra",
     ),
-    ("public:mp4/cmaf-av-subtitle/av-frag.mp4", "mfra"),
-    ("public:mp4/cmaf-av-subtitle/av-subtitle-frag.mp4", "mfra"),
-    ("public:mp4/cmaf-brands/cmf2-video-init.mp4", "moov"),
-    ("public:mp4/cmaf-brands/cmfc-video-init.mp4", "moov"),
     ("public:mp4/cmaf-tools/ffmpeg-cmaf-file/avc-aac.mp4", "mfra"),
     (
         "public:mp4/cmaf-tools/ffmpeg-cmaf-file/hevc-ac3.mp4",
         "mfra",
     ),
-    (
-        "public:mp4/cmaf-tools/gpac-avc-aac/avc-aac_dash_track1_init.mp4",
-        "moov",
-    ),
-    (
-        "public:mp4/cmaf-tools/gpac-hevc-ac3/hevc-ac3_dash_track1_init.mp4",
-        "moov",
-    ),
     ("public:mp4/frag/mpegh-stereo.frag.mp4", "sidx"),
-    ("public:mp4/h264-aac-frag.mp4", "mfra"),
-    ("public:mp4/h264-cbcs.mp4", "mfra"),
-    ("public:mp4/h264-cenc.mp4", "mfra"),
-    ("public:mp4/hevc-frag.mp4", "mfra"),
-    ("public:mp4/llcmaf/ll-chunked.mp4", "mfra"),
-    ("public:mp4/mpeg4/frag-mp4v-fragmented.mp4", "sidx"),
     ("public:mp4/smooth/ffmpeg-ismv-lookahead.mp4", "mfra"),
     ("public:mp4/uuid-boxes/moov-uuid.mp4", "mfra"),
     ("public:mp4/uuid-boxes/segment-uuid.mp4", "mfra"),
     (
         "conformance:file_features/published/green/video_2500000bps_0.mp4",
-        "refused: flush: LayoutMismatch { field: \"sample_count\", track: 1, sample: 50, expected: 50, actual: 26 }",
+        "sidx",
     ),
     (
         "conformance:file_features/published/isobmff/02_dref_edts_img.mp4",
@@ -1653,19 +1626,15 @@ const NOT_IDENTICAL: &[(&str, &str)] = &[
     ),
     (
         "conformance:file_features/published/isobmff/FX-VY-9436R.3_qhd-variant.mp4",
-        "sidx",
+        "mfra",
     ),
     (
         "conformance:file_features/published/isobmff/FX-VY-9436R.3_qhd.mp4",
-        "refused: flush: LayoutMismatch { field: \"sample_count\", track: 1, sample: 123, expected: 123, actual: 122 }",
+        "sidx",
     ),
     (
         "conformance:file_features/published/isobmff/a6_tone_multifile.mp4",
         "refused: range end index 850 out of range for slice of length 844",
-    ),
-    (
-        "conformance:file_features/published/isobmff/a7-tone-oddities.mp4",
-        "mdat",
     ),
     (
         "conformance:file_features/published/isobmff/sg-tl-st.mp4",
@@ -1676,40 +1645,20 @@ const NOT_IDENTICAL: &[(&str, &str)] = &[
         "refused: finish: PlanIncomplete { track: 2, missing: 1 }",
     ),
     (
-        "conformance:file_features/published/nalu/hevc/hev1_clg1_header.mp4",
-        "moov",
-    ),
-    (
         "conformance:file_features/published/nalu/hevc/hvc2_extractors.mp4",
         "moov",
     ),
     (
-        "conformance:file_features/under_consideration/cenc/video_cbcs_const_iv_roll_frag1s.mp4",
-        "sidx",
-    ),
-    (
-        "conformance:file_features/under_consideration/cenc/video_cenc_roll_frag1s.mp4",
-        "sidx",
-    ),
-    (
         "conformance:file_features/under_consideration/compressed_boxes/comp_moof_nobrand.mp4",
-        "end",
+        "sidx",
     ),
     (
         "conformance:file_features/under_consideration/compressed_boxes/comp_moof_otyp.mp4",
-        "end",
-    ),
-    (
-        "conformance:file_features/under_consideration/compressed_boxes/comp_moof_sidx_otyp.mp4",
-        "end",
-    ),
-    (
-        "conformance:file_features/under_consideration/compressed_boxes/comp_moof_sidx_ssix_otyp.mp4",
-        "end",
+        "sidx",
     ),
     (
         "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_dcfi_1920x1080_qp37.mp4",
-        "moov",
+        "moof",
     ),
     (
         "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_inband_ps_1280x720_qp37.mp4",
@@ -1726,22 +1675,6 @@ const NOT_IDENTICAL: &[(&str, &str)] = &[
     (
         "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_pase_used_1920x1080_and_1280x720_qp37.mp4",
         "moof",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/vvc_basic_track.mp4",
-        "moov",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/vvc_mixed_nal_subpicture_tracks.mp4",
-        "moov",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/vvc_subpicture_tracks.mp4",
-        "moov",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/vvc_subpicture_tracks_spor_ordered.mp4",
-        "moov",
     ),
     (
         "conformance:file_features/under_consideration/vvc/vvc_substitute_subpicture_single_sample_track.mp4",
@@ -2142,69 +2075,6 @@ fn an_explicit_base_before_the_start_of_the_rewrite_is_stated_from_the_start_of_
         sample_map(&source, &run),
         "the rewrite describes different samples"
     );
-}
-
-#[test]
-fn zz_scratch_dump_all() {
-    let Ok(dir) = std::env::var("DUMP_DIR") else {
-        return;
-    };
-    for (name, path) in sweep_files() {
-        if !NOT_IDENTICAL.iter().any(|(listed, _)| *listed == name) {
-            continue;
-        }
-        let bytes = std::fs::read(&path).expect("read");
-        let result = std::panic::catch_unwind(|| {
-            let run = drive(&bytes);
-            let init_only = run.fragments.is_empty() && run.samples.is_empty();
-            if init_only {
-                (
-                    rebuild_init_segment(&bytes, &run),
-                    source_init_segment(&bytes).to_vec(),
-                )
-            } else {
-                (rebuild(&bytes, &run), bytes.clone())
-            }
-        });
-        let flat = name.replace(['/', ':'], "_");
-        if let Ok((written, source)) = result {
-            std::fs::write(format!("{dir}/{flat}.src"), source).expect("w");
-            std::fs::write(format!("{dir}/{flat}.rw"), written).expect("w");
-        }
-    }
-}
-
-#[test]
-fn zz_scratch_one() {
-    let Ok(path) = std::env::var("DUMP_FILE") else {
-        return;
-    };
-    let bytes = std::fs::read(&path).expect("read");
-    let run = drive(&bytes);
-    for f in &run.fragments {
-        eprintln!(
-            "SRCFRAG seq {} {:?}",
-            f.sequence_number,
-            f.samples
-                .iter()
-                .map(|s| (
-                    s.track.value(),
-                    s.index,
-                    s.decode_time,
-                    s.duration,
-                    s.size,
-                    s.description_index
-                ))
-                .collect::<Vec<_>>()
-        );
-        for t in &f.layout.tracks {
-            eprintln!("  LAYOUT track {} tfhd {:?}", t.track_id.value(), t.tfhd);
-        }
-    }
-    let out = std::env::var("DUMP_OUT").expect("out");
-    std::fs::write(format!("{out}.src"), &bytes).expect("w");
-    let written = rebuild(&bytes, &run);
-    std::fs::write(format!("{out}.rw"), &written).expect("w");
 }
 
 /// `isobmff_whole_file` input: two `traf` for one track in one `moof`, the

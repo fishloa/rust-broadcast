@@ -145,7 +145,7 @@ pub(crate) fn random_access(
                             TrackFragmentRandomAccessEntry {
                                 time,
                                 moof_offset: fragment.moof_offset,
-                                traf_number: carried.traf_number,
+                                traf_number: track.traf_number.unwrap_or(carried.traf_number),
                                 trun_number,
                                 sample_number,
                             }
@@ -230,7 +230,8 @@ mod tests {
             track_id: TrackId::new(1),
             version: 0,
             lengths: crate::frag_layout::TfraLengthSizes::default(),
-            every_sync: false,
+            entries: crate::frag_layout::TfraEntries::FirstSync,
+            traf_number: None,
         };
         assert_eq!(tfra(&form, vec![entry(5, 6)]).version, 0);
         assert_eq!(

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `writer::TrackSetup` gains `further_entries: Vec<SampleEntry>` (the `stsd` entries after the first, which a fragmented init declares). `plan::MovieShell` gains `mdat_header: MdatHeaderForm` (new, `Compact`/`Largesize`/`ToEnd`). `frag_layout::SegmentIndexForm` gains `sap_type`. `frag_layout::MfraTrackForm::every_sync` is replaced by `entries: TfraEntries` (new, `FirstSync`/`EverySync`/`FragmentStart`) and `traf_number: Option<u32>`. `frag_offsets::MdatRange` gains `with_to_end`/`to_end`; `frag_layout::FragmentLayout` gains `truncated_to`. `box_types::BoxHeader` gains `for_payload_largesize`.
 - `frag_offsets::FragmentSampleRange` gains `description_index: Option<u32>` (the `tfhd.sample_description_index` of the track fragment the sample belongs to).
 - `SvcDependencyRangeBox`, `PriorityRangeBox`, `RectRegionBox`, `TierInfoBox` and `TierBitRateBox` are no longer `Copy` (they carry `trailing` bytes). (#4713)
 - `writer::FileType` has no `Default`: a progressive file's brands depend on the boxes it carries, so its caller states them. `FileType::fragmented()` (major `iso6`, compatible `iso6`) is what a fragmented file this crate writes may state and is what `FragmentedWriter` and `Writer::init_segment` write; the old default listed `iso5` and `mp41` beside `iso6`, which the `default-base-is-moof` flag every fragment sets (not for brands earlier than `iso5`, Annex E.8) and the version 1 `trun` and fragment `sgpd` boxes it may carry (`iso6`, Annex E.9) exclude. Add `cmfc` or `dash` yourself where you follow those specifications (#4704).
@@ -47,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 
+- A rewrite reproduces a fragmented init whose `stsd` holds several sample entries (a second one used by a fragment's `sample_description_index`), whose `stbl` states an empty `stss` or `ctts`, a `sidx` whose `SAP_type` is 0, a `tfra` that lists every fragment's first sample or numbers every `traf` the same, an `mdat` with a 64-bit `largesize` or a to-end header, and a fragment cut short by the end of the input (its layout is cut to the samples delivered, where it was refused). 28 of the 59 movie files that did not rewrite byte for byte now do; the other 31 are listed by class in the README. (#4704)
 - The samples of a second `traf` for one track in a `moof` took the first `traf`'s `sample_description_index` (or the `trex` default) in place of the one their own `tfhd` states, so a rewrite whose recorded layout stated the second's refused to flush. (#4704)
 
 - The fragmented writer refused a recorded fragment layout whose `tfhd.base_data_offset` lay further before its `moof` than the rewritten `moof` lies from the start of the file (`tfhd.base_data_offset leaves the 64-bit offset range`). The base is stated as 0 then and the runs' `data_offset` carries the distance. (#4704)

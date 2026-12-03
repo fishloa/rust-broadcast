@@ -1766,6 +1766,7 @@ pub struct Reader {
     leading_mdats: Option<ByteRange>,
     first_chunk: Option<u64>,
     mdat_header: crate::plan::MdatHeaderForm,
+    track_fragments: Vec<u64>,
     last_mdat: Option<MdatRange>,
     earlier_mdats: alloc::collections::VecDeque<MdatRange>,
     behind_claimed: u64,
@@ -1833,6 +1834,7 @@ impl Reader {
             leading_mdats: None,
             first_chunk: None,
             mdat_header: crate::plan::MdatHeaderForm::Compact,
+            track_fragments: Vec::new(),
             last_mdat: None,
             earlier_mdats: alloc::collections::VecDeque::new(),
             behind_claimed: 0,
@@ -2796,14 +2798,50 @@ impl Reader {
                     trun: tfra.length_size_of_trun_num,
                     sample: tfra.length_size_of_sample_num,
                 },
-                every_sync: tfra
-                    .entries
-                    .windows(ADJACENT_ENTRIES)
-                    .any(|pair| pair[0].moof_offset == pair[1].moof_offset),
+                entries: self.tfra_entries(tfra),
+                traf_number: tfra.entries.first().and_then(|first| {
+                    tfra.entries
+                        .iter()
+                        .all(|entry| entry.traf_number == first.traf_number)
+                        .then_some(first.traf_number)
+                }),
             });
         }
         self.index.mfra = Some(crate::frag_layout::MfraForm { tracks });
         Ok(())
+    }
+
+    /// Which samples a `tfra` lists: one entry per fragment the track
+    /// appeared in, at its first sample, is the fragment starts; several
+    /// entries for one `moof` are every sync sample; anything else is the
+    /// first sync sample of a fragment.
+    fn tfra_entries(
+        &self,
+        tfra: &crate::timing::TrackFragmentRandomAccessBox,
+    ) -> crate::frag_layout::TfraEntries {
+        use crate::frag_layout::TfraEntries;
+        let fragments = self
+            .tracks
+            .iter()
+            .position(|info| info.track_id == tfra.track_id)
+            .and_then(|index| self.track_fragments.get(index))
+            .copied()
+            .unwrap_or(0);
+        let at_start = tfra
+            .entries
+            .iter()
+            .all(|entry| entry.trun_number == 1 && entry.sample_number == 1);
+        if tfra
+            .entries
+            .windows(ADJACENT_ENTRIES)
+            .any(|pair| pair[0].moof_offset == pair[1].moof_offset)
+        {
+            TfraEntries::EverySync
+        } else if at_start && u64::try_from(tfra.entries.len()).is_ok_and(|n| n == fragments) {
+            TfraEntries::FragmentStart
+        } else {
+            TfraEntries::FirstSync
+        }
     }
 
     fn accept_mfra(&mut self, range: ByteRange, bytes: &[u8]) -> Result<()> {
@@ -4195,6 +4233,7 @@ impl Reader {
         self.crypto = crypto;
         self.progressive_iv_sizes = progressive_iv_sizes;
         self.played = alloc::vec![false; decode_times.len()];
+        self.track_fragments = alloc::vec![0; decode_times.len()];
         self.decode_times = decode_times;
         self.sample_counts = sample_counts;
         self.emitted_tracks = false;
@@ -4358,6 +4397,9 @@ impl Reader {
         for (index, decode_time, count) in resolved.cursors {
             self.decode_times[index] = decode_time;
             self.sample_counts[index] = count;
+            if let Some(fragments) = self.track_fragments.get_mut(index) {
+                *fragments = fragments.saturating_add(1);
+            }
             if let Some(played) = self.played.get_mut(index) {
                 *played = true;
             }
