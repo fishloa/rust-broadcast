@@ -297,7 +297,7 @@ impl<D: CueDecoder> Core<D> {
         self.closed.extend(self.decoder.take_closed());
     }
 
-    fn note_cut(&mut self, cut: &PartCutReady) -> i64 {
+    fn note_cut(&mut self, cut: &PartCutReady) -> Option<i64> {
         let origin_dts = *self.origin_dts.get_or_insert_with(|| {
             let origin = (cut.start_dts, cut.timescale);
             self.origin_raw = Some(
@@ -309,7 +309,8 @@ impl<D: CueDecoder> Core<D> {
             );
             origin
         });
-        let local = rescale_90k(cut.start_dts - origin_dts.0, cut.timescale);
+        let delta = cut.start_dts.checked_sub(origin_dts.0)?;
+        let local = rescale_90k(delta, cut.timescale);
         self.edge = self.edge.max(local);
         self.spans.entry(cut.msn).or_insert(Span {
             start: local,
@@ -323,7 +324,7 @@ impl<D: CueDecoder> Core<D> {
             span.end = Some(local);
         }
         self.next_msn.get_or_insert(cut.msn);
-        local
+        Some(local)
     }
 
     /// Publishes the part of every cut in `parts`, and each segment as soon
@@ -332,7 +333,9 @@ impl<D: CueDecoder> Core<D> {
     fn on_parts(&mut self, parts: &[LeaderPart], leaders: &LeaderDurations) -> Vec<Ready> {
         let mut ready = Vec::new();
         for part in parts {
-            let start = self.note_cut(&part.cut);
+            let Some(start) = self.note_cut(&part.cut) else {
+                continue;
+            };
             self.close_spans(leaders);
             self.publish_segments(Some(part.cut.msn), leaders, &mut ready);
             let ticks = duration_ticks(part.duration).max(1);
@@ -830,7 +833,8 @@ mod tests {
             return;
         };
         let mut core = Core::new(TeletextToWebVtt::new(8, 0x89));
-        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut);
+        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut)
+            .expect("in-range cut");
         let mut seen_open = None;
         for (pts, data) in &samples {
             core.push_sample(*pts, data);
@@ -853,7 +857,8 @@ mod tests {
     #[test]
     fn render_excludes_cues_touching_either_range_edge() {
         let mut core = core();
-        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut);
+        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut)
+            .expect("in-range cut");
         core.closed.push(cue(0, 180_000, "ends_at_start"));
         core.closed.push(cue(180_000, 270_000, "starts_at_end"));
         core.closed.push(cue(90_000, 90_000, "zero_length"));
@@ -886,9 +891,12 @@ mod tests {
     #[test]
     fn publish_segments_emits_each_closed_span_once_in_order() {
         let mut core = core();
-        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut);
-        core.note_cut(&part(MediaSequence::new(2), 0, 180_000).cut);
-        core.note_cut(&part(MediaSequence::new(3), 0, 360_000).cut);
+        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut)
+            .expect("in-range cut");
+        core.note_cut(&part(MediaSequence::new(2), 0, 180_000).cut)
+            .expect("in-range cut");
+        core.note_cut(&part(MediaSequence::new(3), 0, 360_000).cut)
+            .expect("in-range cut");
         let leaders: LeaderDurations = [(3u32, TARGET_SECS)].into_iter().collect();
         core.close_spans(&leaders);
         let mut ready = Vec::new();
@@ -909,8 +917,10 @@ mod tests {
             );
         }
 
-        core.note_cut(&part(MediaSequence::new(4), 0, 540_000).cut);
-        core.note_cut(&part(MediaSequence::new(5), 0, 720_000).cut);
+        core.note_cut(&part(MediaSequence::new(4), 0, 540_000).cut)
+            .expect("in-range cut");
+        core.note_cut(&part(MediaSequence::new(5), 0, 720_000).cut)
+            .expect("in-range cut");
         let mut ready = Vec::new();
         core.publish_segments(Some(MediaSequence::new(5)), &leaders, &mut ready);
         assert_eq!(
@@ -926,9 +936,12 @@ mod tests {
     #[test]
     fn a_segment_at_the_boundary_is_not_published_early() {
         let mut core = core();
-        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut);
-        core.note_cut(&part(MediaSequence::new(2), 0, 180_000).cut);
-        core.note_cut(&part(MediaSequence::new(3), 0, 360_000).cut);
+        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut)
+            .expect("in-range cut");
+        core.note_cut(&part(MediaSequence::new(2), 0, 180_000).cut)
+            .expect("in-range cut");
+        core.note_cut(&part(MediaSequence::new(3), 0, 360_000).cut)
+            .expect("in-range cut");
         let mut ready = Vec::new();
         core.publish_segments(
             Some(MediaSequence::new(2)),
@@ -951,8 +964,10 @@ mod tests {
     #[test]
     fn finish_publishes_the_final_partial_segment() {
         let mut core = core();
-        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut);
-        core.note_cut(&part(MediaSequence::new(2), 0, 180_000).cut);
+        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut)
+            .expect("in-range cut");
+        core.note_cut(&part(MediaSequence::new(2), 0, 180_000).cut)
+            .expect("in-range cut");
         let leaders: LeaderDurations = [(2u32, TARGET_SECS)].into_iter().collect();
         let ready = core.finish(&leaders);
         assert_eq!(
@@ -965,7 +980,8 @@ mod tests {
     #[test]
     fn close_spans_never_moves_an_already_closed_end() {
         let mut core = core();
-        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut);
+        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut)
+            .expect("in-range cut");
         let two: LeaderDurations = [(1u32, TARGET_SECS)].into_iter().collect();
         core.close_spans(&two);
         let one: LeaderDurations = [(1u32, Duration::from_secs(1))].into_iter().collect();
@@ -978,8 +994,12 @@ mod tests {
     #[test]
     fn note_cut_closes_the_previous_span_only_for_part_zero() {
         let mut nonzero = core();
-        nonzero.note_cut(&part(MediaSequence::new(1), 0, 0).cut);
-        nonzero.note_cut(&part(MediaSequence::new(2), 1, 180_000).cut);
+        nonzero
+            .note_cut(&part(MediaSequence::new(1), 0, 0).cut)
+            .expect("in-range cut");
+        nonzero
+            .note_cut(&part(MediaSequence::new(2), 1, 180_000).cut)
+            .expect("in-range cut");
         let mut ready = Vec::new();
         nonzero.publish_segments(None, &LeaderDurations::new(), &mut ready);
         assert!(
@@ -988,17 +1008,23 @@ mod tests {
         );
 
         let mut z = core();
-        z.note_cut(&part(MediaSequence::new(1), 0, 0).cut);
-        z.note_cut(&part(MediaSequence::new(2), 0, 180_000).cut);
+        z.note_cut(&part(MediaSequence::new(1), 0, 0).cut)
+            .expect("in-range cut");
+        z.note_cut(&part(MediaSequence::new(2), 0, 180_000).cut)
+            .expect("in-range cut");
         let mut ready = Vec::new();
         z.publish_segments(None, &LeaderDurations::new(), &mut ready);
         assert_eq!(msns(&ready), [MediaSequence::new(1)]);
 
         let mut closed = core();
-        closed.note_cut(&part(MediaSequence::new(1), 0, 0).cut);
+        closed
+            .note_cut(&part(MediaSequence::new(1), 0, 0).cut)
+            .expect("in-range cut");
         let two: LeaderDurations = [(1u32, TARGET_SECS)].into_iter().collect();
         closed.close_spans(&two);
-        closed.note_cut(&part(MediaSequence::new(2), 0, 270_000).cut);
+        closed
+            .note_cut(&part(MediaSequence::new(2), 0, 270_000).cut)
+            .expect("in-range cut");
         let mut ready = Vec::new();
         closed.publish_segments(None, &LeaderDurations::new(), &mut ready);
         assert_eq!(
@@ -1011,8 +1037,10 @@ mod tests {
     #[test]
     fn a_closed_cue_ending_at_the_boundary_is_not_retained() {
         let mut core = core();
-        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut);
-        core.note_cut(&part(MediaSequence::new(2), 0, 180_000).cut);
+        core.note_cut(&part(MediaSequence::new(1), 0, 0).cut)
+            .expect("in-range cut");
+        core.note_cut(&part(MediaSequence::new(2), 0, 180_000).cut)
+            .expect("in-range cut");
         core.closed.push(cue(90_000, 180_000, "ends_at_boundary"));
         let mut ready = Vec::new();
         core.publish_segments(
@@ -1405,6 +1433,24 @@ mod tests {
                 .body
                 .contains("00:00:00.000 --> 00:00:00.500\nearly")
         );
+    }
+
+    #[test]
+    fn extreme_dts_gaps_are_skipped_instead_of_overflowing() {
+        let mut anchor = core();
+        let first = part(MediaSequence::new(1), 0, i64::MIN);
+        assert_eq!(anchor.note_cut(&first.cut), Some(0));
+        let extreme = part(MediaSequence::new(2), 0, i64::MAX);
+        assert_eq!(anchor.note_cut(&extreme.cut), None);
+
+        let mut replay = core();
+        let ready = replay.on_parts(&[first, extreme], &LeaderDurations::new());
+        assert_eq!(
+            parts(&ready).len(),
+            1,
+            "only the in-range part is published"
+        );
+        assert_eq!(parts(&ready)[0].msn, MediaSequence::new(1));
     }
 
     #[test]

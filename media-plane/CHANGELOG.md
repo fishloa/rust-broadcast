@@ -122,6 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `segmenter::subtitle` places a leader part whose decode time is more than `i64` away from the timeline origin by skipping it instead of subtracting with overflow; an extreme `start_dts` panicked in debug and wrapped in release (#4731).
 - `segmenter::audio::AudioFollower` reports held-sample eviction, a failed sample push and a failed leader part cut as `Damage` through `take_damage()`, which the program segmenter forwards as `SegmenterEvent::Damage`; all three were only logged, so a host counting lost rendition content saw nothing (#4731).
 
 - `RetentionDriver` surfaces the segments its pin loses before it can offer them: `lost_segment_count()` (running total), `take_damage()` (one coalesced report, its ordinal the running count) and `is_terminated()`. It discarded the `Gap`/`Lagged` counts and the termination (R13-9, #4729).
