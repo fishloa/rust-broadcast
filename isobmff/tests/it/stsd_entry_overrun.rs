@@ -199,7 +199,7 @@ fn write_back(plan: isobmff::plan::OwnedPlan) -> Result<(), isobmff::Error> {
     let _writer: ProgressiveWriter = Writer::progressive(
         plan,
         layout,
-        FileType::default(),
+        FileType::fragmented(),
         header,
         test_harness::isobmff_limits(),
     )?;

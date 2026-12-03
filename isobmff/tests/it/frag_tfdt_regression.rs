@@ -1,6 +1,6 @@
 //! A fragment whose `tfdt` states a time before the end of the track's
-//! previous fragment does not hand out samples that go backwards: it starts
-//! where the track left off, and the report says so.
+//! previous fragment keeps the time it states (a period restart does the same
+//! legitimately) and the report says where the track's time goes back.
 
 use broadcast_core::ids::TrackId;
 use isobmff::{BoxIter, Reader, ReaderConfig, SampleOrder, Step};
@@ -86,15 +86,15 @@ fn regressions(played: &Played) -> usize {
 }
 
 #[test]
-fn a_tfdt_before_the_previous_fragments_end_is_reported_and_moved_forward() {
+fn a_tfdt_before_the_previous_fragments_end_is_reported_and_kept() {
     let original = test_fixtures::read(FIXTURE);
     let clean = play(&original, None);
     assert_eq!(regressions(&clean), 0, "{:?}", clean.damage);
     let patched = play(&with_backward_tfdt(&original), None);
     assert_eq!(regressions(&patched), 1, "{:?}", patched.damage);
     assert!(
-        patched.times.windows(2).all(|pair| pair[0] <= pair[1]),
-        "no sample goes backwards: {:?}",
+        patched.times.windows(2).any(|pair| pair[0] > pair[1]),
+        "the file's time is kept, so the track goes back once: {:?}",
         patched.times
     );
     assert_eq!(patched.times.len(), clean.times.len(), "every sample plays");

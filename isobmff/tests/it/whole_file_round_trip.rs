@@ -334,7 +334,7 @@ fn file_type(bytes: &[u8]) -> FileType {
         .into_iter()
         .find(|span| &span.fourcc == b"ftyp")
     else {
-        return FileType::default();
+        return FileType::fragmented();
     };
     let box_bytes = &bytes[ftyp.start..ftyp.start + ftyp.size];
     let ftyp = isobmff::segments::FileTypeBox::parse_box(box_bytes).expect("ftyp");
@@ -1439,4 +1439,89 @@ fn a_sample_to_chunk_run_longer_than_the_track_is_trimmed_by_the_rewrite() {
     let written = rebuild(&source, &run);
     let read_back = drive(&written);
     assert_eq!(read_back.samples.len(), run.samples.len(), "sample count");
+}
+
+const SWEEP_SUFFIXES: [&str; 8] = ["mp4", "m4a", "m4v", "mov", "m4s", "cmfv", "cmfa", "3gp"];
+
+fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            walk(&path, out);
+        } else if path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| SWEEP_SUFFIXES.contains(&extension))
+        {
+            out.push(path);
+        }
+    }
+}
+
+/// Every MP4 family file of the public fixtures, the private fixtures and the
+/// MPEG conformance suite, by a name that does not reveal a private path.
+fn sweep_files() -> Vec<(String, std::path::PathBuf)> {
+    let mut found = Vec::new();
+    let mut tiers: Vec<(&str, std::path::PathBuf)> = vec![("public", test_fixtures::root())];
+    if let Some(private) = test_fixtures::private_root() {
+        tiers.push(("private", private.join("fixtures")));
+    }
+    if let Some(suite) = test_fixtures::conformance("whole_file_round_trip") {
+        tiers.push(("conformance", suite.join("data")));
+    }
+    for (tier, root) in tiers {
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        for file in files {
+            let relative = file.strip_prefix(&root).expect("under the root");
+            found.push((format!("{tier}:{}", relative.display()), file));
+        }
+    }
+    found
+}
+
+#[test]
+fn sweep_probe() {
+    let mut classes: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (name, path) in sweep_files() {
+        let bytes = std::fs::read(&path).expect("read");
+        let outcome = std::panic::catch_unwind(|| {
+            let run = drive(&bytes);
+            if run.tracks.is_empty() {
+                return "no tracks".to_string();
+            }
+            let written = rebuild(&bytes, &run);
+            if written == bytes {
+                "identical".to_string()
+            } else {
+                let at = written
+                    .iter()
+                    .zip(&bytes)
+                    .position(|(a, b)| a != b)
+                    .unwrap_or(written.len().min(bytes.len()));
+                format!(
+                    "different at {at} (written {}, source {})",
+                    written.len(),
+                    bytes.len()
+                )
+            }
+        });
+        let class = outcome.unwrap_or_else(|_| "panicked".to_string());
+        classes
+            .entry(class.split(" at").next().unwrap_or("").to_string())
+            .or_default()
+            .push(format!("{name}: {class}"));
+    }
+    for (class, names) in &classes {
+        eprintln!("SWEEP {class}: {}", names.len());
+        if class != "identical" {
+            for name in names {
+                eprintln!("SWEEP   {name}");
+            }
+        }
+    }
 }

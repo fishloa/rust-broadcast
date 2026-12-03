@@ -1240,14 +1240,15 @@ pub enum Warning {
         offset: u64,
     },
     /// A `traf`'s `tfdt` stated a decode time before the end of the track's
-    /// previous fragment; the fragment starts at that end instead, so no sample
-    /// goes backwards.
+    /// previous fragment. The fragment's samples keep the stated times: the
+    /// track's decode time goes back here (a period restart, a splice or a
+    /// wrong `tfdt`).
     DecodeTimeRegressed {
         /// The track.
         track_id: TrackId,
         /// The `base_media_decode_time` the `tfdt` stated.
         stated: u64,
-        /// The decode time the fragment started at.
+        /// The decode time the previous fragment ended at.
         expected: u64,
         /// Absolute offset of the `moof`.
         offset: u64,
@@ -1616,7 +1617,7 @@ struct ResolvedFragment {
     /// and the sample count after it.
     cursors: Vec<(usize, u64, u32)>,
     /// A `tfdt` that states a time before the track's running time: the
-    /// track, the stated time and the running time it was moved to.
+    /// track, the stated time and the running time.
     regressions: Vec<(TrackId, u64, u64)>,
 }
 
@@ -4397,16 +4398,14 @@ impl Reader {
                 Some(tfdt) => tfdt.base_media_decode_time(),
                 None => running,
             };
-            // A fragment whose `tfdt` starts before what the track already
-            // played would hand out samples that go backwards: it starts at
-            // the running time instead, and says so.
-            let ordered = self.played.get(index).copied().unwrap_or(false);
-            let base = if ordered && stated < running {
+            // A `tfdt` that starts before what the track already played is
+            // kept as stated (a period restart, a splice and a seek all do
+            // it, and the file's time is the file's); the reader says so, so a
+            // consumer that needs a monotone timeline knows where it breaks.
+            let base = stated;
+            if self.played.get(index).copied().unwrap_or(false) && stated < running {
                 regressions.push((track_id, stated, running));
-                running
-            } else {
-                stated
-            };
+            }
             let description_index = traf
                 .tfhd
                 .sample_description_index

@@ -65,9 +65,10 @@ const NMHD: &[u8; BOX_TYPE_SIZE] = b"nmhd";
 
 /// The `ftyp` brand set an initialization segment is written under.
 ///
-/// The brand choice belongs to the caller (a CMAF packager writes
-/// `iso5`/`iso6`/`mp41`, a Smooth packager something else), so it is a value
-/// the writer carries rather than a constant it decides. A QuickTime file uses
+/// The brand choice belongs to the caller (a CMAF packager adds the CMAF
+/// brands to [`FileType::fragmented`], a Smooth packager writes something
+/// else), so it is a value the writer carries rather than a constant it
+/// decides; only a fragmented writer has a default, [`FileType::fragmented`]. A QuickTime file uses
 /// [`FileType::quicktime`]; the `ftyp` atom is optional in QuickTime
 /// (`private/specs-verified/apple/isobmff/quicktime-file-format-online.md`,
 /// "File type compatibility atom ('ftyp')"), so [`FileType::without_ftyp`]
@@ -102,17 +103,29 @@ impl FileType {
     pub fn without_ftyp() -> Self {
         Self {
             emit_ftyp: false,
-            ..Self::default()
+            ..Self::quicktime()
         }
     }
-}
 
-impl Default for FileType {
-    fn default() -> Self {
+    /// The brand set a fragmented file this crate writes may state: `iso6`
+    /// alone. Every fragment is addressed from its `moof`
+    /// (`default-base-is-moof`, which `iso5` introduced and the earlier brands
+    /// exclude), carries a `tfdt`, and a track with composition offsets writes
+    /// version 1 `trun` boxes and one that rotates keys writes
+    /// `sample group description` boxes in a fragment: what `iso6` requires a
+    /// reader to support and `iso5` does not (ISO/IEC 14496-12:2026 Annex E.8
+    /// and E.9, §8.8.7.1). A packager that also follows another specification
+    /// adds that specification's brands to this value.
+    ///
+    /// There is no default brand set: a progressive file's brands depend on
+    /// the boxes it carries (the `ctts` version, the item boxes), so its
+    /// caller states them.
+    #[must_use]
+    pub fn fragmented() -> Self {
         Self {
-            major_brand: *b"iso5",
+            major_brand: *b"iso6",
             minor_version: FTYP_MINOR_VERSION,
-            compatible_brands: vec![*b"iso5", *b"iso6", *b"mp41"],
+            compatible_brands: vec![*b"iso6"],
             emit_ftyp: true,
         }
     }
@@ -300,7 +313,7 @@ impl Writer {
             }
             seen.push(track.track_id);
         }
-        build_init_segment(&tracks, movie_timescale, &FileType::default(), None)
+        build_init_segment(&tracks, movie_timescale, &FileType::fragmented(), None)
     }
 
     /// Start the fragmented writer that continues a hybrid file after its

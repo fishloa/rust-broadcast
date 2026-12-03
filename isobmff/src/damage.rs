@@ -82,8 +82,8 @@ impl Warning {
                 false,
             ),
             Self::DecodeTimeRegressed { offset, .. } => (
-                DamageKind::TimelineRepaired,
-                Severity::Degraded,
+                DamageKind::MediaUnitDamaged,
+                Severity::Informational,
                 Some(*b"tfdt"),
                 Some(ByteRange::new(offset, 0)),
                 false,

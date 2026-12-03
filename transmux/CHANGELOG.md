@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The `ftyp` of every CMAF/fMP4 initialisation segment is major `iso6`, compatible `iso6` (it was `iso5` with `iso5`, `iso6` and `mp41` compatible): the fragments use `default-base-is-moof`, `tfdt` and version 1 `trun`, which `iso5` and `mp41` do not cover (`isobmff::writer::FileType::fragmented`, #4704).
 - `cli::Emit` has a required method `rename_side(from, to)`, which moves a file written with `side` to a path (subdirectories allowed); the `transmux` binary's Smooth output places each fragment with it once the quality levels' bitrates are known (R4-1, #4697).
 - `TsMuxStage::new` takes a third argument, `max_pcr_fill: Duration`, and `StreamingTsHlsSegmenter::new`/`with_start_sequence` take a last one: the largest gap between two PCR stamps the muxer fills with PCR-only packets. A decode-time jump or sample duration past it is no longer filled (a 2^36-tick jump asked for about 3.6 GB inside one segment); the packet after the gap carries `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5) and `take_damage()` on either type reports a `DamageKind::LimitReached` (#4668). The `transmux` binary uses 10 s.
 

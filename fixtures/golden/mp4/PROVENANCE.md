@@ -33,3 +33,15 @@ generated from unmodified `main` at commit 182d03f78bd508981c2f2dace5efeebcfe882
 The W1-T `xs:duration` change (Task 12c) intentionally edits the `PT...S` values in the `*.mpd` goldens (listed in the CHANGELOG);
 these four files stay byte-identical.
 
+
+## CMAF `ftyp` brands (#4704)
+
+`heaac/h264-aac-init-origin-main.bin` had its `ftyp` replaced and nothing else: it was
+`iso5`, minor version 512, compatible `iso5` `iso6` `mp41`; it is now `iso6`, minor version
+512, compatible `iso6` (`isobmff::writer::FileType::fragmented`, the brand set a fragmented
+file this crate writes may state; the old set listed `mp41` and `iso5`, which the
+`default-base-is-moof` flag and the version 1 `trun` boxes every fragment may carry exclude).
+The `cmaf` hashes of `transmux/tests/it/sweep_output_golden.rs` (`fragment_writer_outputs_are_unchanged`,
+`hevc_and_dolby_muxer_outputs_are_unchanged`) were re-pinned for the same reason; with the old
+brand set restored in the writer every one of them, and this file, reproduced byte for byte, so
+the `ftyp` is the only difference.

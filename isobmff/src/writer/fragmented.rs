@@ -107,7 +107,7 @@ impl FragmentedWriter {
             tracks: tracks.into_iter().map(TrackState::new).collect(),
             movie_timescale,
             limits,
-            file_type: super::FileType::default(),
+            file_type: super::FileType::fragmented(),
             shell: None,
             sequence_number: 1,
             buffered_bytes: 0,
