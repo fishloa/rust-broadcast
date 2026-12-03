@@ -4,6 +4,9 @@
 
 ### Breaking
 
+- `carousel::biop::message::decompress_zlib`, `MAX_DECOMPRESSED_MODULE_SIZE` and `MAX_DECOMPRESSED_MODULE_LIMIT` are deleted: the decompressed-size bound is the caller's. Call `decompress_zlib_bounded(data, Limit::new(name, bytes))`, for example with the `original_size` of the module's `compressed_module_descriptor`. Inflation stops one byte past the limit and the result is `Error::TooLarge` (R9-15, #4708).
+
+
 - `RunningStatus::Reserved` and `descriptors::ait::Visibility::Other` carry a `broadcast_core::reserved::FieldValue` (3 and 2 bits) instead of a `u8`: an out-of-range value is refused when the arm is built and `to_u8` no longer masks one into a different value. Build the arm with `from_u8` (#4632).
 - `descriptors::scoped::ScopedDescriptorLoop` is sealed (the INT/UNT/RNT loop wrappers are its only implementors). `DescriptorDef`, `TableDef` and `ExtensionBodyDef` stay open on purpose, as the bounds of `DescriptorRegistry`, `TableRegistry` and `ExtensionRegistry`; their documentation says so.
 - `LangCode`, `MacAddress` and `Checksum` keep their bytes private: `new(bytes)` and `get()` replace the tuple constructor and `.0` (`MacAddress::as_bytes` and `Checksum::as_bytes` stay).

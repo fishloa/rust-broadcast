@@ -23,9 +23,7 @@
 #![cfg(feature = "flate2")]
 
 use broadcast_common::bounded::Limit;
-use dvb_si::carousel::biop::message::{
-    MAX_DECOMPRESSED_MODULE_SIZE, decompress_zlib, decompress_zlib_bounded,
-};
+use dvb_si::carousel::biop::message::decompress_zlib_bounded;
 use flate2::{Compression, write::ZlibEncoder};
 use std::io::Write;
 
@@ -57,36 +55,28 @@ fn compressed_zeros(total_len: usize) -> Vec<u8> {
 }
 
 /// A small (well under 1 MiB) compressed stream of zeros that inflates to
-/// 100 MiB — comfortably past `MAX_DECOMPRESSED_MODULE_SIZE` (64 MiB) but
-/// comfortably under this harness's 256 MiB budget too, so an unbounded
-/// decompressor allocates the full output successfully here (demonstrating
-/// the unbounded accept, not just a capped-allocator abort) while the
-/// size-capped one is rejected by the explicit check rather than by memory
-/// pressure. This is the finding's scenario at a scale this harness can
-/// observe both ways: about 1 MiB of zlib-compressed zeros forcing an
-/// output far larger than any real broadcast carousel module.
+/// 100 MiB: against the caller's 64 MiB limit the inflation stops at the
+/// limit and the result is the typed `TooLarge`, with the live allocation far
+/// below the inflated size.
 #[test]
 fn compressed_zeros_output_is_bounded() {
     const INFLATED_LEN: usize = 100 * 1024 * 1024;
+    const CALLER_LIMIT: u64 = 64 * 1024 * 1024;
     let compressed = compressed_zeros(INFLATED_LEN);
-    // Sanity: this is genuinely a small stream forcing a much larger output,
-    // not a fixture that just happens to be large itself.
     assert!(
         compressed.len() < 1024 * 1024,
         "fixture must compress to well under 1 MiB, got {} bytes",
         compressed.len()
     );
 
-    let result = decompress_zlib(&compressed);
+    let result = decompress_zlib_bounded(&compressed, Limit::new("caller module", CALLER_LIMIT));
     assert!(
         result
             == Err(dvb_si::error::Error::too_large(
-                "decompressed carousel module",
-                MAX_DECOMPRESSED_MODULE_SIZE as u64
+                "caller module",
+                CALLER_LIMIT
             )),
-        "a compressed stream inflating to {INFLATED_LEN} bytes (past \
-         MAX_DECOMPRESSED_MODULE_SIZE = 64 MiB) must return Err, not silently \
-         allocate and return the full output"
+        "a stream inflating to {INFLATED_LEN} bytes past the caller's limit must return the typed error"
     );
 }
 
@@ -96,8 +86,15 @@ fn compressed_zeros_output_is_bounded() {
 #[test]
 fn compressed_zeros_bounded_explicit_cap_is_rejected() {
     let compressed = compressed_zeros(100 * 1024 * 1024);
+    test_alloc::ThreadCapped::<BUDGET>::reset_peak();
+    let live_before = test_alloc::ThreadCapped::<BUDGET>::peak();
     let result =
         decompress_zlib_bounded(&compressed, Limit::new("explicit 1 MiB cap", 1024 * 1024));
+    let held = test_alloc::ThreadCapped::<BUDGET>::peak().saturating_sub(live_before);
+    assert!(
+        held < 8 * 1024 * 1024,
+        "inflating past a 1 MiB limit held {held} bytes"
+    );
     assert!(
         result
             == Err(dvb_si::error::Error::too_large(
@@ -108,8 +105,7 @@ fn compressed_zeros_bounded_explicit_cap_is_rejected() {
     );
 }
 
-/// A small legitimate stream still decompresses correctly under the real
-/// default cap — the limit doesn't reject ordinary carousel modules.
+/// A small legitimate stream still decompresses correctly under a caller's limit.
 #[test]
 fn legitimate_small_module_still_decompresses() {
     let original = b"Hello, compressed BIOP world! ".repeat(100);
@@ -117,7 +113,7 @@ fn legitimate_small_module_still_decompresses() {
     encoder.write_all(&original).unwrap();
     let compressed = encoder.finish().unwrap();
 
-    let decompressed =
-        decompress_zlib(&compressed).expect("small legitimate module must decompress");
+    let decompressed = decompress_zlib_bounded(&compressed, Limit::new("caller module", 1 << 20))
+        .expect("small legitimate module must decompress");
     assert_eq!(decompressed, original);
 }
