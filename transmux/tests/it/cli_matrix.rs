@@ -444,7 +444,7 @@ fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
                 .map(|segment| file(segments, &segment.uri))
                 .collect::<Result<Vec<_>, _>>()?;
             let media = mp4_of(init, &pieces)?;
-            check_playlist_span(&media, playlist_secs(&playlist))?;
+            check_playlist_span(&media, &playlist)?;
             Ok(Back::plain(media))
         }
         (OutputFormat::TsHls, Output::Manifest { text, segments }) => {
@@ -455,7 +455,7 @@ fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
             }
             let media = collect::media_from_ts(&joined)
                 .map_err(|error| format!("TS segment read-back: {error}"))?;
-            check_playlist_span(&media, playlist_secs(&playlist))?;
+            check_playlist_span(&media, &playlist)?;
             Ok(Back::plain(media))
         }
         (OutputFormat::LlHls, Output::Manifest { text, segments }) => {
@@ -714,51 +714,98 @@ fn track_times(track: &CollectedTrack, offset: f64) -> Vec<f64> {
         .collect()
 }
 
-fn track_end_times(track: &CollectedTrack) -> Vec<f64> {
-    let scale = f64::from(track.spec.timescale.get());
-    track
-        .samples
+/// The track a playlist states its durations from. RFC 8216bis, Media Segment
+/// formats, general rules (`private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md`
+/// section 1): a segment of several media types states the durations of one
+/// type, preferring video over audio over subtitles.
+fn preferred_tracks(media: &Collected) -> Vec<&CollectedTrack> {
+    let video: Vec<_> = media
+        .tracks
         .iter()
-        .map(|sample| {
-            let timing = sample.timing;
-            let start = timing
-                .and_then(|timing| timing.pts().or(timing.dts()))
-                .unwrap_or(0) as f64;
-            let duration = timing
-                .and_then(|timing| timing.duration())
-                .map_or(0.0, f64::from);
-            (start + duration) / scale
-        })
+        .filter(|track| track.spec.config.is_video())
+        .collect();
+    if !video.is_empty() {
+        return video;
+    }
+    media
+        .tracks
+        .iter()
+        .filter(|track| track.spec.config.is_audio())
         .collect()
 }
 
-fn span_secs(media: &Collected) -> f64 {
-    let first = media
-        .tracks
+fn presentation_secs(track: &CollectedTrack) -> f64 {
+    let scale = f64::from(track.spec.timescale.get());
+    let ticks: u64 = track
+        .samples
         .iter()
-        .filter(is_av)
-        .flat_map(|track| track_times(track, 0.0))
-        .fold(f64::INFINITY, f64::min);
-    let last = media
-        .tracks
-        .iter()
-        .filter(is_av)
-        .flat_map(track_end_times)
-        .fold(f64::NEG_INFINITY, f64::max);
-    last - first
+        .map(|sample| {
+            u64::from(
+                sample
+                    .timing
+                    .and_then(|timing| timing.duration())
+                    .unwrap_or(0),
+            )
+        })
+        .sum();
+    ticks as f64 / scale
 }
 
-const PLAYLIST_SPAN_TOLERANCE_SECS: f64 = 0.1;
+fn frame_secs(track: &CollectedTrack) -> f64 {
+    let scale = f64::from(track.spec.timescale.get());
+    let longest = track
+        .samples
+        .iter()
+        .filter_map(|sample| sample.timing.and_then(|timing| timing.duration()))
+        .max()
+        .unwrap_or(0);
+    f64::from(longest) / scale
+}
 
-fn check_playlist_span(media: &Collected, playlist_secs: f64) -> Result<(), String> {
-    let span = span_secs(media);
-    if (span - playlist_secs).abs() > PLAYLIST_SPAN_TOLERANCE_SECS {
-        return Err(format!(
-            "the playlist's EXTINF total is {playlist_secs:.3} s but its media spans {span:.3} s"
-        ));
+/// The playlist states, in total, the presentation duration of the preferred
+/// media type's samples, within one frame of it: Apple's HLS Authoring
+/// Specification item 8.1 asks the `EXTINF` sum of any contiguous group of
+/// segments to be within one video frame duration of the content's actual
+/// duration (`private/specs-verified/hls/apple/hls-authoring-spec.md`). The
+/// span is the sum of sample durations, never first-to-last timestamp: a
+/// timeline break (`EXT-X-DISCONTINUITY`) restarts the timestamps and the
+/// jump is not content, and the last sample before a break has no successor
+/// to state its duration, so each unbroken run is allowed its own frame.
+/// Several tracks of the preferred type: the playlist follows the first of
+/// them, so it must equal one.
+fn check_playlist_span(
+    media: &Collected,
+    playlist: &broadcast_hls::MediaPlaylist,
+) -> Result<(), String> {
+    let playlist_secs = playlist_secs(playlist);
+    let runs = 1 + playlist
+        .segments
+        .iter()
+        .filter(|segment| segment.discontinuous)
+        .count();
+    let preferred = preferred_tracks(media);
+    if preferred.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let fits = |track: &&CollectedTrack| {
+        (presentation_secs(track) - playlist_secs).abs() <= frame_secs(track) * runs as f64
+    };
+    if preferred.iter().any(fits) {
+        return Ok(());
+    }
+    let spans: Vec<String> = preferred
+        .iter()
+        .map(|track| format!("{:.3}", presentation_secs(track)))
+        .collect();
+    Err(format!(
+        "the playlist's EXTINF total is {playlist_secs:.3} s but the preferred media type's samples last {} s",
+        spans.join(" / ")
+    ))
 }
+
+/// Each playlist duration is written with three decimals; a segment's parts
+/// add up to it within that rounding.
+const PART_TILING_TOLERANCE_SECS: f64 = 0.0015;
 
 fn read_back_ll_hls(text: &str, segments: &Files) -> Result<Back, String> {
     let playlist = parse_playlist(text)?;
@@ -771,6 +818,14 @@ fn read_back_ll_hls(text: &str, segments: &Files) -> Result<Back, String> {
     for segment in &playlist.segments {
         if segment.parts.is_empty() {
             return Err(format!("{} lists no parts", segment.uri));
+        }
+        let tiled: f64 = segment.parts.iter().map(|part| part.duration.get()).sum();
+        if (tiled - segment.duration.get()).abs() > PART_TILING_TOLERANCE_SECS {
+            return Err(format!(
+                "{}: its parts last {tiled:.3} s but its EXTINF is {:.3} s",
+                segment.uri,
+                segment.duration.get()
+            ));
         }
         whole.push(file(segments, &segment.uri)?);
         for part in &segment.parts {
@@ -788,7 +843,7 @@ fn read_back_ll_hls(text: &str, segments: &Files) -> Result<Back, String> {
         "the parts",
         "the whole segments",
     )?;
-    check_playlist_span(&from_segments, playlist_secs(&playlist))?;
+    check_playlist_span(&from_segments, &playlist)?;
     Ok(Back::plain(from_segments))
 }
 
@@ -1680,14 +1735,6 @@ fn opus_pre_skip_survives_every_output() {
     }
 }
 
-/// Outputs whose staggered-input read-back is known to disagree, with the issue
-/// and the words the disagreement carries. Each must still fail with those
-/// words, so a fixed defect cannot stay marked.
-const STAGGER_DEFECTS: &[(&str, u32, &str)] = &[
-    ("ts-hls", 4686, "EXTINF total"),
-    ("ll-hls", 4686, "EXTINF total"),
-];
-
 /// How far one track of a staggered input starts after the other, in seconds.
 const STAGGER_SECS: i64 = 1;
 
@@ -1787,18 +1834,10 @@ fn cli_matrix_staggered_starts_every_output_seekable_and_forward() {
                     continue;
                 }
             };
-            let marked = STAGGER_DEFECTS
-                .iter()
-                .find(|(name, _, _)| *name == kind.name);
-            let judge = |what: &str, outcome: Result<(), String>, failures: &mut Vec<String>| match (
-                marked, outcome,
-            ) {
-                (None, Ok(())) => {}
-                (None, Err(why)) => failures.push(format!("{what}: read-back disagrees: {why}")),
-                (Some((_, _, words)), Err(why)) if why.contains(words) => {}
-                (Some((_, issue, words)), other) => failures.push(format!(
-                    "{what}: marked as defect #{issue} ({words}) but read back as {other:?}"
-                )),
+            let judge = |what: &str, outcome: Result<(), String>, failures: &mut Vec<String>| {
+                if let Err(why) = outcome {
+                    failures.push(format!("{what}: read-back disagrees: {why}"));
+                }
             };
             judge(
                 &what,
@@ -2001,18 +2040,27 @@ fn same_shape(src: &Collected, dst: &Collected) -> Result<(), String> {
     }
 }
 
+type MatrixCase<'a> = (&'a str, Container, Vec<u8>, &'a [(&'a str, Cell)]);
+
 /// Inputs the plain table cannot hold: two audio tracks, and a timeline break.
 /// Every output reads back with every audio and video track and every sample,
 /// from the seekable read and the forward read alike. FLV carries one audio and
 /// one video stream, so the second audio track is dropped with a warning.
 #[test]
 fn cli_matrix_multi_audio_and_discontinuity_every_output() {
-    let cases: [(&str, Container, Vec<u8>); 2] = [
-        ("two audio tracks", Container::Mp4, multi_audio_input()),
-        ("a timeline break", Container::MpegTs, broken_capture()),
+    let eac3_refusals = [("flv", flv("E-AC-3")), ("smooth", smooth("E-AC-3"))];
+    let cases: [MatrixCase; 3] = [
+        ("two audio tracks", Container::Mp4, multi_audio_input(), &[]),
+        ("a timeline break", Container::MpegTs, broken_capture(), &[]),
+        (
+            "three audio tracks across timestamp discontinuities",
+            Container::MpegTs,
+            read("ts/m6-discontinuity.ts"),
+            &eac3_refusals,
+        ),
     ];
     let mut failures = Vec::new();
-    for (name, container, input) in &cases {
+    for (name, container, input, refused) in &cases {
         let source = collect_input(*container, input);
         for kind in OUTPUTS {
             let seekable = run_bytes(input, &opts(kind));
@@ -2026,7 +2074,13 @@ fn cli_matrix_multi_audio_and_discontinuity_every_output() {
                 let output = match result {
                     Ok(output) => output,
                     Err(error) => {
-                        failures.push(format!("{what}: refused: {error}"));
+                        let documented = refused.iter().any(|(output, cell)| {
+                            *output == kind.name
+                                && matches!(cell, Cell::Refused(refusal) if refusal.matches(&error))
+                        });
+                        if !documented {
+                            failures.push(format!("{what}: refused: {error}"));
+                        }
                         continue;
                     }
                 };
@@ -2066,7 +2120,7 @@ fn cli_matrix_staggered_outside_tools_agree() {
             test_fixtures::process::ffprobe_dash(),
             test_fixtures::process::REQUIRE_FFPROBE_DASH,
         ),
-        msv: false,
+        msv: test_fixtures::process::msv::available(),
     };
     let inputs = scratch("staggered-inputs");
     let mut failures = Vec::new();
@@ -2081,15 +2135,11 @@ fn cli_matrix_staggered_outside_tools_agree() {
                 continue;
             }
         };
-        for kind in OUTPUTS.iter().filter(|kind| {
-            STAGGER_DEFECTS
-                .iter()
-                .all(|(name, _, _)| *name != kind.name)
-        }) {
+        for kind in OUTPUTS {
             let what = format!("staggered ({late:?}) -> {}", kind.name);
-            let found = run_bytes(&input, &opts(*kind))
+            let found = run_bytes(&input, &opts(kind))
                 .map_err(|error| format!("{what}: refused: {error}"))
-                .and_then(|output| oracle_check(&what, *kind, &source_facts, &output, &tools));
+                .and_then(|output| oracle_check(&what, kind, &source_facts, &output, &tools));
             if let Err(why) = found {
                 failures.push(why);
             }

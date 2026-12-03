@@ -9,7 +9,7 @@ use std::time::Duration;
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use libfuzzer_sys::fuzz_target;
-use segmenter_script::{ID_LEN, Op, Script, Sent};
+use segmenter_script::{ID_LEN, Op, Script, Sent, last_dts, stating, track_spans};
 use transmux::ll_dash::LlSegmenter;
 use transmux::mux_stage::{MuxInput, MuxOutput, SegmentOut};
 use transmux::segment_log::LogCapacity;
@@ -84,19 +84,26 @@ fn drive(stage: &mut impl for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput, Erro
     let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
     let mut next_sequence: Option<u64> = None;
     let mut counted_samples: u64 = 0;
-    let mut model_dts: Option<i64> = None;
+    let mut model_dts: Vec<Option<i64>> = vec![None; script.specs.len()];
     for item in &out {
         let bytes = match item {
             MuxOutput::Segment(segment) => {
-                check_segment(segment, script, family, anchor, &mut next_sequence);
+                check_segment(segment, script, family, &mut next_sequence);
                 if family == Family::Cmaf && !tainted {
                     let ids = script.ids_in_mdat(&segment.bytes);
-                    let anchored: Vec<&Sent> = ids.iter().map(|id| &script.sent[id]).filter(|s| s.track == anchor).collect();
-                    assert_eq!(segment.summary.duration, segmenter_script::model_ticks(&anchored, model_dts), "segment states a span other than its anchor samples' clock");
-                    if script.clean && let Some(span) = segmenter_script::presented_span(&anchored) {
+                    let spans = track_spans(script, &ids, &model_dts);
+                    let stated = stating(script, anchor, &spans);
+                    let want = stated.map_or(0, |t| spans[t]);
+                    assert_eq!(segment.summary.duration, want, "segment states a span other than its stating track's clock");
+                    if let Some(track) = stated {
+                        assert_eq!(segment.summary.track, script.specs[track].track_id, "segment names another track than the one it states");
+                        assert_eq!(segment.summary.timescale, script.specs[track].timescale.get());
+                    }
+                    let anchored: Vec<&Sent> = ids.iter().map(|id| &script.sent[id]).filter(|s| Some(s.track) == stated).collect();
+                    if script.clean && stated == Some(anchor) && let Some(span) = segmenter_script::presented_span(&anchored) {
                         assert_eq!(segment.summary.duration, span, "segment states a span other than it presents");
                     }
-                    model_dts = anchored.last().map_or(model_dts, |s| Some(s.dts));
+                    last_dts(script, &ids, &mut model_dts);
                 }
                 counted_samples += segment.tracks.iter().map(|t| u64::from(t.samples)).sum::<u64>();
                 &segment.bytes
@@ -130,7 +137,6 @@ fn check_segment(
     segment: &SegmentOut,
     script: &Script,
     family: Family,
-    anchor: usize,
     next_sequence: &mut Option<u64>,
 ) {
     assert_eq!(segment.summary.bytes, segment.bytes.len() as u64, "summary.bytes disagrees");
@@ -147,10 +153,12 @@ fn check_segment(
     }
     if family == Family::Cmaf {
         let ids = script.ids_in_mdat(&segment.bytes);
-        let first_anchor: Option<&Sent> =
-            ids.iter().map(|id| &script.sent[id]).find(|s| s.track == anchor);
-        if let Some(first) = first_anchor {
-            assert_eq!(segment.summary.independent, first.sync, "independent disagrees with the first anchor sample");
+        let first_stated: Option<&Sent> = ids
+            .iter()
+            .map(|id| &script.sent[id])
+            .find(|s| script.specs[s.track].track_id == segment.summary.track);
+        if let Some(first) = first_stated {
+            assert_eq!(segment.summary.independent, first.sync, "independent disagrees with the first sample of the track the summary names");
         }
         for part in &segment.tracks {
             let track_bytes: u64 = ids

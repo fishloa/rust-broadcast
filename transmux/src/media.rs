@@ -58,7 +58,7 @@ use crate::mux_stage::{MuxInput, MuxOutput, SegmentOut, SegmentSummary};
 use crate::pipeline::build_init_segment;
 #[cfg(feature = "hls")]
 use crate::segment_log::{SegmentSummaryLog, TrackSummary};
-use crate::segmenter::{MediaClock, choose_anchor};
+use crate::segmenter::{MediaClock, MediaPreference, choose_anchor, stating_track};
 use alloc::sync::Arc;
 use broadcast_bitstream::{Mpeg2SeqHeader, MpegAudioFrameHeader, MpegAudioLayer};
 use bytes::Bytes;
@@ -153,6 +153,8 @@ pub struct CmafMuxStage {
     part_samples: Vec<u32>,
     /// Per-track decode time of the fragment's first sample, once seen.
     part_start: Vec<Option<u64>>,
+    /// Whether each track's first sample of the fragment is a sync sample.
+    part_independent: Vec<bool>,
     next_segment_sequence: u64,
     ready: alloc::collections::VecDeque<MuxOutput>,
 }
@@ -200,6 +202,7 @@ impl CmafMuxStage {
             part_bytes: Vec::new(),
             part_samples: Vec::new(),
             part_start: Vec::new(),
+            part_independent: Vec::new(),
             next_segment_sequence: 0,
             ready: alloc::collections::VecDeque::new(),
         }
@@ -241,6 +244,7 @@ impl CmafMuxStage {
         self.part_bytes.resize(self.tracks.len(), 0);
         self.part_samples.resize(self.tracks.len(), 0);
         self.part_start.resize(self.tracks.len(), None);
+        self.part_independent.resize(self.tracks.len(), true);
         Ok(())
     }
 
@@ -342,6 +346,9 @@ impl CmafMuxStage {
             && let Some(slot) = self.part_start.get_mut(index)
         {
             *slot = Some(dts);
+            if let Some(independent) = self.part_independent.get_mut(index) {
+                *independent = sample.flags.is_sync;
+            }
         }
         if let Some(bytes) = self.part_bytes.get_mut(index) {
             *bytes = bytes.saturating_add(sample.data.len() as u64);
@@ -381,15 +388,10 @@ impl CmafMuxStage {
             self.buffered = false;
             return Ok(());
         };
-        let track = self
+        let anchor = self
             .anchor
             .or_else(|| self.tracks.first().map(|t| t.track_id))
             .ok_or(Error::InvalidInput("CmafMuxStage: no track to describe"))?;
-        let timescale = self
-            .tracks
-            .iter()
-            .find(|t| t.track_id == track)
-            .map_or(self.movie_timescale.get(), |t| t.timescale.get());
         let tracks: Vec<crate::mux_stage::TrackPart> = self
             .tracks
             .iter()
@@ -411,15 +413,50 @@ impl CmafMuxStage {
                 })
             })
             .collect();
-        let summary = SegmentSummary {
-            track,
-            sequence: self.next_segment_sequence,
-            start: self.anchor_start.unwrap_or(0),
-            duration: self.anchor_duration,
-            timescale,
-            bytes: fragment.bytes.len() as u64,
-            independent: self.anchor_independent,
-            discontinuous: self.pending_discontinuity,
+        let anchor_index = self
+            .tracks
+            .iter()
+            .position(|t| t.track_id == anchor)
+            .unwrap_or(0);
+        let spans: Vec<(MediaPreference, u64)> = self
+            .tracks
+            .iter()
+            .map(|spec| {
+                let span = tracks
+                    .iter()
+                    .find(|part| part.track == spec.track_id)
+                    .map_or(0, |part| part.duration);
+                (MediaPreference::of(&spec.config), span)
+            })
+            .collect();
+        let summary = match stating_track(anchor_index, &spans) {
+            Some(index) if self.tracks[index].track_id != anchor => {
+                let spec = &self.tracks[index];
+                SegmentSummary {
+                    track: spec.track_id,
+                    sequence: self.next_segment_sequence,
+                    start: self.part_start.get(index).copied().flatten().unwrap_or(0),
+                    duration: spans[index].1,
+                    timescale: spec.timescale.get(),
+                    bytes: fragment.bytes.len() as u64,
+                    independent: self.part_independent.get(index).copied().unwrap_or(true),
+                    discontinuous: self.pending_discontinuity,
+                }
+            }
+            _ => SegmentSummary {
+                track: anchor,
+                sequence: self.next_segment_sequence,
+                start: self.anchor_start.unwrap_or(0),
+                duration: self.anchor_duration,
+                timescale: self
+                    .tracks
+                    .iter()
+                    .find(|t| t.track_id == anchor)
+                    .map_or(self.movie_timescale.get(), |t| t.timescale.get()),
+                bytes: fragment.bytes.len() as u64,
+                independent: self.anchor_independent,
+                discontinuous: self.pending_discontinuity,
+            },
         };
         self.next_segment_sequence += 1;
         self.anchor_clock = MediaClock::new();
@@ -607,8 +644,10 @@ fn ceil_secs(secs: f64) -> u32 {
 /// The playlist never sees a sample: `tracks` is the track set, and `log` the
 /// [`SegmentSummary`]s [`CmafMuxStage`] emitted for it. What those describe is
 /// one multi-track CMAF artifact, so the playlist carries a single `#EXTINF`
-/// entry whose duration is the presentation span across every timed track,
-/// pointing at `{uri_prefix}{track_id}.m4s` named after the first timed track.
+/// entry whose duration is the presentation span of the preferred media type
+/// (the first video track, else the first audio track, see
+/// [`crate::segmenter::choose_anchor`]; RFC 8216bis, Media Segment formats,
+/// general rules), pointing at `{uri_prefix}{track_id}.m4s` named after the first timed track.
 /// Segments in a media playlist play one after another (RFC 8216 §3), so one
 /// entry per track would play the content once per track.
 #[cfg(feature = "hls")]
@@ -701,7 +740,8 @@ impl HlsPackager {
         // One segment for the one multi-track CMAF artifact: RFC 8216 §3 plays
         // a media playlist's segments one after another, so a per-track entry
         // would repeat the content once per track.
-        let duration = presentation_span_secs_from_log(&kept)?;
+        let stating = choose_anchor(kept.iter().map(|(spec, _)| &spec.config))?;
+        let duration = presentation_span_secs_from_log(&kept[stating..=stating])?;
         // EXTINF rounded to the nearest integer must not exceed the target
         // duration (RFC 8216 §4.3.3.1); the ceiling always satisfies that.
         let target_secs = ceil_secs(duration);

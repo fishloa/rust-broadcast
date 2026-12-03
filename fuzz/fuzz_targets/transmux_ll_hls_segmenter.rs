@@ -9,7 +9,7 @@ use std::time::Duration;
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use libfuzzer_sys::fuzz_target;
-use segmenter_script::{Op, Script, Sent};
+use segmenter_script::{Op, Script, Sent, last_dts, stating, track_spans};
 use transmux::ll_hls::{LlHlsSegmenter, LlHlsStageOutput};
 use transmux::mux_stage::MuxInput;
 
@@ -103,16 +103,16 @@ fuzz_target!(|data: &[u8]| {
         out.push((item, std::mem::take(&mut reset_pending)));
     }
 
-    let mut part_dts: Option<i64> = None;
-    let mut segment_dts: Option<i64> = None;
+    let mut part_dts: Vec<Option<i64>> = vec![None; script.specs.len()];
+    let mut segment_dts: Vec<Option<i64>> = vec![None; script.specs.len()];
     let mut expected_segment = 1u32;
     let mut parts: Vec<(Vec<u32>, Duration, bool, bool)> = Vec::new();
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
     for (item, reset) in &out {
         if *reset {
-            part_dts = None;
-            segment_dts = None;
+            part_dts = vec![None; script.specs.len()];
+            segment_dts = vec![None; script.specs.len()];
         }
         match item {
             LlHlsStageOutput::Part(part) => {
@@ -122,17 +122,27 @@ fuzz_target!(|data: &[u8]| {
                 assert!(!ids.is_empty(), "an empty part");
                 let anchor_samples: Vec<&Sent> =
                     run_ids(&script, &ids).into_iter().filter(|s| s.track == anchor).collect();
+                let spans = track_spans(&script, &ids, &part_dts);
+                let stated = stating(&script, anchor, &spans);
                 if !tainted {
+                    let (ticks, scale) = stated
+                        .map_or((0, anchor_scale), |t| (spans[t], script.specs[t].timescale.get()));
                     assert_eq!(
                         part.duration.as_nanos(),
-                        ticks_nanos(segmenter_script::model_ticks(&anchor_samples, part_dts), anchor_scale),
-                        "part states a span other than its anchor samples' clock: after {part_dts:?} {anchor_samples:?}"
+                        ticks_nanos(ticks, scale),
+                        "part states a span other than its stating track's clock: after {part_dts:?} {ids:?}"
                     );
                 }
-                part_dts = anchor_samples.last().map_or(part_dts, |s| Some(s.dts));
-                let has_sync = anchor_samples.iter().any(|s| s.sync);
-                assert_eq!(part.independent, has_sync, "INDEPENDENT disagrees with the anchor's sync samples");
-                if script.clean && !tainted && !anchor_samples.is_empty() {
+                last_dts(&script, &ids, &mut part_dts);
+                let stated_samples: Vec<&Sent> = run_ids(&script, &ids)
+                    .into_iter()
+                    .filter(|s| s.track == stated.unwrap_or(anchor))
+                    .collect();
+                let has_sync = stated_samples.iter().any(|s| s.sync);
+                if !tainted || stated == Some(anchor) && !anchor_samples.is_empty() {
+                    assert_eq!(part.independent, has_sync, "INDEPENDENT disagrees with the stating track's sync samples");
+                }
+                if script.clean && !tainted && stated == Some(anchor) && !anchor_samples.is_empty() {
                     let span = segmenter_script::presented_span(&anchor_samples)
                         .unwrap_or_else(|| panic!("part presents a gap: {anchor_samples:?}"));
                     assert_eq!(
@@ -149,13 +159,7 @@ fuzz_target!(|data: &[u8]| {
                 assert_eq!(segment.part_count as usize, parts.len(), "part_count disagrees");
                 let seg_ids = script.ids_in_mdat(&segment.bytes);
                 assert!(!seg_ids.is_empty(), "an empty segment");
-                if parts.is_empty() {
-                    assert!(
-                        segment.duration.is_zero(),
-                        "a segment stating {:?} has no parts",
-                        segment.duration
-                    );
-                }
+                assert!(!parts.is_empty(), "a segment lists no part");
                 let mut part_ids: Vec<u32> = parts.iter().flat_map(|p| p.0.iter().copied()).collect();
                 let mut sorted_seg = seg_ids.clone();
                 part_ids.sort_unstable();
@@ -168,19 +172,19 @@ fuzz_target!(|data: &[u8]| {
                     part_ids.iter().all(|id| sorted_seg.binary_search(id).is_ok()),
                     "a part holds a sample its segment does not"
                 );
-                let anchored: Vec<&Sent> = run_ids(&script, &seg_ids)
-                    .into_iter()
-                    .filter(|s| s.track == anchor)
-                    .collect();
+                let spans = track_spans(&script, &seg_ids, &segment_dts);
+                let stated = stating(&script, anchor, &spans);
                 if !tainted {
+                    let (ticks, scale) = stated
+                        .map_or((0, anchor_scale), |t| (spans[t], script.specs[t].timescale.get()));
                     assert_eq!(
                         segment.duration.as_nanos(),
-                        ticks_nanos(segmenter_script::model_ticks(&anchored, segment_dts), anchor_scale),
-                        "segment states a span other than its anchor samples' clock: after {segment_dts:?} {anchored:?}"
+                        ticks_nanos(ticks, scale),
+                        "segment states a span other than its stating track's clock: after {segment_dts:?} {seg_ids:?}"
                     );
                 }
-                segment_dts = anchored.last().map_or(segment_dts, |s| Some(s.dts));
-                part_dts = segment_dts;
+                last_dts(&script, &seg_ids, &mut segment_dts);
+                part_dts = segment_dts.clone();
                 let sum: u128 = parts.iter().map(|p| p.1.as_nanos()).sum();
                 let whole = segment.duration.as_nanos();
                 let tolerance = parts.len() as u128;

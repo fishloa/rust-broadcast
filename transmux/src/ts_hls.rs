@@ -92,7 +92,8 @@ use crate::mux_stage::{MuxInput, MuxOutput, SegmentOut, SegmentSummary, TrackPar
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::segment_cut::SegmentCutPolicy;
 use crate::segmenter::{
-    MediaClock, PendingBuf, PendingLimits, choose_anchor, no_sync_sample_error,
+    MediaClock, MediaPreference, PendingBuf, PendingLimits, choose_anchor, no_sync_sample_error,
+    stating_track,
 };
 use crate::ts_mux::{PCR_GAP_DAMAGE, TsContinuity, mux_tracks_at_continuing};
 use broadcast_bitstream::annexb::NAL_LENGTH_SIZE;
@@ -1112,12 +1113,6 @@ impl StreamingTsHlsSegmenter {
             );
         }
 
-        let (duration, ceil_secs) =
-            segment_duration(closed_anchor_dur, self.tracks[anchor].spec.timescale);
-        if ceil_secs > self.target_duration {
-            self.target_duration = ceil_secs;
-        }
-
         let discontinuous = self.pending_discontinuity;
         self.pending_discontinuity = false;
 
@@ -1147,6 +1142,35 @@ impl StreamingTsHlsSegmenter {
             self.anchor_pending_dur = 0;
         }
 
+        let spans: Vec<(MediaPreference, u64)> = self
+            .tracks
+            .iter()
+            .map(|t| {
+                let span = if t.spec.track_id == self.tracks[anchor].spec.track_id {
+                    closed_anchor_dur
+                } else {
+                    parts
+                        .iter()
+                        .find(|part| part.track == t.spec.track_id)
+                        .map_or(0, |part| part.duration)
+                };
+                (MediaPreference::of(&t.spec.config), span)
+            })
+            .collect();
+        let stating = stating_track(anchor, &spans).unwrap_or(anchor);
+        let stated_spec = &self.tracks[stating].spec;
+        let stated_track = stated_spec.track_id;
+        let stated_scale = stated_spec.timescale;
+        let stated_ticks = spans[stating].1;
+        let stated_start = parts
+            .iter()
+            .find(|part| part.track == stated_track)
+            .map_or(next_start_ticks, |part| part.start);
+        let (duration, ceil_secs) = segment_duration(stated_ticks, stated_scale);
+        if ceil_secs > self.target_duration {
+            self.target_duration = ceil_secs;
+        }
+
         let sequence = self.total_segments;
         let uri = format!("{}{}.ts", self.uri_prefix, sequence);
         self.window_segments.push_back(WindowEntry {
@@ -1165,11 +1189,11 @@ impl StreamingTsHlsSegmenter {
         }
 
         let summary = SegmentSummary {
-            track: self.tracks[anchor].spec.track_id,
+            track: stated_track,
             sequence,
-            start: next_start_ticks,
-            duration: closed_anchor_dur,
-            timescale: self.tracks[anchor].spec.timescale.get(),
+            start: stated_start,
+            duration: stated_ticks,
+            timescale: stated_scale.get(),
             bytes: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
             independent: true,
             discontinuous,

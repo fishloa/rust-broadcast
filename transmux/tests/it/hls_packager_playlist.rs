@@ -152,3 +152,32 @@ fn target_duration_of_an_exact_whole_second_span_is_not_rounded_up() {
         "an exact 2 s span needs TARGETDURATION 2, got:\n{playlist}"
     );
 }
+
+/// RFC 8216bis, Media Segment formats, general rules: a segment of several
+/// media types states the duration of one, preferring video over audio. Audio
+/// that starts before and ends after the video does not lengthen the entry.
+#[test]
+fn the_extinf_follows_the_video_when_the_audio_outlasts_it() {
+    use crate::hub_fixtures::audio_track;
+    const AUDIO_SCALE: u32 = 48_000;
+    const AUDIO_FRAME: u32 = 1_024;
+    const AUDIO_FRAMES: i64 = 4 * 48_000 / 1_024;
+    let video = uniform_media(225_000).tracks.remove(0);
+    let audio_samples: Vec<Sample> = (0..AUDIO_FRAMES)
+        .map(|i| {
+            Sample::timed(
+                vec![0u8; 4],
+                i * i64::from(AUDIO_FRAME),
+                i * i64::from(AUDIO_FRAME),
+                duration(AUDIO_FRAME),
+            )
+        })
+        .collect();
+    let audio = Track::new(audio_track(), audio_samples);
+    let media = Media::new(vec![audio, video], timescale(AUDIO_SCALE));
+    let playlist = package_with(&media, 7, 0);
+    assert!(
+        playlist.contains("#EXTINF:2.500,"),
+        "2.5 s of video, 4 s of audio: the entry states the video, got:\n{playlist}"
+    );
+}
