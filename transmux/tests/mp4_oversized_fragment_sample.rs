@@ -156,7 +156,7 @@ fn run(file: &[u8], seekable: bool) -> Run {
                 if fed >= file.len() {
                     break;
                 }
-                let take = hint.max(1).min(CHUNK).min(file.len() - fed);
+                let take = hint.clamp(1, CHUNK).min(file.len() - fed);
                 demux
                     .feed(Mp4Input::Next(&file[fed..fed + take]), Instant::ZERO)
                     .expect("a sample over the limit must not end the stream");
@@ -215,7 +215,7 @@ fn a_strict_demuxer_refuses_a_fragment_sample_over_the_limit() {
         if fed >= file.len() {
             break;
         }
-        let take = hint.max(1).min(CHUNK).min(file.len() - fed);
+        let take = hint.clamp(1, CHUNK).min(file.len() - fed);
         if demux
             .feed(Mp4Input::Next(&file[fed..fed + take]), Instant::ZERO)
             .is_err()
