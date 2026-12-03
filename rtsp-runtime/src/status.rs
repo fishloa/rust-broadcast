@@ -266,7 +266,7 @@ impl StatusCode {
             505 => Self::RTSPVersionNotSupported,
             551 => Self::OptionNotSupported,
             553 => Self::ProxyUnavailable,
-            FIRST_CODE..=LAST_CODE => Self::Extension(ExtensionStatus(code)),
+            _ if (FIRST_CODE..=LAST_CODE).contains(&code) => Self::Extension(ExtensionStatus(code)),
             _ => return Err(InvalidStatusCode(code)),
         })
     }

@@ -33,8 +33,6 @@ const HOLD_PAYLOAD_TYPE: u8 = 0;
 /// reaches one; it is [`restart_answer`]'s own neutral placeholder.
 const RESTART_FRAGMENT_FINGERPRINT: &str = "";
 
-/// The media type a restart fragment's `m=` section names (RFC 8866 §5.14).
-
 /// The transport-protocol token a restart fragment's `m=` section names
 /// (RFC 8842 §9.2's SDP token for DTLS-SRTP).
 const HOLD_TRANSPORT_PROTOCOL: &str = "UDP/TLS/RTP/SAVPF";

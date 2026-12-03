@@ -72,8 +72,8 @@ fn a_dca3_field_wider_than_its_bits_is_refused_at_construction() {
         channel_number_index: 1,
         reserved: 0,
     };
-    assert!(Avs3AudioGaConfig::new(16, 0, channel.clone(), 0, 0).is_err());
-    assert!(Avs3AudioGaConfig::new(0, 8, channel.clone(), 0, 0).is_err());
+    assert!(Avs3AudioGaConfig::new(16, 0, channel, 0, 0).is_err());
+    assert!(Avs3AudioGaConfig::new(0, 8, channel, 0, 0).is_err());
     assert!(Avs3AudioGaConfig::new(0, 0, channel, 0, 4).is_err());
     assert!(Avs3AudioLlConfig::new(0xF, None, false, 0, 0, 0, Vec::new()).is_err());
     assert!(Avs3AudioLlConfig::new(1, Some(48_000), false, 0, 0, 0, Vec::new()).is_err());
