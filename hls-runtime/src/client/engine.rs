@@ -550,13 +550,8 @@ broadcast_core::impl_spec_display!(SkipReason);
 ///   once and then each fetched resource in bounded pieces, so `Output::Samples`
 ///   carries real access units, not opaque container bytes. `#EXT-X-DISCONTINUITY`
 ///   on a segment surfaces as [`Output::Discontinuity`] immediately before that
-///   segment's first samples. **Known limitation**: an in-progress
-///   ([`OpenSegment`]) segment carries no discontinuity flag of its own (only a
-///   *closed* [`MediaSegment`] does) — if every part of a segment was already
-///   delivered while it was still open, a discontinuity revealed only once it
-///   closes is signalled late (after those parts' samples, not before). This
-///   is a gap in the current wire model ([`broadcast_hls::OpenSegment`]), not
-///   something this crate can fix locally.
+///   segment's first samples, whether the segment is still open or closed
+///   ([`broadcast_hls::OpenSegment::discontinuous`] carries the flag).
 /// - **Classic MPEG-TS-segment HLS** (issue #760): a playlist that never
 ///   advertises an `EXT-X-MAP` (HLS v3, the dominant legacy/IPTV form —
 ///   self-contained `.ts` segments carrying their own PAT/PMT/PES, no
@@ -2686,6 +2681,9 @@ impl HlsClient {
         msn: broadcast_hls::MediaSequence,
         open: &OpenSegment,
     ) -> Result<()> {
+        if open.discontinuous {
+            self.discontinuous_msns.insert(msn);
+        }
         for (i, part) in open.parts.iter().enumerate() {
             let part_index = broadcast_hls::PartIndex::new(u32::try_from(i).unwrap_or(u32::MAX));
             if part.gap || self.delivered_parts.contains(&(msn, part_index)) {

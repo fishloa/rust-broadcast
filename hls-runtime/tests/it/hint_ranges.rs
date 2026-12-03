@@ -199,3 +199,46 @@ fn a_whole_resource_fetch_does_not_replay_parts_already_delivered() {
         "the trimmed whole-file body yields exactly the second part's samples"
     );
 }
+
+#[test]
+fn a_discontinuity_before_the_parts_of_the_open_segment_precedes_their_samples() {
+    let (init, first, second) = fixture();
+    let mut client = client();
+    let _ = requests(&mut client);
+    let text = format!(
+        "{}#EXTINF:2.0,\ns0.m4s\n#EXT-X-DISCONTINUITY\n\
+         #EXT-X-PART:DURATION=0.5,URI=\"p1.0.m4s\"\n",
+        head()
+    );
+    client.on_playlist(text.as_bytes()).expect("playlist");
+    let _ = requests(&mut client);
+    client.on_resource(ResourceId::Init, &init).expect("init");
+    client
+        .on_resource(
+            ResourceId::Segment {
+                msn: MediaSequence::new(0),
+            },
+            &first,
+        )
+        .expect("segment 0");
+    let _ = std::iter::from_fn(|| client.next_output()).count();
+    client
+        .on_resource(
+            ResourceId::Part {
+                msn: MediaSequence::new(1),
+                part: broadcast_hls::PartIndex::new(0),
+            },
+            &second,
+        )
+        .expect("the open segment's part");
+    let outputs: Vec<_> = std::iter::from_fn(|| client.next_output()).collect();
+    let discontinuity = outputs
+        .iter()
+        .position(|o| matches!(o, Output::Discontinuity))
+        .expect("a discontinuity is signalled while the segment is open");
+    let samples = outputs
+        .iter()
+        .position(|o| matches!(o, Output::Samples { .. }))
+        .expect("the part's samples");
+    assert!(discontinuity < samples, "{outputs:?}");
+}
