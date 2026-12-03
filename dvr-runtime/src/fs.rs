@@ -1396,7 +1396,8 @@ impl FsArchive {
     ///
     /// A period whose segments end the walk is the first one at which the
     /// segments read so far, less the newest, last longer than `window`, so
-    /// `read::window` over the result and over a whole scan agree.
+    /// `read::window` over the result and over a whole scan agree. The
+    /// number of older periods left unread is [`ArchiveScan::older_periods_unread`].
     ///
     /// # Errors
     ///
@@ -1427,7 +1428,9 @@ impl FsArchive {
             }
         }
         chosen.sort_unstable();
-        Ok(self.scan_periods(chosen))
+        let mut scan = self.scan_periods(chosen);
+        scan.older_periods_unread = periods.len();
+        Ok(scan)
     }
 
     fn scan_periods(&self, periods: Vec<PeriodNum>) -> ArchiveScan {

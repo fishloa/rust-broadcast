@@ -356,10 +356,11 @@ async fn catchup_playlist(
     let combined = dvr_runtime::read::merge(&archived, &live);
     let windowed = dvr_runtime::read::window(&combined, Some(window));
     let Ok(body) = dvr_runtime::read::render_catchup(
-        &windowed,
+        &windowed.segments,
         &uris,
         dvr_runtime::read::CatchupKind::Live {
             removes_leading: true,
+            discontinuity_sequence: windowed.dropped_discontinuities,
         },
     ) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -560,7 +561,10 @@ async fn prepare_catchup_stream(
     }
     let writer = dvr_runtime::read::CatchupWriter::new(
         &summary,
-        dvr_runtime::read::CatchupKind::Live { removes_leading },
+        dvr_runtime::read::CatchupKind::Live {
+            removes_leading,
+            discontinuity_sequence: 0,
+        },
     );
     Ok(CatchupStream {
         route,
@@ -2318,6 +2322,7 @@ mod tests {
             &streamed_uris(),
             dvr_runtime::read::CatchupKind::Live {
                 removes_leading: false,
+                discontinuity_sequence: 0,
             },
         )
         .expect("whole render");
@@ -2353,6 +2358,7 @@ mod tests {
             &streamed_uris(),
             dvr_runtime::read::CatchupKind::Live {
                 removes_leading: false,
+                discontinuity_sequence: 0,
             },
         )
         .expect("whole render");

@@ -108,7 +108,7 @@ fn window_keeps_only_the_trailing_seconds() {
         catchup(3, 10, false),
     ];
     let windowed = window(&combined, Some(Duration::from_secs(5)));
-    let seqs: Vec<u32> = windowed.iter().map(|s| s.seq.value()).collect();
+    let seqs: Vec<u32> = windowed.segments.iter().map(|s| s.seq.value()).collect();
     assert_eq!(seqs, vec![3]);
 }
 
@@ -127,6 +127,7 @@ fn window_is_correct_across_a_reconnect_whose_pts_restarted() {
     ];
     let seqs = |w| -> Vec<u32> {
         window(&combined, Some(Duration::from_secs(w)))
+            .segments
             .iter()
             .map(|s| s.seq.value())
             .collect()
@@ -136,14 +137,18 @@ fn window_is_correct_across_a_reconnect_whose_pts_restarted() {
     assert_eq!(seqs(4), vec![8, 9]);
     assert_eq!(seqs(1), vec![9]);
     assert_eq!(seqs(10_000), vec![1, 2, 3, 4, 5, 7, 8, 9]);
-    assert!(window::<u8>(&[], Some(Duration::from_secs(5))).is_empty());
+    assert!(
+        window::<u8>(&[], Some(Duration::from_secs(5)))
+            .segments
+            .is_empty()
+    );
 }
 
 #[test]
 fn window_none_or_zero_returns_everything() {
     let combined = [catchup(1, 2, false)];
-    assert_eq!(window(&combined, None).len(), 1);
-    assert_eq!(window(&combined, Some(Duration::ZERO)).len(), 1);
+    assert_eq!(window(&combined, None).segments.len(), 1);
+    assert_eq!(window(&combined, Some(Duration::ZERO)).segments.len(), 1);
 }
 
 #[test]
@@ -578,5 +583,5 @@ fn catch_up_plans_over_an_untimed_segment() {
     assert_eq!(planned[1].duration, Duration::from_secs(2));
     assert!(!planned[2].discontinuous, "a gap-free chain");
     let windowed = window(&planned, Some(Duration::from_secs(3)));
-    assert_eq!(windowed.len(), 2);
+    assert_eq!(windowed.segments.len(), 2);
 }
