@@ -5734,9 +5734,7 @@ impl StreamingTsDemux {
                 let backlog_before = stream.backlog_bytes;
                 stream.payload_packets = stream.payload_packets.saturating_add(1);
                 let epoch = self.program_epochs.entry(stream.epoch_key).or_default();
-                if pkt.header.scrambling != ScramblingControl::NotScrambled
-                    && matches!(stream.carrier, Carrier::Pes(_))
-                {
+                if pkt.header.scrambling != ScramblingControl::NotScrambled {
                     drop_scrambled_payload(stream, pid, pusi, idx, epoch, &mut self.events)?;
                     self.promote_if_due(pid)?;
                     return Ok(());
@@ -5821,6 +5819,9 @@ impl StreamingTsDemux {
                         &mut self.events,
                     )?;
                 } else if let Carrier::Section(reasm) = &mut stream.carrier {
+                    if gap_here {
+                        *reasm = SectionReassembler::default();
+                    }
                     reasm.feed(payload, pusi);
                     while let Some(s) = reasm.pop_section() {
                         sections.push(s);
@@ -7207,6 +7208,9 @@ fn drop_scrambled_payload(
             program_number: None,
         },
     );
+    if let Carrier::Section(reasm) = &mut stream.carrier {
+        *reasm = SectionReassembler::default();
+    }
     if pusi {
         flush_stream_pes_tail(pid, stream, epoch, events)?;
     } else if let Carrier::Pes(assembler) = &mut stream.carrier
@@ -18314,5 +18318,72 @@ pub(crate) mod tests {
         assert!(demux.unattributed.is_empty());
         assert_eq!(demux.unattributed_bytes, 0);
         assert_eq!(demux.unattributed_order.len(), 0);
+    }
+
+    const SECTION_PID_UNDER_TEST: Pid = Pid::from_const(0x0210);
+    const DSMCC_SECTIONS: u8 = 0x0B;
+    const PRIVATE_SECTION_TABLE_ID: u8 = 0xFC;
+    const SECTION_BODY_LEN: usize = 300;
+
+    fn section_tables_ts() -> Vec<u8> {
+        let mut ts = psi_section_packets(PAT_PID_UNDER_TEST, 0, TABLE_ID_PAT, &pat_body());
+        ts.extend(psi_section_packets(
+            PMT_PID_UNDER_TEST,
+            0,
+            TABLE_ID_PMT,
+            &pmt_body(SECTION_PID_UNDER_TEST, DSMCC_SECTIONS),
+        ));
+        for _ in 0..LOCK_PADDING_PACKETS {
+            ts.extend_from_slice(&null_packet());
+        }
+        ts
+    }
+
+    fn two_packet_section(second_cc: u8, scrambled: bool) -> Vec<u8> {
+        let mut section = alloc::vec![
+            PRIVATE_SECTION_TABLE_ID,
+            0x30 | (SECTION_BODY_LEN >> 8) as u8,
+            SECTION_BODY_LEN as u8,
+        ];
+        section.extend(core::iter::repeat_n(0x5A, SECTION_BODY_LEN));
+        let mut payload = alloc::vec![0u8];
+        payload.extend_from_slice(&section);
+        let room = TS_PACKET_SIZE - 4;
+        let mut first = stuffed_ts_packet(SECTION_PID_UNDER_TEST, true, 0, &payload[..room]);
+        let mut second =
+            stuffed_ts_packet(SECTION_PID_UNDER_TEST, false, second_cc, &payload[room..]);
+        if scrambled {
+            first[3] |= 0x80;
+            second[3] |= 0x80;
+        }
+        let mut out = first.to_vec();
+        out.extend_from_slice(&second);
+        for _ in 0..LOCK_PADDING_PACKETS {
+            out.extend_from_slice(&null_packet());
+        }
+        out
+    }
+
+    fn samples_after(extra: &[u8]) -> usize {
+        let mut demux = StreamingTsDemux::new(test_limits());
+        demux.feed(&section_tables_ts()).expect("tables");
+        demux.feed(extra).expect("section");
+        demux.finish().expect("finish");
+        let mut samples = 0;
+        while let Some(event) = demux.poll_event() {
+            samples += usize::from(matches!(event, DemuxEvent::Sample { .. }));
+        }
+        samples
+    }
+
+    #[test]
+    fn a_section_split_across_a_continuity_gap_is_not_delivered_as_one_unit() {
+        assert_eq!(samples_after(&two_packet_section(1, false)), 1, "control");
+        assert_eq!(samples_after(&two_packet_section(2, false)), 0);
+    }
+
+    #[test]
+    fn scrambled_section_packets_are_not_delivered_as_clear_data() {
+        assert_eq!(samples_after(&two_packet_section(1, true)), 0);
     }
 }
