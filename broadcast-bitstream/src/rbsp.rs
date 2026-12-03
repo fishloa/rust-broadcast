@@ -18,8 +18,16 @@ pub const EMULATION_BYTE_RUN_LEN: usize = 2;
 
 /// Unescape an EBSP NAL into RBSP: remove every `00 00 03` → `00 00`.
 pub fn unescape(escaped: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(escaped.len());
+    unescape_into(&mut out, escaped);
+    out
+}
+
+/// [`unescape`] into `out`, which is cleared first and keeps its capacity.
+pub fn unescape_into(out: &mut Vec<u8>, escaped: &[u8]) {
+    out.clear();
     let n = escaped.len();
-    let mut out = Vec::with_capacity(n);
+    out.reserve(n);
     let mut i = 0;
     while i < n {
         if i + EMULATION_BYTE_RUN_LEN < n
@@ -35,7 +43,6 @@ pub fn unescape(escaped: &[u8]) -> Vec<u8> {
             i += 1;
         }
     }
-    out
 }
 
 /// How many bytes of `escaped` it takes to produce its first `rbsp_len`

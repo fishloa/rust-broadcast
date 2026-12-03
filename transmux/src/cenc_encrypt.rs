@@ -337,6 +337,7 @@ pub struct CencEncryptStage {
 struct TrackNal {
     codec: NalCodec,
     avc: Option<AvcParamSets>,
+    scratch: Vec<u8>,
     hevc: Option<HevcParamSets>,
 }
 
@@ -374,7 +375,12 @@ impl TrackNal {
             }
             _ => None,
         };
-        Some(Self { codec, avc, hevc })
+        Some(Self {
+            codec,
+            avc,
+            hevc,
+            scratch: Vec::new(),
+        })
     }
 
     fn observe(&mut self, nal: &[u8]) {
@@ -386,15 +392,15 @@ impl TrackNal {
         }
     }
 
-    fn slice_header_len(&self, nal: &[u8]) -> Option<usize> {
+    fn slice_header_len(&mut self, nal: &[u8]) -> Option<usize> {
         let mut window = HEADER_PROBE_BYTES;
         loop {
             let found = match (&self.avc, &self.hevc) {
                 (Some(sets), _) => sets
-                    .slice_header_len(nal, window)
+                    .slice_header_len(nal, window, &mut self.scratch)
                     .map(|len| len.nal_bytes()),
                 (None, Some(sets)) => sets
-                    .slice_header_len(nal, window)
+                    .slice_header_len(nal, window, &mut self.scratch)
                     .map(|len| len.nal_bytes()),
                 (None, None) => return None,
             };

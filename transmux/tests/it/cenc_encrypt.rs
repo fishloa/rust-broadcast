@@ -1216,7 +1216,7 @@ fn nal_aware_subsampling_clears_the_hevc_header_and_slice_segment_header() {
         sets.observe_nal(nal.get());
     }
     let slice_header = |nal: &[u8]| {
-        sets.slice_header_len(nal, nal.len())
+        sets.slice_header_len(nal, nal.len(), &mut Vec::new())
             .expect("slice segment header")
             .nal_bytes()
     };

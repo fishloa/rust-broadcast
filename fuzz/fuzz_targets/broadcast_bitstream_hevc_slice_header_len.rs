@@ -15,7 +15,7 @@ fuzz_target!(|data: &[u8]| {
     for _ in 0..2 {
         for nal in &nals {
             sets.observe_nal(nal);
-            if let Ok(len) = sets.slice_header_len(nal, nal.len()) {
+            if let Ok(len) = sets.slice_header_len(nal, nal.len(), &mut Vec::new()) {
                 assert!(len.nal_bytes() <= nal.len());
             }
         }

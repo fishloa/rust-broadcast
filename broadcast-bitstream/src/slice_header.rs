@@ -13,9 +13,10 @@
 use crate::annexb::iter_annexb_nals;
 use crate::bitreader::BitReader;
 use crate::error::{Error, Result};
+use crate::id_table::IdTable;
 use crate::nal::{AVC_NAL_IDR, AVC_NAL_PPS, AVC_NAL_SLICE, AVC_NAL_SPS, NAL_TYPE_MASK};
 use crate::sps::{AvcSliceSps, decode_avc_slice_sps, peek_avc_sps_id};
-use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 
 /// `nal_ref_idc` bits of the NAL header byte.
@@ -392,7 +393,8 @@ pub fn parse_avc_slice_header(
     sps: &AvcSliceSps,
     pps: &AvcSlicePps,
 ) -> Result<AvcSliceHeader> {
-    walk_slice_header(nal, sps, pps, SLICE_PREFIX_BYTES, false).map(|(header, _)| header)
+    walk_slice_header(nal, sps, pps, SLICE_PREFIX_BYTES, false, &mut Vec::new())
+        .map(|(header, _)| header)
 }
 
 /// Where the slice header of one slice NAL ends (§7.3.3 through the last
@@ -437,8 +439,9 @@ pub fn avc_slice_header_len(
     sps: &AvcSliceSps,
     pps: &AvcSlicePps,
     max_header_bytes: usize,
+    scratch: &mut Vec<u8>,
 ) -> Result<AvcSliceHeaderLen> {
-    walk_slice_header(nal, sps, pps, max_header_bytes, true)
+    walk_slice_header(nal, sps, pps, max_header_bytes, true, scratch)
         .and_then(|(_, len)| len.ok_or(Error::InvalidInput("slice header length not computed")))
 }
 
@@ -448,6 +451,7 @@ fn walk_slice_header(
     pps: &AvcSlicePps,
     window: usize,
     full: bool,
+    scratch: &mut Vec<u8>,
 ) -> Result<(AvcSliceHeader, Option<AvcSliceHeaderLen>)> {
     let header = *nal
         .first()
@@ -475,7 +479,21 @@ fn walk_slice_header(
     let idr = nal_type == AVC_NAL_IDR;
     let nal_ref_idc = (header & NAL_REF_IDC_MASK) >> NAL_REF_IDC_SHIFT;
     let end = nal.len().min(1usize.saturating_add(window));
-    let mut r = BitReader::with_unescape(&nal[1..end], "H.264 slice header")?;
+    let mut r = BitReader::with_unescape_in(scratch, &nal[1..end], "H.264 slice header")?;
+    let walked = read_slice_header(&mut r, nal, end, (nal_ref_idc, idr), sps, pps, full);
+    r.release_into(scratch);
+    walked
+}
+
+fn read_slice_header(
+    r: &mut BitReader,
+    nal: &[u8],
+    end: usize,
+    (nal_ref_idc, idr): (u8, bool),
+    sps: &AvcSliceSps,
+    pps: &AvcSlicePps,
+    full: bool,
+) -> Result<(AvcSliceHeader, Option<AvcSliceHeaderLen>)> {
     let first_mb_in_slice = to_u32(r.read_ue("first_mb_in_slice")?, "first_mb_in_slice")?;
     let slice_type = r.read_ue("slice_type")?;
     if slice_type > SLICE_TYPE_MAX {
@@ -562,7 +580,7 @@ fn walk_slice_header(
         return Ok((parsed, None));
     }
     read_after_redundant_pic_cnt(
-        &mut r,
+        r,
         (slice_type % SLICE_TYPE_CLASSES) as u8,
         nal_ref_idc,
         idr,
@@ -852,8 +870,8 @@ impl AvcFieldInfo {
 /// parameter sets.
 #[derive(Debug, Clone, Default)]
 pub struct AvcParamSets {
-    sps: BTreeMap<u8, AvcSliceSps>,
-    pps: BTreeMap<u8, AvcSlicePps>,
+    sps: IdTable<AvcSliceSps>,
+    pps: IdTable<AvcSlicePps>,
 }
 
 impl AvcParamSets {
@@ -928,7 +946,9 @@ impl AvcParamSets {
     /// is malformed.
     #[must_use]
     pub fn parse_slice(&self, nal: &[u8]) -> Option<(AvcSliceHeader, AvcSliceSps)> {
-        let pps = self.pps.get(&peek_pps_id(nal, SLICE_PREFIX_BYTES)?)?;
+        let pps = self
+            .pps
+            .get(&peek_pps_id(nal, SLICE_PREFIX_BYTES, &mut Vec::new())?)?;
         let sps = self.sps.get(&pps.sps_id)?;
         parse_avc_slice_header(nal, sps, pps)
             .ok()
@@ -941,20 +961,21 @@ impl AvcParamSets {
         &self,
         nal: &[u8],
         max_header_bytes: usize,
+        scratch: &mut Vec<u8>,
     ) -> Result<AvcSliceHeaderLen> {
-        let pps = peek_pps_id(nal, PPS_ID_PEEK_BYTES)
+        let pps = peek_pps_id(nal, PPS_ID_PEEK_BYTES, scratch)
             .and_then(|id| self.pps.get(&id))
             .ok_or(Error::InvalidInput("slice refers to an unseen PPS"))?;
         let sps = self
             .sps
             .get(&pps.sps_id)
             .ok_or(Error::InvalidInput("slice refers to an unseen SPS"))?;
-        avc_slice_header_len(nal, sps, pps, max_header_bytes)
+        avc_slice_header_len(nal, sps, pps, max_header_bytes, scratch)
     }
 
     fn classify_slice(&self, nal: &[u8]) -> AvcPicture {
         // pic_parameter_set_id is the third ue(v); peek it to select the PPS.
-        let Some(pps_id) = peek_pps_id(nal, SLICE_PREFIX_BYTES) else {
+        let Some(pps_id) = peek_pps_id(nal, SLICE_PREFIX_BYTES, &mut Vec::new()) else {
             return AvcPicture::Unknown;
         };
         let Some(pps) = self.pps.get(&pps_id) else {
@@ -986,9 +1007,16 @@ fn peek_pps_set_id(nal: &[u8]) -> Option<u8> {
     u8::try_from(r.read_ue("pic_parameter_set_id").ok()?).ok()
 }
 
-fn peek_pps_id(nal: &[u8], window: usize) -> Option<u8> {
+fn peek_pps_id(nal: &[u8], window: usize, scratch: &mut Vec<u8>) -> Option<u8> {
     let end = nal.len().min(1usize.saturating_add(window));
-    let mut r = BitReader::with_unescape(nal.get(1..end)?, "H.264 slice header").ok()?;
+    let mut r =
+        BitReader::with_unescape_in(scratch, nal.get(1..end)?, "H.264 slice header").ok()?;
+    let id = read_pps_id(&mut r);
+    r.release_into(scratch);
+    id
+}
+
+fn read_pps_id(r: &mut BitReader) -> Option<u8> {
     r.read_ue("first_mb_in_slice").ok()?;
     r.read_ue("slice_type").ok()?;
     u8::try_from(r.read_ue("pic_parameter_set_id").ok()?).ok()
@@ -1111,21 +1139,33 @@ mod tests {
         let pps = full_pps(&PpsSpec::default());
         let mut sets = sets(&sps, &pps);
         let (slice, _) = header_then_data(2, 1, b_slice_header);
-        assert!(sets.slice_header_len(&slice, slice.len()).is_ok());
+        assert!(
+            sets.slice_header_len(&slice, slice.len(), &mut Vec::new())
+                .is_ok()
+        );
 
         let mut w = BitWriter::new();
         w.ue(0).ue(0);
         sets.observe_nal(&nal(3, 8, w.trailing()));
-        assert!(sets.slice_header_len(&slice, slice.len()).is_err());
+        assert!(
+            sets.slice_header_len(&slice, slice.len(), &mut Vec::new())
+                .is_err()
+        );
 
         sets.observe_nal(&pps);
-        assert!(sets.slice_header_len(&slice, slice.len()).is_ok());
+        assert!(
+            sets.slice_header_len(&slice, slice.len(), &mut Vec::new())
+                .is_ok()
+        );
 
         let mut w = BitWriter::new();
         w.u(8, 100).u(8, 0).u(8, 40);
         w.ue(0).ue(CHROMA_FORMAT_IDC_BEYOND_RANGE);
         sets.observe_nal(&nal(3, 7, w.trailing()));
-        assert!(sets.slice_header_len(&slice, slice.len()).is_err());
+        assert!(
+            sets.slice_header_len(&slice, slice.len(), &mut Vec::new())
+                .is_err()
+        );
     }
 
     #[test]
@@ -1435,14 +1475,16 @@ mod tests {
         let pps = full_pps(&PpsSpec::default());
         let (slice, bits) = header_then_data(2, 1, b_slice_header);
         let len = sets(&sps, &pps)
-            .slice_header_len(&slice, slice.len())
+            .slice_header_len(&slice, slice.len(), &mut Vec::new())
             .unwrap();
         assert_eq!(len.rbsp_bits(), bits);
         assert_eq!(len.nal_bytes(), 1 + bits.div_ceil(8));
     }
 
     fn expect_len(sets: &AvcParamSets, slice: &[u8], bits: usize) {
-        let len = sets.slice_header_len(slice, slice.len()).unwrap();
+        let len = sets
+            .slice_header_len(slice, slice.len(), &mut Vec::new())
+            .unwrap();
         assert_eq!(len.rbsp_bits(), bits);
     }
 
@@ -1535,7 +1577,7 @@ mod tests {
         });
         expect_len(&sets(&full_sps(0, 10, 8), &pps), &slice, bits);
         let with_chroma = sets(&full_sps(1, 10, 8), &pps)
-            .slice_header_len(&slice, slice.len())
+            .slice_header_len(&slice, slice.len(), &mut Vec::new())
             .map(|len| len.rbsp_bits());
         assert_ne!(with_chroma.ok(), Some(bits));
     }
@@ -1572,7 +1614,9 @@ mod tests {
         let mut slice = vec![(1u8 << 5) | 1];
         slice.extend(&escaped);
         let sets = sets(&sps, &pps);
-        let len = sets.slice_header_len(&slice, slice.len()).unwrap();
+        let len = sets
+            .slice_header_len(&slice, slice.len(), &mut Vec::new())
+            .unwrap();
         assert_eq!(len.rbsp_bits(), bits);
         let rbsp_header_bytes = bits.div_ceil(8);
         assert!(len.nal_bytes() > 1 + rbsp_header_bytes);
@@ -1592,24 +1636,24 @@ mod tests {
         let mut extension = good.clone();
         extension[0] = (2 << 5) | 20;
         assert!(matches!(
-            sets.slice_header_len(&extension, extension.len()),
+            sets.slice_header_len(&extension, extension.len(), &mut Vec::new()),
             Err(Error::Unsupported(_))
         ));
         let mut partition = good.clone();
         partition[0] = (2 << 5) | 2;
         assert!(matches!(
-            sets.slice_header_len(&partition, partition.len()),
+            sets.slice_header_len(&partition, partition.len(), &mut Vec::new()),
             Err(Error::Unsupported(_))
         ));
 
         for cut in 2..good.len() {
-            let result = sets.slice_header_len(&good[..cut], cut);
+            let result = sets.slice_header_len(&good[..cut], cut, &mut Vec::new());
             if let Ok(len) = result {
                 assert!(len.nal_bytes() <= cut);
             }
         }
         assert!(matches!(
-            sets.slice_header_len(&good, 2),
+            sets.slice_header_len(&good, 2, &mut Vec::new()),
             Err(Error::BufferTooShort(_))
         ));
 
@@ -1625,7 +1669,7 @@ mod tests {
             w.ue(0);
         });
         assert!(matches!(
-            sets.slice_header_len(&too_many_refs, too_many_refs.len()),
+            sets.slice_header_len(&too_many_refs, too_many_refs.len(), &mut Vec::new()),
             Err(Error::InvalidValue(_))
         ));
 
@@ -1649,7 +1693,7 @@ mod tests {
         let endless_mmco = nal(2, 1, w.finish());
         assert!(
             endless_sets
-                .slice_header_len(&endless_mmco, endless_mmco.len())
+                .slice_header_len(&endless_mmco, endless_mmco.len(), &mut Vec::new())
                 .is_err()
         );
 
@@ -1657,10 +1701,13 @@ mod tests {
             w.u(40, 0);
             w.u(1, 1);
         });
-        assert!(sets.slice_header_len(&huge_ue, huge_ue.len()).is_err());
+        assert!(
+            sets.slice_header_len(&huge_ue, huge_ue.len(), &mut Vec::new())
+                .is_err()
+        );
 
         assert!(matches!(
-            AvcParamSets::new().slice_header_len(&good, good.len()),
+            AvcParamSets::new().slice_header_len(&good, good.len(), &mut Vec::new()),
             Err(Error::InvalidInput(_))
         ));
     }

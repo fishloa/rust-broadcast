@@ -54,6 +54,8 @@ pub mod hdr10plus;
 #[cfg(feature = "hevc")]
 pub mod hevc_slice_header;
 #[cfg(any(feature = "h264", feature = "hevc"))]
+mod id_table;
+#[cfg(any(feature = "h264", feature = "hevc"))]
 pub mod interlace;
 #[cfg(feature = "mpegh")]
 pub mod mhas;

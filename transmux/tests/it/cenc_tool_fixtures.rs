@@ -1019,7 +1019,7 @@ fn avc_slice_header_lengths(media: &Collected) -> Vec<Vec<Option<usize>>> {
                 .map(|nal| {
                     let ty = nal[0] & 0x1f;
                     (1..=5).contains(&ty).then(|| {
-                        sets.slice_header_len(nal, SLICE_HEADER_WINDOW)
+                        sets.slice_header_len(nal, SLICE_HEADER_WINDOW, &mut Vec::new())
                             .expect("slice header")
                             .nal_bytes()
                     })
@@ -1354,7 +1354,7 @@ fn hevc_slice_header_lengths(media: &Collected) -> Vec<Vec<Option<usize>>> {
                 .map(|nal| {
                     let ty = (nal[0] >> 1) & 0x3f;
                     (ty < HEVC_VCL_LIMIT).then(|| {
-                        sets.slice_header_len(nal, SLICE_HEADER_WINDOW)
+                        sets.slice_header_len(nal, SLICE_HEADER_WINDOW, &mut Vec::new())
                             .expect("slice header")
                             .nal_bytes()
                     })
