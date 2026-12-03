@@ -2076,3 +2076,31 @@ fn every_moof_queued_ahead_of_a_shared_mdat_delivers_its_samples() {
 fn an_implicit_base_after_an_empty_traf_follows_that_traf_base() {
     assert_rewrite_keeps_every_sample("regress-4704-implicit-base-after-an-empty-traf");
 }
+
+/// A `tfhd` whose recorded base lies further before its `moof` than the
+/// rewritten `moof` lies from the start of the file: the absolute base would be
+/// negative, so the rewrite states the base as 0 and the run's `data_offset`
+/// carries the whole distance.
+#[test]
+fn an_explicit_base_before_the_start_of_the_rewrite_is_stated_from_the_start_of_the_file() {
+    let name = "regress-4704-explicit-base-before-the-rewritten-moof";
+    let source = fuzz_regression(name);
+    let mut run = drive(&source);
+    let mut moved = 0usize;
+    for fragment in &mut run.fragments {
+        for track in &mut fragment.layout.tracks {
+            if let Some(base) = &mut track.tfhd.base_data_offset {
+                *base -= 1_000_000;
+                moved += 1;
+            }
+        }
+    }
+    assert!(moved > 0, "the input states an explicit base");
+    let written = rebuild(&source, &run);
+    let read_back = drive(&written);
+    assert_eq!(
+        sample_map(&written, &read_back),
+        sample_map(&source, &run),
+        "the rewrite describes different samples"
+    );
+}

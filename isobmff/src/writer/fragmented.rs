@@ -1267,10 +1267,15 @@ fn place_payload(
             delta = data_end;
         }
         first_traf = false;
-        let traf_base = delta;
         if traf.tfhd.base_data_offset.is_some() {
+            delta = delta.max(
+                i64::try_from(moof_offset)
+                    .map_err(|_| Error::InvalidInput("moof offset is past the signed 64-bit range"))?
+                    .saturating_neg(),
+            );
             traf.tfhd.base_data_offset = Some(absolute_base(moof_offset, delta)?);
         }
+        let traf_base = delta;
         let mut next = 0usize;
         for run in &mut traf.trun {
             if run.data_offset.is_some() {

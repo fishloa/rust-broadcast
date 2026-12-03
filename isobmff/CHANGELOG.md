@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 
+- The fragmented writer refused a recorded fragment layout whose `tfhd.base_data_offset` lay further before its `moof` than the rewritten `moof` lies from the start of the file (`tfhd.base_data_offset leaves the 64-bit offset range`). The base is stated as 0 then and the runs' `data_offset` carries the distance. (#4704)
+
 - The reader lost the samples of every `moof` queued ahead of a shared `mdat` except the last when the next `moof` arrived: it finished them all in one step and only the last was delivered, while the track's sample counter had already counted the others (a file read this way numbered its samples with a gap, and a rewrite renumbered them). One fragment is finished per step. (#4704)
 - The fragmented writer started a `traf` with no base of its own at the end of the data it had placed; a reader starts it at the end of the previous `traf`'s data, which is that `traf`'s base when it holds no run, so a rewrite of a movie whose first `traf` states a base and holds no run did not read back. (#4704)
 
