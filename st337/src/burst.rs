@@ -331,6 +331,30 @@ impl BurstPreamble {
 // Burst — the full burst_preamble + burst_payload (§7.1)
 // ---------------------------------------------------------------------------
 
+/// §7.3: unused bits in the last `burst_payload` frame shall be zero.
+fn check_payload_alignment(payload: &[u8], payload_bits: u32) -> Result<()> {
+    let remainder = payload_bits % BITS_PER_OCTET;
+    if remainder == 0 {
+        return Ok(());
+    }
+    let pad_bits = BITS_PER_OCTET - remainder;
+    let mask = (1u8 << pad_bits) - 1;
+    let last = *payload.last().ok_or(Error::BufferTooShort(
+        broadcast_core::error::BufferTooShort::new(1, 0, "burst_payload alignment"),
+    ))?;
+    let found = last & mask;
+    if found != 0 {
+        return Err(Error::ReservedBits(
+            broadcast_core::error::ReservedBits::new(
+                "burst_payload alignment",
+                0,
+                u64::from(found),
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// One complete non-PCM data burst: [`BurstPreamble`] + `burst_payload`
 /// (SMPTE ST 337 §7.1).
 ///
@@ -468,6 +492,8 @@ impl<'a> Parse<'a> for Burst<'a> {
 
         let total_len = preamble_len + payload_len;
         need_in(bytes, total_len, "burst_payload")?;
+        let payload = &bytes[preamble_len..total_len];
+        check_payload_alignment(payload, payload_bits)?;
 
         Ok(Self {
             preamble: BurstPreamble {
@@ -520,6 +546,7 @@ impl Serialize for Burst<'_> {
                 ),
             ));
         }
+        check_payload_alignment(self.payload, payload_bits)?;
 
         buf[0..2].copy_from_slice(&SYNC_WORD_PA.to_le_bytes());
         buf[2..4].copy_from_slice(&SYNC_WORD_PB.to_le_bytes());
@@ -699,6 +726,19 @@ mod tests {
             err,
             Error::InvalidSync(broadcast_core::error::InvalidSync { what: "Pb", .. })
         ));
+    }
+
+    #[test]
+    fn rejects_nonzero_payload_padding_bits() {
+        let payload = [0u8; 4];
+        let mut burst = Burst::new(0, DataMode::Mode16, false, 0, 0, None, &payload).unwrap();
+        burst.preamble.length_code = 25;
+        let mut bytes = burst.try_to_bytes().unwrap();
+        *bytes.last_mut().unwrap() |= 1;
+        assert!(matches!(Burst::parse(&bytes), Err(Error::ReservedBits(..))));
+        let last_index = bytes.len() - 1;
+        bytes[last_index] = 0;
+        assert_eq!(Burst::parse(&bytes).unwrap().payload, &payload);
     }
 
     #[test]

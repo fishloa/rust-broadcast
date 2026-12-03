@@ -25,6 +25,10 @@ pub enum Error {
     /// (SMPTE ST 337 Table 6, §7.2.1).
     #[error(transparent)]
     InvalidSync(#[from] broadcast_core::error::InvalidSync),
+    /// A fixed or reserved bit did not carry its specified value: the unused
+    /// bits of the final `burst_payload` octet (§7.3) were nonzero.
+    #[error(transparent)]
+    ReservedBits(#[from] broadcast_core::error::ReservedBits),
     /// A field value did not fit its wire bit-width, or a derived count
     /// (`length_code` vs. actual payload length) was inconsistent.
     #[error(transparent)]

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Parse and serialize reject a burst whose `length_code` leaves unused bits in the final `burst_payload` octet set. SMPTE ST 337 §7.3 requires those bits to be zero; they were previously carried through unchecked.
+
+### Tests
+
+- Pin rejection of a nonzero final-payload pad bit and acceptance of the same burst with the pad cleared.
+
 ### Breaking
 
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
