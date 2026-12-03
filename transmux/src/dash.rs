@@ -1360,8 +1360,10 @@ impl DashPackager {
     /// §5.3.9.4.4): a track that starts after the first one starts later on the
     /// Period's timeline instead of at its start.
     fn state_own_starts(&self, reprs: &mut [ReprInfo<'_>]) {
-        let first_start =
-            |r: &ReprInfo<'_>| r.segments.and_then(|s| s.runs().next().map(|run| run.start));
+        let first_start = |r: &ReprInfo<'_>| {
+            r.segments
+                .and_then(|s| s.runs().next().map(|run| run.start))
+        };
         let earliest = reprs
             .iter()
             .filter_map(|r| first_start(r).map(|start| (start, r.timescale)))

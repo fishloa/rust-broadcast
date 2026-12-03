@@ -2418,9 +2418,7 @@ impl TrackStarts {
 
     /// Whether every one of `specs` has given its first timed sample.
     fn covers(&self, specs: &[TrackSpec]) -> bool {
-        specs
-            .iter()
-            .all(|spec| self.first(spec.track_id).is_some())
+        specs.iter().all(|spec| self.first(spec.track_id).is_some())
     }
 
     fn first(&self, track: TrackId) -> Option<i64> {

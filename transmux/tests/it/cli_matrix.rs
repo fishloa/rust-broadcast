@@ -848,7 +848,9 @@ fn dash_streams(segments: &Files) -> Result<Vec<Stream>, String> {
 /// The `track_ID` a fragment's `tfhd` names.
 fn fragment_track_id(fragment: &[u8]) -> Option<u32> {
     let at = fragment.windows(4).position(|w| w == b"tfhd")? + 8;
-    Some(u32::from_be_bytes(fragment.get(at..at + 4)?.try_into().ok()?))
+    Some(u32::from_be_bytes(
+        fragment.get(at..at + 4)?.try_into().ok()?,
+    ))
 }
 
 fn smooth_streams(text: &str, segments: &Files) -> Result<Vec<Stream>, String> {
@@ -1681,7 +1683,10 @@ fn opus_pre_skip_survives_every_output() {
 /// Outputs whose staggered-input read-back is known to disagree, with the issue
 /// and the words the disagreement carries. Each must still fail with those
 /// words, so a fixed defect cannot stay marked.
-const STAGGER_DEFECTS: &[(&str, u32, &str)] = &[("ts-hls", 4686, "EXTINF total"), ("ll-hls", 4686, "EXTINF total")];
+const STAGGER_DEFECTS: &[(&str, u32, &str)] = &[
+    ("ts-hls", 4686, "EXTINF total"),
+    ("ll-hls", 4686, "EXTINF total"),
+];
 
 /// How far one track of a staggered input starts after the other, in seconds.
 const STAGGER_SECS: i64 = 1;
@@ -1719,7 +1724,12 @@ fn staggered_input(late: Late) -> Vec<u8> {
 }
 
 fn by_codec(media: &Collected, offsets: &[f64]) -> (Collected, Vec<f64>) {
-    let mut paired: Vec<_> = media.tracks.iter().cloned().zip(offsets.iter().copied()).collect();
+    let mut paired: Vec<_> = media
+        .tracks
+        .iter()
+        .cloned()
+        .zip(offsets.iter().copied())
+        .collect();
     paired.sort_by_key(|(track, _)| track.spec.config.name());
     let (tracks, offsets) = paired.into_iter().unzip();
     (Collected::new(tracks, media.movie_timescale), offsets)
@@ -1730,7 +1740,14 @@ fn verify_by_codec(kind: OutputKind, input: &[u8], output: &Output) -> Result<()
     let back = read_back(kind, output)?;
     let (src, src_offsets) = by_codec(&src, &vec![0.0; src.tracks.len()]);
     let (dst, dst_offsets) = by_codec(&back.media, &back.offsets_secs);
-    compare(&src, &src_offsets, &dst, &dst_offsets, "the input", "the output")
+    compare(
+        &src,
+        &src_offsets,
+        &dst,
+        &dst_offsets,
+        "the input",
+        "the output",
+    )
 }
 
 fn first_decode_secs(media: &Collected) -> Vec<(String, f64)> {
@@ -1770,18 +1787,24 @@ fn cli_matrix_staggered_starts_every_output_seekable_and_forward() {
                     continue;
                 }
             };
-            let marked = STAGGER_DEFECTS.iter().find(|(name, _, _)| *name == kind.name);
-            let judge = |what: &str, outcome: Result<(), String>, failures: &mut Vec<String>| {
-                match (marked, outcome) {
-                    (None, Ok(())) => {}
-                    (None, Err(why)) => failures.push(format!("{what}: read-back disagrees: {why}")),
-                    (Some((_, _, words)), Err(why)) if why.contains(words) => {}
-                    (Some((_, issue, words)), other) => failures.push(format!(
-                        "{what}: marked as defect #{issue} ({words}) but read back as {other:?}"
-                    )),
-                }
+            let marked = STAGGER_DEFECTS
+                .iter()
+                .find(|(name, _, _)| *name == kind.name);
+            let judge = |what: &str, outcome: Result<(), String>, failures: &mut Vec<String>| match (
+                marked, outcome,
+            ) {
+                (None, Ok(())) => {}
+                (None, Err(why)) => failures.push(format!("{what}: read-back disagrees: {why}")),
+                (Some((_, _, words)), Err(why)) if why.contains(words) => {}
+                (Some((_, issue, words)), other) => failures.push(format!(
+                    "{what}: marked as defect #{issue} ({words}) but read back as {other:?}"
+                )),
             };
-            judge(&what, verify_by_codec(kind, &input, &seekable), &mut failures);
+            judge(
+                &what,
+                verify_by_codec(kind, &input, &seekable),
+                &mut failures,
+            );
             if kind.format == OutputFormat::Progressive {
                 continue;
             }
@@ -1820,7 +1843,9 @@ fn cli_matrix_forward_agrees_with_seekable() {
     for row in ROWS {
         let input = read(row.fixture);
         for kind in OUTPUTS {
-            if kind.format == OutputFormat::Progressive || !matches!(expected_cell(row, kind), Cell::Ok) {
+            if kind.format == OutputFormat::Progressive
+                || !matches!(expected_cell(row, kind), Cell::Ok)
+            {
                 continue;
             }
             let what = format!("{} -> {}", row.fixture, kind.name);
@@ -1855,9 +1880,15 @@ fn cli_matrix_forward_agrees_with_seekable() {
             ) {
                 failures.push(format!("{what}: {why}"));
             }
-            for (seek, fwd) in seek_media.tracks.iter().zip(&fwd_media.tracks).filter(|(t, _)| is_av(&t)) {
+            for (seek, fwd) in seek_media
+                .tracks
+                .iter()
+                .zip(&fwd_media.tracks)
+                .filter(|(t, _)| is_av(&t))
+            {
                 let (a, b) = (decode_times_secs(seek), decode_times_secs(fwd));
-                let delta = (a.first().copied().unwrap_or(0.0) - b.first().copied().unwrap_or(0.0)).abs();
+                let delta =
+                    (a.first().copied().unwrap_or(0.0) - b.first().copied().unwrap_or(0.0)).abs();
                 if delta > START_TOLERANCE_MILLIS as f64 / MILLIS_PER_SEC {
                     failures.push(format!(
                         "{what}: the {} track starts at {:?} s seekable, {:?} s forward",
@@ -1893,7 +1924,10 @@ fn a_forward_matroska_with_b_frames_has_non_negative_ordered_decode_times() {
         "the fixture reorders its frames"
     );
     for kind in OUTPUTS.iter().filter(|kind| {
-        matches!(kind.format, OutputFormat::Cmaf | OutputFormat::Mkv | OutputFormat::Ts)
+        matches!(
+            kind.format,
+            OutputFormat::Cmaf | OutputFormat::Mkv | OutputFormat::Ts
+        )
     }) {
         let output = run_bytes_forward(&input, &opts(*kind)).expect("forward run");
         let back = read_back(*kind, &output).expect("read back");
@@ -2047,10 +2081,11 @@ fn cli_matrix_staggered_outside_tools_agree() {
                 continue;
             }
         };
-        for kind in OUTPUTS
-            .iter()
-            .filter(|kind| STAGGER_DEFECTS.iter().all(|(name, _, _)| *name != kind.name))
-        {
+        for kind in OUTPUTS.iter().filter(|kind| {
+            STAGGER_DEFECTS
+                .iter()
+                .all(|(name, _, _)| *name != kind.name)
+        }) {
             let what = format!("staggered ({late:?}) -> {}", kind.name);
             let found = run_bytes(&input, &opts(*kind))
                 .map_err(|error| format!("{what}: refused: {error}"))
