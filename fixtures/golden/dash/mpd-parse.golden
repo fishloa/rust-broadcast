@@ -152,7 +152,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 800,
                                                         last: Some(
                                                             1199,
@@ -225,7 +225,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 900,
                                                         last: Some(
                                                             1499,
@@ -343,7 +343,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 700,
                                                         last: Some(
                                                             1099,
@@ -8070,7 +8070,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 966,
                                                         last: Some(
                                                             1069,
@@ -8086,7 +8086,7 @@ Ok(
                                                     UrlType {
                                                         source_url: None,
                                                         range: Some(
-                                                            ByteRange {
+                                                            ByteRangeSpec {
                                                                 first: 0,
                                                                 last: Some(
                                                                     925,
@@ -8204,7 +8204,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 885,
                                                         last: Some(
                                                             988,
@@ -8220,7 +8220,7 @@ Ok(
                                                     UrlType {
                                                         source_url: None,
                                                         range: Some(
-                                                            ByteRange {
+                                                            ByteRangeSpec {
                                                                 first: 0,
                                                                 last: Some(
                                                                     844,
@@ -8426,7 +8426,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 918,
                                                         last: Some(
                                                             1021,
@@ -8442,7 +8442,7 @@ Ok(
                                                     UrlType {
                                                         source_url: None,
                                                         range: Some(
-                                                            ByteRange {
+                                                            ByteRangeSpec {
                                                                 first: 0,
                                                                 last: Some(
                                                                     877,
@@ -8560,7 +8560,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 885,
                                                         last: Some(
                                                             988,
@@ -8576,7 +8576,7 @@ Ok(
                                                     UrlType {
                                                         source_url: None,
                                                         range: Some(
-                                                            ByteRange {
+                                                            ByteRangeSpec {
                                                                 first: 0,
                                                                 last: Some(
                                                                     844,
@@ -12380,7 +12380,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 603,
                                                         last: Some(
                                                             1078,
@@ -12394,7 +12394,7 @@ Ok(
                                                     UrlType {
                                                         source_url: None,
                                                         range: Some(
-                                                            ByteRange {
+                                                            ByteRangeSpec {
                                                                 first: 0,
                                                                 last: Some(
                                                                     602,
@@ -12545,7 +12545,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 652,
                                                         last: Some(
                                                             1127,
@@ -12559,7 +12559,7 @@ Ok(
                                                     UrlType {
                                                         source_url: None,
                                                         range: Some(
-                                                            ByteRange {
+                                                            ByteRangeSpec {
                                                                 first: 0,
                                                                 last: Some(
                                                                     651,
@@ -14206,7 +14206,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 837,
                                                         last: Some(
                                                             988,
@@ -14285,7 +14285,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 838,
                                                         last: Some(
                                                             989,
@@ -14364,7 +14364,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 839,
                                                         last: Some(
                                                             990,
@@ -28606,7 +28606,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 865,
                                                         last: Some(
                                                             1664,
@@ -28620,7 +28620,7 @@ Ok(
                                                     UrlType {
                                                         source_url: None,
                                                         range: Some(
-                                                            ByteRange {
+                                                            ByteRangeSpec {
                                                                 first: 0,
                                                                 last: Some(
                                                                     864,
@@ -30235,7 +30235,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 0,
                                                         last: Some(
                                                             4332,
@@ -30310,7 +30310,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 0,
                                                         last: Some(
                                                             3752,
@@ -30386,7 +30386,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 0,
                                                         last: Some(
                                                             3752,
@@ -30584,7 +30584,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 885,
                                                         last: Some(
                                                             4480,
@@ -30667,7 +30667,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 885,
                                                         last: Some(
                                                             4480,
@@ -30750,7 +30750,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 885,
                                                         last: Some(
                                                             4480,
@@ -30872,7 +30872,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 820,
                                                         last: Some(
                                                             4487,
@@ -31026,7 +31026,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 884,
                                                         last: Some(
                                                             4479,
@@ -33123,7 +33123,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 839,
                                                         last: Some(
                                                             990,
@@ -33267,7 +33267,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 838,
                                                         last: Some(
                                                             989,
@@ -33476,7 +33476,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 837,
                                                         last: Some(
                                                             988,
@@ -33555,7 +33555,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 838,
                                                         last: Some(
                                                             989,
@@ -33634,7 +33634,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 839,
                                                         last: Some(
                                                             990,
@@ -33778,7 +33778,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 837,
                                                         last: Some(
                                                             988,
@@ -33857,7 +33857,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 838,
                                                         last: Some(
                                                             989,
@@ -33936,7 +33936,7 @@ Ok(
                                                 presentation_duration: None,
                                                 time_shift_buffer_depth: None,
                                                 index_range: Some(
-                                                    ByteRange {
+                                                    ByteRangeSpec {
                                                         first: 839,
                                                         last: Some(
                                                             990,
