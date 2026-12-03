@@ -8,5 +8,6 @@ pub fn bounds() -> MediaTransportBounds {
         max_remote_candidates: MAX_REMOTE_CANDIDATES,
         timer_floor: core::time::Duration::from_millis(1),
         replay_window: 1024,
+        max_consecutive_bad_dtls_records: 8,
     }
 }

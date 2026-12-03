@@ -325,6 +325,7 @@ async fn a_reaped_session_drops_its_idle_clock_entry() {
             max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
             timer_floor: core::time::Duration::from_millis(1),
             replay_window: 1024,
+            max_consecutive_bad_dtls_records: 8,
         },
     )
     .expect("client transport");

@@ -372,6 +372,11 @@ pub struct MediaTransportBounds {
     /// Must be at least [`MIN_REPLAY_WINDOW`]; [`MediaTransport::new`] refuses a
     /// smaller value.
     pub replay_window: usize,
+    /// How many DTLS records in a row from the selected address may fail to decode before the
+    /// association is given up on. A record that fails is discarded and reported
+    /// ([`MediaEvent::DtlsRecordDiscarded`]; RFC 6347 §4.1.2.7), since a spoofed datagram on the
+    /// 5-tuple could otherwise end a live session; any record that decodes resets the count.
+    pub max_consecutive_bad_dtls_records: usize,
 }
 
 /// Manual `Debug`: the ICE passwords authenticate STUN connectivity checks and
@@ -672,6 +677,15 @@ pub enum MediaEvent {
         /// Where the datagram came from.
         addr: SocketAddr,
     },
+    /// A DTLS record from the selected address did not decode and was discarded (RFC 6347
+    /// §4.1.2.7); the association continues until
+    /// [`MediaTransportBounds::max_consecutive_bad_dtls_records`] of them arrive in a row.
+    DtlsRecordDiscarded {
+        /// How many records in a row have now failed to decode.
+        consecutive: usize,
+        /// The decode failure.
+        reason: MediaError,
+    },
     /// [`MediaTransport::on_deadline`]'s underlying ICE or DTLS timer
     /// drive returned an error (audit run-09 W20). Before this event
     /// existed these were silently discarded (`let _ =`), so a failed DTLS
@@ -748,6 +762,10 @@ pub struct MediaTransport {
     timer_floor: Duration,
     /// [`MediaTransportBounds::replay_window`], applied to both SRTP and SRTCP read contexts.
     replay_window: usize,
+    /// [`MediaTransportBounds::max_consecutive_bad_dtls_records`].
+    max_consecutive_bad_dtls_records: usize,
+    /// DTLS records in a row that failed to decode; reset by one that decodes.
+    consecutive_bad_dtls_records: usize,
     /// This transport's copy of [`MediaTransportBounds::max_remote_candidates`]
     /// (RFC 8445 §6.1.2.5's configurable cap).
     max_remote_candidates: usize,
@@ -1053,6 +1071,8 @@ impl MediaTransport {
             max_remote_candidates: bounds.max_remote_candidates,
             timer_floor: bounds.timer_floor,
             replay_window: bounds.replay_window,
+            max_consecutive_bad_dtls_records: bounds.max_consecutive_bad_dtls_records,
+            consecutive_bad_dtls_records: 0,
             known_remote_addrs: HashSet::new(),
             #[cfg(feature = "test-seams")]
             pending_timer_error: None,
@@ -1592,10 +1612,24 @@ impl MediaTransport {
                 .dtls
                 .read(now, peer, None::<EcnCodepoint>, BytesMut::from(data))
             {
-                Ok(events) => events,
+                Ok(events) => {
+                    self.consecutive_bad_dtls_records = 0;
+                    events
+                }
                 Err(e) => {
-                    self.dtls.stop(now, peer);
-                    return Err(Error::Media(MediaError::Other(format!("dtls read: {e}"))));
+                    self.consecutive_bad_dtls_records += 1;
+                    let association_alive = self.dtls.get_connection_state(peer).is_some();
+                    if !association_alive
+                        || self.consecutive_bad_dtls_records > self.max_consecutive_bad_dtls_records
+                    {
+                        self.dtls.stop(now, peer);
+                        return Err(Error::Media(MediaError::Other(format!("dtls read: {e}"))));
+                    }
+                    events.push(MediaEvent::DtlsRecordDiscarded {
+                        consecutive: self.consecutive_bad_dtls_records,
+                        reason: MediaError::Other(e.to_string()),
+                    });
+                    return Ok(());
                 }
             };
         for ev in dtls_events {
@@ -2136,6 +2170,7 @@ mod tests {
             max_remote_candidates: MAX_REMOTE_CANDIDATES,
             timer_floor: core::time::Duration::from_millis(1),
             replay_window: MIN_REPLAY_WINDOW,
+            max_consecutive_bad_dtls_records: 8,
         }
     }
 
@@ -4196,6 +4231,86 @@ mod tests {
         );
     }
 
+    fn bad_dtls_records() -> Vec<Vec<u8>> {
+        let mut records = Vec::new();
+        for content_type in [20u8, 21, 22, 23, 63] {
+            records.push(vec![
+                content_type,
+                0xFE,
+                0xFD,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                9,
+                0,
+                3,
+                1,
+                2,
+                3,
+            ]);
+            records.push(vec![content_type, 0xFE, 0xFD]);
+            records.push(vec![content_type; 40]);
+        }
+        records
+    }
+
+    /// A malformed record from the selected address is discarded (RFC 6347 §4.1.2.7) and
+    /// counted; the association survives and media still flows.
+    #[test]
+    fn bad_dtls_records_are_discarded_not_a_teardown() {
+        let mut pair = loopback_pair();
+        pump_until_both_complete(&mut pair, Duration::from_secs(8));
+        for record in bad_dtls_records() {
+            let events = pair
+                .b
+                .handle_datagram(pair.a_addr, &record, test_now())
+                .unwrap_or_else(|e| panic!("record {record:02x?} ended the session: {e}"));
+            assert!(
+                events.iter().all(|e| !matches!(e, MediaEvent::DtlsClosed)),
+                "{events:?}"
+            );
+        }
+        let protected = pair.a.encrypt_rtp(&rtp_test_packet(60)).unwrap();
+        let events = pair
+            .b
+            .handle_datagram(pair.a_addr, &protected, test_now())
+            .unwrap();
+        assert!(
+            matches!(&events[..], [MediaEvent::Rtp(r)] if r.sequence_number == 60),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn bad_dtls_records_past_the_callers_bound_end_the_association() {
+        let mut pair = loopback_pair();
+        pump_until_both_complete(&mut pair, Duration::from_secs(8));
+        let record = [20u8, 0xFE, 0xFD];
+        for consecutive in 1..=pair.b.max_consecutive_bad_dtls_records {
+            let events = pair
+                .b
+                .handle_datagram(pair.a_addr, &record, test_now())
+                .expect("within the bound a bad record is discarded");
+            assert!(
+                matches!(
+                    &events[..],
+                    [MediaEvent::DtlsRecordDiscarded { consecutive: n, .. }] if *n == consecutive
+                ),
+                "{events:?}"
+            );
+        }
+        assert!(
+            pair.b
+                .handle_datagram(pair.a_addr, &record, test_now())
+                .is_err(),
+            "one past the bound gives the association up"
+        );
+    }
+
     /// Audit-22 #3004: an ICE restart with only one of the peer's new
     /// credentials supplied is refused *before* anything is installed. Bite
     /// test: weakening the guard's `||` to `&&` accepts a call with one empty
@@ -4294,7 +4409,10 @@ mod tests {
     /// association that presents the peer's genuine certificate (so the
     /// RFC 8122 §5 fingerprint check passes) but completes from a different
     /// 5-tuple must be refused, and the original SRTP keys must keep
-    /// decrypting. Bite test: flipping the guard's `!=` to `==` lets the
+    /// decrypting. The second association is driven through the endpoint
+    /// directly: [`MediaTransport::handle_datagram`] maps every datagram from
+    /// the selected pair onto the live association, so no datagram can open
+    /// another one. Bite test: flipping the guard's `!=` to `==` lets the
     /// second association install its keys, after which the real peer's
     /// media no longer unprotects.
     #[test]
@@ -4408,12 +4526,22 @@ mod tests {
                 progressed = true;
             }
             while let Some(dgram) = second.poll_transmit() {
-                match pair.a.handle_datagram(d_addr, &dgram.bytes, now) {
-                    Ok(_) => {}
-                    Err(e) => {
-                        guard_error = Some(e);
-                        break;
-                    }
+                let read = pair
+                    .a
+                    .dtls
+                    .read(
+                        pair.a.now_at(now),
+                        d_addr,
+                        None::<EcnCodepoint>,
+                        BytesMut::from(&dgram.bytes[..]),
+                    )
+                    .expect("the second association reads its peer's flight");
+                if read
+                    .iter()
+                    .any(|e| matches!(e, EndpointEvent::HandshakeComplete))
+                {
+                    guard_error = pair.a.on_dtls_handshake_complete(d_addr).err();
+                    break;
                 }
                 progressed = true;
             }

@@ -116,6 +116,10 @@ const MAX_PENDING_CANDIDATES: usize = webrtc_runtime::media::MAX_REMOTE_CANDIDAT
 /// times the RFC 3711 §3.3.2 minimum, so a bursty video sender's reordering stays inside it.
 const SRTP_REPLAY_WINDOW: usize = 1024;
 
+/// How many DTLS records in a row from a WebRTC peer may fail to decode before its association is
+/// dropped: enough for stray garbage on the 5-tuple, few enough that a broken peer is cut off.
+const MAX_CONSECUTIVE_BAD_DTLS_RECORDS: usize = 16;
+
 /// The clock origin, remote-candidate cap and replay window every multimux WebRTC transport is
 /// built with: the real clock read once, RFC 8445 §6.1.2.5's recommended 100 remote candidates.
 pub(crate) fn transport_bounds() -> webrtc_runtime::media::MediaTransportBounds {
@@ -124,6 +128,7 @@ pub(crate) fn transport_bounds() -> webrtc_runtime::media::MediaTransportBounds 
         max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
         timer_floor: core::time::Duration::from_millis(1),
         replay_window: SRTP_REPLAY_WINDOW,
+        max_consecutive_bad_dtls_records: MAX_CONSECUTIVE_BAD_DTLS_RECORDS,
     }
 }
 
