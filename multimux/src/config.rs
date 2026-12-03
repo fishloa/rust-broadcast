@@ -49,7 +49,7 @@ fn default_healthy_connection() -> Duration {
     DEFAULT_HEALTHY_CONNECTION
 }
 
-/// Default [`Config::blocking_wait`]: [`crate::defaults::BLOCKING_WAIT_TIMEOUT`].
+/// Default [`Config::blocking_wait`]: 5 s, held in `defaults`.
 fn default_blocking_wait() -> Duration {
     crate::defaults::BLOCKING_WAIT_TIMEOUT
 }
@@ -2642,7 +2642,7 @@ pub struct Config {
     /// that does not exist yet, in seconds (LL-HLS blocking reload, preload
     /// hints, in-progress LL-DASH segments, Smooth and DASH waits). Must be
     /// below [`Self::request_timeout`]. Defaults to
-    /// [`crate::defaults::BLOCKING_WAIT_TIMEOUT`] (5 s).
+    /// 5 s.
     #[serde(
         rename = "blocking_wait_timeout_secs",
         default = "default_blocking_wait",
