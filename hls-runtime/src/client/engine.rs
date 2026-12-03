@@ -66,8 +66,10 @@ pub struct ClientBounds {
     /// as [`Error::PendingDemuxOverflow`].
     pub max_pending_demux_bytes: usize,
     /// Ceiling on errors queued for [`HlsClient::next_error`]; the final slot
-    /// coalesces any further report into one counted
-    /// [`Error::UnresolvableReferences`].
+    /// coalesces any further report into one count, an
+    /// [`Error::UnresolvableReferences`] while every coalesced report was an
+    /// unresolvable reference and an [`Error::FurtherErrors`] otherwise. Zero
+    /// holds none and counts them in [`HlsClient::errors_dropped`].
     pub max_pending_errors: usize,
     /// Ceiling on held Media Initialization Section slots; the oldest slot no
     /// segment refers to is evicted past it.
@@ -288,6 +290,20 @@ fn decrypt_segment(
         id,
         key_id: crypto.key_id,
     })
+}
+
+/// Keep the first per-item failure for the caller and carry on with the rest
+/// of the playlist; only a damage report the caller's policy turned into a
+/// stop ends the pass.
+fn absorb(first_error: &mut Option<Error>, outcome: Result<()>) -> Result<()> {
+    match outcome {
+        Err(error @ Error::Damage(_)) => Err(error),
+        Err(error) => {
+            first_error.get_or_insert(error);
+            Ok(())
+        }
+        Ok(()) => Ok(()),
+    }
 }
 
 /// The Media Sequence Number a tracked resource belongs to, `None` for the
@@ -689,6 +705,7 @@ pub struct HlsClient {
     /// The segment whose bytes are being processed right now, so a drain can
     /// attribute the samples it sees to it.
     draining_msn: Option<broadcast_hls::MediaSequence>,
+    errors_dropped: usize,
 }
 
 /// What an [`HlsClient`] is configured by: the playlist it follows and how it
@@ -882,6 +899,7 @@ impl HlsClient {
             segment_durations: BTreeMap::new(),
             duration_spans: BTreeMap::new(),
             draining_msn: None,
+            errors_dropped: 0,
         }
     }
 
@@ -1376,7 +1394,10 @@ impl HlsClient {
                             what: "encrypted partial segments",
                         });
                     }
-                    None => self.process_open_segment(next_msn, open)?,
+                    None => {
+                        let outcome = self.process_open_segment(next_msn, open);
+                        absorb(&mut first_error, outcome)?;
+                    }
                 }
             }
         }
@@ -1403,20 +1424,32 @@ impl HlsClient {
                         && !self.delivered_parts.contains(&(next_msn, part_index))
                         && let Ok(url) = url_ref::resolve_http(self.base(), hint_uri)
                     {
-                        let byte_range = Self::hint_byte_range(url.as_str(), ll)?;
-                        self.request_resource(id, url, byte_range);
+                        match Self::hint_byte_range(url.as_str(), ll) {
+                            Ok(byte_range) => self.request_resource(id, url, byte_range),
+                            Err(error) => {
+                                first_error.get_or_insert(error);
+                            }
+                        }
                     }
                 }
                 PreloadHintType::Map => {
-                    let map = MapTag {
-                        uri: hint_uri.clone(),
-                        byte_range: Self::hint_byte_range(hint_uri, ll)?.map(|range| SubRange {
-                            length: range.len(),
-                            offset: Some(range.offset()),
-                        }),
-                        extra_attrs: Vec::new(),
-                    };
-                    self.ensure_init_requested(&map)?;
+                    match Self::hint_byte_range(hint_uri, ll) {
+                        Ok(range) => {
+                            let map = MapTag {
+                                uri: hint_uri.clone(),
+                                byte_range: range.map(|range| SubRange {
+                                    length: range.len(),
+                                    offset: Some(range.offset()),
+                                }),
+                                extra_attrs: Vec::new(),
+                            };
+                            let outcome = self.ensure_init_requested(&map);
+                            absorb(&mut first_error, outcome)?;
+                        }
+                        Err(error) => {
+                            first_error.get_or_insert(error);
+                        }
+                    }
                 }
                 _ => {
                     // RFC 8216bis §4.4.5.3 defines only PART/MAP today; a
@@ -1616,14 +1649,13 @@ impl HlsClient {
             .with_ordinal(msn.value());
             self.publish_damage(damage)?;
         }
-        self.forget_resource(id);
-        Ok(())
+        self.forget_resource(id)
     }
 
     /// Mark `id` delivered and restart the timeline across the gap it leaves.
-    fn forget_resource(&mut self, id: ResourceId) {
+    fn forget_resource(&mut self, id: ResourceId) -> Result<()> {
         match id {
-            ResourceId::Init => return,
+            ResourceId::Init => return Ok(()),
             ResourceId::Segment { msn } => {
                 self.delivered_segments.insert(msn);
             }
@@ -1635,10 +1667,10 @@ impl HlsClient {
         self.resource_requests.remove(&id);
         self.issued.remove(&id);
         self.pump_fetch_slots();
-        // Flushing can only fail to rebuild a track init; the gap is reported either way.
-        let _ = self.restart_ts_demux(id);
+        let restarted = self.restart_ts_demux(id);
         self.emit_discontinuity();
-        let _ = self.maybe_emit_end_of_stream();
+        restarted?;
+        self.maybe_emit_end_of_stream()
     }
 
     /// The `EXT-X-MAP`s of `playlist`, in playlist order, each with the key
@@ -2035,10 +2067,8 @@ impl HlsClient {
             && let Some(crypto) = self.segment_crypto.get(&msn).copied()
         {
             match self.key_material.get(&crypto.key_id).copied() {
-                Some(KeyBytes(key)) => {
-                    let plain = decrypt_segment(id, crypto, &key, bytes)?;
-                    self.route_media_resource(id, &plain)
-                }
+                Some(KeyBytes(key)) => decrypt_segment(id, crypto, &key, bytes)
+                    .and_then(|plain| self.route_media_resource(id, &plain)),
                 None => self.buffer_until_keyed(id, bytes),
             }
         } else {
@@ -2429,10 +2459,9 @@ impl HlsClient {
                 }
             }
         }
-        // `on_abandoned` has no way to report: a failure here can only mean the
-        // held-back final TS access units could not be flushed, and the
-        // stream still ends.
-        let _ = self.maybe_emit_end_of_stream();
+        if let Err(error) = self.maybe_emit_end_of_stream() {
+            self.push_pending_error(error);
+        }
     }
 
     // -- internals ------------------------------------------------------
@@ -2713,16 +2742,40 @@ impl HlsClient {
     /// [`Error::UnresolvableReferences`] and every further report increments
     /// it, so the queue is bounded whether or not the host drains it.
     fn push_pending_error(&mut self, error: Error) {
-        if self.pending_errors.len() < self.bounds.max_pending_errors.saturating_sub(1) {
+        let slots = self.bounds.max_pending_errors.saturating_sub(1);
+        if self.pending_errors.len() < slots {
             self.pending_errors.push_back(error);
             return;
         }
+        if self.bounds.max_pending_errors == 0 {
+            self.errors_dropped = self.errors_dropped.saturating_add(1);
+            return;
+        }
+        let unresolvable = matches!(error, Error::UnresolvableReference { .. });
         match self.pending_errors.back_mut() {
-            Some(Error::UnresolvableReferences { count }) => *count += 1,
-            _ => self
+            Some(Error::UnresolvableReferences { count }) if unresolvable => *count += 1,
+            Some(Error::FurtherErrors { count }) => *count += 1,
+            Some(Error::UnresolvableReferences { count }) => {
+                let merged = *count + 1;
+                self.pending_errors.pop_back();
+                self.pending_errors
+                    .push_back(Error::FurtherErrors { count: merged });
+            }
+            _ if unresolvable => self
                 .pending_errors
                 .push_back(Error::UnresolvableReferences { count: 1 }),
+            _ => self
+                .pending_errors
+                .push_back(Error::FurtherErrors { count: 1 }),
         }
+    }
+
+    /// How many errors were discarded because
+    /// [`ClientBounds::max_pending_errors`] is zero: the queue then holds
+    /// none, and this count is the only trace of them.
+    #[must_use]
+    pub fn errors_dropped(&self) -> usize {
+        self.errors_dropped
     }
 
     /// The errors [`Self::poll`] and [`Self::next_output`] raise on the
@@ -2747,18 +2800,18 @@ impl HlsClient {
         for (i, seg) in playlist.segments.iter().enumerate().skip(from) {
             let msn = broadcast_hls::MediaSequence::new(playlist.msn.value() + index_u64(i));
             if lag_floor.is_some_and(|floor| msn < floor) {
-                self.skip_segment(msn, seg)?;
+                self.skip_segment(msn, seg);
                 continue;
             }
             if let Some(e) = seg.map.as_ref().and_then(|m| self.unusable_map(m)) {
-                self.skip_segment(msn, seg)?;
+                self.skip_segment(msn, seg);
                 first_error.get_or_insert(e);
                 continue;
             }
             let key = match segment_keys.get(i) {
                 Some(Ok(key)) => key.as_ref(),
                 Some(Err(e)) => {
-                    self.skip_segment(msn, seg)?;
+                    self.skip_segment(msn, seg);
                     first_error.get_or_insert(Error::PlaylistParse(e.clone()));
                     continue;
                 }
@@ -2771,11 +2824,11 @@ impl HlsClient {
             self.slots_full = false;
             match self.process_closed_segment(msn, seg, key, playlist.iframes_only) {
                 Ok(()) => {}
-                Err(e @ Error::UnsupportedEncryption { .. }) => {
-                    self.skip_segment(msn, seg)?;
+                Err(e @ Error::Damage(_)) => return Err(e),
+                Err(e) => {
+                    self.skip_segment(msn, seg);
                     first_error.get_or_insert(e);
                 }
-                Err(e) => return Err(e),
             }
             if self.slots_full {
                 return Ok(Some(i));
@@ -3457,7 +3510,7 @@ impl HlsClient {
         };
         for (i, seg) in segments.iter().enumerate().take(start) {
             let msn = broadcast_hls::MediaSequence::new(playlist.msn.value() + index_u64(i));
-            self.skip_segment(msn, seg)?;
+            self.skip_segment(msn, seg);
         }
         Ok(())
     }
@@ -3465,25 +3518,36 @@ impl HlsClient {
     /// Mark a segment skipped at join time as delivered, advancing the
     /// byte-range cursor exactly as fetching it would have (a segment with
     /// parts is addressed by its parts' ranges, a plain one by its own).
-    fn skip_segment(
-        &mut self,
-        msn: broadcast_hls::MediaSequence,
-        seg: &MediaSegment,
-    ) -> Result<()> {
+    fn skip_segment(&mut self, msn: broadcast_hls::MediaSequence, seg: &MediaSegment) {
         if self.delivered_segments.contains(&msn) {
-            return Ok(());
+            return;
         }
         if seg.parts.is_empty() {
-            let url = url::resolve(self.base(), &seg.uri);
-            self.resolve_byte_range(&url, &seg.byte_range)?;
+            if !self.resource_requests.contains_key(&ResourceId::Segment { msn }) {
+                let url = url::resolve(self.base(), &seg.uri);
+                self.advance_cursor(&url, &seg.byte_range);
+            }
         } else {
-            for part in seg.parts.iter().filter(|p| !p.gap) {
-                let url = url::resolve(self.base(), &part.uri);
-                self.resolve_byte_range(&url, &part.byte_range)?;
+            for (i, part) in seg.parts.iter().enumerate().filter(|(_, p)| !p.gap) {
+                let id = ResourceId::Part {
+                    msn,
+                    part: broadcast_hls::PartIndex::new(u32::try_from(i).unwrap_or(u32::MAX)),
+                };
+                if !self.resource_requests.contains_key(&id) {
+                    let url = url::resolve(self.base(), &part.uri);
+                    self.advance_cursor(&url, &part.byte_range);
+                }
             }
         }
         self.delivered_segments.insert(msn);
-        Ok(())
+    }
+
+    /// Move the sub-range cursor of `url` past a range that is never fetched;
+    /// a range that overflows is reported and leaves the cursor alone.
+    fn advance_cursor(&mut self, url: &str, range: &Option<SubRange>) {
+        if let Err(error) = self.resolve_byte_range(url, range) {
+            self.push_pending_error(error);
+        }
     }
 
     /// Drop every MSN-keyed record below the playlist's first segment (it
@@ -4750,8 +4814,54 @@ mod tests {
         assert_eq!(client.pending_errors.len(), 3);
         assert!(matches!(
             client.pending_errors.back(),
+            Some(Error::FurtherErrors { count: 8 })
+        ));
+    }
+
+    #[test]
+    fn unresolvable_references_coalesce_under_their_own_kind() {
+        let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
+        client.bounds.max_pending_errors = 3;
+        for _ in 0..10 {
+            client.push_pending_error(Error::UnresolvableReference {
+                uri: "a b".to_string(),
+                source: broadcast_net::url_ref::Error::Parse,
+            });
+        }
+        assert!(matches!(
+            client.pending_errors.back(),
             Some(Error::UnresolvableReferences { count: 8 })
         ));
+    }
+
+    #[test]
+    fn a_zero_error_cap_holds_nothing_and_counts_what_it_dropped() {
+        let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
+        client.bounds.max_pending_errors = 0;
+        for _ in 0..4 {
+            client.push_pending_error(Error::InitUndecodable);
+        }
+        assert!(client.pending_errors.is_empty());
+        assert_eq!(client.errors_dropped(), 4);
+    }
+
+    #[test]
+    fn a_segment_that_fails_to_decrypt_leaves_no_draining_msn_behind() {
+        let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
+        let msn = broadcast_hls::MediaSequence::new(3);
+        let id = ResourceId::Segment { msn };
+        let key_id = KeyId(0);
+        client.segment_crypto.insert(
+            msn,
+            SegmentCrypto {
+                key_id,
+                iv: [0; BLOCK_LEN],
+            },
+        );
+        client.key_material.insert(key_id, KeyBytes([7; KEY_LEN]));
+        let outcome = client.accept_media_resource(id, &[1, 2, 3]);
+        assert!(matches!(outcome, Err(Error::DecryptFailed { .. })));
+        assert_eq!(client.draining_msn, None);
     }
 
     #[test]
@@ -5676,7 +5786,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        client.skip_segment(msn(0), &gap).expect("skip");
+        client.skip_segment(msn(0), &gap);
         assert!(client.delivered_segments.contains(&msn(0)));
         assert_eq!(
             client

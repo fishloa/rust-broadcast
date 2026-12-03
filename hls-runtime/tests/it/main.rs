@@ -63,6 +63,7 @@ mod resolution;
 #[cfg(feature = "server")]
 mod resource_grammar;
 mod segment_failure;
+mod segment_skips;
 #[cfg(feature = "server")]
 mod send_sync;
 mod streaming_demux;
