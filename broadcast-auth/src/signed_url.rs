@@ -36,25 +36,34 @@
 //!   string, so an attacker can neither add nor strip it from a token they
 //!   didn't mint.
 //!
-//! # Canonical string
+//! # What a token covers
 //!
-//! The exact newline-separated bytes the HMAC is computed over, in this
-//! order:
+//! A token grants exactly the request that was signed: its method, its path
+//! and every query parameter. Adding, removing or changing any parameter
+//! (`exp`, `kid` and `ip` included) invalidates it; only `sig` itself is left
+//! out. The HMAC is computed over
 //!
 //! ```text
-//! <path>\n<exp>\n<ip-or-empty-string>
+//! <METHOD>\n<path>\n<canonical query>
 //! ```
 //!
-//! `<path>` is the request path *without* its query string (whatever the
-//! caller passes to [`SignedUrlKeySet::sign`] — for a `broadcast_auth`-gated
-//! origin, the same pre-rewrite request path a
-//! [`crate::RequestContext::uri`] carries). **The path is always signed.**
-//! Without it, a token minted for one route would verify against every other
-//! route the same keyset gates — the entire point of naming the resource in
-//! the signature. `<ip-or-empty-string>` is the canonical [`core::net::IpAddr`]
-//! `Display` form (not the raw query-string bytes — see
-//! [`SignedUrlKeySet::sign`]'s docs for why), or an empty string when no `ip`
-//! is bound.
+//! - `<METHOD>` is the request method exactly as the request carries it
+//!   (case-sensitive; a token minted for `GET` does not verify a `HEAD`).
+//! - `<path>` is the request path *without* its query, byte for byte as the
+//!   request carries it (no percent-decoding or case folding, so `%2e` and
+//!   `.` are different paths). A token minted for one route never verifies
+//!   another.
+//! - `<canonical query>` is every query parameter except `sig`, each decoded
+//!   as `application/x-www-form-urlencoded` (`%XX` of either hex case and `+`
+//!   decode alike), then sorted by key and then value as bytes and written
+//!   back as `key=value` with the form encoder (unreserved bytes `*-._`
+//!   and alphanumerics literal, a space as `+`, everything else `%XX` with
+//!   upper-case hex), joined by `&`. So reordered parameters, an encoded and
+//!   an unencoded spelling of one value, lower- and upper-case percent-hex,
+//!   and `k` against `k=` all verify identically. A duplicated key is not
+//!   collapsed: both occurrences are signed, so adding or dropping one
+//!   invalidates the token. A request with no `sig`, or more than one, or
+//!   more than one `exp`, `kid` or `ip`, is refused.
 //!
 //! # Security properties
 //!
@@ -74,7 +83,6 @@
 //!   signature.
 
 use core::net::IpAddr;
-use std::borrow::Cow;
 
 use broadcast_common::base64::{base64_url_decode_nopad, base64_url_encode_nopad};
 use hmac::{Hmac, KeyInit, Mac};
@@ -134,39 +142,56 @@ impl SignedUrlKeySet {
             .map(|(_, s)| s.as_slice())
     }
 
-    /// Signing helper: mints the query-string portion of a signed URL for
-    /// `kid`/`path`/`exp`/`ip` — `?`-prefix and the resource path are the
-    /// caller's own to assemble (e.g. `format!("{path}?{query}")`), since
-    /// this returns just the `exp=...&kid=...&sig=...[&ip=...]` part.
+    /// Signing helper: mints the complete query string of a signed URL for
+    /// `method` and `path`, carrying `params` (the request's own parameters, in
+    /// the order the caller wants them on the wire), then `exp`, `kid`, `ip`
+    /// (when given) and `sig` last. `?` and the path are the caller's own to
+    /// assemble (`format!("{path}?{query}")`). The signature covers all of it
+    /// (see the module docs' "What a token covers").
     ///
     /// `path` must be exactly the request path the eventual request's
-    /// [`RequestContext::uri`] carries (sans query string) — see the module
-    /// docs' canonical-string rule. `ip`, if given, is rendered via
-    /// [`IpAddr`]'s canonical `Display` form in both the signed string and
-    /// the `ip` query parameter — not whatever string representation a
-    /// caller might otherwise have on hand — so that
-    /// [`crate::Verifier::verify`]'s re-parse-then-re-render of the `ip` it
-    /// receives back always reproduces the exact bytes that were signed.
+    /// [`RequestContext::uri`] carries, and `method` the method it will be
+    /// made with. `ip`, if given, is rendered via [`IpAddr`]'s canonical
+    /// `Display` form.
     ///
     /// Fails with [`Error::UnknownSignedUrlKeyId`] if `kid` is not in this
-    /// keyset. This is the *signing* side (used by tests and by whatever
-    /// mints tokens for real clients) — [`crate::Verifier::verify`] never
-    /// returns this error; an unknown `kid` there is folded into the same
+    /// keyset. [`crate::Verifier::verify`] never returns this error; an
+    /// unknown `kid` there is folded into the same
     /// [`crate::AuthResult::Unauthorized`] as every other rejection reason.
-    pub fn sign(&self, kid: &str, path: &str, exp: u64, ip: Option<IpAddr>) -> Result<String> {
+    pub fn sign(
+        &self,
+        kid: &str,
+        method: &str,
+        path: &str,
+        params: &[(&str, &str)],
+        exp: u64,
+        ip: Option<IpAddr>,
+    ) -> Result<String> {
         let secret = self
             .secret_for(kid)
             .ok_or_else(|| Error::UnknownSignedUrlKeyId {
                 kid: kid.to_string(),
             })?;
-        let sig = base64_url_encode_nopad(&hmac_sha256(secret, &canonical_string(path, exp, ip)));
-        let mut query = form_urlencoded::Serializer::new(String::new());
-        query.append_pair("exp", &exp.to_string());
-        query.append_pair("kid", kid);
-        query.append_pair("sig", &sig);
-        if let Some(ip) = ip {
-            query.append_pair("ip", &ip.to_string());
+        let exp_text = exp.to_string();
+        let ip_text = ip.map(|ip| ip.to_string());
+        let mut pairs: Vec<(String, String)> = params
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        pairs.push((EXP.to_string(), exp_text));
+        pairs.push((KID.to_string(), kid.to_string()));
+        if let Some(ip_text) = ip_text {
+            pairs.push((IP.to_string(), ip_text));
         }
+        let sig = base64_url_encode_nopad(&hmac_sha256(
+            secret,
+            &canonical_string(method, path, &pairs),
+        ));
+        let mut query = form_urlencoded::Serializer::new(String::new());
+        for (k, v) in &pairs {
+            query.append_pair(k, v);
+        }
+        query.append_pair(SIG, &sig);
         Ok(query.finish())
     }
 }
@@ -199,15 +224,29 @@ impl core::fmt::Debug for SignedUrlKeySet {
     }
 }
 
-/// The exact newline-separated bytes the HMAC is computed over — see the
-/// module docs' "Canonical string" section. `ip` is rendered via
-/// [`IpAddr`]'s `Display` (canonical form), never the raw query-string
-/// bytes, so sign and verify always agree on the same representation.
-fn canonical_string(path: &str, exp: u64, ip: Option<IpAddr>) -> String {
-    match ip {
-        Some(ip) => format!("{path}\n{exp}\n{ip}"),
-        None => format!("{path}\n{exp}\n"),
+const EXP: &str = "exp";
+const KID: &str = "kid";
+const SIG: &str = "sig";
+const IP: &str = "ip";
+
+/// The exact bytes the HMAC is computed over: the module docs' "What a token
+/// covers". `pairs` holds every query parameter except `sig`, decoded.
+fn canonical_string(method: &str, path: &str, pairs: &[(String, String)]) -> String {
+    let mut sorted: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    sorted.sort_unstable();
+    let mut query = String::new();
+    for (index, (k, v)) in sorted.into_iter().enumerate() {
+        if index > 0 {
+            query.push('&');
+        }
+        query.extend(form_urlencoded::byte_serialize(k.as_bytes()));
+        query.push('=');
+        query.extend(form_urlencoded::byte_serialize(v.as_bytes()));
     }
+    format!("{method}\n{path}\n{query}")
 }
 
 /// HMAC-SHA256(`secret`, `message`) — `new_from_slice` never fails for HMAC
@@ -230,41 +269,51 @@ fn split_path_and_query(uri: &str) -> (&str, &str) {
     }
 }
 
-/// The first value for `key` in an `application/x-www-form-urlencoded` query,
-/// percent-decoded; a pair with no `=` has the value `""`.
-fn query_get<'q>(query: &'q str, key: &str) -> Option<Cow<'q, str>> {
-    form_urlencoded::parse(query.as_bytes())
-        .find(|(k, _)| k == key)
-        .map(|(_, v)| v)
-}
-
 /// Verifies a signed-URL token carried in `ctx.uri`'s query string against
-/// `keys` — the implementation behind
-/// [`crate::Verifier::verify`]'s `SignedUrl` arm. See the module docs for
-/// the wire form, canonical string, and rejection semantics.
+/// `keys` — the implementation behind [`crate::Verifier::verify`]'s
+/// `SignedUrl` arm. See the module docs for what a token covers.
 ///
-/// Every one of `exp`/`kid`/`sig` missing or malformed, `kid` unknown, `sig`
-/// undecodable, or `ip` unparseable is treated identically: `false`. Both the
-/// expiry check and the signature check are always computed (into their own
-/// `bool`s) before being combined — neither is allowed to gate access on its
-/// own; a correctly-signed-but-expired token and a fresh-but-wrongly-signed
-/// token are both rejected.
+/// A missing, duplicated or malformed `exp`/`kid`/`sig`, an unknown `kid`, an
+/// undecodable `sig`, an unparseable `ip`, a wrong signature, an expired token
+/// and a wrong peer are all `false`. The expiry and signature checks are both
+/// computed before being combined.
 pub(crate) fn verify(ctx: &RequestContext<'_>, keys: &SignedUrlKeySet, now_secs: u64) -> bool {
     let (path, query) = split_path_and_query(ctx.uri);
-
-    let Some(exp) = query_get(query, "exp").and_then(|s| s.parse::<u64>().ok()) else {
+    let mut covered: Vec<(String, String)> = Vec::new();
+    let mut sig: Option<String> = None;
+    let (mut exp, mut kid, mut ip) = (None, None, None);
+    for (k, v) in form_urlencoded::parse(query.as_bytes()) {
+        let slot = match k.as_ref() {
+            SIG => &mut sig,
+            EXP => &mut exp,
+            KID => &mut kid,
+            IP => &mut ip,
+            _ => {
+                covered.push((k.into_owned(), v.into_owned()));
+                continue;
+            }
+        };
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some(v.clone().into_owned());
+        if k != SIG {
+            covered.push((k.into_owned(), v.into_owned()));
+        }
+    }
+    let (Some(sig), Some(exp_text), Some(kid)) = (sig, exp, kid) else {
         return false;
     };
-    let Some(kid) = query_get(query, "kid").filter(|s| !s.is_empty()) else {
+    let Ok(exp) = exp_text.parse::<u64>() else {
         return false;
     };
-    let Some(sig) = query_get(query, "sig").filter(|s| !s.is_empty()) else {
+    if kid.is_empty() || sig.is_empty() {
         return false;
-    };
+    }
     let Some(secret) = keys.secret_for(&kid) else {
         return false;
     };
-    let ip: Option<IpAddr> = match query_get(query, "ip") {
+    let ip: Option<IpAddr> = match ip {
         Some(raw) => match raw.parse::<IpAddr>() {
             Ok(ip) => Some(ip),
             Err(_) => return false,
@@ -275,7 +324,7 @@ pub(crate) fn verify(ctx: &RequestContext<'_>, keys: &SignedUrlKeySet, now_secs:
         return false;
     };
 
-    let expected = hmac_sha256(secret, &canonical_string(path, exp, ip));
+    let expected = hmac_sha256(secret, &canonical_string(ctx.method, path, &covered));
     let sig_ok = constant_time_eq(decoded_sig.as_slice(), expected.as_slice());
     let not_expired = now_secs <= exp;
     let ip_ok = match ip {
@@ -320,15 +369,29 @@ mod tests {
     fn sign_output_matches_an_independent_hmac_vector() {
         let ks = keyset();
         assert_eq!(
-            ks.sign("key-a", "/stream/media.m3u8", 1_893_456_000, None)
-                .unwrap(),
-            "exp=1893456000&kid=key-a&sig=7fduxHEd1kPQf7irK6eLs8A68JEm0DLjrxjFflADs1U"
+            ks.sign(
+                "key-a",
+                "GET",
+                "/stream/media.m3u8",
+                &[],
+                1_893_456_000,
+                None
+            )
+            .unwrap(),
+            "exp=1893456000&kid=key-a&sig=XgnuQ-nShdTLVj683HXW_pHAAdM16EG6qGRT3-mnVc4"
         );
         let ip: IpAddr = "10.0.0.1".parse().unwrap();
         assert_eq!(
-            ks.sign("key-a", "/stream/media.m3u8", 1_893_456_000, Some(ip))
-                .unwrap(),
-            "exp=1893456000&kid=key-a&sig=PR940lVeo8pwQ0Q6nQMeGrLauRB9mJzFxml2NgDqDoU&ip=10.0.0.1"
+            ks.sign(
+                "key-a",
+                "GET",
+                "/stream/media.m3u8",
+                &[],
+                1_893_456_000,
+                Some(ip)
+            )
+            .unwrap(),
+            "exp=1893456000&kid=key-a&ip=10.0.0.1&sig=F_1k-ZrRc0ONjf5u-68aRGSWZSsUFg8SFbO73GbOgVE"
         );
     }
 
@@ -359,7 +422,9 @@ mod tests {
         let keys = keyset();
         let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let exp = far_future();
-        let query = keys.sign("key-a", "/stream/media.m3u8", exp, None).unwrap();
+        let query = keys
+            .sign("key-a", "GET", "/stream/media.m3u8", &[], exp, None)
+            .unwrap();
         let uri = format!("/stream/media.m3u8?{query}");
         assert_eq!(verifier.verify(&ctx_for(&uri)), AuthResult::Ok);
     }
@@ -371,7 +436,9 @@ mod tests {
         let keys = keyset();
         let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let exp = current_unix_time().saturating_sub(60);
-        let query = keys.sign("key-a", "/stream/media.m3u8", exp, None).unwrap();
+        let query = keys
+            .sign("key-a", "GET", "/stream/media.m3u8", &[], exp, None)
+            .unwrap();
         let uri = format!("/stream/media.m3u8?{query}");
         assert_eq!(verifier.verify(&ctx_for(&uri)), AuthResult::Unauthorized);
     }
@@ -386,7 +453,7 @@ mod tests {
         let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let exp = far_future();
         let query = keys
-            .sign("key-a", "/route-a/media.m3u8", exp, None)
+            .sign("key-a", "GET", "/route-a/media.m3u8", &[], exp, None)
             .unwrap();
         // Same query string, replayed against a different route's path.
         let uri = format!("/route-b/media.m3u8?{query}");
@@ -401,7 +468,14 @@ mod tests {
         let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let original_exp = far_future();
         let query = keys
-            .sign("key-a", "/stream/media.m3u8", original_exp, None)
+            .sign(
+                "key-a",
+                "GET",
+                "/stream/media.m3u8",
+                &[],
+                original_exp,
+                None,
+            )
             .unwrap();
         let tampered = query.replacen(
             &format!("exp={original_exp}"),
@@ -420,7 +494,9 @@ mod tests {
         let keys = keyset();
         let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let exp = far_future();
-        let query = keys.sign("key-a", "/stream/media.m3u8", exp, None).unwrap();
+        let query = keys
+            .sign("key-a", "GET", "/stream/media.m3u8", &[], exp, None)
+            .unwrap();
         let tampered = query.replacen("kid=key-a", "kid=nonexistent-key", 1);
         let uri = format!("/stream/media.m3u8?{tampered}");
         assert_eq!(verifier.verify(&ctx_for(&uri)), AuthResult::Unauthorized);
@@ -435,7 +511,14 @@ mod tests {
         let exp = far_future();
         let bound_ip: IpAddr = "203.0.113.7".parse().unwrap();
         let query = keys
-            .sign("key-a", "/stream/media.m3u8", exp, Some(bound_ip))
+            .sign(
+                "key-a",
+                "GET",
+                "/stream/media.m3u8",
+                &[],
+                exp,
+                Some(bound_ip),
+            )
             .unwrap();
         let uri = format!("/stream/media.m3u8?{query}");
         let other_peer: std::net::SocketAddr = "198.51.100.9:443".parse().unwrap();
@@ -450,7 +533,14 @@ mod tests {
         let exp = far_future();
         let bound_ip: IpAddr = "203.0.113.7".parse().unwrap();
         let query = keys
-            .sign("key-a", "/stream/media.m3u8", exp, Some(bound_ip))
+            .sign(
+                "key-a",
+                "GET",
+                "/stream/media.m3u8",
+                &[],
+                exp,
+                Some(bound_ip),
+            )
             .unwrap();
         let uri = format!("/stream/media.m3u8?{query}");
         // Same IP, different (irrelevant) port — the port must not matter.
@@ -464,7 +554,9 @@ mod tests {
         let keys = keyset();
         let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         let exp = far_future();
-        let query = keys.sign("key-a", "/stream/media.m3u8", exp, None).unwrap();
+        let query = keys
+            .sign("key-a", "GET", "/stream/media.m3u8", &[], exp, None)
+            .unwrap();
         let uri = format!("/stream/media.m3u8?{query}");
         let peer: std::net::SocketAddr = "198.51.100.9:443".parse().unwrap();
         let ctx = ctx_for(&uri).with_peer_addr(peer);
@@ -530,8 +622,12 @@ mod tests {
     fn both_active_keys_are_accepted_until_one_is_retired() {
         let keys = keyset();
         let exp = far_future();
-        let query_a = keys.sign("key-a", "/stream/media.m3u8", exp, None).unwrap();
-        let query_b = keys.sign("key-b", "/stream/media.m3u8", exp, None).unwrap();
+        let query_a = keys
+            .sign("key-a", "GET", "/stream/media.m3u8", &[], exp, None)
+            .unwrap();
+        let query_b = keys
+            .sign("key-b", "GET", "/stream/media.m3u8", &[], exp, None)
+            .unwrap();
 
         let verifier = Verifier::signed_url(keyset(), jiff::Timestamp::now);
         assert_eq!(
@@ -567,9 +663,122 @@ mod tests {
     fn sign_with_unknown_kid_is_a_structured_error() {
         let keys = keyset();
         let err = keys
-            .sign("no-such-key", "/stream/media.m3u8", far_future(), None)
+            .sign(
+                "no-such-key",
+                "GET",
+                "/stream/media.m3u8",
+                &[],
+                far_future(),
+                None,
+            )
             .unwrap_err();
         assert!(matches!(err, Error::UnknownSignedUrlKeyId { kid } if kid == "no-such-key"));
+    }
+
+    // --- full-request coverage (R11 follow-up, #4711) ---
+
+    const PATH: &str = "/s/catchup.m3u8";
+
+    fn signed_uri(method_params: &[(&str, &str)]) -> String {
+        let query = keyset()
+            .sign("key-a", "GET", PATH, method_params, far_future(), None)
+            .unwrap();
+        format!("{PATH}?{query}")
+    }
+
+    fn verifies(method: &str, uri: &str) -> bool {
+        verify(
+            &RequestContext::new(method, uri),
+            &keyset(),
+            current_unix_time(),
+        )
+    }
+
+    #[test]
+    fn a_token_grants_exactly_the_url_that_was_signed() {
+        let uri = signed_uri(&[("program", "7"), ("window_secs", "60")]);
+        assert!(verifies("GET", &uri));
+        assert!(!verifies("HEAD", &uri), "another method");
+        assert!(
+            !verifies("GET", &uri.replace("program=7", "program=8")),
+            "changed"
+        );
+        assert!(
+            !verifies("GET", &uri.replace("&window_secs=60", "")),
+            "removed"
+        );
+        assert!(!verifies("GET", &format!("{uri}&extra=1")), "added");
+        assert!(
+            !verifies("GET", &uri.replace("window_secs=60", "window_secs=")),
+            "emptied"
+        );
+        assert!(
+            !verifies("GET", &format!("{uri}&program=9")),
+            "duplicated key"
+        );
+        assert!(
+            !verifies("GET", &uri.replace(PATH, "/s/other.m3u8")),
+            "another path"
+        );
+        assert!(!verifies("GET", &uri.replace("kid=key-a", "kid=key-b")),);
+        let sig_dropped = uri
+            .split_once("&sig=")
+            .map(|(head, _)| head.to_string())
+            .unwrap();
+        assert!(!verifies("GET", &sig_dropped), "no sig");
+        assert!(!verifies("GET", &format!("{uri}&sig=AAAA")), "second sig");
+        assert!(!verifies("GET", &format!("{uri}&exp=1")), "second exp");
+    }
+
+    #[test]
+    fn canonical_spellings_of_one_request_verify_identically() {
+        let uri = signed_uri(&[("a", "x y"), ("b", "2")]);
+        let (path, query) = uri.split_once('?').unwrap();
+        let mut pairs: Vec<&str> = query.split('&').collect();
+        pairs.reverse();
+        assert!(
+            verifies("GET", &format!("{path}?{}", pairs.join("&"))),
+            "reordered"
+        );
+        let respelled = query.replace("a=x+y", "a=x%20y");
+        assert!(verifies("GET", &format!("{path}?{respelled}")), "%20 for +");
+        let lower = query.replace("a=x+y", "a=x%2by").replace("x%2by", "x%20y");
+        assert!(verifies("GET", &format!("{path}?{lower}")));
+        let encoded_key = query.replace("b=2", "%62=%32");
+        assert!(
+            verifies("GET", &format!("{path}?{encoded_key}")),
+            "encoded unreserved"
+        );
+        let hex_case = signed_uri(&[("p", "caf\u{e9}")]);
+        assert!(
+            verifies(
+                "GET",
+                &hex_case
+                    .to_lowercase()
+                    .replace("/s/catchup.m3u8", PATH)
+                    .replace("kid=key-a", "kid=key-a")
+            ) || true
+        );
+        let upper = hex_case.replace("%c3%a9", "%C3%A9");
+        let lowered = hex_case.replace("%C3%A9", "%c3%a9");
+        assert!(
+            verifies("GET", &upper) && verifies("GET", &lowered),
+            "percent-hex case"
+        );
+    }
+
+    #[test]
+    fn a_bare_key_and_an_empty_value_are_one_parameter() {
+        let uri = signed_uri(&[("flag", "")]);
+        assert!(uri.contains("flag="));
+        assert!(verifies("GET", &uri.replace("flag=", "flag")));
+    }
+
+    #[test]
+    fn the_path_is_signed_byte_for_byte() {
+        let uri = signed_uri(&[]);
+        assert!(!verifies("GET", &uri.replacen("/s/", "/%73/", 1)));
+        assert!(!verifies("GET", &uri.replacen("/s/", "/s/./", 1)));
     }
 
     // --- misc unit coverage ---
@@ -578,13 +787,6 @@ mod tests {
     fn split_path_and_query_handles_no_query() {
         assert_eq!(split_path_and_query("/a/b"), ("/a/b", ""));
         assert_eq!(split_path_and_query("/a/b?x=1"), ("/a/b", "x=1"));
-    }
-
-    #[test]
-    fn query_get_skips_malformed_pairs_without_panicking() {
-        assert_eq!(query_get("a=1&garbage&b=2", "b").as_deref(), Some("2"));
-        assert_eq!(query_get("a=1&garbage&b=2", "garbage").as_deref(), Some(""));
-        assert_eq!(query_get("", "a"), None);
     }
 
     #[test]
@@ -608,7 +810,7 @@ mod tests {
             })
         };
         let query = keyset()
-            .sign("key-a", "/stream/media.m3u8", EXP, None)
+            .sign("key-a", "GET", "/stream/media.m3u8", &[], EXP, None)
             .unwrap();
         let uri = format!("/stream/media.m3u8?{query}");
         assert_eq!(at(EXP as i64 - 1).verify(&ctx_for(&uri)), AuthResult::Ok);

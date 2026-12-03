@@ -97,6 +97,19 @@ pub struct PeriodPlaylist {
     /// Segments the playlist carries no timing tag for, read as untimed (see
     /// [`ArchivedSegment::timed`]).
     pub untimed_segments: usize,
+    /// How many segments flagged discontinuous every older period of the
+    /// archive carried (the marker's `DISCONTINUITIES`), including those of
+    /// periods since evicted. `None` for a version 1 archive, which wrote no
+    /// count: the reader rebuilds it from the older periods.
+    pub discontinuities_before: Option<u64>,
+}
+
+impl PeriodPlaylist {
+    /// How many of this period's own segments are flagged discontinuous.
+    #[must_use]
+    pub fn discontinuities(&self) -> u64 {
+        u64::try_from(self.segments.iter().filter(|s| s.discontinuous).count()).unwrap_or(u64::MAX)
+    }
 }
 
 /// A tag an archive period never carries.
@@ -445,8 +458,8 @@ pub enum CatchupKind {
         removes_leading: bool,
         /// The Discontinuity Sequence Number of the playlist's first segment
         /// (RFC 8216bis §6.2.2): how many discontinuities the segments removed
-        /// ahead of it carried (see [`Windowed::dropped_discontinuities`]; exact
-        /// only when [`ArchiveScan::older_periods_unread`] is zero). Written as
+        /// ahead of it carried: [`ArchiveScan::leading_discontinuities`] plus
+        /// [`Windowed::dropped_discontinuities`]. Written as
         /// `#EXT-X-DISCONTINUITY-SEQUENCE` whenever leading segments can be
         /// removed, even at zero (Apple authoring 8.17).
         discontinuity_sequence: u64,
@@ -880,11 +893,14 @@ pub struct ArchiveScan {
     /// Sequence numbers more than one period claimed. Only the earliest
     /// period's record is in `segments`; each later claim is reported here.
     pub conflicts: Vec<SeqConflict>,
-    /// How many older periods a tail scan left unread. Their discontinuities
-    /// are not in `segments`, so a Discontinuity Sequence Number counted from
-    /// this scan alone is exact only when this is zero (a whole-archive scan
-    /// always reads every period).
-    pub older_periods_unread: usize,
+    /// How many segments flagged discontinuous came before the first read
+    /// period's own, in periods this scan did not read or that were evicted
+    /// (the first read period's marker count): the base of the Discontinuity
+    /// Sequence Number of a playlist built from `segments`.
+    pub leading_discontinuities: u64,
+    /// Periods whose marker carries no count (a version 1 archive) and whose
+    /// base was rebuilt from the older periods instead.
+    pub rebuilt_bases: Vec<PeriodNum>,
 }
 
 /// One sequence number claimed by two periods (a store that reported a
@@ -1002,7 +1018,9 @@ pub fn parse_period_playlist(
         .iter()
         .find_map(|line| format::parse_marker(line))
         .ok_or(PlaylistError::NotAnArchive)?;
-    if marker.version != format::ARCHIVE_FORMAT_VERSION {
+    if !(format::OLDEST_READABLE_FORMAT_VERSION..=format::ARCHIVE_FORMAT_VERSION)
+        .contains(&marker.version)
+    {
         return Err(PlaylistError::UnsupportedVersion {
             found: marker.version,
         });
@@ -1152,6 +1170,7 @@ pub fn parse_period_playlist(
         torn_bytes,
         torn_records,
         untimed_segments,
+        discontinuities_before: marker.discontinuities_before,
     })
 }
 

@@ -190,7 +190,7 @@ fn a_marker_for_another_period_or_container_is_rejected() {
         ),
         Err(PlaylistError::ContainerMismatch)
     ));
-    let other_version = golden.replace("VERSION=1", "VERSION=2");
+    let other_version = golden.replace("VERSION=2", "VERSION=3");
     assert!(matches!(
         parse_period_playlist(
             PeriodNum::new(4),
@@ -198,7 +198,7 @@ fn a_marker_for_another_period_or_container_is_rejected() {
             other_version.as_bytes(),
             &test_harness::limits::hls(),
         ),
-        Err(PlaylistError::UnsupportedVersion { found: 2, .. })
+        Err(PlaylistError::UnsupportedVersion { found: 3, .. })
     ));
 }
 

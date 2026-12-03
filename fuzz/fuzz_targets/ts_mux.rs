@@ -38,7 +38,11 @@ fuzz_target!(|data: &[u8]| {
             max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
         },
     ));
-    let mut mux = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX, test_harness::limits::ts_max_pcr_fill());
+    let mut mux = TsMuxStage::new(
+        Some(DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     let shifts = [
         0_i64,
         i64::from(data.get(0).copied().unwrap_or_default()),

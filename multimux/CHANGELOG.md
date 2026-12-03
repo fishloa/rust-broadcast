@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `output_auth` signed URLs cover the method, path and whole query (broadcast-auth, #4711): tokens minted before this release stop verifying and must be re-minted with every parameter the client sends (see `broadcast_auth::SignedUrlKeySet::sign`).
+
 ### Fixed
 
 - An in-progress LL-DASH segment and a segment's SCTE-35 events are looked up by the Trunk sequence, not the public number, so they work after a reconnect or a DVR restart (R11-h); waits for a not-yet-produced part or segment run in the route's blocking pool and are shed with `503` past it (R11-b); WHEP output auth sees the real peer or none (R11-n); the `output_auth` doc says `/metrics` is gated (R11-j) (#4711).

@@ -760,7 +760,10 @@ pub enum OutputAuthSpec {
     /// without carrying a credential. `keys` is the full set of currently
     /// valid `(kid, secret)` pairs; listing more than one lets keys rotate
     /// without invalidating URLs already handed out under an older
-    /// (still-listed) key. See `broadcast_auth::signed_url` for the wire
+    /// (still-listed) key. A token covers the method, the path and every query
+    /// parameter, so a catch-up URL is signed with its own parameters, e.g.
+    /// `keys.sign("k", "GET", "/cam1/catchup.m3u8", &[("program", "7"), ("window_secs", "60")], exp, None)`.
+    /// See `broadcast_auth::signed_url` for the wire
     /// form and canonical string a token is minted against.
     ///
     /// JSON: `{ "scheme": "signed_url", "keys": [{ "kid": "...", "secret":
