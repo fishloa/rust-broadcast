@@ -1031,9 +1031,9 @@ fn clears_non_vcl(codec: NalCodec, scheme: CencScheme) -> bool {
 }
 
 /// Whether the clear run of a VCL NAL unit covers its slice header: `cenc`,
-/// `cens` and `cbcs` on the codecs whose slice header a reader here locates,
-/// where Bento4 and GPAC both leave it clear. `cbc1` (the tools differ), HEVC
-/// (no reader yet) and VVC (no evidence) keep the NAL header only.
+/// `cens` and `cbcs` on AVC and HEVC, whose slice headers a reader here
+/// locates, where Bento4 and GPAC both leave it clear. `cbc1` (the tools
+/// differ) and VVC (no evidence) keep the NAL header only.
 fn clears_slice_header(codec: NalCodec, scheme: CencScheme) -> bool {
     matches!(codec, NalCodec::Avc | NalCodec::Hevc)
         && matches!(
