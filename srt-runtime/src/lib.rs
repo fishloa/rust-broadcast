@@ -11,6 +11,9 @@ pub(crate) const AES_KEY_LENS: [usize; 3] = [16, 24, 32];
 
 pub mod arq;
 pub mod caller;
+#[cfg(feature = "link")]
+#[cfg_attr(docsrs, doc(cfg(feature = "link")))]
+pub mod cookie;
 #[cfg(feature = "crypto")]
 #[cfg_attr(docsrs, doc(cfg(feature = "crypto")))]
 pub mod crypto;

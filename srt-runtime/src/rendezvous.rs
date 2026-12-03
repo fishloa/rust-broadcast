@@ -10,7 +10,7 @@
 //! is decided at runtime by the **cookie contest** (§4.3.2, L2107-2135):
 //! each side supplies its own 32-bit cookie to [`RendezvousHandshake::new`]
 //! (this crate never reads a clock or a socket address — see
-//! [`crate::handshake_sm::derive_cookie`] for a ready-made, non-standardized
+//! [`crate::cookie::derive_cookie`] for a ready-made, non-standardized
 //! derivation helper, exactly as for [`crate::listener::ListenerHandshake`]),
 //! and the greater cookie value wins ("becomes Initiator", L2133-2135).
 //!
@@ -331,7 +331,7 @@ impl RendezvousHandshake {
     /// [`RendezvousHandshakeState::Idle`], with the 32-bit cookie this side
     /// will offer in the cookie contest (§4.3.2, L2107-2135). This crate never
     /// reads a clock or a socket address — see
-    /// [`crate::handshake_sm::derive_cookie`] for a ready-made,
+    /// [`crate::cookie::derive_cookie`] for a ready-made,
     /// non-standardized derivation helper.
     pub fn new(own_socket_id: u32, own_cookie: u32, config: HandshakeConfig) -> Self {
         RendezvousHandshake {
