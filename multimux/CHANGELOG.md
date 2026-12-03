@@ -62,6 +62,7 @@
   transport's own muxer must frame (a TS `discontinuity_indicator`, an RTMP
   timestamp rebase). A third-party transport now states what it does with a
   break instead of dropping it.
+- `source::file_reader::FileSourceError` is the file route's error: `Read`, `WriterUnavailable`, `NotARegularFile` (built directly, no constructor), `FileChangedContainer`, `Cancelled`, and `Playout(media_plane::file_source::FileReaderError)` for probe, demux and playout failures. `FileReader::run`, `SpawnedReader::handle` and `MultimuxError::FileRoute` carry it instead of `FileReaderError`.
 
 ### Added
 

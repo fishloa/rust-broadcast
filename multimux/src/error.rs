@@ -154,7 +154,7 @@ pub enum MultimuxError {
     FileRoute(
         /// The underlying file-reader error (read / probe / demux).
         #[from]
-        media_plane::file_source::FileReaderError,
+        crate::source::file_reader::FileSourceError,
     ),
 
     /// An output cannot carry a codec the ingested program delivered, so the
