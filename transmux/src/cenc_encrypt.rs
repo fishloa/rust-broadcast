@@ -83,6 +83,7 @@ use crate::ir::{SampleProtection, TrackProtection};
 use crate::mux_stage::MuxInput;
 use crate::pipeline::CodecConfig;
 use broadcast_bitstream::annexb::{NAL_LENGTH_SIZE, iter_length_prefixed_nals};
+use broadcast_bitstream::hevc_slice_header::HevcParamSets;
 use broadcast_bitstream::nal::{NalCodec, is_vcl_nal};
 use broadcast_bitstream::slice_header::AvcParamSets;
 use broadcast_core::cenc::CencScheme;
@@ -333,6 +334,7 @@ pub struct CencEncryptStage {
 struct TrackNal {
     codec: NalCodec,
     avc: Option<AvcParamSets>,
+    hevc: Option<HevcParamSets>,
 }
 
 impl TrackNal {
@@ -354,19 +356,43 @@ impl TrackNal {
             }
             _ => None,
         };
-        Some(Self { codec, avc })
+        let hevc = match config {
+            CodecConfig::Hevc { config, .. } => {
+                let mut sets = HevcParamSets::new();
+                for nal in config
+                    .config
+                    .arrays
+                    .iter()
+                    .flat_map(|array| array.nalus.iter())
+                {
+                    sets.observe_nal(nal.get());
+                }
+                Some(sets)
+            }
+            _ => None,
+        };
+        Some(Self { codec, avc, hevc })
     }
 
     fn observe(&mut self, nals: &[&[u8]]) {
-        if let Some(sets) = &mut self.avc {
-            for nal in nals {
+        for nal in nals {
+            if let Some(sets) = &mut self.avc {
+                sets.observe_nal(nal);
+            }
+            if let Some(sets) = &mut self.hevc {
                 sets.observe_nal(nal);
             }
         }
     }
 
     fn slice_header_len(&self, nal: &[u8]) -> Option<usize> {
-        let sets = self.avc.as_ref()?;
+        if let Some(sets) = &self.avc {
+            return sets
+                .slice_header_len(nal, nal.len())
+                .ok()
+                .map(|len| len.nal_bytes());
+        }
+        let sets = self.hevc.as_ref()?;
         sets.slice_header_len(nal, nal.len())
             .ok()
             .map(|len| len.nal_bytes())
@@ -979,7 +1005,7 @@ fn clears_non_vcl(codec: NalCodec, scheme: CencScheme) -> bool {
 /// where Bento4 and GPAC both leave it clear. `cbc1` (the tools differ), HEVC
 /// (no reader yet) and VVC (no evidence) keep the NAL header only.
 fn clears_slice_header(codec: NalCodec, scheme: CencScheme) -> bool {
-    matches!(codec, NalCodec::Avc)
+    matches!(codec, NalCodec::Avc | NalCodec::Hevc)
         && matches!(
             scheme,
             CencScheme::Cenc | CencScheme::Cens | CencScheme::Cbcs

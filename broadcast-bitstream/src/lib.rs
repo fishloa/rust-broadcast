@@ -51,6 +51,8 @@ pub mod h262;
 pub mod hdr;
 #[cfg(feature = "hevc")]
 pub mod hdr10plus;
+#[cfg(feature = "hevc")]
+pub mod hevc_slice_header;
 #[cfg(any(feature = "h264", feature = "hevc"))]
 pub mod interlace;
 #[cfg(feature = "mpegh")]
@@ -118,6 +120,10 @@ pub use hdr10plus::{
     AdditionalWindow, BezierToneMapping, ColorVolumeTransform, DistributionPoint,
     Hdr10PlusMetadata, OverlapProcessOption, PeakLuminanceTable, WindowRegion, WindowRegionBuilder,
 };
+#[cfg(feature = "hevc")]
+pub use hevc_slice_header::{
+    HevcParamSets, HevcSliceHeaderLen, HevcSlicePps, decode_hevc_slice_pps, hevc_slice_header_len,
+};
 #[cfg(feature = "h264")]
 pub use interlace::avc_facts;
 #[cfg(feature = "hevc")]
@@ -162,9 +168,9 @@ pub use sps::{
 };
 #[cfg(feature = "hevc")]
 pub use sps::{
-    HevcInterlaceSps, HevcReorderDepth, HevcSpsInfo, HevcVpsTiming, HevcVuiTiming,
-    decode_hevc_display_facts, decode_hevc_reorder_depth, decode_hevc_sps, decode_hevc_vps_timing,
-    decode_hevc_vui_timing, decode_ptl,
+    HevcInterlaceSps, HevcReorderDepth, HevcSliceSps, HevcSpsInfo, HevcVpsTiming, HevcVuiTiming,
+    decode_hevc_display_facts, decode_hevc_reorder_depth, decode_hevc_slice_sps, decode_hevc_sps,
+    decode_hevc_vps_timing, decode_hevc_vui_timing, decode_ptl,
 };
 #[cfg(feature = "vvc")]
 pub use sps::{VvcSpsInfo, decode_vvc_sps};

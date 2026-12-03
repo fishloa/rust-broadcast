@@ -1255,3 +1255,178 @@ fn avc_slice_header_length_is_the_clear_run_of_the_tools_run_now() {
     }
     assert!(compared > 0);
 }
+
+const HEVC_VCL_LIMIT: u8 = 32;
+
+fn hevc_slice_header_lengths(media: &Collected) -> Vec<Vec<Option<usize>>> {
+    let mut sets = broadcast_bitstream::hevc_slice_header::HevcParamSets::new();
+    let transmux::CodecConfig::Hevc { config, .. } = &media.tracks[0].spec.config else {
+        panic!("not an HEVC track");
+    };
+    for nal in config.config.arrays.iter().flat_map(|a| a.nalus.iter()) {
+        sets.observe_nal(nal.get());
+    }
+    media.tracks[0]
+        .samples
+        .iter()
+        .map(|sample| {
+            broadcast_bitstream::annexb::iter_length_prefixed_nals(&sample.data)
+                .expect("length-prefixed")
+                .into_iter()
+                .map(|nal| {
+                    let ty = (nal[0] >> 1) & 0x3f;
+                    (ty < HEVC_VCL_LIMIT).then(|| {
+                        sets.slice_header_len(nal, SLICE_HEADER_WINDOW)
+                            .expect("slice header")
+                            .nal_bytes()
+                    })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+const HEVC_SLICE_HEADER_DIR: &str = "mp4/hevc-slice-headers";
+const HEVC_SLICE_HEADER_CLIPS: [&str; 6] = [
+    "bframes-weighted",
+    "slices",
+    "no-wpp",
+    "gray",
+    "yuv444",
+    "main10-scaling",
+];
+
+fn demux_hevc_slice_clip(name: &str) -> Collected {
+    let bytes = test_fixtures::read(&format!("{HEVC_SLICE_HEADER_DIR}/{name}.mp4"));
+    media_from_mp4(bytes.as_slice(), CollectMode::Seekable)
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn assert_hevc_header_lengths_are_the_clear_runs(
+    label: &str,
+    clear: &Collected,
+    theirs: &[Vec<NalShape>],
+) -> usize {
+    let lengths = hevc_slice_header_lengths(clear);
+    assert_eq!(lengths.len(), theirs.len(), "{label}: sample count");
+    let mut compared = 0usize;
+    for (s, (mine, tool)) in lengths.iter().zip(theirs).enumerate() {
+        for (n, (len, shape)) in mine.iter().zip(tool).enumerate() {
+            if let Some(len) = len {
+                assert_eq!(*len, shape.clear_prefix, "{label}: sample {s} NAL {n}");
+                compared += 1;
+            }
+        }
+    }
+    compared
+}
+
+/// The slice-segment-header length of every VCL NAL unit of the HEVC clips
+/// (I, P and B slices; weighted prediction; wavefront entry points; three
+/// slices per picture; monochrome, 4:4:4 and 10-bit) is the clear run Bento4
+/// and GPAC both write under `cbcs`.
+#[test]
+fn hevc_slice_header_length_is_the_clear_run_both_tools_write_under_cbcs() {
+    let mut compared = 0usize;
+    let mut clips = vec![(
+        "cenc-interop".to_owned(),
+        demux("src-hevc.mp4"),
+        None::<&str>,
+    )];
+    for clip in HEVC_SLICE_HEADER_CLIPS {
+        clips.push((clip.to_owned(), demux_hevc_slice_clip(clip), Some(clip)));
+    }
+    for (name, clear, clip) in &clips {
+        for prefix in ["b4", "gp"] {
+            let theirs = match clip {
+                None => demux(&format!("{prefix}-cbcs-hevc.mp4")),
+                Some(clip) => demux_hevc_slice_clip(&format!("{prefix}-cbcs-{clip}")),
+            };
+            compared += assert_hevc_header_lengths_are_the_clear_runs(
+                &format!("{prefix} {name}"),
+                clear,
+                &nal_shapes(&theirs, true),
+            );
+        }
+    }
+    assert!(compared > 300, "{compared} slice headers compared");
+}
+
+/// The HEVC map this encryptor writes is the tools' map entry for entry under
+/// `cbcs` (Bento4 and GPAC) and under `cenc` and `cens` (GPAC).
+#[test]
+fn our_hevc_subsample_map_is_the_tools_map_byte_for_byte() {
+    let mut compared = 0usize;
+    let mut clips = vec![("cenc-interop".to_owned(), demux("src-hevc.mp4"))];
+    for clip in HEVC_SLICE_HEADER_CLIPS {
+        clips.push((clip.to_owned(), demux_hevc_slice_clip(clip)));
+    }
+    for (name, clear) in &clips {
+        let load = |tool: &str, scheme: &str| {
+            if name == "cenc-interop" {
+                demux(&format!("{tool}-{scheme}-hevc.mp4"))
+            } else {
+                demux_hevc_slice_clip(&format!("{tool}-{scheme}-{name}"))
+            }
+        };
+        for (scheme, tools) in [
+            (CencScheme::Cbcs, &["b4", "gp"][..]),
+            (CencScheme::Cenc, &["gp"][..]),
+            (CencScheme::Cens, &["gp"][..]),
+        ] {
+            if name != "cenc-interop" && scheme != CencScheme::Cbcs {
+                continue;
+            }
+            let ours = subsample_lists(&encrypted_with_ours(clear, scheme));
+            for tool in tools {
+                let theirs = subsample_lists(&load(tool, scheme.name()));
+                assert_eq!(ours.len(), theirs.len(), "{tool} {scheme} {name}: samples");
+                for (index, (mine, tool_map)) in ours.iter().zip(&theirs).enumerate() {
+                    assert_eq!(mine, tool_map, "{tool} {scheme} {name}: sample {index}");
+                    compared += 1;
+                }
+            }
+        }
+    }
+    assert!(compared > 100, "{compared} sample maps compared");
+}
+
+const HEVC_NOTE_TAG: &str = "HEVC slice header lengths";
+
+fn hevc_histogram(media: &Collected) -> String {
+    let mut counts = std::collections::BTreeMap::new();
+    for len in hevc_slice_header_lengths(media)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        *counts.entry(len).or_insert(0usize) += 1;
+    }
+    counts
+        .iter()
+        .map(|(len, count)| format!("{len}x{count}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn hevc_slice_header_lengths_equal_the_values_recorded_in_the_evidence_note() {
+    let Some(note) = test_fixtures::spec_string(SLICE_HEADER_NOTE, WHO) else {
+        return;
+    };
+    let mut clips = vec![("cenc-interop-src".to_owned(), demux("src-hevc.mp4"))];
+    for clip in HEVC_SLICE_HEADER_CLIPS {
+        clips.push((clip.to_owned(), demux_hevc_slice_clip(clip)));
+    }
+    for (name, media) in clips {
+        let want = note
+            .lines()
+            .find_map(|l| {
+                l.strip_prefix(HEVC_NOTE_TAG)
+                    .and_then(|rest| rest.trim_start().strip_prefix(name.as_str()))
+                    .and_then(|rest| rest.strip_prefix(':'))
+            })
+            .unwrap_or_else(|| panic!("{name}: no `{HEVC_NOTE_TAG}` line in the note"));
+        assert_eq!(hevc_histogram(&media), want.trim(), "{name}");
+    }
+}
