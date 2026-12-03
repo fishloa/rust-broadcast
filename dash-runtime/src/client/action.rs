@@ -2,7 +2,7 @@
 //! ([`ResourceId`]).
 
 use broadcast_core::impl_spec_display;
-use broadcast_net::range::ByteSpan;
+use broadcast_core::range::ByteRange;
 use url::Url;
 
 use broadcast_dash::utc_timing::UtcScheme;
@@ -137,7 +137,7 @@ pub enum Action {
         /// Absolute URL.
         url: Url,
         /// Byte-range request, if any.
-        byte_range: Option<ByteSpan>,
+        byte_range: Option<ByteRange>,
     },
     /// GET a `sidx` (SegmentBase index).
     FetchIndex {
@@ -146,7 +146,7 @@ pub enum Action {
         /// Absolute URL.
         url: Url,
         /// Byte-range request, if any.
-        byte_range: Option<ByteSpan>,
+        byte_range: Option<ByteRange>,
     },
     /// GET a Media Segment.
     FetchSegment {
@@ -155,7 +155,7 @@ pub enum Action {
         /// Absolute URL.
         url: Url,
         /// Byte-range request, if any.
-        byte_range: Option<ByteSpan>,
+        byte_range: Option<ByteRange>,
     },
 }
 
@@ -185,7 +185,7 @@ impl Action {
 
     /// The byte range, if the request is ranged.
     #[must_use]
-    pub fn byte_range(&self) -> Option<ByteSpan> {
+    pub fn byte_range(&self) -> Option<ByteRange> {
         match self {
             Self::FetchMpd { .. } | Self::FetchUtcTiming { .. } => None,
             Self::FetchInit { byte_range, .. }

@@ -843,7 +843,7 @@ fn origin_iframe_variant_shape_validates_clean() {
         segments: vec![MediaSegment {
             uri: "iframe0.ts".into(),
             duration: DecimalSeconds::new(6.0).unwrap(),
-            byte_range: Some(broadcast_hls::ByteRange {
+            byte_range: Some(broadcast_hls::SubRange {
                 length: 4096,
                 offset: Some(0),
             }),

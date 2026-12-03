@@ -1,69 +1,57 @@
-//! One byte range the workspace's pull clients carry on their request
-//! actions, so HLS, DASH and Smooth describe the same thing in the same shape
-//! (`docs/API-CONVENTIONS.md`, "Byte ranges: one `ByteSpan`, never `(u64, u64)`").
+//! The `Range: bytes=<first>-<last>` request header a pull client sends for
+//! one resolved byte range (RFC 9110 §14.2).
 //!
-//! A [`ByteSpan`] is the inclusive-exclusive half-open range
-//! `[offset, offset + len)`, rendered as the `Range: bytes=<first>-<last>`
-//! header by [`ByteSpan::range_header`]. The format-specific HLS and DASH
-//! `ByteRange` model types convert to and from it at the parser edge only
-//! (their `From` impls live in `broadcast-hls` and `broadcast-dash`); the
-//! engines themselves never carry a raw `(u64, u64)` tuple with an
-//! undocumented convention.
-
-use core::fmt;
-use core::num::NonZeroU64;
+//! The range itself is [`broadcast_core::range::ByteRange`]: HLS, DASH and
+//! Smooth describe the same thing in the same shape
+//! (`docs/API-CONVENTIONS.md`, "Byte ranges"). An HTTP request cannot name an
+//! empty range, so rendering one is a typed [`InclusiveRangeError`], never a
+//! zero-length request and never a silent widening to the whole resource.
 
 use alloc::string::String;
 
-/// A byte sub-range of a resource: `offset` for `len` bytes
-/// (`[offset, offset + len)`), what a `Range: bytes=first-last` request names.
+use broadcast_core::range::ByteRange;
+
+/// A [`ByteRange`] with no inclusive `first-last` form (the `Range` header, a
+/// DASH range): it covers no bytes (`len` is 0), or its last position does not
+/// fit a `u64`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ByteSpan {
-    /// First byte of the range, from the start of the resource (inclusive).
+#[error("byte range at offset {offset} for {len} bytes has no last byte")]
+pub struct InclusiveRangeError {
+    /// Offset of the first byte.
     pub offset: u64,
-    /// Number of bytes in the range; always at least one, so the range is
-    /// never empty.
-    pub len: NonZeroU64,
+    /// Number of bytes.
+    pub len: u64,
 }
 
-impl ByteSpan {
-    /// A range of `len` bytes starting at `offset`. `len` must be at least
-    /// one.
+impl InclusiveRangeError {
+    /// The error for the range of `len` bytes at `offset`.
     #[must_use]
-    pub fn new(offset: u64, len: NonZeroU64) -> Self {
-        ByteSpan { offset, len }
-    }
-
-    /// The span of the inclusive byte positions `first..=last`. `None` when
-    /// `first > last` (an empty span, which a byte range cannot be).
-    #[must_use]
-    pub fn from_inclusive(first: u64, last: u64) -> Option<Self> {
-        last.checked_sub(first)
-            .and_then(|span| span.checked_add(1))
-            .and_then(NonZeroU64::new)
-            .map(|len| Self::new(first, len))
-    }
-
-    /// The inclusive last byte position: `offset + len - 1`.
-    #[must_use]
-    pub fn last(&self) -> u64 {
-        self.offset + self.len.get() - 1
-    }
-
-    /// The `Range: bytes=<first>-<last>` field value for an HTTP range
-    /// request (RFC 9110 §14.2), first and last inclusive.
-    #[must_use]
-    pub fn range_header(&self) -> String {
-        alloc::format!("bytes={}-{}", self.offset, self.last())
+    pub const fn new(offset: u64, len: u64) -> Self {
+        Self { offset, len }
     }
 }
 
-impl fmt::Display for ByteSpan {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}-{}", self.offset, self.last())
-    }
+/// The `Range: bytes=<first>-<last>` field value for `range`, first and last
+/// inclusive.
+///
+/// # Errors
+/// [`InclusiveRangeError`] for a range covering no bytes or one whose last
+/// position does not fit a `u64`.
+pub fn range_header(range: ByteRange) -> Result<String, InclusiveRangeError> {
+    let last = last_position(range)?;
+    Ok(alloc::format!("bytes={}-{last}", range.offset()))
+}
+
+/// The inclusive last byte position of `range`.
+///
+/// # Errors
+/// [`InclusiveRangeError`] for an empty range or one whose last position does
+/// not fit a `u64`.
+pub(crate) fn last_position(range: ByteRange) -> Result<u64, InclusiveRangeError> {
+    range
+        .last()
+        .ok_or(InclusiveRangeError::new(range.offset(), range.len()))
 }
 
 #[cfg(test)]
@@ -72,33 +60,37 @@ mod tests {
 
     #[test]
     fn the_range_header_is_first_last_inclusive() {
-        let span = ByteSpan::new(0, NonZeroU64::new(10).expect("nonzero"));
-        assert_eq!(span.range_header(), "bytes=0-9");
-        assert_eq!(alloc::format!("{span}"), "0-9");
-    }
-
-    #[test]
-    fn an_inclusive_span_is_built_from_its_two_ends() {
-        let span = ByteSpan::from_inclusive(90, 99).expect("a byte span");
-        assert_eq!((span.offset, span.len.get()), (90, 10));
         assert_eq!(
-            ByteSpan::from_inclusive(7, 7),
-            ByteSpan::new(7, NonZeroU64::new(1).expect("nonzero")).into()
+            range_header(ByteRange::new(0, 10)).as_deref(),
+            Ok("bytes=0-9")
         );
-        assert_eq!(ByteSpan::from_inclusive(9, 0), None);
         assert_eq!(
-            ByteSpan::from_inclusive(0, u64::MAX),
-            None,
-            "a span longer than u64 is not one"
+            range_header(ByteRange::new(500, 100)).as_deref(),
+            Ok("bytes=500-599")
+        );
+        assert_eq!(
+            range_header(ByteRange::new(7, 1)).as_deref(),
+            Ok("bytes=7-7")
         );
     }
 
     #[test]
-    fn offset_and_length_survive_unaltered() {
-        let span = ByteSpan::new(500, NonZeroU64::new(100).expect("nonzero"));
-        assert_eq!(span.offset, 500);
-        assert_eq!(span.len.get(), 100);
-        assert_eq!(span.last(), 599);
-        assert_eq!(span.range_header(), "bytes=500-599");
+    fn an_empty_range_has_no_header() {
+        assert_eq!(
+            range_header(ByteRange::new(42, 0)),
+            Err(InclusiveRangeError::new(42, 0))
+        );
+    }
+
+    #[test]
+    fn a_range_ending_past_u64_has_no_header() {
+        assert_eq!(
+            range_header(ByteRange::new(u64::MAX, 2)),
+            Err(InclusiveRangeError::new(u64::MAX, 2))
+        );
+        assert_eq!(
+            range_header(ByteRange::new(u64::MAX, 1)).as_deref(),
+            Ok("bytes=18446744073709551615-18446744073709551615")
+        );
     }
 }

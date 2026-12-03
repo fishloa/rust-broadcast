@@ -3,7 +3,7 @@
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
-use broadcast_net::range::ByteSpan;
+use broadcast_core::range::ByteRange;
 use dvr_runtime::read::ReadError;
 use dvr_runtime::{
     ArchiveConfig, ArchiveContainer, ArchiveName, ConfigError, MAX_ARCHIVE_NAME_LEN,
@@ -153,9 +153,9 @@ fn read_error_display_names_the_failure() {
     let gone = ReadError::gone(dvr_runtime::PeriodNum::new(7));
     assert!(gone.to_string().contains("period 7"), "{gone}");
     assert!(gone.to_string().contains("evicted"), "{gone}");
-    let span = ByteSpan::new(10, NonZeroU64::new(5).expect("nonzero"));
+    let span = ByteRange::new(10, 5);
     let beyond = ReadError::range_beyond_file(span, 12);
-    assert!(beyond.to_string().contains("10-14"), "{beyond}");
+    assert!(beyond.to_string().contains("10..15"), "{beyond}");
     assert!(beyond.to_string().contains("12"), "{beyond}");
 }
 

@@ -6,7 +6,7 @@
 //! Spec: ISO/IEC 13818-1 §2.4.3.2 (TS `sync_byte`, 188-byte packets), ISO/IEC 14496-12:2026 §8.8.4
 //! (`moof` then `mdat`), RFC 8216 §4.3.4.3.
 
-use broadcast_net::range::ByteSpan;
+use broadcast_core::range::ByteRange;
 use hls_runtime::client::{Action, Error, HlsClient, Output, ResourceId};
 use url::Url;
 
@@ -37,7 +37,7 @@ fn live() -> String {
         .to_string()
 }
 
-type Fetch = (ResourceId, Url, Option<ByteSpan>);
+type Fetch = (ResourceId, Url, Option<ByteRange>);
 
 fn fetches(client: &mut HlsClient) -> Vec<Fetch> {
     let mut out = Vec::new();
@@ -189,10 +189,7 @@ fn a_retried_byte_range_is_requested_with_its_original_range() {
     let _ = fetches(&mut client);
     client.on_playlist(ranged.as_bytes()).unwrap();
     let first = fetches(&mut client);
-    assert_eq!(
-        first[0].2.map(|r| (r.offset, r.len.get())),
-        Some((500, 1000))
-    );
+    assert_eq!(first[0].2.map(|r| (r.offset(), r.len())), Some((500, 1000)));
     assert!(matches!(
         client.on_resource(SEG0, &garbage()),
         Err(Error::NotMedia { .. })

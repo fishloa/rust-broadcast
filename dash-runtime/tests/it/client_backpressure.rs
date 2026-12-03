@@ -36,7 +36,7 @@ impl Host {
             self.fetches += 1;
             let req = Req {
                 url: action.url().to_string(),
-                range: action.byte_range().map(|s| (s.offset, s.len.get())),
+                range: action.byte_range().map(|s| (s.offset(), s.len())),
             };
             let body = self.origin.serve(&req).expect("served").body;
             let Some(id) = action.id() else {
@@ -113,7 +113,7 @@ fn the_overshoot_past_the_bound_is_at_most_the_in_flight_window() {
     while let Some(action) = host.client.poll(now) {
         let req = Req {
             url: action.url().to_string(),
-            range: action.byte_range().map(|s| (s.offset, s.len.get())),
+            range: action.byte_range().map(|s| (s.offset(), s.len())),
         };
         let body = host.origin.serve(&req).expect("served").body;
         let Some(id) = action.id() else {

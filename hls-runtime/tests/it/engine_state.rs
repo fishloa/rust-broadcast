@@ -1,11 +1,10 @@
 //! Audit 21 finding 55 (issue #2950): the scheduling accessors, variant
 //! choice at its bandwidth boundary, origin-restart detection and the
 //! preload-hint prefetch, driven purely through the public API.
+use broadcast_core::range::ByteRange;
 use broadcast_hls::MediaSequence;
 use broadcast_net::abr::Variant;
 use broadcast_net::abr::{Policy as VariantPolicy, choose_variant};
-use broadcast_net::range::ByteSpan;
-use core::num::NonZeroU64;
 use hls_runtime::client::{Action, HlsClient, HlsClientConfig, Output, ResourceId};
 use url::Url;
 
@@ -66,7 +65,7 @@ fn fetched_ids(client: &mut HlsClient) -> Vec<ResourceId> {
     ids
 }
 
-fn fetched(client: &mut HlsClient) -> Vec<(ResourceId, Url, Option<ByteSpan>)> {
+fn fetched(client: &mut HlsClient) -> Vec<(ResourceId, Url, Option<ByteRange>)> {
     let mut out = Vec::new();
     while let Some(action) = client.poll() {
         if let Action::FetchResource {
@@ -207,7 +206,7 @@ fn a_preload_hint_part_carries_its_byte_range() {
         .expect("the hinted part is requested");
     assert_eq!(
         hinted.2,
-        Some(ByteSpan::new(100, NonZeroU64::new(500).expect("non-zero"))),
+        Some(ByteRange::new(100, 500)),
         "BYTERANGE-START/LENGTH of the preload hint"
     );
 }

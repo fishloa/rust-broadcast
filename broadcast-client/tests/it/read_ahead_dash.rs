@@ -138,7 +138,7 @@ impl Static {
                 } => self.inflight.push_back((
                     conn,
                     url.to_string(),
-                    byte_range.map(|span| (span.offset, span.len.get())),
+                    byte_range.map(|span| (span.offset(), span.len())),
                 )),
                 Action::PauseRead { .. } | Action::ResumeRead { .. } => {
                     self.pauses = self.pauses.saturating_add(1);

@@ -755,7 +755,7 @@ fn format_xs_double(v: f64) -> String {
     }
 }
 
-fn write_range(r: &ByteRange) -> String {
+fn write_range(r: &ByteRangeSpec) -> String {
     match r.last {
         Some(l) => format!("{}-{}", r.first, l),
         None => format!("{}-", r.first),

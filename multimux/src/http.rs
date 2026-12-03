@@ -445,9 +445,8 @@ pub(crate) fn range_response(headers: &HeaderMap, bytes: Bytes, content_type: &s
             headers::HeaderMapExt::typed_insert(r.headers_mut(), headers::AcceptRanges::bytes());
             r
         }
-        broadcast_net::range_request::Selection::Partial(span) => {
-            let first = span.offset;
-            let last = span.last();
+        broadcast_net::range_request::Selection::Partial(span) if let Some(last) = span.last() => {
+            let first = span.offset();
             let slices = selection.bytes(&bytes).unwrap_or(&bytes);
             let slice_len = slices.len() as u64;
             let cr = headers::ContentRange::bytes(first..=last, total)

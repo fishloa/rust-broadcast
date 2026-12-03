@@ -17,8 +17,8 @@ mod floor;
 pub use floor::{FloorBasis, FloorRepair, SeqFloor};
 
 use broadcast_common::bounded::{BoundedReadError, Limit, read_file_bounded};
+use broadcast_core::range::ByteRange;
 use broadcast_core::stage::Instant;
-use broadcast_net::range::ByteSpan;
 use bytes::Bytes;
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentCursor, SegmentCursorItem, SegmentEntry, Trunk};
@@ -1506,7 +1506,7 @@ impl FsArchive {
     /// # Errors
     ///
     /// As [`Self::read`].
-    pub fn read_init(&self, period: PeriodNum, span: ByteSpan) -> Result<Bytes, ReadError> {
+    pub fn read_init(&self, period: PeriodNum, span: ByteRange) -> Result<Bytes, ReadError> {
         self.read_span(period, span)
     }
 
@@ -1740,7 +1740,7 @@ impl FsArchive {
             .retain(|period, _| dir.join(layout::playlist_file_name(*period)).exists());
     }
 
-    fn read_span(&self, period: PeriodNum, span: ByteSpan) -> Result<Bytes, ReadError> {
+    fn read_span(&self, period: PeriodNum, span: ByteRange) -> Result<Bytes, ReadError> {
         let path = self
             .dir
             .join(layout::media_file_name(period, self.container));
@@ -1750,9 +1750,9 @@ impl FsArchive {
             .map_err(|e| ReadError::Io { kind: e.kind() })?
             .len();
         let span = checked_range(span, file_len)?;
-        file.seek(SeekFrom::Start(span.offset))
+        file.seek(SeekFrom::Start(span.offset()))
             .map_err(|e| ReadError::Io { kind: e.kind() })?;
-        let len = usize::try_from(span.len.get())
+        let len = usize::try_from(span.len())
             .map_err(|_| ReadError::RangeBeyondFile { span, file_len })?;
         let mut buf = vec![0u8; len];
         file.read_exact(&mut buf)
@@ -1917,7 +1917,7 @@ mod tests {
             Instant::ZERO,
             std::time::Duration::from_secs(2),
             PeriodNum::new(0),
-            ByteSpan::new(0, std::num::NonZeroU64::new(1).expect("nonzero")),
+            ByteRange::new(0, 1),
         );
         Arc::new(PeriodPlaylist {
             segments: vec![one; segments],

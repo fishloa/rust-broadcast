@@ -1,11 +1,10 @@
 //! Read planning and the torn-line rule (DESIGN §3.6, §3.7).
 
-use std::num::NonZeroU64;
 use std::time::Duration;
 
+use broadcast_core::range::ByteRange;
 use broadcast_core::stage::Instant;
 use broadcast_hls::{CustomTagName, MediaPlaylist, ParseOptions};
-use broadcast_net::range::ByteSpan;
 use dvr_runtime::read::{
     ArchiveScan, InitRef, LiveSegment, PlaylistError, UnsupportedTag, checked_range, merge,
     parse_period_playlist, window,
@@ -28,10 +27,10 @@ fn archived(
         Instant::from_nanos(start_ns),
         Duration::from_secs(secs),
         PeriodNum::new(period),
-        ByteSpan::new(u64::from(seq) * 10, NonZeroU64::new(10).expect("nonzero")),
+        ByteRange::new(u64::from(seq) * 10, 10),
     )
     .with_discontinuous(discontinuous)
-    .with_init(Some(ByteSpan::new(0, NonZeroU64::new(4).expect("nonzero"))))
+    .with_init(Some(ByteRange::new(0, 4)))
 }
 
 fn catchup(seq: u32, secs: u64, discontinuous: bool) -> dvr_runtime::read::CatchupSegment<u8> {
@@ -64,7 +63,7 @@ fn merge_excludes_archived_segments_from_the_live_tail() {
         combined[0].init,
         Some(InitRef::Archived {
             period: PeriodNum::new(0),
-            span: ByteSpan::new(0, NonZeroU64::new(4).expect("nonzero"))
+            span: ByteRange::new(0, 4)
         })
     );
     assert_eq!(combined[3].init, Some(InitRef::Live(1)));
@@ -331,13 +330,17 @@ fn torn_tail_every_byte_keeps_exactly_the_complete_records() {
 
 #[test]
 fn checked_range_rejects_a_span_the_file_cannot_back() {
-    let good = ByteSpan::new(0, NonZeroU64::new(10).expect("nonzero"));
+    let good = ByteRange::new(0, 10);
     assert_eq!(checked_range(good, 10).expect("exact"), good);
     assert!(matches!(
-        checked_range(ByteSpan::new(1, NonZeroU64::new(10).expect("nonzero")), 10),
+        checked_range(ByteRange::new(1, 10), 10),
         Err(dvr_runtime::read::ReadError::RangeBeyondFile { file_len: 10, .. })
     ));
-    let overflow = ByteSpan::new(u64::MAX, NonZeroU64::new(2).expect("nonzero"));
+    assert!(matches!(
+        checked_range(ByteRange::new(4, 0), 10),
+        Err(dvr_runtime::read::ReadError::EmptyRange { .. })
+    ));
+    let overflow = ByteRange::new(u64::MAX, 2);
     assert!(matches!(
         checked_range(overflow, u64::MAX),
         Err(dvr_runtime::read::ReadError::RangeBeyondFile { .. })

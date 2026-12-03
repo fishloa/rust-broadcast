@@ -127,13 +127,13 @@ fn a_model_with_every_field_set_round_trips() {
     base_info.pd_delta = Some(2);
     base_info.presentation_duration = Some(100);
     base_info.time_shift_buffer_depth = Some(Duration::from_secs(1));
-    base_info.index_range = Some(ByteRange::new(0, 9));
+    base_info.index_range = Some(ByteRangeSpec::new(0, 9));
     base_info.index_range_exact = Some(true);
     base_info.availability_time_offset = Some(1.5);
     base_info.availability_time_complete = Some(false);
     let mut u1 = UrlType::default();
     u1.source_url = Some("init.mp4".to_string());
-    u1.range = Some(ByteRange::new(0, 9));
+    u1.range = Some(ByteRangeSpec::new(0, 9));
     base_info.initialization = Some(u1);
     let mut u2 = UrlType::default();
     u2.source_url = Some("index.mp4".to_string());
@@ -168,9 +168,9 @@ fn a_model_with_every_field_set_round_trips() {
     seg_list.xlink = Some(xl2);
     let mut su = SegmentUrl::default();
     su.media = Some("a.m4s".to_string());
-    su.media_range = Some(ByteRange::new(0, 9));
+    su.media_range = Some(ByteRangeSpec::new(0, 9));
     su.index = Some("i".to_string());
-    let mut br = ByteRange::default();
+    let mut br = ByteRangeSpec::default();
     br.first = 0;
     br.last = None;
     su.index_range = Some(br);

@@ -1,10 +1,10 @@
-//! The feature-detection helpers consumers branch on, `ByteRange`'s display
+//! The feature-detection helpers consumers branch on, `ByteRangeSpec`'s display
 //! and emptiness, and the label of every error enum variant.
 
 use broadcast_core::ParseWith;
 use broadcast_dash::Mpd;
 use broadcast_dash::error::{Limit, Unsupported};
-use broadcast_dash::model::ByteRange;
+use broadcast_dash::model::ByteRangeSpec;
 
 const HEAD: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" minBufferTime="PT1S" mediaPresentationDuration="PT1S">"#;
 const TAIL: &str = "</MPD>";
@@ -51,16 +51,16 @@ fn preselection_and_patch_location_helpers_are_not_constants() {
 
 #[test]
 fn byte_range_display_and_emptiness() {
-    let closed = ByteRange::new(5, 9);
+    let closed = ByteRangeSpec::new(5, 9);
     assert!(!closed.is_empty());
     assert_eq!(closed.to_string(), "5-9");
 
-    let mut open = ByteRange::default();
+    let mut open = ByteRangeSpec::default();
     open.first = 5;
     assert!(open.is_empty());
     assert_eq!(open.to_string(), "5-");
 
-    let inverted = ByteRange::new(9, 3);
+    let inverted = ByteRangeSpec::new(9, 3);
     assert!(inverted.is_empty());
     assert_eq!(inverted.to_string(), "9-3");
 }

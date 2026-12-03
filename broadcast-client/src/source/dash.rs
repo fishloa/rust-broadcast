@@ -151,7 +151,7 @@ fn new_req(
     purpose: Purpose,
     method: http::Method,
     url: Url,
-    byte_range: Option<broadcast_net::range::ByteSpan>,
+    byte_range: Option<broadcast_core::range::ByteRange>,
     body_limit: usize,
 ) -> Req {
     Req::new(

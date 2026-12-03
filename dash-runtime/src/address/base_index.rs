@@ -9,7 +9,7 @@ use broadcast_core::Parse;
 use isobmff::timing::SegmentIndexBox;
 
 use super::AddressError;
-use broadcast_dash::ByteRange;
+use broadcast_dash::ByteRangeSpec;
 use broadcast_dash::error::Unsupported;
 
 /// `reference_type` of a reference that points at another `sidx`.
@@ -24,7 +24,7 @@ pub struct IndexedSegment {
     /// Duration in sidx timescale ticks.
     pub duration: u64,
     /// The byte range of the subsegment in the file.
-    pub range: ByteRange,
+    pub range: ByteRangeSpec,
     /// `starts_with_SAP`.
     pub starts_with_sap: bool,
 }
@@ -34,7 +34,7 @@ pub struct IndexedSegment {
 ///
 /// # Errors
 /// [`AddressError::Unsupported`] for an open-ended range.
-pub fn anchor_after(index_range: &ByteRange) -> Result<u64, AddressError> {
+pub fn anchor_after(index_range: &ByteRangeSpec) -> Result<u64, AddressError> {
     index_range
         .last
         .and_then(|l| l.checked_add(1))
@@ -83,7 +83,7 @@ pub fn segments(sidx: &SegmentIndexBox, anchor: u64) -> Result<Vec<IndexedSegmen
         out.push(IndexedSegment {
             time,
             duration,
-            range: ByteRange::new(offset, last),
+            range: ByteRangeSpec::new(offset, last),
             starts_with_sap: r.starts_with_sap != 0,
         });
         offset = last.checked_add(1).ok_or(AddressError::Overflow)?;
