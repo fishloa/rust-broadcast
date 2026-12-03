@@ -556,7 +556,7 @@ impl CencEncryptStage {
                     nal.observe(&iter_length_prefixed_nals(&sample.data)?);
                 }
                 let mut locate = |slice: &[u8]| nal.slice_header_len(slice);
-                let locator: Option<&mut dyn FnMut(&[u8]) -> Option<usize>> =
+                let locator: Option<&mut SliceHeaderLocator<'_>> =
                     clears_slice_header(codec, scheme).then_some(&mut locate);
                 let map = nal_subsamples(
                     codec,
@@ -862,6 +862,10 @@ fn nal_codec_for(config: &CodecConfig) -> Option<NalCodec> {
     }
 }
 
+/// Finds the end of a VCL NAL unit's slice header: the NAL bytes, header
+/// included, that hold it, or `None` when it cannot be located.
+pub(crate) type SliceHeaderLocator<'a> = dyn FnMut(&[u8]) -> Option<usize> + 'a;
+
 /// Which protected ranges of a subsample map are whole 16-byte blocks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Alignment {
@@ -910,7 +914,7 @@ pub(crate) fn nal_subsamples(
     data: &[u8],
     alignment: Alignment,
     non_vcl_clear: bool,
-    mut slice_header: Option<&mut dyn FnMut(&[u8]) -> Option<usize>>,
+    mut slice_header: Option<&mut SliceHeaderLocator<'_>>,
 ) -> Result<NalMap> {
     let header_len: usize = match codec {
         NalCodec::Avc => 1,

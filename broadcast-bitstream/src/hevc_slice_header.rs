@@ -674,7 +674,6 @@ mod tests {
 
     const TRAIL_R: u8 = 1;
     const IDR_W_RADL_NUT: u8 = 19;
-    const CRA_NUT: u8 = 21;
     const POC_BITS: u32 = 8;
 
     fn nal(nal_type: u8, rbsp: Vec<u8>) -> Vec<u8> {
