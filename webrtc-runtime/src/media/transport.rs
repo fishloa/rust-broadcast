@@ -22,6 +22,7 @@ use rtc_ice::mdns::MulticastDnsMode;
 use rtc_shared::error::Error as SharedError;
 use rtc_shared::{EcnCodepoint, TaggedBytesMut, TransportContext, TransportProtocol};
 use rtc_srtp::context::Context as SrtpContext;
+use rtc_srtp::option::{srtcp_replay_protection, srtp_replay_protection};
 use rtc_srtp::protection_profile::ProtectionProfile;
 use rtc_stun::attributes::ATTR_USERNAME;
 use rtc_stun::integrity::MessageIntegrity;
@@ -129,6 +130,12 @@ const FINGERPRINT_LEN: usize = 32;
 /// transport (host + at most one server-reflexive candidate), bounding
 /// remote candidates bounds the pair count too.
 pub const MAX_REMOTE_CANDIDATES: usize = 100;
+
+/// The smallest SRTP/SRTCP replay window a receiver may use: RFC 3711 §3.3.2
+/// says the window size MUST be at least 64
+/// (`private/specs-verified/ietf/webrtc-runtime/rfc3711-srtp.md` §4). A larger
+/// window is the caller's choice, through [`MediaTransportBounds::replay_window`].
+pub const MIN_REPLAY_WINDOW: usize = 64;
 
 /// Parses an SDP `a=fingerprint` attribute *value* (`"sha-256 AB:CD:…"`,
 /// RFC 8122 §5) into its raw digest, through `sdp-types`'s typed
@@ -361,6 +368,10 @@ pub struct MediaTransportBounds {
     /// The minimum between two consecutive [`MediaTransport::on_deadline`] calls (see
     /// [`MediaTransport::timer_floor`]).
     pub timer_floor: Duration,
+    /// The SRTP and SRTCP replay-list window, in packets (RFC 3711 §3.3.2).
+    /// Must be at least [`MIN_REPLAY_WINDOW`]; [`MediaTransport::new`] refuses a
+    /// smaller value.
+    pub replay_window: usize,
 }
 
 /// Manual `Debug`: the ICE passwords authenticate STUN connectivity checks and
@@ -654,6 +665,13 @@ pub enum MediaEvent {
         /// The decrypt/parse failure.
         reason: MediaError,
     },
+    /// An SRTP or SRTCP datagram arrived from an address other than the
+    /// remote address of the selected ICE candidate pair (RFC 8445 §6.2.1)
+    /// and was dropped before any decryption, so it consumed no replay slot.
+    UnselectedSource {
+        /// Where the datagram came from.
+        addr: SocketAddr,
+    },
     /// [`MediaTransport::on_deadline`]'s underlying ICE or DTLS timer
     /// drive returned an error (audit run-09 W20). Before this event
     /// existed these were silently discarded (`let _ =`), so a failed DTLS
@@ -728,6 +746,8 @@ pub struct MediaTransport {
     /// its own `Instant` arithmetic behind this boundary.
     epoch: Instant,
     timer_floor: Duration,
+    /// [`MediaTransportBounds::replay_window`], applied to both SRTP and SRTCP read contexts.
+    replay_window: usize,
     /// This transport's copy of [`MediaTransportBounds::max_remote_candidates`]
     /// (RFC 8445 §6.1.2.5's configurable cap).
     max_remote_candidates: usize,
@@ -902,6 +922,12 @@ impl MediaTransport {
         now: stage::Instant,
         bounds: MediaTransportBounds,
     ) -> Result<Self, Error> {
+        if bounds.replay_window < MIN_REPLAY_WINDOW {
+            return Err(Error::Media(MediaError::Other(format!(
+                "replay_window {} is below the RFC 3711 §3.3.2 minimum of {MIN_REPLAY_WINDOW}",
+                bounds.replay_window
+            ))));
+        }
         let epoch = bounds.epoch;
         let now = instant_at(epoch, now);
         let is_client = config.local_setup == SetupRole::Active;
@@ -1026,6 +1052,7 @@ impl MediaTransport {
             epoch,
             max_remote_candidates: bounds.max_remote_candidates,
             timer_floor: bounds.timer_floor,
+            replay_window: bounds.replay_window,
             known_remote_addrs: HashSet::new(),
             #[cfg(feature = "test-seams")]
             pending_timer_error: None,
@@ -1363,7 +1390,7 @@ impl MediaTransport {
         } else if (DEMUX_DTLS_MIN..=DEMUX_DTLS_MAX).contains(&first) {
             self.handle_dtls_datagram(now, peer, data, &mut events)?;
         } else if (DEMUX_RTP_MIN..=DEMUX_RTP_MAX).contains(&first) {
-            self.handle_srtp_datagram(now, data, &mut events);
+            self.handle_srtp_datagram(now, peer, data, &mut events);
         }
         // Any other first byte has no defined meaning on this flow (see the
         // module doc's demux table) and is silently ignored.
@@ -1587,8 +1614,19 @@ impl MediaTransport {
     /// [`Self::rekey`] most recently retired) — a packet that arrived
     /// late, still keyed under the old master key — if that fails or
     /// there is no current context yet.
-    fn handle_srtp_datagram(&mut self, now: Instant, data: &[u8], events: &mut Vec<MediaEvent>) {
+    fn handle_srtp_datagram(
+        &mut self,
+        now: Instant,
+        peer: SocketAddr,
+        data: &[u8],
+        events: &mut Vec<MediaEvent>,
+    ) {
         self.purge_expired_retired_key(now);
+
+        if self.selected_pair_addr != Some(peer) {
+            events.push(MediaEvent::UnselectedSource { addr: peer });
+            return;
+        }
 
         let is_rtcp = data.get(1).is_some_and(|&pt| is_rtcp_packet_type(pt));
 
@@ -1718,8 +1756,8 @@ impl MediaTransport {
             read_key,
             read_salt,
             srtp_profile,
-            None,
-            None,
+            Some(srtp_replay_protection(self.replay_window)),
+            Some(srtcp_replay_protection(self.replay_window)),
             self.crypto_provider.crypto(),
         )
         .map_err(|e| {
@@ -2076,6 +2114,7 @@ mod tests {
             epoch: Instant::now(),
             max_remote_candidates: MAX_REMOTE_CANDIDATES,
             timer_floor: core::time::Duration::from_millis(1),
+            replay_window: MIN_REPLAY_WINDOW,
         }
     }
 
@@ -3033,6 +3072,7 @@ mod tests {
         let mut mt = MediaTransport::new(test_config(setup), test_now(), test_bounds()).unwrap();
         let peer: SocketAddr = "127.0.0.1:5000".parse().unwrap();
         mt.dtls_peer = Some(peer);
+        mt.selected_pair_addr = Some(peer);
         mt.srtp_read = Some(b3_srtp_context());
         mt.srtp_write = Some(b3_srtp_context());
         (mt, peer)
@@ -3829,6 +3869,130 @@ mod tests {
         );
     }
 
+    fn bye_compound(ssrc: u32) -> rtp_packet::rtcp::CompoundPacket {
+        rtp_packet::rtcp::CompoundPacket::new(vec![
+            rtp_packet::rtcp::RtcpPacket::SenderReport(rtp_packet::rtcp::SenderReport::new(
+                rtp_packet::Ssrc::new(ssrc),
+                0,
+                0,
+                0,
+                0,
+                0,
+                Vec::new(),
+            )),
+            rtp_packet::rtcp::RtcpPacket::Bye(rtp_packet::rtcp::Bye {
+                sources: vec![ssrc],
+                reason: None,
+                padding: None,
+            }),
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn a_replay_window_below_the_rfc_3711_minimum_is_refused() {
+        for window in [0, MIN_REPLAY_WINDOW - 1] {
+            let result = MediaTransport::new(
+                test_config(SetupRole::Passive),
+                test_now(),
+                MediaTransportBounds {
+                    replay_window: window,
+                    ..test_bounds()
+                },
+            );
+            assert!(
+                matches!(result, Err(Error::Media(MediaError::Other(_)))),
+                "window {window}"
+            );
+        }
+        assert!(
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds()).is_ok()
+        );
+    }
+
+    #[test]
+    fn a_replayed_srtp_packet_is_rejected_and_reported() {
+        let mut pair = loopback_pair();
+        pump_until_both_complete(&mut pair, Duration::from_secs(8));
+        let protected = pair.a.encrypt_rtp(&rtp_test_packet(5)).unwrap();
+        let first = pair
+            .b
+            .handle_datagram(pair.a_addr, &protected, test_now())
+            .unwrap();
+        assert!(matches!(&first[..], [MediaEvent::Rtp(r)] if r.sequence_number == 5));
+        let second = pair
+            .b
+            .handle_datagram(pair.a_addr, &protected, test_now())
+            .unwrap();
+        assert!(
+            matches!(&second[..], [MediaEvent::AuthFailure { is_rtcp: false, .. }]),
+            "a replay must be rejected and reported: {second:?}"
+        );
+    }
+
+    #[test]
+    fn a_replayed_srtcp_bye_is_rejected_and_reported() {
+        let mut pair = loopback_pair();
+        pump_until_both_complete(&mut pair, Duration::from_secs(8));
+        let protected = pair.a.encrypt_rtcp(&bye_compound(7)).unwrap();
+        let first = pair
+            .b
+            .handle_datagram(pair.a_addr, &protected, test_now())
+            .unwrap();
+        assert!(matches!(&first[..], [MediaEvent::Rtcp(_)]), "{first:?}");
+        let second = pair
+            .b
+            .handle_datagram(pair.a_addr, &protected, test_now())
+            .unwrap();
+        assert!(
+            matches!(&second[..], [MediaEvent::AuthFailure { is_rtcp: true, .. }]),
+            "a replayed BYE must be rejected and reported: {second:?}"
+        );
+    }
+
+    #[test]
+    fn srtp_reordered_within_the_window_is_accepted() {
+        let mut pair = loopback_pair();
+        pump_until_both_complete(&mut pair, Duration::from_secs(8));
+        let packets: Vec<Vec<u8>> = (10..20)
+            .map(|n| pair.a.encrypt_rtp(&rtp_test_packet(n)).unwrap())
+            .collect();
+        for index in [9, 0, 5, 3, 8, 1, 7, 2, 6, 4] {
+            let events = pair
+                .b
+                .handle_datagram(pair.a_addr, &packets[index], test_now())
+                .unwrap();
+            assert!(
+                matches!(&events[..], [MediaEvent::Rtp(_)]),
+                "packet {index} reordered inside the window must be accepted: {events:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn media_from_an_unselected_address_is_dropped_and_reported() {
+        let mut pair = loopback_pair();
+        pump_until_both_complete(&mut pair, Duration::from_secs(8));
+        let intruder: SocketAddr = "127.0.0.1:59998".parse().unwrap();
+        let protected = pair.a.encrypt_rtp(&rtp_test_packet(5)).unwrap();
+        let events = pair
+            .b
+            .handle_datagram(intruder, &protected, test_now())
+            .unwrap();
+        assert!(
+            matches!(&events[..], [MediaEvent::UnselectedSource { addr }] if *addr == intruder),
+            "{events:?}"
+        );
+        let events = pair
+            .b
+            .handle_datagram(pair.a_addr, &protected, test_now())
+            .unwrap();
+        assert!(
+            matches!(&events[..], [MediaEvent::Rtp(r)] if r.sequence_number == 5),
+            "the dropped copy must not have consumed the replay slot: {events:?}"
+        );
+    }
+
     /// ICE restart mid-session (RFC 8445 §9): both sides install new
     /// credentials, ICE re-nominates a pair under them, and the DTLS/SRTP
     /// session is untouched — no new handshake, the same keys keep decrypting
@@ -4190,7 +4354,8 @@ mod tests {
         );
 
         // The original association's keys are untouched: B's media still
-        // unprotects under them.
+        // unprotects under them once the original pair is selected again.
+        pair.a.selected_pair_addr = Some(b_addr);
         let protected = pair.b.encrypt_rtp(&rtp_test_packet(12)).unwrap();
         let events = pair
             .a

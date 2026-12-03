@@ -324,6 +324,7 @@ async fn a_reaped_session_drops_its_idle_clock_entry() {
             epoch: std::time::Instant::now(),
             max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
             timer_floor: core::time::Duration::from_millis(1),
+            replay_window: 1024,
         },
     )
     .expect("client transport");

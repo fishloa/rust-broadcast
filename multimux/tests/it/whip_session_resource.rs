@@ -526,6 +526,7 @@ async fn a_real_peer_session_is_trickled_and_deleted() {
             epoch: std::time::Instant::now(),
             max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
             timer_floor: core::time::Duration::from_millis(1),
+            replay_window: 1024,
         },
     )
     .expect("client transport");

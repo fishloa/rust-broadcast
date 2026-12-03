@@ -112,13 +112,18 @@ const RESOURCE_ID_LEN: usize = 32;
 /// buffer more than the transport would ever admit.
 const MAX_PENDING_CANDIDATES: usize = webrtc_runtime::media::MAX_REMOTE_CANDIDATES;
 
-/// The clock origin and remote-candidate cap every multimux WebRTC transport is built with: the
-/// real clock read once, and RFC 8445 §6.1.2.5's recommended 100 remote candidates.
+/// The SRTP and SRTCP replay-list window of every multimux WebRTC transport, in packets: sixteen
+/// times the RFC 3711 §3.3.2 minimum, so a bursty video sender's reordering stays inside it.
+const SRTP_REPLAY_WINDOW: usize = 1024;
+
+/// The clock origin, remote-candidate cap and replay window every multimux WebRTC transport is
+/// built with: the real clock read once, RFC 8445 §6.1.2.5's recommended 100 remote candidates.
 pub(crate) fn transport_bounds() -> webrtc_runtime::media::MediaTransportBounds {
     webrtc_runtime::media::MediaTransportBounds {
         epoch: std::time::Instant::now(),
         max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
         timer_floor: core::time::Duration::from_millis(1),
+        replay_window: SRTP_REPLAY_WINDOW,
     }
 }
 

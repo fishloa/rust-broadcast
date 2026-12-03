@@ -7,5 +7,6 @@ pub fn bounds() -> MediaTransportBounds {
         epoch: Instant::now(),
         max_remote_candidates: MAX_REMOTE_CANDIDATES,
         timer_floor: core::time::Duration::from_millis(1),
+        replay_window: 1024,
     }
 }
