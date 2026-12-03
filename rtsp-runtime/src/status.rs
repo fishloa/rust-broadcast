@@ -416,7 +416,7 @@ mod tests {
             (300, "Multiple Choices"),
             (411, "Length Required"),
         ] {
-            let status = StatusCode::from_code(code);
+            let status = StatusCode::from_code(code).expect("three digits");
             assert!(
                 !matches!(status, StatusCode::Extension(_)),
                 "{code} is an RFC 2326 code"
