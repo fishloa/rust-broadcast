@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `PsDemuxLimits::new` takes two more bounds after `max_held_bytes`: `max_total_held_bytes` (what all streams together hold before announcement, each held sample charged its record as well as its payload; past it the stream that grew the hold is dropped with `TrackDropped`) and `max_streams` (distinct streams tracked; the rest share one skipped stream and are reported as `LimitReached`). The `transmux` CLI and multimux use 512 MiB and 256 (#4708).
+
 - `cli::Emit` has a required method `rename_side(from, to)`, which moves a file written with `side` to a path (subdirectories allowed); the `transmux` binary's Smooth output places each fragment with it once the quality levels' bitrates are known (R4-1, #4697).
 - `TsMuxStage::new` takes a third argument, `max_pcr_fill: Duration`, and `StreamingTsHlsSegmenter::new`/`with_start_sequence` take a last one: the largest gap between two PCR stamps the muxer fills with PCR-only packets. A decode-time jump or sample duration past it is no longer filled (a 2^36-tick jump asked for about 3.6 GB inside one segment); the packet after the gap carries `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5) and `take_damage()` on either type reports a `DamageKind::LimitReached` (#4668). The `transmux` binary uses 10 s.
 - `SmoothPackager::stream_bitrates` is replaced by `stream_quality_levels` (the `QualityLevel` each stream states), which the CLI expands the fragment path from.
@@ -18,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FlvDemuxLimits`, `PsDemuxLimits`, `RtpStreamLimits` and `TsDemuxLimits` are no longer `#[non_exhaustive]`: a caller builds them as a literal, as `docs/API-CONVENTIONS.md` says of every `*Limits` value struct.
 
 ### Fixed
+
+- `Mp4Demux` applies `Limits::max_sample_bytes` to fragment samples: a sample over it is reported as `DamageKind::LimitReached` and skipped without being requested (seekable) or buffered (sequential), and the samples after it are delivered; `Mode::Strict` refuses it with `LimitExceeded`. A sequential stream used to end with `LimitExceeded("mp4 sequential buffer")` (R9-7, #4708).
+- `MatroskaDemux` hold bounds (`max_held_bytes`, `max_unspaced_hold_bytes`) charge each held frame its record and handle as well as its payload: 200 000 one-byte Blocks with no spacing held 47 MB against a 64 KiB bound and now hold under 1 MB (#4708).
+- `StreamingFlvDemux::new` (best effort) repairs a tag timestamp that does not advance, or advances further than a span can state, with a `DamageKind::TimelineRepaired` report and the track's last span, instead of ending the stream with `FlvError::TimestampBackwards`; `StreamingFlvDemux::strict` keeps the error (#4708).
+
 
 - `CencEncryptStage` allocated per VCL NAL unit to read its slice header and the allocation ceiling in `tests/alloc_measurement.rs` had been widened from a quarter of the payload to a third to hide it; the stage reads every header through one scratch buffer it owns, the ceiling is a quarter again, the dated measurements are re-pinned (101 to 71 allocations, 6,576 to 5,152 bytes for `cenc`), and `encrypt_allocations_do_not_grow_with_the_number_of_slices` fails if allocations scale with the slices per picture (R4-5, #4696).
 - The `transmux` binary, reading a forward-only input, started its output when the 1 MiB settle budget ran out even though a track had no sample yet, and placed that track at the origin when its first sample arrived, so standard input and a file gave different HLS, TS-HLS, LL-HLS and DASH outputs (the late track played early by the gap). The track is now placed at its real offset from the origin when its first sample arrives; a first sample before the origin starts at the origin with a warning on standard error naming the track (R4-2, #4697). `Segmenter`'s sibling `LlHlsSegmenter::set_start_decode_time` and `StreamingTsHlsSegmenter::set_start_decode_time` were no-ops for every track once any track held samples; they now act for a track that holds none itself.

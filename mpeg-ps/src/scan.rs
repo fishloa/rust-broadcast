@@ -120,6 +120,51 @@ pub struct PsScanner {
     /// The first parse failure the scanner met, for a caller that must report
     /// a stream with no recoverable pack as an error rather than an empty one.
     first_error: Option<crate::Error>,
+    /// Bytes drained from the front of `buf` by earlier feeds, so a unit's
+    /// position survives the drain.
+    drained: usize,
+    /// Where the unit at the front of `buf` is already known to hold no
+    /// `pack_start_code`, so a poll resumes the search instead of repeating it.
+    searched: PackSearch,
+}
+
+/// The bytes of one unit already searched for a `pack_start_code`.
+#[derive(Debug, Clone, Copy, Default)]
+struct PackSearch {
+    unit: usize,
+    from: usize,
+    to: usize,
+    #[cfg(test)]
+    examined: usize,
+}
+
+impl PackSearch {
+    /// Offset in `avail` of the first `pack_start_code` at or after `lo`,
+    /// searching only what an earlier poll of the same unit left unsearched.
+    fn find(&mut self, unit: usize, avail: &[u8], lo: usize) -> Option<usize> {
+        let reuse = self.unit == unit && self.from <= lo && self.to >= lo;
+        let begin = if reuse {
+            self.to.saturating_sub(START_CODE_LEN - 1).max(lo)
+        } else {
+            lo
+        };
+        let tail = avail.get(begin..).unwrap_or(&[]);
+        #[cfg(test)]
+        {
+            self.examined += tail.len();
+        }
+        match find_pack_start(tail) {
+            Some(offset) => Some(begin + offset),
+            None => {
+                if !reuse {
+                    self.unit = unit;
+                    self.from = lo;
+                }
+                self.to = avail.len();
+                None
+            }
+        }
+    }
 }
 
 impl PsScanner {
@@ -133,6 +178,8 @@ impl PsScanner {
             finished: false,
             ended: false,
             first_error: None,
+            drained: 0,
+            searched: PackSearch::default(),
         }
     }
 
@@ -156,6 +203,7 @@ impl PsScanner {
     pub fn feed(&mut self, bytes: &[u8]) {
         if self.start > 0 {
             self.buf.drain(..self.start);
+            self.drained += self.start;
             self.start = 0;
         }
         self.buf.extend_from_slice(bytes);
@@ -179,6 +227,7 @@ impl PsScanner {
             return Ok(None);
         }
         let avail = &self.buf[self.start..];
+        let unit = self.drained + self.start;
         let avail_len = avail.len();
         if avail.is_empty() {
             if self.finished {
@@ -195,7 +244,7 @@ impl PsScanner {
                     broadcast_core::wire::Reader::at(avail, 0).u32("start_code")?,
                 ));
             }
-            return match resync_skip(avail, self.limits.max_pes_bytes) {
+            return match resync_skip(&mut self.searched, unit, avail, self.limits.max_pes_bytes) {
                 Some(skipped) => {
                     self.start += skipped;
                     Ok(Some(PsEvent::Resync {
@@ -257,7 +306,9 @@ impl PsScanner {
                     if self.first_error.is_none() {
                         self.first_error = Some(error);
                     }
-                    if let Some(skipped) = resync_skip(avail, self.limits.max_pes_bytes) {
+                    if let Some(skipped) =
+                        resync_skip(&mut self.searched, unit, avail, self.limits.max_pes_bytes)
+                    {
                         self.start += skipped;
                         return Ok(Some(PsEvent::Resync {
                             skipped: skipped as u64,
@@ -298,7 +349,9 @@ impl PsScanner {
                     Ok(Some(PsEvent::SystemHeader(header)))
                 }
                 Err(_) => {
-                    if let Some(skipped) = resync_skip(avail, self.limits.max_pes_bytes) {
+                    if let Some(skipped) =
+                        resync_skip(&mut self.searched, unit, avail, self.limits.max_pes_bytes)
+                    {
                         self.start += skipped;
                         return Ok(Some(PsEvent::Resync {
                             skipped: skipped as u64,
@@ -340,7 +393,9 @@ impl PsScanner {
                     Ok(Some(PsEvent::ProgramStreamMap(map)))
                 }
                 Err(_) => {
-                    if let Some(skipped) = resync_skip(avail, self.limits.max_pes_bytes) {
+                    if let Some(skipped) =
+                        resync_skip(&mut self.searched, unit, avail, self.limits.max_pes_bytes)
+                    {
                         self.start += skipped;
                         return Ok(Some(PsEvent::Resync {
                             skipped: skipped as u64,
@@ -356,7 +411,7 @@ impl PsScanner {
                 }
             };
         }
-        match pes_step(avail, &self.limits, self.finished)? {
+        match pes_step(&mut self.searched, unit, avail, &self.limits, self.finished)? {
             PesStep::Event {
                 stream_id,
                 packet,
@@ -372,21 +427,23 @@ impl PsScanner {
                 }
                 Ok(None)
             }
-            PesStep::Truncated => match resync_skip(avail, self.limits.max_pes_bytes) {
-                Some(skipped) => {
-                    self.start += skipped;
-                    Ok(Some(PsEvent::Resync {
-                        skipped: skipped as u64,
-                    }))
-                }
-                None => {
-                    if let Some(skipped) = tail_report(self.finished, avail_len) {
-                        self.start += avail_len;
-                        return Ok(Some(PsEvent::Resync { skipped }));
+            PesStep::Truncated => {
+                match resync_skip(&mut self.searched, unit, avail, self.limits.max_pes_bytes) {
+                    Some(skipped) => {
+                        self.start += skipped;
+                        Ok(Some(PsEvent::Resync {
+                            skipped: skipped as u64,
+                        }))
                     }
-                    Ok(None)
+                    None => {
+                        if let Some(skipped) = tail_report(self.finished, avail_len) {
+                            self.start += avail_len;
+                            return Ok(Some(PsEvent::Resync { skipped }));
+                        }
+                        Ok(None)
+                    }
                 }
-            },
+            }
         }
     }
 }
@@ -411,7 +468,13 @@ enum PesStep<'a> {
     Truncated,
 }
 
-fn pes_step<'a>(avail: &'a [u8], limits: &PsLimits, finished: bool) -> Result<PesStep<'a>> {
+fn pes_step<'a>(
+    searched: &mut PackSearch,
+    unit: usize,
+    avail: &'a [u8],
+    limits: &PsLimits,
+    finished: bool,
+) -> Result<PesStep<'a>> {
     if avail.len() < PREFIX_LEN {
         return Ok(PesStep::Wait);
     }
@@ -421,8 +484,8 @@ fn pes_step<'a>(avail: &'a [u8], limits: &PsLimits, finished: bool) -> Result<Pe
     let total = if declared == 0 {
         // The unbounded form: it ends where the next pack starts. Hold at
         // most `max_pes_bytes` while waiting for that boundary.
-        match find_pack_start(&avail[PREFIX_LEN..]) {
-            Some(offset) => PREFIX_LEN + offset,
+        match searched.find(unit, avail, PREFIX_LEN) {
+            Some(offset) => offset,
             None => {
                 if avail.len() >= limits.max_pes_bytes {
                     return Err(crate::Error::PesTooLarge {
@@ -446,7 +509,7 @@ fn pes_step<'a>(avail: &'a [u8], limits: &PsLimits, finished: bool) -> Result<Pe
             // pack boundary in them is a broken length field: the rest of the
             // pack would be swallowed. Resynchronise from this unit's own
             // first byte instead of waiting for bytes that will never come.
-            if find_pack_start(&avail[PREFIX_LEN..]).is_some() {
+            if searched.find(unit, avail, PREFIX_LEN).is_some() {
                 return Ok(PesStep::Truncated);
             }
             return Ok(PesStep::Wait);
@@ -476,9 +539,14 @@ fn pes_step<'a>(avail: &'a [u8], limits: &PsLimits, finished: bool) -> Result<Pe
 
 /// Bytes to discard to reach the next `pack_start_code`, or `None` when the
 /// buffered tail may still become one.
-fn resync_skip(avail: &[u8], limit: usize) -> Option<usize> {
-    match find_pack_start(&avail[1..]) {
-        Some(offset) => Some(1 + offset),
+fn resync_skip(
+    searched: &mut PackSearch,
+    unit: usize,
+    avail: &[u8],
+    limit: usize,
+) -> Option<usize> {
+    match searched.find(unit, avail, 1) {
+        Some(offset) => Some(offset),
         // Wait for the next pack start while the buffered tail could still
         // hold one; only a tail past the caller's cap is reported as lost.
         None if avail.len() > limit.max(START_CODE_PREFIX_LEN) => {
@@ -689,6 +757,30 @@ mod tests {
             scanner.poll(),
             Err(crate::Error::PesTooLarge { .. })
         ));
+    }
+
+    #[test]
+    fn a_byte_at_a_time_feed_searches_each_byte_of_a_pes_once() {
+        const BODY: usize = 60_000;
+        let mut pes_bytes = pes(0xE0, &vec![0xAA; BODY]);
+        pes_bytes[4..6].copy_from_slice(&0x0000_u16.to_be_bytes());
+        let mut stream = pes_bytes;
+        stream.extend_from_slice(&PACK);
+        let mut scanner = PsScanner::new(PsLimits {
+            max_pes_bytes: MAX_PES_BYTES,
+        });
+        let mut events = Vec::new();
+        for byte in &stream {
+            scanner.feed(&[*byte]);
+            events.extend(drain(&mut scanner).unwrap());
+        }
+        assert_eq!(events.last(), Some(&EventKind::Pack));
+        assert!(
+            scanner.searched.examined < 8 * stream.len(),
+            "examined {} bytes for a {}-byte stream",
+            scanner.searched.examined,
+            stream.len()
+        );
     }
 
     #[test]

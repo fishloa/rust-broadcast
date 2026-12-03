@@ -36,6 +36,8 @@ fn limits() -> PsDemuxLimits {
         PROBE,
         HELD_SAMPLES,
         HELD_BYTES,
+        512 << 20,
+        256,
         UNIT,
         FALLBACK_FRAME_DURATION,
         PsLimits {
@@ -269,6 +271,8 @@ fn junk_before_the_first_h264_start_code_is_held_once() {
         PROBE,
         HELD_SAMPLES,
         HELD_BYTES,
+        512 << 20,
+        256,
         WIDE_UNIT,
         FALLBACK_FRAME_DURATION,
         PsLimits {
@@ -288,4 +292,75 @@ fn junk_before_the_first_h264_start_code_is_held_once() {
         peak < JUNK + JUNK / 2,
         "peak {peak} bytes for {JUNK} bytes of junk"
     );
+}
+
+/// Sixteen streams that never configure each hold under their own bound; the
+/// caller's aggregate bound is what keeps them together small.
+#[test]
+fn many_streams_are_bounded_together_by_the_aggregate_hold() {
+    const STREAMS: u8 = 16;
+    const TOTAL: usize = 512 << 10;
+    let mut unit = vec![0x00, 0x00, 0x01, 0x65, 0x88];
+    unit.resize(1_000, 0x11);
+    let mut payload = Vec::new();
+    while payload.len() + unit.len() <= PES_PAYLOAD {
+        payload.extend_from_slice(&unit);
+    }
+    let bounded = PsDemuxLimits::new(
+        PROBE,
+        HELD_SAMPLES,
+        HELD_BYTES,
+        TOTAL,
+        256,
+        UNIT,
+        FALLBACK_FRAME_DURATION,
+        PsLimits {
+            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
+        },
+    );
+    let mut fed = 0usize;
+    let mut pts = 0u64;
+    let (seen, peak) = run_with(bounded, || {
+        (fed < HOSTILE_BYTES).then(|| {
+            let stream =
+                0xE0 + u8::try_from((fed / payload.len()) % usize::from(STREAMS)).expect("id");
+            fed += payload.len();
+            pts += 3_600;
+            pack(stream, pts, &payload)
+        })
+    });
+    assert_eq!(seen.tracks, 0);
+    assert!(
+        seen.dropped_tracks >= 1,
+        "a stream is dropped at the aggregate bound"
+    );
+    assert!(
+        peak < 4 * TOTAL,
+        "peak {peak} bytes against an aggregate bound of {TOTAL}"
+    );
+}
+
+/// More distinct streams than the caller allows share one skipped stream.
+#[test]
+fn streams_past_the_stream_limit_are_dropped_and_reported() {
+    let limited = PsDemuxLimits::new(
+        PROBE,
+        HELD_SAMPLES,
+        HELD_BYTES,
+        512 << 20,
+        2,
+        UNIT,
+        FALLBACK_FRAME_DURATION,
+        PsLimits {
+            max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
+        },
+    );
+    let mut id = 0xE0u8;
+    let (seen, _) = run_with(limited, || {
+        (id < 0xE8).then(|| {
+            id += 1;
+            pack(id - 1, 3_600, &[0xAA; 100])
+        })
+    });
+    assert!(seen.limits_reached >= 1, "the stream limit is reported");
 }

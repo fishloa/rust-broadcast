@@ -85,3 +85,34 @@ async fn ts_file_playout_holds_less_than_the_budget() {
         "playing a {FILE_BYTES}-byte file held {held} live bytes, over the {BUDGET} budget"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_known_size_matroska_segment_over_the_element_cap_plays_every_sample() {
+    if std::env::var_os("RUST_BROADCAST_SOAK").is_none() {
+        eprintln!("SKIPPED: set RUST_BROADCAST_SOAK=1 to play a 272 MiB Matroska file");
+        return;
+    }
+    let dir = test_fixtures::process::scratch_dir("multimux-file-known-segment");
+    let path = dir.join("big.mkv");
+    let made = test_harness::big_media::write_big_mkv(
+        &path,
+        &test_fixtures::path("mkv/h264-aac.mkv"),
+        (256 << 20) + (16 << 20),
+    );
+    test_harness::big_media::seal_mkv_segment_size(&path);
+    let expected: u64 = made.samples_per_track.iter().map(|(_, n)| *n).sum();
+
+    let trunk = trunk();
+    let mut cursor = trunk.subscribe_from_backlog();
+    let config = FileReaderConfig::new(path, false, trunk.clone())
+        .with_pace(false)
+        .with_max_retries(0);
+    let handle = tokio::spawn(FileReader::new(config).run());
+    let drained = trunk_drain::drain(&mut cursor, || handle.is_finished(), |_, _| {}).await;
+    handle
+        .await
+        .expect("the reader task must not panic")
+        .expect("a Matroska file must stream cleanly");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(drained.total(), expected);
+}

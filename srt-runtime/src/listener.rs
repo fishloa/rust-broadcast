@@ -71,7 +71,7 @@ broadcast_core::impl_spec_display!(ListenerHandshakeState);
 /// A driveable Listener-side SRT handshake (`draft-sharabayko-srt-01`
 /// §4.3.1). `syn_cookie` is supplied by the caller/driver — this crate's core
 /// never reads a clock or a socket address; see
-/// [`crate::handshake_sm::derive_cookie`] for a ready-made (non-standardized)
+/// [`crate::cookie::derive_cookie`] for a ready-made (non-standardized)
 /// derivation helper.
 #[derive(Debug)]
 pub struct ListenerHandshake {

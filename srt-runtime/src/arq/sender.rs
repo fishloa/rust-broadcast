@@ -31,7 +31,7 @@ use crate::error::Result;
 use crate::packet::number::{MESSAGE_NUMBER_BITS, SocketId};
 use crate::packet::{
     AckAckPacket, AckCif, AckPacket, ControlPacket, DataPacket, EncryptionKeyField, LossListEntry,
-    NakPacket, PacketPosition,
+    NakPacket, PacketPosition, SrtTimestamp,
 };
 
 use super::rtt::RttEstimator;
@@ -72,6 +72,9 @@ struct SentPacket {
     payload: Vec<u8>,
     /// `KK` flag for this packet (NotEncrypted for plaintext connections).
     key_flag: EncryptionKeyField,
+    /// The timestamp of the first transmission, carried unchanged by every retransmission
+    /// (`draft-sharabayko-srt-01` §4.5: it is the packet's origin time).
+    timestamp: SrtTimestamp,
     /// Resend counter (rule 18): incremented on every retransmission.
     resend_count: u32,
     /// This packet's retransmission is already in the driver's outbound
@@ -190,45 +193,15 @@ impl Sender {
         payload: &[u8],
         now: Instant,
     ) -> Result<Vec<u8>> {
-        // The wire fields are 31 and 26 bits wide (§3.1): a wider value is a
-        // caller bug, reported rather than silently wrapped into another
-        // packet's number.
-        broadcast_core::len::fit_bits(u64::from(seq), SEQ_NUMBER_BITS, "Packet Sequence Number")?;
-        broadcast_core::len::fit_bits(
-            u64::from(message_number),
-            MESSAGE_NUMBER_BITS,
-            "Message Number",
-        )?;
-        debug_assert!(
-            self.buffer
-                .back()
-                .is_none_or(|last| seq::seq_lt(last.seq, seq)),
-            "Sender::on_data requires circularly increasing sequence numbers"
-        );
-        let pkt = DataPacket {
-            seq_number: seq,
-            position: PacketPosition::Solo,
-            in_order: true,
-            key_flag: EncryptionKeyField::NotEncrypted,
-            retransmitted: false,
-            message_number,
-            timestamp: timestamp_to_wire_us(now),
-            dest_socket_id: SocketId::from_wire(self.dest_socket_id),
-            data: payload,
-        };
-        let mut buf = alloc::vec![0u8; pkt.serialized_len()];
-        pkt.serialize_into(&mut buf)?;
-        self.buffer.push_back(SentPacket {
+        self.on_data_keyed(
             seq,
             message_number,
-            payload: payload.to_vec(),
-            key_flag: EncryptionKeyField::NotEncrypted,
-            resend_count: 0,
-            queued_retransmit: false,
-            last_retransmit_at: None,
-        });
-        Ok(buf)
+            payload,
+            EncryptionKeyField::NotEncrypted,
+            now,
+        )
     }
+
     /// Like [`Self::on_data`] but records a `KK` flag for the packet (used by
     /// the tokio adapter's encrypted data path). The payload is already
     /// encrypted by the caller.
@@ -252,6 +225,7 @@ impl Sender {
                 .is_none_or(|last| seq::seq_lt(last.seq, seq)),
             "Sender::on_data requires circularly increasing sequence numbers"
         );
+        let timestamp = timestamp_to_wire_us(now);
         let pkt = DataPacket {
             seq_number: seq,
             position: PacketPosition::Solo,
@@ -259,7 +233,7 @@ impl Sender {
             key_flag,
             retransmitted: false,
             message_number,
-            timestamp: timestamp_to_wire_us(now),
+            timestamp,
             dest_socket_id: SocketId::from_wire(self.dest_socket_id),
             data: payload,
         };
@@ -270,6 +244,7 @@ impl Sender {
             message_number,
             payload: payload.to_vec(),
             key_flag,
+            timestamp,
             resend_count: 0,
             queued_retransmit: false,
             last_retransmit_at: None,
@@ -365,7 +340,7 @@ impl Sender {
                 key_flag: sent.key_flag,
                 retransmitted: true,
                 message_number: sent.message_number,
-                timestamp: timestamp_to_wire_us(now),
+                timestamp: sent.timestamp,
                 dest_socket_id: SocketId::from_wire(self.dest_socket_id),
                 data: &sent.payload,
             };
