@@ -1183,6 +1183,45 @@ fn a_slice_whose_header_cannot_be_located_is_reported_and_still_encrypted() {
     }
 }
 
+const AVC_PPS_NAL_HEADER: u8 = 0x68;
+const TRUNCATED_PPS_RBSP: u8 = 0xC0;
+
+/// `media` with a re-sent PPS that does not decode (its ids are readable, the
+/// rest is missing) ahead of the first sample's NAL units: the slices that
+/// follow refer to content the stage could not read.
+fn with_a_resent_pps_that_fails_to_decode(media: &Collected) -> Collected {
+    let mut damaged = media.clone();
+    let first = &mut damaged.tracks[0].samples[0];
+    let mut data = vec![0, 0, 0, 2, AVC_PPS_NAL_HEADER, TRUNCATED_PPS_RBSP];
+    data.extend_from_slice(&first.data);
+    first.data = data.into();
+    damaged
+}
+
+/// A re-sent PPS that fails to decode makes the slices that follow it
+/// unlocated (reported, header-only map), not measured against the PPS it
+/// replaced.
+#[test]
+fn a_slice_after_a_pps_that_fails_to_decode_is_reported_not_measured_against_the_old_one() {
+    let clear = demux("src-avc.mp4");
+    for scheme in [CencScheme::Cenc, CencScheme::Cens, CencScheme::Cbcs] {
+        let damaged = with_a_resent_pps_that_fails_to_decode(&clear);
+        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+        crate::cenc_support::run(&mut stage, &damaged).expect("encrypt");
+        let vcl = nal_shapes(&clear, false)
+            .iter()
+            .flatten()
+            .filter(|n| n.vcl)
+            .count() as u64;
+        assert_eq!(stage.unlocated_slice_headers(), vcl, "{scheme}");
+        let damage = stage.take_damage().expect("a report");
+        assert_eq!(
+            damage.kind(),
+            broadcast_core::damage::DamageKind::MetadataUninterpreted
+        );
+    }
+}
+
 const SLICE_HEADER_NOTE: &str = "de-facto/isobmff/cenc.md";
 const SLICE_HEADER_NOTE_TAG: &str = "AVC slice header lengths";
 
