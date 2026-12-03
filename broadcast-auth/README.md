@@ -21,7 +21,7 @@ Shared multi-scheme HTTP and RTSP authentication: a client that answers `WWW-Aut
 | RFC 7235 HTTP authentication framework | RFC 7235 (not vendored, unverified here) | `WWW-Authenticate` / `Authorization` header handling | Full | Via `http-auth`'s `ChallengeParser` |
 | RFC 2326 RTSP 1.0 §14 and §16 | RFC 2326 (private repo: `private/specs-verified/ietf/specs/rfc2326_rtsp.txt`) | RTSP reuses Basic and Digest; only the request URI differs | Full | Used by `rtsp-runtime` |
 | Forwarded (reverse-proxy trust) | Workspace scheme, not a standard | Trusts a configured header (default convention `X-Forwarded-User`) | Full, server only | Safe only behind a proxy that strips client-supplied copies |
-| Signed URLs (HMAC-SHA256 `exp`/`kid`/`sig`, optional `ip`) | Workspace scheme, CDN-style, not a standard | Mint and verify, key rotation across `kid`s, optional IP scope, constant-time compare | Full, server only | `signed_url::SignedUrlKeySet` |
+| Signed URLs (HMAC-SHA256 over method, path and the whole canonical query; `exp`/`kid`/`sig`, optional `ip`) | Workspace scheme, CDN-style, not a standard | Mint and verify, key rotation across `kid`s, optional IP scope, constant-time compare | Full, server only | `signed_url::SignedUrlKeySet` |
 
 ## Features
 
@@ -69,7 +69,9 @@ Signed URLs, with no `Authorization` header at all:
 use broadcast_auth::{AuthResult, RequestContext, SignedUrlKeySet, Verifier};
 
 let keys = SignedUrlKeySet::new([("key-1".to_string(), vec![0u8; 32])]).unwrap();
-let query = keys.sign("key-1", "/stream/media.m3u8", 4_000_000_000, None).unwrap();
+let query = keys
+    .sign("key-1", "GET", "/stream/media.m3u8", &[("window_secs", "60")], 4_000_000_000, None)
+    .unwrap();
 let verifier = Verifier::signed_url(keys, jiff::Timestamp::now);
 let uri = format!("/stream/media.m3u8?{query}");
 assert_eq!(verifier.verify(&RequestContext::new("GET", &uri)), AuthResult::Ok);

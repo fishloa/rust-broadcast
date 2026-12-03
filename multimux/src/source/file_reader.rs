@@ -562,6 +562,15 @@ const FILE_TS_PROBE_BYTES: usize = 4 * BYTES_PER_MIB;
 /// and drops the rest: 1,048,576.
 const FILE_TS_DEGRADED_EVENTS_MAX: usize = 1024 * 1024;
 
+/// Programmes a file's TS demuxer tracks: 512.
+const FILE_TS_PROGRAMMES_MAX: usize = 512;
+
+/// Elementary PIDs a file's TS demuxer tracks: 2048.
+const FILE_TS_ES_PIDS_MAX: usize = 2048;
+
+/// In-progress PES bytes a file's TS demuxer holds across all PIDs: 64 MiB.
+const FILE_TS_PES_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
 /// The Transport Stream stage's probe backlog across all PIDs: 64 MiB.
 const FILE_TS_PROBE_TOTAL_BYTES: usize = 64 * BYTES_PER_MIB;
 
@@ -574,6 +583,10 @@ const FILE_PS_HELD_SAMPLES: usize = 4096;
 /// Bytes a Program Stream holds per stream before its track is announced:
 /// 256 MiB.
 const FILE_PS_HELD_BYTES: usize = 256 * BYTES_PER_MIB;
+/// What all Program Stream elementary streams together may hold before their tracks are announced.
+const FILE_PS_TOTAL_HELD_BYTES: usize = 512 * BYTES_PER_MIB;
+/// Distinct Program Stream elementary streams tracked.
+const FILE_PS_MAX_STREAMS: usize = 256;
 
 /// The largest Program Stream access unit: 64 MiB.
 /// The session's looping from a route's `loop` flag and optional pass limit (no limit loops
@@ -611,11 +624,16 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
             FILE_TS_PROBE_TOTAL_BYTES,
             FILE_TS_PROBE_BYTES,
             FILE_TS_DEGRADED_EVENTS_MAX,
+            FILE_TS_PROGRAMMES_MAX,
+            FILE_TS_ES_PIDS_MAX,
+            FILE_TS_PES_TOTAL_BYTES,
         ),
         ps: transmux::ps_demux::PsDemuxLimits::new(
             FILE_PS_PROBE_BYTES,
             FILE_PS_HELD_SAMPLES,
             FILE_PS_HELD_BYTES,
+            FILE_PS_TOTAL_HELD_BYTES,
+            FILE_PS_MAX_STREAMS,
             FILE_PS_MAX_ACCESS_UNIT_BYTES,
             FILE_PS_FALLBACK_FRAME_DURATION,
             mpeg_ps::PsLimits {

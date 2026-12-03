@@ -497,3 +497,80 @@ fn ac4_random_access_frames_set_the_random_access_indicator() {
     assert!(starts[0], "the sync frame opens with the indicator");
     assert!(starts[1..].iter().all(|set| !set), "later frames do not");
 }
+
+const BIG_AC4_FRAME_BYTES: usize = 30_000;
+const BIG_AC4_FIRST_PES_BYTES: usize = 20_000;
+const AC4_FRAMES_BEFORE_THE_BIG_ONE: usize = 3;
+const TS_HEADER: usize = 4;
+
+fn bare_pes(payload: &[u8]) -> Vec<u8> {
+    let mut pes = vec![0x00, 0x00, 0x01, 0xBD];
+    pes.extend_from_slice(&((payload.len() + 3) as u16).to_be_bytes());
+    pes.extend_from_slice(&[0x80, 0x00, 0x00]);
+    pes.extend_from_slice(payload);
+    pes
+}
+
+fn packetise(pid: u16, mut cc: u8, pes: &[u8]) -> Vec<u8> {
+    let room = TS - TS_HEADER;
+    let mut out = Vec::new();
+    for (i, chunk) in pes.chunks(room).enumerate() {
+        let mut p = [0xFFu8; TS];
+        p[0] = 0x47;
+        p[1] = ((pid >> 8) as u8 & 0x1F) | if i == 0 { 0x40 } else { 0 };
+        p[2] = pid as u8;
+        if chunk.len() == room {
+            p[3] = 0x10 | (cc & 0x0F);
+            p[TS_HEADER..].copy_from_slice(chunk);
+        } else {
+            p[3] = 0x30 | (cc & 0x0F);
+            let af_len = room - 1 - chunk.len();
+            p[TS_HEADER] = af_len as u8;
+            if af_len > 0 {
+                p[TS_HEADER + 1] = 0;
+            }
+            p[TS - chunk.len()..].copy_from_slice(chunk);
+        }
+        cc = cc.wrapping_add(1);
+        out.extend_from_slice(&p);
+    }
+    out
+}
+
+#[test]
+fn an_ac4_frame_larger_than_sixteen_kibibytes_straddling_two_pes_is_recovered() {
+    let (mut media, raws) = ac4_media();
+    media.tracks[0]
+        .samples
+        .truncate(AC4_FRAMES_BEFORE_THE_BIG_ONE);
+    let mut ts = ts_mux_stage::mux(&media);
+    let pid = pmt_entries(&ts)[0].1;
+    let next_cc = ts
+        .chunks_exact(TS)
+        .rfind(|p| pid_of(p) == pid)
+        .map(|p| (p[3] & 0x0F).wrapping_add(1))
+        .expect("the muxed AC-4 packets");
+    let big = build_syncframe(&vec![0x55u8; BIG_AC4_FRAME_BYTES]).expect("a legal large frame");
+    let after = build_syncframe(&raws[0]).expect("a real frame");
+    let first = bare_pes(&big[..BIG_AC4_FIRST_PES_BYTES]);
+    let mut second_payload = big[BIG_AC4_FIRST_PES_BYTES..].to_vec();
+    second_payload.extend_from_slice(&after);
+    let second = bare_pes(&second_payload);
+    let first_packets = packetise(pid, next_cc, &first);
+    let second_cc = next_cc.wrapping_add((first_packets.len() / TS) as u8);
+    ts.extend_from_slice(&first_packets);
+    ts.extend_from_slice(&packetise(pid, second_cc, &second));
+
+    let back = test_harness::collect::media_from_ts(&ts).expect("demux");
+    let sizes: Vec<usize> = back.tracks[0]
+        .samples
+        .iter()
+        .map(|s| s.data.len())
+        .collect();
+    assert_eq!(
+        sizes.len(),
+        AC4_FRAMES_BEFORE_THE_BIG_ONE + 2,
+        "every frame, the large one included: {sizes:?}"
+    );
+    assert!(sizes.contains(&BIG_AC4_FRAME_BYTES), "{sizes:?}");
+}

@@ -21,7 +21,7 @@ use std::process::Command;
 use std::time::Duration as StdDuration;
 
 use broadcast_core::stage::Instant;
-use dvb_si::mux::{SectionInterval, SiMux};
+use dvb_si::mux::SectionInterval;
 use mpeg_ts::ts::TS_PACKET_SIZE;
 
 use test_fixtures::process::scratch_dir;
@@ -144,7 +144,7 @@ fn tdt_and_tot_both_present_with_continuous_cc_per_tsduck() {
 
     let tdt = build_short_section(0x70, &[0xAA; 5]); // TDT: UTC_time(40 bits)
     let tot = build_short_section(0x73, &[0xBB; 8]); // TOT: UTC_time(40 bits) + garbage tail
-    let mut mux = SiMux::new();
+    let mut mux = new_mux();
     mux.upsert_tdt(tdt).expect("TDT is schedulable");
     mux.upsert_tot(tot).expect("TOT is schedulable");
     let packets = mux.poll(Instant::ZERO);
@@ -181,7 +181,7 @@ fn sdt_and_bat_both_present_per_tsduck() {
     // bouquet_descriptors_length(12 bits, =0) + reserved(4 bits) +
     // transport_stream_loop_length(12 bits, =0) — both loops empty.
     let bat = build_long_section(0x4A, 0x0001, &[0xF0, 0x00, 0xF0, 0x00]);
-    let mut mux = SiMux::new();
+    let mut mux = new_mux();
     mux.upsert_sdt_actual(sdt)
         .expect("SDT actual is schedulable");
     mux.upsert(
@@ -205,4 +205,10 @@ fn sdt_and_bat_both_present_per_tsduck() {
         tables_out.contains("TID 0x4A") || tables_out.contains("BAT"),
         "TSDuck did not report a BAT (table_id 0x4A) section: {tables_out}"
     );
+}
+
+fn new_mux() -> dvb_si::mux::SiMux {
+    dvb_si::mux::SiMux::new(dvb_si::mux::SiMuxLimits {
+        max_rejected: core::num::NonZeroUsize::new(8).expect("non-zero"),
+    })
 }

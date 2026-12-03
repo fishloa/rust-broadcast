@@ -24,7 +24,7 @@ const SECONDS_PER_MINUTE: u64 = 60;
 
 /// Section-set keys the SDT collector retains: this tool's chosen bound, kept
 /// at the value the library used to impose.
-const MAX_PARTIAL_KEYS: usize = 256;
+const MAX_PARTIAL_KEYS: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.saturating_add(255);
 
 /// Limits of the EPG store: this tool's chosen bounds, kept at the values the
 /// library used to impose.

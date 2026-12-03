@@ -39,11 +39,16 @@ fn limits() -> FileStreamLimits {
             64 * MIB,
             4 * MIB,
             1 << 20,
+            512,
+            2048,
+            64 << 20,
         ),
         ps: transmux::ps_demux::PsDemuxLimits::new(
             MIB,
             4096,
             256 * MIB,
+            512 << 20,
+            256,
             64 * MIB,
             3600,
             mpeg_ps::PsLimits {

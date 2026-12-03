@@ -218,9 +218,14 @@ impl ServerSession {
             };
             // §12.39: the reply carries the one spec the server selected.
             let mut chosen = chosen;
-            if chosen.lower_transport != Some(LowerTransport::Tcp) && chosen.server_port.is_none() {
-                chosen.server_port = self.server_ports;
-            }
+            chosen.destination = None;
+            chosen.source = None;
+            chosen.ttl = None;
+            chosen.server_port = if chosen.lower_transport == Some(LowerTransport::Tcp) {
+                None
+            } else {
+                self.server_ports
+            };
             let transport = Transport::single(chosen);
             let session_id = match self.session_id {
                 Some(id) => id,

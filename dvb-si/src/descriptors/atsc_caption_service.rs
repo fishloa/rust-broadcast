@@ -25,7 +25,7 @@ use super::{descriptor_body, write_descriptor_header};
 use crate::error::{Error, Result};
 use crate::text::{LANG_CODE_LEN, LangCode};
 use alloc::vec::Vec;
-use broadcast_core::len::{fit_bits, fit_u8, need_out};
+use broadcast_core::len::{fit_bits, need_out};
 use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
 
@@ -38,7 +38,7 @@ const SERVICE_LEN: usize = 6;
 const SERVICE_TAIL_OFFSET: usize = LANG_CODE_LEN + 1;
 /// Offset of the low `reserved_b` byte within an entry.
 const RESERVED_B_LO_OFFSET: usize = LANG_CODE_LEN + 2;
-const MAX_SERVICES: usize = 16;
+const COUNT_BITS: u32 = 5;
 const COUNT_MASK: u8 = 0x1F;
 const RESERVED_HEAD_SHIFT: u32 = 5;
 const DIGITAL_CC_BIT: u8 = 0x80;
@@ -254,14 +254,8 @@ impl Serialize for AtscCaptionServiceDescriptor {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let len = self.serialized_len();
         need_out(buf, len, "AtscCaptionServiceDescriptor")?;
-        if self.services.len() > MAX_SERVICES {
-            return Err(Error::ValueOutOfRange {
-                field: "number_of_services",
-                reason: "exceeds the 16 services A/65 allows",
-            });
-        }
+        let count = fit_bits(self.services.len() as u64, COUNT_BITS, "number_of_services")? as u8;
         write_descriptor_header(buf, TAG, len - HEADER_LEN)?;
-        let count = fit_u8(self.services.len(), "number_of_services")?;
         let head = self.reserved_head.get() as u8;
         buf[HEADER_LEN] = (head << RESERVED_HEAD_SHIFT) | count;
         let mut i = HEADER_LEN + COUNT_BYTE_LEN;
@@ -413,12 +407,43 @@ mod tests {
                 false,
                 false
             );
-            17
+            32
         ]);
         assert!(matches!(
             &(many.serialize_into(&mut [0u8; 256])),
-            Err(crate::error::Error::ValueOutOfRange { .. })
+            Err(crate::error::Error::FieldOverflow(_))
         ));
+    }
+
+    #[test]
+    fn the_fuzz_found_nineteen_service_descriptor_round_trips() {
+        let bytes = [
+            0x86, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73,
+            0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73,
+            0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73,
+            0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73, 0x73,
+            0x73, 0x73, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20,
+            0x00, 0x3F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+        let d = round_trip(&bytes);
+        assert_eq!(d.services.len(), 19);
+    }
+
+    /// The 5-bit `number_of_services` carries up to 31; A/65's 1 to 16 range is
+    /// not a wire limit, so what parses must serialize byte-identically.
+    #[test]
+    fn a_service_count_beyond_sixteen_round_trips() {
+        for count in [17usize, 31] {
+            let mut bytes = vec![TAG, (1 + count * SERVICE_LEN) as u8, 0xE0 | count as u8];
+            for _ in 0..count {
+                bytes.extend_from_slice(&[b'e', b'n', b'g', 0x7F, 0x3F, 0xFF]);
+            }
+            let d = round_trip(&bytes);
+            assert_eq!(d.services.len(), count);
+        }
     }
 
     #[test]

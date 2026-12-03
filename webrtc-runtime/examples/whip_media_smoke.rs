@@ -245,6 +245,8 @@ async fn main() {
             epoch: std::time::Instant::now(),
             max_remote_candidates: webrtc_runtime::media::MAX_REMOTE_CANDIDATES,
             timer_floor: core::time::Duration::from_millis(1),
+            replay_window: 1024,
+            max_consecutive_bad_dtls_records: 8,
         },
     )
     .expect("build media transport");

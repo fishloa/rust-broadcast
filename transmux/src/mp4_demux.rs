@@ -716,6 +716,32 @@ fn abandon_reason(err: &Error, info: &TrackInfo) -> AbandonReason {
 
 impl Mp4Demux {
     fn on_sample(&mut self, sref: SampleRef) -> Result<bool> {
+        let limit = self.config.limits.max_sample_bytes;
+        if sref.size > limit {
+            if self.config.mode == isobmff::Mode::Strict {
+                return Err(Error::LimitExceeded(
+                    broadcast_core::error::LimitExceeded::new(
+                        "sample size",
+                        u64::from(limit),
+                        u64::from(sref.size),
+                    ),
+                ));
+            }
+            self.events.push_back(DemuxEvent::damage(
+                broadcast_core::damage::Damage::new(
+                    broadcast_core::damage::DamageKind::LimitReached,
+                    broadcast_core::damage::Severity::Degraded,
+                    "sample size",
+                )
+                .with_byte_range(ByteRange::new(sref.offset, u64::from(sref.size)))
+                .with_track(sref.track),
+            ));
+            if self.batch.is_empty() {
+                return Ok(true);
+            }
+            self.seal_batch();
+            return Ok(false);
+        }
         if sref.size == 0 {
             if self.batch.is_empty() {
                 self.emit_sample(sref, Bytes::new())?;

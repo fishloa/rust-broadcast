@@ -76,6 +76,10 @@ impl KeyParity {
 
 broadcast_core::impl_spec_display!(KeyParity);
 
+/// Packets one key may encrypt before its keystream repeats: the AES-CTR counter is the salt
+/// XOR the 31-bit packet sequence number (§6.1.2).
+pub const KEYSTREAM_PACKETS: u64 = 1 << 31;
+
 /// KM Refresh packet-count thresholds (`draft-sharabayko-srt-01` §6.1.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -98,14 +102,22 @@ impl KmRefreshThresholds {
     /// # Errors
     ///
     /// [`Error::InvalidField`] unless `0 < pre_announcement_period <
-    /// refresh_period`: a zero period would rotate on every packet, and a
-    /// pre-announcement at or past the refresh point would announce the next
-    /// key only once it had already replaced the current one.
+    /// refresh_period <= KEYSTREAM_PACKETS - pre_announcement_period`: a zero period would
+    /// rotate on every packet, a pre-announcement at or past the refresh point would announce
+    /// the next key only once it had already replaced the current one, and a key kept for
+    /// `KEYSTREAM_PACKETS` (2^31) packets would repeat its keystream, because the cipher counter
+    /// follows the 31-bit packet sequence number.
     pub fn new(refresh_period: u64, pre_announcement_period: u64) -> Result<Self, Error> {
         if pre_announcement_period == 0 || pre_announcement_period >= refresh_period {
             return Err(Error::InvalidField(InvalidField::new(
                 "pre_announcement_period",
                 "must be non-zero and below refresh_period",
+            )));
+        }
+        if refresh_period > KEYSTREAM_PACKETS - pre_announcement_period {
+            return Err(Error::InvalidField(InvalidField::new(
+                "refresh_period",
+                "must leave a pre-announcement below the 2^31 packets one key may encrypt",
             )));
         }
         Ok(KmRefreshThresholds {
@@ -316,6 +328,10 @@ mod tests {
                 "refresh {refresh}, pre-announce {pre_announce} must be rejected"
             );
         }
+        assert!(KmRefreshThresholds::new(KEYSTREAM_PACKETS, 4000).is_err());
+        assert!(KmRefreshThresholds::new(u64::MAX, 4000).is_err());
+        assert!(KmRefreshThresholds::new(KEYSTREAM_PACKETS - 3999, 4000).is_err());
+        assert!(KmRefreshThresholds::new(KEYSTREAM_PACKETS - 4000, 4000).is_ok());
         let t = KmRefreshThresholds::new(100, 10).unwrap();
         assert_eq!(t.refresh_period(), 100);
         assert_eq!(t.pre_announcement_period(), 10);

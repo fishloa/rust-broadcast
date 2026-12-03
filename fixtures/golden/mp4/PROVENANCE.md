@@ -33,3 +33,8 @@ generated from unmodified `main` at commit 182d03f78bd508981c2f2dace5efeebcfe882
 The W1-T `xs:duration` change (Task 12c) intentionally edits the `PT...S` values in the `*.mpd` goldens (listed in the CHANGELOG);
 these four files stay byte-identical.
 
+
+`track-ids.txt`, row `private/fixtures/suites/tsduck/input/test-059.ts` (audit R9-5, #4708; owner-authorised re-pin): tracks 11-16 went from
+`11x85 12x48 13x60 14x54 15x8 16x7` to `11x46 12x36 13x36 14x36 15x5 16x4`. That capture's PAT flips between two versions, one listing programme 1045
+(PMT PID 400) and one not. The demuxer now treats the dropped programme as gone: its tracks and PIDs are released when the PAT that omits it is
+complete, and what the programme's PIDs carry until the PAT lists it again is dropped. Tracks 1-10 and every other row are unchanged.

@@ -152,8 +152,8 @@ fn a_tail_scan_reads_only_the_periods_its_window_needs() {
     );
 
     let whole = open(&root, "cam").scan().expect("scan");
-    let from_whole = window(&merge::<()>(&whole.segments, &[]), wanted);
-    let from_tail = window(&merge::<()>(&tail.segments, &[]), wanted);
+    let from_whole = window(&merge::<()>(&whole.segments, &[]), wanted).segments;
+    let from_tail = window(&merge::<()>(&tail.segments, &[]), wanted).segments;
     assert_eq!(from_tail, from_whole);
 
     let live = [LiveSegment::new(
@@ -162,8 +162,8 @@ fn a_tail_scan_reads_only_the_periods_its_window_needs() {
         (),
     )];
     assert_eq!(
-        window(&merge(&tail.segments, &live), wanted),
-        window(&merge(&whole.segments, &live), wanted),
+        window(&merge(&tail.segments, &live), wanted).segments,
+        window(&merge(&whole.segments, &live), wanted).segments,
     );
 
     let unbounded = open(&root, "cam");
@@ -263,6 +263,7 @@ fn a_live_catchup_playlist_is_the_committed_golden() {
         &Uris,
         CatchupKind::Live {
             removes_leading: false,
+            discontinuity_sequence: 0,
         },
     )
     .expect("render");
@@ -293,6 +294,7 @@ fn the_playlist_kind_decides_type_and_endlist() {
     let render = |kind| render_catchup(&catchup_segments(), &Uris, kind).expect("render");
     let removing = render(CatchupKind::Live {
         removes_leading: true,
+        discontinuity_sequence: 0,
     });
     assert!(!removing.contains("#EXT-X-PLAYLIST-TYPE"), "{removing}");
     assert!(!removing.contains("#EXT-X-ENDLIST"));
@@ -347,4 +349,83 @@ fn a_segment_read_completes_while_a_playlist_read_is_in_progress() {
         Ok(100),
         "the segment read waited on the playlist read"
     );
+}
+
+fn run_of_discontinuities() -> Vec<CatchupSegment<u32>> {
+    (1..=10u32)
+        .map(|seq| {
+            CatchupSegment::new(SegmentSeq::new(seq), Duration::from_secs(2))
+                .with_init(Some(InitRef::Live(1)))
+                .with_discontinuous(seq == 3 || seq == 5 || seq == 9)
+        })
+        .collect()
+}
+
+fn discontinuity_sequence_of(text: &str) -> Option<u64> {
+    text.lines()
+        .find_map(|line| line.strip_prefix("#EXT-X-DISCONTINUITY-SEQUENCE:"))
+        .map(|value| value.parse().expect("a number"))
+}
+
+/// R11-a (#4711): a live playlist that removes leading segments carries
+/// `EXT-X-DISCONTINUITY-SEQUENCE`, counting the discontinuities that slid out
+/// of the window (RFC 8216bis §6.2.2).
+#[test]
+fn discontinuities_scrolling_out_of_the_window_raise_the_discontinuity_sequence() {
+    let segments = run_of_discontinuities();
+    let render = |wanted: Option<Duration>| {
+        let windowed = window(&segments, wanted);
+        let text = render_catchup(
+            &windowed.segments,
+            &Uris,
+            CatchupKind::Live {
+                removes_leading: true,
+                discontinuity_sequence: windowed.dropped_discontinuities,
+            },
+        )
+        .expect("render");
+        (windowed, text)
+    };
+
+    let (whole, text) = render(None);
+    assert_eq!(whole.dropped_discontinuities, 0);
+    assert_eq!(discontinuity_sequence_of(&text), Some(0), "{text}");
+
+    let (tail, text) = render(Some(Duration::from_secs(6)));
+    assert_eq!(tail.segments.first().map(|s| s.seq.value()), Some(7));
+    assert_eq!(tail.dropped_discontinuities, 2);
+    assert_eq!(discontinuity_sequence_of(&text), Some(2), "{text}");
+    assert_eq!(text.matches("#EXT-X-DISCONTINUITY\n").count(), 1, "{text}");
+    assert!(text.contains("#EXT-X-MEDIA-SEQUENCE:7"), "{text}");
+
+    let (_, one_more_slid_out) = render(Some(Duration::from_secs(1)));
+    assert_eq!(discontinuity_sequence_of(&one_more_slid_out), Some(3));
+}
+
+#[test]
+fn the_streamed_playlist_carries_the_same_discontinuity_sequence() {
+    let segments = window(&run_of_discontinuities(), Some(Duration::from_secs(6)));
+    let kind = CatchupKind::Live {
+        removes_leading: true,
+        discontinuity_sequence: segments.dropped_discontinuities,
+    };
+    let whole = render_catchup(&segments.segments, &Uris, kind).expect("whole");
+    let mut summary = dvr_runtime::read::CatchupSummary::new();
+    summary.observe(&segments.segments, &Uris).expect("observe");
+    let mut writer = dvr_runtime::read::CatchupWriter::new(&summary, kind);
+    let mut streamed = writer.header().expect("header");
+    streamed.push_str(&writer.chunk(&segments.segments, &Uris).expect("chunk"));
+    streamed.push_str(&writer.end().expect("end"));
+    assert_eq!(streamed, whole);
+}
+
+#[test]
+fn a_period_playlist_carries_no_discontinuity_sequence() {
+    let text = render_catchup(
+        &run_of_discontinuities(),
+        &Uris,
+        CatchupKind::Period { closed: true },
+    )
+    .expect("render");
+    assert_eq!(discontinuity_sequence_of(&text), None);
 }

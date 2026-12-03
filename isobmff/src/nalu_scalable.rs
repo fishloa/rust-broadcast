@@ -50,6 +50,7 @@ use crate::box_types::{
     write_full_box_header,
 };
 use crate::error::{Error, Result};
+use crate::framed::{Framed, HeaderForm};
 use crate::nalu_substream::MultiviewRelationAttributeBox;
 
 /// `svcC`.
@@ -2190,7 +2191,7 @@ pub struct MultiviewGroupRelationBox {
     version: u8,
     flags: u32,
     multiview_group_ids: Vec<u32>,
-    relation_attributes: MultiviewRelationAttributeBox,
+    relation_attributes: Framed<MultiviewRelationAttributeBox>,
     trailing: Vec<u8>,
 }
 
@@ -2205,7 +2206,7 @@ impl MultiviewGroupRelationBox {
             version: 0,
             flags: 0,
             multiview_group_ids,
-            relation_attributes,
+            relation_attributes: Framed::new(HeaderForm::Compact, relation_attributes),
             trailing: Vec::new(),
         }
     }
@@ -2219,7 +2220,13 @@ impl MultiviewGroupRelationBox {
     /// The `mvra` relation attributes.
     #[must_use]
     pub const fn relation_attributes(&self) -> &MultiviewRelationAttributeBox {
-        &self.relation_attributes
+        self.relation_attributes.inner()
+    }
+
+    /// The header form the `mvra` box was read with.
+    #[must_use]
+    pub const fn relation_attributes_form(&self) -> HeaderForm {
+        self.relation_attributes.form()
     }
 
     /// Bytes after the relation attributes box, as read.
@@ -2244,7 +2251,7 @@ impl<'a> Parse<'a> for MultiviewGroupRelationBox {
         }
         let rest = c.rest();
         let used = parse_box(rest)?.1;
-        let relation_attributes = MultiviewRelationAttributeBox::parse(&rest[..used])?;
+        let relation_attributes = Framed::<MultiviewRelationAttributeBox>::parse(&rest[..used])?;
         Ok(Self {
             version,
             flags,

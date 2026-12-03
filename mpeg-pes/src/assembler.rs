@@ -58,6 +58,14 @@ impl PesAssembler {
         self.buf.len()
     }
 
+    /// Bytes allocated for the in-progress unit: what the buffer holds in
+    /// memory, which exceeds [`len`](Self::len) by what a declared
+    /// `PES_packet_length` reserved ahead of the bytes arriving.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.buf.capacity()
+    }
+
     /// Whether the in-progress unit buffer is empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {

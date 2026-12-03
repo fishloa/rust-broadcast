@@ -60,6 +60,7 @@ mod push_rtsp_wire;
 mod push_serve;
 mod push_ts_stream;
 mod push_wire_goldens;
+mod reconnect_in_progress;
 mod reconnect_policy;
 #[cfg(all(feature = "whip", feature = "whep", feature = "test-hooks"))]
 mod rtmp_read_failure;

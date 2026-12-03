@@ -108,7 +108,7 @@ fn window_keeps_only_the_trailing_seconds() {
         catchup(3, 10, false),
     ];
     let windowed = window(&combined, Some(Duration::from_secs(5)));
-    let seqs: Vec<u32> = windowed.iter().map(|s| s.seq.value()).collect();
+    let seqs: Vec<u32> = windowed.segments.iter().map(|s| s.seq.value()).collect();
     assert_eq!(seqs, vec![3]);
 }
 
@@ -127,6 +127,7 @@ fn window_is_correct_across_a_reconnect_whose_pts_restarted() {
     ];
     let seqs = |w| -> Vec<u32> {
         window(&combined, Some(Duration::from_secs(w)))
+            .segments
             .iter()
             .map(|s| s.seq.value())
             .collect()
@@ -136,14 +137,18 @@ fn window_is_correct_across_a_reconnect_whose_pts_restarted() {
     assert_eq!(seqs(4), vec![8, 9]);
     assert_eq!(seqs(1), vec![9]);
     assert_eq!(seqs(10_000), vec![1, 2, 3, 4, 5, 7, 8, 9]);
-    assert!(window::<u8>(&[], Some(Duration::from_secs(5))).is_empty());
+    assert!(
+        window::<u8>(&[], Some(Duration::from_secs(5)))
+            .segments
+            .is_empty()
+    );
 }
 
 #[test]
 fn window_none_or_zero_returns_everything() {
     let combined = [catchup(1, 2, false)];
-    assert_eq!(window(&combined, None).len(), 1);
-    assert_eq!(window(&combined, Some(Duration::ZERO)).len(), 1);
+    assert_eq!(window(&combined, None).segments.len(), 1);
+    assert_eq!(window(&combined, Some(Duration::ZERO)).segments.len(), 1);
 }
 
 #[test]
@@ -185,7 +190,7 @@ fn a_marker_for_another_period_or_container_is_rejected() {
         ),
         Err(PlaylistError::ContainerMismatch)
     ));
-    let other_version = golden.replace("VERSION=1", "VERSION=2");
+    let other_version = golden.replace("VERSION=2", "VERSION=3");
     assert!(matches!(
         parse_period_playlist(
             PeriodNum::new(4),
@@ -193,7 +198,7 @@ fn a_marker_for_another_period_or_container_is_rejected() {
             other_version.as_bytes(),
             &test_harness::limits::hls(),
         ),
-        Err(PlaylistError::UnsupportedVersion { found: 2, .. })
+        Err(PlaylistError::UnsupportedVersion { found: 3, .. })
     ));
 }
 
@@ -578,5 +583,31 @@ fn catch_up_plans_over_an_untimed_segment() {
     assert_eq!(planned[1].duration, Duration::from_secs(2));
     assert!(!planned[2].discontinuous, "a gap-free chain");
     let windowed = window(&planned, Some(Duration::from_secs(3)));
-    assert_eq!(windowed.len(), 2);
+    assert_eq!(windowed.segments.len(), 2);
+}
+
+/// Found by the `dvr_playlist` fuzz target: two `EXT-X-SERVER-CONTROL` lines
+/// naming the same unmodelled attribute were read into one list twice, so the
+/// playlist rendered from them did not parse back.
+#[test]
+fn a_playlist_with_a_repeated_server_control_attribute_renders_and_parses_back() {
+    let text = b"#EXTM3U\n#\n#EXT-X-TARGETDURATION:3\n\
+#EXT-X-RUSTBROADCAST-ARCHIVE:VERSION=1,CONTAINER=TS,PERIOD=4\n\n\
+#EXT-X-SERVER-CONTROL:C1\0\0\0\0TS=0,\n\
+#EXT-X-SERVER-CONTROL:C1\0\0\0\0TS=\n";
+    let limits = test_harness::limits::hls();
+    let period = PeriodNum::new(4);
+    let playlist = parse_period_playlist(period, ArchiveContainer::Ts, text, &limits)
+        .expect("the archive playlist parses");
+    let name = CustomTagName::new("EXT-X-RUSTBROADCAST-TIMING").expect("tag name");
+    let options = ParseOptions::default().with_segment_scoped_tag(name);
+    let complete = &text[..text.len() - 1];
+    let complete = std::str::from_utf8(complete).expect("text");
+    let parsed = MediaPlaylist::parse_with_options(&format!("{complete}\n"), &limits, &options)
+        .expect("parses");
+    let rendered = parsed.to_m3u8().expect("renders");
+    let again = parse_period_playlist(period, ArchiveContainer::Ts, rendered.as_bytes(), &limits)
+        .expect("a rendered archive playlist parses back");
+    assert_eq!(again.segments, playlist.segments);
+    assert_eq!(again.closed, playlist.closed);
 }

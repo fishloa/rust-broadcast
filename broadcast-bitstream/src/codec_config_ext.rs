@@ -55,6 +55,14 @@ const BIT_DEPTH_LUMA_BIAS: u8 = 8;
 /// `bit_depth_chroma_minus8` is `bit_depth_chroma - 8` (H.264 §7.3.2.1.1).
 const BIT_DEPTH_CHROMA_BIAS: u8 = 8;
 
+/// A built configuration box, refused when its own serializer cannot write it
+/// (a count or length past its field, a bit depth the record cannot carry), so
+/// no builder here returns a record that fails to serialize later.
+fn checked<T: broadcast_core::Serialize<Error = isobmff::Error>>(config: T) -> Result<T> {
+    config.try_to_bytes()?;
+    Ok(config)
+}
+
 /// Build an `avcC` configuration box from already-classified SPS/PPS NAL
 /// units (the value-level building block behind an SDP
 /// `sprop-parameter-sets` interpreter).
@@ -116,7 +124,7 @@ pub fn avc_config_from_sps_pps(sps: Vec<AvcSps>, pps: Vec<AvcPps>) -> Result<AVC
             .map(|i| i.bit_depth_chroma().saturating_sub(BIT_DEPTH_CHROMA_BIAS)),
         sps_ext: Vec::new(),
     };
-    Ok(AVCConfigurationBox::new(record))
+    checked(AVCConfigurationBox::new(record))
 }
 
 /// `configurationVersion` of an `hvcC` record (ISO/IEC 14496-15:2017 §8.3.3.1.2).
@@ -187,7 +195,7 @@ pub fn hevc_config_from_sps_pps_vps(
             prefix_sei.into_iter().map(HevcNalUnit::new).collect(),
         ));
     }
-    Ok(HEVCConfigurationBox::new(HEVCDecoderConfigurationRecord {
+    checked(HEVCConfigurationBox::new(HEVCDecoderConfigurationRecord {
         configuration_version: HVCC_CONFIGURATION_VERSION,
         general_profile_space: info.general_profile_space(),
         general_tier_flag: info.general_tier_flag(),
@@ -284,7 +292,7 @@ pub fn vvc_config_from_parameter_sets(
         _ => (None, 0),
     };
     let ptl_present = ptl.is_some();
-    Ok(VvcConfigurationBox::new(VvcDecoderConfigurationRecord {
+    checked(VvcConfigurationBox::new(VvcDecoderConfigurationRecord {
         length_size_minus_one: NAL_LENGTH_SIZE_MINUS_ONE,
         ptl_present,
         ols_idx: 0,
@@ -503,6 +511,31 @@ f56a4bc97a89422c81168412421c43425c8e54330463c50000003001000000300c1\
         assert!(
             matches!(err, Error::BufferTooShort(..) | Error::InvalidValue(..)),
             "must be a structured decode error, got {err:?}"
+        );
+    }
+
+    /// H.264 lets `bit_depth_luma_minus8` reach 6, but an `avcC` trailer holds
+    /// at most 4 (ISO/IEC 14496-15:2017 §5.3.3.1.3): the SPS decodes, the
+    /// record it would fill cannot be written, so no record is built.
+    #[test]
+    fn an_sps_bit_depth_the_record_cannot_carry_gives_no_record() {
+        let sps = alloc::vec![0x67u8, 0x64, 0x00, 0x1E, 0xA3, 0x18, 0xE8, 0x14, 0x1F, 0x90];
+        assert_eq!(decode_avc_sps(&sps).expect("decodes").bit_depth_luma(), 13);
+        let pps = alloc::vec![0x68u8, 0xCE, 0x3C, 0x80];
+        let err =
+            avc_config_from_sps_pps(alloc::vec![AvcSps::new(sps)], alloc::vec![AvcPps::new(pps)])
+                .expect_err("a record that cannot serialize is not built");
+        assert!(matches!(err, Error::Isobmff(..)), "{err:?}");
+    }
+
+    #[test]
+    fn an_sps_longer_than_its_length_field_gives_no_record() {
+        let mut sps = alloc::vec![0x67u8, 0x42, 0x00, 0x1E];
+        sps.resize(usize::from(u16::MAX) + 1, 0xAA);
+        let pps = alloc::vec![0x68u8, 0xCE, 0x3C, 0x80];
+        assert!(
+            avc_config_from_sps_pps(alloc::vec![AvcSps::new(sps)], alloc::vec![AvcPps::new(pps)])
+                .is_err()
         );
     }
 

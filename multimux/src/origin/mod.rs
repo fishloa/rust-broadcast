@@ -1538,6 +1538,7 @@ async fn serve_with_registry_impl(
             .with_program_date_time(config.program_date_time)
             .with_hold_cold_playlist(config.hold_cold_playlist)
             .with_max_concurrent_warms(config.max_concurrent_warms_per_route)
+            .with_blocking_wait(config.blocking_wait)
             .with_declared_bandwidth_bps(route.declared_bandwidth_bps)
             .with_audio_renditions(route.audio_renditions.clone())
             .with_closed_caption_overrides(route.closed_caption_overrides.clone())
@@ -3685,6 +3686,131 @@ mod tests {
 
         for h in floods {
             h.abort();
+        }
+        server.abort();
+    }
+
+    /// R11-b (#4711): requests parked on a part that does not exist yet (the
+    /// preload hint every LL-HLS viewer keeps open) draw from the route's
+    /// blocking pool, never the ordinary pool, so they cannot starve ordinary
+    /// requests on their own route or on another, and the parked requests
+    /// beyond the pool's bound are shed with `503` and `Retry-After`.
+    #[tokio::test]
+    async fn parked_preload_hint_parts_use_the_blocking_pool_and_never_starve_ordinary_requests() {
+        const ORDINARY_BOUND: usize = 2;
+        const BLOCKING_BOUND: usize = 2;
+        let handle = crate::prometheus::install();
+        let mut streams = HashMap::new();
+        for name in ["cam1", "cam2"] {
+            let store = Arc::new(RouteHandle::new(
+                RouteConfig::default()
+                    .with_target_duration(std::time::Duration::from_secs(4))
+                    .with_part_target(Duration::from_millis(500))
+                    .with_window_segments(8),
+            ));
+            store.publish_new_program(crate::route::SPTS_PROGRAM_ID);
+            store.set_init(crate::route::SPTS_PROGRAM_ID, vec![0xAA; 4]);
+            store
+                .add_segment(
+                    crate::route::SPTS_PROGRAM_ID,
+                    transmux::ll_hls::SegmentInfo::new(vec![0x20; 8], Duration::from_secs(4), 1)
+                        .with_part_count(1),
+                )
+                .expect("add_segment");
+            streams.insert(
+                name.to_string(),
+                (
+                    store,
+                    vec![Arc::new(HlsOutput::low_latency(
+                        crate::output::hls::DEFAULT_PLAYLIST_NAME,
+                    )) as Arc<dyn Output>],
+                ),
+            );
+        }
+        let limits = HttpLimits {
+            max_concurrent_requests: ORDINARY_BOUND,
+            max_blocking_reloads_per_route: BLOCKING_BOUND,
+            queue_timeout: std::time::Duration::from_millis(50),
+            request_timeout: std::time::Duration::from_secs(20),
+            ..HttpLimits::default()
+        };
+        let app = router(Arc::new(AppState::new(streams).with_limits(limits)));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let client = crate::source::client_host::http_client().expect("reqwest client");
+        let playlist = client
+            .get(format!("http://{addr}/cam1/media.m3u8"))
+            .send()
+            .await
+            .expect("playlist")
+            .text()
+            .await
+            .expect("playlist text");
+        let closed = playlist
+            .lines()
+            .find(|line| line.starts_with("seg-"))
+            .expect("the closed segment's URI");
+        let (stem, _) = closed.rsplit_once("-1.m4s").expect("segment 1");
+        let part_url = format!(
+            "http://{addr}/cam1/{}-2.0.m4s",
+            stem.replacen("seg-", "part-", 1)
+        );
+        let parked_requests = (0..BLOCKING_BOUND)
+            .map(|_| {
+                let (c, u) = (client.clone(), part_url.clone());
+                tokio::spawn(async move { c.get(u).send().await.map(|r| r.status()) })
+            })
+            .collect::<Vec<_>>();
+        let gauge = |handle: &metrics_exporter_prometheus::PrometheusHandle| -> f64 {
+            handle
+                .render()
+                .lines()
+                .filter(|l| l.starts_with(crate::prometheus::ACTIVE_BLOCKING_REQUESTS))
+                .filter_map(|l| l.rsplit(' ').next().and_then(|v| v.parse::<f64>().ok()))
+                .fold(0.0, f64::max)
+        };
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while gauge(&handle) < BLOCKING_BOUND as f64 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the preload-hint requests never parked"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+
+        for path in ["cam1/media.m3u8", "cam2/media.m3u8", "cam1/init-1.mp4"] {
+            let ordinary = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                client.get(format!("http://{addr}/{path}")).send(),
+            )
+            .await
+            .expect("the ordinary request must not hang")
+            .expect("ordinary request");
+            assert_ne!(
+                ordinary.status(),
+                reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                "{path}: parked parts must not take the ordinary pool"
+            );
+        }
+
+        let over_the_bound = client.get(&part_url).send().await.expect("request");
+        assert_eq!(
+            over_the_bound.status(),
+            reqwest::StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert!(
+            over_the_bound
+                .headers()
+                .contains_key(reqwest::header::RETRY_AFTER)
+        );
+
+        for parked in parked_requests {
+            parked.abort();
         }
         server.abort();
     }

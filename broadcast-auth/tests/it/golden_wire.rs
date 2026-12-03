@@ -52,7 +52,7 @@ fn signed_url_query_strings_match_golden() {
     let mut out = String::new();
     for (kid, path, exp, ip) in cases {
         let ip_text = ip.map_or_else(|| "-".to_string(), |i| i.to_string());
-        let query = k.sign(kid, path, exp, ip).unwrap();
+        let query = k.sign(kid, "GET", path, &[], exp, ip).unwrap();
         out.push_str(&format!("{kid}\t{path}\t{exp}\t{ip_text}\t{query}\n"));
     }
     check("signed-url-sign.txt", &out);
