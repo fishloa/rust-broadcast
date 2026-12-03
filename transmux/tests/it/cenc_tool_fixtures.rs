@@ -761,6 +761,45 @@ fn the_conformance_files_leave_non_vcl_nal_units_clear() {
     }
 }
 
+/// The slice segment header sits in the clear in MPEG's conformance files, so
+/// its length is read from the protected sample itself: it is the clear run
+/// under `cbcs`, and the clear run less an alignment remainder of at most 15
+/// bytes under `cenc`, `cens` and `cbc1`.
+#[test]
+fn the_conformance_files_clear_run_is_the_slice_segment_header() {
+    let Some(root) = test_fixtures::conformance("transmux cenc_tool_fixtures slice header") else {
+        return;
+    };
+    let mut compared = 0usize;
+    for (file, scheme) in CONFORMANCE_HEVC {
+        let path = root
+            .join("data/file_features/under_consideration/cenc")
+            .join(file);
+        let bytes = std::fs::read(&path).expect("conformance file");
+        let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+        let lengths = hevc_slice_header_lengths(&media);
+        let shapes = nal_shapes(&media, true);
+        for (s, (mine, tool)) in lengths.iter().zip(&shapes).enumerate() {
+            for (n, (len, shape)) in mine.iter().zip(tool).enumerate() {
+                let Some(len) = len else { continue };
+                let who = format!("{file} ({scheme:?}) sample {s} NAL {n}");
+                if scheme == CencScheme::Cbcs {
+                    assert_eq!(*len, shape.clear_prefix, "{who}");
+                } else {
+                    let remainder = shape.clear_prefix.checked_sub(*len);
+                    assert!(
+                        remainder.is_some_and(|r| r < BLOCK_REMAINDER_MAX + 1),
+                        "{who}: clear {} slice header {len}",
+                        shape.clear_prefix
+                    );
+                }
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared > 0);
+}
+
 /// The comparison again, against the tools run now over the clear clip: the
 /// committed files are what the tools write today.
 #[test]
@@ -1429,4 +1468,72 @@ fn hevc_slice_header_lengths_equal_the_values_recorded_in_the_evidence_note() {
             .unwrap_or_else(|| panic!("{name}: no `{HEVC_NOTE_TAG}` line in the note"));
         assert_eq!(hevc_histogram(&media), want.trim(), "{name}");
     }
+}
+
+/// The same comparison as `hevc_slice_header_length_is_the_clear_run_both_tools_write_under_cbcs`
+/// with the tools run now over the committed clear clips.
+#[test]
+fn hevc_slice_header_length_is_the_clear_run_of_the_tools_run_now() {
+    let b4 = require_tool_lenient("mp4encrypt", "--version", "REQUIRE_MP4ENCRYPT");
+    let gp = require_tool("gpac", "-h", "REQUIRE_GPAC");
+    if !(b4 || gp) {
+        return;
+    }
+    let dir = test_fixtures::process::scratch_dir("hevc_slice_header_live");
+    let drm = dir.join("drm.xml");
+    std::fs::write(&drm, gpac_drm(CencScheme::Cbcs, true)).expect("drm");
+    let mut compared = 0usize;
+    for clip in HEVC_SLICE_HEADER_CLIPS {
+        let source = test_fixtures::root()
+            .join(HEVC_SLICE_HEADER_DIR)
+            .join(format!("{clip}.mp4"));
+        if b4 {
+            let fragmented = dir.join(format!("frag-{clip}.mp4"));
+            run_tool(
+                Command::new(tool("mp4fragment"))
+                    .args(["--fragment-duration", "500"])
+                    .arg(&source)
+                    .arg(&fragmented),
+                "mp4fragment",
+            );
+            let output = dir.join(format!("b4-{clip}.mp4"));
+            run_tool(
+                Command::new(tool("mp4encrypt"))
+                    .args(["--method", "MPEG-CBCS", "--key"])
+                    .arg(format!("1:{}:0123456789abcdef", hex(&KEY)))
+                    .arg("--property")
+                    .arg(format!("1:KID:{}", hex(&KID)))
+                    .arg(&fragmented)
+                    .arg(&output),
+                "mp4encrypt",
+            );
+            let bytes = std::fs::read(&output).expect("read");
+            let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+            compared += assert_hevc_header_lengths_are_the_clear_runs(
+                &format!("live b4 {clip}"),
+                &demux_hevc_slice_clip(clip),
+                &nal_shapes(&media, true),
+            );
+        }
+        if gp {
+            let output = dir.join(format!("gp-{clip}.mp4"));
+            run_tool(
+                Command::new(tool("gpac"))
+                    .arg("-i")
+                    .arg(&source)
+                    .arg(format!("cecrypt:cfile={}", drm.display()))
+                    .arg("-o")
+                    .arg(format!("{}:frag:cdur=0.5", output.display())),
+                "gpac cecrypt",
+            );
+            let bytes = std::fs::read(&output).expect("read");
+            let media = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+            compared += assert_hevc_header_lengths_are_the_clear_runs(
+                &format!("live gp {clip}"),
+                &demux_hevc_slice_clip(clip),
+                &nal_shapes(&media, true),
+            );
+        }
+    }
+    assert!(compared > 0);
 }
