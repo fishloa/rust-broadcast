@@ -863,3 +863,56 @@ fn a_sample_of_many_slices_is_packaged_with_a_16_bit_saiz_and_decrypts() {
 fn demux_bytes(bytes: &[u8]) -> Collected {
     media_from_mp4(bytes, CollectMode::Seekable).expect("demux")
 }
+
+const CARRY_IV: &str = "0123456789abcdeffffffffffffffff0";
+
+/// GPAC `cecrypt` with a 16-byte `cenc` IV whose low half is `...f0`, so the
+/// first sample's counter crosses the low 64 bits: our decryption, which
+/// carries into the upper 64 bits, gives the clear clip back for every
+/// sample. One tool only (Bento4 ignores the low half of a 128-bit IV,
+/// FFmpeg takes none): recorded as SINGLE in the evidence note.
+#[test]
+fn a_16_byte_cenc_iv_carries_into_its_upper_half_as_gpac_writes_it() {
+    if !require_tool("gpac", "-h", "REQUIRE_GPAC") {
+        return;
+    }
+    let dir = test_fixtures::process::scratch_dir("cenc_iv_carry");
+    let source = test_fixtures::root().join(DIR).join("src-avc.mp4");
+    let drm = dir.join("drm.xml");
+    std::fs::write(
+        &drm,
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<GPACDRM type=\"CENC AES-CTR\">\n\
+             <CrypTrack trackID=\"1\" IsEncrypted=\"1\" IV_size=\"16\" first_IV=\"0x{CARRY_IV}\" saiSavedBox=\"senc\">\n\
+             <key KID=\"0x{}\" value=\"0x{}\"/>\n</CrypTrack>\n</GPACDRM>\n",
+            hex(&KID),
+            hex(&KEY),
+        ),
+    )
+    .expect("drm");
+    let output = dir.join("carry.mp4");
+    run_tool(
+        Command::new(tool("gpac"))
+            .arg("-i")
+            .arg(&source)
+            .arg(format!("cecrypt:cfile={}", drm.display()))
+            .arg("-o")
+            .arg(format!("{}:frag:cdur=0.5", output.display())),
+        "gpac cecrypt",
+    );
+    let bytes = std::fs::read(&output).expect("read");
+    let protected = media_from_mp4(bytes.as_slice(), CollectMode::Seekable).expect("demux");
+    let first = protected.tracks[0].samples[0]
+        .protection
+        .as_deref()
+        .expect("protected");
+    assert_eq!(first.iv.len(), 16);
+    assert_eq!(hex_of(&first.iv), CARRY_IV);
+    let clear = samples(&demux("src-avc.mp4"));
+    let out = decrypt(&protected, KeyMap::new().with_key(KID, KEY)).expect("decrypt");
+    assert!(samples(&out) == clear);
+}
+
+fn hex_of(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
