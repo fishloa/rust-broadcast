@@ -206,8 +206,8 @@ def test_private_root_resolution(tmp_path, monkeypatch) -> None:
 
 
 def test_private_seeds_used_when_present(tmp_path) -> None:
-    if not (ROOT / "private" / "fixtures").is_dir():
-        pytest.skip("private checkout not present")
+    if os.environ.get("SKIP_PRIVATE_FIXTURES") == "1" or not (ROOT / "private" / "fixtures").is_dir():
+        pytest.skip("private fixtures not available")
     result = run(tmp_path, skip_private=False)
     assert result.returncode == 0, result.stderr
     assert any(p.name.startswith("prv-") for p in (tmp_path / "si_demux").iterdir())
