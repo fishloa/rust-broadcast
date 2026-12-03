@@ -368,6 +368,33 @@ pub const fn packed_language(code: [u8; LANGUAGE_CODE_LEN]) -> u16 {
         | code[2].wrapping_sub(LANGUAGE_ASCII_BASE) as u16
 }
 
+impl Loci {
+    /// A version-0 location box with `role` (0 shooting, 1 real, 2 fictional) and 16.16 fixed
+    /// coordinates; the three strings are given without their terminators.
+    #[must_use]
+    pub fn new(
+        language: u16,
+        name: Vec<u8>,
+        role: u8,
+        (longitude, latitude, altitude): (i32, i32, i32),
+        astronomical_body: Vec<u8>,
+        additional_notes: Vec<u8>,
+    ) -> Self {
+        Self {
+            version: 0,
+            flags: 0,
+            language,
+            name,
+            role,
+            longitude,
+            latitude,
+            altitude,
+            astronomical_body,
+            additional_notes,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

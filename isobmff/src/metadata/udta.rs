@@ -562,3 +562,28 @@ impl Serialize for Udta {
         Ok(cursor)
     }
 }
+
+impl UdtaTextTranslation {
+    /// A string of the 16-bit `language` code.
+    #[must_use]
+    pub fn new(language: u16, value: Vec<u8>) -> Self {
+        Self { language, value }
+    }
+}
+
+impl UdtaText {
+    /// An atom `key` (`©nam`, `titl`, …) holding `translations`; a plain atom keeps the first
+    /// translation's bytes followed by `plain_tail` (its terminator and padding).
+    #[must_use]
+    pub fn new(
+        key: [u8; BOX_TYPE_SIZE],
+        translations: Vec<UdtaTextTranslation>,
+        plain_tail: Vec<u8>,
+    ) -> Self {
+        Self {
+            key,
+            translations,
+            plain_tail,
+        }
+    }
+}
