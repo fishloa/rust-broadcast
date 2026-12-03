@@ -45,6 +45,7 @@ mod nal_video_evidence;
 mod nalu_scalable;
 mod nalu_substream;
 mod operating_points;
+mod outside_construction;
 mod permissive;
 mod protection_uuid_boxes;
 mod quicktime;

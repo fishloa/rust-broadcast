@@ -199,3 +199,14 @@ impl Serialize for Keys {
         Ok(cursor)
     }
 }
+
+impl KeyEntry {
+    /// A key of `namespace` (`mdta` for reverse-DNS keys) named `value`.
+    #[must_use]
+    pub fn new(namespace: [u8; BOX_TYPE_SIZE], value: impl Into<String>) -> Self {
+        Self {
+            namespace,
+            value: value.into(),
+        }
+    }
+}

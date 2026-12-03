@@ -66,8 +66,10 @@ pub struct ClientBounds {
     /// as [`Error::PendingDemuxOverflow`].
     pub max_pending_demux_bytes: usize,
     /// Ceiling on errors queued for [`HlsClient::next_error`]; the final slot
-    /// coalesces any further report into one counted
-    /// [`Error::UnresolvableReferences`].
+    /// coalesces any further report into one count, an
+    /// [`Error::UnresolvableReferences`] while every coalesced report was an
+    /// unresolvable reference and an [`Error::FurtherErrors`] otherwise. Zero
+    /// holds none and counts them in [`HlsClient::errors_dropped`].
     pub max_pending_errors: usize,
     /// Ceiling on held Media Initialization Section slots; the oldest slot no
     /// segment refers to is evicted past it.
@@ -155,6 +157,7 @@ pub enum FailureVerdict {
     },
 }
 
+const HINT_LAST_BYTE_POS: u64 = (1 << 53) - 1;
 const STATUS_NOT_FOUND: u16 = 404;
 const STATUS_GONE: u16 = 410;
 
@@ -265,7 +268,7 @@ fn without_query(uri: &str) -> &str {
 /// The `EXT-X-KEY` tags in effect after `dropped` segments, one per
 /// `KEYFORMAT`: when a playlist's window slides past the segment carrying a
 /// key tag, a merged view must state that key again on its new first segment.
-fn carried_key_tags(dropped: &[MediaSegment]) -> Vec<String> {
+fn carried_key_tags<'a>(dropped: impl IntoIterator<Item = &'a MediaSegment>) -> Vec<String> {
     let mut latest: BTreeMap<String, &str> = BTreeMap::new();
     for segment in dropped {
         for (tag, key) in segment.key_tags() {
@@ -287,6 +290,28 @@ fn decrypt_segment(
         id,
         key_id: crypto.key_id,
     })
+}
+
+/// Keep the first per-item failure for the caller and carry on with the rest
+/// of the playlist; only a damage report the caller's policy turned into a
+/// stop ends the pass.
+fn absorb(first_error: &mut Option<Error>, outcome: Result<()>) -> Result<()> {
+    match outcome {
+        Err(error @ Error::Damage(_)) => Err(error),
+        Err(error) => {
+            first_error.get_or_insert(error);
+            Ok(())
+        }
+        Ok(()) => Ok(()),
+    }
+}
+
+/// Whether `bytes` can serve as a Media Initialization Section: a movie box
+/// for ISO BMFF, or the PAT and PMT packets of an MPEG-2 Transport Stream
+/// (RFC 8216bis §3.1.1, `private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md`).
+fn is_init_section(bytes: &[u8]) -> bool {
+    isobmff::box_types::find_box(bytes, &isobmff::init_segment::MOOV).is_some()
+        || segment::ts_structure(bytes)
 }
 
 /// The Media Sequence Number a tracked resource belongs to, `None` for the
@@ -330,6 +355,7 @@ struct InitSlot {
     fetch: InitFetch,
     cipher: Option<Vec<u8>>,
     bytes: Option<Vec<u8>>,
+    ts: bool,
     skipped_reported: BTreeSet<(Option<u32>, String)>,
     /// The one streaming MP4 stage this init feeds, kept across every Part and
     /// Segment of its map-run.
@@ -533,13 +559,8 @@ broadcast_core::impl_spec_display!(SkipReason);
 ///   once and then each fetched resource in bounded pieces, so `Output::Samples`
 ///   carries real access units, not opaque container bytes. `#EXT-X-DISCONTINUITY`
 ///   on a segment surfaces as [`Output::Discontinuity`] immediately before that
-///   segment's first samples. **Known limitation**: an in-progress
-///   ([`OpenSegment`]) segment carries no discontinuity flag of its own (only a
-///   *closed* [`MediaSegment`] does) — if every part of a segment was already
-///   delivered while it was still open, a discontinuity revealed only once it
-///   closes is signalled late (after those parts' samples, not before). This
-///   is a gap in the current wire model ([`broadcast_hls::OpenSegment`]), not
-///   something this crate can fix locally.
+///   segment's first samples, whether the segment is still open or closed
+///   ([`broadcast_hls::OpenSegment::discontinuous`] carries the flag).
 /// - **Classic MPEG-TS-segment HLS** (issue #760): a playlist that never
 ///   advertises an `EXT-X-MAP` (HLS v3, the dominant legacy/IPTV form —
 ///   self-contained `.ts` segments carrying their own PAT/PMT/PES, no
@@ -658,6 +679,7 @@ pub struct HlsClient {
     discontinuous_msns: BTreeSet<broadcast_hls::MediaSequence>,
     discontinuity_emitted: BTreeSet<broadcast_hls::MediaSequence>,
     byte_range_cursor: BTreeMap<String, u64>,
+    delivered_ranges: BTreeMap<String, Vec<(u64, u64)>>,
 
     outstanding_fetches: u64,
     /// Part/Segment fetches handed out and not yet answered, at most
@@ -687,6 +709,9 @@ pub struct HlsClient {
     /// The segment whose bytes are being processed right now, so a drain can
     /// attribute the samples it sees to it.
     draining_msn: Option<broadcast_hls::MediaSequence>,
+    errors_dropped: usize,
+    ts_init_fed: Option<InitId>,
+    last_position: Option<(broadcast_hls::MediaSequence, usize)>,
 }
 
 /// What an [`HlsClient`] is configured by: the playlist it follows and how it
@@ -867,6 +892,7 @@ impl HlsClient {
             discontinuous_msns: BTreeSet::new(),
             discontinuity_emitted: BTreeSet::new(),
             byte_range_cursor: BTreeMap::new(),
+            delivered_ranges: BTreeMap::new(),
             outstanding_fetches: 0,
             issued: BTreeSet::new(),
             retry_queue: VecDeque::new(),
@@ -879,6 +905,9 @@ impl HlsClient {
             segment_durations: BTreeMap::new(),
             duration_spans: BTreeMap::new(),
             draining_msn: None,
+            errors_dropped: 0,
+            ts_init_fed: None,
+            last_position: None,
         }
     }
 
@@ -1280,7 +1309,17 @@ impl HlsClient {
         if !playlist.defines.is_empty() {
             return Err(Error::UnsupportedDefine);
         }
+        let delta_msn = playlist.msn;
         let playlist = self.merge_delta(playlist);
+        if playlist.skip.is_none() && playlist.msn > delta_msn {
+            let damage = broadcast_core::damage::Damage::new(
+                broadcast_core::damage::DamageKind::MetadataSkipped,
+                broadcast_core::damage::Severity::Degraded,
+                "HLS delta update over the segment bound",
+            )
+            .with_ordinal(playlist.msn.value());
+            self.publish_damage(damage)?;
+        }
         if playlist.skip.is_some() {
             // The delta could not be spliced into the view this client holds:
             // the reload it stands for is lost, a full playlist is requested
@@ -1373,7 +1412,10 @@ impl HlsClient {
                             what: "encrypted partial segments",
                         });
                     }
-                    None => self.process_open_segment(next_msn, open)?,
+                    None => {
+                        let outcome = self.process_open_segment(next_msn, open);
+                        absorb(&mut first_error, outcome)?;
+                    }
                 }
             }
         }
@@ -1400,21 +1442,31 @@ impl HlsClient {
                         && !self.delivered_parts.contains(&(next_msn, part_index))
                         && let Ok(url) = url_ref::resolve_http(self.base(), hint_uri)
                     {
-                        let byte_range = self.resolve_hint_byte_range(url.as_str(), ll)?;
-                        self.request_resource(id, url, byte_range);
+                        match Self::hint_byte_range(url.as_str(), ll) {
+                            Ok(byte_range) => self.request_resource(id, url, byte_range),
+                            Err(error) => {
+                                first_error.get_or_insert(error);
+                            }
+                        }
                     }
                 }
-                PreloadHintType::Map => {
-                    let map = MapTag {
-                        uri: hint_uri.clone(),
-                        byte_range: ll.preload_hint_byte_range_length.map(|length| SubRange {
-                            length,
-                            offset: ll.preload_hint_byte_range_start,
-                        }),
-                        extra_attrs: Vec::new(),
-                    };
-                    self.ensure_init_requested(&map)?;
-                }
+                PreloadHintType::Map => match Self::hint_byte_range(hint_uri, ll) {
+                    Ok(range) => {
+                        let map = MapTag {
+                            uri: hint_uri.clone(),
+                            byte_range: range.map(|range| SubRange {
+                                length: range.len(),
+                                offset: Some(range.offset()),
+                            }),
+                            extra_attrs: Vec::new(),
+                        };
+                        let outcome = self.ensure_init_requested(&map);
+                        absorb(&mut first_error, outcome)?;
+                    }
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
+                },
                 _ => {
                     // RFC 8216bis §4.4.5.3 defines only PART/MAP today; a
                     // future hint type from a newer transmux is simply not
@@ -1431,23 +1483,26 @@ impl HlsClient {
             // advertises `CAN-BLOCK-RELOAD=YES` — `low_latency.is_some()`
             // alone is not enough (an origin sending `CAN-BLOCK-RELOAD=NO`
             // still carries parts/PART-INF, e.g. while ramping up support).
+            let open_parts = playlist.open_segment.as_ref().map_or(0, |o| o.parts.len());
+            let has_parts = playlist
+                .low_latency
+                .as_ref()
+                .is_some_and(|ll| ll.part_target.is_some())
+                || open_parts > 0
+                || playlist.segments.iter().any(|seg| !seg.parts.is_empty());
             let blocking = playlist
                 .low_latency
                 .as_ref()
                 .filter(|ll| ll.can_block_reload)
-                .map(|_| {
-                    let part = playlist
-                        .open_segment
-                        .as_ref()
-                        .map(|o| index_u64(o.parts.len()))
-                        .unwrap_or(0);
-                    BlockingReload {
-                        msn: next_msn,
-                        part: Some(broadcast_hls::PartIndex::new(
-                            u32::try_from(part).unwrap_or(u32::MAX),
-                        )),
-                    }
+                .map(|_| BlockingReload {
+                    msn: next_msn,
+                    part: has_parts.then(|| {
+                        broadcast_hls::PartIndex::new(u32::try_from(open_parts).unwrap_or(u32::MAX))
+                    }),
                 });
+            let position = (next_msn, open_parts);
+            let unchanged = self.last_position == Some(position);
+            self.last_position = Some(position);
             let can_skip = playlist
                 .low_latency
                 .as_ref()
@@ -1460,7 +1515,7 @@ impl HlsClient {
                     blocking,
                     skip,
                 }));
-            if blocking.is_none() {
+            if blocking.is_none() || unchanged {
                 self.pending_actions.push_back(Action::Wait(reload_wait(
                     playlist.target_duration,
                     &self.bounds,
@@ -1613,14 +1668,13 @@ impl HlsClient {
             .with_ordinal(msn.value());
             self.publish_damage(damage)?;
         }
-        self.forget_resource(id);
-        Ok(())
+        self.forget_resource(id)
     }
 
     /// Mark `id` delivered and restart the timeline across the gap it leaves.
-    fn forget_resource(&mut self, id: ResourceId) {
+    fn forget_resource(&mut self, id: ResourceId) -> Result<()> {
         match id {
-            ResourceId::Init => return,
+            ResourceId::Init => return Ok(()),
             ResourceId::Segment { msn } => {
                 self.delivered_segments.insert(msn);
             }
@@ -1632,10 +1686,10 @@ impl HlsClient {
         self.resource_requests.remove(&id);
         self.issued.remove(&id);
         self.pump_fetch_slots();
-        // Flushing can only fail to rebuild a track init; the gap is reported either way.
-        let _ = self.restart_ts_demux(id);
+        let restarted = self.restart_ts_demux(id);
         self.emit_discontinuity();
-        let _ = self.maybe_emit_end_of_stream();
+        restarted?;
+        self.maybe_emit_end_of_stream()
     }
 
     /// The `EXT-X-MAP`s of `playlist`, in playlist order, each with the key
@@ -1734,6 +1788,13 @@ impl HlsClient {
             .map_or((None, broadcast_hls::MediaSequence::ZERO), |e| {
                 (e.encryption.clone(), e.first_msn)
             });
+        while self.inits.len() >= self.bounds.max_init_slots {
+            if !self.evict_oldest_unpinned(None) {
+                return Err(Error::InitSlotsFull {
+                    max: self.bounds.max_init_slots,
+                });
+            }
+        }
         let byte_range = self.resolve_byte_range(url.as_str(), &map.byte_range)?;
         let crypto = match key.as_ref().and_then(|k| k.uri.as_deref().map(|u| (k, u))) {
             Some((key, uri)) => {
@@ -1756,6 +1817,7 @@ impl HlsClient {
                 fetch: InitFetch::Wanted,
                 cipher: None,
                 bytes: None,
+                ts: false,
                 skipped_reported: BTreeSet::new(),
                 demux: None,
                 init_events: SegmentEvents::default(),
@@ -1885,9 +1947,15 @@ impl HlsClient {
         match id {
             ResourceId::Init => self.accept_init(bytes)?,
             ResourceId::Part { .. } | ResourceId::Segment { .. } => {
-                let processed = self.accept_media_resource(id, bytes);
+                let processed = match self.undelivered_span(id, bytes) {
+                    Some(fresh) => self.accept_media_resource(id, fresh),
+                    None => {
+                        self.mark_delivered(id);
+                        Ok(())
+                    }
+                };
                 match processed {
-                    Ok(()) => {}
+                    Ok(()) => self.record_delivered(id, bytes.len()),
                     Err(e @ Error::PendingKeyedOverflow { .. })
                     | Err(e @ Error::PendingDemuxOverflow { .. }) => return Err(e),
                     Err(e) => {
@@ -1902,6 +1970,18 @@ impl HlsClient {
         Ok(())
     }
 
+    fn mark_delivered(&mut self, id: ResourceId) {
+        match id {
+            ResourceId::Part { msn, part } => {
+                self.delivered_parts.insert((msn, part));
+            }
+            ResourceId::Segment { msn } => {
+                self.delivered_segments.insert(msn);
+            }
+            ResourceId::Init => {}
+        }
+    }
+
     fn accept_init(&mut self, bytes: &[u8]) -> Result<()> {
         let Some(target) = self.init_target else {
             return Ok(());
@@ -1909,9 +1989,7 @@ impl HlsClient {
         let Some(slot) = self.inits.get_mut(&target) else {
             return Ok(());
         };
-        if slot.crypto.is_none()
-            && isobmff::box_types::find_box(bytes, &isobmff::init_segment::MOOV).is_none()
-        {
+        if slot.crypto.is_none() && !is_init_section(bytes) {
             slot.fetch = InitFetch::Failed;
             return Err(Error::InitUndecodable);
         }
@@ -1932,14 +2010,18 @@ impl HlsClient {
     /// when it is the first the consumer sees, and replay the media that
     /// arrived before it.
     fn complete_init(&mut self, target: InitId, plain: &[u8]) -> Result<()> {
+        let ts = isobmff::box_types::find_box(plain, &isobmff::init_segment::MOOV).is_none();
         if let Some(slot) = self.inits.get_mut(&target) {
             slot.bytes = Some(plain.to_vec());
             slot.cipher = None;
             slot.fetch = InitFetch::Ready;
+            slot.ts = ts;
         }
-        self.install_demux(target, plain);
-        if self.announced_init.is_none() {
-            self.announce_init(target);
+        if !ts {
+            self.install_demux(target, plain);
+            if self.announced_init.is_none() {
+                self.announce_init(target);
+            }
         }
         self.pump_init_fetch();
         let buffered: Vec<_> = self.pending_demux.drain(..).collect();
@@ -1950,7 +2032,7 @@ impl HlsClient {
                 waiting.push_back((bid, bbytes));
                 continue;
             }
-            if let Err(e) = self.finish_media_resource(bid, &bbytes) {
+            if let Err(e) = self.finish_routed(bid, &bbytes) {
                 self.fulfilled.remove(&bid);
                 self.requested.remove(&bid);
                 failure = Some(e);
@@ -1985,9 +2067,7 @@ impl HlsClient {
         cipher: &[u8],
     ) -> Result<()> {
         match decrypt_segment(ResourceId::Init, crypto, key, cipher) {
-            Ok(plain)
-                if isobmff::box_types::find_box(&plain, &isobmff::init_segment::MOOV).is_none() =>
-            {
+            Ok(plain) if !is_init_section(&plain) => {
                 if let Some(slot) = self.inits.get_mut(&target) {
                     slot.fetch = InitFetch::Failed;
                 }
@@ -2014,10 +2094,8 @@ impl HlsClient {
             && let Some(crypto) = self.segment_crypto.get(&msn).copied()
         {
             match self.key_material.get(&crypto.key_id).copied() {
-                Some(KeyBytes(key)) => {
-                    let plain = decrypt_segment(id, crypto, &key, bytes)?;
-                    self.route_media_resource(id, &plain)
-                }
+                Some(KeyBytes(key)) => decrypt_segment(id, crypto, &key, bytes)
+                    .and_then(|plain| self.route_media_resource(id, &plain)),
                 None => self.buffer_until_keyed(id, bytes),
             }
         } else {
@@ -2066,16 +2144,38 @@ impl HlsClient {
             return Err(Error::NotMedia { id });
         }
         if self.is_ts_segment(bytes) {
-            // Classic MPEG-TS-segment HLS (issue #760): no init
-            // resource will ever arrive for this playlist, so demux
-            // this self-contained TS segment straight away rather
-            // than buffering it forever waiting for one.
-            self.finish_ts_resource(id, bytes)
+            if self.ts_map_pending(&id) {
+                self.buffer_until_init(id, bytes)
+            } else {
+                self.finish_ts_resource(id, bytes)
+            }
         } else if !self.init_ready(self.init_of(&id)) {
             self.buffer_until_init(id, bytes)
         } else {
             self.finish_media_resource(id, bytes)
         }
+    }
+
+    /// Demux a body whose init is ready, by what the body is.
+    fn finish_routed(&mut self, id: ResourceId, bytes: &[u8]) -> Result<()> {
+        if self.is_ts_segment(bytes) {
+            self.finish_ts_resource(id, bytes)
+        } else {
+            self.finish_media_resource(id, bytes)
+        }
+    }
+
+    /// The init slot an `EXT-X-MAP` bound to the resource's segment names, if
+    /// any: a TS body with no map is self-contained and needs none.
+    fn bound_init(&self, id: &ResourceId) -> Option<InitId> {
+        resource_msn(id).and_then(|msn| self.msn_init.get(&msn).copied())
+    }
+
+    /// A TS body whose segment has a map that has not arrived yet: the map's
+    /// PAT and PMT must reach the demuxer first.
+    fn ts_map_pending(&self, id: &ResourceId) -> bool {
+        self.bound_init(id)
+            .is_some_and(|slot| !self.init_ready(Some(slot)))
     }
 
     /// Hold a Part/Segment body until its init becomes ready, within
@@ -2331,8 +2431,11 @@ impl HlsClient {
     /// (`ftyp`/`styp`/`moof`), never [`TS_SYNC_BYTE`] — the classic TS
     /// form has no `EXT-X-MAP` at all.
     fn is_ts_segment(&self, bytes: &[u8]) -> bool {
-        self.inits.is_empty()
-            && (bytes.first() == Some(&TS_SYNC_BYTE) || segment::ts_structure(bytes))
+        if self.inits.is_empty() {
+            bytes.first() == Some(&TS_SYNC_BYTE) || segment::ts_structure(bytes)
+        } else {
+            segment::ts_structure(bytes)
+        }
     }
 
     /// Report that a fetch failed, as the caller observed it, and learn what
@@ -2408,10 +2511,9 @@ impl HlsClient {
                 }
             }
         }
-        // `on_abandoned` has no way to report: a failure here can only mean the
-        // held-back final TS access units could not be flushed, and the
-        // stream still ends.
-        let _ = self.maybe_emit_end_of_stream();
+        if let Err(error) = self.maybe_emit_end_of_stream() {
+            self.push_pending_error(error);
+        }
     }
 
     // -- internals ------------------------------------------------------
@@ -2468,15 +2570,31 @@ impl HlsClient {
             return playlist;
         };
         let mut merged = playlist;
-        let mut segments = prefix.to_vec();
-        if let (Some(first), Some(dropped)) =
-            (segments.first_mut(), prev.segments.get(..prefix_start))
-        {
-            let mut carried = carried_key_tags(dropped);
-            carried.append(&mut first.pre_tags);
-            first.pre_tags = carried;
+        let excess = prefix
+            .len()
+            .saturating_add(merged.segments.len())
+            .saturating_sub(self.limits.max_segments);
+        let from_prefix = excess.min(prefix.len());
+        let from_delta = excess - from_prefix;
+        let dropped_head = prev
+            .segments
+            .get(..prefix_start + from_prefix)
+            .unwrap_or(&[]);
+        let dropped_delta = merged.segments.get(..from_delta).unwrap_or(&[]);
+        let carried = carried_key_tags(dropped_head.iter().chain(dropped_delta));
+        let mut segments: Vec<MediaSegment> =
+            Vec::with_capacity(prefix.len() - from_prefix + merged.segments.len() - from_delta);
+        segments.extend_from_slice(&prefix[from_prefix..]);
+        segments.extend(merged.segments.drain(from_delta..));
+        if let Some(first) = segments.first_mut() {
+            let mut tags = carried;
+            tags.append(&mut first.pre_tags);
+            first.pre_tags = tags;
         }
-        segments.extend(merged.segments);
+        merged.msn = merged
+            .msn
+            .checked_add(index_u64(excess))
+            .unwrap_or(merged.msn);
         merged.segments = segments;
         merged.skip = None;
         merged
@@ -2605,6 +2723,9 @@ impl HlsClient {
         msn: broadcast_hls::MediaSequence,
         open: &OpenSegment,
     ) -> Result<()> {
+        if open.discontinuous {
+            self.discontinuous_msns.insert(msn);
+        }
         for (i, part) in open.parts.iter().enumerate() {
             let part_index = broadcast_hls::PartIndex::new(u32::try_from(i).unwrap_or(u32::MAX));
             if part.gap || self.delivered_parts.contains(&(msn, part_index)) {
@@ -2692,16 +2813,40 @@ impl HlsClient {
     /// [`Error::UnresolvableReferences`] and every further report increments
     /// it, so the queue is bounded whether or not the host drains it.
     fn push_pending_error(&mut self, error: Error) {
-        if self.pending_errors.len() < self.bounds.max_pending_errors.saturating_sub(1) {
+        let slots = self.bounds.max_pending_errors.saturating_sub(1);
+        if self.pending_errors.len() < slots {
             self.pending_errors.push_back(error);
             return;
         }
+        if self.bounds.max_pending_errors == 0 {
+            self.errors_dropped = self.errors_dropped.saturating_add(1);
+            return;
+        }
+        let unresolvable = matches!(error, Error::UnresolvableReference { .. });
         match self.pending_errors.back_mut() {
-            Some(Error::UnresolvableReferences { count }) => *count += 1,
-            _ => self
+            Some(Error::UnresolvableReferences { count }) if unresolvable => *count += 1,
+            Some(Error::FurtherErrors { count }) => *count += 1,
+            Some(Error::UnresolvableReferences { count }) => {
+                let merged = *count + 1;
+                self.pending_errors.pop_back();
+                self.pending_errors
+                    .push_back(Error::FurtherErrors { count: merged });
+            }
+            _ if unresolvable => self
                 .pending_errors
                 .push_back(Error::UnresolvableReferences { count: 1 }),
+            _ => self
+                .pending_errors
+                .push_back(Error::FurtherErrors { count: 1 }),
         }
+    }
+
+    /// How many errors were discarded because
+    /// [`ClientBounds::max_pending_errors`] is zero: the queue then holds
+    /// none, and this count is the only trace of them.
+    #[must_use]
+    pub fn errors_dropped(&self) -> usize {
+        self.errors_dropped
     }
 
     /// The errors [`Self::poll`] and [`Self::next_output`] raise on the
@@ -2726,18 +2871,18 @@ impl HlsClient {
         for (i, seg) in playlist.segments.iter().enumerate().skip(from) {
             let msn = broadcast_hls::MediaSequence::new(playlist.msn.value() + index_u64(i));
             if lag_floor.is_some_and(|floor| msn < floor) {
-                self.skip_segment(msn, seg)?;
+                self.skip_segment(msn, seg);
                 continue;
             }
             if let Some(e) = seg.map.as_ref().and_then(|m| self.unusable_map(m)) {
-                self.skip_segment(msn, seg)?;
+                self.skip_segment(msn, seg);
                 first_error.get_or_insert(e);
                 continue;
             }
             let key = match segment_keys.get(i) {
                 Some(Ok(key)) => key.as_ref(),
                 Some(Err(e)) => {
-                    self.skip_segment(msn, seg)?;
+                    self.skip_segment(msn, seg);
                     first_error.get_or_insert(Error::PlaylistParse(e.clone()));
                     continue;
                 }
@@ -2750,11 +2895,12 @@ impl HlsClient {
             self.slots_full = false;
             match self.process_closed_segment(msn, seg, key, playlist.iframes_only) {
                 Ok(()) => {}
-                Err(e @ Error::UnsupportedEncryption { .. }) => {
-                    self.skip_segment(msn, seg)?;
+                Err(e @ Error::Damage(_)) => return Err(e),
+                Err(Error::InitSlotsFull { .. }) => return Ok(Some(i)),
+                Err(e) => {
+                    self.skip_segment(msn, seg);
                     first_error.get_or_insert(e);
                 }
-                Err(e) => return Err(e),
             }
             if self.slots_full {
                 return Ok(Some(i));
@@ -2874,21 +3020,106 @@ impl HlsClient {
         Ok(Some(ByteRange::new(offset, br.length)))
     }
 
-    /// Same overflow contract as [`Self::resolve_byte_range`] — see
-    /// [`Error::ByteRangeOverflow`].
-    fn resolve_hint_byte_range(
-        &mut self,
+    /// The range a `PRELOAD-HINT` names: `BYTERANGE-START` defaults to 0 and
+    /// an absent `BYTERANGE-LENGTH` runs to the last byte position a range
+    /// request can name. A hint never moves the sub-range cursor of
+    /// [`Self::resolve_byte_range`]: the part it announces may never appear.
+    ///
+    /// # Errors
+    /// [`Error::ByteRangeOverflow`] if `start + length` overflows `u64`.
+    fn hint_byte_range(
         url: &str,
         ll: &broadcast_hls::LowLatencyConfig,
     ) -> Result<Option<ByteRange>> {
+        let start = ll.preload_hint_byte_range_start;
         let Some(length) = ll.preload_hint_byte_range_length else {
+            return Ok(start.map(|start| {
+                ByteRange::new(
+                    start,
+                    HINT_LAST_BYTE_POS.saturating_sub(start).saturating_add(1),
+                )
+            }));
+        };
+        let offset = start.unwrap_or(0);
+        offset
+            .checked_add(length)
+            .ok_or_else(|| Error::ByteRangeOverflow {
+                url: url.to_string(),
+                offset,
+                length,
+            })?;
+        if length == 0 {
             return Ok(None);
+        }
+        Ok(Some(ByteRange::new(offset, length)))
+    }
+
+    /// The span of `bytes`, delivered for `id`, that no earlier delivery of
+    /// the same resource already covered: `None` when all of it was
+    /// delivered. Only resources whose URL is addressed by byte ranges are
+    /// tracked, so a rewritten whole-file URL is never mistaken for a repeat.
+    fn undelivered_span<'b>(&self, id: ResourceId, bytes: &'b [u8]) -> Option<&'b [u8]> {
+        let Some((url, range)) = self.resource_requests.get(&id) else {
+            return Some(bytes);
         };
-        let br = SubRange {
-            length,
-            offset: ll.preload_hint_byte_range_start,
+        let Some(held) = self.delivered_ranges.get(url.as_str()) else {
+            return Some(bytes);
         };
-        self.resolve_byte_range(url, &Some(br))
+        if resource_msn(&id).is_some_and(|msn| self.segment_crypto.contains_key(&msn)) {
+            return Some(bytes);
+        }
+        let start = range.map_or(0, ByteRange::offset);
+        let end = start.saturating_add(index_u64(bytes.len()));
+        let mut first = end;
+        let mut last = start;
+        let mut cursor = start;
+        for &(a, b) in held {
+            if b <= cursor {
+                continue;
+            }
+            if a >= end {
+                break;
+            }
+            if a > cursor {
+                first = first.min(cursor);
+                last = last.max(a);
+            }
+            cursor = cursor.max(b);
+        }
+        if cursor < end {
+            first = first.min(cursor);
+            last = end;
+        }
+        if first >= last {
+            return None;
+        }
+        let from = usize::try_from(first - start).ok()?;
+        let to = usize::try_from(last - start).ok()?;
+        bytes.get(from..to)
+    }
+
+    /// Remember that `bytes` of `id`'s resource were delivered.
+    fn record_delivered(&mut self, id: ResourceId, delivered: usize) {
+        let Some((url, range)) = self.resource_requests.get(&id).cloned() else {
+            return;
+        };
+        let tracked = self.delivered_ranges.contains_key(url.as_str());
+        if range.is_none() && !tracked {
+            return;
+        }
+        let start = range.map_or(0, ByteRange::offset);
+        let end = start.saturating_add(index_u64(delivered));
+        let held = self.delivered_ranges.entry(url.to_string()).or_default();
+        held.push((start, end));
+        held.sort_unstable();
+        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(held.len());
+        for &(a, b) in held.iter() {
+            match merged.last_mut() {
+                Some(last) if a <= last.1 => last.1 = last.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        *held = merged;
     }
 
     /// Start a fresh streaming MP4 stage on `plain` for `slot`, replaying the
@@ -3115,6 +3346,28 @@ impl HlsClient {
         self.ts_demux
             .get_or_insert_with(|| TsDemuxState(StreamingTsDemux::new(limits)));
         let piece = self.bounds.demux_feed_bytes.get();
+        let map = self
+            .bound_init(&id)
+            .filter(|slot| self.ts_init_fed != Some(*slot))
+            .and_then(|slot| {
+                self.inits
+                    .get(&slot)
+                    .filter(|state| state.ts)
+                    .and_then(|state| state.bytes.clone())
+                    .map(|map| (slot, map))
+            });
+        if let Some((slot, map)) = map {
+            self.ts_init_fed = Some(slot);
+            for chunk in map.chunks(piece) {
+                let Some(TsDemuxState(demux)) = self.ts_demux.as_mut() else {
+                    return Ok(());
+                };
+                demux
+                    .feed(chunk)
+                    .map_err(|source| super::Error::Demux { id, source })?;
+                self.drain_ts_demux(id)?;
+            }
+        }
         for chunk in bytes.chunks(piece) {
             let Some(TsDemuxState(demux)) = self.ts_demux.as_mut() else {
                 return Ok(());
@@ -3351,7 +3604,7 @@ impl HlsClient {
         };
         for (i, seg) in segments.iter().enumerate().take(start) {
             let msn = broadcast_hls::MediaSequence::new(playlist.msn.value() + index_u64(i));
-            self.skip_segment(msn, seg)?;
+            self.skip_segment(msn, seg);
         }
         Ok(())
     }
@@ -3359,25 +3612,39 @@ impl HlsClient {
     /// Mark a segment skipped at join time as delivered, advancing the
     /// byte-range cursor exactly as fetching it would have (a segment with
     /// parts is addressed by its parts' ranges, a plain one by its own).
-    fn skip_segment(
-        &mut self,
-        msn: broadcast_hls::MediaSequence,
-        seg: &MediaSegment,
-    ) -> Result<()> {
+    fn skip_segment(&mut self, msn: broadcast_hls::MediaSequence, seg: &MediaSegment) {
         if self.delivered_segments.contains(&msn) {
-            return Ok(());
+            return;
         }
         if seg.parts.is_empty() {
-            let url = url::resolve(self.base(), &seg.uri);
-            self.resolve_byte_range(&url, &seg.byte_range)?;
+            if !self
+                .resource_requests
+                .contains_key(&ResourceId::Segment { msn })
+            {
+                let url = url::resolve(self.base(), &seg.uri);
+                self.advance_cursor(&url, &seg.byte_range);
+            }
         } else {
-            for part in seg.parts.iter().filter(|p| !p.gap) {
-                let url = url::resolve(self.base(), &part.uri);
-                self.resolve_byte_range(&url, &part.byte_range)?;
+            for (i, part) in seg.parts.iter().enumerate().filter(|(_, p)| !p.gap) {
+                let id = ResourceId::Part {
+                    msn,
+                    part: broadcast_hls::PartIndex::new(u32::try_from(i).unwrap_or(u32::MAX)),
+                };
+                if !self.resource_requests.contains_key(&id) {
+                    let url = url::resolve(self.base(), &part.uri);
+                    self.advance_cursor(&url, &part.byte_range);
+                }
             }
         }
         self.delivered_segments.insert(msn);
-        Ok(())
+    }
+
+    /// Move the sub-range cursor of `url` past a range that is never fetched;
+    /// a range that overflows is reported and leaves the cursor alone.
+    fn advance_cursor(&mut self, url: &str, range: &Option<SubRange>) {
+        if let Err(error) = self.resolve_byte_range(url, range) {
+            self.push_pending_error(error);
+        }
     }
 
     /// Drop every MSN-keyed record below the playlist's first segment (it
@@ -3436,14 +3703,16 @@ impl HlsClient {
                 live.insert(url::resolve(base, hint));
             }
             self.byte_range_cursor.retain(|u, _| live.contains(u));
+            self.delivered_ranges.retain(|u, _| live.contains(u));
         }
     }
 
     /// Drop every held init no segment still being fetched refers to and no
     /// map of the current playlist names, keeping the newest; then enforce
-    /// [`ClientBounds::max_init_slots`], evicting the oldest slot no segment refers to (and,
-    /// if every remaining slot is referred to, the oldest one anyway, so the
-    /// bound always holds).
+    /// [`ClientBounds::max_init_slots`], evicting the oldest slot nothing still
+    /// needs. A slot in flight, or bound to a segment not yet delivered, is
+    /// never evicted: [`Self::init_for_map`] refuses a new slot with
+    /// [`Error::InitSlotsFull`] instead.
     fn prune_inits(&mut self) {
         let newest = self.inits.keys().next_back().copied();
         let bound: BTreeSet<InitId> = self.msn_init.values().copied().collect();
@@ -3454,25 +3723,45 @@ impl HlsClient {
                 || live.contains(&&slot.map)
                 || slot.fetch == InitFetch::Ready
         });
+        let keep = newest;
         while self.inits.len() > self.bounds.max_init_slots {
-            let unreferenced = self
-                .inits
-                .iter()
-                .find(|(id, _)| Some(**id) != newest && !bound.contains(id))
-                .map(|(id, _)| *id);
-            let victim = match unreferenced {
-                Some(id) => id,
-                None => match self.inits.keys().find(|id| Some(**id) != newest) {
-                    Some(id) => *id,
-                    None => break,
-                },
-            };
-            self.inits.remove(&victim);
-            self.msn_init.retain(|_, id| *id != victim);
-            if self.init_target == Some(victim) {
-                self.init_target = None;
+            if !self.evict_oldest_unpinned(keep) {
+                break;
             }
         }
+    }
+
+    /// Whether init `id` is still needed: its fetch is in flight, or a segment
+    /// not yet delivered is bound to it (so demuxing it with any other init
+    /// would use the wrong `moov`).
+    fn init_pinned(&self, id: InitId) -> bool {
+        self.inits
+            .get(&id)
+            .is_some_and(|slot| slot.fetch == InitFetch::InFlight)
+            || self.init_target == Some(id)
+            || self
+                .msn_init
+                .iter()
+                .any(|(msn, bound)| *bound == id && !self.delivered_segments.contains(msn))
+    }
+
+    /// Evict the oldest init slot nothing needs, except `keep`; `false` when
+    /// every slot is needed. The only way a slot leaves the table.
+    fn evict_oldest_unpinned(&mut self, keep: Option<InitId>) -> bool {
+        let victim = self
+            .inits
+            .keys()
+            .copied()
+            .find(|id| Some(*id) != keep && !self.init_pinned(*id));
+        let Some(victim) = victim else {
+            return false;
+        };
+        self.inits.remove(&victim);
+        self.msn_init.retain(|_, id| *id != victim);
+        if self.announced_init == Some(victim) {
+            self.announced_init = None;
+        }
+        true
     }
 
     /// Decide whether `new` continues the stream the previous full playlist
@@ -3612,6 +3901,7 @@ impl HlsClient {
         // before the discontinuity, then start a fresh demuxer.
         self.flush_ts_demux(ResourceId::Init)?;
         self.ts_demux = None;
+        self.ts_init_fed = None;
         self.ts_specs.clear();
         self.last_ts_init = None;
         self.pending_actions
@@ -3620,6 +3910,7 @@ impl HlsClient {
         self.pending_actions
             .retain(|a| !matches!(a, Action::FetchKey { .. }));
         self.keys_in_flight.clear();
+        self.last_position = None;
         self.segment_crypto.clear();
         self.pending_keyed.clear();
         self.requested.clear();
@@ -3629,6 +3920,7 @@ impl HlsClient {
         self.discontinuous_msns.clear();
         self.discontinuity_emitted.clear();
         self.byte_range_cursor.clear();
+        self.delivered_ranges.clear();
         self.resource_requests.clear();
         self.resource_failures.clear_all();
         self.last_media_sequence = None;
@@ -4611,6 +4903,7 @@ mod tests {
                 fetch,
                 cipher: None,
                 bytes: None,
+                ts: false,
                 skipped_reported: BTreeSet::new(),
                 demux: None,
                 init_events: SegmentEvents::default(),
@@ -4642,8 +4935,54 @@ mod tests {
         assert_eq!(client.pending_errors.len(), 3);
         assert!(matches!(
             client.pending_errors.back(),
+            Some(Error::FurtherErrors { count: 8 })
+        ));
+    }
+
+    #[test]
+    fn unresolvable_references_coalesce_under_their_own_kind() {
+        let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
+        client.bounds.max_pending_errors = 3;
+        for _ in 0..10 {
+            client.push_pending_error(Error::UnresolvableReference {
+                uri: "a b".to_string(),
+                source: broadcast_net::url_ref::Error::Parse,
+            });
+        }
+        assert!(matches!(
+            client.pending_errors.back(),
             Some(Error::UnresolvableReferences { count: 8 })
         ));
+    }
+
+    #[test]
+    fn a_zero_error_cap_holds_nothing_and_counts_what_it_dropped() {
+        let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
+        client.bounds.max_pending_errors = 0;
+        for _ in 0..4 {
+            client.push_pending_error(Error::InitUndecodable);
+        }
+        assert!(client.pending_errors.is_empty());
+        assert_eq!(client.errors_dropped(), 4);
+    }
+
+    #[test]
+    fn a_segment_that_fails_to_decrypt_leaves_no_draining_msn_behind() {
+        let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
+        let msn = broadcast_hls::MediaSequence::new(3);
+        let id = ResourceId::Segment { msn };
+        let key_id = KeyId(0);
+        client.segment_crypto.insert(
+            msn,
+            SegmentCrypto {
+                key_id,
+                iv: [0; BLOCK_LEN],
+            },
+        );
+        client.key_material.insert(key_id, KeyBytes([7; KEY_LEN]));
+        let outcome = client.accept_media_resource(id, &[1, 2, 3]);
+        assert!(matches!(outcome, Err(Error::DecryptFailed { .. })));
+        assert_eq!(client.draining_msn, None);
     }
 
     #[test]
@@ -4686,19 +5025,31 @@ mod tests {
     }
 
     // ...and a playlist naming more maps than MAX_INIT_SLOTS must not grow
-    // the slot map past the cap.
+    // the slot map past the cap: admission refuses the surplus instead of
+    // evicting a slot a segment is bound to.
     #[test]
     fn init_slots_are_capped() {
         let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
         let total = MAX_INIT_SLOTS + 36;
+        let mut refused = 0;
         for id in 0..total as u32 {
-            insert_init_slot(&mut client, id, InitFetch::Wanted);
-            client
-                .msn_init
-                .insert(broadcast_hls::MediaSequence::new(u64::from(id)), id);
+            let map = MapTag {
+                uri: format!("init{id}.mp4"),
+                byte_range: None,
+                extra_attrs: Vec::new(),
+            };
+            match client.init_for_map(&map) {
+                Ok(slot) => {
+                    client
+                        .msn_init
+                        .insert(broadcast_hls::MediaSequence::new(u64::from(id)), slot);
+                }
+                Err(Error::InitSlotsFull { .. }) => refused += 1,
+                Err(other) => panic!("{other:?}"),
+            }
         }
-        client.prune_inits();
         assert_eq!(client.inits.len(), MAX_INIT_SLOTS);
+        assert_eq!(refused, 36);
         assert!(
             client
                 .msn_init
@@ -4706,7 +5057,6 @@ mod tests {
                 .all(|id| client.inits.contains_key(id)),
             "no segment may stay bound to an evicted slot"
         );
-        assert!(client.inits.contains_key(&(total as u32 - 1)));
     }
 
     #[test]
@@ -5161,31 +5511,116 @@ mod tests {
         }
         client.init_target = Some(69);
         client.prune_inits();
-        assert_eq!(client.inits.len(), MAX_INIT_SLOTS);
-        assert!(client.inits.contains_key(&69), "the newest slot survives");
-        assert!(
-            !client.inits.contains_key(&0) && !client.inits.contains_key(&1),
-            "with every slot referenced the oldest non-newest ones are evicted"
-        );
-        assert!(
-            client
-                .msn_init
-                .values()
-                .all(|id| client.inits.contains_key(id)),
-            "no segment may stay bound to an evicted slot"
-        );
         assert_eq!(
-            client.msn_init.len(),
-            MAX_INIT_SLOTS,
-            "evicting a slot drops only its own segment binding"
+            client.inits.len(),
+            70,
+            "with every slot bound to an undelivered segment none is evicted"
         );
-        assert_eq!(client.msn_init.get(&msn(69)), Some(&69));
-        assert_eq!(client.msn_init.get(&msn(6)), Some(&6));
-        assert_eq!(
-            client.init_target,
-            Some(69),
-            "an evicted slot was not the init_target"
+        assert_eq!(client.msn_init.len(), 70, "no binding is dropped");
+        assert_eq!(client.init_target, Some(69));
+        for delivered in 0..3u64 {
+            client.delivered_segments.insert(msn(delivered));
+        }
+        client.prune_inits();
+        assert!(
+            !client.inits.contains_key(&0) && !client.inits.contains_key(&2),
+            "a slot whose segment was delivered is evictable"
         );
+        assert!(client.inits.contains_key(&3));
+    }
+
+    #[test]
+    fn an_init_in_flight_is_never_evicted_and_a_full_table_refuses_a_new_map() {
+        let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
+        client.bounds.max_init_slots = 2;
+        insert_init_slot(&mut client, 0, InitFetch::InFlight);
+        client.init_target = Some(0);
+        insert_init_slot(&mut client, 1, InitFetch::Wanted);
+        client
+            .msn_init
+            .insert(broadcast_hls::MediaSequence::new(7), 1);
+        let map = MapTag {
+            uri: "other.mp4".to_string(),
+            byte_range: None,
+            extra_attrs: Vec::new(),
+        };
+        assert!(matches!(
+            client.init_for_map(&map),
+            Err(Error::InitSlotsFull { max: 2 })
+        ));
+        assert!(client.inits.contains_key(&0) && client.inits.contains_key(&1));
+        assert_eq!(client.init_target, Some(0));
+        client
+            .delivered_segments
+            .insert(broadcast_hls::MediaSequence::new(7));
+        client
+            .init_for_map(&map)
+            .expect("a delivered slot makes room");
+        assert!(client.inits.contains_key(&0), "the one in flight stays");
+        assert!(!client.inits.contains_key(&1));
+    }
+
+    fn init_bytes_and_segment() -> (Vec<u8>, Vec<u8>) {
+        let bytes = test_fixtures::read("mp4/cmaf/av-frag.mp4");
+        let test_harness::fmp4_split::Split { init, segments } =
+            test_harness::fmp4_split::split(&bytes).expect("split");
+        (init, segments[0].clone())
+    }
+
+    fn distinct_map_playlist(count: usize) -> String {
+        let mut text = String::from(
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n",
+        );
+        for n in 0..count {
+            text.push_str(&format!(
+                "#EXT-X-MAP:URI=\"init{n}.mp4\"\n#EXTINF:2.0,\ns{n}.m4s\n"
+            ));
+        }
+        text.push_str("#EXT-X-ENDLIST\n");
+        text
+    }
+
+    #[test]
+    fn many_distinct_maps_never_pass_the_slot_bound_and_the_vod_still_ends() {
+        const SEGMENTS: usize = 40;
+        const SLOTS: usize = 4;
+        let (init, segment) = init_bytes_and_segment();
+        let mut bounds = tests_bounds();
+        bounds.max_init_slots = SLOTS;
+        bounds.max_outstanding_resource_fetches = NonZeroUsize::MIN.saturating_add(1);
+        let mut cfg = config("http://example.com/p.m3u8");
+        cfg.bounds = bounds;
+        let mut client = HlsClient::new(cfg);
+        while client.poll().is_some() {}
+        let _ = client.on_playlist(distinct_map_playlist(SEGMENTS).as_bytes());
+        let mut peak = client.inits.len();
+        let mut samples = 0usize;
+        let mut ended = false;
+        for _ in 0..SEGMENTS * 8 {
+            let Some(action) = client.poll() else {
+                break;
+            };
+            if let Action::FetchResource { id, .. } = action {
+                let body = if id == ResourceId::Init {
+                    &init
+                } else {
+                    &segment
+                };
+                client.on_resource(id, body).expect("delivered");
+            }
+            peak = peak.max(client.inits.len());
+            while let Some(output) = client.next_output() {
+                match output {
+                    Output::Samples { samples: got, .. } => samples += got.len(),
+                    Output::EndOfStream => ended = true,
+                    _ => {}
+                }
+            }
+        }
+        assert!(peak <= SLOTS, "{peak} slots held over a bound of {SLOTS}");
+        assert!(ended, "every segment was delivered and the stream ended");
+        assert!(samples > 0);
+        assert_eq!(client.outstanding_fetches, 0, "no fetch count leaked");
     }
 
     // Audit 21 finding 54 (#2949): the outstanding-fetch counter counts
@@ -5506,6 +5941,48 @@ mod tests {
     }
 
     #[test]
+    fn a_merged_delta_is_trimmed_from_the_old_end_to_the_segment_bound() {
+        let mut limits = test_harness::limits::hls();
+        limits.max_segments = 4;
+        let mut client = HlsClient::new(config("http://example.com/p.m3u8").with_limits(limits));
+        let keyed = |uri: &str, key: &str| {
+            let mut s = seg(uri);
+            s.pre_tags.push(key.to_string());
+            s
+        };
+        client.last_full_playlist = Some(MediaPlaylist {
+            msn: broadcast_hls::MediaSequence::new(10),
+            segments: vec![
+                keyed("a.ts", "#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\""),
+                seg("b.ts"),
+                seg("c.ts"),
+            ],
+            ..Default::default()
+        });
+        let merged = client.merge_delta(MediaPlaylist {
+            msn: broadcast_hls::MediaSequence::new(10),
+            skip: Some(broadcast_hls::SkipInfo::new(3)),
+            segments: vec![seg("d.ts"), seg("e.ts"), seg("f.ts")],
+            ..Default::default()
+        });
+        assert_eq!(merged.skip, None);
+        assert_eq!(merged.msn.value(), 12, "two segments left the window");
+        assert_eq!(
+            merged
+                .segments
+                .iter()
+                .map(|s| s.uri.as_str())
+                .collect::<Vec<_>>(),
+            vec!["c.ts", "d.ts", "e.ts", "f.ts"]
+        );
+        assert_eq!(
+            merged.segments[0].pre_tags,
+            vec!["#EXT-X-KEY:METHOD=AES-128,URI=\"k.bin\"".to_string()],
+            "the key in effect is restated on the new first segment"
+        );
+    }
+
+    #[test]
     fn covered_by_parts_needs_a_part_and_no_undelivered_part() {
         let msn = broadcast_hls::MediaSequence::new;
         let mut client = HlsClient::new(config("http://example.com/p.m3u8"));
@@ -5568,7 +6045,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        client.skip_segment(msn(0), &gap).expect("skip");
+        client.skip_segment(msn(0), &gap);
         assert!(client.delivered_segments.contains(&msn(0)));
         assert_eq!(
             client

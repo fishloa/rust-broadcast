@@ -50,9 +50,9 @@ use mpeg_ts::ts::{ContinuityCounter, SectionReassembler};
 /// Caller-supplied bound for a [`SpliceTracker`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrackerLimits {
-    /// Most simultaneously tracked open events; past it the oldest is
-    /// evicted.
-    pub max_open_events: usize,
+    /// Most simultaneously tracked open events (at least one, by type); past it the oldest is
+    /// evicted and reported as [`SpliceObservation::evicted_event`].
+    pub max_open_events: core::num::NonZeroUsize,
 }
 
 /// What one non-cancelled `splice_insert` did to the open set.
@@ -66,6 +66,9 @@ pub struct SpliceObservation {
     pub duplicate_open: bool,
     /// The cue itself, decoded enough to judge its target times.
     pub event: SpliceEvent,
+    /// The `splice_event_id` of the oldest open event this cue pushed out because the tracker
+    /// was at [`TrackerLimits::max_open_events`]; its "in" will now be reported as unmatched.
+    pub evicted_event: Option<u32>,
 }
 
 /// Why one feed of a TS payload produced no observation.
@@ -129,15 +132,18 @@ impl OpenEvents {
         self.ids.contains(&event_id)
     }
 
-    fn insert(&mut self, event_id: u32, max_open_events: usize) {
-        if self.ids.insert(event_id) {
-            self.order.push_back(event_id);
-            if self.order.len() > max_open_events
-                && let Some(oldest) = self.order.pop_front()
-            {
-                self.ids.remove(&oldest);
-            }
+    fn insert(&mut self, event_id: u32, max_open_events: usize) -> Option<u32> {
+        if !self.ids.insert(event_id) {
+            return None;
         }
+        self.order.push_back(event_id);
+        if self.order.len() > max_open_events
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.ids.remove(&oldest);
+            return Some(oldest);
+        }
+        None
     }
 
     fn remove(&mut self, event_id: u32) -> bool {
@@ -237,33 +243,50 @@ impl SpliceTracker {
         let auto_return = si
             .break_duration
             .is_some_and(|break_duration| break_duration.auto_return);
-        let duplicate_open = !retransmission
-            && self.observe(si.splice_event_id, si.out_of_network_indicator, auto_return);
+        let (duplicate_open, evicted_event) = if retransmission {
+            (false, None)
+        } else {
+            self.observe_evicting(si.splice_event_id, si.out_of_network_indicator, auto_return)
+        };
         Some(SpliceObservation {
             event_id: si.splice_event_id,
             duplicate_open,
             event: splice_event(&clear.command, section.pts_adjustment)?,
+            evicted_event,
         })
     }
 
     /// Apply one "out"/"in" to the open set; `true` when it is a duplicate
     /// open "out".
     pub fn observe(&mut self, event_id: u32, out: bool, auto_return: bool) -> bool {
+        self.observe_evicting(event_id, out, auto_return).0
+    }
+
+    /// As [`Self::observe`], also returning the id of the open event the cap evicted, if any.
+    pub fn observe_evicting(
+        &mut self,
+        event_id: u32,
+        out: bool,
+        auto_return: bool,
+    ) -> (bool, Option<u32>) {
         if self.open.contains(event_id) {
             if out {
                 if auto_return {
                     self.open.remove(event_id);
                 }
-                true
+                (true, None)
             } else {
                 self.open.remove(event_id);
-                false
+                (false, None)
             }
+        } else if out && !auto_return {
+            (
+                false,
+                self.open
+                    .insert(event_id, self.limits.max_open_events.get()),
+            )
         } else {
-            if out && !auto_return {
-                self.open.insert(event_id, self.limits.max_open_events);
-            }
-            false
+            (false, None)
         }
     }
 
@@ -462,7 +485,7 @@ mod tests {
 
     fn tracker() -> SpliceTracker {
         SpliceTracker::new(TrackerLimits {
-            max_open_events: MAX_OPEN_EVENTS,
+            max_open_events: core::num::NonZeroUsize::new(MAX_OPEN_EVENTS).expect("non-zero"),
         })
     }
 
@@ -549,6 +572,21 @@ mod tests {
         assert!(!open.contains(&u32::MAX), "the oldest event was evicted");
         assert!(open.contains(&1), "a recent low id survives");
         assert!(open.contains(&(MAX_OPEN_EVENTS as u32)));
+    }
+
+    #[test]
+    fn an_event_pushed_out_by_the_cap_is_reported_with_its_id() {
+        let mut t = SpliceTracker::new(TrackerLimits {
+            max_open_events: core::num::NonZeroUsize::MIN,
+        });
+        assert_eq!(t.observe_evicting(7, true, false), (false, None));
+        assert_eq!(t.observe_evicting(8, true, false), (false, Some(7)));
+        assert_eq!(t.open_events().collect::<alloc::vec::Vec<_>>(), [8]);
+        assert_eq!(
+            t.observe_evicting(7, false, false),
+            (false, None),
+            "the evicted event's return now matches nothing"
+        );
     }
 
     #[test]

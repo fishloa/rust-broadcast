@@ -6,6 +6,11 @@
 //! reads one back as a playable track, `rtsp-runtime` writes and parses whole session
 //! descriptions over it, and no SDP library's type crosses a crate boundary. Nothing here
 //! parses or renders text.
+//!
+//! [`SdpMedia`] is a deliberately lossy view of a section: the `m=` line's media type, port,
+//! protocol and format list (its port count, as in `m=video 5000/2`, is not kept) and the `a=`
+//! attributes; a section's `i=`, `c=`, `b=` and `k=` lines have no field here and are dropped
+//! by any parser that fills it.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -24,8 +29,40 @@ pub enum SdpMediaType {
     Application,
     /// `message`
     Message,
-    /// A media token outside the RFC 4566 §8.2.1 registry.
-    Other(String),
+    /// A media token outside the RFC 4566 §8.2.1 registry. It cannot hold a registered token or
+    /// an invalid one: build the type through [`SdpMediaType::parse`].
+    Other(OtherMediaType),
+}
+
+/// A media token that is a valid RFC 4566 `token` but not in the §8.2.1 registry; built only by
+/// [`SdpMediaType::parse`], so `Other` never holds `video`, `audio`, `text`, `application` or
+/// `message`, and a value that renders always parses back to itself.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct OtherMediaType(String);
+
+impl OtherMediaType {
+    /// The token as written on the `m=` line.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A text that is not an RFC 4566 §9 `token`: empty, or holding a character outside the
+/// `token-char` set (a space or a control character would split the line).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidSdpToken;
+
+impl core::fmt::Display for InvalidSdpToken {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("not an RFC 4566 token")
+    }
+}
+
+impl core::error::Error for InvalidSdpToken {}
+
+const fn is_token_char(byte: u8) -> bool {
+    matches!(byte, 0x21 | 0x23..=0x27 | 0x2A | 0x2B | 0x2D | 0x2E | 0x30..=0x39 | 0x41..=0x5A | 0x5E..=0x7E)
 }
 
 impl SdpMediaType {
@@ -38,7 +75,7 @@ impl SdpMediaType {
             Self::Text => "text",
             Self::Application => "application",
             Self::Message => "message",
-            Self::Other(token) => token,
+            Self::Other(token) => token.as_str(),
         }
     }
 
@@ -56,16 +93,25 @@ impl SdpMediaType {
     }
 }
 
-impl From<&str> for SdpMediaType {
-    fn from(token: &str) -> Self {
-        match token {
+impl SdpMediaType {
+    /// The media type of `token`: a registered token is its variant, any other RFC 4566 `token` is
+    /// [`SdpMediaType::Other`].
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidSdpToken`] when `token` is empty or holds a character outside `token-char`.
+    pub fn parse(token: &str) -> Result<Self, InvalidSdpToken> {
+        if token.is_empty() || !token.bytes().all(is_token_char) {
+            return Err(InvalidSdpToken);
+        }
+        Ok(match token {
             "video" => Self::Video,
             "audio" => Self::Audio,
             "text" => Self::Text,
             "application" => Self::Application,
             "message" => Self::Message,
-            other => Self::Other(other.to_string()),
-        }
+            other => Self::Other(OtherMediaType(other.to_string())),
+        })
     }
 }
 
@@ -178,9 +224,22 @@ mod tests {
             "message",
             "control",
         ] {
-            assert_eq!(SdpMediaType::from(token).as_str(), token);
+            let media_type = SdpMediaType::parse(token).expect("a token");
+            assert_eq!(media_type.as_str(), token);
+            assert_eq!(SdpMediaType::parse(media_type.as_str()), Ok(media_type));
         }
-        assert_eq!(SdpMediaType::from("control").name(), "other");
+        assert_eq!(
+            SdpMediaType::parse("control").expect("a token").name(),
+            "other"
+        );
+    }
+
+    #[test]
+    fn a_registered_token_has_one_value_and_a_non_token_is_refused() {
+        assert_eq!(SdpMediaType::parse("video"), Ok(SdpMediaType::Video));
+        for bad in ["", "vid eo", "video\r\nm=audio", "a=b", "x\u{e9}"] {
+            assert_eq!(SdpMediaType::parse(bad), Err(InvalidSdpToken), "{bad:?}");
+        }
     }
 
     #[test]

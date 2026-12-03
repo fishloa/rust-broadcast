@@ -938,6 +938,17 @@ impl Serialize for AlacSampleEntry {
     }
 }
 
+impl AlacWave {
+    /// A `wave` atom of `children`, in wire order, with nothing after the last child.
+    #[must_use]
+    pub fn new(children: Vec<AlacChild>) -> Self {
+        Self {
+            children,
+            trailing: Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

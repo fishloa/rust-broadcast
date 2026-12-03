@@ -4,8 +4,14 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A `SegmentTimeline` `Pattern` repeat is one run with arithmetic index and time lookup, not one run per segment; `AddressBounds::max_timeline_segments` documents what it bounds. A `@startNumber` near `u64::MAX` is a typed `AddressError::Overflow` at the first unrepresentable number instead of a repeated URL (R10-4, R10-15, #4710).
+
+
 ### Breaking
 
+- `PullLimits::validate` refuses `max_inflight_segments == 0` (field `max_inflight_segments`); the window was silently read as 1 (#4702, R6-7).
 - `Action`'s ranged fetches carry `byte_range: Option<broadcast_core::range::ByteRange>` (was `broadcast_net::range::ByteSpan`); the serialised form is unchanged. `broadcast_dash::ByteRange` is now `ByteRangeSpec` (#4672).
 - `DashClient::next_wake` is `next_deadline`. Every input takes the clock last, as `Stage::feed` does: `on_mpd(bytes, now)`, `on_mpd_with(bytes, meta, now)`, `on_mpd_unchanged(meta, now)`, `on_mpd_failure(failure, now)`, `on_init`/`on_index`/`on_segment(id, bytes, now)`, `on_failure(id, failure, now)`, `on_utc_response(id, response, now)`, `on_utc_failure(id, failure, now)`, `retry(id, now)`, `skip(id, now)`, `set_wall_clock(unix, now)`.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.

@@ -52,6 +52,51 @@ pub struct ArqBounds {
     pub sender: SenderBounds,
 }
 
+impl ArqBounds {
+    /// Refuse a bound that cannot work: a window, skip list or ACK table of zero
+    /// tracks nothing, a NAK that may mark no packet disables retransmission, and a
+    /// pacing burst of zero never sends. A zero
+    /// [`SenderBounds::min_retransmit_interval`] is allowed and means no floor.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::InvalidConfig`] naming the field.
+    pub fn validate(&self) -> crate::Result<()> {
+        let rule = "must be at least 1";
+        if self.receiver.max_tracked_window == 0 {
+            return Err(crate::Error::invalid_config(
+                "receiver.max_tracked_window",
+                rule,
+            ));
+        }
+        if self.receiver.max_pending_skips == 0 {
+            return Err(crate::Error::invalid_config(
+                "receiver.max_pending_skips",
+                rule,
+            ));
+        }
+        if self.receiver.max_outstanding_acks == 0 {
+            return Err(crate::Error::invalid_config(
+                "receiver.max_outstanding_acks",
+                rule,
+            ));
+        }
+        if self.sender.max_nak_seqs_per_packet == 0 {
+            return Err(crate::Error::invalid_config(
+                "sender.max_nak_seqs_per_packet",
+                rule,
+            ));
+        }
+        if self.sender.pacing_burst_packets == 0 {
+            return Err(crate::Error::invalid_config(
+                "sender.pacing_burst_packets",
+                rule,
+            ));
+        }
+        Ok(())
+    }
+}
+
 use crate::packet::number::SrtTimestamp;
 use broadcast_core::stage::Instant;
 use core::time::Duration;

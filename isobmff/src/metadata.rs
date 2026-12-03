@@ -954,3 +954,23 @@ pub(crate) fn is_text_key(fourcc: &[u8; BOX_TYPE_SIZE]) -> bool {
             b"titl" | b"dscp" | b"cprt" | b"auth" | b"perf" | b"albm" | b"gnre" | b"yrrc" | b"name"
         )
 }
+
+impl FreeformValue {
+    /// A value of the well-known `data_type` and `locale`.
+    #[must_use]
+    pub fn new(data_type: u32, locale: u32, bytes: Vec<u8>) -> Self {
+        Self {
+            data_type,
+            locale,
+            bytes,
+        }
+    }
+}
+
+impl<'a> CoverArt<'a> {
+    /// Cover art of the well-known `data_type` (13 JPEG, 14 PNG, 27 BMP) borrowing `bytes`.
+    #[must_use]
+    pub const fn new(data_type: u32, bytes: &'a [u8]) -> Self {
+        Self { data_type, bytes }
+    }
+}

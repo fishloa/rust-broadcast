@@ -89,7 +89,7 @@ mod tests {
     use super::*;
 
     const SCTE35_TEST_LIMITS: scte35_splice::TrackerLimits = scte35_splice::TrackerLimits {
-        max_open_events: 1024,
+        max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
     };
 
     /// A whole 188-byte packet with a bad sync byte must be flagged — proves

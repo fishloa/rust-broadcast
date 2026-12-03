@@ -6,6 +6,7 @@ use broadcast_core::stage::Instant;
 
 mod audit_1485;
 mod audit_1492;
+mod config_table;
 mod damage;
 mod edge_cases;
 mod event_serde;
@@ -46,7 +47,18 @@ impl TsHttpClient {
         now: Instant,
         seed: u64,
     ) -> Self {
-        Self(client::TsHttpClient::with_seed(url, config, now, seed))
+        Self::try_with_seed(url, config, now, seed).expect("valid test config")
+    }
+
+    pub(crate) fn try_with_seed(
+        url: impl Into<String>,
+        config: Config,
+        now: Instant,
+        seed: u64,
+    ) -> Result<Self, super::config::ConfigError> {
+        Ok(Self(client::TsHttpClient::with_seed(
+            url, config, now, seed,
+        )?))
     }
 
     pub(crate) fn on_response(&mut self, status: u16, headers: &[(String, String)], now: Instant) {
@@ -73,7 +85,7 @@ pub(crate) struct TsHttpPolicy(policy::TsHttpPolicy);
 
 impl TsHttpPolicy {
     pub(crate) fn new(url: impl Into<String>, config: Config, now: Instant) -> Self {
-        Self(policy::TsHttpPolicy::new(url, config, now))
+        Self(policy::TsHttpPolicy::new(url, config, now).expect("valid test config"))
     }
 
     pub(crate) fn on_response(&mut self, status: u16, headers: &[(String, String)], now: Instant) {

@@ -67,9 +67,14 @@ pub struct TsHttpPolicy {
 impl TsHttpPolicy {
     /// Create a new policy (T1).
     ///
-    /// An inconsistent `config` is replaced by [`Config::clamped`] rather
-    /// than rejected; call [`Config::validate`] first to detect it.
-    pub fn new(url: impl Into<String>, config: Config, now: Instant) -> Self {
+    /// # Errors
+    ///
+    /// The [`ConfigError`] [`Config::validate`] reports for an inconsistent `config`.
+    pub fn new(
+        url: impl Into<String>,
+        config: Config,
+        now: Instant,
+    ) -> Result<Self, super::config::ConfigError> {
         Self::with_seed(url, config, now, RETRY_SEED)
     }
 
@@ -79,11 +84,19 @@ impl TsHttpPolicy {
     /// from one configuration replay identically unless their seeds differ: a host that runs
     /// several sessions against one origin passes each a seed mixed from its own instant, and a
     /// test that asserts an exact delay passes a fixed one.
-    pub fn with_seed(url: impl Into<String>, config: Config, now: Instant, seed: u64) -> Self {
-        let config = config.clamped();
-        // `clamped` caps the schedule at its ceiling, so it is accepted.
+    ///
+    /// # Errors
+    ///
+    /// The [`ConfigError`] [`Config::validate`] reports for an inconsistent `config`.
+    pub fn with_seed(
+        url: impl Into<String>,
+        config: Config,
+        now: Instant,
+        seed: u64,
+    ) -> Result<Self, super::config::ConfigError> {
+        config.validate()?;
         let retry = ReconnectTimer::new(&config.backoff, config.healthy_connection, seed)
-            .unwrap_or_else(|_| ReconnectTimer::no_delay(config.healthy_connection));
+            .map_err(|_| super::config::ConfigError::BackoffNotRunnable)?;
         let notices = super::notices::StallNotices::new(
             config.stall_notice_repeat,
             config.stall_notice_growth,
@@ -111,7 +124,7 @@ impl TsHttpPolicy {
             read_paused: false,
         };
         c.start_open(now);
-        c
+        Ok(c)
     }
 
     /// Poll next action.

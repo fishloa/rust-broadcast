@@ -64,9 +64,7 @@ const DTS_EXT_AUDIO_ID_BITS: usize = 3;
 const DTS_LFF_BITS: usize = 2;
 
 /// DTS core `RATE` field (Table 5-7) → nominal bit rate in bits/s, indices
-/// `0..=28`. Verified bit-exact against ffmpeg's `ff_dca_bit_rates` table
-/// (`libavcodec/dcadata.c`), which implements the same ETSI-published values
-/// (a DTS decoder must reproduce the encoder's declared bit rate). Index
+/// `0..=28`, the ETSI TS 102 114 values. Index
 /// `DTS_RATE_OPEN` (29) and the two reserved codes above it are not real
 /// bit rates — `dts_rate_bps` maps every code `>= 29` to `0` (open/unknown).
 #[rustfmt::skip]

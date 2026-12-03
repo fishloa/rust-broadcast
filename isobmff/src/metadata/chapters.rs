@@ -185,3 +185,16 @@ impl Serialize for Chpl {
         Ok(cursor)
     }
 }
+
+impl Chapter {
+    /// A chapter starting at `start_100ns` (100 ns units) titled `title`.
+    ///
+    /// # Errors
+    ///
+    /// A title longer than the 255 bytes its one-byte length carries.
+    pub fn new(start_100ns: u64, title: impl Into<String>) -> Result<Self> {
+        let title = title.into();
+        fit_u8(title.len(), "chpl title length")?;
+        Ok(Self { start_100ns, title })
+    }
+}

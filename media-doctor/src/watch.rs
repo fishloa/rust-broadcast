@@ -709,7 +709,10 @@ pub(crate) mod tests {
             si_gate_capacity: KEYS,
             conformance_keys: KEYS,
             scte35: scte35_splice::TrackerLimits {
-                max_open_events: 1024,
+                max_open_events: match core::num::NonZeroUsize::new(1024) {
+                    Some(n) => n,
+                    None => core::num::NonZeroUsize::MIN,
+                },
             },
         }
     };

@@ -1351,7 +1351,7 @@ const ITU_T_T35_COUNTRY_CODE_CHINA: u8 = 0x26;
 
 /// `itu_t_t35_provider_code` identifying ATSC as the T.35 payload provider
 /// (registered with the SMPTE RA). Well-established industry convention for
-/// H.264/H.265 caption SEI (matches e.g. ffmpeg's `ff_alloc_a53_sei`); ATSC
+/// H.264/H.265 caption SEI; ATSC
 /// A/53 Part 4 itself only specifies the MPEG-2 `user_data()` embedding
 /// (§6.2.2/§6.2.3, no ITU-T T.35 wrapper — MPEG-2 has no SEI mechanism), so
 /// this and the two constants below are the H.264/H.265 SEI-specific framing

@@ -95,12 +95,14 @@ fn host_loop_over_ten_minutes_of_silence_is_bounded() {
 }
 
 #[test]
-fn host_loop_with_reconnect_below_notice_is_bounded() {
+fn a_reconnect_threshold_below_the_notice_is_refused() {
     let config = crate::test_support::ts_http_config()
         .with_stall_notice(Duration::from_millis(5_000))
         .with_stall_reconnect(Duration::from_millis(3_000));
-    let n = run_host_loop(config, true);
-    assert!(n < ITERATION_BOUND, "{n}");
+    assert!(matches!(
+        TsHttpClient::try_with_seed("u", config, ts(0), ts(0).as_millis()),
+        Err(crate::tshttp::config::ConfigError::StallReconnectNotAfterNotice)
+    ));
 }
 
 #[test]
@@ -422,7 +424,7 @@ fn config_error_names_are_the_literal_strings() {
         (ConfigError::ZeroStallReconnect, "stall_reconnect is zero"),
         (
             ConfigError::StallReconnectNotAfterNotice,
-            "stall_reconnect is not greater than stall_notice",
+            "stall_reconnect is not at least min_span after stall_notice",
         ),
         (ConfigError::EmptyBackoff, "backoff.steps is empty"),
         (
@@ -449,11 +451,8 @@ fn the_reconnect_ceiling_builder_keeps_the_ceiling_it_was_given() {
 }
 
 #[test]
-fn clamped_config_always_validates_and_leaves_valid_config_alone() {
-    assert_eq!(
-        crate::test_support::ts_http_config().clamped(),
-        crate::test_support::ts_http_config()
-    );
+fn an_inconsistent_config_is_refused_never_repaired() {
+    use crate::tshttp::config::ConfigError;
     let worst = crate::test_support::ts_http_config()
         .with_start_timeout(Duration::ZERO)
         .with_stall_notice(Duration::ZERO)
@@ -463,38 +462,17 @@ fn clamped_config_always_validates_and_leaves_valid_config_alone() {
             cap: Duration::ZERO,
         })
         .with_min_reconnect_interval(Duration::ZERO);
-    let c = worst.clamped();
-    assert_eq!(c.validate(), Ok(()));
-    assert_eq!(
-        (c.start_timeout, c.stall_notice, c.stall_reconnect),
-        (
-            Duration::from_millis(1),
-            Duration::from_millis(1),
-            Duration::from_millis(2)
-        )
-    );
-    let mut wide = worst.clone();
-    wide.min_span = Duration::from_millis(5);
-    let widened = wide.clamped();
-    assert_eq!(widened.validate(), Ok(()));
-    assert_eq!(
-        (
-            widened.start_timeout,
-            widened.stall_notice,
-            widened.stall_reconnect
-        ),
-        (
-            Duration::from_millis(5),
-            Duration::from_millis(5),
-            Duration::from_millis(10)
-        )
-    );
-    let c = worst.clamped();
-    assert_eq!(c.backoff.steps, vec![Duration::from_millis(1)]);
+    assert_eq!(worst.validate(), Err(ConfigError::ZeroStartTimeout));
+    let mut wide = crate::test_support::ts_http_config();
+    wide.min_span = Duration::from_secs(3_600);
+    assert_eq!(wide.validate(), Err(ConfigError::StartTimeoutBelowMinSpan));
+    let mut flat = crate::test_support::ts_http_config();
+    flat.min_span = Duration::ZERO;
+    assert_eq!(flat.validate(), Err(ConfigError::ZeroMinSpan));
 }
 
 #[test]
-fn empty_backoff_and_zero_timeouts_do_not_spin_the_client() {
+fn empty_backoff_and_zero_timeouts_are_refused_before_a_client_exists() {
     let config = crate::test_support::ts_http_config()
         .with_start_timeout(Duration::ZERO)
         .with_stall_notice(Duration::ZERO)
@@ -504,16 +482,8 @@ fn empty_backoff_and_zero_timeouts_do_not_spin_the_client() {
             cap: Duration::from_millis(500),
         })
         .with_min_reconnect_interval(Duration::ZERO);
-    let mut c = TsHttpClient::with_seed("u", config, ts(0), ts(0).as_millis());
-    let _ = actions(&mut c);
-    c.on_deadline(ts(1));
-    assert_eq!(
-        actions(&mut c),
-        vec![
-            Action::Abort,
-            Action::Reconnect {
-                after: Duration::from_millis(500),
-            }
-        ]
-    );
+    assert!(matches!(
+        TsHttpClient::try_with_seed("u", config, ts(0), ts(0).as_millis()),
+        Err(crate::tshttp::config::ConfigError::ZeroStartTimeout)
+    ));
 }

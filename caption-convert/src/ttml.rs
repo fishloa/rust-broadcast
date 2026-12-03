@@ -90,20 +90,34 @@ fn ticks(ns: u128) -> Option<u64> {
     u64::try_from(quotient + u128::from(rest >= NANOS_PER_SECOND - rest)).ok()
 }
 
+/// The caller's bounds for reading TTML: the XML read and, separately, how
+/// deep a chain of `style` references is followed.
+#[derive(Debug, Clone)]
+pub struct TtmlLimits {
+    /// Bounds on the XML read, as for [`ttml_subtitle::Document::parse_str`].
+    pub xml: XmlLimits,
+    /// Deepest chain of `style` references followed; a deeper one is cut and
+    /// reported (see [`ttml_subtitle::flatten::FlattenLimits`]).
+    pub max_style_depth: usize,
+}
+
 /// Parse `xml` as TTML / IMSC and flatten it to cues.
 ///
-/// `limits` bounds the XML read (the caller's numbers, as for
-/// [`ttml_subtitle::Document::parse_str`]); its `max_depth` also bounds how deep a chain of
-/// style references is followed.
+/// `limits` holds the caller's numbers: the XML bounds and the style-chain
+/// depth, which are different units and set apart.
 ///
 /// # Errors
 ///
 /// [`Error::Ttml`] if the XML does not parse, or the document is on a clock
 /// time base or SMPTE drop-frame timecode (no media timeline to read it on).
-pub fn parse_ttml(xml: &str, limits: XmlLimits) -> Result<TtmlCues, Error> {
-    let max_style_depth = limits.max_depth;
-    let doc = Document::parse_str(xml, limits)?;
-    let flat = flatten(&doc, FlattenLimits { max_style_depth })?;
+pub fn parse_ttml(xml: &str, limits: TtmlLimits) -> Result<TtmlCues, Error> {
+    let doc = Document::parse_str(xml, limits.xml)?;
+    let flat = flatten(
+        &doc,
+        FlattenLimits {
+            max_style_depth: limits.max_style_depth,
+        },
+    )?;
     let mut report = ConversionReport::default();
     for f in &flat.findings {
         report.record_many(
@@ -270,7 +284,7 @@ impl TtmlCues {
 /// # Errors
 ///
 /// As [`parse_ttml`].
-pub fn ttml_to_webvtt(xml: &str, limits: XmlLimits) -> Result<Converted, Error> {
+pub fn ttml_to_webvtt(xml: &str, limits: TtmlLimits) -> Result<Converted, Error> {
     Ok(parse_ttml(xml, limits)?.to_webvtt())
 }
 
@@ -279,7 +293,7 @@ pub fn ttml_to_webvtt(xml: &str, limits: XmlLimits) -> Result<Converted, Error> 
 /// # Errors
 ///
 /// As [`parse_ttml`].
-pub fn ttml_to_srt(xml: &str, limits: XmlLimits) -> Result<Converted, Error> {
+pub fn ttml_to_srt(xml: &str, limits: TtmlLimits) -> Result<Converted, Error> {
     Ok(parse_ttml(xml, limits)?.to_srt())
 }
 

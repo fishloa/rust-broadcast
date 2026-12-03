@@ -1057,7 +1057,7 @@ pub fn media_doctor(fx: &Fixture, _: &Cfg) -> Option<Value> {
         let fps = FpsCadenceCheck;
         #[cfg(feature = "head")]
         let scte35 = Scte35Check::new(scte35_splice::TrackerLimits {
-            max_open_events: 1024,
+            max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
         });
         #[cfg(feature = "baseline")]
         let scte35 = Scte35Check;

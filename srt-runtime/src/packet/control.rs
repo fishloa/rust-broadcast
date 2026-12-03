@@ -219,15 +219,12 @@ fn check_reserved_u32(what: &'static str, v: u32) -> Result<()> {
     Ok(())
 }
 
-/// Bytes libsrt appends to a control packet type whose CIF the spec documents
-/// as absent (Keep-Alive §3.2.3, Congestion Warning §3.2.6, Shutdown §3.2.7,
-/// ACKACK §3.2.8, Peer Error §3.2.10). libsrt's `CPacket::pack` always calls
-/// `m_PacketVector[PV_DATA].set(&m_extra_pad, 4)` for these types — its own
-/// comment says why: "control info field should be none but writev does not
-/// allow this" (`packet.cpp`, `CPacket::pack`, e.g. the `UMSG_KEEPALIVE` arm)
-/// — and `m_extra_pad` is a zero-initialized member, so the 4 bytes are
-/// always zero on the wire. Confirmed against a real `srt-live-transmit`
-/// 1.5.5 KEEPALIVE/ACKACK capture (`../fixtures/srt/libsrt-*.bin`).
+/// Bytes a real SRT peer appends to a control packet type whose CIF the spec
+/// documents as absent (Keep-Alive §3.2.3, Congestion Warning §3.2.6, Shutdown
+/// §3.2.7, ACKACK §3.2.8, Peer Error §3.2.10): four zero bytes. Confirmed
+/// against a real `srt-live-transmit` 1.5.5 KEEPALIVE/ACKACK capture
+/// (`../fixtures/srt/libsrt-*.bin`); the other types of the family were not
+/// captured and are read the same way without a recorded observation.
 const LIBSRT_CIF_PAD_LEN: usize = 4;
 
 /// Shift, mask and bit width of the `Control Type` field of the first header

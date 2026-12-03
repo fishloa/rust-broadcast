@@ -37,22 +37,52 @@ pub(crate) const DEFAULT_LISTENER_LIMITS: crate::io::ListenerLimits = crate::io:
 
 #[cfg(feature = "tokio")]
 pub(crate) fn io_config() -> crate::io::IoConfig {
-    crate::io::IoConfig::new(
-        1500,
-        SRT_TIMEOUTS,
-        DEFAULT_CADENCE,
-        DEFAULT_LISTENER_LIMITS,
-        ARQ_BOUNDS,
-        RX_CHANNEL_CAPACITY,
-        UNROUTED_CHANNEL_CAPACITY,
-        1024,
-        crate::livecc::MaxBwConfig::Set(125_000_000),
-    )
+    crate::io::IoConfig {
+        max_datagram: 1500,
+        timeouts: SRT_TIMEOUTS,
+        #[cfg(feature = "crypto")]
+        km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
+        cadence: DEFAULT_CADENCE,
+        listener: DEFAULT_LISTENER_LIMITS,
+        arq: ARQ_BOUNDS,
+        channels: CHANNELS,
+        max_bw: crate::livecc::MaxBwConfig::Set(125_000_000),
+    }
 }
 
-pub(crate) const RX_CHANNEL_CAPACITY: usize = 4096;
-pub(crate) const UNROUTED_CHANNEL_CAPACITY: usize = 1024;
-pub(crate) const SEND_CHANNEL_CAPACITY: usize = 1024;
+#[cfg(feature = "tokio")]
+pub(crate) const CHANNELS: crate::io::ChannelCapacities = crate::io::ChannelCapacities {
+    rx: RX_CHANNEL_CAPACITY,
+    unrouted: UNROUTED_CHANNEL_CAPACITY,
+    send: SEND_CHANNEL_CAPACITY,
+    deliver: DELIVER_CHANNEL_CAPACITY,
+    accept: ACCEPT_CAPACITY,
+};
+
+pub(crate) const RX_CHANNEL_CAPACITY: std::num::NonZeroUsize =
+    match std::num::NonZeroUsize::new(4096) {
+        Some(n) => n,
+        None => std::num::NonZeroUsize::MIN,
+    };
+pub(crate) const UNROUTED_CHANNEL_CAPACITY: std::num::NonZeroUsize =
+    match std::num::NonZeroUsize::new(1024) {
+        Some(n) => n,
+        None => std::num::NonZeroUsize::MIN,
+    };
+pub(crate) const SEND_CHANNEL_CAPACITY: std::num::NonZeroUsize =
+    match std::num::NonZeroUsize::new(1024) {
+        Some(n) => n,
+        None => std::num::NonZeroUsize::MIN,
+    };
+pub(crate) const DELIVER_CHANNEL_CAPACITY: std::num::NonZeroUsize =
+    match std::num::NonZeroUsize::new(4096) {
+        Some(n) => n,
+        None => std::num::NonZeroUsize::MIN,
+    };
+pub(crate) const ACCEPT_CAPACITY: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(64) {
+    Some(n) => n,
+    None => std::num::NonZeroUsize::MIN,
+};
 pub(crate) const ARQ_BOUNDS: crate::arq::ArqBounds = crate::arq::ArqBounds {
     receiver: crate::arq::ReceiverBounds {
         max_tracked_window: 1 << 18,

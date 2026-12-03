@@ -435,13 +435,16 @@ impl ArchiveConfig {
     /// [`ConfigError::NoRetention`] with neither retention axis,
     /// [`ConfigError::UnboundedPeriod`] when nothing can ever roll the
     /// period or bound it, [`ConfigError::ZeroTargetDuration`] for a zero
-    /// target duration.
+    /// target duration, [`ConfigError::ZeroMaxPlaylistBytes`] for a zero playlist bound.
     pub fn validate(&self) -> Result<(), ConfigError> {
         if !self.retention.is_active() {
             return Err(ConfigError::NoRetention);
         }
         if self.target_duration.is_zero() {
             return Err(ConfigError::ZeroTargetDuration);
+        }
+        if self.max_playlist_bytes == 0 {
+            return Err(ConfigError::ZeroMaxPlaylistBytes);
         }
         if self.period_duration.is_none()
             && self.programme_service.is_none()
@@ -486,6 +489,9 @@ pub enum ConfigError {
     /// The target duration is zero.
     #[error("target_duration must be greater than zero")]
     ZeroTargetDuration,
+    /// The playlist byte bound is zero: no record fits, so every segment would open a new period.
+    #[error("max_playlist_bytes must be greater than zero")]
+    ZeroMaxPlaylistBytes,
 }
 
 /// A write or seed failure the writer itself detected.
