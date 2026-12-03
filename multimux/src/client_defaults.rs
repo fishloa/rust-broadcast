@@ -1,6 +1,7 @@
 //! The `broadcast-client` session settings every pull source of this crate opens with: the
 //! library supplies none, so the numbers live here.
 
+use core::num::NonZeroUsize;
 use core::time::Duration;
 
 use broadcast_client::TsHttpConfig;
@@ -296,14 +297,18 @@ pub const SRT_ARQ_BOUNDS: srt_runtime::arq::ArqBounds = srt_runtime::arq::ArqBou
         pacing_burst_packets: 16,
     },
 };
-/// Capacity of an SRT connection's inbound-datagram channel.
-pub const SRT_RX_CHANNEL_CAPACITY: usize = 4096;
-/// Capacity of an SRT listener's unrouted-datagram queue.
-pub const SRT_UNROUTED_CHANNEL_CAPACITY: usize = 1024;
+/// Every bounded channel of an SRT connection and listener: 4096 inbound datagrams, 1024
+/// unrouted datagrams, 1024 application payloads to send, 4096 delivered items to read and 64
+/// pending accepts.
+pub const SRT_CHANNELS: srt_runtime::io::ChannelCapacities = srt_runtime::io::ChannelCapacities {
+    rx: NonZeroUsize::new(4096).unwrap(),
+    unrouted: NonZeroUsize::new(1024).unwrap(),
+    send: NonZeroUsize::new(1024).unwrap(),
+    deliver: NonZeroUsize::new(4096).unwrap(),
+    accept: NonZeroUsize::new(64).unwrap(),
+};
 /// Longest reason reported for a refused (429/503) response, in bytes.
 pub const MAX_REFUSED_REASON_BYTES: usize = 256;
-/// Capacity of an SRT connection's application-to-driver payload channel.
-pub const SRT_SEND_CHANNEL_CAPACITY: usize = 1024;
 /// LiveCC `MAXBW` of every SRT connection the origin runs, 1 Gbit/s.
 pub const SRT_MAX_BW: srt_runtime::livecc::MaxBwConfig =
     srt_runtime::livecc::MaxBwConfig::Set(125_000_000);

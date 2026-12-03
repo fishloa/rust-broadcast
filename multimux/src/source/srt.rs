@@ -108,11 +108,10 @@ pub(crate) fn io_config() -> IoConfig {
         SRT_CADENCE,
         SRT_LISTENER,
         crate::client_defaults::SRT_ARQ_BOUNDS,
-        crate::client_defaults::SRT_RX_CHANNEL_CAPACITY,
-        crate::client_defaults::SRT_UNROUTED_CHANNEL_CAPACITY,
-        crate::client_defaults::SRT_SEND_CHANNEL_CAPACITY,
+        crate::client_defaults::SRT_CHANNELS,
         crate::client_defaults::SRT_MAX_BW,
     )
+    .expect("the origin's SRT constants are valid")
 }
 use tokio::sync::{Mutex, OnceCell};
 

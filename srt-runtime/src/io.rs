@@ -66,13 +66,14 @@
 //! `tokio` feature, the crate stays `no_std`+`alloc` and nothing in this
 //! module is compiled.
 
-use broadcast_core::damage::{Damage, DamageError, DamagePolicy};
+use broadcast_core::damage::{Damage, DamageError, DamageKind, DamagePolicy, Severity};
 use broadcast_core::error::InvalidField;
 use broadcast_core::stage::Instant as LinkInstant;
 use broadcast_net::net::UdpOptions;
 use broadcast_net::timeouts::Timeouts;
 use broadcast_net::udp_bind;
 use std::hash::{Hash, Hasher};
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -102,8 +103,8 @@ use crate::packet::{
 // ===========================================================================
 
 /// Smallest accepted [`IoConfig::max_datagram`]: a full SRT header (16 bytes)
-/// plus room for a control CIF. A smaller request is clamped up to this (and a
-/// larger one down to [`MAX_MAX_DATAGRAM`]).
+/// plus room for a control CIF. A smaller value is refused with
+/// [`Error::InvalidConfig`], as is one above [`MAX_MAX_DATAGRAM`].
 pub const MIN_MAX_DATAGRAM: usize = 64;
 /// Largest accepted [`IoConfig::max_datagram`]: the biggest UDP payload.
 pub const MAX_MAX_DATAGRAM: usize = 65_535;
@@ -188,8 +189,9 @@ impl SrtSocketConfig {
 pub struct IoConfig {
     /// Largest datagram accepted from the network (bytes). A
     /// larger datagram is dropped and counted in [`SocketStats::rx_oversize`]
-    /// (UDP would otherwise truncate it silently). Values below
-    /// [`MIN_MAX_DATAGRAM`] are clamped up to it.
+    /// (UDP would otherwise truncate it silently). A value outside
+    /// [`MIN_MAX_DATAGRAM`]..=[`MAX_MAX_DATAGRAM`] is refused by
+    /// [`IoConfig::validate`], never clamped.
     pub max_datagram: usize,
     /// The bounds on every awaited I/O: `connect` (resolving the remote
     /// address and binding the local socket), `handshake` (the whole caller
@@ -207,60 +209,81 @@ pub struct IoConfig {
     pub listener: ListenerLimits,
     /// The ARQ receiver's and sender's bounds on every connection.
     pub arq: crate::arq::ArqBounds,
-    /// Capacity of a per-connection inbound-datagram channel (the dedicated forwarder for a
-    /// [`SrtSocket::connect`]ed caller, or a [`SrtListener`]'s per-accepted-connection route):
-    /// bounded so a peer that floods faster than the driver task's tick loop can drain does not
-    /// grow the queue without bound; excess datagrams are dropped, not buffered.
-    pub rx_channel_capacity: usize,
-    /// Capacity of a [`SrtListener`]'s candidate-new-connection queue (datagrams the routing
-    /// pump could not match to any accepted connection): bounded for the same reason, even
-    /// though [`ListenerLimits::max_pending`] already caps how many candidates hold engine state.
-    pub unrouted_channel_capacity: usize,
-    /// Capacity of the application-to-driver payload channel ([`SrtSocket::send`]). Bounded so
-    /// the application is paced by the driver instead of queueing without limit; the driver
-    /// additionally stops draining it while the sender holds a full flow window of
-    /// unacknowledged packets (see `Driver::send_window_open`).
-    pub send_channel_capacity: usize,
+    /// The capacity of every bounded channel the adapter owns.
+    pub channels: ChannelCapacities,
     /// The LiveCC bandwidth cap each connection paces its DATA packets to.
     pub max_bw: MaxBwConfig,
 }
 
 impl IoConfig {
-    /// A config with the caller's datagram size (clamped to
-    /// [`MIN_MAX_DATAGRAM`]..=[`MAX_MAX_DATAGRAM`]), `timeouts`, link `cadence`
+    /// A config with the caller's datagram size, `timeouts`, link `cadence`
     /// and `listener` bounds, `arq` bounds and channel capacities, and the spec-recommended KM
     /// refresh thresholds.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidConfig`] naming the field, for a value [`IoConfig::validate`] refuses.
     pub fn new(
         max_datagram: usize,
         timeouts: Timeouts,
         cadence: LinkCadence,
         listener: ListenerLimits,
         arq: crate::arq::ArqBounds,
-        rx_channel_capacity: usize,
-        unrouted_channel_capacity: usize,
-        send_channel_capacity: usize,
+        channels: ChannelCapacities,
         max_bw: MaxBwConfig,
-    ) -> Self {
-        IoConfig {
-            max_datagram: max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM),
+    ) -> Result<Self> {
+        let config = IoConfig {
+            max_datagram,
             timeouts,
             #[cfg(feature = "crypto")]
             km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
             cadence,
             listener,
             arq,
-            rx_channel_capacity,
-            unrouted_channel_capacity,
-            send_channel_capacity,
+            channels,
             max_bw,
-        }
+        };
+        config.validate()?;
+        Ok(config)
     }
 
-    /// Set [`max_datagram`](Self::max_datagram), clamped up to [`MIN_MAX_DATAGRAM`].
+    /// Refuse a value that cannot work: a datagram size outside
+    /// [`MIN_MAX_DATAGRAM`]..=[`MAX_MAX_DATAGRAM`], a zero listener bound or tick, or an
+    /// ARQ bound [`crate::arq::ArqBounds::validate`] refuses. Channel capacities cannot be zero
+    /// by type. Run by [`IoConfig::new`] and again by every connect and bind, so a field set
+    /// afterwards is refused too.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidConfig`] naming the field and the rule.
+    pub fn validate(&self) -> Result<()> {
+        if !(MIN_MAX_DATAGRAM..=MAX_MAX_DATAGRAM).contains(&self.max_datagram) {
+            return Err(Error::invalid_config(
+                "max_datagram",
+                "must be within MIN_MAX_DATAGRAM..=MAX_MAX_DATAGRAM",
+            ));
+        }
+        let rule = "must be at least 1";
+        if self.listener.max_pending == 0 {
+            return Err(Error::invalid_config("listener.max_pending", rule));
+        }
+        if self.listener.pending_tick.is_zero() {
+            return Err(Error::invalid_config("listener.pending_tick", "must not be zero"));
+        }
+        if self.listener.cookie_key_rotation.is_zero() {
+            return Err(Error::invalid_config(
+                "listener.cookie_key_rotation",
+                "must not be zero",
+            ));
+        }
+        self.arq.validate()
+    }
+
+    /// Set [`max_datagram`](Self::max_datagram); [`IoConfig::validate`] refuses an out-of-range
+    /// value when the socket is built.
     #[must_use]
     pub fn with_max_datagram(mut self, n: usize) -> Self {
-        self.max_datagram = n.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM);
+        self.max_datagram = n;
         self
     }
 
@@ -381,13 +404,32 @@ impl Drop for TaskGuard {
     }
 }
 
-/// Capacity of the delivered-payload channel from a connection's driver task
-/// to its [`SrtSocket`] handle. Bounded so a slow/stalled application that
-/// never calls [`SrtSocket::recv`] cannot make TSBPD-released payloads pile
-/// up in memory without bound purely from network input — matching this
-/// adapter's live (TLPKTDROP) delivery philosophy of dropping rather than
-/// buffering forever (when TLPKTDROP was negotiated, §4.6).
-const DELIVER_CHANNEL_CAPACITY: usize = 4096;
+/// The capacity of every bounded channel the adapter owns, all the caller's: a channel of
+/// zero slots is unrepresentable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelCapacities {
+    /// A per-connection inbound-datagram channel (the dedicated forwarder for a
+    /// [`SrtSocket::connect`]ed caller, or a [`SrtListener`]'s per-accepted-connection route):
+    /// bounded so a peer that floods faster than the driver task's tick loop can drain does not
+    /// grow the queue without bound; excess datagrams are dropped, not buffered.
+    pub rx: NonZeroUsize,
+    /// A [`SrtListener`]'s candidate-new-connection queue (datagrams the routing pump could not
+    /// match to any accepted connection): bounded for the same reason, even though
+    /// [`ListenerLimits::max_pending`] already caps how many candidates hold engine state.
+    pub unrouted: NonZeroUsize,
+    /// The application-to-driver payload channel ([`SrtSocket::send`]). Bounded so the
+    /// application is paced by the driver instead of queueing without limit; the driver
+    /// additionally stops draining it while the sender holds a full flow window of
+    /// unacknowledged packets (see `Driver::send_window_open`).
+    pub send: NonZeroUsize,
+    /// The driver-to-application delivery channel ([`SrtSocket::recv_event`]). A full channel
+    /// drops payloads (counted in [`SocketStats::deliver_dropped`] and reported as one coalesced
+    /// damage report once space frees); damage reports and a policy refusal are never lost.
+    pub deliver: NonZeroUsize,
+    /// A [`SrtListener`]'s pending-`accept` queue: handshakes that finished while `accept` was
+    /// not being polled.
+    pub accept: NonZeroUsize,
+}
 
 /// One item the driver hands the application handle, in delivery order.
 ///
@@ -406,10 +448,82 @@ pub enum SrtEvent {
     Damage(Damage),
 }
 
-/// What the driver sends the handle: the public event plus the policy stop.
+/// What the driver sends the handle.
 enum Delivered {
     Event(SrtEvent),
-    Refused(DamageError),
+}
+
+/// The next item for the application: what the channel holds, then what it could not carry (a
+/// coalesced report, a held damage report), then, once the driver is gone, the policy's refusal
+/// as the error, and only after all of those the clean end.
+async fn next_event(
+    from_driver: &mut mpsc::Receiver<Delivered>,
+    control: &Mutex<DeliverControl>,
+) -> Result<Option<SrtEvent>> {
+    let next = match from_driver.try_recv() {
+        Ok(item) => Some(item),
+        Err(mpsc::error::TryRecvError::Empty) => {
+            if let Some(event) = lock(control).take_event() {
+                return Ok(Some(event));
+            }
+            from_driver.recv().await
+        }
+        Err(mpsc::error::TryRecvError::Disconnected) => None,
+    };
+    match next {
+        Some(Delivered::Event(event)) => Ok(Some(event)),
+        None => {
+            let mut held = lock(control);
+            if let Some(event) = held.take_event() {
+                return Ok(Some(event));
+            }
+            held.refusal.take().map_or(Ok(None), |e| Err(Error::Damage(e)))
+        }
+    }
+}
+
+/// What the delivery channel could not carry, held beside it so that nothing the application
+/// must learn is lost to a full channel: a coalesced report for the dropped payloads, the
+/// first damage report that found the channel full, and the policy's refusal, which ends the
+/// stream as an error and is never queued behind payloads.
+#[derive(Debug, Default)]
+struct DeliverControl {
+    dropped_run: u64,
+    first_dropped_ordinal: u64,
+    delivered_ordinal: u64,
+    held_damage: Option<Damage>,
+    refusal: Option<DamageError>,
+}
+
+impl DeliverControl {
+    fn take_event(&mut self) -> Option<SrtEvent> {
+        if let Some(damage) = self.held_damage.take() {
+            return Some(SrtEvent::Damage(damage));
+        }
+        if self.dropped_run > 0 {
+            self.dropped_run = 0;
+            return Some(SrtEvent::Damage(
+                Damage::new(
+                    DamageKind::MediaUnitDropped,
+                    Severity::Degraded,
+                    "SRT payloads dropped, delivery channel full",
+                )
+                .with_ordinal(self.first_dropped_ordinal),
+            ));
+        }
+        None
+    }
+
+    fn hold(&mut self, damage: Damage) {
+        if self.held_damage.is_none() {
+            self.held_damage = Some(damage);
+            return;
+        }
+        if self.dropped_run == 0 {
+            self.first_dropped_ordinal = self.delivered_ordinal;
+        }
+        self.dropped_run += 1;
+    }
 }
 
 /// Floor on how soon [`Driver::poll_timeout`] may ask to be woken: never a
@@ -447,6 +561,8 @@ pub struct ListenerLimits {
 /// [`SrtSocket::stats`] reads live counts, not a snapshot frozen at spawn.
 #[derive(Debug, Default)]
 struct Counters {
+    control: Mutex<DeliverControl>,
+    damage_coalesced: AtomicU64,
     rx_dropped: AtomicU64,
     deliver_dropped: AtomicU64,
     late_dropped: AtomicU64,
@@ -467,6 +583,9 @@ pub struct SocketStats {
     /// calling [`SrtSocket::recv`] fast enough to keep the delivery channel
     /// from filling.
     pub deliver_dropped: u64,
+    /// Damage reports that found the delivery channel full while another was already held
+    /// for the application: their count is this, the first is delivered, none is silent.
+    pub damage_coalesced: u64,
     /// DATA packets ignored because they were not ahead of the delivery
     /// cursor: duplicates, retransmissions of what was already delivered or
     /// given up on, and stale sequence numbers (never staged).
@@ -527,7 +646,8 @@ struct ConnParams {
     crypto_thresholds: crate::km_refresh::KmRefreshThresholds,
     cadence: LinkCadence,
     arq: crate::arq::ArqBounds,
-    send_channel_capacity: usize,
+    send_channel_capacity: NonZeroUsize,
+    deliver_channel_capacity: NonZeroUsize,
     max_bw: MaxBwConfig,
     handshake: Duration,
     key_refresh_seed: Vec<u8>,
@@ -634,7 +754,8 @@ impl SrtSocket {
             damage_policy,
             ..
         } = config;
-        let max_datagram = io.max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM);
+        io.validate()?;
+        let max_datagram = io.max_datagram;
         let local_addr = socket.local_addr().map_err(|e| io_err("local_addr", e))?;
         let peer = bounded(
             io.timeouts.connect,
@@ -804,7 +925,7 @@ impl SrtSocket {
             peer,
             Arc::clone(&stats),
             max_datagram,
-            io.rx_channel_capacity,
+            io.channels.rx,
         );
         Ok(SrtSocket::spawn(ConnParams {
             udp: socket,
@@ -826,7 +947,8 @@ impl SrtSocket {
             crypto_thresholds: io.km_refresh_thresholds,
             cadence: io.cadence,
             arq: io.arq,
-            send_channel_capacity: io.send_channel_capacity,
+            send_channel_capacity: io.channels.send,
+            deliver_channel_capacity: io.channels.deliver,
             max_bw: io.max_bw,
             handshake: io.timeouts.handshake,
             key_refresh_seed: random_seed()?,
@@ -874,7 +996,8 @@ impl SrtSocket {
             damage_policy,
             ..
         } = config;
-        let max_datagram = io.max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM);
+        io.validate()?;
+        let max_datagram = io.max_datagram;
         let local_addr = socket.local_addr().map_err(|e| io_err("local_addr", e))?;
         let peer = bounded(
             io.timeouts.connect,
@@ -1014,8 +1137,8 @@ impl SrtSocket {
     /// Build the engine state, spawn its background driver task, and return
     /// the [`SrtSocket`] handle wired to it.
     fn spawn(p: ConnParams) -> Self {
-        let (to_driver, app_out) = mpsc::channel::<Outgoing>(p.send_channel_capacity);
-        let (deliver, from_driver) = mpsc::channel::<Delivered>(DELIVER_CHANNEL_CAPACITY);
+        let (to_driver, app_out) = mpsc::channel::<Outgoing>(p.send_channel_capacity.get());
+        let (deliver, from_driver) = mpsc::channel::<Delivered>(p.deliver_channel_capacity.get());
 
         let udp = Arc::clone(&p.udp);
         let (peer_addr, peer_socket_id) = (p.peer_addr, p.peer_socket_id);
@@ -1077,11 +1200,7 @@ impl SrtSocket {
     /// [`DamagePolicy`] failing a report (`Fail`) ends the connection here
     /// with [`Error::Damage`] carrying the same report.
     pub async fn recv_event(&mut self) -> Result<Option<SrtEvent>> {
-        match self.from_driver.recv().await {
-            Some(Delivered::Event(event)) => Ok(Some(event)),
-            Some(Delivered::Refused(error)) => Err(Error::Damage(error)),
-            None => Ok(None),
-        }
+        next_event(&mut self.from_driver, &self.stats.control).await
     }
 
     /// Receive the next payload, waiting until one is available.
@@ -1124,6 +1243,7 @@ impl SrtSocket {
         SocketStats {
             rx_dropped: self.stats.rx_dropped.load(Ordering::Relaxed),
             deliver_dropped: self.stats.deliver_dropped.load(Ordering::Relaxed),
+            damage_coalesced: self.stats.damage_coalesced.load(Ordering::Relaxed),
             late_dropped: self.stats.late_dropped.load(Ordering::Relaxed),
             too_late_dropped: self.stats.too_late_dropped.load(Ordering::Relaxed),
             rx_oversize: self.stats.rx_oversize.load(Ordering::Relaxed),
@@ -1431,33 +1551,62 @@ impl Driver {
     /// policy-refused report ends the connection with [`Error::Damage`] carrying
     /// the same report.
     fn deliver(&mut self, delivered: crate::link::Delivered) {
+        self.flush_held();
         for item in delivered.into_items() {
             match item {
                 crate::link::DeliveredItem::Payload(payload) => {
                     let (datagram, start) = payload.into_parts();
-                    // Full (app isn't calling `recv` fast enough) or the
-                    // handle is gone; either way, drop rather than buffer
-                    // without bound (item 4), count it and say so once.
-                    if self
-                        .deliver
-                        .try_send(Delivered::Event(SrtEvent::Payload(
-                            Bytes::from(datagram).slice(start..),
-                        )))
-                        .is_err()
-                    {
+                    let event = SrtEvent::Payload(Bytes::from(datagram).slice(start..));
+                    if self.deliver.try_send(Delivered::Event(event)).is_err() {
                         self.stats.deliver_dropped.fetch_add(1, Ordering::Relaxed);
+                        let mut control = lock(&self.stats.control);
+                        if control.dropped_run == 0 {
+                            control.first_dropped_ordinal = control.delivered_ordinal;
+                        }
+                        control.dropped_run += 1;
                     }
+                    lock(&self.stats.control).delivered_ordinal += 1;
                 }
                 crate::link::DeliveredItem::Damage(damage) => {
-                    let _ = self
+                    if let Err(refused) = self
                         .deliver
-                        .try_send(Delivered::Event(SrtEvent::Damage(damage)));
+                        .try_send(Delivered::Event(SrtEvent::Damage(damage)))
+                    {
+                        let Delivered::Event(event) = refused.into_inner();
+                        if let SrtEvent::Damage(damage) = event {
+                            let mut control = lock(&self.stats.control);
+                            if control.held_damage.is_some() {
+                                self.stats.damage_coalesced.fetch_add(1, Ordering::Relaxed);
+                            }
+                            control.hold(damage);
+                        }
+                    }
                 }
                 crate::link::DeliveredItem::Refused(error) => {
                     self.stopped = true;
-                    let _ = self.deliver.try_send(Delivered::Refused(error));
+                    lock(&self.stats.control).refusal = Some(error);
                 }
                 crate::link::DeliveredItem::Ended(_) => {}
+            }
+        }
+        self.flush_held();
+    }
+
+    fn flush_held(&mut self) {
+        loop {
+            let Some(event) = lock(&self.stats.control).take_event() else {
+                return;
+            };
+            if let Err(refused) = self.deliver.try_send(Delivered::Event(event)) {
+                let Delivered::Event(event) = refused.into_inner();
+                let mut control = lock(&self.stats.control);
+                match event {
+                    SrtEvent::Damage(damage) if control.held_damage.is_none() => {
+                        control.held_damage = Some(damage);
+                    }
+                    _ => control.dropped_run += 1,
+                }
+                return;
             }
         }
     }
@@ -1515,9 +1664,9 @@ fn spawn_dedicated_socket_forwarder(
     peer: std::net::SocketAddr,
     stats: Arc<Counters>,
     max_datagram: usize,
-    rx_channel_capacity: usize,
+    rx_channel_capacity: NonZeroUsize,
 ) -> (mpsc::Receiver<Bytes>, tokio::task::JoinHandle<()>) {
-    let (tx, rx) = mpsc::channel(rx_channel_capacity);
+    let (tx, rx) = mpsc::channel(rx_channel_capacity.get());
     let handle = tokio::spawn(async move {
         let mut scratch = vec![0u8; max_datagram + 1];
         loop {
@@ -1597,10 +1746,6 @@ pub struct SrtListener {
     send_errors: Arc<AtomicU64>,
 }
 
-/// Capacity of the pending-`accept` queue: handshakes that finished while
-/// `accept` was not being polled.
-const ACCEPT_BACKLOG: usize = 64;
-
 /// Owns the listener's background tasks. Dropped when the last of the
 /// [`SrtListener`] handle and every accepted [`SrtSocket`] is gone; that
 /// cancels the tasks, which closes the UDP socket.
@@ -1644,7 +1789,7 @@ struct ListenerCore {
     routes: RouteTable,
     /// Datagrams the routing pump could not match to any entry in `routes`
     /// — candidate new-connection (handshake) traffic. Bounded (item 4): see
-    /// [`IoConfig::unrouted_channel_capacity`].
+    /// [`ChannelCapacities::unrouted`].
     unrouted_rx: mpsc::Receiver<(std::net::SocketAddr, Bytes)>,
     /// Weak, so the core never keeps the listener alive: a connection is only
     /// handed over while a handle (or another connection) still holds the
@@ -1806,12 +1951,13 @@ impl SrtListener {
             udp,
             damage_policy,
         } = config;
+        io.validate()?;
         let addrs = bounded(io.timeouts.connect, "resolve", resolve_all(addr)).await?;
         let socket = Arc::new(bind_first(&addrs, &udp)?);
         let local = socket.local_addr().map_err(|e| io_err("local_addr", e))?;
         let routes: RouteTable = Arc::new(Mutex::new(std::collections::HashMap::new()));
-        let (unrouted_tx, unrouted_rx) = mpsc::channel(io.unrouted_channel_capacity);
-        let (accepted_tx, accepted) = mpsc::channel(ACCEPT_BACKLOG);
+        let (unrouted_tx, unrouted_rx) = mpsc::channel(io.channels.unrouted.get());
+        let (accepted_tx, accepted) = mpsc::channel(io.channels.accept.get());
         let unrouted_dropped = Arc::new(AtomicU64::new(0));
         let overflow_dropped = Arc::new(AtomicU64::new(0));
         let send_errors = Arc::new(AtomicU64::new(0));
@@ -1843,7 +1989,7 @@ impl SrtListener {
             Arc::clone(&routes),
             unrouted_tx,
             Arc::clone(&unrouted_dropped),
-            io.max_datagram.clamp(MIN_MAX_DATAGRAM, MAX_MAX_DATAGRAM),
+            io.max_datagram,
             life.cancel.clone(),
         ));
         life.tasks.spawn(core.run(life.cancel.clone()));
@@ -2329,7 +2475,7 @@ impl ListenerCore {
         // (issue #1029) *before* handing off to its driver task — the
         // routing pump must never see a datagram naming this connection's
         // Socket ID land in `unrouted_rx` again once this connection exists.
-        let (tx, rx) = mpsc::channel(self.io.rx_channel_capacity);
+        let (tx, rx) = mpsc::channel(self.io.channels.rx.get());
         let stats = Arc::new(Counters::default());
         lock(&self.routes).insert(
             own_socket_id,
@@ -2361,7 +2507,8 @@ impl ListenerCore {
             crypto_thresholds: self.io.km_refresh_thresholds,
             cadence: self.io.cadence,
             arq: self.io.arq,
-            send_channel_capacity: self.io.send_channel_capacity,
+            send_channel_capacity: self.io.channels.send,
+            deliver_channel_capacity: self.io.channels.deliver,
             max_bw: self.io.max_bw,
             handshake: self.io.timeouts.handshake,
             key_refresh_seed: random_seed().ok()?,
@@ -3028,8 +3175,8 @@ mod adapter_tests {
         // runtime would then auto-advance time to the (new) write-timeout
         // timer before the real send completes.
         udp.writable().await.unwrap();
-        let (deliver, rx) = mpsc::channel(DELIVER_CHANNEL_CAPACITY);
-        let (datagram_tx, datagram_rx) = mpsc::channel(crate::test_support::RX_CHANNEL_CAPACITY);
+        let (deliver, rx) = mpsc::channel(crate::test_support::DELIVER_CHANNEL_CAPACITY.get());
+        let (datagram_tx, datagram_rx) = mpsc::channel(crate::test_support::RX_CHANNEL_CAPACITY.get());
         let epoch = Instant::now();
         let driver = Driver {
             udp,
@@ -3206,21 +3353,175 @@ mod adapter_tests {
     }
 
     #[test]
-    fn io_config_clamps_a_tiny_max_datagram() {
-        assert_eq!(
-            crate::test_support::io_config()
-                .with_max_datagram(1)
-                .max_datagram,
-            MIN_MAX_DATAGRAM
+    fn io_config_refuses_a_datagram_size_out_of_range() {
+        let base = crate::test_support::io_config();
+        assert_eq!(base.max_datagram, 1500);
+        for bad in [0, 1, MIN_MAX_DATAGRAM - 1, MAX_MAX_DATAGRAM + 1, usize::MAX] {
+            assert!(
+                matches!(
+                    base.with_max_datagram(bad).validate(),
+                    Err(Error::InvalidConfig {
+                        field: "max_datagram",
+                        ..
+                    })
+                ),
+                "{bad}"
+            );
+        }
+        for good in [MIN_MAX_DATAGRAM, 1500, MAX_MAX_DATAGRAM] {
+            assert!(base.with_max_datagram(good).validate().is_ok(), "{good}");
+        }
+    }
+
+    #[test]
+    fn io_config_new_refuses_every_zero_bound() {
+        use crate::test_support as t;
+        let make = |listener: ListenerLimits, arq: crate::arq::ArqBounds| {
+            IoConfig::new(
+                1500,
+                t::SRT_TIMEOUTS,
+                t::DEFAULT_CADENCE,
+                listener,
+                arq,
+                t::CHANNELS,
+                crate::livecc::MaxBwConfig::Set(125_000_000),
+            )
+        };
+        let listener = t::DEFAULT_LISTENER_LIMITS;
+        let arq = t::ARQ_BOUNDS;
+        assert!(make(listener, arq).is_ok());
+
+        let mut table: Vec<(&str, ListenerLimits, crate::arq::ArqBounds)> = Vec::new();
+        let mut l = listener;
+        l.max_pending = 0;
+        table.push(("listener.max_pending", l, arq));
+        let mut l = listener;
+        l.pending_tick = Duration::ZERO;
+        table.push(("listener.pending_tick", l, arq));
+        let mut l = listener;
+        l.cookie_key_rotation = Duration::ZERO;
+        table.push(("listener.cookie_key_rotation", l, arq));
+        let mut a = arq;
+        a.receiver.max_tracked_window = 0;
+        table.push(("receiver.max_tracked_window", listener, a));
+        let mut a = arq;
+        a.receiver.max_pending_skips = 0;
+        table.push(("receiver.max_pending_skips", listener, a));
+        let mut a = arq;
+        a.receiver.max_outstanding_acks = 0;
+        table.push(("receiver.max_outstanding_acks", listener, a));
+        let mut a = arq;
+        a.sender.max_nak_seqs_per_packet = 0;
+        table.push(("sender.max_nak_seqs_per_packet", listener, a));
+        let mut a = arq;
+        a.sender.pacing_burst_packets = 0;
+        table.push(("sender.pacing_burst_packets", listener, a));
+        for (field, l, a) in table {
+            match make(l, a) {
+                Err(Error::InvalidConfig { field: got, .. }) => assert_eq!(got, field),
+                other => panic!("{field}: {other:?}"),
+            }
+        }
+        let mut a = arq;
+        a.sender.min_retransmit_interval = Duration::ZERO;
+        assert!(make(listener, a).is_ok(), "zero means no floor");
+    }
+
+    fn payload_item(byte: u8) -> crate::link::DeliveredItem {
+        crate::link::DeliveredItem::Payload(crate::link::Payload::of(&[byte]))
+    }
+
+    fn damage_item(what: &'static str) -> crate::link::DeliveredItem {
+        crate::link::DeliveredItem::Damage(Damage::new(
+            DamageKind::MediaUnitDropped,
+            Severity::Degraded,
+            what,
+        ))
+    }
+
+    async fn slow_reader_driver(slots: usize) -> (Driver, mpsc::Receiver<Delivered>) {
+        let (mut driver, _rx) = test_driver(8192).await;
+        let (tx, rx) = mpsc::channel(slots);
+        driver.deliver = tx;
+        (driver, rx)
+    }
+
+    async fn all_events(
+        rx: &mut mpsc::Receiver<Delivered>,
+        control: &Mutex<DeliverControl>,
+    ) -> (Vec<SrtEvent>, Result<Option<SrtEvent>>) {
+        let mut events = Vec::new();
+        loop {
+            match next_event(rx, control).await {
+                Ok(Some(event)) => events.push(event),
+                other => return (events, other),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reader_that_stops_reading_still_gets_the_damage_and_the_refusal() {
+        let (mut driver, mut rx) = slow_reader_driver(2).await;
+        let refusal = DamageError::new(Damage::new(
+            DamageKind::MediaUnitDropped,
+            Severity::Degraded,
+            "refused",
+        ));
+        let mut items: Vec<_> = (0..10u8).map(payload_item).collect();
+        items.insert(5, damage_item("first damage"));
+        items.insert(6, damage_item("second damage"));
+        items.push(crate::link::DeliveredItem::Refused(refusal));
+        driver.deliver(crate::link::Delivered::from_items(items));
+        assert!(driver.stopped);
+        let control_stats = Arc::clone(&driver.stats);
+        drop(driver);
+
+        let (events, end) = all_events(&mut rx, &control_stats.control).await;
+        let payloads = events
+            .iter()
+            .filter(|e| matches!(e, SrtEvent::Payload(_)))
+            .count();
+        let damages: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                SrtEvent::Damage(d) => Some(d.what()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(payloads, 2, "only the two slots' payloads were deliverable");
+        assert!(damages.contains(&"first damage"), "{damages:?}");
+        assert!(
+            damages.contains(&"SRT payloads dropped, delivery channel full"),
+            "{damages:?}"
         );
-        assert_eq!(crate::test_support::io_config().max_datagram, 1500);
         assert_eq!(
-            crate::test_support::io_config()
-                .with_max_datagram(usize::MAX)
-                .max_datagram,
-            MAX_MAX_DATAGRAM,
-            "an absurd size is clamped, never overflows `max + 1`"
+            control_stats.damage_coalesced.load(Ordering::Relaxed),
+            1,
+            "the second damage report is counted, not silent"
         );
+        assert!(
+            matches!(end, Err(Error::Damage(_))),
+            "the refusal ends the stream as an error, never as a clean end: {end:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn dropped_payloads_are_reported_once_space_frees() {
+        let (mut driver, mut rx) = slow_reader_driver(1).await;
+        driver.deliver(crate::link::Delivered::from_items(
+            (0..4u8).map(payload_item).collect(),
+        ));
+        assert_eq!(driver.stats.deliver_dropped.load(Ordering::Relaxed), 3);
+        let first = next_event(&mut rx, &driver.stats.control).await;
+        assert!(matches!(first, Ok(Some(SrtEvent::Payload(_)))));
+        let report = next_event(&mut rx, &driver.stats.control).await;
+        match report {
+            Ok(Some(SrtEvent::Damage(d))) => {
+                assert_eq!(d.kind(), DamageKind::MediaUnitDropped);
+                assert_eq!(d.location().ordinal(), Some(1), "the first payload not delivered");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -3388,8 +3689,8 @@ mod adapter_tests {
     ) {
         let udp = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
         let (unrouted_tx, unrouted_rx) =
-            mpsc::channel(crate::test_support::UNROUTED_CHANNEL_CAPACITY);
-        let (accepted_tx, accepted) = mpsc::channel(ACCEPT_BACKLOG);
+            mpsc::channel(crate::test_support::UNROUTED_CHANNEL_CAPACITY.get());
+        let (accepted_tx, accepted) = mpsc::channel(crate::test_support::ACCEPT_CAPACITY.get());
         let core = ListenerCore {
             udp,
             config,
@@ -3824,7 +4125,7 @@ mod adapter_tests {
     #[tokio::test]
     async fn a_flood_of_send_errors_does_not_displace_completed_connections() {
         let (core, _tx, mut accepted) = test_core_with_channels(HandshakeConfig::default()).await;
-        for _ in 0..(ACCEPT_BACKLOG * 20) {
+        for _ in 0..(crate::test_support::ACCEPT_CAPACITY.get() * 20) {
             core.count_send_error(Err(Error::Io {
                 kind: std::io::ErrorKind::HostUnreachable,
                 context: "send_to",
@@ -3832,11 +4133,11 @@ mod adapter_tests {
         }
         assert_eq!(
             core.send_errors.load(Ordering::Relaxed),
-            (ACCEPT_BACKLOG * 20) as u64
+            (crate::test_support::ACCEPT_CAPACITY.get() * 20) as u64
         );
         assert_eq!(
             core.accepted_tx.capacity(),
-            ACCEPT_BACKLOG,
+            crate::test_support::ACCEPT_CAPACITY.get(),
             "every accept-queue slot is still free for a real connection"
         );
         assert!(accepted.try_recv().is_err());
@@ -3861,7 +4162,6 @@ mod adapter_tests {
             match item {
                 Delivered::Event(SrtEvent::Payload(payload)) => payloads.push(payload),
                 Delivered::Event(SrtEvent::Damage(damage)) => damages.push(damage),
-                Delivered::Refused(_) => {}
             }
         }
         (payloads, damages)
@@ -5028,7 +5328,7 @@ mod adapter_tests {
         let (mut driver, _rx, _datagrams) = test_driver_with_ingress(WINDOW).await;
         driver.peer_addr = "127.0.0.1:1".parse().unwrap();
         let (app_tx, app_rx) =
-            mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY);
+            mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY.get());
         for _ in 0..QUEUED {
             app_tx
                 .try_send(Outgoing {
@@ -5326,7 +5626,7 @@ mod adapter_tests {
         let (mut driver, _rx, _datagrams) = test_driver_with_ingress(8192).await;
         driver.peer_addr = peer.local_addr().unwrap();
         let (app_tx, app_rx) =
-            mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY);
+            mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY.get());
         let handle = tokio::spawn(driver.run(app_rx));
         drop(app_tx);
         tokio::time::timeout(Duration::from_secs(5), handle)

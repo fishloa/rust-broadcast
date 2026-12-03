@@ -359,6 +359,14 @@ pub struct Payload {
 }
 
 impl Payload {
+    #[cfg(test)]
+    pub(crate) fn of(bytes: &[u8]) -> Self {
+        Self {
+            datagram: bytes.to_vec(),
+            start: 0,
+        }
+    }
+
     /// The payload bytes.
     #[must_use]
     pub fn as_slice(&self) -> &[u8] {
@@ -426,6 +434,11 @@ pub struct Delivered {
 }
 
 impl Delivered {
+    #[cfg(test)]
+    pub(crate) fn from_items(items: Vec<DeliveredItem>) -> Self {
+        Self { items }
+    }
+
     /// Nothing was delivered.
     #[must_use]
     pub fn is_empty(&self) -> bool {

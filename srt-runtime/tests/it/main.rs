@@ -113,11 +113,16 @@ mod io_support {
             CADENCE,
             LISTENER,
             crate::ARQ_BOUNDS,
-            4096,
-            1024,
-            1024,
+            srt_runtime::io::ChannelCapacities {
+                rx: std::num::NonZeroUsize::new(4096).expect("non-zero"),
+                unrouted: std::num::NonZeroUsize::new(1024).expect("non-zero"),
+                send: std::num::NonZeroUsize::new(1024).expect("non-zero"),
+                deliver: std::num::NonZeroUsize::new(4096).expect("non-zero"),
+                accept: std::num::NonZeroUsize::new(64).expect("non-zero"),
+            },
             srt_runtime::livecc::MaxBwConfig::Set(125_000_000),
         )
+        .expect("valid config")
     }
 
     pub fn socket_config() -> SrtSocketConfig {
