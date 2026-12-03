@@ -47,11 +47,12 @@
 //! themselves are rendered by `broadcast-hls`, never here. A break with no
 //! segment open marks the next one, so a break as the first input is stated
 //! too; a new `#EXT-X-MAP` follows from the caller's own init-change detection.
-//! A break naming one track closes the open segment only when that track has
-//! samples in it and no break is already pending; the other reanchors of the
-//! same join then mark the next segment without closing it again. Only the
-//! named track's clocks are reset, plus the shared anchor clock when a segment
-//! was closed.
+//! A break naming one track closes the open segment when that track has
+//! samples in it and no break is already pending, or when the segment has
+//! already emitted parts; the other reanchors of the same join then mark the
+//! next segment without closing it again. Every break restarts every track's
+//! clocks, so no part or segment states a span across it, and the parts of a
+//! segment kept open over a break still add up to its duration.
 
 use crate::units::ROUNDING_DIVISOR;
 use alloc::collections::VecDeque;
@@ -1473,6 +1474,31 @@ impl LlHlsSegmenter {
         Ok(())
     }
 
+    /// Restart every decode clock at a timeline break, so no part or segment
+    /// span reaches back across it, and re-measure the anchor's buffered spans
+    /// on the restarted clock: samples kept open over a break that closed no
+    /// segment are then counted the same way by the anchor accumulators and by
+    /// the part and segment clocks that state them.
+    fn restart_clocks(&mut self) {
+        self.anchor_clock = MediaClock::new();
+        for track in &mut self.tracks {
+            track.part_clock = MediaClock::new();
+            track.seg_clock = MediaClock::new();
+        }
+        let anchor = &self.tracks[self.anchor];
+        let mut seg_dur = 0;
+        let mut part_dur = 0;
+        for (index, sample) in anchor.pending.iter().enumerate() {
+            let elapsed = self.anchor_clock.tick(sample);
+            seg_dur += elapsed;
+            if index >= anchor.part_start {
+                part_dur += elapsed;
+            }
+        }
+        self.anchor_seg_dur = seg_dur;
+        self.anchor_part_dur = part_dur;
+    }
+
     /// The track a segment (or part) states its duration from and that span in
     /// the track's own ticks: the anchor when `span` gives it any time, else the
     /// most preferred media type that has some ([`stating_track`]). A span of
@@ -1912,11 +1938,7 @@ impl Stage for LlHlsSegmenter {
             MuxInput::Sample { track, sample } => self.push(track, sample),
             MuxInput::Discontinuity { track: None } => {
                 self.flush()?;
-                self.anchor_clock = MediaClock::new();
-                for track in &mut self.tracks {
-                    track.part_clock = MediaClock::new();
-                    track.seg_clock = MediaClock::new();
-                }
+                self.restart_clocks();
                 self.pending_discontinuity = true;
                 Ok(())
             }
@@ -1929,12 +1951,12 @@ impl Stage for LlHlsSegmenter {
                     self.pending_discontinuity = true;
                     return Ok(());
                 };
-                if !self.pending_discontinuity && !self.tracks[index].pending.is_empty() {
+                let first_of_join =
+                    !self.pending_discontinuity && !self.tracks[index].pending.is_empty();
+                if first_of_join || self.next_part_index > 0 {
                     self.flush()?;
-                    self.anchor_clock = MediaClock::new();
                 }
-                self.tracks[index].part_clock = MediaClock::new();
-                self.tracks[index].seg_clock = MediaClock::new();
+                self.restart_clocks();
                 self.pending_discontinuity = true;
                 Ok(())
             }
