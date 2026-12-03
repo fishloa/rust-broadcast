@@ -4,6 +4,10 @@
 
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
+### Fixed
+
+- `Damage`'s `Display` renders every location fact it carries: the unit ordinal (` #4711`) and the four-character code (` [trun]`, non-printable bytes as `\xNN`) were dropped before (#4702, R6-11).
+
 ### Added
 
 - `range::ByteRange` gains `from_inclusive(first, last)` and `last()` (the checked inclusive end), the `PartialOrd`/`Ord` derives and, behind `serde`, `Deserialize` (its serialised form `{ "offset", "len" }` is unchanged). It is now the one resolved byte-range type of the workspace: `broadcast_net::range::ByteSpan` is deleted (#4672).

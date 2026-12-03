@@ -419,6 +419,20 @@ impl core::fmt::Display for Damage {
         if let Some(time) = self.location.media_time() {
             write!(f, " at media time {time}")?;
         }
+        if let Some(ordinal) = self.location.ordinal() {
+            write!(f, " #{ordinal}")?;
+        }
+        if let Some(fourcc) = self.fourcc {
+            f.write_str(" [")?;
+            for byte in fourcc {
+                if byte.is_ascii_graphic() || byte == b' ' {
+                    write!(f, "{}", char::from(byte))?;
+                } else {
+                    write!(f, "\\x{byte:02X}")?;
+                }
+            }
+            f.write_str("]")?;
+        }
         if let Some(cause) = self.cause {
             write!(f, ": {cause}")?;
         }
@@ -749,6 +763,15 @@ mod tests {
             DamageError::new(damage).to_string(),
             alloc::format!("damage policy refused: {text}")
         );
+    }
+
+    #[test]
+    fn display_carries_the_ordinal_and_the_fourcc() {
+        let text = dropped().with_ordinal(4711).with_fourcc(*b"trun").to_string();
+        assert!(text.contains(" #4711"), "{text}");
+        assert!(text.contains(" [trun]"), "{text}");
+        let raw = dropped().with_fourcc([0, b'a', b' ', 0xFF]).to_string();
+        assert!(raw.contains(" [\\x00a \\xFF]"), "{raw}");
     }
 
     #[test]
