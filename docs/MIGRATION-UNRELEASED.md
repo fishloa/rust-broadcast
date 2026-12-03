@@ -486,3 +486,42 @@ FileWriterUnavailable, FileNotRegular, FileChangedContainer,
 FileReaderCancelled}`. `FlvDemuxLimits`, `PsDemuxLimits`, `RtpStreamLimits`,
 `TsDemuxLimits`, dvr-runtime's `RetentionLimits` and `CacheLimits` and
 broadcast-matroska's `Limits` are no longer `#[non_exhaustive]`.
+
+## 13. Review R8 network-runtime follow-ups (#4707)
+
+`broadcast-auth`: the `Credentials` variant is the caller's choice of scheme
+and the server's challenge no longer overrides it. `Basic` answers only a
+Basic challenge, `Digest` only a Digest one; a challenge offering nothing the
+credentials allow is `Error::SchemeNotOffered`. `Credentials::new` builds the
+new `Credentials::Password`, the opt-in to either scheme, so a caller that
+passed `Credentials::new(user, pass)` is unchanged; a caller that built
+`Credentials::Digest { .. }` and relied on a Basic fallback now builds
+`Credentials::Password`.
+
+```rust
+// before: Digest credentials answered a Basic challenge in cleartext
+let creds = Credentials::Digest { username, password };
+// after: say so if either scheme is acceptable
+let creds = Credentials::new(username, password);
+```
+
+`webrtc-runtime`: `MediaTransportBounds` gains the SRTP/SRTCP replay window
+(at least `MIN_REPLAY_WINDOW`, 64) and the number of undecodable DTLS records
+in a row tolerated.
+
+```rust
+MediaTransportBounds {
+    epoch,
+    max_remote_candidates,
+    timer_floor,
+    replay_window: 1024,
+    max_consecutive_bad_dtls_records: 16,
+}
+```
+
+`rtmp-runtime`: `Timestamp::checked_add` is `wrapping_add` (a sum past 2^32 ms
+wraps); `amf0_parse_values_with` returns `(values, diagnostics)`;
+`RtmpError::Amf0DateTimeZone` is gone (`Amf0Value::ZonedDate` keeps the value).
+
+`rtsp-runtime`: `ClientEvent::AuthRetry::request` is a `RequestBytes`; call
+`into_bytes()` where a `Vec<u8>` is needed.
