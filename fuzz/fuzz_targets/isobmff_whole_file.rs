@@ -134,7 +134,7 @@ fn place(out: &mut [u8], write: &Write<'_>) {
 
 fn file_type(data: &[u8]) -> FileType {
     let Some(ftyp) = isobmff::box_types::find_box(data, b"ftyp") else {
-        return FileType::default();
+        return FileType::fragmented();
     };
     match isobmff::segments::FileTypeBox::parse_box(ftyp) {
         Ok(ftyp) => FileType {
@@ -143,7 +143,7 @@ fn file_type(data: &[u8]) -> FileType {
             compatible_brands: ftyp.compatible_brands.clone(),
             emit_ftyp: true,
         },
-        Err(_) => FileType::default(),
+        Err(_) => FileType::fragmented(),
     }
 }
 

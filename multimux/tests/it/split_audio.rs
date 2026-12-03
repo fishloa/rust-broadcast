@@ -1831,7 +1831,7 @@ const NON_SPLIT_SEGMENTS: usize = 3;
 // Re-pinned for #4651: `h264-aac.ts` carries B-frames, so its parts are now cut on
 // reorder-closed boundaries, a segment's tail is now cut into closed parts rather
 // than one remainder, and the part count is 18 (the segment count is unchanged).
-const NON_SPLIT_DIGEST: u32 = 1_982_199_626;
+const NON_SPLIT_DIGEST: u32 = 3_437_491_634;
 
 #[tokio::test]
 async fn non_split_route_output_is_unchanged() {

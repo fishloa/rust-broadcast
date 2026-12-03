@@ -33,7 +33,9 @@ impl Warning {
             other => other.name(),
         };
         let track = match &self {
-            Self::UndeclaredTrack { track_id, .. } => Some(track_id.value()),
+            Self::UndeclaredTrack { track_id, .. }
+            | Self::DecodeTimeRegressed { track_id, .. }
+            | Self::RepeatedTrackFragment { track_id, .. } => Some(track_id.value()),
             _ => None,
         };
         let (kind, severity, fourcc, range, recoverable) = match self {
@@ -76,6 +78,20 @@ impl Warning {
                 DamageKind::MediaUnitDropped,
                 Severity::Degraded,
                 Some(*b"traf"),
+                Some(ByteRange::new(offset, 0)),
+                false,
+            ),
+            Self::RepeatedTrackFragment { offset, .. } => (
+                DamageKind::MetadataSkipped,
+                Severity::Informational,
+                Some(*b"traf"),
+                Some(ByteRange::new(offset, 0)),
+                false,
+            ),
+            Self::DecodeTimeRegressed { offset, .. } => (
+                DamageKind::MediaUnitDamaged,
+                Severity::Informational,
+                Some(*b"tfdt"),
                 Some(ByteRange::new(offset, 0)),
                 false,
             ),
