@@ -493,7 +493,7 @@ fn substream_box_bytes(code: &str) -> Option<Vec<u8>> {
         // `svdr`: 16 bits of ids and 16 bits of ids.
         "svdr" => vec![0x10, 0x82, 0x44, 0x0A],
         // `svpr`: 6-bit `min_priorityId` and `max_priorityId` amid reserved(2) pairs.
-        "svpr" => vec![0xFF, 0xC0, 0x00, 0x00],
+        "svpr" => vec![0xFF, 0xC0],
         "svip" => vec![1, 0, 1, 0],
         "rrgn" => vec![
             0, 1, // base_region_tierID

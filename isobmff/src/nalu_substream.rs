@@ -89,6 +89,9 @@ const SVDR_MAX_QUALITY_BITS: u8 = 4;
 /// `max_priorityId(6)`.
 const SVPR_RESERVED_BITS: u8 = 2;
 const SVPR_PRIORITY_BITS: u8 = 6;
+/// `svpr` is two 8-bit fields (G.3.5), half the width of `svdr`.
+const SVPR_BODY_LEN: usize =
+    2 * (SVPR_RESERVED_BITS + SVPR_PRIORITY_BITS) as usize / u8::BITS as usize;
 /// The 6-bit reserved field `svdr` carries twice.
 const RESERVED_6_MAX: u64 = (1 << SVDR_RESERVED_BITS) - 1;
 /// The 2-bit reserved field `svpr` carries twice.
@@ -107,8 +110,9 @@ const DISCARDABLE_MAX: u8 = 0x03;
 const RESERVED_FRAME_BITS_MAX: u8 = 0x0F;
 /// `mvcg`: the 10-bit view id at the end of a `u16` field, after 6 reserved
 /// bits.
-const VIEW_RESERVED_BITS: u32 = u16::BITS - 10;
-const VIEW_ID_MAX: u16 = (1 << (u16::BITS - VIEW_RESERVED_BITS)) - 1;
+const VIEW_ID_BITS: u32 = 10;
+const VIEW_RESERVED_BITS: u32 = u16::BITS - VIEW_ID_BITS;
+const VIEW_ID_MAX: u16 = (1 << VIEW_ID_BITS) - 1;
 /// `rrgn`: the region fields are four `u16`.
 const RRGN_RECT_LEN: usize = U16_LEN * 4;
 const U8_LEN: usize = 1;
@@ -149,7 +153,15 @@ macro_rules! parse_serialize {
         impl<'a> Parse<'a> for $ty {
             type Error = Error;
             fn parse(bytes: &'a [u8]) -> Result<Self> {
-                Self::parse_body(body_of(bytes, &$fourcc, "box type")?)
+                let body = body_of(bytes, &$fourcc, "box type")?;
+                let value = Self::parse_body(body)?;
+                if value.body_len() != body.len() {
+                    return Err(Error::InvalidInput(concat!(
+                        stringify!($ty),
+                        " has bytes after its fields"
+                    )));
+                }
+                Ok(value)
             }
         }
 
@@ -599,13 +611,13 @@ impl PriorityRangeBox {
     }
 
     fn body_len(&self) -> usize {
-        NARROW_BODY_LEN
+        SVPR_BODY_LEN
     }
 
     /// Parse the payload after the box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
-        need_in(body, NARROW_BODY_LEN, "svpr").map_err(invalid_input("svpr"))?;
-        let mut reader = BitReader::new(&body[..NARROW_BODY_LEN]);
+        need_in(body, SVPR_BODY_LEN, "svpr").map_err(invalid_input("svpr"))?;
+        let mut reader = BitReader::new(&body[..SVPR_BODY_LEN]);
         let mut bits = |n: u32, what: &'static str| -> Result<u64> {
             reader
                 .read_bits(n, what)
@@ -635,8 +647,8 @@ impl PriorityRangeBox {
     }
 
     fn serialize_body(&self, out: &mut [u8]) -> Result<usize> {
-        need_out(out, NARROW_BODY_LEN, "PriorityRangeBox")?;
-        let mut bytes = [0u8; NARROW_BODY_LEN];
+        need_out(out, SVPR_BODY_LEN, "PriorityRangeBox")?;
+        let mut bytes = [0u8; SVPR_BODY_LEN];
         let mut writer = BitWriter::new(&mut bytes);
         for (value, n) in [
             (self.reserved[0], SVPR_RESERVED_BITS),
@@ -648,8 +660,8 @@ impl PriorityRangeBox {
                 .write_bits(u64::from(value), u32::from(n), "svpr field")
                 .map_err(|_| Error::InvalidInput("svpr field"))?;
         }
-        out[..NARROW_BODY_LEN].copy_from_slice(&bytes);
-        Ok(NARROW_BODY_LEN)
+        out[..SVPR_BODY_LEN].copy_from_slice(&bytes);
+        Ok(SVPR_BODY_LEN)
     }
 }
 
@@ -1101,6 +1113,7 @@ pub struct MultiviewGroupBox {
     reserved: u8,
     entries: Vec<MultiviewGroupEntry>,
     children: Vec<OpaqueBox>,
+    trailing: Vec<u8>,
 }
 
 /// One entry of a [`MultiviewGroupBox`].
@@ -1156,6 +1169,7 @@ impl MultiviewGroupBox {
             reserved: 0,
             entries: Vec::new(),
             children: Vec::new(),
+            trailing: Vec::new(),
         }
     }
 
@@ -1195,6 +1209,12 @@ impl MultiviewGroupBox {
         &self.children
     }
 
+    /// The bytes after the last complete child box, as read.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+
     fn body_len(&self) -> usize {
         let entries: usize = self
             .entries
@@ -1211,6 +1231,7 @@ impl MultiviewGroupBox {
                 .iter()
                 .map(OpaqueBox::serialized_len)
                 .sum::<usize>()
+            + self.trailing.len()
     }
 
     /// Parse the payload after the box header.
@@ -1238,7 +1259,7 @@ impl MultiviewGroupBox {
             at += used;
             entries.push(entry);
         }
-        let (children, _) = crate::box_support::capture_children(&body[at..]).into_parts();
+        let (children, trailing) = crate::box_support::capture_children(&body[at..]).into_parts();
         Ok(Self {
             version,
             flags,
@@ -1246,6 +1267,7 @@ impl MultiviewGroupBox {
             reserved,
             entries,
             children,
+            trailing,
         })
     }
 
@@ -1271,6 +1293,8 @@ impl MultiviewGroupBox {
             cursor +=
                 child.serialize_child_into(&mut out[cursor..], index + 1 == self.children.len())?;
         }
+        out[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
+        cursor += self.trailing.len();
         Ok(cursor)
     }
 }
@@ -1320,18 +1344,17 @@ impl MultiviewGroupEntry {
                 output_view_id,
                 reserved,
             } => {
-                let value =
-                    (u16::from(*reserved) << VIEW_RESERVED_BITS) | (*output_view_id & VIEW_ID_MAX);
-                writer.u16(value, "NAL substream value")?;
+                writer.u16(
+                    view_word(*reserved, *output_view_id)?,
+                    "NAL substream value",
+                )?;
             }
             Self::ViewRange {
                 start_view_id,
                 view_count,
                 reserved,
             } => {
-                let head =
-                    (u16::from(*reserved) << VIEW_RESERVED_BITS) | (*start_view_id & VIEW_ID_MAX);
-                writer.u16(head, "NAL substream head")?;
+                writer.u16(view_word(*reserved, *start_view_id)?, "NAL substream head")?;
                 writer.u16(*view_count, "NAL substream view count")?;
             }
             Self::Other { data, .. } => writer.bytes(data, "NAL substream data")?,
@@ -1548,7 +1571,14 @@ impl core::fmt::Display for MultiviewGroupEntry {
 // ---------------------------------------------------------------------------
 
 fn view_reserved(value: u16) -> u8 {
-    (value >> VIEW_RESERVED_BITS) as u8
+    (value >> VIEW_ID_BITS) as u8
+}
+
+fn view_word(reserved: u8, view_id: u16) -> Result<u16> {
+    let reserved =
+        broadcast_core::len::fit_bits(u64::from(reserved), VIEW_RESERVED_BITS, "mvcg reserved")?;
+    let view_id = broadcast_core::len::fit_bits(u64::from(view_id), VIEW_ID_BITS, "mvcg view id")?;
+    Ok(((reserved as u16) << VIEW_ID_BITS) | view_id as u16)
 }
 
 fn narrow(value: u64, max: u64) -> Result<u8> {
@@ -1670,6 +1700,7 @@ mod tests {
                 },
             ],
             children: vec![],
+            trailing: vec![],
         });
         assert_eq!(mvcg.entries().len(), 4);
         assert_eq!(mvcg.multiview_group_id(), 11);
