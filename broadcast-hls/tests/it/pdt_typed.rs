@@ -33,10 +33,9 @@ s0.m4s\n";
 }
 
 /// A bad `EXT-X-PROGRAM-DATE-TIME` no longer fails the playlist (the owner's decision on #2591):
-/// the tag is not modelled (its segment has no program date time) but rides along verbatim, so the
-/// playlist re-renders it and the re-parse reports it again (#4706); the diagnostic names the line.
+/// the tag is dropped, its segment has no program date time, and the diagnostic names the line.
 #[test]
-fn an_invalid_value_is_kept_verbatim_and_reported_with_its_line() {
+fn an_invalid_value_is_dropped_and_reported_with_its_line() {
     let text = "#EXTM3U\n\
 #EXT-X-TARGETDURATION:6\n\
 #EXT-X-MEDIA-SEQUENCE:0\n\
@@ -53,15 +52,7 @@ s0.m4s\n";
     assert_eq!(diagnostic.line_no, 4);
     assert_eq!(diagnostic.line, "#EXT-X-PROGRAM-DATE-TIME:not-a-date");
     assert_eq!(diagnostic.kind.to_string(), "invalid_program_date_time");
-    assert_eq!(
-        pl.segments[0].pre_tags,
-        ["#EXT-X-PROGRAM-DATE-TIME:not-a-date"]
-    );
-    assert!(
-        pl.to_m3u8()
-            .unwrap()
-            .contains("\n#EXT-X-PROGRAM-DATE-TIME:not-a-date\n#EXTINF")
-    );
+    assert!(!pl.to_m3u8().unwrap().contains("PROGRAM-DATE-TIME"));
 }
 
 /// A bare date is not a date-time (RFC 8216 §4.3.2.6): `ProgramDateTime::parse` rejects it, so the
