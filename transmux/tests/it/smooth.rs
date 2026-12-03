@@ -920,3 +920,100 @@ fn a_smooth_fragments_summary_states_the_size_of_its_bytes() {
         "the track part states the coded bytes"
     );
 }
+
+/// A track whose samples all precede the origin (a late track that began
+/// before the others) used to clamp every fragment's start to 0, so the
+/// request path `Fragments(<name>=0)` named all of them (#4700 R5-3).
+#[test]
+fn fragments_before_the_origin_keep_strictly_increasing_contiguous_starts() {
+    use broadcast_core::stage::{Instant, Stage};
+    use transmux::SmoothOrigin;
+    use transmux::mux_stage::{MuxInput, MuxOutput};
+    use transmux::pipeline::Sample;
+    use transmux::smooth::SmoothSegmenter;
+
+    const SAMPLES: i64 = 8;
+    const ORIGIN_SECONDS: i64 = 100;
+    let spec = crate::hub_fixtures::video_track();
+    let track = spec.track_id;
+    let second = i64::from(spec.timescale.get());
+    let mut stage = SmoothSegmenter::new(
+        vec![spec.clone()],
+        SmoothOrigin::new(ORIGIN_SECONDS * second, spec.timescale),
+        core::time::Duration::from_secs(2),
+        test_harness::pending_limits(),
+    )
+    .expect("Smooth segmenter");
+    for index in 0..SAMPLES {
+        let dts = index * second;
+        let sample = Sample::new(
+            vec![0u8; 4],
+            Some(dts),
+            Some(dts),
+            Some(u32::try_from(second).expect("one second fits")),
+            true,
+        )
+        .expect("sample");
+        stage
+            .feed(MuxInput::Sample { track, sample }, Instant::ZERO)
+            .expect("feed");
+    }
+    stage.finish().expect("finish");
+    let mut segments = Vec::new();
+    while let Some(output) = stage.poll() {
+        if let MuxOutput::Segment(segment) = output {
+            segments.push(segment.summary);
+        }
+    }
+    assert!(segments.len() >= 3, "several fragments: {segments:?}");
+    for pair in segments.windows(2) {
+        assert!(
+            pair[1].start > pair[0].start,
+            "a start repeats: {segments:?}"
+        );
+        assert_eq!(
+            pair[1].start,
+            pair[0].start + pair[0].duration,
+            "fragments stay contiguous: {segments:?}"
+        );
+    }
+}
+
+#[test]
+fn a_repeated_keyframe_decode_time_does_not_repeat_a_fragment_start() {
+    use broadcast_core::stage::{Instant, Stage};
+    use transmux::SmoothOrigin;
+    use transmux::mux_stage::{MuxInput, MuxOutput};
+    use transmux::pipeline::Sample;
+    use transmux::smooth::SmoothSegmenter;
+
+    let spec = crate::hub_fixtures::video_track();
+    let track = spec.track_id;
+    let second = u32::try_from(spec.timescale.get()).expect("a timescale fits");
+    let mut stage = SmoothSegmenter::new(
+        vec![spec.clone()],
+        SmoothOrigin::default(),
+        core::time::Duration::from_secs(1),
+        test_harness::pending_limits(),
+    )
+    .expect("Smooth segmenter");
+    for dts in [0_i64, 0, i64::from(second)] {
+        let sample =
+            Sample::new(vec![0u8; 4], Some(dts), Some(dts), Some(second), true).expect("sample");
+        stage
+            .feed(MuxInput::Sample { track, sample }, Instant::ZERO)
+            .expect("feed");
+    }
+    stage.finish().expect("finish");
+    let mut starts = Vec::new();
+    while let Some(output) = stage.poll() {
+        if let MuxOutput::Segment(segment) = output {
+            starts.push(segment.summary.start);
+        }
+    }
+    assert!(starts.len() >= 2, "{starts:?}");
+    assert!(
+        starts.windows(2).all(|pair| pair[0] < pair[1]),
+        "{starts:?}"
+    );
+}

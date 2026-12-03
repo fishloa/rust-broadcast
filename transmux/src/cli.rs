@@ -1037,7 +1037,11 @@ impl SmoothStream {
     fn stage(&mut self, segment: &SegmentOut, emit: &mut dyn Emit) -> CliResult<()> {
         let track = segment.summary.track;
         let start = segment.summary.start;
-        let staged_name = format!("{}-{start}.fragment", self.stream_name(track)?);
+        let staged_name = format!(
+            "{}-{}.fragment",
+            self.stream_name(track)?,
+            segment.summary.sequence
+        );
         emit.side(&staged_name, &segment.bytes)?;
         self.staged.push(StagedFragment {
             track,

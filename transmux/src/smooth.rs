@@ -804,6 +804,16 @@ struct SmoothTrackState {
     /// The offset this track's samples carry after a break that moved time
     /// backwards, so the fragment timeline continues from [`Self::last_end`].
     rebase: BreakRebase,
+    /// The decode time this track's `c@t` is measured from: the segmenter's
+    /// origin, or the track's own first sample when that precedes it, so a
+    /// track that began before the others keeps its fragments' starts and
+    /// durations instead of clamping them all to zero.
+    origin: SmoothOrigin,
+    /// Where the next fragment may start at the earliest, in [`SMOOTH_TIMESCALE`]
+    /// ticks: the end of the last one (at least one tick on). A fragment that
+    /// repeats an earlier decode time is placed here, so no two fragments of a
+    /// stream share the start time that names their request path.
+    next_start_floor: u64,
 }
 
 /// Cut a track stream into keyframe-aligned Smooth fragments, each a
@@ -827,7 +837,6 @@ struct SmoothTrackState {
 pub struct SmoothSegmenter {
     pending_limits: PendingLimits,
     tracks: Vec<SmoothTrackState>,
-    origin: SmoothOrigin,
     /// Fragments finished but not yet polled, in emission order.
     ready: alloc::collections::VecDeque<MuxOutput>,
 }
@@ -873,9 +882,10 @@ impl SmoothSegmenter {
                     awaiting_break: false,
                     last_end: None,
                     rebase: BreakRebase::NONE,
+                    origin,
+                    next_start_floor: 0,
                 })
                 .collect(),
-            origin,
             ready: alloc::collections::VecDeque::new(),
         })
     }
@@ -895,6 +905,7 @@ impl SmoothSegmenter {
             .iter()
             .position(|t| t.spec.track_id == track)
             .ok_or(Error::InvalidInput("smooth: unknown track_id"))?;
+        self.start_before_origin(index, &sample);
         if self.tracks[index].awaiting_break {
             let natural = self.relative_ticks(index, &sample);
             let last_end = self.tracks[index].last_end;
@@ -925,11 +936,27 @@ impl SmoothSegmenter {
         Ok(())
     }
 
+    /// A track whose first sample precedes the segmenter's origin is measured
+    /// from that sample instead (Smooth states no negative time).
+    fn start_before_origin(&mut self, index: usize, sample: &Sample) {
+        let state = &mut self.tracks[index];
+        if state.next_sequence != 1 || !state.pending.is_empty() {
+            return;
+        }
+        let Some(dts) = sample.timing.and_then(|t| t.dts()) else {
+            return;
+        };
+        let timescale = state.spec.timescale;
+        if dts < state.origin.scaled_to(timescale) {
+            state.origin = SmoothOrigin::new(dts, timescale);
+        }
+    }
+
     /// `sample`'s decode time relative to the origin, on its track's own input
     /// timeline, in that track's ticks.
     fn relative_ticks(&self, index: usize, sample: &Sample) -> i64 {
         let timescale = self.tracks[index].spec.timescale;
-        let base = self.origin.scaled_to(timescale);
+        let base = self.tracks[index].origin.scaled_to(timescale);
         sample
             .timing
             .and_then(|t| t.dts())
@@ -953,7 +980,8 @@ impl SmoothSegmenter {
         }
         let timescale = self.tracks[index].spec.timescale;
         let rebase = self.tracks[index].rebase;
-        let base = self.origin.scaled_to(timescale);
+        let origin = self.tracks[index].origin;
+        let base = origin.scaled_to(timescale);
         let planned = |sample: &Sample| -> i64 {
             rebase
                 .apply(
@@ -972,14 +1000,8 @@ impl SmoothSegmenter {
                 .ok_or(Error::InvalidInput("smooth: no sample to cut"))?,
         );
         let next_start_smooth = next_start.map(|ticks| to_smooth_ticks(ticks as u64, timescale));
-        let times = smooth_times(
-            &state.pending,
-            self.origin,
-            timescale,
-            next_start_smooth,
-            rebase,
-        )?;
-        let start_smooth = to_smooth_ticks(start as u64, timescale);
+        let times = smooth_times(&state.pending, origin, timescale, next_start_smooth, rebase)?;
+        let start_smooth = to_smooth_ticks(start as u64, timescale).max(state.next_start_floor);
         let duration: u64 = times.iter().map(|t| u64::from(t.duration)).sum();
         let end_ticks = match next_start {
             Some(end) => end,
@@ -1014,6 +1036,7 @@ impl SmoothSegmenter {
             independent: state.pending.first().is_some_and(|s| s.flags.is_sync),
             discontinuous: core::mem::take(&mut state.discontinuous),
         };
+        state.next_start_floor = start_smooth.saturating_add(duration.max(1));
         state.next_sequence += 1;
         state.pending.clear();
         state.pending_duration = 0;
