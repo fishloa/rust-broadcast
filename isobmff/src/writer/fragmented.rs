@@ -1564,13 +1564,16 @@ fn build_cenc_fragment_boxes(
         if let Some(Some(info)) = keyed.get(index) {
             sz = info.encoded_len();
         }
-        if sz > usize::from(u8::MAX) {
-            return Err(Error::InvalidInput(
-                "per-sample aux info size exceeds the 255-byte saiz field",
-            ));
-        }
-        sizes.push(sz as u32);
+        sizes.push(broadcast_core::len::fit_u32(sz, "saiz sample_info_size")?);
     }
+    let widest = sizes.iter().copied().max().unwrap_or(0);
+    let saiz_version = if widest <= u32::from(u8::MAX) {
+        0
+    } else if widest <= u32::from(u16::MAX) {
+        1
+    } else {
+        2
+    };
     let uniform = sizes
         .first()
         .copied()
@@ -1579,7 +1582,7 @@ fn build_cenc_fragment_boxes(
     let aux_type = multi.then_some(0);
     let aux_parameter = multi.then_some(crate::cenc::AUX_INFO_TYPE_PARAMETER_MULTI_KEY);
     let saiz = crate::cenc::SampleAuxInfoSizesBox::new(
-        0,
+        saiz_version,
         u32::from(multi),
         aux_type,
         aux_parameter,
@@ -2015,7 +2018,8 @@ mod tests {
 
     /// The `saiz` `sample_info_size` is the per-sample IV length plus, under
     /// subsample encryption, a 2-byte count and a 6-byte entry per subsample,
-    /// and its `u8` width makes 255 legal and 256 an error.
+    /// and the width of `saiz` follows the largest: 255 stays version 0, 256 is
+    /// version 1 and past 65535 version 2 (ISO/IEC 14496-12:2026 §8.7.8.2).
     #[test]
     fn build_cenc_fragment_boxes_sizes_each_sample_aux_info() {
         let entry = |iv: u8, subsamples: usize| SampleEncryptionEntry {
@@ -2064,19 +2068,34 @@ mod tests {
         assert_eq!(built.saiz.default_sample_info_size, 255);
         assert!(built.saiz.sample_info_sizes.is_empty());
 
-        // 2 + 2 + 6 * 42 == 256 does not.
-        let entries = vec![entry(2, 42)];
+        // 2 + 2 + 6 * 42 == 256 needs the 16-bit form (version 1).
+        let entries = vec![entry(2, 42), entry(2, 1)];
         let over_the_ceiling = FragmentProtection {
             track_id: TrackId::new(1),
             entries: &entries,
             per_sample_iv_size: 2,
         };
-        let err = build_cenc_fragment_boxes(&over_the_ceiling, &[])
-            .err()
-            .expect("256 bytes exceeds the u8 sample_info_size");
-        assert!(
-            matches!(err, Error::InvalidInput(_)),
-            "expected InvalidInput, got {err:?}"
-        );
+        let built = build_cenc_fragment_boxes(&over_the_ceiling, &[])
+            .expect("256 bytes is written as a 16-bit saiz")
+            .expect("senc present");
+        assert_eq!(built.saiz.version, 1);
+        assert_eq!(built.saiz.sample_info_sizes, vec![256, 2 + 2 + 6]);
+        let mut bytes = vec![0u8; built.saiz.serialized_len()];
+        let written = built.saiz.serialize_into(&mut bytes).expect("write");
+        let back = crate::cenc::SampleAuxInfoSizesBox::parse_box(&bytes[..written]).expect("parse");
+        assert_eq!(back, built.saiz);
+
+        // Past 65535 the 32-bit form (version 2).
+        let entries = vec![entry(8, 11_000)];
+        let widest = FragmentProtection {
+            track_id: TrackId::new(1),
+            entries: &entries,
+            per_sample_iv_size: 8,
+        };
+        let built = build_cenc_fragment_boxes(&widest, &[])
+            .expect("a 32-bit saiz")
+            .expect("senc present");
+        assert_eq!(built.saiz.version, 2);
+        assert_eq!(built.saiz.default_sample_info_size, 8 + 2 + 6 * 11_000);
     }
 }
