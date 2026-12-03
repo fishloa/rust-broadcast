@@ -18,6 +18,12 @@ pub enum StatusCode {
     Continue,
     /// 200 OK
     Ok,
+    /// 201 Created
+    Created,
+    /// 250 Low on Storage Space
+    LowOnStorageSpace,
+    /// 300 Multiple Choices
+    MultipleChoices,
     /// 301 Moved Permanently
     MovedPermanently,
     /// 302 Found
@@ -48,6 +54,8 @@ pub enum StatusCode {
     RequestTimeout,
     /// 410 Gone
     Gone,
+    /// 411 Length Required
+    LengthRequired,
     /// 412 Precondition Failed
     PreconditionFailed,
     /// 413 Request Message Body Too Large
@@ -120,6 +128,9 @@ impl StatusCode {
         match self {
             Self::Continue => 100,
             Self::Ok => 200,
+            Self::Created => 201,
+            Self::LowOnStorageSpace => 250,
+            Self::MultipleChoices => 300,
             Self::MovedPermanently => 301,
             Self::Found => 302,
             Self::SeeOther => 303,
@@ -135,6 +146,7 @@ impl StatusCode {
             Self::ProxyAuthenticationRequired => 407,
             Self::RequestTimeout => 408,
             Self::Gone => 410,
+            Self::LengthRequired => 411,
             Self::PreconditionFailed => 412,
             Self::RequestMessageBodyTooLarge => 413,
             Self::RequestURITooLong => 414,
@@ -175,6 +187,9 @@ impl StatusCode {
         match code {
             100 => Self::Continue,
             200 => Self::Ok,
+            201 => Self::Created,
+            250 => Self::LowOnStorageSpace,
+            300 => Self::MultipleChoices,
             301 => Self::MovedPermanently,
             302 => Self::Found,
             303 => Self::SeeOther,
@@ -190,6 +205,7 @@ impl StatusCode {
             407 => Self::ProxyAuthenticationRequired,
             408 => Self::RequestTimeout,
             410 => Self::Gone,
+            411 => Self::LengthRequired,
             412 => Self::PreconditionFailed,
             413 => Self::RequestMessageBodyTooLarge,
             414 => Self::RequestURITooLong,
@@ -238,6 +254,9 @@ impl StatusCode {
         match self {
             Self::Continue => "Continue",
             Self::Ok => "OK",
+            Self::Created => "Created",
+            Self::LowOnStorageSpace => "Low on Storage Space",
+            Self::MultipleChoices => "Multiple Choices",
             Self::MovedPermanently => "Moved Permanently",
             Self::Found => "Found",
             Self::SeeOther => "See Other",
@@ -253,6 +272,7 @@ impl StatusCode {
             Self::ProxyAuthenticationRequired => "Proxy Authentication Required",
             Self::RequestTimeout => "Request Timeout",
             Self::Gone => "Gone",
+            Self::LengthRequired => "Length Required",
             Self::PreconditionFailed => "Precondition Failed",
             Self::RequestMessageBodyTooLarge => "Request Message Body Too Large",
             Self::RequestURITooLong => "Request-URI Too Long",
@@ -344,6 +364,28 @@ mod tests {
         for code in 0..=999u16 {
             assert_eq!(StatusCode::from_code(code).code(), code);
         }
+    }
+
+    #[test]
+    fn the_rfc_2326_codes_that_were_missing_are_named() {
+        for (code, name) in [
+            (201, "Created"),
+            (250, "Low on Storage Space"),
+            (300, "Multiple Choices"),
+            (411, "Length Required"),
+        ] {
+            let status = StatusCode::from_code(code);
+            assert!(
+                !matches!(status, StatusCode::Extension(_)),
+                "{code} is an RFC 2326 code"
+            );
+            assert_eq!(status.name(), name);
+            assert_eq!(status.code(), code);
+        }
+        assert!(StatusCode::Created.is_success());
+        assert!(StatusCode::LowOnStorageSpace.is_success());
+        assert!(StatusCode::MultipleChoices.is_redirection());
+        assert!(StatusCode::LengthRequired.is_client_error());
     }
 
     #[test]
