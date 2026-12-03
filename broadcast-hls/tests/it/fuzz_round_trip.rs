@@ -76,3 +76,10 @@ fn a_repeated_part_inf_states_each_unmodelled_attribute_once() {
         "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PART-INF:PART-TARGET=1,X=1\n#EXT-X-PART-INF:Y=2,X=3\n",
     );
 }
+
+#[test]
+fn diagnostics_are_reported_in_wire_order() {
+    assert_round_trips(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#ET\n#EXTINF:2,\n#EXTINF:2,\n#EXT-X-PROGRAM-DATE-TIME:2240\np4",
+    );
+}

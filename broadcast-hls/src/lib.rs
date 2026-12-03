@@ -2887,6 +2887,8 @@ impl MediaPlaylist {
             });
         }
 
+        diagnostics.sort_by_key(|diagnostic| diagnostic.line_no);
+
         let low_latency = if saw_ll_tag {
             let mut config = LowLatencyConfig {
                 part_target,
