@@ -63,6 +63,8 @@ pub(crate) fn check_field_width(what: &'static str, value: u64, bits: u32) -> Re
     Ok(value)
 }
 
+/// Width of one ANC word on the wire.
+const WORD_WIDTH_BITS: u32 = 10;
 /// Mask of a 10-bit ANC word.
 const WORD_MASK: u16 = 0x3FF;
 /// Mask of the 8-bit payload value `b7..b0` of a parity-protected word.
@@ -257,12 +259,35 @@ impl AncContent {
     /// [`Error::FieldOverflow`] if `udw8s.len()` exceeds `u8::MAX`
     /// (`Data_Count`'s 8-bit value field).
     pub fn build(did8: u8, sdid8: u8, udw8s: &[u8]) -> Result<Self> {
-        let count = broadcast_core::len::fit_u8(udw8s.len(), "Data_Count")?;
+        let udws = udw8s
+            .iter()
+            .map(|&value| Self::with_parity(value))
+            .collect::<Vec<_>>();
+        Self::build_words(did8, sdid8, &udws)
+    }
+
+    /// Build a content sequence from raw 10-bit `User_Data_Word` values.
+    ///
+    /// ST 291-1 §6.6 gives a UDW all ten bits with no parity rule, so an
+    /// 8-bit-value builder cannot express every legal packet this crate
+    /// parses. `udw10` words are stored verbatim; only `DID`, `SDID` and
+    /// `Data_Count` get their §6.1/§6.2/§6.5 parity bits. The `Checksum_Word`
+    /// is computed over the words as carried, per §6.7
+    /// (`private/specs-verified/smpte/st291/anc_parity_checksum.md` §§6.1-6.7).
+    ///
+    /// # Errors
+    /// [`Error::FieldOverflow`] if a word exceeds 10 bits or `udw10.len()`
+    /// exceeds `u8::MAX` (`Data_Count`'s 8-bit value field).
+    pub fn build_words(did8: u8, sdid8: u8, udw10: &[u16]) -> Result<Self> {
+        let count = broadcast_core::len::fit_u8(udw10.len(), "Data_Count")?;
+        for &word in udw10 {
+            broadcast_core::len::fit_bits(u64::from(word), WORD_WIDTH_BITS, "User_Data_Word")?;
+        }
         let mut content = Self {
             did: Self::with_parity(did8),
             sdid: Self::with_parity(sdid8),
             data_count: Self::with_parity(count),
-            user_data_words: udw8s.iter().map(|&b| Self::with_parity(b)).collect(),
+            user_data_words: udw10.to_vec(),
             checksum: 0,
         };
         content.checksum = content.compute_checksum();
@@ -704,6 +729,23 @@ mod parity_checksum_tests {
         c.user_data_words[0] ^= 0x001;
         let r = c.validate();
         assert!(!r.checksum && r.did_parity);
+    }
+
+    #[test]
+    fn build_words_preserves_full_ten_bit_udws() {
+        let words = [0x300u16, 0x3FF, 0x000, 0x2AA];
+        let built = AncContent::build_words(0xF5, 0x00, &words).unwrap();
+        assert_eq!(built.user_data_words, words);
+        assert_eq!(built.data_count, 0x104);
+        assert!(built.verify_parity().is_ok());
+        assert!(built.verify_checksum().is_ok());
+        assert!(matches!(
+            AncContent::build_words(0x00, 0x00, &[WORD_MASK + 1]),
+            Err(Error::FieldOverflow(broadcast_core::error::FieldOverflow {
+                field: "User_Data_Word",
+                ..
+            }))
+        ));
     }
 
     #[test]
