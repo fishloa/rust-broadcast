@@ -15,6 +15,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The loopback damage and latency tests no longer treat a host stall as a protocol failure: handshake retries span the I/O timeout, sends are paced from the test latency, and the skipped-run report is asserted by its packet ordinal (a report about an unrelated too-late packet no longer counts). No library defect was found in the ordinal reporting (#4678).
 - A slow application no longer sees a clean end of stream where the connection really failed. A payload the full delivery channel cannot take is still dropped and counted, but is now reported as one `Damage` (`MediaUnitDropped`, the ordinal of the first payload not delivered) once space frees; a `Damage` report that finds the channel full is held and delivered (one is held, further ones are counted in `SocketStats::damage_coalesced`), and a `DamagePolicy` refusal is kept out of the channel and returned by `recv_event` as `Err(Error::Damage)` after everything queued (#4702, R6-3).
 
 ### Added

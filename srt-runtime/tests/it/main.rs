@@ -134,6 +134,14 @@ mod io_support {
         .expect("valid config")
     }
 
+    /// Handshake retries span the whole I/O timeout: a loaded host cannot make
+    /// the fixed twelve-retry test default give up before the caller's budget.
+    pub fn patient_handshake() -> srt_runtime::handshake_sm::HandshakeConfig {
+        let retries = SRT_TIMEOUTS.handshake.as_millis() / CADENCE.handshake_retransmit.as_millis();
+        crate::handshake_config()
+            .with_max_retries(u32::try_from(retries).expect("retry count fits"))
+    }
+
     pub fn socket_config() -> SrtSocketConfig {
         SrtSocketConfig::new(
             crate::without_tlpktdrop(),
