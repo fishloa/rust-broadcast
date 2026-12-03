@@ -1,0 +1,105 @@
+use alloc::vec::Vec;
+use core::time::Duration;
+
+use super::*;
+use crate::handshake_sm::NegotiatedParams;
+use crate::packet::{HandshakeExtensionMessageFlags, SrtPacket, SrtTimestamp};
+use crate::test_support::at;
+
+const LATENCY: Duration = Duration::from_millis(120);
+const SENDER_ID: u32 = 2;
+const RECEIVER_ID: u32 = 1;
+const LOST_SEQ: u32 = 1;
+
+fn link(own: u32, peer: u32) -> Link {
+    let params = NegotiatedParams {
+        version: 5,
+        flags: HandshakeExtensionMessageFlags::new(crate::packet::handshake::HS_MSG_FLAG_TLPKTDROP),
+        latency: LATENCY,
+        own_socket_id: own,
+        peer_socket_id: peer,
+        mtu: 1500,
+        max_flow_window_size: 8192,
+        stream_id: None,
+        group: None,
+        #[cfg(feature = "crypto")]
+        sek: None,
+        #[cfg(feature = "crypto")]
+        salt: None,
+    };
+    let caller = CallerParams::new(
+        HandshakeConfig::default(),
+        own,
+        0,
+        TEST_TIMERS,
+        crate::test_support::ARQ_BOUNDS,
+        alloc::vec![7; KEY_LEN],
+    );
+    Link::new(Instant::ZERO, &LinkSetup::new(params, 0, 0), &caller)
+}
+
+fn flushed(link: &mut Link, now: Instant) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    link.flush(now, &mut out);
+    out
+}
+
+#[test]
+fn a_repaired_packet_is_released_at_its_origin_time_plus_latency() {
+    let mut sender = link(SENDER_ID, RECEIVER_ID);
+    let mut receiver = link(RECEIVER_ID, SENDER_ID);
+
+    let mut first_stamps = Vec::new();
+    for seq in 0..3u32 {
+        let t = at(u64::from(seq) * 1_000);
+        sender.send(&[seq as u8], t);
+        for datagram in flushed(&mut sender, t) {
+            let Ok(SrtPacket::Data(dp)) = SrtPacket::parse(&datagram) else {
+                continue;
+            };
+            first_stamps.push(dp.timestamp);
+            if dp.seq_number != LOST_SEQ {
+                let _ = receiver.on_datagram(&datagram, t);
+            }
+        }
+    }
+    assert_eq!(first_stamps.len(), 3);
+
+    const NAK_DELAY_US: u64 = 60_000;
+    const REPAIR_FLIGHT_US: u64 = 6_000;
+    let mut delivered: Vec<Vec<u8>> = Vec::new();
+    let detected_at = at(4_000);
+    delivered.extend(receiver.poll(detected_at).payloads().map(<[u8]>::to_vec));
+    let naks = flushed(&mut receiver, detected_at);
+    assert!(!naks.is_empty());
+
+    let nak_arrives = at(4_000 + NAK_DELAY_US);
+    for nak in &naks {
+        let _ = sender.on_datagram(nak, nak_arrives);
+    }
+    let _ = sender.poll(nak_arrives);
+    let repairs: Vec<(Vec<u8>, SrtTimestamp)> = flushed(&mut sender, nak_arrives)
+        .into_iter()
+        .filter_map(|datagram| match SrtPacket::parse(&datagram) {
+            Ok(SrtPacket::Data(dp)) => {
+                assert!(dp.retransmitted);
+                Some((datagram.clone(), dp.timestamp))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(repairs.len(), 1, "exactly the lost packet is repaired");
+    assert_eq!(repairs[0].1, first_stamps[LOST_SEQ as usize]);
+
+    let arrival_us = 4_000 + NAK_DELAY_US + REPAIR_FLIGHT_US;
+    let _ = receiver.on_datagram(&repairs[0].0, at(arrival_us));
+    let origin_release_us = 1_000 + micros(LATENCY);
+    assert!(arrival_us + micros(LATENCY) > origin_release_us + 10_000);
+    delivered.extend(
+        receiver
+            .poll(at(origin_release_us + 5_000))
+            .payloads()
+            .map(<[u8]>::to_vec),
+    );
+    assert_eq!(delivered, [[0u8], [1], [2]]);
+}

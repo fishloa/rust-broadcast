@@ -6,8 +6,10 @@ mod limits;
 #[cfg(feature = "std")]
 mod reader;
 mod round_trip;
+mod scalars;
 #[cfg(feature = "std")]
 mod statistics;
+mod streamed_masters;
 #[cfg(feature = "std")]
 mod support;
 mod vint_edges;
