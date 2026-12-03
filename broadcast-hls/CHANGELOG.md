@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A repeated `#EXT-X-SERVER-CONTROL`, `#EXT-X-PART-INF` or `#EXT-X-PRELOAD-HINT` tag no longer collects the same unmodelled attribute twice: a later occurrence replaces an attribute of that name (as it does the modelled ones) and the list stays one entry per name, sorted, so the playlist rendered from it parses back instead of failing with `DuplicateAttribute`. Found by the `dvr_playlist` fuzz target (#4713).
 - `MediaPlaylist::to_m3u8` and `render_segment` wrote an `#EXT-X-KEY` twice when its wire line differed from the typed rendering of the same key (an uppercase `IV`, for one): the segment's own line and a normalised copy both appeared, so a re-parse held two key tags. The key tag is now written once, verbatim, from `pre_tags`, and parse, render and re-parse give an equal model. Regression tests cover a key before the first segment, a key change mid-playlist and `METHOD=NONE` after a keyed run, plus every committed playlist (#4215).
 - A hand-built segment whose `pre_tags` also held its `#EXT-X-PROGRAM-DATE-TIME` line rendered it twice; it is now written once from the typed field (#4215).
 - `render_segment` documents that a hand-built segment needs no timing or other tag, and a test pins it: broadcast-hls refuses no such segment (#4216).
