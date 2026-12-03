@@ -306,6 +306,14 @@ fn absorb(first_error: &mut Option<Error>, outcome: Result<()>) -> Result<()> {
     }
 }
 
+/// Whether `bytes` can serve as a Media Initialization Section: a movie box
+/// for ISO BMFF, or the PAT and PMT packets of an MPEG-2 Transport Stream
+/// (RFC 8216bis §3.1.1, `private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md`).
+fn is_init_section(bytes: &[u8]) -> bool {
+    isobmff::box_types::find_box(bytes, &isobmff::init_segment::MOOV).is_some()
+        || segment::ts_structure(bytes)
+}
+
 /// The Media Sequence Number a tracked resource belongs to, `None` for the
 /// MSN-less init segment.
 fn resource_msn(id: &ResourceId) -> Option<broadcast_hls::MediaSequence> {
@@ -347,6 +355,7 @@ struct InitSlot {
     fetch: InitFetch,
     cipher: Option<Vec<u8>>,
     bytes: Option<Vec<u8>>,
+    ts: bool,
     skipped_reported: BTreeSet<(Option<u32>, String)>,
     /// The one streaming MP4 stage this init feeds, kept across every Part and
     /// Segment of its map-run.
@@ -701,6 +710,7 @@ pub struct HlsClient {
     /// attribute the samples it sees to it.
     draining_msn: Option<broadcast_hls::MediaSequence>,
     errors_dropped: usize,
+    ts_init_fed: Option<InitId>,
     last_position: Option<(broadcast_hls::MediaSequence, usize)>,
 }
 
@@ -896,6 +906,7 @@ impl HlsClient {
             duration_spans: BTreeMap::new(),
             draining_msn: None,
             errors_dropped: 0,
+            ts_init_fed: None,
             last_position: None,
         }
     }
@@ -1811,6 +1822,7 @@ impl HlsClient {
                 fetch: InitFetch::Wanted,
                 cipher: None,
                 bytes: None,
+                ts: false,
                 skipped_reported: BTreeSet::new(),
                 demux: None,
                 init_events: SegmentEvents::default(),
@@ -1982,9 +1994,7 @@ impl HlsClient {
         let Some(slot) = self.inits.get_mut(&target) else {
             return Ok(());
         };
-        if slot.crypto.is_none()
-            && isobmff::box_types::find_box(bytes, &isobmff::init_segment::MOOV).is_none()
-        {
+        if slot.crypto.is_none() && !is_init_section(bytes) {
             slot.fetch = InitFetch::Failed;
             return Err(Error::InitUndecodable);
         }
@@ -2005,14 +2015,18 @@ impl HlsClient {
     /// when it is the first the consumer sees, and replay the media that
     /// arrived before it.
     fn complete_init(&mut self, target: InitId, plain: &[u8]) -> Result<()> {
+        let ts = isobmff::box_types::find_box(plain, &isobmff::init_segment::MOOV).is_none();
         if let Some(slot) = self.inits.get_mut(&target) {
             slot.bytes = Some(plain.to_vec());
             slot.cipher = None;
             slot.fetch = InitFetch::Ready;
+            slot.ts = ts;
         }
-        self.install_demux(target, plain);
-        if self.announced_init.is_none() {
-            self.announce_init(target);
+        if !ts {
+            self.install_demux(target, plain);
+            if self.announced_init.is_none() {
+                self.announce_init(target);
+            }
         }
         self.pump_init_fetch();
         let buffered: Vec<_> = self.pending_demux.drain(..).collect();
@@ -2023,7 +2037,7 @@ impl HlsClient {
                 waiting.push_back((bid, bbytes));
                 continue;
             }
-            if let Err(e) = self.finish_media_resource(bid, &bbytes) {
+            if let Err(e) = self.finish_routed(bid, &bbytes) {
                 self.fulfilled.remove(&bid);
                 self.requested.remove(&bid);
                 failure = Some(e);
@@ -2058,9 +2072,7 @@ impl HlsClient {
         cipher: &[u8],
     ) -> Result<()> {
         match decrypt_segment(ResourceId::Init, crypto, key, cipher) {
-            Ok(plain)
-                if isobmff::box_types::find_box(&plain, &isobmff::init_segment::MOOV).is_none() =>
-            {
+            Ok(plain) if !is_init_section(&plain) => {
                 if let Some(slot) = self.inits.get_mut(&target) {
                     slot.fetch = InitFetch::Failed;
                 }
@@ -2137,16 +2149,38 @@ impl HlsClient {
             return Err(Error::NotMedia { id });
         }
         if self.is_ts_segment(bytes) {
-            // Classic MPEG-TS-segment HLS (issue #760): no init
-            // resource will ever arrive for this playlist, so demux
-            // this self-contained TS segment straight away rather
-            // than buffering it forever waiting for one.
-            self.finish_ts_resource(id, bytes)
+            if self.ts_map_pending(&id) {
+                self.buffer_until_init(id, bytes)
+            } else {
+                self.finish_ts_resource(id, bytes)
+            }
         } else if !self.init_ready(self.init_of(&id)) {
             self.buffer_until_init(id, bytes)
         } else {
             self.finish_media_resource(id, bytes)
         }
+    }
+
+    /// Demux a body whose init is ready, by what the body is.
+    fn finish_routed(&mut self, id: ResourceId, bytes: &[u8]) -> Result<()> {
+        if self.is_ts_segment(bytes) {
+            self.finish_ts_resource(id, bytes)
+        } else {
+            self.finish_media_resource(id, bytes)
+        }
+    }
+
+    /// The init slot an `EXT-X-MAP` bound to the resource's segment names, if
+    /// any: a TS body with no map is self-contained and needs none.
+    fn bound_init(&self, id: &ResourceId) -> Option<InitId> {
+        resource_msn(id).and_then(|msn| self.msn_init.get(&msn).copied())
+    }
+
+    /// A TS body whose segment has a map that has not arrived yet: the map's
+    /// PAT and PMT must reach the demuxer first.
+    fn ts_map_pending(&self, id: &ResourceId) -> bool {
+        self.bound_init(id)
+            .is_some_and(|slot| !self.init_ready(Some(slot)))
     }
 
     /// Hold a Part/Segment body until its init becomes ready, within
@@ -2402,8 +2436,11 @@ impl HlsClient {
     /// (`ftyp`/`styp`/`moof`), never [`TS_SYNC_BYTE`] — the classic TS
     /// form has no `EXT-X-MAP` at all.
     fn is_ts_segment(&self, bytes: &[u8]) -> bool {
-        self.inits.is_empty()
-            && (bytes.first() == Some(&TS_SYNC_BYTE) || segment::ts_structure(bytes))
+        if self.inits.is_empty() {
+            bytes.first() == Some(&TS_SYNC_BYTE) || segment::ts_structure(bytes)
+        } else {
+            segment::ts_structure(bytes)
+        }
     }
 
     /// Report that a fetch failed, as the caller observed it, and learn what
@@ -3311,6 +3348,28 @@ impl HlsClient {
         self.ts_demux
             .get_or_insert_with(|| TsDemuxState(StreamingTsDemux::new(limits)));
         let piece = self.bounds.demux_feed_bytes.get();
+        let map = self
+            .bound_init(&id)
+            .filter(|slot| self.ts_init_fed != Some(*slot))
+            .and_then(|slot| {
+                self.inits
+                    .get(&slot)
+                    .filter(|state| state.ts)
+                    .and_then(|state| state.bytes.clone())
+                    .map(|map| (slot, map))
+            });
+        if let Some((slot, map)) = map {
+            self.ts_init_fed = Some(slot);
+            for chunk in map.chunks(piece) {
+                let Some(TsDemuxState(demux)) = self.ts_demux.as_mut() else {
+                    return Ok(());
+                };
+                demux
+                    .feed(chunk)
+                    .map_err(|source| super::Error::Demux { id, source })?;
+                self.drain_ts_demux(id)?;
+            }
+        }
         for chunk in bytes.chunks(piece) {
             let Some(TsDemuxState(demux)) = self.ts_demux.as_mut() else {
                 return Ok(());
@@ -3841,6 +3900,7 @@ impl HlsClient {
         // before the discontinuity, then start a fresh demuxer.
         self.flush_ts_demux(ResourceId::Init)?;
         self.ts_demux = None;
+        self.ts_init_fed = None;
         self.ts_specs.clear();
         self.last_ts_init = None;
         self.pending_actions
@@ -4842,6 +4902,7 @@ mod tests {
                 fetch,
                 cipher: None,
                 bytes: None,
+                ts: false,
                 skipped_reported: BTreeSet::new(),
                 demux: None,
                 init_events: SegmentEvents::default(),

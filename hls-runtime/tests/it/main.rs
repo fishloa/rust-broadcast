@@ -76,6 +76,7 @@ mod subtitle_renditions;
 mod target_duration_freeze;
 mod tracks_display;
 mod ts_hls_ingest;
+mod ts_map;
 mod url_control_chars;
 #[cfg(feature = "server")]
 mod video_range;
