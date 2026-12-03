@@ -2421,6 +2421,12 @@ fn a_part_carries_the_span_a_duration_less_sample_adds_after_a_flush() {
         segments[1].part_count, 1,
         "the second segment states a span and has a part"
     );
-    assert_eq!(parts.len(), 1);
-    assert_eq!(parts[0].duration, segments[1].duration);
+    assert_eq!(
+        parts.len(),
+        2,
+        "the first segment holds one sample with no time and still lists its part"
+    );
+    assert_eq!(segments[0].part_count, 1);
+    assert!(parts[0].duration.is_zero());
+    assert_eq!(parts[1].duration, segments[1].duration);
 }

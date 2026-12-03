@@ -245,6 +245,7 @@ mod segment_cut_policy;
 mod segment_emsg;
 #[cfg(feature = "std")]
 mod segment_log;
+mod segment_stated_duration;
 mod segmenter;
 #[cfg(all(feature = "flv", feature = "hls"))]
 mod segmenter_progress_bounds;
