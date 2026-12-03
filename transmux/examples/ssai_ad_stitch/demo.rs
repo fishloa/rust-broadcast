@@ -401,13 +401,11 @@ pub fn run() -> Result<Demo, Box<dyn Error>> {
         mode: SpliceMode::Program(ProgramSplice::At(SpliceTime::at(
             broadcast_common::clock33::Clock33::try_new(splice_dts).expect("in range"),
         ))),
-        break_duration: Some(BreakDuration {
-            auto_return: true,
-            duration: ad_duration_ticks_90k,
-        }),
+        break_duration: Some(BreakDuration::new(true, ad_duration_ticks_90k)),
         unique_program_id: 1,
         avail_num: 1,
         avails_expected: 1,
+        ..SpliceInsert::default()
     };
     let section = SpliceInfoSection::new_clear(
         AnyCommand::SpliceInsert(splice_insert_cmd),

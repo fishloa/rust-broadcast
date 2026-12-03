@@ -12,6 +12,7 @@
 //! tags fall through to [`AnySpliceDescriptor::Unknown`] with the raw body, so a
 //! loop round-trips byte-for-byte.
 
+use crate::descriptors::header::IDENTIFIER_LEN;
 use crate::error::Result;
 use broadcast_core::len::need_out;
 
@@ -75,13 +76,24 @@ macro_rules! declare_splice_descriptors {
                 }
             }
 
-            /// Parse one full descriptor (2-byte header included) by its tag.
-            /// Unknown tags yield [`AnySpliceDescriptor::Unknown`].
+            fn identifier_of(full: &[u8]) -> Option<u32> {
+                let (id, _) = full.get(DESCRIPTOR_HEADER_LEN..)?.split_first_chunk::<IDENTIFIER_LEN>()?;
+                Some(u32::from_be_bytes(*id))
+            }
+
+            /// Parse one full descriptor (2-byte header included) by its tag
+            /// and `identifier`: a tag carries the meaning Table 16 gives it
+            /// only for the identifier that defines it, so a descriptor with
+            /// any other identifier is a private one and yields
+            /// [`AnySpliceDescriptor::Unknown`] with its body, identifier
+            /// included, untouched.
             pub(crate) fn dispatch(tag: u8, full: &$lt [u8]) -> Result<Self> {
                 use broadcast_core::{Parse, Serialize};
                 match tag {
                     $(
-                        $tag => {
+                        $tag if Self::identifier_of(full).is_none_or(|id| {
+                            id == <$($path)::+ as crate::traits::SpliceDescriptorDef>::IDENTIFIER
+                        }) => {
                             let descriptor = <$($path)::+>::parse(full)?;
                             if descriptor.serialized_len() != full.len() {
                                 return Err(crate::error::Error::InvalidField(
@@ -271,6 +283,24 @@ mod tests {
             &(d.serialize_into(&mut buf)),
             Err(crate::error::Error::FieldOverflow(_))
         ));
+    }
+
+    #[test]
+    fn private_identifier_with_a_standard_tag_stays_opaque() {
+        for tag in [0x00u8, 0x01, 0x02, 0x03, 0x04, 0xF0] {
+            let vendor = [tag, 0x07, b'A', b'B', b'C', b'D', 0x01, 0x02, 0x03];
+            let items: Vec<_> = parse_loop(&vendor).collect::<Result<_>>().unwrap();
+            match &items[..] {
+                [AnySpliceDescriptor::Unknown { tag: t, body }] => {
+                    assert_eq!(*t, tag);
+                    assert_eq!(*body, &vendor[2..]);
+                }
+                other => panic!("tag {tag:#04X}: expected Unknown, got {other:?}"),
+            }
+            let mut out = vec![0u8; items[0].serialized_len()];
+            items[0].serialize_into(&mut out).unwrap();
+            assert_eq!(out, vendor);
+        }
     }
 
     #[test]

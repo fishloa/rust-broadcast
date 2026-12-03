@@ -68,7 +68,7 @@ fn convert() -> Cea608ToWebVtt {
 
 #[test]
 fn webvtt_output_contains_the_full_caption_plan() {
-    let vtt = convert().into_webvtt();
+    let vtt = convert().into_webvtt().text;
     assert!(vtt.starts_with("WEBVTT\n\n"));
     for expected in ["HELLO", "HI", "BYE", "OK"] {
         assert!(vtt.contains(expected), "missing {expected:?} in:\n{vtt}");
@@ -79,7 +79,7 @@ fn webvtt_output_contains_the_full_caption_plan() {
 
 #[test]
 fn srt_output_contains_the_full_caption_plan_and_uses_comma_timestamps() {
-    let srt = convert().into_srt();
+    let srt = convert().into_srt().text;
     assert!(srt.starts_with("1\n"));
     for expected in ["HELLO", "HI", "BYE", "OK"] {
         assert!(srt.contains(expected), "missing {expected:?} in:\n{srt}");
@@ -134,13 +134,13 @@ fn mutation_bite_corrupting_the_eoc_byte_drops_the_hello_cue() {
         "mutation must actually change the fixture text"
     );
 
-    let mutated_vtt = convert_text(&mutated).into_webvtt();
+    let mutated_vtt = convert_text(&mutated).into_webvtt().text;
     assert!(
         !mutated_vtt.contains("HELLO"),
         "mutating the EOC byte must drop the HELLO cue, but it is still present:\n{mutated_vtt}"
     );
 
-    let original_vtt = convert_text(&original).into_webvtt();
+    let original_vtt = convert_text(&original).into_webvtt().text;
     assert!(
         original_vtt.contains("HELLO"),
         "unmutated fixture must still produce HELLO"

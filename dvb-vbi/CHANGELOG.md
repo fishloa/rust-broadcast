@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `PageAssembler::unrendered_attributes()`: the control codes (colour, flash, size, concealment) inside the displayed area, each rendered as a space, so a converter can report the attributes it did not carry (R12-16, #4730).
+
 - `teletext` (on by default): the ETSI EN 300 706 decode of a carried
   `TeletextDataField`'s `txt_data_block`, moved here from `timed-metadata` so
   the crate that carries a Teletext page also decodes it — `PageAssembler`
@@ -24,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `decode_hamming_8_4` / `encode_hamming_8_4`, `decode_packet_address` /
   `PacketAddress`, `NationalOption` and `latin_g0_char`. `TXT_DATA_BLOCK_LEN`
   keeps its path and meaning. A carriage-only consumer turns the feature off.
+
+### Fixed
+
+- `PageAssembler::push`: a row-0 header on the tracked magazine whose Hamming 8/4 bytes do not decode now ends the tracked page, so the rows that follow it (another page's) are no longer shown as subtitle text (R12-1, #4730).
+- `PageAssembler::push` ignores a data field whose `framing_code` is not the EBU Teletext one (R12-15, #4730).
 
 ## [0.9.0] - 2026-11-22
 ### Breaking

@@ -96,13 +96,11 @@ pub fn build_splice_insert(
         mode: SpliceMode::Program(ProgramSplice::At(SpliceTime::at(
             Clock33::try_new(conditioned.snapped_pts.ticks()).unwrap_or(conditioned.snapped_pts),
         ))),
-        break_duration: break_duration_ticks.map(|duration| BreakDuration {
-            auto_return: true,
-            duration,
-        }),
+        break_duration: break_duration_ticks.map(|duration| BreakDuration::new(true, duration)),
         unique_program_id: 0,
         avail_num: 0,
         avails_expected: 0,
+        ..SpliceInsert::default()
     };
     Ok((conditioned, insert))
 }

@@ -1177,7 +1177,23 @@ impl Stream {
         }
         let h264 = self.is_h264();
         self.video.finalize(h264, false, limits, &mut self.findings);
-        self.video.drain_samples(h264, &mut self.pending)
+        let drained = self.video.drain_samples(h264, &mut self.pending);
+        self.report_saturated_durations();
+        drained
+    }
+
+    fn report_saturated_durations(&mut self) {
+        let count = core::mem::take(&mut self.video.saturated_durations);
+        if count > 0 {
+            self.reports.push(
+                Damage::new(
+                    DamageKind::LimitReached,
+                    Severity::Degraded,
+                    "sample duration",
+                )
+                .with_ordinal(count),
+            );
+        }
     }
 
     // -- AC-3 ----------------------------------------------------------------
@@ -1358,8 +1374,12 @@ impl Stream {
             if self.config_ready() {
                 let h264 = self.is_h264();
                 self.video.finalize(h264, true, limits, &mut self.findings);
-                self.video.drain_samples(h264, &mut self.pending)?;
-                self.video.emit_tail(h264, limits, &mut self.pending)?;
+                let drained = self
+                    .video
+                    .drain_samples(h264, &mut self.pending)
+                    .and_then(|()| self.video.emit_tail(h264, limits, &mut self.pending));
+                self.report_saturated_durations();
+                drained?;
             }
         }
         if matches!(self.body, Body::Ac3(_)) && self.ac3_info.is_none()
@@ -1395,6 +1415,10 @@ struct ReadyAu {
     display: Option<alloc::sync::Arc<crate::ir::DisplayInfo>>,
 }
 
+/// The duration a sample states when the true span does not fit its 32-bit
+/// field: every bit set, the largest the field holds.
+const SATURATED_SAMPLE_DURATION: u32 = !0;
+
 /// The incremental video timing and display state of one elementary stream.
 struct VideoTiming {
     sps: Option<Vec<u8>>,
@@ -1411,6 +1435,9 @@ struct VideoTiming {
     last_resolved: Option<i128>,
     /// Bytes of the access units in `units` and `ready`.
     held_bytes: usize,
+    /// Durations that did not fit 32 bits and were stated as the largest value
+    /// the field holds, not yet reported.
+    saturated_durations: u64,
 }
 
 impl VideoTiming {
@@ -1427,7 +1454,17 @@ impl VideoTiming {
             last_dts: None,
             last_resolved: None,
             held_bytes: 0,
+            saturated_durations: 0,
         }
+    }
+
+    /// The 32-bit sample duration for a decode-time `span`: a span past the
+    /// field is the largest value it holds, counted for the report.
+    fn duration_of(&mut self, span: i128) -> u32 {
+        u32::try_from(span.max(0)).unwrap_or_else(|_| {
+            self.saturated_durations = self.saturated_durations.saturating_add(1);
+            SATURATED_SAMPLE_DURATION
+        })
     }
 
     fn clear_held(&mut self) {
@@ -1571,7 +1608,7 @@ impl VideoTiming {
                 break;
             };
             let next_dts = self.ready.front().map_or(front.dts, |next| next.dts);
-            let duration = (next_dts - front.dts).max(0) as u32;
+            let duration = self.duration_of(next_dts - front.dts);
             self.last_dts = Some(front.dts);
             out.push_back(make_video_sample(front, duration, h264)?);
         }
@@ -1590,7 +1627,7 @@ impl VideoTiming {
             return Ok(());
         };
         let duration = match self.last_dts {
-            Some(previous) => (front.dts - previous).max(0) as u32,
+            Some(previous) => self.duration_of(front.dts - previous),
             None => limits.fallback_frame_duration,
         };
         out.push_back(make_video_sample(front, duration, h264)?);
@@ -2075,6 +2112,39 @@ mod wrap_tests {
     use super::*;
 
     const WRAP: u64 = broadcast_common::clock33::WRAP_33BIT;
+
+    fn ready_au(dts: i128) -> ReadyAu {
+        ReadyAu {
+            data: alloc::vec![0, 0, 1, 0],
+            dts,
+            pts: dts,
+            is_sync: true,
+            display: None,
+        }
+    }
+
+    /// A decode-time gap of 2^32 ticks or more (13.25 h at 90 kHz) does not
+    /// fit a sample duration: it is the field's largest value and reported, not
+    /// truncated into a short duration.
+    #[test]
+    fn a_decode_gap_past_32_bits_saturates_and_is_reported() {
+        let gap = 1i128 << 32;
+        let mut stream = Stream::new(Codec::Video, Body::VideoProbe(Vec::new()));
+        stream.video.ready.push_back(ready_au(0));
+        stream.video.ready.push_back(ready_au(gap + 3_600));
+        let mut held = HeldSamples::new();
+        stream.video.drain_samples(false, &mut held).expect("drain");
+        stream.report_saturated_durations();
+        let first = held.pop_front().expect("the first sample");
+        assert_eq!(
+            first.timing.and_then(|t| t.duration()),
+            Some(u32::MAX),
+            "saturated, not wrapped to {}",
+            (gap + 3_600) as u32
+        );
+        assert_eq!(stream.reports.len(), 1, "one report for the saturation");
+        assert_eq!(stream.reports[0].kind(), DamageKind::LimitReached);
+    }
 
     #[test]
     fn a_stamp_exactly_half_the_clock_ahead_resolves_forward() {

@@ -26,6 +26,7 @@
 
 use alloc::vec::Vec;
 use broadcast_core::len::need_out;
+use broadcast_core::reserved::ReservedOnes;
 
 use super::header::{self, CUEI, HEADER_LEN};
 use super::segmentation_enums::{DeviceRestrictions, SegmentationTypeId, SegmentationUpidType};
@@ -33,6 +34,13 @@ use crate::CANCEL_INDICATOR_MASK;
 use crate::error::{Error, Result};
 use crate::traits::SpliceDescriptorDef;
 use broadcast_core::{Parse, Serialize};
+
+/// Width in bits of the `reserved` run in a component's `pts_offset` byte.
+const COMPONENT_RESERVED_WIDTH: u32 = u8::BITS - 1;
+/// Width in bits of the `reserved` run after the compliance indicator.
+const EVENT_RESERVED_WIDTH: u32 = RESERVED_BITS_SET.count_ones();
+/// Width in bits of the `reserved` run after `delivery_not_restricted_flag`.
+const DELIVERY_RESERVED_WIDTH: u32 = DELIVERY_RESERVED_BITS.count_ones();
 
 /// Width in bits (and bytes) of the `format_identifier` field in MPU() (§10.3.3.3, Table 24).
 const MPU_FORMAT_IDENTIFIER_LEN: usize = 4; // 32 bits / 8
@@ -68,7 +76,6 @@ const NO_REGIONAL_BLACKOUT_SHIFT: u32 = 3;
 const ARCHIVE_ALLOWED_SHIFT: u32 = 2;
 const RESERVED_BITS_SET: u8 = 0x3F;
 const DELIVERY_RESERVED_BITS: u8 = 0x1F;
-const PTS_RESERVED_BITS: u8 = 0xFE;
 const COMPONENT_LEN: usize = 6;
 const COMPONENT_TAG_OFFSET: usize = 0;
 const COMPONENT_PTS_TOP_OFFSET: usize = 1;
@@ -161,6 +168,21 @@ pub struct SegmentationComponent {
     pub component_tag: u8,
     /// 33-bit `pts_offset` (90 kHz ticks).
     pub pts_offset: u64,
+    /// The 7 `reserved` bits before `pts_offset`, written back as parsed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub reserved: ReservedOnes<COMPONENT_RESERVED_WIDTH>,
+}
+
+impl SegmentationComponent {
+    /// A component entry with the spec's fill in its reserved bits.
+    #[must_use]
+    pub const fn new(component_tag: u8, pts_offset: u64) -> Self {
+        Self {
+            component_tag,
+            pts_offset,
+            reserved: ReservedOnes::FILL,
+        }
+    }
 }
 
 /// The optional `sub_segment_num` / `sub_segments_expected` appendix of a
@@ -195,6 +217,14 @@ pub struct SegmentationDescriptor<'a> {
     pub segmentation_event_cancel_indicator: bool,
     /// `segmentation_event_id_compliance_indicator`: `false` = compliant.
     pub segmentation_event_id_compliance_indicator: bool,
+    /// The 6 `reserved` bits after the compliance indicator, written back as
+    /// parsed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub reserved: ReservedOnes<EVENT_RESERVED_WIDTH>,
+    /// The 5 `reserved` bits that follow `delivery_not_restricted_flag` when
+    /// it is set (`delivery_restrictions` is `None`), written back as parsed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub delivery_reserved: ReservedOnes<DELIVERY_RESERVED_WIDTH>,
     /// `program_segmentation_flag`: `true` = Program mode (supported);
     /// `false` = Component mode (deprecated).
     pub program_segmentation_flag: bool,
@@ -241,6 +271,8 @@ impl Default for SegmentationDescriptor<'_> {
             segmentation_event_id: 0,
             segmentation_event_cancel_indicator: false,
             segmentation_event_id_compliance_indicator: true,
+            reserved: ReservedOnes::FILL,
+            delivery_reserved: ReservedOnes::FILL,
             program_segmentation_flag: true,
             delivery_restrictions: None,
             components: Vec::new(),
@@ -289,9 +321,11 @@ impl<'a> Parse<'a> for SegmentationDescriptor<'a> {
             segmentation_event_id,
             segmentation_event_cancel_indicator: cancel,
             segmentation_event_id_compliance_indicator: compliance,
+            reserved: ReservedOnes::from_bits(u64::from(b & RESERVED_BITS_SET)),
             ..Self::default()
         };
         if cancel {
+            out.trailing = &body[EVENT_ID_AND_FLAGS_LEN..];
             return Ok(out);
         }
 
@@ -308,7 +342,10 @@ impl<'a> Parse<'a> for SegmentationDescriptor<'a> {
         out.program_segmentation_flag = flags & PROGRAM_SEGMENTATION_MASK != 0;
         let duration_flag = flags & DURATION_FLAG_MASK != 0;
         let delivery_not_restricted = flags & DELIVERY_NOT_RESTRICTED_MASK != 0;
-        if !delivery_not_restricted {
+        if delivery_not_restricted {
+            out.delivery_reserved =
+                ReservedOnes::from_bits(u64::from(flags & DELIVERY_RESERVED_BITS));
+        } else {
             out.delivery_restrictions = Some(DeliveryRestrictions {
                 web_delivery_allowed: flags & WEB_DELIVERY_ALLOWED_MASK != 0,
                 no_regional_blackout: flags & NO_REGIONAL_BLACKOUT_MASK != 0,
@@ -355,6 +392,9 @@ impl<'a> Parse<'a> for SegmentationDescriptor<'a> {
                 out.components.push(SegmentationComponent {
                     component_tag,
                     pts_offset,
+                    reserved: ReservedOnes::from_bits(u64::from(
+                        body[pos + COMPONENT_PTS_TOP_OFFSET] >> 1,
+                    )),
                 });
                 pos += COMPONENT_LEN;
             }
@@ -445,7 +485,7 @@ impl<'a> Parse<'a> for SegmentationDescriptor<'a> {
 impl<'a> SegmentationDescriptor<'a> {
     fn body_len(&self) -> usize {
         if self.segmentation_event_cancel_indicator {
-            return EVENT_ID_AND_FLAGS_LEN; // event_id (4) + cancel byte (1)
+            return EVENT_ID_AND_FLAGS_LEN + self.trailing.len(); // event_id (4) + cancel byte (1) + kept bytes
         }
         let mut len = SEGMENTATION_HEADER_LEN; // event_id (4) + cancel byte (1) + flags byte (1)
         if !self.program_segmentation_flag {
@@ -564,9 +604,10 @@ impl Serialize for SegmentationDescriptor<'_> {
             << CANCEL_INDICATOR_SHIFT)
             | (u8::from(self.segmentation_event_id_compliance_indicator)
                 << COMPLIANCE_INDICATOR_SHIFT)
-            | RESERVED_BITS_SET;
+            | self.reserved.get() as u8;
         pos += EVENT_ID_AND_FLAGS_LEN;
         if self.segmentation_event_cancel_indicator {
+            buf[pos..pos + self.trailing.len()].copy_from_slice(self.trailing);
             return Ok(need);
         }
 
@@ -584,7 +625,7 @@ impl Serialize for SegmentationDescriptor<'_> {
             }
             None => {
                 // delivery_not_restricted_flag = 1, 5 reserved bits = 1.
-                flags |= DELIVERY_NOT_RESTRICTED_MASK | DELIVERY_RESERVED_BITS;
+                flags |= DELIVERY_NOT_RESTRICTED_MASK | self.delivery_reserved.get() as u8;
             }
         }
         buf[pos] = flags;
@@ -609,8 +650,8 @@ impl Serialize for SegmentationDescriptor<'_> {
                 }
                 let o = c.pts_offset;
                 // 7 reserved bits = 1, then top pts_offset bit.
-                buf[pos + COMPONENT_PTS_TOP_OFFSET] =
-                    PTS_RESERVED_BITS | ((o >> PTS_OFFSET_TOP_SHIFT) as u8 & PTS_OFFSET_TOP_MASK);
+                buf[pos + COMPONENT_PTS_TOP_OFFSET] = ((c.reserved.get() as u8) << 1)
+                    | ((o >> PTS_OFFSET_TOP_SHIFT) as u8 & PTS_OFFSET_TOP_MASK);
                 buf[pos + COMPONENT_PTS_HIGH_OFFSET] = (o >> PTS_OFFSET_HIGH_SHIFT) as u8;
                 buf[pos + COMPONENT_PTS_MID_OFFSET] = (o >> PTS_OFFSET_MID_SHIFT) as u8;
                 buf[pos + COMPONENT_PTS_LOW_OFFSET] = (o >> PTS_OFFSET_LOW_SHIFT) as u8;
@@ -677,6 +718,7 @@ impl<'a> crate::traits::sealed::Sealed for SegmentationDescriptor<'a> {}
 
 impl<'a> SpliceDescriptorDef<'a> for SegmentationDescriptor<'a> {
     const TAG: u8 = TAG;
+    const IDENTIFIER: u32 = CUEI;
     const NAME: &'static str = "SEGMENTATION";
 }
 
@@ -863,10 +905,7 @@ mod tests {
         let d = SegmentationDescriptor {
             segmentation_event_id: 1,
             program_segmentation_flag: false,
-            components: vec![SegmentationComponent {
-                component_tag: 1,
-                pts_offset: 1u64 << 33,
-            }],
+            components: vec![SegmentationComponent::new(1, 1u64 << 33)],
             segmentation_type_id: SegmentationTypeId::ProgramStart,
             segment_num: 1,
             segments_expected: 1,
@@ -915,14 +954,8 @@ mod tests {
             segmentation_event_id: 9,
             program_segmentation_flag: false,
             components: vec![
-                SegmentationComponent {
-                    component_tag: 1,
-                    pts_offset: 0x1_0000,
-                },
-                SegmentationComponent {
-                    component_tag: 2,
-                    pts_offset: 0,
-                },
+                SegmentationComponent::new(1, 0x1_0000),
+                SegmentationComponent::new(2, 0),
             ],
             segmentation_upid_type: SegmentationUpidType::NotUsed,
             segmentation_type_id: SegmentationTypeId::BreakStart,
@@ -1062,5 +1095,52 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    /// R12-10: reserved bits written as zero survive a round trip, in the
+    /// flags byte, the delivery byte and each component.
+    #[test]
+    fn zero_reserved_bits_round_trip() {
+        let d = SegmentationDescriptor::default();
+        let mut bytes = d.try_to_bytes().unwrap();
+        bytes[HEADER_LEN + SEGMENTATION_EVENT_ID_LEN] &= !RESERVED_BITS_SET;
+        bytes[HEADER_LEN + FLAGS_OFFSET] &= !DELIVERY_RESERVED_BITS;
+        let parsed = SegmentationDescriptor::parse(&bytes).unwrap();
+        assert_eq!(parsed.reserved.get(), 0);
+        assert_eq!(parsed.delivery_reserved.get(), 0);
+        assert_eq!(parsed.try_to_bytes().unwrap(), bytes);
+
+        let component_mode = SegmentationDescriptor {
+            program_segmentation_flag: false,
+            components: vec![SegmentationComponent::new(7, 1)],
+            ..SegmentationDescriptor::default()
+        };
+        let mut bytes = component_mode.try_to_bytes().unwrap();
+        let top = HEADER_LEN + SEGMENTATION_HEADER_LEN + 1 + COMPONENT_PTS_TOP_OFFSET;
+        bytes[top] &= PTS_OFFSET_TOP_MASK;
+        let parsed = SegmentationDescriptor::parse(&bytes).unwrap();
+        assert_eq!(parsed.components[0].reserved.get(), 0);
+        assert_eq!(parsed.try_to_bytes().unwrap(), bytes);
+    }
+
+    /// R12-11: a cancelled descriptor that keeps its full body parses, and
+    /// the body is written back.
+    #[test]
+    fn cancel_with_a_longer_descriptor_length_round_trips() {
+        let cancelled = SegmentationDescriptor {
+            segmentation_event_cancel_indicator: true,
+            ..SegmentationDescriptor::default()
+        };
+        let mut bytes = cancelled.try_to_bytes().unwrap();
+        bytes[1] += 3;
+        bytes.extend_from_slice(&[0x01, 0x02, 0x03]);
+        let parsed = SegmentationDescriptor::parse(&bytes).unwrap();
+        assert_eq!(parsed.trailing, [0x01, 0x02, 0x03]);
+        assert_eq!(parsed.try_to_bytes().unwrap(), bytes);
+        assert!(parse_loop_ok(&bytes));
+    }
+
+    fn parse_loop_ok(bytes: &[u8]) -> bool {
+        crate::descriptors::parse_loop(bytes).all(|d| d.is_ok())
     }
 }

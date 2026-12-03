@@ -273,6 +273,10 @@ pub struct ProgressivePixelBlock<'a> {
     /// Compressed data (zlib/DEFLATE) — opaque.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub compressed_data: &'a [u8],
+    /// Bytes `segment_length` counts after `compressed_data`, kept so the
+    /// segment serializes back at its own length.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub trailing: &'a [u8],
 }
 
 /// Object data payload variants.
@@ -290,6 +294,10 @@ pub enum ObjectDataPayload<'a> {
     Characters {
         /// Character codes (16-bit each).
         character_codes: alloc::vec::Vec<u16>,
+        /// Bytes `segment_length` counts after the character codes, kept so
+        /// the segment serializes back at its own length.
+        #[cfg_attr(feature = "serde", serde(skip))]
+        trailing: &'a [u8],
     },
     /// Progressive pixel block (zlib-compressed).
     #[cfg_attr(feature = "serde", serde(borrow))]
@@ -318,6 +326,9 @@ pub struct ObjectDataSegment<'a> {
     pub object_coding_method: ObjectCodingMethod,
     /// Non-modifying colour flag.
     pub non_modifying_colour_flag: bool,
+    /// The reserved bit after `non_modifying_colour_flag` (bit `[0]` of the
+    /// flags byte), written back as received.
+    pub reserved: u8,
     /// The payload data.
     #[cfg_attr(feature = "serde", serde(borrow))]
     pub payload: ObjectDataPayload<'a>,
@@ -852,8 +863,6 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
         let non_modifying_colour_flag =
             (body[OBJECT_FLAGS_OFFSET] & NON_MODIFYING_COLOUR_FLAG_MASK) != 0;
         let reserved = body[OBJECT_FLAGS_OFFSET] & OBJECT_RFU_MASK;
-        // reserved bit tolerated per §7.2.0.2 forward compatibility
-        let _ = reserved;
 
         let object_coding_method = match coding_method_bits {
             0x00 => ObjectCodingMethod::Pixels,
@@ -931,6 +940,7 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
                 }
                 ObjectDataPayload::Characters {
                     character_codes: codes,
+                    trailing: &payload_data[codes_len..],
                 }
             }
             0x02 => {
@@ -955,6 +965,7 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
                     bitmap_height,
                     compressed_data: &payload_data
                         [PROGRESSIVE_HEADER_LEN..PROGRESSIVE_HEADER_LEN + compressed_len],
+                    trailing: &payload_data[PROGRESSIVE_HEADER_LEN + compressed_len..],
                 })
             }
             _ => ObjectDataPayload::Reserved {
@@ -969,6 +980,7 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
             object_version_number,
             object_coding_method,
             non_modifying_colour_flag,
+            reserved,
             payload,
         })
     }
@@ -990,10 +1002,15 @@ impl Serialize for ObjectDataSegment<'_> {
                     INTERLACE_LEN_LEN + top_len + bottom_len + ip.stuffing.len()
                 }
                 ObjectDataPayload::Characters {
-                    character_codes, ..
-                } => CHARACTER_CODE_COUNT_LEN + character_codes.len() * CHARACTER_CODE_LEN,
+                    character_codes,
+                    trailing,
+                } => {
+                    CHARACTER_CODE_COUNT_LEN
+                        + character_codes.len() * CHARACTER_CODE_LEN
+                        + trailing.len()
+                }
                 ObjectDataPayload::ProgressivePixels(pp) => {
-                    PROGRESSIVE_HEADER_LEN + pp.compressed_data.len()
+                    PROGRESSIVE_HEADER_LEN + pp.compressed_data.len() + pp.trailing.len()
                 }
                 ObjectDataPayload::Reserved { data, .. } => data.len(),
             };
@@ -1023,7 +1040,8 @@ impl Serialize for ObjectDataSegment<'_> {
                 CODING_METHOD_MASK,
                 "object_coding_method",
             )? << CODING_METHOD_SHIFT)
-            | (u8::from(self.non_modifying_colour_flag) << NON_MODIFYING_COLOUR_FLAG_SHIFT);
+            | (u8::from(self.non_modifying_colour_flag) << NON_MODIFYING_COLOUR_FLAG_SHIFT)
+            | broadcast_core::len::fit_mask(self.reserved, OBJECT_RFU_MASK, "reserved")?;
 
         let mut off = HEADER_LEN + FIXED_LEN;
         match &self.payload {
@@ -1053,13 +1071,18 @@ impl Serialize for ObjectDataSegment<'_> {
                 buf[off..off + ip.stuffing.len()].copy_from_slice(ip.stuffing);
                 off += ip.stuffing.len();
             }
-            ObjectDataPayload::Characters { character_codes } => {
+            ObjectDataPayload::Characters {
+                character_codes,
+                trailing,
+            } => {
                 buf[off] = broadcast_core::len::fit_u8(character_codes.len(), "number_of_codes")?;
                 off += CHARACTER_CODE_COUNT_LEN;
                 for code in character_codes {
                     buf[off..off + CHARACTER_CODE_LEN].copy_from_slice(&code.to_be_bytes());
                     off += CHARACTER_CODE_LEN;
                 }
+                buf[off..off + trailing.len()].copy_from_slice(trailing);
+                off += trailing.len();
             }
             ObjectDataPayload::ProgressivePixels(pp) => {
                 buf[off + BITMAP_WIDTH_OFFSET..off + BITMAP_HEIGHT_OFFSET]
@@ -1075,6 +1098,8 @@ impl Serialize for ObjectDataSegment<'_> {
                 off += PROGRESSIVE_HEADER_LEN;
                 buf[off..off + pp.compressed_data.len()].copy_from_slice(pp.compressed_data);
                 off += pp.compressed_data.len();
+                buf[off..off + pp.trailing.len()].copy_from_slice(pp.trailing);
+                off += pp.trailing.len();
             }
             ObjectDataPayload::Reserved { data, .. } => {
                 buf[off..off + data.len()].copy_from_slice(data);
@@ -1327,7 +1352,9 @@ mod tests {
         let seg = ObjectDataSegment::parse(&bytes).unwrap();
         assert_eq!(seg.object_coding_method, ObjectCodingMethod::Characters);
         match &seg.payload {
-            ObjectDataPayload::Characters { character_codes } => {
+            ObjectDataPayload::Characters {
+                character_codes, ..
+            } => {
                 assert_eq!(character_codes.len(), 2);
                 assert_eq!(character_codes[0], 0x0041);
                 assert_eq!(character_codes[1], 0x0042);
@@ -1342,7 +1369,10 @@ mod tests {
         // code must grow the on-wire count byte, and the result must
         // re-parse to the same, now-3-code, list.
         let mut seg2 = seg.clone();
-        if let ObjectDataPayload::Characters { character_codes } = &mut seg2.payload {
+        if let ObjectDataPayload::Characters {
+            character_codes, ..
+        } = &mut seg2.payload
+        {
             character_codes.push(0x0043);
         }
         let out2 = seg2.try_to_bytes().unwrap();
@@ -1354,7 +1384,9 @@ mod tests {
         );
         let reparse = ObjectDataSegment::parse(&out2).unwrap();
         match &reparse.payload {
-            ObjectDataPayload::Characters { character_codes } => {
+            ObjectDataPayload::Characters {
+                character_codes, ..
+            } => {
                 assert_eq!(character_codes.as_slice(), &[0x0041, 0x0042, 0x0043]);
             }
             _ => panic!("expected Characters"),
@@ -1410,13 +1442,44 @@ mod tests {
             object_version_number: 0,
             object_coding_method: ObjectCodingMethod::ProgressivePixels,
             non_modifying_colour_flag: false,
+            reserved: 0,
             payload: ObjectDataPayload::ProgressivePixels(ProgressivePixelBlock {
                 bitmap_width: 1,
                 bitmap_height: 1,
                 compressed_data: &big,
+                trailing: &[],
             }),
         };
         let mut buf = alloc::vec![0u8; 65_600];
         assert_eq!(seg.serialize_into(&mut buf), Err(Error::SegmentTooLarge));
+    }
+
+    /// R12-10: the reserved bit of the flags byte is written back as read.
+    #[test]
+    fn reserved_flag_bit_round_trips() {
+        let bytes = [
+            0x0F, 0x13, 0x00, 0x01, 0x00, 0x08, 0x00, 0x0A, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+        let seg = ObjectDataSegment::parse(&bytes).unwrap();
+        assert_eq!(seg.reserved, 1);
+        assert_eq!(seg.try_to_bytes().unwrap(), bytes);
+    }
+
+    /// R12-12: bytes the segment length counts after the character codes or
+    /// the compressed data are kept, so `segment_length` survives a round trip.
+    #[test]
+    fn bytes_after_the_payload_round_trip() {
+        let characters = [
+            0x0F, 0x13, 0x00, 0x01, 0x00, 0x08, 0x00, 0x0A, 0x04, 0x01, 0x00, 0x41, 0xEE, 0xEE,
+        ];
+        let seg = ObjectDataSegment::parse(&characters).unwrap();
+        assert_eq!(seg.try_to_bytes().unwrap(), characters);
+
+        let progressive = [
+            0x0F, 0x13, 0x00, 0x01, 0x00, 0x0D, 0x00, 0x0A, 0x08, 0x00, 0x01, 0x00, 0x01, 0x00,
+            0x02, 0xAB, 0xCD, 0xEE, 0xEE,
+        ];
+        let seg = ObjectDataSegment::parse(&progressive).unwrap();
+        assert_eq!(seg.try_to_bytes().unwrap(), progressive);
     }
 }

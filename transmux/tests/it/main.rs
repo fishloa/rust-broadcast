@@ -335,6 +335,7 @@ mod ts_mux_psi_repeat;
 #[path = "support/ts_mux_stage.rs"]
 mod ts_mux_stage;
 mod ts_mux_streaming;
+mod ts_mux_track_changes;
 #[path = "support/ts_psi.rs"]
 mod ts_psi;
 mod ts_sync_loss_degraded;

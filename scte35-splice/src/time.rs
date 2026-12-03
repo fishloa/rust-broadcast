@@ -9,7 +9,13 @@
 use crate::error::{Error, Result};
 use broadcast_common::clock33::Clock33;
 use broadcast_core::len::{need_in, need_out};
+use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
+
+/// Width in bits of the `reserved` run in `splice_time()` without a `pts_time`.
+const NO_TIME_RESERVED_WIDTH: u32 = NO_TIME_RESERVED_MASK.count_ones();
+/// Width in bits of the `reserved` run in `break_duration()`.
+const BREAK_RESERVED_WIDTH: u32 = PTS_RESERVED_MASK.count_ones();
 
 /// One second of the program clock in 90 kHz ticks.
 pub const TICKS_PER_SECOND: u64 = broadcast_common::clock33::PTS_HZ;
@@ -28,10 +34,14 @@ pub const DURATION_40_MAX: u64 = (1 << 40) - 1;
 /// Nanoseconds per second.
 const NANOS_PER_SECOND: u128 = broadcast_core::units::NANOS_PER_SEC as u128;
 const PTS_FLAG_MASK: u8 = 0x80;
-/// The 6 reserved bits set to 1 after the pts_time flag.
-const PTS_RESERVED_BITS: u8 = 0x7E;
-/// The 7 reserved bits set to 1 when no pts_time follows.
-const NO_TIME_RESERVED_BITS: u8 = 0x7F;
+/// Mask of the 6 reserved bits after the pts_time flag, before the top pts bit.
+const PTS_RESERVED_MASK: u8 = 0x7E;
+/// Shift of those 6 bits above the top pts bit.
+const PTS_RESERVED_SHIFT: u32 = 1;
+/// Those 6 bits all set, right-aligned: the value the specification fills them with.
+const PTS_RESERVED_FILL: u64 = (PTS_RESERVED_MASK >> PTS_RESERVED_SHIFT) as u64;
+/// Mask of the 7 reserved bits when no pts_time follows.
+const NO_TIME_RESERVED_MASK: u8 = 0x7F;
 const PTS_TOP_MASK: u8 = 0x01;
 const PTS_TOP_SHIFT: u32 = 32;
 const PTS_HIGH_SHIFT: u32 = 24;
@@ -90,6 +100,11 @@ pub struct SpliceTime {
     /// 33-bit `pts_time` in 90 kHz ticks, or `None` when
     /// `time_specified_flag == 0`.
     pub pts_time: Option<Clock33>,
+    /// The `reserved` bits of the first byte, written back as parsed: 6 bits
+    /// (above the top `pts_time` bit) when `pts_time` is present, 7 when it
+    /// is not, so a value past 6 bits does not serialize with a `pts_time`.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub reserved: ReservedOnes<NO_TIME_RESERVED_WIDTH>,
 }
 
 impl SpliceTime {
@@ -108,6 +123,7 @@ impl SpliceTime {
     pub const fn at(pts_time: Clock33) -> Self {
         Self {
             pts_time: Some(pts_time),
+            reserved: ReservedOnes::from_bits(PTS_RESERVED_FILL),
         }
     }
 
@@ -115,7 +131,10 @@ impl SpliceTime {
     /// nearest opportunity.
     #[must_use]
     pub const fn immediate() -> Self {
-        Self { pts_time: None }
+        Self {
+            pts_time: None,
+            reserved: ReservedOnes::FILL,
+        }
     }
 }
 
@@ -137,9 +156,17 @@ impl<'a> Parse<'a> for SpliceTime {
             })?;
             Ok(Self {
                 pts_time: Some(pts_time),
+                reserved: ReservedOnes::from_bits(u64::from(
+                    (bytes[PTS_TOP_OFFSET] & PTS_RESERVED_MASK) >> PTS_RESERVED_SHIFT,
+                )),
             })
         } else {
-            Ok(Self { pts_time: None })
+            Ok(Self {
+                pts_time: None,
+                reserved: ReservedOnes::from_bits(u64::from(
+                    bytes[PTS_TOP_OFFSET] & NO_TIME_RESERVED_MASK,
+                )),
+            })
         }
     }
 }
@@ -159,9 +186,13 @@ impl Serialize for SpliceTime {
         match self.pts_time {
             Some(clock) => {
                 let pts = clock.ticks();
-                // time_specified_flag=1, 6 reserved bits = 1, top pts bit.
+                let reserved = broadcast_core::len::fit_mask(
+                    self.reserved.get() as u8,
+                    PTS_RESERVED_MASK >> PTS_RESERVED_SHIFT,
+                    "splice_time.reserved",
+                )?;
                 buf[PTS_TOP_OFFSET] = PTS_FLAG_MASK
-                    | PTS_RESERVED_BITS
+                    | (reserved << PTS_RESERVED_SHIFT)
                     | ((pts >> PTS_TOP_SHIFT) as u8 & PTS_TOP_MASK);
                 buf[PTS_HIGH_OFFSET] = (pts >> PTS_HIGH_SHIFT) as u8;
                 buf[PTS_MID_OFFSET] = (pts >> PTS_MID_SHIFT) as u8;
@@ -169,8 +200,7 @@ impl Serialize for SpliceTime {
                 buf[PTS_BOTTOM_OFFSET] = pts as u8;
             }
             None => {
-                // time_specified_flag=0, 7 reserved bits = 1.
-                buf[PTS_TOP_OFFSET] = NO_TIME_RESERVED_BITS;
+                buf[PTS_TOP_OFFSET] = self.reserved.get() as u8;
             }
         }
         Ok(need)
@@ -186,9 +216,22 @@ pub struct BreakDuration {
     pub auto_return: bool,
     /// 33-bit elapsed time of the break in 90 kHz ticks.
     pub duration: u64,
+    /// The 6 `reserved` bits after `auto_return`, written back as parsed.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub reserved: ReservedOnes<BREAK_RESERVED_WIDTH>,
 }
 
 impl BreakDuration {
+    /// A `break_duration()` with the spec's fill in its reserved bits.
+    #[must_use]
+    pub const fn new(auto_return: bool, duration: u64) -> Self {
+        Self {
+            auto_return,
+            duration,
+            reserved: ReservedOnes::FILL,
+        }
+    }
+
     /// Fixed wire length: 1 byte (auto_return + 6 reserved + top duration bit)
     /// plus 4 bytes for the remaining 32 duration bits.
     pub const LEN: usize = 5;
@@ -207,6 +250,9 @@ impl<'a> Parse<'a> for BreakDuration {
         Ok(Self {
             auto_return,
             duration,
+            reserved: ReservedOnes::from_bits(u64::from(
+                (bytes[PTS_TOP_OFFSET] & PTS_RESERVED_MASK) >> PTS_RESERVED_SHIFT,
+            )),
         })
     }
 }
@@ -231,7 +277,7 @@ impl Serialize for BreakDuration {
         let d = self.duration;
         // auto_return, 6 reserved bits = 1, top duration bit.
         buf[PTS_TOP_OFFSET] = (u8::from(self.auto_return) << AUTO_RETURN_SHIFT)
-            | PTS_RESERVED_BITS
+            | ((self.reserved.get() as u8) << PTS_RESERVED_SHIFT)
             | ((d >> PTS_TOP_SHIFT) as u8 & PTS_TOP_MASK);
         buf[PTS_HIGH_OFFSET] = (d >> PTS_HIGH_SHIFT) as u8;
         buf[PTS_MID_OFFSET] = (d >> PTS_MID_SHIFT) as u8;
@@ -335,10 +381,7 @@ mod tests {
 
     #[test]
     fn break_duration_over_33_bits_is_rejected_not_masked() {
-        let bd = BreakDuration {
-            auto_return: false,
-            duration: 1u64 << 33,
-        };
+        let bd = BreakDuration::new(false, 1u64 << 33);
         assert_eq!(
             bd.try_to_bytes().err(),
             Some(crate::error::Error::FieldOverflow(
@@ -353,13 +396,29 @@ mod tests {
 
     #[test]
     fn break_duration_round_trip() {
-        let bd = BreakDuration {
-            auto_return: true,
-            duration: PTS_MAX,
-        };
+        let bd = BreakDuration::new(true, PTS_MAX);
         let bytes = bd.try_to_bytes().unwrap();
         let back = BreakDuration::parse(&bytes).unwrap();
         assert_eq!(bd, back);
         assert_eq!(back.try_to_bytes().unwrap(), bytes);
+    }
+
+    /// R12-10: an encoder that writes the reserved bits as zero is written
+    /// back unchanged.
+    #[test]
+    fn zero_reserved_bits_round_trip() {
+        let time = [0x80, 0x00, 0x01, 0x5F, 0x90];
+        let parsed = SpliceTime::parse(&time).unwrap();
+        assert_eq!(parsed.reserved.get(), 0);
+        assert_eq!(parsed.try_to_bytes().unwrap(), time);
+
+        let no_time = [0x00];
+        let parsed = SpliceTime::parse(&no_time).unwrap();
+        assert_eq!(parsed.try_to_bytes().unwrap(), no_time);
+
+        let duration = [0x80, 0x00, 0x01, 0x5F, 0x90];
+        let parsed = BreakDuration::parse(&duration).unwrap();
+        assert_eq!(parsed.reserved.get(), 0);
+        assert_eq!(parsed.try_to_bytes().unwrap(), duration);
     }
 }

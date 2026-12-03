@@ -62,6 +62,7 @@ fn audio_descriptor_component_field_widths() {
     let desc = |c| AudioDescriptor {
         identifier: 0x4355_4549,
         components: vec![c],
+        ..AudioDescriptor::default()
     };
     // bit_stream_mode is 3 bits, num_channels 4 bits.
     let ok = desc(component(7, 15));

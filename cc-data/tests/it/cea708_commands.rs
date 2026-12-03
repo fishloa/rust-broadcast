@@ -690,15 +690,19 @@ fn packet_data_size_is_honoured() {
 #[test]
 fn extended_service_block_header_decodes_the_service_number() {
     let mut dec = Cea708Decoder::new();
-    // Define window 0 on service 3 via the ordinary service-block header.
     dec.push_packet(&ccp(3, &base_window()));
-    // Service escape header (svc field 7, size 1), 2nd byte service 3, block 'Z'.
-    let block = [(7 << 5) | 1, 3, b'Z'];
+    let extended_service = 9;
+    let block = [(7 << 5) | 1, extended_service, b'Z'];
     let size_code = (block.len().div_ceil(2) + 1) as u8 & 0x3F;
     let mut packet = vec![0x40 | size_code];
     packet.extend_from_slice(&block);
     dec.push_packet(&packet);
-    assert_eq!(text(&dec, 3, 0), "Z");
+    assert_eq!(dec.services_seen(), [3, extended_service]);
+    assert_eq!(
+        text(&dec, 3, 0),
+        "",
+        "an extended header's service is not service 3"
+    );
 }
 
 #[test]
