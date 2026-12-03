@@ -380,6 +380,8 @@ pub(crate) fn no_sync_sample_error() -> Error {
 
 /// Per-track accumulation state for the segment currently being built.
 struct TrackState {
+    /// A sample has been pushed: the decode clock is running.
+    started: bool,
     spec: TrackSpec,
     /// Samples buffered for the current (not-yet-cut) segment, in decode order.
     pending: PendingBuf,
@@ -529,6 +531,7 @@ impl Segmenter {
             .into_iter()
             .map(|spec| TrackState {
                 spec,
+                started: false,
                 pending: PendingBuf::new(),
                 base_decode: 0,
                 flush_clock: MediaClock::new(),
@@ -552,17 +555,21 @@ impl Segmenter {
     /// Start `track_id`'s first `tfdt` (`baseMediaDecodeTime`, ISO/IEC
     /// 14496-12:2026 §8.8.12) at `base` media-timescale ticks instead of 0, so
     /// a track that starts later than the others keeps that offset (issue
-    /// #1021). Only meaningful before the first cut.
+    /// #1021). Set it once per track, before the track's first sample.
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] when `track_id` is not one of the segmenter's
-    /// tracks.
+    /// [`Error::UnannouncedTrack`] when `track_id` is not one of the
+    /// segmenter's tracks; [`Error::TrackAlreadyStarted`] once the track has
+    /// taken a sample.
     pub fn set_start_decode_time(&mut self, track_id: TrackId, base: u64) -> Result<()> {
         let t = self
             .tracks
             .iter_mut()
             .find(|t| t.spec.track_id == track_id)
             .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        if t.started {
+            return Err(Error::TrackAlreadyStarted { track: track_id });
+        }
         t.base_decode = base;
         Ok(())
     }
@@ -600,6 +607,7 @@ impl Segmenter {
             .iter()
             .position(|t| t.spec.track_id == track)
             .ok_or(Error::UnannouncedTrack { track })?;
+        self.tracks[idx].started = true;
 
         // Cut before buffering when the anchor hits a keyframe past the target.
         let cut_now = idx == self.anchor

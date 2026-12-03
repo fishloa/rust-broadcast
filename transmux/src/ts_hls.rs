@@ -236,6 +236,8 @@ struct DeferredCut {
 const CATCH_UP_MAX_SECS: u64 = 1;
 
 struct StreamTrackState {
+    /// A sample has been pushed: the decode clock is running.
+    started: bool,
     spec: TrackSpec,
     /// Samples buffered so far that have not yet been flushed into a
     /// segment, in decode order.
@@ -434,30 +436,32 @@ fn audio_discontinuity_trigger(old: &CodecConfig, new: &CodecConfig) -> bool {
 impl StreamingTsHlsSegmenter {
     /// Start `track_id`'s decode clock at `base` media-timescale ticks instead
     /// of zero, so a track that starts later than the others keeps that offset
-    /// on the one timeline every track of a programme shares. Call before that
-    /// track's first sample; a no-op once the track holds samples.
+    /// on the one timeline every track of a programme shares. Set it once per
+    /// track, before that track's first sample.
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] when `track_id` is not one of the segmenter's
-    /// tracks.
+    /// [`Error::UnannouncedTrack`] when `track_id` is not one of the
+    /// segmenter's tracks; [`Error::TrackAlreadyStarted`] once the track has
+    /// taken a sample.
     pub fn set_start_decode_time(&mut self, track_id: TrackId, base: u64) -> Result<()> {
         let track = self
             .tracks
             .iter_mut()
             .find(|t| t.spec.track_id == track_id)
             .ok_or(Error::UnannouncedTrack { track: track_id })?;
-        if track.pending.is_empty() {
-            track.base_decode = base;
+        if track.started {
+            return Err(Error::TrackAlreadyStarted { track: track_id });
         }
+        track.base_decode = base;
         Ok(())
     }
 
     /// Start every track's decode clock at `start` instead of zero, so a run
     /// that continues an earlier one (a source reconnect) carries on from
     /// where it ended. Call before the first sample; a no-op
-    /// once any track holds samples.
+    /// once any track has taken one.
     pub fn set_start_time(&mut self, start: Duration) {
-        if self.tracks.iter().any(|t| !t.pending.is_empty()) {
+        if self.tracks.iter().any(|t| t.started) {
             return;
         }
         for t in &mut self.tracks {
@@ -515,6 +519,7 @@ impl StreamingTsHlsSegmenter {
         let tracks = tracks
             .into_iter()
             .map(|spec| StreamTrackState {
+                started: false,
                 spec,
                 pending: PendingBuf::new(),
                 base_decode: 0,
@@ -693,6 +698,7 @@ impl StreamingTsHlsSegmenter {
             .iter()
             .position(|t| t.spec.track_id == track_id)
             .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        self.tracks[idx].started = true;
 
         if self.awaiting_idr {
             if idx != self.anchor {
@@ -913,6 +919,7 @@ impl StreamingTsHlsSegmenter {
 
         let new_index = self.tracks.len();
         self.tracks.push(StreamTrackState {
+            started: false,
             spec,
             pending: PendingBuf::new(),
             base_decode: 0,

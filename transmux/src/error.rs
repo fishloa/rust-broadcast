@@ -152,6 +152,15 @@ pub enum Error {
         track: TrackId,
     },
 
+    /// `set_start_decode_time` was called for a track that has already taken
+    /// samples: its decode clock is running and cannot be rewound.
+    #[error("track {track} has already started; its start decode time can no longer be set")]
+    #[non_exhaustive]
+    TrackAlreadyStarted {
+        /// The track that has started.
+        track: TrackId,
+    },
+
     /// A [`MuxChain`](crate::mux_stage::MuxChain) held more sample bytes than
     /// its caller's cap while it waited for a transform to settle the track
     /// set. Raise the cap with

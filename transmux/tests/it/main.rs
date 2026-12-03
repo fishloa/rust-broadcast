@@ -271,6 +271,7 @@ mod sps_profile_matrix;
 mod ssai_ad_stitch;
 #[cfg(all(feature = "flv", feature = "rtp", feature = "hls"))]
 mod stage;
+mod start_decode_time;
 mod streaming_chunk_invariance;
 mod streaming_demux;
 mod streaming_demux_tracks_resolved;
