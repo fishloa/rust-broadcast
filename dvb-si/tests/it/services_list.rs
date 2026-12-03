@@ -131,4 +131,38 @@ fn feed_section_builds_the_same_list_as_the_explicit_absorb_calls() {
     assert_eq!(list.sorted(), expected);
 }
 
-const TEST_MAX_PARTIAL_KEYS: usize = 256;
+const TEST_MAX_PARTIAL_KEYS: core::num::NonZeroUsize = core::num::NonZeroUsize::MIN.saturating_add(255);
+
+fn sdt_other_section(tsid: u16, onid: u16, service_id: u16) -> Vec<u8> {
+    let mut payload = onid.to_be_bytes().to_vec();
+    payload.push(0xFF);
+    payload.extend_from_slice(&service_id.to_be_bytes());
+    payload.extend_from_slice(&[0xFD, 0x80, 0x00]);
+    test_fixtures::psi::long_section(
+        TableId::ServiceDescriptionOther as u8,
+        tsid,
+        3,
+        0,
+        &payload,
+    )
+}
+
+/// R11-d (#4711): an SDT sub_table is told apart by `transport_stream_id`
+/// and `original_network_id` (EN 300 468 §5.2.3); two networks announcing one
+/// `transport_stream_id` at one version are two sub_tables.
+#[test]
+fn two_networks_sharing_a_transport_stream_id_keep_their_own_services() {
+    let mut collector = SectionSetCollector::new(TEST_MAX_PARTIAL_KEYS);
+    let registry = logical_channel_registry();
+    let mut list = ServiceList::new();
+    let sdt_pid = mpeg_ts::pid::well_known::SDT_BAT;
+    for (onid, service_id) in [(1u16, 0x0101u16), (2, 0x0202)] {
+        let section = sdt_other_section(1000, onid, service_id);
+        let absorbed = list.feed_section(&mut collector, &registry, sdt_pid, &section);
+        assert_eq!(absorbed, dvb_si::services::Absorbed::Sdt, "onid {onid}");
+    }
+    let rows = list.sorted();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].key.original_network_id, 1);
+    assert_eq!(rows[1].key.original_network_id, 2);
+}
