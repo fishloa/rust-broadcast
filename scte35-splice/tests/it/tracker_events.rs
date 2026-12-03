@@ -11,7 +11,9 @@ use scte35_splice::tracker::{NoCue, SpliceSanity, SpliceTracker, TrackerLimits};
 const MAX_OPEN_EVENTS: usize = 1024;
 
 fn new_tracker(max_open_events: usize) -> SpliceTracker {
-    SpliceTracker::new(TrackerLimits { max_open_events })
+    SpliceTracker::new(TrackerLimits {
+        max_open_events: core::num::NonZeroUsize::new(max_open_events).expect("non-zero"),
+    })
 }
 
 fn insert_section(event_id: u32, avail_num: u8) -> Vec<u8> {

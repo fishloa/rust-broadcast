@@ -135,6 +135,16 @@ pub enum Error {
         #[source]
         source: alloc::boxed::Box<Error>,
     },
+    /// A caller-supplied configuration value cannot work: refused when the
+    /// configuration is built or first used, never repaired.
+    #[error("invalid configuration {field}: {rule}")]
+    #[non_exhaustive]
+    InvalidConfig {
+        /// The offending field.
+        field: &'static str,
+        /// The rule it breaks.
+        rule: &'static str,
+    },
     /// The caller's [`broadcast_core::damage::DamagePolicy`] refused a
     /// damage report: the connection ends with the same report inside this
     /// error (`crate::io::SrtSocket::recv_event`).
@@ -161,6 +171,11 @@ pub enum Error {
 }
 
 impl Error {
+    /// Builds [`Self::InvalidConfig`].
+    #[must_use]
+    pub const fn invalid_config(field: &'static str, rule: &'static str) -> Self {
+        Self::InvalidConfig { field, rule }
+    }
     /// Builds [`Self::HandshakeTimedOut`].
     #[must_use]
     pub fn handshake_timed_out(stage: &'static str) -> Self {

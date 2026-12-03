@@ -317,6 +317,7 @@ pub fn ts_http_config() -> TsHttpConfig {
         },
         ReadAhead::Unlimited,
     )
+    .expect("the shipped TS-over-HTTP numbers pass TsHttpConfig::validate")
 }
 
 pub fn playout_config() -> PlayoutConfig {

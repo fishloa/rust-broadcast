@@ -114,7 +114,8 @@ impl RtmpSource {
         now_us: u64,
     ) -> Result<Self, Error> {
         let target = parse_target(url)?;
-        let policy = TsHttpPolicy::new(url.as_str(), cfg.clone(), Instant::from_micros(now_us));
+        let policy = TsHttpPolicy::new(url.as_str(), cfg.clone(), Instant::from_micros(now_us))
+            .map_err(|e| Error::InvalidConfig(crate::error::ConfigField::TsHttp(e)))?;
         let mut source = Self {
             target,
             policy,

@@ -133,15 +133,6 @@ impl ReconnectTimer {
         })
     }
 
-    /// A timer whose every attempt waits nothing, for a field a caller cannot
-    /// build fallibly: the TS-over-HTTP policy's; it never waits longer than
-    /// configured, and its source has no way to refuse one.
-    pub fn no_delay(healthy: Duration) -> Self {
-        Self {
-            state: ConnectionState::new(RetrySchedule::no_delay(0), healthy),
-        }
-    }
-
     /// A connection came up at `now`. The attempt counter is not reset here: it restarts only
     /// if this connection stays up for the healthy span and then ends.
     pub fn on_connected(&mut self, now: Instant) {

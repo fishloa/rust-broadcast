@@ -213,8 +213,20 @@ fn an_over_limit_playlist_is_terminal_and_requested_once() {
 }
 
 #[test]
-fn the_configured_cap_is_honoured_and_zero_means_one() {
-    for (configured, effective) in [(2usize, 2usize), (1, 1), (0, 1), (7, 7)] {
+fn the_configured_cap_is_honoured_and_zero_is_refused() {
+    let mut zero = hls_config();
+    zero.max_inflight_segments = 0;
+    assert!(matches!(
+        broadcast_client::Session::open(
+            url::Url::parse(VOD_PLAYLIST_URL).unwrap(),
+            zero,
+            broadcast_core::stage::Instant::from_micros(0)
+        ),
+        Err(broadcast_client::Error::InvalidConfig(
+            broadcast_client::error::ConfigField::MaxInflightSegments
+        ))
+    ));
+    for (configured, effective) in [(2usize, 2usize), (1, 1), (7, 7)] {
         let config = {
             let mut new_config = hls_config();
             new_config.max_inflight_segments = configured;

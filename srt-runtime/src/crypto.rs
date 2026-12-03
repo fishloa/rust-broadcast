@@ -33,14 +33,15 @@
 //! These are not algebraically the same construction, and the draft never
 //! reconciles them. No sample ciphertext exists anywhere in the draft to
 //! disambiguate by reproduction (`srt-crypto.md`, "No test vectors" note), so
-//! this module resolves it against the **reference implementation** instead:
-//! `libsrt` (`haivision/srt`) `haicrypt/hcrypt.h` `hcrypt_SetCtrIV` builds the
-//! counter as §6.1.2 describes — `{80 zero bits | 32-bit packet index | 16-bit
-//! block counter}` with `MSB(112, Salt)` XORed across the top 112 bits — and
-//! performs **no** `<< 2` shift. The §6.2.2/§6.3.2 `<< 2` is a draft-text
-//! artifact; implementing it literally yields a keystream no real SRT peer can
-//! decrypt. [`packet_counter`] therefore follows `hcrypt_SetCtrIV` (≡ the
-//! §6.1.2 layout), verified byte-for-byte against that macro in the tests.
+//! this module resolves it against a **real SRT peer** instead: the counter is
+//! built as §6.1.2 describes — `{80 zero bits | 32-bit packet index | 16-bit
+//! block counter}` with `MSB(112, Salt)` XORed across the top 112 bits — with
+//! **no** `<< 2` shift. The §6.2.2/§6.3.2 `<< 2` is a draft-text artifact;
+//! implementing it literally yields a keystream no real SRT peer can decrypt,
+//! which `tests/it/libsrt_crypto_interop.rs` shows by having a genuine
+//! `srt-live-transmit` decrypt this crate's payloads and this crate decrypt its
+//! own. [`packet_counter`] therefore follows the §6.1.2 layout, pinned
+//! byte-for-byte by a known-answer test.
 
 use aes::cipher::{KeyIvInit, StreamCipher};
 use aes::{Aes128, Aes192, Aes256};
@@ -312,28 +313,27 @@ pub fn unwrap_sek(
 
 /// Compute the 128-bit AES-CTR initial counter for one data packet.
 ///
-/// This follows the **reference SRT construction** (`libsrt` `haicrypt/hcrypt.h`,
-/// `hcrypt_SetCtrIV`), which is what real SRT peers use on the wire:
+/// This follows the §6.1.2 layout, which is what real SRT peers use on the wire
+/// (`private/specs-verified/rules/srt-crypto.md`):
 ///
 /// ```text
-/// memset(iv, 0, 16);              // all 16 bytes zeroed
-/// memcpy(&iv[10], &pki, 4);       // 32-bit packet index at bytes [10..14]
-/// iv[0..14] ^= salt[0..14];       // XOR MSB(112, Salt) across the top 14 bytes
-/// // iv[14..16] = per-packet AES-block counter, starts 0
-/// //
-/// //  byte:  0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15
+/// all 16 bytes zeroed
+/// 32-bit packet index at bytes [10..14]
+/// MSB(112, Salt) XORed across the top 14 bytes
+/// bytes [14..16] = per-packet AES-block counter, starts 0
+///
+///  byte:  0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15
 /// //        +-----------------------+-----------+-----+
 /// //        |          0s           |    pki    | ctr |
 /// //        +-----------------------+-----------+-----+
 /// ```
 ///
 /// **On the draft's `IV = (MSB(112, Salt) << 2) XOR PktSeqNo` (§6.2.2/§6.3.2):**
-/// the `<< 2` is a known artifact/typo of the draft text — the reference
-/// implementation does **no** left shift. Implementing the `<< 2` literally
-/// produces a keystream no real SRT peer can decrypt, so this function follows
-/// `hcrypt_SetCtrIV` (which is equivalent to §6.1.2's field layout: packet index
-/// in bits `[47:16]`, block counter in `[15:0]`). See the module doc's
-/// "conflicting IV formula" note.
+/// the `<< 2` is a draft-text artifact — a real SRT peer applies no left shift.
+/// Implementing the `<< 2` literally produces a keystream no real SRT peer can
+/// decrypt, so this function follows §6.1.2's field layout: packet index in bits
+/// `[47:16]`, block counter in `[15:0]`. See the module doc's "conflicting IV
+/// formula" note.
 ///
 /// The low 16 bits (`counter[14..16]`) are the per-packet AES-block counter,
 /// left at `0` here — a standard 128-bit big-endian CTR increments the whole
@@ -346,10 +346,10 @@ pub fn unwrap_sek(
 /// of it.
 pub fn packet_counter(salt: &[u8; SALT_LEN], pkt_seq_no: u32) -> [u8; AES_BLOCK_LEN] {
     let mut counter = [0u8; AES_BLOCK_LEN];
-    // 32-bit packet index at bytes [10..14] (hcrypt.h: `memcpy(&iv[10], pki, 4)`).
+    // 32-bit packet index at bytes [10..14].
     counter[10..14].copy_from_slice(&pkt_seq_no.to_be_bytes());
     // XOR MSB(112, Salt) — the top 14 bytes of the Salt — across bytes [0..14]
-    // (hcrypt.h: `hcrypt_XorStream(&iv[0], nonce, 112/8)`). No left shift.
+    // No left shift.
     for i in 0..IV_SALT_LEN {
         counter[i] ^= salt[i];
     }
@@ -475,9 +475,8 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // packet_counter known-answer, hand-derived from libsrt
-    // haicrypt/hcrypt.h `hcrypt_SetCtrIV`:
-    //   memset(iv,0,16); memcpy(&iv[10], pki, 4); iv[0..14] ^= salt[0..14];
+    // packet_counter known-answer, hand-derived from the §6.1.2 layout:
+    //   zero 16 bytes; packet index at [10..14]; iv[0..14] ^= salt[0..14];
     // For salt = 01 02 … 10 and pki = 0x11223344:
     //   [0..10]  = salt[0..10]                = 01 02 03 04 05 06 07 08 09 0A
     //   [10]     = salt[10]^0x11 = 0x0B^0x11  = 1A
@@ -489,7 +488,7 @@ mod tests {
     // and different [10..14] — this test BITES against that regression.
     // -----------------------------------------------------------------
     #[test]
-    fn packet_counter_matches_libsrt_hcrypt_setctriv() {
+    fn packet_counter_follows_the_section_6_1_2_layout() {
         let salt: [u8; SALT_LEN] = [
             0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E,
             0x0F, 0x10,
@@ -499,7 +498,10 @@ mod tests {
             0x00, 0x00,
         ];
         let got = packet_counter(&salt, 0x1122_3344);
-        assert_eq!(got, expected, "counter must match hcrypt_SetCtrIV (no <<2)");
+        assert_eq!(
+            got, expected,
+            "counter must follow the §6.1.2 layout (no <<2)"
+        );
         // Explicit guard against the buggy left-shift construction.
         assert_eq!(got[0], 0x01, "byte 0 is pure salt, not the <<2 value 0x04");
     }

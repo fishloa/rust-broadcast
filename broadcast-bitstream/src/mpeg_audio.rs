@@ -282,11 +282,7 @@ impl MpegAudioFrameHeader {
 ///
 /// This is a **de-facto format**, not a standard: the layout is the
 /// `Mp3 Info Tag revision 1` specification by Gabriel Bouvigne
-/// (<http://gabriel.mp3-tech.org/mp3infotag.html>), corroborated by LAME's own
-/// reader/writer `libmp3lame/VbrTag.c`
-/// (<https://github.com/lameproject/lame>, LGPL-2.0-or-later) and by FFmpeg's
-/// reader `mp3_parse_info_tag`
-/// (<https://github.com/FFmpeg/FFmpeg>, LGPL-2.1-or-later). The offsets are
+/// (<http://gabriel.mp3-tech.org/mp3infotag.html>). The offsets are
 /// relative to the `Xing`/`Info` magic, so they are independent of the version
 /// and channel mode that locate that magic.
 ///

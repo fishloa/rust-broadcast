@@ -5,6 +5,13 @@ use caption_convert::{Cea608ToWebVtt, ttml_to_srt, ttml_to_webvtt};
 use cc_data::decode::Cea608Channel;
 use std::path::Path;
 
+fn ttml_limits() -> caption_convert::TtmlLimits {
+    caption_convert::TtmlLimits {
+        xml: limits(),
+        max_style_depth: 64,
+    }
+}
+
 fn limits() -> XmlLimits {
     XmlLimits {
         max_bytes: 1 << 24,
@@ -39,13 +46,13 @@ fn ttml_sources_match_their_goldens() {
         "imsc1-time-expressions-001",
     ] {
         let xml = ttml(&format!("{stem}.ttml"));
-        let vtt = ttml_to_webvtt(&xml, limits()).expect("vtt");
+        let vtt = ttml_to_webvtt(&xml, ttml_limits()).expect("vtt");
         check(&format!("{stem}.vtt"), &vtt.text);
         check(
             &format!("{stem}.vtt.report.txt"),
             &format!("{:#?}\n", vtt.report),
         );
-        let srt = ttml_to_srt(&xml, limits()).expect("srt");
+        let srt = ttml_to_srt(&xml, ttml_limits()).expect("srt");
         check(&format!("{stem}.srt"), &srt.text);
     }
 }

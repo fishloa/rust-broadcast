@@ -116,10 +116,19 @@ fn the_stall_policy_kinds_take_start_from_connect_and_reconnect_from_read_idle()
 /// positive and the notice stays below it). SRT keeps the bound verbatim: a
 /// zero one is rejected by `Config::validate`, never widened silently.
 #[test]
-fn a_zero_bound_is_floored_for_every_protocol() {
+fn a_zero_bound_is_refused_for_every_protocol() {
     let zero = timeouts(0, 0).with_handshake(Duration::ZERO);
     let hls = with(SourceKind::Hls, zero);
-    assert_eq!(hls.request_timeout, Duration::from_millis(1));
+    assert_eq!(hls.request_timeout, Duration::ZERO);
+    assert!(
+        Session::open(
+            Url::parse("http://origin.test/index.m3u8").unwrap(),
+            hls,
+            Instant::from_micros(0)
+        )
+        .is_err(),
+        "a zero HLS bound is refused, not raised"
+    );
     let srt = with(SourceKind::Srt, zero);
     assert_eq!(srt.srt.timeouts.handshake, Duration::ZERO);
     assert_eq!(srt.srt.timeouts.read_idle, Duration::ZERO);
@@ -139,13 +148,9 @@ fn a_zero_bound_is_floored_for_every_protocol() {
             ts.ts_http.stall_notice,
             ts.ts_http.stall_reconnect
         ),
-        (
-            Duration::from_millis(1),
-            Duration::from_millis(1),
-            Duration::from_millis(2)
-        )
+        (Duration::ZERO, Duration::ZERO, Duration::ZERO)
     );
-    assert!(ts.ts_http.validate().is_ok());
+    assert!(ts.ts_http.validate().is_err());
 }
 
 #[test]

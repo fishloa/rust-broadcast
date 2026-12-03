@@ -46,6 +46,15 @@ impl SessionOrigin {
 /// A parsed session description (RFC 4566 §5): its session-level attributes and its media
 /// sections, in wire order.
 ///
+/// This is a deliberately lossy **view**, not a round-trip model: it has no serializer
+/// ([`session_description`] builds a description from typed parts instead) and keeps only
+/// the `a=` attributes (their name, value, order and unknown ones included) and each section's
+/// `m=` media type, port, protocol and format list. Every other line is dropped: at session
+/// level the origin (`o=`), session name (`s=`), `i=`, `u=`, `e=`, `p=`, connection (`c=`),
+/// bandwidth (`b=`), time (`t=`, `r=`), zone (`z=`) and key (`k=`) lines; in a section its
+/// port count (`m=video 5000/2`), `i=`, `c=`, `b=` and `k=`. A multicast session's `c=` address is
+/// therefore not reachable through this type.
+///
 /// The parsing is `sdp-types`'; nothing of that library is exposed.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +77,11 @@ impl SdpDescription {
         })?;
         Ok(Self {
             attributes: session.attributes.iter().map(attribute_from_wire).collect(),
-            medias: session.medias.iter().map(media_from_wire).collect(),
+            medias: session
+                .medias
+                .iter()
+                .map(media_from_wire)
+                .collect::<crate::Result<_>>()?,
         })
     }
 
@@ -90,12 +103,14 @@ fn attribute_from_wire(attribute: &sdp_types::Attribute) -> SdpAttribute {
     }
 }
 
-fn media_from_wire(media: &sdp_types::Media) -> SdpMedia {
-    let mut out = SdpMedia::rtp_avp(SdpMediaType::from(media.media.as_str()), media.fmt.clone());
+fn media_from_wire(media: &sdp_types::Media) -> crate::Result<SdpMedia> {
+    let media_type = SdpMediaType::parse(&media.media)
+        .map_err(|e| crate::Error::InvalidSdp(crate::error::SdpParseError::Parse(e.to_string())))?;
+    let mut out = SdpMedia::rtp_avp(media_type, media.fmt.clone());
     out.port = media.port;
     out.protocol = media.proto.clone();
     out.attributes = media.attributes.iter().map(attribute_from_wire).collect();
-    out
+    Ok(out)
 }
 
 fn media_to_wire(media: &SdpMedia) -> sdp_types::Media {
@@ -176,9 +191,11 @@ pub fn control_url(base: &url::Url) -> crate::Result<String> {
     Ok(url.to_string())
 }
 
-/// Resolve a per-media / session `a=control` value to a SETUP URI using the
-/// broadcast-client semantics (RFC 2326 §C.1.1): an aggregate control value
-/// (`"*"`) and a missing value both resolve to `base`; any other value is
+/// Resolve a per-media / session `a=control` value to a SETUP URI (RFC 2326
+/// §C.1.1): an aggregate control value (`"*"`) is an empty embedded URL that
+/// inherits the whole base, and a missing value takes the base too (the RFC
+/// names no other source for it); `base` is the Content-Base, else the
+/// Content-Location, else the request URL, as the caller resolved it. Any other value is
 /// joined onto `base` and kept only when it shares `request_url`'s authority
 /// (scheme/host/port). Returns `None` when the joined URL crosses authorities.
 pub fn resolve_control(
@@ -201,8 +218,7 @@ pub fn resolve_control(
         u.scheme() == request_url.scheme() && u.host() == request_url.host() && up == rp
     };
     match control {
-        None => Some(request_url.to_string()),
-        Some("*") => Some(base.to_string()),
+        None | Some("*") => Some(base.to_string()),
         Some(c) => base
             .join(c)
             .ok()
@@ -243,6 +259,24 @@ mod tests {
         assert_eq!(
             parsed.medias[0].get_first_attribute_value("control"),
             Some(Some(TRACK_CONTROL))
+        );
+    }
+
+    #[test]
+    fn a_missing_or_aggregate_control_takes_the_base_not_the_request_url() {
+        let request = Url::parse("rtsp://cam/redirecting").unwrap();
+        let base = Url::parse("rtsp://cam/real/base/").unwrap();
+        assert_eq!(
+            resolve_control(&request, &base, None).unwrap(),
+            base.to_string()
+        );
+        assert_eq!(
+            resolve_control(&request, &base, Some("*")).unwrap(),
+            base.to_string()
+        );
+        assert_eq!(
+            resolve_control(&request, &base, Some("trackID=1")).unwrap(),
+            "rtsp://cam/real/base/trackID=1"
         );
     }
 

@@ -1,18 +1,17 @@
-use alloc::vec;
 use core::time::Duration;
 
-use broadcast_net::backoff::{BackoffSteps, MAX_FLOOR, RetryLimit};
+use broadcast_net::backoff::{BackoffSteps, RetryLimit};
 use broadcast_net::timeouts::Timeouts;
 
 use crate::events::ReadAhead;
+use crate::source::fetch::retry::ReconnectTimer;
 use transmux::{RtpStreamLimits, TsDemuxLimits};
 
-/// Session configuration (defaults per DESIGN.md).
+/// The stall, retry and read-ahead configuration of the sources that run on the TS-over-HTTP
+/// policy.
 ///
-/// [`Config::validate`] reports an inconsistent configuration;
-/// The session (`crate::Session::open`) never rejects one but
-/// replaces each offending field with the nearest valid value (see
-/// [`Config::clamped`]).
+/// [`Config::new`] and `crate::Session::open` refuse an inconsistent configuration with a typed
+/// [`ConfigError`]; neither repairs a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -81,10 +80,10 @@ pub struct Config {
     /// is clamped to it.
     pub max_retry_after: Duration,
     /// The smallest span a timer of this configuration may have, which keeps a zero or tiny
-    /// value from spinning a host loop: [`Config::with_timeouts`] and [`Config::clamped`] raise
-    /// the start timeout, the stall notice, the read-ahead slice, the notice repeat and every
-    /// backoff entry to it, and the stall-reconnect threshold to twice it (the notice
-    /// threshold is half of that, so the two stay ordered).
+    /// value from spinning a host loop. It must be non-zero, and the start timeout, the stall
+    /// notice, the read-ahead slice, the notice repeat and every backoff entry must be at least
+    /// it, and the stall-reconnect threshold at least it after the notice:
+    /// [`Config::validate`] refuses a configuration that is not, it never raises a value.
     pub min_span: Duration,
     /// Presentation time one queued read-ahead entry covers; consecutive samples in one slice
     /// share an entry, so the queue is the read-ahead window divided by this.
@@ -107,13 +106,16 @@ const STALL_NOTICE_DIVISOR: u32 = 2;
 impl Config {
     /// A configuration from the caller's spans, bounds and read-ahead limit; damage is reported
     /// and reconnects follow the caller's `max_reconnect_attempts` limit.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// The [`ConfigError`] [`Config::validate`] reports for the values given.
     pub fn new(
         timings: crate::bounds::TsHttpTimings,
         bounds: crate::bounds::TsHttpBounds,
         read_ahead: ReadAhead,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, ConfigError> {
+        let config = Self {
             start_timeout: timings.start_timeout,
             stall_notice: timings.stall_notice,
             stall_reconnect: timings.stall_reconnect,
@@ -134,20 +136,20 @@ impl Config {
             stall_notice_repeat: timings.stall_notice_repeat,
             stall_notice_growth: bounds.stall_notice_growth,
             max_stall_notices_per_poll: bounds.max_stall_notices_per_poll,
-        }
+        };
+        config.validate()?;
+        Ok(config)
     }
 
     /// Take the start timeout from `timeouts.connect` (the whole first-byte
     /// budget, bounding a connection that sends bytes but no media) and the
     /// stall-reconnect threshold from `timeouts.read_idle`, with the notice
-    /// threshold at half of it. Floors: `min_span` start, twice it for the reconnect. The backoff
-    /// fields are left as they are.
+    /// threshold at half of it. The backoff fields are left as they are; a result that is below
+    /// [`Config::min_span`] is refused by [`Config::validate`], not raised.
     #[must_use]
     pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
-        let reconnect = timeouts
-            .read_idle
-            .max(self.min_span.saturating_mul(STALL_NOTICE_DIVISOR));
-        self.start_timeout = timeouts.connect.max(self.min_span);
+        let reconnect = timeouts.read_idle;
+        self.start_timeout = timeouts.connect;
         self.stall_notice = reconnect / STALL_NOTICE_DIVISOR;
         self.stall_reconnect = reconnect;
         self
@@ -253,7 +255,7 @@ pub enum ConfigError {
     ZeroStallNotice,
     /// `stall_reconnect` is zero.
     ZeroStallReconnect,
-    /// `stall_reconnect` is not greater than `stall_notice`.
+    /// `stall_reconnect` is not at least `min_span` after `stall_notice`.
     StallReconnectNotAfterNotice,
     /// `read_ahead_slice` is zero.
     ZeroReadAheadSlice,
@@ -269,6 +271,21 @@ pub enum ConfigError {
     EmptyBackoff,
     /// A `backoff.steps` entry is zero.
     ZeroBackoffEntry,
+    /// `min_span` is zero, which removes the floor every timer relies on.
+    ZeroMinSpan,
+    /// `start_timeout` is below `min_span`.
+    StartTimeoutBelowMinSpan,
+    /// `stall_notice` is below `min_span`.
+    StallNoticeBelowMinSpan,
+    /// `read_ahead_slice` is below `min_span`.
+    ReadAheadSliceBelowMinSpan,
+    /// `stall_notice_repeat` is below `min_span`.
+    StallNoticeRepeatBelowMinSpan,
+    /// A `backoff.steps` entry is below `min_span`.
+    BackoffEntryBelowMinSpan,
+    /// `backoff` is not a schedule the retry driver can run with (for example a cap above the
+    /// largest accepted delay).
+    BackoffNotRunnable,
 }
 
 impl ConfigError {
@@ -280,7 +297,7 @@ impl ConfigError {
             Self::ZeroStallNotice => "stall_notice is zero",
             Self::ZeroStallReconnect => "stall_reconnect is zero",
             Self::StallReconnectNotAfterNotice => {
-                "stall_reconnect is not greater than stall_notice"
+                "stall_reconnect is not at least min_span after stall_notice"
             }
             Self::ZeroReadAheadSlice => "read_ahead_slice is zero",
             Self::ZeroMaxReadAheadSlices => "max_read_ahead_slices is zero",
@@ -289,6 +306,13 @@ impl ConfigError {
             Self::ZeroMaxStallNoticesPerPoll => "max_stall_notices_per_poll is zero",
             Self::EmptyBackoff => "backoff.steps is empty",
             Self::ZeroBackoffEntry => "backoff.steps has a zero entry",
+            Self::ZeroMinSpan => "min_span is zero",
+            Self::StartTimeoutBelowMinSpan => "start_timeout is below min_span",
+            Self::StallNoticeBelowMinSpan => "stall_notice is below min_span",
+            Self::ReadAheadSliceBelowMinSpan => "read_ahead_slice is below min_span",
+            Self::StallNoticeRepeatBelowMinSpan => "stall_notice_repeat is below min_span",
+            Self::BackoffEntryBelowMinSpan => "backoff.steps has an entry below min_span",
+            Self::BackoffNotRunnable => "backoff is not a runnable retry schedule",
         }
     }
 }
@@ -304,6 +328,9 @@ impl Config {
     /// # Errors
     /// The first violated rule, in field order.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.min_span.is_zero() {
+            return Err(ConfigError::ZeroMinSpan);
+        }
         if self.start_timeout.is_zero() {
             return Err(ConfigError::ZeroStartTimeout);
         }
@@ -313,7 +340,13 @@ impl Config {
         if self.stall_reconnect.is_zero() {
             return Err(ConfigError::ZeroStallReconnect);
         }
-        if self.stall_reconnect <= self.stall_notice {
+        if self.start_timeout < self.min_span {
+            return Err(ConfigError::StartTimeoutBelowMinSpan);
+        }
+        if self.stall_notice < self.min_span {
+            return Err(ConfigError::StallNoticeBelowMinSpan);
+        }
+        if self.stall_reconnect < self.stall_notice.saturating_add(self.min_span) {
             return Err(ConfigError::StallReconnectNotAfterNotice);
         }
         if self.read_ahead_slice.is_zero() {
@@ -337,35 +370,17 @@ impl Config {
         if self.backoff.steps.contains(&Duration::ZERO) {
             return Err(ConfigError::ZeroBackoffEntry);
         }
+        if self.read_ahead_slice < self.min_span {
+            return Err(ConfigError::ReadAheadSliceBelowMinSpan);
+        }
+        if self.stall_notice_repeat < self.min_span {
+            return Err(ConfigError::StallNoticeRepeatBelowMinSpan);
+        }
+        if self.backoff.steps.iter().any(|step| *step < self.min_span) {
+            return Err(ConfigError::BackoffEntryBelowMinSpan);
+        }
+        ReconnectTimer::new(&self.backoff, self.healthy_connection, 0)
+            .map_err(|_| ConfigError::BackoffNotRunnable)?;
         Ok(())
-    }
-
-    /// The nearest configuration that passes [`Config::validate`]: a
-    /// `backoff.cap` above [`MAX_FLOOR`] (the largest retry delay) becomes it,
-    /// timeouts below `min_span` become it, a `stall_reconnect` not after the notice is
-    /// moved to `min_span` after it, an empty `backoff.steps` becomes the
-    /// single entry `backoff.cap` (at least `min_span`), a `backoff.steps`
-    /// entry below it becomes it. A valid configuration is returned unchanged.
-    #[must_use]
-    pub fn clamped(&self) -> Self {
-        let mut c = self.clone();
-        c.backoff.cap = c.backoff.cap.min(MAX_FLOOR);
-        c.start_timeout = c.start_timeout.max(self.min_span);
-        c.stall_notice = c.stall_notice.max(self.min_span);
-        c.stall_reconnect = c
-            .stall_reconnect
-            .max(c.stall_notice.saturating_add(self.min_span));
-        c.read_ahead_slice = c.read_ahead_slice.max(self.min_span);
-        c.max_read_ahead_slices = c.max_read_ahead_slices.max(1);
-        c.stall_notice_repeat = c.stall_notice_repeat.max(self.min_span);
-        c.stall_notice_growth = c.stall_notice_growth.max(1);
-        c.max_stall_notices_per_poll = c.max_stall_notices_per_poll.max(1);
-        if c.backoff.steps.is_empty() {
-            c.backoff.steps = vec![c.backoff.cap.max(self.min_span)];
-        }
-        for entry in &mut c.backoff.steps {
-            *entry = (*entry).max(self.min_span);
-        }
-        c
     }
 }

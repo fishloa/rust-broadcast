@@ -6,8 +6,8 @@
 //! `ControlPacket::parse` on either fixture returned
 //! `Err(Error::UnexpectedTrailingBytes { what: "keep-alive CIF" | "ACKACK CIF",
 //! extra: 4 })` — the old `check_no_cif` required an exactly-empty CIF, so a
-//! real libsrt peer's KEEPALIVE/ACKACK packets (which always carry libsrt's
-//! 4-byte zero pad, `srtcore/packet.cpp`'s `CPacket::pack`) were unparseable
+//! real libsrt peer's KEEPALIVE/ACKACK packets (which always carry a
+//! 4-byte zero pad, as the captured fixtures show) were unparseable
 //! and silently dropped by `io.rs`'s `let _ = self.ingress(...)`.
 
 use srt_runtime::packet::{

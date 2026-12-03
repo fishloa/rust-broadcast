@@ -92,12 +92,9 @@
 //! (`1 == 1*DecRandom`) fails — i.e. whenever the drawn `DecRandom != 1` —
 //! neither counter ever moves again for the rest of the period, and Step 4
 //! goes silent until the next congestion period redraws `DecRandom`. This is
-//! a property of the draft text as transcribed (`private/specs-verified/rules/srt-congestion.md`,
-//! confirmed against the actual reference implementation, `libsrt`
-//! `congctl.cpp`, which uses a different formulation — `NAKCount % DecRandom
-//! == 0` with both counters incrementing on every same-period NAK
-//! regardless of outcome — that does not share this one-shot property).
-//! Adopting libsrt's formulation would be a spec-posture departure this
+//! a property of the draft text as transcribed (`private/specs-verified/rules/srt-congestion.md`);
+//! whether other implementations formulate it differently is not recorded
+//! here. Adopting a different formulation would be a spec-posture departure this
 //! crate is not designated for; this implementation stays literal to the
 //! curated draft text. See `filecc::tests::repeat_decrease_is_a_one_shot_per_period_once_dec_random_exceeds_one`.
 
@@ -917,11 +914,9 @@ mod tests {
     /// the SAME false check repeats for every subsequent NAK in the period —
     /// Step 4 cannot fire again until the next congestion period redraws
     /// `DecRandom`. This is a property of the literal spec text as
-    /// transcribed, not a Rust-side bug: the reference implementation
-    /// (libsrt `congctl.cpp`) uses a different formulation (`NAKCount %
-    /// DecRandom == 0`, incrementing both counters on every same-period NAK
-    /// regardless of the check's outcome) that does NOT have this one-shot
-    /// property — but adopting that would be a spec-posture departure this
+    /// transcribed, not a Rust-side bug: whether other implementations differ is not
+    /// recorded here, and adopting a different formulation would be a spec-posture
+    /// departure this
     /// crate isn't designated for (see `CLAUDE.md`), so this implementation
     /// stays literal to the curated draft text. Confirmed here with a fixed
     /// `dec_random` (bypassing the RNG) so the assertion is deterministic.

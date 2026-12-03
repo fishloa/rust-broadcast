@@ -176,7 +176,7 @@ mod tests {
 
     fn check() -> Scte35Check {
         Scte35Check::new(TrackerLimits {
-            max_open_events: 1024,
+            max_open_events: core::num::NonZeroUsize::new(1024).expect("non-zero"),
         })
     }
 

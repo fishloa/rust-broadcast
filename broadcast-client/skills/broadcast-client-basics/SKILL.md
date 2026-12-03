@@ -131,7 +131,7 @@ fn timeouts(connect_ms: u64, read_ms: u64) -> Timeouts {
 Per protocol: HLS takes `read_idle` for playlist/segment/key requests; DASH and
 Smooth for manifest and segment requests; SRT takes `connect` as the handshake
 bound; every other kind maps `connect`/`read_idle` onto the TS stall policy.
-Every bound is floored at 1 ms.
+The bounds are taken as given; a zero or below-`min_span` value is refused by `Session::open`.
 
 ## Sources
 

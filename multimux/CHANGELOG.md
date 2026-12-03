@@ -14,6 +14,7 @@
 
 - WebRTC transports are built with a 1024-packet SRTP/SRTCP replay window and drop an association after 16 undecodable DTLS records in a row (`MediaTransportBounds::{replay_window, max_consecutive_bad_dtls_records}`, #4707).
 - TS inputs (live and file) pass the demuxer's new totals: 512 programmes, 2048 elementary PIDs and 64 MiB of in-progress PES buffers across all PIDs.
+- `client_defaults::SRT_CHANNELS` replaces `SRT_RX_CHANNEL_CAPACITY`, `SRT_UNROUTED_CHANNEL_CAPACITY` and `SRT_SEND_CHANNEL_CAPACITY`, and adds the delivery (4096) and accept (64) capacities the SRT adapter used to choose; the values behave as before (#4702).
 - `client_defaults::SRT_MAX_BW` (1 Gbit/s, the value the SRT adapter used to choose) is the LiveCC cap passed to every SRT connection (#4679).
 - An HTTP pull whose action names an empty byte range fails the request with a typed error instead of sending a `Range` header (#4672).
 - Push sessions and TS-HLS segments fill at most 10 s of PCR gap with PCR-only packets; a larger gap is marked discontinuous and reported as segmenter damage, where it used to ask for output in proportion to the jump (#4668).

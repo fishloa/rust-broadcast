@@ -55,8 +55,8 @@ pub use transport::{Delivery, LowerTransport, Transport, TransportMode, Transpor
 
 pub use sdp::session_description;
 
-pub use method::Method;
-pub use status::StatusCode;
+pub use method::{ExtensionMethod, InvalidMethod, Method};
+pub use status::{ExtensionStatus, InvalidStatusCode, StatusCode};
 
 /// Default TCP port for `rtsp://` (RFC 2326 §1 / IANA `rtsp`).
 pub const RTSP_DEFAULT_PORT: u16 = 554;

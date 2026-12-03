@@ -393,6 +393,7 @@ impl Datagram {
                 sdp,
                 rtp_limits,
                 max_sdp_tracks,
+                &[port],
             )?)),
             Some(_) => return Err(Error::InvalidConfig(crate::error::ConfigField::UdpSdp)),
             None => Kind::Udp(Ingest::new(rtp, config)),
@@ -460,7 +461,11 @@ impl Datagram {
         match &mut self.kind {
             Kind::Udp(i) => i.push(bytes, now_us),
             Kind::Sdp(s) => {
-                s.push(bytes);
+                let port = match &self.address {
+                    Address::Bind(addr) => addr.port(),
+                    Address::Connect { port, .. } => *port,
+                };
+                s.push(port, bytes);
                 Released::default()
             }
             Kind::Srt(s) => {
