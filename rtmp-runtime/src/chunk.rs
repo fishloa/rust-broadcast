@@ -709,16 +709,16 @@ impl ChunkAssembler {
         }
     }
 
-    /// Bytes this assembler holds right now: the capacity of every in-progress payload buffer
-    /// plus the receive buffer. An aborted, interrupted or discarded message gives its
-    /// allocation back, so this tracks what a peer can make the connection keep.
+    /// Bytes held by the payload buffers of in-progress messages, counted by capacity. An
+    /// aborted, interrupted or discarded message gives its allocation back, so this tracks what a
+    /// peer can make the connection keep and stays within what [`ChunkLimits`] admits (the
+    /// receive buffer has its own backstop in [`Self::next_message`]).
     #[must_use]
-    pub fn retained_bytes(&self) -> usize {
+    pub fn retained_payload_bytes(&self) -> usize {
         self.csids
             .values()
             .map(|state| state.payload.capacity())
-            .sum::<usize>()
-            .saturating_add(self.pending.capacity())
+            .sum()
     }
 
     /// Reports for the content skipped since the last call: a message an
@@ -3053,9 +3053,10 @@ mod tests {
         let mut assembler = ChunkAssembler::new(RETENTION_LIMITS);
         let big = (64 * 1024) as usize;
         for csid in 3..3 + 32u32 {
-            let message = msg(csid, 1, MessageTypeId::Video, 1, vec![0xAB; big - 1]);
+            let message = msg(csid, 1, MessageTypeId::Video, 1, vec![0xAB; big]);
             let bytes = writer.write(&message).unwrap();
-            let held = assembler.push(&bytes[..bytes.len() - 1]).unwrap();
+            let whole_chunks_but_one = TYPE0_LEN + 1 + 128 + (big / 128 - 2) * 129;
+            let held = assembler.push(&bytes[..whole_chunks_but_one]).unwrap();
             assert!(held.is_empty());
             match csid % 3 {
                 0 => assembler.abort(ChunkStreamId::new(csid)),
@@ -3065,7 +3066,7 @@ mod tests {
                     assert_eq!(assembler.push(&fresh_bytes).unwrap().len(), 1);
                 }
                 _ => {
-                    let over = msg(csid, 3, MessageTypeId::Video, 1, vec![0; big + 1]);
+                    let over = msg(csid, 3, MessageTypeId::Video, 1, vec![0; big + 128]);
                     let over_bytes = writer.write(&over).unwrap();
                     assert!(assembler.push(&over_bytes).unwrap().is_empty());
                 }
@@ -3073,9 +3074,9 @@ mod tests {
         }
         assert_eq!(assembler.in_progress_bytes, 0);
         assert!(
-            assembler.retained_bytes() < big,
+            assembler.retained_payload_bytes() < big,
             "{} bytes still held after every message was dropped",
-            assembler.retained_bytes()
+            assembler.retained_payload_bytes()
         );
     }
 
