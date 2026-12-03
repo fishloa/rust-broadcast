@@ -377,6 +377,9 @@ const ELEMENT_PROTECTION_HEADER: &str = "ProtectionHeader";
 const ELEMENT_STREAM_INDEX: &str = "StreamIndex";
 const ELEMENT_QUALITY_LEVEL: &str = "QualityLevel";
 const ELEMENT_C: &str = "c";
+const ELEMENT_CUSTOM_ATTRIBUTES: &str = "CustomAttributes";
+const ELEMENT_ATTRIBUTE: &str = "Attribute";
+const ATTR_VALUE: &str = "Value";
 
 const ATTR_MAJOR_VERSION: &str = "MajorVersion";
 const ATTR_MINOR_VERSION: &str = "MinorVersion";
@@ -537,6 +540,31 @@ pub struct QualityLevel {
     pub packet_size: Option<u32>,
     /// `QualityLevel@AudioTag`, audio only (255 = raw AAC).
     pub audio_tag: Option<u32>,
+    /// The `CustomAttributes` children (§2.2.2.5.1), in document order: the
+    /// key/value pairs that tell this level from another of the stream's.
+    pub custom_attributes: Vec<CustomAttribute>,
+}
+
+/// One `Attribute` of a `QualityLevel`'s `CustomAttributes` element
+/// (§2.2.2.5.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CustomAttribute {
+    /// `Attribute@Name`.
+    pub name: String,
+    /// `Attribute@Value`.
+    pub value: String,
+}
+
+impl CustomAttribute {
+    /// A custom attribute `name` = `value`.
+    #[must_use]
+    pub fn new(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+        }
+    }
 }
 
 impl QualityLevel {
@@ -556,7 +584,20 @@ impl QualityLevel {
             bits_per_sample: None,
             packet_size: None,
             audio_tag: None,
+            custom_attributes: Vec::new(),
         }
+    }
+
+    /// Append one `CustomAttributes` entry (§2.2.2.5.1).
+    #[must_use]
+    pub fn with_custom_attribute(
+        mut self,
+        name: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Self {
+        self.custom_attributes
+            .push(CustomAttribute::new(name, value));
+        self
     }
 
     /// Set `QualityLevel@Index`.
@@ -879,11 +920,11 @@ impl StreamIndex {
     }
 
     /// Resolve this stream's `Url` fragment-URL template (§2.2.4.1) for the
-    /// given quality's bitrate and a fragment's start time (the first element
-    /// of one of [`Self::enumerate_chunks`]'s pairs), through
-    /// [`expand_fragment_url`](crate::expand_fragment_url).
-    pub fn resolve_fragment_url(&self, bitrate: u64, start_time: u64) -> String {
-        crate::url_pattern::expand_fragment_url(&self.url, bitrate, start_time)
+    /// given quality (its bitrate and custom attributes) and a fragment's start
+    /// time (the first element of one of [`Self::enumerate_chunks`]'s pairs),
+    /// through [`expand_fragment_url`](crate::expand_fragment_url).
+    pub fn resolve_fragment_url(&self, quality: &QualityLevel, start_time: u64) -> String {
+        crate::url_pattern::expand_fragment_url(&self.url, quality, start_time)
     }
 }
 
@@ -1111,6 +1152,7 @@ fn parse_quality_level(element: &Elem<Ns>, limits: &SmoothLimits) -> Result<Qual
     let bits_per_sample: Option<u16> = parse_attr(element, "BitsPerSample", EL)?;
     let packet_size: Option<u32> = parse_attr(element, "PacketSize", EL)?;
     let audio_tag: Option<u32> = parse_attr(element, "AudioTag", EL)?;
+    let custom_attributes = parse_custom_attributes(element)?;
 
     Ok(QualityLevel {
         index,
@@ -1124,7 +1166,29 @@ fn parse_quality_level(element: &Elem<Ns>, limits: &SmoothLimits) -> Result<Qual
         bits_per_sample,
         packet_size,
         audio_tag,
+        custom_attributes,
     })
+}
+
+fn parse_custom_attributes(quality: &Elem<Ns>) -> Result<Vec<CustomAttribute>> {
+    let mut out = Vec::new();
+    for container in quality
+        .children
+        .iter()
+        .filter(|c| c.ns == Ns::Smooth && c.name == ELEMENT_CUSTOM_ATTRIBUTES)
+    {
+        for child in container
+            .children
+            .iter()
+            .filter(|c| c.ns == Ns::Smooth && c.name == ELEMENT_ATTRIBUTE)
+        {
+            out.push(CustomAttribute {
+                name: required_attr_owned(child, ATTR_NAME, ELEMENT_ATTRIBUTE)?,
+                value: required_attr_owned(child, ATTR_VALUE, ELEMENT_ATTRIBUTE)?,
+            });
+        }
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -1289,7 +1353,24 @@ fn write_stream_index(
 ) -> core::result::Result<(), ManifestWriteError> {
     open(w, ELEMENT_STREAM_INDEX, &stream.attributes())?;
     for quality in &stream.qualities {
-        empty(w, ELEMENT_QUALITY_LEVEL, &quality.attributes())?;
+        if quality.custom_attributes.is_empty() {
+            empty(w, ELEMENT_QUALITY_LEVEL, &quality.attributes())?;
+            continue;
+        }
+        open(w, ELEMENT_QUALITY_LEVEL, &quality.attributes())?;
+        open(w, ELEMENT_CUSTOM_ATTRIBUTES, NO_ATTRS)?;
+        for custom in &quality.custom_attributes {
+            empty(
+                w,
+                ELEMENT_ATTRIBUTE,
+                &[
+                    (ATTR_NAME, custom.name.clone()),
+                    (ATTR_VALUE, custom.value.clone()),
+                ],
+            )?;
+        }
+        close(w, ELEMENT_CUSTOM_ATTRIBUTES)?;
+        close(w, ELEMENT_QUALITY_LEVEL)?;
     }
     for chunk in &stream.chunks_list {
         empty(w, ELEMENT_C, &chunk.attributes())?;
@@ -1610,7 +1691,7 @@ mod tests {
     fn resolve_fragment_url_substitutes_tokens() {
         let m = SmoothManifest::parse(SMALL_MANIFEST, test_limits()).unwrap();
         let video = &m.streams[0];
-        let resolved = video.resolve_fragment_url(500_000, 20_000_000);
+        let resolved = video.resolve_fragment_url(&video.qualities[0], 20_000_000);
         assert_eq!(resolved, "QualityLevels(500000)/Fragments(video=20000000)");
     }
 

@@ -112,7 +112,13 @@ pub fn derive_listener_ids(
     time_bucket: u32,
     secret: u128,
 ) -> (u32, u32) {
-    let socket_id = tag(SOCKET_ID_DOMAIN, peer, caller_socket_id, time_bucket, secret) | 1;
+    let socket_id = tag(
+        SOCKET_ID_DOMAIN,
+        peer,
+        caller_socket_id,
+        time_bucket,
+        secret,
+    ) | 1;
     let initial_seq = tag(ISN_DOMAIN, peer, caller_socket_id, time_bucket, secret)
         & crate::packet::SEQ_NUMBER_MASK;
     (socket_id, initial_seq)

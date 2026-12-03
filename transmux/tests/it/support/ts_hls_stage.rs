@@ -54,7 +54,7 @@ pub fn hls(media: &Media, target_secs: u32) -> HlsOutput {
         target_secs,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter");
     let outputs =

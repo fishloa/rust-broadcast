@@ -86,8 +86,8 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use crate::caller::CallerHandshake;
-use crate::error::{Error, Result};
 use crate::cookie::{derive_cookie, derive_listener_ids, validate_cookie};
+use crate::error::{Error, Result};
 use crate::handshake_sm::{self, HandshakeConfig, HandshakeOutput, RejectionReason};
 use crate::link::{CallerParams, Link, LinkCadence, LinkSetup, LinkTimers, shutdown_datagram};
 use crate::listener::{ListenerHandshake, ListenerHandshakeState};

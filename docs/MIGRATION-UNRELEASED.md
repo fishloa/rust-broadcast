@@ -458,3 +458,44 @@ let cookie = handshake_sm::derive_cookie(peer_key, bucket, secret);
 // after
 let cookie = cookie::derive_cookie(&peer_addr, caller_socket_id, bucket, secret);
 ```
+
+## 12. Review R5 follow-ups (#4700)
+
+`broadcast-smooth`: `StreamIndex::resolve_fragment_url`, `expand_fragment_url`
+and `FragmentUrlPattern::expand` take the `&QualityLevel` (its bitrate and its
+new `custom_attributes`) instead of a bitrate; `{CustomAttributes}` expands to
+the level's `<name>=<value>` pairs.
+
+```rust
+// before
+let url = stream.resolve_fragment_url(quality.bitrate, start);
+// after
+let url = stream.resolve_fragment_url(quality, start);
+```
+
+`transmux`: `SmoothPackager::stream_bitrates` is `stream_quality_levels`;
+`Error::UnannouncedTrack { track }` replaces `RebaseUnannouncedTrack`,
+`InterleaveUnannouncedTrack`, `CencUnannouncedTrack`, `FlvError::UnknownTrack`
+and the untyped `InvalidInput` strings for an unannounced track;
+`set_start_decode_time` is once per track and returns
+`Error::TrackAlreadyStarted { track }` afterwards; `StreamingTsHlsSegmenter::new`
+and `with_start_sequence` take `TsHlsTimings { max_pcr_fill, catch_up_hold }`
+where they took the `max_pcr_fill` `Duration`.
+
+```rust
+// before
+StreamingTsHlsSegmenter::new(tracks, secs, window, pending, max_pcr_fill)
+// after
+StreamingTsHlsSegmenter::new(
+    tracks, secs, window, pending,
+    TsHlsTimings { max_pcr_fill, catch_up_hold },
+)
+```
+
+`media-plane`: `SegmenterLimits` gains `ts_catch_up_hold`; `FileReaderError`
+loses `Read`, `WriterUnavailable`, `NotARegularFile`, `FileChangedContainer`
+and `Cancelled`, which are `multimux::MultimuxError::{FileRead,
+FileWriterUnavailable, FileNotRegular, FileChangedContainer,
+FileReaderCancelled}`. `FlvDemuxLimits`, `PsDemuxLimits`, `RtpStreamLimits`,
+`TsDemuxLimits`, dvr-runtime's `RetentionLimits` and `CacheLimits` and
+broadcast-matroska's `Limits` are no longer `#[non_exhaustive]`.

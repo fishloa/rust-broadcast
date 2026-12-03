@@ -63,7 +63,10 @@ fn initiated() -> Flow {
     let mut f = waved();
     f.a.feed_bytes(&f.b_conclusion_hsreq).unwrap();
     f.b.feed_bytes(&f.a_empty_conclusion).unwrap();
-    assert_eq!((f.a.state(), f.b.state()), (State::Initiated, State::Initiated));
+    assert_eq!(
+        (f.a.state(), f.b.state()),
+        (State::Initiated, State::Initiated)
+    );
     f
 }
 
@@ -89,7 +92,11 @@ fn handshake_fields(bytes: &[u8]) -> (u32, u32, HandshakeType) {
 #[test]
 fn the_patch_offsets_name_the_socket_id_and_the_cookie() {
     let f = waved();
-    let tampered = patched(&patched(&f.a_empty_conclusion, SOCKET_ID_OFFSET, 7), COOKIE_OFFSET, 9);
+    let tampered = patched(
+        &patched(&f.a_empty_conclusion, SOCKET_ID_OFFSET, 7),
+        COOKIE_OFFSET,
+        9,
+    );
     assert_eq!(handshake_fields(&tampered).0, 7);
     assert_eq!(handshake_fields(&tampered).1, 9);
 }
@@ -97,10 +104,14 @@ fn the_patch_offsets_name_the_socket_id_and_the_cookie() {
 #[test]
 fn a_late_duplicate_wavehand_does_not_end_an_initiated_handshake() {
     let mut f = initiated();
-    let replies = f.b.feed_bytes(&f.wave_a).expect("the Initiator tolerates a late WAVEAHAND");
+    let replies =
+        f.b.feed_bytes(&f.wave_a)
+            .expect("the Initiator tolerates a late WAVEAHAND");
     assert_eq!(f.b.state(), State::Initiated);
     assert_eq!(sent(replies).len(), 1, "the last CONCLUSION is sent again");
-    let replies = f.a.feed_bytes(&f.wave_b).expect("the Responder tolerates a late WAVEAHAND");
+    let replies =
+        f.a.feed_bytes(&f.wave_b)
+            .expect("the Responder tolerates a late WAVEAHAND");
     assert_eq!(f.a.state(), State::Initiated);
     assert_eq!(sent(replies).len(), 1);
 }
@@ -118,7 +129,11 @@ fn a_packet_from_another_socket_id_mid_handshake_is_not_the_peer() {
         let stranger = patched(&genuine, SOCKET_ID_OFFSET, 0x3333_3333);
         let replies = f.b.feed_bytes(&stranger).expect("ignored, not an error");
         assert!(sent(replies).is_empty());
-        assert_eq!(f.b.state(), before, "a stranger does not move the handshake");
+        assert_eq!(
+            f.b.state(),
+            before,
+            "a stranger does not move the handshake"
+        );
     }
 }
 

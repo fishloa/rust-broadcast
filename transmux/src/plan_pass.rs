@@ -203,9 +203,7 @@ impl PlanPass {
             .tracks
             .iter()
             .position(|t| t.spec.track_id == track)
-            .ok_or(Error::InvalidInput(
-                "progressive: sample for an unannounced track",
-            ))?;
+            .ok_or(Error::UnannouncedTrack { track })?;
         self.ensure_builder()?;
         let size = fit_u32(sample.data.len(), "stsz entry_size")?;
         let composition_offset = sample.composition_offset()?.unwrap_or(0);

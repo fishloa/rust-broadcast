@@ -64,3 +64,10 @@ pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
 pub fn ts_max_pcr_fill() -> std::time::Duration {
     std::time::Duration::from_secs(10)
 }
+
+pub fn ts_hls_timings() -> transmux::TsHlsTimings {
+    transmux::TsHlsTimings {
+        max_pcr_fill: ts_max_pcr_fill(),
+        catch_up_hold: std::time::Duration::from_secs(1),
+    }
+}

@@ -62,11 +62,22 @@ fn an_unconfirmed_refresh_is_reported_and_the_key_is_never_used_past_its_limit()
         }
     }
     assert_eq!(link.counts().key_refresh_unconfirmed, 1);
-    assert_eq!(link.tx_parity_name(), "even", "the unconfirmed key is not switched to");
+    assert_eq!(
+        link.tx_parity_name(),
+        "even",
+        "the unconfirmed key is not switched to"
+    );
     assert_eq!(ended, Some(LinkEnd::KeyExhausted));
-    assert_eq!(data_datagrams(&mut link), usize::try_from(KEY_LIMIT).unwrap());
+    assert_eq!(
+        data_datagrams(&mut link),
+        usize::try_from(KEY_LIMIT).unwrap()
+    );
     link.send(b"payload", at(KEY_LIMIT + 1));
-    assert_eq!(data_datagrams(&mut link), 0, "nothing is sent after the stop");
+    assert_eq!(
+        data_datagrams(&mut link),
+        0,
+        "nothing is sent after the stop"
+    );
 }
 
 #[test]

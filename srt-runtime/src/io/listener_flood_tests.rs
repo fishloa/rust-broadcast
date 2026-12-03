@@ -26,7 +26,11 @@ fn answer_flood_unsent(core: &mut ListenerCore, sources: u32) {
 async fn induction_flood_leaves_no_per_source_queue_behind() {
     let mut core = test_core(HandshakeConfig::default()).await;
     answer_flood(&mut core, 2_000).await;
-    assert_eq!(core.outbound_queue.len(), 0, "queues kept for spoofed sources");
+    assert_eq!(
+        core.outbound_queue.len(),
+        0,
+        "queues kept for spoofed sources"
+    );
     assert_eq!(core.pending.len(), 0);
     assert_eq!(core.recent_accepts.len(), 0);
 }
@@ -41,7 +45,11 @@ async fn handshakes_complete_during_and_after_a_million_source_flood() {
         .expect("a handshake begun before the flood still completes");
     assert!(core.pending.contains_key(&honest));
     answer_flood_unsent(&mut core, 500_000);
-    assert_eq!(core.outbound_queue.len(), 1, "only the honest caller's reply remains");
+    assert_eq!(
+        core.outbound_queue.len(),
+        1,
+        "only the honest caller's reply remains"
+    );
     let fresh = std::net::SocketAddr::from(([203, 0, 113, 10], 4001));
     let conclusion = listener_conclusion(&mut core, fresh, 8);
     core.handle_datagram(fresh, &conclusion)

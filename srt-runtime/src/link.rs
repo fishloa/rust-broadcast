@@ -560,7 +560,9 @@ impl CountedCause {
             CountedCause::PeerError => "SRT peer error",
             CountedCause::MalformedDatagram => "SRT datagram (unparseable)",
             CountedCause::KeyRefreshFailed => "SRT key refresh (key material not announced)",
-            CountedCause::KeyRefreshUnconfirmed => "SRT key refresh (switchover without confirmation)",
+            CountedCause::KeyRefreshUnconfirmed => {
+                "SRT key refresh (switchover without confirmation)"
+            }
         }
     }
 }

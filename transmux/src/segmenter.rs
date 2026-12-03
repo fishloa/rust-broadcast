@@ -133,14 +133,30 @@ pub fn is_anchor_capable(config: &CodecConfig) -> bool {
 /// another type that leads or trails the preferred one is therefore not part
 /// of the stated duration; the player places it by its own timestamps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum MediaPreference {
+#[non_exhaustive]
+pub enum MediaPreference {
+    /// A video track.
     Video,
+    /// An audio track.
     Audio,
+    /// Any other track.
     Other,
 }
 
 impl MediaPreference {
-    pub(crate) fn of(config: &CodecConfig) -> Self {
+    /// The label of the media type.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Video => "video",
+            Self::Audio => "audio",
+            Self::Other => "other",
+        }
+    }
+
+    /// The preference of a track carrying `config`.
+    #[must_use]
+    pub fn of(config: &CodecConfig) -> Self {
         if config.is_video() {
             Self::Video
         } else if config.is_audio() {
@@ -151,14 +167,21 @@ impl MediaPreference {
     }
 }
 
+broadcast_core::impl_spec_display!(MediaPreference);
+
 /// Which of a segment's tracks states its duration: the anchor when it holds
 /// any presentation time in the segment, else the track of the most preferred
 /// media type that does (the first of its type), so a segment whose anchor
 /// has no samples is still measured, never stated as zero. `spans` holds, per
 /// track in the segmenter's order, its preference and its span in the segment
-/// in any one unit; `None` when no track has any time.
-pub(crate) fn stating_track(anchor: usize, spans: &[(MediaPreference, u64)]) -> Option<usize> {
-    if spans.get(anchor).is_some_and(|&(_, span)| span > 0) {
+/// in any one unit; `None` when no track has any time. A reader that does not
+/// know the segmenter's anchor passes `None`: the anchor is the first track of
+/// the most preferred type, which is the rule applied here to every track.
+#[must_use]
+pub fn stating_track(anchor: Option<usize>, spans: &[(MediaPreference, u64)]) -> Option<usize> {
+    if let Some(anchor) =
+        anchor.filter(|&anchor| spans.get(anchor).is_some_and(|&(_, span)| span > 0))
+    {
         return Some(anchor);
     }
     spans
@@ -370,6 +393,8 @@ pub(crate) fn no_sync_sample_error() -> Error {
 
 /// Per-track accumulation state for the segment currently being built.
 struct TrackState {
+    /// A sample has been pushed: the decode clock is running.
+    started: bool,
     spec: TrackSpec,
     /// Samples buffered for the current (not-yet-cut) segment, in decode order.
     pending: PendingBuf,
@@ -519,6 +544,7 @@ impl Segmenter {
             .into_iter()
             .map(|spec| TrackState {
                 spec,
+                started: false,
                 pending: PendingBuf::new(),
                 base_decode: 0,
                 flush_clock: MediaClock::new(),
@@ -542,19 +568,21 @@ impl Segmenter {
     /// Start `track_id`'s first `tfdt` (`baseMediaDecodeTime`, ISO/IEC
     /// 14496-12:2026 §8.8.12) at `base` media-timescale ticks instead of 0, so
     /// a track that starts later than the others keeps that offset (issue
-    /// #1021). Only meaningful before the first cut.
+    /// #1021). Set it once per track, before the track's first sample.
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] when `track_id` is not one of the segmenter's
-    /// tracks.
+    /// [`Error::UnannouncedTrack`] when `track_id` is not one of the
+    /// segmenter's tracks; [`Error::TrackAlreadyStarted`] once the track has
+    /// taken a sample.
     pub fn set_start_decode_time(&mut self, track_id: TrackId, base: u64) -> Result<()> {
         let t = self
             .tracks
             .iter_mut()
             .find(|t| t.spec.track_id == track_id)
-            .ok_or(Error::InvalidInput(
-                "set_start_decode_time: unknown track_id",
-            ))?;
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        if t.started {
+            return Err(Error::TrackAlreadyStarted { track: track_id });
+        }
         t.base_decode = base;
         Ok(())
     }
@@ -591,7 +619,8 @@ impl Segmenter {
             .tracks
             .iter()
             .position(|t| t.spec.track_id == track)
-            .ok_or(Error::InvalidInput("push: unknown track_id"))?;
+            .ok_or(Error::UnannouncedTrack { track })?;
+        self.tracks[idx].started = true;
 
         // Cut before buffering when the anchor hits a keyframe past the target.
         let cut_now = idx == self.anchor
@@ -690,7 +719,7 @@ impl Segmenter {
                 (MediaPreference::of(&t.spec.config), span)
             })
             .collect();
-        let stating = &self.tracks[stating_track(self.anchor, &spans).unwrap_or(self.anchor)];
+        let stating = &self.tracks[stating_track(Some(self.anchor), &spans).unwrap_or(self.anchor)];
         let track = stating.spec.track_id;
         let timescale = stating.spec.timescale.get();
         let start = stating.base_decode;

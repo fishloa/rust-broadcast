@@ -130,7 +130,7 @@ fn run(spec: &TrackSpec, samples: &[Sample], policy: SegmentCutPolicy) -> Run {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter")
     .with_cut_policy(policy);
@@ -543,7 +543,7 @@ fn gap_restarts_at_next_idr() {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter")
     .with_cut_policy(SegmentCutPolicy::IdrOnly);
@@ -603,7 +603,7 @@ fn default_policy_is_any_rap() {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter");
     assert_eq!(seg.cut_policy(), SegmentCutPolicy::AnyRap);
@@ -659,7 +659,7 @@ fn with_cut_policy_returns_the_configured_policy() {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter")
     .with_cut_policy(SegmentCutPolicy::IdrOnly);
@@ -677,7 +677,7 @@ fn fall_back_to_any_rap_opens_the_next_sync_sample() {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter")
     .with_cut_policy(SegmentCutPolicy::IdrOnly);
@@ -724,7 +724,7 @@ fn with_cut_policy_does_not_rearm_after_samples_are_buffered() {
         u32::MAX,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter");
     ts_hls_stage::feed(&mut seg, v.spec.track_id, non_sync);
@@ -773,7 +773,7 @@ fn vvc_idr_opens_the_first_segment_under_idr_only() {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter")
     .with_cut_policy(SegmentCutPolicy::IdrOnly);
@@ -821,7 +821,7 @@ fn a_marked_discontinuity_before_any_cut_does_not_flag_the_first_segment() {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
-        test_harness::limits::ts_max_pcr_fill(),
+        test_harness::limits::ts_hls_timings(),
     )
     .expect("segmenter")
     .with_cut_policy(SegmentCutPolicy::IdrOnly);

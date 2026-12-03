@@ -309,7 +309,8 @@ impl Relay {
                                 let mut j = journal.lock().unwrap_or_else(PoisonError::into_inner);
                                 j.last_data_ms = ms;
                                 if d.retransmitted {
-                                    j.retransmit_stamps.push((d.seq_number, d.timestamp.value()));
+                                    j.retransmit_stamps
+                                        .push((d.seq_number, d.timestamp.value()));
                                 } else {
                                     j.first_stamps.insert(d.seq_number, d.timestamp.value());
                                 }

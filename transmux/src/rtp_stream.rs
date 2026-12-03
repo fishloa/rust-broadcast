@@ -218,7 +218,6 @@ pub(crate) fn test_rtp_limits() -> RtpStreamLimits {
 /// untrusted remote input; there is no default: the caller states each one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
 pub struct RtpStreamLimits {
     /// Bytes one track's in-progress access unit (the raw RTP packets since
     /// the last completed AU, which feed the FU-A reassembly) may reach. A
