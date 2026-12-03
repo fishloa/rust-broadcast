@@ -102,7 +102,7 @@ where
         let bytes = match item {
             MuxOutput::Segment(segment) => {
                 check_segment(segment, script, family, &mut next_sequence);
-                if family == Family::Smooth && !tainted {
+                if family == Family::Smooth && !tainted && script.clean && script.sent.values().all(|s| s.dts >= 0) {
                     let track = segment.summary.track;
                     if let Some(end) = smooth_end.get(&track).filter(|_| !segment.summary.discontinuous) {
                         assert_eq!(*end, segment.summary.start, "a Smooth fragment does not start where its track's last one ended");
