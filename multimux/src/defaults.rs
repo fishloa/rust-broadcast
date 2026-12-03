@@ -33,3 +33,9 @@ pub(crate) const SPLICED_SEGMENTS_KEPT: usize = 16;
 /// without a fresh consent check before treating the peer as gone.
 #[cfg(feature = "whep")]
 pub(crate) const WHEP_INBOUND_SILENCE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long an unparked resource request may wait on its first resolve to
+/// learn whether the resource is one it must park for (a part or segment not
+/// produced yet). It only has to be long enough for the engine to answer
+/// `Await` once; the real wait, under the route's blocking pool, follows.
+pub(crate) const PARK_PROBE: Duration = Duration::from_millis(1);

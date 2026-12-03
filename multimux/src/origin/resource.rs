@@ -48,6 +48,7 @@ use media_plane::ids::SegmentSeq;
 use media_plane::trunk::Trunk;
 
 use crate::http::{self, BLOCKING_RELOAD_TIMEOUT};
+use crate::origin::limit;
 use crate::route::{ProgramServing, RouteHandle};
 
 pub(crate) const MP4_CONTENT_TYPE: &str = "video/mp4";
@@ -195,15 +196,29 @@ async fn dynamic_file(
     let request = HlsRequest::Resource { name: file.clone() };
     let priority = ll_hls.http_priority(&request);
     let priority_value = header::HeaderValue::from_str(&format!("u={}", priority.urgency)).ok();
-    let resp = http::resolve_blocking(
+    let (mut resp, would_wait) = http::resolve_blocking_timed(
         &trunk,
         serving.warms(),
         &ll_hls,
-        request,
-        BLOCKING_RELOAD_TIMEOUT,
+        request.clone(),
+        crate::defaults::PARK_PROBE,
         BlockingRequestGuard::new,
     )
     .await;
+    if would_wait {
+        if let Err(shed) = limit::park() {
+            return *shed;
+        }
+        resp = http::resolve_blocking(
+            &trunk,
+            serving.warms(),
+            &ll_hls,
+            request.clone(),
+            BLOCKING_RELOAD_TIMEOUT,
+            BlockingRequestGuard::new,
+        )
+        .await;
+    }
     let mut resp = match http::into_response(resp, StatusCode::NOT_FOUND, |body| {
         let seq = segment_sequence(&ll_hls, &file, container);
         let body = present_segment(&trunk, &serving.spliced, seq, body);
@@ -213,6 +228,11 @@ async fn dynamic_file(
         // filename the chunked-transfer path (issue #721) can serve while
         // its segment is still in progress -- try that before giving up.
         resp if resp.status() == StatusCode::NOT_FOUND => {
+            if ll_hls.stream_in_progress_segment(&request).is_some()
+                && let Err(shed) = limit::park()
+            {
+                return *shed;
+            }
             if let Some(resp) = stream_in_progress_segment(
                 Arc::clone(&serving),
                 Arc::clone(&trunk),

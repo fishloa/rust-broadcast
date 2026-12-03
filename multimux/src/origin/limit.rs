@@ -239,6 +239,69 @@ pub struct BudgetLimit<S> {
     idle_write_timeout: Duration,
 }
 
+tokio::task_local! {
+    static PARKING: Parking;
+}
+
+/// What one admitted request holds and may exchange: its permit and the
+/// route's blocking pool. A handler that finds it must wait for something
+/// that does not exist yet (a preload-hinted part, an in-progress LL-DASH
+/// segment) calls [`park`] before waiting, which moves it from the ordinary
+/// pool to the route's blocking pool, so an ordinary request never waits.
+#[derive(Clone)]
+struct Parking {
+    held: Arc<parking_lot::Mutex<Option<OwnedSemaphorePermit>>>,
+    blocking_pool: Arc<Semaphore>,
+    in_blocking_pool: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Parking {
+    fn new(
+        permit: OwnedSemaphorePermit,
+        blocking_pool: Arc<Semaphore>,
+        in_blocking_pool: bool,
+    ) -> Self {
+        Self {
+            held: Arc::new(parking_lot::Mutex::new(Some(permit))),
+            blocking_pool,
+            in_blocking_pool: Arc::new(std::sync::atomic::AtomicBool::new(in_blocking_pool)),
+        }
+    }
+
+    fn park(&self) -> bool {
+        use std::sync::atomic::Ordering::AcqRel;
+        if self.in_blocking_pool.swap(true, AcqRel) {
+            return true;
+        }
+        match Arc::clone(&self.blocking_pool).try_acquire_owned() {
+            Ok(permit) => {
+                *self.held.lock() = Some(permit);
+                true
+            }
+            Err(_) => {
+                self.in_blocking_pool
+                    .store(false, std::sync::atomic::Ordering::Release);
+                false
+            }
+        }
+    }
+
+    fn take(&self) -> Option<OwnedSemaphorePermit> {
+        self.held.lock().take()
+    }
+}
+
+/// Move the calling request into its route's blocking pool before it waits
+/// (see [`Parking`]). `Err` carries the `503` + `Retry-After` the handler
+/// returns when the pool is full; a request outside [`BudgetLimit`] (a test
+/// calling the handler directly) is not accounted and is always `Ok`.
+pub(crate) fn park() -> Result<(), Box<Response<Body>>> {
+    match PARKING.try_with(Parking::park) {
+        Ok(false) => Err(Box::new(shed_into_response(Budget::BlockingReload))),
+        Ok(true) | Err(_) => Ok(()),
+    }
+}
+
 /// A response body that owns a pool permit.
 pub struct PermitBody {
     inner: Body,
@@ -367,12 +430,13 @@ where
         let budget = classify(req.uri());
         let queue_timeout = self.queue_timeout;
         let idle_write_timeout = self.idle_write_timeout;
+        let blocking_pool = self.reload.pool_for(req.uri().path());
         let pool = match budget {
             Budget::Exempt => {
                 let mut svc = self.inner.clone();
                 return Box::pin(async move { svc.ready().await?.call(req).await });
             }
-            Budget::BlockingReload => self.reload.pool_for(req.uri().path()),
+            Budget::BlockingReload => Arc::clone(&blocking_pool),
             Budget::Ordinary => Arc::clone(&self.ordinary),
         };
         let mut svc = self.inner.clone();
@@ -381,8 +445,16 @@ where
                 Ok(Ok(p)) => p,
                 Ok(Err(_)) | Err(_) => return Ok(shed_into_response(budget)),
             };
-            let resp = svc.ready().await?.call(req).await?;
-            Ok(PermitBody::pin_permit(resp, permit, idle_write_timeout))
+            let parking = Parking::new(permit, blocking_pool, budget == Budget::BlockingReload);
+            let resp = PARKING
+                .scope(parking.clone(), async {
+                    svc.ready().await?.call(req).await
+                })
+                .await?;
+            match parking.take() {
+                Some(permit) => Ok(PermitBody::pin_permit(resp, permit, idle_write_timeout)),
+                None => Ok(resp),
+            }
         })
     }
 }
