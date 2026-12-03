@@ -674,8 +674,9 @@ pub(crate) fn validate_push_reconnect(policy: &ReconnectPolicy) -> Result<()> {
 /// every configured route) — independent of, and unrelated to, any given
 /// route's own ingest [`AuthSpec`]/URL-userinfo credentials. `None` (the
 /// default) leaves every output route open, unchanged from pre-#663
-/// behaviour. Ops endpoints (`/healthz`/`/readyz`/`/metrics`) are never
-/// gated by this — see `crate::origin::router`'s docs.
+/// behaviour. Liveness and readiness (`/healthz`/`/readyz`) are never
+/// gated by this; `/metrics` is, because it lists every route name — see
+/// `crate::origin::router`'s docs.
 ///
 /// Unlike [`AuthSpec`] (which lets the *server*'s own challenge pick Basic vs
 /// Digest), this is the *server* issuing the challenge, so the scheme itself
