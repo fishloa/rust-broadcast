@@ -552,9 +552,7 @@ impl Segmenter {
             .tracks
             .iter_mut()
             .find(|t| t.spec.track_id == track_id)
-            .ok_or(Error::InvalidInput(
-                "set_start_decode_time: unknown track_id",
-            ))?;
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
         t.base_decode = base;
         Ok(())
     }
@@ -591,7 +589,7 @@ impl Segmenter {
             .tracks
             .iter()
             .position(|t| t.spec.track_id == track)
-            .ok_or(Error::InvalidInput("push: unknown track_id"))?;
+            .ok_or(Error::UnannouncedTrack { track })?;
 
         // Cut before buffering when the anchor hits a keyframe past the target.
         let cut_now = idx == self.anchor

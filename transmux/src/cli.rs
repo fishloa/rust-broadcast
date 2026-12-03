@@ -1029,9 +1029,7 @@ impl SmoothStream {
             .iter()
             .find(|(candidate, _)| *candidate == track)
             .map(|(_, name)| name.as_str())
-            .ok_or(CliError::Transmux(crate::Error::InvalidInput(
-                "smooth: a fragment names a track that was not announced",
-            )))
+            .ok_or(CliError::Transmux(crate::Error::UnannouncedTrack { track }))
     }
 
     fn stage(&mut self, segment: &SegmentOut, emit: &mut dyn Emit) -> CliResult<()> {
@@ -1058,9 +1056,9 @@ impl SmoothStream {
             let index = specs
                 .iter()
                 .position(|spec| spec.track_id == fragment.track)
-                .ok_or(CliError::Transmux(crate::Error::InvalidInput(
-                    "smooth: a fragment names a track that was not announced",
-                )))?;
+                .ok_or(CliError::Transmux(crate::Error::UnannouncedTrack {
+                    track: fragment.track,
+                }))?;
             let quality =
                 qualities
                     .get(index)

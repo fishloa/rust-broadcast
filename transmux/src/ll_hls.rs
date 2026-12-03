@@ -654,7 +654,7 @@ impl LlHlsSegmenter {
             .tracks
             .iter()
             .position(|t| t.spec.track_id == track_id)
-            .ok_or(Error::InvalidInput("push: unknown track_id"))?;
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
 
         if self.external_cuts {
             if sample.timing.and_then(|t| t.dts()).is_none() {
@@ -1280,9 +1280,7 @@ impl LlHlsSegmenter {
             .tracks
             .iter_mut()
             .find(|t| t.spec.track_id == track_id)
-            .ok_or(Error::InvalidInput(
-                "set_start_decode_time: unknown track_id",
-            ))?;
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
         if track.pending.is_empty() {
             track.seg_base_decode = base;
             track.part_base_decode = base;

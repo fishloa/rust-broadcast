@@ -556,7 +556,7 @@ impl Stage for RtpPacketiserStage {
             }
         };
         let Some(index) = self.tracks.iter().position(|t| t.spec.track_id == track) else {
-            return Err(Error::InvalidInput("rtp: sample for an unannounced track"));
+            return Err(Error::UnannouncedTrack { track });
         };
         let packets = match self.tracks[index].kind {
             RtpMediaKind::H264 => {

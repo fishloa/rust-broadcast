@@ -445,9 +445,7 @@ impl StreamingTsHlsSegmenter {
             .tracks
             .iter_mut()
             .find(|t| t.spec.track_id == track_id)
-            .ok_or(Error::InvalidInput(
-                "set_start_decode_time: unknown track_id",
-            ))?;
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
         if track.pending.is_empty() {
             track.base_decode = base;
         }
@@ -694,7 +692,7 @@ impl StreamingTsHlsSegmenter {
             .tracks
             .iter()
             .position(|t| t.spec.track_id == track_id)
-            .ok_or(Error::InvalidInput("push: unknown track_id"))?;
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
 
         if self.awaiting_idr {
             if idx != self.anchor {

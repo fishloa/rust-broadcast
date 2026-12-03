@@ -338,6 +338,7 @@ mod ts_psi;
 mod ts_sync_loss_degraded;
 mod ts_to_cmaf;
 mod ts_vvc_ac4_carriage;
+mod unannounced_track;
 mod uuid_child_roundtrip;
 mod validate;
 #[cfg(feature = "matroska")]

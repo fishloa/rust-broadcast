@@ -904,7 +904,7 @@ impl SmoothSegmenter {
             .tracks
             .iter()
             .position(|t| t.spec.track_id == track)
-            .ok_or(Error::InvalidInput("smooth: unknown track_id"))?;
+            .ok_or(Error::UnannouncedTrack { track })?;
         self.start_before_origin(index, &sample);
         if self.tracks[index].awaiting_break {
             let natural = self.relative_ticks(index, &sample);
