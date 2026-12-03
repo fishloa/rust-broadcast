@@ -583,8 +583,9 @@ fn data_track_subtitle_pes_passthrough() {
     // capture, asserted as a floor so a regression to zero is caught. One of
     // the two was a unit held from before the PMT, which the default policy
     // now drops like a live one: the measured outcome is one.
-    assert!(
-        data_track.samples.len() >= 1,
+    assert_eq!(
+        data_track.samples.len(),
+        1,
         "the units whose packets arrived intact must survive: {} of {} PES          delivered",
         data_track.samples.len(),
         all_pes.len()
