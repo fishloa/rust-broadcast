@@ -70,12 +70,8 @@ fn video_feed(first: i64, frames: i64) -> impl Iterator<Item = Feed> {
 }
 
 fn audio_feed(first_dts: i64, frames: i64) -> impl Iterator<Item = Feed> {
-    (0..frames).map(move |i| {
-        Feed::Sample(
-            AUDIO,
-            audio_sample(first_dts + i * i64::from(AUDIO_FRAME)),
-        )
-    })
+    (0..frames)
+        .map(move |i| Feed::Sample(AUDIO, audio_sample(first_dts + i * i64::from(AUDIO_FRAME))))
 }
 
 fn stated_secs(segment: &SegmentOut) -> f64 {
@@ -281,7 +277,10 @@ fn the_anchor_prefers_audio_to_other_tracks() {
     let video = video_track().config;
     assert_eq!(choose_anchor([&other, &audio].into_iter()).unwrap(), 1);
     assert_eq!(choose_anchor([&audio, &other].into_iter()).unwrap(), 0);
-    assert_eq!(choose_anchor([&other, &audio, &video].into_iter()).unwrap(), 2);
+    assert_eq!(
+        choose_anchor([&other, &audio, &video].into_iter()).unwrap(),
+        2
+    );
 }
 
 fn ll_hls() -> LlHlsSegmenter {
@@ -298,7 +297,10 @@ fn ll_hls() -> LlHlsSegmenter {
 fn ll_hls_outputs(
     stage: &mut LlHlsSegmenter,
     feed: impl IntoIterator<Item = Feed>,
-) -> (Vec<transmux::ll_hls::SegmentInfo>, Vec<transmux::ll_hls::PartInfo>) {
+) -> (
+    Vec<transmux::ll_hls::SegmentInfo>,
+    Vec<transmux::ll_hls::PartInfo>,
+) {
     let mut segments = Vec::new();
     let mut parts = Vec::new();
     let mut drain = |stage: &mut LlHlsSegmenter| {
@@ -330,7 +332,10 @@ fn ll_hls_states_the_video_span_when_audio_leads_and_trails() {
     let stated: f64 = segments.iter().map(|s| s.duration.as_secs_f64()).sum();
     assert!((stated - video_secs(VIDEO_FRAMES)).abs() < 1e-6);
     let parted: f64 = parts.iter().map(|p| p.duration.as_secs_f64()).sum();
-    assert!((parted - stated).abs() < 1e-6, "the parts tile the segments");
+    assert!(
+        (parted - stated).abs() < 1e-6,
+        "the parts tile the segments"
+    );
 }
 
 #[test]

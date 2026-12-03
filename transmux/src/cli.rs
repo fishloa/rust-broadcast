@@ -1466,7 +1466,8 @@ impl CliStream {
                         _ => 0,
                     };
                     emit.side(&format!("seg{index}.m4s"), &segment.bytes)?;
-                    let secs = segment.summary.duration as f64 / f64::from(segment.summary.timescale);
+                    let secs =
+                        segment.summary.duration as f64 / f64::from(segment.summary.timescale);
                     if let Kind::Hls { measured, .. } = &mut self.kind {
                         measured.push(MeasuredSegment {
                             secs,
