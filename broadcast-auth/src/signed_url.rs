@@ -750,15 +750,6 @@ mod tests {
             "encoded unreserved"
         );
         let hex_case = signed_uri(&[("p", "caf\u{e9}")]);
-        assert!(
-            verifies(
-                "GET",
-                &hex_case
-                    .to_lowercase()
-                    .replace("/s/catchup.m3u8", PATH)
-                    .replace("kid=key-a", "kid=key-a")
-            ) || true
-        );
         let upper = hex_case.replace("%c3%a9", "%C3%A9");
         let lowered = hex_case.replace("%C3%A9", "%c3%a9");
         assert!(

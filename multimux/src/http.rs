@@ -30,10 +30,6 @@ use tokio::sync::Semaphore;
 
 use crate::route::ProgramServing;
 
-/// Upper bound on how long [`resolve_blocking`] parks a caller waiting for a
-/// [`ServedEgress::resolve`] to stop answering [`EgressResponse::Await`] — no
-/// call site may wait longer than this.
-
 /// Resolves `route`'s single-program-route [`ProgramServing`] bundle
 /// ([`crate::route::SPTS_PROGRAM_ID`]) against its registry, handling the
 /// three-way [`crate::route::ProgramResolution`] the same way at every
