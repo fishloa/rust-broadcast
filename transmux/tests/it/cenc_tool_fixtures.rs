@@ -1096,3 +1096,50 @@ fn our_avc_subsample_map_is_the_tools_map_byte_for_byte() {
     }
     assert!(compared > 100, "{compared} sample maps compared");
 }
+
+fn without_pps(media: &Collected) -> Collected {
+    let mut stripped = media.clone();
+    let transmux::CodecConfig::Avc { config, .. } = &mut stripped.tracks[0].spec.config else {
+        panic!("not an AVC track");
+    };
+    config.config.pps.clear();
+    stripped
+}
+
+/// A slice whose parameter sets the stage never saw keeps the map of the NAL
+/// header only, is reported once through `take_damage`, and the sample is
+/// still encrypted and decrypts to the clear clip.
+#[test]
+fn a_slice_whose_header_cannot_be_located_is_reported_and_still_encrypted() {
+    let clear = demux("src-avc.mp4");
+    for scheme in [CencScheme::Cenc, CencScheme::Cens, CencScheme::Cbcs] {
+        let mut located = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+        crate::cenc_support::run(&mut located, &clear).expect("encrypt");
+        assert!(located.take_damage().is_none(), "{scheme}");
+        assert_eq!(located.unlocated_slice_headers(), 0, "{scheme}");
+
+        let stripped = without_pps(&clear);
+        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+        let protected = crate::cenc_support::run(&mut stage, &stripped).expect("encrypt");
+        let damage = stage.take_damage().expect("a report");
+        assert_eq!(
+            damage.kind(),
+            broadcast_core::damage::DamageKind::MetadataUninterpreted
+        );
+        assert!(stage.take_damage().is_none(), "{scheme}: reports coalesce");
+        let vcl = nal_shapes(&clear, false)
+            .iter()
+            .flatten()
+            .filter(|n| n.vcl)
+            .count() as u64;
+        assert_eq!(stage.unlocated_slice_headers(), vcl, "{scheme}");
+        assert_eq!(damage.location().ordinal(), Some(vcl), "{scheme}");
+        for sample in nal_shapes(&protected, false) {
+            for nal in sample.iter().filter(|n| n.vcl) {
+                assert!(nal.clear_prefix < AVC_NAL_HEADER_LEN + BLOCK_REMAINDER_MAX + 1);
+            }
+        }
+        let plain = decrypt(&protected, KeyMap::new().with_key(KID, KEY)).expect("decrypt");
+        assert_eq!(samples(&plain), samples(&clear), "{scheme}");
+    }
+}
