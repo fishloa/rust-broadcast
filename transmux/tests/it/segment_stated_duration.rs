@@ -143,10 +143,10 @@ fn lead_and_tail_feed() -> Vec<Feed> {
     let lead = audio_frames_covering(LEAD_SECS);
     let body = audio_frames_covering(3);
     let mut feed: Vec<Feed> = audio_feed(0, lead).collect();
-    let mut video = video_feed(0, VIDEO_FRAMES).peekable();
+    let video = video_feed(0, VIDEO_FRAMES);
     let mut audio = audio_feed(lead * i64::from(AUDIO_FRAME), body + lead);
     let mut audio_next = audio.next();
-    while let Some(item) = video.next() {
+    for item in video {
         let Feed::Sample(_, sample) = &item else {
             continue;
         };

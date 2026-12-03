@@ -2040,6 +2040,8 @@ fn same_shape(src: &Collected, dst: &Collected) -> Result<(), String> {
     }
 }
 
+type MatrixCase<'a> = (&'a str, Container, Vec<u8>, &'a [(&'a str, Cell)]);
+
 /// Inputs the plain table cannot hold: two audio tracks, and a timeline break.
 /// Every output reads back with every audio and video track and every sample,
 /// from the seekable read and the forward read alike. FLV carries one audio and
@@ -2047,7 +2049,7 @@ fn same_shape(src: &Collected, dst: &Collected) -> Result<(), String> {
 #[test]
 fn cli_matrix_multi_audio_and_discontinuity_every_output() {
     let eac3_refusals = [("flv", flv("E-AC-3")), ("smooth", smooth("E-AC-3"))];
-    let cases: [(&str, Container, Vec<u8>, &[(&str, Cell)]); 3] = [
+    let cases: [MatrixCase; 3] = [
         ("two audio tracks", Container::Mp4, multi_audio_input(), &[]),
         ("a timeline break", Container::MpegTs, broken_capture(), &[]),
         (
