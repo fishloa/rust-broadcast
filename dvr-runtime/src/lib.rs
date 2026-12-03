@@ -234,7 +234,6 @@ impl std::fmt::Display for PeriodNum {
 /// Whole-period retention bounds. `None` disables that axis; at least one
 /// must be set, or the archive would grow without bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct RetentionLimits {
     /// Keep at most this many closed periods.
     pub periods: Option<NonZeroUsize>,

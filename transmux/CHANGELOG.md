@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Error::UnannouncedTrack { track }` is the one error for a sample (or `set_start_decode_time`) naming a track the stage was never told about, raised by every segmenter, mux, packetiser and transform stage. It replaces `RebaseUnannouncedTrack`, `InterleaveUnannouncedTrack`, `CencUnannouncedTrack`, `FlvError::UnknownTrack` and the untyped `Error::InvalidInput("... unknown track_id" / "... unannounced track")` strings, which carried no track id.
 - `set_start_decode_time` on `Segmenter`, `StreamingTsHlsSegmenter` and `LlHlsSegmenter` is set once per track, before the track's first sample: once the track has taken a sample it returns the new `Error::TrackAlreadyStarted { track }` instead of silently rewinding the clock between segments. `set_start_time` stays a no-op once any track has started (it used to test for pending samples, which a finished segment empties).
 - `StreamingTsHlsSegmenter::new` and `with_start_sequence` take a `TsHlsTimings { max_pcr_fill, catch_up_hold }` instead of the bare `max_pcr_fill` `Duration`: the 1 s hold for a cut waiting on lagging audio was a library-chosen constant and is now the caller's. `transmux`'s CLI holds 1 s.
+- `FlvDemuxLimits`, `PsDemuxLimits`, `RtpStreamLimits` and `TsDemuxLimits` are no longer `#[non_exhaustive]`: a caller builds them as a literal, as `docs/API-CONVENTIONS.md` says of every `*Limits` value struct.
 
 ### Fixed
 

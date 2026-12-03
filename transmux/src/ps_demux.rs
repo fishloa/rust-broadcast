@@ -153,7 +153,6 @@ const VIDEO_TIMESCALE: Timescale = broadcast_core::timescale!(crate::rtp::VIDEO_
 /// the stream that cannot proceed is reported as a [`Damage`] and dropped, and
 /// the other streams play on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct PsDemuxLimits {
     /// Largest elementary-stream prefix examined while a stream's codec or
     /// config is still undecided: the video probe, and the AC-3 bytes searched

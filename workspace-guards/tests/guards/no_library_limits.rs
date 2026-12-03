@@ -26,6 +26,10 @@
 //!    `Duration::from_{secs,millis,micros,nanos}(<literal>)` outside a `const`
 //!    whose doc comment cites a specification.
 //!
+//! 6. `#[non_exhaustive]` on a `pub struct` named `*Limits`, `*Timings` or
+//!    `*Bounds`: the caller builds those as a literal and passes them to `new`
+//!    (`docs/API-CONVENTIONS.md`, "Construction").
+//!
 //! "Cites a specification" is [`cites_a_specification`]: a `private/specs` path,
 //! a `§`, an `RFC <n>`, or a named standards body with a number.
 //!
@@ -106,6 +110,8 @@ pub const KIND_CONST: &str = "const";
 pub const KIND_SENTINEL: &str = "max-sentinel";
 pub const KIND_OPTION: &str = "optional-limit";
 pub const KIND_LITERAL: &str = "literal";
+pub const KIND_NON_EXHAUSTIVE: &str = "non-exhaustive-value-struct";
+const VALUE_STRUCT_SUFFIXES: &[&str] = &["Limits", "Timings", "Bounds"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Hit {
@@ -270,6 +276,34 @@ fn detect_defaults(src: &Source, hits: &mut Vec<Hit>) {
                     text: format!("impl Default for {name} supplies a number"),
                 });
             }
+        }
+    }
+}
+
+fn detect_non_exhaustive_value_structs(src: &Source, hits: &mut Vec<Hit>) {
+    for (i, line) in src.code.iter().enumerate() {
+        let t = line.trim();
+        let Some(name) = t
+            .strip_prefix("pub struct ")
+            .and_then(|rest| ident_after(rest, ""))
+        else {
+            continue;
+        };
+        if !ends_with_any(name, VALUE_STRUCT_SUFFIXES) {
+            continue;
+        }
+        let attributed = src.code[..i]
+            .iter()
+            .rev()
+            .map(|l| l.trim())
+            .take_while(|l| l.is_empty() || l.starts_with("#["))
+            .any(|l| l == "#[non_exhaustive]");
+        if attributed {
+            hits.push(Hit {
+                line: i + 1,
+                kind: KIND_NON_EXHAUSTIVE,
+                text: src.docs[i].trim().to_string(),
+            });
         }
     }
 }
@@ -546,6 +580,7 @@ pub fn detect(text: &str) -> Vec<Hit> {
     let src = Source::new(text);
     let mut hits = Vec::new();
     detect_defaults(&src, &mut hits);
+    detect_non_exhaustive_value_structs(&src, &mut hits);
     detect_consts(&src, &mut hits);
     detect_sentinels(&src, &mut hits);
     detect_option_fields(&src, &mut hits);
@@ -649,6 +684,30 @@ fn exempt_and_allow_entries_are_reasoned() {
 
 fn kinds(src: &str) -> Vec<&'static str> {
     detect(src).into_iter().map(|h| h.kind).collect()
+}
+
+#[test]
+fn detector_non_exhaustive_value_structs() {
+    assert_eq!(
+        kinds(
+            "#[derive(Clone)]\n#[non_exhaustive]\npub struct PsDemuxLimits {\n    pub a: usize,\n}\n"
+        ),
+        [KIND_NON_EXHAUSTIVE]
+    );
+    assert_eq!(
+        kinds("/// docs\n#[non_exhaustive]\npub struct SessionTimings {\n    pub a: u32,\n}\n"),
+        [KIND_NON_EXHAUSTIVE]
+    );
+    assert!(
+        kinds("#[derive(Clone)]\npub struct PsDemuxLimits {\n    pub a: usize,\n}\n").is_empty()
+    );
+    assert!(
+        kinds("#[non_exhaustive]\npub struct IngestConfig {\n    pub a: usize,\n}\n").is_empty()
+    );
+    assert!(
+        kinds("#[non_exhaustive]\npub enum DemuxLimits {\n    A,\n}\n").is_empty(),
+        "only a struct is a value struct"
+    );
 }
 
 #[test]
