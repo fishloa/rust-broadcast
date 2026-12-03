@@ -2292,7 +2292,10 @@ mod discontinuity_tests {
         for dts in (5000..=6600).step_by(200) {
             seg.push(id, bare(dts, false)).expect("post-break sample");
         }
-        assert!(seg.next_part_index > 0, "no part was emitted before the break");
+        assert!(
+            seg.next_part_index > 0,
+            "no part was emitted before the break"
+        );
         seg.feed(MuxInput::Discontinuity { track: Some(id) }, Instant::ZERO)
             .expect("second break after parts were emitted");
         for dts in [9000, 9200, 9400] {
