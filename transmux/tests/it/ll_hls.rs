@@ -2535,7 +2535,7 @@ fn ll_hls_playlist_over(samples: Vec<(bool, Sample)>) -> (String, Vec<(String, V
     files.push(("init.mp4".into(), stage.init_segment().unwrap()));
     let mut open_parts = Vec::new();
     let mut segments = Vec::new();
-    let mut drain = |stage: &mut LlHlsSegmenter,
+    let drain = |stage: &mut LlHlsSegmenter,
                      files: &mut Vec<(String, Vec<u8>)>,
                      open_parts: &mut Vec<broadcast_hls::PartSpec>,
                      segments: &mut Vec<MediaSegment>| {

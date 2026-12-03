@@ -1576,3 +1576,50 @@ fn hevc_slice_header_length_is_the_clear_run_of_the_tools_run_now() {
     }
     assert!(compared > 0);
 }
+
+const SLICES_PAST_THE_8_BIT_SAIZ: usize = 50;
+
+fn with_every_sample_repeated(media: &Collected, copies: usize) -> Collected {
+    let mut wide = media.clone();
+    for sample in &mut wide.tracks[0].samples {
+        let one = sample.data.clone();
+        let mut data = Vec::new();
+        for _ in 0..copies {
+            data.extend_from_slice(&one);
+        }
+        sample.data = data.into();
+    }
+    wide
+}
+
+/// A sample whose subsample map needs more than 255 bytes of auxiliary
+/// information is stated in `saiz`'s 16-bit form (ISO/IEC 14496-12:2026 8.7.8.2),
+/// which Bento4 1.6 and GPAC 26.07 do not read (`de-facto/isobmff/cenc.md`
+/// section 3): the encryptor still writes it, and says so through
+/// `take_damage` as a degraded report so a caller knows the output has a
+/// reader the common tools lack.
+#[test]
+fn a_sample_needing_the_wide_saiz_form_is_reported_degraded() {
+    use broadcast_core::damage::{DamageKind, Severity};
+    let clear = demux("src-avc.mp4");
+    for scheme in [CencScheme::Cenc, CencScheme::Cbcs] {
+        let mut narrow = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+        crate::cenc_support::run(&mut narrow, &clear).expect("encrypt");
+        assert!(narrow.take_damage().is_none(), "{scheme}: 8-bit saiz, no report");
+
+        let wide = with_every_sample_repeated(&clear, SLICES_PAST_THE_8_BIT_SAIZ);
+        let mut stage = CencEncryptStage::new(KEY, config(scheme, true, false)).expect("config");
+        let protected = crate::cenc_support::run(&mut stage, &wide).expect("encrypt");
+        let damage = stage.take_damage().expect("a report");
+        assert_eq!(damage.kind(), DamageKind::LimitReached, "{scheme}");
+        assert_eq!(damage.severity(), Severity::Degraded, "{scheme}");
+        assert_eq!(
+            damage.location().ordinal(),
+            Some(wide.tracks[0].samples.len() as u64),
+            "{scheme}: the running count of samples"
+        );
+        assert!(stage.take_damage().is_none(), "{scheme}: reports coalesce");
+        let plain = decrypt(&protected, KeyMap::new().with_key(KID, KEY)).expect("decrypt");
+        assert_eq!(samples(&plain), samples(&wide), "{scheme}: still decrypts");
+    }
+}

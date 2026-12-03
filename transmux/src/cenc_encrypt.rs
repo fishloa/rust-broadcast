@@ -330,6 +330,8 @@ pub struct CencEncryptStage {
     ready: VecDeque<MuxInput>,
     unlocated_slice_headers: u64,
     damage: Option<Damage>,
+    wide_saiz_samples: u64,
+    wide_saiz_damage: Option<Damage>,
 }
 
 /// The NAL layout of a track and the parameter sets its slice headers need.
@@ -486,6 +488,8 @@ impl CencEncryptStage {
             ready: VecDeque::new(),
             unlocated_slice_headers: 0,
             damage: None,
+            wide_saiz_samples: 0,
+            wide_saiz_damage: None,
         })
     }
 
@@ -498,8 +502,17 @@ impl CencEncryptStage {
     /// call, names the track of the latest, and its ordinal is the running
     /// count, so a stream whose parameter sets never arrive costs one pending
     /// report, not one per sample.
+    ///
+    /// A sample whose auxiliary information (the IV and its subsample map)
+    /// exceeds 255 bytes is stated in `saiz`'s 16-bit form (ISO/IEC 14496-12:2026
+    /// 8.7.8.2). Bento4 1.6 and GPAC 26.07 do not read that form (the
+    /// evidence is `private/specs-verified/de-facto/isobmff/cenc.md`, section
+    /// 3), so the file is written and the sample reported here as a
+    /// [`DamageKind::LimitReached`] of [`Severity::Degraded`], coalesced like
+    /// the other report and returned after it; the ordinal is the running
+    /// count of such samples.
     pub fn take_damage(&mut self) -> Option<Damage> {
-        self.damage.take()
+        self.damage.take().or_else(|| self.wide_saiz_damage.take())
     }
 
     /// The number of slice headers whose end could not be found, over the
@@ -598,6 +611,27 @@ impl CencEncryptStage {
                     DamageLocation::new()
                         .with_track(track)
                         .with_ordinal(self.unlocated_slice_headers),
+                ),
+            );
+        }
+        let aux_size = iv.len()
+            + if subsamples.is_empty() {
+                0
+            } else {
+                SUBSAMPLE_COUNT_LEN + subsamples.len() * SUBSAMPLE_ENTRY_LEN
+            };
+        if aux_size > usize::from(u8::MAX) {
+            self.wide_saiz_samples = self.wide_saiz_samples.saturating_add(1);
+            self.wide_saiz_damage = Some(
+                Damage::new(
+                    DamageKind::LimitReached,
+                    Severity::Degraded,
+                    WIDE_SAIZ_SAMPLE,
+                )
+                .with_location(
+                    DamageLocation::new()
+                        .with_track(track)
+                        .with_ordinal(self.wide_saiz_samples),
                 ),
             );
         }
@@ -1051,6 +1085,16 @@ const HEADER_PROBE_GROWTH: usize = 2;
 
 /// What a [`Damage`] from [`CencEncryptStage::take_damage`] names.
 const UNLOCATED_SLICE_HEADER: &str = "slice header end (kept protected)";
+
+/// What the [`Damage`] for a sample whose auxiliary information needs `saiz`'s
+/// 16-bit form names: written, but not read by Bento4 1.6 or GPAC 26.07.
+const WIDE_SAIZ_SAMPLE: &str = "saiz 16-bit form (read by few tools)";
+
+/// Bytes of a `senc` entry's `subsample_count`.
+const SUBSAMPLE_COUNT_LEN: usize = 2;
+
+/// Bytes of one `senc` subsample entry: a 16-bit clear and a 32-bit protected count.
+const SUBSAMPLE_ENTRY_LEN: usize = 6;
 
 /// Derive `tenc`'s `(default_per_sample_iv_size, default_constant_IV)` pair
 /// from the chosen [`IvGen`] and [`ConstantIvSenc`] choice (Common Encryption, de facto):
