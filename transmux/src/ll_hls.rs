@@ -64,7 +64,8 @@ use crate::mux_stage::MuxInput;
 use crate::pipeline::build_chunk;
 use crate::pipeline::{FragmentTrackData, Sample, TrackSpec, build_init_segment};
 use crate::segmenter::{
-    MediaClock, PendingBuf, PendingLimits, choose_anchor, no_sync_sample_error,
+    MediaClock, MediaPreference, PendingBuf, PendingLimits, choose_anchor, no_sync_sample_error,
+    stating_track,
 };
 use broadcast_core::units::{MILLIS_PER_SEC, NANOS_PER_SEC};
 
@@ -1422,8 +1423,15 @@ impl LlHlsSegmenter {
         self.next_seq += 1;
 
         // See `part_target_secs` above for why `.max(1)` guards this division.
-        let seg_duration =
-            ticks_duration(self.anchor_seg_dur, self.tracks[self.anchor].spec.timescale);
+        let (stating, stated_ticks) = self.stating_span(|i, t| {
+            if i == self.anchor {
+                self.anchor_seg_dur
+            } else {
+                let mut clock = MediaClock::resumed_at(t.seg_clock.last_dts());
+                t.pending.iter().map(|s| clock.tick(s)).sum()
+            }
+        });
+        let seg_duration = ticks_duration(stated_ticks, self.tracks[stating].spec.timescale);
         self.ready.push_back(LlHlsStageOutput::Segment(SegmentInfo {
             bytes: seg_bytes,
             duration: seg_duration,
@@ -1456,6 +1464,23 @@ impl LlHlsSegmenter {
         self.current_segment += 1;
         self.next_part_index = 0;
         Ok(())
+    }
+
+    /// The track a segment (or part) states its duration from and that span in
+    /// the track's own ticks: the anchor when `span` gives it any time, else the
+    /// most preferred media type that has some ([`stating_track`]). A span of
+    /// none at all is the anchor's, zero.
+    fn stating_span(&self, span: impl Fn(usize, &TrackState) -> u64) -> (usize, u64) {
+        let spans: Vec<(MediaPreference, u64)> = self
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (MediaPreference::of(&t.spec.config), span(i, t)))
+            .collect();
+        match stating_track(self.anchor, &spans) {
+            Some(index) => (index, spans[index].1),
+            None => (self.anchor, 0),
+        }
     }
 
     fn observe_frame(&mut self, elapsed: u64) {
@@ -1693,15 +1718,6 @@ impl LlHlsSegmenter {
             return Ok(());
         }
 
-        // RFC 8216bis section 4.4.4.9: `INDEPENDENT=YES` when the part
-        // *contains* an independent frame, wherever it sits in the part.
-        // Only the samples drained into this part count: the buffer holds
-        // the whole segment.
-        let anchor_state = &self.tracks[anchor];
-        let independent = anchor_state.pending[anchor_state.part_start..take_ends[anchor]]
-            .iter()
-            .any(|s| s.flags.is_sync);
-
         // Part duration = the anchor's decoded span actually drained into this
         // part (`take_ends[anchor] - part_start` samples), not the whole
         // buffered span — the samples past the part target stay for the next
@@ -1721,12 +1737,34 @@ impl LlHlsSegmenter {
         // anchor contributes no time (only audio or teletext samples are left
         // at the cut, or the anchor's samples all have a zero span) is not a
         // Partial Segment of its own: it is not emitted, and its samples stay in
-        // the segment, which is built from every buffered sample.
-        if anchor_span_ticks == 0 {
+        // the segment, which is built from every buffered sample. A segment
+        // whose anchor has no time at all is stated from the most preferred
+        // media type that has some (`stating_track`), so its one part is that
+        // span and the segment is never left listing no part.
+        let anchorless_segment =
+            final_part && self.next_part_index == 0 && self.anchor_seg_dur == 0;
+        if anchor_span_ticks == 0 && !anchorless_segment {
             return Ok(());
         }
-        let part_duration = ticks_duration(anchor_span_ticks, self.tracks[anchor].spec.timescale);
-        let finding = self.unfit_part(part_start, anchor_span_ticks, independent, final_part);
+        let (stating, stated_ticks) = self.stating_span(|i, t| {
+            let end = take_ends[i];
+            let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
+            t.pending[t.part_start..end]
+                .iter()
+                .map(|s| clock.tick(s))
+                .sum()
+        });
+        let stated = &self.tracks[stating];
+        let independent = stated.pending[stated.part_start..take_ends[stating]]
+            .iter()
+            .any(|s| s.flags.is_sync);
+        let part_duration = ticks_duration(stated_ticks, stated.spec.timescale);
+        let stated_anchor_ticks = u64::try_from(
+            u128::from(stated_ticks) * u128::from(anchor_scale)
+                / u128::from(stated.spec.timescale.get()),
+        )
+        .unwrap_or(u64::MAX);
+        let finding = self.unfit_part(part_start, stated_anchor_ticks, independent, final_part);
 
         let seq = self.next_seq;
         let part_bytes = {
