@@ -17,17 +17,38 @@ pub const FIRST_STREAM_ORDINAL: usize = 1;
 
 const CUSTOM_ATTRIBUTES_TOKEN: &str = "{CustomAttributes}";
 
-/// Why a string is not a conforming fragment-URL pattern.
+/// Why a string is not a conforming fragment-URL pattern or track name: the
+/// offending text and the grammar production it failed (§2.2.2.4).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum UrlPatternError {
-    /// The track name is not a `URISAFE-IDENTIFIER-NONNUMERIC` (§2.2.2.4).
-    #[error("`{0}` is not a URI-safe non-numeric track name")]
-    TrackName(String),
-    /// The string is not `QualityLevels({bitrate})/Fragments(<name>={start time})`.
-    #[error("`{0}` is not a MS-SSTR UrlPattern")]
-    Grammar(String),
+#[error("`{text}` is not a MS-SSTR {production}")]
+pub struct UrlPatternError {
+    text: String,
+    production: &'static str,
 }
+
+impl UrlPatternError {
+    fn new(text: &str, production: &'static str) -> Self {
+        Self {
+            text: text.to_string(),
+            production,
+        }
+    }
+
+    /// The text that was refused.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The grammar production the text failed.
+    #[must_use]
+    pub fn production(&self) -> &'static str {
+        self.production
+    }
+}
+
+const PRODUCTION_URL_PATTERN: &str = "UrlPattern";
+const PRODUCTION_TRACK_NAME: &str = "TrackName (a URI-safe non-numeric identifier)";
 
 /// A `StreamIndex@Url` pattern that conforms to the `UrlPattern` grammar of
 /// MS-SSTR §2.2.2.4: `QualityLevels({bitrate})/Fragments(<name>={start time})`.
@@ -45,7 +66,7 @@ impl FragmentUrlPattern {
     /// The pattern for the stream called `track_name`.
     ///
     /// # Errors
-    /// [`UrlPatternError::TrackName`] when `track_name` is not a
+    /// [`UrlPatternError`] when `track_name` is not a
     /// `URISAFE-IDENTIFIER-NONNUMERIC`.
     pub fn new(track_name: &str) -> Result<Self, UrlPatternError> {
         if is_track_name(track_name) {
@@ -53,7 +74,7 @@ impl FragmentUrlPattern {
                 track_name: track_name.to_string(),
             })
         } else {
-            Err(UrlPatternError::TrackName(track_name.to_string()))
+            Err(UrlPatternError::new(track_name, PRODUCTION_TRACK_NAME))
         }
     }
 
@@ -70,9 +91,9 @@ impl FragmentUrlPattern {
     /// Parse a `StreamIndex@Url` value strictly under the `UrlPattern` grammar.
     ///
     /// # Errors
-    /// [`UrlPatternError::Grammar`] for anything the grammar does not produce.
+    /// [`UrlPatternError`] for anything the grammar does not produce.
     pub fn parse(pattern: &str) -> Result<Self, UrlPatternError> {
-        let grammar = || UrlPatternError::Grammar(pattern.to_string());
+        let grammar = || UrlPatternError::new(pattern, PRODUCTION_URL_PATTERN);
         let (quality, fragments) = pattern.split_once('/').ok_or_else(grammar)?;
         let predicate = quality
             .strip_prefix(QUALITY_LEVELS_NOUN)
