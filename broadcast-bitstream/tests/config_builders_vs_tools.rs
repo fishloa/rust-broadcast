@@ -259,13 +259,8 @@ fn the_hvcc_builder_matches_what_gpac_and_ffprobe_read_of_a_muxer_s_record() {
     );
 }
 
-#[test]
-fn the_vvcc_builder_matches_what_gpac_and_ffprobe_read_of_a_muxer_s_record() {
-    if !tools_present() {
-        return;
-    }
-    let name = "ffmpeg-vvc-main10.mp4";
-    let (data, original) = file_and_original(name);
+fn vvc_source_and_built(name: &str) -> (Vec<u8>, VvcConfigurationBox, VvcConfigurationBox) {
+    let data = test_fixtures::read(&format!("{DIR}/{name}"));
     let source =
         VvcConfigurationBox::parse_body(&find_box(&data, b"vvcC")[HEADER_LEN..]).expect("vvcC");
     let nal = |kind: u8| {
@@ -282,6 +277,37 @@ fn the_vvcc_builder_matches_what_gpac_and_ffprobe_read_of_a_muxer_s_record() {
         nal(VvcNalUnitType::PPS),
     )
     .expect("build");
+    (data, source, built)
+}
+
+#[test]
+fn the_vvcc_builder_writes_the_constraint_info_length_the_muxer_wrote() {
+    let (_, source, built) = vvc_source_and_built("ffmpeg-vvc-main10.mp4");
+    let (source_ptl, built_ptl) = (
+        source.config.ptl.as_ref().expect("source ptl"),
+        built.config.ptl.as_ref().expect("built ptl"),
+    );
+    assert_eq!(
+        built_ptl.num_bytes_constraint_info,
+        source_ptl.num_bytes_constraint_info
+    );
+    assert_eq!(
+        built_ptl.general_constraint_info,
+        source_ptl.general_constraint_info
+    );
+    let bytes = bytes_of(&built);
+    let again = VvcConfigurationBox::parse_body(&bytes[HEADER_LEN..]).expect("parse back");
+    assert_eq!(again, built);
+}
+
+#[test]
+fn the_vvcc_builder_matches_what_gpac_and_ffprobe_read_of_a_muxer_s_record() {
+    if !tools_present() {
+        return;
+    }
+    let name = "ffmpeg-vvc-main10.mp4";
+    let (data, original) = file_and_original(name);
+    let (_, _, built) = vvc_source_and_built(name);
     let rebuilt = original.with_file_name("vvc-rebuilt.mp4");
     std::fs::write(&rebuilt, replace_config(&data, b"vvcC", &bytes_of(&built))).expect("write");
     compare(
@@ -297,6 +323,7 @@ fn the_vvcc_builder_matches_what_gpac_and_ffprobe_read_of_a_muxer_s_record() {
             "maxHeight",
             "general_profile_idc",
             "general_level_idc",
+            "general_constraint_info",
             "numTemporalLayers",
         ],
     );

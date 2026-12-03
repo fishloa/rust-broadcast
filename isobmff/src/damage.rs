@@ -81,7 +81,7 @@ impl Warning {
             ),
             Self::KeyIndexWidthUnsettled { offset } => (
                 DamageKind::MetadataUninterpreted,
-                Severity::Informational,
+                Severity::Degraded,
                 Some(*b"senc"),
                 Some(ByteRange::new(offset, 0)),
                 true,

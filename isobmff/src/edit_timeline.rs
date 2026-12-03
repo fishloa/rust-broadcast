@@ -44,6 +44,11 @@ pub enum EditFinding {
         /// Position of the entry in the list.
         index: usize,
     },
+    /// The shift the list resolves to cannot be added to the track's sample
+    /// times without leaving the 64-bit timeline (a leading empty edit of
+    /// near-unbounded length); the shift is ignored and the track plays from
+    /// the times its sample tables state.
+    ShiftNotRepresentable,
 }
 
 impl EditFinding {
@@ -55,6 +60,7 @@ impl EditFinding {
             Self::NotContiguous { .. } => "edit is not contiguous",
             Self::RateNotUnit { .. } => "edit rate is not one",
             Self::InvalidMediaTime { .. } => "invalid media time",
+            Self::ShiftNotRepresentable => "edit shift not representable",
         }
     }
 }

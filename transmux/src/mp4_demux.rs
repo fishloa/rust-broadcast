@@ -43,7 +43,7 @@ use broadcast_core::timescale::Timescale;
 use bytes::{Buf, Bytes, BytesMut};
 use core::num::NonZeroUsize;
 use isobmff::Limits;
-use isobmff::edit_timeline::{EditTimeline, TrackEdits, resolve_movie_edits};
+use isobmff::edit_timeline::{EditFinding, EditTimeline, TrackEdits, resolve_movie_edits};
 use isobmff::reader::{
     FragmentInfo, Reader, ReaderConfig, SampleOrder, Source, Step, TrackInfo, Warning,
 };
@@ -887,6 +887,19 @@ impl Mp4Demux {
         self.batch_range = None;
     }
 
+    fn drop_edit_shift(&mut self, index: usize) {
+        let Some(state) = self.tracks.get_mut(index) else {
+            return;
+        };
+        let id = state.id;
+        if let Some(mapped) = state.mapped.as_mut() {
+            mapped.edit_shift = 0;
+        }
+        self.events.push_back(DemuxEvent::damage(
+            Damage::from(EditFinding::ShiftNotRepresentable).with_track(id),
+        ));
+    }
+
     fn emit_sample(&mut self, sref: SampleRef, data: Bytes) -> Result<()> {
         let Some(index) = self.track_position(sref.track) else {
             return Ok(());
@@ -896,10 +909,19 @@ impl Mp4Demux {
             .get(index)
             .and_then(|state| state.mapped.as_ref())
             .map_or(0, |mapped| mapped.edit_shift);
-        let dts = i64::try_from(sref.decode_time)
-            .map_err(|_| Error::InvalidInput("decode time exceeds i64"))?
+        let stated = i64::try_from(sref.decode_time)
+            .map_err(|_| Error::InvalidInput("decode time exceeds i64"))?;
+        let composition = i64::from(sref.composition_offset);
+        let dts = match stated
             .checked_add(edit_shift)
-            .ok_or(Error::InvalidInput("decode time exceeds i64"))?;
+            .filter(|shifted| shifted.checked_add(composition).is_some())
+        {
+            Some(shifted) => shifted,
+            None => {
+                self.drop_edit_shift(index);
+                stated
+            }
+        };
         let pts = isobmff::frag_offsets::add_offset(dts, i64::from(sref.composition_offset))?;
         let mapped_spec = self
             .tracks

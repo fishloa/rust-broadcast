@@ -724,7 +724,7 @@ pub struct SampleAux {
     pub encryption_group: Option<alloc::sync::Arc<crate::cenc::SampleEncryptionGroupEntry>>,
     /// The keyed IVs and subsamples of a sample whose `seig` group is the
     /// multi-key form; `initialization_vector` and `subsamples` are then empty.
-    pub multi_key: Option<crate::cenc::MultiKeySampleInfo>,
+    pub multi_key: Option<alloc::sync::Arc<crate::cenc::MultiKeySampleInfo>>,
 }
 
 /// One sample's metadata for the fragment's `trun`.

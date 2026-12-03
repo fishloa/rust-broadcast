@@ -167,6 +167,8 @@ fuzz_target!(|data: &[u8]| {
                     bytes_of_protected_data: u32::from(data[2]),
                 },
             ],
+            index_width: Default::default(),
+            width_guessed: data[3] & 1 == 1,
         })),
     }));
     let _ = stage.feed(

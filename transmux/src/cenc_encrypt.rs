@@ -28,7 +28,15 @@
 //! contributes one [`isobmff::cenc::SubSampleEntry`]: the 4-byte length prefix
 //! plus the codec's NAL header (1 byte AVC, 2 bytes HEVC/VVC — ITU-T H.264
 //! §7.3.1 / H.265 §7.3.1.2 / H.266 §7.3.1.2) is left clear, and the rest of
-//! the NAL (its payload) is protected. Any other track, or
+//! the NAL (its payload, the slice header included) is protected. Under `cenc`,
+//! `cens` and `cbcs`, AVC and HEVC non-VCL NAL units (SEI, parameter sets,
+//! delimiters) are left wholly clear instead, their bytes joining the clear run
+//! of the next protected range: verified against Bento4 `mp4encrypt` 1.6.0.0,
+//! GPAC `gpac cecrypt` 26.07 and MPEG's HEVC conformance files (FFmpeg 8.1.2
+//! protects them; for `cbc1` the tools differ, so `cbc1` protects them), in
+//! `private/specs-verified/de-facto/isobmff/cenc.md` section 3. GPAC and
+//! Bento4 also leave the slice header clear; this encryptor does not, as no
+//! parser here names the end of a whole slice header. Any other track, or
 //! [`SubsamplePolicy::WholeSample`], protects the whole sample in one range
 //! (an empty subsample map — Common Encryption (de facto), "no subsample structure").
 //!
@@ -68,7 +76,7 @@ use crate::ir::{SampleProtection, TrackProtection};
 use crate::mux_stage::MuxInput;
 use crate::pipeline::CodecConfig;
 use broadcast_bitstream::annexb::{NAL_LENGTH_SIZE, iter_length_prefixed_nals};
-use broadcast_bitstream::nal::NalCodec;
+use broadcast_bitstream::nal::{NalCodec, is_vcl_nal};
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::ids::TrackId;
 use bytes::Bytes;
@@ -438,6 +446,7 @@ impl CencEncryptStage {
                 codec,
                 &sample.data,
                 matches!(self.cfg.scheme, CencScheme::Cens | CencScheme::Cbc1),
+                clears_non_vcl(codec, self.cfg.scheme),
             )?,
             _ => Vec::new(),
         };
@@ -720,9 +729,12 @@ fn nal_codec_for(config: &CodecConfig) -> Option<NalCodec> {
 }
 
 /// Build a NAL-aware subsample map for one sample's length-prefixed NAL data:
-/// each NAL's 4-byte length prefix + `codec`'s NAL header is clear, and the
-/// remainder of the NAL (its payload) is protected — one
-/// [`SubSampleEntry`] per NAL unit (Common Encryption, de facto).
+/// each VCL NAL's 4-byte length prefix + `codec`'s NAL header is clear, and the
+/// remainder of the NAL (its payload) is protected (Common Encryption, de
+/// facto). `non_vcl_clear` leaves every non-VCL NAL unit (parameter sets, SEI,
+/// access unit delimiters) wholly clear; its bytes join the clear run of the
+/// next protected range, or a clear-only entry when none follows. Evidence:
+/// `private/specs-verified/de-facto/isobmff/cenc.md` section 3.
 ///
 /// With `block_aligned` the protected range of each NAL is the whole 16-byte
 /// blocks counted back from its end, and the leading remainder joins the
@@ -732,6 +744,7 @@ pub(crate) fn nal_subsamples(
     codec: NalCodec,
     data: &[u8],
     block_aligned: bool,
+    non_vcl_clear: bool,
 ) -> Result<Vec<SubSampleEntry>> {
     let header_len: usize = match codec {
         NalCodec::Avc => 1,
@@ -740,7 +753,12 @@ pub(crate) fn nal_subsamples(
     };
     let nals = iter_length_prefixed_nals(data)?;
     let mut out = Vec::with_capacity(nals.len());
+    let mut pending_clear = 0usize;
     for nal in nals {
+        if non_vcl_clear && !is_vcl_nal(codec, nal) {
+            pending_clear += NAL_LENGTH_SIZE + nal.len();
+            continue;
+        }
         // A NAL too short to carry its own header (should not occur in a
         // well-formed stream) is left entirely clear rather than under- or
         // over-running the header boundary.
@@ -751,10 +769,12 @@ pub(crate) fn nal_subsamples(
         } else {
             payload
         };
-        out.push(SubSampleEntry {
-            bytes_of_clear_data: (NAL_LENGTH_SIZE + nal.len() - protected) as u16,
-            bytes_of_protected_data: protected as u32,
-        });
+        let clear = pending_clear + NAL_LENGTH_SIZE + nal.len() - protected;
+        pending_clear = 0;
+        push_entry(&mut out, clear, protected)?;
+    }
+    if pending_clear > 0 {
+        push_entry(&mut out, pending_clear, 0)?;
     }
 
     let total: usize = out
@@ -767,6 +787,38 @@ pub(crate) fn nal_subsamples(
         ));
     }
     Ok(out)
+}
+
+/// Append one subsample, splitting a clear run longer than the 16-bit
+/// `BytesOfClearData` into clear-only entries ahead of it.
+fn push_entry(out: &mut Vec<SubSampleEntry>, mut clear: usize, protected: usize) -> Result<()> {
+    let protected = u32::try_from(protected)
+        .map_err(|_| Error::InvalidInput("a protected range exceeds the 32-bit subsample field"))?;
+    while clear > usize::from(u16::MAX) {
+        out.push(SubSampleEntry {
+            bytes_of_clear_data: u16::MAX,
+            bytes_of_protected_data: 0,
+        });
+        clear -= usize::from(u16::MAX);
+    }
+    out.push(SubSampleEntry {
+        bytes_of_clear_data: u16::try_from(clear)
+            .map_err(|_| Error::InvalidInput("a clear run exceeds the 16-bit subsample field"))?,
+        bytes_of_protected_data: protected,
+    });
+    Ok(())
+}
+
+/// Whether the subsample map leaves non-VCL NAL units clear: AVC and HEVC under
+/// `cenc`, `cens` and `cbcs`, where GPAC, Bento4 and MPEG's conformance files
+/// agree. `cbc1` (the tools differ) and VVC (no evidence) keep every NAL's
+/// payload protected.
+fn clears_non_vcl(codec: NalCodec, scheme: CencScheme) -> bool {
+    matches!(codec, NalCodec::Avc | NalCodec::Hevc)
+        && matches!(
+            scheme,
+            CencScheme::Cenc | CencScheme::Cens | CencScheme::Cbcs
+        )
 }
 
 /// Derive `tenc`'s `(default_per_sample_iv_size, default_constant_IV)` pair

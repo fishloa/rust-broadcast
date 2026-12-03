@@ -118,3 +118,89 @@ fn a_rate_other_than_one_is_reported_and_the_rest_still_applies() {
         "every sample is still delivered"
     );
 }
+
+const BOX_HEADER: usize = 8;
+const HOSTILE_EMPTY_EDIT_TICKS: u64 = i64::MAX as u64;
+
+fn boxes(bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + BOX_HEADER <= bytes.len() {
+        let size = u32::from_be_bytes(bytes[at..at + 4].try_into().expect("size")) as usize;
+        let kind: [u8; 4] = bytes[at + 4..at + 8].try_into().expect("type");
+        out.push((kind, &bytes[at + BOX_HEADER..at + size]));
+        at += size;
+    }
+    out
+}
+
+fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut out = u32::try_from(BOX_HEADER + body.len())
+        .expect("size")
+        .to_be_bytes()
+        .to_vec();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(body);
+    out
+}
+
+fn version_one_with_a_leading_hostile_empty_edit(body: &[u8]) -> Vec<u8> {
+    assert_eq!(body[0], 0, "a version 0 elst");
+    let count = u32::from_be_bytes(body[4..8].try_into().expect("count")) as usize;
+    let mut out = vec![1, 0, 0, 0];
+    out.extend_from_slice(&u32::try_from(count + 1).expect("count").to_be_bytes());
+    out.extend_from_slice(&HOSTILE_EMPTY_EDIT_TICKS.to_be_bytes());
+    out.extend_from_slice(&(-1i64).to_be_bytes());
+    out.extend_from_slice(&[0, 1, 0, 0]);
+    for entry in body[8..].chunks(ELST_V0_ENTRY) {
+        let duration = u32::from_be_bytes(entry[0..4].try_into().expect("duration"));
+        let media_time = i32::from_be_bytes(entry[4..8].try_into().expect("time"));
+        out.extend_from_slice(&u64::from(duration).to_be_bytes());
+        out.extend_from_slice(&i64::from(media_time).to_be_bytes());
+        out.extend_from_slice(&entry[8..12]);
+    }
+    out
+}
+
+fn rebuilt(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    match kind {
+        b"moov" | b"trak" | b"edts" => {
+            let inner: Vec<u8> = boxes(body)
+                .iter()
+                .flat_map(|(child, child_body)| rebuilt(child, child_body))
+                .collect();
+            boxed(kind, &inner)
+        }
+        b"elst" => boxed(kind, &version_one_with_a_leading_hostile_empty_edit(body)),
+        _ => boxed(kind, body),
+    }
+}
+
+#[test]
+fn an_empty_edit_of_unrepresentable_length_is_reported_and_the_file_still_plays() {
+    let clean = demux(&fixture());
+    let source = fixture();
+    let mut bytes = Vec::new();
+    let mut at = 0;
+    while at < source.len() {
+        let size = u32::from_be_bytes(source[at..at + 4].try_into().expect("size")) as usize;
+        let kind: [u8; 4] = source[at + 4..at + 8].try_into().expect("type");
+        if &kind == b"moov" {
+            bytes.extend_from_slice(&rebuilt(&kind, &source[at + BOX_HEADER..at + size]));
+        } else {
+            bytes.extend_from_slice(&source[at..at + size]);
+        }
+        at += size;
+    }
+    let media = demux(&bytes);
+    let reported = media
+        .damages
+        .iter()
+        .filter(|damage| damage.what() == "edit shift not representable")
+        .count();
+    assert_eq!(reported, media.tracks.len(), "{:?}", media.damages);
+    for (track, clean_track) in media.tracks.iter().zip(&clean.tracks) {
+        assert_eq!(track.samples.len(), clean_track.samples.len());
+        assert!(!track.samples.is_empty(), "every sample is still delivered");
+    }
+}

@@ -1009,7 +1009,7 @@ fn read_aux_entry(
             let (info, next) = MultiKeySampleInfo::parse_at(bytes, offset, keys, width)?;
             Ok((
                 crate::writer::SampleAux {
-                    multi_key: Some(info),
+                    multi_key: Some(alloc::sync::Arc::new(info)),
                     ..Default::default()
                 },
                 next,
@@ -1101,7 +1101,15 @@ pub(crate) fn read_aux_entries(
     let (width, settled) = detect_key_index_width(bytes.len(), |width| {
         read(width).map(|(_, end)| if whole_box { end } else { bytes.len() })
     })?;
-    let (entries, _) = read(width)?;
+    let (mut entries, _) = read(width)?;
+    if !settled {
+        for info in entries
+            .iter_mut()
+            .filter_map(|entry| entry.multi_key.as_mut())
+        {
+            alloc::sync::Arc::make_mut(info).width_guessed = true;
+        }
+    }
     Ok(AuxEntries {
         entries,
         width_settled: settled,
@@ -1197,15 +1205,34 @@ pub struct KeyedSubSample {
 /// (`multi_subindex_IV`); every multi-key file of MPEG's conformance suite
 /// carries 16, and `saiz` arithmetic confirms it
 /// (`private/specs-verified/de-facto/isobmff/seig-sample-encryption-group.md`
-/// section 5), so this type reads and writes 16. An IV is as wide as the
+/// section 5), so a built entry takes 16 ([`KeyIndexWidth::Wide`]); a parsed
+/// one keeps the width it was read with and writes it back. An IV is as wide as the
 /// `Per_Sample_IV_Size` of the key it names, so a constant-IV key contributes
 /// none.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct MultiKeySampleInfo {
     pub ivs: Vec<KeyIv>,
     pub subsamples: Vec<KeyedSubSample>,
+    /// The width of the key index in front of each IV: the one this entry was
+    /// read with, and the one it is written with, so a box that carries 8-bit
+    /// indices is rewritten byte for byte.
+    pub index_width: KeyIndexWidth,
+    /// `index_width` was a guess: the box's size matched neither width. How the
+    /// entry was read, not what it states, so it is left out of equality; a
+    /// decryption refuses an entry with it set rather than rely on the guess.
+    pub width_guessed: bool,
 }
+
+impl PartialEq for MultiKeySampleInfo {
+    fn eq(&self, other: &Self) -> bool {
+        self.ivs == other.ivs
+            && self.subsamples == other.subsamples
+            && self.index_width == other.index_width
+    }
+}
+
+impl Eq for MultiKeySampleInfo {}
 
 /// Width of the IV count of a multi-key `senc` entry.
 const MULTI_KEY_IV_COUNT_LEN: usize = 2;
@@ -1226,12 +1253,15 @@ const MULTI_KEY_SUBSAMPLE_LEN: usize = MULTI_KEY_INDEX_LEN + SENC_SUBSAMPLE_LEN;
 /// and keeps the one whose entries add up to the box's own size, which is the
 /// sum of the sample auxiliary information sizes `saiz` states. The subsample
 /// key index is 16 bits in both.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub enum KeyIndexWidth {
     /// 8 bits, as Amd 1 prints `multi_subindex_IV`.
     Narrow,
-    /// 16 bits, as the conformance files carry it; the form this crate writes.
+    /// 16 bits, as the conformance files carry it; the form a built entry
+    /// takes.
+    #[default]
     Wide,
 }
 
@@ -1318,7 +1348,15 @@ impl MultiKeySampleInfo {
                 bytes_of_protected_data: protected,
             });
         }
-        Ok((Self { ivs, subsamples }, c))
+        Ok((
+            Self {
+                ivs,
+                subsamples,
+                index_width: width,
+                width_guessed: false,
+            },
+            c,
+        ))
     }
 
     /// The bytes [`MultiKeySampleInfo::write_into`] writes.
@@ -1327,7 +1365,7 @@ impl MultiKeySampleInfo {
         let ivs: usize = self
             .ivs
             .iter()
-            .map(|iv| MULTI_KEY_INDEX_LEN + iv.initialization_vector.len())
+            .map(|iv| self.index_width.len() + iv.initialization_vector.len())
             .sum();
         let subsamples =
             MULTI_KEY_SUBSAMPLE_COUNT_LEN + self.subsamples.len() * MULTI_KEY_SUBSAMPLE_LEN;
@@ -1343,8 +1381,18 @@ impl MultiKeySampleInfo {
         buf[c..c + MULTI_KEY_IV_COUNT_LEN].copy_from_slice(&iv_count.to_be_bytes());
         c += MULTI_KEY_IV_COUNT_LEN;
         for iv in &self.ivs {
-            buf[c..c + MULTI_KEY_INDEX_LEN].copy_from_slice(&iv.key_index.to_be_bytes());
-            c += MULTI_KEY_INDEX_LEN;
+            match self.index_width {
+                KeyIndexWidth::Narrow => {
+                    buf[c] = broadcast_core::len::fit_u8(
+                        usize::from(iv.key_index),
+                        "multi-key 8-bit key index",
+                    )?;
+                }
+                KeyIndexWidth::Wide => {
+                    buf[c..c + MULTI_KEY_INDEX_LEN].copy_from_slice(&iv.key_index.to_be_bytes())
+                }
+            }
+            c += self.index_width.len();
             buf[c..c + iv.initialization_vector.len()].copy_from_slice(&iv.initialization_vector);
             c += iv.initialization_vector.len();
         }
@@ -1459,6 +1507,7 @@ pub const IENC: [u8; 4] = *b"ienc";
 #[non_exhaustive]
 pub struct ItemEncryptionBox {
     version: u8,
+    flags: u32,
     reserved: u8,
     pattern: u8,
     keys: Vec<SeigKey>,
@@ -1471,6 +1520,7 @@ impl ItemEncryptionBox {
     pub fn new(keys: Vec<SeigKey>) -> Self {
         Self {
             version: 0,
+            flags: 0,
             reserved: 0,
             pattern: 0,
             keys,
@@ -1484,6 +1534,7 @@ impl ItemEncryptionBox {
     pub fn with_pattern(crypt_byte_block: u8, skip_byte_block: u8, keys: Vec<SeigKey>) -> Self {
         Self {
             version: 1,
+            flags: 0,
             reserved: 0,
             pattern: ((crypt_byte_block & NIBBLE_MASK) << CRYPT_BLOCK_SHIFT)
                 | (skip_byte_block & NIBBLE_MASK),
@@ -1496,6 +1547,12 @@ impl ItemEncryptionBox {
     #[must_use]
     pub const fn version(&self) -> u8 {
         self.version
+    }
+
+    /// The FullBox flags, carried as read.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
     }
 
     /// `crypt_byte_block` (0 in a version 0 box, whose byte is reserved).
@@ -1539,7 +1596,7 @@ impl<'a> Parse<'a> for ItemEncryptionBox {
     type Error = Error;
 
     fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let (compact, version, _flags) = fullbox_header(bytes, &IENC, "ienc")?;
+        let (compact, version, flags) = fullbox_header(bytes, &IENC, "ienc")?;
         let body = &compact[BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE..];
         need_in(body, IENC_HEAD_LEN + 1, "ienc body")?;
         let count = usize::from(body[IENC_HEAD_LEN]);
@@ -1558,6 +1615,7 @@ impl<'a> Parse<'a> for ItemEncryptionBox {
         }
         Ok(Self {
             version,
+            flags,
             reserved: body[0],
             pattern: body[1],
             keys,
@@ -1584,8 +1642,14 @@ impl Serialize for ItemEncryptionBox {
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "ItemEncryptionBox")?;
-        let mut c =
-            crate::box_types::write_full_box_header(buf, &IENC, need, self.version, 0, false)?;
+        let mut c = crate::box_types::write_full_box_header(
+            buf,
+            &IENC,
+            need,
+            self.version,
+            self.flags,
+            false,
+        )?;
         buf[c] = self.reserved;
         buf[c + 1] = self.pattern;
         buf[c + IENC_HEAD_LEN] = broadcast_core::len::fit_u8(self.keys.len(), "ienc num_keys")?;
@@ -2772,6 +2836,8 @@ mod tests {
                     bytes_of_protected_data: 0,
                 },
             ],
+            index_width: KeyIndexWidth::Wide,
+            width_guessed: false,
         };
         let mut buf = alloc::vec![0u8; info.encoded_len()];
         assert_eq!(info.write_into(&mut buf, 0).expect("write"), buf.len());
@@ -2781,6 +2847,30 @@ mod tests {
         let mut again = alloc::vec![0u8; parsed.encoded_len()];
         parsed.write_into(&mut again, 0).expect("write");
         assert_eq!(again, buf);
+    }
+
+    #[test]
+    fn an_entry_read_with_8_bit_key_indices_is_written_with_them() {
+        let mut narrow = alloc::vec![0u8, 2, 1];
+        narrow.extend_from_slice(&[1; 16]);
+        narrow.push(2);
+        narrow.extend_from_slice(&[2; 8]);
+        narrow.extend_from_slice(&1u32.to_be_bytes());
+        narrow.extend_from_slice(&[0, 1, 0, 22, 0, 0, 0, 16]);
+        let (parsed, next) =
+            MultiKeySampleInfo::parse_at(&narrow, 0, &two_keys(), KeyIndexWidth::Narrow)
+                .expect("parse");
+        assert_eq!(next, narrow.len());
+        assert_eq!(parsed.index_width, KeyIndexWidth::Narrow);
+        let mut again = alloc::vec![0u8; parsed.encoded_len()];
+        assert_eq!(
+            parsed.write_into(&mut again, 0).expect("write"),
+            narrow.len()
+        );
+        assert_eq!(again[..], narrow[..]);
+        let mut wide = parsed.clone();
+        wide.index_width = KeyIndexWidth::Wide;
+        assert_eq!(wide.encoded_len(), narrow.len() + parsed.ivs.len());
     }
 
     #[test]
@@ -4053,6 +4143,8 @@ mod tests {
                 initialization_vector: alloc::vec![9; 4],
             }],
             subsamples: Vec::new(),
+            index_width: KeyIndexWidth::Wide,
+            width_guessed: false,
         };
         let senc =
             KeyedSampleEncryptionBox::new(SENC_FLAG_USE_SUBSAMPLE_ENCRYPTION, alloc::vec![info]);
