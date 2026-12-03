@@ -36,6 +36,11 @@ fuzz_target!(|data: &[u8]| {
             let mut back = reparsed;
             again.version = again.computed_version().unwrap_or(0);
             back.version = back.computed_version().unwrap_or(0);
+            // A diagnostic's line number is a position in the text parsed, and a
+            // render lays the lines out afresh; its kind and line are the content.
+            for diagnostic in again.diagnostics.iter_mut().chain(&mut back.diagnostics) {
+                diagnostic.line_no = 0;
+            }
             assert_eq!(back, again, "parse(render(parse(x))) must equal parse(x)");
         }
 

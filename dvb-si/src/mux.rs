@@ -314,7 +314,7 @@ pub struct SiMux {
 
 struct Entry {
     key: SectionKey,
-    section: Section<'static>,
+    section: Vec<u8>,
     interval: SectionInterval,
     last_emit: Option<Instant>,
 }
@@ -429,7 +429,9 @@ impl SiMux {
             section_number: owned.section_number,
             sub_table,
         };
-        let stored = Section::into_owned(owned);
+        let Ok(stored) = owned.serialize() else {
+            return Some(SectionRejection::Malformed);
+        };
         if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
             if entry.section != stored {
                 entry.last_emit = None;
@@ -601,11 +603,9 @@ impl SiMux {
             };
             if due {
                 let mut tmp = Vec::new();
-                if let Ok(bytes) = entry.section.serialize() {
-                    let refs: [&[u8]; 1] = [&bytes];
-                    let packetiser = packetiser_for(packetisers, entry.key.pid);
-                    packetiser.packetise_into(&refs, &mut tmp);
-                }
+                let refs: [&[u8]; 1] = [&entry.section];
+                let packetiser = packetiser_for(packetisers, entry.key.pid);
+                packetiser.packetise_into(&refs, &mut tmp);
                 out.append(&mut tmp);
                 entry.last_emit = Some(now);
             }
