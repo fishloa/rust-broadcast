@@ -317,7 +317,7 @@ pub fn drive(url: &str, cfg: PullLimits, origin: &mut Origin, opts: &mut Drive) 
         now += 1_000;
         let req = Req {
             url: action.url().to_string(),
-            range: action.byte_range().map(|s| (s.offset, s.len.get())),
+            range: action.byte_range().map(|s| (s.offset(), s.len())),
         };
         run.requests.push(req.clone());
         let answer = origin.serve(&req);

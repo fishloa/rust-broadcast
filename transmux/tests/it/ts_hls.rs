@@ -534,6 +534,7 @@ fn configured_media_sequence_is_rendered() {
         usize::MAX,
         42,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("segmenter");
     let outputs = test_harness::collect::drive(&mut seg, &ir, broadcast_core::stage::Instant::ZERO)

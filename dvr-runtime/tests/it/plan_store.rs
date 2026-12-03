@@ -217,8 +217,8 @@ fn a_failed_roll_never_publishes_bytes_under_another_sequence() {
         .expect("any published playlist parses");
         let file = &store.data[&1];
         for segment in parsed.segments {
-            let start = segment.span.offset as usize;
-            let end = (start + segment.span.len.get() as usize).min(file.len());
+            let start = segment.span.offset() as usize;
+            let end = (start + segment.span.len() as usize).min(file.len());
             assert!(
                 file[start..end]
                     .iter()

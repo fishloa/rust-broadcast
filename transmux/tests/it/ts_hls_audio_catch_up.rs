@@ -55,6 +55,7 @@ fn segments(streamed: &Streamed) -> Vec<Vec<u8>> {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("segmenter")
     .with_cut_policy(SegmentCutPolicy::AnyRap);
@@ -168,6 +169,7 @@ fn catch_up_segmenter() -> (StreamingTsHlsSegmenter, TrackId, TrackId) {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct");
     (seg, vid, aud)
@@ -252,6 +254,7 @@ fn a_track_that_has_delivered_no_media_never_defers_the_cut() {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct");
 
@@ -296,6 +299,7 @@ fn a_non_anchor_section_track_with_samples_never_defers_the_cut() {
         TARGET_SECS,
         usize::MAX,
         test_harness::pending_limits(),
+        test_harness::limits::ts_max_pcr_fill(),
     )
     .expect("construct");
 

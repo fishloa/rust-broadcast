@@ -323,7 +323,11 @@ mod muxer_buffering {
 
     /// Mux a whole `Media` through a fresh TS stage and collect its bytes.
     fn mux_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
-        let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
+        let mut stage = TsMuxStage::new(
+            Some(DEFAULT_PSI_INTERVAL),
+            u64::MAX,
+            test_harness::limits::ts_max_pcr_fill(),
+        );
         let outputs =
             drive(&mut stage, media, broadcast_core::stage::Instant::ZERO).expect("mux to TS");
         let total: usize = outputs

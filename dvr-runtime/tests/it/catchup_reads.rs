@@ -238,8 +238,7 @@ impl CatchupUris<u32> for Uris {
 }
 
 fn catchup_segments() -> Vec<CatchupSegment<u32>> {
-    let span =
-        broadcast_net::range::ByteSpan::new(0, std::num::NonZeroU64::new(64).expect("nonzero"));
+    let span = broadcast_core::range::ByteRange::new(0, 64);
     let archived = |seq: u32, period: u32| {
         CatchupSegment::new(SegmentSeq::new(seq), Duration::from_millis(2500)).with_init(Some(
             InitRef::Archived {

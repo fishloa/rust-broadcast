@@ -203,7 +203,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(id) => match read(
                 &root,
                 action.url().as_str(),
-                action.byte_range().map(|s| (s.offset, s.len.get())),
+                action.byte_range().map(|s| (s.offset(), s.len())),
             ) {
                 Ok(body) => match id {
                     ResourceId::Init { .. } => client.on_init(id, &body, now(now_us)),

@@ -959,7 +959,7 @@ impl HlsSource {
         &mut self,
         purpose: Purpose,
         url: &Url,
-        byte_range: Option<broadcast_net::range::ByteSpan>,
+        byte_range: Option<broadcast_core::range::ByteRange>,
         now: u64,
         auth: &mut AuthState,
     ) {

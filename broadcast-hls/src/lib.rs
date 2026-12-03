@@ -124,7 +124,7 @@ pub fn cenc_ext_x_key(
 ///   `o` is **REQUIRED** here (there is no "previous sub-range" to continue
 ///   from for an Initialization Section).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ByteRange {
+pub struct SubRange {
     /// `n` — length of the sub-range in bytes.
     pub length: u64,
     /// `o` — byte offset of the sub-range from the start of the resource.
@@ -135,7 +135,7 @@ pub struct ByteRange {
     pub offset: Option<u64>,
 }
 
-impl ByteRange {
+impl SubRange {
     /// Render the `<n>[@<o>]` wire notation (used inside a quoted attribute
     /// value for `PART`/`MAP`, or as the whole `#EXT-X-BYTERANGE` tag value).
     fn render(&self) -> String {
@@ -166,7 +166,7 @@ impl ByteRange {
                 reason: format!("BYTERANGE offset ({o}) + length ({length}) overflows u64"),
             });
         }
-        Ok(ByteRange { length, offset })
+        Ok(SubRange { length, offset })
     }
 }
 
@@ -181,7 +181,7 @@ pub struct MapTag {
     /// Initialization Section. `None` means the entire resource. The
     /// offset is always present when this is `Some` (spec requires it here,
     /// unlike [`MediaSegment::byte_range`]/[`PartSpec::byte_range`]).
-    pub byte_range: Option<ByteRange>,
+    pub byte_range: Option<SubRange>,
     /// Unmodeled attributes, retained so `REQ-` prefixed names can fire
     /// RFC 8216bis §8 row 12. Sorted by name on parse (deterministic).
     pub extra_attrs: Vec<(String, AttrValue)>,
@@ -318,7 +318,7 @@ pub struct PartSpec {
     /// sub-range of the resource named by [`Self::uri`], same `<n>[@<o>]`
     /// format as [`MediaSegment::byte_range`]. `None` when the part is the
     /// entire resource.
-    pub byte_range: Option<ByteRange>,
+    pub byte_range: Option<SubRange>,
     /// `GAP` attribute (RFC 8216bis §4.4.4.9) — `true` if this partial
     /// segment is not actually available (a hole in the part list).
     pub gap: bool,
@@ -438,7 +438,7 @@ impl PartSpec {
 
     /// Set `BYTERANGE`.
     #[must_use]
-    pub fn with_byte_range(mut self, byte_range: ByteRange) -> Self {
+    pub fn with_byte_range(mut self, byte_range: SubRange) -> Self {
         self.byte_range = Some(byte_range);
         self
     }
@@ -873,7 +873,7 @@ pub struct MediaSegment {
     /// sub-range of the resource named by [`Self::uri`]. Rendered
     /// immediately after this segment's `#EXTINF` line, before the URI.
     /// `None` (the default) means the segment is the entire resource.
-    pub byte_range: Option<ByteRange>,
+    pub byte_range: Option<SubRange>,
     /// `#EXT-X-MAP` (RFC 8216bis §4.4.4.5) applying to this segment. Per
     /// spec a map applies to every segment following it until the next
     /// `#EXT-X-MAP`; `to_m3u8` renders the tag only when it differs from the
@@ -1705,7 +1705,7 @@ fn parse_map_tag(rest: &str, line_no: usize, line: &str) -> Result<MapTag> {
     let (attrs, quoted) = parse_attribute_list_strict(rest)?;
     let uri = require_attr(&attrs, "URI", line_no, line, "EXT-X-MAP")?;
     let byte_range = match attrs.get("BYTERANGE") {
-        Some(v) => Some(ByteRange::parse(v, line_no, line)?),
+        Some(v) => Some(SubRange::parse(v, line_no, line)?),
         None => None,
     };
     let extra_attrs = filter_extra_attrs(&attrs, &["URI", "BYTERANGE"], &quoted)?;
@@ -2427,7 +2427,7 @@ impl MediaPlaylist {
         // a segment.
         let mut current_map: Option<MapTag> = None;
         let mut pending_discontinuous = false;
-        let mut pending_byte_range: Option<ByteRange> = None;
+        let mut pending_byte_range: Option<SubRange> = None;
         let mut pending_byte_range_line: Option<(usize, String)> = None;
         let mut pending_parts: Vec<PartSpec> = Vec::new();
         let mut pending_duration: Option<DecimalSeconds> = None;
@@ -2531,7 +2531,7 @@ impl MediaPlaylist {
                         line,
                     });
                 }
-                pending_byte_range = Some(ByteRange::parse(rest, line_no, line)?);
+                pending_byte_range = Some(SubRange::parse(rest, line_no, line)?);
                 pending_byte_range_line = Some((line_no, line.to_string()));
             } else if let Some(rest) = line.strip_prefix(EXT_X_MAP_PREFIX) {
                 current_map = Some(parse_map_tag(rest, line_no, line)?);
@@ -2606,7 +2606,7 @@ impl MediaPlaylist {
                 let independent = attrs.get("INDEPENDENT").map(String::as_str) == Some("YES");
                 let gap = attrs.get("GAP").map(String::as_str) == Some("YES");
                 let byte_range = match attrs.get("BYTERANGE") {
-                    Some(v) => Some(ByteRange::parse(v, line_no, line)?),
+                    Some(v) => Some(SubRange::parse(v, line_no, line)?),
                     None => None,
                 };
                 let extra_attrs = filter_extra_attrs(
@@ -7088,7 +7088,7 @@ seg-0.m4s\n\
     fn round_trip_live_ll_playlist_with_parts_preload_and_server_control() {
         let map = MapTag {
             uri: "init.mp4".into(),
-            byte_range: Some(ByteRange {
+            byte_range: Some(SubRange {
                 length: 800,
                 offset: Some(0),
             }),
@@ -7116,7 +7116,7 @@ seg-0.m4s\n\
                         uri: "part-9.1.m4s".into(),
                         duration: DecimalSeconds::new(0.5).unwrap(),
                         independent: false,
-                        byte_range: Some(ByteRange {
+                        byte_range: Some(SubRange {
                             length: 500,
                             offset: Some(1000),
                         }),
@@ -7181,7 +7181,7 @@ seg-0.m4s\n\
                     duration: DecimalSeconds::new(10.0).unwrap(),
                     discontinuous: false,
                     parts: vec![],
-                    byte_range: Some(ByteRange {
+                    byte_range: Some(SubRange {
                         length: 500_000,
                         offset: Some(0),
                     }),
@@ -7195,7 +7195,7 @@ seg-0.m4s\n\
                     parts: vec![],
                     // No offset: continues immediately after the previous
                     // sub-range of the same resource (RFC 8216bis §4.4.4.2).
-                    byte_range: Some(ByteRange {
+                    byte_range: Some(SubRange {
                         length: 500_000,
                         offset: None,
                     }),
@@ -7848,7 +7848,7 @@ v300/index.m3u8\n";
     #[test]
     fn version_row4_byterange_triggers_v4() {
         let mut pl = base_media_playlist();
-        pl.segments[0].byte_range = Some(ByteRange {
+        pl.segments[0].byte_range = Some(SubRange {
             length: 1000,
             offset: Some(0),
         });

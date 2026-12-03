@@ -10,8 +10,7 @@ use broadcast_hls::{MediaSequence, PartIndex};
 use hls_runtime::client::{Action, Error, HlsClient, HlsClientConfig, Output, ResourceId};
 use url::Url;
 
-use broadcast_net::range::ByteSpan;
-use core::num::NonZeroU64;
+use broadcast_core::range::ByteRange;
 
 const URL: &str = "http://origin/live/media.m3u8";
 
@@ -26,8 +25,8 @@ fn config() -> HlsClientConfig {
     )
 }
 
-fn span(offset: u64, length: u64) -> ByteSpan {
-    ByteSpan::new(offset, NonZeroU64::new(length).expect("non-zero"))
+fn span(offset: u64, length: u64) -> ByteRange {
+    ByteRange::new(offset, length)
 }
 
 /// A live (no ENDLIST) or VOD playlist of `count` whole segments of `extinf`
@@ -685,7 +684,7 @@ fn text_of(lines: &[&str]) -> String {
     t
 }
 
-fn fetched_ranges(client: &mut HlsClient) -> Vec<(ResourceId, Option<ByteSpan>)> {
+fn fetched_ranges(client: &mut HlsClient) -> Vec<(ResourceId, Option<ByteRange>)> {
     let mut out = Vec::new();
     while let Some(action) = client.poll() {
         if let Action::FetchResource { id, byte_range, .. } = action {
@@ -1234,7 +1233,7 @@ const BYTERANGE_VOD: &str = "#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:2\
 #EXTINF:2.0,\n#EXT-X-BYTERANGE:1000\nmain.ts\n#EXTINF:2.0,\n#EXT-X-BYTERANGE:1000\nmain.ts\n\
 #EXT-X-ENDLIST\n";
 
-fn range_of(actions: &[Action], wanted: ResourceId) -> Option<Option<ByteSpan>> {
+fn range_of(actions: &[Action], wanted: ResourceId) -> Option<Option<ByteRange>> {
     actions.iter().find_map(|a| match a {
         Action::FetchResource { id, byte_range, .. } if *id == wanted => Some(*byte_range),
         _ => None,

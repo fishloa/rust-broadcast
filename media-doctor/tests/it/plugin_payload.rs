@@ -52,7 +52,7 @@ fn build_ts(packets: &[Vec<u8>]) -> Vec<u8> {
         })
         .collect();
     let media = Media::new(vec![Track::new(spec, samples)], timescale());
-    let mut stage = TsMuxStage::new(None, u64::MAX);
+    let mut stage = TsMuxStage::new(None, u64::MAX, test_harness::limits::ts_max_pcr_fill());
     let outputs = drive(&mut stage, &media, Instant::ZERO).expect("mux the data track");
     let mut ts = Vec::new();
     for output in outputs {

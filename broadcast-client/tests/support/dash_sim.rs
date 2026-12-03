@@ -466,7 +466,7 @@ impl DashSim {
                     method.as_str().to_string(),
                     url.to_string(),
                     headers,
-                    byte_range.map(|s| (s.offset, s.len.get())),
+                    byte_range.map(|s| (s.offset(), s.len())),
                 ),
                 Action::Close { conn } => {
                     self.pending.retain(|p| p.conn != conn);

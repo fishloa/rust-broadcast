@@ -234,7 +234,11 @@ fn pts_wrap_between_first_audio_and_first_video_keeps_the_join_contract() {
 
 /// Mux a whole `Media` through one TS muxer stage.
 fn mux_ts(media: &Media) -> Vec<u8> {
-    let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX);
+    let mut stage = TsMuxStage::new(
+        Some(DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
     let out = test_harness::collect::drive(&mut stage, media, broadcast_core::stage::Instant::ZERO)
         .expect("mux to TS");
     let mut bytes = Vec::new();

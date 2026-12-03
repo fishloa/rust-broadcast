@@ -27,7 +27,7 @@
 
 use alloc::vec::Vec;
 
-use crate::range::ByteSpan;
+use broadcast_core::range::ByteRange;
 
 /// The status a selected answer is served with (RFC 9110 §15.2.1, §15.3.7,
 /// §15.5.17).
@@ -60,8 +60,9 @@ impl RangeStatus {
 pub enum Selection {
     /// The whole representation (`200 OK`).
     Full,
-    /// The named span of it (`206 Partial Content`).
-    Partial(ByteSpan),
+    /// The named span of it (`206 Partial Content`); [`select`] only returns a
+    /// non-empty one.
+    Partial(ByteRange),
     /// No byte of it (`416 Range Not Satisfiable`).
     Unsatisfiable,
 }
@@ -79,8 +80,8 @@ impl Selection {
 
     /// The bytes to send from `representation`.
     ///
-    /// `None` when a [`Selection::Partial`] span does not lie wholly inside
-    /// `representation` — the caller passed a length other than the one this
+    /// `None` when a [`Selection::Partial`] span is empty (a `206` names at
+    /// least one byte) or does not lie wholly inside `representation` — the caller passed a length other than the one this
     /// selection was made against (every selection [`select`] returns is
     /// resolved against the length it was given). A partial answer is then
     /// served as the whole representation
@@ -89,11 +90,12 @@ impl Selection {
     pub fn bytes<'a>(&self, representation: &'a [u8]) -> Option<&'a [u8]> {
         match self {
             Self::Full => Some(representation),
-            Self::Partial(span) => {
-                let start = usize::try_from(span.offset).ok()?;
-                let len = usize::try_from(span.len.get()).ok()?;
+            Self::Partial(span) if !span.is_empty() => {
+                let start = usize::try_from(span.offset()).ok()?;
+                let len = usize::try_from(span.len()).ok()?;
                 representation.get(start..start.checked_add(len)?)
             }
+            Self::Partial(_) => None,
             Self::Unsatisfiable => Some(&[]),
         }
     }
@@ -196,7 +198,7 @@ fn resolved(spec: &Spec, length: u64) -> Selection {
                 return Selection::Unsatisfiable;
             }
             let span = suffix.min(length);
-            ByteSpan::from_inclusive(length - span, length - 1)
+            ByteRange::from_inclusive(length - span, length - 1)
                 .map_or(Selection::Full, Selection::Partial)
         }
         Spec::From(first) => span(first, length.saturating_sub(1), length),
@@ -208,19 +210,15 @@ fn span(first: u64, last: u64, length: u64) -> Selection {
     if length == 0 || first >= length || first > last {
         return Selection::Unsatisfiable;
     }
-    ByteSpan::from_inclusive(first, last).map_or(Selection::Full, Selection::Partial)
+    ByteRange::from_inclusive(first, last).map_or(Selection::Full, Selection::Partial)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::num::NonZeroU64;
 
     fn partial(first: u64, last: u64) -> Selection {
-        Selection::Partial(ByteSpan::new(
-            first,
-            NonZeroU64::new(last - first + 1).expect("nonzero"),
-        ))
+        Selection::Partial(ByteRange::new(first, last - first + 1))
     }
 
     #[test]
@@ -314,5 +312,12 @@ mod tests {
         let short = [0u8; 50];
         assert_eq!(selection.over(&short), Selection::Full);
         assert_eq!(selection.over(&[0u8; 100]), partial(90, 99));
+    }
+
+    #[test]
+    fn an_empty_partial_span_is_not_a_partial_answer() {
+        let empty = Selection::Partial(ByteRange::new(2, 0));
+        assert_eq!(empty.bytes(&[0u8; 10]), None);
+        assert_eq!(empty.over(&[0u8; 10]), Selection::Full);
     }
 }

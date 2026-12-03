@@ -372,7 +372,7 @@ impl Fmp4Scan {
     pub fn supply(&mut self, offset: u64, bytes: &[u8]) -> Result<(), RecoverError>;
 }
 ```
-- `RecoveredBox` and its `ByteSpan`s are unchanged; spans become `u64`-based if they are `usize` today only where a 32-bit target would overflow (keep the public type if it is already wide enough).
+- `RecoveredBox` and its `ByteRange`s are unchanged; spans become `u64`-based if they are `usize` today only where a 32-bit target would overflow (keep the public type if it is already wide enough).
 - The scan reads headers only. A box whose declared size runs past `file_len` ends the scan exactly where `scan_fmp4_data` stopped (a torn tail). A first box that is not a valid header is `RecoverError::NotIsoBmff`.
 - `FsArchive::recover_spans` opens the period file, drives `Fmp4Scan` with `seek` + `read_exact` of each requested header, and returns the same `Vec<RecoveredBox>`.
 

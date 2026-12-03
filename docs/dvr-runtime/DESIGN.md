@@ -94,7 +94,7 @@ Non-goals:
 
 | Item | Destination |
 |---|---|
-| `ArchivedSegment` 49-58 | `dvr_runtime::read::ArchivedSegment` (pub; `ByteSpan` replaces `byte_offset`/`byte_len`; adds `init: Option<ByteSpan>`) |
+| `ArchivedSegment` 49-58 | `dvr_runtime::read::ArchivedSegment` (pub; `ByteRange` replaces `byte_offset`/`byte_len`; adds `init: Option<ByteRange>`) |
 | `CatchupSegment` 66-74, `InitRef` 83-88 | `dvr_runtime::read::{CatchupSegment<G>, InitRef<G>}`, generic over the live init generation id so `hls_runtime::server::Generation` stays out; `InitRef::Archived { period, span }` |
 | `archive_dir` 96-98 | `dvr_runtime::layout::route_dir(root, &ArchiveName)` |
 | `list_period_nums` 105-122 | `layout::classify(name) -> Option<ArchiveFile>` (pure) + `FsArchive::periods` |
@@ -470,8 +470,8 @@ period is open, else only attaches. Retention after each committed append: evict
 ```rust
 pub mod read {
     pub struct ArchivedSegment { pub seq: SegmentSeq, pub start: Instant, pub duration: Duration,
-                                 pub discontinuous: bool, pub period: PeriodNum, pub span: ByteSpan,
-                                 pub init: Option<ByteSpan>, pub wall: Option<jiff::Timestamp> }
+                                 pub discontinuous: bool, pub period: PeriodNum, pub span: ByteRange,
+                                 pub init: Option<ByteRange>, pub wall: Option<jiff::Timestamp> }
     pub struct ArchivedProgramme { pub period: PeriodNum, pub first_seq: SegmentSeq, pub service_id: u16,
                                    pub event_id: u16, pub title: Option<String>,
                                    pub scheduled_start: Option<jiff::Timestamp>, pub planned: Option<Duration> }
@@ -479,14 +479,14 @@ pub mod read {
                                 pub closed: bool, pub torn_bytes: usize, pub torn_records: usize }
     pub fn parse_period_playlist(period: PeriodNum, container: ArchiveContainer, bytes: &[u8])
         -> Result<PeriodPlaylist, PlaylistError>;
-    pub enum InitRef<G> { Archived { period: PeriodNum, span: ByteSpan }, Live(G) }
+    pub enum InitRef<G> { Archived { period: PeriodNum, span: ByteRange }, Live(G) }
     pub struct LiveSegment<G> { pub seq: SegmentSeq, pub duration: Duration,
                                 pub discontinuous: bool, pub init: G }
     pub struct CatchupSegment<G> { pub seq: SegmentSeq, pub duration: Duration,
                                    pub discontinuous: bool, pub init: Option<InitRef<G>> }
     pub fn merge<G: Copy>(archived: &[ArchivedSegment], live: &[LiveSegment<G>]) -> Vec<CatchupSegment<G>>;
     pub fn window<G: Copy>(segments: &[CatchupSegment<G>], window: Option<Duration>) -> Vec<CatchupSegment<G>>;
-    pub fn checked_range(span: ByteSpan, file_len: u64) -> Result<ByteSpan, ReadError>;
+    pub fn checked_range(span: ByteRange, file_len: u64) -> Result<ByteRange, ReadError>;
     pub struct ArchiveScan { pub segments: Vec<ArchivedSegment>, pub unreadable: Vec<(PeriodNum, PlaylistError)>,
                              pub conflicts: Vec<SeqConflict> }
     pub struct SeqConflict { pub seq: SegmentSeq, pub kept: PeriodNum, pub dropped: PeriodNum }
@@ -499,7 +499,7 @@ pub mod layout {
     pub const LOCK_FILE_NAME: &str;
 }
 pub mod recover {
-    pub enum RecoveredBox { Init(ByteSpan), Fragment(ByteSpan) }
+    pub enum RecoveredBox { Init(ByteRange), Fragment(ByteRange) }
     pub const BOX_HEADER_MAX: usize;            // a size, a type and a 64-bit largesize
     pub enum ScanStep { Need { offset: u64, len: usize }, Done(Vec<RecoveredBox>) }
     pub struct Fmp4Scan { /* file length, cursor, the spans found so far */ }
@@ -652,7 +652,7 @@ pub enum PlaylistError { Hls(#[from] broadcast_hls::Error), NotAnArchive, Unsupp
                          MissingOffset { index: usize }, Overlap { index: usize }, MissingMap { index: usize },
                          Unsupported { index: usize, tag: UnsupportedTag }, RecordAfterEndlist, DuplicateEndlist,
                          NotFound, Io { kind: std::io::ErrorKind } }
-pub enum ReadError { Gone { period: PeriodNum }, RangeBeyondFile { span: ByteSpan, file_len: u64 },
+pub enum ReadError { Gone { period: PeriodNum }, RangeBeyondFile { span: ByteRange, file_len: u64 },
                      Playlist(#[from] PlaylistError), Recover(#[from] RecoverError), Io { kind: std::io::ErrorKind } }
 // fs feature:
 pub enum FsError { Archive(#[from] ArchiveError), Io { op: StoreOpKind, path: PathBuf, #[source] source: std::io::Error },

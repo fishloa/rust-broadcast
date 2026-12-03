@@ -61,7 +61,7 @@ impl BodyAcc {
         &mut self,
         status: StatusCode,
         headers: &HeaderMap,
-        byte_range: Option<broadcast_net::range::ByteSpan>,
+        byte_range: Option<broadcast_core::range::ByteRange>,
     ) -> HeadVerdict {
         if !self.range_honoured(status, headers, byte_range) {
             return HeadVerdict::Refused;
@@ -86,17 +86,20 @@ impl BodyAcc {
         &mut self,
         status: StatusCode,
         headers: &HeaderMap,
-        byte_range: Option<broadcast_net::range::ByteSpan>,
+        byte_range: Option<broadcast_core::range::ByteRange>,
     ) -> bool {
         let Some(span) = byte_range else {
             return true;
         };
+        if span.is_empty() {
+            return false;
+        }
         match status {
-            StatusCode::PARTIAL_CONTENT => content_range_is(headers, span.offset, span.len.get()),
+            StatusCode::PARTIAL_CONTENT => content_range_is(headers, span.offset(), span.len()),
             StatusCode::OK => {
-                let bounds = usize::try_from(span.offset)
+                let bounds = usize::try_from(span.offset())
                     .ok()
-                    .zip(usize::try_from(span.len.get()).ok())
+                    .zip(usize::try_from(span.len()).ok())
                     .filter(|(s, l)| s.checked_add(*l).is_some());
                 self.slice = bounds;
                 bounds.is_some()
@@ -190,11 +193,8 @@ mod tests {
         map
     }
 
-    fn span(offset: u64, len: u64) -> broadcast_net::range::ByteSpan {
-        broadcast_net::range::ByteSpan::new(
-            offset,
-            core::num::NonZeroU64::new(len).expect("non-zero"),
-        )
+    fn span(offset: u64, len: u64) -> broadcast_core::range::ByteRange {
+        broadcast_core::range::ByteRange::new(offset, len)
     }
 
     #[test]
@@ -389,8 +389,16 @@ mod tests {
         );
     }
 
-    // A zero-length range is not representable: `ByteSpan::len` is a
-    // `NonZeroU64`, so the former zero-length case cannot reach `accept`.
+    #[test]
+    fn an_empty_range_is_refused_whatever_the_status() {
+        for status in [StatusCode::OK, StatusCode::PARTIAL_CONTENT] {
+            assert_eq!(
+                BodyAcc::new(16).accept(status, &h(&[]), Some(span(4, 0))),
+                HeadVerdict::Refused,
+                "{status}"
+            );
+        }
+    }
 
     #[test]
     fn a_body_shorter_than_its_content_length_is_truncated() {

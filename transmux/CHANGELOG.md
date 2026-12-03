@@ -7,17 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- `TsMuxStage::new` takes a third argument, `max_pcr_fill: Duration`, and `StreamingTsHlsSegmenter::new`/`with_start_sequence` take a last one: the largest gap between two PCR stamps the muxer fills with PCR-only packets. A decode-time jump or sample duration past it is no longer filled (a 2^36-tick jump asked for about 3.6 GB inside one segment); the packet after the gap carries `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5) and `take_damage()` on either type reports a `DamageKind::LimitReached` (#4668). The `transmux` binary uses 600 s.
+
 ### Added
 
+- Fuzz targets `transmux_ll_hls_segmenter` and `transmux_segmenters` drive the LL-HLS, CMAF, TS-HLS, LL-DASH and Smooth segmenter stages with arbitrary track sets and sample scripts (#4660).
 - The `cens` and `cbc1` protection schemes, in `CencDecryptStage` and `CencEncryptStage`. `cens` is AES-CTR over a crypt:skip pattern that restarts at each subsample's protected range, the counter consuming only encrypted blocks; `cbc1` is AES-CBC over whole blocks with the chain running on across subsamples and a 16-byte IV. Verified against GPAC and FFmpeg output, MPEG's conformance files (`video_cens_64iv`, `video_cens_128iv`, `video_cbc1`) and Bento4 (`cbc1`); Bento4's `cens` runs the pattern on across subsamples, which GPAC, FFmpeg and the conformance files do not, and is recorded as a divergence. Multi-key `cens`/`cbc1`, `cbc1` with an 8-byte IV and `sve1` stay typed refusals. The encryptor writes whole-block protected ranges for `cens` and `cbc1`; HLS has no method for them (`cenc_ext_x_key` returns `None`) and DASH `mp4protection` carries the four-CC (#4529).
 - Tests against files written by Bento4 `mp4encrypt`, GPAC `cecrypt` and FFmpeg for the four schemes over AVC, HEVC, AV1, AAC and AC-3 (committed fixtures, and a tool lane that has the tools decrypt our output); an encrypted slice header is never readable before decryption under any scheme (#4599).
 
 ### Fixed
 
+- `Segmenter` stated a first segment of duration-less samples as long as its anchor's absolute decode time: the cut measured each span from the track's `tfdt` instead of the previous sample's decode time. The segment's and each track part's `duration` now follow the same clock as the cut decision (#4660).
+- `SmoothSegmenter` and `SmoothPackager::package_track_fragment` stated the coded sample bytes as `SegmentSummary::bytes`, which is the size of the segment's bytes (a 22-byte payload in a 190-byte fragment); it is now the fragment's size, and `TrackPart::bytes` keeps the coded bytes (#4660).
+- `LlHlsSegmenter` after a segment boundary (a `Flush`, `finish` or a keyframe cut): the part cutter's clock still stood at the sample before the previous segment's last drained part, so a duration-less sample's span after the boundary counted in the segment's stated duration but not in its parts, and a segment could state a span with no part and a sample in none. The part clock now resumes from the segment clock at the boundary (#4660).
 - With `IvGen::Constant` and the default `ConstantIvSenc::Emit` the encryptor wrote `tenc` with a `default_constant_IV` beside `default_Per_Sample_IV_Size` 16, which GPAC reports as extra bytes; the constant IV now rides only in the `senc` entries there.
 
 ### Changed
 
+- The HLS playlist writer names `broadcast_hls::SubRange` (was `ByteRange`) (#4672).
 - `SubsamplePolicy::Video` on an AV1 track is refused with `Error::InvalidInput`: the AV1 ISOBMFF binding 1.3.0 requires OBU headers, frame headers and tile-size fields to stay clear, which this crate does not build, so it no longer writes a whole-sample map under that name (`WholeSample` still protects it in full).
 - A multi-key protected stream (`SampleProtection::keyed_entry`) passes through a CMAF/fMP4 repackage without keys: the group descriptions, the version 1 `senc` and the matching auxiliary-information sizes are written, and the keyed IVs, subsample maps and sample bytes read back equal on MPEG's multi-key conformance files; decrypting after the repackage equals decrypting before (#4559).
 

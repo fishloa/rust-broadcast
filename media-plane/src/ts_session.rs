@@ -648,7 +648,11 @@ pub mod test_support {
     /// Mux a whole `Media` through one TS muxer stage, collecting its bytes.
     #[cfg(test)]
     pub fn mux_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
-        let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
+        let mut stage = TsMuxStage::new(
+            Some(transmux::DEFAULT_PSI_INTERVAL),
+            u64::MAX,
+            test_harness::limits::ts_max_pcr_fill(),
+        );
         let outputs =
             test_harness::collect::drive(&mut stage, media, broadcast_core::stage::Instant::ZERO)
                 .expect("mux to TS");
@@ -674,6 +678,7 @@ pub mod test_support {
 
     /// Frame rate of the synthetic TS stream.
     const FRAME_RATE_FPS: u32 = 30;
+    const TS_MUX_MAX_PCR_FILL: core::time::Duration = core::time::Duration::from_secs(10);
 
     /// Values one byte can hold, for a wrapping synthetic NAL byte.
     const BYTE_RANGE: u32 = 1 << u8::BITS;
@@ -758,7 +763,11 @@ pub mod test_support {
         use broadcast_core::stage::Stage;
         use transmux::mux_stage::MuxInput;
 
-        let mut stage = TsMuxStage::new(Some(transmux::DEFAULT_PSI_INTERVAL), u64::MAX);
+        let mut stage = TsMuxStage::new(
+            Some(transmux::DEFAULT_PSI_INTERVAL),
+            u64::MAX,
+            TS_MUX_MAX_PCR_FILL,
+        );
         stage
             .feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)
             .expect("announce track");

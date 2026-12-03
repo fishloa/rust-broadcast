@@ -88,6 +88,10 @@ const DEFAULT_SEGMENT_DURATION_SECS: u32 = 6;
 /// What the `transmux` binary lets its TS muxer hold back while the PCR track
 /// is silent: 64 MiB, its own documented default.
 const TS_MUX_HELD_LIMIT_BYTES: u64 = 64 << 20;
+
+/// The largest PCR gap the `transmux` binary's TS output fills with PCR-only
+/// packets (600 s, about 2.7 MB); a larger gap is marked discontinuous.
+const TS_MUX_MAX_PCR_FILL: Duration = Duration::from_secs(600);
 /// Bytes in one mebibyte.
 const MIB: u64 = 1 << 20;
 
@@ -1088,8 +1092,11 @@ impl CliStream {
                 Kind::Cmaf(Box::new(stage))
             }
             OutputFormat::Ts => {
-                let mut stage =
-                    TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), TS_MUX_HELD_LIMIT_BYTES);
+                let mut stage = TsMuxStage::new(
+                    Some(DEFAULT_PSI_INTERVAL),
+                    TS_MUX_HELD_LIMIT_BYTES,
+                    TS_MUX_MAX_PCR_FILL,
+                );
                 for spec in &specs {
                     stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
                 }
@@ -1117,6 +1124,7 @@ impl CliStream {
                     opts.segment_duration,
                     usize::MAX,
                     CLI_PENDING_LIMITS,
+                    TS_MUX_MAX_PCR_FILL,
                 )?;
                 for (spec, base) in specs.iter().zip(&offsets) {
                     segmenter.set_start_decode_time(spec.track_id, *base)?;

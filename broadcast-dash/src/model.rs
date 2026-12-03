@@ -80,14 +80,14 @@ pub struct Xlink {
 /// A single byte range `first-last` (RFC 7233 2.1), inclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
-pub struct ByteRange {
+pub struct ByteRangeSpec {
     /// First byte.
     pub first: u64,
     /// Last byte; `None` for the open-ended form `first-`.
     pub last: Option<u64>,
 }
 
-impl core::fmt::Display for ByteRange {
+impl core::fmt::Display for ByteRangeSpec {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self.last {
             Some(last) => write!(f, "{}-{}", self.first, last),
@@ -96,7 +96,7 @@ impl core::fmt::Display for ByteRange {
     }
 }
 
-impl ByteRange {
+impl ByteRangeSpec {
     /// A closed range.
     #[must_use]
     pub fn new(first: u64, last: u64) -> Self {
@@ -138,7 +138,7 @@ pub struct UrlType {
     /// `@sourceURL`; absent means the BaseURL itself.
     pub source_url: Option<String>,
     /// `@range`.
-    pub range: Option<ByteRange>,
+    pub range: Option<ByteRangeSpec>,
 }
 
 /// A `BaseURL` (Table 35) with the DVB extension attributes.
@@ -284,7 +284,7 @@ pub struct BaseInfo {
     /// `@timeShiftBufferDepth`.
     pub time_shift_buffer_depth: Option<Duration>,
     /// `@indexRange`.
-    pub index_range: Option<ByteRange>,
+    pub index_range: Option<ByteRangeSpec>,
     /// `@indexRangeExact`.
     pub index_range_exact: Option<bool>,
     /// `@availabilityTimeOffset`, seconds (may be `INF`).
@@ -462,11 +462,11 @@ pub struct SegmentUrl {
     /// `@media`.
     pub media: Option<String>,
     /// `@mediaRange`.
-    pub media_range: Option<ByteRange>,
+    pub media_range: Option<ByteRangeSpec>,
     /// `@index`.
     pub index: Option<String>,
     /// `@indexRange`.
-    pub index_range: Option<ByteRange>,
+    pub index_range: Option<ByteRangeSpec>,
 }
 
 /// `SegmentList` (5.3.9.3).

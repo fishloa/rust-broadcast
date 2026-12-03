@@ -118,6 +118,7 @@ pub fn record_into(root: test_fixtures::process::Scratch) -> Fmp4Recording {
                 max_wait: Duration::from_secs(PUBLISH_QUEUE_MAX_WAIT_SECS),
             },
             pending: test_harness::pending_limits(),
+            ts_max_pcr_fill: test_harness::limits::ts_max_pcr_fill(),
             trunk: test_harness::plane::trunk_limits(),
             leader_duration_history: 512,
         },

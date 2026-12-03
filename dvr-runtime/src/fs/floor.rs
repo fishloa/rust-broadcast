@@ -16,7 +16,7 @@
 
 use std::fs;
 
-use broadcast_net::range::ByteSpan;
+use broadcast_core::range::ByteRange;
 use media_plane::ids::SegmentSeq;
 
 use super::{FsArchive, read_bounded_playlist};
@@ -211,6 +211,6 @@ struct ValidPrefix {
     indexed_end: u64,
 }
 
-fn end_of(span: ByteSpan) -> u64 {
-    span.offset.saturating_add(span.len.get())
+fn end_of(span: ByteRange) -> u64 {
+    span.offset().saturating_add(span.len())
 }
