@@ -377,28 +377,35 @@ impl TrackNal {
         Some(Self { codec, avc, hevc })
     }
 
-    fn observe(&mut self, nals: &[&[u8]]) {
-        for nal in nals {
-            if let Some(sets) = &mut self.avc {
-                sets.observe_nal(nal);
-            }
-            if let Some(sets) = &mut self.hevc {
-                sets.observe_nal(nal);
-            }
+    fn observe(&mut self, nal: &[u8]) {
+        if let Some(sets) = &mut self.avc {
+            sets.observe_nal(nal);
+        }
+        if let Some(sets) = &mut self.hevc {
+            sets.observe_nal(nal);
         }
     }
 
     fn slice_header_len(&self, nal: &[u8]) -> Option<usize> {
-        if let Some(sets) = &self.avc {
-            return sets
-                .slice_header_len(nal, nal.len())
-                .ok()
-                .map(|len| len.nal_bytes());
+        let mut window = HEADER_PROBE_BYTES;
+        loop {
+            let found = match (&self.avc, &self.hevc) {
+                (Some(sets), _) => sets
+                    .slice_header_len(nal, window)
+                    .map(|len| len.nal_bytes()),
+                (None, Some(sets)) => sets
+                    .slice_header_len(nal, window)
+                    .map(|len| len.nal_bytes()),
+                (None, None) => return None,
+            };
+            match found {
+                Ok(end) => return Some(end),
+                Err(broadcast_bitstream::Error::BufferTooShort(_)) if window < nal.len() => {
+                    window = window.saturating_mul(2);
+                }
+                Err(_) => return None,
+            }
         }
-        let sets = self.hevc.as_ref()?;
-        sets.slice_header_len(nal, nal.len())
-            .ok()
-            .map(|len| len.nal_bytes())
     }
 }
 
@@ -552,10 +559,14 @@ impl CencEncryptStage {
         let (subsamples, unlocated) = match (self.cfg.subsample, nal) {
             (SubsamplePolicy::Video, Some(nal)) => {
                 let codec = nal.codec;
-                if clears_slice_header(codec, scheme) {
-                    nal.observe(&iter_length_prefixed_nals(&sample.data)?);
-                }
-                let mut locate = |slice: &[u8]| nal.slice_header_len(slice);
+                let mut locate = |unit: &[u8], vcl: bool| {
+                    if vcl {
+                        nal.slice_header_len(unit)
+                    } else {
+                        nal.observe(unit);
+                        None
+                    }
+                };
                 let locator: Option<&mut SliceHeaderLocator<'_>> =
                     clears_slice_header(codec, scheme).then_some(&mut locate);
                 let map = nal_subsamples(
@@ -862,9 +873,11 @@ fn nal_codec_for(config: &CodecConfig) -> Option<NalCodec> {
     }
 }
 
-/// Finds the end of a VCL NAL unit's slice header: the NAL bytes, header
-/// included, that hold it, or `None` when it cannot be located.
-pub(crate) type SliceHeaderLocator<'a> = dyn FnMut(&[u8]) -> Option<usize> + 'a;
+/// Called for every NAL unit of a sample in order: for a VCL unit it returns the
+/// NAL bytes, header included, that hold its slice header (`None` when it
+/// cannot be located); for any other unit (`false`) it only observes it, so a
+/// parameter set reaches the slices that follow it.
+pub(crate) type SliceHeaderLocator<'a> = dyn FnMut(&[u8], bool) -> Option<usize> + 'a;
 
 /// Which protected ranges of a subsample map are whole 16-byte blocks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -926,14 +939,18 @@ pub(crate) fn nal_subsamples(
     let mut pending_clear = 0usize;
     let mut unlocated = 0u64;
     for nal in nals {
-        if non_vcl_clear && !is_vcl_nal(codec, nal) {
+        let vcl = is_vcl_nal(codec, nal);
+        if !vcl && let Some(locate) = slice_header.as_mut() {
+            locate(nal, false);
+        }
+        if non_vcl_clear && !vcl {
             pending_clear += NAL_LENGTH_SIZE + nal.len();
             continue;
         }
         let mut clear_header = header_len.min(nal.len());
         let mut header_located = false;
         if let Some(locate) = slice_header.as_mut() {
-            match locate(nal) {
+            match locate(nal, true) {
                 Some(end) => {
                     clear_header = end.min(nal.len());
                     header_located = true;
@@ -1018,6 +1035,11 @@ fn clears_slice_header(codec: NalCodec, scheme: CencScheme) -> bool {
             CencScheme::Cenc | CencScheme::Cens | CencScheme::Cbcs
         )
 }
+
+/// NAL bytes a slice header is first read from; doubled while the header runs
+/// past them, so a longer header is still found and the cost follows the header,
+/// not the NAL unit (a probe size, not a limit).
+const HEADER_PROBE_BYTES: usize = 16;
 
 /// What a [`Damage`] from [`CencEncryptStage::take_damage`] names.
 const UNLOCATED_SLICE_HEADER: &str = "slice header end (kept protected)";
