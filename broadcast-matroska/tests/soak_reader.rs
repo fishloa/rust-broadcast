@@ -35,6 +35,39 @@ const READ_BOUND: usize = 1024 * 1024;
 
 #[test]
 fn reading_four_gibibytes_holds_one_block_header() {
+    soak(false);
+}
+
+#[test]
+fn reading_four_gibibytes_under_a_known_size_segment_holds_one_block_header() {
+    soak(true);
+}
+
+fn seal_segment(path: &std::path::Path) {
+    const SEGMENT_ID: [u8; 4] = [0x18, 0x53, 0x80, 0x67];
+    const HEAD_WINDOW: usize = 256;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .expect("open for sealing");
+    let total = file.metadata().expect("metadata").len();
+    let mut head = [0u8; HEAD_WINDOW];
+    std::io::Read::read_exact(&mut file, &mut head).expect("head");
+    let at = head
+        .windows(SEGMENT_ID.len())
+        .position(|window| window == SEGMENT_ID)
+        .expect("a Segment id near the start");
+    let size_at = at + SEGMENT_ID.len();
+    let payload = total - size_at as u64 - 8;
+    let mut sealed = [0u8; 8];
+    sealed[0] = 0x01;
+    sealed[1..].copy_from_slice(&payload.to_be_bytes()[1..]);
+    file.seek(SeekFrom::Start(size_at as u64)).expect("seek");
+    file.write_all(&sealed).expect("seal");
+}
+
+fn soak(known_segment: bool) {
     if std::env::var_os("RUST_BROADCAST_SOAK").as_deref() != Some(std::ffi::OsStr::new("1")) {
         eprintln!("SKIPPED soak_reader: set RUST_BROADCAST_SOAK=1 to run the 4 GiB soak");
         return;
@@ -45,6 +78,9 @@ fn reading_four_gibibytes_holds_one_block_header() {
     let scratch = test_fixtures::process::scratch_dir("soak-reader");
     let path = scratch.join("soak-reader.mkv");
     generate(&path, target);
+    if known_segment {
+        seal_segment(&path);
+    }
     ThreadCapped::<BUDGET>::reset_peak();
     let file = File::open(&path).expect("generated file opens");
     let mut reader = FileReader::new(
