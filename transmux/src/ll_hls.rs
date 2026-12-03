@@ -2226,6 +2226,82 @@ mod discontinuity_tests {
         out
     }
 
+    fn bare(dts: i64, sync: bool) -> Sample {
+        Sample::new(alloc::vec![0u8; 4], Some(dts), Some(dts), None, sync).expect("valid timing")
+    }
+
+    fn assert_parts_add_up(seg: &mut LlHlsSegmenter) -> usize {
+        let mut parts = Duration::ZERO;
+        let mut part_count = 0;
+        let mut closed = 0;
+        while let Some(item) = seg.poll() {
+            match item {
+                LlHlsStageOutput::Part(part) => {
+                    assert!(
+                        part.duration <= Duration::from_secs(1),
+                        "a part states {:?}, a span across the break",
+                        part.duration
+                    );
+                    parts += part.duration;
+                    part_count += 1;
+                }
+                LlHlsStageOutput::Segment(segment) => {
+                    assert!(
+                        part_count > 0 || segment.duration.is_zero(),
+                        "a segment that states {:?} lists no part",
+                        segment.duration
+                    );
+                    assert_eq!(
+                        parts, segment.duration,
+                        "parts sum to {parts:?}, segment states {:?}",
+                        segment.duration
+                    );
+                    parts = Duration::ZERO;
+                    part_count = 0;
+                    closed += 1;
+                }
+            }
+        }
+        closed
+    }
+
+    #[test]
+    fn a_named_break_restarts_the_clock_its_parts_and_segment_share() {
+        let mut seg = segmenter();
+        let id = TrackId::new(1);
+        seg.push(id, bare(0, true)).expect("s0");
+        seg.push(id, bare(1000, true)).expect("s1");
+        seg.flush().expect("close the first segment");
+        seg.feed(MuxInput::Discontinuity { track: Some(id) }, Instant::ZERO)
+            .expect("break with nothing open");
+        for dts in [5000, 6000, 7000, 8000] {
+            seg.push(id, bare(dts, true)).expect("post-break sample");
+        }
+        seg.flush().expect("flush");
+        assert!(assert_parts_add_up(&mut seg) >= 2);
+    }
+
+    #[test]
+    fn a_named_break_after_emitted_parts_keeps_them_adding_up() {
+        let mut seg = segmenter();
+        let id = TrackId::new(1);
+        seg.push(id, bare(0, true)).expect("s0");
+        seg.push(id, bare(1000, true)).expect("s1");
+        seg.feed(MuxInput::Discontinuity { track: Some(id) }, Instant::ZERO)
+            .expect("first break closes the segment");
+        for dts in (5000..=6600).step_by(200) {
+            seg.push(id, bare(dts, false)).expect("post-break sample");
+        }
+        assert!(seg.next_part_index > 0, "no part was emitted before the break");
+        seg.feed(MuxInput::Discontinuity { track: Some(id) }, Instant::ZERO)
+            .expect("second break after parts were emitted");
+        for dts in [9000, 9200, 9400] {
+            seg.push(id, bare(dts, true)).expect("post-break sample");
+        }
+        seg.flush().expect("flush");
+        assert!(assert_parts_add_up(&mut seg) >= 2);
+    }
+
     /// Two breaks inside one target duration mark two consecutive segments:
     /// the first close takes the flag set before it, the second marks the next.
     #[test]
