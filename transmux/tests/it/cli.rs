@@ -300,6 +300,7 @@ fn real_dvb_multiplex_to_cmaf_does_not_fail_on_opaque_data_tracks() {
     let ts = read("ts/m6-single.ts");
     let opts = Opts {
         format: OutputFormat::Cmaf,
+        damaged_units: transmux::UnitLossPolicy::DeliverFlagged,
         ..Opts::default()
     };
     let out = run_bytes(&ts, &opts)

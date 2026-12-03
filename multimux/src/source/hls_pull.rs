@@ -90,7 +90,8 @@ fn session_config(route: &HlsPullRoute) -> Config {
     config.kind = SourceKind::Hls;
     let mut config = config.with_timeouts(route.target.timeouts);
     config.max_queued_bytes = route.target.limits.segmented_event_queue_bytes();
-    config.ts_http.ts_demux = crate::source::ts_demux_limits(route.target.max_pes_unit_bytes);
+    config.ts_http.ts_demux =
+        crate::source::ts_demux_limits(route.target.max_pes_unit_bytes, route.target.damaged_units);
     config.max_manifest_bytes = route.target.limits.max_http_body_bytes;
     config.max_segment_bytes = route.target.limits.max_http_body_bytes;
     config.max_key_bytes = MAX_KEY_BODY_BYTES;

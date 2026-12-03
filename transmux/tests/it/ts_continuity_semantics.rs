@@ -376,6 +376,102 @@ fn france_tnt_m6_eac3_zenith_matches_the_independent_count() {
     );
 }
 
+#[test]
+fn arte_live_matches_the_independent_count() {
+    check_capture(
+        "ts/live-channels/arte-8-mb.ts",
+        2389,
+        &[
+            (0x0001, 8),
+            (0x012C, 71),
+            (0x0140, 1327),
+            (0x014A, 263),
+            (0x014B, 203),
+            (0x014C, 280),
+            (0x014D, 209),
+            (0x0154, 11),
+            (0x0155, 9),
+            (0x0156, 8),
+        ],
+    );
+}
+
+#[test]
+fn tf1_live_matches_the_independent_count() {
+    check_capture(
+        "ts/live-channels/tf-1-8-mb.ts",
+        1874,
+        &[
+            (0x0064, 13),
+            (0x0078, 1183),
+            (0x0082, 227),
+            (0x0083, 220),
+            (0x0084, 171),
+            (0x0096, 55),
+            (0x0097, 5),
+        ],
+    );
+}
+
+#[test]
+fn the_lossless_synthetic_fixture_has_no_continuity_gap_on_any_pid() {
+    let bytes = test_fixtures::read("ts/lossless-synthetic.ts");
+    let media = test_harness::collect::media_from_ts(&bytes).expect("demux");
+    assert_eq!(per_pid(&media), BTreeMap::new());
+}
+
+const TSDUCK_LOG_MESSAGES: &str = "100000000";
+
+fn tsduck_continuity_per_pid(path: &std::path::Path) -> BTreeMap<u16, usize> {
+    let mut cmd = std::process::Command::new(test_fixtures::process::tool("tsp"));
+    cmd.args(["--log-message-count", TSDUCK_LOG_MESSAGES, "-I", "file"])
+        .arg(path)
+        .args(["-P", "continuity", "-O", "drop"]);
+    let out = test_fixtures::process::output_bounded(&mut cmd, std::time::Duration::from_secs(120))
+        .expect("tsp runs");
+    let text = String::from_utf8_lossy(&out.stderr);
+    let mut m = BTreeMap::new();
+    for line in text
+        .lines()
+        .filter(|l| l.contains("continuity: packet index"))
+    {
+        let pid = line
+            .split("PID: 0x")
+            .nth(1)
+            .and_then(|r| r.split(|c: char| !c.is_ascii_hexdigit()).next())
+            .and_then(|h| u16::from_str_radix(h, 16).ok())
+            .expect("a PID in the tsp line");
+        *m.entry(pid).or_insert(0) += 1;
+    }
+    m
+}
+
+#[test]
+fn per_pid_gaps_equal_tsduck_continuity_on_every_capture() {
+    if !test_fixtures::process::require_tool("tsp", "--version", "REQUIRE_TSDUCK_CONTINUITY_ORACLE")
+    {
+        return;
+    }
+    let mut checked = 0;
+    for rel in [
+        "ts/lossless-synthetic.ts",
+        "ts/m6-single.ts",
+        "ts/france-tnt-m6-eac3-zenith.ts",
+        "ts/france-tnt-dvbt-20s.ts",
+        "ts/live-channels/arte-8-mb.ts",
+        "ts/live-channels/tf-1-8-mb.ts",
+    ] {
+        let Some(path) = test_fixtures::require(rel, "ts_continuity_semantics tsduck") else {
+            continue;
+        };
+        let bytes = std::fs::read(&path).unwrap();
+        let media = test_harness::collect::media_from_ts(&bytes).unwrap();
+        assert_eq!(per_pid(&media), tsduck_continuity_per_pid(&path), "{rel}");
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
+
 const RAW_TS_LEN: usize = 188;
 
 fn raw_pid(p: &[u8]) -> u16 {

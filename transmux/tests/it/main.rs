@@ -315,6 +315,7 @@ mod trick_signalling;
 mod trickplay;
 mod truncation;
 mod ts_continuity_semantics;
+mod ts_damaged_units;
 mod ts_demux;
 mod ts_demux_baseline;
 mod ts_hevc;

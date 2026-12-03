@@ -327,3 +327,69 @@ ffmpeg -loglevel error -i <fixture> -c:v copy -bsf:v filter_units=pass_types=7 -
 `acc7dbebb670bbc9`. One sample duration (a data track's first stamp is 0, the next a real clock value, a 4535791104-tick step) exceeded 32 bits and was
 truncated modulo 2^32 (240823808); it now saturates at `u32::MAX` and the demuxer reports `DamageKind::LimitReached` ("sample duration").
 Sample count, first/last timestamps, sync count, coded-byte hash and `start_decode_time` are unchanged, and no other line changed.
+
+## `lossless-synthetic.ts`
+
+The primary TS fixture for new tests: a **lossless** single-programme stream
+(no continuity error on any PID, checked with TSDuck `tsp -P continuity` and by
+`transmux`'s own detector), unlike `m6-single.ts`, a decimated capture that
+lost about 80% of its E-AC-3 packets and is kept as the damage fixture.
+
+Entirely synthetic: ffmpeg `lavfi` `testsrc2` and `sine` sources encoded with
+libx264 and ffmpeg's native `aac`, `ac3` and `eac3` encoders. No foreign media
+and no third-party content; encoder output is not covered by the encoders'
+licences. Four seconds, 261 884 bytes, 1 349 packets on the programme's PIDs.
+
+Contents: PAT, PMT (PID 0x1000), SDT (provider `Synthetic`, name `Lossless`),
+PCR on the video PID; PID 0x100 H.264 Main 320x180 25 fps with two B-frames and a
+25-frame GOP (100 frames, 4 IDR), PID 0x101 AAC-LC stereo 48 kHz (189 frames),
+PID 0x102 AC-3 stereo (125 frames), PID 0x103 E-AC-3 stereo (125 frames). The
+frame counts equal `ffprobe -count_packets`.
+
+Generated with ffmpeg 8.1.2 (libx264, Apple clang build), byte-for-byte
+reproducible (two runs, same MD5 `96d8ee8b261cf4174d09956ecd182c34`):
+
+```sh
+ffmpeg -y -bitexact -fflags +bitexact -flags:v +bitexact -flags:a +bitexact \
+  -f lavfi -i "testsrc2=size=320x180:rate=25:duration=4" \
+  -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=4" \
+  -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=4" \
+  -f lavfi -i "sine=frequency=880:sample_rate=48000:duration=4" \
+  -map 0:v -map 1:a -map 2:a -map 3:a \
+  -c:v libx264 -preset medium -profile:v main -bf 2 -g 25 -sc_threshold 0 \
+  -x264-params "bframes=2:keyint=25:min-keyint=25:scenecut=0:threads=1" \
+  -b:v 200k -pix_fmt yuv420p \
+  -c:a:0 aac -b:a:0 64k -c:a:1 ac3 -b:a:1 96k -c:a:2 eac3 -b:a:2 96k -ac 2 \
+  -f mpegts -mpegts_transport_stream_id 1 -mpegts_service_id 1 \
+  -mpegts_pmt_start_pid 4096 -mpegts_start_pid 256 \
+  -metadata service_provider=Synthetic -metadata service_name=Lossless \
+  lossless-synthetic.ts
+```
+
+Its `demux-baseline.txt` section was recorded from the streaming demuxer
+(the whole-input demuxer that produced the other sections no longer exists) at
+1-byte, 188-byte and 64 KiB feeds, and its per-stream sample counts were
+checked against the `ffprobe` counts above.
+
+## `demux-baseline.txt` re-pin for the damaged-unit policy (#4717)
+
+Owner decision 2026-12-03: one policy for a unit that lost packets, default `Drop`, the same for
+packets held from before the PMT and live ones (the pre-PMT replay used to deliver damaged units).
+Five sections changed tracks or reports; the rest are byte-identical.
+
+Checked by dumping every sample (PID, codec, dts, pts, length, FNV of the bytes) of every public and
+private baseline capture before and after, and requiring each sample of each surviving track to equal
+one of the earlier output (no sample appears that was not there, none changed):
+
+- `m6-single.ts`, `m6-discontinuity.ts`, `m6-duplicate.ts`: the three E-AC-3 tracks (PIDs 0x82 0x83
+  0x84, 8/6/3 samples) are gone, every unit of those PIDs being damaged; the Data track on PID 0x8C
+  keeps 1 of its 2 samples (the other was a damaged pre-PMT unit). Each section gains three
+  `stream without an intact unit` reports, one per E-AC-3 PID. The other three Data tracks are identical.
+- `france-pcr-discontinuity.ts`, `france-tnt-pcr.ts`, `ts-midpacket-phase.ts`: tracks and samples
+  identical; only `degraded=` gains `stream without an intact unit` reports for declared PIDs that
+  never yielded an intact unit.
+- `lossless-synthetic.ts` is new (see its section).
+
+`fixtures/golden/mp4/track-ids.txt` and the `ts/m6-single.ts` hash in
+`transmux/tests/it/sweep_output_golden.rs` moved for the same reason.
+

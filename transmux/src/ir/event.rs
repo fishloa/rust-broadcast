@@ -244,6 +244,17 @@ pub enum InputDegradation {
         /// The bytes that actually followed the length field.
         available: usize,
     },
+    /// A PMT-declared elementary stream never yielded an intact unit: every
+    /// unit it carried lost bytes and was dropped, so it announced no track.
+    /// Raised once per stream, at the end of the input and when the PMT drops
+    /// or replaces the stream; a stream that later configures raises none. The
+    /// PID is the event's provenance.
+    StreamNeverIntact {
+        /// The PMT's `stream_type` for the PID, when a PMT stated one.
+        stream_type: Option<u8>,
+        /// How many units of the stream were dropped.
+        units_dropped: u64,
+    },
     /// A final container unit's declared size ran past the end of the input.
     /// Every sample fully inside the input was still delivered; nothing after
     /// the truncated unit was read.
@@ -265,6 +276,7 @@ impl InputDegradation {
             InputDegradation::TransportError
             | InputDegradation::ContinuityGap { .. }
             | InputDegradation::MalformedUnit { .. }
+            | InputDegradation::StreamNeverIntact { .. }
             | InputDegradation::Scrambled => DamageKind::MediaUnitDropped,
         }
     }
@@ -285,6 +297,7 @@ impl InputDegradation {
         match self {
             InputDegradation::InvalidParameterSet => "parameter set",
             InputDegradation::PesUnitTruncated { .. } => "PES packet",
+            InputDegradation::StreamNeverIntact { .. } => "elementary stream",
             InputDegradation::MalformedUnit { .. } | InputDegradation::TruncatedUnit { .. } => {
                 "container unit"
             }
@@ -356,6 +369,9 @@ impl InputDegradation {
         if let Some(cause) = cause {
             damage = damage.with_cause(cause);
         }
+        if let InputDegradation::StreamNeverIntact { units_dropped, .. } = *self {
+            damage = damage.with_ordinal(units_dropped);
+        }
         damage
     }
 
@@ -370,6 +386,7 @@ impl InputDegradation {
             InputDegradation::TruncatedPacket { .. } => "truncated packet",
             InputDegradation::Scrambled => "scrambled",
             InputDegradation::PesUnitTruncated { .. } => "truncated PES unit",
+            InputDegradation::StreamNeverIntact { .. } => "stream without an intact unit",
             InputDegradation::TruncatedUnit { .. } => "truncated unit",
         }
     }

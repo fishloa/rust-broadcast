@@ -55,6 +55,10 @@ fn corpus(mut paths: Vec<std::path::PathBuf>) -> Vec<(String, Vec<u8>)> {
 fn with_wall(w: Option<Duration>) -> Config {
     {
         let mut new_config = test_harness::client::config();
+        new_config.ts_http.ts_demux = new_config
+            .ts_http
+            .ts_demux
+            .with_damaged_units(transmux::UnitLossPolicy::DeliverFlagged);
         new_config.tracks_hold = match (new_config.tracks_hold, w) {
             (broadcast_client::TracksHold::Bounded { max_media, .. }, Some(max_wall)) => {
                 broadcast_client::TracksHold::Bounded {
