@@ -3809,7 +3809,12 @@ impl<'a> Parse<'a> for MhaSampleEntry {
 // ---------------------------------------------------------------------------
 
 /// Fixed bytes of an audio sample entry body after the box header (§12.2.3.2).
-const AUDIO_SAMPLE_ENTRY_FIXED_LEN: usize = 28;
+const AUDIO_SAMPLE_ENTRY_FIXED_LEN: usize = crate::quicktime::sound::V0_FIXED_LEN;
+
+/// The protected visual sample entry type (§13.4.1).
+const ENCV: [u8; BOX_TYPE_SIZE] = *b"encv";
+/// The protected audio sample entry type (§13.4.1).
+const ENCA: [u8; BOX_TYPE_SIZE] = *b"enca";
 
 /// Offset of `data_reference_index` in an audio sample entry body (§12.2.3.2).
 const AUDIO_SAMPLE_ENTRY_DATA_REFERENCE_INDEX_OFFSET: usize = 6;
@@ -3852,6 +3857,14 @@ pub(crate) struct ParsedAudioSampleEntry {
     pub(crate) quicktime: Option<QuickTimeSound>,
     pub(crate) config_boxes: Vec<OpaqueBox>,
     pub(crate) trailing: Vec<u8>,
+}
+
+impl ParsedAudioSampleEntry {
+    /// Bytes of the fixed part before the children: the ISO audio fields
+    /// plus any QuickTime version 1/2 extension.
+    pub(crate) fn fixed_len(&self) -> usize {
+        crate::quicktime::sound::fixed_len(&self.quicktime)
+    }
 }
 
 pub(crate) fn parse_audio_sample_entry(
@@ -4269,68 +4282,88 @@ impl SampleEntryVariant {
         }
     }
 
-    /// The fixed-part length of this entry's class, in bytes.
+    /// Bytes of this entry's fixed part, the box header excluded: where its
+    /// child boxes start in the body. Each entry type reports its own, so a
+    /// QuickTime version 1/2 sound description and an entry with string
+    /// fields are measured from what was parsed.
     #[must_use]
     pub fn fixed_len(&self) -> usize {
-        const SAMPLE_ENTRY_BASE_LEN: usize = 8;
-        const AUDIO_FIXED_LEN: usize = 28;
-        const VISUAL_FIXED_LEN: usize = 78;
+        let visual = crate::sample_entries::VisualSampleEntryFields::serialized_len();
+        let plain = crate::meta_track::SAMPLE_ENTRY_FIXED_LEN;
+        let sound = crate::quicktime::sound::fixed_len;
         match self {
-            Self::Avc1(_) => VISUAL_FIXED_LEN,
-            Self::Hevc1(_) => VISUAL_FIXED_LEN,
-            Self::AvcParameterSet(_) => VISUAL_FIXED_LEN,
-            Self::Vvc(_) => VISUAL_FIXED_LEN,
-            Self::Mp4v(_) => VISUAL_FIXED_LEN,
-            Self::Av01(_) => VISUAL_FIXED_LEN,
-            Self::Vp09(_) => VISUAL_FIXED_LEN,
-            Self::Mp4a(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime),
-            Self::Ac3(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime),
-            Self::Ec3(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime),
-            Self::Stpp(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::Wvtt(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::Ac4(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime),
-            Self::Opus(_) => AUDIO_FIXED_LEN,
-            Self::Flac(_) => AUDIO_FIXED_LEN,
-            Self::Alac(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime().cloned()),
-            Self::Mha(_) => AUDIO_FIXED_LEN,
-            Self::Dts(_) => AUDIO_FIXED_LEN,
-            Self::Tmcd(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::ClosedCaption(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::Metx(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::Text(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::Urim(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::Mebx(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::Rgan(_) => VISUAL_FIXED_LEN,
-            Self::QuickTimeSound(_) => AUDIO_FIXED_LEN,
-            Self::QuickTimeVideo(_) => VISUAL_FIXED_LEN,
-            Self::ThreeGppAudio(_) => AUDIO_FIXED_LEN,
-            Self::ThreeGppH263(_) => VISUAL_FIXED_LEN,
-            Self::ThreeGppCvo(_) => VISUAL_FIXED_LEN,
-            Self::ThreeGppMetadata(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::RestrictedVideo(_) => VISUAL_FIXED_LEN,
-            Self::RestrictedAudio(_) => AUDIO_FIXED_LEN,
-            Self::Sbtt(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Avc1(_)
+            | Self::Hevc1(_)
+            | Self::AvcParameterSet(_)
+            | Self::Vvc(_)
+            | Self::Mp4v(_)
+            | Self::Av01(_)
+            | Self::Vp09(_)
+            | Self::QuickTimeVideo(_)
+            | Self::ThreeGppH263(_)
+            | Self::RestrictedVideo(_)
+            | Self::Mjpeg(_)
+            | Self::NaluVideo(_)
+            | Self::Uncv(_)
+            | Self::Vp08(_)
+            | Self::Ffv1(_)
+            | Self::Vc1(_) => visual,
+            Self::Mp4a(entry) => sound(&entry.quicktime),
+            Self::Ac3(entry) => sound(&entry.quicktime),
+            Self::Ec3(entry) => sound(&entry.quicktime),
+            Self::Ac4(entry) => sound(&entry.quicktime),
+            Self::Opus(entry) => sound(&entry.quicktime),
+            Self::Flac(entry) => sound(&entry.quicktime),
+            Self::Mha(entry) => sound(&entry.quicktime),
+            Self::Dts(entry) => sound(&entry.quicktime),
+            Self::QuickTimeSound(entry) => sound(&entry.quicktime),
+            Self::Alac(entry) => entry.fixed_len(),
+            Self::ThreeGppAudio(entry) => entry.fixed_len(),
+            Self::RestrictedAudio(entry) => entry.fixed_len(),
+            Self::IncompleteAudio(entry) => entry.fixed_len(),
+            Self::Mp4AudioEnhancement(entry) => entry.fixed_len(),
+            Self::ThreeGpp2Speech(entry) => entry.fixed_len(),
+            Self::Iamf(entry) => entry.fixed_len(),
+            Self::DtsUhd(entry) => entry.fixed_len(),
+            Self::Mlp(entry) => entry.fixed_len(),
+            Self::Pcm(entry) => entry.fixed_len(),
+            Self::Stpp(entry) => entry.fixed_len(),
+            Self::Sbtt(entry) => entry.fixed_len(),
+            Self::Metx(entry) => entry.fixed_len(),
+            Self::Text(entry) => entry.fixed_len(),
+            Self::Tmcd(entry) => entry.fixed_len(),
+            Self::TimedText(entry) => entry.fixed_len(),
+            Self::Hint(entry) => entry.fixed_len(),
+            Self::DvbIndex(entry) => entry.fixed_len(),
+            Self::ThreeGppCvo(entry) => entry.fixed_len(),
             Self::Transform(entry) => entry.base().fixed_len(),
-            Self::IncompleteAudio(_) => AUDIO_FIXED_LEN,
-            Self::Mjpeg(_) => VISUAL_FIXED_LEN,
-            Self::NaluVideo(_) => VISUAL_FIXED_LEN,
-            Self::Mp4s(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::Mp4AudioEnhancement(_) => AUDIO_FIXED_LEN,
-            Self::Hint(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::DvbIndex(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::Uncv(_) => VISUAL_FIXED_LEN,
-            Self::ThreeGpp2Speech(_) => AUDIO_FIXED_LEN,
-            Self::Dims(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::TimedText(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::Vp08(_) => VISUAL_FIXED_LEN,
-            Self::Ffv1(_) => VISUAL_FIXED_LEN,
-            Self::Vc1(_) => VISUAL_FIXED_LEN,
-            Self::Iamf(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime().cloned()),
-            Self::DtsUhd(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime().cloned()),
-            Self::Mlp(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime().cloned()),
-            Self::Pcm(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime().cloned()),
-            Self::EventMessage(_) => SAMPLE_ENTRY_BASE_LEN,
-            Self::Unknown(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Wvtt(_)
+            | Self::ClosedCaption(_)
+            | Self::Urim(_)
+            | Self::Mebx(_)
+            | Self::Rgan(_)
+            | Self::ThreeGppMetadata(_)
+            | Self::Mp4s(_)
+            | Self::Dims(_)
+            | Self::EventMessage(_)
+            | Self::Unknown(_) => plain,
+        }
+    }
+
+    /// The fixed-part length of an entry no typed form parsed, by four-CC: a
+    /// protected, restricted or incomplete entry keeps the class it replaced
+    /// (§13.4.1, §13.5.2 Table 14, §13.6.2), anything else the plain
+    /// SampleEntry base.
+    #[must_use]
+    pub(crate) fn untyped_fixed_len(fourcc: &[u8; BOX_TYPE_SIZE]) -> usize {
+        match *fourcc {
+            crate::scheme::RESV | crate::transform::ICPV | ENCV => {
+                crate::sample_entries::VisualSampleEntryFields::serialized_len()
+            }
+            crate::scheme::RESA | crate::transform::ICPA | ENCA => {
+                crate::quicktime::sound::V0_FIXED_LEN
+            }
+            _ => crate::meta_track::SAMPLE_ENTRY_FIXED_LEN,
         }
     }
 

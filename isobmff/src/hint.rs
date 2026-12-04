@@ -2056,6 +2056,12 @@ pub struct RtpSampleEntry {
 }
 
 impl RtpSampleEntry {
+    /// Bytes of the fixed part before the children: the SampleEntry base and
+    /// the hint fields.
+    pub(crate) const fn fixed_len(&self) -> usize {
+        crate::meta_track::SAMPLE_ENTRY_FIXED_LEN + RTP_SAMPLE_ENTRY_FIXED_LEN
+    }
+
     /// Build one for `format` with the given maximum packet size.
     #[must_use]
     pub fn new(format: [u8; BOX_TYPE_SIZE], max_packet_size: u32) -> Self {
@@ -2226,8 +2232,7 @@ impl Serialize for RtpSampleEntry {
     fn serialized_len(&self) -> usize {
         box_len(
             BOX_HEADER_MIN_SIZE
-                + crate::meta_track::SAMPLE_ENTRY_FIXED_LEN
-                + RTP_SAMPLE_ENTRY_FIXED_LEN
+                + self.fixed_len()
                 + self
                     .children
                     .iter()
@@ -2326,6 +2331,12 @@ pub struct Mpeg2TsHintSampleEntry {
 }
 
 impl Mpeg2TsHintSampleEntry {
+    /// Bytes of the fixed part before the children: the SampleEntry base and
+    /// the hint fields.
+    pub(crate) const fn fixed_len(&self) -> usize {
+        crate::meta_track::SAMPLE_ENTRY_FIXED_LEN + MPEG2TS_SAMPLE_ENTRY_FIXED_LEN
+    }
+
     /// Build one for `format` with no preceding or trailing bytes.
     #[must_use]
     pub fn new(format: [u8; BOX_TYPE_SIZE]) -> Self {
@@ -2508,8 +2519,7 @@ impl Serialize for Mpeg2TsHintSampleEntry {
     fn serialized_len(&self) -> usize {
         box_len(
             BOX_HEADER_MIN_SIZE
-                + crate::meta_track::SAMPLE_ENTRY_FIXED_LEN
-                + MPEG2TS_SAMPLE_ENTRY_FIXED_LEN
+                + self.fixed_len()
                 + self
                     .children
                     .iter()
@@ -2594,6 +2604,12 @@ pub struct FdHintSampleEntry {
 }
 
 impl FdHintSampleEntry {
+    /// Bytes of the fixed part before the children: the SampleEntry base and
+    /// the hint fields.
+    pub(crate) const fn fixed_len(&self) -> usize {
+        crate::meta_track::SAMPLE_ENTRY_FIXED_LEN + FD_HINT_SAMPLE_ENTRY_FIXED_LEN
+    }
+
     /// Build one from its partition entry identifier and FEC overhead.
     #[must_use]
     pub const fn new(partition_entry_id: u16, fec_overhead: u16) -> Self {
@@ -2710,8 +2726,7 @@ impl Serialize for FdHintSampleEntry {
     fn serialized_len(&self) -> usize {
         box_len(
             BOX_HEADER_MIN_SIZE
-                + crate::meta_track::SAMPLE_ENTRY_FIXED_LEN
-                + FD_HINT_SAMPLE_ENTRY_FIXED_LEN
+                + self.fixed_len()
                 + self
                     .children
                     .iter()
@@ -2759,6 +2774,15 @@ pub enum HintSampleEntry {
 }
 
 impl HintSampleEntry {
+    /// Bytes of the fixed part before the children.
+    pub(crate) const fn fixed_len(&self) -> usize {
+        match self {
+            Self::Rtp(entry) => entry.fixed_len(),
+            Self::Mpeg2Ts(entry) => entry.fixed_len(),
+            Self::Fd(entry) => entry.fixed_len(),
+        }
+    }
+
     /// The entry's four-CC.
     #[must_use]
     pub const fn format(&self) -> [u8; BOX_TYPE_SIZE] {

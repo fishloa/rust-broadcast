@@ -2546,11 +2546,13 @@ const BOX_SIZE_FIELD_LEN: usize = 4;
 
 /// A protected `encv` entry's child boxes start after the `VisualSampleEntry`
 /// fixed part: 8 bytes of box header plus the 78 bytes §12.1.3 defines.
-const ENCV_CHILD_OFFSET: usize = crate::box_types::BOX_HEADER_MIN_SIZE + 78;
+const ENCV_CHILD_OFFSET: usize = crate::box_types::BOX_HEADER_MIN_SIZE
+    + crate::sample_entries::VisualSampleEntryFields::serialized_len();
 
 /// A protected `enca` entry's child boxes start after the `AudioSampleEntry`
 /// fixed part: 8 bytes of box header plus the 28 bytes §12.2.3 defines.
-const ENCA_CHILD_OFFSET: usize = crate::box_types::BOX_HEADER_MIN_SIZE + 28;
+const ENCA_CHILD_OFFSET: usize =
+    crate::box_types::BOX_HEADER_MIN_SIZE + crate::quicktime::sound::V0_FIXED_LEN;
 
 /// A protected sample entry's `sinf` child, from the entry's own box bytes.
 ///
