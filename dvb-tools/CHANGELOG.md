@@ -5,6 +5,8 @@
 ## [17.0.0] - 2026-12-04
 ### Changed
 
+- Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
+
 - The `services` command passes its own `ServiceListLimits` (65 536 services).
 - the EPG store limits and the SDT collector cap are now this application's own constants (1024 services, 8192 events, 256 keys; unchanged behaviour) (#4560).
 - services and epg feed sections through `ServiceList::feed_section` / `EpgStore::feed_sdt_section`; `t2mi --pid` parses through `Pid::from_str` (#4405).
@@ -15,10 +17,6 @@
 ### Fixed
 
 - `t2mi --inner` on a non-seekable input streams the recovered packets instead of buffering the whole inner TS; if a second PLP appears it stops with the PLP list before writing any of that PLP's packets (#4376).
-
-## [16.0.1] - 2026-11-23
-### Changed
-- Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
 
 ## [16.0.0] - 2026-11-22
 ### Breaking
