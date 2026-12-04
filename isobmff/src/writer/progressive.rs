@@ -53,6 +53,8 @@ const HEADER_WRITES: usize = 3;
 /// Writes [`ProgressiveWriter::finish`] reserves on top of the carried
 /// top-level boxes: the trailing `moov` and nothing else.
 const TRAILER_WRITES: usize = 2;
+/// Number of adjacent source `mdat` spans that make a boundary observable.
+const ADJACENT_MDATS: usize = 2;
 
 /// Where a finished file's bytes go.
 #[non_exhaustive]
@@ -287,6 +289,9 @@ fn serialized(shell: &MovieShell, position: BoxPosition, ends_file: bool) -> Res
     shell.top_level_bytes(position, ends_file)
 }
 
+/// One chunk's interleave key and its place in a track's sample order.
+type PendingChunk = (u64, usize, usize, usize);
+
 /// One planned chunk: a run of consecutive samples of one track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Chunk {
@@ -437,10 +442,10 @@ impl ProgressiveWriter {
             }
         }
         let mut layout = layout;
-        if layout.mdats.is_empty() {
-            if let Some(shell) = plan.shell() {
-                layout.mdats = shell.mdats.clone();
-            }
+        if let Some(shell) = plan.shell()
+            && layout.mdats.is_empty()
+        {
+            layout.mdats = shell.mdats.clone();
         }
         let extras = TopLevelExtras::new(plan.shell(), layout.fragments_follow, layout.faststart)?;
         let planned = plan_layout(&plan, &layout, movie.timescale)?;
@@ -1029,12 +1034,11 @@ fn plan_layout(
         && (duplicate_offset
             || layout
                 .mdats
-                .windows(2)
+                .windows(ADJACENT_MDATS)
                 .any(|pair| pair[0].end() == pair[1].box_start))
+        && let Some(mapped) = plan_layout_source(plan, layout, &pending, &mut track_chunks)?
     {
-        if let Some(mapped) = plan_layout_source(plan, layout, &pending, &mut track_chunks)? {
-            return Ok(mapped);
-        }
+        return Ok(mapped);
     }
     let merged = interleave_order(core::mem::take(&mut pending));
     let (order, payload_len) =
@@ -1052,7 +1056,7 @@ fn cut_chunks(
     plan: &OwnedPlan,
     layout: &Layout,
     movie_timescale: Timescale,
-) -> Result<(Vec<(u64, usize, usize, usize)>, Vec<Vec<Chunk>>)> {
+) -> Result<(Vec<PendingChunk>, Vec<Vec<Chunk>>)> {
     let mut pending = Vec::new();
     let mut track_chunks = Vec::with_capacity(plan.tracks().len());
     for (index, track) in plan.tracks().iter().enumerate() {
