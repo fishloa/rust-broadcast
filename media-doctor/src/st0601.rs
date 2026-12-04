@@ -309,4 +309,35 @@ mod tests {
             "the checksum item is reported once, as the validity flag"
         );
     }
+
+    /// A second, unrelated KLV unit that precedes the ST 0601 Local Set.
+    fn other_unit() -> Vec<u8> {
+        let mut unit = vec![0x06, 0x0E, 0x2B, 0x34, 0x01, 0x01, 0x01, 0x01];
+        unit.extend_from_slice(&[0u8; 8]);
+        unit.push(0x01);
+        unit.push(b'X');
+        unit
+    }
+
+    /// The plug-in still finds the ST 0601 packet when it is not first.
+    #[test]
+    fn the_st0601_unit_is_found_after_another_klv_unit() {
+        let micros = 1_245_257_585_099_653u64;
+        let mut bytes = other_unit();
+        bytes.extend_from_slice(&local_set(micros, MISSION_ID));
+        let sample = Sample::timed(Bytes::from(bytes), 0, 0, None);
+        assert!(St0601Decoder.claims(&data_spec(), &sample));
+        let values = St0601Decoder
+            .decode(&sample)
+            .expect("decode the second unit");
+        assert_eq!(value(&values, "tag_2"), &PayloadScalar::Timestamp(micros));
+        assert_eq!(
+            value(&values, "tag_3"),
+            &PayloadScalar::Text("TRAINING 4".to_string())
+        );
+        assert_eq!(
+            value(&values, "checksum_valid"),
+            &PayloadScalar::Boolean(true)
+        );
+    }
 }
