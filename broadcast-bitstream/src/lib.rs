@@ -17,6 +17,8 @@
 #![doc = include_str!("../examples/decode_capture_sps.rs")]
 #![doc = "```\n\n### `print_capture_slices`\n\n```rust,ignore"]
 #![doc = include_str!("../examples/print_capture_slices.rs")]
+#![doc = "```\n\n### `split_audio_frames`\n\n```rust,ignore"]
+#![doc = include_str!("../examples/split_audio_frames.rs")]
 #![doc = "```"]
 
 extern crate alloc;

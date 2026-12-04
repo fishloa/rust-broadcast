@@ -25,8 +25,8 @@ reads more and re-probes, guided by `Insufficient`).
 
 Detection needs only each format's framing, so the table lists what each prober
 checks. Editions are the ones cited in the prober's module docs; where the
-specification is not in the private repo: `private/specs-md` set the edition is
-marked unverified.
+specification is not in `private/specs-verified/`, the edition is marked
+unverified.
 
 | Format | Specification (as cited in code) | Edition | Probe scope | Status | Notes |
 |---|---|---|---|---|---|
@@ -88,8 +88,9 @@ match probe(&data) {
 
 `Insufficient { need_at_least }` means "read more"; `Unknown` means "stop".
 `need_at_least` always exceeds the bytes *examined* (`min(len, budget)`), so a
-caller that grows the buffer but leaves `probe`'s fixed `DEFAULT_BUDGET` can
-stall once the budget caps the read. Feed the buffer length back as the budget:
+caller that grows the buffer while passing a fixed budget can stall once that
+budget caps the read. Feed the buffer length back as the budget, and cap the
+read-more loop with `probe_within`:
 
 ```rust,no_run
 use container_probe::{probe_within, Probe, DEFAULT_BUDGET};
@@ -123,7 +124,7 @@ O(log n) reads.
 
 | Item | Purpose |
 |---|---|
-| `probe(&[u8]) -> Probe`, `probe_with_budget(&[u8], budget)`, `DEFAULT_BUDGET` (64 KiB) | The entry points |
+| `probe(&[u8]) -> Probe`, `probe_with_budget(&[u8], budget)`, `probe_within(&[u8], budget, max_prefix)`, `DEFAULT_BUDGET` (64 KiB), `BRAND_LEN` | The entry points and the caller's prefix cap; `BRAND_LEN` is the ISOBMFF major-brand width (defined here, not re-exported from `isobmff`) |
 | `Probe` (`Identified`, `Ambiguous`, `Insufficient`, `Unknown`; `best_confidence`, `name`) | The verdict; `#[non_exhaustive]` |
 | `Format` (`MpegTs`, `Isobmff`, `MpegPs`, `Matroska`, `WebM`, `Flv`, `Mxf`, `Wav`, `Ogg`, `Asf`, `AdtsAac`, `Mp3`, `AnnexB`; `is_elementary_stream`) | What was found |
 | `Confidence` tiers `CERTAIN` 240, `STRONG` 192, `STRUCTURAL` 160, `LATTICE_STRONG` 128, `LATTICE_WEAK` 96, `HEURISTIC` 64 (`as_u8`) | Evidence strength |
@@ -171,7 +172,8 @@ real-fixture identification tests are its equivalent gate.
 ## Related crates
 
 Depends on `broadcast-core` and `broadcast-bitstream` (`aac` + `mpeg-audio`
-only), with dev-dependencies `mpeg-ts`, `mpeg-ps`, `st377-1`. Used by
+only), with dev-dependencies `mpeg-ts`, `mpeg-pes`, `mpeg-ps`, `isobmff`,
+`st377-1`, `test-alloc` and `test-fixtures`. Used by
 `transmux` (CLI container detection, replacing its fixed-offset check, issue
 #960), `media-doctor` and `multimux`.
 

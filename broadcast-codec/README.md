@@ -6,10 +6,13 @@ traits an outside codec plugs into, and the registry that chooses between them.
 **This crate holds no codec.** It defines the vocabulary a decoder or encoder
 adapter exchanges with the rest of the workspace:
 
-- [`CodecId`] and [`CodecParameters`] say what a stream is and what a decoder
-  needs before its first packet; [`CodecProfile`] names the variant of the
-  codec a stream is in, with a typed key (`h264/high10`, `aac/lc`) every side
-  shares.
+- [`CodecId`] names the codec of a stream: H.264, HEVC, VVC, AV1, VP8/VP9,
+  MPEG-2 video, AAC, AC-3/E-AC-3/AC-4, DTS, Opus, FLAC, MPEG audio, MPEG-H 3D
+  audio, PCM or an `Other(u32)` format; it also states whether that codec needs a
+  configuration record. [`CodecParameters`]
+  says what a decoder needs before its first packet; [`CodecProfile`] names the
+  variant of the codec a stream is in, with a typed key (`h264/high10`,
+  `aac/lc`) every side shares.
 - [`Packet`] is one coded access unit; [`Frame`] is one decoded audio or video
   frame. Video frames carry planar, semi-planar or packed storage at 8, 10 or
   12 bits, plus colour description, static HDR metadata and opaque ITU-T T.35

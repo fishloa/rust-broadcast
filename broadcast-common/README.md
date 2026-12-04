@@ -44,7 +44,7 @@ The runtime and HTTP helpers (`backoff`, `timeouts`, `abr`, `net`, `range`, `con
 
 | Feature | Default | What it enables |
 |---|---|---|
-| `std` | yes | Links `std`: `std::error::Error` glue and `jiff/std` when `jiff` is on. Off gives `#![no_std]` + `alloc`. |
+| `std` | yes | Links `std`, forwarding to `jiff/std`, `serde?/std` and `erased-serde?/std` when those are on. Off gives `#![no_std]` + `alloc`; the error types implement `core::error::Error`. |
 | `jiff` | no | `jiff::Timestamp` conversions in `time` (`decode_mjd_bcd_utc`/`encode_mjd_bcd_utc`, `decode_seconds_since_2000_utc`/`encode_seconds_since_2000_utc`); no_std compatible. Without it the plain `MjdBcdDateTime`, MJD and duration helpers stay available. |
 | `serde` | no | `serde::Serialize` on the shared types that carry one (`clock33` values, `klv` items), with `broadcast-core/serde`. |
 | `xml` | no | `xml` (the bounded quick-xml tree reader: depth, attribute, size limits; DOCTYPE refused) and `xml_chars` (XML 1.0 character data with the typed `XmlCharError`, `XmlLimits`/`XmlBudget`, `XmlWriter`, whose write helpers refuse a character outside the `Char` production with `WriteRefusal::InvalidChar`). Implies `std`. |
@@ -55,7 +55,7 @@ The runtime and HTTP helpers (`backoff`, `timeouts`, `abr`, `net`, `range`, `con
 [dependencies]
 broadcast-common = "15"
 # embedded (no_std + alloc):
-# broadcast-common = { version = "12", default-features = false }
+# broadcast-common = { version = "15", default-features = false }
 ```
 
 ## Quick start
@@ -105,17 +105,18 @@ assert_eq!(toy.try_to_bytes()?, wire); // the workspace round-trip invariant
 # Ok::<(), &'static str>(())
 ```
 
-Runnable examples: `cargo run -p broadcast-common --example crc_and_bcd` and
-`--example implement_parse_serialize`.
+Runnable example: `cargo run -p broadcast-common --example crc_and_bcd`. The
+`implement_parse_serialize` example lives in `broadcast-core`:
+`cargo run -p broadcast-core --example implement_parse_serialize`.
 
 ## What is implemented
 
 | Module | Public API |
 |---|---|
-| `crc32_mpeg2` | `compute` (poly `0x04C1_1DB7`, init `0xFFFF_FFFF`, MSB-first, no reflection, no final XOR; table built at compile time) |
+| `crc32_mpeg2` | `compute`, `seal`, `verify`, `verify_trailer` and `TRAILER_LEN` (poly `0x04C1_1DB7`, init `0xFFFF_FFFF`, MSB-first, no reflection, no final XOR; table built at compile time) |
 | `bcd` | `from_bcd_byte`, `to_bcd_byte` and wider helpers; `None` on out-of-range input, never garbage |
-| `time` | `MjdBcdDateTime`, `decode_mjd_bcd`/`encode_mjd_bcd`, `decode_bcd_duration`/`encode_bcd_duration`, `mjd_to_ymd`/`ymd_to_mjd`; with `jiff`: `decode_mjd_bcd_utc`/`encode_mjd_bcd_utc`, `decode_seconds_since_2000_utc`/`encode_seconds_since_2000_utc` (`jiff::Timestamp`). The encoder rejects impossible days (31 Feb) |; `MonoUtc` (monotonic-to-UTC anchor mapping)
-| `clock33` | `Clock33` (validated 33-bit 90 kHz sample: `try_new`, `ZERO`, `wrapping_add`, `wrapping_add_signed`, `signed_distance_to`) and `Clock27` (`base * 300 + ext` 27 MHz value: strict `from_parts`/`from_27mhz`, lossless `from_wire_parts`, checked `to_clock27`/`is_valid`, `ticks`, `signed_distance_to`), the workspace's one PTS/DTS and PCR/ESCR/SCR representation, with `ClockOutOfRange`; `WRAP_33BIT`, `unwrap_delta`, `wrapping_forward_distance`, `add`, `add_signed`, `signed_distance`; PCR: `PTS_HZ`, `PCR_HZ`, `PCR_EXT_MODULUS`, `PCR_WRAP_27MHZ`, `pcr_from_parts`, `pcr_split`, `pcr_forward_distance`, `pcr_signed_distance`; marker-bit timestamp field: `Marked`, `MARKERS_ALL_SET`, `unpack_marked`, `pack_marked`, `pack_marked_with` |
+| `time` | `MjdBcdDateTime`, `decode_mjd_bcd`/`encode_mjd_bcd`, `decode_bcd_duration`/`encode_bcd_duration`, `mjd_to_ymd`/`ymd_to_mjd`; with `jiff`: `decode_mjd_bcd_utc`/`encode_mjd_bcd_utc`, `decode_seconds_since_2000_utc`/`encode_seconds_since_2000_utc` (`jiff::Timestamp`). The encoder rejects impossible days (31 Feb) |
+| `clock33` | `Clock33` (validated 33-bit 90 kHz sample: `try_new`, `ZERO`, `wrapping_add`, `wrapping_add_signed`, `signed_distance_to`) and `Clock27` (`base * 300 + ext` 27 MHz value: strict `from_parts`/`from_27mhz`, lossless `from_wire_parts`, checked `to_clock27`/`is_valid`, `ticks`, `signed_distance_to`), the workspace's one PTS/DTS and PCR/ESCR/SCR representation, with `ClockOutOfRange`; `WRAP_33BIT`, `unwrap_delta`, `wrapping_forward_distance`, `add`, `add_signed`, `signed_distance`, `PTS_SPACE`, `Clock33::from_ticks_wrapping`; PCR: `PTS_HZ`, `PCR_HZ`, `PCR_EXT_MODULUS`, `PCR_WRAP_27MHZ`, `pcr_from_parts`, `pcr_split`, `pcr_forward_distance`, `pcr_signed_distance`, `pcr_ticks_from_duration`, `PCR_TICKS_PER_MICRO`; marker-bit timestamp field: `MARKED_FIELD_LEN`, `Marked`, `MARKERS_ALL_SET`, `unpack_marked`, `pack_marked`, `pack_marked_with` |
 | `sdp` | `SdpMedia`, `SdpMediaType`, `SdpAttribute`: the media-section model the RTP crates exchange, so no SDP library type is in a public API |
 | `modular` | `Modulus` (`new::<BITS>`, `try_new`, `add`, `forward`, `signed`, `lt`/`leq`/`gt`/`geq`, `is_tie`, `in_closed_range`, `extend_near`) and `Unwrapper`: wrap-safe arithmetic on 16/31/32/33-bit counters |
 | `parity` | `has_odd_parity`, `set_odd_parity`, `strip_parity` |
@@ -123,6 +124,7 @@ Runnable examples: `cargo run -p broadcast-common --example crc_and_bcd` and
 | `bounded` | `read_bounded`, `read_file_bounded`, `read_file_bounded_string` under a named `Limit` (`Limit::new`), `BoundedReadError` (`TooLarge { limit_name, limit_bytes }`, `Io`, `NotUtf8`): the one whole-document read, so a wrong or hostile path cannot exhaust memory |
 | `ber` | `decode_ber_length`, `encode_ber_length`, `encode_ber_length_as`, `ber_length_size`, `ber_length_size_for` (X.690 definite-form lengths) |
 | `klv` | `KlvItem` (`parse_prefix`), `walk_klv_items`, `collect_klv_items`, `UniversalLabel`, `BerLength`, `KlvError` (SMPTE ST 336 triplets) |
+| `wire_enum!` | A `#[repr]` spec enum with a checked `TryFrom`, a total `From` and `name()`/`Display` from one declaration. |
 | `erased` | `declare_object_trait!` support: the type-erased value face behind the `dvb-si`/`dvb-t2mi` runtime registries |
 | `base64`, `lang`, `xml`, `xml_chars` | Feature-gated; see the feature table above |
 

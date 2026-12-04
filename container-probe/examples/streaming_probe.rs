@@ -4,8 +4,9 @@
 //! ("read more bytes") and `Unknown` ("stop"). This example reads a real TS
 //! fixture, then feeds `probe_with_budget` a growing prefix — 64 bytes, then
 //! doubling — printing the verdict at each step and stopping at the first
-//! `Identified`. A caller with a streaming source can use `need_at_least` to
-//! decide exactly how much more to buffer before asking again.
+//! `Identified`. The caller's own `PROBE_READ_LEN` cap is what `probe_within`
+//! would express as `max_prefix`; a streaming source can use `need_at_least`
+//! to decide exactly how much more to buffer before asking again.
 //!
 //! A TS file is the right choice: its verdict genuinely progresses from
 //! `Insufficient` (too few syncs in a short prefix) to `Identified` once enough

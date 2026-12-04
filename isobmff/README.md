@@ -1,7 +1,7 @@
 # isobmff
 
 ISO/IEC 14496-12:2026 (ISO Base Media File Format) **box syntax**, no_std +
-`alloc`, depending only on `broadcast-core`.
+`alloc`, depending on `broadcast-core`, `thiserror` and optional `serde`.
 
 This crate is the box layer below the `transmux` muxing hub: it parses and
 writes the `size`/`type` box headers (including the 64-bit `largesize` and the
@@ -29,7 +29,7 @@ types themselves are the one table in `src/coverage.rs`.
 | `subtitle_entries` | `stpp`, `wvtt`, `vttc`/`vtte`/`vtta`/`payl`/`sttg`/`iden` |
 | `avc_parameter_set` | `avcp` sample entry and parameter set sample |
 | `track_reference` | `tref` |
-| `track_id` | `track_ID` newtype (ISO/IEC 14496-12:2026 §8.3.2) |
+| `track_ID` (§8.3.2) | `broadcast_core::ids::TrackId`, the one track identity this crate and its damage reports share |
 | `avc_config` | `avcC` |
 | `hevc_config` | `hvcC` |
 | `vvc_config` | `vvcC` |
@@ -84,7 +84,7 @@ types themselves are the one table in `src/coverage.rs`.
 | `quicktime` | QuickTime atoms, read and written: sound description versions 1/2, `wave` (with its terminator), `chan` (layout tag, channel bitmap and every channel description: `ChannelLayoutTag`, `ChannelBitmap`, `ChannelLabel`, `ChannelFlags`, coordinates), `gmhd` (`gmin`, `tcmi`, the `text` matrix), `tmcd`, `tapt`, `stps`, the Apple TN2162 uncompressed Y'CbCr entries (`2vuy`, `yuv2`, `v308`, `v408`, `v216`, `v410`, `v210`) with `colr` `nclc`, `gama`, `sgbt` and `chrm`, the self-reference `alis` data entry, Apple stereo video `vexu`/`must`/`eyes`/`stri`/`hero`, chapter titles, `qt  `/brandless files |
 | `driver` | blocking drivers over the reader: `FileReader` (`Read + Seek`) and `ForwardReader` (`Read` only), with a bounded reusable buffer |
 | `timing` (random access) | `tfra`, `mfra`, `mfro` |
-| `emsg` | `emsg` (versions 0 and 1, ISO/IEC 23009-1 §5.10.3.3) |
+| `emsg` | `emsg` (versions 0 and 1, ISO/IEC 23009-1:2026 §5.10.3.3.4) |
 | `metadata` | `udta` (with `cprt`/`strk`/`hnti`/`hinf`), `meta` (with `xml `/`bxml`/`fiin`), `hdlr`, `keys`, `ilst`, `data`, `mean`, `name`, `chpl`, `loci`; QuickTime user-data text and `©xyz` ISO 6709; GoPro's `GPMF`, `FIRM`, `LENS`, `CAME` and `MUID` `udta` atoms |
 | `gpmf` | GoPro GPMF key-length-value telemetry (a `gpmd` sample, the `udta` `GPMF` atom): typed entries, GoPro's published keys, `TYPE`-resolved complex rows, lossless filler and unknown content, best-effort `parse_report` with `Damage` |
 | `meta_track` | `urim` (`uri `/`uriI`), `metx`, `mett`/`stxt` (`txtC`), `mebx` (`keys`/`keyd`/`loca`/`setu`), `mime`, `xml `/`bxml`, `cprt` |
@@ -561,7 +561,7 @@ The `isobmff/tests/it/whole_file_round_trip.rs` tests state exactly which
 shapes a rewrite reproduces byte for byte. `every_movie_fixture_rewrites_identically_or_is_a_listed_class`
 rewrites every movie file of the public fixtures, the private fixtures and the
 MPEG conformance suite (read in place): 656 files; every movie file but 20 rewrites
-byte for byte (media segments with no `moov` are not movies); those 25 are listed
+byte for byte (media segments with no `moov` are not movies); those 20 are listed
 by name, by the first differing box and by a per-file reason (`NOT_IDENTICAL`), and
 any change in either direction fails the test. A fragmented file is rewritten with
 its `sidx` placed ahead of the fragments (the writer is run once to measure it).
@@ -621,7 +621,7 @@ only needs an index never reads media.
 |---------|---------|-------------|
 | `std` | yes | `std` glue; without it the crate is `no_std` + `alloc` |
 | `serde` | no | `serde::Serialize` on the box types |
-| `scan-counters` | no | test instrumentation: `Reader::bytes_requested()` counts the bytes a run asked for |
+| `scan-counters` | no | test instrumentation: `Reader::bytes_requested()` counts requested bytes and `frag_offsets::mdat_scans_on_thread()` counts whole-`mdat` scans |
 
 ## Spec citations
 
@@ -629,7 +629,7 @@ only needs an index never reads media.
 - **Skip-unknown rule**: §4.2 — unknown type → ignore + skip via `size`.
 - **CMAF brands** (`cmaf_brands`, `registered::Brand`): the MP4RA brand table and CTA-5001-E name the codes and their roles; the held ISO/IEC 23000-19 previews (3rd edition contents list, Amd 1:2024, Amd 1:2021) name a few more. The text of 23000-19 is not held, so no brand carries a constraint and no clause is cited; the rules are in `private/specs-verified/de-facto/isobmff/cmaf.md`.
 - **CENC boxes**: ISO/IEC 23001-7 §12 (`tenc`, `senc`, `pssh`: the 2016 text is not held, so their layouts rest on the de facto notes and real files). Grounded on a published text: the multi-key `seig` entry, the version 1 `senc`, the multi-IV sample auxiliary information and the item encryption box `ienc`, from ISO/IEC 23001-7:2016/Amd 1:2019 clauses 6, 7.1, 7.2.2 and 8.3 (the first 11 pages of the amendment are held; `iaux` syntax and Annex A are not, so `iaux` and `sve1` are untyped). The key index in front of each multi-key IV is 8 bits in that text and 16 in every conformance file and in fresh GPAC output: the reader takes the width whose entries add up to the `senc` size (16 first), reports a box that fits neither (`Warning::KeyIndexWidthUnsettled`), and the writer writes 16. `pssh` version 1 follows the W3C `cenc` initialization data Note (2026-06-04, published). `tenc`, `senc` version 0, `saiz`/`saio` and the rest are verified against MPEG conformance files, Bento4 and GPAC (`private/specs-verified/de-facto/isobmff/cenc.md`); the dumps of Bento4 `mp4dump` and GPAC `MP4Box -diso` agree with the parse field by field.
-- **`emsg`**: ISO/IEC 23009-1 §5.10.3.3; DASH-IF IOP Part 10 §6.1.
+- **`emsg`**: ISO/IEC 23009-1:2026 §5.10.3.3.4; DASH-IF IOP Part 10 §6.1.
 - **Metadata (`udta`/`meta`/`keys`/`ilst`)**: QuickTime File Format
   (`private/specs-verified/apple/isobmff/quicktime-file-format-online.md`),
   ISO/IEC 14496-12:2026 §8.10.1/§8.11, and 3GPP TS 26.244 Table 8.10 for

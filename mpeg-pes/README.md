@@ -36,7 +36,8 @@ consumer's job), does not do TS framing (see `mpeg-ts`) or network transport
 | `std` | yes | Links `std` (`std::error::Error`); off gives `#![no_std]` + `alloc` |
 | `serde` | no | `serde::Serialize` on the public types |
 
-Depends only on `broadcast-common` and `broadcast-core`; WASM-clean.
+Depends on `broadcast-common`, `broadcast-core` and `thiserror` (optional
+`serde`); WASM-clean.
 
 ```toml
 [dependencies]
@@ -84,10 +85,11 @@ Examples (`cargo run -p mpeg-pes --example <name>`): `parse_pes_packet`,
 | Area | Public API |
 |---|---|
 | Packet | `PesPacket<'a>` (`parse`, `serialized_len`, `serialize_into`), `PesHeader<'a>`, `PACKET_START_CODE_PREFIX` |
-| Header fields | `Escr`, `TrickMode`, `AdditionalCopyInfo`, `ProgramPacketSequenceCounter`, `PStdBuffer`, `PesExtension<'a>`, `PesExtensionField<'a>`, `FREEZE_FRAME_RESERVED_VALUE` |
+| Header fields | `Escr` (`ESCR_FIELD_LEN`), `TrickMode`, `AdditionalCopyInfo`, `ProgramPacketSequenceCounter`, `PStdBuffer`, `PesExtension<'a>`, `PesExtensionField<'a>`, `EsRate`, `ScramblingControl`, `Truncation`, `FREEZE_FRAME_RESERVED_VALUE` |
 | Timestamps | `Pts`, `Dts` (33-bit @ 90 kHz; `ticks()`, `seconds()`, `to_field_bytes`/`from_field_bytes`) |
-| Stream ids | `StreamId` (`PROGRAM_STREAM_MAP`, `PADDING_STREAM`, `PRIVATE_STREAM_2`, `EXTENDED_STREAM_ID`, `has_optional_header`, `is_audio`, `is_video`), `STREAM_ID_EXTENSION_AVS3_VIDEO`, `STREAM_ID_EXTENSION_AVS3_AUDIO` |
-| Reassembly | `PesAssembler` (`new(max_unit_size)`, `feed`, `flush`): PUSI-delimited accumulation under the caller's size cap, no default |
+| Stream ids | `StreamId` (`PROGRAM_STREAM_MAP`, `PADDING_STREAM`, `PRIVATE_STREAM_1`, `PRIVATE_STREAM_2`, `EXTENDED_STREAM_ID`, `has_optional_header`, `is_audio`, `is_video`, `unbounded_length_allowed`), `STREAM_ID_EXTENSION_AVS3_VIDEO`, `STREAM_ID_EXTENSION_AVS3_AUDIO` |
+| Reassembly | `PesAssembler` (`new(max_unit_size)`, `feed`, `flush`, `capacity`, `len`, `is_empty`, `is_started`, `max_unit_size`): PUSI-delimited accumulation under the caller's size cap, no default. `PesPacket::announces_pts(bytes)` answers on a first transport packet whose header runs past it. |
+| Length form | `PesLength` (`Exact`/`Unbounded`), `PesPacket::length` and `set_unbounded_length`: the form the wire field carries, read from a parsed packet and written back unchanged |
 | Errors | `Error`, `Result` |
 
 ## Design notes
@@ -103,9 +105,10 @@ Examples (`cargo run -p mpeg-pes --example <name>`): `parse_pes_packet`,
   `PES_packet_length` is an error; a buffer shorter than the declared
   `PES_packet_length` is `Error::BufferTooShort` (a truncated packet); a
   `P-STD_buffer_size` over 13 bits is `Error::FieldOverflow`, never masked.
-- **`PES_packet_length` is derived, not stored.** `serialize_into` writes the
-  packet's own content length; `0` (unbounded) only for video, and only when
-  the content passes the 16-bit ceiling (ISO/IEC 13818-1 §2.4.3.7).
+- **`PES_packet_length` preserves the wire form.** `PesPacket::length` is
+  `Exact` or `Unbounded` as parsed; `serialize_into` writes `0` for the
+  unbounded form and the derived content length otherwise (a video packet can
+  also be built with `set_unbounded_length`, ISO/IEC 13818-1 §2.4.3.7).
 - **Shared clock code.** Marker-bit PTS/DTS/ESCR packing is
   `broadcast_common::clock33`.
 - `no_std` + `alloc`, `#![warn(missing_docs)]`; label convention
@@ -113,6 +116,6 @@ Examples (`cargo run -p mpeg-pes --example <name>`): `parse_pes_packet`,
 
 ## Related crates and licence
 
-Depends on `broadcast-common`. Used with `mpeg-ts` (TS payloads in) and
+Depends on `broadcast-common`, `broadcast-core` and `thiserror`. Used with `mpeg-ts` (TS payloads in) and
 `mpeg-ps` (program-stream PES), and consumed by `transmux`, `ts-fix`, `media-doctor`, `caption-convert` and `dvb-subtitle`.
 MSRV 1.95.0. Licensed under MIT OR Apache-2.0.
