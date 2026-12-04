@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - `ProtectionSchemeInfoBox` is `#[non_exhaustive]` and carries the wire order of its children privately; build one with `ProtectionSchemeInfoBox::new` (#4787).
+- `HEVCDecoderConfigurationRecord` gains the typed reserved field `reserved: HvcCReserved`; a record written as a struct literal adds `reserved: HvcCReserved::default()` (the clause's all-ones value) (#4788).
 
 ### Fixed
 

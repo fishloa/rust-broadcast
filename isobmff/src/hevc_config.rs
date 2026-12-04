@@ -91,8 +91,8 @@ pub struct HEVCDecoderConfigurationRecord {
     pub length_size_minus_one: u8,
     /// `numOfArrays` — NAL unit arrays (VPS, SPS, PPS, SEI).
     pub arrays: Vec<HevcNalArray>,
-    /// The five reserved runs as read, or the clause's all-ones value for a record built from fields.
-    #[doc(hidden)]
+    /// The five `reserved` runs (§8.3.3.1.2) as read; a record built from
+    /// fields takes [`HvcCReserved::default`], the clause's all-ones value.
     pub reserved: HvcCReserved,
 }
 
@@ -106,12 +106,6 @@ impl HEVCDecoderConfigurationRecord {
         self.arrays
             .iter()
             .filter(|a| !a.has_permitted_nal_unit_type())
-    }
-
-    /// The five reserved runs as read.
-    #[must_use]
-    pub const fn reserved(&self) -> &HvcCReserved {
-        &self.reserved
     }
 }
 
@@ -631,10 +625,10 @@ impl HEVCConfigurationBox {
     /// The reserved bits of the wrapped record as read.
     #[must_use]
     pub const fn reserved(&self) -> &HvcCReserved {
-        self.config.reserved()
+        &self.config.reserved
     }
 
-    /// Create from a pre-parsed record, with the reserved bits the clause fixes.
+    /// Wrap a record; the box writes the record's own reserved runs.
     pub fn new(config: HEVCDecoderConfigurationRecord) -> Self {
         Self {
             config,
@@ -806,7 +800,7 @@ mod tests {
             body[at] &= 0x0F;
         }
         let record = HEVCDecoderConfigurationRecord::parse(&body).unwrap();
-        assert!(!record.reserved().is_conformant());
+        assert!(!record.reserved.is_conformant());
         assert_eq!(serialize_record(&record).unwrap(), body);
     }
 
