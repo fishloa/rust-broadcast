@@ -64,7 +64,7 @@
 //!
 //! # Choosing limits
 //!
-//! `Limits` here has no `Default`. It offers
+//! `PcrLimits` here has no `Default`. It offers
 //! `for_profile(broadcast_core::Profile)`, a complete preset whose every
 //! number is a documented constant, and a typed `with_*` setter per field:
 //!

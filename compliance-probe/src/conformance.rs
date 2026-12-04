@@ -651,3 +651,15 @@ mod tests {
         assert_eq!(headend.with_ewma_alpha(0.5).ewma_alpha, 0.5);
     }
 }
+
+#[cfg(test)]
+mod doc_tests {
+    #[test]
+    fn choosing_limits_names_pcr_limits() {
+        let source = include_str!("lib.rs");
+        assert!(
+            source.contains("`PcrLimits` here has no `Default`"),
+            "the Choosing limits section must name the type it describes"
+        );
+    }
+}
