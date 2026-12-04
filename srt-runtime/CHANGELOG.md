@@ -73,7 +73,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `link` (feature `link`, implied by `tokio`): the sans-IO SRT connection engine every host
   drives (#4232). `Link` is one established connection fed datagrams (`on_datagram`, or
   `on_owned_datagram` to keep each payload in the received datagram's allocation) and the
-  caller's clock (`poll`, `next_deadline_us`), returning `Delivered` items (`Payload`, `Damage`,
+  caller's clock (`poll`, `next_deadline(now)`), returning `Delivered` items (`Payload`, `Damage`,
   `Refused`, `Ended`) and the datagrams to send (`take_sent`, or `flush` with pacing);
   `LinkCounts` totals unparseable, refused, undecryptable, late, duplicate and lost packets.
   `CallerLink` adds the caller handshake, its budget and retransmit timer, deriving the Socket ID,
