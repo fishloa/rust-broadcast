@@ -136,7 +136,7 @@ pub struct DashWindowSegment {
     pub gap: bool,
     /// The init-segment generation this segment was cut against, for versioned
     /// init URLs.
-    init_generation: Generation,
+    pub init_generation: Generation,
     /// The DASH Period this segment is listed in; `None` only for a gap
     /// placeholder cut before the program's first Period opened.
     pub period: Option<PeriodAnchor>,
