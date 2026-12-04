@@ -178,6 +178,8 @@ const P3_OFFSET: usize = 3;
 const P4_OFFSET: usize = 4;
 const P5_OFFSET: usize = 5;
 const P6_OFFSET: usize = 6;
+/// Number of parameter bytes in a DefineWindow command (§8.10.5.2).
+const DEFINE_WINDOW_PARAMS: usize = 6;
 
 /// Masks / shifts of the DefineWindow window fields (§8.10.5.2).
 const WINDOW_PRIORITY_MASK: u8 = 0x07;
@@ -317,7 +319,7 @@ pub struct Window {
     /// Text grid, `row_count` rows of `column_count` chars (rows are `String`s).
     rows: Vec<String>,
     /// The six DefineWindow parameter bytes of the last applied definition.
-    definition: Option<[u8; 6]>,
+    definition: Option<[u8; DEFINE_WINDOW_PARAMS]>,
     /// Current pen row.
     pen_row: usize,
     /// Current pen column.
