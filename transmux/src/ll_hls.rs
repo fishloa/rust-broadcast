@@ -48,11 +48,12 @@
 //! segment open marks the next one, so a break as the first input is stated
 //! too; a new `#EXT-X-MAP` follows from the caller's own init-change detection.
 //! A break naming one track closes the open segment when that track has
-//! samples in it and no break is already pending, or when the segment has
-//! already emitted parts; the other reanchors of the same join then mark the
-//! next segment without closing it again. Every break restarts every track's
-//! clocks, so no part or segment states a span across it, and the parts of a
-//! segment kept open over a break still add up to its duration.
+//! samples in it and no break is already pending; the other reanchors of the
+//! same join then mark the next segment without closing it again. A break
+//! starts a new timeline for the tracks it names at their next sample, which
+//! is measured from no earlier one, so no sample, part or segment states a
+//! span across a break of its own track, whether or not the break closed the
+//! segment; the other tracks' timelines carry on.
 
 use crate::units::ROUNDING_DIVISOR;
 use alloc::collections::VecDeque;
@@ -2272,6 +2273,42 @@ mod discontinuity_tests {
             }
         }
         closed
+    }
+
+    #[test]
+    fn a_later_named_break_with_open_samples_does_not_span_the_gap() {
+        let mut seg = two_track_segmenter();
+        let (video, audio) = (TrackId::new(1), TrackId::new(2));
+        seg.push(video, sample(0, true)).expect("v0");
+        seg.push(audio, bare(0, true)).expect("a0");
+        seg.push(audio, bare(1000, true)).expect("a1");
+        seg.feed(
+            MuxInput::Discontinuity { track: Some(video) },
+            Instant::ZERO,
+        )
+        .expect("video break closes the segment");
+        seg.push(audio, bare(2000, true))
+            .expect("audio still on its old timeline");
+        seg.feed(
+            MuxInput::Discontinuity { track: Some(audio) },
+            Instant::ZERO,
+        )
+        .expect("audio break of the same join");
+        seg.push(audio, bare(50_000, true))
+            .expect("first audio sample after the break");
+        seg.push(audio, bare(51_000, true)).expect("a4");
+        seg.flush().expect("flush");
+        let mut durations = Vec::new();
+        while let Some(item) = seg.poll() {
+            if let LlHlsStageOutput::Segment(segment) = item {
+                durations.push(segment.duration);
+            }
+        }
+        assert_eq!(
+            durations.last(),
+            Some(&Duration::from_secs(2)),
+            "the audio after its break spans the gap: {durations:?}"
+        );
     }
 
     #[test]
