@@ -200,7 +200,7 @@ fn has_b_frame_reordering(fixture: &str) -> bool {
 
 #[tokio::test]
 async fn mediastreamvalidator_reports_no_hdr10plus_specific_finding() {
-    if !tool_available("mediastreamvalidator", "--version") {
+    if !test_fixtures::process::msv::available() {
         eprintln!(
             "SKIP mediastreamvalidator_reports_no_hdr10plus_specific_finding: mediastreamvalidator not on PATH"
         );
