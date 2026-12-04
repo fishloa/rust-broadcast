@@ -9,7 +9,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `ClientBounds::for_profile` and `HlsOriginConfig::for_profile` size the client and origin limits for the four deployment profiles; a per-field `with_*` setter replaces any preset number (#4766).
+- `ClientBounds::for_profile` and `HlsOriginConfig::for_profile` size the client and origin limits for the four deployment profiles; a per-field `with_*` setter replaces any preset number. The frame-rate ceiling is 300 Hz in every profile and Headend uses 16 cached renders with 8 init generations (#4766).
 - `process_unique_instance()` (feature `std`): a non-zero `HlsOriginConfig` instance token that differs on every call and on every process start, so a caller no longer hand-rolls one. It is the only place the crate reads a clock; the engines stay sans-IO and a caller wanting determinism still passes its own value (#4769).
 
 ## [0.17.0] - 2026-12-04

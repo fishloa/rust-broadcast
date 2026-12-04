@@ -1554,8 +1554,8 @@ const ORIGIN_MAX_CACHED_RENDERS_EMBEDDED: usize = 2;
 const ORIGIN_MAX_CACHED_RENDERS_DEVICE: usize = 4;
 /// Server: a few programs' rendered variants.
 const ORIGIN_MAX_CACHED_RENDERS_SERVER: usize = 16;
-/// Headend: the full render cache.
-const ORIGIN_MAX_CACHED_RENDERS_HEADEND: usize = 64;
+/// Headend: the same cache; more renders do not help a whole multiplex.
+const ORIGIN_MAX_CACHED_RENDERS_HEADEND: usize = 16;
 
 /// Embedded: a short init history. Provisional until measured on armv7/wasm32 (#4766).
 const ORIGIN_INIT_HISTORY_EMBEDDED: usize = 2;
@@ -1563,16 +1563,16 @@ const ORIGIN_INIT_HISTORY_EMBEDDED: usize = 2;
 const ORIGIN_INIT_HISTORY_DEVICE: usize = 4;
 /// Server: superseded init generations players still hold.
 const ORIGIN_INIT_HISTORY_SERVER: usize = 8;
-/// Headend: the full init history.
-const ORIGIN_INIT_HISTORY_HEADEND: usize = 32;
+/// Headend: the same history players still hold.
+const ORIGIN_INIT_HISTORY_HEADEND: usize = 8;
 
-/// Embedded: a small frame-rate ceiling. Provisional until measured on armv7/wasm32 (#4766).
-const ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_EMBEDDED: u32 = 60_000;
-/// Device: a high-frame-rate service.
-const ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_DEVICE: u32 = 120_000;
-/// Server: 300 kHz-milli, the ceiling of a live origin.
+/// Embedded: 300 000 millihertz (300 Hz), a timing-sanity ceiling with no memory cost. Provisional until measured on armv7/wasm32 (#4766).
+const ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_EMBEDDED: u32 = 300_000;
+/// Device: the same ceiling; 100 and 120 Hz streams stay valid.
+const ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_DEVICE: u32 = 300_000;
+/// Server: the same ceiling for a live origin.
 const ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_SERVER: u32 = 300_000;
-/// Headend: 300 kHz-milli, the production ceiling.
+/// Headend: the same ceiling in production.
 const ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_HEADEND: u32 = 300_000;
 
 impl HlsOriginConfig {
@@ -6945,28 +6945,6 @@ mod origin_presets {
     use super::*;
     use broadcast_core::Profile;
 
-    fn isobmff_limits() -> isobmff::Limits {
-        isobmff::Limits {
-            max_depth: 16,
-            max_moov_bytes: 1 << 20,
-            max_samples_per_track: 1 << 20,
-            max_sample_bytes: 1 << 20,
-            max_fragment_bytes: 1 << 20,
-            max_metadata_item_bytes: 1 << 20,
-            max_items: 1 << 12,
-            max_properties: 1 << 12,
-            max_references: 1 << 12,
-            max_fragment_samples: 1 << 20,
-            max_item_ranges: 1 << 12,
-            max_zero_width_trun_samples: 1 << 16,
-            max_remembered_indexes: 16,
-            max_carried_box_bytes: 0,
-            max_resync_scan_bytes: 1 << 20,
-            max_mdat_ranges_per_fragment: 1 << 12,
-            max_top_level_boxes: 1 << 12,
-        }
-    }
-
     fn config(profile: Profile) -> HlsOriginConfig {
         HlsOriginConfig::for_profile(
             profile,
@@ -6974,19 +6952,23 @@ mod origin_presets {
             Duration::from_secs(4),
             NonZeroUsize::new(4).expect("nonzero"),
             7,
-            isobmff_limits(),
+            isobmff::Limits::for_profile(profile),
         )
     }
 
     #[test]
     fn presets_pin_the_server_and_headend_values() {
+        let embedded = config(Profile::Embedded);
+        assert_eq!(embedded.max_frame_rate_millihertz, 300_000);
+        let device = config(Profile::Device);
+        assert_eq!(device.max_frame_rate_millihertz, 300_000);
         let server = config(Profile::Server);
         assert_eq!(server.max_cached_renders, 16);
         assert_eq!(server.init_history, 8);
         assert_eq!(server.max_frame_rate_millihertz, 300_000);
         let headend = config(Profile::Headend);
-        assert_eq!(headend.max_cached_renders, 64);
-        assert_eq!(headend.init_history, 32);
+        assert_eq!(headend.max_cached_renders, 16);
+        assert_eq!(headend.init_history, 8);
         assert_eq!(headend.max_frame_rate_millihertz, 300_000);
     }
 
