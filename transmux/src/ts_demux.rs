@@ -4897,21 +4897,20 @@ fn on_completed_pes(
         (0, 0)
     };
     let mut lifted = false;
-    let mut lift_applied = 0i128;
+    let mut last_emitted = 0i128;
     if stream.pending_rebase {
         // The first stamp of the new time base lifts the whole timeline by
         // whatever the jump backwards would have been, so decode order stays
         // monotonic across the discontinuity (r04-W50). The indicator may
         // arrive while the *old* base's last unit is still completing, in which
         // case this call is a no-op and the wait continues.
-        let offset_before = stream.wrap.discontinuity_offset;
+        last_emitted = stream
+            .wrap
+            .prev_dts_uw
+            .saturating_add(stream.wrap.discontinuity_offset);
         let verdict = stream
             .wrap
             .rebase_at_discontinuity(dts, stream.last_frame_period, epoch);
-        lift_applied = stream
-            .wrap
-            .discontinuity_offset
-            .saturating_sub(offset_before);
         stream.pending_rebase = verdict == DiscontinuityVerdict::Forward;
         lifted = verdict == DiscontinuityVerdict::Lifted;
     }
@@ -4927,7 +4926,7 @@ fn on_completed_pes(
         };
         events.push_back(DemuxEvent::damage(timeline_repair_damage(
             track_id,
-            TimelineStep::new(to_ticks(lift_applied), VIDEO_TIMESCALE),
+            video_step(last_emitted, dts_uw),
             to_ticks(dts_uw),
             provenance,
         )));
@@ -10559,7 +10558,9 @@ pub(crate) mod tests {
         let mut demux = StreamingTsDemux::new(test_limits());
         demux.feed(&input).expect("valid timing");
         demux.finish().expect("valid timing");
-        let got: Vec<i64> = std::iter::from_fn(|| demux.poll_event())
+        let events: Vec<DemuxEvent> = std::iter::from_fn(|| demux.poll_event()).collect();
+        let got: Vec<i64> = events
+            .iter()
             .filter_map(|e| match e {
                 DemuxEvent::Sample { sample, .. } => sample.timing.and_then(|t| t.dts()),
                 _ => None,
@@ -10586,6 +10587,23 @@ pub(crate) mod tests {
         assert!(
             seam <= PERIODS[0] + 1,
             "the seam must continue the cadence (one period), not jump:              largest step {seam}, steps={steps:?}"
+        );
+        let repair: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                DemuxEvent::Damage(d) if d.kind() == DamageKind::TimelineRepaired => {
+                    d.location().media_time()
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(repair.len(), 1, "one lifted seam, one report: {repair:?}");
+        let applied = repair[0].end() - repair[0].start();
+        assert!(
+            applied > 0 && applied <= PERIODS[0] + 1,
+            "the report states the step from the last emitted dts to the seam's first, \
+             one period forward, not the lift ({}): {applied}",
+            BASE_A - BASE_B
         );
     }
 
