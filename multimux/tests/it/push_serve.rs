@@ -210,6 +210,30 @@ async fn an_rtmp_push_uses_a_multi_segment_instance_app() {
     assert_publish_key("app/inst/key", "app/inst", "key").await;
 }
 
+#[tokio::test]
+async fn an_unparseable_rtmp_push_url_dials_nothing() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtmp");
+    let rtmp_addr = listener.local_addr().expect("rtmp addr");
+    let (bind_addr, bind_listener) = bind_tcp();
+    let server = serve(
+        config(
+            bind_addr,
+            vec![OutputKind::RtmpPush {
+                url: format!("rtmp://{rtmp_addr}/app/%FF"),
+                format: None,
+                reconnect: None,
+            }],
+        ),
+        bind_listener,
+    );
+    let accepted = tokio::time::timeout(Duration::from_secs(1), listener.accept()).await;
+    assert!(
+        accepted.is_err(),
+        "an invalid URL must be skipped, not published to an empty app and key"
+    );
+    server.abort();
+}
+
 /// A route with `rtsp_push` dials the configured host and opens with an
 /// `OPTIONS` for the URL's own path, while `llhls` is still served.
 #[tokio::test]

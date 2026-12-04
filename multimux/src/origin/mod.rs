@@ -1752,30 +1752,24 @@ fn spawn_push_outputs(
                     async move {
                         tracing::info!(url = %crate::redact::redact_destination(&url), "RTMP push output starting");
                         let defaults = crate::push::RtmpTransportConfig::default();
-                        let (app, stream_key) =
-                            match rtmp_runtime::target::RtmpTarget::parse(&url) {
-                                Ok(target) => (target.app, target.stream_key),
-                                Err(rtmp_runtime::target::RtmpUrlError::NoStreamKey) => {
-                                    let app =
-                                        rtmp_runtime::target::RtmpTarget::parse_app(&url)
-                                            .unwrap_or_else(|_| defaults.app.clone());
-                                    (app, defaults.stream_key)
-                                }
-                                Err(rtmp_runtime::target::RtmpUrlError::NoApp) => {
-                                    (defaults.app, defaults.stream_key)
-                                }
-                                Err(err) => {
-                                    tracing::warn!(
-                                        url = %crate::redact::redact_destination(&url),
-                                        error = %err,
-                                        "RTMP push URL has no usable app or key"
-                                    );
-                                    (String::new(), String::new())
-                                }
-                            };
+                        let target = match rtmp_runtime::target::RtmpTarget::parse_or_default(
+                            &url,
+                            &defaults.app,
+                            &defaults.stream_key,
+                        ) {
+                            Ok(target) => target,
+                            Err(err) => {
+                                tracing::error!(
+                                    url = %crate::redact::redact_destination(&url),
+                                    error = %err,
+                                    "RTMP push output skipped: URL cannot be parsed"
+                                );
+                                return;
+                            }
+                        };
                         let config = crate::push::RtmpTransportConfig {
-                            app,
-                            stream_key,
+                            app: target.app,
+                            stream_key: target.stream_key,
                             ..defaults
                         };
                         crate::push::drive_push::<crate::push::RtmpTransport>(
