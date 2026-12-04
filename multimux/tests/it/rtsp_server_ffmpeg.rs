@@ -197,7 +197,6 @@ struct Shared {
     server_rtcp: Arc<UdpSocket>,
     server_ports: (u16, u16),
     drop_one_in: Option<usize>,
-    control_sr: bool,
     sr_capture: Arc<Mutex<Vec<Vec<u8>>>>,
     media_tx: broadcast::Sender<Vec<u8>>,
     log: Log,
@@ -251,6 +250,57 @@ fn record_control_frames(chunk: &[u8], buf: &mut Vec<u8>, capture: &Arc<Mutex<Ve
     }
 }
 
+const CLIENT_PORT_KEY: &str = "client_port=";
+
+fn client_ports(request: &[u8]) -> Option<(u16, u16)> {
+    let text = std::str::from_utf8(request).ok()?;
+    let value = text.split_once(CLIENT_PORT_KEY)?.1;
+    let pair = value
+        .split(|c: char| !(c.is_ascii_digit() || c == '-'))
+        .next()?;
+    let (rtp, rtcp) = pair.split_once('-')?;
+    Some((rtp.parse().ok()?, rtcp.parse().ok()?))
+}
+
+fn rewrite_client_ports(request: &[u8], from: (u16, u16), to: (u16, u16)) -> Vec<u8> {
+    String::from_utf8_lossy(request)
+        .replace(
+            &format!("{CLIENT_PORT_KEY}{}-{}", from.0, from.1),
+            &format!("{CLIENT_PORT_KEY}{}-{}", to.0, to.1),
+        )
+        .into_bytes()
+}
+
+async fn bind_relay_pair() -> (UdpSocket, UdpSocket) {
+    loop {
+        let rtp = UdpSocket::bind("127.0.0.1:0")
+            .await
+            .expect("bind relay rtp");
+        let port = rtp.local_addr().expect("relay rtp addr").port();
+        if let Ok(rtcp) = UdpSocket::bind(SocketAddr::from((
+            [127, 0, 0, 1],
+            port.wrapping_add(SERVER_RTP_PORT_GAP),
+        )))
+        .await
+        {
+            return (rtp, rtcp);
+        }
+    }
+}
+
+fn spawn_udp_relay(socket: UdpSocket, client_port: u16, capture: Option<Arc<Mutex<Vec<Vec<u8>>>>>) {
+    tokio::spawn(async move {
+        let client = SocketAddr::from(([127, 0, 0, 1], client_port));
+        let mut buf = [0u8; READ_CHUNK];
+        while let Ok((n, _)) = socket.recv_from(&mut buf).await {
+            if let Some(capture) = &capture {
+                capture.lock().expect("capture").push(buf[..n].to_vec());
+            }
+            let _ = socket.send_to(&buf[..n], client).await;
+        }
+    });
+}
+
 async fn sr_capture_proxy(upstream: SocketAddr, capture: Arc<Mutex<Vec<Vec<u8>>>>) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind proxy");
     let addr = listener.local_addr().expect("proxy addr");
@@ -263,8 +313,33 @@ async fn sr_capture_proxy(upstream: SocketAddr, capture: Arc<Mutex<Vec<Vec<u8>>>
         };
         let (mut client_read, mut client_write) = tokio::io::split(client);
         let (mut upstream_read, mut upstream_write) = tokio::io::split(upstream);
+        let udp_capture = Arc::clone(&capture);
         tokio::spawn(async move {
-            let _ = tokio::io::copy(&mut client_read, &mut upstream_write).await;
+            let mut chunk = [0u8; READ_CHUNK];
+            let mut relayed = false;
+            loop {
+                let Ok(n) = client_read.read(&mut chunk).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let mut request = chunk[..n].to_vec();
+                if !relayed && let Some(ports) = client_ports(&request) {
+                    let (rtp_relay, rtcp_relay) = bind_relay_pair().await;
+                    let relay_ports = (
+                        rtp_relay.local_addr().expect("relay rtp").port(),
+                        rtcp_relay.local_addr().expect("relay rtcp").port(),
+                    );
+                    request = rewrite_client_ports(&request, ports, relay_ports);
+                    spawn_udp_relay(rtp_relay, ports.0, None);
+                    spawn_udp_relay(rtcp_relay, ports.1, Some(Arc::clone(&udp_capture)));
+                    relayed = true;
+                }
+                if upstream_write.write_all(&request).await.is_err() {
+                    return;
+                }
+            }
         });
         let mut capture_buf = Vec::new();
         let mut chunk = [0u8; READ_CHUNK];
@@ -362,7 +437,6 @@ async fn connection_loop(mut stream: TcpStream, peer: SocketAddr, shared: Shared
         server_rtcp,
         server_ports,
         drop_one_in,
-        control_sr,
         sr_capture: _,
         media_tx,
         log,
@@ -491,16 +565,6 @@ async fn connection_loop(mut stream: TcpStream, peer: SocketAddr, shared: Shared
                     .await;
                     if let Err(e) = sent {
                         return format!("sender report write failed: {e}");
-                    }
-                    if control_sr {
-                        match InterleavedFrame::slice_to_bytes(1, &report) {
-                            Ok(frame) => {
-                                if let Err(e) = stream.write_all(&frame).await {
-                                    return format!("control sender report write failed: {e}");
-                                }
-                            }
-                            Err(e) => return format!("control sender report framing failed: {e}"),
-                        }
                     }
                     let mut served = log.lock().expect("log");
                     served.sr_rtp_timestamps.push(ts);
@@ -660,7 +724,6 @@ async fn run_with(case: &Case, drop_one_in: Option<usize>) -> Outcome {
         server_rtcp,
         server_ports: (rtp_port, rtp_port.wrapping_add(SERVER_RTP_PORT_GAP)),
         drop_one_in,
-        control_sr: !case.via_mediamtx && case.transport == "tcp",
         sr_capture: Arc::clone(&sr_capture),
         media_tx: media.clone(),
         log: Arc::default(),
@@ -780,7 +843,7 @@ fn assert_received_what_was_served(outcome: &Outcome, lower: LowerTransport) {
             .all(|d| *d == VIDEO_TICKS_PER_FRAME_25FPS as u32),
         "the source's own timestamps are not one frame apart: {deltas:?}"
     );
-    if lower == LowerTransport::Tcp && !outcome.relayed {
+    if !outcome.relayed {
         let reports: Vec<SenderReport> = outcome
             .sr_capture
             .iter()
@@ -788,7 +851,7 @@ fn assert_received_what_was_served(outcome: &Outcome, lower: LowerTransport) {
             .collect();
         assert!(
             !reports.is_empty(),
-            "client never captured an RTCP sender report on interleaved channel 1"
+            "client never captured an RTCP sender report on the negotiated transport"
         );
         assert!(
             reports
