@@ -5,6 +5,8 @@
 [![License](https://img.shields.io/crates/l/ttml-subtitle)](https://github.com/fishloa/rust-broadcast#license)
 
 W3C TTML2 / IMSC 1.1 timed-text subtitle parser, serializer and (partial) IMSC profile validator.
+The [crate-root guide](https://docs.rs/ttml-subtitle) has the quickstart, the
+`How do I...` task index, the module map and feature flags.
 
 ## What it does / what it does not
 
@@ -79,6 +81,7 @@ Runnable examples:
 cargo run -p ttml-subtitle --example parse_document
 cargo run -p ttml-subtitle --example validate_document
 cargo run -p ttml-subtitle --example from_scratch
+cargo run -p ttml-subtitle --example flatten_document
 ```
 
 ## What is implemented
