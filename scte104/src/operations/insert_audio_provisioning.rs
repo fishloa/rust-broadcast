@@ -214,6 +214,17 @@ mod tests {
     }
 
     #[test]
+    fn channel_mode_profiles_from_242_1_table_1_round_trip_verbatim() {
+        const LAST_PROFILE: u8 = 14;
+        for mode in 1..=LAST_PROFILE {
+            let bytes = [1, mode, 1];
+            let op = InsertAudioProvisioning::parse(&bytes).unwrap();
+            assert_eq!(op.entries[0].channel_mode, mode);
+            assert_eq!(op.try_to_bytes().unwrap(), bytes);
+        }
+    }
+
+    #[test]
     fn truncated_entries_are_rejected() {
         assert!(matches!(
             &(InsertAudioProvisioning::parse(&[2, 1, 1, 2])),
