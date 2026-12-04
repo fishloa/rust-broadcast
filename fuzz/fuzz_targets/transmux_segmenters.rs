@@ -147,7 +147,7 @@ fn drive<S>(
                 }
                 if family == Family::Cmaf && !tainted {
                     let ids = script.ids_in_mdat(&segment.bytes);
-                    let spans = track_spans(script, &ids, &model_dts);
+                    let spans = track_spans(script, &ids, &model_dts, &BTreeSet::new());
                     let stated = stating(script, anchor, &spans);
                     let want = stated.map_or(0, |t| spans[t]);
                     assert_eq!(
