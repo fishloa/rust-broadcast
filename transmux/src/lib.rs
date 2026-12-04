@@ -4,12 +4,14 @@
 //! transmux demuxes any supported container into one neutral intermediate
 //! representation ([`DemuxEvent`] stream) and muxes from it into any
 //! supported container — the demux and mux spokes meet at the IR, so every
-//! `{input} → {output}` combination composes, with one documented exception:
-//! WebM's Vorbis tracks ([`CodecConfig::Vorbis`]) have no published ISOBMFF
-//! carriage, so `{WebM} → {CMAF/progressive-MP4/DASH/LL-DASH/CMAF-HLS/LL-HLS/
-//! Smooth}` fails on them with [`Error::UnsupportedCodec`]; only
-//! `WebM → WebM`/[`MkvMuxStage`] round-trips them. VP8 ([`CodecConfig::Vp8`])
-//! is carried as a `vp08` sample entry with `vpcC`.
+//! `{input} → {output}` combination composes except where the target container
+//! has no carriage for a codec: WebM's Vorbis tracks ([`CodecConfig::Vorbis`])
+//! have no published ISOBMFF carriage, so `{WebM} → {CMAF/progressive-MP4/DASH/
+//! LL-DASH/CMAF-HLS/LL-HLS/Smooth}` fails on them with
+//! [`Error::UnsupportedCodec`]; only `WebM → WebM`/[`MkvMuxStage`] round-trips
+//! them. TS has no AV1/VP9/Opus/FLAC carriage and the FLV and Smooth outputs
+//! have their own codec ceilings; the README matrix lists every exception. VP8
+//! ([`CodecConfig::Vp8`]) is carried as a `vp08` sample entry with `vpcC`.
 //! It **never encodes or decodes media**: it parses codec *config/parameter
 //! headers* only to build container boxes and derive metadata; coded samples
 //! pass through opaque. `no_std` + `alloc`, except the XML manifest paths
@@ -139,7 +141,7 @@
 //! | Feature | Default | Description |
 //! |---------|---------|-------------|
 //! | `std`   | yes     | `std::error::Error` impls, plus every XML path (DASH/LL-DASH MPD, Smooth Streaming, PlayReady WRMHEADER) via `quick-xml` |
-//! | `serde` | no      | `serde::Serialize` for box types |
+//! | `serde` | no      | `serde::Serialize` for box and IR types |
 //! | `cenc`  | yes     | CENC/CBCS (ISO/IEC 23001-7) AES-CTR/AES-CBC sample decrypt ([`CencDecryptStage`]) + encrypt ([`CencEncryptStage`]) via the RustCrypto `aes`/`ctr`/`cbc` crates. DASH/HLS DRM signalling ([`DashPackager::content_protection`], [`broadcast_hls::cenc_ext_x_key`]) reads the always-available `TrackSpec::protection`/`cenc` box types and needs no feature |
 //! | `flv`   | yes     | the FLV container spoke — [`FlvMuxStage`], [`StreamingFlvDemux`], and the RTMP signalling that carries FLV, over `rtmp-runtime` |
 //! | `rtp`   | yes     | the RTP/RTCP spoke — [`RtpPacketiserStage`], [`RtpStreamDepacketiser`], the RTCP packet types, the A/V alignment helper, over `rtp-packet` |
@@ -148,6 +150,7 @@
 //! | `hls`   | yes     | the HLS segmenters ([`StreamingTsHlsSegmenter`], [`LlHlsSegmenter`]), the [`HlsPackager`] playlist renderer, and the HLS `INSTREAM-ID` half of caption detection, over `broadcast-hls` |
 //! | `captions` | yes  | caption presence detection ([`caption_detect`]) over `cc-data` |
 //! | `sample-aes` | no | HLS Sample-AES + full-segment AES-128 (AES-128-CBC) content protection ([`sample_aes`]); implies `cenc` and `hls`, adds the RustCrypto `cbc` crate |
+//! | `codec` | no | The codec seam in the pipeline: [`TranscodeStage`] over `broadcast-codec`'s `Decoder`/`Encoder` traits and the `TrackSpec` <-> `CodecParameters` conversions. Adds a dependency on that crate only, never on a codec |
 //! | `cli`   | no      | the `transmux` command-line packager binary (`clap`; implies `std` and every container spoke) — see [`cli`] and `docs/CLI-STANDARD.md` |
 
 // The crate is `no_std` without the `std` feature, but its in-crate test modules
