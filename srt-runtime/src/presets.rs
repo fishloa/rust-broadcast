@@ -7,7 +7,10 @@ use core::time::Duration;
 use crate::arq::{ArqBounds, ReceiverBounds, SenderBounds};
 use crate::handshake_sm::HandshakeConfig;
 #[cfg(feature = "tokio")]
-use crate::io::ListenerLimits;
+use crate::io::{ChannelCapacities, IoConfig, ListenerLimits};
+use crate::link::LinkCadence;
+#[cfg(feature = "tokio")]
+use core::num::NonZeroUsize;
 use broadcast_core::Profile;
 
 /// Embedded: 8192 packets, over 5 s of a 15 Mbit/s stream in the loss window. Provisional until measured on armv7/wasm32 (#4766).
@@ -150,6 +153,115 @@ const HANDSHAKE_MAX_RETRIES_DEVICE: u32 = 8;
 const HANDSHAKE_MAX_RETRIES_SERVER: u32 = 12;
 /// Headend: 12 retransmissions, about a 1 s connect budget.
 const HANDSHAKE_MAX_RETRIES_HEADEND: u32 = 12;
+
+/// Every profile: resend an unanswered handshake request every 250 ms, libsrt's period.
+const CADENCE_HANDSHAKE_RETRANSMIT: Duration = Duration::from_millis(250);
+/// Every profile: a Keep-Alive after 1 s without a packet, libsrt's period.
+const CADENCE_KEEPALIVE: Duration = Duration::from_secs(1);
+/// Every profile: resend an unconfirmed refresh KMREQ every 500 ms.
+const CADENCE_KM_RESEND: Duration = Duration::from_millis(500);
+/// Every profile: process a peer's Key Material at most every 100 ms, bounding PBKDF2 work.
+const CADENCE_KMREQ_MIN_INTERVAL: Duration = Duration::from_millis(100);
+
+#[cfg(feature = "tokio")]
+mod io_values {
+    use super::*;
+    /// Every profile: a 1500-byte datagram, the largest a 1500-byte MTU link carries.
+    pub(super) const IO_MAX_DATAGRAM: usize = 1500;
+    /// Embedded: 5 s to resolve and bind. Provisional until measured on armv7/wasm32 (#4766).
+    pub(super) const IO_CONNECT_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(5);
+    /// Device: 8 s to resolve and bind on a mobile network.
+    pub(super) const IO_CONNECT_TIMEOUT_DEVICE: Duration = Duration::from_secs(8);
+    /// Server: 10 s to resolve and bind, the value the origin always used.
+    pub(super) const IO_CONNECT_TIMEOUT_SERVER: Duration = Duration::from_secs(10);
+    /// Headend: 10 s to resolve and bind.
+    pub(super) const IO_CONNECT_TIMEOUT_HEADEND: Duration = Duration::from_secs(10);
+    /// Embedded: 3 s for the caller handshake, libsrt's connect timeout. Provisional until measured on armv7/wasm32 (#4766).
+    pub(super) const IO_HANDSHAKE_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(3);
+    /// Device: 3 s for the caller handshake, libsrt's connect timeout.
+    pub(super) const IO_HANDSHAKE_TIMEOUT_DEVICE: Duration = Duration::from_secs(3);
+    /// Server: 5 s for the caller handshake, the value the origin always used.
+    pub(super) const IO_HANDSHAKE_TIMEOUT_SERVER: Duration = Duration::from_secs(5);
+    /// Headend: 5 s for a long-haul handshake.
+    pub(super) const IO_HANDSHAKE_TIMEOUT_HEADEND: Duration = Duration::from_secs(5);
+    /// Embedded: 5 s of peer silence, libsrt's peer idle timeout. Provisional until measured on armv7/wasm32 (#4766).
+    pub(super) const IO_READ_IDLE_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(5);
+    /// Device: 5 s of peer silence, libsrt's peer idle timeout.
+    pub(super) const IO_READ_IDLE_TIMEOUT_DEVICE: Duration = Duration::from_secs(5);
+    /// Server: 5 s of peer silence, the value the origin always used.
+    pub(super) const IO_READ_IDLE_TIMEOUT_SERVER: Duration = Duration::from_secs(5);
+    /// Headend: 10 s of peer silence on a sparse contribution link.
+    pub(super) const IO_READ_IDLE_TIMEOUT_HEADEND: Duration = Duration::from_secs(10);
+    /// Embedded: 5 s for one send. Provisional until measured on armv7/wasm32 (#4766).
+    pub(super) const IO_WRITE_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(5);
+    /// Device: 5 s for one send.
+    pub(super) const IO_WRITE_TIMEOUT_DEVICE: Duration = Duration::from_secs(5);
+    /// Server: 5 s for one send, the value the origin always used.
+    pub(super) const IO_WRITE_TIMEOUT_SERVER: Duration = Duration::from_secs(5);
+    /// Headend: 10 s for one send on a congested egress.
+    pub(super) const IO_WRITE_TIMEOUT_HEADEND: Duration = Duration::from_secs(10);
+    /// Embedded: 256 packets per drift-sampling window. Provisional until measured on armv7/wasm32 (#4766).
+    pub(super) const IO_DRIFT_SAMPLE_COUNT_EMBEDDED: u32 = 256;
+    /// Device: 512 packets per drift-sampling window.
+    pub(super) const IO_DRIFT_SAMPLE_COUNT_DEVICE: u32 = 512;
+    /// Server: 1000 packets per drift-sampling window, the value the origin always used.
+    pub(super) const IO_DRIFT_SAMPLE_COUNT_SERVER: u32 = 1000;
+    /// Headend: 2000 packets per drift-sampling window.
+    pub(super) const IO_DRIFT_SAMPLE_COUNT_HEADEND: u32 = 2000;
+    /// Every profile: pace DATA to 1 Gbit/s, libsrt's default `MAXBW`.
+    pub(super) const IO_MAX_BW: crate::livecc::MaxBwConfig = crate::livecc::MaxBwConfig::Set(125_000_000);
+    /// Embedded: 512 inbound datagrams queued per connection. Provisional until measured on armv7/wasm32 (#4766).
+    pub(super) const CHANNEL_RX_EMBEDDED: NonZeroUsize = non_zero(512);
+    /// Device: 1024 inbound datagrams queued per connection.
+    pub(super) const CHANNEL_RX_DEVICE: NonZeroUsize = non_zero(1024);
+    /// Server: 4096 inbound datagrams, the value the origin always used.
+    pub(super) const CHANNEL_RX_SERVER: NonZeroUsize = non_zero(4096);
+    /// Headend: 16 384 inbound datagrams queued per connection.
+    pub(super) const CHANNEL_RX_HEADEND: NonZeroUsize = non_zero(16_384);
+    /// Embedded: 128 unrouted datagrams queued. Provisional until measured on armv7/wasm32 (#4766).
+    pub(super) const CHANNEL_UNROUTED_EMBEDDED: NonZeroUsize = non_zero(128);
+    /// Device: 256 unrouted datagrams queued.
+    pub(super) const CHANNEL_UNROUTED_DEVICE: NonZeroUsize = non_zero(256);
+    /// Server: 1024 unrouted datagrams, the value the origin always used.
+    pub(super) const CHANNEL_UNROUTED_SERVER: NonZeroUsize = non_zero(1024);
+    /// Headend: 4096 unrouted datagrams queued.
+    pub(super) const CHANNEL_UNROUTED_HEADEND: NonZeroUsize = non_zero(4096);
+    /// Embedded: 128 payloads queued to send. Provisional until measured on armv7/wasm32 (#4766).
+    pub(super) const CHANNEL_SEND_EMBEDDED: NonZeroUsize = non_zero(128);
+    /// Device: 256 payloads queued to send.
+    pub(super) const CHANNEL_SEND_DEVICE: NonZeroUsize = non_zero(256);
+    /// Server: 1024 payloads queued to send, the value the origin always used.
+    pub(super) const CHANNEL_SEND_SERVER: NonZeroUsize = non_zero(1024);
+    /// Headend: 4096 payloads queued to send.
+    pub(super) const CHANNEL_SEND_HEADEND: NonZeroUsize = non_zero(4096);
+    /// Embedded: 512 delivered items awaiting the application. Provisional until measured on armv7/wasm32 (#4766).
+    pub(super) const CHANNEL_DELIVER_EMBEDDED: NonZeroUsize = non_zero(512);
+    /// Device: 1024 delivered items awaiting the application.
+    pub(super) const CHANNEL_DELIVER_DEVICE: NonZeroUsize = non_zero(1024);
+    /// Server: 4096 delivered items, the value the origin always used.
+    pub(super) const CHANNEL_DELIVER_SERVER: NonZeroUsize = non_zero(4096);
+    /// Headend: 16 384 delivered items awaiting the application.
+    pub(super) const CHANNEL_DELIVER_HEADEND: NonZeroUsize = non_zero(16_384);
+    /// Embedded: 8 finished handshakes awaiting `accept`. Provisional until measured on armv7/wasm32 (#4766).
+    pub(super) const CHANNEL_ACCEPT_EMBEDDED: NonZeroUsize = non_zero(8);
+    /// Device: 16 finished handshakes awaiting `accept`.
+    pub(super) const CHANNEL_ACCEPT_DEVICE: NonZeroUsize = non_zero(16);
+    /// Server: 64 finished handshakes, the value the origin always used.
+    pub(super) const CHANNEL_ACCEPT_SERVER: NonZeroUsize = non_zero(64);
+    /// Headend: 256 finished handshakes awaiting `accept`.
+    pub(super) const CHANNEL_ACCEPT_HEADEND: NonZeroUsize = non_zero(256);
+
+    /// `n` as a [`NonZeroUsize`], or the smallest one for `0`, so a preset
+    /// constant is written as a plain count.
+    const fn non_zero(n: usize) -> NonZeroUsize {
+        match NonZeroUsize::new(n) {
+            Some(n) => n,
+            None => NonZeroUsize::MIN,
+        }
+    }
+}
+#[cfg(feature = "tokio")]
+use io_values::*;
 
 impl ReceiverBounds {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
@@ -374,6 +486,176 @@ impl HandshakeConfig {
     }
 }
 
+impl LinkCadence {
+    /// The [`Profile`] preset, replaceable through its `with_*` setters. The
+    /// cadence is a protocol rhythm, the same on every profile.
+    #[must_use]
+    pub fn for_profile(_profile: Profile) -> Self {
+        Self {
+            handshake_retransmit: CADENCE_HANDSHAKE_RETRANSMIT,
+            keepalive: CADENCE_KEEPALIVE,
+            km_resend: CADENCE_KM_RESEND,
+            kmreq_min_interval: CADENCE_KMREQ_MIN_INTERVAL,
+        }
+    }
+
+    /// Replace [`Self::handshake_retransmit`].
+    #[must_use]
+    pub fn with_handshake_retransmit(mut self, handshake_retransmit: Duration) -> Self {
+        self.handshake_retransmit = handshake_retransmit;
+        self
+    }
+
+    /// Replace [`Self::keepalive`].
+    #[must_use]
+    pub fn with_keepalive(mut self, keepalive: Duration) -> Self {
+        self.keepalive = keepalive;
+        self
+    }
+
+    /// Replace [`Self::km_resend`].
+    #[must_use]
+    pub fn with_km_resend(mut self, km_resend: Duration) -> Self {
+        self.km_resend = km_resend;
+        self
+    }
+
+    /// Replace [`Self::kmreq_min_interval`].
+    #[must_use]
+    pub fn with_kmreq_min_interval(mut self, kmreq_min_interval: Duration) -> Self {
+        self.kmreq_min_interval = kmreq_min_interval;
+        self
+    }
+}
+
+#[cfg(feature = "tokio")]
+impl ChannelCapacities {
+    /// The [`Profile`] preset, replaceable through its `with_*` setters.
+    #[must_use]
+    pub fn for_profile(profile: Profile) -> Self {
+        Self {
+            rx: profile.select(
+                CHANNEL_RX_EMBEDDED,
+                CHANNEL_RX_DEVICE,
+                CHANNEL_RX_SERVER,
+                CHANNEL_RX_HEADEND,
+            ),
+            unrouted: profile.select(
+                CHANNEL_UNROUTED_EMBEDDED,
+                CHANNEL_UNROUTED_DEVICE,
+                CHANNEL_UNROUTED_SERVER,
+                CHANNEL_UNROUTED_HEADEND,
+            ),
+            send: profile.select(
+                CHANNEL_SEND_EMBEDDED,
+                CHANNEL_SEND_DEVICE,
+                CHANNEL_SEND_SERVER,
+                CHANNEL_SEND_HEADEND,
+            ),
+            deliver: profile.select(
+                CHANNEL_DELIVER_EMBEDDED,
+                CHANNEL_DELIVER_DEVICE,
+                CHANNEL_DELIVER_SERVER,
+                CHANNEL_DELIVER_HEADEND,
+            ),
+            accept: profile.select(
+                CHANNEL_ACCEPT_EMBEDDED,
+                CHANNEL_ACCEPT_DEVICE,
+                CHANNEL_ACCEPT_SERVER,
+                CHANNEL_ACCEPT_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::rx`].
+    #[must_use]
+    pub fn with_rx(mut self, rx: NonZeroUsize) -> Self {
+        self.rx = rx;
+        self
+    }
+
+    /// Replace [`Self::unrouted`].
+    #[must_use]
+    pub fn with_unrouted(mut self, unrouted: NonZeroUsize) -> Self {
+        self.unrouted = unrouted;
+        self
+    }
+
+    /// Replace [`Self::send`].
+    #[must_use]
+    pub fn with_send(mut self, send: NonZeroUsize) -> Self {
+        self.send = send;
+        self
+    }
+
+    /// Replace [`Self::deliver`].
+    #[must_use]
+    pub fn with_deliver(mut self, deliver: NonZeroUsize) -> Self {
+        self.deliver = deliver;
+        self
+    }
+
+    /// Replace [`Self::accept`].
+    #[must_use]
+    pub fn with_accept(mut self, accept: NonZeroUsize) -> Self {
+        self.accept = accept;
+        self
+    }
+}
+
+#[cfg(feature = "tokio")]
+impl IoConfig {
+    /// The [`Profile`] preset: every field stated, the listener, ARQ, cadence
+    /// and channel bounds from their own presets. Every preset passes
+    /// [`Self::validate`] (pinned by a test); the existing `with_*` setters and
+    /// the public fields replace any part.
+    #[must_use]
+    pub fn for_profile(profile: Profile) -> Self {
+        Self {
+            max_datagram: IO_MAX_DATAGRAM,
+            timeouts: broadcast_net::timeouts::Timeouts::new(
+                profile.select(
+                    IO_CONNECT_TIMEOUT_EMBEDDED,
+                    IO_CONNECT_TIMEOUT_DEVICE,
+                    IO_CONNECT_TIMEOUT_SERVER,
+                    IO_CONNECT_TIMEOUT_HEADEND,
+                ),
+                profile.select(
+                    IO_HANDSHAKE_TIMEOUT_EMBEDDED,
+                    IO_HANDSHAKE_TIMEOUT_DEVICE,
+                    IO_HANDSHAKE_TIMEOUT_SERVER,
+                    IO_HANDSHAKE_TIMEOUT_HEADEND,
+                ),
+                profile.select(
+                    IO_READ_IDLE_TIMEOUT_EMBEDDED,
+                    IO_READ_IDLE_TIMEOUT_DEVICE,
+                    IO_READ_IDLE_TIMEOUT_SERVER,
+                    IO_READ_IDLE_TIMEOUT_HEADEND,
+                ),
+                profile.select(
+                    IO_WRITE_TIMEOUT_EMBEDDED,
+                    IO_WRITE_TIMEOUT_DEVICE,
+                    IO_WRITE_TIMEOUT_SERVER,
+                    IO_WRITE_TIMEOUT_HEADEND,
+                ),
+            ),
+            #[cfg(feature = "crypto")]
+            km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
+            cadence: LinkCadence::for_profile(profile),
+            listener: ListenerLimits::for_profile(profile),
+            arq: ArqBounds::for_profile(profile),
+            drift_sample_count: profile.select(
+                IO_DRIFT_SAMPLE_COUNT_EMBEDDED,
+                IO_DRIFT_SAMPLE_COUNT_DEVICE,
+                IO_DRIFT_SAMPLE_COUNT_SERVER,
+                IO_DRIFT_SAMPLE_COUNT_HEADEND,
+            ),
+            channels: ChannelCapacities::for_profile(profile),
+            max_bw: IO_MAX_BW,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,6 +698,27 @@ mod tests {
             crate::handshake_sm::HandshakeConfig::for_profile(Profile::Headend).mtu,
             1500
         );
+    }
+
+    #[cfg(feature = "tokio")]
+    #[test]
+    fn every_io_preset_validates_and_server_is_the_origin_value() {
+        for profile in Profile::ALL {
+            IoConfig::for_profile(profile)
+                .validate()
+                .unwrap_or_else(|e| panic!("{profile:?}: {e}"));
+        }
+        let server = IoConfig::for_profile(Profile::Server);
+        assert_eq!(server.max_datagram, 1500);
+        assert_eq!(server.drift_sample_count, 1000);
+        assert_eq!(server.timeouts.connect, Duration::from_secs(10));
+        assert_eq!(server.timeouts.write, Duration::from_secs(5));
+        assert_eq!(server.channels.rx.get(), 4096);
+        assert_eq!(server.channels.accept.get(), 64);
+        assert_eq!(server.max_bw, crate::livecc::MaxBwConfig::Set(125_000_000));
+        assert_eq!(server.cadence.keepalive, Duration::from_secs(1));
+        let rx = Profile::ALL.map(|p| ChannelCapacities::for_profile(p).rx);
+        assert!(rx.windows(2).all(|w| w[0] <= w[1]));
     }
 
     #[test]
