@@ -86,6 +86,8 @@ Examples: `cargo run -p dvb-conformance --example monitor_stream` and
 | Item | Purpose |
 |---|---|
 | `ConformanceMonitor` (`new`, `with_config`, `feed(packet, t) -> &[ConformanceEvent]`, `stats`) | The monitor |
+| `repetition::RepetitionTable` (`STANDARD`) | The TR 101 211 §4.4 section intervals the 3.2 checks use |
+| `rules::{sync_byte_error, PtsBaseline, PtsRepetitionTracker, CcObservation, CcVerdict, ContinuityCounterTracker, PcrDiscontinuity, pcr_discontinuity}` | The individual indicator rules, usable without the monitor |
 | `Config` | Hysteresis/timeout parameters (`Config::new(max_tracked_si_keys)`, then field assignment; remaining defaults are the TR 101 290 values) |
 | `ConformanceEvent { indicator, priority, pid: Option<Pid>, at, detail }` | One raised error |
 | `Indicator` (28 variants; `priority()`, `name()`, `clause()`), `Priority` (`First`, `Second`, `Third`) | What was raised |
