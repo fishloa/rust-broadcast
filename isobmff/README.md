@@ -560,11 +560,11 @@ none of it and writes this crate's own conventional layout.
 The `isobmff/tests/it/whole_file_round_trip.rs` tests state exactly which
 shapes a rewrite reproduces byte for byte. `every_movie_fixture_rewrites_identically_or_is_a_listed_class`
 rewrites every movie file of the public fixtures, the private fixtures and the
-MPEG conformance suite (read in place): 656 files; every movie file but 31 rewrites
+MPEG conformance suite (read in place): 656 files; every movie file but 28 rewrites
 byte for byte (media segments with no `moov` are not movies); those 31 are listed
 by name with where the first differing byte falls (`NOT_IDENTICAL`), and any change
 in either direction fails the test. A fragmented file is rewritten with its `sidx`
-placed ahead of the fragments (the writer is run once to measure it). The 31:
+placed ahead of the fragments (the writer is run once to measure it). The 28:
 
 - 11 `sidx`: two audio files whose `sidx` states a first duration the fragment's
   samples do not add up to; three excerpts whose `sidx` indexes more segments than
@@ -581,8 +581,6 @@ placed ahead of the fragments (the writer is run once to measure it). The 31:
 - 4 refused by the test's rebuild: three whose samples are in another file, and one
   progressive file cut inside its `mdat` (a plan that describes samples the input
   does not hold is `PlanIncomplete`, never a file that lies).
-- 3 `moof`: a `trun` that declares more bytes than its samples need (its tail is a
-  whole `sbgp` box in the VVC `dcfi` and `pase` files); the rewrite writes the samples.
 - 1 `styp`: a segment appended to an init segment, whose `styp` the caller states
   per fragment and whose `sidx` precedes the `prft`.
 
