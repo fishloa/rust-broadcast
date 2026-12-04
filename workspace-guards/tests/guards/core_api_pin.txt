@@ -266,6 +266,7 @@ mod damage | pub mod damage
 mod error | pub mod error
 mod ids | pub mod ids
 mod len | pub mod len
+mod profile | pub mod profile
 mod range | pub mod range
 mod reserved | pub mod reserved
 mod stage | pub mod stage
@@ -273,6 +274,15 @@ mod timescale | pub mod timescale
 mod traits | pub mod traits
 mod units | pub mod units
 mod wire | pub mod wire
+profile::Profile | #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)] #[non_exhaustive] #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))] pub enum Profile
+profile::Profile::ALL | pub const ALL: [Profile; 4] = [Profile::Embedded, Profile::Device, Profile::Server, Profile::Headend]
+profile::Profile::Device | Device
+profile::Profile::Embedded | Embedded
+profile::Profile::Headend | Headend
+profile::Profile::Server | Server
+profile::Profile::name | #[must_use] pub fn name(&self) -> &'static str
+profile::Profile::select | #[must_use] pub const fn select<T: Copy>(self, embedded: T, device: T, server: T, headend: T) -> T
+profile::impl | impl Profile
 range::ByteRange | #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))] pub struct ByteRange
 range::ByteRange::end | #[must_use] pub const fn end(self) -> Option<u64>
 range::ByteRange::from_inclusive | #[must_use] pub const fn from_inclusive(first: u64, last: u64) -> Option<Self>
@@ -391,6 +401,7 @@ units::NANOS_PER_MICRO | pub const NANOS_PER_MICRO: u64 = 1_000
 units::NANOS_PER_MILLI | pub const NANOS_PER_MILLI: u64 = NANOS_PER_MICRO * MICROS_PER_MILLI
 units::NANOS_PER_SEC | pub const NANOS_PER_SEC: u64 = NANOS_PER_MILLI * MILLIS_PER_SEC
 units::gcd | pub fn gcd(mut a: u64, mut b: u64) -> u64
+use | pub use profile::Profile
 use | pub use traits::{Parse, ParsePrefix, ParseWith, Serialize}
 wire::FOURCC_LEN | pub const FOURCC_LEN: usize = core::mem::size_of::<u32>()
 wire::Reader | #[derive(Debug, Clone)] pub struct Reader<'a>
