@@ -769,17 +769,20 @@ mod retention_presets {
         let server = RetentionLimits::for_profile(Profile::Server);
         assert_eq!(
             server.periods,
-            RetentionCap::Limited(RETENTION_PERIODS_SERVER)
+            RetentionCap::Limited(std::num::NonZeroUsize::new(64).expect("nonzero"))
         );
-        assert_eq!(server.bytes, RetentionCap::Limited(RETENTION_BYTES_SERVER));
+        assert_eq!(
+            server.bytes,
+            RetentionCap::Limited(std::num::NonZeroU64::new(64 * 1024 * 1024 * 1024).expect("nonzero"))
+        );
         let headend = RetentionLimits::for_profile(Profile::Headend);
         assert_eq!(
             headend.periods,
-            RetentionCap::Limited(RETENTION_PERIODS_HEADEND)
+            RetentionCap::Limited(std::num::NonZeroUsize::new(256).expect("nonzero"))
         );
         assert_eq!(
             headend.bytes,
-            RetentionCap::Limited(RETENTION_BYTES_HEADEND)
+            RetentionCap::Limited(std::num::NonZeroU64::new(512 * 1024 * 1024 * 1024).expect("nonzero"))
         );
     }
 

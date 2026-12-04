@@ -51,7 +51,7 @@ const CACHE_SEGMENTS_EMBEDDED: usize = 4096;
 /// Device: one service's segments.
 const CACHE_SEGMENTS_DEVICE: usize = 16 << 10;
 /// Server: several programs' segments.
-const CACHE_SEGMENTS_SERVER: usize = 65 << 10;
+const CACHE_SEGMENTS_SERVER: usize = 64 << 10;
 /// Headend: a whole multiplex's segments.
 const CACHE_SEGMENTS_HEADEND: usize = 1 << 20;
 
@@ -67,7 +67,7 @@ const CACHE_PLAYLIST_BYTES_HEADEND: usize = 64 << 20;
 /// Embedded: few segments in a small playlist. Provisional until measured on armv7/wasm32 (#4766).
 const CACHE_PLAYLIST_SEGMENTS_EMBEDDED: usize = 4096;
 /// Device: one service's playlist.
-const CACHE_PLAYLIST_SEGMENTS_DEVICE: usize = 65 << 10;
+const CACHE_PLAYLIST_SEGMENTS_DEVICE: usize = 64 << 10;
 /// Server: a long DVR playlist.
 const CACHE_PLAYLIST_SEGMENTS_SERVER: usize = 1 << 20;
 /// Headend: the longest playlist carried.
@@ -2439,7 +2439,7 @@ mod tests {
         use broadcast_core::Profile;
         let server = CacheLimits::for_profile(Profile::Server);
         assert_eq!(server.entries, 256);
-        assert_eq!(server.segments, 65 << 10);
+        assert_eq!(server.segments, 64 << 10);
         assert_eq!(server.playlist.max_playlist_bytes, 16 << 20);
         let headend = CacheLimits::for_profile(Profile::Headend);
         assert_eq!(headend.entries, 1024);
