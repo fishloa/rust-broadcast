@@ -48,9 +48,12 @@ use std::path::{Path, PathBuf};
 use test_harness::collect::Collected as Media;
 
 /// Largest capture demuxed in a PR run. It keeps the `test-013` (9.4 MB) and
-/// `test-089` captures that pin #1255/#1579; the full 40 MB corpus runs when
+/// `test-089` captures that pin #1255/#1579, and the three captures whose
+/// damaged units and first-announced streams moved under the one loss policy
+/// (#4737, #4717): `test-002` (20 MB), `test-062` (19 MB) and
+/// `france-tnt-uhf32-si-audio.ts` (16 MB). The full 40 MB corpus runs when
 /// `RUST_BROADCAST_SOAK` is set.
-const PR_MAX_BYTES: u64 = 10 * 1024 * 1024;
+const PR_MAX_BYTES: u64 = 22 * 1024 * 1024;
 const SOAK_MAX_BYTES: u64 = 40 * 1024 * 1024;
 
 fn max_bytes() -> u64 {
