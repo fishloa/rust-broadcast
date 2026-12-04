@@ -238,6 +238,9 @@ pub(crate) fn sidx_bytes(
     index: &FragmentIndex,
     written: &[WrittenFragment],
 ) -> Result<Option<Vec<u8>>> {
+    if !index.per_fragment_index.is_empty() {
+        return Ok(None);
+    }
     let mut carried = 0u64;
     for boxed in &index.index_suffix {
         let bytes = boxed.clone().try_to_bytes()?;

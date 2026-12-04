@@ -1783,6 +1783,9 @@ pub struct Reader {
     sidx_count: usize,
     first_sidx: Option<OpaqueBox>,
     first_ssix: Option<OpaqueBox>,
+    last_ssix_offset: Option<u64>,
+    seen_sidx_times: Vec<u64>,
+    seen_sidx_offsets: Vec<u64>,
     between: Vec<crate::box_support::OpaqueBox>,
     pre_moov_between: usize,
     between_at_mdat: usize,
@@ -1855,6 +1858,9 @@ impl Reader {
             sidx_count: 0,
             first_sidx: None,
             first_ssix: None,
+            last_ssix_offset: None,
+            seen_sidx_times: Vec::new(),
+            seen_sidx_offsets: Vec::new(),
             between: Vec::new(),
             pre_moov_between: 0,
             between_at_mdat: 0,
@@ -2752,6 +2758,13 @@ impl Reader {
                 .unwrap_or_default()
                 .to_vec(),
         );
+        if self
+            .last_ssix_offset
+            .is_some_and(|offset| offset == range.offset())
+        {
+            return Ok(());
+        }
+        self.last_ssix_offset = Some(range.offset());
         if let Some(slot) = self.index.per_fragment_index.last_mut() {
             slot.push(carried);
         } else {
@@ -2791,7 +2804,19 @@ impl Reader {
                 .unwrap_or_default()
                 .to_vec(),
         );
-        if self.sidx_count > 0 {
+        let repeated = self.seen_sidx_offsets.contains(&range.offset());
+        self.seen_sidx_offsets.push(range.offset());
+        let repeated = repeated
+            || self
+                .seen_sidx_times
+                .contains(&index.earliest_presentation_time)
+            || self
+                .index
+                .per_fragment_index
+                .iter()
+                .any(|slot| slot.first().is_some_and(|first| first.data == carried.data));
+        self.seen_sidx_times.push(index.earliest_presentation_time);
+        if self.sidx_count > 0 && !repeated {
             if self.index.per_fragment_index.len() < self.config.limits.max_remembered_indexes {
                 if self.index.sidx.is_some() {
                     self.index.sidx = None;
@@ -2806,7 +2831,18 @@ impl Reader {
                     self.index.index_prefix.clear();
                     self.index.index_suffix.clear();
                 }
-                self.index.per_fragment_index.push(vec![carried]);
+                if self
+                    .index
+                    .per_fragment_index
+                    .last()
+                    .is_some_and(|slot| slot.len() == 1)
+                {
+                    if let Some(slot) = self.index.per_fragment_index.last_mut() {
+                        slot[0] = carried.clone();
+                    }
+                } else {
+                    self.index.per_fragment_index.push(vec![carried.clone()]);
+                }
             } else {
                 self.warn(Warning::CarryBudgetExceeded {
                     box_type: *b"sidx",
@@ -2814,7 +2850,6 @@ impl Reader {
                     size: bytes.len() as u64,
                 });
             }
-            return Ok(());
         }
         self.sidx_count = self.sidx_count.saturating_add(1);
         self.first_sidx = Some(carried);
