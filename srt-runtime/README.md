@@ -5,6 +5,8 @@
 
 SRT (Secure Reliable Transport): packet codecs plus sans-IO handshake, ARQ, delivery-timing and congestion-control engines, with optional payload encryption and an optional `tokio` UDP adapter. Grounded in `draft-sharabayko-srt-01`.
 
+The [crate-root guide](https://docs.rs/srt-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
+
 ```toml
 [dependencies]
 srt-runtime = "0.13"
@@ -113,7 +115,7 @@ assert_eq!(listener.state(), ListenerHandshakeState::Connected);
 assert_eq!(caller.negotiated().unwrap().latency, Duration::from_millis(250));
 ```
 
-Runnable programs: `handshake_loopback` and `arq_loss_recovery` (`cargo run -p srt-runtime --example <name>`).
+Runnable programs: `packet_round_trip`, `handshake_loopback`, `arq_loss_recovery`, `parse_url` and, with `--features tokio`, `udp_loopback` (`cargo run -p srt-runtime --example <name>`).
 
 ## Sizing the receive buffer
 

@@ -91,3 +91,7 @@ link = ["dep:sha2", "crypto"]
 
 [lints]
 workspace = true
+
+[[example]]
+name = "udp_loopback"
+required-features = ["tokio"]
