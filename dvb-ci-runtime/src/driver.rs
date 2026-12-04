@@ -60,6 +60,27 @@ pub struct DriverBounds {
     pub slot_retry: Duration,
 }
 
+/// Notifications an EN 50221 host buffers before dropping the oldest.
+const HOST_PENDING_NOTIFICATIONS: usize = 1024;
+/// Slot-ready grace after the fixed reset settle window.
+const HOST_SLOT_READY_GRACE: Duration = Duration::from_secs(12);
+/// Pause between writes a slot refused with `EINVAL`.
+const HOST_SLOT_RETRY: Duration = Duration::from_millis(250);
+
+impl DriverBounds {
+    /// Bounds of an EN 50221 host driver on a DVB CA device. The reset settle
+    /// window belongs to the device, not to this value.
+    #[must_use]
+    pub const fn en50221_host() -> Self {
+        Self {
+            stack: StackBounds::en50221_host(),
+            max_pending_notifications: HOST_PENDING_NOTIFICATIONS,
+            slot_ready_grace: HOST_SLOT_READY_GRACE,
+            slot_retry: HOST_SLOT_RETRY,
+        }
+    }
+}
+
 /// Clock source for [`Driver::pump`]'s elapsed-time measurement (r10-W-21).
 /// A boxed closure (not a bare `fn` pointer) so a test's [`Driver::with_clock`]
 /// can capture mutable state to simulate a jump of arbitrary size in one call,
@@ -4393,5 +4414,15 @@ pub(crate) mod tests {
             d.infer_card(&ca_pmt_reply(false)),
             vec![Notification::HotPlug(HotPlug::CardRemoved)]
         );
+    }
+
+
+    #[test]
+    fn en50221_host_constructor_pins_device_values() {
+        let bounds = DriverBounds::en50221_host();
+        assert_eq!(bounds.stack, StackBounds::en50221_host());
+        assert_eq!(bounds.max_pending_notifications, 1024);
+        assert_eq!(bounds.slot_ready_grace, Duration::from_secs(12));
+        assert_eq!(bounds.slot_retry, Duration::from_millis(250));
     }
 }

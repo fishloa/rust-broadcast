@@ -45,6 +45,21 @@ pub struct StackBounds {
     pub max_sessions: usize,
 }
 
+/// Sessions an EN 50221 host opens on one transport connection.
+const HOST_MAX_SESSIONS: usize = 32;
+
+impl StackBounds {
+    /// Bounds of an EN 50221 host stack: the device's transport bounds plus
+    /// the host's session cap.
+    #[must_use]
+    pub const fn en50221_host() -> Self {
+        Self {
+            transport: TransportBounds::en50221_host(),
+            max_sessions: HOST_MAX_SESSIONS,
+        }
+    }
+}
+
 /// The composed EN 50221 protocol core.
 pub struct CiStack {
     bounds: StackBounds,
@@ -1052,5 +1067,13 @@ mod tests {
             ticks, 1,
             "the resource was ticked {ticks} times for two sessions"
         );
+    }
+
+
+    #[test]
+    fn en50221_host_constructor_pins_device_values() {
+        let bounds = StackBounds::en50221_host();
+        assert_eq!(bounds.transport, TransportBounds::en50221_host());
+        assert_eq!(bounds.max_sessions, 32);
     }
 }
