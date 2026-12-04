@@ -363,6 +363,7 @@ pub fn srt_caller_config() -> SrtCallerConfig {
             max_flow_window_size: 8192,
             handshake_retransmit_after: Duration::from_micros(83_333),
             handshake_max_retries: 12,
+            drift_window: core::num::NonZeroU32::new(1000).expect("non-zero"),
             arq: srt_runtime::arq::ArqBounds {
                 receiver: srt_runtime::arq::ReceiverBounds {
                     max_tracked_window: 1 << 18,

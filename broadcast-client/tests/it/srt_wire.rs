@@ -419,6 +419,7 @@ fn srt_io_config() -> srt_runtime::io::IoConfig {
             recent_accept_ttl: Duration::from_secs(10),
         },
         test_harness::client::srt_arq_bounds(),
+        1000,
         srt_runtime::io::ChannelCapacities {
             rx: core::num::NonZeroUsize::new(4096).expect("non-zero"),
             unrouted: core::num::NonZeroUsize::new(1024).expect("non-zero"),

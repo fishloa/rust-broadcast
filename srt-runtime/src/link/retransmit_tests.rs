@@ -34,6 +34,7 @@ fn link(own: u32, peer: u32) -> Link {
         TEST_TIMERS,
         crate::test_support::ARQ_BOUNDS,
         alloc::vec![7; KEY_LEN],
+        crate::link::TEST_DRIFT_WINDOW,
     );
     Link::new(Instant::ZERO, &LinkSetup::new(params, 0, 0), &caller)
 }

@@ -18,6 +18,10 @@ pub(crate) const SRT_TIMEOUTS: Timeouts = Timeouts::new(
     Duration::from_secs(5),
 );
 
+pub(crate) const TEST_DRIFT_SAMPLE_COUNT: u32 = 1000;
+pub(crate) const TEST_DRIFT_WINDOW: core::num::NonZeroU32 =
+    core::num::NonZeroU32::MIN.saturating_add(TEST_DRIFT_SAMPLE_COUNT - 1);
+
 #[cfg(feature = "tokio")]
 pub(crate) const DEFAULT_MAX_PENDING: usize = 1024;
 #[cfg(feature = "tokio")]
@@ -45,6 +49,7 @@ pub(crate) fn io_config() -> crate::io::IoConfig {
         cadence: DEFAULT_CADENCE,
         listener: DEFAULT_LISTENER_LIMITS,
         arq: ARQ_BOUNDS,
+        drift_sample_count: TEST_DRIFT_SAMPLE_COUNT,
         channels: CHANNELS,
         max_bw: crate::livecc::MaxBwConfig::Set(125_000_000),
     }

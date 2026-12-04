@@ -252,7 +252,16 @@ fn no_panic_and_bounded_state_on_hostile_engine_input() {
     }
 
     // --- TSBPD: arbitrary sequence numbers and timestamps (including wraps). ---
-    let mut tsbpd = TsbpdScheduler::new(0, -1_000, Duration::from_millis(120), 0, true, None, 1024);
+    let mut tsbpd = TsbpdScheduler::new(
+        0,
+        -1_000,
+        Duration::from_millis(120),
+        0,
+        true,
+        None,
+        1024,
+        crate::DRIFT_WINDOW,
+    );
     let mut clock = Instant::ZERO;
     for _ in 0..ITERATIONS {
         clock = clock.saturating_add(Duration::from_micros(rng.next_u64() % 5_000));

@@ -230,4 +230,6 @@ pub struct SrtTimings {
     pub handshake_max_retries: u32,
     /// See [`crate::srt::SrtCallerConfig::arq`].
     pub arq: srt_runtime::arq::ArqBounds,
+    /// See [`crate::srt::SrtCallerConfig::drift_window`].
+    pub drift_window: core::num::NonZeroU32,
 }

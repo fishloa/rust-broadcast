@@ -72,12 +72,20 @@ struct Rig {
     caller: SrtSocket,
     receiver: SrtSocket,
     relay: tokio::task::JoinHandle<()>,
+    base_seq: Arc<Mutex<Option<u32>>>,
+}
+
+/// A handshake budget derived from the protocol's retransmit cadence: the
+/// caller keeps retransmitting for as long as the I/O budget allows, so a
+/// loaded host cannot exhaust the fixed twelve-retry test default.
+fn patient_handshake() -> srt_runtime::handshake_sm::HandshakeConfig {
+    crate::io_support::patient_handshake().with_latency(Duration::from_millis(LATENCY_MS))
 }
 
 async fn connect(policy: DamagePolicy) -> Rig {
     let listener_bind: SocketAddr = "127.0.0.1:0".parse().expect("addr");
     let listener_config = SrtSocketConfig::new(
-        crate::handshake_config().with_latency(Duration::from_millis(LATENCY_MS)),
+        patient_handshake(),
         crate::io_support::io_config(),
         broadcast_net::net::UdpOptions::new(),
     )
@@ -104,7 +112,7 @@ async fn connect(policy: DamagePolicy) -> Rig {
 
     let accept = tokio::spawn(async move { listener.accept().await.expect("accept") });
     let caller_config = SrtSocketConfig::new(
-        crate::handshake_config().with_latency(Duration::from_millis(LATENCY_MS)),
+        patient_handshake(),
         crate::io_support::io_config(),
         broadcast_net::net::UdpOptions::new(),
     );
@@ -116,6 +124,7 @@ async fn connect(policy: DamagePolicy) -> Rig {
         caller,
         receiver,
         relay,
+        base_seq,
     }
 }
 
@@ -128,19 +137,20 @@ async fn a_skipped_packet_run_reaches_the_player_as_one_report_and_playback_cont
     tokio::time::timeout(TEST_TIMEOUT, async {
         let mut rig = connect(DamagePolicy::default()).await;
         let send = tokio::spawn(async move {
+            let mut tick =
+                tokio::time::interval(Duration::from_millis(LATENCY_MS / NUM_PAYLOADS as u64));
             for i in 0..NUM_PAYLOADS {
+                tick.tick().await;
                 rig.caller.send(&payload(i)).await.expect("send");
-                tokio::task::yield_now().await;
             }
             rig
         });
         // The receiver keeps reading while the sender runs, exactly as a
         // player does.
         let mut rig = send.await.expect("join sender");
-        let mut damages_before_the_first_payload_past_the_run = None;
-        let mut damages = Vec::new();
+        let mut received = Vec::new();
         let mut after_gap: Option<usize> = None;
-        while damages.is_empty() || after_gap.is_none() {
+        while after_gap.is_none() {
             match rig.receiver.recv_event().await.expect("recv") {
                 Some(SrtEvent::Payload(bytes)) => {
                     let index = usize::from(bytes[0]);
@@ -148,23 +158,60 @@ async fn a_skipped_packet_run_reaches_the_player_as_one_report_and_playback_cont
                         !DROPPED_RUN.contains(&index),
                         "a payload the relay never forwarded was delivered: {index}"
                     );
-                    if DROPPED_RUN.end <= index && after_gap.is_none() {
-                        damages_before_the_first_payload_past_the_run = Some(damages.len());
+                    if DROPPED_RUN.end <= index {
                         after_gap = Some(index);
                     }
+                    received.push(SrtEvent::Payload(bytes));
                 }
-                Some(SrtEvent::Damage(damage)) => damages.push(damage),
+                Some(event @ SrtEvent::Damage(_)) => received.push(event),
                 Some(other) => panic!("unexpected event: {other:?}"),
                 None => break,
             }
         }
         rig.relay.abort();
         let given_up = rig.receiver.stats().too_late_dropped;
+        let base = rig
+            .base_seq
+            .lock()
+            .expect("base seq")
+            .expect("the relay saw the first data packet");
+        let in_dropped_run = |ordinal: u64| {
+            DROPPED_RUN
+                .clone()
+                .map(|offset| u64::from(base.wrapping_add(offset as u32)))
+                .any(|candidate| candidate == ordinal)
+        };
+        let damages: Vec<_> = received
+            .iter()
+            .filter_map(|event| match event {
+                SrtEvent::Damage(damage) => Some(damage),
+                _ => None,
+            })
+            .collect();
+        let run_reports: Vec<_> = damages
+            .iter()
+            .filter(|damage| damage.location().ordinal().is_some_and(in_dropped_run))
+            .collect();
+        let run_reports_before_gap = received
+            .iter()
+            .take_while(|event| match event {
+                SrtEvent::Payload(bytes) => usize::from(bytes[0]) < DROPPED_RUN.end,
+                _ => true,
+            })
+            .filter(|event| match event {
+                SrtEvent::Damage(damage) => damage.location().ordinal().is_some_and(in_dropped_run),
+                _ => false,
+            })
+            .count();
 
-        assert!(
-            damages_before_the_first_payload_past_the_run.is_some_and(|reports| reports >= 1),
-            "the report for the gap must come before the first payload past it: \
-             {damages_before_the_first_payload_past_the_run:?} reports before it"
+        assert_eq!(
+            run_reports.len(),
+            1,
+            "the skipped run is one report, not one per packet: {run_reports:?}"
+        );
+        assert_eq!(
+            run_reports_before_gap, 1,
+            "the report for the gap must come before the first payload past it"
         );
         for damage in &damages {
             assert_eq!(damage.kind(), DamageKind::MediaUnitDropped);
@@ -182,12 +229,7 @@ async fn a_skipped_packet_run_reaches_the_player_as_one_report_and_playback_cont
             assert_eq!(
                 damages.len(),
                 1,
-                "the dropped run is one report, not one per packet: {damages:?}"
-            );
-            assert_eq!(
-                damages_before_the_first_payload_past_the_run,
-                Some(1),
-                "the report comes before the first payload past the run"
+                "a session with no other losses has no other reports: {damages:?}"
             );
             assert_eq!(
                 after_gap,
@@ -243,9 +285,11 @@ async fn the_fail_policy_ends_the_same_session_with_the_same_report() {
 async fn a_clean_session_reports_nothing() {
     let mut clean = connect_clean().await;
     let outcome = tokio::time::timeout(TEST_TIMEOUT, async {
+        let mut tick =
+            tokio::time::interval(Duration::from_millis(LATENCY_MS / NUM_PAYLOADS as u64));
         for i in 0..NUM_PAYLOADS {
+            tick.tick().await;
             clean.caller.send(&payload(i)).await.expect("send");
-            tokio::task::yield_now().await;
         }
         let mut got = 0usize;
         let mut reports = 0usize;
@@ -284,8 +328,10 @@ async fn a_clean_session_reports_nothing() {
 /// A rig whose relay forwards every datagram.
 async fn connect_clean() -> Rig {
     let listener_bind: SocketAddr = "127.0.0.1:0".parse().expect("addr");
+    let clean_handshake =
+        crate::io_support::patient_handshake().with_flags(crate::without_tlpktdrop().flags);
     let listener_config = SrtSocketConfig::new(
-        crate::without_tlpktdrop(),
+        clean_handshake.clone(),
         crate::io_support::io_config(),
         broadcast_net::net::UdpOptions::new(),
     );
@@ -324,7 +370,7 @@ async fn connect_clean() -> Rig {
     let caller = SrtSocket::connect(
         relay_addr,
         SrtSocketConfig::new(
-            crate::without_tlpktdrop(),
+            clean_handshake,
             crate::io_support::io_config(),
             broadcast_net::net::UdpOptions::new(),
         ),
@@ -336,5 +382,6 @@ async fn connect_clean() -> Rig {
         caller,
         receiver,
         relay,
+        base_seq: Arc::new(Mutex::new(None)),
     }
 }

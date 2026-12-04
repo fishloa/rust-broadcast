@@ -61,6 +61,7 @@ fn ordered_arrivals_withhold_then_release() {
         false,
         None,
         1024,
+        crate::DRIFT_WINDOW,
     );
 
     let pkts = [
@@ -120,6 +121,7 @@ fn out_of_order_arrivals_released_in_sequence() {
         false,
         None,
         1024,
+        crate::DRIFT_WINDOW,
     );
 
     // Packet 1 arrives first.
@@ -162,6 +164,7 @@ fn packet_withheld_until_play_time() {
         false,
         None,
         1024,
+        crate::DRIFT_WINDOW,
     );
     feed(&mut sched, 0, 0, 0);
 
@@ -197,6 +200,7 @@ fn too_late_packet_dropped_on_arrival() {
         true,
         None,
         1024,
+        crate::DRIFT_WINDOW,
     );
 
     // Arrive at now much later than PktTsbpdTime for seq 0.
@@ -236,6 +240,7 @@ fn drop_chain_after_gap_fill() {
         true,
         None,
         1024,
+        crate::DRIFT_WINDOW,
     );
 
     // Packet 1 arrives on time but buffers because 0 is missing.
@@ -278,6 +283,7 @@ fn timestamp_wrap_handling() {
         false,
         None,
         1024,
+        crate::DRIFT_WINDOW,
     );
 
     // Packet just before the 32-bit wrap.
@@ -320,8 +326,16 @@ fn timestamp_wrap_handling() {
 // ---------------------------------------------------------------------------
 #[test]
 fn timestamp_wrap_with_drop_enabled_does_not_drop_on_time_packets() {
-    let mut sched =
-        TsbpdScheduler::new(ISN, 0, Duration::from_millis(DELAY_MS), 0, true, None, 1024);
+    let mut sched = TsbpdScheduler::new(
+        ISN,
+        0,
+        Duration::from_millis(DELAY_MS),
+        0,
+        true,
+        None,
+        1024,
+        crate::DRIFT_WINDOW,
+    );
 
     let near_wrap: u32 = 0xFFFF_FF00u32; // ~71.58 min in
     let after_wrap: u32 = 500; // 756 us later, wrapped past 0
@@ -362,6 +376,7 @@ fn disabled_drop_delivers_late_packets() {
         false,
         None,
         1024,
+        crate::DRIFT_WINDOW,
     );
 
     let very_late = TIME_BASE_US + DELAY_US + drop_threshold_us() * 10;
@@ -387,6 +402,7 @@ fn gap_blocks_delivery_until_filled() {
         false,
         None,
         1024,
+        crate::DRIFT_WINDOW,
     );
 
     feed(&mut sched, 2, 20_000, 0);
@@ -423,6 +439,7 @@ fn custom_drop_threshold() {
         true,
         Some(custom_threshold),
         1024,
+        crate::DRIFT_WINDOW,
     );
 
     // PktTsbpdTime at TIME_BASE_US + 0 + DELAY_US.
@@ -451,6 +468,7 @@ fn drift_affects_play_time() {
         false,
         None,
         1024,
+        crate::DRIFT_WINDOW,
     );
 
     // PktTsbpdTime includes drift: TIME_BASE_US + 0 + DELAY_US + drift_us.
@@ -484,6 +502,7 @@ fn gradual_tick_releases_incrementally() {
         false,
         None,
         1024,
+        crate::DRIFT_WINDOW,
     );
 
     // Feed 10 packets with 5 ms spacing.
@@ -515,6 +534,7 @@ fn duplicate_arrival_is_noop() {
         false,
         None,
         1024,
+        crate::DRIFT_WINDOW,
     );
 
     let play = TIME_BASE_US + DELAY_US;

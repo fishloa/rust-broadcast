@@ -603,8 +603,9 @@ async fn a_caller_far_into_its_own_clock_is_delivered_promptly() {
 async fn the_negotiated_latency_is_the_greater_of_both_sides() {
     const LONG_MS: u16 = 2_000;
     const AT_LEAST: Duration = Duration::from_millis(1_000);
-    let short = crate::handshake_config(); // 120 ms
-    let long = crate::handshake_config().with_latency(Duration::from_millis(u64::from(LONG_MS)));
+    let short = crate::io_support::patient_handshake(); // 120 ms
+    let long = crate::io_support::patient_handshake()
+        .with_latency(Duration::from_millis(u64::from(LONG_MS)));
 
     // Role 1: the Caller asks for a long latency; the accepted (Listener-role)
     // socket receives.

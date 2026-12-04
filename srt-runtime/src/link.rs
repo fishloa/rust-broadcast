@@ -17,6 +17,7 @@
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::mem::size_of;
+use core::num::NonZeroU32;
 use core::time::Duration;
 
 use broadcast_core::damage::{Damage, DamageError, DamagePolicy};
@@ -45,6 +46,9 @@ use zeroize::Zeroizing;
 
 /// Initial TSBPD drift (zero: the scheduler estimates it from there).
 const INITIAL_DRIFT_US: i64 = 0;
+
+#[cfg(test)]
+pub(crate) const TEST_DRIFT_WINDOW: NonZeroU32 = NonZeroU32::new(1000).expect("non-zero window");
 
 /// Floor on how soon [`Link::next_deadline`] may ask to be woken: never a
 /// deadline in the past, and a 1 ms minimum cannot spin (it matches the timer
@@ -137,6 +141,9 @@ pub struct CallerParams {
     pub damage_policy: DamagePolicy,
     /// Initial TSBPD drift. The scheduler estimates it from there; zero when none is known.
     pub drift_us: i64,
+    /// Fresh in-sequence packets per drift-sampling window (§4.7, rules 26-27).
+    /// The draft names no count, so the caller supplies one.
+    pub drift_window: NonZeroU32,
     /// The LiveCC bandwidth policy that paces DATA packets (§5.1.1).
     pub max_bw: MaxBwConfig,
     /// KM Refresh thresholds (§6.1.6, key rotation packet counts).
@@ -158,6 +165,7 @@ impl CallerParams {
         timers: LinkTimers,
         arq: crate::arq::ArqBounds,
         key_refresh_seed: Vec<u8>,
+        drift_window: NonZeroU32,
     ) -> Self {
         Self {
             handshake,
@@ -169,6 +177,7 @@ impl CallerParams {
             payload_admits: admits_every_payload,
             damage_policy: DamagePolicy::default(),
             drift_us: INITIAL_DRIFT_US,
+            drift_window,
             max_bw: MaxBwConfig::default(),
             km_refresh_thresholds: KmRefreshThresholds::RECOMMENDED,
             refuse_cleartext: false,
@@ -801,6 +810,7 @@ impl Link {
                 setup.params.flags.tlpktdrop(),
                 None,
                 params.arq.receiver.max_pending_skips,
+                params.drift_window,
             ),
             livecc: LiveCC::new(params.max_bw),
             staged: BTreeMap::new(),
@@ -2189,6 +2199,7 @@ mod caller_link_tests {
             TEST_TIMERS,
             crate::test_support::ARQ_BOUNDS,
             alloc::vec![7; KEY_LEN],
+            TEST_DRIFT_WINDOW,
         )
     }
 
@@ -2483,6 +2494,7 @@ mod caller_link_tests {
             TEST_TIMERS,
             crate::test_support::ARQ_BOUNDS,
             alloc::vec![7; KEY_LEN],
+            TEST_DRIFT_WINDOW,
         )
         .with_passphrase(b"passphrase".to_vec());
         let mut caller = CallerLink::new(&params, alloc::vec![2; KEY_LEN], 0);
@@ -2616,6 +2628,7 @@ mod link_key_tests {
                 timers,
                 crate::test_support::ARQ_BOUNDS,
                 seed,
+                TEST_DRIFT_WINDOW,
             ),
         )
     }
