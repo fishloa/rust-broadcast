@@ -2,6 +2,55 @@
 
 _Released 2026-12-04._
 
+This is the first release of `broadcast-net`, the runtime foundation split out of `broadcast-common` (#4403) so a policy change no longer forces a new release of every parser crate. It holds backoff, timeouts, failure counting, HTTP range and date handling, URL reference resolution and socket options as data. There is no earlier version to migrate from; callers moving from `broadcast-common` need to import these modules from here. The crate has no wire format, no clock read and no I/O of its own; it is `no_std` + `alloc` with `std` by default.
+
+## Highlights
+
+- `abr::choose_variant` selects a variant under the caller's `Policy`; `backoff::ReconnectPolicy` and `RetrySchedule` own reconnect timing, and `RetryLimit::{Forever, AtMost(NonZeroU32)}` replaces an optional `max_attempts`. The `serde` spelling stays `max_attempts`, so config files read as before.
+- `failures::FailureCounter` counts consecutive failures per resource and reaches a typed give-up verdict. `Failure`, `Attempts` and `Verdict` are shared by `broadcast-client`, `dash-runtime` and `smooth-runtime` (#4243).
+- `timeouts::Timeouts` has no `Default`; the old 10 s / 10 s / 30 s / 10 s numbers now live in the applications that used them. `ReconnectPolicy` likewise requires the caller's schedule.
+- `range::range_header` renders the `Range: bytes=` value of a `broadcast_core::range::ByteRange`; an empty range or one past `u64` is a typed `InclusiveRangeError`. `range_request::select` matches `bytes=` case-insensitively (RFC 9110 §14.1, #4469).
+- `udp_bind` (feature `socket2`) is the one place `UdpOptions` becomes a real socket: `bind_udp`, `check_udp` and `recv_buffer_size` are shared by `dvb-stream`, `srt-runtime`, `media-doctor` and `multimux` (#4664).
+- `canonical::decimal` accepts only the canonical spelling of a number in a resource name, so `seg-+5` and `seg-005` do not alias `seg-5` (#4622).
+- `url_ref` resolves relative references and refuses a `file:` base whose later segment looks like a Windows drive letter, where the `url` crate tripped an assertion (#4713).
+- `range_conv::byte_range_from_spec` (feature `dash`) resolves a closed `broadcast_dash::ByteRangeSpec` against a total length without making `broadcast-dash` depend on this crate.
+- Two examples (`retry_schedule`, `byte_range`) and a fuzz target (`broadcast_net_text`) cover the policy, range, date and URL paths.
+
+```rust
+use core::num::NonZeroU32;
+use core::time::Duration;
+use broadcast_net::backoff::{ReconnectPolicy, RetryLimit, mix_seed};
+
+let at_most_five = NonZeroU32::new(5).expect("five is non-zero");
+let policy = ReconnectPolicy::doubling(
+    Duration::from_millis(500),
+    Duration::from_secs(8),
+    RetryLimit::AtMost(at_most_five),
+);
+let schedule = policy
+    .backoff
+    .schedule(mix_seed(0xB0AD_CA57))
+    .expect("the bounds are valid");
+```
+
+## Breaking changes and migration
+
+No published `broadcast-net` exists. The relevant migration is from the modules that used to live in `broadcast-common` and in `broadcast-client`: import them from `broadcast_net` (no re-export remains), and see `docs/MIGRATION-UNRELEASED.md` sections 1, 4 and 7.
+
+- `timeouts::Timeouts` and `backoff::ReconnectPolicy` have no `Default`; pass the numbers you previously inherited. `UdpOptions`, `abr::Policy` and `abr::Variant` keep `Default` because they choose no timing or size.
+- `ReconnectPolicy::new(backoff, limit)` and `doubling(initial, max, limit)` take `RetryLimit`; `with_max_attempts` is `with_limit` and the field is `limit`.
+- `http_date::date_to_epoch_us` is deleted: `parse_http_date(&str)` is the one reader and the `http-date` feature no longer pulls in `headers` or `http`.
+- `FailureCounter::retain` forgets resources a predicate rejects; the counter's `Failure<S>` record is `Recorded<S>` and `Failure` now names the shared fetch observation (`Status(u16)`, `Transport`, `Timeout`, `TooLarge`).
+- `MonoUtc` maps between clocks in nanoseconds; `WallClock` and `Anchor` are not carried over.
+- `mono_utc::MonoUtc` needs feature `jiff`, `http_date` needs `http-date`, `url_ref` needs `url`, `udp_bind` needs `socket2`, and `range_conv` needs `dash`.
+- The crate follows the `broadcast-core` 0.1 contract: shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)`, `stage::Instant` counts nanoseconds and `Damage` uses `broadcast_core::ids::TrackId` with `with_*` builders.
+
+## Fixed
+
+- **URL reference resolution** (#4713): `url_ref::resolve` refuses a `file:` base whose last path segment beyond the first looks like a Windows drive letter (`file:///a/p:`). The `url` crate's join tripped an assertion in debug builds and kept the segment in release builds (`file:///a/p:/b` for a parent-directory reference). Found by the `dash_base_url` fuzz target.
+
+## Full changelog
+
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
 ### Fixed

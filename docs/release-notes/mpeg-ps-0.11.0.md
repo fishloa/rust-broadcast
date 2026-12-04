@@ -2,6 +2,41 @@
 
 _Released 2026-12-04._
 
+`mpeg-ps` 0.11.0 follows `mpeg-ps` 0.10.0 and is breaking: limits are caller-owned, descriptor framing moved to `mpeg-ts`, and the program stream map now keeps the reserved fields it read. The release adds a sans-IO scanner for callers that receive a program stream in pieces and a typed view of DVD `private_stream_1` substream headers. The whole-buffer scan stays for callers that already hold the input.
+
+## Highlights
+
+- `PsScanner` (re-exported with `PsEvent`, `PsLimits`) is fed a stream in pieces and yields one structural unit at a time: `Pack`, `SystemHeader`, `ProgramStreamMap`, a complete `Pes`, `Resync { skipped }` or `End`. It holds at most one incomplete unit and resynchronises on the next `pack_start_code` after damage.
+- `PsLimits { max_pes_bytes }` is a plain literal; `MAX_PES_BYTES` is exported for the protocol maximum (`6 + 65535`, the range a 16-bit `PES_packet_length` describes, ISO/IEC 13818-1 §2.4.3.7). A PES over the caller's bound is `Error::PesTooLarge`.
+- `mpeg_ps::private_stream` types the DVD-Video `private_stream_1` header (`PrivateStream1Header`, `SubstreamId`, `LpcmParameters`, the quantisation, frequency and dynamic-range enums), with byte-exact round-trips on real AC-3, DTS and LPCM files and a fuzz target (#4421).
+- `ProgramStreamMap` carries its `pseudo_descriptor_length`, its `reserved_flag` and its seven `reserved_bits`, so a map read from a file re-serialises byte for byte (#4620).
+- `mpeg_ps::descriptor_loop` moved to `mpeg_ts::descriptor_loop::RawDescriptorLoop`; both the program stream info loop and `EsMapEntry::descriptors` now use the one walker (#4238).
+- CRC-32/MPEG-2 trailers use `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`, with no behaviour change (#4408).
+
+```rust
+// the bound is this caller's number; MAX_PES_BYTES names the protocol maximum
+let limits = mpeg_ps::PsLimits { max_pes_bytes: mpeg_ps::MAX_PES_BYTES };
+```
+
+## Breaking changes and migration
+
+### Limits and descriptors
+
+`PsLimits` is a literal: `PsLimits::new`, `Default`, `with_max_pes_bytes` and `#[non_exhaustive]` are gone (#4489). `PACKET_START_CODE_PREFIX` is no longer re-exported from this crate; import it from `mpeg-pes`. `mpeg_ps::descriptor_loop` (`DescriptorLoop`, `DescriptorEntry`, `DescriptorEntryIter`, `DESCRIPTOR_HEADER_LEN`) moved to `mpeg_ts::descriptor_loop::RawDescriptorLoop` and friends; `Error::DescriptorHeaderTruncated`/`DescriptorBodyTruncated` are replaced by `Error::Descriptor(mpeg_ts::Error)` carrying the same variants (#4238). `mpeg-ps` now depends on `mpeg-ts`.
+
+### Wire contract, kinds and struct shape
+
+`Parse`, `Serialize` and the rest of the wire contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) come from `broadcast_core`. Shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)`, `OutputBufferTooSmall` gained `what`, `need_out` takes it, `BitError` carries the shared kinds, `Instant` counts nanoseconds, `Stage::on_deadline` returns `Result`, `Demand` is an enum and a damage report's track is a `broadcast_core::ids::TrackId`. `ProgramStreamMap` gained `reserved_flag` and `reserved_bits`, so a struct literal needs both; `Default::default()` is the spec fill (#4620). Struct-like variants of this crate's errors are `#[non_exhaustive]`.
+
+## Fixed
+
+- **Scanner progress** (#4708): `PsScanner::poll` resumes the `pack_start_code` search where it stopped instead of rescanning a held PES from its start; a byte-at-a-time feed of a 60 kB PES examined 1.8 × 10⁹ bytes and now examines about four per byte.
+- **Program stream map fidelity** (#4640, #4620): serialisation refuses an over-wide `stream_id_extension` or an extension form parse would not read, writes back `pseudo_descriptor_length`, and keeps the reserved flag and bits.
+- **SCR packing** (#4624): `encode_scr_field` range-checks both fields instead of masking them.
+- **Truncated units**: a `PES_packet_length` running past the buffered bytes and a `pack_start_code` is treated as a truncated unit and resynchronised from its first byte instead of waiting for bytes that never arrive.
+
+## Full changelog
+
 ### Breaking
 
 - `ProgramStreamMap` has two more public fields, `reserved_flag` and `reserved_bits` (#4620).

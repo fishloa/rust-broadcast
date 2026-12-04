@@ -2,6 +2,45 @@
 
 _Released 2026-12-04._
 
+This is the first release of `broadcast-codec`, the codec seam a muxing pipeline or application plugs an outside codec library into. It defines a raw frame vocabulary and object-safe, sans-IO `Decoder`/`Encoder` traits, plus a provider registry the application builds as a value: no adapter and no static registry ships here. There is no earlier published version to migrate from, and this release is non-breaking for a new caller. The first version is 0.x and expected to change; it is `no_std` + `alloc` and depends only on `broadcast-core`.
+
+## Highlights
+
+- `CodecId`, `CodecParameters`, `Packet`, `AudioFrame`, `VideoFrame`, `Frame` and `CodecError` are the vocabulary exchanged with an adapter. Frame fields are private and reached through checked constructors and accessors.
+- `CodecProvider` is the trait one adapter implements: name, `info`, descriptors, `make_decoder`/`make_encoder`, and an opt-in `probe`. `CodecDescriptor::profiles` states which `CodecProfile` variants an implementation handles; an empty list states nothing, a stated list excludes other profiles.
+- `Registry` is a value built with `with`, `prefer`, `fallback` and `select_with`. `candidates_for` and `encoder_candidates_for` apply the profile clause; `rejected_for` and `encoder_rejected_for` say why a candidate was removed. A selector that names a removed candidate is an error, never a silent switch.
+- `Preference` has a text form with an optional profile (`h264/high10=libav`, `dec:aac/he=oxideav:fdk`) and `parse_preferences` reads a comma-separated list. `Fallback::{Strict, NextCandidate}` chooses what happens when a preferred implementation is unavailable.
+- `CodecProfile` keys a stream, an encoder request and a descriptor to the same spec-named variant, with `h264/high10` and `aac/lc` text forms. No profile identifier number lives here; mapping one is the bitstream parser's or adapter's job.
+- `CodecParameters::initial_padding`/`trailing_padding` carry a lossy audio stream's gapless trim, and `pre_roll` states the decoder fill a seek or splice needs. `Packet` and `AudioFrame` carry per-packet `trim_start`/`trim_end`; `TrimStage` applies each trim once and adjusts timestamps.
+- `DecoderDelay`/`DecoderTrim` let a descriptor state whether an implementation applies the container's trim itself and what output delay it has; `Registry::trimmed_decoder` wraps it only when needed. `Decoder::output_delay`, `discontinuity` and `reconfigure` cover the rest of the lifecycle.
+- `ConfigurationRecord::{Absent, OutOfBand, InBand}` and `CodecId::requires_configuration_record` say where an encoder writes its configuration record, so empty extradata is not confused with in-band configuration.
+- `ProviderInfo`, `Availability`, `Probe`, `InventoryEntry` and `render_inventory` give a run-time inventory with adapter and library versions and the library's own licence. `Registry::inventory` never probes unless asked, because opening a hardware codec has a cost.
+- `pcm_passthrough`, `drain_contract` and `registry` examples show the traits and the selection rules.
+
+```rust
+use broadcast_codec::parse_preferences;
+
+let preferences = parse_preferences("enc:h264/high10=beta:h264_hw, dec:aac=alpha")?;
+```
+
+## Breaking changes and migration
+
+No published version of this crate exists; the entries below describe changes made while shaping the first release, not an upgrade from an earlier tag.
+
+- `broadcast_codec::Timescale`, a re-export of `broadcast_core::timescale::Timescale`, is deleted: import it from `broadcast_core`.
+- `CodecDescriptor::profiles` is `&[CodecProfile]` rather than `&[String]`; `with_profiles` takes an iterator and returns `Result<Self, ProfileError>` so a descriptor cannot name another codec's profile.
+- `CodecDescriptor` has one typed `trim` field instead of the `trims` flag: `DecoderTrim::Caller(DecoderDelay)` or `DecoderTrim::Implementation`; `with_trim`/`trim` replace `with_trims`/`applies_trim`. `Decoder` gained `output_delay` and `discontinuity`; `render_inventory` gained a delay column.
+- `CodecProvider` has a required `info` method; every adapter must say who it is and under what terms. `probe` defaults to `Availability::Unknown`.
+- `CodecError`'s message-bearing payloads are `Cow<'static, str>` rather than `&'static str`, so it is no longer `Copy` and its `refused`/`failed`/`unsupported` constructors are no longer `const`. Struct-like variants are `#[non_exhaustive]`: match with `..` and build through the type's constructors.
+- `Registry::prefer` replaces an earlier preference for the same codec, profile and direction, so a profiled preference and a bare one for the same codec now coexist. The selection rule gained a profile clause ahead of the fallback rules (rule 4); `candidates` keeps its signature and reports order alone.
+- `CodecId::Vp8` is new on the `#[non_exhaustive]` enum, with a `vpcC` configuration record and no named profile. `CodecId::Other` gained the `other:<8 hex digits>` text form for a format the enum does not name.
+
+## Fixed
+
+No fixes were recorded for this release; the entries above are the seam, registry and trim work.
+
+## Full changelog
+
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
 ### Added

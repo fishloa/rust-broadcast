@@ -2,6 +2,65 @@
 
 _Released 2026-12-04._
 
+This is the first release of `broadcast-bitstream`, the codec bitstream layer below `transmux`: exp-Golomb/RBSP reading, NAL and Annex B handling, H.264/H.265/H.266 parameter sets and slice headers, interlace and display facts, HDR metadata, and the frame sync walks for AAC, MPEG audio, AC-3/E-AC-3, DTS and AC-4. It follows no published version and is non-breaking for a new caller; the entries below record the caller bounds and moved APIs a caller from `transmux` meets. The crate is `no_std` + `alloc`, with per-codec features on by default.
+
+## Highlights
+
+- `slice_header::avc_slice_header_len` and `hevc_slice_header::hevc_slice_header_len` return the whole header length through the last syntax element before slice data, counting emulation-prevention bytes. They are verified against 480 slice headers of seven clips and the clear runs Bento4 and GPAC write under `cbcs` (#4688).
+- `sps` decodes AVC, HEVC and VVC parameter sets with profile/tier/level, dimensions, chroma, bit depth and VUI timing; `decode_avc_display_facts` and `decode_hevc_display_facts` return `SpsDisplayFacts`, and `facts` holds the coded-picture enums with private fields and spec labels.
+- `frame` is the one audio frame sync walk: `split_frames_with_tail`, `find_sync`, `adts_frame_payload`, `FrameSync` and `SyncParse` for ADTS, MPEG audio, AC-3, E-AC-3 and DTS. An unfinished tail is reported for the caller to carry into the next payload.
+- `nal` owns random-access classification (`RapKind`, `rap_kind_of_access_unit`, `avc_recovery_point`, `is_leading_picture`), parameter-set validation, the PPS/SPS id readers and the ATSC A/53 caption and SEI walks. `user_data` decodes T.35 and GA94 AFD and bar data for H.262, AVC and HEVC.
+- `ac4_syncframe` parses and builds ETSI TS 103 190-1 Annex G sync frames and reads Table E.1 timing; `mpeg_audio` gained the LAME/Xing `Info` tag with encoder delay and padding, and `MpegAudioVersion` is typed.
+- `codec_config_ext` builds ISOBMFF configuration records: `avc_config_from_sps_pps`, `hevc_config_from_sps_pps_vps` and `vvc_config_from_parameter_sets`, with VVC PTL, chroma and bit depth written as GPAC and FFmpeg do (#4548).
+- Tolerant parsers take a `Findings` collector and convert each skip to `broadcast_core::damage::Damage`: SEI messages, caption data, HDR metadata, AC-3 splitters and the access-unit splitter record findings instead of dropping broken structures.
+- Examples (`split_annexb`, `annexb_to_avcc`, `print_adts_headers`, `print_mpeg_audio_headers`, `split_audio_frames`, `decode_capture_sps`, `print_capture_slices`) run on committed fixtures, and fuzz targets cover SPS, slice headers, frame walks, HDR10+ and the audio parsers.
+
+```rust
+use broadcast_bitstream::frame::{AdtsSync, FrameSync, adts_frame_payload};
+use broadcast_bitstream::{Findings, split_frames_with_tail};
+
+let mut findings = Findings::new();
+let split = split_frames_with_tail::<AdtsSync>(bytes, &mut findings);
+for (_, (_, frame, header)) in split.frames().iter().enumerate() {
+    let _payload = adts_frame_payload(header, frame);
+}
+```
+
+## Breaking changes and migration
+
+No published version exists. A caller of the code moved out of `transmux`, or of the pre-publication API, meets the following; see `docs/MIGRATION-UNRELEASED.md` sections 9, 10 and 11.
+
+### Caller-owned bounds and scratch space
+
+`AccessUnitSplitter::new(codec, max_open_nal_bytes)` replaces `new(codec)` and `with_max_open_nal_bytes`; there is no unlimited form. `avc_slice_header_len`, `hevc_slice_header_len`, `AvcParamSets::slice_header_len` and `HevcParamSets::slice_header_len` take a final `scratch: &mut Vec<u8>` for unescaped header bytes; reuse one buffer across NAL units (#4696).
+
+```rust
+// before
+let len = sets.slice_header_len(nal, window)?;
+// after
+let mut scratch = Vec::new();
+let len = sets.slice_header_len(nal, window, &mut scratch)?;
+```
+
+### Moved and deleted APIs
+
+`AvcSlicePps::new` is removed: `decode_avc_slice_pps` is the constructor. `AvcSequenceParameterSet`/`AvcPictureParameterSet` typed wrappers convert to `isobmff` configuration newtypes behind `isobmff`. The SPS, slice-header, HDR, codec-config, audio and user-data modules moved here from `transmux`; import from `broadcast_bitstream` rather than `transmux`. `annexb::start_code_positions` is crate-private; `find_start_code_prefix` stays public. `bitreader::{bit_error, bytes_needed, write_bits_checked}` are deleted in favour of `broadcast_core::bits` (#4248). `AvcRecoveryPoint`, `RapKind`, `VvcSpsInfo` and `HevcReorderDepth` carry new fields and accessors; `Hdr10PlusMetadata::from_hevc_sei_nal` returns `Option<Self>` and reports a bad body through `Findings`.
+
+### Contract and errors
+
+`Parse`, `Serialize` and the rest of the wire contract come from `broadcast_core`; `BitError` carries the shared kinds and `into_error()` is lossless. `ScramblingControl::Reserved` and the AAC reserved arms carry `broadcast_core::reserved::FieldValue<..>` instead of `u8` (#4632). `Error::Unsupported` names syntax the parser does not implement, and `Error` drops `Eq` because the optional `isobmff` glue wraps the box layer's error.
+
+## Fixed
+
+- **Configuration records** (#4713): the AVC/HEVC/VVC builders return an error instead of a record their own serialiser cannot write (an SPS bit depth beyond `avcC`'s trailer, or a parameter set longer than its 16-bit length), so the TS demuxer leaves the track unconfigured until a usable set arrives.
+- **Allocation per NAL** (#4696, #4697): slice-header parsing reuses a scratch buffer, the parameter-set caches use a small id table, and `iter_length_prefixed_nals` sizes its list from a first walk. A re-sent SPS/PPS that fails to decode removes its cached entry.
+- **VVC records** (#4548): `vvcC` writes the constraint-info and PTL forms real files carry; profile, chroma and bit depth no longer disappear.
+- **Checked widths** (#4624, #4630): `AudioSpecificConfig` refuses over-wide fields with `FieldOverflow`; codec-config builders fill reserved fields instead of writing invalid boxes.
+- **Buffer walks**: E-AC-3 `parse_at` and the HEVC SPS/PPS id readers return `BufferTooShort`/`None` instead of panicking; the frame walk reports an unfinished tail instead of reading past it. Found by fuzz smoke runs and pinned in `tests/frame_fuzz_regression.rs`.
+- **Feature gating and lacing** (#4348): `frame` builds under every codec combination, `AccessUnitSplitter::push` compacts in place, Annex B scanning uses `memchr` again, and a zero `horizontal_size_value`/`vertical_size_value` in an MPEG-2 sequence header is `Error::InvalidValue`.
+
+## Full changelog
+
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
 ### Breaking

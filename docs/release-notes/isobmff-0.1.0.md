@@ -2,6 +2,66 @@
 
 _Released 2026-12-04._
 
+This is the first release of `isobmff`, the ISO/IEC 14496-12:2026 box layer below `transmux`, together with its sans-IO reader, planner and writers. It follows no published version and is non-breaking for a new caller; the long breaking list below records the decisions made before publication, chiefly that every bound is caller-supplied and every byte a reader does not interpret is carried or reported. It is `no_std` + `alloc` (default `std`), depends only on `broadcast-core` and `thiserror`, and is independently versioned.
+
+## Highlights
+
+- `reader::Reader` walks boxes under caller-supplied `Limits` and yields `Step::{Need, Tracks, Metadata, Fragment, Sample, Damage, Done}`. `driver` answers the demands over `Read + Seek` and forward-only `Read`, retaining a header tail so a pipe never seeks back. A fragment's samples are addressed from the `moof` and `mdat` header ranges, never by requesting payload bytes from the reader.
+- `plan::{SamplePlan, OwnedPlan, PlanBuilder}` indexes a movie, with `MovieShell`/`TopLevelBox` carrying the boxes a rewrite needs. `writer::{Writer, FragmentedWriter, ProgressiveWriter}` emits fragmented, progressive and hybrid movies; `Layout::with_fragments_following` plus `Writer::fragments_after` continues a progressive `moov` with its fragments byte for byte.
+- Whole-file rewrites are a primary contract: carried box header forms, reserved bits, trailing bytes, source `mdat` spans, per-segment indexes and sample-description indices are preserved. 28 of the 59 movie files that previously failed to rewrite byte for byte now succeed; the remaining classes are listed in the README (#4704).
+- `registry::{BoxDef, BoxRegistry}` lets a third party type a new box or sample entry without editing the crate. `BoxDefWith` handles a box whose parse needs a bound from the reader's `Limits` (#4606). `coverage::TYPED_BOXES` and `coverage::mp4ra` pin 167 of 167 typed codes and all 30 MP4RA tables; the README count and the integration tests read the same table.
+- The still-image item layer (`item`, `image`, `item_reader`, `item_writer`) reads AVIF and HEIF syntax and emits `StillImage` with brands, primary item, typed properties, references, resolved ranges and a byte-exact `reemit_plan()`. Item resolution is linear in the bytes given and bounded by `max_items`, `max_item_ranges` and `max_metadata_item_bytes`.
+- CENC and multi-key protection: `seig` groups, the version 1 multi-key `senc`, per-sample IV widths, `senc` in a `trak`, `ienc` item properties and key-rotation with `saiz`/`saio` pair are typed and round-trip on Bento4, GPAC and FFmpeg fixtures (#4559, #4318).
+- The metadata and QuickTime layers cover `udta`/`meta` text, `cprt`, GPMF telemetry with `GpmfLimits`, the GoPro settings atoms, ISOBMFF timed text, 3GPP/3GPP2 and Dolby/Google codec bindings, and `.mov` atoms written as exact inverses of their parse.
+- `examples/isobmff-private-format` is the worked outside-crate plug-in (`publish = false`, depending only on this crate and `broadcast-core`); fuzz targets cover registered boxes, codec bodies, item reading and whole-file rewrite.
+
+```rust
+use isobmff::driver::{DriverStep, FileReader};
+use isobmff::ReaderConfig;
+
+let mut reader = FileReader::new(file, ReaderConfig::new(limits))?;
+loop {
+    match reader.step()? {
+        DriverStep::Sample(sample) => println!("track {} sample {}", sample.track.value(), sample.index),
+        DriverStep::Damage(damage) => println!("{damage}"),
+        DriverStep::Done => break,
+        _ => {}
+    }
+}
+```
+
+## Breaking changes and migration
+
+No published `isobmff` exists, so there is no earlier version to break. The entries below are the pre-publication decisions a caller meets when moving code out of `transmux` or off an earlier tree; sections 1, 2, 4, 7, 8 and 9 of `docs/MIGRATION-UNRELEASED.md` cover the shared parts.
+
+### Limits, parsing and bounded input
+
+Every bound is the caller's: `Limits` has no `Default`, no `with_*` builders and no private fields, and `ReaderConfig::new(limits)` / `ItemReaderConfig::new(limits)` replace the defaulted configurations (#4377). `DEFAULT_*` constants and `movie_fragment::MAX_ZERO_WIDTH_TRUN_SAMPLES` are deleted; `SamplePlan::to_owned_plan` takes `&Limits`. `BoxRegistry::parse`/`parse_children` take `&Limits`, and `BoxDefWith` is the plug-in path for a box that needs one (#4606). `MovieBox`, `TrackBox`, `Meta`, `Ilst`, `Udta`, `Gpmf`, `oma_drm::DiscreteHeadersBox` and `oma_drm::ContainerBox` implement `broadcast_core::ParseWith` over `Limits` and no longer implement `Parse`; `MovieFragmentBox::parse_body` and friends use `parse_body_budgeted`. `StillImage::data_bytes`/`reemit_into` are deleted in favour of `data_ranges()` and `reemit_plan()` (#4331). `FragmentedWriter::with_mfra`/`with_sidx` take `Option<usize>` index windows; `max_remembered_indexes` of 0 still allows a seek with no `sidx`.
+
+### Writer layout and recorded state
+
+`writer::Layout` and `frag_layout::SegmentIndexForm` are no longer `Copy`: `Layout` carries `mdats`/`leading_mdats`, `SegmentIndexForm` carries `reserved`, `first_offset`, `references` and `fragments`. `plan::MovieShell` gained `mdats`, `mdat_header`, `leading_mdats` and `media_lead`; `plan::SamplePlan::new` takes another argument, and `SourceChunks::new` is the constructor for its new field. `RunLayout` gained `trailing`, `sample_flags`, `description_index` and `sample_flags`-compare semantics; `TrackFragmentLayout` gained `base_decode_time`; `FragmentLayout` gained `between` and `media: MediaPlacement`; `MfraTrackForm` uses `entries: TfraEntries`; `writer::TrackSetup` gained `further_entries`, `gmhd` and `references`. `FileType` has no `Default`: a progressive file's brands depend on the boxes it carries, and `FileType::fragmented()` states only the brands the crate's fragments support (#4704).
+
+### CENC, sample entries and registered types
+
+`cenc::MultiKeySampleInfo` gained `index_width: KeyIndexWidth` and `width_guessed: bool`; `MultiKeySampleInfo::parse_at` takes the width, `writer::SampleAux::multi_key` is `Option<Arc<MultiKeySampleInfo>>`, and `SampleAux` gained `encryption_group` (#4318, #4682). `cenc::TrackEncryptionBox` gained `wire: Option<Box<TencWire>>`, `ItemEncryptionBox` exposes `flags()`, and `ProtectionSchemeInfoBox::original_format` is an `Option` because a `sinf` in an `ipro` has no `frma`. `codec_entry::EntryChild` and `registry::RegisteredBox` are sealed; `BoxDef` stays the open plug-in contract. A long list of sample entries, structural boxes, HEIF properties and reserved fields gained carried bytes or fields, so construct them with `new`/builders rather than struct literals: the AVC and HEVC configuration records, the AC-3/DTS/Opus/VP9/FLAC/MPEG-H records, the `stsd`/`dref`/`stsz`/`saiz`/`sidx`/`tfra`/`ipma`/`tfhd`/`trun`/`chnl` boxes, the sample entries, the HEIF properties and the reserved-bit fields. The fields carried are what makes a rewrite byte-identical.
+
+### Shared contract and names
+
+`TrackId` and `ByteRange` are deleted: import `broadcast_core::ids::TrackId` and `broadcast_core::range::ByteRange` (`offset()`, `len()`, checked `end()`). `Parse`, `Serialize` and the rest of the wire contract come from `broadcast_core`; `cenc::CencScheme` is no longer re-exported (use `broadcast_core::cenc::CencScheme`), `Metadata::item` is `Metadata::get`, and `BoxType`, `AvcSps`, `AvcPps`, `HevcNalUnit` and similar types have private fields with `new`/`get`/`into_inner` accessors. Shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)`; `Error::LimitExceeded` carries the shared `{ what, limit, value }` kind; `Error` gained `ArithmeticOverflow` and `TimeOverflow`. `BoxRef`, `ClampedBox`, `find_top_box`, `walk_children`, `encode_box_header` and related helpers are removed in favour of `BoxItem`/`BoxIter`, `find_box`, `BoxType::is` and `write_box_header`; the wire bytes and parsed results are unchanged. The CMAF brand *view* was removed because no held document pins the brand positions; the brand values remain typed. The hint statistics boxes are plain boxes, without `version()`/`flags()`.
+
+## Fixed
+
+- **Whole-file rewrite** (#4704): multiple `mdat` boxes, shared sample ranges, `styp`/`sidx` placement, `trun` tails, recorded sample-description indices, `edts` children, `dref` biases, signed `data_offset` bases and 64-bit or to-end headers now rewrite byte for byte. Checked arithmetic reports an overrun as damage (strict: a typed error) instead of pinning it to zero or a maximum; 40,000 `traf` boxes in a 1 MB `moof` went from 126 s to 0.1 s.
+- **Fragment reading and seeking** (#4704): all `moof`s queued ahead of a shared `mdat` are delivered in file order, `sidx` seek converts between timescales and follows nested indexes, `tfdt` regressions keep their stated time with a warning, and a fragment with no `tfdt` continues the `moov` timeline. Empty `traf`, `trun` layout mismatch and undeclared tracks are handled without refusing the flush.
+- **Item reader** (#4704, #4459): indexed item, `iloc`, `ipma` and group lookups make a 50,000-item file read in well under a second; an explicit stack replaces recursion for derived items; `max_items`/`max_references`/`max_properties`/`max_item_ranges` bound the tables. Item data resolves from `imda` payloads per §8.8.7.1, including `snim` and a two-`moof` bound on queued fragment samples (#4325).
+- **Box fidelity and best effort** (#4713, #4714, #4318, #4304, #4305): trailing bytes, reserved bits, header forms and carried unknown children are written back; `sidx`/`ssix`/`mfra`/`ftyp`/`etyp`/`otyp` that cannot be parsed are reported and skipped; a second file-level `meta` is carried with `ExtraMetaBox`. A shared byte range or a `pseudo_descriptor_length` no longer changes on rewrite.
+- **Protection and CENC** (#4559, #4318): multi-key `senc` width is inferred or reported, per-sample IV widths and key groups resolve from `traf`/`stbl` in the right order, keyed groups are not applied to the wrong samples, and encryption aux data is typed rather than refused. `saiz` uses the 16-bit or 32-bit form for large auxiliary information.
+- **Memory** (#4360, #4326, #4327, #4328, #4330, #4332): progressive `moov` is handed over once, top-level boxes are not carried by default, queued fragments are bounded by samples and `mdat` ranges, identified media is released at the first `moof`, a million-sample `senc` is read at a cursor (58.7 MB to under 1 MiB), and top-level records are capped.
+- **Strict/progressive validation** (#4704, #4302, #4301, #4298, #4299): duplicate `track_ID`, out-of-range `stsc` description, an unreachable `imda` and malformed hint or `iods` boxes are typed reports and strict errors, while best-effort reads keep the remaining tracks and samples.
+
+## Full changelog
+
 - The SCTE 35 `emsg` citation names ANSI/SCTE 214-1:2024 §7.7.3 (`private/specs-verified/scte/dash/scte-214-1-2024.md`); the inband rules formerly cited to 214-3 2015 moved there.
 
 ### Fixed

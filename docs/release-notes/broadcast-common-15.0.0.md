@@ -2,6 +2,56 @@
 
 _Released 2026-12-04._
 
+`broadcast-common` 15.0.0 is the wire-foundation release after `broadcast-core` and `broadcast-net` split out of it: codecs and wrap-safe arithmetic stay here, while the frozen wire contract and runtime helpers moved to their own crates. It follows `broadcast-common` 14.0.0 and is breaking: new crates must be added to dependency lists, imports move, and several library-chosen limits are now caller-owned. `lang` stays here for `transmux`'s DASH renderer. The crate remains `no_std` + `alloc` with `std` by default.
+
+## Highlights
+
+- `modular` is the one home of wrap-safe arithmetic on 1..=63-bit counters: `Modulus::new::<16>()`, `forward`, `signed` with its half-range rule, `extend_near` and an `Unwrapper` that carries a counter onto an unbounded timeline. The old `seq` module is gone.
+- `clock33` is the 33-bit PTS/DTS face of `modular`, with wrap-safe PCR distance helpers, `PTS_SPACE`, `Clock33::from_ticks_wrapping` and the marker-bit timestamp codec. `pcr_ticks_from_duration` converts a `Duration` to 27 MHz ticks.
+- `crc32_mpeg2::{seal, verify, verify_trailer}` is the one CRC-32/MPEG-2 trailer implementation shared by `scte35-splice` and `dvb-t2mi` (#4408).
+- `sdp` adds a media-section model (`SdpMedia`, `SdpMediaType`, `SdpAttribute`) so RTP APIs do not expose an SDP library's type. `SdpMediaType::parse(&str)` refuses a token that cannot be written into an `m=` line (#4702, R6-9, R6-12).
+- `bounded` adds whole-document reads under a caller's `Limit`, with `BoundedReadError::TooLarge { limit_name, limit_bytes }` instead of an allocation past the bound.
+- `xml_chars::XmlLimits` is a plain literal with no `Default`; `MAX_XML_*` constants are deleted and `XmlError::Limit` carries the shared `broadcast_core::error::LimitExceeded` (#4489).
+- Several previously private widths are now documented public constants: `cenc::FOURCC_LEN`, `clock33::MARKED_FIELD_LEN` and the DVB BCD time widths, so published signatures resolve in rustdoc.
+- `klv::KlvItem::parse_prefix` implements `broadcast_core::ParsePrefix`; bring the trait into scope to call it. `modular::Unwrapper` and `clock33` keep their results for in-range values.
+
+## Breaking changes and migration
+
+### New crate boundaries
+
+`traits`, `len`, `bits`, `error`, `reserved`, `timescale`, `cenc`, `wire` and `impl_spec_display!` moved to `broadcast-core`; `stage` and `units` moved there as well. The runtime and HTTP modules moved to `broadcast-net`. Nothing is re-exported from either crate. See `docs/MIGRATION-UNRELEASED.md` sections 3 and 7.
+
+```rust
+// before
+use broadcast_common::{Parse, Serialize};
+use broadcast_common::error::BufferTooShort;
+use broadcast_common::backoff::ReconnectPolicy;
+use broadcast_common::stage::{Stage, Timestamp};
+// after
+use broadcast_core::{Parse, Serialize};
+use broadcast_core::error::BufferTooShort;
+use broadcast_net::backoff::ReconnectPolicy;
+use broadcast_core::stage::{Stage, Instant};
+```
+
+Moved to `broadcast-net`: `abr`, `backoff`, `net`, `timeouts`, `range`, `range_request`, `content_range`, `failures`, `weighted_queue`, `http_date` (feature `http-date`), `url_ref` (feature `url`) and `time::MonoUtc`, now `broadcast_net::mono_utc::MonoUtc` with the `WallClock`/`Anchor` aliases deleted. The `http-date` and `url` features and the `headers`, `http` and `url` dependencies are removed here. `Stage`/`Demand`/`Timestamp` root re-exports are deleted; `Timestamp` is `broadcast_core::stage::Instant`.
+
+### Deleted modules and types
+
+`mux` and its four container-mux traits (`Unpackage`, `Package`, `Encrypt`, `Decrypt`) are deleted: demuxers, muxers and protection passes are stages. `pusi` is deleted; `mpeg_pes::PesAssembler` owns the rule with a caller-supplied cap (#4383). `seq` is deleted: use a `modular::Modulus`, including `signed(from, to)` for signed distance. `xml_chars::LimitExceeded` is deleted in favour of the shared limit kind.
+
+### Contract and error kinds
+
+Every shared error kind is `#[non_exhaustive]` and built with `Kind::new(..)`, so a pattern needs `..`; `OutputBufferTooSmall` gained `what`, `need_out` takes it, `BitError` carries the shared kinds, `Instant` counts nanoseconds, `Stage::on_deadline` returns `Result`, `Demand` is an enum and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders. Struct-like variants of this crate's public errors are `#[non_exhaustive]`; construct them through the error type's constructors.
+
+`SdpMediaType::Other` now holds `OtherMediaType`, built only by `SdpMediaType::parse`; `From<&str>` is replaced by that fallible parser so a second value for `Video` or a non-token byte cannot reach an `m=` line (#4702, R6-9, R6-12).
+
+## Fixed
+
+No fixes were recorded for this release; the entries above are the API and foundation work.
+
+## Full changelog
+
 ### Breaking
 
 - `sdp::SdpMediaType::Other` holds the new `sdp::OtherMediaType`, which only `SdpMediaType::parse` builds, and `From<&str> for SdpMediaType` is replaced by `SdpMediaType::parse(&str) -> Result<_, InvalidSdpToken>`: a registered token is always its variant (`Other("video")` was a second value for `Video`), and a text with a space, control character or other non-`token` byte is refused instead of being written into an `m=` line. The module and `SdpMedia` docs state which lines of a section the model keeps (#4702, R6-9, R6-12).

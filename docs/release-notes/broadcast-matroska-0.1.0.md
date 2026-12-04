@@ -2,6 +2,41 @@
 
 _Released 2026-12-04._
 
+This is the first release of `broadcast-matroska`, the EBML (RFC 8794) and Matroska/WebM (RFC 9559) element layer below `transmux`: element syntax, scalar codecs, typed boxes, the sans-IO reader and the writer. It follows no published version and is non-breaking for a new caller, though the entries below record the caller-bound and error-shape decisions made before publication. Field order and encoded width are the file's, so parse → serialize is byte-identical on the committed fixtures.
+
+## Highlights
+
+- `reader::Reader` walks one Cluster header and one Block header at a time through `step`/`supply`, resolves unknown-size `Segment`/`Cluster` boundaries by sibling id, yields each laced frame as its own byte range, and surfaces `Info`/`Tracks`/`Cues` once. `seek_to` uses the last Cue at or before a time, or a recorded Cluster index when there are no Cues.
+- `writer::Writer` emits the EBML header, unknown-size `Segment`, `SeekHead`, `Info`, `Tracks`, Clusters, `Cues` and the `Info.Duration` patch as `Write::Append`/`Write::At` values. `cut_cluster()` ends an open Cluster at a caller-known discontinuity.
+- Every cap comes from the caller: `Limits::new(LimitValues { .. })` names all eleven numbers and `Limits::default()`, `new()` and `DEFAULT_MAX_*` are gone (#4385). `max_element_bytes` bounds only a whole element the caller holds (a Block body), not the `Segment`/`Cluster` the reader walks (#4708).
+- `driver::{FileReader, ForwardReader}` answer the reader's demands over blocking sources, with bounded reads and a retained header tail so a forward-only source never seeks back.
+- `matroska::statistics` types the mkvmerge `DURATION`, `NUMBER_OF_FRAMES`, `NUMBER_OF_BYTES`, `BPS`, `ENCODER`, `ENCODER_SETTINGS` and `_STATISTICS_*` tag names; a malformed value is a finding and the tag still reads.
+- `TrackInfo` gained `codec_delay_ns` (Opus pre-skip), `seek_pre_roll_ns` (decoder fill after a seek), and `is_content_encrypted`; `writer::TrackSpec` gained `codec_delay_ns` and `seek_pre_roll_ns`. The writer does not emit the two timing fields yet.
+- `Warning` converts into `broadcast_core::damage::Damage`, so a consumer above this crate speaks the workspace's one damage vocabulary. Permissive mode keeps playing after an oversized element, a corrupt `TrackEntry`, a bad Cues side read or an unknown child by reporting and skipping.
+- `list_samples` and `remux` examples, differential goldens against the former `transmux` demux/mux path, a `matroska_reader` fuzz target and a 4 GiB soak cover the reader and writer.
+
+## Breaking changes and migration
+
+No published version exists; the host of a lower-level `Parse` caller meets these decisions when adopting the crate. They are recorded in `docs/MIGRATION-UNRELEASED.md` sections 1, 7 and 13.
+
+### Limits and parse entry points
+
+`Limits::new(LimitValues { .. })` is the only way to build the caps. `Limits::default()`, `Limits::new()` and `DEFAULT_MAX_*` are gone, and `#[non_exhaustive]` was dropped so a caller builds `LimitValues` as a literal (#4385). `Document`, `EbmlHeader`, `EbmlHeaderChild`, `DocTypeExtension` and every master type implement `broadcast_core::ParseWith` (`Limits = Limits`) instead of an inherent `parse_with`; `Element` uses `ParsePrefix::parse_prefix` and `parse_document_start` takes `&Limits`. `Error::LimitExceeded` carries the shared `broadcast_core::error::LimitExceeded { what, limit, value }`.
+
+### Types and error shape
+
+`reader::ByteRange` is deleted: use `broadcast_core::range::ByteRange` with `offset()`, `len()` and checked `end()`. `Error::Truncated { what, need, have }` is deleted in favour of the shared `Error::BufferTooShort` kind with the same fields. `writer::TrackSpec` gained `codec_delay_ns` and `seek_pre_roll_ns` (both `None` where absent), `reader::BlockStep` gained `discard_padding: Option<i64>` and `Lacing::Ebml::delta_width` became `delta_widths: Vec<VintWidth>` (one width per delta, #4617). `writer::push_block` takes `bytes::Bytes` by value, not `&[u8]`. `Parse`, `Serialize` and the rest of the wire contract come from `broadcast_core`.
+
+## Fixed
+
+- **Element bound scope** (#4708): a known-size `Segment` over `max_element_bytes` no longer yields no tracks and no samples; an oversized Block is skipped with `Warning::MalformedBlock` (strict: `LimitExceeded`).
+- **Permissive recovery**: oversized or unknown-size elements, a corrupt `TrackEntry`, a failed Cues side read and a bad `Cluster/Timestamp` are reported and skipped; `finish` no longer loses tracks after a truncated side read.
+- **Integer widths and resync** (#4708, #4617, #4618, #4639): bodies wider than eight octets are skipped, signed deltas and mixed lace widths are read and written, `VintSize` never encodes the unknown marker for a known value, `ElementId::try_from_raw` refuses non-canonical ids, and `ElementIter` is fused after an error.
+- **Seeking** (#4622): `seek_to` takes the Cues entry or Cluster with the greatest time not after the target, whatever the file order.
+- **Memory** (#4342, #4343, #4363): a forward-only reader no longer indexes Clusters it cannot seek, `ForwardReader` keeps only the last rewind bytes, and `push_block` holds the handed-over `Bytes` rather than copying frames three times.
+
+## Full changelog
+
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
 ### Added

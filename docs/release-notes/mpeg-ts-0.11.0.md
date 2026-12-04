@@ -2,6 +2,40 @@
 
 _Released 2026-12-04._
 
+`mpeg-ts` 0.11.0 follows `mpeg-ts` 0.10.0 with generic MPEG-2 TS framing, section reassembly and resynchronisation, and is a breaking release. The payload-unit reassembler is now format-neutral and bounded by the caller, the section scheduler moved to `dvb-si`, resynchronisation and read chunk sizes are caller-supplied, and the wire contract comes from `broadcast-core`. The crate stays `no_std` and gains a `std` reader that frames a capture in bounded memory.
+
+## Highlights
+
+- `unit::UnitReassembler` reassembles a payload unit across TS packets (PUSI plus `pointer_field`) for every format, with a caller-supplied maximum unit size and typed framing options. `SectionReassembler` is built on it (#4402).
+- `reader::PacketReader` (feature `std`) yields aligned 188-byte packets from any `std::io::Read`, resynchronising as the stream arrives. `TsResync::new` takes a `ResyncConfig` (confirmations, strides, unlocked policy) with no default; existing users pass the same behaviour explicitly (#4399).
+- `pcr::{PcrDiscDetector, pcr_step_exceeds}` is the one TR 101 290 indicator 2.3b PCR step classifier, shared by `dvb-conformance`, `ts-fix` and `ts-remux`; the limit is the caller's (#4541).
+- `descriptor_loop::RawDescriptorLoop` is the one ISO/IEC 13818-1 §2.6 tag/length walk, with `entries`, `parse_with`, header-only `tags`, `raw` and typed truncation errors. It moved here from `mpeg-ps` and is now used by `dvb-si` and `transmux` (#4238).
+- `bitrate::PcrBitrateEstimator` derives the multiplex bitrate from PCRs, one clock per PID and unwrapped across the PCR wrap, replacing two private copies (#4240).
+- `section::crc_ok` is the strict long-form CRC check that replaces `transmux`'s private copy, and `ts::AF_DISCONTINUITY` replaces copies in `ts-fix` and `transmux` (#4247).
+- `ts::payload_range` names a raw packet's payload range, `Pid` gained `FromStr` (decimal or `0x`, 13-bit checked), and `ts::DTS_NEXT_AU_FIELD_LEN` publishes the field width a `SeamlessSplice` signature names.
+- `reader::PacketReader::resync_stats` drains the resynchroniser's loss list itself, so a lossy input no longer grows the reader (#4401).
+
+## Breaking changes and migration
+
+### Reassembly and readers
+
+`pusi::PusiReassembler`, its `new`/`with_max_unit_size`/`push`/`flush` and the `DEFAULT_MAX_UNIT_SIZE` re-export are deleted: use `unit::UnitReassembler` for a general unit and `mpeg_pes::PesAssembler` with a caller-supplied cap for PES (#4404, #4496). `TsResync::new` and `PacketReader::new` take a caller-supplied `ResyncConfig`; `PacketReader::new` also takes the read chunk length, and `READ_CHUNK_LEN` is gone. `ts::MAX_DATAGRAM_PAYLOAD` is removed (#4583).
+
+### Section scheduling moved to `dvb-si`
+
+`SiMux`, `SectionKey`, `RejectedSection`, `SectionRejection`, `SectionInterval`, `SectionIntervalTooShort`, `MIN_SECTION_INTERVAL` and the `*_MAX_INTERVAL` constants are now `dvb_si::mux`, as are `upsert_pat`, `upsert_pmt`, `upsert_sdt_actual`, `upsert_nit`, `upsert_tdt` and `upsert_tot`. This crate keeps the `SectionPacketiser`; `mux::split_sections` is public. The local `TABLE_ID_*` constants are deleted: `dvb_si::tables::TableId` names the table ids.
+
+### Wire contract and errors
+
+`Parse`, `Serialize` and the rest of the wire contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) come from `broadcast_core`; use `use broadcast_core::{Parse, Serialize};` for this crate's types. `section::Section::into_owned` is removed because it leaked the copied bytes for the process lifetime: hold the bytes in your own `Vec<u8>` and parse a view. `OutputBufferTooSmall` gained `what`, `need_out` takes it, shared error kinds are `#[non_exhaustive]` with `Kind::new(..)`, and a pattern on one keeps `..`. Struct-like variants of this crate's errors are `#[non_exhaustive]`.
+
+## Fixed
+
+- **Descriptor loop framing** (#4621): `descriptor_loop::frame_at` returns `DescriptorHeaderTruncated` with `have: 0` for an offset past the end instead of panicking.
+- **Section continuity** (#4402): `SectionReassembler::feed_with_continuity` discards a repeat only when the payload is identical as well as the counter (ISO/IEC 13818-1 §2.4.3.3); a same-counter packet with different bytes is appended.
+
+## Full changelog
+
 ### Breaking
 
 - `section::Section::into_owned` is removed: it leaked the payload it copied (`Box::leak`), so every call lost its bytes for the life of the process. Hold the section's bytes in your own `Vec<u8>` and parse a view when you need one.

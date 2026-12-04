@@ -2,6 +2,64 @@
 
 _Released 2026-12-04._
 
+This is the first release of `broadcast-core`, the frozen contract the wire and stage crates build on: parse and serialize traits, checked field and bit I/O, shared error and damage kinds, track identity, byte ranges, time units and a stage driver contract. It follows no published version, so nothing here breaks an existing caller; the breaking-looking entries below record what moved into this crate from `broadcast-common` and what the 1.0 review settled before publication. The API pin records every public signature and is now frozen. Callers of other workspace crates meet these types through their own upgrades rather than through a migration from an older `broadcast-core`.
+
+## Highlights
+
+- One wire contract: `Parse`, `ParsePrefix`, `ParseWith` and `Serialize` live here, with `Serialize::serialize_append(&mut Vec<u8>)` for a caller that appends rather than overwrites. `use broadcast_core::{Parse, ParseWith, Serialize};` is now the import a wire parser needs.
+- `wire::Reader`, `wire::Writer` and `wire::field` replace the panicking `*_at` readers and the free cursor helpers. Every read names the field, and a short buffer or over-wide value is a typed error; `Writer::zeros` writes reserved bytes explicitly.
+- `error::WireError` names the whole shared vocabulary in one `#[non_exhaustive]` enum, and `error::LimitExceeded { what, limit, value }` with `len::check_limit` gives a read-side bound the same representation across crates.
+- `damage` is the workspace's one best-effort report: `Damage` with `with_*` builders, a caller's `DamagePolicy` and the `DamageError` a failing policy stops with. It is serialisable in `snake_case`; `Damage::cause` is a `WireError`.
+- `stage` carries `Stage` and `Demand` together with a monotonic `Instant` in nanoseconds. `on_deadline` returns `Result`, so a timeout can fail a stage, and `Demand::At { offset, len }` binds a driver to a byte range.
+- `ids::TrackId` and `range::ByteRange` are the single track identity and resolved byte-range type. `ByteRange` has a checked `end()`, `from_inclusive(first, last)` and an optional `Deserialize` that keeps the `{ "offset", "len" }` form.
+- `bits` provides `BitError::into_error`, `BitWriter::write_field` and `bytes_needed`, so bit readers need no local conversion copies; `reserved::FieldValue<BITS>` keeps the value a spec enum's catch-all arm carries without masking it.
+- `units`, `timescale` and `cenc::CencScheme` keep the decimal ratios, media-time rescaling and scheme identity in one place. `CencScheme` includes `Cens` and `Cbc1`; import it from `cenc`, not the crate root.
+- The crate is `no_std` + `alloc` with no non-optional dependency; `std` adds `Instant::from_instant`.
+
+## Breaking changes and migration
+
+No published `broadcast-core` exists, so there is no upgrade path to break. The following changes are against the unreleased `broadcast-common` APIs that moved here; they are described in `docs/MIGRATION-UNRELEASED.md` sections 3, 4 and 7.
+
+### Wire contract moved out of `broadcast-common`
+
+`Parse`, `Serialize`, `len`, `bits`, `error`, `reserved`, `timescale`, `cenc`, `wire` and `impl_spec_display!` are imported from `broadcast_core`, not `broadcast_common`, which re-exports nothing.
+
+```rust
+// before
+use broadcast_common::{Parse, Serialize};
+// after
+use broadcast_core::{Parse, Serialize};
+```
+
+`CencScheme` is no longer at the crate root (`broadcast_core::cenc::CencScheme`), `FOURCC_LEN` moved to `wire`, and `cenc::SCHEME_CENC`/`SCHEME_CBCS` are private (use `CencScheme::to_four_cc`).
+
+### Stage contract and time
+
+`broadcast_common::stage::{Stage, Demand, Timestamp}` became `broadcast_core::stage::{Stage, Demand, Instant}`. `Instant` counts nanoseconds, `as_micros`/`as_millis` floor, and the former `saturating_sub(Instant) -> Duration` is `saturating_duration_since`. `Demand` is a `#[non_exhaustive]` enum; `Demand::new`, `at`, `saturated` and the `want_bytes`/`saturated`/`offset` fields are deleted. A host with a microsecond clock rounds a deadline up to the whole microsecond.
+
+```rust
+// before
+use broadcast_common::stage::Timestamp;
+let now = Timestamp::from_micros(0);
+// after
+use broadcast_core::stage::Instant;
+let now = Instant::from_micros(0);
+```
+
+### Error kinds, bits and reserved fields
+
+Every shared error kind is `#[non_exhaustive]` with a `const fn new` taking fields in declaration order: constructing one from another crate uses `BufferTooShort::new(need, have, what)`, and a pattern keeps `..`. `OutputBufferTooSmall` gained `what`, `need_out` takes it as its third argument, and every `wire::Writer` and bit reader/writer method names its field. `BitError::into_error()` takes no argument and is lossless; the lossy `From<BitError> for BufferTooShort` is deleted. `reserved::Reserved::try_new(value, field)` no longer masks a hand-built value.
+
+### Removed in the 1.0 review
+
+`timescale::MediaTime`, the free `timescale::to_micros`/`from_micros` (use `rescale` with `Timescale::MICROS`), `Timescale::as_u64` (use `u64::from`), `From<Timescale>` for `i128`/`usize`, `Instant::saturating_add_nanos`, `DamagePolicy::new` (use `default()`), `timescale::MICROS_PER_SECOND` (use `units::MICROS_PER_SEC`), and the panicking `wire` helpers named above. `damage` types derive `Serialize` only; `Deserialize` is removed from the report kinds and policy. `len` no longer re-exports error kinds.
+
+## Fixed
+
+- **Damage reporting** (#4702, R6-11): `Damage`'s `Display` renders every location fact it carries; the unit ordinal and four-character code were previously dropped, with non-printable bytes shown as `\xNN`.
+
+## Full changelog
+
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
 ### Fixed
