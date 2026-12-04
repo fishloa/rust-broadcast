@@ -45,7 +45,9 @@ pub struct PublishQueueLimits {
 /// appear before an earlier segment still stuck in the queue.
 #[non_exhaustive]
 pub enum PendingPublish {
+    /// A closed LL-HLS part, held until the trunk can accept it.
     Part(PartEntry),
+    /// A finished segment, held until the trunk's segment log can accept it.
     Segment(SegmentEntry),
 }
 

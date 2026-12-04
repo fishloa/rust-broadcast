@@ -87,10 +87,15 @@ const TELETEXT_MAGAZINE_8: u8 = 8;
 /// One teletext subtitle page a program offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeletextPage {
+    /// The teletext PES data track carrying this page.
     pub source_track: TrackId,
+    /// BCP 47 language tag declared for the page by the service.
     pub language: String,
+    /// Whether the page carries hearing-impaired subtitles.
     pub hearing_impaired: bool,
+    /// Teletext magazine digit, 1..=8 (EN 300 468 §6.2.43).
     pub magazine: u8,
+    /// Page number within the magazine, 0x00..=0xFF (EN 300 468 §6.2.43).
     pub page: u8,
 }
 
@@ -254,7 +259,9 @@ enum Ready {
 
 /// A part the leader has cut, with the duration its own playlist lists.
 pub struct LeaderPart {
+    /// The leader's part boundary, including its media sequence number.
     pub cut: PartCutReady,
+    /// Part duration advertised by the leader's playlist.
     pub duration: Duration,
 }
 
@@ -485,6 +492,7 @@ impl<D: CueDecoder> Core<D> {
 
 /// One teletext page being published as a WebVTT rendition.
 pub struct SubtitleFollower {
+    /// The teletext data track this WebVTT rendition reads.
     pub source_track_id: TrackId,
     timescale: Timescale,
     core: Core<TeletextToWebVtt>,
@@ -532,6 +540,8 @@ impl SubtitleFollower {
         self.damage.extend(damage);
     }
 
+    /// Anchors the WebVTT rendition at `start` (elapsed time since the
+    /// programme epoch) and marks the next part discontinuous.
     pub fn set_start_time(&mut self, start: Duration) {
         self.next_timeline_ns = u64::try_from(start.as_nanos()).unwrap_or(u64::MAX);
         self.first_discontinuous = true;
@@ -542,6 +552,8 @@ impl SubtitleFollower {
         .unwrap_or(u64::MAX);
     }
 
+    /// Consumes one teletext PES sample, taking its 33-bit PTS if present and
+    /// its DTS otherwise. Samples without either timestamp are ignored.
     pub fn push(&mut self, sample: &Sample) {
         let Some(pts) = sample
             .timing
@@ -555,11 +567,15 @@ impl SubtitleFollower {
         self.core.push_sample(pts_33, &sample.data);
     }
 
+    /// Cuts the follower's parts at the leader's boundaries and queues the
+    /// resulting WebVTT parts and segments for publication.
     pub fn on_part_cuts(&mut self, parts: &[LeaderPart], leaders: &LeaderDurations) {
         let ready = self.core.on_parts(parts, leaders);
         self.queue(ready);
     }
 
+    /// Flushes the cue decoder at end of stream and queues the tail parts and
+    /// segments. Call once when the leader reaches a terminal state.
     pub fn finish(&mut self, leaders: &LeaderDurations) {
         let ready = self.core.finish(leaders);
         self.queue(ready);

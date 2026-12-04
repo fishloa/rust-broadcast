@@ -231,6 +231,8 @@ impl ProgramTracker {
         !self.held.is_empty()
     }
 
+    /// Routes one demux event to the programme it belongs to, updating the
+    /// programme's track set, held samples, or pending damage reports.
     pub fn handle(&mut self, event: DemuxEvent) {
         match event {
             DemuxEvent::TrackAdded(spec) => self.track_added(spec),
@@ -259,6 +261,9 @@ impl ProgramTracker {
             .push_back(SessionEvent::Damage { program, damage });
     }
 
+    /// Records a newly announced track. Before PMT resolution the spec is
+    /// grouped by `program_number`; afterwards it joins that programme's
+    /// existing track set or creates one, up to the caller's program bound.
     pub fn track_added(&mut self, spec: TrackSpec) {
         let pn = spec.program_number;
         if self.deferred && self.resolved_once {
@@ -277,6 +282,8 @@ impl ProgramTracker {
         }
     }
 
+    /// Turns the PMT's resolved program groups into programmes, queuing a
+    /// `TracksResolved` event for each. A no-op after the first resolution.
     pub fn tracks_resolved(&mut self) {
         if !self.resolved_once {
             if !self.resolving.is_empty() {
@@ -400,6 +407,7 @@ impl ProgramTracker {
         }
     }
 
+    /// Pops the oldest queued [`SessionEvent`], if any.
     pub fn poll(&mut self) -> Option<SessionEvent> {
         self.pending.pop_front()
     }

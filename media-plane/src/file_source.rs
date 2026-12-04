@@ -87,7 +87,10 @@ pub enum FileReaderError {
     /// `Instant::checked_add` panic.
     #[error("sample pacing time is not representable as a wall-clock duration: {value}")]
     #[non_exhaustive]
-    PacingOverflow { value: f64 },
+    PacingOverflow {
+        /// The sample time that could not be represented on the wall clock.
+        value: f64,
+    },
     /// The caller fed an input shape the container's demuxer cannot consume:
     /// a sequential chunk to the seekable MP4 stage, or a byte range to a
     /// forward-only TS/FLV demuxer.
