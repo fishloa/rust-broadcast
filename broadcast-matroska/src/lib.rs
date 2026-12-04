@@ -5,10 +5,10 @@
 //! seeking, and a piece-at-a-time writer.
 //!
 //! This crate is deliberately below [`transmux`](https://docs.rs/transmux): it
-//! knows element syntax only, never a media IR or a codec bitstream. Its one
-//! workspace dependency is [`broadcast_core`], so a
-//! consumer that only needs
-//! to read a Matroska file does not pull in the whole container-muxing hub.
+//! knows element syntax only, never a media IR or a codec bitstream. Its
+//! runtime dependencies are [`broadcast_core`], `thiserror` and `bytes`, so a
+//! consumer that only needs to read a Matroska file does not pull in the whole
+//! container-muxing hub.
 //!
 //! Every wire structure implements the same symmetric pair as the rest of the
 //! workspace: [`Parse`](broadcast_core::Parse) borrows from the input, and
@@ -28,11 +28,12 @@
 //!   header, and the global `Void` and `CRC-32` elements.
 //! - [`matroska`] — RFC 9559: [`ids`](matroska::ids) (every element id, its
 //!   type and its parent), the typed element model rooted at
-//!   [`matroska::Segment`], and the `SimpleBlock`/`Block`
-//!   header with all four lacing forms.
+//!   [`matroska::Segment`], the `SimpleBlock`/`Block` header with all four
+//!   lacing forms, and the typed tag-statistics and value types.
 //! - [`reader`] — the sans-IO reader: one Cluster header and one Block header
-//!   at a time, `Step::Need`/`Step::supply`, Cues-driven seeking, and the
-//!   permissive/unknown-size rules.
+//!   at a time, `Step::Need`/`Step::supply`, Cues-driven seeking, the
+//!   permissive/unknown-size rules, and per-track codec delay, seek pre-roll
+//!   and encryption facts on [`reader::TrackInfo`].
 //! - [`writer`] — the sans-IO writer: header, tracks, Clusters as Blocks
 //!   arrive, Cues and the `Info.Duration` patch, returned as [`writer::Write`]
 //!   values.

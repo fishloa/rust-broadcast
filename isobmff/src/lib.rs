@@ -9,7 +9,8 @@
 //! it knows box syntax only, never the media IR or a codec bitstream. Its one
 //! workspace dependency is [`broadcast_core`], so a parser that only needs to
 //! walk MP4 boxes — a validator, a segmenter, a probe — no longer pulls in the
-//! whole container-muxing hub.
+//! whole container-muxing hub. It depends on `broadcast-core`, `thiserror`
+//! and, behind its feature, `serde`.
 //!
 //! Every wire structure implements the same symmetric pair as the rest of the
 //! workspace: [`Parse`](broadcast_core::Parse) borrows from the input, and
@@ -43,9 +44,6 @@
 //!   ([`writer::fragmented::protect_media_segment`]), and
 //!   [`writer::Writer::progressive`], which fixes a whole progressive file's
 //!   layout from an [`OwnedPlan`] before a sample byte arrives.
-//! - [`sample_table`] — [`TrackCursor`]/[`CursorState`], the lazy per-track
-//!   walk over the `stts`/`ctts`/`stsc`/`stsz`/`stz2`/`stco`/`co64`/`stss`
-//!   tables, and the run-length table builders.
 //! - [`registry`] — [`BoxRegistry`](registry::BoxRegistry) and
 //!   [`BoxDef`](registry::BoxDef): a third party registers its own private box
 //!   or sample entry, so a private `stsd` entry and a private `udta` atom come
@@ -80,8 +78,8 @@
 //!   [`mpegh`], [`dovi`], [`hdr_boxes`], [`avs2`], [`avs3`], [`avs3_audio`] —
 //!   the codec decoder-configuration records, the `av01`/`vp09`/`avs3`/`avst`
 //!   sample entries, and the `esds` descriptor chain.
-//! - [`emsg`] — the MPEG-DASH Event Message Box (ISO/IEC 23009-1 §5.10.3.3,
-//!   version 0 and 1) and its version enum.
+//! - [`emsg`] — the MPEG-DASH Event Message Box (ISO/IEC 23009-1:2026
+//!   §5.10.3.3.4, version 0 and 1) and its version enum.
 //! - [`item`], [`image`], [`image_props`], [`image_derived`], [`image_groups`],
 //!   [`item_reader`], [`item_writer`] — the still-image item layer: the
 //!   ISO/IEC 14496-12:2026 §8.11/§8.15 item boxes, the ISO/IEC 23008-12:2025
