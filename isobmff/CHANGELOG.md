@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `smooth::fragment_state` reports `Undetermined` for a byte run with no `moof` and for any box-header error, instead of classifying an HTTP error body, a bare `mdat` or a fragment truncated before its first `moof` as clear (#4791).
+
 ### Added
 
 - `Limits::for_profile(Profile)` and `GpmfLimits::for_profile(Profile)` presets, with a typed `with_*` setter per field. Every preset number is a documented, finite constant; `max_carried_box_bytes` is 0 for `Embedded` and `Device` (players do not repackage), 1 MiB for `Server` and 16 MiB for `Headend` (#4766).
