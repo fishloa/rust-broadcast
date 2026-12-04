@@ -10,7 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Smooth fragment probes treat a byte run with no `moof` as undetermined rather than clear (#4791).
-- HEVC config construction states the reserved bits the `hvcC` record now carries (#4788).
 
 ### Added
 
