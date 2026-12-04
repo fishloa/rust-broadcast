@@ -244,8 +244,8 @@ fn attributed_item_end(
         .then(|| if field_head(b, j) { field_end(b, j) } else { item_end(b, j) })?
 }
 
-/// Whether the item head at `j` is a struct/union field (`name: Type`), not a
-/// declaration such as `const NAME: Type = …`. A field's `#[cfg(test)]` must
+/// Whether the item head at `j` is a struct/union field (`name: Type` or a
+/// tuple field `Type,`), not a declaration such as `const NAME: Type = …`. A field's `#[cfg(test)]` must
 /// remove only the field, so the rest of the enclosing struct stays scanned.
 fn field_head(b: &[u8], start: usize) -> bool {
     let Some(head) = b.get(start..) else { return false };
@@ -276,7 +276,7 @@ fn field_head(b: &[u8], start: usize) -> bool {
     while k < head.len() && (head[k] == b' ' || head[k] == b'\t' || head[k] == b'\n') {
         k += 1;
     }
-    head.get(k) == Some(&b':')
+    matches!(head.get(k), Some(b':' | b',' | b'}'))
 }
 
 /// Index just past a struct field's `;` (or its `}` for an anonymous body).
