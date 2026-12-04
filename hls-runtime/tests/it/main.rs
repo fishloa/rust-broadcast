@@ -80,3 +80,4 @@ mod ts_map;
 mod url_control_chars;
 #[cfg(feature = "server")]
 mod video_range;
+mod vod_skip_eos;
