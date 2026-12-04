@@ -132,11 +132,9 @@ fn coverage_document_states_the_real_counts() {
     let Some(registry) = registry_types() else {
         return;
     };
-    let coverage = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/docs/COVERAGE.md"
-    ))
-    .expect("docs/COVERAGE.md is committed");
+    let coverage =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/COVERAGE.md"))
+            .expect("docs/COVERAGE.md is committed");
     let marker = "Typed ";
     let line = coverage
         .lines()
