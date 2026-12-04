@@ -191,6 +191,10 @@ pub enum FsError {
         source: Box<FsError>,
     },
     /// Another recorder holds the archive directory's single-writer lock.
+    /// A child process the host spawns at the moment a predecessor releases
+    /// the lock can share its open file description briefly, so a drop-then-new
+    /// restart must retry this error, or use [`RecorderSlot::take_over`], which
+    /// never releases the lock.
     #[error("archive directory {} is locked by another recorder", path.display())]
     #[non_exhaustive]
     Locked {
@@ -271,8 +275,13 @@ impl FsRecorder {
     /// The directory is created if absent and guarded by an exclusive advisory
     /// lock on [`layout::LOCK_FILE_NAME`] (`File::try_lock`), held until the
     /// recorder drops. The kernel releases it when the process exits or
-    /// crashes, so there is no stale-lock state to reason about. The lock
-    /// file is never an archive file: it is not listed, scanned or evicted.
+    /// crashes, so there is no stale-lock state to reason about. A child
+    /// process the host spawns just as a predecessor drops the recorder can
+    /// share the open file description until it execs, so a host restarting
+    /// with drop-then-new must retry [`FsError::Locked`], or use
+    /// [`RecorderSlot::take_over`], which hands the lock over without releasing
+    /// it. The lock file is never an archive file: it is not listed, scanned or
+    /// evicted.
     ///
     /// `config.seq_offset` must put this run's archive sequence numbers
     /// (Trunk sequence plus offset) above [`FsArchive::seq_floor`] of the
@@ -289,8 +298,10 @@ impl FsRecorder {
     /// # Errors
     ///
     /// [`FsError::Archive`] for an invalid configuration or exhausted period
-    /// numbers; [`FsError::Locked`] when another recorder holds the
-    /// directory; [`FsError::Io`] when the directory cannot be created,
+    /// numbers; [`FsError::Locked`] when another recorder holds the directory
+    /// or a child spawned during a predecessor's release still shares its open
+    /// file description (retry, or use [`RecorderSlot::take_over`]);
+    /// [`FsError::Io`] when the directory cannot be created,
     /// locked or listed (a permission error is surfaced, never read as an
     /// empty archive).
     pub fn new(
