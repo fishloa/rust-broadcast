@@ -307,6 +307,44 @@ struct TrackState {
     /// one must restart its `tfdt` from its own first sample's decode time
     /// rather than continue contiguously.
     gap_pending: bool,
+    /// Ascending indices into `pending` of the samples that open a new
+    /// timeline of this track after a break naming it: each is measured from
+    /// no earlier sample, so no span reaches back across the break. An index
+    /// equal to `pending.len()` waits for the track's next sample.
+    restarts: Vec<usize>,
+}
+
+impl TrackState {
+    /// The span `pending[index]` adds to `clock`, restarting the clock first
+    /// when that sample opens a new timeline.
+    fn tick(&self, clock: &mut MediaClock, index: usize) -> u64 {
+        if self.restarts.binary_search(&index).is_ok() {
+            *clock = MediaClock::new();
+        }
+        clock.tick(&self.pending[index])
+    }
+
+    /// The span of `pending[range]` on `clock`.
+    fn span(&self, clock: &mut MediaClock, range: core::ops::Range<usize>) -> u64 {
+        range.map(|index| self.tick(clock, index)).sum()
+    }
+
+    /// Mark the track's next sample as the start of a new timeline.
+    fn restart(&mut self) {
+        let next = self.pending.len();
+        if self.restarts.last() != Some(&next) {
+            self.restarts.push(next);
+        }
+    }
+
+    /// Re-index the restarts once the first `count` pending samples are gone;
+    /// a restart still waiting for its sample is kept.
+    fn forget_restarts_before(&mut self, count: usize) {
+        self.restarts.retain(|&index| index >= count);
+        for index in &mut self.restarts {
+            *index -= count;
+        }
+    }
 }
 
 /// A stateful **Low-Latency HLS** segmenter (RFC 8216bis).
@@ -525,6 +563,7 @@ impl LlHlsSegmenter {
                 seg_base_decode: 0,
                 part_clock: MediaClock::new(),
                 seg_clock: MediaClock::new(),
+                restarts: Vec::new(),
                 origin_applied: false,
                 gap_pending: false,
             })
@@ -998,10 +1037,7 @@ impl LlHlsSegmenter {
 
         for (t, &e) in self.tracks.iter_mut().zip(&take_ends) {
             let mut clock = t.part_clock;
-            let ticks: u64 = t.pending[t.part_start..e]
-                .iter()
-                .map(|s| clock.tick(s))
-                .sum();
+            let ticks = t.span(&mut clock, t.part_start..e);
             t.part_clock = clock;
             t.part_base_decode += ticks;
             t.part_start = e;
@@ -1136,9 +1172,9 @@ impl LlHlsSegmenter {
             let mut clock = MediaClock::resumed_at(t.seg_clock.last_dts());
             let mut cum = Vec::with_capacity(b[nparts] + 1);
             cum.push(0u64);
-            for s in &t.pending[..b[nparts]] {
+            for index in 0..b[nparts] {
                 let last = cum[cum.len() - 1];
-                cum.push(last + clock.tick(s));
+                cum.push(last + t.tick(&mut clock, index));
             }
             cumulative.push(cum);
         }
@@ -1257,8 +1293,9 @@ impl LlHlsSegmenter {
                 continue;
             }
             let mut clock = MediaClock::resumed_at(t.seg_clock.last_dts());
-            let ticks: u64 = t.pending[..split].iter().map(|s| clock.tick(s)).sum();
+            let ticks = t.span(&mut clock, 0..split);
             t.pending.drain(..split);
+            t.forget_restarts_before(split);
             t.seg_base_decode += ticks;
             t.part_base_decode = t.seg_base_decode;
             t.part_start = 0;
@@ -1436,7 +1473,7 @@ impl LlHlsSegmenter {
                 self.anchor_seg_dur
             } else {
                 let mut clock = MediaClock::resumed_at(t.seg_clock.last_dts());
-                t.pending.iter().map(|s| clock.tick(s)).sum()
+                t.span(&mut clock, 0..t.pending.len())
             }
         });
         let seg_duration = ticks_duration(stated_ticks, self.tracks[stating].spec.timescale);
@@ -1458,12 +1495,15 @@ impl LlHlsSegmenter {
         }
 
         for t in &mut self.tracks {
-            let clock = &mut t.seg_clock;
-            let dur: u64 = t.pending.iter().map(|s| clock.tick(s)).sum();
+            let mut clock = t.seg_clock;
+            let dur = t.span(&mut clock, 0..t.pending.len());
+            t.seg_clock = clock;
             t.seg_base_decode += dur;
             t.part_base_decode = t.seg_base_decode;
             t.part_clock = t.seg_clock;
+            let len = t.pending.len();
             t.pending.clear();
+            t.forget_restarts_before(len);
             t.part_start = 0;
         }
         self.anchor_seg_dur = 0;
@@ -1474,29 +1514,12 @@ impl LlHlsSegmenter {
         Ok(())
     }
 
-    /// Restart every decode clock at a timeline break, so no part or segment
-    /// span reaches back across it, and re-measure the anchor's buffered spans
-    /// on the restarted clock: samples kept open over a break that closed no
-    /// segment are then counted the same way by the anchor accumulators and by
-    /// the part and segment clocks that state them.
-    fn restart_clocks(&mut self) {
-        self.anchor_clock = MediaClock::new();
-        for track in &mut self.tracks {
-            track.part_clock = MediaClock::new();
-            track.seg_clock = MediaClock::new();
+    /// Start a new timeline for the track at `index` from its next sample.
+    fn restart_track(&mut self, index: usize) {
+        self.tracks[index].restart();
+        if index == self.anchor {
+            self.anchor_clock = MediaClock::new();
         }
-        let anchor = &self.tracks[self.anchor];
-        let mut seg_dur = 0;
-        let mut part_dur = 0;
-        for (index, sample) in anchor.pending.iter().enumerate() {
-            let elapsed = self.anchor_clock.tick(sample);
-            seg_dur += elapsed;
-            if index >= anchor.part_start {
-                part_dur += elapsed;
-            }
-        }
-        self.anchor_seg_dur = seg_dur;
-        self.anchor_part_dur = part_dur;
     }
 
     /// The track a segment (or part) states its duration from and that span in
@@ -1716,10 +1739,7 @@ impl LlHlsSegmenter {
         } else {
             let t = &self.tracks[anchor];
             let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
-            t.pending[t.part_start..anchor_end]
-                .iter()
-                .map(|s| clock.tick(s))
-                .sum()
+            t.span(clock, t.part_start..anchor_end)
         };
 
         // Per track, the [part_start .. end) sample range this part drains.
@@ -1767,10 +1787,7 @@ impl LlHlsSegmenter {
         let anchor_span_ticks: u64 = {
             let t = &self.tracks[anchor];
             let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
-            t.pending[t.part_start..take_ends[anchor]]
-                .iter()
-                .map(|s| clock.tick(s))
-                .sum()
+            t.span(clock, t.part_start..take_ends[anchor])
         };
         // RFC 8216bis section 4.4.4.9: `EXT-X-PART` `DURATION` is the duration
         // of the Partial Segment, and the parts of a Parent Segment must add up
@@ -1790,10 +1807,7 @@ impl LlHlsSegmenter {
         let (stating, stated_ticks) = self.stating_span(|i, t| {
             let end = take_ends[i];
             let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
-            t.pending[t.part_start..end]
-                .iter()
-                .map(|s| clock.tick(s))
-                .sum()
+            t.span(clock, t.part_start..end)
         });
         if stated_ticks == 0 {
             return Ok(());
@@ -1833,11 +1847,9 @@ impl LlHlsSegmenter {
         // `[part_start..end)` ranges are contiguous and in decode order across
         // calls, so `part_clock` sees each sample exactly once.
         for (t, &end) in self.tracks.iter_mut().zip(&take_ends) {
-            let clock = &mut t.part_clock;
-            let mut dur: u64 = 0;
-            for s in &t.pending[t.part_start..end] {
-                dur += clock.tick(s);
-            }
+            let mut clock = t.part_clock;
+            let dur = t.span(&mut clock, t.part_start..end);
+            t.part_clock = clock;
             t.part_base_decode += dur;
             t.part_start = end;
         }
@@ -1855,10 +1867,7 @@ impl LlHlsSegmenter {
         self.anchor_part_dur = {
             let t = &self.tracks[anchor];
             let mut clock = MediaClock::resumed_at(t.part_clock.last_dts());
-            t.pending[t.part_start..]
-                .iter()
-                .map(|s| clock.tick(s))
-                .sum()
+            t.span(&mut clock, t.part_start..t.pending.len())
         };
 
         self.ready.push_back(LlHlsStageOutput::Part(PartInfo {
@@ -1938,7 +1947,9 @@ impl Stage for LlHlsSegmenter {
             MuxInput::Sample { track, sample } => self.push(track, sample),
             MuxInput::Discontinuity { track: None } => {
                 self.flush()?;
-                self.restart_clocks();
+                for index in 0..self.tracks.len() {
+                    self.restart_track(index);
+                }
                 self.pending_discontinuity = true;
                 Ok(())
             }
@@ -1951,12 +1962,10 @@ impl Stage for LlHlsSegmenter {
                     self.pending_discontinuity = true;
                     return Ok(());
                 };
-                let first_of_join =
-                    !self.pending_discontinuity && !self.tracks[index].pending.is_empty();
-                if first_of_join || self.next_part_index > 0 {
+                if !self.pending_discontinuity && !self.tracks[index].pending.is_empty() {
                     self.flush()?;
                 }
-                self.restart_clocks();
+                self.restart_track(index);
                 self.pending_discontinuity = true;
                 Ok(())
             }
@@ -2015,8 +2024,8 @@ fn take_span(t: &TrackState, target_ticks: u64) -> usize {
     let mut clock = MediaClock::resumed_at(t.part_clock.last_dts());
     let mut span: u64 = 0;
     let mut end = t.part_start;
-    for s in &t.pending[t.part_start..] {
-        let next = clock.tick(s);
+    for index in t.part_start..t.pending.len() {
+        let next = t.tick(&mut clock, index);
         // Stop as soon as adding this sample would take the part *past* the
         // target: the part must stay ≤ the target (RFC 8216bis §4.4.4.9), and
         // taking the sample that reaches it would round every part up by one
@@ -2136,7 +2145,7 @@ fn span_duration(track: &TrackState, from: usize, to: usize) -> Duration {
             .and_then(|s| s.timing.and_then(|t| t.dts()))
             .or(track.seg_clock.last_dts()),
     );
-    let ticks: u64 = track.pending[from..to].iter().map(|s| clock.tick(s)).sum();
+    let ticks = track.span(&mut clock, from..to);
     ticks_duration(ticks, track.spec.timescale)
 }
 
