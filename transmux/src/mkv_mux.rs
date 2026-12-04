@@ -1081,7 +1081,7 @@ mod tests {
         let mut stage = MkvMuxStage::new(core::time::Duration::from_millis(TEST_CLUSTER_SPAN_MS));
         assert!(matches!(
             crate::collect::drive(&mut stage, &media, Instant::ZERO),
-            Err(Error::InvalidInput(..))
+            Err(Error::NoTracks)
         ));
     }
 
