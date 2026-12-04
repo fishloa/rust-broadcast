@@ -5,6 +5,8 @@
 
 Shared multi-scheme HTTP and RTSP authentication: a client that answers `WWW-Authenticate` challenges, and a server that issues and verifies them (Basic, Digest, Bearer, reverse-proxy Forwarded, signed URLs).
 
+The [crate-root guide](https://docs.rs/broadcast-auth) has the quickstart, the `How do I...` task index with an example for each task and the module map.
+
 ## What it does / what it does not
 
 **Does:** one `Credentials` model (`Basic`/`Digest` user and password, or a `Bearer` token); a client side (`Authenticator`, `respond`) that turns a server challenge into an `Authorization` value and keeps Digest's nonce count advancing across a session; a server side (`server::Verifier`) that renders the `WWW-Authenticate` challenge for a `401` and verifies an incoming `RequestContext` (method, URI, body, headers, peer address); and typed `WWW-Authenticate` challenge parsing (`challenge::parse_challenges`) including RFC 9728 `resource_metadata`. Secrets are wiped on drop and compared in constant time.
@@ -77,7 +79,7 @@ let uri = format!("/stream/media.m3u8?{query}");
 assert_eq!(verifier.verify(&RequestContext::new("GET", &uri)), AuthResult::Ok);
 ```
 
-Runnable programs: `cargo run -p broadcast-auth --example client_respond` and `--example server_verify`.
+Runnable programs: `cargo run -p broadcast-auth --example <name>` with `client_respond`, `client_flow`, `server_verify` or `signed_url`.
 
 ## What is implemented
 
