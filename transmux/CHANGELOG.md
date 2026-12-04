@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
-- `TsDemuxLimits::for_profile` holds one real 4K or contribution access unit on every profile, so no preset drops a real frame. `max_pes_unit_bytes`: Embedded 2 MiB to 8 MiB, Device 4 MiB to 16 MiB, Server 4 MiB to 64 MiB, Headend 4 MiB to 64 MiB. `max_probe_backlog_bytes`: Embedded 1 MiB to 8 MiB, Device 4 MiB to 16 MiB, Server 4 MiB to 64 MiB, Headend 4 MiB to 64 MiB. `max_probe_backlog_total_bytes`: Embedded 4 MiB to 8 MiB (the other profiles unchanged). The `transmux` binary's own 64 MiB PES unit ceiling is deleted, since the `Headend` preset now carries it; its per-PID probe backlog rises from 4 MiB to 64 MiB (#4775).
+- `TsDemuxLimits::for_profile` accepts real 4K and contribution media on every profile: a per-unit cap is a ceiling, not an allocation, so it is the same on all four. `max_pes_unit_bytes` is 64 MiB everywhere (was Embedded 2 MiB, Device 4 MiB, Server 4 MiB, Headend 4 MiB); `max_probe_backlog_bytes` is 64 MiB everywhere (was 1, 4, 4 and 4 MiB); `max_probe_backlog_total_bytes` is 64 MiB everywhere (was 4, 16, 64 and 64 MiB); `max_pes_total_bytes` holds one unit, Embedded 8 MiB to 64 MiB and Device 32 MiB to 64 MiB. The `transmux` binary's own 64 MiB PES unit ceiling is deleted, since the preset now carries it; its per-PID probe backlog rises from 4 MiB to 64 MiB (#4775).
 - `DiscontinuityKind::TimelineReanchored` is a struct variant `TimelineReanchored { step }`; match it with `{ .. }` (#4771).
 
 ## [0.34.0] - 2026-12-04

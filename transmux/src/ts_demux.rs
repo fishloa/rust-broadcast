@@ -19261,34 +19261,13 @@ pub(crate) mod tests {
     }
 }
 
-/// Embedded: 8 MiB holds one 4K intra access unit, so a real frame is never dropped. Provisional until measured on armv7/wasm32 (#4766).
-const TS_DEMUX_MAX_PES_UNIT_BYTES_EMBEDDED: core::num::NonZeroUsize =
-    crate::units::non_zero(8 * crate::units::BYTES_PER_MIB);
-/// Device: 16 MiB holds one high-bitrate 4K or 8K access unit.
-const TS_DEMUX_MAX_PES_UNIT_BYTES_DEVICE: core::num::NonZeroUsize =
-    crate::units::non_zero(16 * crate::units::BYTES_PER_MIB);
-/// Server: 64 MiB holds one contribution-rate intra access unit, the ceiling the CLI is tested at.
-const TS_DEMUX_MAX_PES_UNIT_BYTES_SERVER: core::num::NonZeroUsize =
+/// Every profile: 64 MiB, a ceiling not an allocation, so one 4K or contribution-rate intra access unit is never dropped.
+const TS_DEMUX_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
     crate::units::non_zero(64 * crate::units::BYTES_PER_MIB);
-/// Headend: 64 MiB holds one contribution-rate intra access unit, the ceiling the CLI is tested at.
-const TS_DEMUX_MAX_PES_UNIT_BYTES_HEADEND: core::num::NonZeroUsize =
-    crate::units::non_zero(64 * crate::units::BYTES_PER_MIB);
-/// Embedded: 8 MiB, one largest access unit held while its codec config resolves. Provisional until measured on armv7/wasm32 (#4766).
-const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_EMBEDDED: usize = 8 * crate::units::BYTES_PER_MIB;
-/// Device: 16 MiB, one largest access unit held while its codec config resolves.
-const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_DEVICE: usize = 16 * crate::units::BYTES_PER_MIB;
-/// Server: 64 MiB, one largest access unit held while its codec config resolves.
-const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_SERVER: usize = 64 * crate::units::BYTES_PER_MIB;
-/// Headend: 64 MiB per PID, one largest access unit held while its codec config resolves.
-const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_HEADEND: usize = 64 * crate::units::BYTES_PER_MIB;
-/// Embedded: 8 MiB across its few PIDs, room for one largest access unit. Provisional until measured on armv7/wasm32 (#4766).
-const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_EMBEDDED: usize = 8 * crate::units::BYTES_PER_MIB;
-/// Device: 16 MiB, one service's PIDs, room for one largest access unit.
-const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_DEVICE: usize = 16 * crate::units::BYTES_PER_MIB;
-/// Server: 64 MiB, so a PMT naming many PIDs cannot multiply the per-PID bound.
-const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_SERVER: usize = 64 * crate::units::BYTES_PER_MIB;
-/// Headend: 64 MiB across a whole multiplex's PIDs.
-const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_HEADEND: usize = 64 * crate::units::BYTES_PER_MIB;
+/// Every profile: 64 MiB, so one largest access unit is held while its codec config resolves.
+const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES: usize = 64 * crate::units::BYTES_PER_MIB;
+/// Every profile: 64 MiB across all PIDs, room for one largest access unit while a PMT naming many PIDs cannot multiply the per-PID bound.
+const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES: usize = 64 * crate::units::BYTES_PER_MIB;
 /// Embedded: 1 MiB of payload ahead of the first PAT/PMT of a single program. Provisional until measured on armv7/wasm32 (#4766).
 const TS_DEMUX_MAX_UNATTRIBUTED_BYTES_EMBEDDED: usize = crate::units::BYTES_PER_MIB;
 /// Device: 4 MiB, the value the demuxer used before it became the caller's.
@@ -19321,10 +19300,10 @@ const TS_DEMUX_MAX_ES_PIDS_DEVICE: usize = 256;
 const TS_DEMUX_MAX_ES_PIDS_SERVER: usize = 2048;
 /// Headend: 2048 elementary PIDs, a whole multiplex.
 const TS_DEMUX_MAX_ES_PIDS_HEADEND: usize = 2048;
-/// Embedded: 8 MiB of in-progress PES across its few PIDs. Provisional until measured on armv7/wasm32 (#4766).
-const TS_DEMUX_MAX_PES_TOTAL_BYTES_EMBEDDED: usize = 8 * crate::units::BYTES_PER_MIB;
-/// Device: 32 MiB of in-progress PES across one service's PIDs.
-const TS_DEMUX_MAX_PES_TOTAL_BYTES_DEVICE: usize = 32 * crate::units::BYTES_PER_MIB;
+/// Embedded: 64 MiB of in-progress PES across its few PIDs, room for one largest access unit. Provisional until measured on armv7/wasm32 (#4766).
+const TS_DEMUX_MAX_PES_TOTAL_BYTES_EMBEDDED: usize = 64 * crate::units::BYTES_PER_MIB;
+/// Device: 64 MiB of in-progress PES across one service's PIDs, room for one largest access unit.
+const TS_DEMUX_MAX_PES_TOTAL_BYTES_DEVICE: usize = 64 * crate::units::BYTES_PER_MIB;
 /// Server: 64 MiB of in-progress PES across every PID.
 const TS_DEMUX_MAX_PES_TOTAL_BYTES_SERVER: usize = 64 * crate::units::BYTES_PER_MIB;
 /// Headend: 64 MiB of in-progress PES across a whole multiplex.
@@ -19338,24 +19317,9 @@ impl TsDemuxLimits {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_pes_unit_bytes: profile.select(
-                TS_DEMUX_MAX_PES_UNIT_BYTES_EMBEDDED,
-                TS_DEMUX_MAX_PES_UNIT_BYTES_DEVICE,
-                TS_DEMUX_MAX_PES_UNIT_BYTES_SERVER,
-                TS_DEMUX_MAX_PES_UNIT_BYTES_HEADEND,
-            ),
-            max_probe_backlog_bytes: profile.select(
-                TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_EMBEDDED,
-                TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_DEVICE,
-                TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_SERVER,
-                TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_HEADEND,
-            ),
-            max_probe_backlog_total_bytes: profile.select(
-                TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_EMBEDDED,
-                TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_DEVICE,
-                TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_SERVER,
-                TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_HEADEND,
-            ),
+            max_pes_unit_bytes: TS_DEMUX_MAX_PES_UNIT_BYTES,
+            max_probe_backlog_bytes: TS_DEMUX_MAX_PROBE_BACKLOG_BYTES,
+            max_probe_backlog_total_bytes: TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES,
             max_unattributed_bytes: profile.select(
                 TS_DEMUX_MAX_UNATTRIBUTED_BYTES_EMBEDDED,
                 TS_DEMUX_MAX_UNATTRIBUTED_BYTES_DEVICE,
@@ -19460,16 +19424,15 @@ mod ts_demux_limits_presets {
         {
             let limits = TsDemuxLimits::for_profile(Profile::Embedded);
             assert_eq!(
-                limits.max_pes_unit_bytes, TS_DEMUX_MAX_PES_UNIT_BYTES_EMBEDDED,
+                limits.max_pes_unit_bytes, TS_DEMUX_MAX_PES_UNIT_BYTES,
                 "max_pes_unit_bytes"
             );
             assert_eq!(
-                limits.max_probe_backlog_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_EMBEDDED,
+                limits.max_probe_backlog_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_BYTES,
                 "max_probe_backlog_bytes"
             );
             assert_eq!(
-                limits.max_probe_backlog_total_bytes,
-                TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_EMBEDDED,
+                limits.max_probe_backlog_total_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES,
                 "max_probe_backlog_total_bytes"
             );
             assert_eq!(
@@ -19500,15 +19463,15 @@ mod ts_demux_limits_presets {
         {
             let limits = TsDemuxLimits::for_profile(Profile::Device);
             assert_eq!(
-                limits.max_pes_unit_bytes, TS_DEMUX_MAX_PES_UNIT_BYTES_DEVICE,
+                limits.max_pes_unit_bytes, TS_DEMUX_MAX_PES_UNIT_BYTES,
                 "max_pes_unit_bytes"
             );
             assert_eq!(
-                limits.max_probe_backlog_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_DEVICE,
+                limits.max_probe_backlog_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_BYTES,
                 "max_probe_backlog_bytes"
             );
             assert_eq!(
-                limits.max_probe_backlog_total_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_DEVICE,
+                limits.max_probe_backlog_total_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES,
                 "max_probe_backlog_total_bytes"
             );
             assert_eq!(
@@ -19539,15 +19502,15 @@ mod ts_demux_limits_presets {
         {
             let limits = TsDemuxLimits::for_profile(Profile::Server);
             assert_eq!(
-                limits.max_pes_unit_bytes, TS_DEMUX_MAX_PES_UNIT_BYTES_SERVER,
+                limits.max_pes_unit_bytes, TS_DEMUX_MAX_PES_UNIT_BYTES,
                 "max_pes_unit_bytes"
             );
             assert_eq!(
-                limits.max_probe_backlog_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_SERVER,
+                limits.max_probe_backlog_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_BYTES,
                 "max_probe_backlog_bytes"
             );
             assert_eq!(
-                limits.max_probe_backlog_total_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_SERVER,
+                limits.max_probe_backlog_total_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES,
                 "max_probe_backlog_total_bytes"
             );
             assert_eq!(
@@ -19578,16 +19541,15 @@ mod ts_demux_limits_presets {
         {
             let limits = TsDemuxLimits::for_profile(Profile::Headend);
             assert_eq!(
-                limits.max_pes_unit_bytes, TS_DEMUX_MAX_PES_UNIT_BYTES_HEADEND,
+                limits.max_pes_unit_bytes, TS_DEMUX_MAX_PES_UNIT_BYTES,
                 "max_pes_unit_bytes"
             );
             assert_eq!(
-                limits.max_probe_backlog_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_HEADEND,
+                limits.max_probe_backlog_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_BYTES,
                 "max_probe_backlog_bytes"
             );
             assert_eq!(
-                limits.max_probe_backlog_total_bytes,
-                TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_HEADEND,
+                limits.max_probe_backlog_total_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES,
                 "max_probe_backlog_total_bytes"
             );
             assert_eq!(
@@ -19618,17 +19580,18 @@ mod ts_demux_limits_presets {
     }
 
     #[test]
+    fn per_unit_caps_are_equal_on_every_profile() {
+        for profile in Profile::ALL {
+            let limits = TsDemuxLimits::for_profile(profile);
+            assert_eq!(limits.max_pes_unit_bytes.get(), 64 << 20, "{profile:?}");
+            assert_eq!(limits.max_probe_backlog_bytes, 64 << 20, "{profile:?}");
+            assert!(limits.max_probe_backlog_total_bytes >= limits.max_probe_backlog_bytes);
+            assert!(limits.max_pes_total_bytes >= limits.max_pes_unit_bytes.get());
+        }
+    }
+
+    #[test]
     fn capacities_grow_with_the_profile() {
-        let v = Profile::ALL.map(|p| TsDemuxLimits::for_profile(p).max_pes_unit_bytes);
-        assert!(
-            v.windows(2).all(|w| w[0] <= w[1]),
-            "max_pes_unit_bytes: {v:?}"
-        );
-        let v = Profile::ALL.map(|p| TsDemuxLimits::for_profile(p).max_probe_backlog_bytes);
-        assert!(
-            v.windows(2).all(|w| w[0] <= w[1]),
-            "max_probe_backlog_bytes: {v:?}"
-        );
         let v = Profile::ALL.map(|p| TsDemuxLimits::for_profile(p).max_probe_backlog_total_bytes);
         assert!(
             v.windows(2).all(|w| w[0] <= w[1]),
