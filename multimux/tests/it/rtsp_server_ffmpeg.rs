@@ -55,6 +55,7 @@ const RTCP_SR_LEN_WORDS: u16 = 6;
 const RTCP_SR_BYTES: usize = 28;
 const NTP_UNIX_OFFSET_SECS: u64 = 2_208_988_800;
 const MIN_SETTLED_FRAMES: usize = 16;
+const MAX_GUESSED_FRAMES: usize = 0;
 const MIN_RECEIVED_FRAMES: usize = 40;
 const UDP_LOSS_SLACK_FRAMES: usize = 5;
 const UDP_LOSS_LIMIT_FRAMES: usize = SOURCE_FRAME_RATE + UDP_LOSS_SLACK_FRAMES;
@@ -742,6 +743,14 @@ fn assert_decodable_and_paced(outcome: &Outcome, lower: LowerTransport) {
 fn assert_paced_after_udp_startup(deltas: &[i64]) {
     let ticks = VIDEO_TICKS_PER_FRAME_25FPS;
     let guesses = deltas.iter().take_while(|d| **d < ticks / 2).count();
+    eprintln!(
+        "rtsp_server_ffmpeg: guessed {guesses} start-up frames, rebase {:?}",
+        deltas.get(guesses)
+    );
+    assert!(
+        guesses <= MAX_GUESSED_FRAMES,
+        "ffmpeg guessed {guesses} start-up frames, limit {MAX_GUESSED_FRAMES}: {deltas:?}"
+    );
     let (rebase, settled) = deltas[guesses..].split_first().unwrap_or((&0, &[]));
     assert!(
         *rebase > 0,
