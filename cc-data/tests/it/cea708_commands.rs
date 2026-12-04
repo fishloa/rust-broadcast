@@ -9,7 +9,7 @@
 
 use cc_data::decode::{
     AnchorPoint, Cea708Decoder, Color, EdgeType, FontStyle, Justify, Opacity, PenOffset, PenSize,
-    PrintDirection, ScrollDirection, WindowState,
+    PrintDirection, ScrollDirection, SkippedCounts, WindowState,
 };
 
 fn ccp_seq(seq: u8, svc: u8, cmds: &[u8]) -> Vec<u8> {
@@ -831,10 +831,7 @@ fn set_depth_applies_to_the_linked_service_and_is_reported() {
     let mut dec = Cea708Decoder::new();
     dec.push_packet(&ccp(1, &cmds));
     assert_eq!(dec.windows(1)[0].as_ref().unwrap().set_depth, None);
-    assert_eq!(
-        dec.take_damage()[0].kind(),
-        broadcast_core::damage::DamageKind::MetadataUninterpreted
-    );
+    assert_eq!(dec.take_skipped_counts().uninterpreted(), 1);
 
     let target = define_window(3, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
     let mut swc = set_depth_bytes.clone();
@@ -854,41 +851,33 @@ fn set_depth_applies_to_the_linked_service_and_is_reported() {
 }
 
 #[test]
-fn unknown_c3_variable_command_is_reported_as_damage() {
-    use broadcast_core::damage::DamageKind;
-
+fn unknown_c3_variable_command_is_counted_as_skipped() {
     let mut dec = Cea708Decoder::new();
     let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
     // EXT1 + C3 code 0x9A + OSC header with L=2 + two data bytes.
     cmds.extend_from_slice(&[0x10, 0x9A, 0xC2, 0x11, 0x22, b'Z']);
     dec.push_packet(&ccp(1, &cmds));
-    let damage = dec.take_damage();
-    assert_eq!(damage.len(), 1);
-    assert_eq!(damage[0].kind(), DamageKind::MetadataUninterpreted);
+    let counts = dec.take_skipped_counts();
+    assert_eq!(counts.uninterpreted(), 1);
+    assert_eq!(counts.truncated(), 0);
     assert_eq!(text(&dec, 1, 0), "Z");
-    assert!(dec.take_damage().is_empty());
+    assert_eq!(dec.take_skipped_counts(), SkippedCounts::default());
 }
 
 #[test]
 fn set_depth_with_non_osc_header_is_skipped_by_its_length() {
-    use broadcast_core::damage::DamageKind;
-
     let mut dec = Cea708Decoder::new();
     let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
     // EXT1 + C3 0x91 + BOC header with L=2 + two body bytes + a G0 char.
     cmds.extend_from_slice(&[0x10, 0x91, 0x02, b'A', b'B', b'Z']);
     dec.push_packet(&ccp(6, &cmds));
     assert_eq!(text(&dec, 6, 0), "Z");
-    assert_eq!(
-        dec.take_damage()[0].kind(),
-        DamageKind::MetadataUninterpreted
-    );
+    assert_eq!(dec.take_skipped_counts().uninterpreted(), 1);
 }
 
 #[test]
 fn service_link_codes_outside_adjunct_service_are_skipped_generically() {
     use broadcast_core::Serialize;
-    use broadcast_core::damage::DamageKind;
     use cc_data::decode::{CaptionDisparityData, CommandType, ServiceLink, SetDepth};
 
     let command = SetDepth::new(
@@ -914,14 +903,11 @@ fn service_link_codes_outside_adjunct_service_are_skipped_generically() {
     assert_eq!(text(&dec, 1, 0), "Z");
     let window = dec.windows(2)[0].as_ref().unwrap();
     assert_eq!(window.set_depth, None);
-    assert_eq!(
-        dec.take_damage()[0].kind(),
-        DamageKind::MetadataUninterpreted
-    );
+    assert_eq!(dec.take_skipped_counts().uninterpreted(), 2);
 }
 
 #[test]
-fn damage_reports_are_bounded_by_kind() {
+fn skipped_counts_carry_the_count_not_a_position() {
     let mut dec = Cea708Decoder::new();
     for seq in 0..12 {
         let mut cmds = Vec::new();
@@ -930,14 +916,7 @@ fn damage_reports_are_bounded_by_kind() {
         }
         dec.push_packet(&ccp_seq(seq, 6, &cmds));
     }
-    let damage = dec.take_damage();
-    assert!(
-        damage.len() <= 2,
-        "{} reports from 64 skipped commands",
-        damage.len()
-    );
-    assert_eq!(
-        damage[0].kind(),
-        broadcast_core::damage::DamageKind::MetadataUninterpreted
-    );
+    let counts = dec.take_skipped_counts();
+    assert_eq!(counts.uninterpreted(), 60);
+    assert_eq!(counts.truncated(), 0);
 }

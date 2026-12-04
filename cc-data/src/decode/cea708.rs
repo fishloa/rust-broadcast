@@ -17,7 +17,7 @@ use crate::decode::screen::{
 };
 use alloc::string::String;
 use alloc::vec::Vec;
-use broadcast_core::damage::{Damage, DamageKind, Severity};
+use broadcast_core::damage::DamageKind;
 use broadcast_core::traits::Parse;
 
 /// Anchor point of a CEA-708 window — which corner / edge / centre the anchor
@@ -514,13 +514,29 @@ impl Service {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-struct DamageCounts {
+/// How many commands the decoder read past without interpreting, by reason,
+/// since the last [`Cea708Decoder::take_skipped_counts`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct SkippedCounts {
     uninterpreted: usize,
     truncated: usize,
 }
 
-impl DamageCounts {
+impl SkippedCounts {
+    /// C3 variable-length commands skipped by their length header, or whose
+    /// body did not parse.
+    #[must_use]
+    pub fn uninterpreted(&self) -> usize {
+        self.uninterpreted
+    }
+
+    /// C3 variable-length commands cut short by the end of the block.
+    #[must_use]
+    pub fn truncated(&self) -> usize {
+        self.truncated
+    }
+
     fn observe(&mut self, kind: DamageKind) {
         match kind {
             DamageKind::MetadataUninterpreted => {
@@ -529,32 +545,6 @@ impl DamageCounts {
             DamageKind::InputTruncated => self.truncated = self.truncated.saturating_add(1),
             _ => {}
         }
-    }
-
-    fn take(&mut self) -> Vec<Damage> {
-        let mut out = Vec::new();
-        if self.uninterpreted > 0 {
-            out.push(
-                Damage::new(
-                    DamageKind::MetadataUninterpreted,
-                    Severity::Informational,
-                    "C3 variable-length command",
-                )
-                .with_ordinal(self.uninterpreted as u64),
-            );
-        }
-        if self.truncated > 0 {
-            out.push(
-                Damage::new(
-                    DamageKind::InputTruncated,
-                    Severity::Degraded,
-                    "C3 variable-length command",
-                )
-                .with_ordinal(self.truncated as u64),
-            );
-        }
-        *self = Self::default();
-        out
     }
 }
 
@@ -584,10 +574,9 @@ pub struct Cea708Decoder {
     /// Bit `n` set once a service block with content has arrived for service
     /// `n` (1 to 63), whether or not this decoder models that service.
     services_seen: u64,
-    /// One counter per kind of report: the decoder never holds more than the
-    /// two reports it can emit, whatever the length of the input stream.
+    /// One counter per reason, whatever the length of the input stream.
     #[cfg_attr(feature = "serde", serde(skip))]
-    damage: DamageCounts,
+    skipped: SkippedCounts,
 }
 
 impl Default for Cea708Decoder {
@@ -605,7 +594,7 @@ impl Cea708Decoder {
             packet: Vec::new(),
             last_seq: None,
             services_seen: 0,
-            damage: DamageCounts::default(),
+            skipped: SkippedCounts::default(),
         }
     }
 
@@ -787,7 +776,7 @@ impl Cea708Decoder {
             &mut self.services,
             service_number as usize - 1,
             block,
-            &mut self.damage,
+            &mut self.skipped,
         );
     }
 
@@ -796,7 +785,7 @@ impl Cea708Decoder {
         services: &mut [Service; NUM_SERVICES],
         index: usize,
         block: &[u8],
-        damage: &mut DamageCounts,
+        damage: &mut SkippedCounts,
     ) {
         let mut i = 0usize;
         while i < block.len() {
@@ -823,7 +812,7 @@ impl Cea708Decoder {
         services: &mut [Service; NUM_SERVICES],
         index: usize,
         data: &[u8],
-        damage: &mut DamageCounts,
+        damage: &mut SkippedCounts,
     ) -> usize {
         let b = data[0];
         match b {
@@ -865,7 +854,7 @@ impl Cea708Decoder {
         services: &mut [Service; NUM_SERVICES],
         index: usize,
         data: &[u8],
-        damage: &mut DamageCounts,
+        damage: &mut SkippedCounts,
     ) -> usize {
         let Some(&base) = data.get(1) else {
             return 1;
@@ -916,7 +905,7 @@ impl Cea708Decoder {
     fn handle_set_depth(
         services: &mut [Service; NUM_SERVICES],
         data: &[u8],
-        damage: &mut DamageCounts,
+        damage: &mut SkippedCounts,
     ) -> usize {
         let Some(&header) = data.get(C3_LENGTH_BYTE_OFFSET) else {
             damage.observe(DamageKind::InputTruncated);
@@ -1295,11 +1284,11 @@ impl Cea708Decoder {
         self.services[service_number - 1].delay_commands_ignored
     }
 
-    /// Take the damage reports accumulated since the last call. One report
-    /// per kind is emitted, with the count of observations in its ordinal, so
-    /// the decoder's state stays bounded whatever the input length.
-    pub fn take_damage(&mut self) -> Vec<Damage> {
-        self.damage.take()
+    /// Take the counts of commands skipped since the last call, and reset
+    /// them. The decoder keeps two counters, so its state stays bounded
+    /// whatever the input length.
+    pub fn take_skipped_counts(&mut self) -> SkippedCounts {
+        core::mem::take(&mut self.skipped)
     }
 
     /// All decoded text for a service (`1`–`6`), visible-window text joined with

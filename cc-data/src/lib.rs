@@ -95,8 +95,9 @@
 //!
 //! # What the decoders report
 //!
-//! [`decode::Cea708Decoder`] reports uninterpreted and truncated C3 commands
-//! through [`decode::Cea708Decoder::take_damage`], including a truncated
+//! [`decode::Cea708Decoder`] counts uninterpreted and truncated C3 commands
+//! and hands the counts over through
+//! [`decode::Cea708Decoder::take_skipped_counts`], including a truncated
 //! SetDepth command. Malformed CCPs and service blocks stay errors of the
 //! caller's input, not reports, because no caption state can be recovered from
 //! them.
