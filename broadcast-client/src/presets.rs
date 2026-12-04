@@ -482,14 +482,6 @@ const SRT_WRITE_TIMEOUT_DEVICE: Duration = Duration::from_secs(8);
 const SRT_WRITE_TIMEOUT_SERVER: Duration = Duration::from_secs(10);
 /// Headend: 10 s for a send.
 const SRT_WRITE_TIMEOUT_HEADEND: Duration = Duration::from_secs(10);
-/// Every profile: a 250 ms handshake retransmit on the link.
-const SRT_CADENCE_HANDSHAKE_RETRANSMIT: Duration = Duration::from_millis(250);
-/// Every profile: a 1 s Keep-Alive, libsrt's.
-const SRT_CADENCE_KEEPALIVE: Duration = Duration::from_secs(1);
-/// Every profile: a 500 ms key-material resend.
-const SRT_CADENCE_KM_RESEND: Duration = Duration::from_millis(500);
-/// Every profile: a 100 ms floor between KMREQs.
-const SRT_CADENCE_KMREQ_MIN_INTERVAL: Duration = Duration::from_millis(100);
 /// Embedded: 256 packets per drift-sampling window. Provisional until measured on armv7/wasm32 (#4766).
 const SRT_DRIFT_WINDOW_EMBEDDED: NonZeroU32 = non_zero_u32(256);
 /// Device: 512 packets per drift-sampling window.
@@ -499,18 +491,6 @@ const SRT_DRIFT_WINDOW_SERVER: NonZeroU32 = non_zero_u32(1000);
 /// Headend: 2000 packets per drift-sampling window.
 const SRT_DRIFT_WINDOW_HEADEND: NonZeroU32 = non_zero_u32(2000);
 
-/// Every profile: announce a 4096-byte chunk size, as encoders do.
-const RTMP_CHUNK_SIZE: u32 = 4096;
-/// Every profile: announce a 2 500 000-byte acknowledgement window.
-const RTMP_WINDOW_ACK_SIZE: u32 = 2_500_000;
-/// Embedded: announce a 500 ms play buffer. Provisional until measured on armv7/wasm32 (#4766).
-const RTMP_PLAY_BUFFER_EMBEDDED: Duration = Duration::from_millis(500);
-/// Device: announce a 1 s play buffer.
-const RTMP_PLAY_BUFFER_DEVICE: Duration = Duration::from_secs(1);
-/// Server: 3 s, the value the origin always used.
-const RTMP_PLAY_BUFFER_SERVER: Duration = Duration::from_secs(3);
-/// Headend: announce a 3 s play buffer.
-const RTMP_PLAY_BUFFER_HEADEND: Duration = Duration::from_secs(3);
 
 /// Embedded: start VOD with 500 ms buffered. Provisional until measured on armv7/wasm32 (#4766).
 const PLAYOUT_VOD_START_LEAD_EMBEDDED: Duration = Duration::from_millis(500);
@@ -1634,8 +1614,9 @@ impl UdpReorderLimits {
 
 impl SrtTimings {
     /// The [`Profile`] preset, replaceable through its `with_*` setters. The
-    /// handshake values come from [`srt_runtime::HandshakeConfig::for_profile`]
-    /// and the ARQ bounds from [`srt_runtime::arq::ArqBounds::for_profile`].
+    /// handshake values come from [`srt_runtime::HandshakeConfig::for_profile`],
+    /// the cadence from [`srt_runtime::link::LinkCadence::for_profile`] and the
+    /// ARQ bounds from [`srt_runtime::arq::ArqBounds::for_profile`].
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
         let handshake = srt_runtime::HandshakeConfig::for_profile(profile);
@@ -1667,12 +1648,7 @@ impl SrtTimings {
                     SRT_WRITE_TIMEOUT_HEADEND,
                 ),
             ),
-            cadence: srt_runtime::link::LinkCadence {
-                handshake_retransmit: SRT_CADENCE_HANDSHAKE_RETRANSMIT,
-                keepalive: SRT_CADENCE_KEEPALIVE,
-                km_resend: SRT_CADENCE_KM_RESEND,
-                kmreq_min_interval: SRT_CADENCE_KMREQ_MIN_INTERVAL,
-            },
+            cadence: srt_runtime::link::LinkCadence::for_profile(profile),
             mtu: handshake.mtu,
             max_flow_window_size: handshake.max_flow_window_size,
             handshake_retransmit_after: handshake.retransmit_after,
@@ -1753,20 +1729,16 @@ impl SrtTimings {
 
 impl RtmpPlayBounds {
     /// The [`Profile`] preset, replaceable through its `with_*` setters. The
-    /// session limits come from [`rtmp_runtime::client::ClientLimits::for_profile`]
+    /// session values come from [`rtmp_runtime::client::RtmpClientConfig::for_profile`]
     /// and the FLV resync scan from [`transmux::FlvDemuxLimits::for_profile`].
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
+        let session = rtmp_runtime::client::RtmpClientConfig::for_profile(profile);
         Self {
-            limits: rtmp_runtime::client::ClientLimits::for_profile(profile),
-            chunk_size: RTMP_CHUNK_SIZE,
-            window_ack_size: RTMP_WINDOW_ACK_SIZE,
-            play_buffer: profile.select(
-                RTMP_PLAY_BUFFER_EMBEDDED,
-                RTMP_PLAY_BUFFER_DEVICE,
-                RTMP_PLAY_BUFFER_SERVER,
-                RTMP_PLAY_BUFFER_HEADEND,
-            ),
+            limits: session.limits,
+            chunk_size: session.chunk_size,
+            window_ack_size: session.window_ack_size,
+            play_buffer: session.play_buffer,
             flv_max_resync_bytes: transmux::FlvDemuxLimits::for_profile(profile).max_resync_bytes,
         }
     }
