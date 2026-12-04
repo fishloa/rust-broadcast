@@ -5,6 +5,8 @@
 
 RIST Simple Profile (VSF TR-06-1:2020) RTCP message codecs plus a sans-IO NACK-based ARQ engine.
 
+The [crate-root guide](https://docs.rs/rist-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
+
 ## What it does / what it does not
 
 **Does:** parse and build the RIST-specific RTCP messages that make retransmission work (Range NACK, RTT Echo, and the sender/receiver compound packets, with `rtp-packet`'s Generic NACK where RFC 4585 asks for it), and provide a small, clock-free ARQ state machine (`arq::Receiver`, `arq::Sender`) that decides *when* to request a retransmission and *which* buffered packets to resend. Every wire type round-trips byte-for-byte.

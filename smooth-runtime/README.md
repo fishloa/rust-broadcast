@@ -4,6 +4,8 @@ Sans-IO Microsoft Smooth Streaming (MS-SSTR) engine, both ends: a pull client an
 
 `SmoothClient` pulls; `server::SmoothOrigin` (feature `server`, off by default) serves. Both are sans-IO: the host performs the GETs the client asks for, and maps the origin's answers onto HTTP.
 
+The [crate-root guide](https://docs.rs/smooth-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
+
 ## The live origin (`server`, feature `server`)
 
 `SmoothOrigin` is the server-side counterpart of `SmoothClient`: given a `media_plane::Trunk`, the program's published segments and track set, and its init segment, it

@@ -1,9 +1,15 @@
 # broadcast-client
 
-Generic sans-IO client session for live media: auth, redirects, reconnect/retry and buffering
-decisions over a TS-over-HTTP source (its `tshttp` module), an HLS source (`hls-runtime`), a DASH
-source (`dash-runtime`), a Smooth Streaming source (`transmux`'s MS-SSTR parser), an RTMP play source (`rtmp-runtime`), an RTSP source (`rtsp-runtime`), an SRT caller source (`srt-runtime`) and UDP/RTP TS sources. The host performs only transport I/O (HTTP requests, a TCP
-connection for RTSP, a datagram socket for UDP and RTP); time is a caller-supplied monotonic `now`.
+Generic sans-IO client session for live and on-demand media: auth, redirects, reconnect/retry and
+buffering decisions over a TS-over-HTTP source (its `tshttp` module), an HLS source (`hls-runtime`), a
+DASH source (`dash-runtime`), a Smooth Streaming source (`smooth-runtime`), an RTMP play source
+(`rtmp-runtime`), an RTSP source (`rtsp-runtime`), an SRT caller source (`srt-runtime`) and UDP/RTP TS
+sources. The host performs only transport I/O (HTTP requests, a TCP connection for RTSP, a datagram
+socket for UDP and RTP); time is a caller-supplied monotonic `Instant`.
+
+The [crate-root guide](https://docs.rs/broadcast-client) has the quickstart host loop, the `How do I...`
+task index with an example for each task, the module map and the feature flags. This README is the
+reference for the host contract and the per-source behaviour.
 
 ## What it does / what it does not
 
@@ -15,7 +21,7 @@ Does not: open sockets, run a TLS stack, spawn threads or read a clock. The host
 
 ## Standards supported
 
-The client defers each protocol to the crate that implements it: the `tshttp` module (TS over HTTP, the former `tshttp-runtime` crate), `hls-runtime` (RFC 8216 and RFC 8216bis), `dash-runtime` (ISO/IEC 23009-1), `transmux` (MS-SSTR Smooth Streaming), `rtsp-runtime` (RFC 2326), `rtmp-runtime` (RTMP 1.0), `srt-runtime` (SRT) and `rtp-packet` (RFC 3550). The per-source sections below state the behaviour each source has under this client.
+The client defers each protocol to the crate that implements it: the `tshttp` module (TS over HTTP, the former `tshttp-runtime` crate), `hls-runtime` (RFC 8216 and RFC 8216bis), `dash-runtime` (ISO/IEC 23009-1), `smooth-runtime` (MS-SSTR Smooth Streaming), `rtsp-runtime` (RFC 2326), `rtmp-runtime` (RTMP 1.0), `srt-runtime` (SRT) and `rtp-packet` (RFC 3550). The per-source sections below state the behaviour each source has under this client.
 
 ## What is implemented
 

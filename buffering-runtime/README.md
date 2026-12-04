@@ -2,6 +2,8 @@
 
 Sans-IO playout buffer controller for live MPEG-TS players: it measures delivery jitter, remembers stalls, and tells the caller **when to start, pause and resume** and how deep the buffer has to be. The policy half is **implementation-defined** (no standard specifies it); the measurement half follows RFC 5481 and RFC 3550.
 
+The [crate-root guide](https://docs.rs/buffering-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
+
 [![crates.io](https://img.shields.io/crates/v/buffering-runtime.svg)](https://crates.io/crates/buffering-runtime)
 [![docs.rs](https://docs.rs/buffering-runtime/badge.svg)](https://docs.rs/buffering-runtime)
 ![licence](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-blue)

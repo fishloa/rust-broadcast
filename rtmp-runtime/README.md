@@ -5,6 +5,8 @@
 
 Sans-IO RTMP 1.0 publish engine, both ends: an ingest server that receives a live push from OBS or ffmpeg, and a publish client that pushes to a remote RTMP server. An optional `tokio` adapter provides sockets.
 
+The [crate-root guide](https://docs.rs/rtmp-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
+
 ## What it does / what it does not
 
 **Does:** own the RTMP wire layer for both publishing and playing, and the FLV tag-body syntax an RTMP media message carries (`flv::VideoTagHeader`, `flv::AudioTagHeader` and their AVC/AAC packet headers, the signed `CompositionTime`, and the `onMetaData` script body), plus `flv::publish_open`, the ordered messages a publisher sends before its first frame. That is the handshake, chunk-stream assembly and writing, protocol control messages, AMF0 commands, and the `connect`, `createStream`, `publish` flow on the server/publish side, plus a sans-IO client in `ClientMode::Play` that runs `connect` -> `createStream` -> `SetBufferLength` + `play` and reports `ClientEvent::Playing`, `ClientEvent::Media { flv }` (FLV tags, first chunk prefixed with the FLV file header), `ClientEvent::StreamEnded` and `ClientEvent::Error`. The server hands the received audio, video and data back as **FLV bytes** (feed them to `transmux`'s FLV demuxer); the client play mode hands the same FLV bytes back through `ClientEvent::Media`.
@@ -124,7 +126,7 @@ for _ in 0..32 {
 assert!(client.is_publishing() && accepted);
 ```
 
-With the `tokio` feature, `io::AsyncRtmpServer` binds a listener and drives one `ServerSession` per connection, and `io::AsyncRtmpClient` publishes to an `RtmpTarget` URL. See the `ingest_to_flv` and `capture_publish` examples.
+With the `tokio` feature, `io::AsyncRtmpServer` binds a listener and drives one `ServerSession` per connection, and `io::AsyncRtmpClient` publishes to an `RtmpTarget` URL. See the `ingest_to_flv`, `publish_loopback`, `parse_target` and `capture_publish` examples.
 
 ## What is implemented
 

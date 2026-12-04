@@ -1,7 +1,129 @@
+//! A generic sans-IO client session for live and on-demand media. One
+//! [`Session`] plays TS over HTTP, HLS (RFC 8216 and RFC 8216bis, through
+//! `hls-runtime`), MPEG-DASH (ISO/IEC 23009-1, through `dash-runtime`), Smooth
+//! Streaming (MS-SSTR, through `smooth-runtime`), RTSP 1.0 (RFC 2326, through
+//! `rtsp-runtime`), RTMP play (`rtmp-runtime`), an SRT caller (`srt-runtime`)
+//! and MPEG-TS over plain UDP or RTP (RFC 3550, `rtp-packet`), and owns the
+//! decisions those sources share: authentication (Basic, Digest and Bearer
+//! through `broadcast-auth`), redirects, cookies, retry and backoff, buffering
+//! (`buffering-runtime`) and the join. Demuxing goes through `transmux`;
+//! `multimux` builds its pull inputs on this crate.
+//!
+//! The session opens no socket, runs no TLS and reads no clock. The host
+//! executes each [`Action`] (an HTTP request, a TCP connection, a datagram
+//! socket, a write, a wake-up), feeds the results back through the `on_*`
+//! methods with its own monotonic [`broadcast_core::stage::Instant`], and reads
+//! [`Event`]s: tracks, samples, status, buffer events, authentication prompts,
+//! damage reports and errors. Every limit and timing is the caller's: a
+//! [`Config`] is built from the plain groups in [`bounds`], none of which has a
+//! `Default` (`multimux::client_defaults::config()` is a worked set). Reading
+//! is best effort: what the reader skips or repairs is reported as
+//! [`Event::Damage`] and playback goes on.
+//!
+//! # Quickstart
+//!
+//! Open a session and run the host loop. The host's HTTP stack answers each
+//! [`Action::HttpRequest`]; the session decides what to fetch next, and when.
+//!
+//! ```no_run
+//! use broadcast_client::{Action, Config, Event, Session};
+//! use broadcast_core::stage::Instant;
+//! use http::{HeaderMap, StatusCode};
+//! use url::Url;
+//!
+//! # fn fetch(_url: &Url) -> (StatusCode, HeaderMap, Vec<u8>) { unimplemented!() }
+//! # fn monotonic_now() -> Instant { unimplemented!() }
+//! fn play(config: Config) -> Result<(), broadcast_client::Error> {
+//!     let url = Url::parse("http://origin.example/live/master.m3u8").expect("a valid URL");
+//!     let mut session = Session::open(url, config, monotonic_now())?;
+//!     loop {
+//!         let now = monotonic_now();
+//!         while let Some(action) = session.poll(now) {
+//!             match action {
+//!                 Action::HttpRequest { conn, url, .. } => {
+//!                     let (status, headers, body) = fetch(&url);
+//!                     session.on_response(conn, status, &headers, now);
+//!                     session.on_data(conn, &body, now);
+//!                     session.on_closed(conn, None, now);
+//!                 }
+//!                 Action::WakeAt(_at) => { /* sleep until `_at`, then poll again */ }
+//!                 _ => { /* TCP, datagram, send and close actions for the other sources */ }
+//!             }
+//!         }
+//!         while let Some(event) = session.next_event() {
+//!             match event {
+//!                 Event::Tracks(tracks) => println!("{} tracks", tracks.len()),
+//!                 Event::Sample { .. } => { /* hand to the decoder */ }
+//!                 Event::Error { fatal: true, .. } => return Ok(()),
+//!                 _ => {}
+//!             }
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! # How do I...
+//!
+//! - Pull TS over HTTP: [`Session::open`], [`Action::HttpRequest`],
+//!   `examples/session_loop.rs`.
+//! - Pull HLS and choose a variant: [`Event::Variants`],
+//!   [`Session::select_variant`], `examples/hls_variants.rs`.
+//! - Pull an on-demand DASH presentation: [`Session::open`] on a `.mpd` URL,
+//!   [`Action::WakeAt`], `examples/dash_static.rs`.
+//! - Pull MPEG-TS from UDP multicast or RTP: [`Action::UdpBind`],
+//!   [`Session::on_connected`], [`Session::datagram_stats`],
+//!   `examples/udp_datagrams.rs`.
+//! - Answer a `401` with Basic, Digest or Bearer credentials:
+//!   [`Event::AuthRequired`], [`Session::set_credentials`],
+//!   `examples/auth_wait.rs`.
+//! - Follow redirects and honour `Retry-After`: [`Event::ServerRefused`],
+//!   [`Action::WakeAt`], `examples/redirect_retry.rs`.
+//! - React to damaged input: [`Event::Damage`], [`Config::with_damage_policy`],
+//!   `examples/damage_report.rs`.
+//! - Pull RTSP, SRT, RTMP or Smooth Streaming: [`Action::TcpConnect`],
+//!   [`Action::UdpConnect`], [`SrtCallerConfig`]; no example yet.
+//! - Present a client certificate for mutual TLS: [`ClientIdentity`],
+//!   [`ClientIdentityScope`]; no example yet.
+//! - Read a remote MP4 by HTTP byte ranges: [`mp4_range::RangeReader`]; no
+//!   example yet (the crate README has a sketch).
+//!
+//! # Modules
+//!
+//! Session: [`session`] (the [`Session`] itself), [`events`] (actions, events,
+//! status and [`Config`]), [`error`] (open and configuration errors).
+//!
+//! Configuration: [`bounds`] (the caller's limits, timings and retry bounds),
+//! [`identity`] (client certificates), [`playout`] (the segment and lead
+//! playout gate), [`srt`] (the SRT caller configuration), [`udp`] (datagram
+//! socket options, reorder settings and counters).
+//!
+//! Helpers: [`mp4_range`] (HTTP range driver for a remote MP4), [`source`]
+//! (the per-protocol source adapters, internal).
+//!
+//! # Feature flags
+//!
+//! - `serde`: `Serialize` on `TsHttpConfig`, `TracksHold`, `ReadAhead` and the
+//!   configuration errors, forwarded to the dependencies.
+//! - `test-seams`: hooks for this crate's own test suites; not public API.
+//!
+//! The crate is `std`-only and has no `std` feature.
+//!
+//! # Spec citations
+//!
+//! Each protocol is cited by the crate that implements it: RFC 8216 and RFC
+//! 8216bis (`hls-runtime`), ISO/IEC 23009-1 (`dash-runtime`), MS-SSTR
+//! (`smooth-runtime`), RFC 2326 (`rtsp-runtime`), RFC 3550 and RFC 3551 payload
+//! type 33 (`rtp-packet`), RFC 9110 for redirects, `Retry-After` and ranges, RFC
+//! 7617, RFC 7616 and RFC 6750 for authentication (`broadcast-auth`). The host
+//! contract and the design decisions are in
+//! [`docs/broadcast-client/DESIGN.md`](https://github.com/fishloa/rust-broadcast/blob/main/docs/broadcast-client/DESIGN.md).
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
-#![doc = include_str!("../README.md")]
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 extern crate alloc;
 

@@ -1,13 +1,150 @@
-//! Sans-IO DVR archive for a live origin.
+//! A sans-IO DVR archive for a live origin, and the one owner of its on-disk
+//! format: one directory per archive, one *period* per media file
+//! (`pN.ts` or `pN.m4s`) indexed by a standard HLS Media Playlist
+//! (RFC 8216 and RFC 8216bis, `PLAYLIST-TYPE:EVENT`, one `EXT-X-BYTERANGE`
+//! record appended per segment). [`ArchiveWriter`] turns the segments a
+//! `media_plane::Trunk` publishes into an ordered [`Plan`] of storage
+//! operations and commits its own state only when the host reports the plan
+//! done, rolling periods on a sequence gap, the target duration, the byte
+//! budget, the playlist size, an init change, the period duration or a
+//! programme change (from the DVB EIT, through `dvb-si`). [`read`] parses a
+//! period back and plans catch-up over the archive plus the live tail;
+//! [`recover`] rebuilds an fMP4 period's index from its box headers.
 //!
-//! `dvr-runtime` owns one on-disk archive format and the two engines around
-//! it: an [`ArchiveWriter`] that turns the host's finished segments into a
-//! plan of storage operations (committing its own state only when the host
-//! reports the plan executed), and a [`read`] half that plans catch-up
-//! playlists from the same files. Neither half does I/O or reads a clock; the
-//! optional `fs` feature provides the blocking `std::fs` adapter.
+//! The core reads no clock, starts no thread and does no I/O: the host
+//! supplies every instant and executes every operation, and every limit and
+//! retry count is the caller's ([`ArchiveConfig`], [`RetentionLimits`]). The
+//! `fs` feature adds the blocking `std::fs` adapter: a recorder, its lock and
+//! handover, retention, and a reader with a bounded playlist cache. An archive
+//! that cannot be read is a typed error, never an empty one. Playlist lines
+//! are rendered and parsed by `broadcast-hls`; `multimux` builds its DVR and
+//! catch-up routes on this crate.
 //!
-//! # The format
+//! # Quickstart
+//!
+//! Record three TS segments into one period with an in-memory store, close
+//! it, and read the playlist back:
+//!
+//! ```
+//! use std::collections::BTreeMap;
+//! use std::num::NonZeroUsize;
+//! use std::time::Duration;
+//!
+//! use broadcast_core::stage::Instant;
+//! use bytes::Bytes;
+//! use dvr_runtime::read::parse_period_playlist;
+//! use dvr_runtime::writer::{PlanOutcome, Step, StoreOp};
+//! use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveWriter, PeriodNum, RetentionLimits};
+//! use media_plane::ids::SegmentSeq;
+//! use media_plane::trunk::{SegmentCursorItem, SegmentEntry};
+//!
+//! let config = ArchiveConfig::new(
+//!     ArchiveContainer::Ts,
+//!     Duration::from_secs(2),
+//!     RetentionLimits::unset().with_periods(NonZeroUsize::new(8).unwrap()),
+//!     3,
+//!     NonZeroUsize::new(4).unwrap(),
+//!     4 << 20,
+//! )
+//! .with_period_duration(Some(Duration::from_secs(3600)));
+//! let mut writer = ArchiveWriter::new(config).unwrap();
+//! let mut playlist = String::new();
+//! let mut media = Vec::new();
+//! let mut run = |writer: &mut ArchiveWriter, step: Step| {
+//!     let Step::Execute(plan) = step else { return };
+//!     for op in &plan.ops {
+//!         match op {
+//!             StoreOp::CreatePlaylist { text, .. } | StoreOp::AppendPlaylist { text, .. } => {
+//!                 playlist.push_str(text)
+//!             }
+//!             StoreOp::AppendData { bytes, .. } => media.extend_from_slice(bytes),
+//!             _ => {}
+//!         }
+//!     }
+//!     writer.complete(plan.id, PlanOutcome::Done).unwrap();
+//! };
+//!
+//! for seq in 1..=3u32 {
+//!     let now = Instant::from_nanos(u64::from(seq) * 2_000_000_000);
+//!     let segment = SegmentEntry::new(
+//!         Bytes::from(vec![0x47; 188]),
+//!         SegmentSeq::new(seq),
+//!         Duration::from_secs(2),
+//!         now,
+//!         false,
+//!     );
+//!     let step = writer.on_item(now, None, &SegmentCursorItem::Segment(segment)).unwrap();
+//!     run(&mut writer, step);
+//! }
+//! let step = writer.on_close().unwrap();
+//! run(&mut writer, step);
+//!
+//! let limits = broadcast_hls::limits::Limits {
+//!     max_playlist_bytes: 4 << 20,
+//!     max_segments: 1_000_000,
+//!     max_segment_bytes: 64 << 20,
+//! };
+//! let period =
+//!     parse_period_playlist(PeriodNum::new(0), ArchiveContainer::Ts, playlist.as_bytes(), &limits)
+//!         .unwrap();
+//! assert_eq!(period.segments.len(), 3);
+//! assert!(period.closed);
+//! assert_eq!(media.len(), 3 * 188);
+//! ```
+//!
+//! # How do I...
+//!
+//! - Drive the writer with storage of my own: [`ArchiveWriter`],
+//!   [`writer::StoreOp`], [`ArchiveWriter::complete`],
+//!   `examples/plan_in_memory.rs`.
+//! - See why a period rolled: [`writer::WriterEvent::PeriodOpened`],
+//!   [`writer::RollReason`], `examples/plan_in_memory.rs`.
+//! - Read a period back: [`read::parse_period_playlist`],
+//!   `examples/plan_in_memory.rs`.
+//! - Plan catch-up over the archive and the live tail: [`read::merge`],
+//!   [`read::LiveSegment`], [`read::window`], `examples/plan_in_memory.rs`.
+//! - Record a live trunk to disk: [`fs::FsRecorder`] (feature `fs`),
+//!   `examples/record_ts_file.rs`.
+//! - Mark programme boundaries from the DVB EIT:
+//!   [`ArchiveConfig::with_programme_service`], [`ProgrammeService`],
+//!   [`fs::FsRecorder::feed`], `examples/list_programmes.rs`.
+//! - Serve segments out of an archive: [`fs::FsArchive`] (feature `fs`); no
+//!   example yet.
+//! - Hand an archive from one recorder run to the next: [`fs::RecorderSlot`],
+//!   [`lifecycle`]; no example yet.
+//! - Prune an archive nobody records any more: [`fs::enforce_retention`]; no
+//!   example yet.
+//! - Rebuild a lost fMP4 period index: [`recover::Fmp4Scan`]; no example yet.
+//!
+//! # Modules
+//!
+//! Writing: [`writer`] (the plan-returning state machine), [`feed`] (what
+//! the ingest side queues for a recorder: fMP4 inits and EIT bytes),
+//! [`format`](mod@format) (the vendor tags and the programme `EXT-X-DATERANGE`),
+//! [`layout`] (file and directory names).
+//!
+//! Reading: [`read`] (period playlists, catch-up planning and rendering),
+//! [`recover`] (fMP4 period rescan).
+//!
+//! On disk (feature `fs`): [`fs`] (recorder, slot, retention, archive
+//! reader), [`lifecycle`] (what a recorder fault or handover means, as typed
+//! events).
+//!
+//! # Feature flags
+//!
+//! - `fs`: [`fs::FsRecorder`], [`fs::RecorderSlot`], [`fs::enforce_retention`]
+//!   and [`fs::FsArchive`], all blocking, and the [`lifecycle`] module.
+//!
+//! The core is `std` (it reuses `media-plane`'s segment types) but has no
+//! async, tokio, tracing, metrics or serde.
+//!
+//! # Spec citations
+//!
+//! RFC 8216 and RFC 8216bis §4.1, §4.2, §4.4.4, §4.4.5 and §6.3.1
+//! (`private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`);
+//! ETSI EN 300 468 §5.2.4 (EIT present/following), decoded by `dvb-si`.
+//!
+//! # The archive format
 //!
 //! One directory per archive, one *period* per media file:
 //!
@@ -52,27 +189,6 @@
 //! line at the end of the playlist, which [`read::parse_period_playlist`]
 //! cuts away and reports as `torn_bytes`/`torn_records`; every complete
 //! record before it is read intact.
-//!
-//! # Features
-//!
-//! | Feature | Adds |
-//! |---|---|
-//! | `fs` | [`fs::FsRecorder`], [`fs::RecorderSlot`] (the recorder's lock, backoff, handover and final flush), [`fs::enforce_retention`], and [`fs::FsArchive`] (the read half with its caller-bounded parsed-playlist cache). All blocking; [`lifecycle`] becomes available too. |
-//!
-//! The core is `std` (it reuses `media_plane`'s `std`-gated segment types) but
-//! performs no I/O, starts no thread, reads no clock and has no async, no
-//! tokio, no tracing, no metrics and no serde: the host supplies every
-//! instant and executes every operation.
-//!
-//! # Example
-//!
-//! The crate has no I/O of its own, so the runnable examples go through the
-//! `fs` adapter:
-//!
-//! ```text
-//! cargo run -p dvr-runtime --example record_ts_file --all-features -- fixtures/ts/h264-aac.ts
-//! cargo run -p dvr-runtime --example list_programmes --all-features -- fixtures/ts/tnt-5w-12732v-isi6-10s.ts
-//! ```
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]

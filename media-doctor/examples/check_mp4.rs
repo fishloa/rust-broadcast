@@ -1,0 +1,63 @@
+//! `check_mp4` — check an MP4's codec signalling with
+//! `media_doctor::check_mp4_file`.
+//!
+//! The file is streamed through `transmux`'s `Mp4Demux` in strict mode, one
+//! bounded read at a time: the sample entries' `avcC`/`hvcC` against the
+//! in-band parameter sets, and the sample-entry dimensions against the SPS.
+//! Defaults to the committed fragmented `fixtures/mp4/cmaf/av-frag.mp4`; pass a
+//! path to check your own file:
+//!
+//! ```text
+//! cargo run -p media-doctor --example check_mp4 [file.mp4]
+//! ```
+
+use std::fs::File;
+
+use media_doctor::{Report, check_mp4_file};
+
+const FINDING_CAP: usize = 100;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = match std::env::args_os().nth(1) {
+        Some(path) => std::path::PathBuf::from(path),
+        None => test_fixtures::path("mp4/cmaf/av-frag.mp4"),
+    };
+    let mut file = File::open(&path)?;
+    let len = file.metadata()?.len();
+    let limits = isobmff::Limits {
+        max_depth: 16,
+        max_moov_bytes: 16 << 20,
+        max_samples_per_track: 1 << 24,
+        max_sample_bytes: 64 << 20,
+        max_fragment_bytes: 64 << 20,
+        max_metadata_item_bytes: 1 << 20,
+        max_items: 1 << 12,
+        max_properties: 1 << 12,
+        max_references: 1 << 12,
+        max_fragment_samples: 1 << 20,
+        max_item_ranges: 1 << 12,
+        max_zero_width_trun_samples: 1 << 16,
+        max_remembered_indexes: 16,
+        max_carried_box_bytes: 0,
+        max_resync_scan_bytes: 1 << 20,
+        max_mdat_ranges_per_fragment: 1 << 10,
+        max_top_level_boxes: 1 << 16,
+    };
+    let mut report = Report::with_cap(FINDING_CAP);
+    check_mp4_file(&mut file, len, &mut report, limits)?;
+    println!(
+        "{}: {} bytes, {} finding(s)",
+        path.display(),
+        len,
+        report.findings().len()
+    );
+    for finding in report.findings() {
+        println!(
+            "  [{}] {}: {}",
+            finding.severity.name(),
+            finding.rule_id,
+            finding.message
+        );
+    }
+    Ok(())
+}

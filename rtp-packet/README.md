@@ -5,6 +5,8 @@
 
 RTP fixed header, CSRC list and generic header extension (RFC 3550 §5.1 / §5.3.1) and the RTCP control packets (§6, module `rtcp`): spec-complete parse and serialize, `no_std`. Optional RFC 8285 extension elements and AV3A-AATF audio payload helpers.
 
+The [crate-root guide](https://docs.rs/rtp-packet) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
+
 ```toml
 [dependencies]
 rtp-packet = "0.10"
@@ -95,7 +97,7 @@ assert!(matches!(compound.packets[1], RtcpPacket::Unknown { .. }));
 assert_eq!(compound.try_to_bytes().unwrap(), wire);
 ```
 
-Runnable programs: `build_packet`, `parse_packet`, `build_sender_report`, `parse_compound_packet`, and `rfc8285_extensions` (with `--features rfc8285`), via `cargo run -p rtp-packet --example <name>`.
+Runnable programs: `build_packet`, `parse_packet`, `build_sender_report`, `parse_compound_packet`, `h264_fu_a`, `reorder_and_nack`, `ts_over_rtp` and `rfc8285_extensions` (with `--features rfc8285`), via `cargo run -p rtp-packet --example <name>`.
 
 ## What is implemented
 

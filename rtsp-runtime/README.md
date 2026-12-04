@@ -5,6 +5,8 @@
 
 Sans-IO RTSP 1.0 (RFC 2326) session engine: a driveable client and a server state machine, `Transport` negotiation, interleaved RTP/RTCP framing and authenticated requests. An optional `tokio` adapter (and `tls` for `rtsps://`) puts it on real sockets.
 
+The [crate-root guide](https://docs.rs/rtsp-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
+
 ```toml
 [dependencies]
 rtsp-runtime = "0.15"                                       # sans-IO core
@@ -121,7 +123,7 @@ client.handle_data_strict(&resp).unwrap();
 assert_eq!(client.state(), SessionState::Init);
 ```
 
-Runnable programs: `client_server_loopback` and `transport_and_framing` (`cargo run -p rtsp-runtime --example <name>`).
+Runnable programs: `client_server_loopback`, `transport_and_framing`, `play_plan`, `client_auth` and, with `--features tokio`, `tcp_play` (`cargo run -p rtsp-runtime --example <name>`).
 
 ## What is implemented
 

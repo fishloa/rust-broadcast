@@ -67,3 +67,7 @@ workspace-guards = { path = "../workspace-guards" }
 
 [lints]
 workspace = true
+
+[[example]]
+name = "tcp_play"
+required-features = ["tokio"]

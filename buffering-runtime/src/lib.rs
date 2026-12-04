@@ -1,8 +1,120 @@
+//! A sans-IO playout buffer controller for live MPEG-TS players. It measures
+//! how unevenly the data arrives (packet delay variation as RFC 5481 defines
+//! it, with the RFC 3550 interarrival jitter reported beside it), remembers
+//! the stalls it has seen, and tells the player when to start, pause and
+//! resume and how deep the buffer has to be. The measurement follows those
+//! RFCs; the policy (start and resume thresholds, target sizing, stall memory)
+//! is implementation-defined, because no standard specifies one, and its
+//! numbers come from real delivery traces documented in the design.
+//!
+//! [`BufferController`] takes the caller's monotonic clock and three inputs:
+//! a chunk arrived (with its PCR, which feeds the estimator only), the end of
+//! the media the demuxer has delivered on each rendered track (a PTS-domain
+//! [`Clock27`] position), and a periodic
+//! tick with the renderer's position. It returns [`Event`]s: `StartPlaying`,
+//! `Pause`, `Resume` and target changes. It is integer-only and
+//! `no_std` + `alloc`, panics on no input, keeps bounded memory, and exposes a
+//! plain-data C ABI ([`EventRecord`], [`ABI_VERSION`]). `broadcast-client`
+//! drives it for TS over HTTP.
+//!
+//! # Quickstart
+//!
+//! Feed chunks and media positions until the controller says to start:
+//!
+//! ```rust
+//! use core::time::Duration;
+//!
+//! use broadcast_common::clock33::Clock27;
+//! use buffering_runtime::{BufferController, ControllerConfig, Event, JitterConfig, PolicyConfig, pts90k_to_clock27};
+//!
+//! // The queue and track caps (the last two numbers) are yours; the library supplies none.
+//! let config = ControllerConfig::new(
+//!     JitterConfig::DEFAULT,
+//!     PolicyConfig::DEFAULT,
+//!     Duration::from_millis(20),
+//!     Duration::from_millis(200),
+//!     16,
+//!     16,
+//! )
+//! .unwrap();
+//! let mut c = BufferController::new(config, None).unwrap();
+//! let mut now = Duration::ZERO; // your monotonic clock
+//! let mut pcr = Clock27::from_27mhz(1_000_000).unwrap(); // 27 MHz tick count, from the TS
+//! let mut pts = 90_000u64; // 90 kHz, from the demuxed video
+//! let mut started = false;
+//! while !started {
+//!     now += Duration::from_millis(35);
+//!     pcr = Clock27::from_27mhz((pcr.ticks() + 35_000 * 27) % broadcast_common::clock33::PCR_WRAP_27MHZ).unwrap();
+//!     pts += 35 * 90;
+//!     c.on_chunk(now, 1316, Some(pcr));
+//!     c.on_media(now, pts90k_to_clock27(pts).unwrap());
+//!     c.on_tick(now, None); // renderer not running yet
+//!     while let Some(ev) = c.poll_event() {
+//!         if let Event::StartPlaying { media_27mhz, .. } = ev {
+//!             // set the renderer clock to media_27mhz and rate 1
+//!             let _ = media_27mhz;
+//!             started = true;
+//!         }
+//!     }
+//! }
+//! assert!(c.target() <= config.policy.max);
+//! ```
+//!
+//! # How do I...
+//!
+//! - Start the renderer once enough is buffered: [`BufferController`],
+//!   [`Event::StartPlaying`], `examples/live_loop.rs`.
+//! - Pause and resume across a delivery gap: [`Event::Pause`],
+//!   [`Event::Resume`], `examples/live_loop.rs`.
+//! - Judge the lead on audio and video together:
+//!   [`BufferController::on_track_media`],
+//!   [`BufferController::register_track`], `examples/multi_track.rs`.
+//! - Replay a recorded delivery trace offline: [`BufferController::on_chunk`],
+//!   `examples/replay_trace.rs`.
+//! - Record what a host fed the controller and replay it:
+//!   [`input_log::InputLog`], `examples/replay_input_log.rs`.
+//! - Carry the stall memory to the next channel change:
+//!   [`BufferController::snapshot_memory`], [`StallMemorySnapshot::aged`]; no
+//!   example yet.
+//! - Measure delivery jitter on its own: [`DeliveryJitter`]; no example yet.
+//! - Hand events to C: [`Event::to_record`], [`EventRecord`]; no example yet.
+//!
+//! # Modules
+//!
+//! Control: [`controller`] (the state machine), [`config`] (the caller's
+//! configuration and the documented policy values), [`events`] (states,
+//! hints, events, statistics and the C records), [`error`].
+//!
+//! Measurement: [`jitter`] (the delay-variation estimator, usable alone),
+//! [`window`] (sliding minimum), [`histogram`] (forgetting histogram of
+//! interval maxima), [`stall_memory`] (max-hold with decay), [`policy`] (the
+//! target follower).
+//!
+//! Positions and tracks: [`time`] (spans and positions on the public
+//! surface), [`tracks`] (per-track media ends and their minimum).
+//!
+//! Diagnostics: [`input_log`] (record and replay a host's inputs).
+//!
+//! # Feature flags
+//!
+//! - `std` (default): the standard library; without it the crate is `no_std`
+//!   with `alloc`.
+//! - `serde`: `Serialize` on the public data types; `Deserialize` on the
+//!   configurations and [`StallMemorySnapshot`].
+//!
+//! # Spec citations
+//!
+//! RFC 5481 §4.2 and §7.1.2 (packet delay variation), RFC 3550 §6.4.1 and
+//! Appendix A.8 (interarrival jitter). The policy is this crate's own; the
+//! design and the trace analysis are in
+//! [`docs/buffering-runtime/DESIGN.md`](https://github.com/fishloa/rust-broadcast/blob/main/docs/buffering-runtime/DESIGN.md).
 #![no_std]
 #![forbid(unsafe_code)]
-#![doc = include_str!("../README.md")]
 #![deny(missing_docs)]
-// The README is the single text for crates.io and docs.rs (docs/DOC-STANDARD.md rule 1).
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 extern crate alloc;
 

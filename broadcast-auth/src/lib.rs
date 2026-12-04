@@ -1,7 +1,104 @@
-#![doc = include_str!("../README.md")]
+//! HTTP and RTSP authentication shared by the workspace's clients and
+//! servers. The client side turns a `WWW-Authenticate` challenge into an
+//! `Authorization` value for Basic (RFC 7617), Digest (RFC 7616, MD5 with
+//! `qop=auth`, the nonce count advancing across a session) or Bearer (RFC
+//! 6750), and [`AuthState`] carries a whole pull session's credentials,
+//! challenge and cookie jar. The server side, [`Verifier`], renders the
+//! challenge for a `401` and verifies a request, including two workspace
+//! schemes: a trusted reverse-proxy user header and HMAC-signed URLs.
+//! Challenge parsing and Digest hashing are `http-auth`'s; RTSP (RFC 2326 §14
+//! and §16) reuses Basic and Digest with its own request URI.
+//!
+//! The crate does no I/O: a request is described by a [`RequestContext`]
+//! (method, URI, body, headers, peer address), and every budget (cookies,
+//! challenges, the Digest nonce lifetime and window) is the caller's
+//! ([`AuthLimits`], [`DigestLimits`]); clocks are passed in. Secrets are wiped
+//! on drop, compared in constant time and never printed by `Debug`.
+//! `rtsp-runtime`, `broadcast-client`, `webrtc-runtime` and `multimux` build on
+//! it.
+//!
+//! # Quickstart
+//!
+//! A loopback of the whole flow: an origin issues a Digest challenge, a client
+//! answers it, the origin verifies.
+//!
+//! ```rust
+//! use broadcast_auth::{AuthResult, Authenticator, Credentials, DigestLimits, RequestContext, Verifier};
+//! use std::time::Duration;
+//!
+//! let creds = Credentials::new("admin", "12345");
+//! // The origin states how long a nonce lives and how many it tracks.
+//! let limits = DigestLimits { nonce_lifetime: Duration::from_secs(60), nc_capacity: 1024 };
+//! let verifier = Verifier::digest("admin", "12345", "cameras", limits, jiff::Timestamp::now).unwrap();
+//!
+//! // 401 response: the server renders the challenge.
+//! let challenge = verifier.challenge();
+//! assert!(challenge.starts_with("Digest "));
+//!
+//! // Client answers it and keeps the Authenticator for later requests.
+//! let mut client = Authenticator::from_challenge(&challenge, creds).unwrap();
+//! let authorization = client
+//!     .authorization(&RequestContext::new("DESCRIBE", "rtsp://cam/stream"))
+//!     .unwrap();
+//!
+//! // Server verifies the retried request.
+//! let headers = [("Authorization", authorization.as_str())];
+//! let ctx = RequestContext::new("DESCRIBE", "rtsp://cam/stream").with_headers(&headers);
+//! assert_eq!(verifier.verify(&ctx), AuthResult::Ok);
+//!
+//! // A wrong password is refused.
+//! let mut bad = Authenticator::from_challenge(&challenge, Credentials::new("admin", "nope")).unwrap();
+//! let wrong = bad.authorization(&RequestContext::new("DESCRIBE", "rtsp://cam/stream")).unwrap();
+//! let headers = [("Authorization", wrong.as_str())];
+//! let ctx = RequestContext::new("DESCRIBE", "rtsp://cam/stream").with_headers(&headers);
+//! assert_eq!(verifier.verify(&ctx), AuthResult::Unauthorized);
+//! ```
+//!
+//! # How do I...
+//!
+//! - Answer a Basic, Digest or Bearer challenge: [`respond`],
+//!   [`Authenticator`], [`Credentials`], `examples/client_respond.rs`.
+//! - Run a client's auth flow with cookies across requests: [`AuthState`],
+//!   [`AuthState::handle_unauthorized`], [`AuthState::request_headers`],
+//!   `examples/client_flow.rs`.
+//! - Take credentials out of a URL: [`credentials_from_url`],
+//!   [`strip_userinfo`], `examples/client_flow.rs`.
+//! - Read what a server offers: [`parse_challenges`],
+//!   `examples/client_flow.rs`.
+//! - Challenge and verify on a server: [`Verifier`], [`AuthResult`],
+//!   `examples/server_verify.rs`.
+//! - Trust the user a reverse proxy forwards: [`Verifier::forwarded_from`],
+//!   [`TrustedProxy`], `examples/server_verify.rs`.
+//! - Mint and check signed URLs: [`SignedUrlKeySet`],
+//!   [`Verifier::signed_url`], `examples/signed_url.rs`.
+//!
+//! # Modules
+//!
+//! The client, server and session types are at the crate root. Two modules
+//! are public:
+//!
+//! - [`challenge`]: typed `WWW-Authenticate` challenges, schemes and Bearer
+//!   error codes.
+//! - [`signed_url`]: the signed-URL wire form and its key set.
+//!
+//! # Feature flags
+//!
+//! None. The crate is `std`.
+//!
+//! # Spec citations
+//!
+//! RFC 7617 (Basic), RFC 7616 (Digest, including §3.4.4 `username*`), RFC
+//! 6750 (Bearer), RFC 7235 and RFC 9110 §11.6.1 (the challenge framework), RFC
+//! 9728 §5 (`resource_metadata`), RFC 2326 §14 and §16
+//! (`private/specs-verified/ietf/specs/rfc2326_rtsp.txt`). The forwarded and
+//! signed-URL schemes are this workspace's own, not standards.
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 mod auth;
 mod authenticator;
