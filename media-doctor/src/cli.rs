@@ -83,7 +83,7 @@ pub struct WatchArgs {
     /// connection beyond this is closed immediately at accept, so a flood of
     /// idle clients cannot exhaust the process's tasks or file descriptors;
     /// 0 (which would refuse every scrape while the server runs) is rejected.
-    /// Absent, the `Server` preset's cap is used.
+    /// Absent, the `Headend` preset's cap is used.
     #[arg(
         long = "metrics-max-conns",
         value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..)
@@ -93,7 +93,7 @@ pub struct WatchArgs {
     /// Total time a metrics connection may take, from accept to response
     /// written, before it is dropped (milliseconds). A *total* deadline, not
     /// a per-read timeout: a peer that dribbles one byte at a time cannot
-    /// hold a connection open indefinitely. Absent, the `Server` preset's
+    /// hold a connection open indefinitely. Absent, the `Headend` preset's
     /// deadline is used.
     #[arg(long = "metrics-io-timeout-ms", value_parser = parse_timeout_ms)]
     pub metrics_io_timeout: Option<Duration>,
