@@ -313,9 +313,9 @@ impl Resource for ConditionalAccess {
 /// after a module reset.
 pub type WallClock = Arc<dyn Fn() -> Option<jiff::Timestamp> + Send + Sync>;
 
-/// Encode the caller's UTC instant as the 5-byte DVB `UTC_time` (MJD `[15:0]`
-/// + BCD HH:MM:SS), per EN 300 468 Annex C. `None` outside the 16-bit MJD
-/// range (before 1858-11-17, or from MJD 65536 = 2141-09-10 on).
+/// Encode the caller's UTC instant as the 5-byte DVB `UTC_time`: a 16-bit MJD
+/// followed by BCD HH:MM:SS, per EN 300 468 Annex C. `None` outside the MJD
+/// field's range (before 1858-11-17, or from MJD 65536 = 2141-09-10 on).
 fn utc_time(now: Option<jiff::Timestamp>) -> Option<[u8; UTC_TIME_LEN]> {
     broadcast_common::time::encode_mjd_bcd_utc(now?)
 }
