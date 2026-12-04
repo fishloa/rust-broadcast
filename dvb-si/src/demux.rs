@@ -285,6 +285,15 @@ struct Config {
     gate_capacity: usize,
 }
 
+/// Embedded: 4096 gate keys for one program's SI. Provisional until measured on armv7/wasm32 (#4766).
+const DEMUX_GATE_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(4096);
+/// Device: 8192 gate keys for one service's tables.
+const DEMUX_GATE_DEVICE: NonZeroUsize = crate::preset_units::non_zero(8192);
+/// Server: 16 384 gate keys across a live origin's programs.
+const DEMUX_GATE_SERVER: NonZeroUsize = crate::preset_units::non_zero(16_384);
+/// Headend: 65 536 gate keys, the production value.
+const DEMUX_GATE_HEADEND: NonZeroUsize = crate::preset_units::non_zero(65_536);
+
 /// Configuration for [`SiDemux`]: [`SiDemuxConfig::new`] plus `with_*`
 /// setters, applied with [`SiDemux::new`].
 ///
@@ -348,6 +357,24 @@ impl SiDemuxConfig {
     #[must_use]
     pub fn with_emit_repeats(mut self, on: bool) -> Self {
         self.emit_repeats = on;
+        self
+    }
+
+    /// A configuration with the [`broadcast_core::Profile`] gate capacity.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self::new(profile.select(
+            DEMUX_GATE_EMBEDDED,
+            DEMUX_GATE_DEVICE,
+            DEMUX_GATE_SERVER,
+            DEMUX_GATE_HEADEND,
+        ))
+    }
+
+    /// Replace the gate capacity.
+    #[must_use]
+    pub fn with_gate_capacity(mut self, value: NonZeroUsize) -> Self {
+        self.gate_capacity = value;
         self
     }
 }
@@ -1079,5 +1106,25 @@ mod tests {
                 p
             );
         }
+    }
+
+    #[test]
+    fn profile_presets_are_pinned() {
+        let server = SiDemuxConfig::for_profile(broadcast_core::Profile::Server);
+        assert_eq!(server.gate_capacity.get(), 16_384);
+        let headend = SiDemuxConfig::for_profile(broadcast_core::Profile::Headend);
+        assert_eq!(headend.gate_capacity.get(), 65_536);
+        let embedded = SiDemuxConfig::for_profile(broadcast_core::Profile::Embedded);
+        let device = SiDemuxConfig::for_profile(broadcast_core::Profile::Device);
+        assert!(embedded.gate_capacity <= device.gate_capacity);
+        assert!(device.gate_capacity <= server.gate_capacity);
+        assert!(server.gate_capacity <= headend.gate_capacity);
+        assert_eq!(
+            headend
+                .with_gate_capacity(crate::preset_units::non_zero(1))
+                .gate_capacity
+                .get(),
+            1
+        );
     }
 }

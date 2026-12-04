@@ -9,7 +9,7 @@ name: Release buffering-runtime
 # "10.0"), so broadcast-common must already be published at a compatible version
 # before this tag is pushed.
 #
-# It is released by docs/release-plan-2026-10-patch4.pairs together with mpeg-ts
+# It is released by docs/history/release-plan-2026-10-patch4.pairs together with mpeg-ts
 # and transmux; its tag is independent of theirs. broadcast-common 10.0 is already
 # live, so there is nothing to wait for. The lane checks out the pinned private
 # fixtures through the shared `./.github/actions/private-fixtures` composite

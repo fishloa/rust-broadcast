@@ -340,6 +340,38 @@ pub struct SiMuxLimits {
     pub max_rejected: NonZeroUsize,
 }
 
+impl SiMuxLimits {
+    /// The [`broadcast_core::Profile`] preset; replace the field with
+    /// [`with_max_rejected`](Self::with_max_rejected).
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_rejected: profile.select(
+                MUX_REJECTED_EMBEDDED,
+                MUX_REJECTED_DEVICE,
+                MUX_REJECTED_SERVER,
+                MUX_REJECTED_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace the rejected-section queue cap.
+    #[must_use]
+    pub fn with_max_rejected(mut self, value: NonZeroUsize) -> Self {
+        self.max_rejected = value;
+        self
+    }
+}
+
+/// Embedded: 16 rejected sections on one program. Provisional until measured on armv7/wasm32 (#4766).
+const MUX_REJECTED_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(16);
+/// Device: 64 rejected sections a player may log.
+const MUX_REJECTED_DEVICE: NonZeroUsize = crate::preset_units::non_zero(64);
+/// Server: 256 rejected sections across a live origin's programs.
+const MUX_REJECTED_SERVER: NonZeroUsize = crate::preset_units::non_zero(256);
+/// Headend: 1024 rejected sections across a full multiplex.
+const MUX_REJECTED_HEADEND: NonZeroUsize = crate::preset_units::non_zero(1024);
+
 impl SiMux {
     /// Create an empty scheduler (no entries, no pending emissions).
     #[must_use]
@@ -1507,5 +1539,25 @@ mod tests {
         .expect("scheduled section");
         let pkts = mux.poll(Instant::ZERO);
         assert!(!pkts.is_empty());
+    }
+
+    #[test]
+    fn profile_presets_are_pinned() {
+        let server = SiMuxLimits::for_profile(broadcast_core::Profile::Server);
+        assert_eq!(server.max_rejected.get(), 256);
+        let headend = SiMuxLimits::for_profile(broadcast_core::Profile::Headend);
+        assert_eq!(headend.max_rejected.get(), 1024);
+        let embedded = SiMuxLimits::for_profile(broadcast_core::Profile::Embedded);
+        let device = SiMuxLimits::for_profile(broadcast_core::Profile::Device);
+        assert!(embedded.max_rejected <= device.max_rejected);
+        assert!(device.max_rejected <= server.max_rejected);
+        assert!(server.max_rejected <= headend.max_rejected);
+        assert_eq!(
+            headend
+                .with_max_rejected(crate::preset_units::non_zero(1))
+                .max_rejected
+                .get(),
+            1
+        );
     }
 }

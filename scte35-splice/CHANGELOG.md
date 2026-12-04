@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `tracker::TrackerLimits::for_profile` sizes the open-event cap by `broadcast_core::Profile` (Headend: 1024 cues); `with_max_open_events` replaces it (#4766).
+
 ## [9.0.0] - 2026-12-04
 ### Breaking
 
