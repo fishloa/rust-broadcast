@@ -43,7 +43,9 @@ const ROUNDING_DIVISOR: u64 = 2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct PixelAspectRatioBox {
+    /// The horizontal spacing of a pixel, as a numerator relative to `v_spacing`.
     pub h_spacing: u32,
+    /// The vertical spacing of a pixel, as a denominator relative to `h_spacing`.
     pub v_spacing: u32,
 }
 
@@ -91,13 +93,21 @@ impl Serialize for PixelAspectRatioBox {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct CleanApertureBox {
+    /// The numerator of the clean aperture width in pixels; both numerator and denominator are positive.
     pub clean_aperture_width_n: i32,
+    /// The denominator of the clean aperture width in pixels; both numerator and denominator are positive.
     pub clean_aperture_width_d: i32,
+    /// The numerator of the clean aperture height in pixels; both numerator and denominator are positive.
     pub clean_aperture_height_n: i32,
+    /// The denominator of the clean aperture height in pixels; both numerator and denominator are positive.
     pub clean_aperture_height_d: i32,
+    /// The numerator of the horizontal centre offset; the denominator is positive and the numerator may be negative.
     pub horiz_off_n: i32,
+    /// The denominator of the horizontal centre offset; it is strictly positive.
     pub horiz_off_d: i32,
+    /// The numerator of the vertical centre offset; the denominator is positive and the numerator may be negative.
     pub vert_off_n: i32,
+    /// The denominator of the vertical centre offset; it is strictly positive.
     pub vert_off_d: i32,
 }
 
@@ -350,14 +360,18 @@ impl Serialize for FieldHandlingBox {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub enum ColourType {
+    /// The `nclx` colour type, carrying primaries, transfer characteristics, matrix coefficients and a range flag.
     Nclx,
     /// QuickTime `full` — the `nclx` parameters with the full-range flag set.
     Full,
     /// QuickTime `nclc` — primaries, transfer function and matrix indexes,
     /// with no range byte (Apple TN2162).
     Nclc,
+    /// The `rICC` colour type: a restricted ICC profile payload.
     RIcc,
+    /// The `prof` colour type: an unrestricted ICC profile payload.
     Prof,
+    /// An unrecognised colour type, kept as its four-character code for a byte-exact rewrite.
     Unknown([u8; BOX_TYPE_SIZE]),
 }
 
@@ -458,9 +472,13 @@ const NCLX_RESERVED_MASK: u8 = 0x7F;
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct NclxColourInfo {
+    /// The colour primaries index (ISO/IEC 23008-2 Table E.3).
     pub colour_primaries: u16,
+    /// The transfer characteristics index (ISO/IEC 23008-2 Table E.4).
     pub transfer_characteristics: u16,
+    /// The matrix coefficients index (ISO/IEC 23008-2 Table E.5).
     pub matrix_coefficients: u16,
+    /// Whether luma and chroma use the full nominal numeric range (ISO/IEC 14496-12:2026 §12.1.5.2).
     pub full_range_flag: bool,
     /// The 7 `reserved` bits of the final byte, kept verbatim. The spec says
     /// they are zero, but preserving them keeps a `colr` byte-identical on a
@@ -559,7 +577,9 @@ impl NclcColourInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ColourInformationBox {
+    /// The four-character colour information type, such as `nclx` or `rICC`. (ISO/IEC 14496-12:2026 §12.1.5.2.)
     pub colour_type: [u8; BOX_TYPE_SIZE],
+    /// The encoded colour parameters when `colour_type` is `nclx`. (ISO/IEC 14496-12:2026 §12.1.5.2.)
     pub nclx: Option<NclxColourInfo>,
     /// The QuickTime `nclc` indexes, when `colour_type` is `nclc`.
     pub nclc: Option<NclcColourInfo>,

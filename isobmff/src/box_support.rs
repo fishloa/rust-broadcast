@@ -94,6 +94,7 @@ pub fn check_entry_count(
     Ok(())
 }
 
+/// Parse a flat FullBox table: return the version, flags and `count` entries, refusing a count longer than the body.
 pub fn parse_flat_table<E>(
     bytes: &[u8],
     what: &'static str,
@@ -119,10 +120,12 @@ pub fn parse_flat_table<E>(
     Ok((bytes[FLAT_TABLE_VERSION_OFFSET], flags, entries))
 }
 
+/// The serialized length of a flat table with `entries` entries of `entry_len` bytes each.
 pub fn flat_table_len(entries: usize, entry_len: usize) -> usize {
     crate::box_types::box_len(FLAT_TABLE_HEADER_LEN + entries * entry_len)
 }
 
+/// Serialize a flat FullBox table, checking the output buffer and entry count before writing.
 pub fn serialize_flat_table<E>(
     buf: &mut [u8],
     fourcc: &[u8; BOX_TYPE_SIZE],
@@ -787,7 +790,9 @@ pub(crate) fn write_uuid_full_box_header(
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct OpaqueBox {
+    /// The four-character box type stored in the header. (ISO/IEC 14496-12:2026 §4.2)
     pub box_type: [u8; BOX_TYPE_SIZE],
+    /// The box payload bytes after the header, carried verbatim. (ISO/IEC 14496-12:2026 §4.2)
     pub data: Vec<u8>,
     /// Whether the wire used the `size == 0` form ("extends to the end of the
     /// enclosing container", §4.2). Writing the length out instead makes the

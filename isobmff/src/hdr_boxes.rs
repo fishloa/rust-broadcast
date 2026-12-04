@@ -18,7 +18,9 @@ pub const MDCV_FOURCC: [u8; 4] = *b"mdcv";
 pub const CLLI_FOURCC: [u8; 4] = *b"clli";
 
 const CIE_PRIMARY_COUNT: usize = 3;
+/// The byte length of an `mdcv` body: three primaries, white point and two luminances (H.265 D.2.28).
 pub const MDCV_PAYLOAD_LEN: usize = 24;
+/// The byte length of a `clli` body: maximum content light level and maximum picture average light level (H.265 D.2.35).
 pub const CLLI_PAYLOAD_LEN: usize = 4;
 
 /// Width of a box type / four-character code in bytes.

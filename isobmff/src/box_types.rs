@@ -351,6 +351,7 @@ pub struct ForceLargesize;
 
 #[cfg(test)]
 impl ForceLargesize {
+    /// Force subsequent box headers on this thread to use the 64-bit largesize form until the guard drops.
     pub fn on() -> Self {
         FORCE_LARGESIZE.with(|f| f.set(true));
         ForceLargesize

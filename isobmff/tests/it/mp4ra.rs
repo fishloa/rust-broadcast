@@ -1708,16 +1708,17 @@ fn every_typed_row_proves_itself() {
 }
 
 #[test]
-fn readme_states_the_mp4ra_counts() {
+fn coverage_document_states_the_mp4ra_counts() {
     let Some(loaded) = registry_tables() else {
         eprintln!("SKIP isobmff MP4RA coverage: private checkout absent");
         return;
     };
-    let readme = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md"))
-        .expect("README.md is committed");
+    let coverage =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/COVERAGE.md"))
+            .expect("docs/COVERAGE.md is committed");
     let mut totals = [0usize; 5];
     let mut seen = BTreeSet::new();
-    for line in readme.lines() {
+    for line in coverage.lines() {
         let Some(rest) = line.strip_prefix("| `") else {
             continue;
         };
@@ -1758,11 +1759,15 @@ fn readme_states_the_mp4ra_counts() {
         totals[3] += unheld;
         totals[4] += na;
     }
-    assert_eq!(seen.len(), mp4ra::TABLES.len(), "README lists every table");
-    let total_line = readme
+    assert_eq!(
+        seen.len(),
+        mp4ra::TABLES.len(),
+        "coverage lists every table"
+    );
+    let total_line = coverage
         .lines()
         .find(|line| line.starts_with("| **Total** |"))
-        .expect("README states the MP4RA totals");
+        .expect("coverage states the MP4RA totals");
     let numbers: Vec<usize> = total_line
         .split('|')
         .skip(2)
