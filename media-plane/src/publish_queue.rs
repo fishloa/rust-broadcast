@@ -234,3 +234,130 @@ mod tests {
         assert!(terminated, "the pin reports Terminated, not silent loss");
     }
 }
+
+/// Embedded: 2 segments queued behind a stalled pin. Provisional until measured on armv7/wasm32 (#4766).
+const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_EMBEDDED: usize = 2;
+/// Device: 4 segments queued behind a stalled pin.
+const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_DEVICE: usize = 4;
+/// Server: 8 segments, the origin's value.
+const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_SERVER: usize = 8;
+/// Headend: 16 segments for a longer window.
+const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_HEADEND: usize = 16;
+/// Embedded: 5 s before a stalled pin is force-expired. Provisional until measured on armv7/wasm32 (#4766).
+const PUBLISH_QUEUE_MAX_WAIT_EMBEDDED: core::time::Duration = core::time::Duration::from_secs(5);
+/// Device: 10 s before a stalled pin is force-expired.
+const PUBLISH_QUEUE_MAX_WAIT_DEVICE: core::time::Duration = core::time::Duration::from_secs(10);
+/// Server: 30 s, the origin's value.
+const PUBLISH_QUEUE_MAX_WAIT_SERVER: core::time::Duration = core::time::Duration::from_secs(30);
+/// Headend: 30 s, the production headend value.
+const PUBLISH_QUEUE_MAX_WAIT_HEADEND: core::time::Duration = core::time::Duration::from_secs(30);
+
+impl PublishQueueLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_queued_segments: profile.select(
+                PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_EMBEDDED,
+                PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_DEVICE,
+                PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_SERVER,
+                PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_HEADEND,
+            ),
+            max_wait: profile.select(
+                PUBLISH_QUEUE_MAX_WAIT_EMBEDDED,
+                PUBLISH_QUEUE_MAX_WAIT_DEVICE,
+                PUBLISH_QUEUE_MAX_WAIT_SERVER,
+                PUBLISH_QUEUE_MAX_WAIT_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_queued_segments`].
+    #[must_use]
+    pub fn with_max_queued_segments(mut self, max_queued_segments: usize) -> Self {
+        self.max_queued_segments = max_queued_segments;
+        self
+    }
+
+    /// Replace [`Self::max_wait`].
+    #[must_use]
+    pub fn with_max_wait(mut self, max_wait: core::time::Duration) -> Self {
+        self.max_wait = max_wait;
+        self
+    }
+}
+
+#[cfg(test)]
+mod publish_queue_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = PublishQueueLimits::for_profile(Profile::Embedded);
+            assert_eq!(
+                limits.max_queued_segments, PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_EMBEDDED,
+                "max_queued_segments"
+            );
+            assert_eq!(limits.max_wait, PUBLISH_QUEUE_MAX_WAIT_EMBEDDED, "max_wait");
+        }
+        {
+            let limits = PublishQueueLimits::for_profile(Profile::Device);
+            assert_eq!(
+                limits.max_queued_segments, PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_DEVICE,
+                "max_queued_segments"
+            );
+            assert_eq!(limits.max_wait, PUBLISH_QUEUE_MAX_WAIT_DEVICE, "max_wait");
+        }
+        {
+            let limits = PublishQueueLimits::for_profile(Profile::Server);
+            assert_eq!(
+                limits.max_queued_segments, PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_SERVER,
+                "max_queued_segments"
+            );
+            assert_eq!(limits.max_wait, PUBLISH_QUEUE_MAX_WAIT_SERVER, "max_wait");
+        }
+        {
+            let limits = PublishQueueLimits::for_profile(Profile::Headend);
+            assert_eq!(
+                limits.max_queued_segments, PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_HEADEND,
+                "max_queued_segments"
+            );
+            assert_eq!(limits.max_wait, PUBLISH_QUEUE_MAX_WAIT_HEADEND, "max_wait");
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| PublishQueueLimits::for_profile(p).max_queued_segments);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_queued_segments: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| PublishQueueLimits::for_profile(p).max_wait);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_wait: {v:?}");
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = PublishQueueLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_queued_segments(value);
+            assert_eq!(changed.max_queued_segments, value);
+            assert_eq!(changed.max_wait, base.max_wait, "max_wait");
+        }
+        {
+            let base = PublishQueueLimits::for_profile(Profile::Server);
+            let value = core::time::Duration::from_millis(1);
+            let changed = base.with_max_wait(value);
+            assert_eq!(changed.max_wait, value);
+            assert_eq!(
+                changed.max_queued_segments, base.max_queued_segments,
+                "max_queued_segments"
+            );
+        }
+    }
+}

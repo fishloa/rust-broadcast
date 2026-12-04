@@ -114,6 +114,8 @@ pub mod ids;
 #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub mod ingress;
 #[cfg(feature = "std")]
+mod preset_units;
+#[cfg(feature = "std")]
 #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub mod publish_queue;
 #[cfg(feature = "std")]

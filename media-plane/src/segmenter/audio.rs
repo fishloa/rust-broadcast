@@ -966,3 +966,235 @@ mod follower_tests {
         assert_eq!(trunk.segment_len(), 0);
     }
 }
+
+/// Embedded: 8 leader cuts held for lagging audio. Provisional until measured on armv7/wasm32 (#4766).
+const AUDIO_FOLLOWER_MAX_QUEUED_CUTS_EMBEDDED: usize = 8;
+/// Device: 16 leader cuts, the origin's value.
+const AUDIO_FOLLOWER_MAX_QUEUED_CUTS_DEVICE: usize = 16;
+/// Server: 16 leader cuts, the origin's value.
+const AUDIO_FOLLOWER_MAX_QUEUED_CUTS_SERVER: usize = 16;
+/// Headend: 32 leader cuts.
+const AUDIO_FOLLOWER_MAX_QUEUED_CUTS_HEADEND: usize = 32;
+/// Embedded: 1024 audio samples before the first leader cut. Provisional until measured on armv7/wasm32 (#4766).
+const AUDIO_FOLLOWER_MAX_HELD_SAMPLES_EMBEDDED: usize = 1024;
+/// Device: 4096 audio samples.
+const AUDIO_FOLLOWER_MAX_HELD_SAMPLES_DEVICE: usize = 4096;
+/// Server: 8192 audio samples, the origin's value.
+const AUDIO_FOLLOWER_MAX_HELD_SAMPLES_SERVER: usize = 8192;
+/// Headend: 16 384 audio samples.
+const AUDIO_FOLLOWER_MAX_HELD_SAMPLES_HEADEND: usize = 16_384;
+
+impl AudioFollowerLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_queued_cuts: profile.select(
+                AUDIO_FOLLOWER_MAX_QUEUED_CUTS_EMBEDDED,
+                AUDIO_FOLLOWER_MAX_QUEUED_CUTS_DEVICE,
+                AUDIO_FOLLOWER_MAX_QUEUED_CUTS_SERVER,
+                AUDIO_FOLLOWER_MAX_QUEUED_CUTS_HEADEND,
+            ),
+            max_held_samples: profile.select(
+                AUDIO_FOLLOWER_MAX_HELD_SAMPLES_EMBEDDED,
+                AUDIO_FOLLOWER_MAX_HELD_SAMPLES_DEVICE,
+                AUDIO_FOLLOWER_MAX_HELD_SAMPLES_SERVER,
+                AUDIO_FOLLOWER_MAX_HELD_SAMPLES_HEADEND,
+            ),
+            publish: crate::publish_queue::PublishQueueLimits::for_profile(profile),
+            pending: transmux::segmenter::PendingLimits::for_profile(profile),
+        }
+    }
+
+    /// Replace [`Self::max_queued_cuts`].
+    #[must_use]
+    pub fn with_max_queued_cuts(mut self, max_queued_cuts: usize) -> Self {
+        self.max_queued_cuts = max_queued_cuts;
+        self
+    }
+
+    /// Replace [`Self::max_held_samples`].
+    #[must_use]
+    pub fn with_max_held_samples(mut self, max_held_samples: usize) -> Self {
+        self.max_held_samples = max_held_samples;
+        self
+    }
+
+    /// Replace [`Self::publish`].
+    #[must_use]
+    pub fn with_publish(mut self, publish: crate::publish_queue::PublishQueueLimits) -> Self {
+        self.publish = publish;
+        self
+    }
+
+    /// Replace [`Self::pending`].
+    #[must_use]
+    pub fn with_pending(mut self, pending: transmux::segmenter::PendingLimits) -> Self {
+        self.pending = pending;
+        self
+    }
+}
+
+#[cfg(test)]
+mod audio_follower_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = AudioFollowerLimits::for_profile(Profile::Embedded);
+            assert_eq!(
+                limits.max_queued_cuts, AUDIO_FOLLOWER_MAX_QUEUED_CUTS_EMBEDDED,
+                "max_queued_cuts"
+            );
+            assert_eq!(
+                limits.max_held_samples, AUDIO_FOLLOWER_MAX_HELD_SAMPLES_EMBEDDED,
+                "max_held_samples"
+            );
+            assert_eq!(
+                limits.publish,
+                crate::publish_queue::PublishQueueLimits::for_profile(Profile::Embedded),
+                "publish"
+            );
+            assert_eq!(
+                limits.pending,
+                transmux::segmenter::PendingLimits::for_profile(Profile::Embedded),
+                "pending"
+            );
+        }
+        {
+            let limits = AudioFollowerLimits::for_profile(Profile::Device);
+            assert_eq!(
+                limits.max_queued_cuts, AUDIO_FOLLOWER_MAX_QUEUED_CUTS_DEVICE,
+                "max_queued_cuts"
+            );
+            assert_eq!(
+                limits.max_held_samples, AUDIO_FOLLOWER_MAX_HELD_SAMPLES_DEVICE,
+                "max_held_samples"
+            );
+            assert_eq!(
+                limits.publish,
+                crate::publish_queue::PublishQueueLimits::for_profile(Profile::Device),
+                "publish"
+            );
+            assert_eq!(
+                limits.pending,
+                transmux::segmenter::PendingLimits::for_profile(Profile::Device),
+                "pending"
+            );
+        }
+        {
+            let limits = AudioFollowerLimits::for_profile(Profile::Server);
+            assert_eq!(
+                limits.max_queued_cuts, AUDIO_FOLLOWER_MAX_QUEUED_CUTS_SERVER,
+                "max_queued_cuts"
+            );
+            assert_eq!(
+                limits.max_held_samples, AUDIO_FOLLOWER_MAX_HELD_SAMPLES_SERVER,
+                "max_held_samples"
+            );
+            assert_eq!(
+                limits.publish,
+                crate::publish_queue::PublishQueueLimits::for_profile(Profile::Server),
+                "publish"
+            );
+            assert_eq!(
+                limits.pending,
+                transmux::segmenter::PendingLimits::for_profile(Profile::Server),
+                "pending"
+            );
+        }
+        {
+            let limits = AudioFollowerLimits::for_profile(Profile::Headend);
+            assert_eq!(
+                limits.max_queued_cuts, AUDIO_FOLLOWER_MAX_QUEUED_CUTS_HEADEND,
+                "max_queued_cuts"
+            );
+            assert_eq!(
+                limits.max_held_samples, AUDIO_FOLLOWER_MAX_HELD_SAMPLES_HEADEND,
+                "max_held_samples"
+            );
+            assert_eq!(
+                limits.publish,
+                crate::publish_queue::PublishQueueLimits::for_profile(Profile::Headend),
+                "publish"
+            );
+            assert_eq!(
+                limits.pending,
+                transmux::segmenter::PendingLimits::for_profile(Profile::Headend),
+                "pending"
+            );
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| AudioFollowerLimits::for_profile(p).max_queued_cuts);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_queued_cuts: {v:?}");
+        let v = Profile::ALL.map(|p| AudioFollowerLimits::for_profile(p).max_held_samples);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_held_samples: {v:?}"
+        );
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = AudioFollowerLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_queued_cuts(value);
+            assert_eq!(changed.max_queued_cuts, value);
+            assert_eq!(
+                changed.max_held_samples, base.max_held_samples,
+                "max_held_samples"
+            );
+            assert_eq!(changed.publish, base.publish, "publish");
+            assert_eq!(changed.pending, base.pending, "pending");
+        }
+        {
+            let base = AudioFollowerLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_held_samples(value);
+            assert_eq!(changed.max_held_samples, value);
+            assert_eq!(
+                changed.max_queued_cuts, base.max_queued_cuts,
+                "max_queued_cuts"
+            );
+            assert_eq!(changed.publish, base.publish, "publish");
+            assert_eq!(changed.pending, base.pending, "pending");
+        }
+        {
+            let base = AudioFollowerLimits::for_profile(Profile::Server);
+            let value = crate::publish_queue::PublishQueueLimits::for_profile(Profile::Embedded);
+            let changed = base.with_publish(value);
+            assert_eq!(changed.publish, value);
+            assert_eq!(
+                changed.max_queued_cuts, base.max_queued_cuts,
+                "max_queued_cuts"
+            );
+            assert_eq!(
+                changed.max_held_samples, base.max_held_samples,
+                "max_held_samples"
+            );
+            assert_eq!(changed.pending, base.pending, "pending");
+        }
+        {
+            let base = AudioFollowerLimits::for_profile(Profile::Server);
+            let value = transmux::segmenter::PendingLimits::for_profile(Profile::Embedded);
+            let changed = base.with_pending(value);
+            assert_eq!(changed.pending, value);
+            assert_eq!(
+                changed.max_queued_cuts, base.max_queued_cuts,
+                "max_queued_cuts"
+            );
+            assert_eq!(
+                changed.max_held_samples, base.max_held_samples,
+                "max_held_samples"
+            );
+            assert_eq!(changed.publish, base.publish, "publish");
+        }
+    }
+}

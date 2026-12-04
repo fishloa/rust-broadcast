@@ -775,6 +775,16 @@ impl HandshakePolicy {
     }
 }
 
+/// Embedded: one program, the single source a small device ingests.
+/// Provisional until measured on armv7/wasm32 (#4766).
+const INGEST_MAX_PROGRAMS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(1);
+/// Device: 8 programs, so a player handed an MPTS still sees the one it selects.
+const INGEST_MAX_PROGRAMS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(8);
+/// Server: 64 programs per session, the origin's value.
+const INGEST_MAX_PROGRAMS_SERVER: NonZeroUsize = crate::preset_units::non_zero(64);
+/// Headend: 512 programs, a whole multiplex and more.
+const INGEST_MAX_PROGRAMS_HEADEND: NonZeroUsize = crate::preset_units::non_zero(512);
+
 /// Everything an [`IngestDriver`] or [`ListenDriver`] is built from: the
 /// handshake bound every session must meet, the [`TrunkConfig`] every program's
 /// `Trunk` is built from, and the per-session `max_programs` bound.
@@ -783,7 +793,7 @@ impl HandshakePolicy {
 /// deadline and the program bound belong to a connection, not to a ring, and a
 /// caller varies all three independently (the trunk per source, the deadline
 /// per connection attempt, `max_programs` per test or listener).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct IngestConfig {
     /// Capacities of every program's [`Trunk`].
@@ -812,6 +822,32 @@ impl IngestConfig {
             TrunkConfig::for_test(),
             NonZeroUsize::MIN.saturating_add(63),
         )
+    }
+
+    /// The [`broadcast_core::Profile`] preset for a session that must meet
+    /// `handshake`: every program's trunk is
+    /// [`TrunkLimits::for_profile`](crate::trunk::TrunkLimits::for_profile) and
+    /// `max_programs` is this module's constant for the profile. The handshake
+    /// is a deadline on the caller's clock, so it stays the caller's.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile, handshake: HandshakePolicy) -> Self {
+        IngestConfig::new(
+            handshake,
+            TrunkConfig::new(crate::trunk::TrunkLimits::for_profile(profile)),
+            profile.select(
+                INGEST_MAX_PROGRAMS_EMBEDDED,
+                INGEST_MAX_PROGRAMS_DEVICE,
+                INGEST_MAX_PROGRAMS_SERVER,
+                INGEST_MAX_PROGRAMS_HEADEND,
+            ),
+        )
+    }
+
+    /// Replace [`IngestConfig::handshake`].
+    #[must_use]
+    pub fn with_handshake(mut self, handshake: HandshakePolicy) -> Self {
+        self.handshake = handshake;
+        self
     }
 
     /// Replace [`IngestConfig::trunk`].
@@ -4108,6 +4144,70 @@ mod tests {
             admitted.clocks.admit_base(b),
             at(150),
             "prune_clocks keeps a live session's origin"
+        );
+    }
+}
+
+#[cfg(test)]
+mod ingest_config_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    fn handshake() -> HandshakePolicy {
+        HandshakePolicy::establish_by(stage::Instant::from_millis(5))
+    }
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        let expected = [
+            (Profile::Embedded, INGEST_MAX_PROGRAMS_EMBEDDED),
+            (Profile::Device, INGEST_MAX_PROGRAMS_DEVICE),
+            (Profile::Server, INGEST_MAX_PROGRAMS_SERVER),
+            (Profile::Headend, INGEST_MAX_PROGRAMS_HEADEND),
+        ];
+        for (p, max_programs) in expected {
+            let config = IngestConfig::for_profile(p, handshake());
+            assert_eq!(config.max_programs, max_programs, "{p}");
+            assert_eq!(config.handshake, handshake(), "{p}");
+            assert_eq!(
+                config.trunk,
+                TrunkConfig::new(crate::trunk::TrunkLimits::for_profile(p)),
+                "{p}"
+            );
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| IngestConfig::for_profile(p, handshake()).max_programs);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_programs: {v:?}");
+        assert_eq!(v[0], NonZeroUsize::MIN, "Embedded is one program");
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        let base = IngestConfig::for_profile(Profile::Server, handshake());
+        let other = HandshakePolicy::establish_by(stage::Instant::from_millis(9));
+        let changed = base.with_handshake(other);
+        assert_eq!(changed.handshake, other);
+        assert_eq!(
+            (changed.trunk, changed.max_programs),
+            (base.trunk, base.max_programs)
+        );
+
+        let trunk = TrunkConfig::new(crate::trunk::TrunkLimits::for_profile(Profile::Embedded));
+        let changed = base.with_trunk(trunk);
+        assert_eq!(changed.trunk, trunk);
+        assert_eq!(
+            (changed.handshake, changed.max_programs),
+            (base.handshake, base.max_programs)
+        );
+
+        let changed = base.with_max_programs(NonZeroUsize::MIN);
+        assert_eq!(changed.max_programs, NonZeroUsize::MIN);
+        assert_eq!(
+            (changed.handshake, changed.trunk),
+            (base.handshake, base.trunk)
         );
     }
 }

@@ -2266,3 +2266,290 @@ mod tests {
         assert_eq!(kinds(&mut tracker), vec![("established", None)]);
     }
 }
+
+/// Embedded: 2048 samples held before the programme is announced. Provisional until measured on armv7/wasm32 (#4766).
+const HELD_SAMPLES_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(2048);
+/// Device: 16 384 samples held before the programme is announced.
+const HELD_SAMPLES_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(16_384);
+/// Server: 65 536 samples, the value the library used to impose.
+const HELD_SAMPLES_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(65_536);
+/// Headend: 65 536 samples.
+const HELD_SAMPLES_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(65_536);
+/// Embedded: 8 MiB held before the programme is announced. Provisional until measured on armv7/wasm32 (#4766).
+const HELD_BYTES_EMBEDDED: usize = 8 * crate::preset_units::BYTES_PER_MIB;
+/// Device: 32 MiB held.
+const HELD_BYTES_DEVICE: usize = 32 * crate::preset_units::BYTES_PER_MIB;
+/// Server: 64 MiB, the origin's value.
+const HELD_BYTES_SERVER: usize = 64 * crate::preset_units::BYTES_PER_MIB;
+/// Headend: 64 MiB.
+const HELD_BYTES_HEADEND: usize = 64 * crate::preset_units::BYTES_PER_MIB;
+
+impl HeldLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            samples: profile.select(
+                HELD_SAMPLES_EMBEDDED,
+                HELD_SAMPLES_DEVICE,
+                HELD_SAMPLES_SERVER,
+                HELD_SAMPLES_HEADEND,
+            ),
+            bytes: profile.select(
+                HELD_BYTES_EMBEDDED,
+                HELD_BYTES_DEVICE,
+                HELD_BYTES_SERVER,
+                HELD_BYTES_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::samples`].
+    #[must_use]
+    pub fn with_samples(mut self, samples: core::num::NonZeroUsize) -> Self {
+        self.samples = samples;
+        self
+    }
+
+    /// Replace [`Self::bytes`].
+    #[must_use]
+    pub fn with_bytes(mut self, bytes: usize) -> Self {
+        self.bytes = bytes;
+        self
+    }
+}
+
+#[cfg(test)]
+mod held_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = HeldLimits::for_profile(Profile::Embedded);
+            assert_eq!(limits.samples, HELD_SAMPLES_EMBEDDED, "samples");
+            assert_eq!(limits.bytes, HELD_BYTES_EMBEDDED, "bytes");
+        }
+        {
+            let limits = HeldLimits::for_profile(Profile::Device);
+            assert_eq!(limits.samples, HELD_SAMPLES_DEVICE, "samples");
+            assert_eq!(limits.bytes, HELD_BYTES_DEVICE, "bytes");
+        }
+        {
+            let limits = HeldLimits::for_profile(Profile::Server);
+            assert_eq!(limits.samples, HELD_SAMPLES_SERVER, "samples");
+            assert_eq!(limits.bytes, HELD_BYTES_SERVER, "bytes");
+        }
+        {
+            let limits = HeldLimits::for_profile(Profile::Headend);
+            assert_eq!(limits.samples, HELD_SAMPLES_HEADEND, "samples");
+            assert_eq!(limits.bytes, HELD_BYTES_HEADEND, "bytes");
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| HeldLimits::for_profile(p).samples);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "samples: {v:?}");
+        let v = Profile::ALL.map(|p| HeldLimits::for_profile(p).bytes);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "bytes: {v:?}");
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = HeldLimits::for_profile(Profile::Server);
+            let value = crate::preset_units::non_zero(1);
+            let changed = base.with_samples(value);
+            assert_eq!(changed.samples, value);
+            assert_eq!(changed.bytes, base.bytes, "bytes");
+        }
+        {
+            let base = HeldLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_bytes(value);
+            assert_eq!(changed.bytes, value);
+            assert_eq!(changed.samples, base.samples, "samples");
+        }
+    }
+}
+
+/// Every profile waits 1 s for a declared but silent PID, the settle a freshly joined stream gets.
+const TS_SESSION_SILENT_PID_SETTLE: std::time::Duration = core::time::Duration::from_secs(1);
+/// Every profile reads 64 KiB at a time, the most one UDP datagram carries.
+const TS_SESSION_READ_BYTES: core::num::NonZeroUsize = crate::preset_units::non_zero(65_536);
+
+impl TsSessionLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            demux: TsDemuxLimits::for_profile(profile),
+            held: HeldLimits::for_profile(profile),
+            silent_pid_settle: TS_SESSION_SILENT_PID_SETTLE,
+            read_bytes: TS_SESSION_READ_BYTES,
+        }
+    }
+
+    /// Replace [`Self::demux`].
+    #[must_use]
+    pub fn with_demux(mut self, demux: TsDemuxLimits) -> Self {
+        self.demux = demux;
+        self
+    }
+
+    /// Replace [`Self::held`].
+    #[must_use]
+    pub fn with_held(mut self, held: HeldLimits) -> Self {
+        self.held = held;
+        self
+    }
+
+    /// Replace [`Self::silent_pid_settle`].
+    #[must_use]
+    pub fn with_silent_pid_settle(mut self, silent_pid_settle: std::time::Duration) -> Self {
+        self.silent_pid_settle = silent_pid_settle;
+        self
+    }
+
+    /// Replace [`Self::read_bytes`].
+    #[must_use]
+    pub fn with_read_bytes(mut self, read_bytes: core::num::NonZeroUsize) -> Self {
+        self.read_bytes = read_bytes;
+        self
+    }
+}
+
+#[cfg(test)]
+mod ts_session_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = TsSessionLimits::for_profile(Profile::Embedded);
+            assert_eq!(
+                limits.demux,
+                TsDemuxLimits::for_profile(Profile::Embedded),
+                "demux"
+            );
+            assert_eq!(
+                limits.held,
+                HeldLimits::for_profile(Profile::Embedded),
+                "held"
+            );
+            assert_eq!(
+                limits.silent_pid_settle, TS_SESSION_SILENT_PID_SETTLE,
+                "silent_pid_settle"
+            );
+            assert_eq!(limits.read_bytes, TS_SESSION_READ_BYTES, "read_bytes");
+        }
+        {
+            let limits = TsSessionLimits::for_profile(Profile::Device);
+            assert_eq!(
+                limits.demux,
+                TsDemuxLimits::for_profile(Profile::Device),
+                "demux"
+            );
+            assert_eq!(
+                limits.held,
+                HeldLimits::for_profile(Profile::Device),
+                "held"
+            );
+            assert_eq!(
+                limits.silent_pid_settle, TS_SESSION_SILENT_PID_SETTLE,
+                "silent_pid_settle"
+            );
+            assert_eq!(limits.read_bytes, TS_SESSION_READ_BYTES, "read_bytes");
+        }
+        {
+            let limits = TsSessionLimits::for_profile(Profile::Server);
+            assert_eq!(
+                limits.demux,
+                TsDemuxLimits::for_profile(Profile::Server),
+                "demux"
+            );
+            assert_eq!(
+                limits.held,
+                HeldLimits::for_profile(Profile::Server),
+                "held"
+            );
+            assert_eq!(
+                limits.silent_pid_settle, TS_SESSION_SILENT_PID_SETTLE,
+                "silent_pid_settle"
+            );
+            assert_eq!(limits.read_bytes, TS_SESSION_READ_BYTES, "read_bytes");
+        }
+        {
+            let limits = TsSessionLimits::for_profile(Profile::Headend);
+            assert_eq!(
+                limits.demux,
+                TsDemuxLimits::for_profile(Profile::Headend),
+                "demux"
+            );
+            assert_eq!(
+                limits.held,
+                HeldLimits::for_profile(Profile::Headend),
+                "held"
+            );
+            assert_eq!(
+                limits.silent_pid_settle, TS_SESSION_SILENT_PID_SETTLE,
+                "silent_pid_settle"
+            );
+            assert_eq!(limits.read_bytes, TS_SESSION_READ_BYTES, "read_bytes");
+        }
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = TsSessionLimits::for_profile(Profile::Server);
+            let value = TsDemuxLimits::for_profile(Profile::Embedded);
+            let changed = base.with_demux(value);
+            assert_eq!(changed.demux, value);
+            assert_eq!(changed.held, base.held, "held");
+            assert_eq!(
+                changed.silent_pid_settle, base.silent_pid_settle,
+                "silent_pid_settle"
+            );
+            assert_eq!(changed.read_bytes, base.read_bytes, "read_bytes");
+        }
+        {
+            let base = TsSessionLimits::for_profile(Profile::Server);
+            let value = HeldLimits::for_profile(Profile::Embedded);
+            let changed = base.with_held(value);
+            assert_eq!(changed.held, value);
+            assert_eq!(changed.demux, base.demux, "demux");
+            assert_eq!(
+                changed.silent_pid_settle, base.silent_pid_settle,
+                "silent_pid_settle"
+            );
+            assert_eq!(changed.read_bytes, base.read_bytes, "read_bytes");
+        }
+        {
+            let base = TsSessionLimits::for_profile(Profile::Server);
+            let value = core::time::Duration::from_millis(1);
+            let changed = base.with_silent_pid_settle(value);
+            assert_eq!(changed.silent_pid_settle, value);
+            assert_eq!(changed.demux, base.demux, "demux");
+            assert_eq!(changed.held, base.held, "held");
+            assert_eq!(changed.read_bytes, base.read_bytes, "read_bytes");
+        }
+        {
+            let base = TsSessionLimits::for_profile(Profile::Server);
+            let value = crate::preset_units::non_zero(1);
+            let changed = base.with_read_bytes(value);
+            assert_eq!(changed.read_bytes, value);
+            assert_eq!(changed.demux, base.demux, "demux");
+            assert_eq!(changed.held, base.held, "held");
+            assert_eq!(
+                changed.silent_pid_settle, base.silent_pid_settle,
+                "silent_pid_settle"
+            );
+        }
+    }
+}

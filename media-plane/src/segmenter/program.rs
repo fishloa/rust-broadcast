@@ -6363,3 +6363,722 @@ mod transform_property_tests {
         );
     }
 }
+
+/// Embedded: 4 MiB held for the IDR fallback. Provisional until measured on armv7/wasm32 (#4766).
+const SEGMENTER_IDR_HOLD_MAX_BYTES_EMBEDDED: usize = 4 * crate::preset_units::BYTES_PER_MIB;
+/// Device: 16 MiB held for the IDR fallback.
+const SEGMENTER_IDR_HOLD_MAX_BYTES_DEVICE: usize = 16 * crate::preset_units::BYTES_PER_MIB;
+/// Server: 32 MiB, the origin's value.
+const SEGMENTER_IDR_HOLD_MAX_BYTES_SERVER: usize = 32 * crate::preset_units::BYTES_PER_MIB;
+/// Headend: 64 MiB for high-bitrate contribution feeds.
+const SEGMENTER_IDR_HOLD_MAX_BYTES_HEADEND: usize = 64 * crate::preset_units::BYTES_PER_MIB;
+/// Embedded: 600 video samples, 10 s at 60 fps, before the gate opens anyway. Provisional until measured on armv7/wasm32 (#4766).
+const SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_EMBEDDED: u64 = 600;
+/// Device: 1800 video samples, 30 s at 60 fps.
+const SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_DEVICE: u64 = 1800;
+/// Server: 1800 video samples, the origin's value.
+const SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_SERVER: u64 = 1800;
+/// Headend: 3600 video samples, 60 s at 60 fps.
+const SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_HEADEND: u64 = 3600;
+/// Every profile scans 10 s of video for captions, the origin's value.
+const SEGMENTER_CAPTION_SCAN_WINDOW: core::time::Duration = core::time::Duration::from_secs(10);
+/// Embedded: 64 cursor items per pump, short slices on a small core. Provisional until measured on armv7/wasm32 (#4766).
+const SEGMENTER_PUMP_BATCH_ITEMS_EMBEDDED: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(64);
+/// Device: 256 cursor items per pump.
+const SEGMENTER_PUMP_BATCH_ITEMS_DEVICE: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(256);
+/// Server: 512 cursor items, the origin's value.
+const SEGMENTER_PUMP_BATCH_ITEMS_SERVER: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(512);
+/// Headend: 1024 cursor items per pump.
+const SEGMENTER_PUMP_BATCH_ITEMS_HEADEND: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(1024);
+/// Embedded: 64 leader durations remembered. Provisional until measured on armv7/wasm32 (#4766).
+const SEGMENTER_LEADER_DURATION_HISTORY_EMBEDDED: usize = 64;
+/// Device: 256 leader durations remembered.
+const SEGMENTER_LEADER_DURATION_HISTORY_DEVICE: usize = 256;
+/// Server: 512 leader durations, the origin's value.
+const SEGMENTER_LEADER_DURATION_HISTORY_SERVER: usize = 512;
+/// Headend: 1024 leader durations remembered.
+const SEGMENTER_LEADER_DURATION_HISTORY_HEADEND: usize = 1024;
+
+impl SegmenterLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            idr_hold_max_bytes: profile.select(
+                SEGMENTER_IDR_HOLD_MAX_BYTES_EMBEDDED,
+                SEGMENTER_IDR_HOLD_MAX_BYTES_DEVICE,
+                SEGMENTER_IDR_HOLD_MAX_BYTES_SERVER,
+                SEGMENTER_IDR_HOLD_MAX_BYTES_HEADEND,
+            ),
+            start_gate_max_video_dropped: profile.select(
+                SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_EMBEDDED,
+                SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_DEVICE,
+                SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_SERVER,
+                SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_HEADEND,
+            ),
+            caption_scan_window: SEGMENTER_CAPTION_SCAN_WINDOW,
+            pump_batch_items: profile.select(
+                SEGMENTER_PUMP_BATCH_ITEMS_EMBEDDED,
+                SEGMENTER_PUMP_BATCH_ITEMS_DEVICE,
+                SEGMENTER_PUMP_BATCH_ITEMS_SERVER,
+                SEGMENTER_PUMP_BATCH_ITEMS_HEADEND,
+            ),
+            publish: crate::publish_queue::PublishQueueLimits::for_profile(profile),
+            pending: transmux::segmenter::PendingLimits::for_profile(profile),
+            ts_max_pcr_fill: transmux::TsHlsTimings::for_profile(profile).max_pcr_fill,
+            ts_catch_up_hold: transmux::TsHlsTimings::for_profile(profile).catch_up_hold,
+            trunk: crate::trunk::TrunkLimits::for_profile(profile),
+            leader_duration_history: profile.select(
+                SEGMENTER_LEADER_DURATION_HISTORY_EMBEDDED,
+                SEGMENTER_LEADER_DURATION_HISTORY_DEVICE,
+                SEGMENTER_LEADER_DURATION_HISTORY_SERVER,
+                SEGMENTER_LEADER_DURATION_HISTORY_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::idr_hold_max_bytes`].
+    #[must_use]
+    pub fn with_idr_hold_max_bytes(mut self, idr_hold_max_bytes: usize) -> Self {
+        self.idr_hold_max_bytes = idr_hold_max_bytes;
+        self
+    }
+
+    /// Replace [`Self::start_gate_max_video_dropped`].
+    #[must_use]
+    pub fn with_start_gate_max_video_dropped(mut self, start_gate_max_video_dropped: u64) -> Self {
+        self.start_gate_max_video_dropped = start_gate_max_video_dropped;
+        self
+    }
+
+    /// Replace [`Self::caption_scan_window`].
+    #[must_use]
+    pub fn with_caption_scan_window(mut self, caption_scan_window: core::time::Duration) -> Self {
+        self.caption_scan_window = caption_scan_window;
+        self
+    }
+
+    /// Replace [`Self::pump_batch_items`].
+    #[must_use]
+    pub fn with_pump_batch_items(mut self, pump_batch_items: core::num::NonZeroUsize) -> Self {
+        self.pump_batch_items = pump_batch_items;
+        self
+    }
+
+    /// Replace [`Self::publish`].
+    #[must_use]
+    pub fn with_publish(mut self, publish: crate::publish_queue::PublishQueueLimits) -> Self {
+        self.publish = publish;
+        self
+    }
+
+    /// Replace [`Self::pending`].
+    #[must_use]
+    pub fn with_pending(mut self, pending: transmux::segmenter::PendingLimits) -> Self {
+        self.pending = pending;
+        self
+    }
+
+    /// Replace [`Self::ts_max_pcr_fill`].
+    #[must_use]
+    pub fn with_ts_max_pcr_fill(mut self, ts_max_pcr_fill: core::time::Duration) -> Self {
+        self.ts_max_pcr_fill = ts_max_pcr_fill;
+        self
+    }
+
+    /// Replace [`Self::ts_catch_up_hold`].
+    #[must_use]
+    pub fn with_ts_catch_up_hold(mut self, ts_catch_up_hold: core::time::Duration) -> Self {
+        self.ts_catch_up_hold = ts_catch_up_hold;
+        self
+    }
+
+    /// Replace [`Self::trunk`].
+    #[must_use]
+    pub fn with_trunk(mut self, trunk: crate::trunk::TrunkLimits) -> Self {
+        self.trunk = trunk;
+        self
+    }
+
+    /// Replace [`Self::leader_duration_history`].
+    #[must_use]
+    pub fn with_leader_duration_history(mut self, leader_duration_history: usize) -> Self {
+        self.leader_duration_history = leader_duration_history;
+        self
+    }
+}
+
+#[cfg(test)]
+mod segmenter_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = SegmenterLimits::for_profile(Profile::Embedded);
+            assert_eq!(
+                limits.idr_hold_max_bytes, SEGMENTER_IDR_HOLD_MAX_BYTES_EMBEDDED,
+                "idr_hold_max_bytes"
+            );
+            assert_eq!(
+                limits.start_gate_max_video_dropped,
+                SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_EMBEDDED,
+                "start_gate_max_video_dropped"
+            );
+            assert_eq!(
+                limits.caption_scan_window, SEGMENTER_CAPTION_SCAN_WINDOW,
+                "caption_scan_window"
+            );
+            assert_eq!(
+                limits.pump_batch_items, SEGMENTER_PUMP_BATCH_ITEMS_EMBEDDED,
+                "pump_batch_items"
+            );
+            assert_eq!(
+                limits.publish,
+                crate::publish_queue::PublishQueueLimits::for_profile(Profile::Embedded),
+                "publish"
+            );
+            assert_eq!(
+                limits.pending,
+                transmux::segmenter::PendingLimits::for_profile(Profile::Embedded),
+                "pending"
+            );
+            assert_eq!(
+                limits.ts_max_pcr_fill,
+                transmux::TsHlsTimings::for_profile(Profile::Embedded).max_pcr_fill,
+                "ts_max_pcr_fill"
+            );
+            assert_eq!(
+                limits.ts_catch_up_hold,
+                transmux::TsHlsTimings::for_profile(Profile::Embedded).catch_up_hold,
+                "ts_catch_up_hold"
+            );
+            assert_eq!(
+                limits.trunk,
+                crate::trunk::TrunkLimits::for_profile(Profile::Embedded),
+                "trunk"
+            );
+            assert_eq!(
+                limits.leader_duration_history, SEGMENTER_LEADER_DURATION_HISTORY_EMBEDDED,
+                "leader_duration_history"
+            );
+        }
+        {
+            let limits = SegmenterLimits::for_profile(Profile::Device);
+            assert_eq!(
+                limits.idr_hold_max_bytes, SEGMENTER_IDR_HOLD_MAX_BYTES_DEVICE,
+                "idr_hold_max_bytes"
+            );
+            assert_eq!(
+                limits.start_gate_max_video_dropped, SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_DEVICE,
+                "start_gate_max_video_dropped"
+            );
+            assert_eq!(
+                limits.caption_scan_window, SEGMENTER_CAPTION_SCAN_WINDOW,
+                "caption_scan_window"
+            );
+            assert_eq!(
+                limits.pump_batch_items, SEGMENTER_PUMP_BATCH_ITEMS_DEVICE,
+                "pump_batch_items"
+            );
+            assert_eq!(
+                limits.publish,
+                crate::publish_queue::PublishQueueLimits::for_profile(Profile::Device),
+                "publish"
+            );
+            assert_eq!(
+                limits.pending,
+                transmux::segmenter::PendingLimits::for_profile(Profile::Device),
+                "pending"
+            );
+            assert_eq!(
+                limits.ts_max_pcr_fill,
+                transmux::TsHlsTimings::for_profile(Profile::Device).max_pcr_fill,
+                "ts_max_pcr_fill"
+            );
+            assert_eq!(
+                limits.ts_catch_up_hold,
+                transmux::TsHlsTimings::for_profile(Profile::Device).catch_up_hold,
+                "ts_catch_up_hold"
+            );
+            assert_eq!(
+                limits.trunk,
+                crate::trunk::TrunkLimits::for_profile(Profile::Device),
+                "trunk"
+            );
+            assert_eq!(
+                limits.leader_duration_history, SEGMENTER_LEADER_DURATION_HISTORY_DEVICE,
+                "leader_duration_history"
+            );
+        }
+        {
+            let limits = SegmenterLimits::for_profile(Profile::Server);
+            assert_eq!(
+                limits.idr_hold_max_bytes, SEGMENTER_IDR_HOLD_MAX_BYTES_SERVER,
+                "idr_hold_max_bytes"
+            );
+            assert_eq!(
+                limits.start_gate_max_video_dropped, SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_SERVER,
+                "start_gate_max_video_dropped"
+            );
+            assert_eq!(
+                limits.caption_scan_window, SEGMENTER_CAPTION_SCAN_WINDOW,
+                "caption_scan_window"
+            );
+            assert_eq!(
+                limits.pump_batch_items, SEGMENTER_PUMP_BATCH_ITEMS_SERVER,
+                "pump_batch_items"
+            );
+            assert_eq!(
+                limits.publish,
+                crate::publish_queue::PublishQueueLimits::for_profile(Profile::Server),
+                "publish"
+            );
+            assert_eq!(
+                limits.pending,
+                transmux::segmenter::PendingLimits::for_profile(Profile::Server),
+                "pending"
+            );
+            assert_eq!(
+                limits.ts_max_pcr_fill,
+                transmux::TsHlsTimings::for_profile(Profile::Server).max_pcr_fill,
+                "ts_max_pcr_fill"
+            );
+            assert_eq!(
+                limits.ts_catch_up_hold,
+                transmux::TsHlsTimings::for_profile(Profile::Server).catch_up_hold,
+                "ts_catch_up_hold"
+            );
+            assert_eq!(
+                limits.trunk,
+                crate::trunk::TrunkLimits::for_profile(Profile::Server),
+                "trunk"
+            );
+            assert_eq!(
+                limits.leader_duration_history, SEGMENTER_LEADER_DURATION_HISTORY_SERVER,
+                "leader_duration_history"
+            );
+        }
+        {
+            let limits = SegmenterLimits::for_profile(Profile::Headend);
+            assert_eq!(
+                limits.idr_hold_max_bytes, SEGMENTER_IDR_HOLD_MAX_BYTES_HEADEND,
+                "idr_hold_max_bytes"
+            );
+            assert_eq!(
+                limits.start_gate_max_video_dropped, SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_HEADEND,
+                "start_gate_max_video_dropped"
+            );
+            assert_eq!(
+                limits.caption_scan_window, SEGMENTER_CAPTION_SCAN_WINDOW,
+                "caption_scan_window"
+            );
+            assert_eq!(
+                limits.pump_batch_items, SEGMENTER_PUMP_BATCH_ITEMS_HEADEND,
+                "pump_batch_items"
+            );
+            assert_eq!(
+                limits.publish,
+                crate::publish_queue::PublishQueueLimits::for_profile(Profile::Headend),
+                "publish"
+            );
+            assert_eq!(
+                limits.pending,
+                transmux::segmenter::PendingLimits::for_profile(Profile::Headend),
+                "pending"
+            );
+            assert_eq!(
+                limits.ts_max_pcr_fill,
+                transmux::TsHlsTimings::for_profile(Profile::Headend).max_pcr_fill,
+                "ts_max_pcr_fill"
+            );
+            assert_eq!(
+                limits.ts_catch_up_hold,
+                transmux::TsHlsTimings::for_profile(Profile::Headend).catch_up_hold,
+                "ts_catch_up_hold"
+            );
+            assert_eq!(
+                limits.trunk,
+                crate::trunk::TrunkLimits::for_profile(Profile::Headend),
+                "trunk"
+            );
+            assert_eq!(
+                limits.leader_duration_history, SEGMENTER_LEADER_DURATION_HISTORY_HEADEND,
+                "leader_duration_history"
+            );
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| SegmenterLimits::for_profile(p).idr_hold_max_bytes);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "idr_hold_max_bytes: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| SegmenterLimits::for_profile(p).start_gate_max_video_dropped);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "start_gate_max_video_dropped: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| SegmenterLimits::for_profile(p).pump_batch_items);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "pump_batch_items: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| SegmenterLimits::for_profile(p).leader_duration_history);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "leader_duration_history: {v:?}"
+        );
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = SegmenterLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_idr_hold_max_bytes(value);
+            assert_eq!(changed.idr_hold_max_bytes, value);
+            assert_eq!(
+                changed.start_gate_max_video_dropped, base.start_gate_max_video_dropped,
+                "start_gate_max_video_dropped"
+            );
+            assert_eq!(
+                changed.caption_scan_window, base.caption_scan_window,
+                "caption_scan_window"
+            );
+            assert_eq!(
+                changed.pump_batch_items, base.pump_batch_items,
+                "pump_batch_items"
+            );
+            assert_eq!(changed.publish, base.publish, "publish");
+            assert_eq!(changed.pending, base.pending, "pending");
+            assert_eq!(
+                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                "ts_max_pcr_fill"
+            );
+            assert_eq!(
+                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                "ts_catch_up_hold"
+            );
+            assert_eq!(changed.trunk, base.trunk, "trunk");
+            assert_eq!(
+                changed.leader_duration_history, base.leader_duration_history,
+                "leader_duration_history"
+            );
+        }
+        {
+            let base = SegmenterLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_start_gate_max_video_dropped(value);
+            assert_eq!(changed.start_gate_max_video_dropped, value);
+            assert_eq!(
+                changed.idr_hold_max_bytes, base.idr_hold_max_bytes,
+                "idr_hold_max_bytes"
+            );
+            assert_eq!(
+                changed.caption_scan_window, base.caption_scan_window,
+                "caption_scan_window"
+            );
+            assert_eq!(
+                changed.pump_batch_items, base.pump_batch_items,
+                "pump_batch_items"
+            );
+            assert_eq!(changed.publish, base.publish, "publish");
+            assert_eq!(changed.pending, base.pending, "pending");
+            assert_eq!(
+                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                "ts_max_pcr_fill"
+            );
+            assert_eq!(
+                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                "ts_catch_up_hold"
+            );
+            assert_eq!(changed.trunk, base.trunk, "trunk");
+            assert_eq!(
+                changed.leader_duration_history, base.leader_duration_history,
+                "leader_duration_history"
+            );
+        }
+        {
+            let base = SegmenterLimits::for_profile(Profile::Server);
+            let value = core::time::Duration::from_millis(1);
+            let changed = base.with_caption_scan_window(value);
+            assert_eq!(changed.caption_scan_window, value);
+            assert_eq!(
+                changed.idr_hold_max_bytes, base.idr_hold_max_bytes,
+                "idr_hold_max_bytes"
+            );
+            assert_eq!(
+                changed.start_gate_max_video_dropped, base.start_gate_max_video_dropped,
+                "start_gate_max_video_dropped"
+            );
+            assert_eq!(
+                changed.pump_batch_items, base.pump_batch_items,
+                "pump_batch_items"
+            );
+            assert_eq!(changed.publish, base.publish, "publish");
+            assert_eq!(changed.pending, base.pending, "pending");
+            assert_eq!(
+                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                "ts_max_pcr_fill"
+            );
+            assert_eq!(
+                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                "ts_catch_up_hold"
+            );
+            assert_eq!(changed.trunk, base.trunk, "trunk");
+            assert_eq!(
+                changed.leader_duration_history, base.leader_duration_history,
+                "leader_duration_history"
+            );
+        }
+        {
+            let base = SegmenterLimits::for_profile(Profile::Server);
+            let value = crate::preset_units::non_zero(1);
+            let changed = base.with_pump_batch_items(value);
+            assert_eq!(changed.pump_batch_items, value);
+            assert_eq!(
+                changed.idr_hold_max_bytes, base.idr_hold_max_bytes,
+                "idr_hold_max_bytes"
+            );
+            assert_eq!(
+                changed.start_gate_max_video_dropped, base.start_gate_max_video_dropped,
+                "start_gate_max_video_dropped"
+            );
+            assert_eq!(
+                changed.caption_scan_window, base.caption_scan_window,
+                "caption_scan_window"
+            );
+            assert_eq!(changed.publish, base.publish, "publish");
+            assert_eq!(changed.pending, base.pending, "pending");
+            assert_eq!(
+                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                "ts_max_pcr_fill"
+            );
+            assert_eq!(
+                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                "ts_catch_up_hold"
+            );
+            assert_eq!(changed.trunk, base.trunk, "trunk");
+            assert_eq!(
+                changed.leader_duration_history, base.leader_duration_history,
+                "leader_duration_history"
+            );
+        }
+        {
+            let base = SegmenterLimits::for_profile(Profile::Server);
+            let value = crate::publish_queue::PublishQueueLimits::for_profile(Profile::Embedded);
+            let changed = base.with_publish(value);
+            assert_eq!(changed.publish, value);
+            assert_eq!(
+                changed.idr_hold_max_bytes, base.idr_hold_max_bytes,
+                "idr_hold_max_bytes"
+            );
+            assert_eq!(
+                changed.start_gate_max_video_dropped, base.start_gate_max_video_dropped,
+                "start_gate_max_video_dropped"
+            );
+            assert_eq!(
+                changed.caption_scan_window, base.caption_scan_window,
+                "caption_scan_window"
+            );
+            assert_eq!(
+                changed.pump_batch_items, base.pump_batch_items,
+                "pump_batch_items"
+            );
+            assert_eq!(changed.pending, base.pending, "pending");
+            assert_eq!(
+                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                "ts_max_pcr_fill"
+            );
+            assert_eq!(
+                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                "ts_catch_up_hold"
+            );
+            assert_eq!(changed.trunk, base.trunk, "trunk");
+            assert_eq!(
+                changed.leader_duration_history, base.leader_duration_history,
+                "leader_duration_history"
+            );
+        }
+        {
+            let base = SegmenterLimits::for_profile(Profile::Server);
+            let value = transmux::segmenter::PendingLimits::for_profile(Profile::Embedded);
+            let changed = base.with_pending(value);
+            assert_eq!(changed.pending, value);
+            assert_eq!(
+                changed.idr_hold_max_bytes, base.idr_hold_max_bytes,
+                "idr_hold_max_bytes"
+            );
+            assert_eq!(
+                changed.start_gate_max_video_dropped, base.start_gate_max_video_dropped,
+                "start_gate_max_video_dropped"
+            );
+            assert_eq!(
+                changed.caption_scan_window, base.caption_scan_window,
+                "caption_scan_window"
+            );
+            assert_eq!(
+                changed.pump_batch_items, base.pump_batch_items,
+                "pump_batch_items"
+            );
+            assert_eq!(changed.publish, base.publish, "publish");
+            assert_eq!(
+                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                "ts_max_pcr_fill"
+            );
+            assert_eq!(
+                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                "ts_catch_up_hold"
+            );
+            assert_eq!(changed.trunk, base.trunk, "trunk");
+            assert_eq!(
+                changed.leader_duration_history, base.leader_duration_history,
+                "leader_duration_history"
+            );
+        }
+        {
+            let base = SegmenterLimits::for_profile(Profile::Server);
+            let value = core::time::Duration::from_millis(1);
+            let changed = base.with_ts_max_pcr_fill(value);
+            assert_eq!(changed.ts_max_pcr_fill, value);
+            assert_eq!(
+                changed.idr_hold_max_bytes, base.idr_hold_max_bytes,
+                "idr_hold_max_bytes"
+            );
+            assert_eq!(
+                changed.start_gate_max_video_dropped, base.start_gate_max_video_dropped,
+                "start_gate_max_video_dropped"
+            );
+            assert_eq!(
+                changed.caption_scan_window, base.caption_scan_window,
+                "caption_scan_window"
+            );
+            assert_eq!(
+                changed.pump_batch_items, base.pump_batch_items,
+                "pump_batch_items"
+            );
+            assert_eq!(changed.publish, base.publish, "publish");
+            assert_eq!(changed.pending, base.pending, "pending");
+            assert_eq!(
+                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                "ts_catch_up_hold"
+            );
+            assert_eq!(changed.trunk, base.trunk, "trunk");
+            assert_eq!(
+                changed.leader_duration_history, base.leader_duration_history,
+                "leader_duration_history"
+            );
+        }
+        {
+            let base = SegmenterLimits::for_profile(Profile::Server);
+            let value = core::time::Duration::from_millis(1);
+            let changed = base.with_ts_catch_up_hold(value);
+            assert_eq!(changed.ts_catch_up_hold, value);
+            assert_eq!(
+                changed.idr_hold_max_bytes, base.idr_hold_max_bytes,
+                "idr_hold_max_bytes"
+            );
+            assert_eq!(
+                changed.start_gate_max_video_dropped, base.start_gate_max_video_dropped,
+                "start_gate_max_video_dropped"
+            );
+            assert_eq!(
+                changed.caption_scan_window, base.caption_scan_window,
+                "caption_scan_window"
+            );
+            assert_eq!(
+                changed.pump_batch_items, base.pump_batch_items,
+                "pump_batch_items"
+            );
+            assert_eq!(changed.publish, base.publish, "publish");
+            assert_eq!(changed.pending, base.pending, "pending");
+            assert_eq!(
+                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                "ts_max_pcr_fill"
+            );
+            assert_eq!(changed.trunk, base.trunk, "trunk");
+            assert_eq!(
+                changed.leader_duration_history, base.leader_duration_history,
+                "leader_duration_history"
+            );
+        }
+        {
+            let base = SegmenterLimits::for_profile(Profile::Server);
+            let value = crate::trunk::TrunkLimits::for_profile(Profile::Embedded);
+            let changed = base.with_trunk(value);
+            assert_eq!(changed.trunk, value);
+            assert_eq!(
+                changed.idr_hold_max_bytes, base.idr_hold_max_bytes,
+                "idr_hold_max_bytes"
+            );
+            assert_eq!(
+                changed.start_gate_max_video_dropped, base.start_gate_max_video_dropped,
+                "start_gate_max_video_dropped"
+            );
+            assert_eq!(
+                changed.caption_scan_window, base.caption_scan_window,
+                "caption_scan_window"
+            );
+            assert_eq!(
+                changed.pump_batch_items, base.pump_batch_items,
+                "pump_batch_items"
+            );
+            assert_eq!(changed.publish, base.publish, "publish");
+            assert_eq!(changed.pending, base.pending, "pending");
+            assert_eq!(
+                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                "ts_max_pcr_fill"
+            );
+            assert_eq!(
+                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                "ts_catch_up_hold"
+            );
+            assert_eq!(
+                changed.leader_duration_history, base.leader_duration_history,
+                "leader_duration_history"
+            );
+        }
+        {
+            let base = SegmenterLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_leader_duration_history(value);
+            assert_eq!(changed.leader_duration_history, value);
+            assert_eq!(
+                changed.idr_hold_max_bytes, base.idr_hold_max_bytes,
+                "idr_hold_max_bytes"
+            );
+            assert_eq!(
+                changed.start_gate_max_video_dropped, base.start_gate_max_video_dropped,
+                "start_gate_max_video_dropped"
+            );
+            assert_eq!(
+                changed.caption_scan_window, base.caption_scan_window,
+                "caption_scan_window"
+            );
+            assert_eq!(
+                changed.pump_batch_items, base.pump_batch_items,
+                "pump_batch_items"
+            );
+            assert_eq!(changed.publish, base.publish, "publish");
+            assert_eq!(changed.pending, base.pending, "pending");
+            assert_eq!(
+                changed.ts_max_pcr_fill, base.ts_max_pcr_fill,
+                "ts_max_pcr_fill"
+            );
+            assert_eq!(
+                changed.ts_catch_up_hold, base.ts_catch_up_hold,
+                "ts_catch_up_hold"
+            );
+            assert_eq!(changed.trunk, base.trunk, "trunk");
+        }
+    }
+}
