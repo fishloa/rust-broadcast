@@ -288,8 +288,9 @@ pub struct T2miPump {
 /// raw-mode data keeps arriving without ever producing a CRC-valid resync
 /// point. A T2-MI packet's `payload_len_bits` is 16 bits, so the largest
 /// possible packet is `HEADER_LEN(6) + 8192 + CRC_LEN(4)` = 8202 bytes; a
-/// value of at least that lets the scan span a whole maximum-size packet of
-/// corrupted data, a smaller one trades resynchronisation reach for memory.
+/// value bounds the unsynchronised bytes held while hunting: past it the oldest
+/// are discarded and counted in `raw_hunt_bytes_discarded`. A packet whose
+/// front has been found is held until it completes, whatever the value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RawLimits {
     /// Most bytes the hunt buffer keeps; older bytes are discarded and
@@ -330,7 +331,7 @@ const T2MI_CRC_LEN: usize = crate::crc::CRC_LEN;
 /// Worst-case T2-MI packet: header, maximum payload and CRC.
 const T2MI_MAX_PACKET_BYTES: usize = T2MI_HEADER_LEN + T2MI_MAX_PAYLOAD_BYTES + T2MI_CRC_LEN;
 
-/// Embedded: two maximum-size packets, so a full packet survives a corrupt prefix. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: two maximum-size packets of unsynchronised data held while hunting. Provisional until measured on armv7/wasm32 (#4766).
 const RAW_HUNT_EMBEDDED: usize = 2 * T2MI_MAX_PACKET_BYTES;
 /// Device: four maximum-size packets of resynchronisation reach.
 const RAW_HUNT_DEVICE: usize = 4 * T2MI_MAX_PACKET_BYTES;
