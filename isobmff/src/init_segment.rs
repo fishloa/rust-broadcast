@@ -3809,7 +3809,12 @@ impl<'a> Parse<'a> for MhaSampleEntry {
 // ---------------------------------------------------------------------------
 
 /// Fixed bytes of an audio sample entry body after the box header (§12.2.3.2).
-const AUDIO_SAMPLE_ENTRY_FIXED_LEN: usize = 28;
+const AUDIO_SAMPLE_ENTRY_FIXED_LEN: usize = crate::quicktime::sound::V0_FIXED_LEN;
+
+/// The protected visual sample entry type (§13.4.1).
+const ENCV: [u8; BOX_TYPE_SIZE] = *b"encv";
+/// The protected audio sample entry type (§13.4.1).
+const ENCA: [u8; BOX_TYPE_SIZE] = *b"enca";
 
 /// Offset of `data_reference_index` in an audio sample entry body (§12.2.3.2).
 const AUDIO_SAMPLE_ENTRY_DATA_REFERENCE_INDEX_OFFSET: usize = 6;
@@ -3852,6 +3857,14 @@ pub(crate) struct ParsedAudioSampleEntry {
     pub(crate) quicktime: Option<QuickTimeSound>,
     pub(crate) config_boxes: Vec<OpaqueBox>,
     pub(crate) trailing: Vec<u8>,
+}
+
+impl ParsedAudioSampleEntry {
+    /// Bytes of the fixed part before the children: the ISO audio fields
+    /// plus any QuickTime version 1/2 extension.
+    pub(crate) fn fixed_len(&self) -> usize {
+        crate::quicktime::sound::fixed_len(&self.quicktime)
+    }
 }
 
 pub(crate) fn parse_audio_sample_entry(
@@ -4266,6 +4279,91 @@ impl SampleEntryVariant {
             Self::Dts(e) => Some(&e.config_boxes),
             Self::QuickTimeSound(e) => Some(&e.config_boxes),
             _ => None,
+        }
+    }
+
+    /// Bytes of this entry's fixed part, the box header excluded: where its
+    /// child boxes start in the body. Each entry type reports its own, so a
+    /// QuickTime version 1/2 sound description and an entry with string
+    /// fields are measured from what was parsed.
+    #[must_use]
+    pub fn fixed_len(&self) -> usize {
+        let visual = crate::sample_entries::VisualSampleEntryFields::serialized_len();
+        let plain = crate::meta_track::SAMPLE_ENTRY_FIXED_LEN;
+        let sound = crate::quicktime::sound::fixed_len;
+        match self {
+            Self::Avc1(_)
+            | Self::Hevc1(_)
+            | Self::AvcParameterSet(_)
+            | Self::Vvc(_)
+            | Self::Mp4v(_)
+            | Self::Av01(_)
+            | Self::Vp09(_)
+            | Self::QuickTimeVideo(_)
+            | Self::ThreeGppH263(_)
+            | Self::RestrictedVideo(_)
+            | Self::Mjpeg(_)
+            | Self::NaluVideo(_)
+            | Self::Uncv(_)
+            | Self::Vp08(_)
+            | Self::Ffv1(_)
+            | Self::Vc1(_) => visual,
+            Self::Mp4a(entry) => sound(&entry.quicktime),
+            Self::Ac3(entry) => sound(&entry.quicktime),
+            Self::Ec3(entry) => sound(&entry.quicktime),
+            Self::Ac4(entry) => sound(&entry.quicktime),
+            Self::Opus(entry) => sound(&entry.quicktime),
+            Self::Flac(entry) => sound(&entry.quicktime),
+            Self::Mha(entry) => sound(&entry.quicktime),
+            Self::Dts(entry) => sound(&entry.quicktime),
+            Self::QuickTimeSound(entry) => sound(&entry.quicktime),
+            Self::Alac(entry) => entry.fixed_len(),
+            Self::ThreeGppAudio(entry) => entry.fixed_len(),
+            Self::RestrictedAudio(entry) => entry.fixed_len(),
+            Self::IncompleteAudio(entry) => entry.fixed_len(),
+            Self::Mp4AudioEnhancement(entry) => entry.fixed_len(),
+            Self::ThreeGpp2Speech(entry) => entry.fixed_len(),
+            Self::Iamf(entry) => entry.fixed_len(),
+            Self::DtsUhd(entry) => entry.fixed_len(),
+            Self::Mlp(entry) => entry.fixed_len(),
+            Self::Pcm(entry) => entry.fixed_len(),
+            Self::Stpp(entry) => entry.fixed_len(),
+            Self::Sbtt(entry) => entry.fixed_len(),
+            Self::Metx(entry) => entry.fixed_len(),
+            Self::Text(entry) => entry.fixed_len(),
+            Self::Tmcd(entry) => entry.fixed_len(),
+            Self::TimedText(entry) => entry.fixed_len(),
+            Self::Hint(entry) => entry.fixed_len(),
+            Self::DvbIndex(entry) => entry.fixed_len(),
+            Self::ThreeGppCvo(entry) => entry.fixed_len(),
+            Self::Transform(entry) => entry.base().fixed_len(),
+            Self::Wvtt(_)
+            | Self::ClosedCaption(_)
+            | Self::Urim(_)
+            | Self::Mebx(_)
+            | Self::Rgan(_)
+            | Self::ThreeGppMetadata(_)
+            | Self::Mp4s(_)
+            | Self::Dims(_)
+            | Self::EventMessage(_)
+            | Self::Unknown(_) => plain,
+        }
+    }
+
+    /// The fixed-part length of an entry no typed form parsed, by four-CC: a
+    /// protected, restricted or incomplete entry keeps the class it replaced
+    /// (§13.4.1, §13.5.2 Table 14, §13.6.2), anything else the plain
+    /// SampleEntry base.
+    #[must_use]
+    pub(crate) fn untyped_fixed_len(fourcc: &[u8; BOX_TYPE_SIZE]) -> usize {
+        match *fourcc {
+            crate::scheme::RESV | crate::transform::ICPV | ENCV => {
+                crate::sample_entries::VisualSampleEntryFields::serialized_len()
+            }
+            crate::scheme::RESA | crate::transform::ICPA | ENCA => {
+                crate::quicktime::sound::V0_FIXED_LEN
+            }
+            _ => crate::meta_track::SAMPLE_ENTRY_FIXED_LEN,
         }
     }
 
@@ -7024,11 +7122,11 @@ pub fn protect_sample_entry(
     let mut scheme_type = [0u8; BOX_TYPE_SIZE];
     scheme_type.copy_from_slice(&scheme_name[..4]);
 
-    let sinf = crate::cenc::ProtectionSchemeInfoBox {
-        original_format: Some(crate::cenc::OriginalFormatBox {
+    let sinf = crate::cenc::ProtectionSchemeInfoBox::new(
+        Some(crate::cenc::OriginalFormatBox {
             data_format: original_format,
         }),
-        scheme_type: Some(crate::cenc::SchemeTypeBox {
+        Some(crate::cenc::SchemeTypeBox {
             version: 0,
             flags: 0,
             scheme_type,
@@ -7036,14 +7134,14 @@ pub fn protect_sample_entry(
             scheme_uri: None,
             trailing: Vec::new(),
         }),
-        scheme_info: Some(crate::cenc::SchemeInformationBox {
+        Some(crate::cenc::SchemeInformationBox {
             tenc: Some(tenc.clone()),
             stvi: None,
             spki: None,
             extra_boxes: Vec::new(),
         }),
-        extra_boxes: Vec::new(),
-    };
+        Vec::new(),
+    );
     let mut sinf_bytes = alloc::vec![0u8; sinf.serialized_len()];
     let n = sinf.serialize_into(&mut sinf_bytes)?;
     sinf_bytes.truncate(n);

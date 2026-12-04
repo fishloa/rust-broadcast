@@ -187,6 +187,12 @@ pub struct ThreeGppAudioEntry {
 }
 
 impl ThreeGppAudioEntry {
+    /// Bytes of the fixed part before the children, QuickTime extension
+    /// included.
+    pub(crate) fn fixed_len(&self) -> usize {
+        self.entry.fixed_len()
+    }
+
     /// Build an entry for one of the four codes with a single mono channel and
     /// a 16-bit sample size, the layout §6.5 and §6.14 state.
     ///
@@ -550,6 +556,11 @@ pub const CVO_ENTRY: [u8; BOX_TYPE_SIZE] = *b"3gvo";
 const CVO_FIXED: usize = BASE_ENTRY_FIXED + 1;
 
 impl CvoSampleEntry {
+    /// Bytes of the fixed part before the children.
+    pub(crate) const fn fixed_len(&self) -> usize {
+        CVO_FIXED
+    }
+
     /// Build an entry with `granularity` (2 for CVO, 6 for high granularity).
     #[must_use]
     pub fn new(granularity: u8) -> Self {
@@ -602,7 +613,7 @@ impl Serialize for CvoSampleEntry {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        let mut n = BOX_HEADER_MIN_SIZE + CVO_FIXED + self.trailing.len();
+        let mut n = BOX_HEADER_MIN_SIZE + self.fixed_len() + self.trailing.len();
         for child in &self.children {
             n += child.serialized_len();
         }

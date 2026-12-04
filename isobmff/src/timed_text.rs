@@ -1521,6 +1521,11 @@ pub struct TextSampleEntry {
 }
 
 impl TextSampleEntry {
+    /// Bytes of the fixed part before the children.
+    pub(crate) const fn fixed_len(&self) -> usize {
+        BASE_ENTRY_FIXED + TEXT_ENTRY_FIXED
+    }
+
     /// An entry with `data_reference_index` 1, no display flags, the given
     /// justification, background, default box and style, and `font_table`.
     #[must_use]
@@ -1720,8 +1725,7 @@ impl Serialize for TextSampleEntry {
     fn serialized_len(&self) -> usize {
         box_len(
             BOX_HEADER_MIN_SIZE
-                + BASE_ENTRY_FIXED
-                + TEXT_ENTRY_FIXED
+                + self.fixed_len()
                 + self
                     .children
                     .iter()

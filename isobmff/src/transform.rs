@@ -359,6 +359,12 @@ pub struct IncompleteAudioSampleEntry {
 }
 
 impl IncompleteAudioSampleEntry {
+    /// Bytes of the fixed part before the children, QuickTime extension
+    /// included.
+    pub(crate) fn fixed_len(&self) -> usize {
+        self.entry.fixed_len()
+    }
+
     /// The entry's four-CC.
     pub const FOURCC: [u8; BOX_TYPE_SIZE] = ICPA;
 

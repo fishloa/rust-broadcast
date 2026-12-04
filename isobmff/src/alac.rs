@@ -821,6 +821,12 @@ impl AlacSampleEntry {
         self.quicktime.as_ref()
     }
 
+    /// Bytes of the fixed part before the children: the ISO audio fields
+    /// plus any QuickTime version 1/2 extension.
+    pub(crate) fn fixed_len(&self) -> usize {
+        crate::quicktime::sound::fixed_len(&self.quicktime)
+    }
+
     /// The entry's children in wire order.
     #[must_use]
     pub fn children(&self) -> &[AlacChild] {
@@ -909,9 +915,7 @@ impl Serialize for AlacSampleEntry {
 
     fn serialized_len(&self) -> usize {
         box_len(
-            BOX_HEADER_MIN_SIZE
-                + crate::quicktime::sound::fixed_len(&self.quicktime)
-                + children_len(&self.children, &self.trailing),
+            BOX_HEADER_MIN_SIZE + self.fixed_len() + children_len(&self.children, &self.trailing),
         )
     }
 
