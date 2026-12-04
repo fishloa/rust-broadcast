@@ -114,7 +114,7 @@ fn rig_from(
     let (segmenter, _events) = ProgramSegmenter::try_new(
         &trunk,
         route.segmenter_config(),
-        std::sync::Arc::new(std::time::Instant::now),
+        broadcast_core::stage::Instant::ZERO,
     );
     let segmenter = segmenter.expect("a segmentable track set");
     if let Some(init) = segmenter.init_segment() {
@@ -147,6 +147,7 @@ impl Rig {
                 ProgramId::new(0),
                 &rig.trunk,
                 &rig.route,
+                broadcast_core::stage::Instant::ZERO,
             );
         };
         for sample in &first {
@@ -155,12 +156,13 @@ impl Rig {
         for sample in &second {
             publish(self, sample);
         }
-        self.segmenter.flush();
+        self.segmenter.flush(broadcast_core::stage::Instant::ZERO);
         multimux::source::segment::pump_segmenter(
             &mut self.segmenter,
             ProgramId::new(0),
             &self.trunk,
             &self.route,
+            broadcast_core::stage::Instant::ZERO,
         );
     }
 

@@ -115,7 +115,7 @@ pub fn route_app_with_profiles(
         &trunk,
         route.segmenter_config(),
         route.as_ref(),
-        std::sync::Arc::new(std::time::Instant::now),
+        broadcast_core::stage::Instant::ZERO,
     )
     .0
     .expect("segmenter");
@@ -149,11 +149,18 @@ pub fn route_app_with_profiles(
                 ProgramId::new(0),
                 &trunk,
                 &route,
+                broadcast_core::stage::Instant::ZERO,
             );
         }
     }
-    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
-    segmenter.flush();
+    multimux::source::segment::pump_segmenter(
+        &mut segmenter,
+        ProgramId::new(0),
+        &trunk,
+        &route,
+        broadcast_core::stage::Instant::ZERO,
+    );
+    segmenter.flush(broadcast_core::stage::Instant::ZERO);
     let mut streams = HashMap::new();
     streams.insert(
         STREAM.to_string(),

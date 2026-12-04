@@ -4,6 +4,7 @@
 
 ### Changed
 
+- File pacing and segmenter clocks now follow the caller-supplied `broadcast_core::stage::Instant` that already flows through ingest: the file reader converts `next_due` back to a wall deadline for `tokio::time::sleep`, and segmenters read the driver's latest stage instant rather than a host clock (#4801).
 - The trunk, ingest, segmenter, pending, publish-queue, audio-follower, pre-programme hold and push-interleave bounds come from the `Profile::Server` presets of `media-plane` and `transmux`; the private `BASE_TRUNK_LIMITS`, `PENDING_LIMITS`, `SEGMENTER_LIMITS` and `PUBLISH_QUEUE_LIMITS` constants are deleted. The values are unchanged (#4766).
 
 ### Fixed

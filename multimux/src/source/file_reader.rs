@@ -68,7 +68,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Bytes in one mebibyte.
 const MIB: u64 = 1 << 20;
@@ -342,16 +342,18 @@ impl FileReader {
             looping(self.config.loop_file, self.config.max_loops),
             self.config.pace,
             limits,
-            Arc::new(Instant::now),
         );
         let mut file = probed.file;
         let mut buffer = vec![0u8; FILE_READ_CHUNK];
+        let start = std::time::Instant::now();
 
         while !session.drained() {
+            let now = stage::Instant::from_instant(start, std::time::Instant::now());
+            session.on_stage_now(now);
             match session.file_demand() {
                 FileDemand::Bytes => {
                     let read = read_chunk(&self.config.path, &mut file, &mut buffer).await?;
-                    feed_read(&mut session, &buffer[..read])?;
+                    feed_read(&mut session, &buffer[..read], now)?;
                 }
                 FileDemand::BytesAt { offset, len } => {
                     let bytes = read_at(&self.config.path, &mut file, offset, len).await?;
@@ -360,11 +362,11 @@ impl FileReader {
                             offset,
                             bytes: bytes.into(),
                         },
-                        stage::Instant::ZERO,
+                        now,
                     )?;
                 }
                 FileDemand::Eof => {
-                    session.feed(FileInput::Eof, stage::Instant::ZERO)?;
+                    session.feed(FileInput::Eof, now)?;
                 }
                 FileDemand::Rewind => {
                     let next = reprobe_stream_file(&self.config.path, container).await?;
@@ -373,17 +375,12 @@ impl FileReader {
                         session.rewound();
                     } else {
                         let read = read_chunk(&self.config.path, &mut file, &mut buffer).await?;
-                        feed_read(&mut session, &buffer[..read])?;
+                        feed_read(&mut session, &buffer[..read], now)?;
                     }
                 }
                 FileDemand::Wait => {
                     if let Some(due) = session.next_due() {
-                        let now = std::time::Instant::now();
-                        if due > now {
-                            tokio::time::sleep(due - now).await;
-                        } else {
-                            tokio::task::yield_now().await;
-                        }
+                        sleep_until_stage(due, start).await;
                     } else {
                         tokio::task::yield_now().await;
                     }
@@ -720,13 +717,28 @@ async fn read_at(
 }
 
 /// Feed a read: the bytes just read, or end of input for a zero-length read.
-fn feed_read(session: &mut StreamingFileSession, bytes: &[u8]) -> Result<(), MultimuxError> {
+fn feed_read(
+    session: &mut StreamingFileSession,
+    bytes: &[u8],
+    now: stage::Instant,
+) -> Result<(), MultimuxError> {
     if bytes.is_empty() {
-        session.feed(FileInput::Eof, stage::Instant::ZERO)
+        session.feed(FileInput::Eof, now)
     } else {
-        session.feed(FileInput::Bytes(bytes), stage::Instant::ZERO)
+        session.feed(FileInput::Bytes(bytes), now)
     }
     .map_err(MultimuxError::from)
+}
+
+async fn sleep_until_stage(due: stage::Instant, start: std::time::Instant) {
+    if let Some(deadline) = start.checked_add(due.since_epoch()) {
+        let now = std::time::Instant::now();
+        if deadline > now {
+            tokio::time::sleep(deadline - now).await;
+            return;
+        }
+    }
+    tokio::task::yield_now().await;
 }
 
 /// Publish one session event into the standalone reader's caller-supplied
@@ -875,6 +887,7 @@ async fn run_streaming_file_route(
 
     loop {
         let now = stage::Instant::from_instant(start, std::time::Instant::now());
+        driver.session_mut().session.on_stage_now(now);
         match driver.session().file_demand() {
             FileDemand::Bytes => {
                 let read = match read_chunk(path, &mut file, &mut buffer).await {
@@ -916,10 +929,7 @@ async fn run_streaming_file_route(
             FileDemand::Wait => {
                 match driver.session().next_due() {
                     Some(due) => {
-                        let now = std::time::Instant::now();
-                        if due > now {
-                            tokio::time::sleep(due - now).await;
-                        }
+                        sleep_until_stage(due, start).await;
                         // Even an already-due front needs this drain every
                         // iteration: the driver only polls its session on a
                         // feed, a deadline or a finish.
@@ -991,7 +1001,6 @@ impl StreamingFileIngest {
             looping(loop_file, None),
             true,
             limits,
-            Arc::new(Instant::now),
         );
         Self { session }
     }
@@ -1004,7 +1013,7 @@ impl StreamingFileIngest {
         self.session.file_demand()
     }
 
-    fn next_due(&self) -> Option<std::time::Instant> {
+    fn next_due(&self) -> Option<stage::Instant> {
         self.session.next_due()
     }
 
@@ -1020,6 +1029,11 @@ impl broadcast_core::stage::Stage for StreamingFileIngest {
 
     fn feed(&mut self, input: Self::In<'_>, now: stage::Instant) -> Result<(), Self::Error> {
         self.session.feed(input, now)
+    }
+
+    fn on_deadline(&mut self, now: stage::Instant) -> Result<(), Self::Error> {
+        self.session.on_stage_now(now);
+        Ok(())
     }
 
     fn poll(&mut self) -> Option<Self::Out> {
@@ -1176,6 +1190,7 @@ mod playout_tests {
         session: &mut StreamingFileSession,
         bytes: &[u8],
         mut stop: impl FnMut(usize) -> bool,
+        now: stage::Instant,
     ) -> Result<usize, FileReaderError> {
         let mut offset = 0usize;
         let mut released = 0usize;
@@ -1190,16 +1205,16 @@ mod playout_tests {
                             offset: at,
                             bytes: bytes[start..end].to_vec().into(),
                         },
-                        stage::Instant::ZERO,
+                        now,
                     )?;
                 }
                 FileDemand::Bytes if offset < bytes.len() => {
                     let end = (offset + (64 << 10)).min(bytes.len());
-                    session.feed(FileInput::Bytes(&bytes[offset..end]), stage::Instant::ZERO)?;
+                    session.feed(FileInput::Bytes(&bytes[offset..end]), now)?;
                     offset = end;
                 }
                 FileDemand::Eof if !eof => {
-                    session.feed(FileInput::Eof, stage::Instant::ZERO)?;
+                    session.feed(FileInput::Eof, now)?;
                     eof = true;
                 }
                 FileDemand::Done => return Ok(released),
@@ -1233,9 +1248,14 @@ mod playout_tests {
                 matroska: matroska_config(total),
                 ..file_stream_limits(total)
             },
-            Arc::new(Instant::now),
         );
-        let outcome = drive_matroska(&mut session, &bytes, |released| released > 0).await;
+        let outcome = drive_matroska(
+            &mut session,
+            &bytes,
+            |released| released > 0,
+            stage::Instant::ZERO,
+        )
+        .await;
         let error = match outcome {
             Err(error) => error,
             Ok(_) => session.finish().expect_err("no timed sample can be played"),
@@ -1264,26 +1284,31 @@ mod playout_tests {
                 matroska: matroska_config(total),
                 ..file_stream_limits(total)
             },
-            Arc::new(Instant::now),
         );
-        let released = drive_matroska(&mut session, &bytes, |_| false)
+        let released = drive_matroska(&mut session, &bytes, |_| false, stage::Instant::ZERO)
             .await
             .expect("first sample");
         assert_eq!(released, 1, "the first sample is due immediately");
         let due = session.next_due().expect("a paced session has a deadline");
-        let wait = due.saturating_duration_since(std::time::Instant::now());
+        let wait = due.since_epoch();
         assert!(
             wait >= std::time::Duration::from_millis(50)
                 && wait <= std::time::Duration::from_millis(250),
             "the next sample must be paced ~{SECOND_MS} ms after the first, got {wait:?}"
         );
         tokio::time::sleep(wait).await;
-        let released = drive_matroska(&mut session, &bytes, |_| false)
-            .await
-            .expect("second sample");
+        session.on_stage_now(stage::Instant::from_millis(SECOND_MS));
+        let released = drive_matroska(
+            &mut session,
+            &bytes,
+            |_| false,
+            stage::Instant::from_millis(SECOND_MS),
+        )
+        .await
+        .expect("second sample");
         assert_eq!(released, 1, "the second sample is due after its delta");
         let due = session.next_due().expect("a paced session has a deadline");
-        let wait = due.saturating_duration_since(std::time::Instant::now());
+        let wait = due.since_epoch();
         assert!(
             wait >= std::time::Duration::from_millis(120)
                 && wait <= std::time::Duration::from_millis(400),

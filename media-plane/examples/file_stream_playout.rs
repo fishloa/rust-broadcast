@@ -3,8 +3,6 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::num::NonZeroUsize;
-use std::sync::Arc;
-use std::time::Instant as WallInstant;
 
 use broadcast_core::stage::{Instant, Stage};
 use bytes::Bytes;
@@ -118,7 +116,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Looping::Once,
         false,
         limits(),
-        Arc::new(WallInstant::now),
     );
     let mut offset = 0u64;
     let mut eof_sent = false;

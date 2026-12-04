@@ -1,9 +1,8 @@
 //! Thin glue over `media_plane::segmenter::program::ProgramSegmenter`.
 
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::Instant;
 
+use broadcast_core::stage;
 use media_plane::ingress::{IngestDriver, IngestSession, ProgramId};
 use media_plane::segmenter::program::{
     ProgramSegmenter, SegmenterConfig, SegmenterEvent, SegmenterTargets, SiblingTrunks,
@@ -19,7 +18,7 @@ impl SiblingTrunks for RouteHandle {
         mapped: &[(usize, transmux::pipeline::TrackSpec)],
         target_duration: std::time::Duration,
         part_target: std::time::Duration,
-        wall_clock: media_plane::WallClock,
+        now: stage::Instant,
     ) -> Vec<media_plane::segmenter::audio::AudioFollower> {
         // Delegate to split_audio's core builder (applies init to origin).
         crate::source::split_audio::build_core_followers(
@@ -28,7 +27,7 @@ impl SiblingTrunks for RouteHandle {
             mapped,
             target_duration,
             part_target,
-            wall_clock,
+            now,
         )
     }
 
@@ -36,9 +35,9 @@ impl SiblingTrunks for RouteHandle {
         &self,
         trunk: &Trunk,
         tracks: &[transmux::pipeline::TrackSpec],
-        wall_clock: media_plane::WallClock,
+        now: stage::Instant,
     ) -> Vec<media_plane::segmenter::subtitle::SubtitleFollower> {
-        crate::source::split_subtitle::build_followers(self, trunk, tracks, wall_clock)
+        crate::source::split_subtitle::build_followers(self, trunk, tracks, now)
     }
 }
 
@@ -119,17 +118,17 @@ impl SiblingTrunks for &RouteHandle {
         mapped: &[(usize, transmux::pipeline::TrackSpec)],
         target_duration: std::time::Duration,
         part_target: std::time::Duration,
-        wall_clock: media_plane::WallClock,
+        now: stage::Instant,
     ) -> Vec<media_plane::segmenter::audio::AudioFollower> {
-        (**self).build_audio_followers(trunk, mapped, target_duration, part_target, wall_clock)
+        (**self).build_audio_followers(trunk, mapped, target_duration, part_target, now)
     }
     fn build_subtitle_followers(
         &self,
         trunk: &Trunk,
         tracks: &[transmux::pipeline::TrackSpec],
-        wall_clock: media_plane::WallClock,
+        now: stage::Instant,
     ) -> Vec<media_plane::segmenter::subtitle::SubtitleFollower> {
-        (**self).build_subtitle_followers(trunk, tracks, wall_clock)
+        (**self).build_subtitle_followers(trunk, tracks, now)
     }
 }
 
@@ -151,9 +150,10 @@ pub fn pump_segmenter(
     program: ProgramId,
     trunk: &Trunk,
     route: &RouteHandle,
+    now: broadcast_core::stage::Instant,
 ) -> (usize, usize) {
     let mut events: Vec<SegmenterEvent> = Vec::new();
-    let counts = segmenter.pump(program, trunk, &mut events, route);
+    let counts = segmenter.pump(program, trunk, &mut events, route, now);
     apply_audio_part_targets(segmenter, route, trunk);
     apply_segmenter_events(route, program, events);
     counts
@@ -177,7 +177,7 @@ pub fn drive_program_segmenters<S: IngestSession>(
             trunk,
             config.clone(),
             route_handle,
-            Arc::new(Instant::now),
+            driver.now(),
         );
         apply_segmenter_events(route_handle, program, ctor_events);
         let Some(mut segmenter) = segmenter else {
@@ -208,7 +208,8 @@ pub fn drive_program_segmenters<S: IngestSession>(
             continue;
         };
         let mut events: Vec<SegmenterEvent> = Vec::new();
-        let (parts, segments) = segmenter.pump_batch(program, trunk, &mut events, route_handle);
+        let (parts, segments) =
+            segmenter.pump_batch(program, trunk, &mut events, route_handle, driver.now());
         parts_total += parts;
         segments_total += segments;
         apply_audio_part_targets(segmenter, route_handle, trunk);
@@ -218,7 +219,7 @@ pub fn drive_program_segmenters<S: IngestSession>(
     let more = segmenters.values().any(|s| s.backlogged);
     if !more && !driver.health().is_running() {
         for segmenter in segmenters.values_mut() {
-            let (parts, segments) = segmenter.flush();
+            let (parts, segments) = segmenter.flush(driver.now());
             parts_total += parts;
             segments_total += segments;
         }

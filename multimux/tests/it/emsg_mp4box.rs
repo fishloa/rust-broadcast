@@ -124,7 +124,7 @@ fn build_real_trunk(pts_origin: i64, frames: u32) -> (Arc<RouteHandle>, Arc<Trun
         &trunk,
         route.segmenter_config(),
         route.as_ref(),
-        std::sync::Arc::new(std::time::Instant::now),
+        broadcast_core::stage::Instant::ZERO,
     )
     .0
     .expect("segmenter");
@@ -137,8 +137,14 @@ fn build_real_trunk(pts_origin: i64, frames: u32) -> (Arc<RouteHandle>, Arc<Trun
             sample_at(pts, i % SYNC_INTERVAL == 0),
         );
     }
-    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
-    segmenter.flush();
+    multimux::source::segment::pump_segmenter(
+        &mut segmenter,
+        ProgramId::new(0),
+        &trunk,
+        &route,
+        broadcast_core::stage::Instant::ZERO,
+    );
+    segmenter.flush(broadcast_core::stage::Instant::ZERO);
     (Arc::new(route), trunk)
 }
 

@@ -6,8 +6,7 @@
 #![cfg(feature = "std")]
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{self, Stage};
@@ -156,7 +155,6 @@ fn drive_passes(
         Looping::Passes(passes),
         false,
         limits(),
-        Arc::new(Instant::now),
     );
     drive(&mut session, bytes, chunk)
 }
@@ -181,10 +179,16 @@ fn drive(session: &mut StreamingFileSession, bytes: &[u8], chunk: usize) -> Vec<
             FileDemand::Bytes => {
                 if offset >= bytes.len() {
                     session
-                        .feed(FileInput::Eof, stage::Instant::ZERO)
+                        .feed(FileInput::Eof, broadcast_core::stage::Instant::ZERO)
                         .expect("end of input");
                 } else {
-                    offset = feed_chunk(session, bytes, offset, chunk);
+                    offset = feed_chunk(
+                        session,
+                        bytes,
+                        offset,
+                        chunk,
+                        broadcast_core::stage::Instant::ZERO,
+                    );
                 }
             }
             FileDemand::BytesAt { offset: at, len } => {
@@ -201,7 +205,13 @@ fn drive(session: &mut StreamingFileSession, bytes: &[u8], chunk: usize) -> Vec<
                     .expect("byte range");
             }
             FileDemand::Rewind => {
-                offset = feed_chunk(session, bytes, 0, chunk);
+                offset = feed_chunk(
+                    session,
+                    bytes,
+                    0,
+                    chunk,
+                    broadcast_core::stage::Instant::ZERO,
+                );
             }
             FileDemand::Eof => {
                 session
@@ -209,7 +219,13 @@ fn drive(session: &mut StreamingFileSession, bytes: &[u8], chunk: usize) -> Vec<
                     .expect("end of input");
             }
             FileDemand::Wait => {
-                eof_sent = eof_when_exhausted(session, offset, bytes.len(), eof_sent);
+                eof_sent = eof_when_exhausted(
+                    session,
+                    offset,
+                    bytes.len(),
+                    eof_sent,
+                    broadcast_core::stage::Instant::ZERO,
+                );
             }
             _ => {}
         }
@@ -245,6 +261,7 @@ fn eof_when_exhausted(
     offset: usize,
     len: usize,
     sent: bool,
+    _now: stage::Instant,
 ) -> bool {
     if offset >= len && !sent {
         session
@@ -260,10 +277,11 @@ fn feed_chunk(
     bytes: &[u8],
     offset: usize,
     chunk: usize,
+    now: stage::Instant,
 ) -> usize {
     let end = offset.saturating_add(chunk).min(bytes.len());
     session
-        .feed(FileInput::Bytes(&bytes[offset..end]), stage::Instant::ZERO)
+        .feed(FileInput::Bytes(&bytes[offset..end]), now)
         .expect("session feed");
     end
 }
@@ -404,7 +422,6 @@ fn a_matroska_file_streams_from_disk_ranges() {
         Looping::Once,
         false,
         limits,
-        Arc::new(Instant::now),
     );
     let got = drive(&mut session, &bytes, CHUNK);
     let want = test_harness::collect::media_from_matroska(
@@ -598,7 +615,6 @@ fn events_start_established_then_new_program_then_samples() {
         Looping::Once,
         false,
         limits(),
-        Arc::new(Instant::now),
     );
     let mut events = Vec::new();
     let mut offset = 0usize;
@@ -614,11 +630,23 @@ fn events_start_established_then_new_program_then_samples() {
                         .feed(FileInput::Eof, stage::Instant::ZERO)
                         .expect("end of input");
                 } else {
-                    offset = feed_chunk(&mut session, &bytes, offset, CHUNK);
+                    offset = feed_chunk(
+                        &mut session,
+                        &bytes,
+                        offset,
+                        CHUNK,
+                        broadcast_core::stage::Instant::ZERO,
+                    );
                 }
             }
             FileDemand::Wait => {
-                eof_sent = eof_when_exhausted(&mut session, offset, bytes.len(), eof_sent);
+                eof_sent = eof_when_exhausted(
+                    &mut session,
+                    offset,
+                    bytes.len(),
+                    eof_sent,
+                    broadcast_core::stage::Instant::ZERO,
+                );
             }
             FileDemand::Rewind => panic!("a non-looping session never rewinds"),
             FileDemand::Done => {
@@ -693,7 +721,6 @@ fn an_untimed_data_track_is_released_in_arrival_order_and_does_not_stall() {
         Looping::Once,
         false,
         limits.clone(),
-        Arc::new(Instant::now),
     );
     let mut out = Vec::new();
     let mut offset = 0usize;
@@ -714,7 +741,13 @@ fn an_untimed_data_track_is_released_in_arrival_order_and_does_not_stall() {
                         .feed(FileInput::Eof, stage::Instant::ZERO)
                         .expect("end of input");
                 } else {
-                    offset = feed_chunk(&mut session, &bytes, offset, chunk);
+                    offset = feed_chunk(
+                        &mut session,
+                        &bytes,
+                        offset,
+                        chunk,
+                        broadcast_core::stage::Instant::ZERO,
+                    );
                     assert!(
                         session.queued_sample_bytes() <= limits.max_queued_bytes + chunk,
                         "held {} bytes after one {chunk}-byte chunk",
@@ -723,7 +756,13 @@ fn an_untimed_data_track_is_released_in_arrival_order_and_does_not_stall() {
                 }
             }
             FileDemand::Wait => {
-                eof_sent = eof_when_exhausted(&mut session, offset, bytes.len(), eof_sent);
+                eof_sent = eof_when_exhausted(
+                    &mut session,
+                    offset,
+                    bytes.len(),
+                    eof_sent,
+                    broadcast_core::stage::Instant::ZERO,
+                );
             }
             _ => {}
         }
@@ -784,7 +823,6 @@ fn no_playable_samples_is_a_typed_error_after_the_first_pass() {
         Looping::Passes(2),
         false,
         limits(),
-        Arc::new(Instant::now),
     );
     session
         .feed(FileInput::Bytes(&bytes), stage::Instant::ZERO)
@@ -807,7 +845,6 @@ fn truncated_tail_plays_whole_samples_and_loops_cleanly() {
         Looping::Passes(2),
         false,
         limits(),
-        Arc::new(Instant::now),
     );
     let mut passes: Vec<Vec<Emitted>> = Vec::new();
     let mut current = Vec::new();
@@ -830,16 +867,34 @@ fn truncated_tail_plays_whole_samples_and_loops_cleanly() {
                         .feed(FileInput::Eof, stage::Instant::ZERO)
                         .expect("end of input");
                 } else {
-                    offset = feed_chunk(&mut session, &bytes[..cut], offset, 4096);
+                    offset = feed_chunk(
+                        &mut session,
+                        &bytes[..cut],
+                        offset,
+                        4096,
+                        broadcast_core::stage::Instant::ZERO,
+                    );
                 }
             }
             FileDemand::Rewind => {
                 passes.push(std::mem::take(&mut current));
-                offset = feed_chunk(&mut session, &bytes[..cut], 0, 4096);
+                offset = feed_chunk(
+                    &mut session,
+                    &bytes[..cut],
+                    0,
+                    4096,
+                    broadcast_core::stage::Instant::ZERO,
+                );
                 eof_sent = false;
             }
             FileDemand::Wait => {
-                eof_sent = eof_when_exhausted(&mut session, offset, cut, eof_sent);
+                eof_sent = eof_when_exhausted(
+                    &mut session,
+                    offset,
+                    cut,
+                    eof_sent,
+                    broadcast_core::stage::Instant::ZERO,
+                );
             }
             FileDemand::Done => {
                 passes.push(std::mem::take(&mut current));
@@ -937,14 +992,19 @@ fn demand_is_wait_once_the_read_ahead_is_full_and_bytes_after_draining() {
         Looping::Once,
         false,
         limits(),
-        Arc::new(Instant::now),
     );
     let mut offset = 0usize;
     while session.file_demand() == FileDemand::Bytes {
         if offset >= bytes.len() {
             break;
         }
-        offset = feed_chunk(&mut session, &bytes, offset, 4096);
+        offset = feed_chunk(
+            &mut session,
+            &bytes,
+            offset,
+            4096,
+            broadcast_core::stage::Instant::ZERO,
+        );
     }
     assert_eq!(
         session.file_demand(),
@@ -969,7 +1029,6 @@ fn a_track_set_change_between_passes_is_reannounced() {
         Looping::Passes(2),
         false,
         limits(),
-        Arc::new(Instant::now),
     );
     let mut announced: Vec<Vec<TrackSpec>> = Vec::new();
     let mut bytes: &[u8] = &first;
@@ -986,16 +1045,34 @@ fn a_track_set_change_between_passes_is_reannounced() {
                         .feed(FileInput::Eof, stage::Instant::ZERO)
                         .expect("end of input");
                 } else {
-                    offset = feed_chunk(&mut session, bytes, offset, CHUNK);
+                    offset = feed_chunk(
+                        &mut session,
+                        bytes,
+                        offset,
+                        CHUNK,
+                        broadcast_core::stage::Instant::ZERO,
+                    );
                 }
             }
             FileDemand::Rewind => {
                 bytes = &second;
-                offset = feed_chunk(&mut session, bytes, 0, CHUNK);
+                offset = feed_chunk(
+                    &mut session,
+                    bytes,
+                    0,
+                    CHUNK,
+                    broadcast_core::stage::Instant::ZERO,
+                );
                 eof_sent = false;
             }
             FileDemand::Wait => {
-                eof_sent = eof_when_exhausted(&mut session, offset, bytes.len(), eof_sent);
+                eof_sent = eof_when_exhausted(
+                    &mut session,
+                    offset,
+                    bytes.len(),
+                    eof_sent,
+                    broadcast_core::stage::Instant::ZERO,
+                );
             }
             FileDemand::Done => {
                 done = true;
@@ -1050,18 +1127,13 @@ fn loop_offsets_overflow_is_a_typed_error() {
 #[test]
 fn paced_sample_is_not_released_before_it_is_due() {
     let bytes = test_fixtures::read("ts/h264-aac.ts");
-    let fake_now = Arc::new(std::sync::Mutex::new(Instant::now()));
-    let clock = {
-        let fake_now = Arc::clone(&fake_now);
-        Arc::new(move || *fake_now.lock().expect("clock lock"))
-    };
+    let mut now = stage::Instant::ZERO;
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
         ProgramId::new(0),
         Looping::Once,
         true,
         limits(),
-        clock,
     );
     let mut offset = 0usize;
     let mut eof_sent = false;
@@ -1075,15 +1147,13 @@ fn paced_sample_is_not_released_before_it_is_due() {
         match session.file_demand() {
             FileDemand::Bytes => {
                 if offset >= bytes.len() {
-                    session
-                        .feed(FileInput::Eof, stage::Instant::ZERO)
-                        .expect("end of input");
+                    session.feed(FileInput::Eof, now).expect("end of input");
                 } else {
-                    offset = feed_chunk(&mut session, &bytes, offset, CHUNK);
+                    offset = feed_chunk(&mut session, &bytes, offset, CHUNK, now);
                 }
             }
             FileDemand::Wait => {
-                eof_sent = eof_when_exhausted(&mut session, offset, bytes.len(), eof_sent);
+                eof_sent = eof_when_exhausted(&mut session, offset, bytes.len(), eof_sent, now);
             }
             FileDemand::Rewind | FileDemand::Done => panic!("a one-pass paced session"),
             _ => {}
@@ -1104,16 +1174,18 @@ fn paced_sample_is_not_released_before_it_is_due() {
     }
     assert_eq!(samples, 1, "the first sample is due immediately");
     let due = session.next_due().expect("a paced session has a deadline");
-    let injected_now = *fake_now.lock().expect("clock lock");
-    assert!(due > injected_now, "the next sample is not due yet");
+    assert!(due > now, "the next sample is not due yet");
     assert!(
         !matches!(session.poll(), Some(SessionEvent::Sample { .. })),
         "polling before the deadline releases nothing"
     );
-    *fake_now.lock().expect("clock lock") = due;
+    now = due;
+    session
+        .feed(FileInput::Eof, now)
+        .expect("clock advance feed");
     assert!(
         (0..64).any(|_| matches!(session.poll(), Some(SessionEvent::Sample { .. }))),
-        "advancing the injected clock to the deadline releases the next sample"
+        "advancing the injected stage clock to the deadline releases the next sample"
     );
 }
 
@@ -1126,7 +1198,6 @@ fn drive_mp4(bytes: &[u8], limits: FileStreamLimits) -> Vec<Emitted> {
         Looping::Once,
         false,
         limits,
-        Arc::new(Instant::now),
     );
     let mut out = Vec::new();
     for _iteration in 0..(bytes.len() + 4096) {
@@ -1311,7 +1382,6 @@ fn samples_queued_for_a_removed_track_are_delivered_before_the_removal() {
         Looping::Once,
         false,
         limits(),
-        Arc::new(Instant::now),
     );
     session
         .feed(FileInput::Bytes(&bytes), stage::Instant::ZERO)

@@ -5,7 +5,9 @@
 //! waited too long or grown too deep, by the caller's [`PublishQueueLimits`].
 
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use broadcast_core::stage;
 
 use transmux::ll_hls::PartInfo;
 
@@ -67,9 +69,9 @@ pub fn part_entry(part: PartInfo) -> PartEntry {
 pub fn drain_publish_queue(
     segment_writer: &mut SegmentWriter,
     pending: &mut VecDeque<PendingPublish>,
-    pending_since: &mut Option<Instant>,
+    pending_since: &mut Option<stage::Instant>,
     limits: PublishQueueLimits,
-    now: Instant,
+    now: stage::Instant,
 ) {
     loop {
         let Some(item) = pending.pop_front() else {
@@ -181,13 +183,13 @@ mod tests {
         );
         let mut writer = trunk.segment_writer().expect("segment writer");
         let mut pending = VecDeque::from([PendingPublish::Segment(segment(1))]);
-        let mut since = Some(Instant::now());
+        let mut since = Some(stage::Instant::ZERO);
         drain_publish_queue(
             &mut writer,
             &mut pending,
             &mut since,
             test_publish_limits(),
-            Instant::now(),
+            stage::Instant::ZERO,
         );
         assert!(pending.is_empty());
         assert!(since.is_none());
@@ -224,7 +226,7 @@ mod tests {
             &mut pending,
             &mut since,
             test_publish_limits(),
-            Instant::now(),
+            stage::Instant::ZERO,
         );
 
         assert!(
@@ -264,7 +266,7 @@ mod tests {
             .try_publish_segment(segment(1))
             .expect("the first segment fits");
 
-        let base = Instant::now();
+        let base = stage::Instant::ZERO;
         let mut pending = VecDeque::from([PendingPublish::Segment(segment(2))]);
         let mut since = Some(base);
         drain_publish_queue(
@@ -272,7 +274,8 @@ mod tests {
             &mut pending,
             &mut since,
             test_publish_limits(),
-            base + TEST_PENDING_PUBLISH_MAX_WAIT + Duration::from_secs(1),
+            base.checked_add(TEST_PENDING_PUBLISH_MAX_WAIT + Duration::from_secs(1))
+                .expect("injected now fits the clock"),
         );
         assert!(pending.is_empty(), "the wait bound must unblock the queue");
         assert!(since.is_none());

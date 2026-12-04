@@ -41,7 +41,7 @@ pub const CLOCK_TABLE: &[ClockCrate] = &[
             ),
             (
                 "src/driver.rs",
-                91,
+                92,
                 "Instant::now",
                 "default source of the optional with_clock override; a test injects its own",
             ),

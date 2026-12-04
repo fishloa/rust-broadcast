@@ -33,7 +33,7 @@ pub(crate) fn build_core_followers(
     mapped: &[(usize, TrackSpec)],
     target_duration: std::time::Duration,
     part_target: std::time::Duration,
-    wall_clock: media_plane::WallClock,
+    now: broadcast_core::stage::Instant,
 ) -> Vec<media_plane::segmenter::audio::AudioFollower> {
     if mapped.is_empty() {
         return Vec::new();
@@ -51,7 +51,7 @@ pub(crate) fn build_core_followers(
                 media_plane::segmenter::audio::AudioFollowerLimits::for_profile(
                     broadcast_core::Profile::Server,
                 ),
-                wall_clock.clone(),
+                now,
             )?
             .with_rendition(*rendition);
             if let Some(init) = core.take_init() {

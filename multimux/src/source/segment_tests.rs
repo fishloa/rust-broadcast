@@ -8,7 +8,6 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
-use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::ids::TrackId;
@@ -1450,14 +1449,20 @@ fn program_segmenter_notes_each_segments_start_media_time() {
         &trunk,
         route.segmenter_config(),
         &route,
-        Arc::new(std::time::Instant::now),
+        broadcast_core::stage::Instant::ZERO,
     );
     let mut segmenter = segmenter.expect("segmenter builds");
     // `pump_segmenter` drains the backlog cursor and publishes whatever
     // segments that produced, applying the returned events to the route —
     // the production path.
-    crate::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
-    let (parts, segments) = segmenter.flush();
+    crate::source::segment::pump_segmenter(
+        &mut segmenter,
+        ProgramId::new(0),
+        &trunk,
+        &route,
+        broadcast_core::stage::Instant::ZERO,
+    );
+    let (parts, segments) = segmenter.flush(broadcast_core::stage::Instant::ZERO);
     assert!(
         parts + segments > 0,
         "the production path must have published something"
@@ -1663,7 +1668,7 @@ fn jump_source_starts(jump: i64) -> Vec<Option<u64>> {
         &trunk,
         route.segmenter_config(),
         &route,
-        Arc::new(std::time::Instant::now),
+        broadcast_core::stage::Instant::ZERO,
     );
     let mut segmenter = segmenter.expect("segmenter");
     for i in 0..120u32 {
@@ -1680,9 +1685,15 @@ fn jump_source_starts(jump: i64) -> Vec<Option<u64>> {
             media_plane::trunk::RetentionClass::Timed,
             sample,
         );
-        crate::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
+        crate::source::segment::pump_segmenter(
+            &mut segmenter,
+            ProgramId::new(0),
+            &trunk,
+            &route,
+            broadcast_core::stage::Instant::ZERO,
+        );
     }
-    segmenter.flush();
+    segmenter.flush(broadcast_core::stage::Instant::ZERO);
     (1..=3)
         .map(|seq| {
             trunk
@@ -1769,7 +1780,7 @@ fn sibling_trunk_built_by_the_host_carries_the_routes_trunk_config() {
         &mapped,
         Duration::from_secs(1),
         Duration::from_millis(250),
-        Arc::new(std::time::Instant::now),
+        broadcast_core::stage::Instant::ZERO,
     );
     assert_eq!(followers.len(), 1, "one audio rendition, one follower");
     let servings = route.audio_servings(ProgramId::new(0));
@@ -1803,7 +1814,7 @@ fn route_segments_without_any_output_auth() {
         &trunk,
         route.segmenter_config(),
         &route,
-        Arc::new(std::time::Instant::now),
+        broadcast_core::stage::Instant::ZERO,
     );
     assert!(events.is_empty(), "an empty trunk builds no segmenter");
     assert!(segmenter.is_none(), "an empty trunk builds no segmenter");

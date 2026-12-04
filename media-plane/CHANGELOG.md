@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
-- Pacing, publish-queue and segmenter-timeline clocks come from the caller: `StreamingFileSession::new`, `ProgramSegmenter::try_new`/`try_new_with_siblings`, `AudioFollower::try_new`, `SubtitleFollower::try_new`, `SiblingTrunks` and `drain_publish_queue` take a `WallClock` (or an `Instant`). A new `deadlines` guard rejects unreviewed host-clock reads in this crate and `dvb-ci-runtime`; the one blocking `SegmentWriter::publish_segment` wait is documented and allowlisted (#4801).
+- Pacing, publish-queue and segmenter-timeline clocks come from the caller's `broadcast_core::stage::Instant`: `StreamingFileSession` uses the `Stage::feed` now, `IngestDriver::now` carries it to segmenters, and `next_due` returns a stage instant. `WallClock` is deleted. A new `deadlines` guard rejects unreviewed host-clock reads in this crate and `dvb-ci-runtime`; the one blocking `SegmentWriter::publish_segment` wait is documented and allowlisted (#4801).
 
 ### Added
 

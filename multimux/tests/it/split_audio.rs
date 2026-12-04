@@ -167,10 +167,22 @@ fn feed(
             sources[ti].samples[si].clone(),
         );
         if n % PUMP_EVERY == 0 {
-            multimux::source::segment::pump_segmenter(segmenter, ProgramId::new(0), trunk, route);
+            multimux::source::segment::pump_segmenter(
+                segmenter,
+                ProgramId::new(0),
+                trunk,
+                route,
+                broadcast_core::stage::Instant::ZERO,
+            );
         }
     }
-    multimux::source::segment::pump_segmenter(segmenter, ProgramId::new(0), trunk, route);
+    multimux::source::segment::pump_segmenter(
+        segmenter,
+        ProgramId::new(0),
+        trunk,
+        route,
+        broadcast_core::stage::Instant::ZERO,
+    );
 }
 
 fn publish_interleaved(
@@ -190,7 +202,7 @@ fn publish_interleaved(
         VIDEO_LEAD_SECS,
         keep,
     );
-    segmenter.flush();
+    segmenter.flush(broadcast_core::stage::Instant::ZERO);
 }
 
 struct Live {
@@ -305,7 +317,7 @@ fn build_rig(
         &trunk,
         route.segmenter_config(),
         route.as_ref(),
-        std::sync::Arc::new(std::time::Instant::now),
+        broadcast_core::stage::Instant::ZERO,
     )
     .0
     .expect("segmenter");
@@ -948,7 +960,7 @@ async fn split_audio_track_appearing_mid_stream_starts_at_next_cut() {
         &trunk,
         route.segmenter_config(),
         route.as_ref(),
-        std::sync::Arc::new(std::time::Instant::now),
+        broadcast_core::stage::Instant::ZERO,
     )
     .0
     .expect("segmenter");
@@ -964,7 +976,13 @@ async fn split_audio_track_appearing_mid_stream_starts_at_next_cut() {
     };
     publish(early_video, 0..half(early_video));
     publish(a0, 0..half(a0));
-    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
+    multimux::source::segment::pump_segmenter(
+        &mut segmenter,
+        ProgramId::new(0),
+        &trunk,
+        &route,
+        broadcast_core::stage::Instant::ZERO,
+    );
 
     writer.set_tracks(vec![
         early_video.spec.clone(),
@@ -974,8 +992,14 @@ async fn split_audio_track_appearing_mid_stream_starts_at_next_cut() {
     publish(early_video, half(early_video)..early_video.samples.len());
     publish(a0, half(a0)..a0.samples.len());
     publish(a1, half(a1)..a1.samples.len());
-    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
-    segmenter.flush();
+    multimux::source::segment::pump_segmenter(
+        &mut segmenter,
+        ProgramId::new(0),
+        &trunk,
+        &route,
+        broadcast_core::stage::Instant::ZERO,
+    );
+    segmenter.flush(broadcast_core::stage::Instant::ZERO);
 
     let rig = Rig {
         app: app_for(route),
@@ -2213,7 +2237,7 @@ async fn run_on(route: &Arc<RouteHandle>, trunk: &Arc<Trunk>, sources: &[Source]
         trunk,
         route.segmenter_config(),
         route.as_ref(),
-        std::sync::Arc::new(std::time::Instant::now),
+        broadcast_core::stage::Instant::ZERO,
     )
     .0
     .expect("segmenter");
