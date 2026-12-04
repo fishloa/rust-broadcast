@@ -23,8 +23,8 @@ pub struct Limits {
     pub max_segment_bytes: usize,
 }
 
-/// Embedded: 2 MiB, a multi-hour VOD playlist with tokenised URLs. Provisional until measured on armv7/wasm32 (#4766).
-const HLS_MAX_PLAYLIST_BYTES_EMBEDDED: usize = 2 << 20;
+/// Embedded: 4 MiB, the largest real VOD playlist, so no real document is refused. Provisional until measured on armv7/wasm32 (#4766).
+const HLS_MAX_PLAYLIST_BYTES_EMBEDDED: usize = 4 << 20;
 /// Device: 4 MiB, the largest real VOD playlist a player meets.
 const HLS_MAX_PLAYLIST_BYTES_DEVICE: usize = 4 << 20;
 /// Server: 4 MiB, the value the origin always used.
@@ -39,14 +39,8 @@ const HLS_MAX_SEGMENTS_DEVICE: usize = 500_000;
 const HLS_MAX_SEGMENTS_SERVER: usize = 1_000_000;
 /// Headend: 4 000 000 segments, the backstop under the playlist byte cap.
 const HLS_MAX_SEGMENTS_HEADEND: usize = 4_000_000;
-/// Embedded: 32 MiB, a 10 s 1080p segment several times over. Provisional until measured on armv7/wasm32 (#4766).
-const HLS_MAX_SEGMENT_BYTES_EMBEDDED: usize = 32 << 20;
-/// Device: 64 MiB, a 10 s 4K segment at 50 Mbit/s.
-const HLS_MAX_SEGMENT_BYTES_DEVICE: usize = 64 << 20;
-/// Server: 64 MiB, the value the origin always used, a 10 s 4K segment at 50 Mbit/s.
-const HLS_MAX_SEGMENT_BYTES_SERVER: usize = 64 << 20;
-/// Headend: 256 MiB, a long mezzanine-rate contribution segment.
-const HLS_MAX_SEGMENT_BYTES_HEADEND: usize = 256 << 20;
+/// Every profile: 64 MiB, a ceiling not an allocation, so a 10 s 4K segment at 50 Mbit/s is never refused.
+const HLS_MAX_SEGMENT_BYTES: usize = 64 << 20;
 
 impl Limits {
     /// The [`broadcast_core::Profile`] preset, replaceable through its `with_*`
@@ -66,12 +60,7 @@ impl Limits {
                 HLS_MAX_SEGMENTS_SERVER,
                 HLS_MAX_SEGMENTS_HEADEND,
             ),
-            max_segment_bytes: profile.select(
-                HLS_MAX_SEGMENT_BYTES_EMBEDDED,
-                HLS_MAX_SEGMENT_BYTES_DEVICE,
-                HLS_MAX_SEGMENT_BYTES_SERVER,
-                HLS_MAX_SEGMENT_BYTES_HEADEND,
-            ),
+            max_segment_bytes: HLS_MAX_SEGMENT_BYTES,
         }
     }
 
@@ -110,11 +99,23 @@ mod preset_tests {
         assert_eq!(server.max_segment_bytes, 64 << 20);
         let headend = Limits::for_profile(Profile::Headend);
         assert_eq!(headend.max_segments, 4_000_000);
-        assert_eq!(headend.max_segment_bytes, 256 << 20);
-        assert_eq!(
-            Limits::for_profile(Profile::Device).max_segment_bytes,
-            64 << 20
-        );
+        assert_eq!(headend.max_segment_bytes, 64 << 20);
+        assert_eq!(headend.max_playlist_bytes, 16 << 20);
+    }
+
+    #[test]
+    fn per_unit_caps_are_equal_on_every_profile() {
+        for profile in Profile::ALL {
+            assert_eq!(
+                Limits::for_profile(profile).max_segment_bytes,
+                64 << 20,
+                "{profile:?}"
+            );
+            assert!(
+                Limits::for_profile(profile).max_playlist_bytes >= 4 << 20,
+                "{profile:?}"
+            );
+        }
     }
 
     #[test]
@@ -123,7 +124,6 @@ mod preset_tests {
         for v in [
             all.map(|l| l.max_playlist_bytes),
             all.map(|l| l.max_segments),
-            all.map(|l| l.max_segment_bytes),
         ] {
             assert!(v.windows(2).all(|w| w[0] <= w[1]), "{v:?}");
         }

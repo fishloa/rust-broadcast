@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `limits::Limits::for_profile(broadcast_core::Profile)`, a preset whose every value is a documented constant, with a typed `with_*` setter for every field (#4766, #4775). The `Server` preset is the bound `multimux` always parsed under.
+- `limits::Limits::for_profile(broadcast_core::Profile)`, a preset whose every value is a documented constant, with a typed `with_*` setter for every field (#4766, #4775). The `Server` preset is the bound `multimux` always parsed under. Every profile accepts a 64 MiB segment (a per-unit cap is a ceiling, not an allocation, so it is the same on all four) and a playlist of at least 4 MiB.
 
 ## [0.10.0] - 2026-12-04
 ### Fixed
