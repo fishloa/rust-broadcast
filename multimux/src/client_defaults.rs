@@ -307,6 +307,9 @@ pub const SRT_CHANNELS: srt_runtime::io::ChannelCapacities = srt_runtime::io::Ch
     deliver: NonZeroUsize::new(4096).unwrap(),
     accept: NonZeroUsize::new(64).unwrap(),
 };
+/// Fresh in-sequence packets per TSBPD drift-sampling window. The SRT draft gives no number, so
+/// the origin chooses 1000, matching the effective value before the bound became caller-supplied.
+pub const SRT_DRIFT_SAMPLE_COUNT: u32 = 1000;
 /// Longest reason reported for a refused (429/503) response, in bytes.
 pub const MAX_REFUSED_REASON_BYTES: usize = 256;
 /// LiveCC `MAXBW` of every SRT connection the origin runs, 1 Gbit/s.
@@ -582,6 +585,8 @@ pub fn srt_caller_config() -> SrtCallerConfig {
             handshake_retransmit_after: SRT_HANDSHAKE_RETRANSMIT_AFTER,
             handshake_max_retries: SRT_HANDSHAKE_MAX_RETRIES,
             arq: SRT_ARQ_BOUNDS,
+            drift_window: core::num::NonZeroU32::new(SRT_DRIFT_SAMPLE_COUNT)
+                .expect("the origin's drift window is non-zero"),
         },
         broadcast_net::net::UdpOptions::new(),
     )

@@ -42,7 +42,7 @@
 //!   (An earlier version used plain modular arithmetic, dropping `PktTsbpdTime`
 //!   back near zero on every wrap — issue #1063.)
 //! - Drift (§4.7, rules 26-27) is estimated internally from fresh in-sequence
-//!   packets, in a packet-count-based window ([`DRIFT_SAMPLE_COUNT`]); the
+//!   packets, in a packet-count-based window supplied by the caller; the
 //!   window average is applied as `Drift`, with any part beyond
 //!   [`DRIFT_MAX_US`] moved into the time base, mirroring libsrt's tracer.
 //!
@@ -60,22 +60,16 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use broadcast_core::stage::Instant;
+use core::num::NonZeroU32;
 use core::time::Duration;
 
 use crate::arq::seq;
-
-/// How many fresh in-sequence packets make up one drift-sampling window
-/// (`private/specs-verified/rules/srt-tsbpd.md` rules 26-27: "based on packet count, not time
-/// duration"). The draft gives no number (the srt-tsbpd.md "Ambiguous" list
-/// says so); 1000 samples is this crate's own choice, with no recorded ground
-/// beyond that.
-pub const DRIFT_SAMPLE_COUNT: u32 = 1000;
 
 /// The most a drift correction may move `Drift` itself, in microseconds; any
 /// excess of the window average is folded into `TsbpdTimeBase` instead.
 /// `private/specs-verified/rules/srt-tsbpd.md` rules 26-27 describe the
 /// correction but give no bound: the 5 ms is implementation-defined, matching
-/// libsrt's tracer (see [`DRIFT_SAMPLE_COUNT`]).
+/// libsrt's tracer. The drift window's length is the caller's.
 pub const DRIFT_MAX_US: i64 = 5_000;
 
 /// Minimum negotiated `TsbpdDelay` — 120 milliseconds
@@ -190,7 +184,7 @@ const TIMESTAMP_SPACE: broadcast_common::modular::Modulus =
 ///   timestamp clock; moved by the drift tracer past [`DRIFT_MAX_US`].
 /// - `TsbpdDelay` (ms, rule 10) — receiver latency buffer, floor 120 ms.
 /// - `Drift` (µs, rules 24-27) — current drift correction; seeded at
-///   construction and re-estimated every [`DRIFT_SAMPLE_COUNT`] fresh packets.
+///   construction and re-estimated every caller-supplied number of fresh packets.
 /// - `TLPKTDROP_THRESHOLD` (rule 19) — threshold beyond which a packet whose
 ///   play time has passed is dropped; enabled by default.
 /// - `next_release` — the next sequence number to release (cumulative delivery
@@ -211,6 +205,10 @@ pub struct TsbpdScheduler {
     drift_sample_sum: i64,
     /// Samples in the current drift window.
     drift_sample_count: u32,
+    /// Fresh in-sequence packets that close one drift-sampling window
+    /// (`private/specs-verified/rules/srt-tsbpd.md` rules 26-27). The draft gives no number, so
+    /// the caller supplies one; zero is rejected by [`crate::io::IoConfig::new`].
+    drift_window: NonZeroU32,
     /// `TLPKTDROP_THRESHOLD` — threshold for too-late packet drop, in
     /// microseconds (rule 19, §4.6 L2664-2670). Computed as
     /// `1.25 * TsbpdDelay_ms * 1000` when constructed; exposed as a field
@@ -264,6 +262,8 @@ impl TsbpdScheduler {
     ///   (rule 19).
     /// * `max_pending_skips` — most Drop Request ranges remembered ahead of
     ///   the release point; further ranges are not remembered.
+    /// * `drift_window` — fresh in-sequence packets per drift-sampling window;
+    ///   the caller's bound, never chosen here.
     pub fn new(
         initial_seq: u32,
         tsbpd_time_base: i64,
@@ -272,6 +272,7 @@ impl TsbpdScheduler {
         tlpktdrop_enabled: bool,
         tlpktdrop_threshold_us: Option<u64>,
         max_pending_skips: usize,
+        drift_window: NonZeroU32,
     ) -> Self {
         let tsbpd_delay_ms = u64::try_from(tsbpd_delay.as_millis())
             .unwrap_or(u64::MAX)
@@ -292,6 +293,7 @@ impl TsbpdScheduler {
             drift_us,
             drift_sample_sum: 0,
             drift_sample_count: 0,
+            drift_window,
             tlpktdrop_threshold_us,
             tlpktdrop_enabled,
             next_release: initial_seq,
@@ -346,7 +348,7 @@ impl TsbpdScheduler {
     /// Add one drift sample for a fresh packet that arrived at `now_us` with
     /// (unwrapped) timestamp `unwrapped_ts`: how far its arrival is past the
     /// `TsbpdTimeBase + PKT_TIMESTAMP` the receiver expected (§4.7). After
-    /// [`DRIFT_SAMPLE_COUNT`] samples the window average becomes the new
+    /// Once `drift_window` samples the window average becomes the new
     /// `Drift`; the part beyond [`DRIFT_MAX_US`] is folded into the time base
     /// so `Drift` stays small (the same split libsrt's tracer makes). The
     /// window is packet-count based, not time based (rule 27).
@@ -357,10 +359,11 @@ impl TsbpdScheduler {
             .drift_sample_sum
             .saturating_add(arrival.saturating_sub(expected));
         self.drift_sample_count += 1;
-        if self.drift_sample_count < DRIFT_SAMPLE_COUNT {
+        if self.drift_sample_count < self.drift_window.get() {
             return;
         }
-        let average = self.drift_sample_sum / i64::from(DRIFT_SAMPLE_COUNT);
+        let window = i64::from(self.drift_window.get());
+        let average = self.drift_sample_sum / window;
         self.drift_sample_sum = 0;
         self.drift_sample_count = 0;
         let overdrift = if average > DRIFT_MAX_US {
@@ -752,6 +755,7 @@ mod tests {
     const DELAY_MS: u64 = 120; // minimum
     const ISN: u32 = 0;
     const TEST_MAX_SKIPS: usize = 1024;
+    const TEST_DRIFT_WINDOW: NonZeroU32 = NonZeroU32::new(1000).expect("non-zero test window");
 
     /// Helper: default scheduler for tests.
     fn sched() -> TsbpdScheduler {
@@ -763,12 +767,22 @@ mod tests {
             true,
             None,
             TEST_MAX_SKIPS,
+            TEST_DRIFT_WINDOW,
         )
     }
 
     #[test]
     fn next_release_after_is_the_earliest_future_play_time() {
-        let mut s = TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, true, None, 1024);
+        let mut s = TsbpdScheduler::new(
+            0,
+            0,
+            Duration::from_millis(DELAY_MS),
+            0,
+            true,
+            None,
+            1024,
+            TEST_DRIFT_WINDOW,
+        );
         assert_eq!(
             s.next_release_after(Instant::ZERO),
             None,
@@ -790,8 +804,16 @@ mod tests {
 
     #[test]
     fn a_stuck_gap_without_tlpktdrop_produces_no_busy_wakeup() {
-        let mut s =
-            TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, false, None, 1024);
+        let mut s = TsbpdScheduler::new(
+            0,
+            0,
+            Duration::from_millis(DELAY_MS),
+            0,
+            false,
+            None,
+            1024,
+            TEST_DRIFT_WINDOW,
+        );
         let _ = s.feed_data(2, 0, Instant::ZERO); // 0 and 1 missing, drop disabled
         let late = Instant::from_millis(DELAY_MS * 10);
         let _ = s.tick(late);
@@ -895,6 +917,7 @@ mod tests {
             true,
             None,
             1024,
+            TEST_DRIFT_WINDOW,
         );
 
         // Feed packets 1 and 2 well before their play times — they buffer.
@@ -961,6 +984,7 @@ mod tests {
             false,
             None,
             1024,
+            TEST_DRIFT_WINDOW,
         );
         // A timestamp near the 32-bit max value.
         let near_wrap: u32 = 0xFFFF_FF00u32;
@@ -1009,6 +1033,7 @@ mod tests {
             false,
             None,
             1024,
+            TEST_DRIFT_WINDOW,
         );
         const STEP: u32 = 1_000_000; // 1 second in microseconds
         let iterations = (u64::from(u32::MAX) / u64::from(STEP)) * 2 + 10; // > 2 wraps
@@ -1039,6 +1064,7 @@ mod tests {
                 false,
                 None,
                 1024,
+                TEST_DRIFT_WINDOW,
             )
         };
         let half: u32 = 1 << 31;
@@ -1069,6 +1095,7 @@ mod tests {
             false,
             None,
             1024,
+            TEST_DRIFT_WINDOW,
         );
         let a = s.unwrap_timestamp(10_000);
         let b = s.unwrap_timestamp(20_000); // reference advances to here
@@ -1084,8 +1111,16 @@ mod tests {
 
     #[test]
     fn a_reordered_pre_wrap_packet_keeps_its_play_time_before_the_first_post_wrap_one() {
-        let mut s =
-            TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, false, None, 1024);
+        let mut s = TsbpdScheduler::new(
+            0,
+            0,
+            Duration::from_millis(DELAY_MS),
+            0,
+            false,
+            None,
+            1024,
+            TEST_DRIFT_WINDOW,
+        );
         let _ = s.feed_data(1, 5, Instant::ZERO);
         let _ = s.feed_data(0, u32::MAX - 15, Instant::ZERO);
         assert_eq!(
@@ -1106,6 +1141,7 @@ mod tests {
             false,
             None,
             1024,
+            TEST_DRIFT_WINDOW,
         );
         let ts = 0u32;
         // The computed PktTsbpdTime should use 120 ms, not 10 ms.
@@ -1123,6 +1159,7 @@ mod tests {
             false,
             None,
             1024,
+            TEST_DRIFT_WINDOW,
         );
         // Feed a packet very late but with tlpktdrop disabled.
         let ts = 0u32;
@@ -1149,6 +1186,7 @@ mod tests {
             false,
             None,
             1024,
+            TEST_DRIFT_WINDOW,
         );
         // Feed packets 1 and 2 but not 0.
         s.feed_data(
@@ -1229,6 +1267,33 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_caller_chooses_the_drift_window_length() {
+        let window = NonZeroU32::new(4).expect("non-zero");
+        let mut s = TsbpdScheduler::new(
+            0,
+            TIME_BASE_I64,
+            Duration::from_millis(DELAY_MS),
+            0,
+            false,
+            None,
+            1024,
+            window,
+        );
+        feed_skewed_window(&mut s, 0, window.get() - 1, 10);
+        assert_eq!(
+            s.drift_us(),
+            0,
+            "no correction before the caller's window closes"
+        );
+        s.feed_data(
+            window.get() - 1,
+            (window.get() - 1) * 1000,
+            Instant::from_micros(u64::try_from(TIME_BASE_I64 + 3 * 1000 + 30).unwrap()),
+        );
+        assert_eq!(s.drift_us(), 15, "the average of 0, 10, 20, 30 is 15");
+    }
+
     /// r08-SRT-W9, §4.7 rules 26-27: after one packet-count window of samples
     /// the average arrival error becomes `Drift`; the part beyond
     /// `DRIFT_MAX_US` moves the time base so `Drift` stays small. Window
@@ -1243,8 +1308,9 @@ mod tests {
             false,
             None,
             1024,
+            TEST_DRIFT_WINDOW,
         );
-        feed_skewed_window(&mut s, 0, DRIFT_SAMPLE_COUNT, 20);
+        feed_skewed_window(&mut s, 0, TEST_DRIFT_WINDOW.get(), 20);
         assert_eq!(s.drift_us(), 5_000, "drift saturates at DRIFT_MAX_US");
         assert_eq!(
             s.time_base_us(),
@@ -1269,8 +1335,9 @@ mod tests {
             false,
             None,
             1024,
+            TEST_DRIFT_WINDOW,
         );
-        feed_skewed_window(&mut s, 0, DRIFT_SAMPLE_COUNT, -20);
+        feed_skewed_window(&mut s, 0, TEST_DRIFT_WINDOW.get(), -20);
         assert_eq!(s.drift_us(), -5_000);
         assert_eq!(s.time_base_us(), TIME_BASE_I64 - 4_990);
     }
@@ -1287,15 +1354,16 @@ mod tests {
             false,
             None,
             1024,
+            TEST_DRIFT_WINDOW,
         );
-        feed_skewed_window(&mut s, 0, DRIFT_SAMPLE_COUNT - 1, 2);
+        feed_skewed_window(&mut s, 0, TEST_DRIFT_WINDOW.get() - 1, 2);
         assert_eq!(s.drift_us(), 0, "999 samples is not a window yet");
         assert_eq!(s.time_base_us(), TIME_BASE_I64);
         // The 1000th sample (error 999 * 2 = 1998 µs) closes the window:
         // sum = 2 * (0 + ... + 999) = 999 000 → average 999.
         let predicted = s.time_base_us() + 999 * 1000;
         s.feed_data(
-            DRIFT_SAMPLE_COUNT - 1,
+            TEST_DRIFT_WINDOW.get() - 1,
             999 * 1000,
             Instant::from_micros(u64::try_from(predicted + 999 * 2).unwrap()),
         );
@@ -1320,6 +1388,7 @@ mod tests {
             false,
             None,
             1024,
+            TEST_DRIFT_WINDOW,
         );
         let t = Instant::from_micros(u64::try_from(TIME_BASE_I64).unwrap());
         s.feed_data(0, 0, t);
@@ -1349,6 +1418,7 @@ mod tests {
             false,
             None,
             1024,
+            TEST_DRIFT_WINDOW,
         );
         assert_eq!(s.pkt_tsbpd_time(3_000_000), DELAY_MS * 1000);
         assert_eq!(
@@ -1368,7 +1438,16 @@ mod tests {
     fn a_stream_crossing_the_timestamp_wrap_is_delivered_not_dropped() {
         const PACKETS: u32 = 100;
         const START: u64 = 0xFFFF_F000; // 4096 µs before the wrap
-        let mut s = TsbpdScheduler::new(0, 0, Duration::from_millis(DELAY_MS), 0, true, None, 1024);
+        let mut s = TsbpdScheduler::new(
+            0,
+            0,
+            Duration::from_millis(DELAY_MS),
+            0,
+            true,
+            None,
+            1024,
+            TEST_DRIFT_WINDOW,
+        );
         let mut dropped = Vec::new();
         let mut last_now = 0;
         for i in 0..PACKETS {

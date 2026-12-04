@@ -31,6 +31,7 @@ fn link(limit: u64) -> Link {
         TEST_TIMERS,
         crate::test_support::ARQ_BOUNDS,
         alloc::vec![7; KEY_LEN],
+        crate::link::TEST_DRIFT_WINDOW,
     )
     .with_km_refresh_thresholds(KmRefreshThresholds::new(REFRESH, PRE_ANNOUNCE).unwrap());
     let mut link = Link::new(Instant::ZERO, &LinkSetup::new(params, 0, 0), &caller);

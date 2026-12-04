@@ -465,6 +465,7 @@ fn srt_io_config() -> srt_runtime::io::IoConfig {
             recent_accept_ttl: Duration::from_secs(10),
         },
         multimux::client_defaults::SRT_ARQ_BOUNDS,
+        multimux::client_defaults::SRT_DRIFT_SAMPLE_COUNT,
         multimux::client_defaults::SRT_CHANNELS,
         srt_runtime::livecc::MaxBwConfig::Set(125_000_000),
     )

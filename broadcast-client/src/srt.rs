@@ -141,6 +141,9 @@ pub struct SrtCallerConfig {
     pub handshake_max_retries: u32,
     /// The ARQ receiver's and sender's bounds.
     pub arq: srt_runtime::arq::ArqBounds,
+    /// Fresh in-sequence packets per TSBPD drift-sampling window (§4.7, rules 26-27).
+    /// The draft gives no number; this is the caller's.
+    pub drift_window: core::num::NonZeroU32,
     /// The socket options for the datagram socket the host opens
     /// ([`crate::Action::UdpConnect`] carries them): `SO_RCVBUF` and the
     /// reuse flags. Required: [`UdpOptions::new`](broadcast_net::net::UdpOptions::new) is the explicit "leave every
@@ -167,6 +170,7 @@ impl SrtCallerConfig {
             handshake_retransmit_after: timings.handshake_retransmit_after,
             handshake_max_retries: timings.handshake_max_retries,
             arq: timings.arq,
+            drift_window: timings.drift_window,
             udp,
         }
     }
