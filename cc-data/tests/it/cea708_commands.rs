@@ -835,7 +835,7 @@ fn set_depth_applies_to_the_linked_service_and_is_reported() {
     let mut swc = define_window(3, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
     swc.extend_from_slice(&set_depth_bytes);
     let mut dec2 = Cea708Decoder::new();
-    dec2.push_packet(&ccp(2, &swc));
+    dec2.push_packet(&ccp(6, &swc));
     let window = dec2.windows(2)[3].as_ref().unwrap();
     assert_eq!(window.set_depth.as_ref().unwrap().starting_disparity, -7);
     assert_eq!(window.set_depth.as_ref().unwrap().caption_window_id, 3);
@@ -867,5 +867,36 @@ fn set_depth_with_non_osc_header_is_skipped_by_its_length() {
     cmds.extend_from_slice(&[0x10, 0x91, 0x02, b'A', b'B', b'Z']);
     dec.push_packet(&ccp(6, &cmds));
     assert_eq!(text(&dec, 6, 0), "Z");
+    assert_eq!(dec.take_damage()[0].kind(), DamageKind::MetadataUninterpreted);
+}
+
+#[test]
+fn service_link_codes_outside_adjunct_service_are_skipped_generically() {
+    use broadcast_core::damage::DamageKind;
+    use broadcast_core::Serialize;
+    use cc_data::decode::{CaptionDisparityData, CommandType, ServiceLink, SetDepth};
+
+    let command = SetDepth::new(
+        ServiceLink::Two,
+        CommandType::OneSegment,
+        CaptionDisparityData::fixed(false, 3, -7),
+    );
+    let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    cmds.extend_from_slice(&command.try_to_bytes().unwrap());
+    cmds.push(b'Z');
+    let mut cmds2 = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    cmds2.extend_from_slice(&command.try_to_bytes().unwrap());
+    let mut dec = Cea708Decoder::new();
+    let mut block = vec![(1 << 5) | cmds.len() as u8];
+    block.extend_from_slice(&cmds);
+    block.push((2 << 5) | cmds2.len() as u8);
+    block.extend_from_slice(&cmds2);
+    let size_code = (block.len().div_ceil(2) + 1) as u8 & 0x3F;
+    let mut packet = vec![size_code];
+    packet.extend_from_slice(&block);
+    dec.push_packet(&packet);
+    assert_eq!(text(&dec, 1, 0), "Z");
+    let window = dec.windows(2)[0].as_ref().unwrap();
+    assert_eq!(window.set_depth, None);
     assert_eq!(dec.take_damage()[0].kind(), DamageKind::MetadataUninterpreted);
 }
