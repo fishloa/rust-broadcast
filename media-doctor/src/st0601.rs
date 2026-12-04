@@ -2,10 +2,11 @@
 //! UAS Datalink Local Set's values.
 //!
 //! Everything on the wire comes from `motion-imagery-metadata`, reached
-//! through [`Sample::misb`]: it frames the packet, reports the tag-1 Checksum
-//! verdict and decodes each item. This module only maps the result onto the
-//! [`PayloadValue`](crate::payload::PayloadValue) vocabulary, so the workspace
-//! keeps no ST 0601 framing code of its own.
+//! through [`Sample::misb`](transmux::ir::Sample::misb): it frames the packet,
+//! reports the tag-1 Checksum verdict and decodes each item. This module only
+//! maps the result onto the
+//! [`PayloadValue`](transmux::payload::PayloadValue) vocabulary, so the
+//! workspace keeps no ST 0601 framing code of its own.
 //!
 //! Spec: MISB ST 0601 UAS Datalink Local Set. See
 //! `private/specs-verified/misc/misb/st0601-tag-table.md`.
@@ -36,7 +37,7 @@ const INVALID: &str = "invalid";
 /// The MISB ST 0601 UAS Datalink Local Set payload plug-in.
 ///
 /// Claims a data-track sample transmux reads as an ST 0601 packet
-/// ([`Sample::misb`]): a whole KLV packet or the Local Set value alone. The
+/// ([`Sample::misb`](transmux::ir::Sample::misb)): a whole KLV packet or the Local Set value alone. The
 /// container identity is irrelevant, so a packet carried over a TS private
 /// PES, an MP4 `gpmd` sample entry or a Matroska track decodes the same way.
 pub struct St0601Decoder;
