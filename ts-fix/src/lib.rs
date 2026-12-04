@@ -1,10 +1,100 @@
-#![doc = include_str!("../README.md")]
+//! MPEG-2 Transport Stream conditioning (ITU-T H.222.0 / ISO/IEC 13818-1
+//! §2.4): a streaming engine that takes 188-byte packets in and hands repaired
+//! packets out, plus the `ts-fix` command-line tool built on it. It repairs
+//! continuity counters, filters PIDs or extracts one programme, regenerates the
+//! PAT, restamps or flags PCR, and drops or pads null packets. ETSI TR 101 290
+//! §5.2.2 indicator 2.3b supplies the PCR-break threshold, reused from
+//! `dvb-conformance` rather than re-derived.
+//!
+//! It builds on `mpeg-ts`, `dvb-si`, `dvb-conformance`, `broadcast-common` and
+//! `broadcast-core`. Every operation is opt-in; with none configured the engine
+//! is an identity pass-through, and the engine applies the operations in its own
+//! canonical order whatever order you register them in. Samples are opaque: it
+//! never decodes a codec bitstream, descrambles, or remuxes between containers
+//! (see `transmux`). The library is `no_std` + `alloc` without the `std`
+//! feature.
+//!
+//! # Quickstart
+//!
+//! Renumber the continuity counters of a PID whose counter jumps:
+//!
+//! ```rust
+//! use ts_fix::TsFix;
+//!
+//! let mut input = Vec::new();
+//! for (index, counter) in [0u8, 5, 9].into_iter().enumerate() {
+//!     let mut packet = [index as u8; 188];
+//!     packet[..4].copy_from_slice(&[0x47, 0x01, 0x00, 0x10 | counter]);
+//!     input.extend_from_slice(&packet);
+//! }
+//!
+//! let mut engine = TsFix::builder().repair_continuity().build()?;
+//! let mut output = Vec::new();
+//! for packet in input.chunks_exact(188) {
+//!     engine.push(packet, |repaired| output.extend_from_slice(repaired))?;
+//! }
+//! engine.finish(|repaired| output.extend_from_slice(repaired));
+//!
+//! let counters: Vec<u8> = output.chunks_exact(188).map(|p| p[3] & 0x0F).collect();
+//! assert_eq!(counters, [0, 1, 2]);
+//! # Ok::<(), ts_fix::Error>(())
+//! ```
+//!
+//! # How do I...
+//!
+//! - Repair continuity counters: [`TsFixBuilder::repair_continuity`],
+//!   `examples/repair_continuity.rs`.
+//! - Extract one programme from a multiplex: [`PidFilter::service`] through
+//!   [`TsFixBuilder::filter_pids`], `examples/extract_service.rs`.
+//! - Keep an explicit set of PIDs: [`PidFilter::keep`], no example yet (the
+//!   `--keep-pids` flag of the CLI does the same).
+//! - Rebuild the PAT after a filter: [`TsFixBuilder::regen_psi`],
+//!   `examples/condition_stream.rs`.
+//! - Restamp PCR onto a continuous timeline: [`PcrRestamp::interpolate`]
+//!   through [`TsFixBuilder::restamp_pcr`], `examples/condition_stream.rs`;
+//!   [`PcrRestamp::from_bitrate`] for a known constant bitrate has no example
+//!   yet.
+//! - Flag genuine PCR breaks without rewriting any timestamp:
+//!   [`TsFixBuilder::honor_pcr_discontinuity`], `examples/condition_stream.rs`.
+//! - Drop null packets: [`Stuffing::drop_nulls`] through
+//!   [`TsFixBuilder::stuffing`], `examples/condition_stream.rs`; padding to a
+//!   rate with [`Stuffing::pad_to`] has no example yet.
+//! - Condition a file from the shell: the `ts-fix` binary (`cli` feature), for
+//!   example `ts-fix --input in.ts --output out.ts --repair-continuity
+//!   --drop-nulls`; `ts-fix --help` lists `--keep-pids`, `--service`,
+//!   `--regen-psi`, `--restamp-pcr-interpolate`, `--restamp-pcr-bitrate`,
+//!   `--honor-pcr-discontinuity` and `--pad-to`.
+//!
+//! # Modules
+//!
+//! The engine is [`TsFix`] and its [`TsFixBuilder`], with the per-operation
+//! configuration types [`PidFilter`], [`PcrRestamp`] and [`Stuffing`] at the
+//! crate root.
+//!
+//! - [`error`]: the typed [`Error`] returned by building and pushing.
+//!
+//! # Feature flags
+//!
+//! - `std` (default): forwards `std` to the sibling crates and `thiserror`;
+//!   off gives `no_std` + `alloc`.
+//! - `cli` (default): the `ts-fix` binary (`clap`); implies `std`.
+//!
+//! # Spec citations
+//!
+//! ITU-T H.222.0 / ISO/IEC 13818-1 §2.4.3.2 (packet), §2.4.3.3 (continuity
+//! counter and legal duplicates), §2.4.3.4 and §2.4.3.5 (adaptation field,
+//! PCR, `discontinuity_indicator`), §2.4.4 (PSI, PAT regeneration), §2.6.16
+//! (CA descriptor); ETSI TR 101 290 V1.4.1 §5.2.2 Table 5.0b indicator 2.3b.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
 extern crate alloc;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 pub mod error;
 

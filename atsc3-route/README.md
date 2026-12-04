@@ -5,6 +5,8 @@
 
 ATSC 3.0 ROUTE (A/331 Annex A) binary framing: the ROUTE-specific delta on top of the LCT/ALC/FLUTE wire formats in `rmt-flute`.
 
+The [crate-root guide](https://docs.rs/atsc3-route) has the quickstart, the `How do I...` task index, the module map, feature flags and spec citations.
+
 > **ARCHIVED: ATSC 3.0 work in this workspace is abandoned.** The sibling `atsc3` signalling crate is permanently unpublished; `atsc3-route` is live on crates.io (0.8.0) and receives only maintenance releases. The market is closed enough that real captures are scarce: the two ROUTE header extensions this crate once decoded appear in zero of 14,000+ real captured packets. `rmt-flute` is useful independently.
 
 ```toml
@@ -81,6 +83,8 @@ The packet above is hand-built. The crate's integration tests parse and byte-exa
 ```sh
 cargo run -p atsc3-route --example parse_route_fdt
 cargo run -p atsc3-route --example build_route_media_fragment
+cargo run -p atsc3-route --example fec_payload_ids
+cargo run -p atsc3-route --example codepoints
 ```
 
 ## What is implemented

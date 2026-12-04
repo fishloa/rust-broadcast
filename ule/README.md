@@ -5,6 +5,8 @@
 
 ULE (Unidirectional Lightweight Encapsulation, RFC 4326) with Extension Headers (RFC 5163): parse, build and reassemble IP (and other network-layer) datagrams carried over MPEG-2 Transport Streams.
 
+The [crate-root guide](https://docs.rs/ule) has the quickstart, the `How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 ULE is the IETF's lightweight alternative to MPE (multi-protocol encapsulation) for sending IP over DVB-S/-T/-C MPEG-2 TS links. This crate gives you:
@@ -52,11 +54,13 @@ sndu.serialize_into(&mut buf).unwrap();
 assert_eq!(Sndu::parse(&buf).unwrap(), sndu);
 ```
 
-Two runnable examples live in `examples/`:
+Runnable examples live in `examples/`:
 
 ```sh
 cargo run -p ule --example build_sndu
 cargo run -p ule --example receive_sndu
+cargo run -p ule --example receive_ts_packets
+cargo run -p ule --example extension_chain
 ```
 
 ## What is implemented
