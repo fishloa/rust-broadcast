@@ -176,14 +176,32 @@ pub struct CaptionDisparityData {
     pub all_windows: bool,
     /// `caption_window_id`, meaningful only when `all_windows` is false.
     pub caption_window_id: u8,
-    /// `temporal_extension_flag`: a time-varying path is present.
-    pub temporal_extension: bool,
     /// `starting_disparity`, in 1920-unit horizontal resolution.
     pub starting_disparity: i16,
+    /// The time-varying path, present exactly when `temporal_extension_flag` is set.
+    pub temporal: Option<Temporal>,
+}
+
+/// The time-varying half of `caption_disparity_data()` (§3.3, Table 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct Temporal {
     /// `alternate_disparity`, for decoders without time-varying rendering.
-    pub alternate_disparity: Option<i16>,
-    /// Time-varying path segments; empty when no temporal extension is present.
+    pub alternate: i16,
+    /// The path segments, 1 to 15 of them.
     pub segments: Vec<DisparitySegment>,
+}
+
+impl Temporal {
+    /// Build a time-varying path.
+    #[must_use]
+    pub const fn new(alternate: i16, segments: Vec<DisparitySegment>) -> Self {
+        Self {
+            alternate,
+            segments,
+        }
+    }
 }
 
 impl CaptionDisparityData {
@@ -193,24 +211,20 @@ impl CaptionDisparityData {
         Self {
             all_windows,
             caption_window_id,
-            temporal_extension: false,
             starting_disparity: disparity,
-            alternate_disparity: None,
-            segments: Vec::new(),
+            temporal: None,
         }
     }
 
-    /// Add a time-varying disparity path. An empty `segments` is refused at
-    /// serialization (the spec requires 1 to 15 segments).
+    /// Add a time-varying disparity path. An empty or over-long `segments` is
+    /// refused at serialization (the spec requires 1 to 15 segments).
     #[must_use]
     pub fn with_temporal(
         mut self,
         alternate_disparity: i16,
         segments: Vec<DisparitySegment>,
     ) -> Self {
-        self.temporal_extension = true;
-        self.alternate_disparity = Some(alternate_disparity);
-        self.segments = segments;
+        self.temporal = Some(Temporal::new(alternate_disparity, segments));
         self
     }
 
@@ -218,10 +232,10 @@ impl CaptionDisparityData {
     #[must_use]
     pub fn serialized_len(&self) -> usize {
         let mut bits = FIRST_BYTE_FIELDS as usize + DISPARITY_BITS as usize;
-        if self.temporal_extension {
+        if let Some(temporal) = &self.temporal {
             bits += (DISPARITY_BITS + SLOPE_BITS) as usize;
-            bits += self.segments.len() * SEGMENT_FIELD_BITS as usize;
-            if self.segments.len() % SEGMENT_PAIR == 1 {
+            bits += temporal.segments.len() * SEGMENT_FIELD_BITS as usize;
+            if temporal.segments.len() % SEGMENT_PAIR == 1 {
                 bits += RESERVED_NIBBLE_BITS as usize;
             }
         }
@@ -350,11 +364,9 @@ fn parse_body(body: &[u8]) -> Result<CaptionDisparityData, crate::Error> {
         });
     }
     let starting_disparity = signed(&mut reader, DISPARITY_BITS, "starting_disparity")? as i16;
-    let mut alternate_disparity = None;
-    let mut segments = Vec::new();
+    let mut temporal = None;
     if temporal_extension {
-        alternate_disparity =
-            Some(signed(&mut reader, DISPARITY_BITS, "alternate_disparity")? as i16);
+        let alternate = signed(&mut reader, DISPARITY_BITS, "alternate_disparity")? as i16;
         let reserved = reader
             .read_bits(RESERVED_TRIPLE_BITS, "reserved")
             .map_err(BitError::into_error::<crate::Error>)? as u8;
@@ -363,6 +375,7 @@ fn parse_body(body: &[u8]) -> Result<CaptionDisparityData, crate::Error> {
                 reason: "SetDepth reserved bits after alternate_disparity are not 111",
             });
         }
+        let mut segments = Vec::new();
         let segment_count = reader
             .read_bits(SEGMENT_COUNT_BITS, "segment_count")
             .map_err(BitError::into_error::<crate::Error>)? as u8;
@@ -396,6 +409,7 @@ fn parse_body(body: &[u8]) -> Result<CaptionDisparityData, crate::Error> {
                 });
             }
         }
+        temporal = Some(Temporal::new(alternate, segments));
     }
     if reader.bits_read() != body.len() * u8::BITS as usize {
         return Err(crate::Error::InvalidSetDepth {
@@ -405,10 +419,8 @@ fn parse_body(body: &[u8]) -> Result<CaptionDisparityData, crate::Error> {
     Ok(CaptionDisparityData {
         all_windows,
         caption_window_id,
-        temporal_extension,
         starting_disparity,
-        alternate_disparity,
-        segments,
+        temporal,
     })
 }
 
@@ -467,7 +479,7 @@ impl Serialize for SetDepth {
             )
             .map_err(BitError::into_error::<crate::Error>)?;
         writer
-            .write_bool(data.temporal_extension, "temporal_extension_flag")
+            .write_bool(data.temporal.is_some(), "temporal_extension_flag")
             .map_err(BitError::into_error::<crate::Error>)?;
         writer
             .write_bits(
@@ -482,10 +494,16 @@ impl Serialize for SetDepth {
             DISPARITY_BITS,
             "starting_disparity",
         )?;
-        if data.temporal_extension {
+        if data.temporal.is_some() {
+            let temporal = data
+                .temporal
+                .as_ref()
+                .ok_or(crate::Error::InvalidSetDepth {
+                    reason: "SetDepth temporal extension is missing",
+                })?;
             write_signed(
                 &mut writer,
-                i64::from(data.alternate_disparity.unwrap_or(0)),
+                i64::from(temporal.alternate),
                 DISPARITY_BITS,
                 "alternate_disparity",
             )?;
@@ -496,19 +514,19 @@ impl Serialize for SetDepth {
                     "reserved",
                 )
                 .map_err(BitError::into_error::<crate::Error>)?;
-            if !(SEGMENT_COUNT_LOWER..=SEGMENT_COUNT_UPPER).contains(&data.segments.len()) {
+            if !(SEGMENT_COUNT_LOWER..=SEGMENT_COUNT_UPPER).contains(&temporal.segments.len()) {
                 return Err(crate::Error::InvalidSetDepth {
                     reason: "SetDepth segment_count is outside 1..=15",
                 });
             }
             writer
                 .write_bits(
-                    data.segments.len() as u64,
+                    temporal.segments.len() as u64,
                     SEGMENT_COUNT_BITS,
                     "segment_count",
                 )
                 .map_err(BitError::into_error::<crate::Error>)?;
-            for segment in &data.segments {
+            for segment in &temporal.segments {
                 writer
                     .write_bits(
                         u64::from(broadcast_core::len::fit_mask(
@@ -530,7 +548,7 @@ impl Serialize for SetDepth {
                     "segment_slope_change",
                 )?;
             }
-            if data.segments.len() % SEGMENT_PAIR == 1 {
+            if temporal.segments.len() % SEGMENT_PAIR == 1 {
                 writer
                     .write_bits(u64::from(RESERVED_NIBBLE), RESERVED_NIBBLE_BITS, "reserved")
                     .map_err(BitError::into_error::<crate::Error>)?;
@@ -585,9 +603,8 @@ mod tests {
         assert_eq!(command.command_type, CommandType::OneSegment);
         assert!(command.data.all_windows);
         assert_eq!(command.data.starting_disparity, -16);
-        assert!(!command.data.temporal_extension);
-        assert_eq!(command.data.alternate_disparity, None);
-        assert!(command.data.segments.is_empty());
+        assert!(!command.data.temporal.is_some());
+
         assert_eq!(command.try_to_bytes().unwrap(), fixed_bytes());
     }
 
@@ -596,15 +613,16 @@ mod tests {
         let data = CaptionDisparityData {
             all_windows: false,
             caption_window_id: 2,
-            temporal_extension: true,
             starting_disparity: 0,
-            alternate_disparity: Some(-16),
-            segments: vec![
-                DisparitySegment::new(2, -7).unwrap(),
-                DisparitySegment::new(10, -9).unwrap(),
-                DisparitySegment::new(8, 9).unwrap(),
-                DisparitySegment::new(10, 7).unwrap(),
-            ],
+            temporal: Some(Temporal::new(
+                -16,
+                vec![
+                    DisparitySegment::new(2, -7).unwrap(),
+                    DisparitySegment::new(10, -9).unwrap(),
+                    DisparitySegment::new(8, 9).unwrap(),
+                    DisparitySegment::new(10, 7).unwrap(),
+                ],
+            )),
         };
         let command = SetDepth {
             service_link: ServiceLink::Three,
@@ -623,10 +641,11 @@ mod tests {
         let data = CaptionDisparityData {
             all_windows: true,
             caption_window_id: 0,
-            temporal_extension: true,
             starting_disparity: 1,
-            alternate_disparity: Some(-1),
-            segments: vec![DisparitySegment::new(63, 15).unwrap()],
+            temporal: Some(Temporal::new(
+                -1,
+                alloc::vec![DisparitySegment::new(63, 15).unwrap()],
+            )),
         };
         let command = SetDepth {
             service_link: ServiceLink::Six,
@@ -659,5 +678,18 @@ mod tests {
         assert_eq!(CommandType::from_bits(2), CommandType::End);
         assert_eq!(CommandType::End.name(), "end");
         assert_eq!(CommandType::OneSegment.bits(), 3);
+    }
+}
+
+#[cfg(test)]
+mod consistency_tests {
+    use super::*;
+
+    #[test]
+    fn fixed_data_has_no_temporal_state() {
+        let data = CaptionDisparityData::fixed(true, 0, 5);
+        assert!(data.temporal.is_none());
+        let temporal = data.with_temporal(-3, alloc::vec![DisparitySegment::new(1, 1).unwrap()]);
+        assert_eq!(temporal.temporal.as_ref().unwrap().alternate, -3);
     }
 }
