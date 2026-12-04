@@ -47,7 +47,7 @@ sync and sans-IO at its core: the caller owns the clock and the loop.
 | Feature | Default | Effect |
 |---|---|---|
 | (none) | yes | Portable sync core: `Driver`, `CiStack`, `ManagedCa`, `CaDescrambler`, `MockCaDevice`, `MockCiDataDevice`, `RecordingCaDevice`, `trace`. Needs `std` (no `no_std` claim). |
-| `linux` | no | `LinuxCaDevice` (`/dev/dvb/adapterN/caM`), `LinuxCiDataDevice` (`ciM`), `DeviceOpError`, and the `ci-probe` binary (pulls `libc`, `rustix`, `clap`). |
+| `linux` | no | `LinuxCaDevice` (`/dev/dvb/adapterN/caM`), `LinuxCiDataDevice` (`ciM`), `DeviceOpError`, and the `ci-probe` binary (pulls `rustix`, `clap`). |
 
 ## Quick start
 
@@ -113,7 +113,8 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`.
   (one `T_Data_Last` per module `T_SB`, half-duplex), `T_SB` data-available to
   `T_RCV`, `T_Data_More/Last` reassembly, reply timeout.
 - **Session** (SPDU): session table, `create_session`/`close`,
-  `session_number` APDU routing. At most 32 sessions, one per resource: a
+  `session_number` APDU routing. Sessions, one per resource, are bounded by
+  the caller's `DriverBounds.stack.max_sessions`: a
   duplicate `open_session_request` for a resource that already has one, or one
   past the bound, is answered `resource_busy`, and each resource handler is
   ticked once per tick however many sessions reach it.
@@ -147,7 +148,8 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`.
   and tears down on remove) and `CardInserted` / `CardRemoved` / `CardChanged`
   (best-effort EN 50221 app-layer inference; CI slots have no card-detect line).
   React with `Driver::pump_hotplug(dt, |hp| ...)` or `pump_with`.
-- **Bounded notifications**: at most 1024 notifications are buffered; past that
+- **Bounded notifications**: no more than the caller's
+  `DriverBounds.max_pending_notifications` are buffered; past that
   the oldest is discarded and `Driver::notifications_dropped` counts it, so a
   host that only calls `pump` (never `take_notifications`/`pump_with`) against a
   module producing one per malformed frame does not grow the queue forever.
@@ -203,7 +205,7 @@ Linux DVB CA device. It is the reference consumer of this crate: it wires
 ### Build / install
 
 Linux only; gated behind the `linux` feature (it opens `/dev/dvb/...` and uses
-`libc` ioctls):
+`rustix` ioctls and `rustix::event::poll`):
 
 ```bash
 cargo build  -p dvb-ci-runtime --features linux --release   # target/release/ci-probe
