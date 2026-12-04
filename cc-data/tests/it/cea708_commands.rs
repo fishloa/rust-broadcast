@@ -98,7 +98,7 @@ fn define_window_decodes_every_bit_field() {
     let p2 = 0x80 | 0x45; // relative position, anchor vertical 69
     let p3 = 0xAB;
     let p4 = 0x83; // anchor point 8, rc 3 -> 4 rows
-    let p5 = 0x2A; // cc 42 -> 43 columns
+    let p5 = 0x2A; // cc 42 is above the spec maximum 41 -> 42 columns
     let p6 = 0x35; // window style 6, pen style 5
     dec.push_packet(&ccp(1, &define_window(3, p1, p2, p3, p4, p5, p6)));
     let w = dec.windows(1)[3].as_ref().expect("window 3");
@@ -111,7 +111,7 @@ fn define_window_decodes_every_bit_field() {
     assert_eq!(w.anchor_horizontal, 0xAB);
     assert_eq!(w.anchor_point, AnchorPoint::BottomRight);
     assert_eq!(w.row_count, 4);
-    assert_eq!(w.column_count, 43);
+    assert_eq!(w.column_count, 42);
     assert_eq!(w.window_style, 6);
     assert_eq!(w.pen_style, 5);
 
@@ -574,8 +574,13 @@ fn g2_characters_via_ext1() {
         (0x77, '\u{215C}'),
         (0x78, '\u{215D}'),
         (0x79, '\u{215E}'),
+        (0x7A, '\u{2502}'),
+        (0x7B, '\u{2510}'),
+        (0x7C, '\u{2514}'),
+        (0x7D, '\u{2014}'),
+        (0x7E, '\u{2518}'),
+        (0x7F, '\u{250C}'),
         (0x24, '_'),
-        (0x7F, '_'),
     ];
     for (b, expected) in table {
         let mut dec = Cea708Decoder::new();
