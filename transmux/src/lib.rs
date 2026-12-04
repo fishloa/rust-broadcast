@@ -163,7 +163,7 @@
 //! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
 //!
 //! The presets: [`TsDemuxLimits`], [`segmenter::PendingLimits`],
-//! `TsHlsTimings`, `FlvDemuxLimits`, [`InterleaveLimits`], `PsDemuxLimits` and
+//! `TsHlsTimings`, `FlvDemuxLimits`, [`mux_stage::InterleaveLimits`], `PsDemuxLimits` and
 //! `RtpStreamLimits` (the last four behind their container features). A preset
 //! delivers a damaged unit flagged; dropping it is the caller's opt-in. The
 //! `transmux` binary sizes every limit with `Headend`.
