@@ -6,7 +6,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Added
 
-- `DashTimings`, `DashBounds`, `AddressBounds`, `PullLimits` and `DashifIngestLimits` gain `for_profile` and typed `with_*` setters (#4766).
+- `DashTimings`, `DashBounds`, `AddressBounds`, `PullLimits` and `DashifIngestLimits` gain `for_profile` and typed `with_*` setters. `PullLimits` uses the `isobmff` preset and accepts 32 MiB (Embedded) or 64 MiB (Device) segment bodies so ordinary 4K segments are not refused (#4766).
 
 ## [0.8.0] - 2026-12-04
 ### Fixed

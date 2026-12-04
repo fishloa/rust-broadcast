@@ -130,49 +130,49 @@ pub struct DashifIngestConfig {
     pub mpd_limits: broadcast_dash::limits::Limits,
 }
 
-/// Embedded: the caller's max_object_bytes. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the DASH-IF object body cap for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const INGEST_MAX_OBJECT_BYTES_EMBEDDED: usize = 8 << 20;
-/// Device: the caller's max_object_bytes.
+/// Device: the DASH-IF object body cap for this deployment class.
 const INGEST_MAX_OBJECT_BYTES_DEVICE: usize = 32 << 20;
-/// Server: the caller's max_object_bytes.
+/// Server: the DASH-IF object body cap for this deployment class.
 const INGEST_MAX_OBJECT_BYTES_SERVER: usize = 128 << 20;
-/// Headend: the caller's max_object_bytes.
+/// Headend: the DASH-IF object body cap for this deployment class.
 const INGEST_MAX_OBJECT_BYTES_HEADEND: usize = 512 << 20;
 
-/// Embedded: the caller's max_buffered_object_bytes. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the buffered object body cap for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const INGEST_MAX_BUFFERED_OBJECT_BYTES_EMBEDDED: usize = 4 << 20;
-/// Device: the caller's max_buffered_object_bytes.
+/// Device: the buffered object body cap for this deployment class.
 const INGEST_MAX_BUFFERED_OBJECT_BYTES_DEVICE: usize = 16 << 20;
-/// Server: the caller's max_buffered_object_bytes.
+/// Server: the buffered object body cap for this deployment class.
 const INGEST_MAX_BUFFERED_OBJECT_BYTES_SERVER: usize = 64 << 20;
-/// Headend: the caller's max_buffered_object_bytes.
+/// Headend: the buffered object body cap for this deployment class.
 const INGEST_MAX_BUFFERED_OBJECT_BYTES_HEADEND: usize = 256 << 20;
 
-/// Embedded: the caller's buffered_budget_bytes. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the total buffered object bytes for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const INGEST_BUFFERED_BUDGET_BYTES_EMBEDDED: usize = 16 << 20;
-/// Device: the caller's buffered_budget_bytes.
+/// Device: the total buffered object bytes for this deployment class.
 const INGEST_BUFFERED_BUDGET_BYTES_DEVICE: usize = 64 << 20;
-/// Server: the caller's buffered_budget_bytes.
+/// Server: the total buffered object bytes for this deployment class.
 const INGEST_BUFFERED_BUDGET_BYTES_SERVER: usize = 256 << 20;
-/// Headend: the caller's buffered_budget_bytes.
+/// Headend: the total buffered object bytes for this deployment class.
 const INGEST_BUFFERED_BUDGET_BYTES_HEADEND: usize = 512 << 20;
 
-/// Embedded: the caller's max_buffered_samples. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the buffered samples per object for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const INGEST_MAX_BUFFERED_SAMPLES_EMBEDDED: usize = 256;
-/// Device: the caller's max_buffered_samples.
+/// Device: the buffered samples per object for this deployment class.
 const INGEST_MAX_BUFFERED_SAMPLES_DEVICE: usize = 1024;
-/// Server: the caller's max_buffered_samples.
+/// Server: the buffered samples per object for this deployment class.
 const INGEST_MAX_BUFFERED_SAMPLES_SERVER: usize = 4096;
-/// Headend: the caller's max_buffered_samples.
+/// Headend: the buffered samples per object for this deployment class.
 const INGEST_MAX_BUFFERED_SAMPLES_HEADEND: usize = 16 << 10;
 
-/// Embedded: the caller's max_read_bytes. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the one read chunk for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const INGEST_MAX_READ_BYTES_EMBEDDED: usize = 1 << 20;
-/// Device: the caller's max_read_bytes.
+/// Device: the one read chunk for this deployment class.
 const INGEST_MAX_READ_BYTES_DEVICE: usize = 4 << 20;
-/// Server: the caller's max_read_bytes.
+/// Server: the one read chunk for this deployment class.
 const INGEST_MAX_READ_BYTES_SERVER: usize = 16 << 20;
-/// Headend: the caller's max_read_bytes.
+/// Headend: the one read chunk for this deployment class.
 const INGEST_MAX_READ_BYTES_HEADEND: usize = 64 << 20;
 /// The byte caps of a [`DashifIngestConfig`], all the caller's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1136,13 +1136,23 @@ mod ingest_presets {
     use broadcast_core::Profile;
 
     #[test]
-    fn presets_pin_the_server_and_headend_values() {
-        let server = DashifIngestLimits::for_profile(Profile::Server);
-        assert_eq!(server.max_object_bytes, 128 << 20);
-        assert_eq!(server.max_buffered_samples, 4096);
-        let headend = DashifIngestLimits::for_profile(Profile::Headend);
-        assert_eq!(headend.max_object_bytes, 512 << 20);
-        assert_eq!(headend.max_read_bytes, 64 << 20);
+    fn ingest_presets_pin_every_server_field_as_a_literal() {
+        let l = DashifIngestLimits::for_profile(Profile::Server);
+        assert_eq!(l.max_object_bytes, 128 * 1024 * 1024);
+        assert_eq!(l.max_buffered_object_bytes, 64 * 1024 * 1024);
+        assert_eq!(l.buffered_budget_bytes, 256 * 1024 * 1024);
+        assert_eq!(l.max_buffered_samples, 4096);
+        assert_eq!(l.max_read_bytes, 16 * 1024 * 1024);
+    }
+
+    #[test]
+    fn ingest_presets_pin_every_headend_field_as_a_literal() {
+        let l = DashifIngestLimits::for_profile(Profile::Headend);
+        assert_eq!(l.max_object_bytes, 512 * 1024 * 1024);
+        assert_eq!(l.max_buffered_object_bytes, 256 * 1024 * 1024);
+        assert_eq!(l.buffered_budget_bytes, 512 * 1024 * 1024);
+        assert_eq!(l.max_buffered_samples, 16 * 1024);
+        assert_eq!(l.max_read_bytes, 64 * 1024 * 1024);
     }
 
     #[test]

@@ -117,330 +117,243 @@ pub struct DashConfig {
     pub forced_resync_min_gap: Duration,
 }
 
-/// The MPD reader's bounds for each profile: a document within the caller's
-/// byte cap has no count, depth or attribute longer than its length.
-const PULL_MPD_LIMITS: [broadcast_dash::limits::Limits; 4] = [
-    broadcast_dash::limits::Limits {
-        max_bytes: 1 << 20,
-        max_depth: 16,
-        max_elements: 1 << 14,
-        max_attribute_bytes: 1 << 14,
-        max_attributes: 32,
-        max_periods: 64,
-        max_adaptation_sets: 256,
-        max_representations: 1024,
-        max_timeline_entries: 4096,
-        max_base_urls: 64,
-        max_segment_urls: 4096,
-    },
-    broadcast_dash::limits::Limits {
-        max_bytes: 4 << 20,
-        max_depth: 32,
-        max_elements: 100_000,
-        max_attribute_bytes: 64 << 10,
-        max_attributes: 128,
-        max_periods: 256,
-        max_adaptation_sets: 1024,
-        max_representations: 4096,
-        max_timeline_entries: 65 << 10,
-        max_base_urls: 256,
-        max_segment_urls: 65 << 10,
-    },
-    broadcast_dash::limits::Limits {
-        max_bytes: 16 << 20,
-        max_depth: 64,
-        max_elements: 400_000,
-        max_attribute_bytes: 256 << 10,
-        max_attributes: 512,
-        max_periods: 1024,
-        max_adaptation_sets: 4096,
-        max_representations: 16 << 10,
-        max_timeline_entries: 1 << 20,
-        max_base_urls: 1024,
-        max_segment_urls: 1 << 20,
-    },
-    broadcast_dash::limits::Limits {
-        max_bytes: 64 << 20,
-        max_depth: 128,
-        max_elements: 2 << 20,
-        max_attribute_bytes: 1 << 20,
-        max_attributes: 2048,
-        max_periods: 4096,
-        max_adaptation_sets: 16 << 10,
-        max_representations: 65 << 10,
-        max_timeline_entries: 4 << 20,
-        max_base_urls: 4096,
-        max_segment_urls: 4 << 20,
-    },
-];
+/// Embedded: the MPD reader bounds for that deployment class. Provisional until measured on armv7/wasm32 (#4766).
+const PULL_MPD_LIMITS_EMBEDDED: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
+    max_bytes: 1 << 20,
+    max_depth: 16,
+    max_elements: 1 << 14,
+    max_attribute_bytes: 1 << 14,
+    max_attributes: 32,
+    max_periods: 64,
+    max_adaptation_sets: 256,
+    max_representations: 1024,
+    max_timeline_entries: 4096,
+    max_base_urls: 64,
+    max_segment_urls: 4096,
+};
 
-/// The ISO BMFF reader's bounds for each profile, sized for the init and
-/// segment bodies a player of that class accepts.
-const PULL_ISOBMFF_LIMITS: [isobmff::Limits; 4] = [
-    isobmff::Limits {
-        max_depth: 8,
-        max_moov_bytes: 4 << 20,
-        max_samples_per_track: 1 << 16,
-        max_sample_bytes: 4 << 20,
-        max_fragment_bytes: 4 << 20,
-        max_metadata_item_bytes: 1 << 20,
-        max_items: 1 << 12,
-        max_properties: 1 << 12,
-        max_references: 1 << 12,
-        max_fragment_samples: 1 << 16,
-        max_item_ranges: 1 << 12,
-        max_zero_width_trun_samples: 1 << 14,
-        max_remembered_indexes: 8,
-        max_carried_box_bytes: 0,
-        max_resync_scan_bytes: 1 << 20,
-        max_mdat_ranges_per_fragment: 1 << 12,
-        max_top_level_boxes: 1 << 14,
-    },
-    isobmff::Limits {
-        max_depth: 16,
-        max_moov_bytes: 32 << 20,
-        max_samples_per_track: 1 << 20,
-        max_sample_bytes: 16 << 20,
-        max_fragment_bytes: 16 << 20,
-        max_metadata_item_bytes: 4 << 20,
-        max_items: 1 << 16,
-        max_properties: 1 << 16,
-        max_references: 1 << 16,
-        max_fragment_samples: 1 << 20,
-        max_item_ranges: 1 << 16,
-        max_zero_width_trun_samples: 1 << 16,
-        max_remembered_indexes: 16,
-        max_carried_box_bytes: 0,
-        max_resync_scan_bytes: 4 << 20,
-        max_mdat_ranges_per_fragment: 1 << 14,
-        max_top_level_boxes: 1 << 16,
-    },
-    isobmff::Limits {
-        max_depth: 16,
-        max_moov_bytes: 256 << 20,
-        max_samples_per_track: 50_000_000,
-        max_sample_bytes: 64 << 20,
-        max_fragment_bytes: 64 << 20,
-        max_metadata_item_bytes: 16 << 20,
-        max_items: 1 << 20,
-        max_properties: 1 << 20,
-        max_references: 1 << 20,
-        max_fragment_samples: 8 << 20,
-        max_item_ranges: 1 << 20,
-        max_zero_width_trun_samples: 1 << 20,
-        max_remembered_indexes: 16,
-        max_carried_box_bytes: 0,
-        max_resync_scan_bytes: 16 << 20,
-        max_mdat_ranges_per_fragment: 1 << 16,
-        max_top_level_boxes: 1 << 20,
-    },
-    isobmff::Limits {
-        max_depth: 32,
-        max_moov_bytes: 512 << 20,
-        max_samples_per_track: 100_000_000,
-        max_sample_bytes: 256 << 20,
-        max_fragment_bytes: 256 << 20,
-        max_metadata_item_bytes: 64 << 20,
-        max_items: 4 << 20,
-        max_properties: 4 << 20,
-        max_references: 4 << 20,
-        max_fragment_samples: 32 << 20,
-        max_item_ranges: 4 << 20,
-        max_zero_width_trun_samples: 4 << 20,
-        max_remembered_indexes: 64,
-        max_carried_box_bytes: 0,
-        max_resync_scan_bytes: 64 << 20,
-        max_mdat_ranges_per_fragment: 1 << 18,
-        max_top_level_boxes: 4 << 20,
-    },
-];
+/// Device: the MPD reader bounds for that deployment class.
+const PULL_MPD_LIMITS_DEVICE: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
+    max_bytes: 4 << 20,
+    max_depth: 32,
+    max_elements: 100_000,
+    max_attribute_bytes: 64 << 10,
+    max_attributes: 128,
+    max_periods: 256,
+    max_adaptation_sets: 1024,
+    max_representations: 4096,
+    max_timeline_entries: 64 << 10,
+    max_base_urls: 256,
+    max_segment_urls: 64 << 10,
+};
 
-/// The profile's index into the per-profile bound arrays above.
-fn profile_index(profile: broadcast_core::Profile) -> usize {
-    broadcast_core::Profile::ALL
-        .iter()
-        .position(|p| *p == profile)
-        .unwrap_or(0)
-}
+/// Server: the MPD reader bounds for that deployment class.
+const PULL_MPD_LIMITS_SERVER: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
+    max_bytes: 16 << 20,
+    max_depth: 64,
+    max_elements: 400_000,
+    max_attribute_bytes: 256 << 10,
+    max_attributes: 512,
+    max_periods: 1024,
+    max_adaptation_sets: 4096,
+    max_representations: 16 << 10,
+    max_timeline_entries: 1 << 20,
+    max_base_urls: 1024,
+    max_segment_urls: 1 << 20,
+};
 
-/// Embedded: the caller's `utc_timeout`. Provisional until measured on armv7/wasm32 (#4766).
+/// Headend: the MPD reader bounds for that deployment class.
+const PULL_MPD_LIMITS_HEADEND: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
+    max_bytes: 64 << 20,
+    max_depth: 128,
+    max_elements: 2 << 20,
+    max_attribute_bytes: 1 << 20,
+    max_attributes: 2048,
+    max_periods: 4096,
+    max_adaptation_sets: 16 << 10,
+    max_representations: 64 << 10,
+    max_timeline_entries: 4 << 20,
+    max_base_urls: 4096,
+    max_segment_urls: 4 << 20,
+};
+/// Embedded: the UTC fetch timeout for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_TIMINGS_UTC_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(1);
-/// Device: the caller's `utc_timeout`.
+/// Device: the UTC fetch timeout for this deployment class.
 const DASH_TIMINGS_UTC_TIMEOUT_DEVICE: Duration = Duration::from_secs(2);
-/// Server: the caller's `utc_timeout`.
+/// Server: the UTC fetch timeout for this deployment class.
 const DASH_TIMINGS_UTC_TIMEOUT_SERVER: Duration = Duration::from_secs(2);
-/// Headend: the caller's `utc_timeout`.
+/// Headend: the UTC fetch timeout for this deployment class.
 const DASH_TIMINGS_UTC_TIMEOUT_HEADEND: Duration = Duration::from_secs(2);
 
-/// Embedded: the caller's `utc_wait`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the UTC response wait for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_TIMINGS_UTC_WAIT_EMBEDDED: Duration = Duration::from_secs(2);
-/// Device: the caller's `utc_wait`.
+/// Device: the UTC response wait for this deployment class.
 const DASH_TIMINGS_UTC_WAIT_DEVICE: Duration = Duration::from_secs(5);
-/// Server: the caller's `utc_wait`.
+/// Server: the UTC response wait for this deployment class.
 const DASH_TIMINGS_UTC_WAIT_SERVER: Duration = Duration::from_secs(5);
-/// Headend: the caller's `utc_wait`.
+/// Headend: the UTC response wait for this deployment class.
 const DASH_TIMINGS_UTC_WAIT_HEADEND: Duration = Duration::from_secs(5);
 
-/// Embedded: the caller's `utc_max_rtt`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the UTC round-trip allowance for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_TIMINGS_UTC_MAX_RTT_EMBEDDED: Duration = Duration::from_secs(1);
-/// Device: the caller's `utc_max_rtt`.
+/// Device: the UTC round-trip allowance for this deployment class.
 const DASH_TIMINGS_UTC_MAX_RTT_DEVICE: Duration = Duration::from_secs(2);
-/// Server: the caller's `utc_max_rtt`.
+/// Server: the UTC round-trip allowance for this deployment class.
 const DASH_TIMINGS_UTC_MAX_RTT_SERVER: Duration = Duration::from_secs(2);
-/// Headend: the caller's `utc_max_rtt`.
+/// Headend: the UTC round-trip allowance for this deployment class.
 const DASH_TIMINGS_UTC_MAX_RTT_HEADEND: Duration = Duration::from_secs(2);
 
-/// Embedded: the caller's `utc_resync`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the UTC resync interval for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_TIMINGS_UTC_RESYNC_EMBEDDED: Option<Duration> = Some(Duration::from_secs(300));
-/// Device: the caller's `utc_resync`.
+/// Device: the UTC resync interval for this deployment class.
 const DASH_TIMINGS_UTC_RESYNC_DEVICE: Option<Duration> = Some(Duration::from_secs(600));
-/// Server: the caller's `utc_resync`.
+/// Server: the UTC resync interval for this deployment class.
 const DASH_TIMINGS_UTC_RESYNC_SERVER: Option<Duration> = Some(Duration::from_secs(600));
-/// Headend: the caller's `utc_resync`.
+/// Headend: the UTC resync interval for this deployment class.
 const DASH_TIMINGS_UTC_RESYNC_HEADEND: Option<Duration> = Some(Duration::from_secs(600));
 
-/// Embedded: the caller's `host_clock_uncertainty`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the accepted host-clock uncertainty for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_TIMINGS_HOST_CLOCK_UNCERTAINTY_EMBEDDED: Duration = Duration::from_millis(100);
-/// Device: the caller's `host_clock_uncertainty`.
+/// Device: the accepted host-clock uncertainty for this deployment class.
 const DASH_TIMINGS_HOST_CLOCK_UNCERTAINTY_DEVICE: Duration = Duration::from_millis(500);
-/// Server: the caller's `host_clock_uncertainty`.
+/// Server: the accepted host-clock uncertainty for this deployment class.
 const DASH_TIMINGS_HOST_CLOCK_UNCERTAINTY_SERVER: Duration = Duration::from_millis(500);
-/// Headend: the caller's `host_clock_uncertainty`.
+/// Headend: the accepted host-clock uncertainty for this deployment class.
 const DASH_TIMINGS_HOST_CLOCK_UNCERTAINTY_HEADEND: Duration = Duration::from_millis(500);
 
-/// Embedded: the caller's `availability_margin`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the availability margin for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_TIMINGS_AVAILABILITY_MARGIN_EMBEDDED: Duration = Duration::ZERO;
-/// Device: the caller's `availability_margin`.
+/// Device: the availability margin for this deployment class.
 const DASH_TIMINGS_AVAILABILITY_MARGIN_DEVICE: Duration = Duration::ZERO;
-/// Server: the caller's `availability_margin`.
+/// Server: the availability margin for this deployment class.
 const DASH_TIMINGS_AVAILABILITY_MARGIN_SERVER: Duration = Duration::ZERO;
-/// Headend: the caller's `availability_margin`.
+/// Headend: the availability margin for this deployment class.
 const DASH_TIMINGS_AVAILABILITY_MARGIN_HEADEND: Duration = Duration::ZERO;
 
-/// Embedded: the caller's `early_retry`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the early-request retry delay for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_TIMINGS_EARLY_RETRY_EMBEDDED: Duration = Duration::from_millis(100);
-/// Device: the caller's `early_retry`.
+/// Device: the early-request retry delay for this deployment class.
 const DASH_TIMINGS_EARLY_RETRY_DEVICE: Duration = Duration::from_millis(250);
-/// Server: the caller's `early_retry`.
+/// Server: the early-request retry delay for this deployment class.
 const DASH_TIMINGS_EARLY_RETRY_SERVER: Duration = Duration::from_millis(250);
-/// Headend: the caller's `early_retry`.
+/// Headend: the early-request retry delay for this deployment class.
 const DASH_TIMINGS_EARLY_RETRY_HEADEND: Duration = Duration::from_millis(250);
 
-/// Embedded: the caller's `early_retry_cap`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the early-request retry ceiling for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_TIMINGS_EARLY_RETRY_CAP_EMBEDDED: Duration = Duration::from_millis(500);
-/// Device: the caller's `early_retry_cap`.
+/// Device: the early-request retry ceiling for this deployment class.
 const DASH_TIMINGS_EARLY_RETRY_CAP_DEVICE: Duration = Duration::from_secs(1);
-/// Server: the caller's `early_retry_cap`.
+/// Server: the early-request retry ceiling for this deployment class.
 const DASH_TIMINGS_EARLY_RETRY_CAP_SERVER: Duration = Duration::from_secs(1);
-/// Headend: the caller's `early_retry_cap`.
+/// Headend: the early-request retry ceiling for this deployment class.
 const DASH_TIMINGS_EARLY_RETRY_CAP_HEADEND: Duration = Duration::from_secs(1);
 
-/// Embedded: the caller's `early_grace`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the early-request grace period for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_TIMINGS_EARLY_GRACE_EMBEDDED: Duration = Duration::from_millis(500);
-/// Device: the caller's `early_grace`.
+/// Device: the early-request grace period for this deployment class.
 const DASH_TIMINGS_EARLY_GRACE_DEVICE: Duration = Duration::from_secs(1);
-/// Server: the caller's `early_grace`.
+/// Server: the early-request grace period for this deployment class.
 const DASH_TIMINGS_EARLY_GRACE_SERVER: Duration = Duration::from_secs(1);
-/// Headend: the caller's `early_grace`.
+/// Headend: the early-request grace period for this deployment class.
 const DASH_TIMINGS_EARLY_GRACE_HEADEND: Duration = Duration::from_secs(1);
 
-/// Embedded: the caller's `min_mpd_refresh`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the minimum MPD refresh interval for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_TIMINGS_MIN_MPD_REFRESH_EMBEDDED: Duration = Duration::from_secs(1);
-/// Device: the caller's `min_mpd_refresh`.
+/// Device: the minimum MPD refresh interval for this deployment class.
 const DASH_TIMINGS_MIN_MPD_REFRESH_DEVICE: Duration = Duration::from_secs(1);
-/// Server: the caller's `min_mpd_refresh`.
+/// Server: the minimum MPD refresh interval for this deployment class.
 const DASH_TIMINGS_MIN_MPD_REFRESH_SERVER: Duration = Duration::from_secs(1);
-/// Headend: the caller's `min_mpd_refresh`.
+/// Headend: the minimum MPD refresh interval for this deployment class.
 const DASH_TIMINGS_MIN_MPD_REFRESH_HEADEND: Duration = Duration::from_secs(1);
 
-/// Embedded: the caller's `missing_tail_max`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the missing-segment tail tolerance for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_TIMINGS_MISSING_TAIL_MAX_EMBEDDED: Duration = Duration::from_millis(20);
-/// Device: the caller's `missing_tail_max`.
+/// Device: the missing-segment tail tolerance for this deployment class.
 const DASH_TIMINGS_MISSING_TAIL_MAX_DEVICE: Duration = Duration::from_millis(50);
-/// Server: the caller's `missing_tail_max`.
+/// Server: the missing-segment tail tolerance for this deployment class.
 const DASH_TIMINGS_MISSING_TAIL_MAX_SERVER: Duration = Duration::from_millis(50);
-/// Headend: the caller's `missing_tail_max`.
+/// Headend: the missing-segment tail tolerance for this deployment class.
 const DASH_TIMINGS_MISSING_TAIL_MAX_HEADEND: Duration = Duration::from_millis(50);
 
-/// Embedded: the caller's `forced_resync_min_gap`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the minimum gap between forced UTC resyncs for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_TIMINGS_FORCED_RESYNC_MIN_GAP_EMBEDDED: Duration = Duration::from_secs(10);
-/// Device: the caller's `forced_resync_min_gap`.
+/// Device: the minimum gap between forced UTC resyncs for this deployment class.
 const DASH_TIMINGS_FORCED_RESYNC_MIN_GAP_DEVICE: Duration = Duration::from_secs(30);
-/// Server: the caller's `forced_resync_min_gap`.
+/// Server: the minimum gap between forced UTC resyncs for this deployment class.
 const DASH_TIMINGS_FORCED_RESYNC_MIN_GAP_SERVER: Duration = Duration::from_secs(30);
-/// Headend: the caller's `forced_resync_min_gap`.
+/// Headend: the minimum gap between forced UTC resyncs for this deployment class.
 const DASH_TIMINGS_FORCED_RESYNC_MIN_GAP_HEADEND: Duration = Duration::from_secs(30);
 
-/// Embedded: the caller's `http_ntp_resolution`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the HTTP Date resolution for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_TIMINGS_HTTP_NTP_RESOLUTION_EMBEDDED: Duration = Duration::from_millis(1);
-/// Device: the caller's `http_ntp_resolution`.
+/// Device: the HTTP Date resolution for this deployment class.
 const DASH_TIMINGS_HTTP_NTP_RESOLUTION_DEVICE: Duration = Duration::from_millis(1);
-/// Server: the caller's `http_ntp_resolution`.
+/// Server: the HTTP Date resolution for this deployment class.
 const DASH_TIMINGS_HTTP_NTP_RESOLUTION_SERVER: Duration = Duration::from_millis(1);
-/// Headend: the caller's `http_ntp_resolution`.
+/// Headend: the HTTP Date resolution for this deployment class.
 const DASH_TIMINGS_HTTP_NTP_RESOLUTION_HEADEND: Duration = Duration::from_millis(1);
 
-/// Embedded: the caller's `rotate_after_failures`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the failures before a base-URL rotation for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_BOUNDS_ROTATE_AFTER_FAILURES_EMBEDDED: u32 = 2;
-/// Device: the caller's `rotate_after_failures`.
+/// Device: the failures before a base-URL rotation for this deployment class.
 const DASH_BOUNDS_ROTATE_AFTER_FAILURES_DEVICE: u32 = 2;
-/// Server: the caller's `rotate_after_failures`.
+/// Server: the failures before a base-URL rotation for this deployment class.
 const DASH_BOUNDS_ROTATE_AFTER_FAILURES_SERVER: u32 = 2;
-/// Headend: the caller's `rotate_after_failures`.
+/// Headend: the failures before a base-URL rotation for this deployment class.
 const DASH_BOUNDS_ROTATE_AFTER_FAILURES_HEADEND: u32 = 4;
 
-/// Embedded: the caller's `max_remembered_done`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the remembered completed segment ids for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_BOUNDS_MAX_REMEMBERED_DONE_EMBEDDED: usize = 256;
-/// Device: the caller's `max_remembered_done`.
+/// Device: the remembered completed segment ids for this deployment class.
 const DASH_BOUNDS_MAX_REMEMBERED_DONE_DEVICE: usize = 1024;
-/// Server: the caller's `max_remembered_done`.
+/// Server: the remembered completed segment ids for this deployment class.
 const DASH_BOUNDS_MAX_REMEMBERED_DONE_SERVER: usize = 4096;
-/// Headend: the caller's `max_remembered_done`.
+/// Headend: the remembered completed segment ids for this deployment class.
 const DASH_BOUNDS_MAX_REMEMBERED_DONE_HEADEND: usize = 16 << 10;
 
-/// Embedded: the caller's `utc_max_body_bytes`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the UTC timing response body cap for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_BOUNDS_UTC_MAX_BODY_BYTES_EMBEDDED: usize = 1024;
-/// Device: the caller's `utc_max_body_bytes`.
+/// Device: the UTC timing response body cap for this deployment class.
 const DASH_BOUNDS_UTC_MAX_BODY_BYTES_DEVICE: usize = 4096;
-/// Server: the caller's `utc_max_body_bytes`.
+/// Server: the UTC timing response body cap for this deployment class.
 const DASH_BOUNDS_UTC_MAX_BODY_BYTES_SERVER: usize = 4096;
-/// Headend: the caller's `utc_max_body_bytes`.
+/// Headend: the UTC timing response body cap for this deployment class.
 const DASH_BOUNDS_UTC_MAX_BODY_BYTES_HEADEND: usize = 16 << 10;
 
-/// Embedded: the caller's `max_segment_bytes`. Provisional until measured on armv7/wasm32 (#4766).
-const PULL_MAX_SEGMENT_BYTES_EMBEDDED: usize = 4 << 20;
-/// Device: the caller's `max_segment_bytes`.
-const PULL_MAX_SEGMENT_BYTES_DEVICE: usize = 16 << 20;
-/// Server: the caller's `max_segment_bytes`.
-const PULL_MAX_SEGMENT_BYTES_SERVER: usize = 64 << 20;
-/// Headend: the caller's `max_segment_bytes`.
+/// Embedded: the accepted init, index or segment body for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
+const PULL_MAX_SEGMENT_BYTES_EMBEDDED: usize = 32 << 20;
+/// Device: the accepted init, index or segment body for this deployment class.
+const PULL_MAX_SEGMENT_BYTES_DEVICE: usize = 64 << 20;
+/// Server: the accepted init, index or segment body for this deployment class.
+const PULL_MAX_SEGMENT_BYTES_SERVER: usize = 128 << 20;
+/// Headend: the accepted init, index or segment body for this deployment class.
 const PULL_MAX_SEGMENT_BYTES_HEADEND: usize = 256 << 20;
 
-/// Embedded: the caller's `max_inflight_segments`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the outstanding segment fetches for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const PULL_MAX_INFLIGHT_SEGMENTS_EMBEDDED: usize = 1;
-/// Device: the caller's `max_inflight_segments`.
+/// Device: the outstanding segment fetches for this deployment class.
 const PULL_MAX_INFLIGHT_SEGMENTS_DEVICE: usize = 2;
-/// Server: the caller's `max_inflight_segments`.
+/// Server: the outstanding segment fetches for this deployment class.
 const PULL_MAX_INFLIGHT_SEGMENTS_SERVER: usize = 4;
-/// Headend: the caller's `max_inflight_segments`.
+/// Headend: the outstanding segment fetches for this deployment class.
 const PULL_MAX_INFLIGHT_SEGMENTS_HEADEND: usize = 16;
 
-/// Embedded: the caller's `max_segment_failures`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the consecutive segment failures before giving up for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const PULL_MAX_SEGMENT_FAILURES_EMBEDDED: u32 = 2;
-/// Device: the caller's `max_segment_failures`.
+/// Device: the consecutive segment failures before giving up for this deployment class.
 const PULL_MAX_SEGMENT_FAILURES_DEVICE: u32 = 4;
-/// Server: the caller's `max_segment_failures`.
+/// Server: the consecutive segment failures before giving up for this deployment class.
 const PULL_MAX_SEGMENT_FAILURES_SERVER: u32 = 8;
-/// Headend: the caller's `max_segment_failures`.
+/// Headend: the consecutive segment failures before giving up for this deployment class.
 const PULL_MAX_SEGMENT_FAILURES_HEADEND: u32 = 16;
 
-/// Embedded: the caller's `max_init_failures`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the consecutive init and index failures before giving up for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const PULL_MAX_INIT_FAILURES_EMBEDDED: u32 = 2;
-/// Device: the caller's `max_init_failures`.
+/// Device: the consecutive init and index failures before giving up for this deployment class.
 const PULL_MAX_INIT_FAILURES_DEVICE: u32 = 4;
-/// Server: the caller's `max_init_failures`.
+/// Server: the consecutive init and index failures before giving up for this deployment class.
 const PULL_MAX_INIT_FAILURES_SERVER: u32 = 8;
-/// Headend: the caller's `max_init_failures`.
+/// Headend: the consecutive init and index failures before giving up for this deployment class.
 const PULL_MAX_INIT_FAILURES_HEADEND: u32 = 16;
 
 /// The spans a [`DashConfig`] runs on, all the caller's: the library supplies none.
@@ -714,6 +627,13 @@ impl DashBounds {
         self.utc_max_body_bytes = utc_max_body_bytes;
         self
     }
+
+    /// Replace [`Self::address`].
+    #[must_use]
+    pub fn with_address(mut self, address: crate::limits::AddressBounds) -> Self {
+        self.address = address;
+        self
+    }
 }
 
 impl DashConfig {
@@ -860,8 +780,13 @@ impl PullLimits {
             ),
             policy: broadcast_net::abr::Policy::default(),
             preferred_audio_language: None,
-            limits: PULL_MPD_LIMITS[profile_index(profile)],
-            isobmff_limits: PULL_ISOBMFF_LIMITS[profile_index(profile)],
+            limits: profile.select(
+                PULL_MPD_LIMITS_EMBEDDED,
+                PULL_MPD_LIMITS_DEVICE,
+                PULL_MPD_LIMITS_SERVER,
+                PULL_MPD_LIMITS_HEADEND,
+            ),
+            isobmff_limits: isobmff::Limits::for_profile(profile),
         }
     }
 
@@ -958,22 +883,85 @@ mod dash_client_presets {
     use broadcast_core::Profile;
 
     #[test]
-    fn presets_pin_the_server_and_headend_values() {
-        let timings = DashTimings::for_profile(Profile::Server);
-        assert_eq!(timings.utc_timeout, Duration::from_secs(2));
-        assert_eq!(timings.utc_resync, Some(Duration::from_secs(600)));
-        assert_eq!(timings.early_retry, Duration::from_millis(250));
-        let bounds = DashBounds::for_profile(Profile::Server);
-        assert_eq!(bounds.max_remembered_done, 4096);
-        assert_eq!(bounds.address.max_base_candidates, 64);
-        assert_eq!(bounds.utc_max_body_bytes, 4096);
-        let pull = PullLimits::for_profile(Profile::Server);
-        assert_eq!(pull.max_segment_bytes, 64 << 20);
-        assert_eq!(pull.max_inflight_segments, 4);
-        assert_eq!(pull.max_segment_failures, 8);
-        let headend = PullLimits::for_profile(Profile::Headend);
-        assert_eq!(headend.max_segment_bytes, 256 << 20);
-        assert_eq!(headend.max_inflight_segments, 16);
+    fn dash_timings_pin_every_server_field_as_a_literal() {
+        let t = DashTimings::for_profile(Profile::Server);
+        assert_eq!(t.utc_timeout, Duration::from_secs(2));
+        assert_eq!(t.utc_wait, Duration::from_secs(5));
+        assert_eq!(t.utc_max_rtt, Duration::from_secs(2));
+        assert_eq!(t.utc_resync, Some(Duration::from_secs(600)));
+        assert_eq!(t.host_clock_uncertainty, Duration::from_millis(500));
+        assert_eq!(t.availability_margin, Duration::ZERO);
+        assert_eq!(t.early_retry, Duration::from_millis(250));
+        assert_eq!(t.early_retry_cap, Duration::from_secs(1));
+        assert_eq!(t.early_grace, Duration::from_secs(1));
+        assert_eq!(t.min_mpd_refresh, Duration::from_secs(1));
+        assert_eq!(t.missing_tail_max, Duration::from_millis(50));
+        assert_eq!(t.forced_resync_min_gap, Duration::from_secs(30));
+        assert_eq!(t.http_ntp_resolution, Duration::from_millis(1));
+    }
+
+    #[test]
+    fn dash_timings_pin_every_headend_field_as_a_literal() {
+        let t = DashTimings::for_profile(Profile::Headend);
+        assert_eq!(t.utc_timeout, Duration::from_secs(2));
+        assert_eq!(t.utc_wait, Duration::from_secs(5));
+        assert_eq!(t.utc_max_rtt, Duration::from_secs(2));
+        assert_eq!(t.utc_resync, Some(Duration::from_secs(600)));
+        assert_eq!(t.host_clock_uncertainty, Duration::from_millis(500));
+        assert_eq!(t.availability_margin, Duration::ZERO);
+        assert_eq!(t.early_retry, Duration::from_millis(250));
+        assert_eq!(t.early_retry_cap, Duration::from_secs(1));
+        assert_eq!(t.early_grace, Duration::from_secs(1));
+        assert_eq!(t.min_mpd_refresh, Duration::from_secs(1));
+        assert_eq!(t.missing_tail_max, Duration::from_millis(50));
+        assert_eq!(t.forced_resync_min_gap, Duration::from_secs(30));
+        assert_eq!(t.http_ntp_resolution, Duration::from_millis(1));
+    }
+
+    #[test]
+    fn dash_bounds_pin_every_server_field_as_a_literal() {
+        let b = DashBounds::for_profile(Profile::Server);
+        assert_eq!(b.rotate_after_failures, 2);
+        assert_eq!(b.max_remembered_done, 4096);
+        assert_eq!(b.address.max_timeline_segments, 1_000_000);
+        assert_eq!(b.address.max_base_candidates, 64);
+        assert_eq!(b.utc_max_body_bytes, 4096);
+    }
+
+    #[test]
+    fn dash_bounds_pin_every_headend_field_as_a_literal() {
+        let b = DashBounds::for_profile(Profile::Headend);
+        assert_eq!(b.rotate_after_failures, 4);
+        assert_eq!(b.max_remembered_done, 16 * 1024);
+        assert_eq!(b.address.max_timeline_segments, 4_000_000);
+        assert_eq!(b.address.max_base_candidates, 256);
+        assert_eq!(b.utc_max_body_bytes, 16 * 1024);
+    }
+
+    #[test]
+    fn pull_limits_pin_every_server_field_as_a_literal() {
+        let l = PullLimits::for_profile(Profile::Server);
+        assert_eq!(l.limits.max_bytes, 16 * 1024 * 1024);
+        assert_eq!(l.isobmff_limits, isobmff::Limits::for_profile(Profile::Server));
+        assert_eq!(l.max_segment_bytes, 128 * 1024 * 1024);
+        assert_eq!(l.max_inflight_segments, 4);
+        assert_eq!(l.max_segment_failures, 8);
+        assert_eq!(l.max_init_failures, 8);
+        assert_eq!(l.policy, broadcast_net::abr::Policy::default());
+        assert!(l.preferred_audio_language.is_none());
+    }
+
+    #[test]
+    fn pull_limits_pin_every_headend_field_as_a_literal() {
+        let l = PullLimits::for_profile(Profile::Headend);
+        assert_eq!(l.limits.max_bytes, 64 * 1024 * 1024);
+        assert_eq!(l.isobmff_limits, isobmff::Limits::for_profile(Profile::Headend));
+        assert_eq!(l.max_segment_bytes, 256 * 1024 * 1024);
+        assert_eq!(l.max_inflight_segments, 16);
+        assert_eq!(l.max_segment_failures, 16);
+        assert_eq!(l.max_init_failures, 16);
+        assert_eq!(l.policy, broadcast_net::abr::Policy::default());
+        assert!(l.preferred_audio_language.is_none());
     }
 
     #[test]
