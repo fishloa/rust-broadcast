@@ -54,3 +54,7 @@ tokio      = { version = "1", features = ["net", "io-util", "rt", "rt-multi-thre
 
 [lints]
 workspace = true
+
+[[example]]
+name = "parse_target"
+required-features = ["target"]
