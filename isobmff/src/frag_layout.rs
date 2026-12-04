@@ -114,6 +114,9 @@ pub struct RunLayout {
     pub sample_flags: Vec<u32>,
     /// `sample_count`.
     pub sample_count: usize,
+    /// Bytes past the run's declared sample records, carried verbatim so a
+    /// rewrite reproduces the source's `trun` (§8.8.8.2).
+    pub trailing: Vec<u8>,
 }
 
 /// One `tfhd` of a recorded fragment: its non-presence flags, which optional
@@ -220,6 +223,7 @@ impl TrackFragmentLayout {
                     .filter_map(|sample| sample.sample_flags)
                     .collect(),
                 sample_count: trun.samples.len(),
+                trailing: trun.trailing().to_vec(),
             })
             .collect();
         Ok(Self {
@@ -592,6 +596,7 @@ impl TrackFragmentLayout {
                 first_sample_flags,
                 sample_flags: Vec::new(),
                 sample_count: samples.len(),
+                trailing: Vec::new(),
             }],
             children: Vec::new(),
         })
@@ -678,6 +683,7 @@ mod tests {
             first_sample_flags: None,
             sample_flags: vec![1; count],
             sample_count: count,
+            trailing: Vec::new(),
         };
         let track = |id: u32, runs: Vec<RunLayout>| TrackFragmentLayout {
             track_id: TrackId::new(id),

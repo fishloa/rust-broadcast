@@ -1677,24 +1677,12 @@ const NOT_IDENTICAL: &[(&str, &str)] = &[
         "sidx",
     ),
     (
-        "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_dcfi_1920x1080_qp37.mp4",
-        "moof",
-    ),
-    (
         "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_inband_ps_1280x720_qp37.mp4",
         "sidx",
     ),
     (
         "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_outband_ps_1920x1080_qp37.mp4",
         "sidx",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_pase_unused_1280x720_qp37.mp4",
-        "moof",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_pase_used_1920x1080_and_1280x720_qp37.mp4",
-        "moof",
     ),
     (
         "conformance:file_features/under_consideration/vvc/vvc_substitute_subpicture_single_sample_track.mp4",
