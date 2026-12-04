@@ -33,15 +33,15 @@ for item in BoxIter::new(&bytes) {
 
 - Walk top-level boxes: `BoxIter`; `examples/parse_boxes.rs`.
 - List tracks and sample counts: `driver::FileReader`; `examples/list_samples.rs`.
-- Read samples without I/O: `reader::Reader`; `examples/list_samples.rs`.
-- Build a sample index: `plan::SamplePlan`, `plan::PlanBuilder`; `examples/list_samples.rs`.
-- Write fragmented media: `writer::Writer::fragmented`; `examples/build_ftyp.rs`.
-- Write progressive MP4: `writer::Writer::progressive`; `examples/read_tags.rs`.
+- Read samples without I/O: `reader::Reader`; no example yet.
+- Build a sample index: `plan::SamplePlan`; no example yet. Build a plan from descriptors: `plan::PlanBuilder`; `examples/write_progressive.rs`.
+- Write fragmented media: `writer::Writer::fragmented`; `examples/write_fragmented.rs`.
+- Write progressive MP4: `writer::Writer::progressive`; `examples/write_progressive.rs`.
 - Read or write DASH `emsg`: `emsg::EmsgBox`; `examples/parse_emsg.rs`, `examples/build_emsg.rs`.
 - Read HEIF/AVIF still images: `item_reader::ItemReader`; `examples/heif_info.rs`.
 - Build a still-image file: `item_writer::ItemWriter`; `examples/build_avif.rs`.
 - Read metadata: `metadata::Metadata`; `examples/read_tags.rs`.
-- Register a private box: `registry::BoxRegistry`; `examples/isobmff-private-format`.
+- Register a private box: `registry::BoxRegistry`; no example yet.
 - Read a file's samples with blocking drivers: `driver::FileReader`; `examples/list_samples.rs`.
 
 Every type implements the workspace `Parse` / `Serialize` pair, so a parse →

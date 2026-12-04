@@ -33,15 +33,15 @@
 //!
 //! - Walk top-level boxes: [`BoxIter`]; `examples/parse_boxes.rs`.
 //! - List tracks and sample counts in a file: [`driver::FileReader`]; `examples/list_samples.rs`.
-//! - Read one sample descriptor at a time without I/O: [`reader::Reader`]; `examples/list_samples.rs` shows the driven form.
-//! - Build a whole index before reading media bytes: [`plan::SamplePlan`], [`plan::PlanBuilder`]; `examples/list_samples.rs`.
-//! - Write an init segment and fragmented media: [`writer::Writer::fragmented`]; `examples/build_ftyp.rs`.
-//! - Write a progressive MP4 from a plan: [`writer::Writer::progressive`]; `examples/read_tags.rs`.
+//! - Read one sample descriptor at a time without I/O: [`reader::Reader`]; no example yet.
+//! - Build a whole index before reading media bytes: [`plan::SamplePlan`]; no example yet. Build a plan from sample descriptors: [`plan::PlanBuilder`]; `examples/write_progressive.rs`.
+//! - Write an init segment and fragmented media: [`writer::Writer::fragmented`]; `examples/write_fragmented.rs`.
+//! - Write a progressive MP4 from a plan: [`writer::Writer::progressive`]; `examples/write_progressive.rs`.
 //! - Read or write a DASH Event Message Box: [`emsg::EmsgBox`]; `examples/parse_emsg.rs` and `examples/build_emsg.rs`.
 //! - Read still-image items from HEIF/AVIF: [`item_reader::ItemReader`]; `examples/heif_info.rs`.
 //! - Build a still-image file: [`item_writer::ItemWriter`]; `examples/build_avif.rs`.
-//! - Read metadata items and tags: [`metadata::Metadata`]; `examples/read_tags.rs` and `examples/list_metadata_tracks.rs`.
-//! - Register a private box type without forking this crate: [`registry::BoxRegistry`]; `examples/isobmff-private-format` in the workspace examples path.
+//! - Read metadata items and tags: [`metadata::Metadata`]; `examples/read_tags.rs`.
+//! - Register a private box type without forking this crate: [`registry::BoxRegistry`]; no example yet.
 //!
 //! # Modules
 //!
