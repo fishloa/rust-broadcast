@@ -1189,11 +1189,8 @@ impl Config {
     /// The profile chooses the sizes and waits; `source` only selects the
     /// source kind, so a caller still replaces any field through the public
     /// setters and fields. Every preset is valid: this returns `Self`, not a
-    /// `Result`, and never repairs an invalid value.
-    ///
-    /// # Panics
-    ///
-    /// None: every preset value passes [`crate::Config::validate`].
+    /// `Result`, and never repairs an invalid value. Every preset value passes
+    /// the configuration's own validation.
     #[must_use]
     pub fn for_profile(profile: Profile, source: crate::SourceKind) -> Self {
         let config = Self::new(
