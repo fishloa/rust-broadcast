@@ -67,6 +67,17 @@ fn item_after_a_test_only_last_field_is_kept() {
 }
 
 #[test]
+fn code_after_test_only_tuple_fields_is_kept() {
+    let src = "pub struct Packet(\n    pub u8,\n    #[cfg(test)]\n    pub Vec<u8>,\n);\npub struct Frame(#[cfg(test)] [u8; 4]);\nfn production() { marker_tuple(); }\n";
+    let out = non_test_source(src);
+    assert!(!out.contains("Vec<u8>"), "{out:?}");
+    assert!(!out.contains("[u8; 4]"), "{out:?}");
+    assert!(out.contains("pub struct Packet"), "{out:?}");
+    assert!(out.contains("pub struct Frame"), "{out:?}");
+    assert!(out.contains("marker_tuple"), "{out:?}");
+}
+
+#[test]
 fn an_attribute_that_starts_with_test_is_test_code_even_with_a_feature() {
     assert!(test_starting_attribute("#[cfg(test)]"));
     assert!(test_starting_attribute(

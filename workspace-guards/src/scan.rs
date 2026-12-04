@@ -186,17 +186,18 @@ fn without_attributed_items_blanked(
     let b = src.as_bytes();
     let mut out = String::new();
     let mut i = 0;
-    let mut line_start = true;
+    let mut slot = true;
     while i < b.len() {
-        if line_start && let Some(end) = attributed_item_end(src, b, i, &matches) {
+        if slot && let Some(end) = attributed_item_end(src, b, i, &matches) {
             if blank {
                 out.extend(src[i..end].chars().filter(|c| *c == '\n'));
             }
             i = end;
-            line_start = true;
+            slot = true;
             continue;
         }
-        line_start = b[i] == b'\n' || (line_start && (b[i] == b' ' || b[i] == b'\t'));
+        slot = matches!(b[i], b'\n' | b'(' | b',' | b'{')
+            || (slot && (b[i] == b' ' || b[i] == b'\t'));
         let ch = src[i..].chars().next().unwrap_or('\0');
         out.push(ch);
         i += ch.len_utf8();
@@ -273,17 +274,28 @@ fn field_head(b: &[u8], start: usize) -> bool {
         }
     }
     let name = j;
+    if matches!(head.get(name), Some(b'[' | b'&' | b'*' | b'!')) {
+        return true;
+    }
     while j < head.len() && (head[j].is_ascii_alphanumeric() || head[j] == b'_') {
         j += 1;
     }
     if j == name || j > name + 1 && head[name..j].iter().all(u8::is_ascii_digit) {
         return false;
     }
+    let word = &head[name..j];
+    if matches!(
+        word,
+        b"fn" | b"const" | b"static" | b"mod" | b"type" | b"use" | b"impl" | b"struct"
+            | b"enum" | b"trait" | b"union" | b"extern" | b"async" | b"macro_rules"
+    ) {
+        return false;
+    }
     let mut k = j;
     while k < head.len() && (head[k] == b' ' || head[k] == b'\t' || head[k] == b'\n') {
         k += 1;
     }
-    matches!(head.get(k), Some(b':' | b',' | b'}'))
+    matches!(head.get(k), Some(b':' | b',' | b'}' | b'<' | b')'))
 }
 
 /// Index just past a struct field's `;` (or its `}` for an anonymous body).
@@ -311,7 +323,12 @@ fn field_end(b: &[u8], start: usize) -> Option<usize> {
                 brackets += 1;
                 j += 1;
             }
-            b']' | b')' => {
+            b']' => {
+                brackets -= 1;
+                j += 1;
+            }
+            b')' if brackets == 0 => return Some(j),
+            b')' => {
                 brackets -= 1;
                 j += 1;
             }
