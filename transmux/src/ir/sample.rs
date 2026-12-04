@@ -554,8 +554,10 @@ impl Sample {
         let mut offset = 0usize;
         while offset < bytes.len() {
             let Some((key, _, end)) = next_klv_unit(bytes, offset) else {
-                return is_st0601_key_prefix(bytes, offset)
-                    .then(|| Err(misb_damage("malformed KLV")));
+                if is_st0601_key_prefix(bytes, offset) {
+                    return Some(Err(misb_damage("malformed KLV")));
+                }
+                return None;
             };
             if is_st0601_key(key) {
                 return Some(
