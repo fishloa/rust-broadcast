@@ -3609,22 +3609,20 @@ fn finalize_probe(
                 *pps = found.pps().first().map(|nal| nal.to_vec());
             }
             for nal in iter_annexb_nals(latest) {
-                match nal_unit_type(NalCodec::Hevc, nal) {
-                    Some(HEVC_PREFIX_SEI_NUT) => {
-                        let mut have = HdrStaticMetadata::default();
-                        for kept in hdr_sei.iter() {
-                            have.absorb_hevc_sei_nal(kept, findings);
-                        }
-                        let mut with = have;
-                        with.absorb_hevc_sei_nal(nal, findings);
-                        if with != have
-                            && let Ok(Some(declarative)) = with.to_hevc_declarative_sei_nal()
-                        {
-                            hdr_sei.clear();
-                            hdr_sei.push(declarative);
-                        }
-                    }
-                    _ => {}
+                if nal_unit_type(NalCodec::Hevc, nal) != Some(HEVC_PREFIX_SEI_NUT) {
+                    continue;
+                }
+                let mut have = HdrStaticMetadata::default();
+                for kept in hdr_sei.iter() {
+                    have.absorb_hevc_sei_nal(kept, findings);
+                }
+                let mut with = have;
+                with.absorb_hevc_sei_nal(nal, findings);
+                if with != have
+                    && let Ok(Some(declarative)) = with.to_hevc_declarative_sei_nal()
+                {
+                    hdr_sei.clear();
+                    hdr_sei.push(declarative);
                 }
             }
             // Decode the SPS for geometry + profile/tier/level/chroma/bit-depth.
