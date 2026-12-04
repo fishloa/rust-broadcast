@@ -2841,7 +2841,7 @@ impl Reader {
                         slot[0] = carried.clone();
                     }
                 } else {
-                    self.index.per_fragment_index.push(vec![carried.clone()]);
+                    self.index.per_fragment_index.push(alloc::vec![carried.clone()]);
                 }
             } else {
                 self.warn(Warning::CarryBudgetExceeded {
