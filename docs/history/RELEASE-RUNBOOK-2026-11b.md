@@ -11,7 +11,7 @@ fixtures, gates, package check, post-publish verification) is
 what differs for this wave.
 
 ```bash
-PAIRS=docs/release-plan-2026-11b.pairs
+PAIRS=docs/history/release-plan-2026-11b.pairs
 ```
 
 ## What the wave contains
