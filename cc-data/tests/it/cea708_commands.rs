@@ -813,3 +813,43 @@ fn pen_size_small_from_zero_bits() {
     assert_eq!(w.pen_offset, PenOffset::Superscript);
     assert_eq!(w.pen_size, PenSize::Small);
 }
+
+#[test]
+fn set_depth_applies_to_the_linked_service_and_is_reported() {
+    use broadcast_core::Serialize;
+    use cc_data::decode::{CaptionDisparityData, CommandType, ServiceLink, SetDepth};
+
+    let command = SetDepth::new(
+        ServiceLink::Two,
+        CommandType::OneSegment,
+        CaptionDisparityData::fixed(false, 3, -7),
+    );
+    let set_depth_bytes = command.try_to_bytes().unwrap();
+    let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    cmds.extend_from_slice(&set_depth_bytes);
+    let mut dec = Cea708Decoder::new();
+    dec.push_packet(&ccp(1, &cmds));
+    assert_eq!(dec.windows(1)[0].as_ref().unwrap().set_depth, None);
+    assert!(dec.take_damage().is_empty());
+
+    let mut swc = define_window(3, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    swc.extend_from_slice(&set_depth_bytes);
+    let mut dec2 = Cea708Decoder::new();
+    dec2.push_packet(&ccp(2, &swc));
+    let window = dec2.windows(2)[3].as_ref().unwrap();
+    assert_eq!(window.set_depth.as_ref().unwrap().starting_disparity, -7);
+    assert_eq!(window.set_depth.as_ref().unwrap().caption_window_id, 3);
+}
+
+#[test]
+fn unknown_c3_variable_command_is_reported_as_damage() {
+    use broadcast_core::damage::DamageKind;
+
+    let mut dec = Cea708Decoder::new();
+    // EXT1 + C3 code 0x9A + OSC header (length 2) + two data bytes.
+    dec.push_packet(&ccp(1, &[0x10, 0x9A, 0xC1, 0x00, 0x00]));
+    let damage = dec.take_damage();
+    assert_eq!(damage.len(), 1);
+    assert_eq!(damage[0].kind(), DamageKind::MetadataUninterpreted);
+    assert!(dec.take_damage().is_empty());
+}

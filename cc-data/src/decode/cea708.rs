@@ -9,6 +9,7 @@
 //! Decoder is panic-free on arbitrary input: short / over-length packets, bad
 //! service blocks and truncated commands are ignored.
 
+use super::set_depth::{CaptionDisparityData, SetDepth};
 use crate::cc_data::{CcTriplet, CcType};
 use crate::decode::screen::{
     Color, EdgeType, FontStyle, Justify, Opacity, PenOffset, PenSize, PrintDirection,
@@ -16,6 +17,8 @@ use crate::decode::screen::{
 };
 use alloc::string::String;
 use alloc::vec::Vec;
+use broadcast_core::damage::{Damage, DamageKind, Severity};
+use broadcast_core::traits::Parse;
 
 /// Anchor point of a CEA-708 window — which corner / edge / centre the anchor
 /// coordinates refer to (CTA-708-E §8.4.6, 4-bit `ap` field, values 0–8).
@@ -163,7 +166,7 @@ const EXTENDED_SERVICE_NUMBER_MASK: u8 = 0x3F;
 /// A C3 variable-length header: command + length byte, then `N` data bytes.
 const C3_VARIABLE_HEADER_LEN: usize = 3;
 const C3_LENGTH_BYTE_OFFSET: usize = 2;
-const C3_VARIABLE_LENGTH_MASK: u8 = 0x3F;
+const C3_LENGTH_MASK: u8 = 0x1F;
 /// Bytes consumed by a two-byte EXT1 element (`EXT1` + base byte).
 const EXT1_ELEMENT_LEN: usize = 2;
 /// Bytes consumed by a window-map command (opcode + window bitmap).
@@ -324,6 +327,8 @@ pub struct Window {
     pen_row: usize,
     /// Current pen column.
     pen_col: usize,
+    /// Latest SetDepth command applied to this window (§3.2).
+    pub set_depth: Option<CaptionDisparityData>,
 }
 
 impl Window {
@@ -364,6 +369,7 @@ impl Window {
             definition: None,
             pen_row: 0,
             pen_col: 0,
+            set_depth: None,
         }
     }
 
@@ -529,6 +535,9 @@ pub struct Cea708Decoder {
     /// Bit `n` set once a service block with content has arrived for service
     /// `n` (1 to 63), whether or not this decoder models that service.
     services_seen: u64,
+    /// Reports for C3 commands the decoder skipped without interpreting.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    damage: Vec<Damage>,
 }
 
 impl Default for Cea708Decoder {
@@ -546,6 +555,7 @@ impl Cea708Decoder {
             packet: Vec::new(),
             last_seq: None,
             services_seen: 0,
+            damage: Vec::new(),
         }
     }
 
@@ -723,25 +733,34 @@ impl Cea708Decoder {
         if service_number == 0 || service_number as usize > NUM_SERVICES {
             return;
         }
-        let idx = service_number as usize - 1;
-        Self::interpret(&mut self.services[idx], block);
+        Self::interpret(
+            &mut self.services,
+            service_number as usize - 1,
+            block,
+            &mut self.damage,
+        );
     }
 
     /// The C0/C1/G0/G1/G2/G3 command interpreter (§7/§8) for one service block.
-    fn interpret(service: &mut Service, block: &[u8]) {
+    fn interpret(
+        services: &mut [Service; NUM_SERVICES],
+        index: usize,
+        block: &[u8],
+        damage: &mut Vec<Damage>,
+    ) {
         let mut i = 0usize;
         while i < block.len() {
             let b = block[i];
             let consumed = match b {
-                0x00..=C0_END => Self::handle_c0(service, &block[i..]),
+                0x00..=C0_END => Self::handle_c0(services, index, &block[i..], damage),
                 G0_START..=G0_END => {
-                    Self::put(service, Self::g0_char(b));
+                    Self::put(&mut services[index], Self::g0_char(b));
                     1
                 }
-                C1_START..=C1_END => Self::handle_c1(service, &block[i..]),
+                C1_START..=C1_END => Self::handle_c1(&mut services[index], &block[i..]),
                 G1_START..=CODE_SPACE_MAX => {
                     // G1 = ISO 8859-1 Latin-1: byte value is the code point.
-                    Self::put(service, char::from(b));
+                    Self::put(&mut services[index], char::from(b));
                     1
                 }
             };
@@ -750,7 +769,12 @@ impl Cea708Decoder {
     }
 
     /// Handle a C0 control code (§7.1.4). Returns bytes consumed (≥1).
-    fn handle_c0(service: &mut Service, data: &[u8]) -> usize {
+    fn handle_c0(
+        services: &mut [Service; NUM_SERVICES],
+        index: usize,
+        data: &[u8],
+        damage: &mut Vec<Damage>,
+    ) -> usize {
         let b = data[0];
         match b {
             C0_NUL => 1,
@@ -758,23 +782,23 @@ impl Cea708Decoder {
             // Each of BS/FF/CR/HCR is a no-op when there's no current window
             // (falls through to the trailing `_ => 1`, same as the guard-true
             // arms below — every path through this match returns 1).
-            C0_BS if let Some(w) = service.current() => {
+            C0_BS if let Some(w) = services[index].current() => {
                 w.back_space();
                 1
             }
-            C0_FF if let Some(w) = service.current() => {
+            C0_FF if let Some(w) = services[index].current() => {
                 w.clear_text();
                 1
             }
-            C0_CR if let Some(w) = service.current() => {
+            C0_CR if let Some(w) = services[index].current() => {
                 w.carriage_return();
                 1
             }
-            C0_HCR if let Some(w) = service.current() => {
+            C0_HCR if let Some(w) = services[index].current() => {
                 w.horizontal_cr();
                 1
             }
-            C0_EXT1 => Self::handle_ext1(service, data),
+            C0_EXT1 => Self::handle_ext1(services, index, data, damage),
             // P16: command + 2 bytes (16-bit char addressing).
             C0_P16 => 3,
             // Undefined codes: 0x11–0x17 ⇒ 2 bytes; 0x19–0x1F ⇒ 3 bytes; all
@@ -787,7 +811,12 @@ impl Cea708Decoder {
 
     /// EXT1 (0x10) prefix → C2/G2/C3/G3 (§7.1.1). Returns total bytes consumed
     /// including the EXT1 byte.
-    fn handle_ext1(service: &mut Service, data: &[u8]) -> usize {
+    fn handle_ext1(
+        services: &mut [Service; NUM_SERVICES],
+        index: usize,
+        data: &[u8],
+        damage: &mut Vec<Damage>,
+    ) -> usize {
         let Some(&base) = data.get(1) else {
             return 1;
         };
@@ -799,25 +828,106 @@ impl Cea708Decoder {
             0x18..=0x1F => 5,
             // G2 (0x20–0x7F): EXT1 + base (two-byte element).
             0x20..=0x7F => {
-                Self::put(service, Self::g2_char(base));
+                Self::put(&mut services[index], Self::g2_char(base));
                 EXT1_ELEMENT_LEN
             }
             // C3 (0x80–0x9F): fixed/variable length (Tables 22/23).
             0x80..=0x87 => 6,
             0x88..=0x8F => 7,
+            0x91..=0x96 => Self::handle_set_depth(services, data, damage),
             0x90..=0x9F => {
-                // variable: 1-byte header after the command; N = (data1 & 0x3F)+1.
+                // Other C3 variable-length commands: skip by the Type/Length header.
                 let n = data
                     .get(C3_LENGTH_BYTE_OFFSET)
-                    .map_or(0, |d| (d & C3_VARIABLE_LENGTH_MASK) as usize + 1);
-                C3_VARIABLE_HEADER_LEN + n
+                    .map_or(0, |d| (d & C3_LENGTH_MASK) as usize + 1);
+                let consumed = C3_VARIABLE_HEADER_LEN + n;
+                if consumed <= data.len() {
+                    damage.push(
+                        Damage::new(
+                            DamageKind::MetadataUninterpreted,
+                            Severity::Informational,
+                            "C3 variable-length command",
+                        )
+                        .with_ordinal(u64::from(base)),
+                    );
+                } else {
+                    damage.push(
+                        Damage::new(
+                            DamageKind::InputTruncated,
+                            Severity::Degraded,
+                            "C3 variable-length command",
+                        )
+                        .with_ordinal(u64::from(base)),
+                    );
+                }
+                consumed
             }
             // G3 (0xA0–0xFF): EXT1 + base (two-byte element).
             _ => {
-                Self::put(service, Self::g3_char(base));
+                Self::put(&mut services[index], Self::g3_char(base));
                 EXT1_ELEMENT_LEN
             }
         }
+    }
+
+    /// CTA-708.1 §3.2 SetDepth: EXT1, service-link code 0x91..=0x96, then
+    /// `110LLLLL` and `L` body bytes. The linked service may differ from the
+    /// adjunct service (6) that carried the command.
+    fn handle_set_depth(
+        services: &mut [Service; NUM_SERVICES],
+        data: &[u8],
+        damage: &mut Vec<Damage>,
+    ) -> usize {
+        let Some(&header) = data.get(C3_LENGTH_BYTE_OFFSET) else {
+            damage.push(Damage::new(
+                DamageKind::InputTruncated,
+                Severity::Degraded,
+                "SetDepth header",
+            ));
+            return data.len().max(1);
+        };
+        const SET_DEPTH_HEADER_PREFIX: u8 = 0xC0;
+        if header & SET_DEPTH_HEADER_PREFIX != SET_DEPTH_HEADER_PREFIX {
+            damage.push(Damage::new(
+                DamageKind::MetadataUninterpreted,
+                Severity::Informational,
+                "C3 command with SetDepth service-link code",
+            ));
+            return EXT1_ELEMENT_LEN;
+        }
+        let len = usize::from(header & C3_LENGTH_MASK);
+        let consumed = C3_VARIABLE_HEADER_LEN + len;
+        if consumed > data.len() {
+            damage.push(Damage::new(
+                DamageKind::InputTruncated,
+                Severity::Degraded,
+                "SetDepth body",
+            ));
+            return data.len().max(1);
+        }
+        match SetDepth::parse(&data[..consumed]) {
+            Ok(command) => {
+                let target = usize::from(command.service_link.number()) - 1;
+                let ids = if command.data.all_windows {
+                    (0..NUM_WINDOWS).collect::<Vec<_>>()
+                } else {
+                    alloc::vec![usize::from(command.data.caption_window_id)]
+                };
+                for id in ids {
+                    if let Some(window) = services[target].windows.get_mut(id)
+                        && let Some(window) = window.as_mut()
+                    {
+                        window.set_depth = Some(command.data.clone());
+                    }
+                }
+            }
+            Err(_) => damage.push(Damage::new(
+                DamageKind::MetadataUninterpreted,
+                Severity::Informational,
+                "SetDepth",
+            )),
+        }
+        consumed
     }
 
     /// Handle a C1 caption command (§7.1.5 / §8.10.5). Returns bytes consumed.
@@ -1152,6 +1262,13 @@ impl Cea708Decoder {
             return 0;
         }
         self.services[service_number - 1].delay_commands_ignored
+    }
+
+    /// Take the damage reports accumulated since the last call: C3 commands
+    /// the decoder skipped without interpreting, and truncated SetDepth
+    /// commands. Each report names the C3 command that caused it.
+    pub fn take_damage(&mut self) -> Vec<Damage> {
+        core::mem::take(&mut self.damage)
     }
 
     /// All decoded text for a service (`1`–`6`), visible-window text joined with

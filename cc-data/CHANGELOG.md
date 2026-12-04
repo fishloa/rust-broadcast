@@ -10,6 +10,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `decode::{SetDepth, CaptionDisparityData, DisparitySegment, ServiceLink, CommandType}`: typed CTA-708.1 S-2022 SetDepth commands (caption disparity), with symmetric parse/serialize and the decoded command on `decode::Window::set_depth` (#4757).
+- `Cea708Decoder::take_damage`: reports C3 commands it skips without interpreting, including truncated SetDepth commands, instead of dropping them silently (#4757).
+
 
 ## [0.12.0] - 2026-12-04
 ### Breaking
