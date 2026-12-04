@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use broadcast_core::stage::Instant;
 use bytes::Bytes;
-use dvr_runtime::fs::{FsArchive, FsError, FsRecorder};
+use dvr_runtime::fs::{FsArchive, FsError, FsRecorder, LockRetry, RecorderSlot};
+use dvr_runtime::lifecycle::LifecycleEvent;
 use dvr_runtime::read::ReadError;
 use dvr_runtime::recover::RecoveredBox;
 use dvr_runtime::writer::InitGeneration;
-use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, RetentionLimits};
+use dvr_runtime::{ArchiveConfig, ArchiveContainer, ArchiveName, RecorderFeed, RetentionLimits};
 use media_plane::ids::SegmentSeq;
 use media_plane::trunk::{SegmentEntry, Trunk};
 
@@ -522,27 +523,63 @@ fn a_restart_counts_each_seeded_periods_real_size() {
         test_harness::limits::hls().max_playlist_bytes,
     )
     .with_period_duration(Some(Duration::from_secs(3600)));
+    let mut predecessor = None;
     for fill in [0x11u8, 0x22] {
         let trunk = trunk();
         let writer = trunk.segment_writer().expect("writer");
-        let mut recorder = FsRecorder::new(
+        let mut slot = RecorderSlot::new(
             &root,
-            ArchiveName::new("sized").expect("name"),
+            name.clone(),
             cfg.clone(),
             &trunk,
-        )
-        .expect("recorder");
-        writer
-            .publish_segment(SegmentEntry::new(
-                Bytes::from(vec![fill; 1500]),
-                SegmentSeq::new(0),
-                Duration::from_secs(2),
-                Instant::ZERO,
-                false,
-            ))
-            .expect("publish");
-        recorder.poll(Instant::ZERO, None).expect("record");
+            RecorderFeed::new(None, std::num::NonZeroUsize::MAX),
+            LockRetry::new(Duration::from_secs(1), Duration::from_secs(3), 2),
+        );
+        if let Some(handover) = predecessor.take() {
+            let event = slot.adopt(handover).expect("same archive handover");
+            eprintln!("seed lifecycle adopt: {event:?}");
+            assert!(matches!(event, LifecycleEvent::HandedOver { .. }));
+        }
+        let report = slot.poll_guarded(Instant::ZERO, None, || {
+            writer
+                .publish_segment(SegmentEntry::new(
+                    Bytes::from(vec![fill; 1500]),
+                    SegmentSeq::new(0),
+                    Duration::from_secs(2),
+                    Instant::ZERO,
+                    false,
+                ))
+                .expect("publish");
+        });
+        eprintln!("seed lifecycle poll fill={fill:02x}: {:?}", report.events);
+        assert!(
+            report
+                .events
+                .iter()
+                .any(|event| matches!(event, LifecycleEvent::Started)),
+            "{:?}",
+            report.events
+        );
+        assert!(
+            !report
+                .events
+                .iter()
+                .any(|event| matches!(event, LifecycleEvent::ArchiveLocked { .. })),
+            "{:?}",
+            report.events
+        );
+        let finished = slot.finish_guarded(1, Instant::ZERO, None);
+        eprintln!(
+            "seed lifecycle finish fill={fill:02x}: {:?}",
+            finished.events
+        );
+        assert!(finished.events.is_empty(), "{:?}", finished.events);
+        predecessor = Some(finished.handover.expect("handover"));
     }
+    let handover = predecessor.expect("last handover");
+    let event = handover.retire_event();
+    eprintln!("seed lifecycle retire: {event:?}");
+    assert!(matches!(event, LifecycleEvent::Retired { .. }));
     let dir = root.join("sized");
     assert!(
         !dir.join("p0.ts").exists(),

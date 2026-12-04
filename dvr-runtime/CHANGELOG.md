@@ -15,6 +15,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- The seeded-period restart test now drives `RecorderSlot::adopt` and waits for `LifecycleEvent::HandedOver` / `Started` instead of dropping an `FsRecorder` and hoping the lock is free by the next iteration; 100 consecutive runs pass under CPU load (#4811).
 - A failed `RecorderSlot` no longer reports a clean handover: the error that failed it and the backlog it dropped are carried into `Handover::error` and `Handover::lost`, including after a later `finish` attempt or a retarget. The backlog stays owned by the slot so segments published after the failure are counted at handover, not when it fails (#4780).
 
 ### Breaking
