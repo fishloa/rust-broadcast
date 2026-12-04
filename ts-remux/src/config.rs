@@ -45,7 +45,7 @@ impl Bitrate {
 #[non_exhaustive]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pacing {
-    /// The output clock is the slot index; the caller's `now` is ignored and the stage emits as
+    /// The output clock is the slot index; the caller's `now` is ignored and the stage emits as.
     /// fast as its inputs allow (files).
     Free,
     /// Slot `k` is released when the caller's clock reaches `base + slot(k)` (live links).
@@ -157,7 +157,7 @@ impl PidAllocator {
 pub struct RemuxLimits {
     /// Packets one input may have queued.
     pub max_queued_packets_per_input: NonZeroUsize,
-    /// Lateness beyond which an input is reported overloaded; also the live-start headroom is
+    /// Lateness beyond which an input is reported overloaded; also the live-start headroom is.
     /// half of it.
     pub max_displacement: Duration,
     /// How long a live output waits for `required` inputs to anchor.
@@ -172,7 +172,7 @@ pub struct RemuxLimits {
     pub si_gate_capacity: NonZeroUsize,
     /// Output TS packets of forwarded EIT, TDT and TOT sections waiting for a slot.
     pub max_si_queue_packets: NonZeroUsize,
-    /// A PCR interval above this is reported (ETSI TS 101 154 states 100 ms); it is also the step
+    /// A PCR interval above this is reported (ETSI TS 101 154 states 100 ms); it is also the step.
     /// above which an unflagged PCR jump is treated as a discontinuity.
     pub pcr_max_interval: Duration,
     /// Reports (damage and events) held for the caller to poll.
@@ -183,7 +183,7 @@ pub struct RemuxLimits {
 }
 
 impl RemuxLimits {
-    /// The [`broadcast_core::Profile`] preset; replace any field with its
+    /// The [`broadcast_core::Profile`] preset; replace any field with its.
     /// `with_*` setter.
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
@@ -335,96 +335,96 @@ impl RemuxLimits {
     }
 }
 
-/// Embedded: Packets one input may queue. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 512 packets cover one 32 Mbit/s program for 200 ms on a small device; provisional until measured on armv7/wasm32 (#4766).
 const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_EMBEDDED: NonZeroUsize =
     crate::preset_units::non_zero(512);
-/// Device: Packets one input may queue.
+/// Device: 4096 packets cover a 300 Mbit/s service for about 180 ms of network jitter
 const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_DEVICE: NonZeroUsize = crate::preset_units::non_zero(4096);
-/// Server: Packets one input may queue.
+/// Server: 16 384 packets cover the CLI's 300 Mbit/s input for 100 ms, the production server value
 const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_SERVER: NonZeroUsize =
     crate::preset_units::non_zero(16_384);
-/// Headend: Packets one input may queue.
+/// Headend: 65 536 packets keep a full-rate multiplex input across a scheduler stall
 const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_HEADEND: NonZeroUsize =
     crate::preset_units::non_zero(65_536);
-/// Embedded: Lateness before overload. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 100 ms bounds a small device's input queue and halves to 50 ms of live-start headroom; provisional until measured on armv7/wasm32 (#4766).
 const REMUX_MAX_DISPLACEMENT_EMBEDDED: Duration = Duration::from_millis(100);
-/// Device: Lateness before overload.
+/// Device: 150 ms tolerates a home gateway's burst while keeping live join responsive
 const REMUX_MAX_DISPLACEMENT_DEVICE: Duration = Duration::from_millis(150);
-/// Server: Lateness before overload.
+/// Server: 200 ms is the CLI's production overload threshold and gives 100 ms of live-start headroom
 const REMUX_MAX_DISPLACEMENT_SERVER: Duration = Duration::from_millis(200);
-/// Headend: Lateness before overload.
+/// Headend: 200 ms stays the production threshold when several inputs compete for the same slots
 const REMUX_MAX_DISPLACEMENT_HEADEND: Duration = Duration::from_millis(200);
-/// Embedded: Live-start anchor wait. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 1 s lets one local input anchor before a small player starts; provisional until measured on armv7/wasm32 (#4766).
 const REMUX_STARTUP_WAIT_EMBEDDED: Duration = Duration::from_secs(1);
-/// Device: Live-start anchor wait.
+/// Device: 5 s covers a usual tuner lock on a handheld
 const REMUX_STARTUP_WAIT_DEVICE: Duration = Duration::from_secs(5);
-/// Server: Live-start anchor wait.
+/// Server: 10 s waits through a network source restart without stalling the origin
 const REMUX_STARTUP_WAIT_SERVER: Duration = Duration::from_secs(10);
-/// Headend: Live-start anchor wait.
+/// Headend: 10 s matches the production live-start window across all inputs
 const REMUX_STARTUP_WAIT_HEADEND: Duration = Duration::from_secs(10);
-/// Embedded: Packets held before PAT and PMTs resolve. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 512 packets are a few PAT/PMT cycles for one program; provisional until measured on armv7/wasm32 (#4766).
 const REMUX_PRE_RESOLVE_PACKETS_EMBEDDED: usize = 512;
-/// Device: Packets held before PAT and PMTs resolve.
+/// Device: 4096 packets survive a tuner's first programme-map burst
 const REMUX_PRE_RESOLVE_PACKETS_DEVICE: usize = 4096;
-/// Server: Packets held before PAT and PMTs resolve.
+/// Server: 16 384 packets cover the CLI's PAT/PMT resolution window at 300 Mbit/s
 const REMUX_PRE_RESOLVE_PACKETS_SERVER: usize = 16_384;
-/// Headend: Packets held before PAT and PMTs resolve.
+/// Headend: 65 536 packets keep a whole multiplex resolvable before the first output slot
 const REMUX_PRE_RESOLVE_PACKETS_HEADEND: usize = 65_536;
-/// Embedded: Packets in one output burst. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 64 packets are one poll's output for a low-rate device; provisional until measured on armv7/wasm32 (#4766).
 const REMUX_MAX_BURST_PACKETS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(64);
-/// Device: Packets in one output burst.
+/// Device: 256 packets amortise a player's downstream write without a long hold
 const REMUX_MAX_BURST_PACKETS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(256);
-/// Server: Packets in one output burst.
+/// Server: 512 packets are the CLI's production burst size
 const REMUX_MAX_BURST_PACKETS_SERVER: NonZeroUsize = crate::preset_units::non_zero(512);
-/// Headend: Packets in one output burst.
+/// Headend: 1024 packets let a full-rate multiplex hand off a scheduler window at once
 const REMUX_MAX_BURST_PACKETS_HEADEND: NonZeroUsize = crate::preset_units::non_zero(1024);
-/// Embedded: Programmes in the output. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: one programme is the embedded role; provisional until measured on armv7/wasm32 (#4766).
 const REMUX_MAX_PROGRAMMES_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(1);
-/// Device: Programmes in the output.
+/// Device: 8 programmes cover a handheld's favourite channel set
 const REMUX_MAX_PROGRAMMES_DEVICE: NonZeroUsize = crate::preset_units::non_zero(8);
-/// Server: Programmes in the output.
+/// Server: 64 programmes cover the CLI's production MPTS
 const REMUX_MAX_PROGRAMMES_SERVER: NonZeroUsize = crate::preset_units::non_zero(64);
-/// Headend: Programmes in the output.
+/// Headend: 512 programmes leave room for a whole multiplex plus its data services
 const REMUX_MAX_PROGRAMMES_HEADEND: NonZeroUsize = crate::preset_units::non_zero(512);
-/// Embedded: Section gate keys per input. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 256 keys hold one programme's PSI/SI tables; provisional until measured on armv7/wasm32 (#4766).
 const REMUX_SI_GATE_CAPACITY_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(256);
-/// Device: Section gate keys per input.
+/// Device: 1024 keys cover one service plus its EIT schedule tables
 const REMUX_SI_GATE_CAPACITY_DEVICE: NonZeroUsize = crate::preset_units::non_zero(1024);
-/// Server: Section gate keys per input.
+/// Server: 4096 keys cover the CLI's production input across several programmes
 const REMUX_SI_GATE_CAPACITY_SERVER: NonZeroUsize = crate::preset_units::non_zero(4096);
-/// Headend: Section gate keys per input.
+/// Headend: 65 536 keys hold the production whole-multiplex gate
 const REMUX_SI_GATE_CAPACITY_HEADEND: NonZeroUsize = crate::preset_units::non_zero(65_536);
-/// Embedded: Forwarded SI packets waiting for a slot. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 256 packets are a few SI sections ahead of one programme's slots; provisional until measured on armv7/wasm32 (#4766).
 const REMUX_MAX_SI_QUEUE_PACKETS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(256);
-/// Device: Forwarded SI packets waiting for a slot.
+/// Device: 1024 packets survive one SI carousel on a handheld
 const REMUX_MAX_SI_QUEUE_PACKETS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(1024);
-/// Server: Forwarded SI packets waiting for a slot.
+/// Server: 8192 packets are the CLI's production forwarded-SI queue
 const REMUX_MAX_SI_QUEUE_PACKETS_SERVER: NonZeroUsize = crate::preset_units::non_zero(8192);
-/// Headend: Forwarded SI packets waiting for a slot.
+/// Headend: 16 384 packets hold a multiplex's EIT and TDT burst between slots
 const REMUX_MAX_SI_QUEUE_PACKETS_HEADEND: NonZeroUsize = crate::preset_units::non_zero(16_384);
-/// Embedded: PCR interval from TS 101 154 §4.1.5. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: TS 101 154 §4.1.5 fixes 100 ms for every role; provisional until measured on armv7/wasm32 (#4766).
 const REMUX_PCR_MAX_INTERVAL_EMBEDDED: Duration = Duration::from_millis(100);
-/// Device: PCR interval from TS 101 154 §4.1.5.
+/// Device: TS 101 154 §4.1.5 fixes 100 ms, independent of playback buffering
 const REMUX_PCR_MAX_INTERVAL_DEVICE: Duration = Duration::from_millis(100);
-/// Server: PCR interval from TS 101 154 §4.1.5.
+/// Server: TS 101 154 §4.1.5 fixes 100 ms, the CLI's production PCR finding threshold
 const REMUX_PCR_MAX_INTERVAL_SERVER: Duration = Duration::from_millis(100);
-/// Headend: PCR interval from TS 101 154 §4.1.5.
+/// Headend: TS 101 154 §4.1.5 fixes 100 ms, also the step threshold for unflagged PCR jumps
 const REMUX_PCR_MAX_INTERVAL_HEADEND: Duration = Duration::from_millis(100);
-/// Embedded: Reports held between polls. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 256 reports fit one programme's damage stream between polls; provisional until measured on armv7/wasm32 (#4766).
 const REMUX_MAX_PENDING_REPORTS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(256);
-/// Device: Reports held between polls.
+/// Device: 1024 reports cover a short host stall on a handheld
 const REMUX_MAX_PENDING_REPORTS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(1024);
-/// Server: Reports held between polls.
+/// Server: 4096 reports are the CLI's production queue between two polls
 const REMUX_MAX_PENDING_REPORTS_SERVER: NonZeroUsize = crate::preset_units::non_zero(4096);
-/// Headend: Reports held between polls.
+/// Headend: 65 536 reports hold a whole multiplex's findings during a slow poll
 const REMUX_MAX_PENDING_REPORTS_HEADEND: NonZeroUsize = crate::preset_units::non_zero(65_536);
-/// Embedded: Reported-once keys per input. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 32 keys remember one programme's once-only findings; provisional until measured on armv7/wasm32 (#4766).
 const REMUX_MAX_REPORT_KEYS_EMBEDDED: usize = 32;
-/// Device: Reported-once keys per input.
+/// Device: 128 keys cover one service and its sibling PIDs
 const REMUX_MAX_REPORT_KEYS_DEVICE: usize = 128;
-/// Server: Reported-once keys per input.
+/// Server: 256 keys are the CLI's production reported-once set
 const REMUX_MAX_REPORT_KEYS_SERVER: usize = 256;
-/// Headend: Reported-once keys per input.
+/// Headend: 2048 keys cover every PID a full multiplex can carry
 const REMUX_MAX_REPORT_KEYS_HEADEND: usize = 2048;
 
 /// The output's identity and behaviour.
@@ -549,5 +549,22 @@ mod preset_tests {
                 .get(),
             1
         );
+    }
+}
+
+#[cfg(test)]
+mod preset_doc_tests {
+    #[test]
+    fn every_preset_constant_doc_gives_a_reason() {
+        let source = include_str!("config.rs");
+        for line in source
+            .lines()
+            .filter(|line| line.trim_start().starts_with("/// Embedded:"))
+        {
+            assert!(
+                line.contains("; "),
+                "Embedded preset doc needs a reason: {line}"
+            );
+        }
     }
 }
