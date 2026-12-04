@@ -13,5 +13,5 @@ fuzz_target!(|data: &[u8]| {
     }
     let mut dec = Cea708Decoder::new();
     dec.push_packet(data);
-    let _ = dec.take_damage();
+    let _ = dec.take_skipped_counts();
 });
