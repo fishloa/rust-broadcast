@@ -1,9 +1,105 @@
-#![doc = include_str!("../README.md")]
+//! Caption and subtitle format conversion: CEA-608/708 closed captions,
+//! EBU Teletext subtitle pages and TTML / IMSC 1.1 Text in; WebVTT, SRT and
+//! IMSC 1.1 Text out; WebVTT and SRT both ways.
+//!
+//! The sources are ANSI/CTA-608-E and ANSI/CTA-708-E (decoded by `cc-data`),
+//! ETSI EN 300 706 V1.2.1 Teletext carried as ETSI EN 301 775 §4.5 data
+//! fields (decoded by `dvb-vbi`), and W3C TTML2 / IMSC 1.1 (read by
+//! `ttml-subtitle`); the targets are W3C WebVTT, the de facto SubRip form and
+//! IMSC 1.1 Text. This crate owns the cue side: the cue extractors that turn
+//! a decoder's screen into timed cues (pop-on, roll-up and paint-on
+//! boundaries), the WebVTT and SRT readers and writers, and the IMSC writer.
+//! Cue times are 90 kHz [`timed_metadata::MediaTime`] values unrolled across
+//! the 33-bit PTS wrap. `transmux` and packagers call it to publish caption
+//! tracks.
+//!
+//! Every conversion that loses something says so: the converters return a
+//! [`Converted`] whose [`ConversionReport`] lists each dropped feature, and
+//! [`matrix::MATRIX`] states up front which pairs are lossy, unsupported (DVB
+//! bitmap subtitles to text) or not implemented. The core is `no_std` +
+//! `alloc`; the TTML paths need `std`.
+//!
+//! # Quickstart
+//!
+//! WebVTT to SRT and back, and asking the matrix before converting:
+//!
+//! ```rust
+//! use caption_convert::{SourceFormat, TargetFormat, check, srt_to_webvtt, webvtt_to_srt};
+//!
+//! let (srt, lossy) =
+//!     webvtt_to_srt("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello\n").unwrap();
+//! assert!(!lossy);
+//! assert!(srt.starts_with("1\n"));
+//! assert!(srt_to_webvtt(&srt).unwrap().starts_with("WEBVTT"));
+//!
+//! assert!(check(SourceFormat::Cea608, TargetFormat::Srt).is_ok());
+//! assert!(check(SourceFormat::DvbBitmapSubtitle, TargetFormat::WebVtt).is_err());
+//! ```
+//!
+//! # How do I...
+//!
+//! - Turn CEA-608 `cc_data()` into WebVTT: [`Cea608ToWebVtt`],
+//!   `examples/cc_to_webvtt.rs`.
+//! - Turn CEA-708 (DTVCC) into SRT, draining finished cues while live:
+//!   [`Cea708ToWebVtt`], [`Cea708ToWebVtt::take_closed_cues`],
+//!   [`Cea708ToWebVtt::open_cue`], [`write_srt`], `examples/cea708_to_srt.rs`.
+//! - Turn a Teletext subtitle page into WebVTT or SRT: [`TeletextToWebVtt`],
+//!   [`TeletextToWebVtt::push_wire_fields`],
+//!   `examples/teletext_to_webvtt.rs`.
+//! - Turn TTML / IMSC into WebVTT or SRT under caller limits:
+//!   [`ttml_to_webvtt`], [`ttml_to_srt`], [`TtmlLimits`],
+//!   `examples/ttml_to_webvtt.rs`.
+//! - Write IMSC 1.1 Text from CEA-608, with a region per caption-grid
+//!   placement: [`Cea608ToWebVtt::into_imsc_text`],
+//!   `examples/captions_to_imsc.rs`.
+//! - Write IMSC 1.1 Text from WebVTT or SRT: [`imsc_text_from_webvtt`],
+//!   [`imsc_text_from_srt`], `examples/captions_to_imsc.rs`.
+//! - Read what a conversion did not carry: [`Converted`],
+//!   [`ConversionReport`], [`ReportItem`], `examples/captions_to_imsc.rs`.
+//! - Ask whether a source and target pair converts at all: [`check`],
+//!   [`SourceFormat`], [`TargetFormat`], `examples/captions_to_imsc.rs`.
+//! - Convert WebVTT to SRT and back: [`webvtt_to_srt`], [`srt_to_webvtt`],
+//!   `examples/webvtt_to_srt.rs`.
+//! - Parse WebVTT or SRT into cues: [`parse_webvtt`], [`parse_srt`],
+//!   [`Cue`], no example yet.
+//!
+//! # Modules
+//!
+//! The converters, cue types, readers and writers live at the crate root.
+//!
+//! - [`matrix`]: the conversion matrix ([`MATRIX`], [`check`]).
+//! - [`report`]: what a conversion dropped ([`ConversionReport`],
+//!   [`Feature`]).
+//! - [`error`]: [`Error`] and the WebVTT and SRT parse errors.
+//!
+//! # Feature flags
+//!
+//! - `std` (default): pass `std` through to the dependencies; the crate's
+//!   own logic needs only `alloc`.
+//! - `cc-data` (default): [`Cea608ToWebVtt`], [`Cea708ToWebVtt`] and their
+//!   cue extractors, over `cc-data`'s decoders.
+//! - `teletext` (default): [`TeletextToWebVtt`], over `dvb-vbi`'s page
+//!   decode.
+//! - `ttml` (default, implies `std`): TTML / IMSC 1.1 Text as a source and
+//!   as a target, over `ttml-subtitle`.
+//! - `serde`: serde on the dependency types.
+//!
+//! # Spec citations
+//!
+//! ANSI/CTA-608-E and ANSI/CTA-708-E as cited by `cc-data`; ETSI EN 300 706
+//! V1.2.1 and ETSI EN 301 775 V1.2.1 §4.5; W3C WebVTT
+//! (`private/specs-verified/rules/webvtt-rules.md`); W3C TTML2 and IMSC 1.1
+//! as cited by `ttml-subtitle`. The conversion matrix and each lossy path
+//! are documented in the crate README.
 #![no_std]
 #![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 extern crate alloc;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 /// The finishing methods every converter shares (`finalize`, `cues`,
 /// `into_cues`, `into_webvtt`, `into_srt`), expanded inside an `impl` whose
