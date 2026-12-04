@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use dvb_ci::tpdu::tags;
-use dvb_ci_runtime::{Action, CiStack, Event, HostRequest, StackBounds, TransportBounds};
+use dvb_ci_runtime::{Action, CiStack, Event, HostRequest, StackBounds};
 
 fn show(label: &str, actions: &[Action]) {
     println!("{label} -> {} action(s)", actions.len());
@@ -24,16 +24,7 @@ fn show(label: &str, actions: &[Action]) {
 }
 
 fn stack_bounds() -> StackBounds {
-    StackBounds {
-        transport: TransportBounds {
-            poll_interval: Duration::from_millis(100),
-            reply_timeout: Duration::from_secs(1),
-            max_setup_attempts: 5,
-            max_reassembly_len: 2 * 1024 * 1024,
-            max_outbound_queue: 64,
-        },
-        max_sessions: 32,
-    }
+    StackBounds::en50221_host()
 }
 
 fn main() {
