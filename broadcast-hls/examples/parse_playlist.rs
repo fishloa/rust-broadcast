@@ -36,5 +36,8 @@ fn main() {
     assert!(playlist.endlist);
 
     // Round-trip: a second parse of the rendered output equals the first.
-    assert_eq!(MediaPlaylist::parse(&playlist.to_m3u8().unwrap(), &limits).unwrap(), playlist);
+    assert_eq!(
+        MediaPlaylist::parse(&playlist.to_m3u8().unwrap(), &limits).unwrap(),
+        playlist
+    );
 }
