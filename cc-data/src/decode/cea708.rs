@@ -213,6 +213,8 @@ const UNDERLINE_SHIFT: u32 = 6;
 const PEN_EDGE_TYPE_SHIFT: u32 = 3;
 const PEN_EDGE_TYPE_MASK: u8 = 0x07;
 const FONT_STYLE_MASK: u8 = 0x07;
+const TEXT_TAG_SHIFT: u32 = 4;
+const TEXT_TAG_MASK: u8 = 0x0F;
 const PEN_ROW_MASK: u8 = 0x0F;
 const PEN_COL_MASK: u8 = 0x3F;
 
@@ -989,7 +991,8 @@ impl Cea708Decoder {
         TOTAL
     }
 
-    /// SetPenAttributes SPA (§8.10.5.9): 2 parameter bytes.
+    /// SetPenAttributes SPA (§8.10.5.9): 2 parameter bytes. A non-zero text
+    /// tag takes priority, so the other attributes in the command are ignored.
     fn set_pen_attributes(service: &mut Service, data: &[u8]) -> usize {
         const TOTAL: usize = 3;
         if data.len() < TOTAL {
@@ -997,7 +1000,10 @@ impl Cea708Decoder {
         }
         let p1 = data[P1_OFFSET];
         let p2 = data[P2_OFFSET];
-        if let Some(w) = service.current() {
+        let text_tag = (p1 >> TEXT_TAG_SHIFT) & TEXT_TAG_MASK;
+        if let Some(w) = service.current()
+            && text_tag == 0
+        {
             w.pen_offset = PenOffset::from_bits((p1 >> PEN_OFFSET_SHIFT) & COLOR_COMPONENT_MASK);
             w.pen_size = PenSize::from_bits(p1 & COLOR_COMPONENT_MASK);
             w.italics = (p2 >> ITALICS_SHIFT) & BIT_FLAG_MASK != 0;
@@ -1514,5 +1520,63 @@ mod tests {
         dec.push_packet(&packet);
         assert_eq!(dec.service_text(1), "");
         assert!(dec.windows(1)[0].is_none());
+    }
+
+    #[test]
+    fn spa_nonzero_text_tag_takes_priority() {
+        let mut dec = Cea708Decoder::new();
+        let mut cmds = DF0_3_ROWS.to_vec();
+        cmds.extend_from_slice(&[0x90, 0x4A, 0xCA]);
+        dec.push_packet(&ccp(1, &cmds));
+        let w = dec.windows(1)[0].as_ref().unwrap();
+        assert_eq!(w.pen_size, PenSize::Standard);
+        assert_eq!(w.font_style, FontStyle::Default);
+        assert!(!w.italics);
+        assert!(!w.underline);
+        assert_eq!(w.edge_type, EdgeType::None);
+    }
+
+    #[test]
+    fn spa_zero_text_tag_applies_pen_attributes() {
+        let mut dec = Cea708Decoder::new();
+        let mut cmds = DF0_3_ROWS.to_vec();
+        cmds.extend_from_slice(&[0x90, 0x0A, 0xCA]);
+        dec.push_packet(&ccp(1, &cmds));
+        let w = dec.windows(1)[0].as_ref().unwrap();
+        assert_eq!(w.pen_size, PenSize::Large);
+        assert_eq!(w.font_style, FontStyle::ProportionalSerif);
+        assert!(w.italics);
+        assert!(w.underline);
+        assert_eq!(w.edge_type, EdgeType::Raised);
+    }
+
+    #[test]
+    fn identical_define_window_does_not_reapply_styles() {
+        let mut dec = Cea708Decoder::new();
+        let df = [0x9A, 0x38, 0x4A, 0xD1, 0x8B, 0x0F, 0x11];
+        let mut cmds = df.to_vec();
+        cmds.extend_from_slice(&[0x97, 0x64, 0x53, 0x88, 0x22]);
+        cmds.extend_from_slice(&df);
+        dec.push_packet(&ccp(1, &cmds));
+        let w = dec.windows(1)[2].as_ref().unwrap();
+        assert_eq!(w.border_type, EdgeType::RightDropShadow);
+    }
+
+    #[test]
+    fn define_window_counts_stay_within_spec_ranges() {
+        let mut dec = Cea708Decoder::new();
+        dec.push_packet(&ccp(1, &[0x98, 0x20, 0x00, 0x00, 0x8F, 0x3F, 0x00]));
+        let w = dec.windows(1)[0].as_ref().unwrap();
+        assert_eq!(w.row_count, 12);
+        assert_eq!(w.column_count, 42);
+    }
+
+    #[test]
+    fn g2_box_drawing_characters_are_decoded() {
+        let mut dec = Cea708Decoder::new();
+        let mut cmds = DF0_3_ROWS.to_vec();
+        cmds.extend_from_slice(&[0x10, 0x7A, 0x10, 0x7D]);
+        dec.push_packet(&ccp(1, &cmds));
+        assert_eq!(dec.service_text(1), "│—");
     }
 }
