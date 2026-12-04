@@ -212,9 +212,13 @@ impl CencDecryptStage {
                 let key = if protection.tenc.default_is_protected == 0 {
                     None
                 } else {
-                    Some(*self.keys.get(&protection.tenc.default_kid).ok_or(
-                        Error::InvalidInput("no content key for the track's default_KID"),
-                    )?)
+                    let kid = protection.tenc.default_kid;
+                    Some(
+                        *self
+                            .keys
+                            .get(&kid)
+                            .ok_or(Error::CencKeyNotFound { track: id, kid })?,
+                    )
                 };
                 restore_sample_entry(&mut spec.config);
                 let length_size = crate::media::nal_length_size(&spec.config);
@@ -813,7 +817,7 @@ mod tests {
                 Instant::ZERO,
             )
             .expect_err("no key");
-        assert!(matches!(err, Error::InvalidInput(_)));
+        assert!(matches!(err, Error::CencKeyNotFound { .. }));
     }
 
     #[test]

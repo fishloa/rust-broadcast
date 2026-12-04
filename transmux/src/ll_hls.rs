@@ -228,7 +228,7 @@ impl CutPlan {
             segment_seq,
             segment_start,
             timescale: Timescale::try_new(timescale)
-                .map_err(|_| Error::InvalidInput("cut plan timescale must be > 0"))?,
+                .map_err(|_| Error::invalid_config("timescale", "must be greater than zero"))?,
             parts,
         })
     }
@@ -512,10 +512,10 @@ impl LlHlsSegmenter {
             return Err(Error::NoTracks);
         }
         if target_duration.is_zero() {
-            return Err(Error::InvalidInput("target_duration must be positive"));
+            return Err(Error::invalid_config("target_duration", "must be positive"));
         }
         if part_target.is_zero() {
-            return Err(Error::InvalidInput("part_target must be positive"));
+            return Err(Error::invalid_config("part_target", "must be positive"));
         }
         let target_duration_secs = target_duration.as_secs_f64();
         let part_target_ms = u32::try_from(part_target.as_millis()).unwrap_or(u32::MAX);
@@ -715,9 +715,10 @@ impl LlHlsSegmenter {
                 .pending
                 .would_overflow(&self.pending_limits, &sample)
             {
-                return Err(Error::InvalidInput(
-                    "follower segmenter pending buffer full: no boundary received within \
-                     the caller's pending limit",
+                return Err(no_sync_sample_error(
+                    &self.pending_limits,
+                    self.tracks[idx].pending.len_bytes(),
+                    sample.data.len(),
                 ));
             }
             self.tracks[idx].pending.push(sample);
@@ -737,7 +738,11 @@ impl LlHlsSegmenter {
             .pending
             .would_overflow(&self.pending_limits, &sample)
         {
-            return Err(no_sync_sample_error());
+            return Err(no_sync_sample_error(
+                &self.pending_limits,
+                self.tracks[idx].pending.len_bytes(),
+                sample.data.len(),
+            ));
         }
 
         if idx == self.anchor && self.part_deferred {
@@ -841,8 +846,9 @@ impl LlHlsSegmenter {
                 )
                 .is_lt())
         {
-            return Err(Error::InvalidInput(
-                "follow: plan must advance the previous plan's sequence number and start",
+            return Err(Error::invalid_config(
+                "plan",
+                "must advance the previous sequence number and start",
             ));
         }
         self.external_cuts = true;
@@ -900,8 +906,9 @@ impl LlHlsSegmenter {
             && let Some(open) = &self.current_plan
         {
             if segment_seq.value() < u64::from(open.segment_seq) {
-                return Err(Error::InvalidInput(
-                    "follow_part: segment_seq must not go backwards",
+                return Err(Error::invalid_config(
+                    "segment_seq",
+                    "must not go backwards",
                 ));
             }
             if segment_seq.value() > u64::from(open.segment_seq) {
@@ -936,8 +943,9 @@ impl LlHlsSegmenter {
             )
             .is_lt()
         {
-            return Err(Error::InvalidInput(
-                "follow_part: part starts must be non-decreasing",
+            return Err(Error::invalid_config(
+                "part starts",
+                "must be non-decreasing",
             ));
         }
         plan.parts
@@ -1968,13 +1976,8 @@ impl Stage for LlHlsSegmenter {
                 Ok(())
             }
             MuxInput::Flush => self.flush(),
-            MuxInput::Track(_) => Err(Error::InvalidInput(
-                "an LlHlsSegmenter's track set is fixed at construction; start a new \
-                 LlHlsSegmenter for a changed track set",
-            )),
-            MuxInput::TrackRemoved { .. } => Err(Error::UnsupportedFeature(
-                "ll-hls: a track removed mid-stream changes the init segment",
-            )),
+            MuxInput::Track(_) => Err(Error::TrackSetFixed { stage: "ll-hls" }),
+            MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried { stage: "ll-hls" }),
         }
     }
 

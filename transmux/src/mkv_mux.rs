@@ -384,9 +384,7 @@ impl MkvMuxStage {
 
     fn announce(&mut self, spec: IrTrackSpec) -> Result<()> {
         if self.started {
-            return Err(Error::InvalidInput(
-                "mkv: a track was announced after the Tracks element was written",
-            ));
+            return Err(Error::TrackSetFixed { stage: "matroska" });
         }
         if self
             .tracks
@@ -514,9 +512,9 @@ impl Stage for MkvMuxStage {
                 }
                 Ok(())
             }
-            MuxInput::TrackRemoved { .. } => Err(Error::UnsupportedFeature(
-                "matroska: a track removed mid-stream is not in the segment's Tracks",
-            )),
+            MuxInput::TrackRemoved { .. } => {
+                Err(Error::TrackRemovalNotCarried { stage: "matroska" })
+            }
             MuxInput::Flush => Ok(()),
         }
     }

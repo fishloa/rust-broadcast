@@ -592,3 +592,14 @@ fn a_fragment_seig_group_is_carried_and_decryption_names_the_missing_group_key()
         "{err:?}"
     );
 }
+
+#[test]
+fn a_track_without_its_default_kid_key_is_a_typed_error() {
+    let media = demux(&read(CENC_MP4));
+    let mut stage = CencDecryptStage::new(KeyMap::new(), 64 * 1024);
+    let err = crate::cenc_support::run(&mut stage, &media).expect_err("no key supplied");
+    assert!(
+        matches!(&err, transmux::Error::CencKeyNotFound { kid, .. } if *kid == KID),
+        "{err:?}"
+    );
+}

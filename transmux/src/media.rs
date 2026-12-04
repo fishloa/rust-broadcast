@@ -227,14 +227,8 @@ impl CmafMuxStage {
         if self.writer.is_some() {
             return match self.tracks.iter().find(|t| t.track_id == spec.track_id) {
                 Some(existing) if *existing == spec => Ok(()),
-                Some(_) => Err(Error::InvalidInput(
-                    "CmafMuxStage: a track's setup changed after its first sample; start \
-                     a new CmafMuxStage for a changed track set",
-                )),
-                None => Err(Error::InvalidInput(
-                    "CmafMuxStage: a track was announced after the first sample; the track \
-                     set of a fragment sequence is fixed",
-                )),
+                Some(_) => Err(Error::TrackSetFixed { stage: "cmaf" }),
+                None => Err(Error::TrackSetFixed { stage: "cmaf" }),
             };
         }
         match self.tracks.iter_mut().find(|t| t.track_id == spec.track_id) {
@@ -498,9 +492,7 @@ impl Stage for CmafMuxStage {
                 self.pending_discontinuity = true;
                 Ok(())
             }
-            MuxInput::TrackRemoved { .. } => Err(Error::UnsupportedFeature(
-                "cmaf: a track removed mid-stream changes the init segment",
-            )),
+            MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried { stage: "cmaf" }),
             MuxInput::Flush => {
                 self.ensure_writer()?;
                 self.flush_fragment()

@@ -856,7 +856,7 @@ impl SmoothSegmenter {
             return Err(Error::NoTracks);
         }
         if target_duration.is_zero() {
-            return Err(Error::InvalidInput("target_duration must be positive"));
+            return Err(Error::invalid_config("target_duration", "must be positive"));
         }
         for (i, a) in tracks.iter().enumerate() {
             if tracks[i + 1..].iter().any(|b| b.track_id == a.track_id) {
@@ -922,7 +922,11 @@ impl SmoothSegmenter {
             .pending
             .would_overflow(&self.pending_limits, &sample)
         {
-            return Err(crate::segmenter::no_sync_sample_error());
+            return Err(crate::segmenter::no_sync_sample_error(
+                &self.pending_limits,
+                self.tracks[index].pending.len_bytes(),
+                sample.data.len(),
+            ));
         }
         let state = &mut self.tracks[index];
         state.pending_duration = state.pending_duration.saturating_add(u64::from(
@@ -1073,9 +1077,7 @@ impl Stage for SmoothSegmenter {
                 }
                 Ok(())
             }
-            MuxInput::TrackRemoved { .. } => Err(Error::UnsupportedFeature(
-                "smooth: the manifest's StreamIndex list is fixed for the session",
-            )),
+            MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried { stage: "smooth" }),
             MuxInput::Sample { track, sample } => self.push_sample(track, sample),
             MuxInput::Discontinuity { track } => {
                 // Close the open fragment now: a time jump belongs between two

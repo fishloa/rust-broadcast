@@ -245,9 +245,9 @@ impl Stage for ProgressiveMuxStage {
             // backward break by rebasing its positions, ISO/IEC 14496-12:2026
             // §8.6.1.1), so there is nothing left to write in-band.
             MuxInput::Discontinuity { .. } => Ok(()),
-            MuxInput::TrackRemoved { .. } => Err(Error::UnsupportedFeature(
-                "progressive: a single-file MP4 header is written before its samples",
-            )),
+            MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried {
+                stage: "progressive",
+            }),
             MuxInput::Flush => Ok(()),
         }
     }

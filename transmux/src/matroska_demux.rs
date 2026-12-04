@@ -1321,30 +1321,32 @@ impl MatroskaDemux {
             }
             MatroskaInput::At { offset, bytes } => {
                 if self.finished {
-                    return Err(Error::InvalidInput("MatroskaDemux was fed after finish"));
+                    return Err(Error::FedAfterFinish);
                 }
                 if self.eof {
-                    return Err(Error::InvalidInput("MatroskaDemux was fed after Eof"));
+                    return Err(Error::FedAfterFinish);
                 }
                 if self.source != SourceMode::Seekable {
-                    return Err(Error::InvalidInput(
-                        "MatroskaInput::At was fed to a sequential MatroskaDemux",
-                    ));
+                    return Err(Error::InputModeMismatch {
+                        stage: "MatroskaDemux",
+                        input: "seekable byte range",
+                    });
                 }
                 self.at = Some((offset, bytes));
                 self.pump()
             }
             MatroskaInput::Next(data) => {
                 if self.finished {
-                    return Err(Error::InvalidInput("MatroskaDemux was fed after finish"));
+                    return Err(Error::FedAfterFinish);
                 }
                 if self.eof {
-                    return Err(Error::InvalidInput("MatroskaDemux was fed after Eof"));
+                    return Err(Error::FedAfterFinish);
                 }
                 if self.source != SourceMode::Sequential {
-                    return Err(Error::InvalidInput(
-                        "MatroskaInput::Next was fed to a seekable MatroskaDemux",
-                    ));
+                    return Err(Error::InputModeMismatch {
+                        stage: "MatroskaDemux",
+                        input: "sequential bytes",
+                    });
                 }
                 self.buf.extend_from_slice(data);
                 if let Some(range) = self.need {

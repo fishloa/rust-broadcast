@@ -907,9 +907,7 @@ impl TsMuxStage {
             return Ok(());
         }
         if self.tracks.is_empty() {
-            return Err(Error::UnsupportedFeature(
-                "ts: the last track was removed, so there is no program left to signal",
-            ));
+            return Err(Error::TrackRemovalNotCarried { stage: "ts" });
         }
         self.ids.retire(track);
         if let Some(pid) = retired {

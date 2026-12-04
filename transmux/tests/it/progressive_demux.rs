@@ -404,8 +404,8 @@ fn sequential_demux_refuses_feed_after_finish() {
     let err = Stage::feed(&mut demux, Mp4Input::Next(&file[..64]), Instant::ZERO)
         .expect_err("feed after finish must be refused, not silently appended");
     assert!(
-        matches!(err, transmux::Error::InvalidInput(_)),
-        "expected a named InvalidInput, got {err:?}"
+        format!("{err:?}") == "FedAfterFinish",
+        "expected a named FedAfterFinish, got {err:?}"
     );
 }
 

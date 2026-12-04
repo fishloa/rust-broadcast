@@ -1040,8 +1040,8 @@ fn ll_dash_demand_is_saturated_exactly_at_the_pending_bound() {
         )
         .unwrap_err();
     assert!(
-        err.to_string().contains("pending limit"),
-        "the push past the bound is the named stall error: {err}"
+        matches!(err, transmux::Error::LimitExceeded(_)),
+        "the push past the bound is the shared limit error: {err:?}"
     );
 }
 

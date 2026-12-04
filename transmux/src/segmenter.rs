@@ -217,10 +217,9 @@ where
         .filter(|(_, config)| is_anchor_capable(config))
         .min_by_key(|&(index, config)| (MediaPreference::of(config), index))
         .map(|(index, _)| index)
-        .ok_or(Error::InvalidInput(
-            "no anchor-capable track: segmentation needs a video track, or at least one \
-             track whose samples carry a real duration or decode time — a track set of \
-             only section-carried data tracks can never advance a keyframe-cut boundary",
+        .ok_or(Error::invalid_config(
+            "tracks",
+            "segmentation needs an anchor-capable track",
         ))
 }
 
@@ -344,6 +343,10 @@ impl PendingBuf {
         Self::default()
     }
 
+    pub(crate) fn len_bytes(&self) -> usize {
+        self.bytes
+    }
+
     pub(crate) fn push(&mut self, sample: Sample) {
         self.bytes = self.bytes.saturating_add(sample.data.len());
         self.samples.push(sample);
@@ -382,13 +385,16 @@ impl core::ops::Deref for PendingBuf {
 /// The error every segmenter returns when a `push`/`feed` would grow a
 /// track's un-cut buffer past the caller's [`PendingLimits`] — i.e. the
 /// anchor track produced that much with no sync sample to cut on.
-pub(crate) fn no_sync_sample_error() -> Error {
-    Error::InvalidInput(
-        "segmenter pending buffer full: no anchor-track sync sample within \
-         the caller's pending limit, and a segment cannot be cut on a \
-         non-sync sample without breaking the format's random-access guarantee — \
-         flush() to close a trailing partial segment, or feed a keyframe",
-    )
+pub(crate) fn no_sync_sample_error(
+    limits: &PendingLimits,
+    held_bytes: usize,
+    incoming_bytes: usize,
+) -> Error {
+    Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+        "pending segment bytes",
+        limits.max_bytes.get() as u64,
+        held_bytes.saturating_add(incoming_bytes) as u64,
+    ))
 }
 
 /// Per-track accumulation state for the segment currently being built.
@@ -510,7 +516,7 @@ impl Segmenter {
             return Err(Error::NoTracks);
         }
         if target_duration.is_zero() {
-            return Err(Error::InvalidInput("target_duration must be positive"));
+            return Err(Error::invalid_config("target_duration", "must be positive"));
         }
         let target_duration_secs = target_duration.as_secs_f64();
         // Reject duplicate track IDs (they would collide in the moof/moov).
@@ -639,7 +645,11 @@ impl Segmenter {
             .pending
             .would_overflow(&self.pending_limits, &sample)
         {
-            return Err(no_sync_sample_error());
+            return Err(no_sync_sample_error(
+                &self.pending_limits,
+                self.tracks[idx].pending.len_bytes(),
+                sample.data.len(),
+            ));
         }
 
         if idx == self.anchor {
@@ -776,13 +786,8 @@ impl Stage for Segmenter {
                 Ok(())
             }
             MuxInput::Flush => self.flush_segment(),
-            MuxInput::Track(_) => Err(Error::InvalidInput(
-                "a Segmenter's track set is fixed at construction; start a new Segmenter \
-                 for a changed track set",
-            )),
-            MuxInput::TrackRemoved { .. } => Err(Error::UnsupportedFeature(
-                "cmaf: a track removed mid-stream changes the init segment",
-            )),
+            MuxInput::Track(_) => Err(Error::TrackSetFixed { stage: "segmenter" }),
+            MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried { stage: "cmaf" }),
         }
     }
 

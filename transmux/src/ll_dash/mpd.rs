@@ -86,7 +86,7 @@ impl LlDashPackager {
     /// every updated MPD.
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] if either duration is zero, or the chunk
+    /// [`Error::InvalidConfig`] if either duration is zero, or the chunk
     /// duration exceeds the segment duration (no LL benefit / negative ATO).
     pub fn new(
         segment_duration: Duration,
@@ -96,14 +96,18 @@ impl LlDashPackager {
         availability_start_time: impl Into<String>,
     ) -> Result<Self> {
         if segment_duration.is_zero() {
-            return Err(Error::InvalidInput("segment_duration must be positive"));
+            return Err(Error::invalid_config(
+                "segment_duration",
+                "must be positive",
+            ));
         }
         if chunk_duration.is_zero() {
-            return Err(Error::InvalidInput("chunk_duration must be positive"));
+            return Err(Error::invalid_config("chunk_duration", "must be positive"));
         }
         if chunk_duration > segment_duration {
-            return Err(Error::InvalidInput(
-                "chunk_duration must not exceed segment_duration",
+            return Err(Error::invalid_config(
+                "chunk_duration",
+                "must not exceed segment_duration",
             ));
         }
         let base = DashPackager {

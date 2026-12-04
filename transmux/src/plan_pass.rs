@@ -159,9 +159,9 @@ impl PlanPass {
                 .find(|t| t.spec.track_id == spec.track_id)
             {
                 Some(existing) if existing.spec.timescale == spec.timescale => Ok(()),
-                _ => Err(Error::UnsupportedFeature(
-                    "progressive: the track set is fixed at the first sample",
-                )),
+                _ => Err(Error::TrackSetFixed {
+                    stage: "progressive",
+                }),
             };
         }
         match self
@@ -389,9 +389,9 @@ impl Stage for PlanPass {
                 }
                 Ok(())
             }
-            MuxInput::TrackRemoved { .. } => Err(Error::UnsupportedFeature(
-                "progressive: the plan names every track the file header describes",
-            )),
+            MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried {
+                stage: "progressive",
+            }),
             MuxInput::Flush => Ok(()),
         }
     }

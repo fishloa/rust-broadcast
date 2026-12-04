@@ -233,11 +233,14 @@ impl LlSegmenter {
             return Err(Error::NoTracks);
         }
         if target_duration.is_zero() {
-            return Err(Error::InvalidInput("target_duration must be positive"));
+            return Err(Error::invalid_config("target_duration", "must be positive"));
         }
         let target_duration_secs = target_duration.as_secs_f64();
         if chunk_samples == 0 {
-            return Err(Error::InvalidInput("chunk_samples must be >= 1"));
+            return Err(Error::invalid_config(
+                "chunk_samples",
+                "must be at least one",
+            ));
         }
         for (i, a) in tracks.iter().enumerate() {
             if tracks[i + 1..].iter().any(|b| b.track_id == a.track_id) {
@@ -341,7 +344,11 @@ impl LlSegmenter {
             .pending
             .would_overflow(&self.pending_limits, &sample)
         {
-            return Err(crate::segmenter::no_sync_sample_error());
+            return Err(crate::segmenter::no_sync_sample_error(
+                &self.pending_limits,
+                self.tracks[idx].pending.len_bytes(),
+                sample.data.len(),
+            ));
         }
 
         if idx == self.anchor {
@@ -582,13 +589,10 @@ impl Stage for LlSegmenter {
                 Ok(())
             }
             MuxInput::Flush => self.flush(),
-            MuxInput::Track(_) => Err(Error::InvalidInput(
-                "an LlSegmenter's track set is fixed at construction; start a new \
-                 LlSegmenter for a changed track set",
-            )),
-            MuxInput::TrackRemoved { .. } => Err(Error::UnsupportedFeature(
-                "ll-dash: a track removed mid-stream changes the init segment",
-            )),
+            MuxInput::Track(_) => Err(Error::TrackSetFixed { stage: "ll-dash" }),
+            MuxInput::TrackRemoved { .. } => {
+                Err(Error::TrackRemovalNotCarried { stage: "ll-dash" })
+            }
         }
     }
 

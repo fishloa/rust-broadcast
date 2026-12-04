@@ -2109,7 +2109,7 @@ fn a_changed_track_description_after_a_break_is_refused() {
         )
         .expect_err("the track set is fixed at construction");
     assert!(
-        matches!(&error, transmux::error::Error::InvalidInput(reason) if reason.contains("fixed")),
+        matches!(&error, transmux::error::Error::TrackSetFixed { stage, .. } if *stage == "ll-hls"),
         "the refusal names the reason: {error:?}"
     );
 }

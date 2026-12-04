@@ -53,13 +53,26 @@ fn feeding_the_wrong_shape_is_a_typed_error() {
             Instant::ZERO,
         )
         .expect_err("At to a sequential stage");
-    assert!(matches!(err, transmux::Error::InvalidInput(_)));
+    assert!(matches!(err, transmux::Error::InputModeMismatch { .. }));
 
     let mut seek = Mp4Demux::seekable(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
     let err = seek
         .feed(Mp4Input::Next(&[0u8; 8]), Instant::ZERO)
         .expect_err("Next to a seekable stage");
-    assert!(matches!(err, transmux::Error::InvalidInput(_)));
+    assert!(matches!(err, transmux::Error::InputModeMismatch { .. }));
+}
+
+#[test]
+fn feeding_after_finish_is_a_typed_error() {
+    use broadcast_core::stage::{Instant, Stage};
+    use transmux::mp4_demux::{Mp4Demux, Mp4Input};
+
+    let mut seq = Mp4Demux::sequential(Mp4DemuxConfig::new(test_harness::isobmff_limits()));
+    Stage::finish(&mut seq).expect("finish");
+    let err = seq
+        .feed(Mp4Input::Next(&[0u8; 8]), Instant::ZERO)
+        .expect_err("feed after finish");
+    assert_eq!(format!("{err:?}"), "FedAfterFinish");
 }
 
 #[test]

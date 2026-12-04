@@ -375,7 +375,7 @@ fn section_only_track_set_is_rejected_by_every_segmenter() {
                 Duration::from_secs(1),
                 test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK)
             ),
-            Err(transmux::error::Error::InvalidInput(..))
+            Err(transmux::error::Error::InvalidConfig { field, .. }) if field == "tracks"
         ),
         "CMAF Segmenter must refuse a track set with no anchor-capable track"
     );
@@ -389,7 +389,7 @@ fn section_only_track_set_is_rejected_by_every_segmenter() {
                 transmux::segment_log::LogCapacity::Unbounded,
                 test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK)
             ),
-            Err(transmux::error::Error::InvalidInput(..))
+            Err(transmux::error::Error::InvalidConfig { field, .. }) if field == "tracks"
         ),
         "LL-DASH LlSegmenter must refuse it too"
     );
@@ -402,7 +402,7 @@ fn section_only_track_set_is_rejected_by_every_segmenter() {
                 Duration::from_millis(250),
                 test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK)
             ),
-            Err(transmux::error::Error::InvalidInput(..))
+            Err(transmux::error::Error::InvalidConfig { field, .. }) if field == "tracks"
         ),
         "LL-HLS LlHlsSegmenter must refuse it too"
     );
@@ -415,7 +415,7 @@ fn section_only_track_set_is_rejected_by_every_segmenter() {
                 test_harness::pending_limits_with_samples(MAX_PENDING_SAMPLES_PER_TRACK),
                 test_harness::limits::ts_hls_timings()
             ),
-            Err(transmux::error::Error::InvalidInput(..))
+            Err(transmux::error::Error::InvalidConfig { field, .. }) if field == "tracks"
         ),
         "streaming TS-HLS already refused it; it must keep doing so"
     );

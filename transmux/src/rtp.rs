@@ -399,8 +399,12 @@ impl RtpPacketiserStage {
                         self.pts.reserve_through(base);
                         base
                     }
-                    None => self.pts.allocate().ok_or(Error::InvalidInput(
-                        "no dynamic RTP payload type left (RFC 3551 §6's range is 96-127): too many streams share this session",
+                    None => self.pts.allocate().ok_or(Error::LimitExceeded(
+                        broadcast_core::error::LimitExceeded::new(
+                            "dynamic RTP payload types",
+                            u64::from(DYNAMIC_PT_MAX),
+                            u64::from(DYNAMIC_PT_MAX) + 1,
+                        ),
                     ))?,
                 };
                 (RtpMediaKind::H264, pt)
@@ -411,8 +415,12 @@ impl RtpPacketiserStage {
                         self.pts.reserve_through(base);
                         base
                     }
-                    None => self.pts.allocate().ok_or(Error::InvalidInput(
-                        "no dynamic RTP payload type left (RFC 3551 §6's range is 96-127): too many streams share this session",
+                    None => self.pts.allocate().ok_or(Error::LimitExceeded(
+                        broadcast_core::error::LimitExceeded::new(
+                            "dynamic RTP payload types",
+                            u64::from(DYNAMIC_PT_MAX),
+                            u64::from(DYNAMIC_PT_MAX) + 1,
+                        ),
                     ))?,
                 };
                 (RtpMediaKind::Aac, pt)
@@ -495,8 +503,9 @@ impl RtpPacketiserStage {
             .mtu
             .checked_sub(RTP_HEADER_LEN + aac::SINGLE_AU_SECTION_LEN)
             .filter(|&b| b > 0)
-            .ok_or(Error::InvalidInput(
-                "MTU too small for an AAC-hbr packet header",
+            .ok_or(Error::invalid_config(
+                "mtu",
+                "too small for an AAC-hbr packet header",
             ))?;
         let au = sample_data;
         let section = aac::au_headers_section(au.len()).map_err(map_rtp_error)?;
@@ -552,9 +561,7 @@ impl Stage for RtpPacketiserStage {
             }
             MuxInput::Flush => return Ok(()),
             MuxInput::TrackRemoved { .. } => {
-                return Err(Error::UnsupportedFeature(
-                    "rtp: a track removed mid-stream is not re-signalled in SDP",
-                ));
+                return Err(Error::TrackRemovalNotCarried { stage: "rtp" });
             }
         };
         let Some(index) = self.tracks.iter().position(|t| t.spec.track_id == track) else {
@@ -579,8 +586,9 @@ impl Stage for RtpPacketiserStage {
 
     fn finish(&mut self) -> Result<()> {
         if self.tracks.is_empty() && self.out.is_empty() {
-            return Err(Error::InvalidInput(
-                "no AVC/AAC tracks to packetise into RTP",
+            return Err(Error::invalid_config(
+                "tracks",
+                "RTP needs at least one AVC or AAC track",
             ));
         }
         Ok(())
@@ -828,7 +836,10 @@ fn fragment_fu_a(
     let per_packet = mtu
         .checked_sub(RTP_HEADER_LEN + h264::FU_A_HEADER_LEN)
         .filter(|&b| b > 0)
-        .ok_or(Error::InvalidInput("MTU too small for FU-A fragmentation"))?;
+        .ok_or(Error::invalid_config(
+            "mtu",
+            "too small for FU-A fragmentation",
+        ))?;
     let nal_offset = nal.as_ptr() as usize - sample_data.as_ptr() as usize;
     for fragment in h264::fu_a(nal, per_packet).map_err(map_rtp_error)? {
         let marker = fragment.last && au_is_last_nal;
@@ -1074,7 +1085,7 @@ pub fn packetise_klv(
     let per_packet = mtu
         .checked_sub(RTP_HEADER_LEN)
         .filter(|&b| b > 0)
-        .ok_or(Error::InvalidInput("MTU too small for KLV-over-RTP"))?;
+        .ok_or(Error::invalid_config("mtu", "too small for KLV-over-RTP"))?;
     let fragments = klv::fragments(klv_unit.len(), per_packet).map_err(map_rtp_error)?;
     let last = fragments.len() - 1;
     let mut seq = SeqCounter::new(seq_start);
@@ -1836,8 +1847,9 @@ mod tests {
 
         let mut out = Vec::new();
         match fragment_fu_a(nal, &data, 96, true, 14, &mut seq, 0, 0, &mut out) {
-            Err(Error::InvalidInput(m)) => {
-                assert_eq!(m, "MTU too small for FU-A fragmentation");
+            Err(Error::InvalidConfig { field, rule, .. }) => {
+                assert_eq!(field, "mtu");
+                assert_eq!(rule, "too small for FU-A fragmentation");
             }
             other => panic!("expected the MTU rejection, got {other:?}"),
         }
@@ -1847,7 +1859,10 @@ mod tests {
     fn packetise_klv_requires_one_payload_byte() {
         let unit = Bytes::from_static(b"abcdef");
         match packetise_klv(&unit, 96, 0, 0, 0, RTP_HEADER_LEN) {
-            Err(Error::InvalidInput(m)) => assert_eq!(m, "MTU too small for KLV-over-RTP"),
+            Err(Error::InvalidConfig { field, rule, .. }) => {
+                assert_eq!(field, "mtu");
+                assert_eq!(rule, "too small for KLV-over-RTP");
+            }
             other => panic!("expected the MTU rejection, got {other:?}"),
         }
         let packets =

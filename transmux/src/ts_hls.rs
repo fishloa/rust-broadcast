@@ -511,7 +511,7 @@ impl StreamingTsHlsSegmenter {
             return Err(Error::NoTracks);
         }
         if window == 0 {
-            return Err(Error::InvalidInput("window must be >= 1"));
+            return Err(Error::invalid_config("window", "must be at least one"));
         }
         for (i, a) in tracks.iter().enumerate() {
             if tracks[i + 1..].iter().any(|b| b.track_id == a.track_id) {
@@ -747,7 +747,11 @@ impl StreamingTsHlsSegmenter {
             .pending
             .would_overflow(&self.pending_limits, &sample)
         {
-            return Err(no_sync_sample_error());
+            return Err(no_sync_sample_error(
+                &self.pending_limits,
+                self.tracks[idx].pending.len_bytes(),
+                sample.data.len(),
+            ));
         }
 
         if idx == self.anchor {
@@ -1251,9 +1255,7 @@ impl Stage for StreamingTsHlsSegmenter {
                     self.add_track(spec)
                 }
             }
-            MuxInput::TrackRemoved { .. } => Err(Error::UnsupportedFeature(
-                "ts-hls: a track removed mid-stream is not in the muxer's program",
-            )),
+            MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried { stage: "ts-hls" }),
             MuxInput::Sample { track, sample } => self.push_inner(track, sample),
             MuxInput::Discontinuity { .. } => {
                 self.mark_discontinuity();
@@ -1508,8 +1510,8 @@ mod tests {
             test_timings(),
         );
         match result {
-            Err(Error::InvalidInput(_)) => {}
-            Err(other) => panic!("expected InvalidInput, got a different error: {other:?}"),
+            Err(Error::InvalidConfig { field, .. }) if field == "tracks" => {}
+            Err(other) => panic!("expected an InvalidConfig for tracks, got {other:?}"),
             Ok(_) => panic!("a track set of only section-carried tracks must not construct"),
         }
     }
