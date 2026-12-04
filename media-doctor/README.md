@@ -184,10 +184,11 @@ Options:
 
 A data track (camera telemetry, KLV metadata) reaches the tools as opaque
 bytes. `--plugin <name>` selects a compiled-in payload plug-in and prints each
-claimed sample's decoded values. No plug-in is compiled in at present (the
-MISB ST 0601 one returns after the release, #4266), so the option reports that
-none is available; the library's `payload` module takes any
-`transmux::payload::PayloadDecoder`.
+claimed sample's decoded values. With the `motion-imagery-metadata` feature on,
+`--plugin motion-imagery-metadata` reads MISB ST 0601 data-track samples through
+transmux's lazy `Sample::misb()` typed view; without it no plug-in is compiled
+in and the option reports that none is available. The library's `payload`
+module takes any `transmux::payload::PayloadDecoder`.
 
 Runnable library examples (committed fixtures, no network): `check_ts` runs the TS diagnostic harness over a capture and prints a per-rule tally; `check_playlists` lints the committed `fixtures/hls/*.m3u8` set with `check_hls_playlist`; `check_mpd` validates DASH MPDs; `check_mp4` checks an MP4's codec signalling; `watch_offline` (feature `metrics`) feeds the `watch` state from a file and renders its Prometheus text.
 

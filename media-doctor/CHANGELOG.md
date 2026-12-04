@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- The `motion-imagery-metadata` feature restores `check --plugin motion-imagery-metadata` and the `st0601` plug-in. It reads each data-track sample through transmux's lazy `Sample::misb()` typed view, so the workspace no longer depends on the third-party `misb` crate directly (#4266).
+
 ## [0.19.0] - 2026-12-04
 ### Changed
 

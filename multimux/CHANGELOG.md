@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- A `motion-imagery-metadata` feature passes transmux's typed KLV sample view through to this origin's pipeline (#4266).
+
 ### Changed
 
 - The trunk, ingest, segmenter, pending, publish-queue, audio-follower, pre-programme hold and push-interleave bounds come from the `Profile::Server` presets of `media-plane` and `transmux`; the private `BASE_TRUNK_LIMITS`, `PENDING_LIMITS`, `SEGMENTER_LIMITS` and `PUBLISH_QUEUE_LIMITS` constants are deleted. The values are unchanged (#4766).

@@ -251,6 +251,27 @@ impl SampleTiming {
     }
 }
 
+/// The 16-byte Universal Label of the MISB ST 0601 UAS Datalink Local Set
+/// (SMPTE ST 336 key, MISB ST 0601 §7 Table 1).
+#[cfg(feature = "motion-imagery-metadata")]
+const MISB_0601_KEY: [u8; 16] = [
+    0x06, 0x0E, 0x2B, 0x34, 0x02, 0x0B, 0x01, 0x01, 0x0E, 0x01, 0x03, 0x01, 0x01, 0x00, 0x00, 0x00,
+];
+
+/// A Local Set value begins with tag 2 (Precision Time Stamp): a one-byte
+/// BER-OID tag and its 8-byte value length (MISB ST 0601 §7 Table 1).
+#[cfg(feature = "motion-imagery-metadata")]
+const MISB_LOCAL_SET_VALUE_PREFIX: [u8; 2] = [0x02, 0x08];
+
+/// Bytes of the Universal Label that identify the set rather than its
+/// document version.
+#[cfg(feature = "motion-imagery-metadata")]
+const MISB_FREE_KEY_BYTES: usize = 6;
+
+/// The structure named in a KLV framing report.
+#[cfg(feature = "motion-imagery-metadata")]
+const MISB_DAMAGE_WHAT: &str = "MISB ST 0601 Local Set";
+
 /// A single coded sample (access unit) fed to [`crate::pipeline::build_media_segment`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -496,6 +517,64 @@ impl Sample {
             None if self.protection.is_none() => false,
             _ => self.flags.is_sync,
         }
+    }
+
+    /// This sample read as an MISB ST 0601 UAS Datalink Local Set packet, when
+    /// it carries one (feature `motion-imagery-metadata`).
+    ///
+    /// The bytes are either a whole KLV packet (its 16-byte Universal Label,
+    /// BER length and value) or a Local Set value alone, as a track that
+    /// strips the packet header leaves them. `None` when the bytes are not an
+    /// ST 0601 packet, so a sample of another payload is never claimed. A
+    /// packet with that key that cannot be framed yields a
+    /// [`Damage`](broadcast_core::damage::Damage) instead of an error: the
+    /// sample still travels, and the caller decides what the report means.
+    /// Nothing is decoded until this is called; a checksum that does not
+    /// match is the packet's verdict, not a failure.
+    #[cfg(feature = "motion-imagery-metadata")]
+    #[must_use]
+    pub fn misb(
+        &self,
+    ) -> Option<Result<motion_imagery_metadata::St0601Packet<'_>, broadcast_core::damage::Damage>>
+    {
+        use broadcast_core::damage::{Damage, DamageKind, Severity};
+        use broadcast_core::error::{InvalidValue, WireError};
+
+        let bytes = self.readable_prefix();
+        if bytes.starts_with(MISB_0601_KEY.as_slice()) {
+            return Some(
+                motion_imagery_metadata::St0601Packet::parse(bytes)
+                    .map(|(packet, _)| packet)
+                    .map_err(|error| {
+                        Damage::new(
+                            DamageKind::MetadataUninterpreted,
+                            Severity::Degraded,
+                            MISB_DAMAGE_WHAT,
+                        )
+                        .with_cause(WireError::InvalidValue(
+                            InvalidValue::new("KLV packet", 0, error.name()),
+                        ))
+                    }),
+            );
+        }
+        if bytes.starts_with(&MISB_LOCAL_SET_VALUE_PREFIX) {
+            return Some(Ok(motion_imagery_metadata::St0601Packet::from_value(bytes)));
+        }
+        bytes
+            .starts_with(&MISB_0601_KEY[..MISB_FREE_KEY_BYTES])
+            .then(|| {
+                Damage::new(
+                    DamageKind::MetadataUninterpreted,
+                    Severity::Degraded,
+                    MISB_DAMAGE_WHAT,
+                )
+                .with_cause(WireError::InvalidValue(InvalidValue::new(
+                    "KLV packet",
+                    0,
+                    "wrong universal key",
+                )))
+            })
+            .map(Err)
     }
 
     /// Refuse a sample that names a `seig` key group, for a stage that cannot
