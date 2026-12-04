@@ -7,7 +7,7 @@ Sans-IO playout buffer controller for live MPEG-TS players: it measures delivery
 ![licence](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-blue)
 ![MSRV](https://img.shields.io/badge/MSRV-1.95-orange)
 
-> Status: **0.1.0**, first release. The policy half (sizing, start/resume thresholds, stall memory) is **implementation-defined**: no standard specifies a de-jitter policy, and the owner approved this spec-posture departure for the release. The default numbers come from eight real delivery traces plus Apple TV controller input logs (held in a private fixtures repository); the design and trace analysis are linked below.
+> Status: **0.6.0**. The policy half (sizing, start/resume thresholds, stall memory) is **implementation-defined**: no standard specifies a de-jitter policy, and the owner approved this spec-posture departure for the release. The default numbers come from eight real delivery traces plus Apple TV controller input logs (held in a private fixtures repository); the design and trace analysis are linked below.
 
 ## What it does / what it does not
 
@@ -42,7 +42,7 @@ Nothing here is a wire format, so `Parse`/`Serialize` do not apply. The columns 
 
 ## Defaults
 
-All in `JitterConfig::DEFAULT` and `PolicyConfig::DEFAULT` (the owner-approved policy values; `ControllerConfig::new` takes them with your starvation and no-data thresholds and your two caps): initial target **1.8 s** (owner-approved 2026-10-17), floor 300 ms, cap 3 s, 2 s sliding minimum, 500 ms interval maxima, 10 ms x 400 histogram, q99, forgetting 0.98, 500 ms outlier split, 60 s hold + 60 s decay, resume at 1.25 x the stall depth, target fall limited to 100 ms/s, starvation at 20 ms.
+All in `JitterConfig::DEFAULT` and `PolicyConfig::DEFAULT` (the owner-approved policy values; `ControllerConfig::new` takes them with your starvation and no-data thresholds and your two caps (`event_queue_cap` and `max_tracks`, both 16 in examples but supplied by you; no library constants): initial target **1.8 s** (owner-approved 2026-10-17), floor 300 ms, cap 3 s, 2 s sliding minimum, 500 ms interval maxima, 10 ms x 400 histogram, q99, forgetting 0.98, 500 ms outlier split, 60 s hold + 60 s decay, resume at 1.25 x the stall depth, target fall limited to 100 ms/s, starvation at 20 ms.
 
 ## Feature flags
 
@@ -81,7 +81,7 @@ let mut pts = 90_000u64; // 90 kHz, from the demuxed video
 let mut started = false;
 while !started {
     now += Duration::from_millis(35);
-    pcr = Clock27::from_27mhz((pcr.ticks() + 35_000 * 27) % (1 << 33) * 300).unwrap();
+    pcr = Clock27::from_27mhz((pcr.ticks() + 35_000 * 27) % broadcast_common::clock33::PCR_WRAP_27MHZ).unwrap();
     pts += 35 * 90;
     c.on_chunk(now, 1316, Some(pcr));
     c.on_media(now, pts90k_to_clock27(pts).unwrap());
@@ -114,7 +114,8 @@ assert!(c.target() <= config.policy.max);
 ## Design notes
 
 - Integer-only (Q8/Q15 fixed point, `u128` only inside one widening helper); no `f32`/`f64` in `src` (guarded by a test).
-- Bounded memory: the sliding-minimum deque is pre-sized to `max_samples`, the histogram to `buckets`, the event queue to 16 (the oldest non-critical event is dropped first; `Pause`/`Resume`/`StartPlaying` survive unless the queue holds only those).
+- Bounded memory: the sliding-minimum deque is pre-sized to `max_samples`, the histogram to `buckets`, and the event queue to the caller's `ControllerConfig::event_queue_cap` (the oldest non-critical event is dropped first; `Pause`/`Resume`/`StartPlaying` survive unless the queue holds only those).
+- Time helpers re-exported from `time`: `instant_micros`, `micros_as_duration`, `window_micros`, `duration_add`, `duration_between` and `MAX_DIFFERENCE_ERROR` (the bound on subtracting two floored readings). `Clock27` comes from `broadcast_common::clock33`.
 - PCR wrap arithmetic only through `broadcast_common::clock33` (a `clock33_guard` test bans `abs_diff` and a literal 2^33).
 - Public enums carry `name()` and `Display` (workspace label convention; `workspace-guards/tests/guards/label.rs`).
 - No panics on any input: `u64` extremes, non-monotonic clocks and zero config values return typed errors or are ignored and counted.
@@ -127,6 +128,7 @@ Full design and evidence: [`docs/buffering-runtime/DESIGN.md`](https://github.co
 - `input_log` records every call a host makes into the controller as a self-describing text log (`config` rows, then one row per `Input`) and replays it with `InputLog::replay`; `cargo run -p buffering-runtime --example replay_input_log -- <log.csv>` prints the decisions.
 - `cargo run -p buffering-runtime --example replay_trace` replays a built-in synthetic trace (clean link, one 1.4 s stall, a burst); pass a CSV path (`arrival_ns,bytes,pcr_27mhz`) to replay a real trace.
 - `cargo run -p buffering-runtime --example live_loop` shows the caller loop and the pause/resume contract with a mock renderer.
+- `cargo run -p buffering-runtime --example multi_track` compares a video-only `on_media` caller with a two-track `on_track_media` caller and prints the limiting track.
 
 ## Related crates
 
