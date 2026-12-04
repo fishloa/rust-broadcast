@@ -5,7 +5,9 @@
 //! segment again with [`HlsClient::retry_resource`] (the delay before the retry
 //! is the caller's). `index1.m4s` is gone (`404`): the caller gives up on it
 //! with [`HlsClient::skip_resource_due_to`], and the skip comes out in order
-//! with the samples as an [`Output::Damage`] report.
+//! with the samples as an [`Output::Damage`] report. The VOD playlist then ends
+//! with [`Output::EndOfStream`]: the skipped segment counts as delivered for
+//! that decision, and the other two segments' samples are played.
 
 mod support;
 
@@ -24,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut client = support::client(Url::parse("http://origin.example/vod/index.m3u8")?);
 
     let mut refused_once = false;
-    let (mut retries, mut damage, mut samples) = (0, 0, 0);
+    let (mut retries, mut damage, mut samples, mut ended) = (0, 0, 0, false);
     loop {
         let mut progressed = false;
         while let Some(action) = client.poll() {
@@ -62,6 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     damage += 1;
                     println!("damage: {report}");
                 }
+                Output::EndOfStream => ended = true,
                 _ => {}
             }
         }
@@ -69,9 +72,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             break;
         }
     }
-    println!("{retries} retry, {damage} damage report(s), {samples} samples");
-    if retries != 1 || damage == 0 || samples == 0 {
-        return Err("expected one retry, one skip report and the other segments' samples".into());
+    println!("{retries} retry, {damage} damage report(s), {samples} samples, ended: {ended}");
+    if retries != 1 || damage == 0 || samples == 0 || !ended {
+        return Err(
+            "expected one retry, one skip report, the other segments' samples and end of stream"
+                .into(),
+        );
     }
     Ok(())
 }

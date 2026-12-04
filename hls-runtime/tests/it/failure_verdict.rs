@@ -10,6 +10,7 @@ use core::num::NonZeroUsize;
 use broadcast_net::failures::Failure;
 use hls_runtime::client::{
     ClientBounds, FailedFetch, FailureVerdict, HlsClient, HlsClientConfig, Output, ResourceId,
+    SkipReason,
 };
 use url::Url;
 
@@ -258,5 +259,71 @@ fn a_limit_of_zero_makes_the_first_failure_final() {
         FailureVerdict::GiveUp {
             last: Failure::Timeout
         }
+    );
+}
+
+fn seg(n: u64) -> ResourceId {
+    ResourceId::Segment {
+        msn: broadcast_hls::MediaSequence::new(n),
+    }
+}
+
+fn vod_three() -> &'static str {
+    "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n\
+     #EXTINF:2.0,\nindex0.ts\n#EXTINF:2.0,\nindex1.ts\n#EXTINF:2.0,\nindex2.ts\n#EXT-X-ENDLIST\n"
+}
+
+#[test]
+fn a_vod_ends_after_a_middle_segment_is_skipped_past_its_retry_budget() {
+    let mut c = client(1, u32::MAX);
+    c.on_playlist(vod_three().as_bytes()).unwrap();
+    drain(&mut c);
+    let verdict = fail(&mut c, seg(1), Failure::Status(500));
+    assert_eq!(
+        verdict,
+        FailureVerdict::GiveUp {
+            last: Failure::Status(500)
+        }
+    );
+    c.skip_resource_due_to(seg(1), SkipReason::Unusable)
+        .unwrap();
+    let after_skip = outputs(&mut c);
+    assert!(
+        after_skip.iter().any(|o| matches!(o, Output::Damage(_))),
+        "{after_skip:?}"
+    );
+    c.on_resource(seg(0), &ts("index0.ts")).unwrap();
+    c.on_resource(seg(2), &ts("index1.ts")).unwrap();
+    let outs = outputs(&mut c);
+    assert!(
+        outs.iter().any(|o| matches!(o, Output::Samples { .. })),
+        "the other segments are delivered: {outs:?}"
+    );
+    assert!(
+        outs.iter().any(|o| matches!(o, Output::EndOfStream)),
+        "a VOD whose middle segment was skipped still ends: {outs:?}"
+    );
+}
+
+#[test]
+fn a_vod_ends_after_the_last_segment_is_skipped() {
+    let mut c = client(1, u32::MAX);
+    c.on_playlist(vod_three().as_bytes()).unwrap();
+    drain(&mut c);
+    let verdict = fail(&mut c, seg(2), Failure::Status(404));
+    assert!(matches!(verdict, FailureVerdict::GiveUp { .. }));
+    c.skip_resource_due_to(seg(2), SkipReason::NotFound)
+        .unwrap();
+    let skip_outs = outputs(&mut c);
+    assert!(
+        skip_outs.iter().any(|o| matches!(o, Output::Damage(_))),
+        "{skip_outs:?}"
+    );
+    c.on_resource(seg(0), &ts("index0.ts")).unwrap();
+    c.on_resource(seg(1), &ts("index1.ts")).unwrap();
+    let outs = outputs(&mut c);
+    assert!(
+        outs.iter().any(|o| matches!(o, Output::EndOfStream)),
+        "a VOD whose last segment was skipped still ends: {outs:?}"
     );
 }

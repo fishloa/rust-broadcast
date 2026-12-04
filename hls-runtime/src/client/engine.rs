@@ -1682,6 +1682,9 @@ impl HlsClient {
                 self.delivered_parts.insert((msn, part));
             }
         }
+        if self.requested.contains(&id) {
+            self.outstanding_fetches = self.outstanding_fetches.saturating_sub(1);
+        }
         self.requested.remove(&id);
         self.resource_requests.remove(&id);
         self.issued.remove(&id);

@@ -10,6 +10,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [0.17.0] - 2026-12-04
 ### Fixed
 
+- Skipping an in-flight segment with `skip_resource_due_to` now closes its fetch slot, so an on-demand playlist whose segment was skipped after its retry budget emits `Output::EndOfStream` once the other segments are delivered.
 - Spliced SCTE 35 `emsg` boxes are version 1 with `presentation_time` relative to PeriodStart, and an unknown duration is written as `0xFFFFFFFF` and read back as unknown (214-1 2024 §7.7.1(2), §7.7.3(4)); the event-box citation names that part.
 - `HlsOrigin::stream_in_progress_segment` returns the public number its `seg-` name carries (it added the Media Sequence offset a second time); `HlsOrigin::internal_sequence(MediaSequence)` is the one public-to-Trunk conversion, replacing the private `internal_seq` (R11-h, #4711).
 - The I-frame playlist rejects an `_HLS_msn` more than two past its last segment (it has no Partial Segments), where it accepted three (RFC 8216bis section 6.2.5.2, R8-16, #4707).
