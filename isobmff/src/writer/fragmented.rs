@@ -34,8 +34,6 @@ use crate::segments::{MOOF, MediaDataBox, SegmentTypeBox};
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
-const TRUN_DATA_OFFSET_LIMIT: u64 = i32::MAX as u64;
-
 use broadcast_core::Serialize;
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
@@ -1378,7 +1376,7 @@ fn offset_from_base(cursor: i64, delta: i64) -> Result<i32> {
     let value = cursor
         .checked_sub(delta)
         .ok_or(Error::InvalidInput("trun data_offset overflows"))?;
-    i32::try_from(value).map_err(|_| Error::fragment_too_large(TRUN_DATA_OFFSET_LIMIT))
+    i32::try_from(value).map_err(|_| Error::fragment_too_large(i32::MAX as u64))
 }
 /// The one-based `stsd` entry a fragment's samples use, when it is not the
 /// default one.
