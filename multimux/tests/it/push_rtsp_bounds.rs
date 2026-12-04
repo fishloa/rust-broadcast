@@ -55,6 +55,29 @@ enum AfterRecord {
 /// returns `(method, cseq)`.
 async fn read_request(sock: &mut TcpStream, buf: &mut Vec<u8>) -> Option<(String, String)> {
     loop {
+        if buf.first() == Some(&b'$') {
+            if buf.len() < 4 {
+                let mut chunk = [0u8; 2048];
+                let n = sock.read(&mut chunk).await.ok()?;
+                if n == 0 {
+                    return None;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                continue;
+            }
+            let len = usize::from(u16::from_be_bytes([buf[2], buf[3]]));
+            if buf.len() < 4 + len {
+                let mut chunk = [0u8; 2048];
+                let n = sock.read(&mut chunk).await.ok()?;
+                if n == 0 {
+                    return None;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                continue;
+            }
+            buf.drain(..4 + len);
+            continue;
+        }
         if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             let head = String::from_utf8_lossy(&buf[..end]).into_owned();
             let body_len = head

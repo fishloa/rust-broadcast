@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- RTSP push now sends an RFC 3550 sender report on interleaved channel 1 before its first RTP packet and every five seconds thereafter, with the sender's SSRC, cumulative RTP packet and payload-octet counts, and an NTP timestamp paired with the current 90 kHz RTP timestamp (#4752).
 - The SRT push test now waits for the source's exact end-of-stream byte count under a generous deadline instead of ending the capture after an idle gap, so a loaded runner cannot truncate the tail. The RTSP/ffmpeg test server sends an RFC 3550 sender report before the first RTP frame, asserts it on the wire, and treats ffmpeg's guessed start-up timestamps and UDP loss explicitly instead of demanding exact frame spacing from the recording (#4776, #4752).
 
 ## [0.22.0] - 2026-12-04
