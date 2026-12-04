@@ -6,6 +6,11 @@
 DVB SimulCrypt head-end CA message framing (ETSI TS 103 197): a codec for the
 messages a head-end's conditional-access components exchange over TCP.
 
+Depends only on `broadcast-core`; pairs with `dvb-csa`, `dvb-ci` and
+`dvb-ci-runtime`. `no_std` + `alloc`, signalling only, independently versioned.
+The [crate-root guide](https://docs.rs/dvb-simulcrypt) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 **Does.** A DVB SimulCrypt head-end lets several conditional-access systems
@@ -87,8 +92,8 @@ msg.serialize_into(&mut buf).unwrap();
 assert_eq!(SimulcryptMessage::parse_on(Interface::EcmgScs, &buf).unwrap(), msg);
 ```
 
-Runnable examples: `cargo run -p dvb-simulcrypt --example build_channel_setup`
-and `--example parse_cw_provision`.
+Runnable examples: `cargo run -p dvb-simulcrypt --example build_channel_setup`,
+`--example parse_cw_provision` and `--example frame_stream`.
 
 ## What is implemented
 

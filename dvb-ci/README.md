@@ -16,6 +16,11 @@ a Conditional Access Module.
 dvb-si PmtSection --> dvb_ci::builder::build_ca_pmt --> ca_pmt object (9F 80 32) --> CICAM
 ```
 
+Built on `broadcast-core`, `broadcast-common`, `dvb-si` and `mpeg-ts`; used by
+`dvb-ci-runtime`. `no_std` + `alloc`, sans-IO, independently versioned. The
+[crate-root guide](https://docs.rs/dvb-ci) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 **Does.** Turns bytes into typed objects and back, losslessly: every TPDU, SPDU
@@ -75,9 +80,10 @@ assert_eq!(any.name(), "CA_INFO");
 assert_eq!(any.try_to_bytes().unwrap(), wire); // round-trips byte-for-byte
 ```
 
-Two runnable examples ship with the crate (`cargo run -p dvb-ci --example <name>`):
-`build_ca_pmt` (PMT to `ca_pmt`, stripping non-CA descriptors) and `parse_apdu`
-(dispatch and round-trip, including an unknown tag).
+Three runnable examples ship with the crate (`cargo run -p dvb-ci --example <name>`):
+`build_ca_pmt` (PMT to `ca_pmt`, stripping non-CA descriptors), `parse_apdu`
+(dispatch and round-trip, including an unknown tag) and `session_apdu` (an SPDU
+session header around an APDU).
 
 ## What is implemented
 

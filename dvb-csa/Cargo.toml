@@ -49,5 +49,9 @@ name = "scramble_file"
 [[example]]
 name = "descramble_file"
 
+[[example]]
+name = "scramble_batch"
+required-features = ["bitsliced"]
+
 [lints]
 workspace = true

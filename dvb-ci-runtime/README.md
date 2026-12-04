@@ -9,6 +9,11 @@ Pure-Rust **EN 50221 DVB Common Interface driver runtime**: device I/O, the TPDU
 poll loop, SPDU session management and the per-resource state machines that drive
 a physical CAM, over the [`dvb-ci`](https://crates.io/crates/dvb-ci) wire codecs.
 
+Built on `dvb-ci`, `dvb-si`, `mpeg-ts` and `broadcast-common`; sync and sans-IO at
+its core, with the Linux CA device behind the `linux` feature. The
+[crate-root guide](https://docs.rs/dvb-ci-runtime) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 **Does.** Drives a Common Interface module end to end: resets the slot, opens the
@@ -105,7 +110,8 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`.
+Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
+`examples/hot_plug.rs`, `examples/trace_session.rs`, `examples/descrambler_feed.rs`.
 
 ## What is implemented
 

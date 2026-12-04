@@ -2,6 +2,11 @@
 
 Pure-Rust DVB Common Scrambling Algorithm (CSA2): the cipher underneath conditional access on DVB-S, DVB-T and DVB-C.
 
+Built on `mpeg-ts`; pairs with `dvb-simulcrypt`, `dvb-ci` and `dvb-ci-runtime`.
+`no_std`, independently versioned. The [crate-root guide](https://docs.rs/dvb-csa)
+has the quickstart, the `How do I...` task index, the module map, feature flags
+and spec citations.
+
 [![crates.io](https://img.shields.io/crates/v/dvb-csa.svg)](https://crates.io/crates/dvb-csa)
 [![docs.rs](https://docs.rs/dvb-csa/badge.svg)](https://docs.rs/dvb-csa)
 
@@ -81,7 +86,8 @@ assert_eq!(packet, clear); // and back
 ```
 
 Runnable examples: `cargo run -p dvb-csa --example scramble_file` and
-`--example descramble_file`.
+`--example descramble_file` (both take file arguments), `--example key_parity`
+and, with `--features bitsliced`, `--example scramble_batch`.
 
 ## What is implemented
 
