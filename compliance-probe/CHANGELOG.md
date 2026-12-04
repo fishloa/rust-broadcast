@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `conformance::PcrLimits::for_profile` sizes the PCR discontinuity guard by `broadcast_core::Profile`; the smoothing factor stays 0.1 in every profile and both fields have typed setters (#4766).
+
 ## [0.12.0] - 2026-12-04
 ### Breaking
 

@@ -339,8 +339,9 @@ struct ServiceData {
 /// actual and other schedule ranges can use up to double it.
 ///
 /// A caller sizing [`EpgLimits::collector_max_logical_keys`] multiplies its
-/// `max_services` by this factor so the two caps do not contradict each other.
-pub const EIT_LOGICAL_KEYS_PER_SERVICE: usize = 17;
+/// `max_services` by [`crate::collect::EIT_LOGICAL_KEYS_PER_SERVICE`] so the
+/// two caps do not contradict each other.
+pub use crate::collect::EIT_LOGICAL_KEYS_PER_SERVICE;
 
 /// The caps an [`EpgStore`] works within, all chosen by the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -356,6 +357,71 @@ pub struct EpgLimits {
     pub collector_max_logical_keys: usize,
 }
 
+impl EpgLimits {
+    /// The [`broadcast_core::Profile`] preset; replace any field with its
+    /// `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_services: profile.select(
+                EPG_SERVICES_EMBEDDED,
+                EPG_SERVICES_DEVICE,
+                EPG_SERVICES_SERVER,
+                EPG_SERVICES_HEADEND,
+            ),
+            max_events_per_service: profile.select(
+                EPG_EVENTS_EMBEDDED,
+                EPG_EVENTS_DEVICE,
+                EPG_EVENTS_SERVER,
+                EPG_EVENTS_HEADEND,
+            ),
+            collector_max_logical_keys: profile.select(
+                crate::collect::EIT_KEYS_EMBEDDED,
+                crate::collect::EIT_KEYS_DEVICE,
+                crate::collect::EIT_KEYS_SERVER,
+                crate::collect::EIT_KEYS_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace the service cap.
+    #[must_use]
+    pub fn with_max_services(mut self, value: usize) -> Self {
+        self.max_services = value;
+        self
+    }
+
+    /// Replace the per-service event cap.
+    #[must_use]
+    pub fn with_max_events_per_service(mut self, value: usize) -> Self {
+        self.max_events_per_service = value;
+        self
+    }
+
+    /// Replace the EIT collector key cap.
+    #[must_use]
+    pub fn with_collector_max_logical_keys(mut self, value: usize) -> Self {
+        self.collector_max_logical_keys = value;
+        self
+    }
+}
+
+/// Embedded: 16 services on one program. Provisional until measured on armv7/wasm32 (#4766).
+const EPG_SERVICES_EMBEDDED: usize = 16;
+/// Device: 128 services a single tuner can present.
+const EPG_SERVICES_DEVICE: usize = 128;
+/// Server: 512 services across the programs a live origin carries.
+const EPG_SERVICES_SERVER: usize = 512;
+/// Headend: 1024 services of a full multiplex, the production value.
+const EPG_SERVICES_HEADEND: usize = 1024;
+/// Embedded: 128 events per service, an afternoon of now/next. Provisional until measured on armv7/wasm32 (#4766).
+const EPG_EVENTS_EMBEDDED: usize = 128;
+/// Device: 1024 events per service, about a day of schedule.
+const EPG_EVENTS_DEVICE: usize = 1024;
+/// Server: 4096 events per service, several days of schedule.
+const EPG_EVENTS_SERVER: usize = 4096;
+/// Headend: 8192 events per service, the production value.
+const EPG_EVENTS_HEADEND: usize = 8192;
 /// A store for EIT data, providing high-level access to program events.
 ///
 /// Wraps a [`crate::collect::EitCollector`] and maintains a deduplicated,
@@ -438,6 +504,12 @@ impl EpgStore {
             max_services: limits.max_services,
             max_events_per_service: limits.max_events_per_service,
         }
+    }
+
+    /// Build a store with the [`broadcast_core::Profile`] EPG preset.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self::new(EpgLimits::for_profile(profile))
     }
 
     /// Number of underlying collector section-set keys evicted so far to
@@ -2859,5 +2931,50 @@ mod tests {
             other => panic!("expected the newest Transition, got {other:?}"),
         }
         assert_eq!(tracker.poll_change(), None);
+    }
+
+    #[test]
+    fn profile_presets_are_pinned() {
+        assert_eq!(
+            crate::collect::EIT_LOGICAL_KEYS_PER_SERVICE,
+            EIT_LOGICAL_KEYS_PER_SERVICE
+        );
+        for profile in broadcast_core::Profile::ALL {
+            assert_eq!(
+                EpgLimits::for_profile(profile).collector_max_logical_keys,
+                crate::collect::EitCollector::for_profile(profile).max_logical_keys(),
+                "EPG and collector presets must share one key cap: {profile}"
+            );
+        }
+        let server = EpgLimits::for_profile(broadcast_core::Profile::Server);
+        assert_eq!(server.max_services, 512);
+        assert_eq!(server.max_events_per_service, 4096);
+        assert_eq!(server.collector_max_logical_keys, 512 * 17);
+
+        let headend = EpgLimits::for_profile(broadcast_core::Profile::Headend);
+        assert_eq!(
+            headend,
+            EpgLimits {
+                max_services: 1024,
+                max_events_per_service: 8192,
+                collector_max_logical_keys: 1024 * 17,
+            }
+        );
+        let embedded = EpgLimits::for_profile(broadcast_core::Profile::Embedded);
+        let device = EpgLimits::for_profile(broadcast_core::Profile::Device);
+        assert!(embedded.max_services <= device.max_services);
+        assert!(device.max_services <= server.max_services);
+        assert!(server.max_services <= headend.max_services);
+        assert!(embedded.max_events_per_service <= device.max_events_per_service);
+        assert!(device.max_events_per_service <= server.max_events_per_service);
+        assert!(server.max_events_per_service <= headend.max_events_per_service);
+        assert!(embedded.collector_max_logical_keys <= device.collector_max_logical_keys);
+        assert!(device.collector_max_logical_keys <= server.collector_max_logical_keys);
+        assert!(server.collector_max_logical_keys <= headend.collector_max_logical_keys);
+        assert_eq!(
+            headend.with_max_services(1).max_services,
+            1,
+            "typed setter replaces a field"
+        );
     }
 }

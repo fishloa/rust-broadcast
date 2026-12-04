@@ -20,26 +20,10 @@
 //! ```rust
 //! use std::time::Duration;
 //! use dvb_ci::tpdu::tags;
-//! use dvb_ci_runtime::{
-//!     Driver, DriverBounds, MockCaDevice, Notification, StackBounds, TransportBounds,
-//! };
+//! use dvb_ci_runtime::{Driver, DriverBounds, MockCaDevice, Notification};
 //!
 //! let dev = MockCaDevice::new([vec![tags::C_T_C_REPLY, 0x01, 0x01]]);
-//! let bounds = DriverBounds {
-//!     stack: StackBounds {
-//!         transport: TransportBounds {
-//!             poll_interval: Duration::from_millis(100),
-//!             reply_timeout: Duration::from_secs(1),
-//!             max_setup_attempts: 5,
-//!             max_reassembly_len: 2 * 1024 * 1024,
-//!             max_outbound_queue: 64,
-//!         },
-//!         max_sessions: 32,
-//!     },
-//!     max_pending_notifications: 1024,
-//!     slot_ready_grace: Duration::from_secs(12),
-//!     slot_retry: Duration::from_millis(250),
-//! };
+//! let bounds = DriverBounds::en50221_host();
 //! let mut driver = Driver::new(dev, bounds);
 //! driver.init()?;
 //! for _ in 0..4 {
@@ -91,6 +75,17 @@
 //! [`trace`] (annotated link traces); the `linux` module (feature `linux`,
 //! Linux only: the `/dev/dvb` devices).
 //!
+//! # Choosing limits
+//!
+//! The bounds here are device facts, not deployment sizes, so they are **not**
+//! `broadcast_core::Profile` presets: an EN 50221 host polls and waits the
+//! same way on a camera and on a headend. Use the named per-device
+//! constructors `TransportBounds::en50221_host()`,
+//! `StackBounds::en50221_host()`, `DriverBounds::en50221_host()` and
+//! `CiDataTimings::linux_dvb_ci()`; CXD2099-based bridges need
+//! `CXD2099_RESET_SETTLE` after `CA_RESET`. Every field remains the caller's
+//! and can be replaced in the literal.
+//!
 //! # Feature flags
 //!
 //! - `linux` (off by default): `LinuxCaDevice`, `LinuxCiDataDevice` and the
@@ -139,7 +134,7 @@ pub use device::{
 pub use driver::{Driver, DriverBounds};
 pub use event::{Action, Event, HostRequest, HotPlug, Notification};
 #[cfg(all(feature = "linux", target_os = "linux"))]
-pub use linux::{CiDataTimings, LinuxCaDevice, LinuxCiDataDevice};
+pub use linux::{CXD2099_RESET_SETTLE, CiDataTimings, LinuxCaDevice, LinuxCiDataDevice};
 pub use managed::{CaError, ManagedCa, ManagedService, REQUERY_DEFAULT};
 pub use stack::{CiStack, StackBounds};
 #[cfg(test)]
