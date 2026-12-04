@@ -9,12 +9,16 @@ broadcast-dash = "0.4"
 
 ## What it does / what it does not
 
-**Does:** parse an MPD into a typed, read-only model (`Mpd`, `Period`, `AdaptationSet`, `Representation`, the three Segment addressing layers, `UTCTiming`, `ContentProtection` and the descriptor lists), under hostile-input bounds (`limits::Limits`, every number the caller's), with the DASH role, continuity, URL-parameter and essential-property scheme vocabulary (`descriptors`), the attribute-inheritance rules a segment description needs (`inherit`), the `$Identifier$`/`%0Nd` template grammar (`template`), and the W3C XML Schema `xs:duration` reader (`duration`) every duration-valued attribute uses.
+**Does:** parse an MPD into a typed model (`Mpd`, `Period`, `AdaptationSet`, `Representation`, the three Segment addressing layers, `UTCTiming`, `ContentProtection` and the descriptor lists), under hostile-input bounds (`limits::Limits`, every number the caller's), with the DASH role, continuity, URL-parameter and essential-property scheme vocabulary (`descriptors`), the attribute-inheritance rules a segment description needs (`inherit`), the `$Identifier$`/`%0Nd` template grammar (`template`), and the W3C XML Schema `xs:duration` reader (`duration`) every duration-valued attribute uses.
 
-It is the read side of DASH, kept below the container hub, and it also writes an `Mpd` back to XML via `Mpd::to_xml` (the parser's exact inverse). Its XML reader is `broadcast_common::xml`, shared with the Smooth Streaming manifest reader.
+It is the syntax layer of DASH, kept below the container hub, and it writes an `Mpd` back to XML via `Mpd::to_xml` (the parser's inverse for everything it can represent; an Event with an XML payload is parsed as unsupported and refused on write). Its XML reader is `broadcast_common::xml`, shared with the Smooth Streaming manifest reader.
 
 **Does not:** plan, address or fetch segments, track the live edge, read a clock or talk to a server. Those are `dash-runtime`'s (`DashClient`) and `broadcast-client`'s.
 
+
+It also models the sixth edition's `ByteRangeSpec`, `ServiceDescription` children, `SegmentTimeline` patterns, `SegmentSequenceProperties`, `RequestParam` and `BaseURL@byteRange`/`@rangeAccess`; see the changelog for the full set.
+
+This crate has no optional features.
 
 ## Examples
 

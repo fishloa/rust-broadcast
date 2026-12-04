@@ -34,7 +34,7 @@ let manifest = SmoothManifest::parse(text, limits)?;
 ### Limits and parsing
 
 - `MAX_CHUNK_RUN` and `MAX_CODEC_PRIVATE_DATA_HEX_LEN` are deleted; MS-SSTR sets neither, so pass them in `SmoothLimits` (#4560).
-- `SmoothManifest::parse` takes the caller's `XmlLimits`; `parse_with_limits` and `default_limits` are deleted (#4489). Change a call to `SmoothManifest::parse(text, &limits)`.
+- `SmoothManifest::parse` takes the caller's `XmlLimits`; `parse_with_limits` and `default_limits` are deleted (#4489). Change a call to `SmoothManifest::parse(text, limits)`.
 - `SmoothParseError::TooLarge` carries `broadcast_core::error::LimitExceeded` (`what` names the bound) instead of `{ limit: XmlLimit, max }`.
 - `ChunkRunTooLong` and `CodecPrivateDataTooLong` carry `max`, the bound that was breached (#4560).
 
