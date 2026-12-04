@@ -194,10 +194,7 @@ fn gated_stmt_attrs<'a>(
 ) -> &'a [Attribute] {
     let gated = |attrs: &[Attribute]| {
         attrs.iter().any(|attr| {
-            !attr.path().is_ident("doc")
-                && src
-                    .get(attr.span().byte_range())
-                    .is_some_and(matches)
+            !attr.path().is_ident("doc") && src.get(attr.span().byte_range()).is_some_and(matches)
         })
     };
     let mut expr = match stmt {
