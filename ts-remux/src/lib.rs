@@ -124,6 +124,19 @@
 //! - Errors: [`ConfigError`] for a rejected configuration, [`Error`] for a
 //!   refused feed.
 //!
+//! # Choosing limits
+//!
+//! `RemuxLimits` has no `Default`. It offers
+//! `for_profile(broadcast_core::Profile)`, a complete preset whose every
+//! number is a documented constant, and a typed `with_*` setter per field:
+//!
+//! | Profile | Sized for |
+//! |---|---|
+//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values provisional until measured, #4766) |
+//! | `Device` | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
+//! | `Server` | a live origin or HLS server carrying several programs |
+//! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
+//!
 //! # Feature flags
 //!
 //! - `std` (default): forwards `std` to the sibling crates and `thiserror`;
@@ -155,6 +168,7 @@ mod error;
 mod input;
 mod out;
 mod pidmap;
+pub(crate) mod preset_units;
 mod pidwalk;
 mod psi;
 mod remux;
