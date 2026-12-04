@@ -15,6 +15,9 @@
 //!
 //! Bytes carry odd parity in b7; this decoder strips parity (masks b7) to the
 //! 7-bit value before classifying.
+//!
+//! Roll-up mode follows `private/specs-verified/captions/cta-608/cta-608-e-s2019.md`
+//! Annex C.3, C.4, C.7, C.10, C.11 and C.15.
 
 use crate::cc_data::{CcTriplet, CcType};
 use alloc::string::String;
@@ -408,6 +411,17 @@ impl ChannelState {
             _ => &mut self.displayed,
         }
     }
+
+    /// Whether a roll-up caption is displayed in its current window (Annex C.15).
+    fn rollup_visible(&self) -> bool {
+        if self.rollup_rows == 0 {
+            return false;
+        }
+        let depth = usize::from(self.rollup_rows);
+        let base = self.cursor_row.min(SCREEN_ROWS - 1);
+        let top = base.saturating_sub(depth - 1);
+        (top..=base).any(|r| !self.displayed.rows[r].cells.is_empty())
+    }
 }
 
 /// CEA-608 (line-21) caption decoder.
@@ -645,10 +659,19 @@ impl Cea608Decoder {
                     MC_RU3 => 3,
                     _ => 4,
                 };
+                let keep_base = matches!(st.mode, Cea608Mode::RollUp(_)) && st.rollup_visible();
+                if matches!(st.mode, Cea608Mode::PopOn | Cea608Mode::PaintOn) {
+                    st.displayed = Cea608Screen::default();
+                    st.nondisplayed = Cea608Screen::default();
+                }
                 st.mode = Cea608Mode::RollUp(rows);
                 st.rollup_rows = rows;
-                // base row defaults to bottom (row 15 → index 14)
-                st.cursor_row = SCREEN_ROWS - 1;
+                if !keep_base {
+                    st.cursor_row = SCREEN_ROWS - 1;
+                }
+                if st.cursor_row + 1 < usize::from(rows) {
+                    st.cursor_row = usize::from(rows) - 1;
+                }
                 st.cursor_col = 0;
                 st.pen = Pen::default();
             }
@@ -761,6 +784,11 @@ impl Cea608Decoder {
             row_pair
         };
         let row = row.clamp(ROW_1, SCREEN_ROWS); // 1-based
+        let mode = self.channels[ch.index()].mode;
+        let row = match mode {
+            Cea608Mode::RollUp(depth) if row < usize::from(depth) => usize::from(depth),
+            _ => row,
+        };
         let attr = b2 & PAC_ATTR_MASK; // low 5 bits (drop the col-A/B high nibble)
         let underline = attr & UNDERLINE_MASK != 0;
 
@@ -1288,6 +1316,62 @@ mod tests {
         d.push_pair(false, 0x80, 0x80);
         pair(&mut d, 0x14, 0x2D);
         assert_eq!(d.channel_text(Cea608Channel::Cc1), "");
+    }
+
+    #[test]
+    fn roll_up_entry_erases_both_memories_from_pop_on() {
+        let mut d = Cea608Decoder::new();
+        pair(&mut d, 0x14, 0x20);
+        pair(&mut d, 0x14, 0x70);
+        pair(&mut d, b'H', b'I');
+        pair(&mut d, 0x14, 0x2F);
+        pair(&mut d, 0x14, 0x70);
+        pair(&mut d, b'O', b'K');
+        assert_eq!(d.channel_text(Cea608Channel::Cc1), "HI");
+        pair(&mut d, 0x14, 0x25);
+        assert_eq!(d.channel_text(Cea608Channel::Cc1), "");
+        pair(&mut d, 0x14, 0x2F);
+        assert_eq!(d.channel_text(Cea608Channel::Cc1), "");
+    }
+
+    #[test]
+    fn roll_up_entry_erases_paint_on_text() {
+        let mut d = Cea608Decoder::new();
+        pair(&mut d, 0x14, 0x29);
+        pair(&mut d, b'P', 0x00);
+        assert_eq!(d.channel_text(Cea608Channel::Cc1), "P");
+        pair(&mut d, 0x14, 0x25);
+        assert_eq!(d.channel_text(Cea608Channel::Cc1), "");
+    }
+
+    #[test]
+    fn roll_up_command_inside_roll_up_keeps_base_row() {
+        let mut d = Cea608Decoder::new();
+        pair(&mut d, 0x14, 0x26);
+        pair(&mut d, 0x13, 0x40);
+        pair(&mut d, b'A', 0x00);
+        pair(&mut d, 0x14, 0x27);
+        pair(&mut d, b'B', 0x00);
+        assert_eq!(d.screen(Cea608Channel::Cc1).rows()[11].text().trim(), "B");
+        assert_eq!(d.screen(Cea608Channel::Cc1).rows()[14].text().trim(), "");
+    }
+
+    #[test]
+    fn roll_up_depth_precedes_a_too_small_base_row() {
+        let mut d = Cea608Decoder::new();
+        pair(&mut d, 0x14, 0x26);
+        pair(&mut d, 0x11, 0x40);
+        pair(&mut d, b'X', 0x00);
+        assert_eq!(d.screen(Cea608Channel::Cc1).rows()[1].text().trim(), "");
+        assert_eq!(d.screen(Cea608Channel::Cc1).rows()[2].text().trim(), "X");
+    }
+
+    #[test]
+    fn roll_up_without_pac_defaults_to_row_fifteen() {
+        let mut d = Cea608Decoder::new();
+        pair(&mut d, 0x14, 0x25);
+        pair(&mut d, b'Z', 0x00);
+        assert_eq!(d.screen(Cea608Channel::Cc1).rows()[14].text().trim(), "Z");
     }
 
     #[test]
