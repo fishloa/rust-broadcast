@@ -23,7 +23,6 @@ pub struct Limits {
     pub max_segment_bytes: usize,
 }
 
-
 /// Embedded: 2 MiB, a multi-hour VOD playlist with tokenised URLs. Provisional until measured on armv7/wasm32 (#4766).
 const HLS_MAX_PLAYLIST_BYTES_EMBEDDED: usize = 2 << 20;
 /// Device: 4 MiB, the largest real VOD playlist a player meets.
@@ -112,7 +111,10 @@ mod preset_tests {
         let headend = Limits::for_profile(Profile::Headend);
         assert_eq!(headend.max_segments, 4_000_000);
         assert_eq!(headend.max_segment_bytes, 256 << 20);
-        assert_eq!(Limits::for_profile(Profile::Device).max_segment_bytes, 64 << 20);
+        assert_eq!(
+            Limits::for_profile(Profile::Device).max_segment_bytes,
+            64 << 20
+        );
     }
 
     #[test]
