@@ -78,6 +78,15 @@ pub struct CiStack {
 }
 
 impl CiStack {
+    #[cfg(test)]
+    pub(crate) fn bind_session_for_test(
+        &mut self,
+        session_nb: u16,
+        resource: dvb_ci::resource::ResourceId,
+    ) {
+        self.session.bind_for_test(session_nb, resource);
+    }
+
     /// New stack on transport connection `t_c_id = 1`, running on the caller's `bounds`. The host
     /// advertises the Resource Manager and registers the RM + application_information +
     /// conditional_access handlers.
@@ -1095,9 +1104,17 @@ mod tests {
             length_form: dvb_ci::length::LengthForm::Minimal,
             response_interval: 0,
         });
+        // 1_702_839_374 is 2023-12-17T18:56:14Z: MJD 60295 = 0xEB87 and
+        // BCD 18:56:14 = 0x18 0x56 0x14.
+        const FIRST_UTC: [u8; UTC_TIME_LEN] = [0xEB, 0x87, 0x18, 0x56, 0x14];
+        // Unix epoch is 1970-01-01T00:00:00Z: MJD 40587 = 0x9E8B.
+        const EPOCH_UTC: [u8; UTC_TIME_LEN] = [0x9E, 0x8B, 0x00, 0x00, 0x00];
         let has_utc = |actions: &[Action], want: [u8; UTC_TIME_LEN]| {
             actions.iter().any(|action| match action {
-                Action::Write(bytes) => bytes.windows(UTC_TIME_LEN).any(|window| window == want),
+                Action::Write(bytes) => bytes
+                    .len()
+                    .checked_sub(UTC_TIME_LEN)
+                    .is_some_and(|start| bytes[start..] == want),
                 _ => false,
             })
         };
@@ -1106,10 +1123,9 @@ mod tests {
         stack.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         stack.session.bind_for_test(10, DATE_TIME);
         let first = stack.handle(Event::Readable(&r_apdu(10, &enq)));
-        println!("{first:?}");
         assert!(
-            has_utc(&first, [0x9F, 0x84, 0x41, 0x05, 0xEB]),
-            "the stack must encode the caller's clock"
+            has_utc(&first, FIRST_UTC),
+            "the stack must encode all five UTC_time bytes from the caller's clock"
         );
 
         *state.lock().expect("clock lock") =
@@ -1119,7 +1135,7 @@ mod tests {
         stack.session.bind_for_test(11, DATE_TIME);
         let second = stack.handle(Event::Readable(&r_apdu(11, &enq)));
         assert!(
-            has_utc(&second, [0x9E, 0x8B, 0x00, 0x00, 0x00]),
+            has_utc(&second, EPOCH_UTC),
             "a reset must keep the caller's stateful clock"
         );
     }

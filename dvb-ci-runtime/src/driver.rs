@@ -1887,6 +1887,70 @@ pub(crate) mod tests {
         assert_eq!(resets_after, resets_before + 1, "expected a fresh Reset");
     }
 
+    /// A module remove/insert rebuilds the stack through
+    /// `reset_module_state`: the caller's stateful UTC clock must survive, so
+    /// the next `date_time_enq` carries the new instant, not `None`.
+    #[test]
+    fn module_reset_keeps_the_callers_utc_clock() {
+        use crate::event::Action;
+        use dvb_ci::objects::date_time::{DateTimeEnq, UTC_TIME_LEN};
+        use dvb_ci::resource::DATE_TIME;
+
+        const FIRST_SECS: i64 = 1_702_839_374;
+        const SECOND_SECS: i64 = 0;
+        let state = Arc::new(std::sync::atomic::AtomicI64::new(FIRST_SECS));
+        let clock_state = Arc::clone(&state);
+        let clock = Arc::new(move || {
+            jiff::Timestamp::from_second(clock_state.load(std::sync::atomic::Ordering::SeqCst)).ok()
+        });
+        let mut dev = MockCaDevice::new([]);
+        dev.slot = SlotInfo {
+            num: 0,
+            module_ready: true,
+            module_present: true,
+        };
+        let mut d = Driver::new(dev, DRIVER, clock);
+        d.init().unwrap();
+        feed(&mut d, vec![tags::C_T_C_REPLY, 0x01, 0x01]);
+
+        let enq = ser(&DateTimeEnq {
+            length_form: dvb_ci::length::LengthForm::Minimal,
+            response_interval: 0,
+        });
+        let utc_reply = |d: &mut Driver<MockCaDevice>| {
+            d.stack.bind_session_for_test(10, DATE_TIME);
+            let actions = d.stack.handle(Event::Readable(&r_apdu(10, &enq)));
+            actions.iter().find_map(|action| match action {
+                Action::Write(bytes) if bytes.len() >= UTC_TIME_LEN => {
+                    let tail = &bytes[bytes.len() - UTC_TIME_LEN..];
+                    Some(<[u8; UTC_TIME_LEN]>::try_from(tail).expect("five bytes"))
+                }
+                _ => None,
+            })
+        };
+        assert_eq!(
+            utc_reply(&mut d),
+            Some([0xEB, 0x87, 0x18, 0x56, 0x14]),
+            "MJD 60295 = 0xEB87 and 18:56:14 = 0x18 0x56 0x14"
+        );
+
+        // Physical remove, then re-insert: `handle_slot_info` calls
+        // `reset_module_state`, which must rebuild the stack with this same
+        // Arc clock source.
+        d.device_mut().slot.module_present = false;
+        d.pump(Duration::from_millis(10)).unwrap();
+        d.device_mut().slot.module_present = true;
+        d.pump(Duration::from_millis(10)).unwrap();
+        feed(&mut d, vec![tags::C_T_C_REPLY, 0x01, 0x01]);
+
+        state.store(SECOND_SECS, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            utc_reply(&mut d),
+            Some([0x9E, 0x8B, 0x00, 0x00, 0x00]),
+            "the reset stack must still read the caller's clock"
+        );
+    }
+
     #[test]
     fn slot_status_unchanged_across_polls_emits_no_hotplug_notifications() {
         let mut d = Driver::new(MockCaDevice::new([]), DRIVER, Arc::new(|| None));
