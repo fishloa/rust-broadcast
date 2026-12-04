@@ -355,13 +355,10 @@ fn bandwidth_present_and_positive() {
 fn empty_media_rejected() {
     let media = test_harness::collect::Collected::new(vec![], timescale(90_000));
     let pkg = DashPackager::new(core::time::Duration::from_secs(2));
-    assert!(
-        matches!(
-            crate::packagers::dash(&pkg, &media),
-            Err(transmux::error::Error::InvalidInput(..))
-        ),
-        "empty Media must not package"
-    );
+    let err = crate::packagers::dash(&pkg, &media)
+        .err()
+        .expect("empty Media must not package");
+    assert_eq!(format!("{err:?}"), "NoTracks");
 }
 
 // ---------------------------------------------------------------------------

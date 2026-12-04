@@ -580,13 +580,10 @@ fn parsed_manifest_codec_glue_builds_working_init_segment() {
 #[test]
 fn empty_media_rejected() {
     let media = Media::new(vec![], timescale(90_000));
-    assert!(
-        matches!(
-            crate::packagers::smooth(&SmoothPackager, &media),
-            Err(transmux::error::Error::InvalidInput(..))
-        ),
-        "empty Media must not package"
-    );
+    let err = crate::packagers::smooth(&SmoothPackager, &media)
+        .err()
+        .expect("empty Media must not package");
+    assert_eq!(format!("{err:?}"), "NoTracks");
 }
 
 /// #1022: two same-type tracks (two audio languages) must get distinct
