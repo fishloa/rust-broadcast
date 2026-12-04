@@ -1751,11 +1751,27 @@ fn spawn_push_outputs(
                     let (url, reconnect) = (url.clone(), reconnect.clone());
                     async move {
                         tracing::info!(url = %crate::redact::redact_destination(&url), "RTMP push output starting");
-                        let target = rtmp_runtime::flv::PublishTarget::parse(&url);
+                        let defaults = crate::push::RtmpTransportConfig::default();
+                        let (app, stream_key) =
+                            match rtmp_runtime::target::RtmpTarget::parse(&url) {
+                                Ok(target) => (target.app, target.stream_key),
+                                Err(rtmp_runtime::target::RtmpUrlError::NoApp)
+                                | Err(rtmp_runtime::target::RtmpUrlError::NoStreamKey) => {
+                                    (defaults.app, defaults.stream_key)
+                                }
+                                Err(err) => {
+                                    tracing::warn!(
+                                        url = %crate::redact::redact_destination(&url),
+                                        error = %err,
+                                        "RTMP push URL has no usable app or key"
+                                    );
+                                    (String::new(), String::new())
+                                }
+                            };
                         let config = crate::push::RtmpTransportConfig {
-                            app: target.app,
-                            stream_key: target.stream_key,
-                            ..Default::default()
+                            app,
+                            stream_key,
+                            ..defaults
                         };
                         crate::push::drive_push::<crate::push::RtmpTransport>(
                             trunk, url, config, format, reconnect, cancel,

@@ -2875,7 +2875,10 @@ fn a_timeline_break_never_adds_an_h264_marker() {
         .iter()
         .find(|t| matches!(t.spec.config, CodecConfig::Avc { .. }))
         .expect("fixture video track");
-    assert!(!video.samples.is_empty(), "the break needs a video access unit");
+    assert!(
+        !video.samples.is_empty(),
+        "the break needs a video access unit"
+    );
 
     // H.264: the marker means "last packet of the access unit", so the break
     // must leave the entire marker series byte-for-byte the same.
