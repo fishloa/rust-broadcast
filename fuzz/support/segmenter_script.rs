@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
 use broadcast_core::ids::TrackId;
@@ -399,17 +399,29 @@ pub fn presented_span(samples: &[&Sent]) -> Option<u64> {
     contiguous.then(|| run.iter().map(|p| u64::from(p.1)).sum())
 }
 
-/// Each track's modelled span over `ids`, and the dts each track last had in
-/// them (the clock a following run resumes from).
-pub fn track_spans(script: &Script, ids: &[u32], previous: &[Option<i64>]) -> Vec<u64> {
+/// Each track's span over `ids`, each sample measured from the previous one of
+/// its own track, unless a break naming that track (or every track) came
+/// between them (`opens_timeline` holds the ids of those samples): then it
+/// opens a new timeline and is measured from nothing.
+pub fn track_spans(
+    script: &Script,
+    ids: &[u32],
+    previous: &[Option<i64>],
+    opens_timeline: &BTreeSet<u32>,
+) -> Vec<u64> {
     (0..script.specs.len())
         .map(|track| {
-            let samples: Vec<&Sent> = ids
-                .iter()
-                .map(|id| &script.sent[id])
-                .filter(|s| s.track == track)
-                .collect();
-            model_ticks(&samples, previous[track])
+            let mut last = previous[track];
+            let mut total = 0u64;
+            for id in ids.iter().filter(|id| script.sent[*id].track == track) {
+                let sent = &script.sent[id];
+                if opens_timeline.contains(id) {
+                    last = None;
+                }
+                total = total.saturating_add(model_ticks(&[sent], last));
+                last = Some(sent.dts);
+            }
+            total
         })
         .collect()
 }
