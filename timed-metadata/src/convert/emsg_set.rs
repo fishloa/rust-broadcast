@@ -76,8 +76,8 @@ pub fn event_emsg(
     let config = EmsgConfig::new(
         event_timescale(),
         PresentationTime::Absolute(presentation_time.ticks_90khz()),
-        duration.map_or(None, |d| {
-            Some(u32::try_from(d.ticks_90khz()).unwrap_or(crate::convert::MAX_KNOWN_EVENT_DURATION))
+        duration.map(|d| {
+            u32::try_from(d.ticks_90khz()).unwrap_or(crate::convert::MAX_KNOWN_EVENT_DURATION)
         }),
         alloc::string::String::new(),
         unique_id(declared, presentation_time.ticks_90khz(), used_ids),
