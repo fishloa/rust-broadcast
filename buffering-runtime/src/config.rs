@@ -1,8 +1,9 @@
 //! Configuration, units and the single source of defaults.
 //!
-//! Every default is a named constant in a `DEFAULT` block and `Default` is
-//! implemented from it, so a C wrapper asks the crate (`br_config_default`)
-//! instead of duplicating numbers. Each default carries its evidence tag in
+//! The jitter and policy values a caller may pass are named constants
+//! (`JitterConfig::DEFAULT`, `PolicyConfig::DEFAULT`); there is no `Default`
+//! impl, and the event queue and track caps are always the caller's
+//! (`ControllerConfig::new`). Each value carries its evidence tag in
 //! `docs/buffering-runtime/DESIGN.md` section 4 (`[tuned]` / `[sourced]` /
 //! `[guess]`); all of them are **implementation-defined** (no standard
 //! specifies a de-jitter policy).
