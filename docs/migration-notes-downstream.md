@@ -1,7 +1,7 @@
 # Downstream migration notes - the 2026-10 breaking wave
 
 Status: DRAFT (prepared before the release; versions below are the **proposed** ones from
-[`release-plan-2026-10.md`](release-plan-2026-10.md)). Derived from the real API diffs between the
+[`history/release-plan-2026-10.md`](history/release-plan-2026-10.md)). Derived from the real API diffs between the
 last tags and `main`, and from grepping the three downstream trees (read-only) for the symbols that
 change: `zenith` (`backend/`), `zenith-tv` (`ZenithMedia/rust`, `tools/stream-cut`) and `axis-origin`
 (`src/`). Every site named below was found by `rg` in those trees on 2026-10-16; line numbers will

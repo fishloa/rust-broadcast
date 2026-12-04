@@ -13,7 +13,7 @@ use crate::support::hdr_route::{
     Source, attribute, contains, init_bytes, joined_mp4, load, master_text, route_app,
     route_app_from, scratch, validator_comments, video_codec,
 };
-use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, require_tool, tool_available};
+use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, require_tool};
 
 use broadcast_hls::MasterPlaylist;
 
@@ -253,7 +253,7 @@ fn has_b_frame_reordering(fixture: &str) -> bool {
 
 #[tokio::test]
 async fn mediastreamvalidator_reports_no_dolby_vision_specific_finding() {
-    if !tool_available("mediastreamvalidator", "--version") {
+    if !test_fixtures::process::msv::available() {
         eprintln!(
             "SKIP mediastreamvalidator_reports_no_dolby_vision_specific_finding: mediastreamvalidator not on PATH"
         );

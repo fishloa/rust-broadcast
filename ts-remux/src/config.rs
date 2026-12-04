@@ -182,6 +182,251 @@ pub struct RemuxLimits {
     pub max_report_keys: usize,
 }
 
+impl RemuxLimits {
+    /// The [`broadcast_core::Profile`] preset; replace any field with its
+    /// `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_queued_packets_per_input: profile.select(
+                REMUX_MAX_QUEUED_PACKETS_PER_INPUT_EMBEDDED,
+                REMUX_MAX_QUEUED_PACKETS_PER_INPUT_DEVICE,
+                REMUX_MAX_QUEUED_PACKETS_PER_INPUT_SERVER,
+                REMUX_MAX_QUEUED_PACKETS_PER_INPUT_HEADEND,
+            ),
+            max_displacement: profile.select(
+                REMUX_MAX_DISPLACEMENT_EMBEDDED,
+                REMUX_MAX_DISPLACEMENT_DEVICE,
+                REMUX_MAX_DISPLACEMENT_SERVER,
+                REMUX_MAX_DISPLACEMENT_HEADEND,
+            ),
+            startup_wait: profile.select(
+                REMUX_STARTUP_WAIT_EMBEDDED,
+                REMUX_STARTUP_WAIT_DEVICE,
+                REMUX_STARTUP_WAIT_SERVER,
+                REMUX_STARTUP_WAIT_HEADEND,
+            ),
+            pre_resolve_packets: profile.select(
+                REMUX_PRE_RESOLVE_PACKETS_EMBEDDED,
+                REMUX_PRE_RESOLVE_PACKETS_DEVICE,
+                REMUX_PRE_RESOLVE_PACKETS_SERVER,
+                REMUX_PRE_RESOLVE_PACKETS_HEADEND,
+            ),
+            max_burst_packets: profile.select(
+                REMUX_MAX_BURST_PACKETS_EMBEDDED,
+                REMUX_MAX_BURST_PACKETS_DEVICE,
+                REMUX_MAX_BURST_PACKETS_SERVER,
+                REMUX_MAX_BURST_PACKETS_HEADEND,
+            ),
+            max_programmes: profile.select(
+                REMUX_MAX_PROGRAMMES_EMBEDDED,
+                REMUX_MAX_PROGRAMMES_DEVICE,
+                REMUX_MAX_PROGRAMMES_SERVER,
+                REMUX_MAX_PROGRAMMES_HEADEND,
+            ),
+            si_gate_capacity: profile.select(
+                REMUX_SI_GATE_CAPACITY_EMBEDDED,
+                REMUX_SI_GATE_CAPACITY_DEVICE,
+                REMUX_SI_GATE_CAPACITY_SERVER,
+                REMUX_SI_GATE_CAPACITY_HEADEND,
+            ),
+            max_si_queue_packets: profile.select(
+                REMUX_MAX_SI_QUEUE_PACKETS_EMBEDDED,
+                REMUX_MAX_SI_QUEUE_PACKETS_DEVICE,
+                REMUX_MAX_SI_QUEUE_PACKETS_SERVER,
+                REMUX_MAX_SI_QUEUE_PACKETS_HEADEND,
+            ),
+            pcr_max_interval: profile.select(
+                REMUX_PCR_MAX_INTERVAL_EMBEDDED,
+                REMUX_PCR_MAX_INTERVAL_DEVICE,
+                REMUX_PCR_MAX_INTERVAL_SERVER,
+                REMUX_PCR_MAX_INTERVAL_HEADEND,
+            ),
+            max_pending_reports: profile.select(
+                REMUX_MAX_PENDING_REPORTS_EMBEDDED,
+                REMUX_MAX_PENDING_REPORTS_DEVICE,
+                REMUX_MAX_PENDING_REPORTS_SERVER,
+                REMUX_MAX_PENDING_REPORTS_HEADEND,
+            ),
+            max_report_keys: profile.select(
+                REMUX_MAX_REPORT_KEYS_EMBEDDED,
+                REMUX_MAX_REPORT_KEYS_DEVICE,
+                REMUX_MAX_REPORT_KEYS_SERVER,
+                REMUX_MAX_REPORT_KEYS_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace `max_queued_packets_per_input`.
+    #[must_use]
+    pub fn with_max_queued_packets_per_input(mut self, value: NonZeroUsize) -> Self {
+        self.max_queued_packets_per_input = value;
+        self
+    }
+
+    /// Replace `max_displacement`.
+    #[must_use]
+    pub fn with_max_displacement(mut self, value: Duration) -> Self {
+        self.max_displacement = value;
+        self
+    }
+
+    /// Replace `startup_wait`.
+    #[must_use]
+    pub fn with_startup_wait(mut self, value: Duration) -> Self {
+        self.startup_wait = value;
+        self
+    }
+
+    /// Replace `pre_resolve_packets`.
+    #[must_use]
+    pub fn with_pre_resolve_packets(mut self, value: usize) -> Self {
+        self.pre_resolve_packets = value;
+        self
+    }
+
+    /// Replace `max_burst_packets`.
+    #[must_use]
+    pub fn with_max_burst_packets(mut self, value: NonZeroUsize) -> Self {
+        self.max_burst_packets = value;
+        self
+    }
+
+    /// Replace `max_programmes`.
+    #[must_use]
+    pub fn with_max_programmes(mut self, value: NonZeroUsize) -> Self {
+        self.max_programmes = value;
+        self
+    }
+
+    /// Replace `si_gate_capacity`.
+    #[must_use]
+    pub fn with_si_gate_capacity(mut self, value: NonZeroUsize) -> Self {
+        self.si_gate_capacity = value;
+        self
+    }
+
+    /// Replace `max_si_queue_packets`.
+    #[must_use]
+    pub fn with_max_si_queue_packets(mut self, value: NonZeroUsize) -> Self {
+        self.max_si_queue_packets = value;
+        self
+    }
+
+    /// Replace `pcr_max_interval`.
+    #[must_use]
+    pub fn with_pcr_max_interval(mut self, value: Duration) -> Self {
+        self.pcr_max_interval = value;
+        self
+    }
+
+    /// Replace `max_pending_reports`.
+    #[must_use]
+    pub fn with_max_pending_reports(mut self, value: NonZeroUsize) -> Self {
+        self.max_pending_reports = value;
+        self
+    }
+
+    /// Replace `max_report_keys`.
+    #[must_use]
+    pub fn with_max_report_keys(mut self, value: usize) -> Self {
+        self.max_report_keys = value;
+        self
+    }
+}
+
+/// Embedded: 512 packets cover one 32 Mbit/s program for about 24 ms (512 x 188 x 8 bits / 32 Mbit/s) on a small device; provisional until measured on armv7/wasm32 (#4766).
+const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_EMBEDDED: NonZeroUsize =
+    crate::preset_units::non_zero(512);
+/// Device: 4096 packets cover a 300 Mbit/s service for about 21 ms (4096 x 188 x 8 bits / 300 Mbit/s) of network jitter.
+const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_DEVICE: NonZeroUsize = crate::preset_units::non_zero(4096);
+/// Server: 16 384 packets cover the CLI's 300 Mbit/s input for about 82 ms (16 384 x 188 x 8 bits / 300 Mbit/s), the production server value.
+const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_SERVER: NonZeroUsize =
+    crate::preset_units::non_zero(16_384);
+/// Headend: 65 536 packets keep a full-rate multiplex input across a scheduler stall
+const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_HEADEND: NonZeroUsize =
+    crate::preset_units::non_zero(65_536);
+/// Embedded: 100 ms bounds a small device's input queue and halves to 50 ms of live-start headroom; provisional until measured on armv7/wasm32 (#4766).
+const REMUX_MAX_DISPLACEMENT_EMBEDDED: Duration = Duration::from_millis(100);
+/// Device: 150 ms tolerates a home gateway's burst while keeping live join responsive
+const REMUX_MAX_DISPLACEMENT_DEVICE: Duration = Duration::from_millis(150);
+/// Server: 200 ms is the CLI's production overload threshold and gives 100 ms of live-start headroom
+const REMUX_MAX_DISPLACEMENT_SERVER: Duration = Duration::from_millis(200);
+/// Headend: 200 ms stays the production threshold when several inputs compete for the same slots
+const REMUX_MAX_DISPLACEMENT_HEADEND: Duration = Duration::from_millis(200);
+/// Embedded: 1 s lets one local input anchor before a small player starts; provisional until measured on armv7/wasm32 (#4766).
+const REMUX_STARTUP_WAIT_EMBEDDED: Duration = Duration::from_secs(1);
+/// Device: 5 s covers a usual tuner lock on a handheld
+const REMUX_STARTUP_WAIT_DEVICE: Duration = Duration::from_secs(5);
+/// Server: 10 s waits through a network source restart without stalling the origin
+const REMUX_STARTUP_WAIT_SERVER: Duration = Duration::from_secs(10);
+/// Headend: 10 s matches the production live-start window across all inputs
+const REMUX_STARTUP_WAIT_HEADEND: Duration = Duration::from_secs(10);
+/// Embedded: 512 packets are a few PAT/PMT cycles for one program; provisional until measured on armv7/wasm32 (#4766).
+const REMUX_PRE_RESOLVE_PACKETS_EMBEDDED: usize = 512;
+/// Device: 4096 packets survive a tuner's first programme-map burst
+const REMUX_PRE_RESOLVE_PACKETS_DEVICE: usize = 4096;
+/// Server: 16 384 packets cover the CLI's PAT/PMT resolution window at 300 Mbit/s
+const REMUX_PRE_RESOLVE_PACKETS_SERVER: usize = 16_384;
+/// Headend: 65 536 packets keep a whole multiplex resolvable before the first output slot
+const REMUX_PRE_RESOLVE_PACKETS_HEADEND: usize = 65_536;
+/// Embedded: 64 packets are one poll's output for a low-rate device; provisional until measured on armv7/wasm32 (#4766).
+const REMUX_MAX_BURST_PACKETS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(64);
+/// Device: 256 packets amortise a player's downstream write without a long hold
+const REMUX_MAX_BURST_PACKETS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(256);
+/// Server: 512 packets are the CLI's production burst size
+const REMUX_MAX_BURST_PACKETS_SERVER: NonZeroUsize = crate::preset_units::non_zero(512);
+/// Headend: 1024 packets let a full-rate multiplex hand off a scheduler window at once
+const REMUX_MAX_BURST_PACKETS_HEADEND: NonZeroUsize = crate::preset_units::non_zero(1024);
+/// Embedded: one programme is the embedded role; provisional until measured on armv7/wasm32 (#4766).
+const REMUX_MAX_PROGRAMMES_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(1);
+/// Device: 8 programmes cover a handheld's favourite channel set
+const REMUX_MAX_PROGRAMMES_DEVICE: NonZeroUsize = crate::preset_units::non_zero(8);
+/// Server: 64 programmes cover the CLI's production MPTS
+const REMUX_MAX_PROGRAMMES_SERVER: NonZeroUsize = crate::preset_units::non_zero(64);
+/// Headend: 512 programmes leave room for a whole multiplex plus its data services
+const REMUX_MAX_PROGRAMMES_HEADEND: NonZeroUsize = crate::preset_units::non_zero(512);
+/// Embedded: 256 keys hold one programme's PSI/SI tables; provisional until measured on armv7/wasm32 (#4766).
+const REMUX_SI_GATE_CAPACITY_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(256);
+/// Device: 1024 keys cover one service plus its EIT schedule tables
+const REMUX_SI_GATE_CAPACITY_DEVICE: NonZeroUsize = crate::preset_units::non_zero(1024);
+/// Server: 4096 keys cover the CLI's production input across several programmes
+const REMUX_SI_GATE_CAPACITY_SERVER: NonZeroUsize = crate::preset_units::non_zero(4096);
+/// Headend: 65 536 keys hold the production whole-multiplex gate
+const REMUX_SI_GATE_CAPACITY_HEADEND: NonZeroUsize = crate::preset_units::non_zero(65_536);
+/// Embedded: 256 packets are a few SI sections ahead of one programme's slots; provisional until measured on armv7/wasm32 (#4766).
+const REMUX_MAX_SI_QUEUE_PACKETS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(256);
+/// Device: 1024 packets survive one SI carousel on a handheld
+const REMUX_MAX_SI_QUEUE_PACKETS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(1024);
+/// Server: 8192 packets are the CLI's production forwarded-SI queue
+const REMUX_MAX_SI_QUEUE_PACKETS_SERVER: NonZeroUsize = crate::preset_units::non_zero(8192);
+/// Headend: 16 384 packets hold a multiplex's EIT and TDT burst between slots
+const REMUX_MAX_SI_QUEUE_PACKETS_HEADEND: NonZeroUsize = crate::preset_units::non_zero(16_384);
+/// Embedded: TS 101 154 §4.1.5 fixes 100 ms for every role; provisional until measured on armv7/wasm32 (#4766).
+const REMUX_PCR_MAX_INTERVAL_EMBEDDED: Duration = Duration::from_millis(100);
+/// Device: TS 101 154 §4.1.5 fixes 100 ms, independent of playback buffering
+const REMUX_PCR_MAX_INTERVAL_DEVICE: Duration = Duration::from_millis(100);
+/// Server: TS 101 154 §4.1.5 fixes 100 ms, the CLI's production PCR finding threshold
+const REMUX_PCR_MAX_INTERVAL_SERVER: Duration = Duration::from_millis(100);
+/// Headend: TS 101 154 §4.1.5 fixes 100 ms, also the step threshold for unflagged PCR jumps
+const REMUX_PCR_MAX_INTERVAL_HEADEND: Duration = Duration::from_millis(100);
+/// Embedded: 256 reports fit one programme's damage stream between polls; provisional until measured on armv7/wasm32 (#4766).
+const REMUX_MAX_PENDING_REPORTS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(256);
+/// Device: 1024 reports cover a short host stall on a handheld
+const REMUX_MAX_PENDING_REPORTS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(1024);
+/// Server: 4096 reports are the CLI's production queue between two polls
+const REMUX_MAX_PENDING_REPORTS_SERVER: NonZeroUsize = crate::preset_units::non_zero(4096);
+/// Headend: 65 536 reports hold a whole multiplex's findings during a slow poll
+const REMUX_MAX_PENDING_REPORTS_HEADEND: NonZeroUsize = crate::preset_units::non_zero(65_536);
+/// Embedded: 32 keys remember one programme's once-only findings; provisional until measured on armv7/wasm32 (#4766).
+const REMUX_MAX_REPORT_KEYS_EMBEDDED: usize = 32;
+/// Device: 128 keys cover one service and its sibling PIDs
+const REMUX_MAX_REPORT_KEYS_DEVICE: usize = 128;
+/// Server: 256 keys are the CLI's production reported-once set
+const REMUX_MAX_REPORT_KEYS_SERVER: usize = 256;
+/// Headend: 2048 keys cover every PID a full multiplex can carry
+const REMUX_MAX_REPORT_KEYS_HEADEND: usize = 2048;
+
 /// The output's identity and behaviour.
 #[non_exhaustive]
 #[derive(Clone, Debug)]
@@ -254,5 +499,55 @@ impl InputConfig {
             programme_overrides: Vec::new(),
             pid_overrides: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod preset_tests {
+    use super::RemuxLimits;
+
+    #[test]
+    fn profile_presets_are_pinned() {
+        let server = RemuxLimits::for_profile(broadcast_core::Profile::Server);
+        assert_eq!(server.max_queued_packets_per_input.get(), 16_384);
+        assert_eq!(server.si_gate_capacity.get(), 4096);
+        assert_eq!(server.max_programmes.get(), 64);
+
+        let headend = RemuxLimits::for_profile(broadcast_core::Profile::Headend);
+        assert_eq!(
+            headend,
+            RemuxLimits {
+                max_queued_packets_per_input: crate::preset_units::non_zero(65_536),
+                max_displacement: core::time::Duration::from_millis(200),
+                startup_wait: core::time::Duration::from_secs(10),
+                pre_resolve_packets: 65_536,
+                max_burst_packets: crate::preset_units::non_zero(1024),
+                max_programmes: crate::preset_units::non_zero(512),
+                si_gate_capacity: crate::preset_units::non_zero(65_536),
+                max_si_queue_packets: crate::preset_units::non_zero(16_384),
+                pcr_max_interval: core::time::Duration::from_millis(100),
+                max_pending_reports: crate::preset_units::non_zero(65_536),
+                max_report_keys: 2048,
+            }
+        );
+
+        let embedded = RemuxLimits::for_profile(broadcast_core::Profile::Embedded);
+        let device = RemuxLimits::for_profile(broadcast_core::Profile::Device);
+        assert!(embedded.max_queued_packets_per_input <= device.max_queued_packets_per_input);
+        assert!(device.max_queued_packets_per_input <= server.max_queued_packets_per_input);
+        assert!(server.max_queued_packets_per_input <= headend.max_queued_packets_per_input);
+        assert!(embedded.si_gate_capacity <= device.si_gate_capacity);
+        assert!(device.si_gate_capacity <= server.si_gate_capacity);
+        assert!(server.si_gate_capacity <= headend.si_gate_capacity);
+        assert!(embedded.max_programmes <= device.max_programmes);
+        assert!(device.max_programmes <= server.max_programmes);
+        assert!(server.max_programmes <= headend.max_programmes);
+        assert_eq!(
+            headend
+                .with_si_gate_capacity(crate::preset_units::non_zero(1))
+                .si_gate_capacity
+                .get(),
+            1
+        );
     }
 }

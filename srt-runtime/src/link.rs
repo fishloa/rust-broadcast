@@ -940,7 +940,8 @@ impl Link {
     pub fn next_ack(&self) -> Option<Instant> {
         self.receiver
             .next_deadline()
-            .map(|t| Instant::from_micros(self.epoch_us.saturating_add(t.as_micros())))
+            .and_then(|t| self.epoch_us.checked_add(t.as_micros()))
+            .map(Instant::from_micros)
     }
 
     /// The pacing period one DATA packet's slot advances by under the current policy.
