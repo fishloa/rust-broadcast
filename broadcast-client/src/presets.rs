@@ -2279,7 +2279,7 @@ mod tests {
         assert_eq!(config.srt.drift_window.get(), 1000);
         assert_eq!(config.rtmp_play.play_buffer, Duration::from_secs(3));
         assert_eq!(config.rtmp_play.flv_max_resync_bytes.get(), 1 << 20);
-        assert_eq!(config.rtsp_limits.max_message_bytes, 2 << 20);
+        assert_eq!(config.rtsp_limits.max_message_bytes, 4 << 20);
         assert_eq!(config.playout.live_start_lead, Duration::from_secs(6));
         assert_eq!(config.buffer.event_queue_cap, 16);
     }
@@ -2290,7 +2290,7 @@ mod tests {
         assert_eq!(config.dash.address.max_timeline_segments, 4_000_000);
         assert_eq!(config.hls_bounds.max_pending_keyed_bytes, 256 << 20);
         assert_eq!(config.ts_http.read_ahead, ReadAhead::Unlimited);
-        assert_eq!(config.rtsp_limits.max_auth_retries, 4);
+        assert_eq!(config.rtsp_limits.max_auth_retries, 8);
     }
 
     #[test]

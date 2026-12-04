@@ -20,7 +20,6 @@ use std::time::Duration;
 
 use broadcast_auth::{AuthResult, DigestLimits, RequestContext, Verifier};
 use broadcast_core::Parse as _;
-use broadcast_core::Profile as _;
 use broadcast_core::Serialize as _;
 use rtp_packet::Ssrc;
 use rtp_packet::rtcp::SenderReport;
