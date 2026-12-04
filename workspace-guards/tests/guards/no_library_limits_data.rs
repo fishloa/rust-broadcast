@@ -63,7 +63,7 @@ const SENTINEL: &str =
 const OPTIONAL_ATTRIBUTE: &str = "optional filter or specification attribute whose absence is the document's own state, not a growth bound";
 const PROTOCOL_VALUE: &str = "protocol-derived value; the specification citation is in the crate or module docs rather than on the item";
 const OWNER_APPROVED_POLICY: &str = "implementation-defined timing policy of the controller, approved by the owner (docs/buffering-runtime/DESIGN.md); the numbers stay library defaults until the owner revisits them";
-const DEVICE_FACT: &str = "device fact named by a per-device constructor, not a deployment limit: EN 50221 §A.4 fixes no poll, grace, retry or settle value and the driver measures the CXD2099 bridge (#4766, #4560)";
+const DEVICE_FACT: &str = "device fact named by a per-device constructor, not a deployment limit: EN 50221 §A.4 fixes no poll, grace, retry or settle value; the CXD2099 settle came from a manual live test, not from the driver measuring the bridge (#4766, #4560)";
 
 const fn library(name: &'static str) -> Crate {
     Crate {
@@ -1236,3 +1236,12 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "#4766 phase 2: WHIP/WHEP bounds get a preset with the server crates",
     ),
 ];
+
+#[cfg(test)]
+mod device_fact_reason_tests {
+    #[test]
+    fn cxd2099_settle_provenance_is_a_manual_live_test() {
+        assert!(super::DEVICE_FACT.contains("manual live test"));
+        assert!(!super::DEVICE_FACT.contains("driver measures"));
+    }
+}

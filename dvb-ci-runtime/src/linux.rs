@@ -78,8 +78,9 @@ pub struct CiDataTimings {
     pub torn_packet_timeout: Duration,
 }
 
-/// Settle time after `CA_RESET` for CXD2099-based CI bridges, which do not
-/// answer `CA_GET_SLOT_INFO` until they have re-enumerated the card.
+/// Settle time after `CA_RESET` for CXD2099-based CI bridges: 3000 ms was
+/// validated in a manual live test with a DD Octopus CXD2099 and an AlphaCrypt
+/// module. At 2 s the resource-manager open intermittently raced the module.
 pub const CXD2099_RESET_SETTLE: Duration = Duration::from_millis(3000);
 /// `write(2)` stall timeout for a Linux DVB CA data device: 50 ms is a few
 /// module turns, enough to drain a full 3948-byte chunk.
