@@ -15,7 +15,7 @@ const BANNED: &str = ".publish_segment(";
 fn offending_lines(files: &[(String, String)]) -> Vec<String> {
     let mut out = Vec::new();
     for (rel, text) in files {
-        for (no, line) in workspace_guards::scan::non_test_source_blanked(text)
+        for (no, line) in workspace_guards::scan::non_test_source(text)
             .lines()
             .enumerate()
             .filter(|(_, l)| !l.trim_start().starts_with("//"))

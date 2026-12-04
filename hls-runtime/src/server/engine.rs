@@ -1548,7 +1548,74 @@ pub struct HlsOriginConfig {
     hold_cold_playlist: bool,
 }
 
+/// Embedded: a small render cache. Provisional until measured on armv7/wasm32 (#4766).
+const ORIGIN_MAX_CACHED_RENDERS_EMBEDDED: usize = 2;
+/// Device: one service's rendered variants.
+const ORIGIN_MAX_CACHED_RENDERS_DEVICE: usize = 4;
+/// Server: a few programs' rendered variants.
+const ORIGIN_MAX_CACHED_RENDERS_SERVER: usize = 16;
+/// Headend: the same cache; more renders do not help a whole multiplex.
+const ORIGIN_MAX_CACHED_RENDERS_HEADEND: usize = 16;
+
+/// Embedded: a short init history. Provisional until measured on armv7/wasm32 (#4766).
+const ORIGIN_INIT_HISTORY_EMBEDDED: usize = 2;
+/// Device: one service's init generations.
+const ORIGIN_INIT_HISTORY_DEVICE: usize = 4;
+/// Server: superseded init generations players still hold.
+const ORIGIN_INIT_HISTORY_SERVER: usize = 8;
+/// Headend: the same history players still hold.
+const ORIGIN_INIT_HISTORY_HEADEND: usize = 8;
+
+/// Embedded: 300 000 millihertz (300 Hz), a timing-sanity ceiling with no memory cost. Provisional until measured on armv7/wasm32 (#4766).
+const ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_EMBEDDED: u32 = 300_000;
+/// Device: the same ceiling; 100 and 120 Hz streams stay valid.
+const ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_DEVICE: u32 = 300_000;
+/// Server: the same ceiling for a live origin.
+const ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_SERVER: u32 = 300_000;
+/// Headend: the same ceiling in production.
+const ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_HEADEND: u32 = 300_000;
+
 impl HlsOriginConfig {
+    /// The [`broadcast_core::Profile`] preset for the origin's limits, with the
+    /// caller's `trunk`, target duration, playlist window, instance token and
+    /// ISO BMFF bounds. The limit numbers are documented constants of this
+    /// module; `with_*` setters replace the other settings.
+    #[must_use]
+    pub fn for_profile(
+        profile: broadcast_core::Profile,
+        trunk: Arc<Trunk>,
+        target_duration: Duration,
+        window_segments: NonZeroUsize,
+        instance: u64,
+        isobmff_limits: isobmff::Limits,
+    ) -> Self {
+        Self::new(
+            trunk,
+            target_duration,
+            window_segments,
+            instance,
+            profile.select(
+                ORIGIN_MAX_CACHED_RENDERS_EMBEDDED,
+                ORIGIN_MAX_CACHED_RENDERS_DEVICE,
+                ORIGIN_MAX_CACHED_RENDERS_SERVER,
+                ORIGIN_MAX_CACHED_RENDERS_HEADEND,
+            ),
+            isobmff_limits,
+            profile.select(
+                ORIGIN_INIT_HISTORY_EMBEDDED,
+                ORIGIN_INIT_HISTORY_DEVICE,
+                ORIGIN_INIT_HISTORY_SERVER,
+                ORIGIN_INIT_HISTORY_HEADEND,
+            ),
+            profile.select(
+                ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_EMBEDDED,
+                ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_DEVICE,
+                ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_SERVER,
+                ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_HEADEND,
+            ),
+        )
+    }
+
     /// A config over `trunk` with the required settings — the
     /// `EXT-X-TARGETDURATION` floor `target_duration_secs` (RFC 8216bis
     /// §4.4.3.1) and how many closed segments the playlist advertises
@@ -3138,6 +3205,9 @@ impl HlsOrigin {
                         let mut origin = locked(&self.arrival_origin);
                         if origin.is_none()
                             && let Some(clock) = &self.arrival_clock
+                            && let Ok(ticks) = u64::try_from(
+                                u128::from(entry.timeline_position.as_nanos()) / NANOS_PER_PTS_TICK,
+                            )
                         {
                             let now_ms = clock();
                             let dur_nanos = entry.duration.as_nanos();
@@ -3145,13 +3215,7 @@ impl HlsOrigin {
                             let dur_ms = i64::try_from(dur_ms).unwrap_or(i64::MAX);
                             let epoch_ms = now_ms.saturating_sub(dur_ms);
                             *origin = Some((
-                                timed_metadata::MediaTime::from_90khz_ticks(
-                                    u64::try_from(
-                                        u128::from(entry.timeline_position.as_nanos())
-                                            / NANOS_PER_PTS_TICK,
-                                    )
-                                    .unwrap_or(u64::MAX),
-                                ),
+                                timed_metadata::MediaTime::from_90khz_ticks(ticks),
                                 epoch_ms,
                             ));
                         }
@@ -6870,5 +6934,51 @@ mod tests {
         assert!(!origin.is_warm(&request), "a new segment is undrained");
         origin.prepare(request.clone());
         assert!(origin.is_warm(&request));
+    }
+}
+
+#[cfg(test)]
+mod origin_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    fn config(profile: Profile) -> HlsOriginConfig {
+        HlsOriginConfig::for_profile(
+            profile,
+            Trunk::new(test_harness::plane::trunk_config()),
+            Duration::from_secs(4),
+            NonZeroUsize::new(4).expect("nonzero"),
+            7,
+            isobmff::Limits::for_profile(profile),
+        )
+    }
+
+    #[test]
+    fn presets_pin_the_server_and_headend_values() {
+        let embedded = config(Profile::Embedded);
+        assert_eq!(embedded.max_frame_rate_millihertz, 300_000);
+        let device = config(Profile::Device);
+        assert_eq!(device.max_frame_rate_millihertz, 300_000);
+        let server = config(Profile::Server);
+        assert_eq!(server.max_cached_renders, 16);
+        assert_eq!(server.init_history, 8);
+        assert_eq!(server.max_frame_rate_millihertz, 300_000);
+        let headend = config(Profile::Headend);
+        assert_eq!(headend.max_cached_renders, 16);
+        assert_eq!(headend.init_history, 8);
+        assert_eq!(headend.max_frame_rate_millihertz, 300_000);
+    }
+
+    #[test]
+    fn origin_caps_grow_with_the_profile() {
+        let values = Profile::ALL.map(|p| {
+            let c = config(p);
+            (c.max_cached_renders, c.init_history)
+        });
+        assert!(
+            values
+                .windows(2)
+                .all(|w| w[0].0 <= w[1].0 && w[0].1 <= w[1].1)
+        );
     }
 }

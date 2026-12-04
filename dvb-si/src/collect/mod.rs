@@ -280,6 +280,15 @@ impl PartialSectionSet {
     }
 }
 
+/// Embedded: 32 partial table keys on one program. Provisional until measured on armv7/wasm32 (#4766).
+const COLLECT_PARTIAL_KEYS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(32);
+/// Device: 128 partial keys for one service's tables.
+const COLLECT_PARTIAL_KEYS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(128);
+/// Server: 256 partial keys across a live origin's programs.
+const COLLECT_PARTIAL_KEYS_SERVER: NonZeroUsize = crate::preset_units::non_zero(256);
+/// Headend: 256 partial keys, the production value.
+const COLLECT_PARTIAL_KEYS_HEADEND: NonZeroUsize = crate::preset_units::non_zero(256);
+
 /// Generic collector for long-form `section_number`/`last_section_number`
 /// sequences.
 ///
@@ -326,6 +335,17 @@ impl SectionSetCollector {
             max_partial_keys: max_partial_keys.get(),
             evicted_for_capacity: 0,
         }
+    }
+
+    /// Build an empty collector with the [`broadcast_core::Profile`] key cap.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self::new(profile.select(
+            COLLECT_PARTIAL_KEYS_EMBEDDED,
+            COLLECT_PARTIAL_KEYS_DEVICE,
+            COLLECT_PARTIAL_KEYS_SERVER,
+            COLLECT_PARTIAL_KEYS_HEADEND,
+        ))
     }
 
     /// Number of keys evicted so far to admit a new key at capacity. A
@@ -893,5 +913,23 @@ mod tests {
         let sections = table.into_sections();
         assert_eq!(sections.len(), 1);
         assert_eq!(sections[0].bouquet_id, 9);
+    }
+
+    #[test]
+    fn section_set_collector_profile_presets_are_pinned() {
+        assert_eq!(
+            super::SectionSetCollector::for_profile(broadcast_core::Profile::Server)
+                .max_partial_keys,
+            256
+        );
+        assert_eq!(
+            super::SectionSetCollector::for_profile(broadcast_core::Profile::Headend)
+                .max_partial_keys,
+            256
+        );
+        let embedded = super::SectionSetCollector::for_profile(broadcast_core::Profile::Embedded);
+        let device = super::SectionSetCollector::for_profile(broadcast_core::Profile::Device);
+        assert!(embedded.max_partial_keys <= device.max_partial_keys);
+        assert!(device.max_partial_keys <= 256);
     }
 }

@@ -44,6 +44,15 @@ struct InFlight {
     authed: bool,
 }
 
+/// Embedded: one silent re-authentication. Provisional until measured on armv7/wasm32 (#4766).
+const AUTH_MAX_REPLAYS_EMBEDDED: u32 = 1;
+/// Device: one challenge and one stale refresh.
+const AUTH_MAX_REPLAYS_DEVICE: u32 = 2;
+/// Server: a few stale refreshes.
+const AUTH_MAX_REPLAYS_SERVER: u32 = 4;
+/// Headend: the full stale refresh budget.
+const AUTH_MAX_REPLAYS_HEADEND: u32 = 8;
+
 /// What bounds the answering of a `401`, all chosen by the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthBounds {
@@ -52,6 +61,37 @@ pub struct AuthBounds {
     pub max_replays: u32,
     /// The bounds of the shared [`broadcast_auth::AuthState`].
     pub limits: AuthLimits,
+}
+
+impl AuthBounds {
+    /// The [`broadcast_core::Profile`] preset: every number is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_replays: profile.select(
+                AUTH_MAX_REPLAYS_EMBEDDED,
+                AUTH_MAX_REPLAYS_DEVICE,
+                AUTH_MAX_REPLAYS_SERVER,
+                AUTH_MAX_REPLAYS_HEADEND,
+            ),
+            limits: AuthLimits::for_profile(profile),
+        }
+    }
+
+    /// Replace [`Self::max_replays`].
+    #[must_use]
+    pub fn with_max_replays(mut self, max_replays: u32) -> Self {
+        self.max_replays = max_replays;
+        self
+    }
+
+    /// Replace [`Self::limits`].
+    #[must_use]
+    pub fn with_limits(mut self, limits: AuthLimits) -> Self {
+        self.limits = limits;
+        self
+    }
 }
 
 /// The request-building state a WHIP client and a WHEP player share: the
@@ -385,5 +425,26 @@ pub(crate) fn classify_established(
 fn http_error(resp: &HttpResponse) -> Error {
     Error::Http {
         status: resp.status.as_u16(),
+    }
+}
+
+#[cfg(test)]
+mod auth_bound_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn presets_pin_the_server_and_headend_values() {
+        let server = AuthBounds::for_profile(Profile::Server);
+        assert_eq!(server.max_replays, 4);
+        assert_eq!(server.limits, AuthLimits::for_profile(Profile::Server));
+        let headend = AuthBounds::for_profile(Profile::Headend);
+        assert_eq!(headend.max_replays, 8);
+    }
+
+    #[test]
+    fn caps_grow_with_the_profile() {
+        let replays = Profile::ALL.map(|p| AuthBounds::for_profile(p).max_replays);
+        assert!(replays.windows(2).all(|w| w[0] <= w[1]));
     }
 }

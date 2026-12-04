@@ -55,6 +55,38 @@ pub struct TrackerLimits {
     pub max_open_events: core::num::NonZeroUsize,
 }
 
+impl TrackerLimits {
+    /// The [`broadcast_core::Profile`] preset; replace the field with
+    /// [`with_max_open_events`](Self::with_max_open_events).
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_open_events: profile.select(
+                TRACKER_EVENTS_EMBEDDED,
+                TRACKER_EVENTS_DEVICE,
+                TRACKER_EVENTS_SERVER,
+                TRACKER_EVENTS_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace the open-event cap.
+    #[must_use]
+    pub fn with_max_open_events(mut self, value: core::num::NonZeroUsize) -> Self {
+        self.max_open_events = value;
+        self
+    }
+}
+
+/// Embedded: 32 open cues on one program. Provisional until measured on armv7/wasm32 (#4766).
+const TRACKER_EVENTS_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(32);
+/// Device: 128 open cues a player may see.
+const TRACKER_EVENTS_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(128);
+/// Server: 512 open cues across a live origin's programs.
+const TRACKER_EVENTS_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(512);
+/// Headend: 1024 open cues across a whole multiplex.
+const TRACKER_EVENTS_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(1024);
+
 /// What one non-cancelled `splice_insert` did to the open set.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -916,5 +948,25 @@ mod tests {
 
         t.observe_section(&out, &raw).expect("reopen");
         assert_eq!(t.open_count(), 1);
+    }
+
+    #[test]
+    fn profile_presets_are_pinned() {
+        let server = TrackerLimits::for_profile(broadcast_core::Profile::Server);
+        assert_eq!(server.max_open_events.get(), 512);
+        let headend = TrackerLimits::for_profile(broadcast_core::Profile::Headend);
+        assert_eq!(headend.max_open_events.get(), 1024);
+        let embedded = TrackerLimits::for_profile(broadcast_core::Profile::Embedded);
+        let device = TrackerLimits::for_profile(broadcast_core::Profile::Device);
+        assert!(embedded.max_open_events <= device.max_open_events);
+        assert!(device.max_open_events <= server.max_open_events);
+        assert!(server.max_open_events <= headend.max_open_events);
+        assert_eq!(
+            headend
+                .with_max_open_events(crate::preset_units::non_zero(1))
+                .max_open_events
+                .get(),
+            1
+        );
     }
 }

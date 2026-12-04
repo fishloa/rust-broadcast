@@ -38,6 +38,113 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 /// Seconds to wait after RECORD, so its response is read before the first
 /// media packet and every frame lands under the right request.
 /// Mux a whole `Media` through one TS muxer stage.
+#[tokio::test]
+async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
+    use broadcast_core::Parse as _;
+    use multimux::push::rtsp::RTCP_SENDER_REPORT_INTERVAL;
+    use rtp_packet::RtpPacket;
+    use rtp_packet::rtcp::SenderReport;
+
+    const MARGIN: Duration = Duration::from_millis(300);
+    const RTP_CLOCK_HZ: i128 = 90_000;
+    const NTP_RTP_TOLERANCE_TICKS: i128 = RTP_CLOCK_HZ / 10;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (sock, _) = listener.accept().await.unwrap();
+        serve(sock).await
+    });
+    let url = format!("rtsp://{addr}/live/key");
+    let cfg = RtspTransportConfig::default().with_test_wire(RtpWireState {
+        ssrc: GOLDEN_SSRC,
+        started: Instant::now(),
+    });
+    let mut transport = tokio::time::timeout(GUARD, RtspTransport::connect(&url, &cfg))
+        .await
+        .expect("connect")
+        .expect("connect");
+    tokio::time::timeout(GUARD, transport.setup(&[]))
+        .await
+        .expect("setup")
+        .expect("setup");
+
+    let batch = ts_batch();
+    for message in &batch {
+        tokio::time::timeout(GUARD, transport.send(message))
+            .await
+            .expect("send")
+            .expect("send");
+    }
+    tokio::time::sleep(RTCP_SENDER_REPORT_INTERVAL + MARGIN).await;
+    for message in batch.iter().take(1) {
+        tokio::time::timeout(GUARD, transport.send(message))
+            .await
+            .expect("send after the report interval")
+            .expect("send after the report interval");
+    }
+    transport.close();
+    let recorded = tokio::time::timeout(GUARD, server)
+        .await
+        .expect("server")
+        .expect("server task");
+    let frames: Vec<(u8, Vec<u8>)> = recorded
+        .into_iter()
+        .flat_map(|entity| entity.frames)
+        .collect();
+
+    let first_report_at = frames
+        .iter()
+        .position(|(channel, _)| *channel == 1)
+        .expect("a sender report on interleaved channel 1");
+    assert!(
+        frames[..first_report_at]
+            .iter()
+            .all(|(channel, _)| *channel != 0),
+        "the sender report must precede the first RTP packet"
+    );
+
+    let mut packet_count = 0u32;
+    let mut octet_count = 0u32;
+    let mut reports = Vec::new();
+    for (channel, payload) in &frames {
+        match channel {
+            0 => {
+                let packet = RtpPacket::parse(payload).expect("RTP packet");
+                assert_eq!(packet.ssrc.get(), GOLDEN_SSRC, "RTP SSRC");
+                packet_count = packet_count.saturating_add(1);
+                octet_count = octet_count.saturating_add(packet.payload.len() as u32);
+            }
+            1 => {
+                let report = SenderReport::parse(payload).expect("RTCP sender report");
+                assert_eq!(report.ssrc.get(), GOLDEN_SSRC, "sender report SSRC");
+                if reports.is_empty() {
+                    assert_eq!(report.packet_count, 0, "first report packet count");
+                    assert_eq!(report.octet_count, 0, "first report octet count");
+                } else {
+                    assert_eq!(report.packet_count, packet_count, "report packet count");
+                    assert_eq!(report.octet_count, octet_count, "report octet count");
+                }
+                reports.push(report);
+            }
+            other => panic!("unexpected interleaved channel {other}"),
+        }
+    }
+    assert!(reports.len() >= 2, "want an initial and a periodic report");
+
+    let first = &reports[0];
+    let last = reports.last().expect("at least one report");
+    let ntp_fixed =
+        |report: &SenderReport| (i128::from(report.ntp_msw) << 32) | i128::from(report.ntp_lsw);
+    let ntp_delta = ntp_fixed(last) - ntp_fixed(first);
+    let rtp_delta = i128::from(last.rtp_timestamp) - i128::from(first.rtp_timestamp);
+    let ntp_ticks = (ntp_delta * RTP_CLOCK_HZ) >> 32;
+    assert!(
+        (ntp_ticks - rtp_delta).abs() <= NTP_RTP_TOLERANCE_TICKS,
+        "NTP/RTP pair drifted: {ntp_ticks} vs {rtp_delta}"
+    );
+}
+
 fn mux_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
     let mut stage = transmux::TsMuxStage::new(
         Some(transmux::DEFAULT_PSI_INTERVAL),
@@ -70,6 +177,12 @@ const DEST_PLACEHOLDER: &str = "<loopback>";
 /// field a wall-clock read still sets: it is the elapsed time since the
 /// connection, so only its presence is pinned, never a value in it.
 const RTP_TIMESTAMP_PLACEHOLDER: &str = "xxxx";
+/// Placeholder for the NTP timestamp of an RTCP sender report (bytes 8..16).
+const NTP_TIMESTAMP_PLACEHOLDER: &str = "nnnnnnnnnnnnnnnn";
+/// Byte range of the NTP timestamp after an SR's common header.
+const RTCP_NTP_AT: std::ops::Range<usize> = 8..16;
+/// Byte range of the RTP timestamp after an SR's common header.
+const RTCP_RTP_AT: std::ops::Range<usize> = 16..20;
 
 /// The bytes of the RTP fixed header up to the timestamp, and of one field.
 const RTP_HEADER_BEFORE_TIMESTAMP: usize = 4;
@@ -128,6 +241,18 @@ fn mask_timestamp(hex: &str) -> String {
     }
 }
 
+/// Masks the NTP timestamp of a sender report's hex rendering.
+fn mask_sender_report(hex: &str) -> String {
+    let ntp_start = RTCP_NTP_AT.start * 2;
+    let rtp_end = RTCP_RTP_AT.end * 2;
+    match hex.get(..ntp_start).zip(hex.get(rtp_end..)) {
+        Some((before, after)) => {
+            format!("{before}{NTP_TIMESTAMP_PLACEHOLDER}{RTP_TIMESTAMP_PLACEHOLDER}{after}")
+        }
+        None => hex.to_string(),
+    }
+}
+
 /// Lowercase hex with no separators.
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -146,7 +271,11 @@ impl Recorded {
         out.push_str(&self.head);
         for (channel, payload) in &self.frames {
             out.push_str(FRAME_SEPARATOR);
-            let hex = mask_timestamp(&hex(payload));
+            let hex = if *channel == 1 {
+                mask_sender_report(&hex(payload))
+            } else {
+                mask_timestamp(&hex(payload))
+            };
             out.push_str(&format!("channel {channel} === {hex}\n"));
         }
         out.push_str(REQUEST_SEPARATOR);

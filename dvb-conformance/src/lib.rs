@@ -67,6 +67,23 @@
 //! Rules and tables: [`rules`] (the individual indicator rules, usable without
 //! the monitor), [`repetition`] (the TR 101 211 §4.4 section intervals).
 //!
+//! # Choosing limits
+//!
+//! `Config` has no `Default`. It offers
+//! `for_profile(broadcast_core::Profile)` for the caller's bound on tracked
+//! SI keys, and a typed `with_*` setter per field:
+//!
+//! | Profile | Sized for |
+//! |---|---|
+//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values provisional until measured, #4766) |
+//! | `Device` | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
+//! | `Server` | a live origin or HLS server carrying several programs |
+//! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
+//!
+//! The TR 101 290 timing thresholds stay the specification's in every
+//! profile; only `max_tracked_si_keys` is sized. `ConformanceMonitor` has the
+//! same `for_profile` constructor.
+//!
 //! # Feature flags
 //!
 //! - `std` (default): forwards `std` to `broadcast-common`, `broadcast-core`,
@@ -91,6 +108,7 @@ extern crate alloc;
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 
+mod preset_units;
 mod tstd;
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -136,8 +154,6 @@ const PID_TDT_TOT: Pid = Pid::from_const(0x0014);
 /// PID 0x1FFF — Null/padding packets (ISO/IEC 13818-1 §2.4.3.3).
 const PID_NULL: Pid = Pid::from_const(0x1FFF);
 
-use mpeg_ts::ts::TS_SYNC_BYTE as SYNC_BYTE;
-
 /// Well-known SI/PSI PIDs on which CRC-checked long-form sections appear.
 const SI_PIDS: [Pid; 7] = [
     PID_PAT,
@@ -180,12 +196,12 @@ const DEFAULT_SYNC_LOSS_PACKETS: u8 = 2;
 const DEFAULT_PCR_REPETITION_LIMIT_MS: u64 = 100;
 
 /// TR 101 290 v1.4.1 Table 5.0b indicator 2.3b — PCR discontinuity indicator
-/// maximum interval (100 ms).
-const DEFAULT_PCR_DISCONTINUITY_LIMIT_MS: u64 = 100;
+/// maximum interval, as the shared rule defines it.
+const DEFAULT_PCR_DISCONTINUITY_LIMIT: Duration = rules::PCR_DISCONTINUITY_LIMIT;
 
 /// TR 101 290 v1.4.1 Table 5.0b indicator 2.5 / note 3 — PTS maximum
-/// repetition interval (700 ms; not applied to still pictures).
-const DEFAULT_PTS_REPETITION_LIMIT_MS: u64 = 700;
+/// repetition interval, as the shared rule defines it.
+const DEFAULT_PTS_REPETITION_LIMIT: Duration = rules::PTS_REPETITION_LIMIT;
 
 /// TR 101 290 v1.4.1 Table 5.0c indicator 3.2 — NIT_actual maximum repetition
 /// interval; the table itself is [`repetition::NIT_ACTUAL`].
@@ -651,7 +667,141 @@ pub struct Config {
     pub max_tracked_si_keys: NonZeroUsize,
 }
 
+/// Embedded: 32 tracked SI keys on one program. Provisional until measured on armv7/wasm32 (#4766).
+const TRACKED_KEYS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(32);
+/// Device: 128 tracked SI keys for one service.
+const TRACKED_KEYS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(128);
+/// Server: 1024 tracked SI keys across a live origin's programs.
+const TRACKED_KEYS_SERVER: NonZeroUsize = crate::preset_units::non_zero(1024);
+/// Headend: 1024 tracked SI keys, the production value.
+const TRACKED_KEYS_HEADEND: NonZeroUsize = crate::preset_units::non_zero(1024);
+
 impl Config {
+    /// The TR 101 290 thresholds with the [`broadcast_core::Profile`] bound on
+    /// the wire-keyed tables. Every timing stays the specification's; only
+    /// the caller's key cap is sized by the profile.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self::new(profile.select(
+            TRACKED_KEYS_EMBEDDED,
+            TRACKED_KEYS_DEVICE,
+            TRACKED_KEYS_SERVER,
+            TRACKED_KEYS_HEADEND,
+        ))
+    }
+
+    /// Replace the tracked-key cap.
+    #[must_use]
+    pub fn with_max_tracked_si_keys(mut self, value: NonZeroUsize) -> Self {
+        self.max_tracked_si_keys = value;
+        self
+    }
+
+    /// Replace the PAT maximum interval.
+    #[must_use]
+    pub fn with_pat_max_interval(mut self, value: Duration) -> Self {
+        self.pat_max_interval = value;
+        self
+    }
+
+    /// Replace the PMT maximum interval.
+    #[must_use]
+    pub fn with_pmt_max_interval(mut self, value: Duration) -> Self {
+        self.pmt_max_interval = value;
+        self
+    }
+
+    /// Replace the referenced-PID error period.
+    #[must_use]
+    pub fn with_pid_error_period(mut self, value: Duration) -> Self {
+        self.pid_error_period = value;
+        self
+    }
+
+    /// Replace the sync-acquisition threshold.
+    #[must_use]
+    pub fn with_sync_acquire_packets(mut self, value: u8) -> Self {
+        self.sync_acquire_packets = value;
+        self
+    }
+
+    /// Replace the sync-loss threshold.
+    #[must_use]
+    pub fn with_sync_loss_packets(mut self, value: u8) -> Self {
+        self.sync_loss_packets = value;
+        self
+    }
+
+    /// Replace the PCR repetition limit.
+    #[must_use]
+    pub fn with_pcr_repetition_limit(mut self, value: Duration) -> Self {
+        self.pcr_repetition_limit = value;
+        self
+    }
+
+    /// Replace the PCR discontinuity limit.
+    #[must_use]
+    pub fn with_pcr_discontinuity_limit(mut self, value: Duration) -> Self {
+        self.pcr_discontinuity_limit = value;
+        self
+    }
+
+    /// Replace the PTS repetition limit.
+    #[must_use]
+    pub fn with_pts_repetition_limit(mut self, value: Duration) -> Self {
+        self.pts_repetition_limit = value;
+        self
+    }
+
+    /// Replace the NIT repetition interval.
+    #[must_use]
+    pub fn with_si_nit_interval(mut self, value: Duration) -> Self {
+        self.si_nit_interval = value;
+        self
+    }
+
+    /// Replace the SDT repetition interval.
+    #[must_use]
+    pub fn with_si_sdt_interval(mut self, value: Duration) -> Self {
+        self.si_sdt_interval = value;
+        self
+    }
+
+    /// Replace the EIT P/F repetition interval.
+    #[must_use]
+    pub fn with_si_eit_pf_interval(mut self, value: Duration) -> Self {
+        self.si_eit_pf_interval = value;
+        self
+    }
+
+    /// Replace the TDT repetition interval.
+    #[must_use]
+    pub fn with_si_tdt_interval(mut self, value: Duration) -> Self {
+        self.si_tdt_interval = value;
+        self
+    }
+
+    /// Replace the unreferenced-PID persistence threshold.
+    #[must_use]
+    pub fn with_unreferenced_pid_period(mut self, value: Duration) -> Self {
+        self.unreferenced_pid_period = value;
+        self
+    }
+
+    /// Replace the SI minimum-gap interval.
+    #[must_use]
+    pub fn with_si_min_gap(mut self, value: Duration) -> Self {
+        self.si_min_gap = value;
+        self
+    }
+
+    /// Replace the `_other` section interval.
+    #[must_use]
+    pub fn with_si_other_interval(mut self, value: Duration) -> Self {
+        self.si_other_interval = value;
+        self
+    }
+
     /// The TR 101 290 v1.4.1 thresholds with the caller's bound on the
     /// wire-keyed tables ([`max_tracked_si_keys`](Self::max_tracked_si_keys)).
     #[must_use]
@@ -663,8 +813,8 @@ impl Config {
             sync_acquire_packets: DEFAULT_SYNC_ACQUIRE_PACKETS,
             sync_loss_packets: DEFAULT_SYNC_LOSS_PACKETS,
             pcr_repetition_limit: Duration::from_millis(DEFAULT_PCR_REPETITION_LIMIT_MS),
-            pcr_discontinuity_limit: Duration::from_millis(DEFAULT_PCR_DISCONTINUITY_LIMIT_MS),
-            pts_repetition_limit: Duration::from_millis(DEFAULT_PTS_REPETITION_LIMIT_MS),
+            pcr_discontinuity_limit: DEFAULT_PCR_DISCONTINUITY_LIMIT,
+            pts_repetition_limit: DEFAULT_PTS_REPETITION_LIMIT,
             si_nit_interval: Duration::from_secs(DEFAULT_SI_NIT_INTERVAL_SECS),
             si_sdt_interval: Duration::from_secs(DEFAULT_SI_SDT_INTERVAL_SECS),
             si_eit_pf_interval: Duration::from_secs(DEFAULT_SI_EIT_PF_INTERVAL_SECS),
@@ -678,20 +828,6 @@ impl Config {
 }
 
 // ── Internal per-PID state ───────────────────────────────────────────────────
-
-/// Per-PID continuity-counter tracking state.
-struct CcState {
-    last_cc: ContinuityCounter,
-    had_payload: bool,
-    dup_used: bool,
-    initialised: bool,
-    /// Raw bytes of the last payload-bearing packet seen on this PID. Used
-    /// with [`mpeg_ts::ts_dup::check_duplicate`] to test the
-    /// H.222.0 §2.4.3.3 "legal duplicate" byte-identity rule (that function
-    /// owns locating and exempting the PCR field). Empty until the first
-    /// packet is recorded.
-    last_packet: Vec<u8>,
-}
 
 /// Timer state for a presence/absence check (shared by 1.3.a, 1.5.a, 1.6).
 ///
@@ -883,8 +1019,8 @@ pub struct ConformanceMonitor {
     good_run: u8,
     bad_run: u8,
 
-    // Per-PID continuity counter (1.4)
-    cc_states: BTreeMap<Pid, CcState>,
+    // Per-PID continuity counter (1.4), judged by the shared rule.
+    cc_tracker: rules::ContinuityCounterTracker,
 
     // PAT section reassembly + timing (1.3.a)
     pat_reassembler: SectionReassembler,
@@ -951,6 +1087,11 @@ impl ConformanceMonitor {
         Self::with_config(Config::new(max_tracked_si_keys))
     }
 
+    /// Create a monitor with the [`broadcast_core::Profile`] tracked-key cap.
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self::with_config(Config::for_profile(profile))
+    }
+
     /// Create a monitor with the given configuration.
     pub fn with_config(config: Config) -> Self {
         let mut si_reassemblies = BTreeMap::new();
@@ -974,7 +1115,7 @@ impl ConformanceMonitor {
             in_sync: false,
             good_run: 0,
             bad_run: 0,
-            cc_states: BTreeMap::new(),
+            cc_tracker: rules::ContinuityCounterTracker::new(),
             pat_reassembler: SectionReassembler::default(),
             pat_timer: PresenceTimer::unarmed(),
             pmt_trackings: BTreeMap::new(),
@@ -1006,7 +1147,7 @@ impl ConformanceMonitor {
         self.stats.packets += 1;
 
         // ── Step 2: Sync byte check (1.2) ─────────────────────────────────
-        let sync_ok = !ts_packet.is_empty() && ts_packet[0] == SYNC_BYTE;
+        let sync_ok = !rules::sync_byte_error(ts_packet);
         if !sync_ok {
             self.emit(Indicator::SyncByteError, None, t, "sync_byte != 0x47");
         }
@@ -1384,123 +1525,29 @@ impl ConformanceMonitor {
         raw: &[u8],
         discontinuity: bool,
     ) -> bool {
-        // `discontinuity` is the `discontinuity_indicator` decoded from the
-        // parsed adaptation field by the caller (W-CONF-5, #1096). It is not
-        // re-derived from `raw` here: the previous raw bit-masking read
-        // `raw[5]` even when `adaptation_field_length` pointed past a
-        // truncated packet, and used unmasked magic bit constants.
+        use rules::CcVerdict;
 
-        let (expected, is_duplicate, should_emit_dup, should_emit_cc) = {
-            let state = self.cc_states.entry(pid).or_insert_with(|| CcState {
-                last_cc: cc,
-                had_payload: has_payload,
-                dup_used: false,
-                initialised: false,
-                last_packet: Vec::new(),
-            });
-
-            if !state.initialised {
-                state.last_cc = cc;
-                state.had_payload = has_payload;
-                state.dup_used = false;
-                state.initialised = true;
-                state.last_packet.clear();
-                state.last_packet.extend_from_slice(raw);
-                return false;
-            }
-
-            if discontinuity {
-                // Will update state below — just signal no emit.
-                (ContinuityCounter::ZERO, false, false, false)
-            } else {
-                // ISO/IEC 13818-1:2023 §2.4.3.3: a legal duplicate requires
-                // the same continuity_counter on a payload-bearing packet
-                // AND byte-identical content (PCR excepted), AND at most
-                // one such repeat in a row ("two, and only two"). Comparing
-                // only `cc == state.last_cc` (as this code used to) would
-                // accept ANY packet repeating the previous CC, silently
-                // swallowing genuine continuity faults (issue #956).
-                use mpeg_ts::ts_dup::{DuplicateVerdict, check_duplicate};
-
-                let verdict = check_duplicate(&state.last_packet, raw, state.dup_used);
-                let is_duplicate = !matches!(verdict, DuplicateVerdict::NotDuplicate);
-                let mut should_emit_dup = false;
-                let mut should_emit_cc = false;
-
-                match verdict {
-                    DuplicateVerdict::Legal => {}
-                    DuplicateVerdict::IllegalThirdRepeat => {
-                        should_emit_dup = true;
-                    }
-                    DuplicateVerdict::NotDuplicate => {
-                        state.dup_used = false;
-                        let expected = if has_payload {
-                            state.last_cc.next()
-                        } else {
-                            state.last_cc
-                        };
-                        if cc != expected {
-                            should_emit_cc = true;
-                        }
-                    }
-                    // `DuplicateVerdict` is `#[non_exhaustive]`; there is no
-                    // fourth variant today, but a future addition must not
-                    // silently fall through as "not a duplicate".
-                    _ => unreachable!("unhandled DuplicateVerdict variant"),
-                }
-
-                (
-                    if has_payload {
-                        state.last_cc.next()
-                    } else {
-                        state.last_cc
-                    },
-                    is_duplicate,
-                    should_emit_dup,
-                    should_emit_cc,
-                )
+        let verdict = self.cc_tracker.observe(
+            pid,
+            rules::CcObservation::new(cc.value(), has_payload, discontinuity, raw),
+        );
+        let (error, duplicate) = match verdict {
+            CcVerdict::CountAdvanced => (false, false),
+            CcVerdict::CountDuplicate => (false, true),
+            CcVerdict::IllegalThirdRepeat { .. } => (true, true),
+            CcVerdict::CountMismatch { .. } | CcVerdict::AdaptationOnlyIncremented { .. } => {
+                (true, false)
             }
         };
-
-        if should_emit_dup {
+        if error {
             self.emit(
                 Indicator::ContinuityCountError,
                 Some(pid),
                 t,
-                format!("second consecutive duplicate on PID 0x{pid:04X} (cc={cc})"),
+                format!("continuity counter fault on PID 0x{pid:04X} ({verdict})"),
             );
         }
-        if should_emit_cc {
-            self.emit(
-                Indicator::ContinuityCountError,
-                Some(pid),
-                t,
-                format!("expected cc={expected}, got {cc} on PID 0x{pid:04X}"),
-            );
-        }
-
-        let state = self.cc_states.get_mut(&pid).unwrap();
-        if discontinuity {
-            state.last_cc = cc;
-            state.had_payload = has_payload;
-            state.dup_used = false;
-            state.last_packet.clear();
-            state.last_packet.extend_from_slice(raw);
-        } else if is_duplicate {
-            // A duplicate (legal or an illegal third-plus repeat) is, by
-            // construction, byte-identical (PCR excepted) to what's already
-            // stored, so `last_cc`/`last_packet` are left in place — only
-            // `dup_used` moves, so a further repeat is still recognised as
-            // (at least) the second one.
-            state.dup_used = true;
-        } else {
-            state.dup_used = false;
-            state.last_cc = cc;
-            state.had_payload = has_payload;
-            state.last_packet.clear();
-            state.last_packet.extend_from_slice(raw);
-        }
-        is_duplicate
+        duplicate
     }
 
     /// CRC-check a completed section and, if on PID_PAT, process it.
@@ -2060,12 +2107,14 @@ impl ConformanceMonitor {
         let delta_ms = last_pcr_27mhz.signed_distance_to(pcr_27mhz).unsigned_abs() * MILLIS_PER_SEC
             / CLOCK_27MHZ;
         let limit_ms = self.config.pcr_discontinuity_limit.as_millis() as u64;
-        let should_emit_disc = !discontinuity
-            && mpeg_ts::pcr::pcr_step_exceeds(
-                last_pcr_27mhz,
-                pcr_27mhz,
-                self.config.pcr_discontinuity_limit,
-            );
+        let should_emit_disc = rules::pcr_discontinuity_with_limit(
+            last_pcr_27mhz.ticks(),
+            pcr_27mhz.ticks(),
+            discontinuity,
+            self.config.pcr_discontinuity_limit,
+        )
+        .step_ticks()
+        .is_some();
 
         if should_emit_rep {
             self.emit(

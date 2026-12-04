@@ -1538,6 +1538,12 @@ pub struct DvbIndexSampleEntry {
 }
 
 impl DvbIndexSampleEntry {
+    /// Bytes of the fixed part before the index configuration's additional
+    /// boxes.
+    pub(crate) fn fixed_len(&self) -> usize {
+        SAMPLE_ENTRY_FIXED_LEN + U32_LEN + self.index_configuration.fields_len()
+    }
+
     /// Build one.
     #[must_use]
     pub fn new(

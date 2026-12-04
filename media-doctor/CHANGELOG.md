@@ -1,6 +1,13 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+
+- The HLS oracle test fails when `REQUIRE_MSV=1` and `mediastreamvalidator` is absent, so CI's macOS job cannot pass by skipping every case (#4793).
+
+### Added
+
+- `WatchLimits::for_profile` and `MetricsServerConfig::for_profile` replace the hand-picked watch and metrics numbers; `watch` now uses the `Headend` preset, raising the conformance and SCTE-35 key caps from 1024 to 2048 while keeping the 65 536 SI gate capacity, and the metrics endpoint takes 128 connections, a 10 s deadline and a 100 ms accept pause when the two flags are absent. MP4 reads use the `isobmff` Headend preset instead of unbounded count fields, and the HLS parse bounds are finite (#4560, #4766).
 
 ## [0.19.0] - 2026-12-04
 ### Changed

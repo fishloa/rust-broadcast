@@ -1,287 +1,143 @@
-//! Shared scanner for the lexical source guards: `non_test_source` strips the
-//! items `#[cfg(test)]` compiles only for tests — `#[cfg(test)]` itself and
-//! the test-only `all(..)` forms such as `#[cfg(all(test, unix))]`, by
-//! [`test_only_attribute`] — with a small lexer that understands comments,
-//! strings (including multi-line and raw strings) and char literals, so a brace
-//! or quote inside a string cannot desynchronise it. A guard crate that keeps
-//! its own extra checks takes this as a dev-dependency instead of copying it.
+//! Shared scanner for the source guards: `non_test_source` blanks the code
+//! that compiles only for tests, found by parsing the file with `syn`
+//! ([`filter`]): every item, field, variant, match arm, statement,
+//! expression, parameter and macro-invocation item whose `#[cfg(...)]`
+//! implies `test` ([`test_only_attribute`]). Blanking keeps every line break,
+//! so a line number in what is left is the line number in the source. A file
+//! `syn` cannot parse is filtered by the earlier lexer instead, and the
+//! fallback is reported. A guard crate that keeps its own extra checks takes
+//! this as a dev-dependency instead of copying it.
 
 use std::path::Path;
 
-/// Source with every test-only `#[cfg(...)] mod name { ... }` item removed (and an
-/// out-of-line `#[cfg(test)] mod name;` declaration) — "test-only" is
-/// [`test_only_attribute`] — found with a small lexer that understands
-/// comments, strings (including multi-line and raw strings) and char literals, so an
-/// unbalanced brace or quote inside a string cannot desynchronise it.
-pub fn non_test_source(src: &str) -> String {
-    non_test_source_masked(src, false)
+use syn::parse::{ParseStream, Parser};
+use syn::punctuated::Punctuated;
+use syn::{Attribute, Meta, Token};
+
+mod lexer;
+mod parsed;
+
+/// A filtered source file.
+pub struct Filtered {
+    /// The source with every gated node blanked to its line breaks.
+    pub text: String,
+    /// Why `syn` could not parse the file, when the lexer filtered it instead.
+    pub fallback: Option<String>,
 }
 
-/// [`non_test_source`], but every removed `#[cfg(test)]` item keeps its line
-/// breaks as empty lines, so a line number in what is left is still the line
-/// number in `src` — what a guard that reports `file:line` needs.
-pub fn non_test_source_blanked(src: &str) -> String {
-    non_test_source_masked(src, true)
-}
-
-fn non_test_source_masked(src: &str, blank: bool) -> String {
-    without_attributed_items_blanked(src, test_only_attribute, blank)
-}
-
-/// Whether an attribute is exactly test-only: `#[cfg(test)]`, or an `all(..)`
-/// whose every term is `test` or a platform term that only narrows a test
-/// build (`unix`, `windows`). A term set that includes anything else
-/// (`any(..)`, `not(..)`, a feature) is NOT test-only — that item is compiled
-/// outside `cargo test` and its code must keep being scanned.
-pub fn test_only_attribute(attr: &str) -> bool {
-    let mut has_test = false;
-    let mut all_ok = true;
-    for word in attribute_words(attr) {
-        match word {
-            "test" => has_test = true,
-            "all" | "cfg" | "unix" | "windows" => {}
-            _ => all_ok = false,
-        }
+/// `src` with every node carrying an attribute `matches` accepts blanked to
+/// its line breaks; `matches` is given the attribute's source text, such as
+/// `#[cfg(test)]`. A doc comment above the gating attribute is kept, and a
+/// macro body that is not Rust syntax (a `macro_rules!` transcriber) is
+/// filtered by the lexer.
+pub fn filter(src: &str, matches: impl Fn(&str) -> bool) -> Filtered {
+    match parsed::removals(src, &matches) {
+        Ok(removals) => Filtered {
+            text: blank(src, &removals, &matches),
+            fallback: None,
+        },
+        Err(reason) => Filtered {
+            text: lexer::filter(src, matches),
+            fallback: Some(reason),
+        },
     }
-    has_test && all_ok
 }
 
-/// The bare words of an attribute, with punctuation, brackets and quotes
-/// dropped: `#[cfg(all(test, unix))]` yields `cfg all test unix`.
-fn attribute_words(expr: &str) -> Vec<&str> {
-    expr.split(|c: char| !c.is_alphanumeric() && c != '_')
-        .filter(|word| !word.is_empty())
-        .collect()
-}
-
-fn skip_ws(b: &[u8], mut i: usize) -> usize {
-    while i < b.len() && b[i].is_ascii_whitespace() {
-        i += 1;
-    }
-    i
-}
-
-/// Index just past the `}` matching the `{` at `start`.
-fn skip_block(b: &[u8], start: usize) -> usize {
-    let (mut i, mut depth) = (start, 0i32);
-    while i < b.len() {
-        match b[i] {
-            b'/' if b.get(i + 1) == Some(&b'/') => {
-                while i < b.len() && b[i] != b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-            b'/' if b.get(i + 1) == Some(&b'*') => {
-                let mut d = 1;
-                i += 2;
-                while i < b.len() && d > 0 {
-                    if b[i..].starts_with(b"/*") {
-                        d += 1;
-                        i += 2;
-                    } else if b[i..].starts_with(b"*/") {
-                        d -= 1;
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
-                }
-                continue;
-            }
-            b'r' | b'b' if is_raw_string_start(b, i) => {
-                i = skip_raw_string(b, i);
-                continue;
-            }
-            b'"' => {
-                i += 1;
-                while i < b.len() && b[i] != b'"' {
-                    i += if b[i] == b'\\' { 2 } else { 1 };
-                }
-                i += 1;
-                continue;
-            }
-            b'\'' => {
-                // char literal ('x' or '\n') vs lifetime ('a)
-                if b.get(i + 1) == Some(&b'\\') {
-                    i += 2;
-                    while i < b.len() && b[i] != b'\'' {
-                        i += 1;
-                    }
-                    i += 1;
-                } else if b.get(i + 2) == Some(&b'\'') {
-                    i += 3;
-                } else {
-                    i += 1;
-                }
-                continue;
-            }
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return i + 1;
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    b.len()
-}
-
-fn is_raw_string_start(b: &[u8], i: usize) -> bool {
-    let mut j = i;
-    if b[j] == b'b' {
-        j += 1;
-    }
-    if b.get(j) != Some(&b'r') {
-        return false;
-    }
-    j += 1;
-    while b.get(j) == Some(&b'#') {
-        j += 1;
-    }
-    b.get(j) == Some(&b'"') && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'))
-}
-
-fn skip_raw_string(b: &[u8], i: usize) -> usize {
-    let mut j = i;
-    if b[j] == b'b' {
-        j += 1;
-    }
-    j += 1; // r
-    let mut hashes = 0;
-    while b[j] == b'#' {
-        hashes += 1;
-        j += 1;
-    }
-    j += 1; // opening quote
-    let close: Vec<u8> = std::iter::once(b'"')
-        .chain(std::iter::repeat_n(b'#', hashes))
-        .collect();
-    while j < b.len() && !b[j..].starts_with(&close) {
-        j += 1;
-    }
-    j + close.len()
-}
-
-/// Source with every item carrying an attribute `matches` accepts removed —
-/// a `mod … { … }` block, an out-of-line `mod …;`, or a `fn … { … }`. Line
-/// breaks of a removed item are kept as empty lines, so a line number in what
-/// is left is the line number in `src`. Other attributes in the same stack
-/// (`#[cfg(test)]` above `#[path = "…"]` above `#[ignore]` above `fn f()`) are
-/// skipped, and the item is found with the same string/comment-aware lexer as
-/// [`non_test_source`].
-pub fn without_attributed_items(src: &str, matches: impl Fn(&str) -> bool) -> String {
-    without_attributed_items_blanked(src, matches, true)
-}
-
-/// [`without_attributed_items`], with the removed items either blanked (their
-/// line breaks kept) or cut entirely.
-fn without_attributed_items_blanked(
-    src: &str,
-    matches: impl Fn(&str) -> bool,
-    blank: bool,
-) -> String {
-    let b = src.as_bytes();
-    let mut out = String::new();
-    let mut i = 0;
-    let mut line_start = true;
-    while i < b.len() {
-        if line_start && let Some(end) = attributed_item_end(src, b, i, &matches) {
-            if blank {
-                out.extend(src[i..end].chars().filter(|c| *c == '\n'));
-            }
-            i = end;
-            line_start = true;
+fn blank(src: &str, removals: &[parsed::Removal], matches: &impl Fn(&str) -> bool) -> String {
+    let mut out = String::with_capacity(src.len());
+    let mut at = 0;
+    for removal in removals {
+        let start = removal.range.start.max(at);
+        let end = removal.range.end.min(src.len());
+        if start >= end {
             continue;
         }
-        line_start = b[i] == b'\n' || (line_start && (b[i] == b' ' || b[i] == b'\t'));
-        let ch = src[i..].chars().next().unwrap_or('\0');
-        out.push(ch);
-        i += ch.len_utf8();
+        out.push_str(&src[at..start]);
+        if removal.lexed {
+            out.push_str(&lexer::filter(&src[start..end], matches));
+        } else {
+            out.extend(src[start..end].chars().filter(|c| *c == '\n'));
+        }
+        at = end;
     }
+    out.push_str(&src[at..]);
     out
 }
 
-/// If the line starting at `i` opens an attribute stack whose attributes
-/// `matches` accepts and ends in an item, the index just past that item.
-fn attributed_item_end(
-    src: &str,
-    b: &[u8],
-    i: usize,
-    matches: &impl Fn(&str) -> bool,
-) -> Option<usize> {
-    let mut j = i;
-    let mut found = false;
-    loop {
-        let rest = src.get(j..)?;
-        let indent = rest.len() - rest.trim_start_matches([' ', '\t']).len();
-        j += indent;
-        if !b[j..].starts_with(b"#[") {
-            break;
-        }
-        let start = j;
-        let mut depth = 0i32;
-        while j < b.len() {
-            match b[j] {
-                b'[' => depth += 1,
-                b']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        j += 1;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-            j += 1;
-        }
-        found |= matches(&src[start..j]);
-        j = skip_ws(b, j);
+fn reported(filtered: Filtered) -> String {
+    if let Some(reason) = &filtered.fallback {
+        eprintln!(
+            "workspace-guards: syn could not parse a source file ({reason}); the lexer filtered it"
+        );
     }
-    found.then(|| item_end(b, j))?
+    filtered.text
 }
 
-/// Index just past the item whose head starts at `j`: a `;`-terminated
-/// declaration or a `{`-delimited body, scanning the head with the same lexer
-/// so a `{`, `;` or `[` inside a string, a char literal, a comment or an array
-/// type (`[u8; 4]`) cannot end it early.
-fn item_end(b: &[u8], start: usize) -> Option<usize> {
-    let mut j = start;
-    // A `;` inside `[T; N]` or a `(..)` tuple type is not the item's end.
-    let mut brackets = 0i32;
-    while j < b.len() {
-        match b[j] {
-            b'/' if b.get(j + 1) == Some(&b'/') => {
-                while j < b.len() && b[j] != b'\n' {
-                    j += 1;
-                }
+/// Source with the code that compiles only for tests blanked to its line
+/// breaks: [`filter`] with [`test_only_attribute`].
+pub fn non_test_source(src: &str) -> String {
+    reported(filter(src, test_only_attribute))
+}
+
+/// Whether an attribute compiles its item only for tests: `#[test]`, or a
+/// `cfg` predicate that implies `test` (`test`, an `all(..)` with a term that
+/// implies it, or an `any(..)` whose every term implies it). `not(..)` never
+/// does, so `#[cfg(any(test, feature = "x"))]` and `#[cfg(not(test))]` code is
+/// compiled outside `cargo test` and stays scanned. Takes the attribute
+/// (`#[cfg(test)]`, `#![cfg(test)]`) or its body (`cfg(test)`).
+pub fn test_only_attribute(attr: &str) -> bool {
+    let attr = attr.trim();
+    if attr.starts_with('#') {
+        let attributes = |input: ParseStream| {
+            if input.peek2(Token![!]) {
+                Attribute::parse_inner(input)
+            } else {
+                Attribute::parse_outer(input)
             }
-            b'/' if b.get(j + 1) == Some(&b'*') => j = skip_comment(b, j),
-            b'r' | b'b' if is_raw_string_start(b, j) => j = skip_raw_string(b, j),
-            b'"' => {
-                j += 1;
-                while j < b.len() && b[j] != b'"' {
-                    j += if b[j] == b'\\' { 2 } else { 1 };
-                }
-                j += 1;
-            }
-            b'\'' => j = skip_char_literal(b, j),
-            b'[' | b'(' => {
-                brackets += 1;
-                j += 1;
-            }
-            b']' | b')' => {
-                brackets -= 1;
-                j += 1;
-            }
-            b';' if brackets == 0 => return Some(j + 1),
-            b'{' if brackets == 0 => return Some(skip_block(b, j)),
-            _ => j += 1,
-        }
+        };
+        attributes
+            .parse_str(attr)
+            .is_ok_and(|attrs| attrs.iter().any(|a| test_only_meta(&a.meta)))
+    } else {
+        syn::parse_str::<Meta>(attr).is_ok_and(|meta| test_only_meta(&meta))
     }
-    None
+}
+
+fn test_only_meta(meta: &Meta) -> bool {
+    match meta {
+        Meta::Path(path) => path.is_ident("test"),
+        Meta::List(list) if list.path.is_ident("cfg") => list
+            .parse_args::<Meta>()
+            .is_ok_and(|predicate| implies_test(&predicate)),
+        _ => false,
+    }
+}
+
+fn implies_test(predicate: &Meta) -> bool {
+    match predicate {
+        Meta::Path(path) => path.is_ident("test"),
+        Meta::List(list) => {
+            let Ok(terms) = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            else {
+                return false;
+            };
+            if list.path.is_ident("all") {
+                terms.iter().any(implies_test)
+            } else if list.path.is_ident("any") {
+                !terms.is_empty() && terms.iter().all(implies_test)
+            } else {
+                false
+            }
+        }
+        Meta::NameValue(_) => false,
+    }
+}
+
+/// Source with every node carrying an attribute `matches` accepts blanked to
+/// its line breaks, a line number in what is left being the line number in
+/// `src`: [`filter`], with a fallback reported.
+pub fn without_attributed_items(src: &str, matches: impl Fn(&str) -> bool) -> String {
+    reported(filter(src, matches))
 }
 
 /// The `#[cfg(...)]` forms a lexical sweep treats as test code: `#[cfg(test)]`
@@ -298,39 +154,6 @@ pub fn test_starting_attribute(attr: &str) -> bool {
     };
     let rest = rest.trim_start();
     rest.starts_with("test") || rest.starts_with("all(test")
-}
-
-/// Index just past the char literal starting at `i` (a lifetime `'a` is not
-/// one and is left to the caller).
-fn skip_char_literal(b: &[u8], i: usize) -> usize {
-    let mut j = i + 1;
-    if b.get(j) == Some(&b'\\') {
-        j += 2;
-    } else if b.get(j).is_some_and(u8::is_ascii) {
-        j += 1;
-    }
-    if b.get(j) == Some(&b'\'') {
-        j + 1
-    } else {
-        i + 1
-    }
-}
-
-/// Index just past the block comment starting at `i`.
-fn skip_comment(b: &[u8], i: usize) -> usize {
-    let (mut j, mut depth) = (i + 2, 1);
-    while j < b.len() && depth > 0 {
-        if b[j..].starts_with(b"/*") {
-            depth += 1;
-            j += 2;
-        } else if b[j..].starts_with(b"*/") {
-            depth -= 1;
-            j += 2;
-        } else {
-            j += 1;
-        }
-    }
-    j
 }
 
 /// Source files that exist only as `#[cfg(test)] mod name;` bodies of another
@@ -418,8 +241,8 @@ pub fn blank_comments_and_strings(src: &str) -> String {
             continue;
         }
         // raw string
-        if is_raw_string_start(b, i) {
-            let end = skip_raw_string(b, i);
+        if lexer::is_raw_string_start(b, i) {
+            let end = lexer::skip_raw_string(b, i);
             for &byte in &b[i..end] {
                 if byte == b'\n' {
                     out.push('\n');

@@ -13,6 +13,51 @@ use crate::{Authenticator, Credentials};
 
 use crate::cookies::CookieJar;
 
+/// Embedded: the RFC 6265 §6.1 minimum jar, one challenge. Provisional until measured on armv7/wasm32 (#4766).
+const AUTH_MAX_COOKIE_BYTES_EMBEDDED: usize = 4 << 10;
+/// Device: a normal user agent's jar.
+const AUTH_MAX_COOKIE_BYTES_DEVICE: usize = 8 << 10;
+/// Server: cookies carrying a signed session token.
+const AUTH_MAX_COOKIE_BYTES_SERVER: usize = 16 << 10;
+/// Headend: the widest cookie a proxied origin sees.
+const AUTH_MAX_COOKIE_BYTES_HEADEND: usize = 32 << 10;
+
+/// Embedded: the RFC 6265 §6.1 minimum 50 cookies. Provisional until measured on armv7/wasm32 (#4766).
+const AUTH_MAX_COOKIES_EMBEDDED: usize = 50;
+/// Device: a playback site's cookies.
+const AUTH_MAX_COOKIES_DEVICE: usize = 100;
+/// Server: a few callers' sessions.
+const AUTH_MAX_COOKIES_SERVER: usize = 256;
+/// Headend: many proxied callers' sessions.
+const AUTH_MAX_COOKIES_HEADEND: usize = 1024;
+
+/// Embedded: a short cookie path. Provisional until measured on armv7/wasm32 (#4766).
+const AUTH_MAX_PATH_BYTES_EMBEDDED: usize = 512;
+/// Device: a typical path.
+const AUTH_MAX_PATH_BYTES_DEVICE: usize = 1 << 10;
+/// Server: a long tenant-scoped path.
+const AUTH_MAX_PATH_BYTES_SERVER: usize = 4 << 10;
+/// Headend: the longest path a proxy carries.
+const AUTH_MAX_PATH_BYTES_HEADEND: usize = 8 << 10;
+
+/// Embedded: a small Cookie header. Provisional until measured on armv7/wasm32 (#4766).
+const AUTH_MAX_HEADER_BYTES_EMBEDDED: usize = 8 << 10;
+/// Device: a normal browser header.
+const AUTH_MAX_HEADER_BYTES_DEVICE: usize = 16 << 10;
+/// Server: a session-heavy request.
+const AUTH_MAX_HEADER_BYTES_SERVER: usize = 64 << 10;
+/// Headend: the largest header a proxy admits.
+const AUTH_MAX_HEADER_BYTES_HEADEND: usize = 256 << 10;
+
+/// Embedded: four challenges, room for Basic and Digest variants. Provisional until measured on armv7/wasm32 (#4766).
+const AUTH_MAX_CHALLENGES_EMBEDDED: usize = 4;
+/// Device: Basic plus Digest.
+const AUTH_MAX_CHALLENGES_DEVICE: usize = 8;
+/// Server: several schemes on one endpoint.
+const AUTH_MAX_CHALLENGES_SERVER: usize = 16;
+/// Headend: every challenge a proxy forwards.
+const AUTH_MAX_CHALLENGES_HEADEND: usize = 32;
+
 /// The numbers an [`AuthState`] needs, all chosen by the caller: the cookie
 /// jar's bounds (RFC 6265 §6.1 asks for at least 4096 bytes per cookie and 50
 /// cookies per domain; a user agent may hold more) and how many
@@ -29,6 +74,81 @@ pub struct AuthLimits {
     pub max_header_bytes: usize,
     /// Most challenges read from one response; the rest are ignored.
     pub max_challenges: usize,
+}
+
+impl AuthLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_cookie_bytes: profile.select(
+                AUTH_MAX_COOKIE_BYTES_EMBEDDED,
+                AUTH_MAX_COOKIE_BYTES_DEVICE,
+                AUTH_MAX_COOKIE_BYTES_SERVER,
+                AUTH_MAX_COOKIE_BYTES_HEADEND,
+            ),
+            max_cookies: profile.select(
+                AUTH_MAX_COOKIES_EMBEDDED,
+                AUTH_MAX_COOKIES_DEVICE,
+                AUTH_MAX_COOKIES_SERVER,
+                AUTH_MAX_COOKIES_HEADEND,
+            ),
+            max_path_bytes: profile.select(
+                AUTH_MAX_PATH_BYTES_EMBEDDED,
+                AUTH_MAX_PATH_BYTES_DEVICE,
+                AUTH_MAX_PATH_BYTES_SERVER,
+                AUTH_MAX_PATH_BYTES_HEADEND,
+            ),
+            max_header_bytes: profile.select(
+                AUTH_MAX_HEADER_BYTES_EMBEDDED,
+                AUTH_MAX_HEADER_BYTES_DEVICE,
+                AUTH_MAX_HEADER_BYTES_SERVER,
+                AUTH_MAX_HEADER_BYTES_HEADEND,
+            ),
+            max_challenges: profile.select(
+                AUTH_MAX_CHALLENGES_EMBEDDED,
+                AUTH_MAX_CHALLENGES_DEVICE,
+                AUTH_MAX_CHALLENGES_SERVER,
+                AUTH_MAX_CHALLENGES_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_cookie_bytes`].
+    #[must_use]
+    pub fn with_max_cookie_bytes(mut self, max_cookie_bytes: usize) -> Self {
+        self.max_cookie_bytes = max_cookie_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_cookies`].
+    #[must_use]
+    pub fn with_max_cookies(mut self, max_cookies: usize) -> Self {
+        self.max_cookies = max_cookies;
+        self
+    }
+
+    /// Replace [`Self::max_path_bytes`].
+    #[must_use]
+    pub fn with_max_path_bytes(mut self, max_path_bytes: usize) -> Self {
+        self.max_path_bytes = max_path_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_header_bytes`].
+    #[must_use]
+    pub fn with_max_header_bytes(mut self, max_header_bytes: usize) -> Self {
+        self.max_header_bytes = max_header_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_challenges`].
+    #[must_use]
+    pub fn with_max_challenges(mut self, max_challenges: usize) -> Self {
+        self.max_challenges = max_challenges;
+        self
+    }
 }
 
 #[cfg(test)]
@@ -588,6 +708,48 @@ mod tests {
                 .request_headers(&origin, Instant::from_micros(0))
                 .iter()
                 .all(|(k, _)| !k.eq_ignore_ascii_case("authorization"))
+        );
+    }
+
+    #[test]
+    fn auth_presets_pin_every_server_field_as_a_literal() {
+        use broadcast_core::Profile;
+        let l = AuthLimits::for_profile(Profile::Server);
+        assert_eq!(l.max_cookie_bytes, 16 * 1024);
+        assert_eq!(l.max_cookies, 256);
+        assert_eq!(l.max_path_bytes, 4 * 1024);
+        assert_eq!(l.max_header_bytes, 64 * 1024);
+        assert_eq!(l.max_challenges, 16);
+    }
+
+    #[test]
+    fn auth_presets_pin_every_headend_field_as_a_literal() {
+        use broadcast_core::Profile;
+        let l = AuthLimits::for_profile(Profile::Headend);
+        assert_eq!(l.max_cookie_bytes, 32 * 1024);
+        assert_eq!(l.max_cookies, 1024);
+        assert_eq!(l.max_path_bytes, 8 * 1024);
+        assert_eq!(l.max_header_bytes, 256 * 1024);
+        assert_eq!(l.max_challenges, 32);
+    }
+
+    #[test]
+    fn auth_caps_grow_with_the_profile() {
+        use broadcast_core::Profile;
+        let values = Profile::ALL.map(|p| {
+            let l = AuthLimits::for_profile(p);
+            [
+                l.max_cookie_bytes,
+                l.max_cookies,
+                l.max_path_bytes,
+                l.max_header_bytes,
+                l.max_challenges,
+            ]
+        });
+        assert!(
+            values
+                .windows(2)
+                .all(|w| w[0].iter().zip(w[1].iter()).all(|(a, b)| a <= b))
         );
     }
 }
