@@ -325,7 +325,9 @@ async fn whip_publish_yields_one_sample_per_access_unit() {
 /// live accept loop reads it in — and closed at end of capture.
 fn rtmp_events() -> Vec<ServerEvent> {
     let capture = test_fixtures::read("rtmp/obs-publish.bin");
-    let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(broadcast_core::Profile::Server));
+    let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(
+        broadcast_core::Profile::Server,
+    ));
     let mut events = Vec::new();
     for chunk in capture.chunks(RTMP_CHUNK_BYTES) {
         let Ok((_, emitted)) = session.handle_data(chunk) else {

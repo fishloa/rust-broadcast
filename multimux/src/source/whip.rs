@@ -1298,7 +1298,10 @@ impl WhipIngestSession {
         WhipIngestSession {
             socket: admitted.socket,
             media: parking_lot::Mutex::new(Some(admitted.media)),
-            depacketiser: RtpStreamDepacketiser::new(tracks, transmux::RtpStreamLimits::for_profile(broadcast_core::Profile::Server)),
+            depacketiser: RtpStreamDepacketiser::new(
+                tracks,
+                transmux::RtpStreamLimits::for_profile(broadcast_core::Profile::Server),
+            ),
             pt_to_track,
             clock_rate_by_track,
             captured,

@@ -621,7 +621,10 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
 /// total length so a `moov`-after-`mdat` input can be read and end of input
 /// recognised. The read window stays unset (one sample per request).
 fn mp4_config(total_len: u64) -> transmux::mp4_demux::Mp4DemuxConfig {
-    transmux::mp4_demux::Mp4DemuxConfig::new(isobmff::Limits::for_profile(broadcast_core::Profile::Server)).with_total_len(Some(total_len))
+    transmux::mp4_demux::Mp4DemuxConfig::new(isobmff::Limits::for_profile(
+        broadcast_core::Profile::Server,
+    ))
+    .with_total_len(Some(total_len))
 }
 
 /// The bound on Matroska Blocks a file source holds behind an earlier track
