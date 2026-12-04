@@ -142,8 +142,7 @@
 //! RTP and SDP: [`rtp`], [`rtp_align`], [`rtp_sdp`], [`rtp_stream`],
 //! [`payload`].
 //!
-//! Codec and caption glue: [`transcode`], [`caption_detect`],
-//! [`smooth_codec`].
+//! Codec and caption glue: [`transcode`], [`caption_detect`].
 //!
 //! Diagnostics and CLI: [`error`], [`validate`],
 //! [`DemuxEvent::InputDegraded`], [`cli`], `collect` (test-only driver).
