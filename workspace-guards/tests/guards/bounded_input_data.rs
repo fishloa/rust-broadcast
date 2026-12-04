@@ -91,4 +91,8 @@ pub const TABLE: &[Crate] = &[
     plain("isobmff"),
     plain("isobmff-tokio"),
     plain("examples/isobmff-private-format"),
+    // tombstone: no code
+    plain("tombstones/mp4-emsg"),
+    plain("tombstones/rtcp-packet"),
+    plain("tombstones/tshttp-runtime"),
 ];

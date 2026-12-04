@@ -40,6 +40,18 @@ pub const EXEMPT: &[Exemption] = &[
         "examples/isobmff-private-format",
         "publish = false worked example of an outside-crate plug-in, not a library",
     ),
+    (
+        "tombstones/mp4-emsg",
+        "tombstone: no code, only migration documentation",
+    ),
+    (
+        "tombstones/rtcp-packet",
+        "tombstone: no code, only migration documentation",
+    ),
+    (
+        "tombstones/tshttp-runtime",
+        "tombstone: no code, only migration documentation",
+    ),
 ];
 
 const WIRE_FIELD: &str =

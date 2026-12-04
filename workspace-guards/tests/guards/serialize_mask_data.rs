@@ -637,4 +637,7 @@ pub const EXEMPT: &[(&str, &str)] = &[
         "dvb-conformance",
         "TR 101 290 monitor with no serializer: its only hit is the 4-bit continuity-counter modular increment",
     ),
+    ("tombstones/mp4-emsg", "tombstone: no code"),
+    ("tombstones/rtcp-packet", "tombstone: no code"),
+    ("tombstones/tshttp-runtime", "tombstone: no code"),
 ];
