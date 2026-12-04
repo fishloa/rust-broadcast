@@ -932,8 +932,10 @@ impl Cea708Decoder {
         w.anchor_vertical = p2 & ANCHOR_VERTICAL_MASK;
         w.anchor_horizontal = p3;
         w.anchor_point = AnchorPoint::from_bits((p4 >> ANCHOR_POINT_SHIFT) & ANCHOR_POINT_MASK);
-        w.row_count = (p4 & ROW_COUNT_MASK) + 1;
-        w.column_count = (p5 & COLUMN_COUNT_MASK) + 1;
+        let rc = ((p4 & ROW_COUNT_MASK) as usize).min(MAX_WINDOW_ROWS - 1) as u8;
+        let cc = ((p5 & COLUMN_COUNT_MASK) as usize).min(MAX_WINDOW_COLS - 1) as u8;
+        w.row_count = rc + 1;
+        w.column_count = cc + 1;
         w.window_style = (p6 >> WINDOW_STYLE_SHIFT) & WINDOW_STYLE_MASK;
         w.pen_style = p6 & PEN_STYLE_MASK;
 
