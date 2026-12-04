@@ -32,6 +32,11 @@ pub struct TimelineJumpConfig {
     pub forward_slack: Duration,
 }
 
+/// Every profile: a step back over 1 s is a new timeline; B-frame reordering stays well under it.
+const TIMELINE_JUMP_BACKWARD: Duration = Duration::from_secs(1);
+/// Every profile: a step forward over the elapsed delivery time plus 5 s is a new timeline, so a stalled live feed resuming is not one.
+const TIMELINE_JUMP_FORWARD_SLACK: Duration = Duration::from_secs(5);
+
 impl TimelineJumpConfig {
     /// Thresholds from the caller: a backward step larger than `backward`, or a
     /// forward step larger than the elapsed delivery time plus `forward_slack`,
@@ -45,33 +50,12 @@ impl TimelineJumpConfig {
     }
 
     /// The [`broadcast_core::Profile`] preset, replaceable through its `with_*`
-    /// setters. A larger profile tolerates more reordering before declaring a
-    /// new timeline. Embedded values are provisional until measured on
-    /// armv7/wasm32 (#4766).
+    /// setters. Every profile keeps the thresholds `transmux` always applied,
+    /// so B-frame reordering and a delivery stall are never mistaken for a new
+    /// timeline.
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
-        const BACKWARD_EMBEDDED: Duration = Duration::from_millis(250);
-        const BACKWARD_DEVICE: Duration = Duration::from_millis(500);
-        const BACKWARD_SERVER: Duration = Duration::from_secs(1);
-        const BACKWARD_HEADEND: Duration = Duration::from_secs(1);
-        const FORWARD_SLACK_EMBEDDED: Duration = Duration::from_secs(2);
-        const FORWARD_SLACK_DEVICE: Duration = Duration::from_secs(3);
-        const FORWARD_SLACK_SERVER: Duration = Duration::from_secs(5);
-        const FORWARD_SLACK_HEADEND: Duration = Duration::from_secs(5);
-        Self::new(
-            profile.select(
-                BACKWARD_EMBEDDED,
-                BACKWARD_DEVICE,
-                BACKWARD_SERVER,
-                BACKWARD_HEADEND,
-            ),
-            profile.select(
-                FORWARD_SLACK_EMBEDDED,
-                FORWARD_SLACK_DEVICE,
-                FORWARD_SLACK_SERVER,
-                FORWARD_SLACK_HEADEND,
-            ),
-        )
+    pub fn for_profile(_profile: broadcast_core::Profile) -> Self {
+        Self::new(TIMELINE_JUMP_BACKWARD, TIMELINE_JUMP_FORWARD_SLACK)
     }
 
     /// Replace [`Self::backward`].
@@ -343,14 +327,14 @@ impl JumpDetector {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn timeline_jump_preset_literals_grow_with_the_profile() {
+    fn timeline_jump_preset_literals_are_pinned() {
         use broadcast_core::Profile;
         let server = TimelineJumpConfig::for_profile(Profile::Server);
         assert_eq!(server.backward, Duration::from_secs(1));
         assert_eq!(server.forward_slack, Duration::from_secs(5));
-        assert_eq!(TimelineJumpConfig::for_profile(Profile::Headend), server);
-        let values = Profile::ALL.map(|p| TimelineJumpConfig::for_profile(p).forward_slack);
-        assert!(values.windows(2).all(|w| w[0] <= w[1]));
+        for profile in Profile::ALL {
+            assert_eq!(TimelineJumpConfig::for_profile(profile), server);
+        }
     }
 
     fn test_jump() -> TimelineJumpConfig {
