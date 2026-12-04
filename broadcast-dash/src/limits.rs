@@ -50,7 +50,6 @@ impl Limits {
     }
 }
 
-
 /// Embedded: 2 MiB, a multi-hour VOD MPD with tokenised URLs. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_MAX_BYTES_EMBEDDED: usize = 2 << 20;
 /// Device: 4 MiB, the largest real VOD MPD a player meets.
