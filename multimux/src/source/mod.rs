@@ -1160,3 +1160,80 @@ mod trunk_sizing_tests {
         assert!(pull.timed_capacity > live.timed_capacity);
     }
 }
+
+#[cfg(test)]
+mod server_preset_pins {
+    use broadcast_core::Profile;
+    use std::num::NonZeroUsize;
+    use std::time::Duration;
+
+    const MIB: usize = 1 << 20;
+
+    fn nz(n: usize) -> NonZeroUsize {
+        NonZeroUsize::new(n).expect("non-zero pin")
+    }
+
+    #[test]
+    fn the_server_presets_keep_this_origins_former_constants() {
+        let trunk = media_plane::trunk::TrunkLimits::for_profile(Profile::Server);
+        assert_eq!(
+            trunk,
+            media_plane::trunk::TrunkLimits {
+                timed_capacity: nz(64),
+                sparse_capacity: nz(16),
+                segment_capacity: nz(8),
+                event_capacity: nz(64),
+                part_capacity: nz(64),
+                waiter_capacity: nz(65_536),
+                handover_log_capacity: nz(32),
+                track_change_log_capacity: nz(1024),
+                stall_ingest_max_wait: Duration::from_secs(30),
+            }
+        );
+        let handshake = media_plane::ingress::HandshakePolicy::establish_by(
+            broadcast_core::stage::Instant::ZERO,
+        );
+        let ingest = super::base_ingest_config(handshake);
+        assert_eq!(ingest.max_programs, nz(64));
+        assert_eq!(ingest.trunk, super::base_trunk_config());
+
+        let held = super::held_limits();
+        assert_eq!((held.samples, held.bytes), (nz(65_536), 64 * MIB));
+
+        let pending = transmux::segmenter::PendingLimits::for_profile(Profile::Server);
+        assert_eq!(
+            (pending.max_samples, pending.max_bytes),
+            (nz(7200), nz(512 * MIB))
+        );
+
+        let publish = media_plane::publish_queue::PublishQueueLimits::for_profile(Profile::Server);
+        assert_eq!(
+            (publish.max_queued_segments, publish.max_wait),
+            (8, Duration::from_secs(30))
+        );
+
+        let segmenter =
+            media_plane::segmenter::program::SegmenterLimits::for_profile(Profile::Server);
+        assert_eq!(segmenter.idr_hold_max_bytes, 32 * MIB);
+        assert_eq!(segmenter.start_gate_max_video_dropped, 1800);
+        assert_eq!(segmenter.caption_scan_window, Duration::from_secs(10));
+        assert_eq!(segmenter.pump_batch_items, nz(512));
+        assert_eq!(segmenter.leader_duration_history, 512);
+        assert_eq!(segmenter.ts_max_pcr_fill, Duration::from_secs(10));
+        assert_eq!(segmenter.ts_catch_up_hold, Duration::from_secs(1));
+        assert_eq!(segmenter.publish, publish);
+        assert_eq!(segmenter.pending, pending);
+        assert_eq!(segmenter.trunk, trunk);
+
+        let audio =
+            media_plane::segmenter::audio::AudioFollowerLimits::for_profile(Profile::Server);
+        assert_eq!((audio.max_queued_cuts, audio.max_held_samples), (16, 8192));
+        assert_eq!((audio.publish, audio.pending), (publish, pending));
+
+        let interleave = transmux::mux_stage::InterleaveLimits::for_profile(Profile::Server);
+        assert_eq!(
+            (interleave.max_held_samples, interleave.max_held_bytes),
+            (nz(512), nz(16 * MIB))
+        );
+    }
+}
