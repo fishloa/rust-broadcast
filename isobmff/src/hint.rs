@@ -759,11 +759,7 @@ impl Serialize for PaytBox {
 
     fn serialized_len(&self) -> usize {
         box_len(
-            BOX_HEADER_MIN_SIZE
-                + U32_LEN
-                + U8_LEN
-                + self.rtpmap_string.len()
-                + self.trailing.len(),
+            BOX_HEADER_MIN_SIZE + U32_LEN + U8_LEN + self.rtpmap_string.len() + self.trailing.len(),
         )
     }
 

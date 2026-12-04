@@ -4264,7 +4264,9 @@ mod sinf_tests {
     use broadcast_core::{Parse, Serialize};
 
     fn child(box_type: &[u8; 4], body: &[u8]) -> Vec<u8> {
-        let mut out = ((body.len() + BOX_HEADER_MIN_SIZE) as u32).to_be_bytes().to_vec();
+        let mut out = ((body.len() + BOX_HEADER_MIN_SIZE) as u32)
+            .to_be_bytes()
+            .to_vec();
         out.extend_from_slice(box_type);
         out.extend_from_slice(body);
         out

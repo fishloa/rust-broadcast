@@ -4325,18 +4325,10 @@ impl SampleEntryVariant {
             Self::Vp08(_) => VISUAL_FIXED_LEN,
             Self::Ffv1(_) => VISUAL_FIXED_LEN,
             Self::Vc1(_) => VISUAL_FIXED_LEN,
-            Self::Iamf(entry) => {
-                crate::quicktime::sound::fixed_len(&entry.quicktime().cloned())
-            }
-            Self::DtsUhd(entry) => {
-                crate::quicktime::sound::fixed_len(&entry.quicktime().cloned())
-            }
-            Self::Mlp(entry) => {
-                crate::quicktime::sound::fixed_len(&entry.quicktime().cloned())
-            }
-            Self::Pcm(entry) => {
-                crate::quicktime::sound::fixed_len(&entry.quicktime().cloned())
-            }
+            Self::Iamf(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime().cloned()),
+            Self::DtsUhd(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime().cloned()),
+            Self::Mlp(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime().cloned()),
+            Self::Pcm(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime().cloned()),
             Self::EventMessage(_) => SAMPLE_ENTRY_BASE_LEN,
             Self::Unknown(_) => SAMPLE_ENTRY_BASE_LEN,
         }

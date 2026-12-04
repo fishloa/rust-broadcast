@@ -45,7 +45,11 @@ fn alac_entry_finds_its_btrt_child() {
     body.extend_from_slice(&rate);
     let rate = info(body).bit_rate().expect("alac btrt");
     assert_eq!(
-        (rate.buffer_size_db(), rate.max_bitrate(), rate.avg_bitrate()),
+        (
+            rate.buffer_size_db(),
+            rate.max_bitrate(),
+            rate.avg_bitrate()
+        ),
         (10, 20, 30)
     );
 }
@@ -75,7 +79,14 @@ fn quicktime_v1_mp4a_finds_its_btrt_child() {
     let parsed = sample_entry_variant(&bytes).expect("typed mp4a");
     assert_eq!(bytes_of(&parsed), bytes);
     let rate = SampleEntryInfo::new(*b"mp4a", bytes, Some(parsed))
-    .bit_rate()
-    .expect("mp4a btrt");
-    assert_eq!((rate.buffer_size_db(), rate.max_bitrate(), rate.avg_bitrate()), (10, 20, 30));
+        .bit_rate()
+        .expect("mp4a btrt");
+    assert_eq!(
+        (
+            rate.buffer_size_db(),
+            rate.max_bitrate(),
+            rate.avg_bitrate()
+        ),
+        (10, 20, 30)
+    );
 }

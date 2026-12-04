@@ -122,7 +122,10 @@ fn malformed_structures_fail_closed_before_and_after_a_moof() {
     assert_eq!(fragment_state(truncated_moof), FragmentState::Undetermined);
 
     let before_any_moof = [0, 0, 0, 3, b'f', b'r', b'e', b'e'];
-    assert_eq!(fragment_state(&before_any_moof), FragmentState::Undetermined);
+    assert_eq!(
+        fragment_state(&before_any_moof),
+        FragmentState::Undetermined
+    );
     assert_eq!(fragment_state(&[]), FragmentState::Undetermined);
 
     let broken_child = bx(b"moof", &bx(b"traf", &[0, 0, 0, 1, b's', b'e', b'n', b'c']));
