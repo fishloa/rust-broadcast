@@ -24,10 +24,10 @@ pub struct Limits {
 }
 
 
-/// Embedded: 1 MiB, a live window of thousands of segments. Provisional until measured on armv7/wasm32 (#4766).
-const HLS_MAX_PLAYLIST_BYTES_EMBEDDED: usize = 1 << 20;
-/// Device: 2 MiB, a multi-hour event playlist.
-const HLS_MAX_PLAYLIST_BYTES_DEVICE: usize = 2 << 20;
+/// Embedded: 2 MiB, a multi-hour VOD playlist with tokenised URLs. Provisional until measured on armv7/wasm32 (#4766).
+const HLS_MAX_PLAYLIST_BYTES_EMBEDDED: usize = 2 << 20;
+/// Device: 4 MiB, the largest real VOD playlist a player meets.
+const HLS_MAX_PLAYLIST_BYTES_DEVICE: usize = 4 << 20;
 /// Server: 4 MiB, the value the origin always used.
 const HLS_MAX_PLAYLIST_BYTES_SERVER: usize = 4 << 20;
 /// Headend: 16 MiB, a long event playlist with per-segment tags.

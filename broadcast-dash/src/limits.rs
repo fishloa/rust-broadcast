@@ -51,10 +51,10 @@ impl Limits {
 }
 
 
-/// Embedded: 1 MiB, a long single-period live MPD. Provisional until measured on armv7/wasm32 (#4766).
-const DASH_MAX_BYTES_EMBEDDED: usize = 1 << 20;
-/// Device: 2 MiB, a multi-period live MPD with a timeline.
-const DASH_MAX_BYTES_DEVICE: usize = 2 << 20;
+/// Embedded: 2 MiB, a multi-hour VOD MPD with tokenised URLs. Provisional until measured on armv7/wasm32 (#4766).
+const DASH_MAX_BYTES_EMBEDDED: usize = 2 << 20;
+/// Device: 4 MiB, the largest real VOD MPD a player meets.
+const DASH_MAX_BYTES_DEVICE: usize = 4 << 20;
 /// Server: 4 MiB, the value the origin always used.
 const DASH_MAX_BYTES_SERVER: usize = 4 << 20;
 /// Headend: 16 MiB, an MPD describing many programmes.
@@ -349,6 +349,6 @@ mod preset_tests {
     fn setters_replace_one_field() {
         let limits = Limits::for_profile(Profile::Device).with_max_segment_urls(7);
         assert_eq!(limits.max_segment_urls, 7);
-        assert_eq!(limits.max_bytes, 2 << 20);
+        assert_eq!(limits.max_bytes, 4 << 20);
     }
 }
