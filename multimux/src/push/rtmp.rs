@@ -12,8 +12,6 @@
 //! `send_video`/`send_audio` — see `transmux::flv` for the tag-body layout this
 //! reuses.
 
-use core::num::NonZeroUsize;
-
 use crate::push::{MuxError, PushTransport, SendMediaError};
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant as StageTimestamp, Stage};
@@ -123,23 +121,6 @@ fn encode_opening(
 ) -> std::io::Result<Vec<u8>> {
     client.encode_publish_message(message)
 }
-
-/// Most samples the push interleave holds before it releases out of order.
-const PUSH_INTERLEAVE_MAX_SAMPLES: usize = 512;
-/// Most sample bytes the push interleave holds before it releases out of
-/// order.
-const PUSH_INTERLEAVE_MAX_BYTES: usize = 16 * 1024 * 1024;
-
-const PUSH_INTERLEAVE_LIMITS: InterleaveLimits = InterleaveLimits {
-    max_held_samples: match NonZeroUsize::new(PUSH_INTERLEAVE_MAX_SAMPLES) {
-        Some(limit) => limit,
-        None => NonZeroUsize::MIN,
-    },
-    max_held_bytes: match NonZeroUsize::new(PUSH_INTERLEAVE_MAX_BYTES) {
-        Some(limit) => limit,
-        None => NonZeroUsize::MIN,
-    },
-};
 
 /// Every message the stage has ready, as wire bytes.
 fn drain(muxer: &mut RtmpMuxStage) -> Vec<bytes::Bytes> {
@@ -327,7 +308,10 @@ impl PushTransport for RtmpTransport {
             crate::client_defaults::RTMP_CHUNK_LIMITS,
         )
         .frames_only();
-        let mut interleave = InterleaveStage::new(PUSH_INTERLEAVE_LIMITS, InterleaveOrder::Arrival);
+        let mut interleave = InterleaveStage::new(
+            InterleaveLimits::for_profile(broadcast_core::Profile::Server),
+            InterleaveOrder::Arrival,
+        );
         for spec in &flv_tracks {
             muxer
                 .feed(

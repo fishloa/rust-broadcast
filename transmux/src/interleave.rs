@@ -441,3 +441,150 @@ impl Stage for InterleaveStage {
         Ok(())
     }
 }
+
+/// Embedded: 256 samples, a few seconds of one programme's tracks. Provisional until measured on armv7/wasm32 (#4766).
+const INTERLEAVE_MAX_HELD_SAMPLES_EMBEDDED: core::num::NonZeroUsize = crate::units::non_zero(256);
+/// Device: 512 samples, the origin's push interleave depth.
+const INTERLEAVE_MAX_HELD_SAMPLES_DEVICE: core::num::NonZeroUsize = crate::units::non_zero(512);
+/// Server: 512 samples, the origin's push interleave depth.
+const INTERLEAVE_MAX_HELD_SAMPLES_SERVER: core::num::NonZeroUsize = crate::units::non_zero(512);
+/// Headend: 65 536 samples, the packager's interleave depth.
+const INTERLEAVE_MAX_HELD_SAMPLES_HEADEND: core::num::NonZeroUsize =
+    crate::units::non_zero(1 << 16);
+/// Embedded: 4 MiB of held samples. Provisional until measured on armv7/wasm32 (#4766).
+const INTERLEAVE_MAX_HELD_BYTES_EMBEDDED: core::num::NonZeroUsize =
+    crate::units::non_zero(4 * crate::units::BYTES_PER_MIB);
+/// Device: 16 MiB; a real source interleaves within a few frames.
+const INTERLEAVE_MAX_HELD_BYTES_DEVICE: core::num::NonZeroUsize =
+    crate::units::non_zero(16 * crate::units::BYTES_PER_MIB);
+/// Server: 16 MiB, the origin's push interleave bound.
+const INTERLEAVE_MAX_HELD_BYTES_SERVER: core::num::NonZeroUsize =
+    crate::units::non_zero(16 * crate::units::BYTES_PER_MIB);
+/// Headend: 16 MiB, the packager's interleave bound.
+const INTERLEAVE_MAX_HELD_BYTES_HEADEND: core::num::NonZeroUsize =
+    crate::units::non_zero(16 * crate::units::BYTES_PER_MIB);
+
+impl InterleaveLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_held_samples: profile.select(
+                INTERLEAVE_MAX_HELD_SAMPLES_EMBEDDED,
+                INTERLEAVE_MAX_HELD_SAMPLES_DEVICE,
+                INTERLEAVE_MAX_HELD_SAMPLES_SERVER,
+                INTERLEAVE_MAX_HELD_SAMPLES_HEADEND,
+            ),
+            max_held_bytes: profile.select(
+                INTERLEAVE_MAX_HELD_BYTES_EMBEDDED,
+                INTERLEAVE_MAX_HELD_BYTES_DEVICE,
+                INTERLEAVE_MAX_HELD_BYTES_SERVER,
+                INTERLEAVE_MAX_HELD_BYTES_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_held_samples`].
+    #[must_use]
+    pub fn with_max_held_samples(mut self, max_held_samples: core::num::NonZeroUsize) -> Self {
+        self.max_held_samples = max_held_samples;
+        self
+    }
+
+    /// Replace [`Self::max_held_bytes`].
+    #[must_use]
+    pub fn with_max_held_bytes(mut self, max_held_bytes: core::num::NonZeroUsize) -> Self {
+        self.max_held_bytes = max_held_bytes;
+        self
+    }
+}
+
+#[cfg(test)]
+mod interleave_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = InterleaveLimits::for_profile(Profile::Embedded);
+            assert_eq!(
+                limits.max_held_samples, INTERLEAVE_MAX_HELD_SAMPLES_EMBEDDED,
+                "max_held_samples"
+            );
+            assert_eq!(
+                limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES_EMBEDDED,
+                "max_held_bytes"
+            );
+        }
+        {
+            let limits = InterleaveLimits::for_profile(Profile::Device);
+            assert_eq!(
+                limits.max_held_samples, INTERLEAVE_MAX_HELD_SAMPLES_DEVICE,
+                "max_held_samples"
+            );
+            assert_eq!(
+                limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES_DEVICE,
+                "max_held_bytes"
+            );
+        }
+        {
+            let limits = InterleaveLimits::for_profile(Profile::Server);
+            assert_eq!(
+                limits.max_held_samples, INTERLEAVE_MAX_HELD_SAMPLES_SERVER,
+                "max_held_samples"
+            );
+            assert_eq!(
+                limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES_SERVER,
+                "max_held_bytes"
+            );
+        }
+        {
+            let limits = InterleaveLimits::for_profile(Profile::Headend);
+            assert_eq!(
+                limits.max_held_samples, INTERLEAVE_MAX_HELD_SAMPLES_HEADEND,
+                "max_held_samples"
+            );
+            assert_eq!(
+                limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES_HEADEND,
+                "max_held_bytes"
+            );
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| InterleaveLimits::for_profile(p).max_held_samples);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_held_samples: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| InterleaveLimits::for_profile(p).max_held_bytes);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_held_bytes: {v:?}");
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = InterleaveLimits::for_profile(Profile::Server);
+            let value = crate::units::non_zero(1);
+            let changed = base.with_max_held_samples(value);
+            assert_eq!(changed.max_held_samples, value);
+            assert_eq!(
+                changed.max_held_bytes, base.max_held_bytes,
+                "max_held_bytes"
+            );
+        }
+        {
+            let base = InterleaveLimits::for_profile(Profile::Server);
+            let value = crate::units::non_zero(1);
+            let changed = base.with_max_held_bytes(value);
+            assert_eq!(changed.max_held_bytes, value);
+            assert_eq!(
+                changed.max_held_samples, base.max_held_samples,
+                "max_held_samples"
+            );
+        }
+    }
+}

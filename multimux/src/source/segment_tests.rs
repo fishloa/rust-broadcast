@@ -142,7 +142,7 @@ fn a_large_queued_burst_is_segmented_in_bounded_batches() {
             .with_part_target(Duration::from_millis(250))
             .with_window_segments(8),
     );
-    let mut driver = burst_driver(3 * super::segment::PUMP_BATCH_ITEMS as u32);
+    let mut driver = burst_driver(3 * server_pump_batch_items());
     let mut published = HashSet::new();
     let mut segmenters = HashMap::new();
     report_driver_progress(&mut driver, &route, &mut published);
@@ -180,7 +180,7 @@ async fn a_large_queued_burst_does_not_starve_another_task() {
             .with_part_target(Duration::from_millis(250))
             .with_window_segments(8),
     );
-    let mut driver = burst_driver(3 * super::segment::PUMP_BATCH_ITEMS as u32);
+    let mut driver = burst_driver(3 * server_pump_batch_items());
     let mut state = crate::source::DriverProgress::new();
     let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = std::sync::Arc::clone(&ran);
@@ -2159,4 +2159,13 @@ fn flushing_a_finished_program_counts_its_parts_and_segments() {
         segments_after > segments_before,
         "the flushed segment must be counted: before={segments_before} after={segments_after}"
     );
+}
+
+fn server_pump_batch_items() -> u32 {
+    let items = media_plane::segmenter::program::SegmenterLimits::for_profile(
+        broadcast_core::Profile::Server,
+    )
+    .pump_batch_items
+    .get();
+    u32::try_from(items).expect("the Server pump batch fits u32")
 }

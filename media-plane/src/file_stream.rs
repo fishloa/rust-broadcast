@@ -1027,3 +1027,774 @@ impl Stage for StreamingFileSession {
         }
     }
 }
+
+/// Embedded: 8 MiB of samples ahead of the pacing clock. Provisional until measured on armv7/wasm32 (#4766).
+const FILE_STREAM_MAX_QUEUED_BYTES_EMBEDDED: usize = 8 * crate::preset_units::BYTES_PER_MIB;
+/// Device: 64 MiB, the byte cap on about 30 s of read-ahead.
+const FILE_STREAM_MAX_QUEUED_BYTES_DEVICE: usize = 64 * crate::preset_units::BYTES_PER_MIB;
+/// Server: 64 MiB of samples ahead of the pacing clock per playout.
+const FILE_STREAM_MAX_QUEUED_BYTES_SERVER: usize = 64 * crate::preset_units::BYTES_PER_MIB;
+/// Headend: 64 MiB of samples ahead of the pacing clock per playout.
+const FILE_STREAM_MAX_QUEUED_BYTES_HEADEND: usize = 64 * crate::preset_units::BYTES_PER_MIB;
+/// Embedded: 5 s of media held ahead of the pacing clock. Provisional until measured on armv7/wasm32 (#4766).
+const FILE_STREAM_READ_AHEAD_EMBEDDED: core::time::Duration = core::time::Duration::from_secs(5);
+/// Device: 30 s of read-ahead, a player's buffer.
+const FILE_STREAM_READ_AHEAD_DEVICE: core::time::Duration = core::time::Duration::from_secs(30);
+/// Server: 2 s ahead of the pacing clock, the origin's file value.
+const FILE_STREAM_READ_AHEAD_SERVER: core::time::Duration = core::time::Duration::from_secs(2);
+/// Headend: 2 s ahead of the pacing clock, a paced playout.
+const FILE_STREAM_READ_AHEAD_HEADEND: core::time::Duration = core::time::Duration::from_secs(2);
+/// Every profile lets one track trail another by 1 s, the origin's file value.
+const FILE_STREAM_INTERLEAVE_SKEW: core::time::Duration = core::time::Duration::from_secs(1);
+/// Every profile waits 10 s of media for every track to appear, the origin's file value.
+const FILE_STREAM_START_WINDOW: core::time::Duration = core::time::Duration::from_secs(10);
+/// Embedded: 4 MiB fed before the start window closes. Provisional until measured on armv7/wasm32 (#4766).
+const FILE_STREAM_START_WINDOW_BYTES_EMBEDDED: usize = 4 * crate::preset_units::BYTES_PER_MIB;
+/// Device: 16 MiB fed before the start window closes.
+const FILE_STREAM_START_WINDOW_BYTES_DEVICE: usize = 16 * crate::preset_units::BYTES_PER_MIB;
+/// Server: 16 MiB, the origin's file value.
+const FILE_STREAM_START_WINDOW_BYTES_SERVER: usize = 16 * crate::preset_units::BYTES_PER_MIB;
+/// Headend: 16 MiB fed before the start window closes.
+const FILE_STREAM_START_WINDOW_BYTES_HEADEND: usize = 16 * crate::preset_units::BYTES_PER_MIB;
+/// Every profile keeps 64 presentation times, above the deepest decoder reorder (16 frames).
+const FILE_STREAM_PTS_WINDOW: usize = 64;
+/// Embedded: 64 samples per drain, short slices on a small core. Provisional until measured on armv7/wasm32 (#4766).
+const FILE_STREAM_MAX_SAMPLES_PER_DRAIN_EMBEDDED: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(64);
+/// Device: 256 samples per drain.
+const FILE_STREAM_MAX_SAMPLES_PER_DRAIN_DEVICE: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(256);
+/// Server: 256 samples per drain, the origin's file value.
+const FILE_STREAM_MAX_SAMPLES_PER_DRAIN_SERVER: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(256);
+/// Headend: 256 samples per drain.
+const FILE_STREAM_MAX_SAMPLES_PER_DRAIN_HEADEND: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(256);
+
+impl FileStreamLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented
+    /// constant of this module or the matching stage's own preset, replaceable
+    /// through its `with_*` setter. The Matroska stage's configuration is the
+    /// caller's until its limits carry a preset (#4766). The MP4 and Matroska
+    /// stages are given no total length: a file playout sets it.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile, matroska: MatroskaDemuxConfig) -> Self {
+        Self {
+            max_queued_bytes: profile.select(
+                FILE_STREAM_MAX_QUEUED_BYTES_EMBEDDED,
+                FILE_STREAM_MAX_QUEUED_BYTES_DEVICE,
+                FILE_STREAM_MAX_QUEUED_BYTES_SERVER,
+                FILE_STREAM_MAX_QUEUED_BYTES_HEADEND,
+            ),
+            read_ahead: profile.select(
+                FILE_STREAM_READ_AHEAD_EMBEDDED,
+                FILE_STREAM_READ_AHEAD_DEVICE,
+                FILE_STREAM_READ_AHEAD_SERVER,
+                FILE_STREAM_READ_AHEAD_HEADEND,
+            ),
+            interleave_skew: FILE_STREAM_INTERLEAVE_SKEW,
+            start_window: FILE_STREAM_START_WINDOW,
+            start_window_bytes: profile.select(
+                FILE_STREAM_START_WINDOW_BYTES_EMBEDDED,
+                FILE_STREAM_START_WINDOW_BYTES_DEVICE,
+                FILE_STREAM_START_WINDOW_BYTES_SERVER,
+                FILE_STREAM_START_WINDOW_BYTES_HEADEND,
+            ),
+            pts_window: FILE_STREAM_PTS_WINDOW,
+            max_samples_per_drain: profile.select(
+                FILE_STREAM_MAX_SAMPLES_PER_DRAIN_EMBEDDED,
+                FILE_STREAM_MAX_SAMPLES_PER_DRAIN_DEVICE,
+                FILE_STREAM_MAX_SAMPLES_PER_DRAIN_SERVER,
+                FILE_STREAM_MAX_SAMPLES_PER_DRAIN_HEADEND,
+            ),
+            mp4: Mp4DemuxConfig::new(isobmff::Limits::for_profile(profile)),
+            ts: TsDemuxLimits::for_profile(profile),
+            ps: PsDemuxLimits::for_profile(profile),
+            flv: transmux::FlvDemuxLimits::for_profile(profile),
+            matroska,
+        }
+    }
+
+    /// Replace [`Self::max_queued_bytes`].
+    #[must_use]
+    pub fn with_max_queued_bytes(mut self, max_queued_bytes: usize) -> Self {
+        self.max_queued_bytes = max_queued_bytes;
+        self
+    }
+
+    /// Replace [`Self::read_ahead`].
+    #[must_use]
+    pub fn with_read_ahead(mut self, read_ahead: core::time::Duration) -> Self {
+        self.read_ahead = read_ahead;
+        self
+    }
+
+    /// Replace [`Self::interleave_skew`].
+    #[must_use]
+    pub fn with_interleave_skew(mut self, interleave_skew: core::time::Duration) -> Self {
+        self.interleave_skew = interleave_skew;
+        self
+    }
+
+    /// Replace [`Self::start_window`].
+    #[must_use]
+    pub fn with_start_window(mut self, start_window: core::time::Duration) -> Self {
+        self.start_window = start_window;
+        self
+    }
+
+    /// Replace [`Self::start_window_bytes`].
+    #[must_use]
+    pub fn with_start_window_bytes(mut self, start_window_bytes: usize) -> Self {
+        self.start_window_bytes = start_window_bytes;
+        self
+    }
+
+    /// Replace [`Self::pts_window`].
+    #[must_use]
+    pub fn with_pts_window(mut self, pts_window: usize) -> Self {
+        self.pts_window = pts_window;
+        self
+    }
+
+    /// Replace [`Self::max_samples_per_drain`].
+    #[must_use]
+    pub fn with_max_samples_per_drain(
+        mut self,
+        max_samples_per_drain: core::num::NonZeroUsize,
+    ) -> Self {
+        self.max_samples_per_drain = max_samples_per_drain;
+        self
+    }
+
+    /// Replace [`Self::mp4`].
+    #[must_use]
+    pub fn with_mp4(mut self, mp4: Mp4DemuxConfig) -> Self {
+        self.mp4 = mp4;
+        self
+    }
+
+    /// Replace [`Self::ts`].
+    #[must_use]
+    pub fn with_ts(mut self, ts: TsDemuxLimits) -> Self {
+        self.ts = ts;
+        self
+    }
+
+    /// Replace [`Self::ps`].
+    #[must_use]
+    pub fn with_ps(mut self, ps: PsDemuxLimits) -> Self {
+        self.ps = ps;
+        self
+    }
+
+    /// Replace [`Self::flv`].
+    #[must_use]
+    pub fn with_flv(mut self, flv: transmux::FlvDemuxLimits) -> Self {
+        self.flv = flv;
+        self
+    }
+
+    /// Replace [`Self::matroska`].
+    #[must_use]
+    pub fn with_matroska(mut self, matroska: MatroskaDemuxConfig) -> Self {
+        self.matroska = matroska;
+        self
+    }
+}
+
+#[cfg(test)]
+mod file_stream_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    fn test_matroska() -> MatroskaDemuxConfig {
+        MatroskaDemuxConfig::new(test_harness::collect::matroska_limits(), 1 << 20, 1 << 20)
+    }
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = FileStreamLimits::for_profile(Profile::Embedded, test_matroska());
+            assert_eq!(
+                limits.max_queued_bytes, FILE_STREAM_MAX_QUEUED_BYTES_EMBEDDED,
+                "max_queued_bytes"
+            );
+            assert_eq!(
+                limits.read_ahead, FILE_STREAM_READ_AHEAD_EMBEDDED,
+                "read_ahead"
+            );
+            assert_eq!(
+                limits.interleave_skew, FILE_STREAM_INTERLEAVE_SKEW,
+                "interleave_skew"
+            );
+            assert_eq!(
+                limits.start_window, FILE_STREAM_START_WINDOW,
+                "start_window"
+            );
+            assert_eq!(
+                limits.start_window_bytes, FILE_STREAM_START_WINDOW_BYTES_EMBEDDED,
+                "start_window_bytes"
+            );
+            assert_eq!(limits.pts_window, FILE_STREAM_PTS_WINDOW, "pts_window");
+            assert_eq!(
+                limits.max_samples_per_drain, FILE_STREAM_MAX_SAMPLES_PER_DRAIN_EMBEDDED,
+                "max_samples_per_drain"
+            );
+            assert_eq!(
+                limits.mp4.limits(),
+                (Mp4DemuxConfig::new(isobmff::Limits::for_profile(Profile::Embedded))).limits(),
+                "mp4"
+            );
+            assert_eq!(
+                limits.ts,
+                TsDemuxLimits::for_profile(Profile::Embedded),
+                "ts"
+            );
+            assert_eq!(
+                limits.ps,
+                PsDemuxLimits::for_profile(Profile::Embedded),
+                "ps"
+            );
+            assert_eq!(
+                limits.flv,
+                transmux::FlvDemuxLimits::for_profile(Profile::Embedded),
+                "flv"
+            );
+        }
+        {
+            let limits = FileStreamLimits::for_profile(Profile::Device, test_matroska());
+            assert_eq!(
+                limits.max_queued_bytes, FILE_STREAM_MAX_QUEUED_BYTES_DEVICE,
+                "max_queued_bytes"
+            );
+            assert_eq!(
+                limits.read_ahead, FILE_STREAM_READ_AHEAD_DEVICE,
+                "read_ahead"
+            );
+            assert_eq!(
+                limits.interleave_skew, FILE_STREAM_INTERLEAVE_SKEW,
+                "interleave_skew"
+            );
+            assert_eq!(
+                limits.start_window, FILE_STREAM_START_WINDOW,
+                "start_window"
+            );
+            assert_eq!(
+                limits.start_window_bytes, FILE_STREAM_START_WINDOW_BYTES_DEVICE,
+                "start_window_bytes"
+            );
+            assert_eq!(limits.pts_window, FILE_STREAM_PTS_WINDOW, "pts_window");
+            assert_eq!(
+                limits.max_samples_per_drain, FILE_STREAM_MAX_SAMPLES_PER_DRAIN_DEVICE,
+                "max_samples_per_drain"
+            );
+            assert_eq!(
+                limits.mp4.limits(),
+                (Mp4DemuxConfig::new(isobmff::Limits::for_profile(Profile::Device))).limits(),
+                "mp4"
+            );
+            assert_eq!(limits.ts, TsDemuxLimits::for_profile(Profile::Device), "ts");
+            assert_eq!(limits.ps, PsDemuxLimits::for_profile(Profile::Device), "ps");
+            assert_eq!(
+                limits.flv,
+                transmux::FlvDemuxLimits::for_profile(Profile::Device),
+                "flv"
+            );
+        }
+        {
+            let limits = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            assert_eq!(
+                limits.max_queued_bytes, FILE_STREAM_MAX_QUEUED_BYTES_SERVER,
+                "max_queued_bytes"
+            );
+            assert_eq!(
+                limits.read_ahead, FILE_STREAM_READ_AHEAD_SERVER,
+                "read_ahead"
+            );
+            assert_eq!(
+                limits.interleave_skew, FILE_STREAM_INTERLEAVE_SKEW,
+                "interleave_skew"
+            );
+            assert_eq!(
+                limits.start_window, FILE_STREAM_START_WINDOW,
+                "start_window"
+            );
+            assert_eq!(
+                limits.start_window_bytes, FILE_STREAM_START_WINDOW_BYTES_SERVER,
+                "start_window_bytes"
+            );
+            assert_eq!(limits.pts_window, FILE_STREAM_PTS_WINDOW, "pts_window");
+            assert_eq!(
+                limits.max_samples_per_drain, FILE_STREAM_MAX_SAMPLES_PER_DRAIN_SERVER,
+                "max_samples_per_drain"
+            );
+            assert_eq!(
+                limits.mp4.limits(),
+                (Mp4DemuxConfig::new(isobmff::Limits::for_profile(Profile::Server))).limits(),
+                "mp4"
+            );
+            assert_eq!(limits.ts, TsDemuxLimits::for_profile(Profile::Server), "ts");
+            assert_eq!(limits.ps, PsDemuxLimits::for_profile(Profile::Server), "ps");
+            assert_eq!(
+                limits.flv,
+                transmux::FlvDemuxLimits::for_profile(Profile::Server),
+                "flv"
+            );
+        }
+        {
+            let limits = FileStreamLimits::for_profile(Profile::Headend, test_matroska());
+            assert_eq!(
+                limits.max_queued_bytes, FILE_STREAM_MAX_QUEUED_BYTES_HEADEND,
+                "max_queued_bytes"
+            );
+            assert_eq!(
+                limits.read_ahead, FILE_STREAM_READ_AHEAD_HEADEND,
+                "read_ahead"
+            );
+            assert_eq!(
+                limits.interleave_skew, FILE_STREAM_INTERLEAVE_SKEW,
+                "interleave_skew"
+            );
+            assert_eq!(
+                limits.start_window, FILE_STREAM_START_WINDOW,
+                "start_window"
+            );
+            assert_eq!(
+                limits.start_window_bytes, FILE_STREAM_START_WINDOW_BYTES_HEADEND,
+                "start_window_bytes"
+            );
+            assert_eq!(limits.pts_window, FILE_STREAM_PTS_WINDOW, "pts_window");
+            assert_eq!(
+                limits.max_samples_per_drain, FILE_STREAM_MAX_SAMPLES_PER_DRAIN_HEADEND,
+                "max_samples_per_drain"
+            );
+            assert_eq!(
+                limits.mp4.limits(),
+                (Mp4DemuxConfig::new(isobmff::Limits::for_profile(Profile::Headend))).limits(),
+                "mp4"
+            );
+            assert_eq!(
+                limits.ts,
+                TsDemuxLimits::for_profile(Profile::Headend),
+                "ts"
+            );
+            assert_eq!(
+                limits.ps,
+                PsDemuxLimits::for_profile(Profile::Headend),
+                "ps"
+            );
+            assert_eq!(
+                limits.flv,
+                transmux::FlvDemuxLimits::for_profile(Profile::Headend),
+                "flv"
+            );
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL
+            .map(|p| FileStreamLimits::for_profile(p, test_matroska()).max_queued_bytes);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_queued_bytes: {v:?}"
+        );
+        let v = Profile::ALL
+            .map(|p| FileStreamLimits::for_profile(p, test_matroska()).start_window_bytes);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "start_window_bytes: {v:?}"
+        );
+        let v = Profile::ALL
+            .map(|p| FileStreamLimits::for_profile(p, test_matroska()).max_samples_per_drain);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_samples_per_drain: {v:?}"
+        );
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let value = 1;
+            let changed = base.clone().with_max_queued_bytes(value);
+            assert_eq!(changed.max_queued_bytes, value);
+            assert_eq!(changed.read_ahead, base.read_ahead, "read_ahead");
+            assert_eq!(
+                changed.interleave_skew, base.interleave_skew,
+                "interleave_skew"
+            );
+            assert_eq!(changed.start_window, base.start_window, "start_window");
+            assert_eq!(
+                changed.start_window_bytes, base.start_window_bytes,
+                "start_window_bytes"
+            );
+            assert_eq!(changed.pts_window, base.pts_window, "pts_window");
+            assert_eq!(
+                changed.max_samples_per_drain, base.max_samples_per_drain,
+                "max_samples_per_drain"
+            );
+            assert_eq!(changed.mp4.limits(), base.mp4.limits(), "mp4");
+            assert_eq!(changed.ts, base.ts, "ts");
+            assert_eq!(changed.ps, base.ps, "ps");
+            assert_eq!(changed.flv, base.flv, "flv");
+            assert_eq!(
+                changed.matroska.max_held_bytes(),
+                base.matroska.max_held_bytes(),
+                "matroska"
+            );
+        }
+        {
+            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let value = core::time::Duration::from_millis(1);
+            let changed = base.clone().with_read_ahead(value);
+            assert_eq!(changed.read_ahead, value);
+            assert_eq!(
+                changed.max_queued_bytes, base.max_queued_bytes,
+                "max_queued_bytes"
+            );
+            assert_eq!(
+                changed.interleave_skew, base.interleave_skew,
+                "interleave_skew"
+            );
+            assert_eq!(changed.start_window, base.start_window, "start_window");
+            assert_eq!(
+                changed.start_window_bytes, base.start_window_bytes,
+                "start_window_bytes"
+            );
+            assert_eq!(changed.pts_window, base.pts_window, "pts_window");
+            assert_eq!(
+                changed.max_samples_per_drain, base.max_samples_per_drain,
+                "max_samples_per_drain"
+            );
+            assert_eq!(changed.mp4.limits(), base.mp4.limits(), "mp4");
+            assert_eq!(changed.ts, base.ts, "ts");
+            assert_eq!(changed.ps, base.ps, "ps");
+            assert_eq!(changed.flv, base.flv, "flv");
+            assert_eq!(
+                changed.matroska.max_held_bytes(),
+                base.matroska.max_held_bytes(),
+                "matroska"
+            );
+        }
+        {
+            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let value = core::time::Duration::from_millis(1);
+            let changed = base.clone().with_interleave_skew(value);
+            assert_eq!(changed.interleave_skew, value);
+            assert_eq!(
+                changed.max_queued_bytes, base.max_queued_bytes,
+                "max_queued_bytes"
+            );
+            assert_eq!(changed.read_ahead, base.read_ahead, "read_ahead");
+            assert_eq!(changed.start_window, base.start_window, "start_window");
+            assert_eq!(
+                changed.start_window_bytes, base.start_window_bytes,
+                "start_window_bytes"
+            );
+            assert_eq!(changed.pts_window, base.pts_window, "pts_window");
+            assert_eq!(
+                changed.max_samples_per_drain, base.max_samples_per_drain,
+                "max_samples_per_drain"
+            );
+            assert_eq!(changed.mp4.limits(), base.mp4.limits(), "mp4");
+            assert_eq!(changed.ts, base.ts, "ts");
+            assert_eq!(changed.ps, base.ps, "ps");
+            assert_eq!(changed.flv, base.flv, "flv");
+            assert_eq!(
+                changed.matroska.max_held_bytes(),
+                base.matroska.max_held_bytes(),
+                "matroska"
+            );
+        }
+        {
+            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let value = core::time::Duration::from_millis(1);
+            let changed = base.clone().with_start_window(value);
+            assert_eq!(changed.start_window, value);
+            assert_eq!(
+                changed.max_queued_bytes, base.max_queued_bytes,
+                "max_queued_bytes"
+            );
+            assert_eq!(changed.read_ahead, base.read_ahead, "read_ahead");
+            assert_eq!(
+                changed.interleave_skew, base.interleave_skew,
+                "interleave_skew"
+            );
+            assert_eq!(
+                changed.start_window_bytes, base.start_window_bytes,
+                "start_window_bytes"
+            );
+            assert_eq!(changed.pts_window, base.pts_window, "pts_window");
+            assert_eq!(
+                changed.max_samples_per_drain, base.max_samples_per_drain,
+                "max_samples_per_drain"
+            );
+            assert_eq!(changed.mp4.limits(), base.mp4.limits(), "mp4");
+            assert_eq!(changed.ts, base.ts, "ts");
+            assert_eq!(changed.ps, base.ps, "ps");
+            assert_eq!(changed.flv, base.flv, "flv");
+            assert_eq!(
+                changed.matroska.max_held_bytes(),
+                base.matroska.max_held_bytes(),
+                "matroska"
+            );
+        }
+        {
+            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let value = 1;
+            let changed = base.clone().with_start_window_bytes(value);
+            assert_eq!(changed.start_window_bytes, value);
+            assert_eq!(
+                changed.max_queued_bytes, base.max_queued_bytes,
+                "max_queued_bytes"
+            );
+            assert_eq!(changed.read_ahead, base.read_ahead, "read_ahead");
+            assert_eq!(
+                changed.interleave_skew, base.interleave_skew,
+                "interleave_skew"
+            );
+            assert_eq!(changed.start_window, base.start_window, "start_window");
+            assert_eq!(changed.pts_window, base.pts_window, "pts_window");
+            assert_eq!(
+                changed.max_samples_per_drain, base.max_samples_per_drain,
+                "max_samples_per_drain"
+            );
+            assert_eq!(changed.mp4.limits(), base.mp4.limits(), "mp4");
+            assert_eq!(changed.ts, base.ts, "ts");
+            assert_eq!(changed.ps, base.ps, "ps");
+            assert_eq!(changed.flv, base.flv, "flv");
+            assert_eq!(
+                changed.matroska.max_held_bytes(),
+                base.matroska.max_held_bytes(),
+                "matroska"
+            );
+        }
+        {
+            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let value = 1;
+            let changed = base.clone().with_pts_window(value);
+            assert_eq!(changed.pts_window, value);
+            assert_eq!(
+                changed.max_queued_bytes, base.max_queued_bytes,
+                "max_queued_bytes"
+            );
+            assert_eq!(changed.read_ahead, base.read_ahead, "read_ahead");
+            assert_eq!(
+                changed.interleave_skew, base.interleave_skew,
+                "interleave_skew"
+            );
+            assert_eq!(changed.start_window, base.start_window, "start_window");
+            assert_eq!(
+                changed.start_window_bytes, base.start_window_bytes,
+                "start_window_bytes"
+            );
+            assert_eq!(
+                changed.max_samples_per_drain, base.max_samples_per_drain,
+                "max_samples_per_drain"
+            );
+            assert_eq!(changed.mp4.limits(), base.mp4.limits(), "mp4");
+            assert_eq!(changed.ts, base.ts, "ts");
+            assert_eq!(changed.ps, base.ps, "ps");
+            assert_eq!(changed.flv, base.flv, "flv");
+            assert_eq!(
+                changed.matroska.max_held_bytes(),
+                base.matroska.max_held_bytes(),
+                "matroska"
+            );
+        }
+        {
+            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let value = crate::preset_units::non_zero(1);
+            let changed = base.clone().with_max_samples_per_drain(value);
+            assert_eq!(changed.max_samples_per_drain, value);
+            assert_eq!(
+                changed.max_queued_bytes, base.max_queued_bytes,
+                "max_queued_bytes"
+            );
+            assert_eq!(changed.read_ahead, base.read_ahead, "read_ahead");
+            assert_eq!(
+                changed.interleave_skew, base.interleave_skew,
+                "interleave_skew"
+            );
+            assert_eq!(changed.start_window, base.start_window, "start_window");
+            assert_eq!(
+                changed.start_window_bytes, base.start_window_bytes,
+                "start_window_bytes"
+            );
+            assert_eq!(changed.pts_window, base.pts_window, "pts_window");
+            assert_eq!(changed.mp4.limits(), base.mp4.limits(), "mp4");
+            assert_eq!(changed.ts, base.ts, "ts");
+            assert_eq!(changed.ps, base.ps, "ps");
+            assert_eq!(changed.flv, base.flv, "flv");
+            assert_eq!(
+                changed.matroska.max_held_bytes(),
+                base.matroska.max_held_bytes(),
+                "matroska"
+            );
+        }
+        {
+            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let value = Mp4DemuxConfig::new(isobmff::Limits::for_profile(Profile::Embedded));
+            let changed = base.clone().with_mp4(value.clone());
+            assert_eq!(changed.mp4.limits(), value.limits());
+            assert_eq!(
+                changed.max_queued_bytes, base.max_queued_bytes,
+                "max_queued_bytes"
+            );
+            assert_eq!(changed.read_ahead, base.read_ahead, "read_ahead");
+            assert_eq!(
+                changed.interleave_skew, base.interleave_skew,
+                "interleave_skew"
+            );
+            assert_eq!(changed.start_window, base.start_window, "start_window");
+            assert_eq!(
+                changed.start_window_bytes, base.start_window_bytes,
+                "start_window_bytes"
+            );
+            assert_eq!(changed.pts_window, base.pts_window, "pts_window");
+            assert_eq!(
+                changed.max_samples_per_drain, base.max_samples_per_drain,
+                "max_samples_per_drain"
+            );
+            assert_eq!(changed.ts, base.ts, "ts");
+            assert_eq!(changed.ps, base.ps, "ps");
+            assert_eq!(changed.flv, base.flv, "flv");
+            assert_eq!(
+                changed.matroska.max_held_bytes(),
+                base.matroska.max_held_bytes(),
+                "matroska"
+            );
+        }
+        {
+            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let value = TsDemuxLimits::for_profile(Profile::Embedded);
+            let changed = base.clone().with_ts(value);
+            assert_eq!(changed.ts, value);
+            assert_eq!(
+                changed.max_queued_bytes, base.max_queued_bytes,
+                "max_queued_bytes"
+            );
+            assert_eq!(changed.read_ahead, base.read_ahead, "read_ahead");
+            assert_eq!(
+                changed.interleave_skew, base.interleave_skew,
+                "interleave_skew"
+            );
+            assert_eq!(changed.start_window, base.start_window, "start_window");
+            assert_eq!(
+                changed.start_window_bytes, base.start_window_bytes,
+                "start_window_bytes"
+            );
+            assert_eq!(changed.pts_window, base.pts_window, "pts_window");
+            assert_eq!(
+                changed.max_samples_per_drain, base.max_samples_per_drain,
+                "max_samples_per_drain"
+            );
+            assert_eq!(changed.mp4.limits(), base.mp4.limits(), "mp4");
+            assert_eq!(changed.ps, base.ps, "ps");
+            assert_eq!(changed.flv, base.flv, "flv");
+            assert_eq!(
+                changed.matroska.max_held_bytes(),
+                base.matroska.max_held_bytes(),
+                "matroska"
+            );
+        }
+        {
+            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let value = PsDemuxLimits::for_profile(Profile::Embedded);
+            let changed = base.clone().with_ps(value);
+            assert_eq!(changed.ps, value);
+            assert_eq!(
+                changed.max_queued_bytes, base.max_queued_bytes,
+                "max_queued_bytes"
+            );
+            assert_eq!(changed.read_ahead, base.read_ahead, "read_ahead");
+            assert_eq!(
+                changed.interleave_skew, base.interleave_skew,
+                "interleave_skew"
+            );
+            assert_eq!(changed.start_window, base.start_window, "start_window");
+            assert_eq!(
+                changed.start_window_bytes, base.start_window_bytes,
+                "start_window_bytes"
+            );
+            assert_eq!(changed.pts_window, base.pts_window, "pts_window");
+            assert_eq!(
+                changed.max_samples_per_drain, base.max_samples_per_drain,
+                "max_samples_per_drain"
+            );
+            assert_eq!(changed.mp4.limits(), base.mp4.limits(), "mp4");
+            assert_eq!(changed.ts, base.ts, "ts");
+            assert_eq!(changed.flv, base.flv, "flv");
+            assert_eq!(
+                changed.matroska.max_held_bytes(),
+                base.matroska.max_held_bytes(),
+                "matroska"
+            );
+        }
+        {
+            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let value = transmux::FlvDemuxLimits::for_profile(Profile::Embedded);
+            let changed = base.clone().with_flv(value);
+            assert_eq!(changed.flv, value);
+            assert_eq!(
+                changed.max_queued_bytes, base.max_queued_bytes,
+                "max_queued_bytes"
+            );
+            assert_eq!(changed.read_ahead, base.read_ahead, "read_ahead");
+            assert_eq!(
+                changed.interleave_skew, base.interleave_skew,
+                "interleave_skew"
+            );
+            assert_eq!(changed.start_window, base.start_window, "start_window");
+            assert_eq!(
+                changed.start_window_bytes, base.start_window_bytes,
+                "start_window_bytes"
+            );
+            assert_eq!(changed.pts_window, base.pts_window, "pts_window");
+            assert_eq!(
+                changed.max_samples_per_drain, base.max_samples_per_drain,
+                "max_samples_per_drain"
+            );
+            assert_eq!(changed.mp4.limits(), base.mp4.limits(), "mp4");
+            assert_eq!(changed.ts, base.ts, "ts");
+            assert_eq!(changed.ps, base.ps, "ps");
+            assert_eq!(
+                changed.matroska.max_held_bytes(),
+                base.matroska.max_held_bytes(),
+                "matroska"
+            );
+        }
+        {
+            let base = FileStreamLimits::for_profile(Profile::Server, test_matroska());
+            let value = MatroskaDemuxConfig::new(test_harness::collect::matroska_limits(), 1, 1);
+            let changed = base.clone().with_matroska(value.clone());
+            assert_eq!(changed.matroska.max_held_bytes(), value.max_held_bytes());
+            assert_eq!(
+                changed.max_queued_bytes, base.max_queued_bytes,
+                "max_queued_bytes"
+            );
+            assert_eq!(changed.read_ahead, base.read_ahead, "read_ahead");
+            assert_eq!(
+                changed.interleave_skew, base.interleave_skew,
+                "interleave_skew"
+            );
+            assert_eq!(changed.start_window, base.start_window, "start_window");
+            assert_eq!(
+                changed.start_window_bytes, base.start_window_bytes,
+                "start_window_bytes"
+            );
+            assert_eq!(changed.pts_window, base.pts_window, "pts_window");
+            assert_eq!(
+                changed.max_samples_per_drain, base.max_samples_per_drain,
+                "max_samples_per_drain"
+            );
+            assert_eq!(changed.mp4.limits(), base.mp4.limits(), "mp4");
+            assert_eq!(changed.ts, base.ts, "ts");
+            assert_eq!(changed.ps, base.ps, "ps");
+            assert_eq!(changed.flv, base.flv, "flv");
+        }
+    }
+}

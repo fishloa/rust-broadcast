@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `for_profile(Profile)` presets and a typed `with_*` setter per field on `TrunkLimits`, `SegmenterLimits`, `AudioFollowerLimits`, `PublishQueueLimits`, `HeldLimits`, `TsSessionLimits` and `FileStreamLimits` (which also takes the Matroska stage's `MatroskaDemuxConfig`), and `IngestConfig::for_profile(profile, handshake)` with `with_handshake`. Every preset number is a documented constant; `Embedded` values are provisional until measured on armv7/wasm32 (#4766).
+- `TrunkConfig` and `IngestConfig` derive `PartialEq` and `Eq` (#4766).
+
 ## [0.15.0] - 2026-12-04
 ### Breaking
 

@@ -37,91 +37,13 @@ impl SiblingTrunks for RouteHandle {
     }
 }
 
-/// Sample bytes the IDR-fallback hold keeps before it restarts: 32 MiB.
-const IDR_HOLD_MAX_BYTES: usize = 32 * 1024 * 1024;
-
-/// Video samples the start gate drops while waiting for a sync sample before
-/// it opens anyway: 1800, about 30 s at 60 fps.
-const START_GATE_MAX_VIDEO_DROPPED: u64 = 1800;
-
-/// Media time of video examined for captions before a route that found none
-/// declares `CLOSED-CAPTIONS=NONE`: 10 s.
-const CAPTION_SCAN_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// Cursor items one segmenter pump processes before it yields: 512.
-pub(crate) const PUMP_BATCH_ITEMS: usize = 512;
-
-/// Segments the pending-publish queue holds behind a stalled DVR pin before it
-/// force-expires the pin: 8.
-pub(crate) const PUBLISH_QUEUE_MAX_SEGMENTS: usize = 8;
-
-/// How long a pending-publish queue waits on a stalled DVR pin before it
-/// force-expires it: 30 s.
-pub(crate) const PUBLISH_QUEUE_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// Leader segment durations a program segmenter remembers to size gap
-/// placeholders: 512.
-const LEADER_DURATION_HISTORY: usize = 512;
-
-/// Samples one track may hold un-cut while waiting for a sync sample: 7200,
-/// 60 s of an anchor at 120 frames a second.
-const PENDING_MAX_SAMPLES: usize = 7200;
-
-/// Coded bytes one track may hold un-cut while waiting for a sync sample:
-/// 512 MiB.
-const PENDING_MAX_BYTES: usize = 512 * 1024 * 1024;
-
-const fn non_zero(n: usize) -> std::num::NonZeroUsize {
-    match std::num::NonZeroUsize::new(n) {
-        Some(n) => n,
-        None => std::num::NonZeroUsize::MIN,
-    }
-}
-
-/// The largest PCR gap a TS-HLS segment fills with PCR-only packets: 10 s; a
-/// larger gap is marked discontinuous and reported.
-const TS_MAX_PCR_FILL: std::time::Duration = std::time::Duration::from_secs(10);
-/// How long a TS-HLS cut waits for lagging audio, in further video: the
-/// origin's own default.
-const TS_CATCH_UP_HOLD: std::time::Duration = std::time::Duration::from_secs(1);
-
-/// The un-cut bounds of every segmenter this server builds.
-pub(crate) const PENDING_LIMITS: transmux::segmenter::PendingLimits =
-    transmux::segmenter::PendingLimits {
-        max_samples: non_zero(PENDING_MAX_SAMPLES),
-        max_bytes: non_zero(PENDING_MAX_BYTES),
-    };
-
-/// The pending-publish queue bounds of every segmenter and follower.
-pub(crate) const PUBLISH_QUEUE_LIMITS: media_plane::publish_queue::PublishQueueLimits =
-    media_plane::publish_queue::PublishQueueLimits {
-        max_queued_segments: PUBLISH_QUEUE_MAX_SEGMENTS,
-        max_wait: PUBLISH_QUEUE_MAX_WAIT,
-    };
-
-/// The bounds of every program segmenter this server runs.
-pub(crate) const SEGMENTER_LIMITS: media_plane::segmenter::program::SegmenterLimits =
-    media_plane::segmenter::program::SegmenterLimits {
-        idr_hold_max_bytes: IDR_HOLD_MAX_BYTES,
-        start_gate_max_video_dropped: START_GATE_MAX_VIDEO_DROPPED,
-        caption_scan_window: CAPTION_SCAN_WINDOW,
-        pump_batch_items: match std::num::NonZeroUsize::new(PUMP_BATCH_ITEMS) {
-            Some(n) => n,
-            None => std::num::NonZeroUsize::MIN,
-        },
-        publish: PUBLISH_QUEUE_LIMITS,
-        pending: PENDING_LIMITS,
-        ts_max_pcr_fill: TS_MAX_PCR_FILL,
-        ts_catch_up_hold: TS_CATCH_UP_HOLD,
-        trunk: super::BASE_TRUNK_LIMITS,
-        leader_duration_history: LEADER_DURATION_HISTORY,
-    };
-
 impl RouteHandle {
     /// Builds the segmenter configuration this route uses: target durations, container and all caller-owned bounds.
     pub fn segmenter_config(&self) -> SegmenterConfig {
         SegmenterConfig::new(
-            SEGMENTER_LIMITS,
+            media_plane::segmenter::program::SegmenterLimits::for_profile(
+                broadcast_core::Profile::Server,
+            ),
             SegmenterTargets {
                 target_duration: self.target_duration(),
                 part_target: self.part_target(),

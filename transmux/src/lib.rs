@@ -149,6 +149,25 @@
 //! Diagnostics and CLI: [`error`], [`validate`],
 //! [`DemuxEvent::InputDegraded`], [`cli`], `collect` (test-only driver).
 //!
+//! # Choosing limits
+//!
+//! No limit struct here has a `Default`. Each one offers
+//! `for_profile(broadcast_core::Profile)`, a complete preset whose every
+//! number is a documented constant, and a typed `with_*` setter per field:
+//!
+//! | Profile | Sized for |
+//! |---|---|
+//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values provisional until measured, #4766) |
+//! | `Device` | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
+//! | `Server` | a live origin or HLS server carrying several programs |
+//! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
+//!
+//! The presets: [`TsDemuxLimits`], [`segmenter::PendingLimits`],
+//! `TsHlsTimings`, `FlvDemuxLimits`, [`mux_stage::InterleaveLimits`], `PsDemuxLimits` and
+//! `RtpStreamLimits` (the last four behind their container features). A preset
+//! delivers a damaged unit flagged; dropping it is the caller's opt-in. The
+//! `transmux` binary sizes every limit with `Headend`.
+//!
 //! # Feature flags
 //!
 //! | Feature | Default | Description |

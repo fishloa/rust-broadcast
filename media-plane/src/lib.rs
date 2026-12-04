@@ -75,6 +75,27 @@
 //! - [`push_session`]: sans-IO decision core for a connected push output.
 //! - [`segmenter`]: per-programme segmenting plus audio and subtitle followers.
 //!
+//! # Choosing limits
+//!
+//! No limit struct here has a `Default`. Each one offers
+//! `for_profile(broadcast_core::Profile)`, a complete preset whose every
+//! number is a documented constant, and a typed `with_*` setter per field:
+//!
+//! | Profile | Sized for |
+//! |---|---|
+//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values provisional until measured, #4766) |
+//! | `Device` | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
+//! | `Server` | a live origin or HLS server carrying several programs |
+//! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
+//!
+//! The presets: [`trunk::TrunkLimits`], [`ingress::IngestConfig`] (the
+//! handshake deadline stays an argument), [`segmenter::program::SegmenterLimits`],
+//! [`segmenter::audio::AudioFollowerLimits`], [`publish_queue::PublishQueueLimits`],
+//! [`ts_session::HeldLimits`], [`ts_session::TsSessionLimits`] and
+//! [`file_stream::FileStreamLimits`] (which takes the Matroska stage's
+//! configuration until that crate's limits carry a preset). A preset delivers
+//! a damaged unit flagged; dropping it is the caller's opt-in.
+//!
 //! # Feature flags
 //!
 //! - `std` (default): trunk, ingress, egress, retention, segmenter and their dependencies.
@@ -113,6 +134,8 @@ pub mod ids;
 #[cfg(feature = "std")]
 #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub mod ingress;
+#[cfg(feature = "std")]
+mod preset_units;
 #[cfg(feature = "std")]
 #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub mod publish_queue;

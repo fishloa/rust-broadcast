@@ -96,6 +96,8 @@
 //!   runnable stage.
 //! - Give a spec enum its `Display`: [`impl_spec_display!`]; see its
 //!   documentation.
+//! - Size a limit struct for a class of deployment: [`Profile`] and the
+//!   struct's own `for_profile`; see [Choosing limits](#choosing-limits).
 //!
 //! # Modules
 //!
@@ -115,6 +117,24 @@
 //!
 //! Streaming: [`stage`] (the `Stage` contract, `Demand` and `Instant`),
 //! [`damage`] (skipped-content reports and the caller's policy).
+//!
+//! Sizing: [`profile`] (the [`Profile`] a limit preset is built for).
+//!
+//! # Choosing limits
+//!
+//! No limit struct in the workspace has a `Default`. A struct that offers
+//! `for_profile(Profile)` builds a complete, documented preset, and each field
+//! can then be replaced through its typed `with_*` setter.
+//!
+//! | Profile | Sized for |
+//! |---|---|
+//! | [`Profile::Embedded`] | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams |
+//! | [`Profile::Device`] | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
+//! | [`Profile::Server`] | a live origin or HLS server carrying several programs |
+//! | [`Profile::Headend`] | a whole multiplex with full SI/EPG, up to 2048 PIDs |
+//!
+//! A preset never chooses what happens to damaged input: it delivers a
+//! damaged unit flagged, and dropping it is the caller's opt-in.
 //!
 //! # Feature flags
 //!
@@ -148,6 +168,7 @@ pub mod damage;
 pub mod error;
 pub mod ids;
 pub mod len;
+pub mod profile;
 pub mod range;
 pub mod reserved;
 pub mod stage;
@@ -156,6 +177,7 @@ pub mod traits;
 pub mod units;
 pub mod wire;
 
+pub use profile::Profile;
 pub use traits::{Parse, ParsePrefix, ParseWith, Serialize};
 
 /// Generate a [`core::fmt::Display`] impl for a spec/field enum that delegates

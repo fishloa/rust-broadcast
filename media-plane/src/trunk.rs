@@ -686,7 +686,7 @@ pub enum RetentionClass {
 ///   `serde` deserialize of `0` into a `NonZeroUsize` field already fails as
 ///   an ordinary deserialization error at the config boundary, with no
 ///   hand-written check and no panic.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TrunkConfig {
     /// Bound, in entry count, on the [`RetentionClass::Timed`] ring.
@@ -8684,5 +8684,749 @@ mod tests {
             Some(SegmentSeq::new(4)),
             "segment 1's own part is closed; segment 4 is the open one"
         );
+    }
+}
+
+/// Embedded: 32 timed samples of headroom for one sample-level consumer. Provisional until measured on armv7/wasm32 (#4766).
+const TRUNK_TIMED_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(32);
+/// Device: 64 timed samples, the origin's live ring.
+const TRUNK_TIMED_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
+/// Server: 64 timed samples, the origin's live ring; the segmenter publishes segments, not samples.
+const TRUNK_TIMED_CAPACITY_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
+/// Headend: 2048 timed samples, a whole fetched segment of 60 fps video plus audio.
+const TRUNK_TIMED_CAPACITY_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(2048);
+/// Embedded: 8 sparse samples. Provisional until measured on armv7/wasm32 (#4766).
+const TRUNK_SPARSE_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(8);
+/// Device: 16 sparse samples, the origin's value.
+const TRUNK_SPARSE_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(16);
+/// Server: 16 sparse samples, the origin's value.
+const TRUNK_SPARSE_CAPACITY_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(16);
+/// Headend: 64 sparse samples for a multiplex's subtitle and data PIDs.
+const TRUNK_SPARSE_CAPACITY_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
+/// Embedded: 4 segments, the shortest window a live playlist advertises. Provisional until measured on armv7/wasm32 (#4766).
+const TRUNK_SEGMENT_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(4);
+/// Device: 8 segments, the origin's base window.
+const TRUNK_SEGMENT_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(8);
+/// Server: 8 segments, the origin's base window before a route sets its own.
+const TRUNK_SEGMENT_CAPACITY_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(8);
+/// Headend: 16 segments for a longer advertised window.
+const TRUNK_SEGMENT_CAPACITY_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(16);
+/// Embedded: 16 events. Provisional until measured on armv7/wasm32 (#4766).
+const TRUNK_EVENT_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(16);
+/// Device: 64 events, the origin's value.
+const TRUNK_EVENT_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
+/// Server: 64 events, the origin's value.
+const TRUNK_EVENT_CAPACITY_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
+/// Headend: 256 events for a multiplex's cue traffic.
+const TRUNK_EVENT_CAPACITY_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(256);
+/// Embedded: 16 live parts. Provisional until measured on armv7/wasm32 (#4766).
+const TRUNK_PART_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(16);
+/// Device: 64 live parts, the origin's value.
+const TRUNK_PART_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
+/// Server: 64 live parts, the origin's value.
+const TRUNK_PART_CAPACITY_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
+/// Headend: 256 live parts for a longer window.
+const TRUNK_PART_CAPACITY_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(256);
+/// Embedded: 16 concurrent listeners on one device. Provisional until measured on armv7/wasm32 (#4766).
+const TRUNK_WAITER_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(16);
+/// Device: 64 concurrent listeners within one player.
+const TRUNK_WAITER_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
+/// Server: 65 536 concurrent listeners, a resource-exhaustion backstop.
+const TRUNK_WAITER_CAPACITY_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(65_536);
+/// Headend: 65 536 concurrent listeners, the production headend backstop.
+const TRUNK_WAITER_CAPACITY_HEADEND: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(65_536);
+/// Embedded: 8 source reconnects a cursor may fall behind. Provisional until measured on armv7/wasm32 (#4766).
+const TRUNK_HANDOVER_LOG_CAPACITY_EMBEDDED: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(8);
+/// Device: 32 source reconnects a cursor may fall behind.
+const TRUNK_HANDOVER_LOG_CAPACITY_DEVICE: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(32);
+/// Server: 32 source reconnects, the origin's value.
+const TRUNK_HANDOVER_LOG_CAPACITY_SERVER: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(32);
+/// Headend: 32 source reconnects, the production headend value.
+const TRUNK_HANDOVER_LOG_CAPACITY_HEADEND: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(32);
+/// Embedded: 64 track-change markers. Provisional until measured on armv7/wasm32 (#4766).
+const TRUNK_TRACK_CHANGE_LOG_CAPACITY_EMBEDDED: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(64);
+/// Device: 256 track-change markers.
+const TRUNK_TRACK_CHANGE_LOG_CAPACITY_DEVICE: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(256);
+/// Server: 1024 track-change markers, the origin's value.
+const TRUNK_TRACK_CHANGE_LOG_CAPACITY_SERVER: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(1024);
+/// Headend: 1024 track-change markers, the production headend value.
+const TRUNK_TRACK_CHANGE_LOG_CAPACITY_HEADEND: core::num::NonZeroUsize =
+    crate::preset_units::non_zero(1024);
+/// Embedded: 5 s, so a stalled archive pin cannot hold a small device's ingest long. Provisional until measured on armv7/wasm32 (#4766).
+const TRUNK_STALL_INGEST_MAX_WAIT_EMBEDDED: core::time::Duration =
+    core::time::Duration::from_secs(5);
+/// Device: 10 s of a stalled archive pin before ingest evicts anyway.
+const TRUNK_STALL_INGEST_MAX_WAIT_DEVICE: core::time::Duration =
+    core::time::Duration::from_secs(10);
+/// Server: 30 s, the origin's value.
+const TRUNK_STALL_INGEST_MAX_WAIT_SERVER: core::time::Duration =
+    core::time::Duration::from_secs(30);
+/// Headend: 30 s, the production headend value.
+const TRUNK_STALL_INGEST_MAX_WAIT_HEADEND: core::time::Duration =
+    core::time::Duration::from_secs(30);
+
+impl TrunkLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            timed_capacity: profile.select(
+                TRUNK_TIMED_CAPACITY_EMBEDDED,
+                TRUNK_TIMED_CAPACITY_DEVICE,
+                TRUNK_TIMED_CAPACITY_SERVER,
+                TRUNK_TIMED_CAPACITY_HEADEND,
+            ),
+            sparse_capacity: profile.select(
+                TRUNK_SPARSE_CAPACITY_EMBEDDED,
+                TRUNK_SPARSE_CAPACITY_DEVICE,
+                TRUNK_SPARSE_CAPACITY_SERVER,
+                TRUNK_SPARSE_CAPACITY_HEADEND,
+            ),
+            segment_capacity: profile.select(
+                TRUNK_SEGMENT_CAPACITY_EMBEDDED,
+                TRUNK_SEGMENT_CAPACITY_DEVICE,
+                TRUNK_SEGMENT_CAPACITY_SERVER,
+                TRUNK_SEGMENT_CAPACITY_HEADEND,
+            ),
+            event_capacity: profile.select(
+                TRUNK_EVENT_CAPACITY_EMBEDDED,
+                TRUNK_EVENT_CAPACITY_DEVICE,
+                TRUNK_EVENT_CAPACITY_SERVER,
+                TRUNK_EVENT_CAPACITY_HEADEND,
+            ),
+            part_capacity: profile.select(
+                TRUNK_PART_CAPACITY_EMBEDDED,
+                TRUNK_PART_CAPACITY_DEVICE,
+                TRUNK_PART_CAPACITY_SERVER,
+                TRUNK_PART_CAPACITY_HEADEND,
+            ),
+            waiter_capacity: profile.select(
+                TRUNK_WAITER_CAPACITY_EMBEDDED,
+                TRUNK_WAITER_CAPACITY_DEVICE,
+                TRUNK_WAITER_CAPACITY_SERVER,
+                TRUNK_WAITER_CAPACITY_HEADEND,
+            ),
+            handover_log_capacity: profile.select(
+                TRUNK_HANDOVER_LOG_CAPACITY_EMBEDDED,
+                TRUNK_HANDOVER_LOG_CAPACITY_DEVICE,
+                TRUNK_HANDOVER_LOG_CAPACITY_SERVER,
+                TRUNK_HANDOVER_LOG_CAPACITY_HEADEND,
+            ),
+            track_change_log_capacity: profile.select(
+                TRUNK_TRACK_CHANGE_LOG_CAPACITY_EMBEDDED,
+                TRUNK_TRACK_CHANGE_LOG_CAPACITY_DEVICE,
+                TRUNK_TRACK_CHANGE_LOG_CAPACITY_SERVER,
+                TRUNK_TRACK_CHANGE_LOG_CAPACITY_HEADEND,
+            ),
+            stall_ingest_max_wait: profile.select(
+                TRUNK_STALL_INGEST_MAX_WAIT_EMBEDDED,
+                TRUNK_STALL_INGEST_MAX_WAIT_DEVICE,
+                TRUNK_STALL_INGEST_MAX_WAIT_SERVER,
+                TRUNK_STALL_INGEST_MAX_WAIT_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::timed_capacity`].
+    #[must_use]
+    pub fn with_timed_capacity(mut self, timed_capacity: core::num::NonZeroUsize) -> Self {
+        self.timed_capacity = timed_capacity;
+        self
+    }
+
+    /// Replace [`Self::sparse_capacity`].
+    #[must_use]
+    pub fn with_sparse_capacity(mut self, sparse_capacity: core::num::NonZeroUsize) -> Self {
+        self.sparse_capacity = sparse_capacity;
+        self
+    }
+
+    /// Replace [`Self::segment_capacity`].
+    #[must_use]
+    pub fn with_segment_capacity(mut self, segment_capacity: core::num::NonZeroUsize) -> Self {
+        self.segment_capacity = segment_capacity;
+        self
+    }
+
+    /// Replace [`Self::event_capacity`].
+    #[must_use]
+    pub fn with_event_capacity(mut self, event_capacity: core::num::NonZeroUsize) -> Self {
+        self.event_capacity = event_capacity;
+        self
+    }
+
+    /// Replace [`Self::part_capacity`].
+    #[must_use]
+    pub fn with_part_capacity(mut self, part_capacity: core::num::NonZeroUsize) -> Self {
+        self.part_capacity = part_capacity;
+        self
+    }
+
+    /// Replace [`Self::waiter_capacity`].
+    #[must_use]
+    pub fn with_waiter_capacity(mut self, waiter_capacity: core::num::NonZeroUsize) -> Self {
+        self.waiter_capacity = waiter_capacity;
+        self
+    }
+
+    /// Replace [`Self::handover_log_capacity`].
+    #[must_use]
+    pub fn with_handover_log_capacity(
+        mut self,
+        handover_log_capacity: core::num::NonZeroUsize,
+    ) -> Self {
+        self.handover_log_capacity = handover_log_capacity;
+        self
+    }
+
+    /// Replace [`Self::track_change_log_capacity`].
+    #[must_use]
+    pub fn with_track_change_log_capacity(
+        mut self,
+        track_change_log_capacity: core::num::NonZeroUsize,
+    ) -> Self {
+        self.track_change_log_capacity = track_change_log_capacity;
+        self
+    }
+
+    /// Replace [`Self::stall_ingest_max_wait`].
+    #[must_use]
+    pub fn with_stall_ingest_max_wait(
+        mut self,
+        stall_ingest_max_wait: core::time::Duration,
+    ) -> Self {
+        self.stall_ingest_max_wait = stall_ingest_max_wait;
+        self
+    }
+}
+
+#[cfg(test)]
+mod trunk_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = TrunkLimits::for_profile(Profile::Embedded);
+            assert_eq!(
+                limits.timed_capacity, TRUNK_TIMED_CAPACITY_EMBEDDED,
+                "timed_capacity"
+            );
+            assert_eq!(
+                limits.sparse_capacity, TRUNK_SPARSE_CAPACITY_EMBEDDED,
+                "sparse_capacity"
+            );
+            assert_eq!(
+                limits.segment_capacity, TRUNK_SEGMENT_CAPACITY_EMBEDDED,
+                "segment_capacity"
+            );
+            assert_eq!(
+                limits.event_capacity, TRUNK_EVENT_CAPACITY_EMBEDDED,
+                "event_capacity"
+            );
+            assert_eq!(
+                limits.part_capacity, TRUNK_PART_CAPACITY_EMBEDDED,
+                "part_capacity"
+            );
+            assert_eq!(
+                limits.waiter_capacity, TRUNK_WAITER_CAPACITY_EMBEDDED,
+                "waiter_capacity"
+            );
+            assert_eq!(
+                limits.handover_log_capacity, TRUNK_HANDOVER_LOG_CAPACITY_EMBEDDED,
+                "handover_log_capacity"
+            );
+            assert_eq!(
+                limits.track_change_log_capacity, TRUNK_TRACK_CHANGE_LOG_CAPACITY_EMBEDDED,
+                "track_change_log_capacity"
+            );
+            assert_eq!(
+                limits.stall_ingest_max_wait, TRUNK_STALL_INGEST_MAX_WAIT_EMBEDDED,
+                "stall_ingest_max_wait"
+            );
+        }
+        {
+            let limits = TrunkLimits::for_profile(Profile::Device);
+            assert_eq!(
+                limits.timed_capacity, TRUNK_TIMED_CAPACITY_DEVICE,
+                "timed_capacity"
+            );
+            assert_eq!(
+                limits.sparse_capacity, TRUNK_SPARSE_CAPACITY_DEVICE,
+                "sparse_capacity"
+            );
+            assert_eq!(
+                limits.segment_capacity, TRUNK_SEGMENT_CAPACITY_DEVICE,
+                "segment_capacity"
+            );
+            assert_eq!(
+                limits.event_capacity, TRUNK_EVENT_CAPACITY_DEVICE,
+                "event_capacity"
+            );
+            assert_eq!(
+                limits.part_capacity, TRUNK_PART_CAPACITY_DEVICE,
+                "part_capacity"
+            );
+            assert_eq!(
+                limits.waiter_capacity, TRUNK_WAITER_CAPACITY_DEVICE,
+                "waiter_capacity"
+            );
+            assert_eq!(
+                limits.handover_log_capacity, TRUNK_HANDOVER_LOG_CAPACITY_DEVICE,
+                "handover_log_capacity"
+            );
+            assert_eq!(
+                limits.track_change_log_capacity, TRUNK_TRACK_CHANGE_LOG_CAPACITY_DEVICE,
+                "track_change_log_capacity"
+            );
+            assert_eq!(
+                limits.stall_ingest_max_wait, TRUNK_STALL_INGEST_MAX_WAIT_DEVICE,
+                "stall_ingest_max_wait"
+            );
+        }
+        {
+            let limits = TrunkLimits::for_profile(Profile::Server);
+            assert_eq!(
+                limits.timed_capacity, TRUNK_TIMED_CAPACITY_SERVER,
+                "timed_capacity"
+            );
+            assert_eq!(
+                limits.sparse_capacity, TRUNK_SPARSE_CAPACITY_SERVER,
+                "sparse_capacity"
+            );
+            assert_eq!(
+                limits.segment_capacity, TRUNK_SEGMENT_CAPACITY_SERVER,
+                "segment_capacity"
+            );
+            assert_eq!(
+                limits.event_capacity, TRUNK_EVENT_CAPACITY_SERVER,
+                "event_capacity"
+            );
+            assert_eq!(
+                limits.part_capacity, TRUNK_PART_CAPACITY_SERVER,
+                "part_capacity"
+            );
+            assert_eq!(
+                limits.waiter_capacity, TRUNK_WAITER_CAPACITY_SERVER,
+                "waiter_capacity"
+            );
+            assert_eq!(
+                limits.handover_log_capacity, TRUNK_HANDOVER_LOG_CAPACITY_SERVER,
+                "handover_log_capacity"
+            );
+            assert_eq!(
+                limits.track_change_log_capacity, TRUNK_TRACK_CHANGE_LOG_CAPACITY_SERVER,
+                "track_change_log_capacity"
+            );
+            assert_eq!(
+                limits.stall_ingest_max_wait, TRUNK_STALL_INGEST_MAX_WAIT_SERVER,
+                "stall_ingest_max_wait"
+            );
+        }
+        {
+            let limits = TrunkLimits::for_profile(Profile::Headend);
+            assert_eq!(
+                limits.timed_capacity, TRUNK_TIMED_CAPACITY_HEADEND,
+                "timed_capacity"
+            );
+            assert_eq!(
+                limits.sparse_capacity, TRUNK_SPARSE_CAPACITY_HEADEND,
+                "sparse_capacity"
+            );
+            assert_eq!(
+                limits.segment_capacity, TRUNK_SEGMENT_CAPACITY_HEADEND,
+                "segment_capacity"
+            );
+            assert_eq!(
+                limits.event_capacity, TRUNK_EVENT_CAPACITY_HEADEND,
+                "event_capacity"
+            );
+            assert_eq!(
+                limits.part_capacity, TRUNK_PART_CAPACITY_HEADEND,
+                "part_capacity"
+            );
+            assert_eq!(
+                limits.waiter_capacity, TRUNK_WAITER_CAPACITY_HEADEND,
+                "waiter_capacity"
+            );
+            assert_eq!(
+                limits.handover_log_capacity, TRUNK_HANDOVER_LOG_CAPACITY_HEADEND,
+                "handover_log_capacity"
+            );
+            assert_eq!(
+                limits.track_change_log_capacity, TRUNK_TRACK_CHANGE_LOG_CAPACITY_HEADEND,
+                "track_change_log_capacity"
+            );
+            assert_eq!(
+                limits.stall_ingest_max_wait, TRUNK_STALL_INGEST_MAX_WAIT_HEADEND,
+                "stall_ingest_max_wait"
+            );
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| TrunkLimits::for_profile(p).timed_capacity);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "timed_capacity: {v:?}");
+        let v = Profile::ALL.map(|p| TrunkLimits::for_profile(p).sparse_capacity);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "sparse_capacity: {v:?}");
+        let v = Profile::ALL.map(|p| TrunkLimits::for_profile(p).segment_capacity);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "segment_capacity: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| TrunkLimits::for_profile(p).event_capacity);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "event_capacity: {v:?}");
+        let v = Profile::ALL.map(|p| TrunkLimits::for_profile(p).part_capacity);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "part_capacity: {v:?}");
+        let v = Profile::ALL.map(|p| TrunkLimits::for_profile(p).waiter_capacity);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "waiter_capacity: {v:?}");
+        let v = Profile::ALL.map(|p| TrunkLimits::for_profile(p).handover_log_capacity);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "handover_log_capacity: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| TrunkLimits::for_profile(p).track_change_log_capacity);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "track_change_log_capacity: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| TrunkLimits::for_profile(p).stall_ingest_max_wait);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "stall_ingest_max_wait: {v:?}"
+        );
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = TrunkLimits::for_profile(Profile::Server);
+            let value = crate::preset_units::non_zero(1);
+            let changed = base.with_timed_capacity(value);
+            assert_eq!(changed.timed_capacity, value);
+            assert_eq!(
+                changed.sparse_capacity, base.sparse_capacity,
+                "sparse_capacity"
+            );
+            assert_eq!(
+                changed.segment_capacity, base.segment_capacity,
+                "segment_capacity"
+            );
+            assert_eq!(
+                changed.event_capacity, base.event_capacity,
+                "event_capacity"
+            );
+            assert_eq!(changed.part_capacity, base.part_capacity, "part_capacity");
+            assert_eq!(
+                changed.waiter_capacity, base.waiter_capacity,
+                "waiter_capacity"
+            );
+            assert_eq!(
+                changed.handover_log_capacity, base.handover_log_capacity,
+                "handover_log_capacity"
+            );
+            assert_eq!(
+                changed.track_change_log_capacity, base.track_change_log_capacity,
+                "track_change_log_capacity"
+            );
+            assert_eq!(
+                changed.stall_ingest_max_wait, base.stall_ingest_max_wait,
+                "stall_ingest_max_wait"
+            );
+        }
+        {
+            let base = TrunkLimits::for_profile(Profile::Server);
+            let value = crate::preset_units::non_zero(1);
+            let changed = base.with_sparse_capacity(value);
+            assert_eq!(changed.sparse_capacity, value);
+            assert_eq!(
+                changed.timed_capacity, base.timed_capacity,
+                "timed_capacity"
+            );
+            assert_eq!(
+                changed.segment_capacity, base.segment_capacity,
+                "segment_capacity"
+            );
+            assert_eq!(
+                changed.event_capacity, base.event_capacity,
+                "event_capacity"
+            );
+            assert_eq!(changed.part_capacity, base.part_capacity, "part_capacity");
+            assert_eq!(
+                changed.waiter_capacity, base.waiter_capacity,
+                "waiter_capacity"
+            );
+            assert_eq!(
+                changed.handover_log_capacity, base.handover_log_capacity,
+                "handover_log_capacity"
+            );
+            assert_eq!(
+                changed.track_change_log_capacity, base.track_change_log_capacity,
+                "track_change_log_capacity"
+            );
+            assert_eq!(
+                changed.stall_ingest_max_wait, base.stall_ingest_max_wait,
+                "stall_ingest_max_wait"
+            );
+        }
+        {
+            let base = TrunkLimits::for_profile(Profile::Server);
+            let value = crate::preset_units::non_zero(1);
+            let changed = base.with_segment_capacity(value);
+            assert_eq!(changed.segment_capacity, value);
+            assert_eq!(
+                changed.timed_capacity, base.timed_capacity,
+                "timed_capacity"
+            );
+            assert_eq!(
+                changed.sparse_capacity, base.sparse_capacity,
+                "sparse_capacity"
+            );
+            assert_eq!(
+                changed.event_capacity, base.event_capacity,
+                "event_capacity"
+            );
+            assert_eq!(changed.part_capacity, base.part_capacity, "part_capacity");
+            assert_eq!(
+                changed.waiter_capacity, base.waiter_capacity,
+                "waiter_capacity"
+            );
+            assert_eq!(
+                changed.handover_log_capacity, base.handover_log_capacity,
+                "handover_log_capacity"
+            );
+            assert_eq!(
+                changed.track_change_log_capacity, base.track_change_log_capacity,
+                "track_change_log_capacity"
+            );
+            assert_eq!(
+                changed.stall_ingest_max_wait, base.stall_ingest_max_wait,
+                "stall_ingest_max_wait"
+            );
+        }
+        {
+            let base = TrunkLimits::for_profile(Profile::Server);
+            let value = crate::preset_units::non_zero(1);
+            let changed = base.with_event_capacity(value);
+            assert_eq!(changed.event_capacity, value);
+            assert_eq!(
+                changed.timed_capacity, base.timed_capacity,
+                "timed_capacity"
+            );
+            assert_eq!(
+                changed.sparse_capacity, base.sparse_capacity,
+                "sparse_capacity"
+            );
+            assert_eq!(
+                changed.segment_capacity, base.segment_capacity,
+                "segment_capacity"
+            );
+            assert_eq!(changed.part_capacity, base.part_capacity, "part_capacity");
+            assert_eq!(
+                changed.waiter_capacity, base.waiter_capacity,
+                "waiter_capacity"
+            );
+            assert_eq!(
+                changed.handover_log_capacity, base.handover_log_capacity,
+                "handover_log_capacity"
+            );
+            assert_eq!(
+                changed.track_change_log_capacity, base.track_change_log_capacity,
+                "track_change_log_capacity"
+            );
+            assert_eq!(
+                changed.stall_ingest_max_wait, base.stall_ingest_max_wait,
+                "stall_ingest_max_wait"
+            );
+        }
+        {
+            let base = TrunkLimits::for_profile(Profile::Server);
+            let value = crate::preset_units::non_zero(1);
+            let changed = base.with_part_capacity(value);
+            assert_eq!(changed.part_capacity, value);
+            assert_eq!(
+                changed.timed_capacity, base.timed_capacity,
+                "timed_capacity"
+            );
+            assert_eq!(
+                changed.sparse_capacity, base.sparse_capacity,
+                "sparse_capacity"
+            );
+            assert_eq!(
+                changed.segment_capacity, base.segment_capacity,
+                "segment_capacity"
+            );
+            assert_eq!(
+                changed.event_capacity, base.event_capacity,
+                "event_capacity"
+            );
+            assert_eq!(
+                changed.waiter_capacity, base.waiter_capacity,
+                "waiter_capacity"
+            );
+            assert_eq!(
+                changed.handover_log_capacity, base.handover_log_capacity,
+                "handover_log_capacity"
+            );
+            assert_eq!(
+                changed.track_change_log_capacity, base.track_change_log_capacity,
+                "track_change_log_capacity"
+            );
+            assert_eq!(
+                changed.stall_ingest_max_wait, base.stall_ingest_max_wait,
+                "stall_ingest_max_wait"
+            );
+        }
+        {
+            let base = TrunkLimits::for_profile(Profile::Server);
+            let value = crate::preset_units::non_zero(1);
+            let changed = base.with_waiter_capacity(value);
+            assert_eq!(changed.waiter_capacity, value);
+            assert_eq!(
+                changed.timed_capacity, base.timed_capacity,
+                "timed_capacity"
+            );
+            assert_eq!(
+                changed.sparse_capacity, base.sparse_capacity,
+                "sparse_capacity"
+            );
+            assert_eq!(
+                changed.segment_capacity, base.segment_capacity,
+                "segment_capacity"
+            );
+            assert_eq!(
+                changed.event_capacity, base.event_capacity,
+                "event_capacity"
+            );
+            assert_eq!(changed.part_capacity, base.part_capacity, "part_capacity");
+            assert_eq!(
+                changed.handover_log_capacity, base.handover_log_capacity,
+                "handover_log_capacity"
+            );
+            assert_eq!(
+                changed.track_change_log_capacity, base.track_change_log_capacity,
+                "track_change_log_capacity"
+            );
+            assert_eq!(
+                changed.stall_ingest_max_wait, base.stall_ingest_max_wait,
+                "stall_ingest_max_wait"
+            );
+        }
+        {
+            let base = TrunkLimits::for_profile(Profile::Server);
+            let value = crate::preset_units::non_zero(1);
+            let changed = base.with_handover_log_capacity(value);
+            assert_eq!(changed.handover_log_capacity, value);
+            assert_eq!(
+                changed.timed_capacity, base.timed_capacity,
+                "timed_capacity"
+            );
+            assert_eq!(
+                changed.sparse_capacity, base.sparse_capacity,
+                "sparse_capacity"
+            );
+            assert_eq!(
+                changed.segment_capacity, base.segment_capacity,
+                "segment_capacity"
+            );
+            assert_eq!(
+                changed.event_capacity, base.event_capacity,
+                "event_capacity"
+            );
+            assert_eq!(changed.part_capacity, base.part_capacity, "part_capacity");
+            assert_eq!(
+                changed.waiter_capacity, base.waiter_capacity,
+                "waiter_capacity"
+            );
+            assert_eq!(
+                changed.track_change_log_capacity, base.track_change_log_capacity,
+                "track_change_log_capacity"
+            );
+            assert_eq!(
+                changed.stall_ingest_max_wait, base.stall_ingest_max_wait,
+                "stall_ingest_max_wait"
+            );
+        }
+        {
+            let base = TrunkLimits::for_profile(Profile::Server);
+            let value = crate::preset_units::non_zero(1);
+            let changed = base.with_track_change_log_capacity(value);
+            assert_eq!(changed.track_change_log_capacity, value);
+            assert_eq!(
+                changed.timed_capacity, base.timed_capacity,
+                "timed_capacity"
+            );
+            assert_eq!(
+                changed.sparse_capacity, base.sparse_capacity,
+                "sparse_capacity"
+            );
+            assert_eq!(
+                changed.segment_capacity, base.segment_capacity,
+                "segment_capacity"
+            );
+            assert_eq!(
+                changed.event_capacity, base.event_capacity,
+                "event_capacity"
+            );
+            assert_eq!(changed.part_capacity, base.part_capacity, "part_capacity");
+            assert_eq!(
+                changed.waiter_capacity, base.waiter_capacity,
+                "waiter_capacity"
+            );
+            assert_eq!(
+                changed.handover_log_capacity, base.handover_log_capacity,
+                "handover_log_capacity"
+            );
+            assert_eq!(
+                changed.stall_ingest_max_wait, base.stall_ingest_max_wait,
+                "stall_ingest_max_wait"
+            );
+        }
+        {
+            let base = TrunkLimits::for_profile(Profile::Server);
+            let value = core::time::Duration::from_millis(1);
+            let changed = base.with_stall_ingest_max_wait(value);
+            assert_eq!(changed.stall_ingest_max_wait, value);
+            assert_eq!(
+                changed.timed_capacity, base.timed_capacity,
+                "timed_capacity"
+            );
+            assert_eq!(
+                changed.sparse_capacity, base.sparse_capacity,
+                "sparse_capacity"
+            );
+            assert_eq!(
+                changed.segment_capacity, base.segment_capacity,
+                "segment_capacity"
+            );
+            assert_eq!(
+                changed.event_capacity, base.event_capacity,
+                "event_capacity"
+            );
+            assert_eq!(changed.part_capacity, base.part_capacity, "part_capacity");
+            assert_eq!(
+                changed.waiter_capacity, base.waiter_capacity,
+                "waiter_capacity"
+            );
+            assert_eq!(
+                changed.handover_log_capacity, base.handover_log_capacity,
+                "handover_log_capacity"
+            );
+            assert_eq!(
+                changed.track_change_log_capacity, base.track_change_log_capacity,
+                "track_change_log_capacity"
+            );
+        }
     }
 }

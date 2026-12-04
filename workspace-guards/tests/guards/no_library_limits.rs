@@ -30,6 +30,17 @@
 //!    `*Bounds`: the caller builds those as a literal and passes them to `new`
 //!    (`docs/API-CONVENTIONS.md`, "Construction").
 //!
+//! A named preset (#4766) is the one sanctioned exception: a constant that a
+//! file names only inside `fn for_profile` bodies is the documented value of a
+//! [`broadcast_core::Profile`] preset, so neither its name nor a literal
+//! `Duration` in its value is a hit. A second test requires every public
+//! `*Limits` / `*Bounds` / `*Timings` struct of a library crate to offer
+//! `for_profile`, or to carry a reasoned entry in
+//! [`crate::no_library_limits_data::PRESET_EXEMPT`]. Only a `for_profile`
+//! defined in an inherent `impl` of a `*Limits` / `*Bounds` / `*Timings` /
+//! `*Config` type counts, and naming a `Profile::*` variant in library code is
+//! itself a hit: choosing the deployment class is the application's.
+//!
 //! "Cites a specification" is [`cites_a_specification`]: a `private/specs` path,
 //! a `§`, an `RFC <n>`, or a named standards body with a number.
 //!
@@ -111,6 +122,7 @@ pub const KIND_SENTINEL: &str = "max-sentinel";
 pub const KIND_OPTION: &str = "optional-limit";
 pub const KIND_LITERAL: &str = "literal";
 pub const KIND_NON_EXHAUSTIVE: &str = "non-exhaustive-value-struct";
+pub const KIND_PROFILE: &str = "profile-choice";
 const VALUE_STRUCT_SUFFIXES: &[&str] = &["Limits", "Timings", "Bounds"];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -167,6 +179,21 @@ impl Source {
         starts.extend(flat.match_indices('\n').map(|(i, _)| i + 1));
         Source {
             docs: production.lines().map(str::to_string).collect(),
+            code: flat.lines().map(str::to_string).collect(),
+            flat,
+            starts,
+        }
+    }
+
+    /// The whole file with comments and strings blanked, test items kept: the
+    /// test-item filter swallows the item after an attributed last field, which
+    /// would hide a struct from the preset check.
+    fn unfiltered(text: &str) -> Self {
+        let flat = scan::blank_comments_and_strings(text);
+        let mut starts = vec![0];
+        starts.extend(flat.match_indices('\n').map(|(i, _)| i + 1));
+        Source {
+            docs: text.lines().map(str::to_string).collect(),
             code: flat.lines().map(str::to_string).collect(),
             flat,
             starts,
@@ -576,16 +603,143 @@ fn detect_literal_timings(src: &Source, hits: &mut Vec<Hit>) {
     }
 }
 
+const PRESET_FN: &str = "fn for_profile(";
+
+fn word_at(flat: &str, at: usize, len: usize) -> bool {
+    let bytes = flat.as_bytes();
+    let ident = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+    !ident(at.checked_sub(1).and_then(|i| bytes.get(i))) && !ident(bytes.get(at + len))
+}
+
+/// Suffixes of the types whose `for_profile` builds a preset.
+const PRESET_TYPE_SUFFIXES: &[&str] = &["Limits", "Bounds", "Timings", "Config"];
+
+/// The body of every `fn for_profile(` defined directly in an inherent
+/// `impl <Name> {` block of a `*Limits` / `*Bounds` / `*Timings` / `*Config`
+/// type, as `(open, close)` offsets into `src.flat`. Only `name`'s blocks
+/// when `name` is given.
+fn preset_bodies(src: &Source, name: Option<&str>) -> Vec<(usize, usize)> {
+    let mut bodies = Vec::new();
+    for (at, _) in src.flat.match_indices("impl ") {
+        let line_start = src.flat[..at].rfind('\n').map_or(0, |n| n + 1);
+        if !src.flat[line_start..at].trim().is_empty() {
+            continue;
+        }
+        let Some(ty) = ident_after(&src.flat[at..], "impl ") else {
+            continue;
+        };
+        let after = &src.flat[at + "impl ".len() + ty.len()..];
+        if !after.trim_start().starts_with('{')
+            || !ends_with_any(ty, PRESET_TYPE_SUFFIXES)
+            || name.is_some_and(|n| n != ty)
+        {
+            continue;
+        }
+        let Some((open, close)) = src.body_after(at) else {
+            continue;
+        };
+        for (fn_at, _) in src.flat[open..close].match_indices(PRESET_FN) {
+            if let Some(body) = src.body_after(open + fn_at) {
+                bodies.push(body);
+            }
+        }
+    }
+    bodies
+}
+
+/// Line spans of the constants this file names only inside `for_profile`
+/// bodies: the documented values of a named preset.
+fn preset_const_spans(src: &Source) -> Vec<(usize, usize)> {
+    let bodies = preset_bodies(src, None);
+    if bodies.is_empty() {
+        return Vec::new();
+    }
+    let mut spans = Vec::new();
+    for (i, line) in src.code.iter().enumerate() {
+        let Some(name) = crate::magic_numbers::const_name(line.trim()) else {
+            continue;
+        };
+        let first = i + 1;
+        let last = src.code[i..]
+            .iter()
+            .position(|l| l.trim_end().ends_with(';'))
+            .map_or(first, |n| first + n);
+        let mut used = false;
+        let mut elsewhere = false;
+        for (at, _) in src.flat.match_indices(name) {
+            if !word_at(&src.flat, at, name.len()) {
+                continue;
+            }
+            let no = src.line_of(at);
+            if (first..=last).contains(&no) {
+                continue;
+            }
+            if bodies
+                .iter()
+                .any(|(open, close)| (*open..*close).contains(&at))
+            {
+                used = true;
+            } else {
+                elsewhere = true;
+            }
+        }
+        if used && !elsewhere {
+            spans.push((first, last));
+        }
+    }
+    spans
+}
+
+const PROFILE_VARIANTS: &[&str] = &[
+    "Profile::Embedded",
+    "Profile::Device",
+    "Profile::Server",
+    "Profile::Headend",
+];
+
+/// A library that names a `broadcast_core::Profile` variant has chosen its
+/// caller's deployment class: only an application chooses one. The file that
+/// defines the enum is exempt.
+fn detect_profile_choice(src: &Source, hits: &mut Vec<Hit>) {
+    if src.flat.contains("pub enum Profile") {
+        return;
+    }
+    for (i, line) in src.code.iter().enumerate() {
+        let named = PROFILE_VARIANTS.iter().any(|v| {
+            line.match_indices(v)
+                .any(|(at, _)| word_at(line, at, v.len()))
+        });
+        if named {
+            hits.push(Hit {
+                line: i + 1,
+                kind: KIND_PROFILE,
+                text: src.docs[i].trim().to_string(),
+            });
+        }
+    }
+}
+
 pub fn detect(text: &str) -> Vec<Hit> {
     let src = Source::new(text);
+    let mut hits = detect_all(&src);
+    let presets = preset_const_spans(&src);
+    hits.retain(|h| {
+        !(matches!(h.kind, KIND_CONST | KIND_LITERAL)
+            && presets.iter().any(|(a, b)| (*a..=*b).contains(&h.line)))
+    });
+    hits
+}
+
+fn detect_all(src: &Source) -> Vec<Hit> {
     let mut hits = Vec::new();
-    detect_defaults(&src, &mut hits);
-    detect_non_exhaustive_value_structs(&src, &mut hits);
-    detect_consts(&src, &mut hits);
-    detect_sentinels(&src, &mut hits);
-    detect_option_fields(&src, &mut hits);
-    detect_option_setters(&src, &mut hits);
-    detect_literal_timings(&src, &mut hits);
+    detect_defaults(src, &mut hits);
+    detect_non_exhaustive_value_structs(src, &mut hits);
+    detect_consts(src, &mut hits);
+    detect_sentinels(src, &mut hits);
+    detect_option_fields(src, &mut hits);
+    detect_option_setters(src, &mut hits);
+    detect_literal_timings(src, &mut hits);
+    detect_profile_choice(src, &mut hits);
     hits.sort_by_key(|h| (h.line, h.kind));
     hits.dedup();
     hits
@@ -643,6 +797,148 @@ fn library_crates_choose_no_limit() {
         problems.is_empty(),
         "library-chosen limit, timing or retry count (make it caller-supplied through a *Limits/*Timings/*Bounds value, cite the specification in the item's doc, or add a reasoned allowlist entry in no_library_limits_data.rs):\n{}",
         problems.join("\n")
+    );
+}
+
+/// The public `*Limits` / `*Bounds` / `*Timings` structs of `files` that no
+/// `impl` block gives a `for_profile`.
+pub fn structs_without_presets(files: &[(String, String)]) -> Vec<String> {
+    let sources: Vec<Source> = files
+        .iter()
+        .filter(|(rel, _)| !crate::magic_numbers::is_test_file(rel))
+        .map(|(_, text)| Source::unfiltered(text))
+        .collect();
+    let mut missing = Vec::new();
+    for src in &sources {
+        for line in &src.code {
+            let Some(name) = line
+                .trim()
+                .strip_prefix("pub struct ")
+                .and_then(|rest| ident_after(rest, ""))
+            else {
+                continue;
+            };
+            if !ends_with_any(name, VALUE_STRUCT_SUFFIXES) {
+                continue;
+            }
+            let offered = sources
+                .iter()
+                .any(|s| !preset_bodies(s, Some(name)).is_empty());
+            if !offered {
+                missing.push(name.to_string());
+            }
+        }
+    }
+    missing
+}
+
+#[test]
+fn limit_structs_offer_presets() {
+    let exempt = crate::no_library_limits_data::PRESET_EXEMPT;
+    let mut problems = Vec::new();
+    let mut used = vec![false; exempt.len()];
+    for c in crate::no_library_limits_data::TABLE {
+        let files = workspace_guards::src_files(c.name);
+        for name in structs_without_presets(&files) {
+            match exempt
+                .iter()
+                .position(|(krate, ty, _)| *krate == c.name && *ty == name)
+            {
+                Some(i) => used[i] = true,
+                None => problems.push(format!(
+                    "{}: `{name}` has no `for_profile` preset and no PRESET_EXEMPT entry",
+                    c.name
+                )),
+            }
+        }
+    }
+    for (i, (krate, ty, reason)) in exempt.iter().enumerate() {
+        if !used[i] {
+            problems.push(format!("stale PRESET_EXEMPT entry: {krate} {ty}"));
+        }
+        if reason.len() <= 20 {
+            problems.push(format!("PRESET_EXEMPT {krate} {ty}: reason too thin"));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn detector_preset_constants() {
+    let preset = "/// Server: a reason.\nconst MAX_QUEUE_SERVER: usize = 64;\n/// Server: wait.\nconst WAIT_SERVER: Duration = Duration::from_secs(5);\nimpl QueueLimits {\n    pub fn for_profile(p: Profile) -> Self {\n        Self { q: MAX_QUEUE_SERVER, w: WAIT_SERVER }\n    }\n}\n";
+    assert!(kinds(preset).is_empty());
+    let leaked = format!("{preset}fn other() -> usize {{ MAX_QUEUE_SERVER }}\n");
+    assert_eq!(kinds(&leaked), [KIND_CONST]);
+    assert_eq!(
+        kinds("const MAX_QUEUE_SERVER: usize = 64;\nfn new() -> usize { MAX_QUEUE_SERVER }\n"),
+        [KIND_CONST]
+    );
+}
+
+#[test]
+fn detector_preset_allowance_needs_a_limit_type_impl() {
+    let free_fn = "/// Our choice.\nconst WAIT_SERVER: Duration = Duration::from_secs(5);\nfn for_profile(p: Profile) -> Duration {\n    WAIT_SERVER\n}\n";
+    assert_eq!(kinds(free_fn), [KIND_LITERAL]);
+    let other_type = "/// Our choice.\nconst WAIT_SERVER: Duration = Duration::from_secs(5);\nimpl Session {\n    pub fn for_profile(p: Profile) -> Duration {\n        WAIT_SERVER\n    }\n}\n";
+    assert_eq!(kinds(other_type), [KIND_LITERAL]);
+    let config = "/// Our choice.\nconst WAIT_SERVER: Duration = Duration::from_secs(5);\nimpl IngestConfig {\n    pub fn for_profile(p: Profile) -> Duration {\n        WAIT_SERVER\n    }\n}\n";
+    assert!(kinds(config).is_empty());
+}
+
+#[test]
+fn detector_profile_choice_in_library_code() {
+    assert_eq!(
+        kinds(
+            "fn trunk() -> TrunkLimits {\n    TrunkLimits::for_profile(broadcast_core::Profile::Server)\n}\n"
+        ),
+        [KIND_PROFILE]
+    );
+    assert_eq!(kinds("let p = Profile::Headend;\n"), [KIND_PROFILE]);
+    assert!(
+        kinds("fn trunk(p: Profile) -> TrunkLimits {\n    TrunkLimits::for_profile(p)\n}\n")
+            .is_empty()
+    );
+    assert!(
+        kinds("// Profile::Server\nlet s = \"Profile::Server\";\nlet q = Profile::ServerLike;\n")
+            .is_empty()
+    );
+    assert!(
+        kinds("pub enum Profile {\n    Server,\n}\nconst A: [Profile; 1] = [Profile::Server];\n")
+            .is_empty()
+    );
+    assert!(
+        kinds("#[cfg(test)]\nmod tests {\n    fn f() { let p = Profile::Device; }\n}\n").is_empty()
+    );
+    let cli = Crate {
+        name: "synthetic",
+        app_paths: &[],
+        allow: &[],
+    };
+    let files = vec![(
+        "src/cli.rs".to_string(),
+        "const PROFILE: Profile = Profile::Headend;\n".to_string(),
+    )];
+    assert!(
+        problems_in(&cli, &files).is_empty(),
+        "the CLI module is application code"
+    );
+}
+
+#[test]
+fn detector_structs_without_presets() {
+    let files = vec![(
+        "src/a.rs".to_string(),
+        "pub struct ALimits {\n    pub a: usize,\n}\nimpl ALimits {\n    pub fn for_profile(p: Profile) -> Self { todo() }\n}\npub struct BLimits {\n    pub b: usize,\n}\nimpl BLimits {\n    pub fn new() -> Self { todo() }\n}\npub struct Stats {\n    pub c: usize,\n}\n".to_string(),
+    )];
+    assert_eq!(structs_without_presets(&files), ["BLimits"]);
+    let hidden = vec![(
+        "src/b.rs".to_string(),
+        "struct S {\n    #[cfg(test)]\n    moved: usize,\n}\n\npub struct CLimits {\n    pub c: usize,\n}\n".to_string(),
+    )];
+    assert_eq!(
+        structs_without_presets(&hidden),
+        ["CLimits"],
+        "a test-only last field must not hide the next struct"
     );
 }
 

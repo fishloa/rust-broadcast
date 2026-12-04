@@ -19260,3 +19260,640 @@ pub(crate) mod tests {
         }
     }
 }
+
+/// Embedded: 2 MiB holds one HD access unit on a device with a few hundred MB. Provisional until measured on armv7/wasm32 (#4766).
+const TS_DEMUX_MAX_PES_UNIT_BYTES_EMBEDDED: core::num::NonZeroUsize =
+    crate::units::non_zero(2 * crate::units::BYTES_PER_MIB);
+/// Device: 4 MiB holds one UHD access unit.
+const TS_DEMUX_MAX_PES_UNIT_BYTES_DEVICE: core::num::NonZeroUsize =
+    crate::units::non_zero(4 * crate::units::BYTES_PER_MIB);
+/// Server: 4 MiB, the production ceiling on one access unit.
+const TS_DEMUX_MAX_PES_UNIT_BYTES_SERVER: core::num::NonZeroUsize =
+    crate::units::non_zero(4 * crate::units::BYTES_PER_MIB);
+/// Headend: 4 MiB, the production headend ceiling on one access unit.
+const TS_DEMUX_MAX_PES_UNIT_BYTES_HEADEND: core::num::NonZeroUsize =
+    crate::units::non_zero(4 * crate::units::BYTES_PER_MIB);
+/// Embedded: 1 MiB covers the first few access units of a low-rate stream. Provisional until measured on armv7/wasm32 (#4766).
+const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_EMBEDDED: usize = crate::units::BYTES_PER_MIB;
+/// Device: 4 MiB, the backlog the demuxer held before it became the caller's.
+const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_DEVICE: usize = 4 * crate::units::BYTES_PER_MIB;
+/// Server: 4 MiB, the backlog the demuxer held before it became the caller's.
+const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_SERVER: usize = 4 * crate::units::BYTES_PER_MIB;
+/// Headend: 4 MiB per PID, the production headend backlog.
+const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_HEADEND: usize = 4 * crate::units::BYTES_PER_MIB;
+/// Embedded: 4 MiB, a few PIDs' backlog within a small memory budget. Provisional until measured on armv7/wasm32 (#4766).
+const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_EMBEDDED: usize = 4 * crate::units::BYTES_PER_MIB;
+/// Device: 16 MiB, one service's PIDs at the per-PID backlog.
+const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_DEVICE: usize = 16 * crate::units::BYTES_PER_MIB;
+/// Server: 64 MiB, so a PMT naming many PIDs cannot multiply the per-PID bound.
+const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_SERVER: usize = 64 * crate::units::BYTES_PER_MIB;
+/// Headend: 64 MiB across a whole multiplex's PIDs.
+const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_HEADEND: usize = 64 * crate::units::BYTES_PER_MIB;
+/// Embedded: 1 MiB of payload ahead of the first PAT/PMT of a single program. Provisional until measured on armv7/wasm32 (#4766).
+const TS_DEMUX_MAX_UNATTRIBUTED_BYTES_EMBEDDED: usize = crate::units::BYTES_PER_MIB;
+/// Device: 4 MiB, the value the demuxer used before it became the caller's.
+const TS_DEMUX_MAX_UNATTRIBUTED_BYTES_DEVICE: usize = 4 * crate::units::BYTES_PER_MIB;
+/// Server: 4 MiB, the value the demuxer used before it became the caller's.
+const TS_DEMUX_MAX_UNATTRIBUTED_BYTES_SERVER: usize = 4 * crate::units::BYTES_PER_MIB;
+/// Headend: 4 MiB, the production headend value.
+const TS_DEMUX_MAX_UNATTRIBUTED_BYTES_HEADEND: usize = 4 * crate::units::BYTES_PER_MIB;
+/// Embedded: 1024 queued degradation events between drains. Provisional until measured on armv7/wasm32 (#4766).
+const TS_DEMUX_MAX_DEGRADED_EVENTS_EMBEDDED: usize = 1024;
+/// Device: 65 536 queued degradation events between drains.
+const TS_DEMUX_MAX_DEGRADED_EVENTS_DEVICE: usize = 65_536;
+/// Server: 1 048 576, the origin's queued degradation events.
+const TS_DEMUX_MAX_DEGRADED_EVENTS_SERVER: usize = 1 << 20;
+/// Headend: 1 048 576 queued degradation events across a multiplex.
+const TS_DEMUX_MAX_DEGRADED_EVENTS_HEADEND: usize = 1 << 20;
+/// Embedded: 8 programmes, room for a small MPTS around the one played. Provisional until measured on armv7/wasm32 (#4766).
+const TS_DEMUX_MAX_PROGRAMS_EMBEDDED: usize = 8;
+/// Device: 64 programmes, above any terrestrial or satellite multiplex a player tunes.
+const TS_DEMUX_MAX_PROGRAMS_DEVICE: usize = 64;
+/// Server: 512 programmes, far above a real multiplex.
+const TS_DEMUX_MAX_PROGRAMS_SERVER: usize = 512;
+/// Headend: 512 programmes, far above a real multiplex.
+const TS_DEMUX_MAX_PROGRAMS_HEADEND: usize = 512;
+/// Embedded: 32 elementary PIDs, a few per programme. Provisional until measured on armv7/wasm32 (#4766).
+const TS_DEMUX_MAX_ES_PIDS_EMBEDDED: usize = 32;
+/// Device: 256 elementary PIDs across the programmes it follows.
+const TS_DEMUX_MAX_ES_PIDS_DEVICE: usize = 256;
+/// Server: 2048 elementary PIDs.
+const TS_DEMUX_MAX_ES_PIDS_SERVER: usize = 2048;
+/// Headend: 2048 elementary PIDs, a whole multiplex.
+const TS_DEMUX_MAX_ES_PIDS_HEADEND: usize = 2048;
+/// Embedded: 8 MiB of in-progress PES across its few PIDs. Provisional until measured on armv7/wasm32 (#4766).
+const TS_DEMUX_MAX_PES_TOTAL_BYTES_EMBEDDED: usize = 8 * crate::units::BYTES_PER_MIB;
+/// Device: 32 MiB of in-progress PES across one service's PIDs.
+const TS_DEMUX_MAX_PES_TOTAL_BYTES_DEVICE: usize = 32 * crate::units::BYTES_PER_MIB;
+/// Server: 64 MiB of in-progress PES across every PID.
+const TS_DEMUX_MAX_PES_TOTAL_BYTES_SERVER: usize = 64 * crate::units::BYTES_PER_MIB;
+/// Headend: 64 MiB of in-progress PES across a whole multiplex.
+const TS_DEMUX_MAX_PES_TOTAL_BYTES_HEADEND: usize = 64 * crate::units::BYTES_PER_MIB;
+/// Every profile delivers a damaged unit flagged; dropping it is the caller's opt-in.
+const TS_DEMUX_DAMAGED_UNITS: UnitLossPolicy = UnitLossPolicy::DeliverFlagged;
+
+impl TsDemuxLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_pes_unit_bytes: profile.select(
+                TS_DEMUX_MAX_PES_UNIT_BYTES_EMBEDDED,
+                TS_DEMUX_MAX_PES_UNIT_BYTES_DEVICE,
+                TS_DEMUX_MAX_PES_UNIT_BYTES_SERVER,
+                TS_DEMUX_MAX_PES_UNIT_BYTES_HEADEND,
+            ),
+            max_probe_backlog_bytes: profile.select(
+                TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_EMBEDDED,
+                TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_DEVICE,
+                TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_SERVER,
+                TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_HEADEND,
+            ),
+            max_probe_backlog_total_bytes: profile.select(
+                TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_EMBEDDED,
+                TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_DEVICE,
+                TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_SERVER,
+                TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_HEADEND,
+            ),
+            max_unattributed_bytes: profile.select(
+                TS_DEMUX_MAX_UNATTRIBUTED_BYTES_EMBEDDED,
+                TS_DEMUX_MAX_UNATTRIBUTED_BYTES_DEVICE,
+                TS_DEMUX_MAX_UNATTRIBUTED_BYTES_SERVER,
+                TS_DEMUX_MAX_UNATTRIBUTED_BYTES_HEADEND,
+            ),
+            max_degraded_events: profile.select(
+                TS_DEMUX_MAX_DEGRADED_EVENTS_EMBEDDED,
+                TS_DEMUX_MAX_DEGRADED_EVENTS_DEVICE,
+                TS_DEMUX_MAX_DEGRADED_EVENTS_SERVER,
+                TS_DEMUX_MAX_DEGRADED_EVENTS_HEADEND,
+            ),
+            max_programs: profile.select(
+                TS_DEMUX_MAX_PROGRAMS_EMBEDDED,
+                TS_DEMUX_MAX_PROGRAMS_DEVICE,
+                TS_DEMUX_MAX_PROGRAMS_SERVER,
+                TS_DEMUX_MAX_PROGRAMS_HEADEND,
+            ),
+            max_es_pids: profile.select(
+                TS_DEMUX_MAX_ES_PIDS_EMBEDDED,
+                TS_DEMUX_MAX_ES_PIDS_DEVICE,
+                TS_DEMUX_MAX_ES_PIDS_SERVER,
+                TS_DEMUX_MAX_ES_PIDS_HEADEND,
+            ),
+            max_pes_total_bytes: profile.select(
+                TS_DEMUX_MAX_PES_TOTAL_BYTES_EMBEDDED,
+                TS_DEMUX_MAX_PES_TOTAL_BYTES_DEVICE,
+                TS_DEMUX_MAX_PES_TOTAL_BYTES_SERVER,
+                TS_DEMUX_MAX_PES_TOTAL_BYTES_HEADEND,
+            ),
+            damaged_units: TS_DEMUX_DAMAGED_UNITS,
+        }
+    }
+
+    /// Replace [`Self::max_pes_unit_bytes`].
+    #[must_use]
+    pub fn with_max_pes_unit_bytes(mut self, max_pes_unit_bytes: core::num::NonZeroUsize) -> Self {
+        self.max_pes_unit_bytes = max_pes_unit_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_probe_backlog_bytes`].
+    #[must_use]
+    pub fn with_max_probe_backlog_bytes(mut self, max_probe_backlog_bytes: usize) -> Self {
+        self.max_probe_backlog_bytes = max_probe_backlog_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_probe_backlog_total_bytes`].
+    #[must_use]
+    pub fn with_max_probe_backlog_total_bytes(
+        mut self,
+        max_probe_backlog_total_bytes: usize,
+    ) -> Self {
+        self.max_probe_backlog_total_bytes = max_probe_backlog_total_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_unattributed_bytes`].
+    #[must_use]
+    pub fn with_max_unattributed_bytes(mut self, max_unattributed_bytes: usize) -> Self {
+        self.max_unattributed_bytes = max_unattributed_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_degraded_events`].
+    #[must_use]
+    pub fn with_max_degraded_events(mut self, max_degraded_events: usize) -> Self {
+        self.max_degraded_events = max_degraded_events;
+        self
+    }
+
+    /// Replace [`Self::max_programs`].
+    #[must_use]
+    pub fn with_max_programs(mut self, max_programs: usize) -> Self {
+        self.max_programs = max_programs;
+        self
+    }
+
+    /// Replace [`Self::max_es_pids`].
+    #[must_use]
+    pub fn with_max_es_pids(mut self, max_es_pids: usize) -> Self {
+        self.max_es_pids = max_es_pids;
+        self
+    }
+
+    /// Replace [`Self::max_pes_total_bytes`].
+    #[must_use]
+    pub fn with_max_pes_total_bytes(mut self, max_pes_total_bytes: usize) -> Self {
+        self.max_pes_total_bytes = max_pes_total_bytes;
+        self
+    }
+}
+
+#[cfg(test)]
+mod ts_demux_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = TsDemuxLimits::for_profile(Profile::Embedded);
+            assert_eq!(
+                limits.max_pes_unit_bytes, TS_DEMUX_MAX_PES_UNIT_BYTES_EMBEDDED,
+                "max_pes_unit_bytes"
+            );
+            assert_eq!(
+                limits.max_probe_backlog_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_EMBEDDED,
+                "max_probe_backlog_bytes"
+            );
+            assert_eq!(
+                limits.max_probe_backlog_total_bytes,
+                TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_EMBEDDED,
+                "max_probe_backlog_total_bytes"
+            );
+            assert_eq!(
+                limits.max_unattributed_bytes, TS_DEMUX_MAX_UNATTRIBUTED_BYTES_EMBEDDED,
+                "max_unattributed_bytes"
+            );
+            assert_eq!(
+                limits.max_degraded_events, TS_DEMUX_MAX_DEGRADED_EVENTS_EMBEDDED,
+                "max_degraded_events"
+            );
+            assert_eq!(
+                limits.max_programs, TS_DEMUX_MAX_PROGRAMS_EMBEDDED,
+                "max_programs"
+            );
+            assert_eq!(
+                limits.max_es_pids, TS_DEMUX_MAX_ES_PIDS_EMBEDDED,
+                "max_es_pids"
+            );
+            assert_eq!(
+                limits.max_pes_total_bytes, TS_DEMUX_MAX_PES_TOTAL_BYTES_EMBEDDED,
+                "max_pes_total_bytes"
+            );
+            assert_eq!(
+                limits.damaged_units, TS_DEMUX_DAMAGED_UNITS,
+                "damaged_units"
+            );
+        }
+        {
+            let limits = TsDemuxLimits::for_profile(Profile::Device);
+            assert_eq!(
+                limits.max_pes_unit_bytes, TS_DEMUX_MAX_PES_UNIT_BYTES_DEVICE,
+                "max_pes_unit_bytes"
+            );
+            assert_eq!(
+                limits.max_probe_backlog_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_DEVICE,
+                "max_probe_backlog_bytes"
+            );
+            assert_eq!(
+                limits.max_probe_backlog_total_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_DEVICE,
+                "max_probe_backlog_total_bytes"
+            );
+            assert_eq!(
+                limits.max_unattributed_bytes, TS_DEMUX_MAX_UNATTRIBUTED_BYTES_DEVICE,
+                "max_unattributed_bytes"
+            );
+            assert_eq!(
+                limits.max_degraded_events, TS_DEMUX_MAX_DEGRADED_EVENTS_DEVICE,
+                "max_degraded_events"
+            );
+            assert_eq!(
+                limits.max_programs, TS_DEMUX_MAX_PROGRAMS_DEVICE,
+                "max_programs"
+            );
+            assert_eq!(
+                limits.max_es_pids, TS_DEMUX_MAX_ES_PIDS_DEVICE,
+                "max_es_pids"
+            );
+            assert_eq!(
+                limits.max_pes_total_bytes, TS_DEMUX_MAX_PES_TOTAL_BYTES_DEVICE,
+                "max_pes_total_bytes"
+            );
+            assert_eq!(
+                limits.damaged_units, TS_DEMUX_DAMAGED_UNITS,
+                "damaged_units"
+            );
+        }
+        {
+            let limits = TsDemuxLimits::for_profile(Profile::Server);
+            assert_eq!(
+                limits.max_pes_unit_bytes, TS_DEMUX_MAX_PES_UNIT_BYTES_SERVER,
+                "max_pes_unit_bytes"
+            );
+            assert_eq!(
+                limits.max_probe_backlog_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_SERVER,
+                "max_probe_backlog_bytes"
+            );
+            assert_eq!(
+                limits.max_probe_backlog_total_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_SERVER,
+                "max_probe_backlog_total_bytes"
+            );
+            assert_eq!(
+                limits.max_unattributed_bytes, TS_DEMUX_MAX_UNATTRIBUTED_BYTES_SERVER,
+                "max_unattributed_bytes"
+            );
+            assert_eq!(
+                limits.max_degraded_events, TS_DEMUX_MAX_DEGRADED_EVENTS_SERVER,
+                "max_degraded_events"
+            );
+            assert_eq!(
+                limits.max_programs, TS_DEMUX_MAX_PROGRAMS_SERVER,
+                "max_programs"
+            );
+            assert_eq!(
+                limits.max_es_pids, TS_DEMUX_MAX_ES_PIDS_SERVER,
+                "max_es_pids"
+            );
+            assert_eq!(
+                limits.max_pes_total_bytes, TS_DEMUX_MAX_PES_TOTAL_BYTES_SERVER,
+                "max_pes_total_bytes"
+            );
+            assert_eq!(
+                limits.damaged_units, TS_DEMUX_DAMAGED_UNITS,
+                "damaged_units"
+            );
+        }
+        {
+            let limits = TsDemuxLimits::for_profile(Profile::Headend);
+            assert_eq!(
+                limits.max_pes_unit_bytes, TS_DEMUX_MAX_PES_UNIT_BYTES_HEADEND,
+                "max_pes_unit_bytes"
+            );
+            assert_eq!(
+                limits.max_probe_backlog_bytes, TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_HEADEND,
+                "max_probe_backlog_bytes"
+            );
+            assert_eq!(
+                limits.max_probe_backlog_total_bytes,
+                TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_HEADEND,
+                "max_probe_backlog_total_bytes"
+            );
+            assert_eq!(
+                limits.max_unattributed_bytes, TS_DEMUX_MAX_UNATTRIBUTED_BYTES_HEADEND,
+                "max_unattributed_bytes"
+            );
+            assert_eq!(
+                limits.max_degraded_events, TS_DEMUX_MAX_DEGRADED_EVENTS_HEADEND,
+                "max_degraded_events"
+            );
+            assert_eq!(
+                limits.max_programs, TS_DEMUX_MAX_PROGRAMS_HEADEND,
+                "max_programs"
+            );
+            assert_eq!(
+                limits.max_es_pids, TS_DEMUX_MAX_ES_PIDS_HEADEND,
+                "max_es_pids"
+            );
+            assert_eq!(
+                limits.max_pes_total_bytes, TS_DEMUX_MAX_PES_TOTAL_BYTES_HEADEND,
+                "max_pes_total_bytes"
+            );
+            assert_eq!(
+                limits.damaged_units, TS_DEMUX_DAMAGED_UNITS,
+                "damaged_units"
+            );
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| TsDemuxLimits::for_profile(p).max_pes_unit_bytes);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_pes_unit_bytes: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| TsDemuxLimits::for_profile(p).max_probe_backlog_bytes);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_probe_backlog_bytes: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| TsDemuxLimits::for_profile(p).max_probe_backlog_total_bytes);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_probe_backlog_total_bytes: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| TsDemuxLimits::for_profile(p).max_unattributed_bytes);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_unattributed_bytes: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| TsDemuxLimits::for_profile(p).max_degraded_events);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_degraded_events: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| TsDemuxLimits::for_profile(p).max_programs);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_programs: {v:?}");
+        let v = Profile::ALL.map(|p| TsDemuxLimits::for_profile(p).max_es_pids);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_es_pids: {v:?}");
+        let v = Profile::ALL.map(|p| TsDemuxLimits::for_profile(p).max_pes_total_bytes);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_pes_total_bytes: {v:?}"
+        );
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = TsDemuxLimits::for_profile(Profile::Server);
+            let value = crate::units::non_zero(1);
+            let changed = base.with_max_pes_unit_bytes(value);
+            assert_eq!(changed.max_pes_unit_bytes, value);
+            assert_eq!(
+                changed.max_probe_backlog_bytes, base.max_probe_backlog_bytes,
+                "max_probe_backlog_bytes"
+            );
+            assert_eq!(
+                changed.max_probe_backlog_total_bytes, base.max_probe_backlog_total_bytes,
+                "max_probe_backlog_total_bytes"
+            );
+            assert_eq!(
+                changed.max_unattributed_bytes, base.max_unattributed_bytes,
+                "max_unattributed_bytes"
+            );
+            assert_eq!(
+                changed.max_degraded_events, base.max_degraded_events,
+                "max_degraded_events"
+            );
+            assert_eq!(changed.max_programs, base.max_programs, "max_programs");
+            assert_eq!(changed.max_es_pids, base.max_es_pids, "max_es_pids");
+            assert_eq!(
+                changed.max_pes_total_bytes, base.max_pes_total_bytes,
+                "max_pes_total_bytes"
+            );
+            assert_eq!(changed.damaged_units, base.damaged_units, "damaged_units");
+        }
+        {
+            let base = TsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_probe_backlog_bytes(value);
+            assert_eq!(changed.max_probe_backlog_bytes, value);
+            assert_eq!(
+                changed.max_pes_unit_bytes, base.max_pes_unit_bytes,
+                "max_pes_unit_bytes"
+            );
+            assert_eq!(
+                changed.max_probe_backlog_total_bytes, base.max_probe_backlog_total_bytes,
+                "max_probe_backlog_total_bytes"
+            );
+            assert_eq!(
+                changed.max_unattributed_bytes, base.max_unattributed_bytes,
+                "max_unattributed_bytes"
+            );
+            assert_eq!(
+                changed.max_degraded_events, base.max_degraded_events,
+                "max_degraded_events"
+            );
+            assert_eq!(changed.max_programs, base.max_programs, "max_programs");
+            assert_eq!(changed.max_es_pids, base.max_es_pids, "max_es_pids");
+            assert_eq!(
+                changed.max_pes_total_bytes, base.max_pes_total_bytes,
+                "max_pes_total_bytes"
+            );
+            assert_eq!(changed.damaged_units, base.damaged_units, "damaged_units");
+        }
+        {
+            let base = TsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_probe_backlog_total_bytes(value);
+            assert_eq!(changed.max_probe_backlog_total_bytes, value);
+            assert_eq!(
+                changed.max_pes_unit_bytes, base.max_pes_unit_bytes,
+                "max_pes_unit_bytes"
+            );
+            assert_eq!(
+                changed.max_probe_backlog_bytes, base.max_probe_backlog_bytes,
+                "max_probe_backlog_bytes"
+            );
+            assert_eq!(
+                changed.max_unattributed_bytes, base.max_unattributed_bytes,
+                "max_unattributed_bytes"
+            );
+            assert_eq!(
+                changed.max_degraded_events, base.max_degraded_events,
+                "max_degraded_events"
+            );
+            assert_eq!(changed.max_programs, base.max_programs, "max_programs");
+            assert_eq!(changed.max_es_pids, base.max_es_pids, "max_es_pids");
+            assert_eq!(
+                changed.max_pes_total_bytes, base.max_pes_total_bytes,
+                "max_pes_total_bytes"
+            );
+            assert_eq!(changed.damaged_units, base.damaged_units, "damaged_units");
+        }
+        {
+            let base = TsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_unattributed_bytes(value);
+            assert_eq!(changed.max_unattributed_bytes, value);
+            assert_eq!(
+                changed.max_pes_unit_bytes, base.max_pes_unit_bytes,
+                "max_pes_unit_bytes"
+            );
+            assert_eq!(
+                changed.max_probe_backlog_bytes, base.max_probe_backlog_bytes,
+                "max_probe_backlog_bytes"
+            );
+            assert_eq!(
+                changed.max_probe_backlog_total_bytes, base.max_probe_backlog_total_bytes,
+                "max_probe_backlog_total_bytes"
+            );
+            assert_eq!(
+                changed.max_degraded_events, base.max_degraded_events,
+                "max_degraded_events"
+            );
+            assert_eq!(changed.max_programs, base.max_programs, "max_programs");
+            assert_eq!(changed.max_es_pids, base.max_es_pids, "max_es_pids");
+            assert_eq!(
+                changed.max_pes_total_bytes, base.max_pes_total_bytes,
+                "max_pes_total_bytes"
+            );
+            assert_eq!(changed.damaged_units, base.damaged_units, "damaged_units");
+        }
+        {
+            let base = TsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_degraded_events(value);
+            assert_eq!(changed.max_degraded_events, value);
+            assert_eq!(
+                changed.max_pes_unit_bytes, base.max_pes_unit_bytes,
+                "max_pes_unit_bytes"
+            );
+            assert_eq!(
+                changed.max_probe_backlog_bytes, base.max_probe_backlog_bytes,
+                "max_probe_backlog_bytes"
+            );
+            assert_eq!(
+                changed.max_probe_backlog_total_bytes, base.max_probe_backlog_total_bytes,
+                "max_probe_backlog_total_bytes"
+            );
+            assert_eq!(
+                changed.max_unattributed_bytes, base.max_unattributed_bytes,
+                "max_unattributed_bytes"
+            );
+            assert_eq!(changed.max_programs, base.max_programs, "max_programs");
+            assert_eq!(changed.max_es_pids, base.max_es_pids, "max_es_pids");
+            assert_eq!(
+                changed.max_pes_total_bytes, base.max_pes_total_bytes,
+                "max_pes_total_bytes"
+            );
+            assert_eq!(changed.damaged_units, base.damaged_units, "damaged_units");
+        }
+        {
+            let base = TsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_programs(value);
+            assert_eq!(changed.max_programs, value);
+            assert_eq!(
+                changed.max_pes_unit_bytes, base.max_pes_unit_bytes,
+                "max_pes_unit_bytes"
+            );
+            assert_eq!(
+                changed.max_probe_backlog_bytes, base.max_probe_backlog_bytes,
+                "max_probe_backlog_bytes"
+            );
+            assert_eq!(
+                changed.max_probe_backlog_total_bytes, base.max_probe_backlog_total_bytes,
+                "max_probe_backlog_total_bytes"
+            );
+            assert_eq!(
+                changed.max_unattributed_bytes, base.max_unattributed_bytes,
+                "max_unattributed_bytes"
+            );
+            assert_eq!(
+                changed.max_degraded_events, base.max_degraded_events,
+                "max_degraded_events"
+            );
+            assert_eq!(changed.max_es_pids, base.max_es_pids, "max_es_pids");
+            assert_eq!(
+                changed.max_pes_total_bytes, base.max_pes_total_bytes,
+                "max_pes_total_bytes"
+            );
+            assert_eq!(changed.damaged_units, base.damaged_units, "damaged_units");
+        }
+        {
+            let base = TsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_es_pids(value);
+            assert_eq!(changed.max_es_pids, value);
+            assert_eq!(
+                changed.max_pes_unit_bytes, base.max_pes_unit_bytes,
+                "max_pes_unit_bytes"
+            );
+            assert_eq!(
+                changed.max_probe_backlog_bytes, base.max_probe_backlog_bytes,
+                "max_probe_backlog_bytes"
+            );
+            assert_eq!(
+                changed.max_probe_backlog_total_bytes, base.max_probe_backlog_total_bytes,
+                "max_probe_backlog_total_bytes"
+            );
+            assert_eq!(
+                changed.max_unattributed_bytes, base.max_unattributed_bytes,
+                "max_unattributed_bytes"
+            );
+            assert_eq!(
+                changed.max_degraded_events, base.max_degraded_events,
+                "max_degraded_events"
+            );
+            assert_eq!(changed.max_programs, base.max_programs, "max_programs");
+            assert_eq!(
+                changed.max_pes_total_bytes, base.max_pes_total_bytes,
+                "max_pes_total_bytes"
+            );
+            assert_eq!(changed.damaged_units, base.damaged_units, "damaged_units");
+        }
+        {
+            let base = TsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_pes_total_bytes(value);
+            assert_eq!(changed.max_pes_total_bytes, value);
+            assert_eq!(
+                changed.max_pes_unit_bytes, base.max_pes_unit_bytes,
+                "max_pes_unit_bytes"
+            );
+            assert_eq!(
+                changed.max_probe_backlog_bytes, base.max_probe_backlog_bytes,
+                "max_probe_backlog_bytes"
+            );
+            assert_eq!(
+                changed.max_probe_backlog_total_bytes, base.max_probe_backlog_total_bytes,
+                "max_probe_backlog_total_bytes"
+            );
+            assert_eq!(
+                changed.max_unattributed_bytes, base.max_unattributed_bytes,
+                "max_unattributed_bytes"
+            );
+            assert_eq!(
+                changed.max_degraded_events, base.max_degraded_events,
+                "max_degraded_events"
+            );
+            assert_eq!(changed.max_programs, base.max_programs, "max_programs");
+            assert_eq!(changed.max_es_pids, base.max_es_pids, "max_es_pids");
+            assert_eq!(changed.damaged_units, base.damaged_units, "damaged_units");
+        }
+    }
+}

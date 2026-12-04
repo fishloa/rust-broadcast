@@ -13,8 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DiscontinuityKind::TimelineReanchored` carries a `TimelineStep` (signed ticks plus timescale) and the `DamageKind::TimelineRepaired` report beside it states the same step: its media time range runs from where the timeline stood to where it landed, so `end - start` is the signed step, negative for a step back (#4771).
 
 ### Breaking
-
 - `DiscontinuityKind::TimelineReanchored` is a struct variant `TimelineReanchored { step }`; match it with `{ .. }` (#4771).
+- `for_profile(Profile)` presets and a typed `with_*` setter per field on `TsDemuxLimits`, `PendingLimits`, `TsHlsTimings`, `FlvDemuxLimits`, `InterleaveLimits`, `PsDemuxLimits` and `RtpStreamLimits`. Every preset number is a documented constant; a preset delivers a damaged unit flagged (`UnitLossPolicy::DeliverFlagged`) and dropping it stays the caller's opt-in (#4766).
+### Changed
+- The `transmux` binary sizes its limits with `Profile::Headend` in place of its own constants. Its values are unchanged except the MP4/HEIF caps that were unlimited, which are now the preset's finite numbers (2^24 items, properties and references, 2^30 fragment samples, 2^24 item ranges, a 1 GiB resync scan); the 64 MiB TS PES unit ceiling stays the binary's own (#4766). The binary now keeps up to 16 MiB of top-level `free`, `skip`, `uuid` and file-level `meta` boxes it read (`max_carried_box_bytes` was 0) so a rewrite reproduces them byte-exact instead of dropping them (#4766).
 
 ## [0.34.0] - 2026-12-04
 - SCTE 35 `emsg` examples and tests use version 1 with a PeriodStart-relative `presentation_time` (ANSI/SCTE 214-1:2024 §7.7.1(2), §7.7.3, `private/specs-verified/scte/dash/scte-214-1-2024.md`).

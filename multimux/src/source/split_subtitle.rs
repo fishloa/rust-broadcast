@@ -106,7 +106,9 @@ pub(super) fn build_followers(
                 &page,
                 spec.timescale,
                 &serving.trunk,
-                super::segment::PUBLISH_QUEUE_LIMITS,
+                media_plane::publish_queue::PublishQueueLimits::for_profile(
+                    broadcast_core::Profile::Server,
+                ),
             )
         })
         .collect();

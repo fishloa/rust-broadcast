@@ -162,7 +162,7 @@ pub const TABLE: &[Crate] = &[
         // error kinds (hand-written `Display` delegating to each kind, no single static token per
         // variant). `stage::Demand` is a data-carrying request (an offset and
         // length, or a size hint), not a label. `CencScheme`, `Rounding`,
-        // `DamageKind`, `Severity` and `Disposition` carry `name()` +
+        // `DamageKind`, `Severity`, `Disposition` and `Profile` carry `name()` +
         // `impl_spec_display!`, so the set is pinned below.
         skip: &["BitError", "WireError", "Demand"],
         expected: Some(&[
@@ -171,8 +171,9 @@ pub const TABLE: &[Crate] = &[
             "DamageKind",
             "Severity",
             "Disposition",
+            "Profile",
         ]),
-        min_enums: Some(5),
+        min_enums: Some(6),
     },
     Crate {
         name: "broadcast-bitstream",

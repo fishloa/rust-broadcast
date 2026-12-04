@@ -1404,3 +1404,149 @@ impl GpmfEntry {
         }
     }
 }
+
+/// Embedded: 8 levels, deeper than a GoPro telemetry stream nests. Provisional until measured on armv7/wasm32 (#4766).
+const GPMF_MAX_DEPTH_EMBEDDED: u32 = 8;
+/// Device: 16 levels.
+const GPMF_MAX_DEPTH_DEVICE: u32 = 16;
+/// Server: 16 levels.
+const GPMF_MAX_DEPTH_SERVER: u32 = 16;
+/// Headend: 16 levels.
+const GPMF_MAX_DEPTH_HEADEND: u32 = 16;
+/// Embedded: 4096 entries over one stream. Provisional until measured on armv7/wasm32 (#4766).
+const GPMF_MAX_ENTRIES_EMBEDDED: usize = 4096;
+/// Device: 65 536 entries over one stream.
+const GPMF_MAX_ENTRIES_DEVICE: usize = 65_536;
+/// Server: 1 048 576 entries over one stream.
+const GPMF_MAX_ENTRIES_SERVER: usize = 1 << 20;
+/// Headend: 1 048 576 entries over one stream.
+const GPMF_MAX_ENTRIES_HEADEND: usize = 1 << 20;
+/// Embedded: 65 536 values over one stream. Provisional until measured on armv7/wasm32 (#4766).
+const GPMF_MAX_VALUES_EMBEDDED: usize = 65_536;
+/// Device: 1 048 576 values over one stream.
+const GPMF_MAX_VALUES_DEVICE: usize = 1 << 20;
+/// Server: 4 194 304 values, an hour of high-rate sensor samples.
+const GPMF_MAX_VALUES_SERVER: usize = 1 << 22;
+/// Headend: 4 194 304 values over one stream.
+const GPMF_MAX_VALUES_HEADEND: usize = 1 << 22;
+
+impl GpmfLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_depth: profile.select(
+                GPMF_MAX_DEPTH_EMBEDDED,
+                GPMF_MAX_DEPTH_DEVICE,
+                GPMF_MAX_DEPTH_SERVER,
+                GPMF_MAX_DEPTH_HEADEND,
+            ),
+            max_entries: profile.select(
+                GPMF_MAX_ENTRIES_EMBEDDED,
+                GPMF_MAX_ENTRIES_DEVICE,
+                GPMF_MAX_ENTRIES_SERVER,
+                GPMF_MAX_ENTRIES_HEADEND,
+            ),
+            max_values: profile.select(
+                GPMF_MAX_VALUES_EMBEDDED,
+                GPMF_MAX_VALUES_DEVICE,
+                GPMF_MAX_VALUES_SERVER,
+                GPMF_MAX_VALUES_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_depth`].
+    #[must_use]
+    pub fn with_max_depth(mut self, max_depth: u32) -> Self {
+        self.max_depth = max_depth;
+        self
+    }
+
+    /// Replace [`Self::max_entries`].
+    #[must_use]
+    pub fn with_max_entries(mut self, max_entries: usize) -> Self {
+        self.max_entries = max_entries;
+        self
+    }
+
+    /// Replace [`Self::max_values`].
+    #[must_use]
+    pub fn with_max_values(mut self, max_values: usize) -> Self {
+        self.max_values = max_values;
+        self
+    }
+}
+
+#[cfg(test)]
+mod gpmf_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = GpmfLimits::for_profile(Profile::Embedded);
+            assert_eq!(limits.max_depth, GPMF_MAX_DEPTH_EMBEDDED, "max_depth");
+            assert_eq!(limits.max_entries, GPMF_MAX_ENTRIES_EMBEDDED, "max_entries");
+            assert_eq!(limits.max_values, GPMF_MAX_VALUES_EMBEDDED, "max_values");
+        }
+        {
+            let limits = GpmfLimits::for_profile(Profile::Device);
+            assert_eq!(limits.max_depth, GPMF_MAX_DEPTH_DEVICE, "max_depth");
+            assert_eq!(limits.max_entries, GPMF_MAX_ENTRIES_DEVICE, "max_entries");
+            assert_eq!(limits.max_values, GPMF_MAX_VALUES_DEVICE, "max_values");
+        }
+        {
+            let limits = GpmfLimits::for_profile(Profile::Server);
+            assert_eq!(limits.max_depth, GPMF_MAX_DEPTH_SERVER, "max_depth");
+            assert_eq!(limits.max_entries, GPMF_MAX_ENTRIES_SERVER, "max_entries");
+            assert_eq!(limits.max_values, GPMF_MAX_VALUES_SERVER, "max_values");
+        }
+        {
+            let limits = GpmfLimits::for_profile(Profile::Headend);
+            assert_eq!(limits.max_depth, GPMF_MAX_DEPTH_HEADEND, "max_depth");
+            assert_eq!(limits.max_entries, GPMF_MAX_ENTRIES_HEADEND, "max_entries");
+            assert_eq!(limits.max_values, GPMF_MAX_VALUES_HEADEND, "max_values");
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| GpmfLimits::for_profile(p).max_depth);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_depth: {v:?}");
+        let v = Profile::ALL.map(|p| GpmfLimits::for_profile(p).max_entries);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_entries: {v:?}");
+        let v = Profile::ALL.map(|p| GpmfLimits::for_profile(p).max_values);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_values: {v:?}");
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = GpmfLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_depth(value);
+            assert_eq!(changed.max_depth, value);
+            assert_eq!(changed.max_entries, base.max_entries, "max_entries");
+            assert_eq!(changed.max_values, base.max_values, "max_values");
+        }
+        {
+            let base = GpmfLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_entries(value);
+            assert_eq!(changed.max_entries, value);
+            assert_eq!(changed.max_depth, base.max_depth, "max_depth");
+            assert_eq!(changed.max_values, base.max_values, "max_values");
+        }
+        {
+            let base = GpmfLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_values(value);
+            assert_eq!(changed.max_values, value);
+            assert_eq!(changed.max_depth, base.max_depth, "max_depth");
+            assert_eq!(changed.max_entries, base.max_entries, "max_entries");
+        }
+    }
+}
