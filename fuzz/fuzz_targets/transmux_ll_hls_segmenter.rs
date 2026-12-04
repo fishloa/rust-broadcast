@@ -52,8 +52,9 @@ fuzz_target!(|data: &[u8]| {
     let mut tainted = false;
     let mut fed: BTreeSet<u32> = BTreeSet::new();
     let mut next_id = 0u32;
-    let mut out: Vec<(LlHlsStageOutput, bool)> = Vec::new();
-    let mut reset_pending = false;
+    let mut out: Vec<LlHlsStageOutput> = Vec::new();
+    let mut broken = vec![false; script.specs.len()];
+    let mut opens_timeline: BTreeSet<u32> = BTreeSet::new();
     for op in &script.ops {
         let result = match op {
             Op::Sample { track, sample } => {
@@ -69,6 +70,9 @@ fuzz_target!(|data: &[u8]| {
                 );
                 if r.is_ok() {
                     fed.insert(id);
+                    if std::mem::take(&mut broken[*track]) {
+                        opens_timeline.insert(id);
+                    }
                 }
                 r
             }
@@ -114,15 +118,19 @@ fuzz_target!(|data: &[u8]| {
             tainted = true;
         }
         while let Some(item) = stage.poll() {
-            out.push((item, std::mem::take(&mut reset_pending)));
+            out.push(item);
         }
-        reset_pending |= matches!(op, Op::Discontinuity(_));
+        match op {
+            Op::Discontinuity(Some(track)) => broken[*track] = true,
+            Op::Discontinuity(None) => broken.fill(true),
+            _ => {}
+        }
     }
     if stage.finish().is_err() {
         tainted = true;
     }
     while let Some(item) = stage.poll() {
-        out.push((item, std::mem::take(&mut reset_pending)));
+        out.push(item);
     }
 
     let mut part_dts: Vec<Option<i64>> = vec![None; script.specs.len()];
@@ -131,11 +139,7 @@ fuzz_target!(|data: &[u8]| {
     let mut parts: Vec<(Vec<u32>, Duration, bool, bool)> = Vec::new();
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
-    for (item, reset) in &out {
-        if *reset {
-            part_dts = vec![None; script.specs.len()];
-            segment_dts = vec![None; script.specs.len()];
-        }
+    for item in &out {
         match item {
             LlHlsStageOutput::Part(part) => {
                 assert_eq!(
@@ -153,7 +157,7 @@ fuzz_target!(|data: &[u8]| {
                     .into_iter()
                     .filter(|s| s.track == anchor)
                     .collect();
-                let spans = track_spans(&script, &ids, &part_dts);
+                let spans = track_spans(&script, &ids, &part_dts, &opens_timeline);
                 let stated = stating(&script, anchor, &spans);
                 if !tainted {
                     let (ticks, scale) = stated.map_or((0, anchor_scale), |t| {
@@ -221,7 +225,7 @@ fuzz_target!(|data: &[u8]| {
                         .all(|id| sorted_seg.binary_search(id).is_ok()),
                     "a part holds a sample its segment does not"
                 );
-                let spans = track_spans(&script, &seg_ids, &segment_dts);
+                let spans = track_spans(&script, &seg_ids, &segment_dts, &opens_timeline);
                 let stated = stating(&script, anchor, &spans);
                 if !tainted {
                     let (ticks, scale) = stated.map_or((0, anchor_scale), |t| {
