@@ -4,6 +4,7 @@
 mod segmenter_script;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use broadcast_core::stage::{Instant, Stage};
@@ -16,6 +17,7 @@ use transmux::segment_log::LogCapacity;
 use transmux::segmenter::Segmenter;
 use transmux::smooth::{SmoothOrigin, SmoothSegmenter};
 use transmux::ts_hls::StreamingTsHlsSegmenter;
+use transmux::{DemuxEvent, StreamingTsDemux};
 
 const TS_PACKET: usize = 188;
 const PES_START: [u8; 3] = [0, 0, 1];
@@ -48,6 +50,9 @@ fn drive<S>(
     let mut tainted = false;
     let mut fed: BTreeSet<u32> = BTreeSet::new();
     let mut out: Vec<MuxOutput> = Vec::new();
+    let mut ts_bytes: Vec<u8> = Vec::new();
+    let mut broken = vec![false; script.specs.len()];
+    let mut opens_timeline: BTreeSet<u32> = BTreeSet::new();
     let drain = |stage: &mut dyn FnMut() -> Option<MuxOutput>, out: &mut Vec<MuxOutput>| {
         while let Some(item) = stage() {
             out.push(item);
@@ -66,6 +71,9 @@ fn drive<S>(
                 );
                 if r.is_ok() {
                     fed.insert(id);
+                    if std::mem::take(&mut broken[*track]) {
+                        opens_timeline.insert(id);
+                    }
                 }
                 r
             }
@@ -104,6 +112,11 @@ fn drive<S>(
         };
         tainted |= result.is_err();
         drain(&mut || stage.poll(), &mut out);
+        match op {
+            Op::Discontinuity(Some(track)) => broken[*track] = true,
+            Op::Discontinuity(None) => broken.fill(true),
+            _ => {}
+        }
     }
     tainted |= stage.finish().is_err();
     drain(&mut || stage.poll(), &mut out);
@@ -180,6 +193,59 @@ fn drive<S>(
                     }
                     last_dts(script, &ids, &mut model_dts);
                 }
+                if (family == Family::LlDash || family == Family::Smooth) && !tainted {
+                    let ids = script.ids_in_mdat(&segment.bytes);
+                    let spans = if family == Family::Smooth {
+                        smooth_spans(script, &ids, &model_dts, &opens_timeline)
+                    } else {
+                        track_spans(script, &ids, &model_dts, &opens_timeline)
+                    };
+                    let stated = stating(script, anchor, &spans);
+                    let (ticks, scale) = stated.map_or((0, script.specs[anchor].timescale.get()), |t| {
+                        (spans[t], script.specs[t].timescale.get())
+                    });
+                    let stated_scale = if family == Family::Smooth {
+                        segment.summary.timescale
+                    } else {
+                        scale
+                    };
+                    const SMOOTH_TIMESCALE: u32 = 10_000_000;
+                    let smooth_max_ns = ticks_nanos(u64::from(u32::MAX), SMOOTH_TIMESCALE);
+                    let smooth_monotone = {
+                        let mut last = model_dts.clone();
+                        ids.iter().all(|id| {
+                            let sent = &script.sent[id];
+                            let ok = sent.dts >= 0 && last[sent.track].is_none_or(|p| sent.dts >= p);
+                            last[sent.track] = Some(sent.dts);
+                            ok
+                        })
+                    };
+                    let want_ns = ticks_nanos(ticks, scale);
+                    if !(family == Family::Smooth
+                        && (!script.clean || !smooth_monotone || want_ns > smooth_max_ns))
+                    {
+                        let stated_ns = ticks_nanos(segment.summary.duration, stated_scale);
+                        let tolerance = if family == Family::Smooth {
+                            ids.len() as u128 * ticks_nanos(1, stated_scale)
+                        } else {
+                            0
+                        };
+                        assert!(
+                            stated_ns.abs_diff(want_ns) <= tolerance,
+                            "segment states {} ns, its stating track's clock is {} ns: {ids:?} {:?}",
+                            stated_ns,
+                            want_ns,
+                            ids.iter().map(|id| &script.sent[id]).collect::<Vec<_>>()
+                        );
+                    }
+                    if let Some(track) = stated {
+                        assert_eq!(
+                            segment.summary.track, script.specs[track].track_id,
+                            "segment names another track than the one it states"
+                        );
+                    }
+                    last_dts(script, &ids, &mut model_dts);
+                }
                 counted_samples += segment
                     .tracks
                     .iter()
@@ -198,6 +264,7 @@ fn drive<S>(
                 "a TS segment that is not whole packets"
             );
             count_pes_starts(bytes, &mut pes_per_pid);
+            ts_bytes.extend_from_slice(bytes);
             continue;
         }
         let ids = script.ids_in_mdat(bytes);
@@ -232,6 +299,9 @@ fn drive<S>(
             "the TS segments carry other PES counts per stream than the samples fed per track"
         );
     }
+    if family == Family::TsHls && !ts_bytes.is_empty() {
+        ts_roundtrip(&ts_bytes, script);
+    }
     if family == Family::Cmaf || family == Family::Smooth {
         assert_eq!(
             counted_samples as usize,
@@ -252,6 +322,92 @@ fn count_pes_starts(bytes: &[u8], per_pid: &mut BTreeMap<u16, usize>) {
             *per_pid.entry(packet.header.pid.value()).or_default() += 1;
         }
     }
+}
+
+fn ts_roundtrip(bytes: &[u8], script: &Script) {
+    let limits = transmux::TsDemuxLimits::new(
+        NonZeroUsize::new(1 << 20).expect("nonzero"),
+        256 << 10,
+        1 << 20,
+        256 << 10,
+        1 << 20,
+        512,
+        2048,
+        64 << 20,
+    );
+    let mut demux = StreamingTsDemux::new(limits);
+    demux.feed(bytes).expect("a segmenter produced invalid TS");
+    demux.finish().expect("a segmenter produced incomplete TS");
+    let mut seen: BTreeSet<u32> = BTreeSet::new();
+    let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
+    let mut read = || {
+        while let Some(event) = demux.poll_event() {
+            let DemuxEvent::Sample { track_id, sample, .. } = event else {
+                continue;
+            };
+            let track = script
+                .specs
+                .iter()
+                .position(|spec| spec.track_id == track_id)
+                .expect("a TS sample names a track the segmenter never announced");
+            let prefix = sample.readable_prefix();
+            if prefix.len() < ID_LEN {
+                continue;
+            }
+            let id = u32::from_be_bytes(prefix[..ID_LEN].try_into().expect("id"));
+            assert!(script.sent.contains_key(&id), "an unknown sample in TS: {id}");
+            assert!(seen.insert(id), "sample {id} emitted twice through TS");
+            assert!(
+                last_per_track[track].is_none_or(|last| last < id),
+                "TS decode order broken"
+            );
+            last_per_track[track] = Some(id);
+        }
+    };
+    read();
+}
+
+fn ticks_nanos(ticks: u64, timescale: u32) -> u128 {
+    const NANOS_PER_SEC: u128 = 1_000_000_000;
+    let scale = u128::from(timescale);
+    ((u128::from(ticks) * NANOS_PER_SEC + scale / 2) / scale).min(u128::from(u64::MAX))
+}
+
+fn smooth_spans(
+    script: &Script,
+    ids: &[u32],
+    previous: &[Option<i64>],
+    opens_timeline: &BTreeSet<u32>,
+) -> Vec<u64> {
+    (0..script.specs.len())
+        .map(|track| {
+            let samples: Vec<(u32, &Sent)> = ids
+                .iter()
+                .filter(|id| script.sent[*id].track == track)
+                .map(|id| (*id, &script.sent[id]))
+                .collect();
+            samples
+                .iter()
+                .enumerate()
+                .map(|(index, (id, sent))| {
+                    let next = samples
+                        .get(index + 1)
+                        .filter(|(next_id, _)| !opens_timeline.contains(next_id));
+                    match next {
+                        Some((_, next)) => next.dts.saturating_sub(sent.dts).max(0) as u64,
+                        None if opens_timeline.contains(id) => {
+                            u64::from(sent.duration.unwrap_or(0))
+                        }
+                        None => sent.duration.map(u64::from).unwrap_or_else(|| {
+                            previous[track].map_or(0, |last| {
+                                sent.dts.saturating_sub(last).max(0) as u64
+                            })
+                        }),
+                    }
+                })
+                .sum()
+        })
+        .collect()
 }
 
 fn check_segment(
