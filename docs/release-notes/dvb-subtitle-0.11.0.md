@@ -1,7 +1,3 @@
----
-status: DRAFT
----
-
 # dvb-subtitle 0.11.0
 
 _Released 2026-12-04._

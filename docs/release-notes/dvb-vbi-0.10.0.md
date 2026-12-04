@@ -1,7 +1,3 @@
----
-status: DRAFT
----
-
 # dvb-vbi 0.10.0
 
 _Released 2026-12-04._

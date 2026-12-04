@@ -1,7 +1,3 @@
----
-status: DRAFT
----
-
 # dvb-ci 0.15.0
 
 _Released 2026-12-04._

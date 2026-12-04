@@ -1,7 +1,3 @@
----
-status: DRAFT
----
-
 # dvb-simulcrypt 0.12.0
 
 _Released 2026-12-04._
