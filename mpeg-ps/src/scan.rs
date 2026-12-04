@@ -64,12 +64,12 @@ const PACK_STUFFING_LENGTH_MASK: u8 = 0x07;
 /// boundaries: a `00 00 01` prefix is three bytes.
 const START_CODE_PREFIX_LEN: usize = crate::PACKET_START_CODE_PREFIX.len();
 
-/// Embedded: 16 KiB of PES, a few seconds of a small elementary stream. Provisional until measured on armv7/wasm32 (#4766).
-const PES_CAP_EMBEDDED: usize = 16 << 10;
-/// Device: 32 KiB of PES, a playback read-ahead unit.
-const PES_CAP_DEVICE: usize = 32 << 10;
-/// Server: 64 KiB of PES across a live origin's programs.
-const PES_CAP_SERVER: usize = 64 << 10;
+/// Embedded: one PES is held at a time, so the 16-bit `PES_packet_length` maximum keeps every conformant packet acceptable.
+const PES_CAP_EMBEDDED: usize = MAX_PES_BYTES;
+/// Device: the same single-PES maximum; a smaller cap would reject valid long packets.
+const PES_CAP_DEVICE: usize = MAX_PES_BYTES;
+/// Server: the same single-PES maximum, independent of the number of programs.
+const PES_CAP_SERVER: usize = MAX_PES_BYTES;
 /// Headend: the 16-bit `PES_packet_length` maximum, a whole conformant packet.
 const PES_CAP_HEADEND: usize = MAX_PES_BYTES;
 
@@ -981,13 +981,28 @@ mod tests {
     }
 
     #[test]
+    fn embedded_preset_accepts_a_full_length_pes_packet() {
+        let bytes = pes(0xE0, &[0xAA; (u16::MAX as usize) - 8]);
+        assert_eq!(bytes.len(), MAX_PES_BYTES);
+        let mut scanner = PsScanner::new(PsLimits::for_profile(broadcast_core::Profile::Embedded));
+        scanner.feed(&bytes);
+        scanner.finish();
+        assert_eq!(
+            drain(&mut scanner).unwrap(),
+            vec![EventKind::Pes(0xE0, MAX_PES_BYTES), EventKind::End]
+        );
+    }
+
+    #[test]
     fn profile_presets_are_pinned() {
         let server = PsLimits::for_profile(broadcast_core::Profile::Server);
-        assert_eq!(server.max_pes_bytes, 64 << 10);
+        assert_eq!(server.max_pes_bytes, MAX_PES_BYTES);
         let headend = PsLimits::for_profile(broadcast_core::Profile::Headend);
         assert_eq!(headend.max_pes_bytes, MAX_PES_BYTES);
         let embedded = PsLimits::for_profile(broadcast_core::Profile::Embedded);
         let device = PsLimits::for_profile(broadcast_core::Profile::Device);
+        assert_eq!(embedded.max_pes_bytes, MAX_PES_BYTES);
+        assert_eq!(device.max_pes_bytes, MAX_PES_BYTES);
         assert!(embedded.max_pes_bytes <= device.max_pes_bytes);
         assert!(device.max_pes_bytes <= server.max_pes_bytes);
         assert!(server.max_pes_bytes <= headend.max_pes_bytes);
