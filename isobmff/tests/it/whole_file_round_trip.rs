@@ -1610,7 +1610,9 @@ fn sweep_one(bytes: &[u8]) -> Sweep {
 /// source holding the first differing byte (`end` past the last box), or
 /// `panicked` for the protected-track files this harness's rebuild cannot
 /// carry. A file moves out of this table when its rewrite becomes identical and
-/// the class must stay exact, so a change of behaviour is seen.
+/// the class must stay exact, so a change of behaviour is seen. The reasons each
+/// remaining class cannot be reproduced, and the file names in each, are in
+/// `isobmff/README.md`.
 const NOT_IDENTICAL: &[(&str, &str)] = &[
     ("public:dash/ondemand-gpac-pto-quirk/a_dashinit.mp4", "sidx"),
     ("public:dash/ondemand-sidx/a_dashinit.mp4", "sidx"),
@@ -1677,24 +1679,12 @@ const NOT_IDENTICAL: &[(&str, &str)] = &[
         "sidx",
     ),
     (
-        "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_dcfi_1920x1080_qp37.mp4",
-        "moof",
-    ),
-    (
         "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_inband_ps_1280x720_qp37.mp4",
         "sidx",
     ),
     (
         "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_outband_ps_1920x1080_qp37.mp4",
         "sidx",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_pase_unused_1280x720_qp37.mp4",
-        "moof",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_pase_used_1920x1080_and_1280x720_qp37.mp4",
-        "moof",
     ),
     (
         "conformance:file_features/under_consideration/vvc/vvc_substitute_subpicture_single_sample_track.mp4",

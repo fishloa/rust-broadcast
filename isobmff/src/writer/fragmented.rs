@@ -1139,7 +1139,8 @@ fn layout_run(
         run.data_offset.then_some(0),
         run.first_sample_flags,
         records,
-    ))
+    )
+    .with_trailing(run.trailing.clone()))
 }
 
 /// A recorded `tfhd`/`trex` default against the value a sample states.
@@ -1375,13 +1376,7 @@ fn offset_from_base(cursor: i64, delta: i64) -> Result<i32> {
     let value = cursor
         .checked_sub(delta)
         .ok_or(Error::InvalidInput("trun data_offset overflows"))?;
-    i32::try_from(value).map_err(|_| {
-        Error::InvalidValue(broadcast_core::error::InvalidValue::new(
-            "trun data_offset",
-            u64::try_from(value).unwrap_or(u64::MAX),
-            "fragment too large for the signed 32-bit trun data_offset",
-        ))
-    })
+    i32::try_from(value).map_err(|_| Error::fragment_too_large(i32::MAX as u64))
 }
 /// The one-based `stsd` entry a fragment's samples use, when it is not the
 /// default one.
@@ -2109,6 +2104,50 @@ mod tests {
             sync: true,
             composition_offset,
         }
+    }
+
+    #[test]
+    fn a_trun_data_offset_out_of_range_is_a_typed_fragment_limit() {
+        let error = offset_from_base(0, i64::MAX).expect_err("out of range");
+        assert!(matches!(error, Error::FragmentTooLarge { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn a_recorded_trun_tail_survives_layout_run() {
+        let meta = SampleMeta {
+            duration: 1_000,
+            sync: true,
+            description_index: 1,
+            ..SampleMeta::default()
+        };
+        let data = SampleData {
+            meta: &meta,
+            data: &[0xA5],
+        };
+        let track = FragmentTrack {
+            track_id: TrackId::new(1),
+            base_decode_time: 0,
+            samples: &[data],
+            trex: TrexDefaults::default(),
+        };
+        let tfhd = TrackFragmentHeaderBox::new(0, TrackId::new(1), None, None, None, None, None);
+        let tail = vec![0xA5; 28];
+        let run = crate::frag_layout::RunLayout {
+            version: 0,
+            fields: crate::frag_layout::RunFields::from_flags(0x0000_0300),
+            data_offset: true,
+            first_sample_flags: None,
+            sample_flags: Vec::new(),
+            sample_count: 1,
+            trailing: tail.clone(),
+        };
+        let trun = layout_run(&track, &tfhd, &run, &[data], 0).expect("recorded run");
+        assert_eq!(trun.trailing(), tail, "the tail is written back");
+        assert_eq!(
+            trun.try_to_bytes().expect("serialize").len() - 8,
+            20 + tail.len(),
+            "the written box accounts for the tail"
+        );
     }
 
     #[test]
