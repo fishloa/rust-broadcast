@@ -7,7 +7,7 @@ All notable changes to this crate are documented here. The format follows
 ## [Unreleased]
 ### Fixed
 
-- A failed `RecorderSlot` no longer reports a clean handover: the error that failed it and the backlog it dropped are carried into `Handover::error` and `Handover::lost`, including after a later `finish` attempt or a retarget (#4780).
+- A failed `RecorderSlot` no longer reports a clean handover: the error that failed it and the backlog it dropped are carried into `Handover::error` and `Handover::lost`, including after a later `finish` attempt or a retarget. The backlog stays owned by the slot so segments published after the failure are counted at handover, not when it fails (#4780).
 
 ## [0.2.0] - 2026-12-04
 ### Breaking

@@ -259,10 +259,17 @@ fn a_slot_failed_by_a_poll_is_not_clean_at_finish() {
     writer.publish_segment(segment(1)).expect("publish");
     assert!(matches!(slot.poll(at(0), None), Err(FsError::Io { .. })));
     assert!(slot.is_failed());
+    writer
+        .publish_segment(segment(2))
+        .expect("publish after failure");
     let handover = slot.finish(1, at(0), None);
     assert!(!handover.is_clean());
     assert!(matches!(handover.error(), Some(FsError::Io { .. })));
-    assert_eq!(handover.lost(), 1);
+    assert_eq!(
+        handover.lost(),
+        2,
+        "segments published after failure are lost too"
+    );
 }
 
 fn playlists(root: &std::path::Path, name: &str) -> Vec<String> {
