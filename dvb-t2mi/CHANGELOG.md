@@ -2,9 +2,10 @@
 
 ## [Unreleased]
 
+## [17.0.0] - 2026-12-04
 ### Breaking
 
-- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- Follows the broadcast-core 0.1 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `pump::T2miPump::raw` takes a `pump::RawLimits { hunt_bytes }`: the raw-mode resynchronisation buffer bound is the caller's, not the crate's `8202 * 4` (#4583).
 - `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `broadcast_core::bits::BitError` variants carry `what` (the field being read or written) and `BitReader`/`BitWriter`/`BitBuf` calls take it; `BitError::into_error` takes no argument and the lossy `From<BitError> for BufferTooShort` is gone.
@@ -13,16 +14,14 @@
 
 ### Changed
 
+- Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
+
 - `ts::PacketReassembler` is built on `mpeg_ts::unit::UnitReassembler` (back-to-back packets, authoritative pointer); an empty PUSI payload now drops sync and a continuation with no packet in progress is ignored only for formats that forbid it (#4402).
 
 ### Fixed
 
 - The T2-MI packet and L1-pre CRC seal and check go through `broadcast_common::crc32_mpeg2::{seal, verify}` (#4408).
 - `ts::PacketReassembler::feed_with_continuity` discards a legally repeated TS packet; the pump uses it instead of a private copy of the rule (#4402).
-
-## [16.0.1] - 2026-11-23
-### Changed
-- Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
 
 ## [16.0.0] - 2026-11-22
 ### Breaking

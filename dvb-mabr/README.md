@@ -5,6 +5,11 @@ DVB multicast ABR (ETSI TS 103 769 V1.2.1) session configuration XML parser and 
 [![crates.io](https://img.shields.io/crates/v/dvb-mabr.svg)](https://crates.io/crates/dvb-mabr)
 [![docs.rs](https://docs.rs/dvb-mabr/badge.svg)](https://docs.rs/dvb-mabr)
 
+Depends on `broadcast-common`, `broadcast-core` and `quick-xml`; complements
+`rmt-flute`, `broadcast-dash` and `broadcast-hls`. The
+[crate-root guide](https://docs.rs/dvb-mabr) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 **Does.** DVB-MABR delivers adaptive-bitrate streaming (DASH/HLS) over
@@ -87,8 +92,8 @@ let round_tripped = MulticastGatewayConfiguration::parse_str(&config.to_xml().un
 assert_eq!(config, round_tripped);
 ```
 
-Runnable examples: `cargo run -p dvb-mabr --example parse_session` and
-`--example build_session`.
+Runnable examples: `cargo run -p dvb-mabr --example parse_session`,
+`--example build_session` and `--example server_config`.
 
 ## What is implemented
 

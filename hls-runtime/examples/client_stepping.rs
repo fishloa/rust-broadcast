@@ -9,7 +9,7 @@
 //! # Usage
 //!
 //! ```bash
-//! cargo run --example client_stepping -p hls-runtime
+//! cargo run --features server --example client_stepping -p hls-runtime
 //! ```
 
 use std::num::NonZeroUsize;

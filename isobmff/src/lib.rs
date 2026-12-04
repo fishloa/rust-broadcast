@@ -1,135 +1,167 @@
-//! `isobmff` — the ISO/IEC 14496-12:2026 (ISO Base Media File Format) box
-//! layer: `size`/`type` box headers (including the 64-bit `largesize` and the
-//! `uuid` extended type), the top-level `ftyp`/`styp`/`mdat` set, the `moov`
-//! tree and its sample entries, the sample-table and movie-fragment boxes, the
-//! shared CENC box syntax (ISO/IEC 23001-7), and the DASH Event Message Box
-//! (`emsg`, ISO/IEC 23009-1).
+//! ISO Base Media File Format box syntax for Rust: `size`/`type` headers,
+//! sample tables and fragments, CENC protection, DASH `emsg`, still images and
+//! QuickTime atoms. `isobmff` sits below the muxing hub `transmux`: it depends
+//! only on `broadcast-core` and `thiserror` (plus optional `serde`), knows box
+//! syntax but never a media IR or codec bitstream, and is the box-only layer a
+//! validator, probe or segmenter builds on.
 //!
-//! This crate is deliberately below [`transmux`](https://docs.rs/transmux):
-//! it knows box syntax only, never the media IR or a codec bitstream. Its one
-//! workspace dependency is [`broadcast_core`], so a parser that only needs to
-//! walk MP4 boxes — a validator, a segmenter, a probe — no longer pulls in the
-//! whole container-muxing hub.
+//! # Quickstart
 //!
-//! Every wire structure implements the same symmetric pair as the rest of the
-//! workspace: [`Parse`](broadcast_core::Parse) borrows from the input, and
-//! [`Serialize`](broadcast_core::Serialize) writes it back byte-identically.
+//! Build one `ftyp` box, write it with the workspace `Serialize` contract,
+//! parse it back, and walk the top-level boxes:
 //!
-//! # Layout
+//! ```
+//! use broadcast_core::Serialize;
+//! use isobmff::{BoxIter, Error};
+//! use isobmff::segments::FileTypeBox;
 //!
-//! - [`box_types`] — box / FullBox headers, [`BoxType`],
-//!   the size-driven [`BoxIter`] walker, the header
-//!   writers, and the opaque round-trip carriers.
-//! - [`box_support`] — the shared flat-table and container-child helpers every
-//!   box module builds on.
-//! - [`init_segment`] — the `moov` box tree (`mvhd`/`trak`/`mdia`/`minf`/`stbl`
-//!   /`dinf`/`edts`/`mvex`), `stsd` and the audio sample entries, and the
-//!   box-level `protect_sample_entry`.
-//! - [`sample_entries`], [`subtitle_entries`], [`avc_parameter_set`],
-//!   [`track_reference`] — the visual sample entries (`avc1`/`hvc1`/`vvc1`/
-//!   `mp4v`), the `stpp`/`wvtt` subtitle entries, the AVC parameter set stream,
-//!   and `tref`.
-//! - [`segments`], [`timing`], [`visual_ext`], [`cenc`], [`sample_groups`],
-//!   [`movie_fragment`], [`frag_offsets`] — the box set and the §8.8.7/§8.8.8
-//!   fragment sample-offset resolver.
-//! - [`limits`] — the hostile-input caps every count or size read from a file
-//!   is checked against before anything is allocated.
-//! - [`sample_table`] — [`TrackCursor`], the lazy per-track walk over the
-//!   `stts`/`ctts`/`stsc`/`stsz`/`stz2`/`stco`/`co64`/`stss` tables, and the
-//!   run-length table builders.
-//! - [`writer`] — the sans-IO writers: [`writer::Writer::fragmented`]'s init
-//!   segment, the `moof`+`mdat` builder ([`writer::fragmented_segment`]), the
-//!   CENC media-segment protection pass
-//!   ([`writer::fragmented::protect_media_segment`]), and
-//!   [`writer::Writer::progressive`], which fixes a whole progressive file's
-//!   layout from an [`OwnedPlan`] before a sample byte arrives.
-//! - [`sample_table`] — [`TrackCursor`]/[`CursorState`], the lazy per-track
-//!   walk over the `stts`/`ctts`/`stsc`/`stsz`/`stz2`/`stco`/`co64`/`stss`
-//!   tables, and the run-length table builders.
-//! - [`registry`] — [`BoxRegistry`](registry::BoxRegistry) and
-//!   [`BoxDef`](registry::BoxDef): a third party registers its own private box
-//!   or sample entry, so a private `stsd` entry and a private `udta` atom come
-//!   back typed without this crate changing. An unregistered box stays
-//!   [`OpaqueBox`](box_support::OpaqueBox) and writes back unchanged.
-//! - [`frag_layout`] — [`frag_layout::FragmentLayout`], the write-back layout
-//!   of one movie fragment: which `tfhd`/`trun` fields a source states and
-//!   their values, the run splits, the child order including opaque boxes, the
-//!   boxes between fragments, and the forms of the `sidx` and `mfra` around
-//!   them. [`reader::FragmentInfo`] reports one per fragment and
-//!   [`writer::FragmentedWriter::set_fragment_layout`] reproduces it byte for
-//!   byte, recomputing every offset from where the fragment is written.
-//! - [`reader`], [`plan`] — the sans-IO progressive [`Reader`]: it asks for
-//!   structure byte ranges, surfaces every track and one [`SampleRef`] at a
-//!   time, and hands out a [`SamplePlan`] from the index alone. [`plan`] also
-//!   holds [`OwnedPlan`], the same tables with no borrow, and [`PlanBuilder`],
-//!   which builds one from pushed sample descriptors. Best effort is the
-//!   default: a structural fault that still leaves media addressable is
-//!   carried and reported as a [`broadcast_core::damage::Damage`] through
-//!   [`reader::Step::Damage`]. [`reader::Mode::Strict`] is the explicit
-//!   opt-in that refuses such a file instead.
-//! - [`quicktime`] — QuickTime atoms a camera or editing `.mov` carries, read
-//!   and written: sound description versions 1 and 2, `wave`, `gmhd`, `tmcd`,
-//!   `tapt`, chapter titles, and a `qt  ` or absent `ftyp`. Every `Serialize`
-//!   is the exact inverse of its `Parse`; [`writer::FileType::quicktime`] and
-//!   [`writer::FileType::without_ftyp`] write the brand choice.
-//! - [`reader`] over a fragmented file — the same state machine reads one
-//!   `moof` at a time, addresses its samples from the following `mdat`
-//!   headers, and seeks through a `sidx` or the trailing `mfra`/`tfra`.
-//! - [`avc_config`], [`hevc_config`], [`vvc_config`], [`nalu_types`], [`av1`],
-//!   [`vp9`], [`mp4esds`], [`ac3`], [`ac4`], [`dts`], [`flac`], [`opus`],
-//!   [`mpegh`], [`dovi`], [`hdr_boxes`], [`avs2`], [`avs3`], [`avs3_audio`] —
-//!   the codec decoder-configuration records, the `av01`/`vp09`/`avs3`/`avst`
-//!   sample entries, and the `esds` descriptor chain.
-//! - [`emsg`] — the MPEG-DASH Event Message Box (ISO/IEC 23009-1 §5.10.3.3,
-//!   version 0 and 1) and its version enum.
-//! - [`item`], [`image`], [`image_props`], [`image_derived`], [`image_groups`],
-//!   [`item_reader`], [`item_writer`] — the still-image item layer: the
-//!   ISO/IEC 14496-12:2026 §8.11/§8.15 item boxes, the ISO/IEC 23008-12:2025
-//!   (HEIF, third edition + Amendment 1) clause 6 image properties and derived
-//!   image item bodies, clause 6.8 entity groups, AVIF v1.2.0 properties and
-//!   brands, the sans-IO [`item_reader::ItemReader`] that yields a
-//!   [`item_reader::StillImage`] without holding the file, and the
-//!   [`item_writer::ItemWriter`] that builds one. Coded item data is opaque and
-//!   reported as byte ranges.
-//! - [`image_brands`], [`image_sequence`], [`region`], [`integrity`] — clause
-//!   10 brands and their structurally checkable findings, clause 7 image
-//!   sequence boxes (`ccst`, `auxi`, `refs`), clause 11 regions, masks and
-//!   region-track sample groups, and clause 8.4 integrity boxes.
-//! - [`cmaf_brands`] — the roles of the CMAF brands the MP4 registry lists
-//!   (structural, addressable-media-object, media-profile and supplemental-data
-//!   brands), grounded on the registry and CTA-5001-E, not on ISO/IEC 23000-19.
-//! - [`metadata`] — typed `udta`/`meta` metadata: QuickTime user-data text and
-//!   `©xyz`, 3GPP `loci`, `keys`/`ilst`/`data`/`mean`/`name` (iTunes
-//!   four-character and Apple `mdta` items), Nero `chpl`, and the logical
-//!   [`metadata::Metadata`] view. The reader emits it once as
-//!   [`reader::Step::Metadata`].
-//! - [`meta_track`] — the timed-metadata and text-track boxes: `uri `/`uriI`/
-//!   `txtC`/`mime`, `xml `/`bxml`, `cprt`, the track `keys` table with its
-//!   `keyd`/`loca`/`setu` children, and the `metx`/`mett`/`stxt`/`urim`/`mebx`
-//!   sample entries.
-//! - [`scheme`] — restricted, incomplete and scrambled stream schemes: `rinf`,
-//!   `csch`, `spki`, `scrb`, `cinf`.
-//! - [`audio_elements`] — audio rendering and element signalling: `ardi`,
-//!   `aelm`, `aedb`, `aepp`, `aepr`, `aesb`, `aesd`.
-//! - [`hint`] — the hint-track layer: `hnti`/`rtp `/`sdp `, the `hinf`
-//!   counters, `tims`/`tsro`/`snro`/`tssy`/`rssr`/`srpp`/`rtpx`/`rcsr`,
-//!   `tPAT`/`tPMT`/`tsti`/`istm`, the RTP/MPEG-2 TS hint sample entries and
-//!   the RTP sample format.
-//! - [`file_delivery`] — FLUTE file delivery: `fiin`/`paen`/`fpar`/`fecr`/
-//!   `fire`/`segr`/`gitn`, `fdsa`/`fdpa`/`extr`/`feci`, the FD hint sample
-//!   entry and the FD sample format; the `fdel` item information extension is
-//!   in [`item`].
+//! let ftyp = FileTypeBox {
+//!     major_brand: *b"iso5",
+//!     minor_version: 0,
+//!     compatible_brands: vec![*b"iso5", *b"iso6"],
+//! };
+//! let mut bytes = vec![0u8; ftyp.serialized_len()];
+//! ftyp.serialize_into(&mut bytes)?;
+//! assert_eq!(FileTypeBox::parse_box(&bytes)?, ftyp);
+//! for item in BoxIter::new(&bytes) {
+//!     assert!(item?.header.box_type.is(b"ftyp"));
+//! }
+//! # Ok::<(), Error>(())
+//! ```
 //!
-//! # Spec citations
+//! # How do I...
 //!
-//! - **Box / FullBox**: ISO/IEC 14496-12:2026 §4.2.
-//! - **Box order**: §7.3.4.
-//! - **Skip-unknown rule**: §4.2 — unknown type → ignore + skip via `size`.
-//! - **CENC boxes**: Common Encryption (de facto)
-//! - **`emsg`**: ISO/IEC 23009-1 §5.10.3.3; DASH-IF IOP Part 10 §6.1.
-//! - **Item layer**: ISO/IEC 14496-12:2026 §8.11, §8.15; ISO/IEC
-//!   23008-12:2025 clauses 6, 7, 8, 10 and 11, with Amendment 1 applied; AVIF
-//!   v1.2.0.
+//! - Walk top-level boxes: [`BoxIter`]; `examples/parse_boxes.rs`.
+//! - List tracks and sample counts in a file: [`driver::FileReader`]; `examples/list_samples.rs`.
+//! - Read one sample descriptor at a time without I/O: [`reader::Reader`]; no example yet.
+//! - Build a whole index before reading media bytes: [`plan::SamplePlan`]; no example yet. Build a plan from sample descriptors: [`plan::PlanBuilder`]; `examples/write_progressive.rs`.
+//! - Write an init segment and fragmented media: [`writer::Writer::fragmented`]; `examples/write_fragmented.rs`.
+//! - Write a progressive MP4 from a plan: [`writer::Writer::progressive`]; `examples/write_progressive.rs`.
+//! - Read or write a DASH Event Message Box: [`emsg::EmsgBox`]; `examples/parse_emsg.rs` and `examples/build_emsg.rs`.
+//! - Read still-image items from HEIF/AVIF: [`item_reader::ItemReader`]; `examples/heif_info.rs`.
+//! - Build a still-image file: [`item_writer::ItemWriter`]; `examples/build_avif.rs`.
+//! - Read metadata items and tags: [`metadata::Metadata`]; `examples/read_tags.rs`.
+//! - Register a private box type without forking this crate: [`registry::BoxRegistry`]; no example yet.
+//!
+//! # Modules
+//!
+//! **Framing and shared infrastructure**.
+//! - [`box_types`] — box headers, the size-driven walker and header writers.
+//! - [`box_support`] — flat-table parsing, opaque children and container-child order.
+//! - [`codes`] — shared typed code values.
+//! - [`registered`] — the typed identifier enums for brands, handlers, groups and schemes.
+//! - [`coverage`] — the typed-box registry table and MP4RA partitions.
+//! - [`cmaf_brands`] — the CMAF brand roles the registry lists.
+//! - [`dece`] — the `dece` sample-entry helpers.
+//! - [`limits`] — caller-supplied bounds for hostile input.
+//! - [`error`] — typed parse, serialize and validation errors.
+//! - [`damage`] — best-effort structural findings carried with usable media.
+//! - [`registry`] — third-party box and sample-entry registration.
+//!
+//! **Top-level boxes and movie structure**.
+//! - [`segments`] — `ftyp`, `styp`, `mdat`, `imda`, `tyco`, `etyp`, `otyp`.
+//! - [`init_segment`] — `moov`, its track and media tree, `stsd`, sample tables and audio entries.
+//! - [`sample_entries`] — visual sample entries and `btrt`.
+//! - [`subtitle_entries`] — `stpp` and `wvtt` subtitle entries.
+//! - [`track_reference`] — `tref` track-reference entries.
+//! - [`movie_fragment`] — `moof`, `mfhd`, `traf`, `tfhd`, `tfdt`, `trun`, `rsot`.
+//! - [`timing`] — `stts`, `ctts`, `cslg`, `elst`, `sidx`, `tfra`, `mfra`, `mfro`.
+//! - [`visual_ext`] — `pasp`, `clap`, `colr`, `amve`, `cclv`.
+//! - [`audio_boxes`] — `chnl`, `dmix`, `ludt` and `labl`.
+//! - [`track_desc`] — track-description boxes such as `elng`, `kind` and `tsel`.
+//! - [`index_boxes`] — `ssix`, `leva`, `pdin`, `trep` and `assp`.
+//! - [`sample_tables_extra`] — `stdp`, `padb`, `stsg` and `stsh`.
+//! - [`sample_groups`] — sample-group description and assignment boxes.
+//! - [`edit_timeline`] — edit-timeline helpers over the sample tables.
+//!
+//! **Codec configuration and sample entries**.
+//! - [`avc_config`] — `avcC`.
+//! - [`hevc_config`] — `hvcC`.
+//! - [`vvc_config`] — `vvcC`.
+//! - [`nalu_types`] — typed parameter-set and NAL-unit newtypes.
+//! - [`nalu_config_ext`] — configuration records built from in-band parameter sets.
+//! - [`nalu_sample_entry`] — NAL-unit sample-entry helpers.
+//! - [`nalu_scalable`] — SVC, MVC and L-HEVC configuration layers.
+//! - [`nalu_substream`] — substream and operating-point structures.
+//! - [`avc_parameter_set`] — the `avcp` parameter-set sample entry.
+//! - [`mp4esds`] — the `esds` descriptor chain.
+//! - [`ac3`] — `dac3` and `dec3`.
+//! - [`ac4`] — `dac4`.
+//! - [`dts`] — `ddts` and DTS sample entries.
+//! - [`dts_uhd`] — `udts`, `dtsx` and `dtsy`.
+//! - [`flac`] — `dfLa` and `fLaC`.
+//! - [`opus`] — `dOps` and `Opus`.
+//! - [`alac`] — `alac` and its magic cookie.
+//! - [`mpegh`] — `mhaC` and MPEG-H sample entries.
+//! - [`vp9`] — `vpcC` and `vp09`.
+//! - [`vp_codec`] — `vp08`, `SmDm` and `CoLL`.
+//! - [`av1`] — `av1C` and `av01`.
+//! - [`avs2`] — AVS2 configuration and sample entries.
+//! - [`avs3`] — AVS3 configuration, sample entries and groups.
+//! - [`avs3_audio`] — `dca3` and `av3a`.
+//! - [`dovi`] — `dvcC` and `dvvC`.
+//! - [`hdr_boxes`] — `mdcv` and `clli`.
+//! - [`vc1`] — `dvc1` and `vc-1`.
+//! - [`truehd`] — `dmlp` and `mlpa`.
+//! - [`pcm`] — `pcmC`, `ipcm` and `fpcm`.
+//! - [`ffv1`] — FFV1 entry and `glbl`.
+//! - [`iamf`] — `iacb` and `iamf`.
+//! - [`event_track`] — ISO/IEC 23001-18 event-track boxes.
+//! - [`timed_text`] — 3GPP timed-text boxes and the `TextSample` view.
+//! - [`dims`] — 3GPP DIMS boxes.
+//! - [`threegpp`] — 3GPP media boxes.
+//! - [`threegpp2`] — 3GPP2 speech boxes.
+//! - [`uncv`] — uncoded video profiles and sample entries.
+//! - [`multiview`] — multiview video boxes.
+//! - [`spherical`] — spherical-video boxes.
+//! - [`audio_elements`] — `ardi`, `aelm` and audio-element boxes.
+//! - [`operating_points`] — operating-point structures.
+//! - [`codec_entry`] — the shared codec-entry representation.
+//! - [`compressed`] — compressed-audio sample-entry helpers.
+//! - [`jp2`] — JPEG 2000 boxes.
+//!
+//! **Protection and streaming signalling**.
+//! - [`cenc`] — CENC encryption boxes, sample encryption and key rotation.
+//! - [`scheme`] — restricted, incomplete and scrambled stream schemes.
+//! - [`piff`] — PIFF 1.1 `uuid` protection boxes.
+//! - [`isma`] — ISMACryp protection boxes.
+//! - [`oma_drm`] — OMA DRM protection boxes.
+//! - [`adobe`] — Adobe F4V DRM and HTTP streaming boxes.
+//! - [`smooth`] — MS-SSTR `tfxd` and `tfrf` boxes.
+//! - [`emsg`] — the MPEG-DASH Event Message Box.
+//! - [`hint`] — hint-track boxes, entries and the RTP sample format.
+//! - [`file_delivery`] — FLUTE file-delivery boxes and sample formats.
+//! - [`dvb_file`] — DVB sample-group description and grouping boxes.
+//! - [`transform`] — matrix transformation helpers.
+//!
+//! **Metadata and still images**.
+//! - [`metadata`] — `udta`/`meta` metadata, iTunes items and location atoms.
+//! - [`gpmf`] — GoPro GPMF telemetry.
+//! - [`meta_track`] — timed-metadata and text-track sample entries.
+//! - [`item`] — ISO/IEC 14496-12:2026 item boxes.
+//! - [`image`] — HEIF image properties and derived-image bodies.
+//! - [`image_props`] — clause 6.5 image properties.
+//! - [`image_derived`] — `tmap` and `cfen` derived-image bodies.
+//! - [`image_groups`] — typed entity-group bodies.
+//! - [`image_brands`] — clause 10 brands and findings.
+//! - [`image_sequence`] — image-sequence boxes and sample groups.
+//! - [`region`] — clause 11 regions and region tracks.
+//! - [`integrity`] — `md5i` and `mint` integrity boxes.
+//! - [`item_reader`] — sans-IO still-image reader.
+//! - [`item_writer`] — still-image file writer.
+//!
+//! **Sans-IO reading, planning and writing**.
+//! - [`reader`] — the structure-demand reader for progressive and fragmented files.
+//! - [`plan`] — `SamplePlan`, `OwnedPlan` and `PlanBuilder`.
+//! - [`sample_table`] — the lazy per-track `TrackCursor`.
+//! - [`frag_offsets`] — fragment sample-offset resolution.
+//! - [`frag_layout`] — recorded fragment field choices and child order.
+//! - [`writer`] — fragmented and progressive box writers.
+//! - [`driver`] — blocking drivers over the reader.
+//! - [`framed`] — framed byte-range helpers.
+//!
+//! **QuickTime compatibility**.
+//! - [`quicktime`] — QuickTime atoms, sound descriptions and brand choices.
 //!
 //! # Feature flags
 //!
@@ -137,9 +169,27 @@
 //! |---------|---------|-------------|
 //! | `std`   | yes     | `std` glue; without it the crate is `no_std` + `alloc` |
 //! | `serde` | no      | `serde::Serialize` on the box types |
+//!
+//! # Spec citations
+//!
+//! - **Box / FullBox**: ISO/IEC 14496-12:2026 §4.2.
+//! - **Box order**: ISO/IEC 14496-12:2026 §7.3.4.
+//! - **Skip-unknown rule**: ISO/IEC 14496-12:2026 §4.2 — unknown type → ignore + skip via `size`.
+//! - **CENC boxes**: Common Encryption (de facto); ISO/IEC 23001-7:2016/Amd 1:2019 for multi-key `senc`.
+//! - **`emsg`**: ISO/IEC 23009-1 §5.10.3.3; DASH-IF IOP Part 10 §6.1.
+//! - **Item layer**: ISO/IEC 14496-12:2026 §8.11, §8.15; ISO/IEC
+//!   23008-12:2025 clauses 6, 7, 8, 10 and 11, with Amendment 1 applied; AVIF
+//!   v1.2.0.
+//!
+//! # Coverage evidence
+//!
+//! The typed-box registry, MP4RA partitions and per-box fixture evidence live
+//! in [`COVERAGE.md`](https://github.com/fishloa/rust-broadcast/blob/main/isobmff/docs/COVERAGE.md),
+//! linked from the crate README.
 
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 extern crate alloc;

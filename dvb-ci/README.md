@@ -16,6 +16,11 @@ a Conditional Access Module.
 dvb-si PmtSection --> dvb_ci::builder::build_ca_pmt --> ca_pmt object (9F 80 32) --> CICAM
 ```
 
+Built on `broadcast-core`, `broadcast-common`, `dvb-si` and `mpeg-ts`; used by
+`dvb-ci-runtime`. `no_std` + `alloc`, sans-IO, independently versioned. The
+[crate-root guide](https://docs.rs/dvb-ci) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 **Does.** Turns bytes into typed objects and back, losslessly: every TPDU, SPDU
@@ -75,15 +80,16 @@ assert_eq!(any.name(), "CA_INFO");
 assert_eq!(any.try_to_bytes().unwrap(), wire); // round-trips byte-for-byte
 ```
 
-Two runnable examples ship with the crate (`cargo run -p dvb-ci --example <name>`):
-`build_ca_pmt` (PMT to `ca_pmt`, stripping non-CA descriptors) and `parse_apdu`
-(dispatch and round-trip, including an unknown tag).
+Three runnable examples ship with the crate (`cargo run -p dvb-ci --example <name>`):
+`build_ca_pmt` (PMT to `ca_pmt`, stripping non-CA descriptors), `parse_apdu`
+(dispatch and round-trip, including an unknown tag) and `session_apdu` (an SPDU
+session header around an APDU).
 
 ## What is implemented
 
 | Layer | Objects |
 |---|---|
-| APDU framework | `ApduTag` (3 bytes, Table 58 constants); ASN.1 `length_field` codec with the coding form preserved (`length::LengthForm`); `AnyApdu` tag dispatch (`declare_apdus!` + drift test, 40 typed `apdu_tag`s plus an `Unknown` lossless fallthrough); 4-octet `ResourceId` |
+| APDU framework | `ApduTag` (3 bytes, Table 58 constants); ASN.1 `length_field` codec with the coding form preserved (`length::LengthForm`); `AnyApdu` tag dispatch (`declare_apdus!` + drift test, 40 typed `apdu_tag`s plus an `Unknown` lossless fallthrough); sealed `traits::ApduDef` dispatch plumbing; 4-octet `ResourceId` |
 | Resource Manager | `profile_enq` / `profile` / `profile_change` |
 | Application Information | `application_info_enq` / `application_info` / `enter_menu` |
 | CA Support | `ca_info_enq` / `ca_info`, `ca_pmt`, `ca_pmt_reply` |
@@ -105,8 +111,9 @@ Two runnable examples ship with the crate (`cargo run -p dvb-ci --example <name>
   rejected). A property test drives every dispatch enum with pseudo-random bodies.
 - **Preserved framing.** A CAM may code a length in a longer form than necessary
   (`82 00 09` for 9, captured on real hardware); `LengthForm` is kept on every
-  object and re-emitted. Reserved bits a peer sent are kept in typed `reserved`
-  fields (`broadcast_core::reserved::Reserved`), defaulting to the spec fill.
+  object and re-emitted. Reserved bits a peer sent are kept in typed
+  `broadcast_core::reserved::ReservedOnes` / `ReservedZero` fields, defaulting
+  to the spec fill; an out-of-range value is refused when the field is built.
 - **Typed PIDs.** Every 13-bit PID field is `mpeg_ts::pid::Pid`.
 - **Resource-scoped dispatch.** The extension resources reuse `0x9F80xx` tags, so
   they cannot join the global `AnyApdu`; dispatch is by resource id first.

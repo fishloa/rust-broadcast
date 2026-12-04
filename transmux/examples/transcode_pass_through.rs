@@ -35,7 +35,9 @@ use transmux::{
 };
 
 /// This program's Transport Stream bounds: no PES ceiling, 4 MiB of probe
-/// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
+/// backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed,
+/// 1 MiB of degraded-event reports, 512 programmes, 2048 elementary PIDs and
+/// 64 MiB of PES bytes held across PIDs.
 const TS_LIMITS: transmux::TsDemuxLimits = transmux::TsDemuxLimits::new(
     core::num::NonZeroUsize::MAX,
     4 << 20,

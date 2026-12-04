@@ -5,7 +5,7 @@
 //! is round-trip tested (parse → serialize → byte-identical). This shows the
 //! shape you follow when adding a new type.
 //!
-//! Run with: `cargo run -p broadcast-common --example implement_parse_serialize`
+//! Run with: `cargo run -p broadcast-core --example implement_parse_serialize`
 
 use broadcast_core::{Parse, Serialize};
 

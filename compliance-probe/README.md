@@ -5,6 +5,8 @@
 
 **A live TR 101 290 + PCR drift/jitter + SCTE-35 cue-sanity probe that records what it finds through the `metrics` facade, for a host process to render as Prometheus.**
 
+The [crate-root guide](https://docs.rs/compliance-probe) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
+
 ## What it does / what it does not
 
 Point it at a continuous feed and it checks, packet by packet, what an
@@ -82,7 +84,7 @@ is clock-independent: the test asserts 876 at every rate from frozen to
 
 ```toml
 [dependencies]
-compliance-probe = "0.11"
+compliance-probe = "0.12"
 ```
 
 ## Quick start
@@ -105,13 +107,15 @@ assert!(stats.in_sync);
 
 Runnable examples: `cargo run -p compliance-probe --example fixture_report`
 (plain byte-buffer feed, cross-checked against `dvb-conformance`) and
-`--example byte_tap_live` (the `media_plane::ByteTap` attachment point).
+`--example byte_tap_live` (the `media_plane::ByteTap` attachment point) and
+`--example cues_and_structure` (SCTE-35 cue sanity and the structural checks).
 
 ## What is implemented
 
 | Item | Purpose |
 |---|---|
-| `Probe` (`new`, `with_config(dvb_conformance::Config)`, `feed_ts_packet(&[u8;188], t)`, `conformance_stats`) | Per-packet and per-section checks |
+| `Probe` (`new(max_tracked_si_keys, pcr_limits)`, `with_config(dvb_conformance::Config, pcr_limits)`, `feed_ts_packet(&[u8;188], t)`, `conformance_stats`, `indicator_counts`) | Per-packet and per-section checks; `indicator_counts` is the per-indicator accounting `media-doctor watch` also publishes |
+| `PcrLimits::new(discontinuity_guard, ewma_alpha)` | Caller's PCR discontinuity guard and EWMA smoothing factor; required by `Probe::new` / `with_config` |
 | `Probe::drain_byte_tap`, `drain_event_cursor`, `note_media_time`; `trunk_bridge::TrunkBridge` (`std`) | One bounded, non-blocking cursor on a `media_plane::ByteTap` (TR 101 290 needs raw wire bytes: a demuxed sample has already dropped the continuity counter) and on a `Trunk`'s `EventCursor` (SCTE-35), never a second copy of the stream |
 | `conformance::PcrSample { pid, drift_ppm, jitter_ppm }` | Per-PID PCR estimate; baseline resets on `discontinuity_indicator` |
 | `scte35::{Scte35Sanity, check_section}` | `Malformed`, `NotSpliceInsert`, `Immediate`, `InFuture`, `InPast`, `Cancelled`, `Encrypted` (a well-formed encrypted section counts `metric_names::SCTE35_ENCRYPTED_TOTAL` = `compliance_probe_scte35_encrypted_total`); the cue semantics behind the verdict are `scte35_splice::{splice_event, judge_splice_time}` |

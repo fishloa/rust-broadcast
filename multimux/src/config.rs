@@ -619,6 +619,7 @@ pub enum PushFormat {
 }
 
 impl PushFormat {
+    /// The spec token used in config dumps and admin status for this push format.
     pub fn name(&self) -> &'static str {
         match self {
             PushFormat::Ts => "ts",

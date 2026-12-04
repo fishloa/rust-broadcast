@@ -6,7 +6,9 @@
 
 EBU R 128 / ITU-R BS.1770-5 loudness measurement for Rust: K-weighting,
 momentary / short-term / integrated loudness (LUFS), loudness range (LU) and
-true-peak (dBTP), plus the Chinese NRTA loudness target profiles.
+true-peak (dBTP), plus the Chinese NRTA loudness target profiles. The
+[crate-root guide](https://docs.rs/broadcast-loudness) has the quickstart, the
+`How do I...` task index and the module map.
 
 ## What it does / what it does not
 
@@ -29,7 +31,9 @@ a measurement with the Chinese GY/T targets.
   and GY/T 263-2012 (meter requirements) are not implemented as such: the crate
   measures with BS.1770-5, which the GY/T 282 / 377 / 379 standards accept within
   a stated 2 dB measurement-device tolerance.
-- Tech 3341 / 3342 cases that need the EBU reference WAV files are not exercised.
+- Tech 3341 true-peak cases 20-23 are checked against the EBU reference WAVs
+  when the private fixtures are checked out; Tech 3342 cases 5-6 need real
+  programme files and are not exercised.
 
 ## Standards supported
 
@@ -46,7 +50,9 @@ a measurement with the Chinese GY/T targets.
 Editions were checked against the vendored texts in `private/specs-md/`
 (`itu_r_bs1770-5_202311_loudness`, `ebu_r128_v5_202311_...`,
 `ebu_tech_3341_v4_202311_...`, `ebu_tech_3342_v4_202311_...`, and the
-`nrta_gyt_282_2014` / `377_2023` / `379_2023` conversions).
+`nrta_gyt_282_2014` / `377_2023` / `379_2023` conversions). GY/T 379's
+clause 10 is cited from the English transcription in `private/specs-md-en/`
+(`nrta_gyt_379_2023_dtv_audio_loudness_monitoring.en.md`).
 
 ## Features
 
@@ -85,8 +91,8 @@ let report = GY_T_282_2014.check_meters(&meter, peak_dbtp);
 assert!(report.is_compliant()); // -24 LKFS +-2 LU, <= -2 dBTP
 ```
 
-Two runnable examples: `cargo run -p broadcast-loudness --example measure_loudness`
-and `--example measure_true_peak`. For interleaved or multichannel input use
+Runnable examples: `cargo run -p broadcast-loudness --example measure_loudness`,
+`--example measure_true_peak` and `--example compliance_check`. For interleaved or multichannel input use
 `push_f32` / `push_f64` instead of `push_stereo_planar_f32`.
 
 ## What is implemented
@@ -107,7 +113,9 @@ and `--example measure_true_peak`. For interleaved or multichannel input use
   `over_limit_ratio`, `consecutive_over_limit_ratio`, `classify_ratio`,
   `classify_units`, `ACCEPTABLE_MAX_RATIO`, `OVER_LIMIT_MAX_RATIO`).
 - **`Error`**: `Finished`, `ChannelMismatch`, `InvalidSampleRate` (outside
-  `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE`), `NonFiniteSample`, `SampleTooLoud`.
+  `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE`), `NonFiniteSample`, `SampleTooLoud`,
+  `InvalidChannelWeights` (custom weights must be finite, non-negative and not
+  all zero).
 
 ## Design notes
 

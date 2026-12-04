@@ -6,11 +6,13 @@
 
 Parser and builder for ANSI/SCTE 104 2023 (Automation System to Compression System
 Communications API): `single_operation_message` and `multiple_operation_message`
-with every operation in the opID allocation tables.
+with every operation in the opID allocation tables. The
+[crate-root guide](https://docs.rs/scte104) has the quickstart, the `How do I...`
+task index, the module map and feature flags.
 
 ```toml
 [dependencies]
-scte104 = "0.10"
+scte104 = "0.11"
 ```
 
 ## What it does / what it does not
@@ -32,6 +34,7 @@ SCTE 35 section as bytes).
 | Standard | Edition | Scope / clauses | Status | Notes |
 |---|---|---|---|---|
 | ANSI/SCTE 104 Automation System to Compression System Communications API | 2023 (checked against `private/specs-md/ansi_scte_104_2023.md`) | §8.2.2 / Table 8-1 `single_operation_message`; §8.2.3 / Table 8-2 `multiple_operation_message`; Table 8-3 (15 basic operations, §9 and §10); Table 8-4 (22 Normal / Supplemental / Control operations); §12.4 `Time`; §12.5 `Timestamp` | Full for the opID tables | Unknown opIDs fall through to `Unknown { op_id, body }` (Typed-opaque, round-trips). |
+| ANSI/SCTE 242-1 | 2022 (`private/specs-verified/scte/audio/scte-242-1-2022.md`) | §7 Table 1: `channel_mode` in `insert_audio_provisioning` | Full (one byte carried verbatim) | The `u8` field is unchanged; the citation names where the values are defined. |
 
 ### Operation coverage
 
@@ -86,8 +89,8 @@ let mom = MultipleOperationMessage::new(
 let bytes = mom.try_to_bytes().unwrap();
 ```
 
-Runnable examples: `cargo run -p scte104 --example build_splice` and
-`--example multi_op_round_trip`.
+Runnable examples: `cargo run -p scte104 --example build_splice`,
+`--example multi_op_round_trip` and `--example scheduled_cue`.
 
 ## What is implemented
 

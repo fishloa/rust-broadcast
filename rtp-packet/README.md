@@ -5,16 +5,18 @@
 
 RTP fixed header, CSRC list and generic header extension (RFC 3550 §5.1 / §5.3.1) and the RTCP control packets (§6, module `rtcp`): spec-complete parse and serialize, `no_std`. Optional RFC 8285 extension elements and AV3A-AATF audio payload helpers.
 
+The [crate-root guide](https://docs.rs/rtp-packet) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
+
 ```toml
 [dependencies]
-rtp-packet = "0.9"
+rtp-packet = "0.10"
 ```
 
 ## What it does / what it does not
 
 **Does:** parse and build an RTP packet: version (checked `== 2`), padding (the trailing pad-count octet is stripped on parse and re-added on serialize), 0 to 15 CSRC identifiers, marker, payload type, sequence number, timestamp, SSRC, an optional generic header extension, and the payload as a borrowed slice. The `P`, `X` and `CC` bits and the extension length are derived from the typed data, so they cannot disagree with it.
 
-**Does not:** interpret payload formats (H.264 FU-A, AAC-hbr, MPEG-TS-over-RTP and so on live in `transmux` and friends), decode RTCP feedback packets (PLI, REMB and XR are carried opaque; RFC 4585 Generic NACK is decoded in `rist-runtime`), schedule RTCP reports (RFC 3550 §6.2/§6.3), compute jitter or loss statistics, reorder or jitter-buffer packets, or run sockets. It is the one RTP header codec that the rest of the workspace (`transmux`, `dvb-stream`, `multimux`, `webrtc-runtime`, `st291`'s RTP transport) shares instead of each crate hand-rolling its own.
+**Does not:** map packets to container samples or decode media itself: the codec-agnostic packetisation helpers in `payload` (`h264`, `aac`, `klv`, `mp2t`) do not own a media model, and RTCP Generic NACK is decoded here in `rtcp::GenericNack` / `rtcp::TransportFeedback`, not in `rist-runtime`. It does not schedule RTCP reports (RFC 3550 §6.2/§6.3), compute jitter or loss statistics, reorder or jitter-buffer packets, or run sockets. It is the one RTP header codec that the rest of the workspace (`transmux`, `dvb-stream`, `multimux`, `webrtc-runtime`, `st291`'s RTP transport) shares instead of each crate hand-rolling its own.
 
 ## Standards supported
 
@@ -26,8 +28,8 @@ rtp-packet = "0.9"
 | T/AI 109.3-2023 Annex A Tables A.4 to A.7 (AATF frame header) | T/AI 109.3-2023, vendored (English and Chinese editions in `private/specs/`) | General high-rate (0), lossless (1, partial) and general full-rate (2) headers | Partial, behind `av3a` | Same gaps as above |
 | IETF RFC 3550 "RTP", RTCP (`rtcp` module) | RFC 3550 | §6.1 compound packets, §6.4.1 SR, §6.4.2 RR, §6.4.1 report block (24-bit signed `cumulative_lost`), §6.5 SDES (CNAME, NAME, EMAIL, PHONE, LOC, TOOL, NOTE, PRIV), §6.6 BYE, §6.7 APP, §6.4.1 profile-specific extensions | Full | SDES PRIV's internal `prefix`/`value` split is not separately typed (the text is kept flat and round-trips). See `private/specs-verified/rtp/rtcp-packet/rtcp.md` |
 | IETF RFC 5506 "Reduced-Size RTCP" | RFC 5506 (not vendored) | A compound that starts with a non-SR/RR packet is accepted | Partial | Only the leading-packet relaxation, no feedback semantics |
-| IETF RFC 4585 §6.2.1 Generic NACK | RFC 4585 (not vendored) | RTPFB FMT 1 | Implemented | Typed standalone as `rtcp::GenericNack`; inside a compound it is `RtcpPacket::Unknown` |
-| IETF RFC 4585 / RFC 5104 / RFC 3611 / REMB draft | n/a | other PT 205, 206, 207 and XR | Typed-opaque | Preserved as `rtcp::RtcpPacket::Unknown` |
+| IETF RFC 4585 §6.2.1 Generic NACK | RFC 4585 (not vendored) | RTPFB FMT 1 | Implemented | Typed standalone as `rtcp::GenericNack`; inside a compound as `RtcpPacket::TransportFeedback(TransportFeedback::GenericNack(_))` |
+| IETF RFC 4585 / RFC 5104 / RFC 3611 / REMB draft | n/a | other PT 205, 206, 207 and XR | Typed-opaque | PT 205 FMT != 1 is `TransportFeedback::Other`; PT 206/207/XR remain `RtcpPacket::Unknown` |
 | IETF RFC 6184 / RFC 3640 / RFC 6597 / RFC 2250 | RFC 6184, RFC 3640, RFC 6597, RFC 2250 (not vendored) | H.264 STAP-A/FU-A, AAC-hbr, KLV, MP2T payloads | Implemented | Module `payload`, bytes in and out, no media model |
 | IETF RFC 3551 (RTP A/V profile) | RFC 3551 | Static payload type numbers | Not implemented | The payload type is a plain `u8` (max 127) |
 
@@ -95,13 +97,13 @@ assert!(matches!(compound.packets[1], RtcpPacket::Unknown { .. }));
 assert_eq!(compound.try_to_bytes().unwrap(), wire);
 ```
 
-Runnable programs: `build_packet`, `parse_packet`, `build_sender_report`, `parse_compound_packet`, and `rfc8285_extensions` (with `--features rfc8285`), via `cargo run -p rtp-packet --example <name>`.
+Runnable programs: `build_packet`, `parse_packet`, `build_sender_report`, `parse_compound_packet`, `h264_fu_a`, `reorder_and_nack`, `ts_over_rtp` and `rfc8285_extensions` (with `--features rfc8285`), via `cargo run -p rtp-packet --example <name>`.
 
 ## What is implemented
 
 - `RtpPacket` and `HeaderExtension` (16-bit profile id plus opaque data, with the 32-bit-word length derived).
 - Limits as named constants: `RTP_VERSION`, `FIXED_HEADER_LEN`, `MAX_CSRC_COUNT` (15), `MAX_PADDING_COUNT`, `MAX_PAYLOAD_TYPE`.
-- `rtcp`: `SenderReport` / `ReceiverReport` (constructors `new` and `with_profile_extensions`) and `ReportBlock`; `SourceDescription`, `SdesChunk`, `SdesItem`, `SdesItemType` with 32-bit chunk padding; `Bye`; `App`; `RtcpPacket` / `RtcpPacketType` for PT dispatch; `CompoundPacket` with byte-exact round-trip. Typed packets validate and strip padding on parse and write `P = 0`; `Unknown` keeps it verbatim. A `cumulative_lost` outside the 24-bit signed range is `rtcp::Error::InvalidValue`, and SDES/BYE text is UTF-8 validated before allocation. `rtcp` has its own `Error`/`Result`, separate from the RTP header ones.
+- `rtcp`: `SenderReport` / `ReceiverReport` (constructors `new` and `with_profile_extensions`) and `ReportBlock`; `SourceDescription`, `SdesChunk`, `SdesItem`, `SdesItemType` with 32-bit chunk padding; `Bye`; `App`; `RtcpPacket` / `RtcpPacketType` for PT dispatch; `CompoundPacket` with byte-exact round-trip. Typed RTCP packets keep trailing `P` padding as `Option<RtcpPadding>` and re-serialize byte-identically; unpadded packets write `P = 0`. `GenericNack`, `TransportFeedback`, `OtherFeedback`, `LenientCompound` and `SubPackets` are typed; `Unknown` keeps an unmodelled body verbatim. A `cumulative_lost` outside the 24-bit signed range is `rtcp::Error::InvalidValue`, and SDES/BYE text is UTF-8 validated before allocation. `rtcp` has its own `Error`/`Result`, separate from the RTP header ones.
 - `rfc8285`: `parse_extensions` returning `ExtensionElements::{OneByte, TwoByte}`, with validated `OneByteId` / `TwoByteId`.
 - `payload`: `h264` (`stap_a`, `fu_a`, `reassemble`), `aac` (`au_headers_section`, `fragments`, `reassemble`), `klv` (`fragments`, `reassemble`), `mp2t` (`Packetiser`, `is_aligned_ts`, `ts_payload`, `SyncCheck`, `rtpmap`); the packet bridge to a container's samples belongs to the adapter (`transmux`).
 - `ReorderBuffer<T>` / `Skipped`: the RTP reorder and gap-skip core; the caller owns every policy (waiting, limits, source adoption).

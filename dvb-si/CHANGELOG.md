@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [17.0.0] - 2026-12-04
 ### Fixed
 
 - `carousel::ModuleReassembler::note_dii` refuses a module announced with more blocks than the 16-bit `blockNumber` can number (it could never complete and held its budget until `max_idle`), and reports every module a DII had refused, including a zero size, a size over `max_module_size` and no slot or byte budget left, through the new `refused_modules()` and `take_damage()` (R13-8, #4729).
@@ -21,7 +22,7 @@
 - `RunningStatus::Reserved` and `descriptors::ait::Visibility::Other` carry a `broadcast_core::reserved::FieldValue` (3 and 2 bits) instead of a `u8`: an out-of-range value is refused when the arm is built and `to_u8` no longer masks one into a different value. Build the arm with `from_u8` (#4632).
 - `descriptors::scoped::ScopedDescriptorLoop` is sealed (the INT/UNT/RNT loop wrappers are its only implementors). `DescriptorDef`, `TableDef` and `ExtensionBodyDef` stay open on purpose, as the bounds of `DescriptorRegistry`, `TableRegistry` and `ExtensionRegistry`; their documentation says so.
 - `LangCode`, `MacAddress` and `Checksum` keep their bytes private: `new(bytes)` and `get()` replace the tuple constructor and `.0` (`MacAddress::as_bytes` and `Checksum::as_bytes` stay).
-- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- Follows the broadcast-core 0.1 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `epg::EpgStore::new(EpgLimits)`, `collect::EitCollector::new(max_logical_keys)` and `collect::SectionSetCollector::new(max_partial_keys)` take the caller's caps; the `Default` impls, `with_max_services`, `with_max_events_per_service`, `with_collector_max_logical_keys`, `with_max_logical_keys`, `with_max_partial_keys` and the `DEFAULT_MAX_*` constants are gone. `epg::EpgLimits` is a plain literal struct; `epg::EIT_LOGICAL_KEYS_PER_SERVICE` is public so a caller can size the collector cap (#4560).
 - `epg::PresentEventTracker::new` also takes the change-queue cap (`queue_cap`, with the `ts` feature); `PRESENT_CHANGE_QUEUE_CAP` is gone (#4560).
 - `epg::PresentEventTracker::new(service_id, gate_capacity, resync)` takes the caller's section-gate bound and `ResyncConfig` (with the `ts` feature) instead of choosing them (#4384, #4399).
@@ -55,6 +56,8 @@
 
 ### Changed
 
+- Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
+
 - `SiMux::upsert` of a section whose content differs from the one stored makes it due at the next poll instead of waiting out the interval (a new table version goes out at once) (#4541).
 - `tables::sat` writes through the shared growable `bit_io::BitWriter` (one writer); `SatSection::serialized_len` is the true encoded length, no longer clamped at a 1 MiB trial buffer (#4410).
 - one function (`describe`) turns an SDT entry's descriptors into a service description; `ServiceList::absorb_sdt`, `absorb_sdt_section` and `EpgStore::feed_sdt` share it (#4415).
@@ -62,10 +65,6 @@
 - `carousel::biop::message::decompress_zlib_bounded` takes the `broadcast_common::bounded::Limit` it inflates under instead of a `usize`, and `decompress_zlib` uses the new `MAX_DECOMPRESSED_MODULE_LIMIT`. A stream inflating past the limit now fails with the new `Error::TooLarge { limit_name, limit_bytes }`, naming the limit, instead of an `InvalidField` whose message only said a limit existed.
 - The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).
 - Internal: value-named constants were renamed for the field or role they describe, one definition now covers the shared bits-per-byte and integer-width concepts, and multi-byte fields are read through slices (`wire::be_u16`) instead of index arithmetic. No output byte change.
-
-## [16.0.1] - 2026-11-23
-### Changed
-- Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
 
 ## [16.0.0] - 2026-11-22
 ### Breaking

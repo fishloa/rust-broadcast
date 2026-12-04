@@ -39,9 +39,10 @@ with `Error::Mpeg1NotSupported`, never mis-parsed as corrupt data.
 `mpeg_ps::PsScanner` is the sans-IO sibling of `program_stream::scan_packs`:
 feed it bytes as they arrive and poll one structural unit at a time (a pack
 header, a system header, a program stream map, or a complete PES packet). It
-holds at most one incomplete unit, bounds a PES at `PsLimits::max_pes_bytes`,
-and resynchronises on the next `pack_start_code` after damage, reporting the
-skipped byte count.
+holds at most one incomplete unit, bounds a PES at the caller-supplied
+`PsLimits::max_pes_bytes` (a plain literal; `MAX_PES_BYTES` names the 16-bit
+PES maximum), and resynchronises on the next `pack_start_code` after damage,
+reporting the skipped byte count.
 
 ```rust
 use mpeg_ps::{PsEvent, PsLimits, PsScanner};
@@ -59,7 +60,7 @@ scanner.finish();
 
 ```toml
 [dependencies]
-mpeg-ps = "0.10"
+mpeg-ps = "0.11"
 ```
 
 ## Quick start
@@ -103,9 +104,11 @@ Examples: `cargo run -p mpeg-ps --example parse_pack_header` and
 |---|---|
 | Pack header | `PackHeader<'a>` (`Parse`/`Serialize`; `header_len`), `Scr` (42-bit @ 27 MHz; `ticks`, `seconds`), `PACK_START_CODE` |
 | System header | `SystemHeader` (`rate_bound`, `audio_bound`, `video_bound`, lock/CSPS/fixed flags, `reserved_bits`; `Parse`/`Serialize`), `StdBufferBound`, `SYSTEM_HEADER_START_CODE` |
-| Program stream map | `ProgramStreamMap<'a>` (`version`, `current_next_indicator`, `program_stream_info`, `elementary_stream_map: Vec<EsMapEntry>`, `crc`), `EsMapEntry<'a>`, `MAP_STREAM_ID` |
+| Program stream map | `ProgramStreamMap<'a>` (`version`, `current_next_indicator`, `reserved_flag`, `reserved_bits`, `program_stream_info`, `elementary_stream_map: Vec<EsMapEntry>`, `crc`), `EsMapEntry<'a>`, `MAP_STREAM_ID` |
 | Stream walking | `program_stream::{Pack, parse_pack, scan_packs, PackScan, SkippedRegion}` (one walker: `scan_packs` keeps every pack that parsed and reports each span it had to skip); `Pack` holds the pack header, optional system header, optional PSM and `pes_packets: Vec<mpeg_pes::PesPacket>` |
-| Constants / errors | `PROGRAM_END_CODE`, `PACKET_START_CODE_PREFIX` (re-exported from `mpeg-pes`), `Error`, `Result` |
+| Sans-IO scanning | `PsScanner::new(PsLimits)`, `PsEvent`, `PsLimits` (a plain literal holding the caller's `max_pes_bytes`), `MAX_PES_BYTES` (the 16-bit PES maximum) |
+| DVD `private_stream_1` | `PrivateStream1Header`, `SubstreamId`, `private_stream::{LpcmParameters, LpcmQuantization, LpcmSampleFrequency, LpcmDynamicRange}`, byte-exact `Parse`/`Serialize` for the substream header |
+| Constants / errors | `PROGRAM_END_CODE` (`PACKET_START_CODE_PREFIX` is defined in and imported from `mpeg-pes`, not re-exported here), `Error`, `Result` |
 
 ## Design notes
 
@@ -123,7 +126,7 @@ Examples: `cargo run -p mpeg-ps --example parse_pack_header` and
 
 ## Related crates
 
-Depends on `broadcast-common`, `broadcast-core`, `mpeg-pes` and `mpeg-ts`. Used by `container-probe` (to
+Depends on `broadcast-common`, `broadcast-core`, `mpeg-pes`, `mpeg-ts` and `thiserror` (optional `serde`). Used by `container-probe` (to
 recognise Program Streams) and `transmux` (PS demux). The TS counterpart is
 `mpeg-ts`.
 

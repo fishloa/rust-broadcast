@@ -5,6 +5,8 @@
 
 The binary wire formats of IETF Reliable Multicast Transport (RMT): ALC, LCT, FLUTE and NORM headers, used to deliver files and streams over IP multicast.
 
+The [crate-root guide](https://docs.rs/rmt-flute) has the quickstart, the `How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 Every format here is **IETF RMT** (RFC 5651, 5775, 6726, 5740); no broadcast-specific standard is implemented by this crate. Delivery systems that sit on top of RMT consume it rather than own it: DVB-IPTV and DVB-MABR (ETSI TS 103 769; the `dvb-mabr` crate parses its session XML and does not depend on this crate), 3GPP MBMS/eMBMS download delivery, and ATSC 3.0 ROUTE (A/331 Annex A, see `atsc3-route`).
@@ -68,6 +70,8 @@ Runnable examples in `examples/`:
 ```sh
 cargo run -p rmt-flute --example build_lct
 cargo run -p rmt-flute --example parse_flute
+cargo run -p rmt-flute --example source_blocks
+cargo run -p rmt-flute --example parse_norm
 ```
 
 ## What is implemented
@@ -75,8 +79,8 @@ cargo run -p rmt-flute --example parse_flute
 - `LctHeader` (RFC 5651 §5): the fixed first word carries `V`/`C`/`PSI`/`S`/`O`/`H`/`A`/`B`, `HDR_LEN` and the Codepoint; the `C`, `S`, `O`, `H` flags drive the byte-widths of **CCI** (`4*(C+1)`), **TSI** (`4*S+2*H`) and **TOI** (`4*O+2*H`). The shared `H` half-word feeds both TSI and TOI. Flag bits and `HDR_LEN` are recomputed on serialize from the typed field lengths; there is no raw passthrough. The identifiers are the typed `Tsi`/`Toi` values, which carry the decoded number and the width the flags give it.
 - `HeaderExtension` with `parse_chain` / `serialize_chain` / `chain_len`: variable-length (`HET` 0..=127, carries `HEL`) and fixed-length (`HET` 128..=255, one word) forms; `ExtTime` and the `LctExtType` registry (EXT_NOP / EXT_AUTH / EXT_TIME).
 - `AlcPacket` (RFC 5775): LCT header, opaque `FecPayloadId`, encoding-symbol payload; `EXT_FTI`; `FecPayloadId128`.
-- `ExtFdt` / `ExtCenc` / `CencAlgorithm` (RFC 6726): the FLUTE LCT extensions and the TOI 0 constant `TOI_FDT`.
-- `NormCommonHeader`, `NormInfo`, `NormData`, `NormCmd` (with a typed `NormCmdBody` per command sub-type), `NormFeedback` (NACK/ACK), `NormMessageType`, `NormCmdType`, `NormAckType`, `SenderWord`.
+- `ExtFdt` / `ExtCenc` / `CencAlgorithm` (RFC 6726): the FLUTE LCT extensions, the TOI 0 constant `TOI_FDT`, and `EXT_CONTENT_LEN` for their fixed-length content body.
+- `NormCommonHeader`, `NormInfo`, `NormData`, `NormCmd` (with a typed `NormCmdBody` per command sub-type), `NormFeedback` (NACK/ACK), `NormMessageType`, `NormCmdType`, `NormAckType`, `SenderWord`; `SUBTYPE_TRAILING_LEN` names the reserved trailing bytes of a NORM command sub-type word (RFC 5740 §4.2.3).
 - `SourceBlockPartition` (RFC 5052 §9.1): given Transfer-Length, Encoding-Symbol-Length and Maximum-Source-Block-Length, derive the number and length of source blocks. This is a scheme-agnostic substrate for `atsc3-route` (and any future DVB-MABR transport) that avoids hardcoding any FEC scheme.
 
 ## Design notes

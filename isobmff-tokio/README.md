@@ -4,10 +4,10 @@ Async (tokio) driver over the [`isobmff`](../isobmff) sans-IO MP4 reader.
 
 `isobmff::Reader` asks for structure byte ranges and yields descriptors; this
 crate answers those demands over an `AsyncRead + AsyncSeek` source and hands
-back `DriverStep::{Tracks, Fragment, Sample, Done}`. Sample bytes are fetched
-one at a time with `read_sample`, so no whole file and no media payload is
-held. It reuses the blocking driver's buffer-sizing helpers and `DriverError`,
-so the two drivers cannot drift.
+back `DriverStep::{Tracks, Metadata, Fragment, Sample, Damage, Done}`. Sample
+bytes are fetched one at a time with `read_sample`, so no whole file and no
+media payload is held. It reuses the blocking driver's buffer-sizing helpers
+and `DriverError`, so the two drivers cannot drift.
 
 ## Example
 
@@ -43,6 +43,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     loop {
         match reader.step().await? {
             DriverStep::Sample(sample) => println!("track {} at {}", sample.track, sample.decode_time),
+            DriverStep::Metadata(metadata) => println!("{} tracks of metadata", metadata.tracks.len()),
+            DriverStep::Damage(damage) => eprintln!("skipped content: {damage}"),
             DriverStep::Done => break,
             _ => {}
         }
@@ -60,7 +62,11 @@ cargo run -p isobmff-tokio --example read_sample -- fixtures/mp4/progressive/av-
 
 ## Crate layout
 
-- `AsyncFileReader` — the driver.
+- `AsyncFileReader` — the seekable driver: `new`, `step`, `read_sample`,
+  `seek_to`, `plan`, `order` and `into_inner`. There is no forward-only form:
+  the driver requires `AsyncSeek`.
+- `read_up_to` — the async counterpart of the blocking driver's helper, also
+  used by `read_exactly`.
 
 ## Features
 

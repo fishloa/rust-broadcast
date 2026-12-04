@@ -1,27 +1,27 @@
 [package]
 name         = "media-plane"
-version      = "0.14.0"
+version      = "0.15.0"
 edition      = "2024"
 license      = "MIT OR Apache-2.0"
 repository   = "https://github.com/fishloa/rust-broadcast"
 rust-version.workspace = true
-description  = "The ingress/egress spine for a live media origin: Dialer/Listener -> byte stages -> IngestSession -> Trunk (bounded sample/segment/event/part rings with cursor subscribers), three egress shapes (served/push/segment), and tiered retention with DVR pinning. Built on broadcast_common::Stage. no_std + alloc byte layer; Trunk and above require std."
+description  = "The ingress/egress spine for a live media origin: Dialer/Listener -> byte stages -> IngestSession -> Trunk (bounded sample/segment/event/part rings with cursor subscribers), three egress shapes (served/push/segment), and tiered retention with DVR pinning. Built on broadcast_core::stage::Stage. no_std + alloc byte layer; Trunk and above require std."
 keywords     = ["streaming", "ingest", "no-std", "media"]
 categories   = ["multimedia", "no-std"]
 readme       = "README.md"
 
 [dependencies]
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", default-features = false, features = ["h264", "hevc"] }
-broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.0.0", default-features = false }
 broadcast-net = { path = "../broadcast-net", version = "0.1.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 bytes            = { version = "1", default-features = false }
 serde            = { version = "1", default-features = false, features = ["derive"], optional = true }
 thiserror        = { version = "2", default-features = false }
-transmux         = { path = "../transmux", version = "0.33.0", default-features = false, optional = true }
-rtmp-runtime     = { path = "../rtmp-runtime", version = "0.12.0", default-features = false, optional = true }
+transmux         = { path = "../transmux", version = "0.34.0", default-features = false, optional = true }
+rtmp-runtime     = { path = "../rtmp-runtime", version = "0.13.0", default-features = false, optional = true }
 isobmff          = { path = "../isobmff", version = "0.1.0", default-features = false, optional = true }
-timed-metadata   = { path = "../timed-metadata", version = "0.12.0", default-features = false, optional = true }
+timed-metadata   = { path = "../timed-metadata", version = "0.13.0", default-features = false, optional = true }
 # Only pulled in by the `std` feature: `Trunk`'s reader-wake primitive
 # (step 3b-iv) needs a runtime-agnostic wakeup a `ServedEgress` can wait on
 # without busy-polling — NOT `tokio::sync::watch`, so it works under any
@@ -35,14 +35,15 @@ event-listener   = { version = "5", default-features = false, features = ["std"]
 # `Condvar::wait_until(&mut guard, Instant)`.
 parking_lot      = { version = "0.13", optional = true }
 tracing          = { version = "0.1", optional = true }
-caption-convert  = { path = "../caption-convert", version = "0.8.0", optional = true, default-features = false, features = ["std", "teletext"] }
-dvb-si           = { path = "../dvb-si", version = "16.0.0", optional = true, default-features = false, features = ["std"] }
-container-probe  = { path = "../container-probe", version = "0.6.0", optional = true }
-broadcast-hls     = { path = "../broadcast-hls", version = "0.9.0", optional = true, default-features = false }
+caption-convert  = { path = "../caption-convert", version = "0.9.0", optional = true, default-features = false, features = ["std", "teletext"] }
+dvb-si           = { path = "../dvb-si", version = "17.0.0", optional = true, default-features = false, features = ["std"] }
+container-probe  = { path = "../container-probe", version = "0.7.0", optional = true }
+broadcast-hls     = { path = "../broadcast-hls", version = "0.10.0", optional = true, default-features = false }
 
 [dev-dependencies]
-mpeg-ts = { path = "../mpeg-ts", version = "0.10.0", default-features = false }
-mpeg-ps = { path = "../mpeg-ps", version = "0.10.0", default-features = false }
+mpeg-ts = { path = "../mpeg-ts", version = "0.11.0", default-features = false }
+mpeg-ps = { path = "../mpeg-ps", version = "0.11.0", default-features = false }
+broadcast-matroska = { path = "../broadcast-matroska", version = "0.1.0", default-features = false }
 test-fixtures = { path = "../test-fixtures" }
 # The bounded-memory file-playout tests generate their 256 MiB captures at test
 # time with `test_harness::big_media`'s incremental writers and measure the
@@ -53,7 +54,7 @@ test-alloc   = { path = "../test-alloc" }
 # fixtures in-test, to drive `timed_metadata::Timeline`'s 33-bit PTS
 # wrap-unroll across a genuine wrap boundary — see the event-log wrap test in
 # `src/trunk.rs`. Test-only: the library itself depends only on `timed-metadata`.
-scte35-splice = { path = "../scte35-splice", version = "8.0.0", default-features = false }
+scte35-splice = { path = "../scte35-splice", version = "9.0.0", default-features = false }
 criterion     = { workspace = true, features = ["html_reports"] }
 
 [features]
@@ -68,9 +69,11 @@ std     = ["broadcast-common/std", "broadcast-net/std", "broadcast-core/std", "t
 
 [package.metadata.docs.rs]
 # `all-features = true` alone is not enough here: this crate's `std` feature
-# is not just additive API, it gates four of the seven top-level modules
-# (`egress`/`ingress`/`retention`/`trunk`, plus their re-exports) — see the
-# crate-root docs' "no_std note" for why `Trunk` needs `std::sync::Mutex`.
+# is not just additive API, it gates ten of the fourteen top-level modules
+# (`egress`, `file_source`, `file_stream`, `ingress`, `publish_queue`,
+# `push_session`, `retention`, `segmenter`, `trunk`, `ts_session`, plus their
+# re-exports) — see the crate-root docs' "no_std note" for why `Trunk` needs
+# a mutex and condition variable.
 # `rustdoc-args = ["--cfg", "docsrs"]` (+ `#![cfg_attr(docsrs, ...)]` in
 # `src/lib.rs`) turns those `#[cfg(feature = "std")]` items into visible
 # doc(cfg) pills instead of vanishing silently, matching `rtmp-runtime`'s

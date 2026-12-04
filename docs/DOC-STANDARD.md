@@ -13,18 +13,23 @@ it, and how do I call it.
 
 ## Rules
 
-1. **One source.** The crate's `README.md` is the single text for crates.io
-   and docs.rs. The crate root includes it:
-
-   ```rust
-   #![doc = include_str!("../README.md")]
-   ```
-
-   Use that whenever the README's code blocks compile as doctests. If they
-   cannot (for example the quick start needs a fixture file), keep a short
-   `//!` front page whose first paragraph and standards table match the README
-   and whose quick start is a doctest, and say in a comment why the README is
-   not included.
+1. **Two surfaces, one story.** crates.io renders the crate's `README.md`;
+   docs.rs renders the crate-root `//!` documentation in `lib.rs`. They are
+   written separately and must agree:
+   - **README** (crates.io, GitHub): what the crate is, the standards table,
+     the coverage at a glance, a short example, and a link to the docs.rs
+     guide. Long coverage or evidence tables live in `<crate>/docs/COVERAGE.md`,
+     linked from the README. Its code blocks still compile as doctests through
+     `#[cfg(doctest)] struct ReadmeDoctests;` in `lib.rs`.
+   - **Crate-root guide** (docs.rs), in this order: what the crate is for and
+     where it sits; `# Quickstart`, a doctest that runs; `# How do I...`, one
+     line per common task naming the entry types and the example that shows
+     it (each example named must use the API named; a task without one says
+     "no example yet"); `# Modules`, every public module once, grouped by
+     area; `# Feature flags`; `# Spec citations`.
+   - Every published crate has `#![deny(missing_docs)]`, and every public
+     item says what it is for in the caller's terms, not a restatement of its
+     name.
 2. **Every claim is checked against the code or the spec transcription.** A
    standards row, a feature description or a "supports X" sentence is written
    by reading the module that implements it and the spec transcription it
@@ -102,8 +107,10 @@ Copy this into the PR description when you write or rewrite a crate README.
 - [ ] **Related crates**: which workspace crates feed this one and which
       consume it (see [CRATES.md](CRATES.md)).
 - [ ] **MSRV and licence** lines.
-- [ ] Crate root uses `#![doc = include_str!("../README.md")]`, or a matching
-      `//!` front page with the reason recorded.
+- [ ] Crate root carries the guide of rule 1 (Quickstart doctest, How do I...
+      with every example checked against the API it names, every module
+      indexed, feature flags), `#![deny(missing_docs)]`, and the README
+      doctested through `#[cfg(doctest)]`.
 - [ ] `Cargo.toml` `description` matches the README's first sentence in
       substance (it feeds the crates.io search line and
       [CRATES.md](CRATES.md)).

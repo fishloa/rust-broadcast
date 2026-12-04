@@ -4,11 +4,12 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-04
 ### Breaking
 
 - `into_webvtt()` and `into_srt()` on `Cea608ToWebVtt`, `Cea708ToWebVtt` and `TeletextToWebVtt` return `Converted { text, report }` (they returned a `String`), the shape the TTML path already has; `into_imsc_text` merges what extraction left out into its report. The report lists the position each cue had (`Feature::Placement`), styling (`Feature::Style`), Teletext bytes that failed parity (`Feature::UnmappableCharacter`), CEA-708 `DLY`/`DLC` commands (`Feature::DelayIgnored`), cues that never had a duration (`Feature::BelowTimeResolution`) and timeline breaks (`Feature::TimelineDiscontinuity`) (R12-16, #4730).
 - `report` (`ConversionReport`, `Converted`, `Feature`, `ReportItem`) is available with `cc-data` or `teletext`, not only `ttml`; `Feature::Source` exists only with `ttml`.
-- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- Follows the broadcast-core 0.1 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `parse_ttml`, `ttml_to_webvtt` and `ttml_to_srt` take `TtmlLimits { xml, max_style_depth }`: the style-chain depth is its own number, no longer the XML element depth (#4583, #4702); a self-referencing style no longer hangs them (see `ttml-subtitle`).
 - `caption_convert::MediaTime` is no longer re-exported; use `timed_metadata::MediaTime` (#4560).
 - `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.

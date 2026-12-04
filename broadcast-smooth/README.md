@@ -7,12 +7,12 @@ Microsoft Smooth Streaming (MS-SSTR) client Manifest syntax: a typed model with 
 
 ```toml
 [dependencies]
-broadcast-smooth = "0.3"
+broadcast-smooth = "0.4"
 ```
 
 ## What it does / what it does not
 
-**Does:** parse an MS-SSTR client Manifest (the `SmoothStreamingMedia` document a Smooth server serves at `/Manifest`) into `SmoothManifest`/`StreamIndex`/`QualityLevel`/`C`, and render it back with `to_xml()`. It covers every element and attribute of the client manifest: `MajorVersion`/`MinorVersion`/`Duration`/`TimeScale`, the live/DVR attributes (`IsLive`, `DVRWindowLength`, `LookAheadFragmentCount`), `Protection`/`ProtectionHeader`, each `StreamIndex` (`Type`, `Name`, `Subtype`, `Chunks`, `QualityLevels`, `TimeScale`, `Url`), its `QualityLevel`s (bitrate, FourCC, `CodecPrivateData`, geometry and audio parameters) and its `c` timeline (`t`/`d`/`r`/`n`). Fragment-URL templates resolve through `StreamIndex::resolve_fragment_url`, and the `c` timeline expands (bounded) through `StreamIndex::enumerate_chunks`. It was extracted from `transmux` (issue #2356) so a caller that only needs the manifest does not pull in the container-muxing hub; `transmux` keeps the Smooth fragments and the codec-config glue (`track_spec_from_quality_level`).
+**Does:** parse an MS-SSTR client Manifest (the `SmoothStreamingMedia` document a Smooth server serves at `/Manifest`) into `SmoothManifest`/`StreamIndex`/`QualityLevel`/`C`, and render it back with `to_xml()`. It covers every element and attribute of the client manifest: `MajorVersion`/`MinorVersion`/`Duration`/`TimeScale`, the live/DVR attributes (`IsLive`, `DVRWindowLength`, `LookAheadFragmentCount`), `Protection`/`ProtectionHeader`, each `StreamIndex` (`Type`, `Name`, `Subtype`, `Chunks`, `QualityLevels`, `TimeScale`, `Url`), its `QualityLevel`s (bitrate, FourCC, `CodecPrivateData`, geometry and audio parameters) and its `c` timeline (`t`/`d`/`r`/`n`). The `FourCc` of a `QualityLevel` is typed, `<CustomAttributes>` are parsed and written, and fragment-URL templates resolve through `StreamIndex::resolve_fragment_url` (with `FragmentUrlPattern` and `stream_name`, shared with the origins), and the `c` timeline expands (bounded) through `StreamIndex::enumerate_chunks`. It was extracted from `transmux` (issue #2356) so a caller that only needs the manifest does not pull in the container-muxing hub; `transmux` keeps the Smooth fragments and the codec-config glue (`track_spec_from_quality_level`).
 
 **Does not:** fetch anything or run a client (`broadcast-client` drives Smooth pull, `multimux` serves it), produce fragments (`transmux`'s `SmoothPackager`), synthesise an init segment from `CodecPrivateData` (`transmux::track_spec_from_quality_level`), or interpret the `ProtectionHeader` text (it is carried opaquely; PlayReady parsing belongs to a DRM crate).
 
@@ -37,8 +37,8 @@ Every `c` element is written exactly as the model holds it — one element per e
 
 | Feature | Default | Description |
 |---|---|---|
-| `std` | yes | Links the standard library. The crate is plain `std` (like `dash-runtime`): the shared XML module it reads through is std-only. |
-| `manifest` | yes | The client Manifest surface: parse and serialize (`std`). |
+| `std` | yes | Links the standard library and enables `broadcast-common/xml`; the crate is plain `std` (like `dash-runtime`). |
+| `manifest` | yes | Implies `std` and `broadcast-common/xml`; the client Manifest surface is always compiled, so this feature only selects those dependencies. |
 
 ## Quick start
 

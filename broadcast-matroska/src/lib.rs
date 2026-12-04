@@ -1,45 +1,129 @@
-//! `broadcast-matroska` — EBML (RFC 8794) and Matroska/WebM (RFC 9559)
-//! element syntax plus the sans-IO reader and writer over it: element framing,
-//! the scalar payload codecs, the typed element model with byte-identical
-//! parse/serialize round trips, a piece-at-a-time reader with Cues-driven
-//! seeking, and a piece-at-a-time writer.
+//! EBML (RFC 8794) and Matroska/WebM (RFC 9559) for the rust-broadcast
+//! workspace: the element syntax, a sans-IO reader that walks a file one
+//! Cluster header and one Block at a time, and a sans-IO writer that emits a
+//! file as Blocks arrive. Every element (the EBML header, `Void`, `CRC-32`,
+//! `Segment`, `SeekHead`, `Info`, `Tracks`, `Cluster`, `Cues`, `Chapters`,
+//! `Tags`, `Attachments`) and the `SimpleBlock`/`Block` header with all four
+//! lacing forms is typed, and every typed element round-trips byte for byte:
+//! the encoded width of each size and integer is kept, field order is the
+//! file's, and an element the crate does not name stays [`ebml::Unknown`]
+//! with its id and payload.
 //!
-//! This crate is deliberately below [`transmux`](https://docs.rs/transmux): it
-//! knows element syntax only, never a media IR or a codec bitstream. Its one
-//! workspace dependency is [`broadcast_core`], so a
-//! consumer that only needs
-//! to read a Matroska file does not pull in the whole container-muxing hub.
+//! The crate sits below [`transmux`](https://docs.rs/transmux), whose
+//! `MatroskaDemux` and `MkvMuxStage` are the reader's and writer's first
+//! consumers; it knows element syntax only, never a media IR or a codec
+//! bitstream, and depends only on [`broadcast_core`], `thiserror` and
+//! `bytes`. It is `no_std` + `alloc` without the `std` feature, which adds
+//! the blocking [`driver`]. Every count, depth or size read from a file is
+//! checked against the caller's [`Limits`] before anything is allocated.
+//! The reader is permissive by default ([`reader::Mode`]): what it skips is
+//! reported as a [`reader::Warning`], and unknown-size `Segment`/`Cluster`
+//! boundaries are found by sibling id.
 //!
-//! Every wire structure implements the same symmetric pair as the rest of the
-//! workspace: [`Parse`](broadcast_core::Parse) borrows from the input, and
-//! [`Serialize`](broadcast_core::Serialize) writes it back byte-identically.
-//! A file read and rewritten through this crate comes back byte for byte: the
-//! encoded width of every size and integer is preserved, field order is the
-//! file's order, and an element the crate does not type stays
-//! [`ebml::Unknown`] with its id and payload.
+//! # Quickstart
 //!
-//! # Layout
+//! Walk a WebM file with the blocking driver, list its tracks and read every
+//! frame:
 //!
-//! - [`ebml`] — RFC 8794: [`ElementId`],
-//!   [`VintSize`] (including the unknown size, preserving its
-//!   encoded width), [`ElementHeader`], the size-driven
-//!   [`ebml::ElementIter`] walker, the scalar payload codecs
-//!   (unsigned/signed integer, float, string, UTF-8, date, binary), the EBML
-//!   header, and the global `Void` and `CRC-32` elements.
-//! - [`matroska`] — RFC 9559: [`ids`](matroska::ids) (every element id, its
-//!   type and its parent), the typed element model rooted at
-//!   [`matroska::Segment`], and the `SimpleBlock`/`Block`
-//!   header with all four lacing forms.
-//! - [`reader`] — the sans-IO reader: one Cluster header and one Block header
-//!   at a time, `Step::Need`/`Step::supply`, Cues-driven seeking, and the
-//!   permissive/unknown-size rules.
-//! - [`writer`] — the sans-IO writer: header, tracks, Clusters as Blocks
-//!   arrive, Cues and the `Info.Duration` patch, returned as [`writer::Write`]
-//!   values.
-//! - `driver` (feature `std`) — blocking [`driver::FileReader`] and
+//! ```
+//! use std::fs::File;
+//!
+//! use broadcast_matroska::driver::{DriverStep, FileReader};
+//! use broadcast_matroska::reader::Mode;
+//! use broadcast_matroska::{LimitValues, Limits};
+//!
+//! let limits = Limits::new(LimitValues {
+//!     max_depth: 32,
+//!     max_element_bytes: 256 << 20,
+//!     max_children: 1_000_000,
+//!     max_master_bytes: 16 << 20,
+//!     max_tracks: 256,
+//!     max_lace_frames: 256,
+//!     max_cues: 1_000_000,
+//!     max_clusters: 1_000_000,
+//!     max_block_header_bytes: 64 << 10,
+//!     max_read_bytes: 1 << 20,
+//!     max_resync_bytes: 1 << 20,
+//! });
+//! let file = File::open("../fixtures/mkv/vp9-opus.webm")?;
+//! let mut driver = FileReader::new(file, Mode::Strict, limits)?;
+//!
+//! let mut codecs = Vec::new();
+//! let mut frame = Vec::new();
+//! let mut frames = 0;
+//! loop {
+//!     match driver.step()? {
+//!         DriverStep::Tracks { tracks, .. } => {
+//!             codecs.extend(tracks.iter().map(|track| track.codec_id().to_owned()));
+//!         }
+//!         DriverStep::Block(block) => {
+//!             driver.read_frame(&block, &mut frame)?;
+//!             frames += 1;
+//!         }
+//!         DriverStep::Done => break,
+//!         _ => {}
+//!     }
+//! }
+//! assert_eq!(codecs, ["V_VP9", "A_OPUS"]);
+//! assert!(frames > 0);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # How do I...
+//!
+//! - Read a file's tracks and every frame over a seekable source:
+//!   [`driver::FileReader`], [`driver::DriverStep`],
+//!   `examples/list_samples.rs`.
+//! - Read only the `Info` and `Tracks` and parse the typed `Tracks` element:
+//!   [`driver::FileReader`], [`matroska::Tracks`],
+//!   `examples/list_tracks.rs`.
+//! - Seek to a timestamp through the Cues or the Cluster index:
+//!   [`driver::FileReader::seek_to`], [`reader::SeekOutcome`],
+//!   `examples/seek.rs`.
+//! - Read from a pipe or socket that cannot seek back:
+//!   [`driver::ForwardReader`]; no example yet.
+//! - Drive the reader yourself without blocking I/O: [`reader::Reader`],
+//!   [`reader::Step`], [`reader::Reader::supply`]; no example yet.
+//! - Remux or write a Matroska/WebM file: [`writer::Writer`],
+//!   [`writer::Layout`], [`writer::info_element`],
+//!   [`writer::tracks_element`], [`writer::Write`], `examples/remux.rs`.
+//! - Walk the raw EBML element tree: [`ElementHeader`], [`matroska::ids`],
+//!   `examples/dump_elements.rs`.
+//! - Read the EBML header's `DocType`: [`ebml::EbmlHeader`],
+//!   `examples/dump_elements.rs`.
+//! - Parse a `SimpleBlock`/`Block` and split its lace: [`matroska::Block`],
+//!   [`matroska::BlockHeader`], [`matroska::Lacing`]; no example yet.
+//! - Read or write one scalar element payload (integer, float, string,
+//!   date): [`ebml::scalar`]; no example yet.
+//! - Set the hostile-input caps a file is read under: [`Limits`],
+//!   [`LimitValues`], every example.
+//!
+//! # Modules
+//!
+//! - [`ebml`]: RFC 8794 element framing: [`ElementId`], [`VintSize`]
+//!   (including the unknown size, with its encoded width), [`ElementHeader`],
+//!   the size-driven [`ebml::ElementIter`] walker, the scalar payload codecs,
+//!   the EBML header, and the global `Void` and `CRC-32` elements.
+//! - [`matroska`]: RFC 9559 elements: [`ids`](matroska::ids) (every element
+//!   id, its type and its parent), the typed element model rooted at
+//!   [`matroska::Segment`], the `SimpleBlock`/`Block` header with all four
+//!   lacing forms, and the tag-statistics and value types.
+//! - [`reader`]: the sans-IO reader (`Step::Need` and `supply`), Cues-driven
+//!   seeking, the permissive and unknown-size rules, and per-track codec
+//!   delay, seek pre-roll and encryption facts on [`reader::TrackInfo`].
+//! - [`writer`]: the sans-IO writer: header, tracks, Clusters as Blocks
+//!   arrive, Cues and the `Info.Duration` patch, returned as
+//!   [`writer::Write`] values.
+//! - [`driver`] (feature `std`): blocking [`driver::FileReader`] and
 //!   [`driver::ForwardReader`] that answer the reader's demands themselves.
-//! - [`limits`] — the hostile-input caps every count or depth read from a file
-//!   is checked against before anything is allocated.
+//! - [`limits`]: the hostile-input caps.
+//! - [`error`]: the crate's [`Error`].
+//!
+//! # Feature flags
+//!
+//! - `std` (default): the blocking [`driver`] module; without it the crate
+//!   is `no_std` + `alloc`.
+//! - `serde`: `serde::Serialize` on the element types.
 //!
 //! # Spec citations
 //!
@@ -52,26 +136,11 @@
 //!   structure), and §27.1 (the element-ID registry). The demux-relevant
 //!   subset is transcribed at
 //!   `private/specs-verified/mpeg/transmux/webm/ebml-matroska.md`.
-//!
-//! # Examples
-//!
-//! ```text
-//! cargo run -p broadcast-matroska --example dump_elements -- fixtures/mkv/vp9-opus.webm
-//! cargo run -p broadcast-matroska --example list_tracks -- fixtures/mkv/vp9-opus.webm
-//! cargo run -p broadcast-matroska --example list_samples -- fixtures/mkv/vp9-opus.webm
-//! cargo run -p broadcast-matroska --example remux -- fixtures/mkv/vp9-opus.webm out.mkv
-//! ```
-//!
-//! # Feature flags
-//!
-//! | Feature | Default | Description |
-//! |---------|---------|-------------|
-//! | `std`   | yes     | the blocking `driver` module; without it the crate is `no_std` + `alloc` |
-//! | `serde` | no      | `serde::Serialize` on the element types |
 
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![deny(missing_docs)]
 extern crate alloc;
 
 #[cfg(feature = "std")]

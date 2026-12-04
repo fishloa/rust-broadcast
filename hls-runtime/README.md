@@ -3,20 +3,22 @@
 [![crates.io](https://img.shields.io/crates/v/hls-runtime.svg)](https://crates.io/crates/hls-runtime)
 [![docs.rs](https://img.shields.io/docsrs/hls-runtime)](https://docs.rs/hls-runtime)
 
-Sans-IO Low-Latency HLS (RFC 8216bis) client and origin engines in one crate: a driveable playback client, and an origin that renders playlists and resolves blocking-reload requests straight from a `media_plane::Trunk`. The client does no I/O at all: the crate that drives it performs the GETs the engine asks for.
+Sans-IO Low-Latency HLS (RFC 8216bis) client and origin engines in one crate: a driveable playback client, and an origin behind the optional `server` feature that renders playlists and resolves blocking-reload requests straight from a `media_plane::Trunk`. The client does no I/O at all: the crate that drives it performs the GETs the engine asks for.
+
+The [crate-root guide](https://docs.rs/hls-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
 
 Formerly published as `ll-hls-runtime` (last release 0.3.1 under that name); search for either name.
 
 ```toml
 [dependencies]
-hls-runtime = "0.16"
+hls-runtime = "0.17"
 ```
 
 ## What it does / what it does not
 
-**Does (client):** `client::HlsClient` is a caller-driven state machine. It tells you what to fetch (`Action::FetchPlaylist`, `FetchResource`, `FetchKey`, `Wait`), you do the IO, you feed the bytes back, and decoded `Output`s (one `Init`, then ordered `Samples`, plus `Discontinuity` and `EndOfStream`) come out. It schedules Blocking Playlist Reloads (`_HLS_msn`/`_HLS_part`), requests and merges Playlist Delta Updates (`EXT-X-SKIP`), prefetches the `EXT-X-PRELOAD-HINT` part, honours `BYTERANGE` parts, avoids re-fetching a segment whose parts it already has, demuxes fMP4/CMAF with one streaming `transmux::mp4_demux::Mp4Demux` per init segment, and also plays classic MPEG-TS-segment HLS (HLS v3, no `EXT-X-MAP`) through `transmux::TsDemux`.
+**Does (client):** `client::HlsClient` is a caller-driven state machine. It tells you what to fetch (`Action::FetchPlaylist`, `FetchResource`, `FetchKey`, `Wait`), you do the IO, you feed the bytes back, and decoded `Output`s (one `Init`, then ordered `Samples`, plus `Discontinuity` and `EndOfStream`) come out. It schedules Blocking Playlist Reloads (`_HLS_msn`/`_HLS_part`), requests and merges Playlist Delta Updates (`EXT-X-SKIP`), prefetches the `EXT-X-PRELOAD-HINT` part, honours `BYTERANGE` parts, avoids re-fetching a segment whose parts it already has, demuxes fMP4/CMAF with one streaming `transmux::mp4_demux::Mp4Demux` per init segment, and also plays classic MPEG-TS-segment HLS (HLS v3, no `EXT-X-MAP`) through `transmux::StreamingTsDemux`.
 
-**Does (origin):** `server::HlsOrigin` implements `media_plane::egress::ServedEgress`. It owns one segment cursor, renders media and master playlists (LL-HLS parts, preload hint, `EXT-X-DATERANGE` from the trunk's SCTE-35 events, discontinuity sequence), names resources per origin instance so a name maps to one set of bytes for ever, and resolves blocking-reload and part-availability decisions as a synchronous poll returning `Ready`, `Await`, `BadRequest` or `NotFound`.
+**Does (origin, feature `server`):** `server::HlsOrigin` implements `media_plane::egress::ServedEgress`. It owns one segment cursor, renders media and master playlists (LL-HLS parts, preload hint, `EXT-X-DATERANGE` from the trunk's SCTE-35 events, discontinuity sequence), names resources per origin instance so a name maps to one set of bytes for ever, and resolves blocking-reload and part-availability decisions as a synchronous poll returning `Ready`, `Await`, `BadRequest` or `NotFound`.
 
 **Does not:** open sockets or read a clock in the core (an async adapter such as `multimux` turns an `Await` into a bounded wait), define its own playlist model (that is `broadcast-hls`), choose a rendition from a multivariant playlist (the client follows one media playlist URL), or write playlist syntax itself. The origin advertises `CAN-SKIP-UNTIL` and answers `_HLS_skip` with an `EXT-X-SKIP` delta update, and emits `EXT-X-RENDITION-REPORT` for its rendition siblings.
 
@@ -35,7 +37,8 @@ fMP4/CMAF segments are read and served as `transmux` writes them: accepted by Ap
 
 | Feature | Default | Description |
 |---|---|---|
-| `std` | yes | Enables `server` (needs `media_plane::Trunk`, which is `std`), plus `bytes`, `url/std`, `jiff/std`. Without it the client core is `#![no_std]` + `alloc`. |
+| `std` | yes | Links `bytes`, `url/std` and `jiff/std`; does **not** enable `server`. Without it the client core is `#![no_std]` + `alloc`. |
+| `server` | no | The origin engine and the `media_plane::Trunk` it serves from; implies `std`. Both examples require it. |
 | `serde` | no | `Serialize` on the public action, output and id types. |
 
 ## Quick start
@@ -127,20 +130,20 @@ assert_eq!(init, 1, "exactly one init precedes the samples");
 assert!(samples > 0, "real H.264 and AAC access units came out");
 ```
 
-For the origin, `examples/origin_playlist.rs` builds a `Trunk`, publishes parts and segments, and renders a playlist through `HlsOrigin::resolve`; `examples/client_stepping.rs` steps the client against that origin's output. Run them with `cargo run -p hls-runtime --example <name>`. `hls-runtime/tests/it/origin_loop.rs` drives the client against a real `transmux::ll_hls::LlHlsSegmenter` in process.
+For the origin, `examples/origin_playlist.rs` builds a `Trunk`, publishes parts and segments, and renders a playlist through `HlsOrigin::resolve`; `examples/client_stepping.rs` steps the client against that origin's output. Run them with `cargo run -p hls-runtime --features server --example <name>`. `hls-runtime/tests/it/origin_loop.rs` drives the client against a real `transmux::ll_hls::LlHlsSegmenter` in process.
 
 ## What is implemented
 
-- **`client`:** `HlsClient` (`new`, `poll`, `on_playlist`, `on_resource`, `on_abandoned`, `on_key`, `on_key_failure`, `next_output`, `next_deadline`), `Action`, `Output`, `ResourceId`, `KeyId`, error type, relative URL resolution.
+- **`client`:** `HlsClient` (`new`, `poll`, `on_playlist`, `on_resource`, `on_failure`, `on_abandoned`, `on_key`, `on_key_failure`, `skip_resource`, `skip_resource_due_to`, `queued_output_bytes`, `output_backlogged`, `errors_dropped`, `next_output`, `next_deadline`), `Action`, `Output`, `ResourceId`, `KeyId`, `SkipReason`, `FailureVerdict`, error type, relative URL resolution.
 - **AES-128 segments (RFC 8216 §4.3.2.4, §5):** `METHOD=AES-128` with the `identity` `KEYFORMAT` is decrypted before demuxing. The key is requested once per distinct URI (`Action::FetchKey`, answered with `on_key`, which requires exactly 16 octets), segments wait for it, and the IV is the `IV` attribute or the Media Sequence Number as a 16-octet big-endian number. A bad key, padding or length is `Error::DecryptFailed`. `SAMPLE-AES`, `AES-256-GCM`, an encrypted `EXT-X-MAP`, `EXT-X-I-FRAMES-ONLY` with encryption and encrypted partial segments are `Error::UnsupportedEncryption`, never passed through as plaintext.
-- **`server`** (feature `std`): `HlsOrigin` and its builder (`target_duration_secs`, `window_segments`, `low_latency`), `HlsRequest`, `BlockingQuery`, `HlsBody`, `ClosedSegment`, `master_playlist` (measured peak `BANDWIDTH`, the init segment's `CODECS`, audio rendition groups via `audio_renditions`/`closed_captions_none`, split-audio groups via `audio_sibling_origins` (per-group `CODECS`, video+audio `BANDWIDTH`, PMT-derived `LANGUAGE`/`NAME`/`CHARACTERISTICS`), typed `HlsMasterError`), `master_playlist_m3u8` (context-free renderer), `set_init`, `set_track_specs` (TS origins), `DEFAULT_TRACK_ID`.
+- **`server`** (feature `server`): `HlsOrigin` and its builder (`target_duration_secs`, `window_segments`, `low_latency`), `HlsRequest`, `BlockingQuery`, `HlsBody`, `ClosedSegment`, `master_playlist` (measured peak `BANDWIDTH`, the init segment's `CODECS`, audio rendition groups via `audio_renditions`/`closed_captions_none`, split-audio groups via `audio_sibling_origins` (per-group `CODECS`, video+audio `BANDWIDTH`, PMT-derived `LANGUAGE`/`NAME`/`CHARACTERISTICS`), typed `HlsMasterError`), `master_playlist_m3u8` (context-free renderer), `set_init`, `set_track_specs` (TS origins), `DEFAULT_TRACK_ID`.
 - **Typed identifiers:** `media_plane::ids::{SegmentSeq, Generation}` type the segment number and the init-segment generation, `broadcast_hls::PartIndex` the part index, and tracks are `broadcast_core::ids::TrackId`, so a swapped segment, part or generation argument is a compile error. Wire names (`seg-1-5-7.m4s`, `init-1-5-2.mp4`) are unchanged.
 - **Cache policy:** each resolved resource carries a `media_plane::egress::CachePolicy` (`Immutable` for instance-named parts, segments and generation-named inits; `NoCache` for the bare current init and playlists).
 - **Poison-tolerant locks** in the origin, and bounded behaviour on abusive requests (`hls-runtime/tests/it/origin_hardening.rs`).
 - **HDR and subtitle signalling:** multivariant `SUPPLEMENTAL-CODECS` and `VIDEO-RANGE` for HDR10, HLG, Dolby Vision (profiles 5, 8.1, 8.4) and HDR10+ (`/cdm4`); `Container::WebVtt` renditions served as `.vtt` segments, with Partial Segments on a low-latency origin; `HlsOrigin::set_part_target` (a `Duration`) for renditions whose frame grid does not divide the part target.
 - **Caption signalling:** `HlsOrigin::set_declared_closed_caption_languages` and `HlsOrigin::set_detected_closed_captions` render `CLOSED-CAPTIONS` (or `CLOSED-CAPTIONS=NONE`) on every variant from the ATSC `caption_service_descriptor` (issue #1428).
 - **Blocking reloads:** `HlsOrigin::published_target_duration()` exposes the frozen `EXT-X-TARGETDURATION` so an adapter can bound a blocking reload by three target durations (issue #1651).
-- **Variant selection:** `broadcast_net::abr::choose_variant(&[Variant], &Policy)` (re-exported as `client::choose_variant`) is public for adaptive sources (issue #1460); the limits are the caller's.
+- **Variant selection:** the host calls `broadcast_net::abr::choose_variant(&[Variant], &Policy)` itself; this crate no longer re-exports it (issue #1460). The limits are the caller's.
 - **Cold playlists and discontinuity sequence:** `HlsOriginConfig::with_hold_cold_playlist(bool)` (default `HOLD_COLD_PLAYLIST_DEFAULT = true`) holds a Media Playlist request made before the first segment closes until it does (false restores the immediate answer); `HlsOriginConfig::with_discontinuity_sequence(u64)` and `HlsOrigin::discontinuity_sequence_after()` let an origin that replaces another continue its `EXT-X-DISCONTINUITY-SEQUENCE`.
 
 ## Design notes

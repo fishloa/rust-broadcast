@@ -1,0 +1,24 @@
+name: Release broadcast-codec
+
+# Publishes the broadcast-codec crate to crates.io on a `broadcast-codec-v*` tag.
+# broadcast-codec is versioned and released INDEPENDENTLY. CI is the only source of
+# published artifacts - never `cargo publish` from a workstation. Requires
+# the CARGO_REGISTRY_TOKEN secret.
+# DEPENDENCY ORDER: broadcast-codec depends on broadcast-core, which must be live
+# at the version its manifest names before this tag is pushed.
+# `docs/crates-index.toml` records `crates_io = true` for broadcast-codec ahead
+# of the first publish.
+
+on:
+  push:
+    tags: ["broadcast-codec-v*"]
+
+jobs:
+  publish:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-crate.yml
+    secrets: inherit
+    with:
+      crate: broadcast-codec
+      build-gate: default

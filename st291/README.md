@@ -6,6 +6,8 @@
 SMPTE ST 291-1 ancillary (ANC) data packets, parsed and serialized as typed
 Rust structs for their two transports: MPEG-2 Transport Stream carriage
 (SMPTE ST 2038:2021) and RTP carriage (RFC 8331 / SMPTE ST 2110-40).
+The [crate-root guide](https://docs.rs/st291) has the quickstart, the
+`How do I...` task index and feature flags.
 
 > Formerly `smpte2038` (and `dvb-smpte2038` before it); both names are yanked.
 
@@ -114,7 +116,7 @@ assert_eq!(AncRtpPayload::parse(&bytes).unwrap(), payload);
 ```
 
 More runnable programs: `cargo run -p st291 --example build_anc`,
-`parse_anc`, and (with `--features rtp`) `build_anc_rtp`, `parse_anc_rtp`.
+`parse_anc`, `validate_and_signal`, and (with `--features rtp`) `build_anc_rtp`, `parse_anc_rtp`.
 
 ## What is implemented
 
@@ -124,7 +126,8 @@ More runnable programs: `cargo run -p st291 --example build_anc`,
   §6.5/§6.7), so `AncPacket` stores neither: they are recomputed on serialize
   and a parsed packet whose stored words disagree is rejected
   (`Error::DataCountMismatch` / `Error::ChecksumMismatch`). Helpers:
-  `with_parity`, `compute_checksum`, `verify_checksum`, `build`.
+  `with_parity`, `compute_checksum`, `verify_checksum`, `build`, and
+  `build_words` (raw 10-bit UDW values, which have no parity rule).
 - **`ts` transport**: the PES header is parsed and written by the shared
   `mpeg-pes` codec (`mpeg_pes::PesPacket`), then ST 2038's pinned fields are
   validated. `AncDataDescriptor` (PMT ES-loop descriptor, tag

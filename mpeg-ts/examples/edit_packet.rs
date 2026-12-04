@@ -1,4 +1,4 @@
-//! Demonstrate the write/edit side of `mpeg-ts` (mpeg-ts 0.1.2+):
+//! Demonstrate the write/edit side of `mpeg-ts`:
 //! set PCR, mutate CC, build null packets, and round-trip packet headers.
 //!
 //! The committed `m6-single.ts` fixture contains no PCR-bearing packets, so

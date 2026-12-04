@@ -2,9 +2,10 @@
 
 ## [Unreleased]
 
+## [17.0.0] - 2026-12-04
 ### Breaking
 
-- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- Follows the broadcast-core 0.1 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - The shared error kinds changed under this crate's error type: `OutputBufferTooSmall` (the shared error kind its error type carries) has a `what` field naming the structure being written, and `broadcast_core::len::need_out` takes it.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
@@ -18,7 +19,6 @@
   unchanged (owner decision Q5).
 - Internal: the BBHEADER's multi-byte fields are read and written through their slices instead of byte-by-byte offset pairs. No output byte change.
 
-## [16.0.1] - 2026-11-23
 ### Fixed
 - `CarryOverExtractor` no longer panics (debug) or indexes out of bounds (release) when a frame's user-packet layout changes while a partial packet is carried over (#4049). The carry records the mode and stride it was collected under; an NM frame whose `UPL`/ISSYI/NPD stride differs, or a HEM frame after an NM carry (or the reverse), now discards the partial packet, counts one `partial_discards`, and resyncs at `SYNCD`. Before, `stride - pos` underflowed when the new stride was not larger than the carried byte count, against the crate's never-panic-on-malformed-input contract.
 

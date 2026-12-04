@@ -2,10 +2,11 @@
 
 ## [Unreleased]
 
+## [15.0.0] - 2026-12-04
 ### Breaking
 
 - `sdp::SdpMediaType::Other` holds the new `sdp::OtherMediaType`, which only `SdpMediaType::parse` builds, and `From<&str> for SdpMediaType` is replaced by `SdpMediaType::parse(&str) -> Result<_, InvalidSdpToken>`: a registered token is always its variant (`Other("video")` was a second value for `Video`), and a text with a space, control character or other non-`token` byte is refused instead of being written into an `m=` line. The module and `SdpMedia` docs state which lines of a section the model keeps (#4702, R6-9, R6-12).
-- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- Follows the broadcast-core 0.1 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `xml_chars::XmlLimits` has no `Default`, is no longer `#[non_exhaustive]` (build it as a literal) and the `MAX_XML_*` constants are deleted: every XML bound is the caller's (#4489).
 - The runtime and HTTP modules move to the new `broadcast-net` crate (#4403); import them from `broadcast_net` (there is no re-export here): `abr`, `backoff`, `net`, `timeouts`, `range`, `range_request`, `content_range`, `failures` (from `broadcast-client`), `weighted_queue`, `http_date` (feature `http-date`), `url_ref` (feature `url`) and `time::MonoUtc` (now `broadcast_net::mono_utc::MonoUtc`; its `WallClock` and `Anchor` aliases are deleted).
 - The `http-date` and `url` features and the `headers`, `http` and `url` dependencies are removed with them. `lang` stays: it serves `transmux`'s DASH renderer.

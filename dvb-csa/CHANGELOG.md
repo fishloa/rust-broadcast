@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-04
 ### Breaking
 
 - `ControlWord` keeps its bytes private (key material): build it with `ControlWord::from_bytes(bytes)` or `From<[u8; KEY_LEN]>`; the tuple constructor `ControlWord(bytes)` is gone. `Debug` still prints no bytes.

@@ -7,12 +7,12 @@ HLS (M3U8) playlist syntax, RFC 8216 and RFC 8216bis (Low-Latency HLS): typed Me
 
 ```toml
 [dependencies]
-broadcast-hls = "0.9"
+broadcast-hls = "0.10"
 ```
 
 ## What it does / what it does not
 
-**Does:** parse a playlist into `MediaPlaylist` or `MasterPlaylist` structs and render it back with `to_m3u8()`, covering every one of the 32 tags in RFC 8216bis §4.4 (28 as typed struct fields, 4 preserved verbatim), the Low-Latency additions (partial segments, blocking reload, delta updates, preload hints, rendition reports), I-frame trick-play, discontinuity signalling, and the `EXT-X-KEY` line for CENC/CBCS protected CMAF. `EXT-X-VERSION` is computed from the content, never trusted from a caller. It was extracted from `transmux` (issue #878) so a crate that only needs playlist syntax (`media-doctor`, an HLS-pull client, a fuzz target) does not pull in a container-muxing hub.
+**Does:** parse a playlist into `MediaPlaylist` or `MasterPlaylist` structs and render it back with `to_m3u8()`, covering every one of the 32 tags in RFC 8216bis §4.4 (30 as typed struct fields, 2 preserved verbatim), the Low-Latency additions (partial segments, blocking reload, delta updates, preload hints, rendition reports), I-frame trick-play, discontinuity signalling, and the `EXT-X-KEY` line for CENC/CBCS protected CMAF. `EXT-X-VERSION` is computed from the content, never trusted from a caller. It was extracted from `transmux` (issue #878) so a crate that only needs playlist syntax (`media-doctor`, an HLS-pull client, a fuzz target) does not pull in a container-muxing hub.
 
 **Does not:** fetch anything or run a client (that is `hls-runtime`), produce segments (`transmux`'s `ts_hls` and `ll_hls` segmenters stay there because they emit container bytes), validate cross-file semantic rules (`media-doctor`), or model `EXT-X-KEY` as a typed playlist field (it round-trips losslessly as a tag line; read the key in effect with `MediaPlaylist::segment_keys`). `EXT-X-MEDIA` is typed (`MasterPlaylist::media`). `EXT-X-DATERANGE` stays a verbatim segment tag line in `MediaSegment::pre_tags` when parsing, and `DateRange` (`parse_tag_line`/`to_tag_line`) gives typed access to it and builds new ones, including HLS Interstitial (`CLASS="com.apple.hls.interstitial"`) ranges. `ssai-runtime` assembles the interstitial playlists; the interstitial spec (`private/specs-verified/hls/ietf/rfc8216bis-interstitials.md`) is transcribed but only the generic DATERANGE attributes and SCTE-35 cues are typed here.
 
@@ -20,7 +20,7 @@ broadcast-hls = "0.9"
 
 | Standard | Edition | Scope | Status | Notes |
 |---|---|---|---|---|
-| IETF HLS 2nd edition, `draft-pantos-hls-rfc8216bis` | `-22`, 1 May 2026 (private repo: `private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`) | §4.4 tags (all 32 recognised), §8 protocol version derivation, §9 examples (fixtures), Low-Latency directives | Partial | 28 of 32 tags typed; cross-tag and cross-file MUSTs are not enforced; a draft, not a ratified RFC |
+| IETF HLS 2nd edition, `draft-pantos-hls-rfc8216bis` | `-22`, 1 May 2026 (private repo: `private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`) | §4.4 tags (all 32 recognised), §8 protocol version derivation, §9 examples (fixtures), Low-Latency directives | Partial | 30 of 32 tags typed; cross-tag and cross-file MUSTs are not enforced; a draft, not a ratified RFC |
 | IETF RFC 8216 HLS | RFC 8216 (private repo: `private/specs-verified/ietf/specs/ietf_rfc8216_hls.txt`) | §4.2 attribute-list grammar and quoted strings, §4.3 tags including I-frame variants | Full for the syntax | Superseded in intent by the draft above |
 | Apple HLS timed metadata | private repo: `private/specs-verified/hls/apple/apple_hls_timed_metadata.html` | `EXT-X-DATERANGE`: typed `DateRange` (ID/CLASS/START-DATE/END-DATE/DURATION/PLANNED-DURATION/END-ON-NEXT, `X-` client attributes, SCTE-35 `Cue`); a parsed playlist keeps the line verbatim | Partial | `timed-metadata` and `ssai-runtime` build ranges through `DateRange` |
 | ISO/IEC 23001-7 Common Encryption | Edition not in the vendored index | `cenc_ext_x_key`: `cbcs` becomes `METHOD=SAMPLE-AES`, `cenc` becomes `METHOD=SAMPLE-AES-CTR` with no `IV` (draft §4.4.4.4) | Partial | Scheme identity is `broadcast_core::cenc::CencScheme`, shared with `transmux` |
@@ -83,13 +83,13 @@ assert_eq!(reparsed.segments, playlist.segments);
 assert_eq!(reparsed.to_m3u8().unwrap(), m3u8);
 ```
 
-Runnable programs: `cargo run -p broadcast-hls --example build_playlist` and `--example parse_playlist`.
+Runnable programs (`cargo run -p broadcast-hls --example <name>`): `build_playlist`, `parse_playlist`, `multivariant` (a real BipBop multivariant playlist), `low_latency` (parts, preload hint, rendition reports) and `daterange` (SCTE-35 cues and an HLS Interstitial).
 
 ## What is implemented
 
 - **`MediaPlaylist` and `MediaSegment`:** segments with `title`, `map` (carry-forward on parse, deduplicated on render), `bitrate`, `gap`, `discontinuous`, byte ranges, and `pre_tags` (segment-defining tags kept in place), plus playlist-level `extra_tags` for unrecognised tags.
 - **`MasterPlaylist`, `Variant`, `IFrameVariant`:** multivariant playlists with `EXT-X-I-FRAME-STREAM-INF` trick-play (RFC 8216 §4.3.4.3) and `MasterPlaylist::extra_tags`.
-- **The 28 typed tags:** including `EXT-X-INDEPENDENT-SEGMENTS`, `EXT-X-START` (`StartPoint`), `EXT-X-DEFINE` (`Define`), `EXT-X-PLAYLIST-TYPE` (`PlaylistType`), `EXT-X-GAP`, `EXT-X-BITRATE`, `EXT-X-SESSION-DATA` (`SessionData`), `EXT-X-SESSION-KEY` (`SessionKey`, `EncryptionMethod`) and `EXT-X-CONTENT-STEERING` (`ContentSteering`). `tests/it/hls_tag_completeness.rs` parses a fixture carrying all 32 and asserts typed tags populate their field and the four opaque ones survive verbatim.
+- **The 30 typed tags:** including `EXT-X-INDEPENDENT-SEGMENTS`, `EXT-X-START` (`StartPoint`), `EXT-X-DEFINE` (`Define`), `EXT-X-PLAYLIST-TYPE` (`PlaylistType`), `EXT-X-GAP`, `EXT-X-BITRATE`, `EXT-X-SESSION-DATA` (`SessionData`), `EXT-X-SESSION-KEY` (`SessionKey`, `EncryptionMethod`) and `EXT-X-CONTENT-STEERING` (`ContentSteering`). `tests/it/hls_tag_completeness.rs` parses a fixture carrying all 32 and asserts typed tags populate their field and the two opaque ones survive verbatim.
 - **Typed `EXT-X-DATERANGE`:** `DateRange` (`parse_tag_line`, `to_tag_line`, validating setters and `with_*` builders), `Cue`/`CueTrigger` and `Scte35Kind` for the SCTE-35 attributes, `ClientAttrName` for `X-` attributes. Values keep their exact wire spelling, so a parsed tag re-renders byte-for-byte.
 - **Vendor tags:** `CustomTagName` (validated `EXT-` name that may not shadow a standard tag) and `CustomTag` (attribute list via `parse_tag_line`/`to_tag_line`). `ParseOptions` with `MediaPlaylist::parse_with_options` names vendor tags that apply to the following segment, so they stay in that segment's `pre_tags` position instead of `extra_tags`.
 - **Append-only writers:** `MediaPlaylist::render_header`, `render_segment(index)` and `render_endlist` emit a playlist piecewise; pin `version` so the header stays stable as segments are appended.

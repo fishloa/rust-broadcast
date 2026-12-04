@@ -1,12 +1,12 @@
 [package]
 name    = "buffering-runtime"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 description = "Sans-IO live-TS playout buffer controller: measures delivery jitter (RFC 5481 PDV), keeps a stall memory, and decides when a player should start, pause and resume and how deep its buffer must be. Integer-only, no_std + alloc."
 license      = "MIT OR Apache-2.0"
 authors      = ["Alex Fishlock <alex.fishlock@racingjag.com>"]
 keywords = ["jitter", "buffer", "playout", "mpeg-ts", "live"]
-categories = ["multimedia", "no-std", "algorithms"]
+categories = ["multimedia", "no-std"]
 repository   = "https://github.com/fishloa/rust-broadcast"
 readme       = "README.md"
 rust-version.workspace = true
@@ -17,7 +17,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.0.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 thiserror        = { version = "2", default-features = false }
 serde            = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }

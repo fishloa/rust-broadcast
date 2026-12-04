@@ -5,12 +5,15 @@
 
 **A lint-style diagnostics harness for MPEG-2 Transport Streams, fMP4/CMAF codec signalling, HLS playlists and DASH MPDs, with a CLI and a live UDP `watch` mode that serves Prometheus metrics.**
 
+The [crate-root guide](https://docs.rs/media-doctor) has the library quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags; this README also documents the CLI.
+
 ## What it does / what it does not
 
 Each `Diagnostic` checks one rule against a transport stream one packet at a
-time (a caller with a buffer still calls `Diagnostic::run`) and pushes
-`Finding`s (severity, location, machine-readable `rule_id`, message) into a
-`Report`. A CLI runs the set over a file (`check`), validates a playlist
+time through `DiagnosticRunner` and pushes `Finding`s (severity, location,
+machine-readable `rule_id`, message) into a `Report`. A caller already holding
+a whole buffer can use `Diagnostic::run` / `run_all`, gated behind the
+non-default `test-support` feature. A CLI runs the set over a file (`check`), validates a playlist
 (`check-hls`) or manifest (`check-dash`), or ingests a live UDP feed and exposes
 what it sees as Prometheus text (`watch`). It is for QC of captures and
 packager output, CI gates (`--json`), and live health probes. Diagnostics are
@@ -27,10 +30,12 @@ cross-reload state are listed explicitly under "Deferred manifest rules".
 
 ## Standards supported
 
-CMAF checks: `check_container_codec` reads CMAF tracks as ISOBMFF; the segment-level CMAF rules live in `transmux::validate` (accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg; constraints from DASH-IF IOP v4.3 and CTA-5001-E, no ISO/IEC 23000-19 clause claimed).
+CMAF checks: `ContainerCodecChecker` reads CMAF tracks as ISOBMFF (and, under `test-support`, the `check_container_codec` convenience); the segment-level CMAF rules live in `transmux::validate` (accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg; constraints from DASH-IF IOP v4.3 and CTA-5001-E, no ISO/IEC 23000-19 clause claimed).
 
-Editions are the ones cited in the module docs; where the specification is not
-in the private repo: `private/specs` set (ISO/IEC 23009-1) the edition is marked unverified; ISO/IEC 14496-12:2026 and 14496-15:2017 are in the private repo and verified.
+Editions are the ones cited in the module docs; the ISO/IEC 23009-1:2026
+transcriptions live under `private/specs-verified/dash/23009-1/` (the standard
+itself is not vendored, so the edition is marked unverified); ISO/IEC
+14496-12:2026 and 14496-15:2017 are in the private repo and verified.
 
 | Standard | Edition | Scope | Status | Notes |
 |---|---|---|---|---|
@@ -40,33 +45,41 @@ in the private repo: `private/specs` set (ISO/IEC 23009-1) the edition is marked
 | ITU-T H.264 / H.265 | vendored (editions per `private/specs-md/INDEX.md`) | §7.4 / §E.2.1 SPS decode via `transmux`: stream_type vs actual codec, VUI frame rate, parameter sets before IDR/IRAP, interlace (`frame_mbs_only_flag`) | Partial: the fields named | Codec bitstreams are never decoded beyond headers. |
 | ISO/IEC 14496-12:2026 / 14496-15:2017 | 14496-12:2026 (`private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md`); 14496-15:2017 (vendored; §4.3.2-4.3.3, 5.3.3, 5.4.1-5.4.3, 8.3.3, 8.4.1-8.4.3 transcribed from the page images under `private/specs-verified/mpeg/isobmff/`) | `avcC`/`hvcC` profile/level/chroma/bit-depth vs in-band SPS; sample-entry dims vs SPS dims; no Annex B start codes in samples (`check_container_codec`) | Partial | |
 | RFC 8216bis (HLS) | draft-pantos-hls-rfc8216bis-22 (vendored: `private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`, 1 May 2026) | Structured parse via `broadcast_hls::MediaPlaylist` plus 8 rules | Partial | See below and "Deferred manifest rules". |
-| ISO/IEC 23009-1 (DASH MPD) | 2012 edition as cited (ISO/IEC 23009-1 itself is not vendored; unverified) | Structured parse via `transmux::Mpd` plus 6 rules | Partial | No profile / interoperability-point rules yet. DVB-DASH profile rules are available and deferred: ETSI TS 103 285 V1.4.1 is vendored (`private/specs/etsi_ts_103_285_v01.04.01_dvb_mpeg_dash_profile.pdf`, profile identifiers `urn:dvb:dash:profile:dvb-dash:2014`/`2017`). The ISO/IEC 23009-1 §8 interoperability points are not vendored, so no rule is written for them. |
+| ISO/IEC 23009-1 (DASH MPD) | ISO/IEC 23009-1:2026 (transcribed under `private/specs-verified/dash/23009-1/`; the standard itself is not vendored, edition unverified) | Structured parse via `transmux::Mpd` plus 6 rules | Partial | No profile / interoperability-point rules yet. DVB-DASH profile rules are available and deferred: ETSI TS 103 285 V1.4.1 is vendored (`private/specs/etsi_ts_103_285_v01.04.01_dvb_mpeg_dash_profile.pdf`, profile identifiers `urn:dvb:dash:profile:dvb-dash:2014`/`2017`). The ISO/IEC 23009-1 §8 interoperability points are not vendored, so no rule is written for them. |
 
 ## Feature flags
 
 | Feature | Default | What it enables |
 |---|---|---|
-| `std` | yes | `std::error::Error` impls and `check_dash_mpd` (the MPD parser, `quick-xml`, needs `std`) |
+| `std` | yes | `std::error::Error` impls, `std` traits, and (through `dash`) the MPD validator |
+| `dash` | yes (via `std`) | The DASH MPD validator `check_dash_mpd`; enabling `std` turns this on |
 | `serde` | no | JSON report output (`serde`, `serde_json`) |
 | `metrics` | no | `render_metrics` / `publish_metrics`: the `metrics` facade and `metrics-exporter-prometheus` (implies `std`) |
 | `net` | no | `metrics_server` (`hyper` http1 `GET /metrics`) and `udp` (`socket2` bind); implies `metrics` |
 | `cli` | no | The `media-doctor` binary (`clap`), including `watch`; implies `std`, `net` and `serde`, and pulls in `container-probe` |
+| `test-support` | no | Whole-buffer conveniences `run_all`, `Diagnostic::run`, `PmtStreamIndex::from_ts` and `check_container_codec`; not for production use |
 
 `serde` and `cli` are opt-in and off by default; enable them explicitly. A
 library dependency therefore costs no `clap`/`hyper`/`tokio` unless asked for:
 
 ```toml
-media-doctor = { version = "0.18", features = ["serde"] }
+media-doctor = { version = "0.19", features = ["serde"] }
 ```
 
 Without `std` the library is `no_std` + `alloc`.
 
 ```toml
 [dependencies]
-media-doctor = { version = "0.18", default-features = false } # library only
+media-doctor = { version = "0.19", default-features = false } # library only
 ```
 
 ## Library quick start
+
+The whole-buffer convenience below needs the `test-support` feature:
+
+```toml
+media-doctor = { version = "0.19", features = ["test-support"] }
+```
 
 ```rust
 use media_doctor::{check_hls_playlist, Diagnostic, PtsCheck, Report, SyncByteCheck};
@@ -116,10 +129,10 @@ read under the parse bounds the caller passes.
 | `FpsCadenceCheck` | VUI frame rate vs track timescale cadence |
 | `ParamSetsCheck` | missing SPS/PPS/VPS before the first IDR/IRAP |
 | `InterlaceCheck` | interlaced coding (`frame_mbs_only_flag == 0`) reported as a content fact |
-| `check_container_codec` | `avcC`/`hvcC` vs in-band SPS; sample-entry dims vs SPS dims (ISOBMFF/CMAF) |
+| `ContainerCodecChecker` | `avcC`/`hvcC` vs in-band SPS; sample-entry dims vs SPS dims (ISOBMFF/CMAF) |
 | `check_mp4_file` | the same ISOBMFF checks, streamed from an open file through `Mp4Demux` in bounded memory |
 | `check_hls_playlist` | HLS validator: `hls-missing-extm3u`, `hls-missing-targetduration`, `hls-extinf-exceeds-target`, `hls-malformed-daterange` (§4.4.5.1), `hls-program-date-time-invalid` (RFC 8216 §4.3.2.6), `hls-preload-hint-with-endlist` (§4.4.5.3), `hls-skip-without-can-skip-until` (§4.4.3.8), `hls-part-duration-range` (§4.4.4.9), `hls-parse-error` (§4) |
-| `check_dash_mpd` | DASH validator: `dash-static-mpd-missing-duration` (§5.3.1.2), `dash-dynamic-mpd-no-availability-start`, `dash-representation-id-duplicate` (§5.3.5.2 Table 7), `dash-segment-timeline-monotonic` (§5.3.9.6.2), `dash-period-no-adaptation-sets` (§5.3.2), `dash-parse-error` |
+| `check_dash_mpd` | DASH validator: `dash-static-mpd-missing-duration` (§5.3.1.2), `dash-dynamic-mpd-no-availability-start`, `dash-representation-id-duplicate` (§5.3.5.2 Table 10), `dash-segment-timeline-monotonic` (§5.3.9.6.2), `dash-period-no-adaptation-sets` (§5.3.2), `dash-parse-error` |
 
 Public types: `Diagnostic` (trait), `Finding`, `Report`, `Severity`, `Location`
 (`new`, `at_pid`, `at_track`) with its `StreamLocator` (`Ts`/`Track`/`Unknown`),
@@ -165,6 +178,7 @@ Options:
   -i, --input <INPUT>  Input Transport Stream file
       --json           Emit JSON report on stdout instead of human text
       --plugin <NAME>  Decode each data-track sample through a compiled-in payload plug-in, printing the values per sample (repeatable). An unknown name is a usage error listing the plug-ins this build carries; with `--json` the decoded values go to stderr so the report on stdout stays valid JSON
+      --max-findings <N>  Findings kept in the report (default 10000); further findings of a rule are counted and summarised
   -h, --help           Print help
 ```
 
@@ -175,7 +189,7 @@ MISB ST 0601 one returns after the release, #4266), so the option reports that
 none is available; the library's `payload` module takes any
 `transmux::payload::PayloadDecoder`.
 
-Two runnable library examples (`std::fs`, committed fixtures, no network): `check_ts` runs the TS diagnostic harness over a capture and prints a per-rule tally; `check_playlists` lints the committed `fixtures/hls/*.m3u8` set with `check_hls_playlist`.
+Runnable library examples (committed fixtures, no network): `check_ts` runs the TS diagnostic harness over a capture and prints a per-rule tally; `check_playlists` lints the committed `fixtures/hls/*.m3u8` set with `check_hls_playlist`; `check_mpd` validates DASH MPDs; `check_mp4` checks an MP4's codec signalling; `watch_offline` (feature `metrics`) feeds the `watch` state from a file and renders its Prometheus text.
 
 ```console
 $ cargo run -p media-doctor --example check_ts --all-features

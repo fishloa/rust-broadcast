@@ -7,12 +7,14 @@
 Spec-cited **ANSI/SCTE 35 2023r1** splice information (Digital Program Insertion
 cueing) parser **and builder**, with the rust-broadcast family's symmetric
 `Parse`/`Serialize` round-trip discipline: every wire type round-trips byte for byte.
+The [crate-root guide](https://docs.rs/scte35-splice) has the quickstart, the
+`How do I...` task index, the module map and feature flags.
 
 > Formerly `dvb-scte35` (last released as 7.9.0); the deprecated `dvb-scte35` crate re-exports this one.
 
 ```toml
 [dependencies]
-scte35-splice = "8"
+scte35-splice = "9"
 ```
 
 ## What it does / what it does not
@@ -76,7 +78,7 @@ pinned by `tests/it/das_nibble_order.rs`. Independent-oracle compact vectors:
 `serde` is opt-in and off by default; enable it explicitly:
 
 ```toml
-scte35-splice = { version = "8", features = ["serde"] }
+scte35-splice = { version = "9", features = ["serde"] }
 ```
 
 ## Quick start
@@ -117,8 +119,9 @@ assert!(matches!(parsed.clear.as_ref().unwrap().command, AnyCommand::TimeSignal(
 - **Segmentation tables** (§10.3.3.1): typed `DeviceRestrictions` (Table 21),
   `SegmentationUpidType` (Table 22) and `SegmentationTypeId` (Table 23), each with a
   `Reserved(u8)` catch-all so unrecognised values round-trip.
-- **Time accessors**: `SpliceTime` and `BreakDuration` expose `pts()` / `duration()`
-  as `core::time::Duration`; `time::ticks_to_duration` saturates rather than wraps.
+- **Time helpers**: `time::ticks_to_duration` / `duration_to_ticks` convert 90 kHz
+  ticks (saturating, never wrapping), `time::pts_add_wrapping` applies
+  `pts_adjustment`, and `splice_event` returns a cue's effective splice times.
 - **Robustness**: a clear section whose `splice_command_length` is the deprecated
   `0xFFF` sentinel (SCTE 35 §9.6.1) is parsed by deriving the command extent from its
   structure (never guessed; an underivable layout is an error);
@@ -127,9 +130,9 @@ assert!(matches!(parsed.clear.as_ref().unwrap().command, AnyCommand::TimeSignal(
   Serializers reject `sap_type` > 3, `encryption_algorithm` > 63, audio
   `bit_stream_mode` > 7 and `num_channels` > 15 with `Error::FieldOverflow`.
 - **DVB-TA** (`dvb_ta`): `DVB_DAS_descriptor`, compact SCTE 35 (Tables 6 and 8 as
-  re-aligned from the PDF, typed preserved `reserved` fields), stream-event payload
-  with an RFC 4648 base-64 helper, PPO/DPO profiling helpers.
-- **Live cue tracking** (`tracker`): `SpliceTracker` (open `splice_insert` events, oldest evicted past `TrackerLimits::max_open_events`; `feed` rejects a legally repeated packet by its continuity counter and reports every non-cue section as `NoCue` instead of dropping it), `splice_event`, `judge_splice_time` and the `SpliceSanity`/`SpliceObservation` verdicts, the one cue-sanity engine shared by `media-doctor` and `compliance-probe`.
+  re-aligned from the PDF, typed preserved `reserved` fields), stream-event payload,
+  PPO/DPO profiling helpers. Base-64 encoding lives in `broadcast_common::base64`.
+- **Live cue tracking** (`tracker`): `SpliceTracker` (open `splice_insert` events, oldest evicted past `TrackerLimits::max_open_events`; `feed` rejects a legally repeated packet by its continuity counter and reports every non-cue section as `NoCue` instead of dropping it), `splice_event`, `judge_splice_time` and the `SpliceSanity`/`SpliceObservation` verdicts, and `CueTiming` / `classify_cue_timing` for immediate / future / past target times, the one cue-sanity engine shared by `media-doctor` and `compliance-probe`.
 - **Dispatch**: `AnyCommand` and `AnySpliceDescriptor` are generated from single
   `declare_*!` lists with compile-time drift tests; adding a type is one line.
 
@@ -137,7 +140,8 @@ assert!(matches!(parsed.clear.as_ref().unwrap().command, AnyCommand::TimeSignal(
 
 - Zero-copy `Parse<'a>` / `Serialize`; parse, serialize, byte-identical round trip is a
   hard invariant, exercised on real captures (`fixtures/ts/scte35-*.ts`).
-- Reserved bits are written as `1` on serialize and ignored on parse.
+- Reserved bits are typed `ReservedOnes<N>` fields written back as parsed; a
+  hand-built value uses the spec's all-ones fill by default.
 - `Error` is `#[non_exhaustive]`; the crate is `no_std` + `alloc` without `std`.
 - `serde` output is Serialize-only (no Deserialize).
 
@@ -153,7 +157,7 @@ Depends on `broadcast-common`, `broadcast-core` and `mpeg-ts` (traits, CRC-32, `
 Syntax and assignment tables are transcribed in the private repo (`private/specs-verified/scte/scte35-splice/`);
 every module doc cites the SCTE 35 section, table and tag. Examples
 (`cargo run -p scte35-splice --example <name>`): `parse_splice_insert`,
-`round_trip_and_descriptors`.
+`round_trip_and_descriptors`, `build_cues`, `track_cues`.
 
 ## MSRV and licence
 

@@ -8,9 +8,15 @@ Convert DPI / timed-metadata signalling between **SCTE-35**, **HLS
 `EXT-X-DATERANGE`** and **DASH `emsg`** losslessly. `no_std` + `alloc`,
 independently versioned.
 
+Built on `scte35-splice`, `isobmff`, `broadcast-hls`, `broadcast-common` and
+`broadcast-core`; used by `caption-convert`, `transmux`, `hls-runtime` and
+`multimux`. The [crate-root guide](https://docs.rs/timed-metadata) has the
+quickstart, the `How do I...` task index, the module map, feature flags and
+spec citations.
+
 ```toml
 [dependencies]
-timed-metadata = "0.12"
+timed-metadata = "0.13"
 ```
 
 ## What it does / what it does not
@@ -55,7 +61,7 @@ CEA-608/708 and Teletext cue extractors and the WebVTT/SRT writers, over
 `serde` is opt-in and off by default; enable it explicitly:
 
 ```toml
-timed-metadata = { version = "0.12", features = ["serde"] }
+timed-metadata = { version = "0.13", features = ["serde"] }
 ```
 
 ## Quick start
@@ -104,7 +110,7 @@ assert_eq!(emsg_to_scte35(&emsg).unwrap(), raw);
 - **`Timeline` / `TimeAnchor`**: stateful session, PTS to UTC mapping, 33-bit PTS
   wrap-unroll via `broadcast_common::clock33`; RFC 3339 output through `jiff`
   (out-of-range instants clamp rather than print odd years).
-- **`DateRange`**: re-exported from `broadcast-hls`, the workspace's one typed
+- **`DateRange`**: from `broadcast-hls`, the workspace's one typed
   `EXT-X-DATERANGE` model (checked rendering: `to_tag_line` returns `Result`,
   and an `ID`/`CLASS` containing `"`, CR or LF, or a NaN / negative duration,
   is rejected). This crate only decides which attributes a SCTE-35 event puts

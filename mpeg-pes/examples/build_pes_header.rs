@@ -1,6 +1,6 @@
 //! Build a PES packet from typed fields, serialize, re-parse, and verify
 //! PTS/DTS/ESCR/trick-mode round-trip — demonstrating the typed write/edit side
-//! of `mpeg-pes` (mpeg-pes 0.1.3+).
+//! of `mpeg-pes`.
 //!
 //! Because `PesHeader` is `#[non_exhaustive]` (for future optional-field
 //! additions), this example assembles the wire bytes using public typed encoders

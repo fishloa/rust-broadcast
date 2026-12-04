@@ -10,7 +10,6 @@ categories   = ["multimedia", "no-std"]
 repository   = "https://github.com/fishloa/rust-broadcast"
 readme       = "README.md"
 rust-version.workspace = true
-publish       = false
 
 [package.metadata.docs.rs]
 all-features = true

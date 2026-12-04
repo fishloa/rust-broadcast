@@ -14,6 +14,8 @@ ts-remux = { version = "0.1", default-features = false }
 `InputId`, poll it for output. It owns no socket, reads no clock and opens no file; the caller supplies every
 bound (`RemuxLimits`) and the time.
 
+The [crate-root guide](https://docs.rs/ts-remux) has the quickstart, the `How do I...` task index, the module map, feature flags and spec citations.
+
 - **Programme selection** per input: every programme, or a list of `program_number`s.
 - **An injective PID map**: an input PID is kept when it is free on the output, otherwise it is allocated from the caller's
   range; caller overrides win; the reserved SI PIDs and the null PID are never handed out. A PID shared by two

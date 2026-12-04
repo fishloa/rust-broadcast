@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-04
 ### Breaking
 
 - The root re-exports of `broadcast_common::clock33::Clock27` (`buffering_runtime::Clock27` and `time::Clock27`) are deleted: import it from `broadcast_common::clock33`.

@@ -1,18 +1,103 @@
-#![doc = include_str!("../README.md")]
+//! The binary wire formats of IETF Reliable Multicast Transport (RMT): LCT
+//! headers (RFC 5651), ALC packets (RFC 5775), the FLUTE extension headers
+//! (RFC 6726) and NORM messages (RFC 5740), used to deliver files and streams
+//! over IP multicast. No broadcast-specific standard is implemented here;
+//! delivery systems built on RMT (3GPP MBMS download delivery, DVB-MABR, ATSC
+//! 3.0 ROUTE through `atsc3-route`) consume the crate rather than own it.
+//!
+//! It depends only on `broadcast-core` and is `no_std` + `alloc`. It is wire
+//! format only: no FEC scheme or symbol coding (a FEC Payload ID is opaque
+//! bytes whose size you supply), no FDT Instance XML, no session, congestion
+//! control or NORM state machines, and no `EXT_AUTH` verification. Reserved bits
+//! the RFCs tell receivers to ignore are preserved so input round-trips
+//! byte-exactly.
+//!
+//! # Quickstart
+//!
+//! Build an LCT header, serialize it, and parse it back:
+//!
+//! ```rust
+//! use broadcast_core::ParsePrefix;
+//! use rmt_flute::{LCT_VERSION, LctHeader, Toi, Tsi};
+//!
+//! let cci = [0u8; 4];
+//! let hdr = LctHeader {
+//!     reserved: 0,
+//!     version: LCT_VERSION,
+//!     psi: 0,
+//!     close_session: false,
+//!     close_object: false,
+//!     codepoint: 0,
+//!     cci: &cci,
+//!     tsi: Tsi::new(0, 4)?,
+//!     toi: Toi::new(0, 0)?,
+//!     extensions: vec![],
+//! };
+//! let mut buf = vec![0u8; hdr.serialized_len()];
+//! hdr.serialize_into(&mut buf)?;
+//! let (parsed, used) = LctHeader::parse_prefix(&buf)?;
+//! assert_eq!(used, buf.len());
+//! assert_eq!(parsed, hdr);
+//! # Ok::<(), rmt_flute::Error>(())
+//! ```
+//!
+//! # How do I...
+//!
+//! - Build an LCT or ALC packet with FLUTE's `EXT_FDT`: [`LctHeader`],
+//!   [`AlcPacket`], [`ExtFdt`], `examples/build_lct.rs`.
+//! - Parse an ALC/FLUTE packet and read its extensions: [`AlcPacket::parse`],
+//!   [`ExtFdt::parse`], `examples/parse_flute.rs`.
+//! - Read the FEC Payload ID of a packet: [`FecPayloadId`] (opaque) and
+//!   [`FecPayloadId128`] (one concrete layout), `examples/parse_flute.rs`.
+//! - Compute how an object splits into source blocks: [`SourceBlockPartition`],
+//!   `examples/source_blocks.rs`.
+//! - Parse or build a NORM message: [`NormCommonHeader`], [`NormData`],
+//!   `examples/parse_norm.rs`.
+//! - Walk or build a header-extension chain: [`parse_chain`],
+//!   [`serialize_chain`], [`HeaderExtension`], no example yet.
+//! - Read the sender time extension: [`ExtTime`], no example yet.
+//! - Parse NORM commands and feedback: [`NormCmd`], [`NormFeedback`], no example
+//!   yet.
+//!
+//! # Modules
+//!
+//! The crate has no public modules; everything is re-exported at the root.
+//!
+//! - LCT and ALC: [`LctHeader`], [`Tsi`], [`Toi`], [`AlcPacket`],
+//!   [`FecPayloadId`], [`FecPayloadId128`], [`SourceBlockPartition`].
+//! - Header extensions: [`HeaderExtension`], [`parse_chain`],
+//!   [`serialize_chain`], [`chain_len`], [`ExtTime`], [`LctExtType`], the `HET_*`
+//!   codes.
+//! - FLUTE: [`ExtFdt`], [`ExtCenc`], [`CencAlgorithm`], [`TOI_FDT`],
+//!   [`FLUTE_VERSION`].
+//! - NORM: [`NormCommonHeader`], [`SenderWord`], [`NormInfo`], [`NormData`],
+//!   [`NormCmd`], [`NormCmdBody`], [`NormFeedback`], [`NormMessageType`],
+//!   [`NormCmdType`], [`NormAckType`] and the `NORM_*` constants.
+//! - Errors: [`Error`] and [`Result`].
+//!
+//! # Feature flags
+//!
+//! - `std` (default): links the standard library; off gives `no_std` + `alloc`.
+//! - `serde`: serialize-only `serde::Serialize` on the public types.
+//!
+//! # Spec citations
+//!
+//! RFC 5651 §5 (LCT header, flag-driven CCI/TSI/TOI widths, §5.2 header
+//! extensions, EXT_NOP, EXT_AUTH, EXT_TIME); RFC 5775 §3 (ALC packet, EXT_FTI,
+//! PSI SPI bit); RFC 6726 (FLUTE: EXT_FDT, EXT_CENC, TOI 0 FDT Instance);
+//! RFC 5740 §4 (NORM common header, NORM_INFO, NORM_DATA, NORM_CMD,
+//! NORM_NACK/NORM_ACK, header extensions); RFC 5052 §9.1 (Block Partitioning
+//! Algorithm; edition not vendored, unverified). Transcriptions live under
+//! `private/specs-verified/ietf/`.
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![warn(missing_docs)]
-// Runnable examples, embedded so they render on docs.rs and stay in sync with
-// the actual `examples/*.rs` files (shown, not compiled).
-#![doc = "\n## Runnable examples\n"]
-#![doc = "Run with `cargo run -p rmt-flute --example <name>`.\n"]
-#![doc = "\n### `build_lct`\n\n```rust,ignore"]
-#![doc = include_str!("../examples/build_lct.rs")]
-#![doc = "```\n\n### `parse_flute`\n\n```rust,ignore"]
-#![doc = include_str!("../examples/parse_flute.rs")]
-#![doc = "```"]
+#![deny(missing_docs)]
 
 extern crate alloc;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 mod alc;
 mod error;

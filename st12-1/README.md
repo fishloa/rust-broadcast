@@ -5,7 +5,8 @@
 
 SMPTE ST 12-1:2014 Linear Time Code (LTC): parse and build the 80-bit logical
 codeword (BCD time address, drop/color flags, binary groups, sync word),
-`no_std`.
+`no_std`. The [crate-root guide](https://docs.rs/st12-1) has the quickstart and
+the `How do I...` task index.
 
 ## What it does / what it does not
 
@@ -74,7 +75,8 @@ More: `cargo run -p st12-1 --example build_frame`, `--example parse_frame`.
   drop-frame (bit 10) and color-frame (bit 11) flags, the four rate-dependent
   flag bits kept at their wire positions (`flag_bit_27/43/58/59`), eight 4-bit
   `user_bits` binary groups, and the fixed sync word (`SYNC_WORD`, validated on
-  parse, always written on serialize). `FRAME_LEN` is 10.
+  parse, always written on serialize). `FRAME_LEN` is 10 and `BINARY_GROUPS` is
+  the number of user-bit groups in one frame.
 - `FrameRate` (`Fps30` / `Fps25` / `Fps24`): selects Table 3's column.
   `LtcFrame::polarity_correction(rate)` and `binary_group_flags(rate)` resolve
   the flag bits (25-frame swaps the meaning of bits 27 and 59 relative to the

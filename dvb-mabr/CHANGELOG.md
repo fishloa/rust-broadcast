@@ -4,6 +4,7 @@ All notable changes to dvb-mabr will be documented in this file.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
 ### Breaking
 
 - `Error::XmlParse` carries the reader's message as a `String` instead of a `quick_xml::Error`, so a quick-xml release is no longer a release of this crate; no third-party type is in the public API.

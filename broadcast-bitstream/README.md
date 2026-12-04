@@ -5,7 +5,7 @@ Codec bitstream parsers and stream-format conversion for `rust-broadcast`.
 **This crate reads codec facts. It never decodes or encodes media.** It is the
 layer below the container and muxing crates: a project that only wants to split
 an Annex B stream, classify NAL units, read an exp-Golomb field, or decode an
-AAC, AC-3/E-AC-3, DTS, MHAS, MPEG-2 video or MPEG audio header can depend on
+AAC, AC-3/E-AC-3, AC-4, DTS, MHAS, MPEG-2 video or MPEG audio header can depend on
 this crate alone instead of taking the whole muxing hub.
 
 What it holds today:
@@ -29,7 +29,8 @@ What it holds today:
 - **H.264 slice headers** ([`slice_header`], `h264`) — the slice-header prefix,
   the PPS fields it needs, the field/frame classification of one access unit
   that a demuxer pairs coded fields with, and the length of a whole slice header
-  (through the start of `slice_data()`).
+  (through the start of `slice_data()`); the length functions take a caller-owned
+  `scratch: &mut Vec<u8>` for the unescaped bytes.
 - **H.265 slice segment headers** ([`hevc_slice_header`], `hevc`) — the PPS
   fields the header reads and the length of a slice segment header (through
   `byte_alignment()`), one layer without screen-content coding; verified against
@@ -45,8 +46,11 @@ What it holds today:
   and `mp4a.40.<AOT>` built from the fields the caller already decoded.
 - **ISOBMFF codec configuration** ([`nalu_ext`], [`codec_config_ext`],
   `isobmff`) — decode a parameter set or a configuration record from its box
-  newtype, format its RFC 6381 string, and build an `avcC` from SPS/PPS NAL
-  units.
+  newtype, format its RFC 6381 string, and build an `avcC` from SPS/PPS,
+  `hvcC` from VPS/SPS/PPS or `vvcC` from in-band parameter sets.
+- **Frame sync** ([`frame`]) — `FrameSync`, including `Ac4Sync` for AC-4 frames.
+  The NAL layer also exposes `is_vcl_nal`, `parameter_set_is_valid`,
+  `MAX_PARAMETER_SET_LEN` and the random-access-point classification.
 
 - **AAC** ([`aac_asc`], `aac`) — the `AudioSpecificConfig` decoder-config record
   with its `Parse`/`Serialize` round trip, the HE-AAC SBR/PS signalling, and the
@@ -54,6 +58,8 @@ What it holds today:
 - **AC-3 / E-AC-3** ([`ac3_syncframe`], `ac3`) — the syncframe BSI of both
   framings, the frame and access-unit splitters, the `crc2` check, and the
   `dac3`/`dec3` builders behind `isobmff`.
+- **AC-4** ([`ac4_syncframe`], `ac4`) — the TS 103 190-1 Annex G sync frame
+  header, frame splitter and builder, the CRC check and `Ac4FrameTiming::from_dsi`.
 - **DTS core** ([`dts_core`], `dts`) — the core frame header, the frame
   splitter, and the `ddts` builder behind `isobmff`.
 - **MPEG-H Audio Stream framing** ([`mhas`], `mpegh`) — the MHAS packet walk
@@ -88,7 +94,7 @@ MPEG-2 sequence headers, each landing as an additive release.
   plus `alloc` either way.
 - `h264`, `hevc`, `vvc` (all default) — the per-codec NAL unit-type enums and
   sequence parameter set decoders.
-- `aac`, `ac3`, `dts`, `mpegh`, `mpeg-audio` (all default) — the audio
+- `aac`, `ac3`, `ac4`, `dts`, `mpegh`, `mpeg-audio` (all default) — the audio
   parsers. Each builds without `isobmff`; only the box builders need it.
 - `mpeg2` (default) — the MPEG-2 video sequence header and display extensions.
 - `serde` — `Serialize` derives on the spec/field types.
@@ -96,9 +102,10 @@ MPEG-2 sequence headers, each landing as an additive release.
   (parameter-set decoding, RFC 6381 strings, `avcC` construction) and the HDR10
   static metadata type, whose fields carry box types.
 
-It depends on `broadcast-core`, `thiserror` and `memchr` only. (`mpeg-ts` and
-`mpeg-pes` are dev-dependencies, used by one example and one test to reach a
-real capture's elementary stream.)
+It depends on `broadcast-core`, `thiserror` and `memchr`, plus optional `serde`
+and `isobmff` behind their features. (`mpeg-ts` and `mpeg-pes` are
+dev-dependencies, used by one example and one test to reach a real capture's
+elementary stream.)
 
 ## Runnable examples
 
@@ -118,3 +125,11 @@ Run with `cargo run -p broadcast-bitstream --example <name>`:
   e.g. `fixtures/audio/audio.mp3` (a leading ID3v2 tag is skipped), and prints
   each frame's version, layer, bitrate, sample rate and frame length, then the
   frame count.
+- `split_audio_frames` splits an ADTS or AC-3 elementary stream into frames with
+  the shared `FrameSync` walker.
+- `decode_hevc_sps` takes a transport-stream capture carrying HEVC,
+  e.g. `fixtures/ts/hevc/main10.ts`, and prints the first SPS's resolution,
+  profile, tier, level, bit depth and RFC 6381 `hvc1` string.
+- `aac_config` takes no input: it parses two `AudioSpecificConfig`s (AAC-LC and
+  explicitly signalled HE-AAC), round-trips them, and prints their codec
+  strings and the ADTS header each implies.

@@ -1,6 +1,6 @@
 [package]
 name    = "container-probe"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "Robust media container-format detection — MPEG-2 TS (188/192/204/208 stride + phase), ISOBMFF, Matroska/WebM, MPEG-PS, FLV, MXF, WAV, Ogg, ASF, and elementary streams."
 license      = "MIT OR Apache-2.0"
@@ -27,10 +27,10 @@ broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", defa
 # Dev-only: the drift guard pins this crate's constants against the crates that
 # already validate them against real fixtures.
 [dev-dependencies]
-mpeg-ts  = { path = "../mpeg-ts",  version = "0.10.0" }
-mpeg-ps  = { path = "../mpeg-ps",  version = "0.10.0" }
-mpeg-pes = { path = "../mpeg-pes", version = "0.10.0" }
-st377-1  = { path = "../st377-1",  version = "0.9.0" }
+mpeg-ts  = { path = "../mpeg-ts",  version = "0.11.0" }
+mpeg-ps  = { path = "../mpeg-ps",  version = "0.11.0" }
+mpeg-pes = { path = "../mpeg-pes", version = "0.11.0" }
+st377-1  = { path = "../st377-1",  version = "0.10.0" }
 isobmff  = { path = "../isobmff",  version = "0.1.0", default-features = false }
 test-alloc = { path = "../test-alloc" }
 test-fixtures = { path = "../test-fixtures" }

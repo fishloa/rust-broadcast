@@ -2,7 +2,7 @@
 name    = "broadcast-matroska"
 version = "0.1.0"
 edition = "2024"
-description = "EBML (RFC 8794) and Matroska/WebM (RFC 9559) element syntax, no_std."
+description = "EBML (RFC 8794) and Matroska/WebM (RFC 9559) element syntax with a sans-IO reader and writer, no_std."
 license      = "MIT OR Apache-2.0"
 authors      = ["Alex Fishlock <alex.fishlock@racingjag.com>"]
 keywords     = ["matroska", "webm", "ebml", "rfc9559", "no-std"]
@@ -23,7 +23,7 @@ bytes = { version = "1", default-features = false }
 serde     = { version = "1", optional = true, default-features = false, features = ["derive", "alloc"] }
 
 [dev-dependencies]
-broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false, features = ["std"] }
+broadcast-common = { path = "../broadcast-common", version = "15.0.0", default-features = false, features = ["std"] }
 test-fixtures = { path = "../test-fixtures" }
 test-alloc    = { path = "../test-alloc" }
 
@@ -52,4 +52,8 @@ required-features = ["std"]
 
 [[example]]
 name = "remux"
+required-features = ["std"]
+
+[[example]]
+name = "seek"
 required-features = ["std"]

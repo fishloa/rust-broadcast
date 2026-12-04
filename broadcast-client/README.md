@@ -1,9 +1,15 @@
 # broadcast-client
 
-Generic sans-IO client session for live media: auth, redirects, reconnect/retry and buffering
-decisions over a TS-over-HTTP source (its `tshttp` module), an HLS source (`hls-runtime`), a DASH
-source (`dash-runtime`), a Smooth Streaming source (`transmux`'s MS-SSTR parser), an RTMP play source (`rtmp-runtime`), an RTSP source (`rtsp-runtime`), an SRT caller source (`srt-runtime`) and UDP/RTP TS sources. The host performs only transport I/O (HTTP requests, a TCP
-connection for RTSP, a datagram socket for UDP and RTP); time is a caller-supplied monotonic `now`.
+Generic sans-IO client session for live and on-demand media: auth, redirects, reconnect/retry and
+buffering decisions over a TS-over-HTTP source (its `tshttp` module), an HLS source (`hls-runtime`), a
+DASH source (`dash-runtime`), a Smooth Streaming source (`smooth-runtime`), an RTMP play source
+(`rtmp-runtime`), an RTSP source (`rtsp-runtime`), an SRT caller source (`srt-runtime`) and UDP/RTP TS
+sources. The host performs only transport I/O (HTTP requests, a TCP connection for RTSP, a datagram
+socket for UDP and RTP); time is a caller-supplied monotonic `Instant`.
+
+The [crate-root guide](https://docs.rs/broadcast-client) has the quickstart host loop, the `How do I...`
+task index with an example for each task, the module map and the feature flags. This README is the
+reference for the host contract and the per-source behaviour.
 
 ## What it does / what it does not
 
@@ -15,7 +21,7 @@ Does not: open sockets, run a TLS stack, spawn threads or read a clock. The host
 
 ## Standards supported
 
-The client defers each protocol to the crate that implements it: the `tshttp` module (TS over HTTP, the former `tshttp-runtime` crate), `hls-runtime` (RFC 8216 and RFC 8216bis), `dash-runtime` (ISO/IEC 23009-1), `transmux` (MS-SSTR Smooth Streaming), `rtsp-runtime` (RFC 2326), `rtmp-runtime` (RTMP 1.0), `srt-runtime` (SRT) and `rtp-packet` (RFC 3550). The per-source sections below state the behaviour each source has under this client.
+The client defers each protocol to the crate that implements it: the `tshttp` module (TS over HTTP, the former `tshttp-runtime` crate), `hls-runtime` (RFC 8216 and RFC 8216bis), `dash-runtime` (ISO/IEC 23009-1), `smooth-runtime` (MS-SSTR Smooth Streaming), `rtsp-runtime` (RFC 2326), `rtmp-runtime` (RTMP 1.0), `srt-runtime` (SRT) and `rtp-packet` (RFC 3550). The per-source sections below state the behaviour each source has under this client.
 
 ## What is implemented
 
@@ -38,31 +44,33 @@ merged set. Samples keep their order; `Status::Live` is delivered with the relea
 
 `udp://239.1.1.1:5000` plays MPEG-TS from plain UDP datagrams and `rtp://239.1.1.1:5000` from RTP (RFC 3551 payload type 33), unicast
 or multicast; the host must be an IP literal (IPv6 in brackets) and the port is required. A `udp://@group:port` form (an empty user name)
-is accepted. The host executes `Action::UdpBind { conn, host, port, mode, multicast, recv_buffer_bytes }`: in `UdpMode::Receive` it
-binds `host:port` (with `socket2`: `set_reuse_address`, `set_recv_buffer_size`, `bind`, then `join_multicast_v4`/`join_ssm_v4` or the v6
-forms for a `Some(MulticastJoin { interface, source })`), and reports the bind with `Session::on_connected(conn)` (or a failure with
+is accepted. The host executes `Action::UdpBind { conn, addr, options }`: it binds `addr` (with `socket2`: `set_reuse_address`,
+`set_recv_buffer_size`, `bind`, then `join_multicast_v4`/`join_ssm_v4` or the v6 forms as
+`options.join` describes), and reports the bind with `Session::on_connected(conn)` (or a failure with
 `on_closed(conn, Some(error), now)`). Every datagram it then receives goes to `Session::on_data(conn, datagram, now)`, one call
-per datagram. `Config::udp` carries the interface, the source-specific multicast source (RFC 4607), `SO_RCVBUF` and, for RTP, the
-reorder window (`reorder_packets`, `reorder_bytes`, `reorder_wait`).
+per datagram. `UdpConfig::new(options, reorder)` takes the caller's `broadcast_net::net::UdpOptions` (interface, source-specific multicast source (RFC 4607), `SO_RCVBUF`) and the
+RTP reorder window (`reorder_packets`, `reorder_bytes`, `reorder_wait`); `Config::udp` carries that value, plus an optional SDP document.
+
+`UdpConfig::sdp` switches an `rtp://` source to an SDP-described H.264/AAC session: streams are chosen by media section (the `m=` port) and payload type within it, ambiguous sections are refused as `Error::InvalidConfig(ConfigField::UdpSdp)` and undeclared packets are reported as damage rather than dropped silently; RTP reorder does not apply there.
 
 A plain UDP datagram must be a whole number of 188-byte packets that each start with the sync byte; anything else is dropped and counted.
 RTP packets are put back in sequence order inside the window; a packet that does not arrive within `reorder_wait` (or a jump beyond the
 window) is counted lost, duplicates and late packets are dropped, and a new SSRC or a backward jump beyond the window restarts the sequence
 space with `Event::Discontinuity`. `Session::datagram_stats()` reads the counters. Silence is handled exactly as for TS-over-HTTP
-(`Config::ts_http`): start timeout, `Starved`, `Status::Stalled`, rebind (a new `UdpBind` after `Close`) and backoff.
+(`Config::ts_http`): start timeout, `Starved`, `Status::Stalled`, rebind (a new `UdpBind` or `UdpConnect` after `Close`) and backoff.
 
 ## SRT
 
 `srt://host:port` connects to an SRT listener as the caller and plays its MPEG-TS (live mode). The host executes
-`Action::UdpBind { mode: UdpMode::Connect, host, port, .. }` (with `socket2`: resolve the name, bind an ephemeral port, `connect`
+`Action::UdpConnect { conn, host, port, options }` (with `socket2`: resolve the name, bind an ephemeral port, `connect`
 to the peer), reports it with `Session::on_connected(conn)`, writes every `Action::Send { conn, bytes }` as one datagram and feeds
 every received datagram to `Session::on_data(conn, datagram, now)`. The session drives `srt-runtime`'s handshake, ARQ receiver
 (NAK, ACK) and TSBPD scheduler.
 
-`Config::srt` (an `SrtCallerConfig`) carries `latency` (a `Duration`, 120 ms by default), `stream_id`, one `broadcast_net::timeouts::Timeouts`
-(`handshake` bounds the handshake, `read_idle` the peer-idle bound; 3 s and 5 s by default), an optional
+`SrtCallerConfig::new(timings, udp)` takes the caller's `SrtTimings` (`latency`, `stream_id`, `broadcast_net::timeouts::Timeouts`
+with `handshake` and `read_idle`, the protocol `cadence`, `mtu`, `max_flow_window_size`, handshake retry bounds, SRT `arq` bounds and the required `drift_window`) and the required `UdpOptions`. An optional
 `SrtEncryption::new(passphrase, SrtKeyLength)` and the required `entropy_seed`: 32 bytes from the host's CSPRNG
-(`SrtEntropySeed::new`). The session reads no randomness; it derives each connection's socket id, initial sequence number, salt and
+(`SrtEntropySeed::new`), supplied by the host; the session reads no randomness; it derives each connection's socket id, initial sequence number, salt and
 stream key from the seed and an attempt counter, so a reconnect never reuses them. An `srt://` session without a seed fails to open
 with `Error::InvalidConfig { field: "srt.entropy_seed" }`. The passphrase and seed are redacted in `Debug` and wiped on drop.
 
@@ -132,7 +140,7 @@ HLS (BC-3a): a single media playlist, or a master playlist with the variant chos
 and emits `Event::Discontinuity`). TS and fMP4 segments, VOD (`Status::Ended` once) and live
 (blocking reload). Every request gets the origin-scoped auth layer and its own redirect budget.
 Failed requests retry with the `Config::backoff` schedule the caller supplied and report `Status::Reconnecting`; a 404/410 playlist also reports
-`Status::NotFound`; schedule entries below 1 ms are raised to 1 ms. A `429` or `503` with a `Retry-After` stretches the wait to at least that long on TS-over-HTTP, HLS and DASH (clamped to 60 s; the HTTP-date form is counted as described under "Clock" below, TS-over-HTTP counts it from the response `Date` only), and each refused attempt reports one `Event::ServerRefused { status, retry_after, reason }`; `reason` is the response body only for `text/plain` (UTF-8 or no charset), control characters stripped, trimmed, at most `MAX_SERVER_REFUSED_REASON_BYTES` (256) bytes, never for 401/407, never a header value. A refused connection is closed at the response unless its `text/plain` body can become the reason; then it is closed as soon as that body is complete (`Content-Length` reached or `on_closed`) or the 256-byte cap is captured. A segment's retries are counted per segment: its failures walk the schedule and the count resets only when that segment is delivered as media. A `200` whose body is not media for its container (an HTML error page, random bytes, an empty body, a fragment without its `mdat`) is a failed fetch, never a consumed segment. After `Config::max_segment_failures` (8) consecutive failures of one segment (`0`: the first is final; `u32::MAX`: retry forever) a VOD playlist ends with one fatal `ErrorKind::SegmentFetchFailed { status }`, and a live one skips the segment: one non-fatal `SegmentFetchFailed`, then `Event::Discontinuity`, and playback continues with the next segment. A playlist reload is never given up on. Init fetches time out after `request_timeout`. At most
+`Status::NotFound`; a timer or backoff entry below `TsHttpConfig::min_span` is refused at `Session::open`. A `429` or `503` with a `Retry-After` stretches the wait to at least that long on TS-over-HTTP, HLS and DASH (clamped to `TsHttpConfig::max_retry_after`; the HTTP-date form is counted as described under "Clock" below, TS-over-HTTP counts it from the response `Date` only), and each refused attempt reports one `Event::ServerRefused { status, retry_after, reason }`; `reason` is the response body only for `text/plain` (UTF-8 or no charset), control characters stripped, trimmed, at most `TsHttpConfig::max_refused_reason_bytes` bytes, never for 401/407, never a header value. A refused connection is closed at the response unless its `text/plain` body can become the reason; then it is closed as soon as that body is complete (`Content-Length` reached or `on_closed`) or the configured reason cap is captured. A segment's retries are counted per segment: its failures walk the schedule and the count resets only when that segment is delivered as media. A `200` whose body is not media for its container (an HTML error page, random bytes, an empty body, a fragment without its `mdat`) is a failed fetch, never a consumed segment. After `Config::max_segment_failures` (8) consecutive failures of one segment (`0`: the first is final; `u32::MAX`: retry forever) a VOD playlist ends with one fatal `ErrorKind::SegmentFetchFailed { status }`, and a live one skips the segment: one non-fatal `SegmentFetchFailed`, then `Event::Discontinuity`, and playback continues with the next segment. A playlist reload is retried until `Config::hls_bounds.max_playlist_failures` consecutive failures end the session with `ErrorKind::PlaylistFetchFailed` (pass `u32::MAX` to retry forever). Init fetches time out after `request_timeout`. At most
 `Config::max_inflight_segments` (4) segment/part requests are outstanding at once, however long the
 playlist; after `Status::Ended` of an HLS session `reconnect()`, `select_variant()` and
 `select_audio_rendition()` do nothing. Bodies are bounded (`max_manifest_bytes`, `max_segment_bytes`) and requests
@@ -252,7 +260,7 @@ goes silent. 401/403 on a key request stay `AuthRequired`/`AuthRejected`/`Forbid
 - `on_response(conn, status, headers, now)` takes the host clock at which the response head
   arrived, so a redirect or 401 replay after a long blocking reload gets a fresh deadline and cookie
   `Max-Age` counts from the response.
-- Live TS decides `Event::Buffer` inside `on_playback_position(now, position: Option<Clock27>)`: a host that never calls it
+- Live TS decides `Event::Buffer` inside `on_playback_position(position: Option<Clock27>, now)`: a host that never calls it
   gets no `Start` at all, and calling it less often than every display tick only delays `Start` (a
   captured stream missing a declared audio started at 5.3 s with ticks only after the data, 1.6 s with
   a tick per chunk); call it every display tick (`pos` is `None` before `Start`). `Start.at_27mhz` / `Resume.at_27mhz` are the 27 MHz position the
@@ -289,8 +297,7 @@ goes silent. 401/403 on a key request stay `AuthRequired`/`AuthRejected`/`Forbid
   grouping and timing of `Tracks`/`DisplayChanged` (the hold releases at the first read boundary at which its
   condition holds), and timers (a connection with no sample within `start_timeout` reconnects at a
   read-quantised byte offset).
-- `Action::HttpRequest::byte_range` is `(offset, length)`, not `(start, end)`; the host builds
-  the `Range: bytes=offset-(offset+length-1)` header itself.
+- `Action::HttpRequest::byte_range` is `Option<broadcast_core::range::ByteRange>` (first and last inclusive); the host renders the `Range` field with `broadcast_net::range::range_header` and sends the headers as given. A response to an empty range is refused with `HeadVerdict::Refused`, whatever its status.
 - `Action::WakeAt(t)` means "poll at or after `t`"; the session drops one that is not after the `now` of
   the poll that would return it.
 - HLS: the final (post-redirect) URL of a playlist response is the base of its relative segment, key
@@ -336,8 +343,7 @@ goes silent. 401/403 on a key request stay `AuthRequired`/`AuthRejected`/`Forbid
   `max_segment_bytes`, `max_key_bytes`, `request_timeout`, `segment_timeout`,
   `segment_inactivity_timeout`, `hls_key_timeout`, `timeline_jump.backward` and `timeline_jump.forward_slack` of zero, an invalid
   `dash` field (see the clock section), and a
-  `buffer` that `buffering_runtime::ControllerConfig::validate` rejects. `ts_http` values are clamped to the
-  nearest valid ones (`TsHttpConfig::clamped`), `max_key_failures: 0` behaves as `1`, `max_segment_failures: 0` makes the first segment failure final, and a
+  `buffer` that `buffering_runtime::ControllerConfig::validate` rejects. `ts_http` values are validated, never repaired: `TsHttpConfig::new` is fallible and a sub-`min_span` timer is refused; `max_key_failures: 0` is refused instead of behaving as `1`, `max_segment_failures: 0` makes the first segment failure final, and a
   playout lead that the stream cannot reach (`u64::MAX`) keeps the gate closed.
   The hold never changes the sample sequence (track, pts, dts, sync flag, join decision, bytes): it is
   identical to the disabled hold. Host contract: the held samples are delivered as one burst behind the
@@ -385,7 +391,8 @@ the UTC time once:
   body; the session ignores its `Content-Length`.
 - `Config::dash: DashConfig` holds the DASH-only knobs (`clock_policy`, `utc_timeout` 2 s, `utc_wait`
   5 s, `utc_max_rtt` 2 s, `utc_resync` `Some(600 s)`, `host_clock_uncertainty` 500 ms, `live_delay: Option<Duration>`,
-  `availability_margin`, `early_retry` 250 ms, `early_grace` 1 s, `min_mpd_refresh` 1 s,
+  `availability_margin`, `early_retry` 250 ms, `early_retry_cap`, `early_grace` 1 s, `min_mpd_refresh` 1 s,
+  `missing_tail_max`, `forced_resync_min_gap`, `http_ntp_resolution`, `live_delay`,
   `use_availability_time_offset`, `cross_origin_urls`), every span a `Duration`. `Session::open` rejects, as
   `Error::InvalidConfig { field: "dash.<name>" }`, a zero `utc_timeout`, `utc_wait`, `utc_max_rtt`,
   `utc_resync` (`Some(Duration::ZERO)`), `early_retry` or `min_mpd_refresh`, and a `utc_wait` shorter than
@@ -421,9 +428,9 @@ and answers them exactly as for HLS; what differs is below.
 **Shared knobs.** `max_redirects`, `extra_headers`, cookies, `variant_policy` (`max_bandwidth`, `max_height`,
 `supported_codecs`), `preferred_audio_language`, `auto_select_audio`, `backoff`,
 `max_segment_failures`, `max_inflight_segments`, `request_timeout` (MPD, init, index), `segment_timeout`, `segment_inactivity_timeout`,
-`max_manifest_bytes` (MPD), `max_segment_bytes`, `max_key_failures` (consecutive init and MPD-parse failures),
+`max_manifest_bytes` (MPD), `max_segment_bytes`, `max_key_failures` (consecutive init and MPD-parse failures), `DashBounds::address` and `DashBounds::utc_max_body_bytes`,
 `playout`, `timeline_jump` and `max_queued_events` apply as for HLS. A `UTCTiming` request is bounded by
-`dash.utc_timeout` and its body by 4 KiB. `Config::hls_key_timeout` and `max_key_bytes` are HLS-only.
+`dash.utc_timeout` and its body by `DashBounds::utc_max_body_bytes` (which the host supplies). `Config::hls_key_timeout` and `max_key_bytes` are HLS-only.
 
 **What the host sees.** `Event::Variants` lists the Representations of the video AdaptationSets of the current
 Period in MPD order (`VariantInfo::url` is the Representation's initialization URL) and, as `renditions`, the
@@ -508,21 +515,22 @@ Seeded cookies obey the same rules (over 4096 bytes dropped; `__Secure-`/`__Host
 
 ## Quick start
 
-```rust,no_run
-use broadcast_client::{Config, Session};
+The library supplies no default `Config`: the host builds one with
+`Config::new(limits, timings, retry, engines, sources, buffer)` from caller-built
+`SessionLimits`, `SessionTimings`, `RetryBounds`, `EngineBounds`, `SourceTuning` and
+`buffering_runtime::ControllerConfig` values (`multimux::client_defaults::config()` is
+a worked example in an application crate).
+
+```rust,ignore
+use broadcast_client::Session;
 use broadcast_core::stage::Instant;
 use url::Url;
 
-// The library supplies no default `Config`: the host builds one, field by field, from its own
-// numbers (`multimux::client_defaults::config()` is a worked example).
-# fn host_config() -> Config { unimplemented!() }
-
-// One host clock for every source: a monotonic `Instant` (nanoseconds) from the host's own epoch.
 let now = Instant::from_micros(0);
 let mut session =
-    Session::open(Url::parse("http://example/live.ts").unwrap(), host_config(), now).unwrap();
+    Session::open(Url::parse("http://example/live.ts").unwrap(), config, now).unwrap();
 while let Some(action) = session.poll(now) {
-    // host performs I/O based on `action`
+    // The host performs the I/O `action` asks for and feeds the response back.
     let _ = action;
 }
 ```
@@ -580,7 +588,7 @@ host that wants a remote MP4 index drives `RangeReader` alongside its session.
 
 | Feature | Default | Effect |
 |---|---|---|
-| `serde` | no | `Serialize` on events and configuration, forwarded to `broadcast-common`, `transmux` and `buffering-runtime` and enabling it on `TsHttpConfig`. |
+| `serde` | no | `Serialize` on `TsHttpConfig`, `TracksHold`, `ReadAhead` and `ConfigError`, forwarded to `broadcast-common`, `broadcast-core`, `broadcast-net`, `transmux` and `buffering-runtime`. `TsHttpConfig` is serialize-only. |
 | `test-seams` | no | Hidden hooks for this crate's own test suites (renamed from `__test-seams`). Not public API. |
 
 The crate is `std`-only and has no `std` feature.

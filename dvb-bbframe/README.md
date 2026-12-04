@@ -6,6 +6,10 @@
 
 **DVB-S2 / S2X / T2 Base-Band Frame (BBFRAME) header parser and builder, ISSY decoding, and Transport Stream user-packet extraction in Normal and High Efficiency Mode.**
 
+Built on `broadcast-common` and `broadcast-core`; used by `dvb-t2mi`. The
+[crate-root guide](https://docs.rs/dvb-bbframe) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 A BBFRAME is the unit of payload in a DVB-S2/S2X/T2 baseband stream: a 10-byte
@@ -43,7 +47,7 @@ on real DVB-S2 streams, so check that counter before assuming full coverage.
 
 ```toml
 [dependencies]
-dvb-bbframe = "16"
+dvb-bbframe = "17"
 ```
 
 ## Quick start
@@ -120,7 +124,7 @@ Transport Error Indicator).
 Depends on `broadcast-common` and `broadcast-core`. Consumed by `dvb-t2mi` (T2-MI inner-TS
 recovery). Lockstep version with `dvb-si`, `dvb-t2mi`,
 `dvb-conformance`, `dvb-tools`. Spec transcriptions:
-``docs/``.
+`private/specs-verified/dvb/dvb-bbframe/`.
 
 MSRV 1.95.0. Licensed under [MIT](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-MIT) or
 [Apache-2.0](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-APACHE), at your option.

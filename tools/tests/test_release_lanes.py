@@ -26,19 +26,7 @@ ABSORBED: dict[str, str] = {
 }
 # An absorbing crate that is itself new and has no release lane yet.
 UNLANED_ABSORBERS: set[str] = set()
-UNRELEASED: set[str] = {
-    "broadcast-client",
-    "dash-runtime",
-    "broadcast-dash",
-    "broadcast-smooth",
-    "smooth-runtime",
-    "dvr-runtime",
-    "broadcast-net",
-    "ts-remux",
-    "isobmff",
-    "isobmff-tokio",
-    "broadcast-matroska",
-}  # lanes staged ahead of owner sign-off; leaves this set when a pairs file plans them
+UNRELEASED: set[str] = set()  # lanes staged ahead of owner sign-off; leaves this set when a pairs file plans them
 
 
 def _pr():
@@ -136,15 +124,15 @@ def _pairs():
 
 
 def _planned():
-    """Crates in the main plan or any follow-up patch plan (`release-plan-2026-10*.pairs`)."""
+    """Crates in any wave plan or follow-up patch plan (`docs/release-plan-*.pairs`)."""
     out = set()
-    for f in sorted((REPO / "docs").glob("release-plan-2026-10*.pairs")):
+    for f in sorted((REPO / "docs").glob("release-plan-*.pairs")):
         out |= {t.split("=", 1)[0] for t in f.read_text().split()}
     return out
 
 
 def test_lane_set_is_not_vacuous():
-    assert len(LANES) == 59, [p.name for p in LANES]
+    assert len(LANES) == 62, [p.name for p in LANES]
 
 
 REUSABLE = WF / "publish-crate.yml"

@@ -85,13 +85,18 @@ pub const MFHD: [u8; 4] = *b"mfhd";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// Movie Fragment Header Box (`mfhd`, ISO/IEC 14496-12:2026 §8.8.5): the sequence number of one movie fragment.
 pub struct MovieFragmentHeaderBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields.
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box.
     pub flags: u32,
+    /// The one-based sequence number of this movie fragment.
     pub sequence_number: u32,
 }
 
 impl MovieFragmentHeaderBox {
+    /// Build a version-0 `mfhd` with zero flags and the given fragment sequence number.
     pub fn new(sequence_number: u32) -> Self {
         Self {
             version: 0,
@@ -99,6 +104,7 @@ impl MovieFragmentHeaderBox {
             sequence_number,
         }
     }
+    /// Parse an `mfhd` body after its box header, refusing a body shorter than the sequence number.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         let (version, flags) = read_ver_flags(body)?;
         let payload = &body[FULLBOX_EXTRA_SIZE..];
@@ -138,14 +144,23 @@ pub const TFHD: [u8; 4] = *b"tfhd";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// Track Fragment Header Box (`tfhd`, ISO/IEC 14496-12:2026 §8.8.7): the track identifier and the defaults a fragment supplies for its samples.
 pub struct TrackFragmentHeaderBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields.
     pub version: u8,
+    /// The bit mask naming which of the following fields the `tfhd` states.
     pub flags: u32,
+    /// The `track_ID` of the `tkhd` this structure belongs to, unique in the file.
     pub track_id: TrackId,
+    /// The absolute file offset from which this track fragment's data offsets are computed.
     pub base_data_offset: Option<u64>,
+    /// The one-based index of the sample description (sample entry) used by this run.
     pub sample_description_index: Option<u32>,
+    /// The duration used for a sample whose `trun` entry omits a duration.
     pub default_sample_duration: Option<u32>,
+    /// The size used for a sample whose `trun` entry omits a size.
     pub default_sample_size: Option<u32>,
+    /// The flags used for a sample whose `trun` entry omits per-sample flags.
     pub default_sample_flags: Option<u32>,
     /// Bytes after the last field the flags name (§8.8.6.2), carried verbatim
     /// so a rewrite is exact. Not a field of the box.
@@ -190,6 +205,7 @@ impl TrackFragmentHeaderBox {
         self
     }
 
+    /// Parse a `tfhd` body after its box header, reading only the fields its flags name and keeping trailing bytes verbatim.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         let (version, flags) = read_ver_flags(body)?;
         let mut r = Reader::at(body, FULLBOX_EXTRA_SIZE);
@@ -355,6 +371,7 @@ pub const TFDT: [u8; 4] = *b"tfdt";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// Track Fragment Base Media Decode Time Box (`tfdt`, ISO/IEC 14496-12:2026 §8.8.12): the decode time of the first sample of a track fragment in the media timescale.
 pub struct TrackFragmentBaseMediaDecodeTimeBox {
     version: u8,
     flags: u32,
@@ -363,6 +380,7 @@ pub struct TrackFragmentBaseMediaDecodeTimeBox {
 }
 
 impl TrackFragmentBaseMediaDecodeTimeBox {
+    /// Build a version-0 `tfdt` from a 32-bit base media decode time.
     pub fn new_v0(t: u32) -> Self {
         Self {
             version: 0,
@@ -371,6 +389,7 @@ impl TrackFragmentBaseMediaDecodeTimeBox {
             v1: t as u64,
         }
     }
+    /// Build a version-1 `tfdt` from a 64-bit base media decode time.
     pub fn new_v1(t: u64) -> Self {
         Self {
             version: 1,
@@ -379,13 +398,16 @@ impl TrackFragmentBaseMediaDecodeTimeBox {
             v1: t,
         }
     }
+    /// The base media decode time in the media timescale, widened from the 32-bit or 64-bit wire field.
     pub fn base_media_decode_time(&self) -> u64 {
         self.v1
     }
+    /// The FullBox version byte, 0 for a 32-bit decode time and 1 for a 64-bit one.
     pub fn version(&self) -> u8 {
         self.version
     }
 
+    /// Parse a `tfdt` body after its box header, using the version to choose a 32-bit or 64-bit decode time.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         let (ver, flags) = read_ver_flags(body)?;
         let payload = &body[FULLBOX_EXTRA_SIZE..];
@@ -476,9 +498,13 @@ impl Serialize for TrackFragmentBaseMediaDecodeTimeBox {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// One sample of a track fragment run (`trun`, ISO/IEC 14496-12:2026 §8.8.8), with only the fields the run flags state.
 pub struct TrunSample {
+    /// This sample's duration in the media timescale, when the `trun` entry states it.
     pub sample_duration: Option<u32>,
+    /// This sample's byte size, when the `trun` entry states it.
     pub sample_size: Option<u32>,
+    /// This sample's flags (is_leading, depends_on, is_depended_on, is_non_sync) when stated.
     pub sample_flags: Option<u32>,
     /// `trun.sample_composition_time_offset` (ISO/IEC 14496-12:2026 §8.8.8.2):
     /// an *unsigned* 32-bit value under version 0, a *signed* one under
@@ -489,6 +515,7 @@ pub struct TrunSample {
     pub sample_composition_time_offset: Option<i64>,
 }
 impl TrunSample {
+    /// Build a sample with no per-sample fields present.
     pub const fn new() -> Self {
         Self {
             sample_duration: None,
@@ -509,11 +536,17 @@ pub const TRUN: [u8; 4] = *b"trun";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// Track Fragment Run Box (`trun`, ISO/IEC 14496-12:2026 §8.8.8): a group of consecutive samples and the fields stated for each.
 pub struct TrackFragmentRunBox {
+    /// The FullBox version byte; version 1 uses signed composition time offsets.
     pub version: u8,
+    /// The `tr_flags` bit mask naming which per-sample fields the `trun` entries carry.
     pub tr_flags: u32,
+    /// The offset from the base data offset to the first sample of this run.
     pub data_offset: Option<i32>,
+    /// The flags overriding the default for the first sample of this run.
     pub first_sample_flags: Option<u32>,
+    /// The samples of this run in decode order, with only the fields `tr_flags` states.
     pub samples: Vec<TrunSample>,
     /// Bytes after the last sample record the count declares (§8.8.8.2),
     /// carried verbatim so a rewrite is exact. Not a field of the box.
@@ -661,6 +694,7 @@ impl TrackFragmentRunBox {
         })
     }
 
+    /// The number of 32-bit words each sample occupies on the wire under the given `tr_flags`.
     pub fn record_stride(flags: u32) -> usize {
         let mut n = 0u32;
         if flags & TRUN_SAMPLE_DURATION_PRESENT != 0 {
@@ -1023,9 +1057,13 @@ pub const TRAF: [u8; 4] = *b"traf";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// Track Fragment Box (`traf`, ISO/IEC 14496-12:2026 §8.8.3): the header, decode time and runs describing one fragment of a track.
 pub struct TrackFragmentBox {
+    /// The track fragment header declaring defaults for this track fragment.
     pub tfhd: TrackFragmentHeaderBox,
+    /// The base media decode time of this track fragment.
     pub tfdt: Option<TrackFragmentBaseMediaDecodeTimeBox>,
+    /// The track fragment runs in wire order, each describing a group of consecutive samples.
     pub trun: Vec<TrackFragmentRunBox>,
     /// The redundant-sample original timing box (`rsot`, §8.8.18), when the
     /// fragment states one.
@@ -1251,8 +1289,11 @@ impl Serialize for TrackFragmentBox {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// Movie Fragment Box (`moof`, ISO/IEC 14496-12:2026 §8.8.2): the header and track fragments of one movie fragment.
 pub struct MovieFragmentBox {
+    /// The movie fragment header of this fragment.
     pub mfhd: MovieFragmentHeaderBox,
+    /// The track fragments of this movie fragment, in wire order.
     pub traf: Vec<TrackFragmentBox>,
     /// Every child of this `moof` in wire order — see
     /// [`TrackFragmentBox::order`] for why (a `moof` may carry `meta`, and

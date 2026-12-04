@@ -87,6 +87,8 @@ pub struct JumpDetector {
 }
 
 impl JumpDetector {
+    /// Create a detector using the caller's thresholds; `None` disables
+    /// jump detection entirely.
     pub fn new(config: Option<TimelineJumpConfig>) -> Self {
         Self {
             config,
@@ -101,6 +103,8 @@ impl JumpDetector {
         }
     }
 
+    /// Learn the current track set, roles and timescales, dropping ordering
+    /// state for tracks that disappeared.
     pub fn on_tracks(&mut self, specs: &[TrackSpec]) {
         self.tracks.clear();
         self.audio_order.clear();
@@ -125,10 +129,14 @@ impl JumpDetector {
         self.last.retain(|t, _| present.contains_key(t));
     }
 
+    /// Restrict audio jump detection to the rendered tracks, so a muted
+    /// audio track cannot trigger a timeline reset. `None` watches all.
     pub fn set_rendered(&mut self, tracks: Option<&[TrackId]>) {
         self.rendered = tracks.map(|t| t.iter().copied().collect());
     }
 
+    /// Forget all per-track history and any open epoch without changing the
+    /// configured thresholds or learned tracks.
     pub fn clear(&mut self) {
         self.last.clear();
         self.post_reset.clear();
@@ -136,6 +144,9 @@ impl JumpDetector {
         self.handled = false;
     }
 
+    /// Open a new-timeline epoch at `sample`'s PTS, marking all other
+    /// already-delivered tracks as stale until their PTS lands within the
+    /// configured forward slack of that reference.
     pub fn begin_epoch(&mut self, jumped: TrackId, sample: &Sample) {
         let (Some(cfg), Some(pts), Some(info)) = (
             self.config,
@@ -158,6 +169,9 @@ impl JumpDetector {
         });
     }
 
+    /// Return whether a stale track's sample belongs to the new epoch.
+    /// Samples within the epoch window are accepted and clear the track's
+    /// stale mark; tracks already in the epoch always pass.
     pub fn screen(&mut self, track: TrackId, sample: &Sample) -> bool {
         let Some(epoch) = self.epoch.as_mut() else {
             return true;
@@ -178,11 +192,15 @@ impl JumpDetector {
         false
     }
 
+    /// Record that the caller has already handled a timeline jump, so
+    /// [`Self::already_handled`] suppresses a second decision.
     pub fn note_reset(&mut self) {
         self.post_reset.clear();
         self.handled = true;
     }
 
+    /// Whether the caller has reported a handled jump since the last
+    /// [`Self::clear`].
     pub fn already_handled(&self) -> bool {
         self.handled
     }
@@ -220,6 +238,11 @@ impl JumpDetector {
         )
     }
 
+    /// Return whether this sample starts a new timeline for `track`: its PTS
+    /// step in microseconds is either more than `backward` behind the kept
+    /// sample, or ahead of the elapsed delivery time plus `forward_slack`.
+    /// Video and one rendered audio track are watched; `now_us` is the
+    /// caller's monotonic delivery time in microseconds.
     pub fn is_jump(
         &self,
         track: TrackId,
@@ -241,6 +264,9 @@ impl JumpDetector {
         step < -span_us(cfg.backward) || step > elapsed + span_us(cfg.forward_slack)
     }
 
+    /// Remember a delivered sample's PTS and delivery time for later
+    /// [`Self::is_jump`] comparisons, and note that the track was delivered
+    /// in the current epoch.
     pub fn record(
         &mut self,
         track: TrackId,

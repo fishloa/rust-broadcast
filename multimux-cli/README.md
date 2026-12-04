@@ -2,60 +2,56 @@
 
 [![crates.io](https://img.shields.io/crates/v/multimux-cli.svg)](https://crates.io/crates/multimux-cli)
 
-The `multimux` command: a multi-input, multi-output just-in-time repackaging HTTP origin. It is a thin front end over the `multimux` library crate, which holds the engine, the config schema and the full reference.
+The `multimux` command: a just-in-time repackaging HTTP origin. It pulls live inputs (RTSP from flags; RTP, SRT, TS over UDP or HTTP, HLS, DASH or Smooth pulls, RTMP and local files from a config file) and serves each one as LL-HLS, DASH and the other outputs the `multimux` library supports, optionally relaying it to SRT, RTMP or RTSP servers at the same time. The binary is a thin front end: it parses flags or a JSON config into a `multimux::config::Config` and runs the origin until Ctrl-C or `SIGTERM`, which drains in-flight requests and every route's ingest. The engine, the config schema and the standards table live in the [`multimux`](https://docs.rs/multimux) crate.
 
-## What it does / what it does not
-
-**Does:** parse flags, build a `multimux::config::Config`, and run the origin until Ctrl-C or `SIGTERM`, which drains in-flight requests and every route's ingest task. Two forms: a single-route quick start (one RTSP camera, optionally with SRT, RTMP or RTSP push relays), and `--config <FILE>` for any number of routes across every input and output the library supports. Log verbosity comes from `RUST_LOG` (`EnvFilter` syntax, default `info`).
-
-**Does not:** reach any input other than RTSP from flags, select outputs beyond `llhls` and `dash` from flags, set shared output auth, DVR, or the admin API from flags, or transcode (samples are opaque). Everything else needs a JSON config file. The origin does no standards work itself; see the `multimux` crate for the standards table, the inputs and outputs matrix and the security defaults.
-
-## Standards supported
-
-None of its own. The binary delegates to `multimux`, which serves LL-HLS (draft-pantos-hls-rfc8216bis), classic HLS (RFC 8216), MPEG-DASH, Smooth Streaming, and ingests RTSP (RFC 2326), RTMP, SRT, WHIP (RFC 9725) and more. The `multimux` crate README carries the per-standard table with editions and status.
-
-## Feature flags
-
-None. The binary builds `multimux` with its default `tls` feature (`rtsps://` sources). WHIP and WHEP are library features (`whip`, `whep`) that this binary does not enable.
+Two forms: a single-route quick start from flags (one RTSP camera, LL-HLS and optionally DASH, optional push relays), and `--config <FILE>` for any number of routes over every input and output the library has. Anything the flags cannot say (other inputs, LL-DASH, Smooth, TS-HLS, DVR, output authentication, the admin API) is a config file setting. Samples are never transcoded.
 
 ## Quick start
 
 ```bash
-cargo install multimux-cli
-multimux --rtsp rtsp://cam.local/stream --name cam1
-```
-
-This pulls the RTSP camera and serves it as LL-HLS at `http://localhost:8080/cam1/media.m3u8`; the worked examples below cover config files and file sources.
-
-## Install and usage
-
-```bash
 cargo install multimux-cli      # installs the `multimux` binary
+multimux --rtsp rtsp://cam.local/stream --name cam1
+curl http://localhost:8080/cam1/master.m3u8
 ```
 
-`multimux --help`:
+This pulls the RTSP camera and serves it as LL-HLS at `http://localhost:8080/cam1/media.m3u8`, with the multivariant playlist at `master.m3u8`.
 
-```text
-Usage: multimux [OPTIONS]
+## How do I...
 
-Options:
-      --config <FILE>          JSON config file describing routes + segmentation/window/bind parameters
-      --rtsp <URL>             Single-route quick start: RTSP source URL to pull (requires --name)
-      --name <NAME>            Single-route quick start: served stream name, i.e. the URL path segment (requires --rtsp)
-      --bind <ADDR>            host:port the HTTP origin binds [default: 0.0.0.0:8080]
-      --target-duration <SECS> Target full-segment duration, in seconds [default: 4]
-      --part-ms <MS>           LL-HLS part target, in milliseconds [default: 500]
-      --window <N>             Rolling window depth: full segments retained in RAM [default: 8]
-      --outputs <LIST>         Quick start: delivery protocol(s), comma-separated (llhls, dash) [default: llhls]
-      --dash                   Quick start shorthand for --outputs llhls,dash
-      --srt-push <URL>         Push to a remote SRT Listener (Caller mode). Repeatable
-      --rtmp-push <URL>        Push to a remote RTMP server (client publish). Repeatable
-      --rtsp-push <URL>        Push to a remote RTSP server (ANNOUNCE/RECORD). Repeatable
-  -h, --help                   Print help
-  -V, --version                Print version
-```
+- Serve one RTSP camera as LL-HLS: `--rtsp <URL> --name <NAME>` (example 1 below).
+- Serve DASH from the same ingest as well: `--dash`, or `--outputs llhls,dash`; the MPD is `/<name>/manifest.mpd`.
+- Relay the stream to other servers while serving it: `--srt-push <URL>`, `--rtmp-push <URL>`, `--rtsp-push <URL>`, each repeatable.
+- Trade latency against reloads and memory: `--target-duration <SECS>`, `--part-ms <MS>`, `--window <N>`; the [latency notes](https://github.com/fishloa/rust-broadcast/blob/main/multimux/examples/broadcast-origin.md) explain the choices.
+- Listen on another address or port: `--bind <ADDR>`.
+- Serve many routes, or inputs other than RTSP: `--config <FILE>` (example 2 below, and [`multi-output.json`](https://github.com/fishloa/rust-broadcast/blob/main/multimux/examples/multi-output.json)).
+- Loop a local file as a live source: a `file` input in the config (example 3 below, and [`file-slate.json`](https://github.com/fishloa/rust-broadcast/blob/main/multimux/examples/file-slate.json)).
+- Put the outputs behind a reverse proxy's authentication: `output_auth` with the `forwarded` scheme, see [`reverse-proxy.json`](https://github.com/fishloa/rust-broadcast/blob/main/multimux/examples/reverse-proxy.json).
+- Hand out signed URLs and change routes at run time: `output_auth` with the `signed_url` scheme and the `admin` block, see [`broadcast-origin.json`](https://github.com/fishloa/rust-broadcast/blob/main/multimux/examples/broadcast-origin.json) and its [walk-through](https://github.com/fishloa/rust-broadcast/blob/main/multimux/examples/broadcast-origin.md).
+- Check that the origin is up: `/healthz` and `/readyz` (exempt from the request limits), and `/metrics` for Prometheus.
+- See more or less logging: `RUST_LOG` in `EnvFilter` syntax, for example `RUST_LOG=multimux=debug`; the default is `info`.
 
-`--config` conflicts with `--rtsp`, `--name`, `--outputs` and `--dash`.
+## Commands and flags
+
+There are no subcommands: `multimux` takes either the quick-start flags or `--config`.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--config <FILE>` | none | JSON config describing the routes and the segmentation, window and bind parameters. Conflicts with `--rtsp` and `--name`. |
+| `--rtsp <URL>` | none | Quick start: the RTSP source to pull. Requires `--name`. |
+| `--name <NAME>` | none | Quick start: the served stream name, the URL path segment. Requires `--rtsp`. |
+| `--bind <ADDR>` | `0.0.0.0:8080` | The `host:port` the HTTP origin binds. |
+| `--target-duration <SECS>` | `4` | Target full-segment duration, in seconds. |
+| `--part-ms <MS>` | `500` | LL-HLS part target, in milliseconds. |
+| `--window <N>` | `8` | Rolling window depth: full segments kept in memory. |
+| `--outputs <LIST>` | `llhls` | Quick start: comma-separated outputs, `llhls` and `dash`. Ignored with `--config`, where each route sets its own `outputs`. |
+| `--dash` | off | Quick start shorthand for `--outputs llhls,dash`. |
+| `--srt-push <URL>` | none | Push to a remote SRT listener (caller mode). Repeatable. |
+| `--rtmp-push <URL>` | none | Push to a remote RTMP server (client publish). Repeatable. |
+| `--rtsp-push <URL>` | none | Push to a remote RTSP server (`ANNOUNCE`/`RECORD`). Repeatable. |
+| `-h`, `--help` | | Print help; `--help` prints the long form. |
+| `-V`, `--version` | | Print the version. |
+
+## Worked examples
 
 ### 1. Single camera, LL-HLS
 
@@ -64,7 +60,7 @@ multimux --rtsp rtsp://cam.local/stream --name cam1
 curl http://localhost:8080/cam1/master.m3u8
 ```
 
-Serves `http://localhost:8080/cam1/media.m3u8` (LL-HLS). Add `--dash` to also serve `http://localhost:8080/cam1/manifest.mpd` from the same ingest.
+Serves `http://localhost:8080/cam1/media.m3u8` (LL-HLS). Add `--dash` to also serve `http://localhost:8080/cam1/manifest.mpd` from the same ingest, and `--srt-push srt://relay:9000` to relay it.
 
 ### 2. Many routes from a config file
 
@@ -101,18 +97,19 @@ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:18080/slate/manifest.m
 
 The container is identified with `container-probe`, so the file may be TS, fMP4, progressive MP4, Matroska/WebM, MPEG-PS or FLV; the route loops by default.
 
-More ready-made configs live in `multimux/examples/` (a 40-camera fleet, a reverse-proxy `forwarded` setup, many outputs from one ingest, signed-URL egress with an admin API).
+More ready-made configs live in [`multimux/examples/`](https://github.com/fishloa/rust-broadcast/tree/main/multimux/examples): a 40-camera fleet, a reverse-proxy `forwarded` setup, many outputs from one ingest, and signed-URL egress with an admin API.
 
-## What is implemented
+## Feature flags
 
-- One ingest per route, from the single-route quick-start flags (`--rtsp`/`--name`) or from a JSON `--config` file with many routes.
-- Delivery over LL-HLS and DASH (`--outputs`, `--dash`), with the rolling window, segment and part sizes set by `--window`, `--target-duration` and `--part-ms`.
-- Push outputs to SRT, RTMP and RTSP servers (`--srt-push`, `--rtmp-push`, `--rtsp-push`).
-- Everything else the `multimux` library does is reachable through the config file.
+None. The binary builds `multimux` with its default `tls` feature (`rtsps://` sources). WHIP and WHEP are library features (`whip`, `whep`) that this binary does not enable.
+
+## Spec citations
+
+None of its own. The binary delegates to `multimux`, which serves LL-HLS (RFC 8216bis), classic HLS (RFC 8216), MPEG-DASH (ISO/IEC 23009-1) and Smooth Streaming (MS-SSTR), and ingests RTSP (RFC 2326), RTMP, SRT and more; the `multimux` crate carries the per-standard table with editions and status.
 
 ## Design notes
 
-Uses `clap` derive with named flags per the workspace CLI standard, and `tracing-subscriber` for logs. The quick-start flags cannot express anything the config file cannot, so the config is the source of truth. The binary is `doc = false` so rustdoc does not race the `multimux` library docs; its interface is documented by `--help`.
+Uses `clap` derive with named flags per the workspace CLI standard, and `tracing-subscriber` for logs. The quick-start flags cannot express anything the config file cannot, so the config is the source of truth. The binary is `doc = false` so rustdoc does not race the `multimux` library docs; its interface is documented by `--help` and this README.
 
 ## Related crates
 

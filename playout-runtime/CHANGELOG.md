@@ -4,6 +4,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-04
 ### Breaking
 
 - `ConditionedSplicePoint` (a re-export of `ssai_runtime::splice::ConditionedSplicePoint`) is deleted from `playout_runtime` and `scte35`: import it from `ssai-runtime`.

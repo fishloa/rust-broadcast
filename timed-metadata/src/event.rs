@@ -84,11 +84,17 @@ broadcast_core::impl_spec_display!(EventKind);
 #[non_exhaustive]
 pub enum SourcePayload {
     /// A SCTE-35 `splice_info_section`, verbatim.
-    Scte35 { raw: Vec<u8> },
+    Scte35 {
+        /// The complete `splice_info_section`, including its table id, verbatim.
+        raw: Vec<u8>,
+    },
     /// A DASH `emsg`: its scheme/value plus the verbatim `message_data`.
     Emsg {
+        /// The `scheme_id_uri` of the source `emsg` (ISO/IEC 23009-1 §5.10.3.3).
         scheme_id_uri: String,
+        /// The `value` of the source `emsg`, unchanged.
         value: String,
+        /// The `message_data` bytes of the source `emsg`, verbatim.
         raw: Vec<u8>,
     },
 }

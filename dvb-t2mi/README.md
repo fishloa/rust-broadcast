@@ -6,6 +6,11 @@
 
 **DVB-T2 Modulator Interface (T2-MI, ETSI TS 102 773) packet and payload parser and builder, with a TS-in/typed-payload-out pump and one-call inner-TS recovery.**
 
+Built on `mpeg-ts`, `dvb-bbframe`, `broadcast-common` and `broadcast-core`; used by
+`dvb-tools` and `dvb-stream`. The [crate-root guide](https://docs.rs/dvb-t2mi) has the
+quickstart, the `How do I...` task index, the module map, feature flags and
+spec citations.
+
 ## What it does / what it does not
 
 T2-MI is the protocol between a DVB-T2 gateway and a DVB-T2 modulator. Each
@@ -49,7 +54,7 @@ Every optional feature except `std` is `no_std` + `alloc` clean (built on
 
 ```toml
 [dependencies]
-dvb-t2mi = "16"
+dvb-t2mi = "17"
 ```
 
 ## Quick start
@@ -145,7 +150,7 @@ Depends on `broadcast-common`, `broadcast-core` and (with `ts`) on `mpeg-ts` and
 The full chain: T2-MI here, BBFrame extraction in `dvb-bbframe`, SI in `dvb-si`.
 Wrapped by the `dvb-tools t2mi` subcommand. Lockstep version with `dvb-si`,
 `dvb-bbframe`, `dvb-conformance` and `dvb-tools`.
-Spec transcriptions: ``docs/``.
+Spec transcriptions: `private/specs-verified/dvb/dvb-t2mi/`.
 
 MSRV 1.95.0. Licensed under [MIT](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-MIT) or
 [Apache-2.0](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-APACHE), at your option.

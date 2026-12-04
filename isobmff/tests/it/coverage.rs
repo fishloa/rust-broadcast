@@ -128,31 +128,32 @@ fn types_another_part_defines_are_typed_and_named() {
 }
 
 #[test]
-fn readme_states_the_real_counts() {
+fn coverage_document_states_the_real_counts() {
     let Some(registry) = registry_types() else {
         return;
     };
-    let readme = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md"))
-        .expect("README.md is committed");
+    let coverage =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/COVERAGE.md"))
+            .expect("docs/COVERAGE.md is committed");
     let marker = "Typed ";
-    let line = readme
+    let line = coverage
         .lines()
         .find(|line| line.contains(marker) && line.contains("registry box types"))
-        .expect("README states 'Typed M of N registry box types'");
+        .expect("coverage document states 'Typed M of N registry box types'");
     let rest = &line[line.find(marker).expect("marker") + marker.len()..];
     let mut numbers = rest.split_whitespace();
     let typed_count: usize = numbers
         .next()
         .and_then(|token| token.parse().ok())
-        .expect("README typed count");
-    assert_eq!(typed_count, TYPED_BOXES.len(), "README M");
+        .expect("coverage typed count");
+    assert_eq!(typed_count, TYPED_BOXES.len(), "coverage M");
     let of = numbers.next();
-    assert_eq!(of, Some("of"), "README 'of'");
+    assert_eq!(of, Some("of"), "coverage 'of'");
     let total: usize = numbers
         .next()
         .and_then(|token| token.parse().ok())
-        .expect("README registry total");
-    assert_eq!(total, registry.len(), "README N");
+        .expect("coverage registry total");
+    assert_eq!(total, registry.len(), "coverage N");
     assert_eq!(
         TYPED_BOXES.len() + pinned_untyped().len(),
         registry.len() + TYPED_OUTSIDE_REGISTRY.len(),

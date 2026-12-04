@@ -8,6 +8,8 @@ Sans-IO DVR archive for a live origin: the on-disk period format, the writer's
 roll/retention state machine, and catch-up read planning. No I/O, no async, no
 clock reads in the core; the `fs` feature adds the blocking `std::fs` adapter.
 
+The [crate-root guide](https://docs.rs/dvr-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
+
 ## The format
 
 One directory per archive, one period per media file:
@@ -26,7 +28,7 @@ is playable on its own. Two vendor tags carry the archive's own facts:
 
 | Tag | Level | Attributes |
 |---|---|---|
-| `#EXT-X-RUSTBROADCAST-ARCHIVE` | playlist | `VERSION=1,CONTAINER=FMP4\|TS,PERIOD=<N>` |
+| `#EXT-X-RUSTBROADCAST-ARCHIVE` | playlist | `VERSION=2,CONTAINER=FMP4\|TS,PERIOD=<N>,DISCONTINUITIES=<count>` |
 | `#EXT-X-RUSTBROADCAST-TIMING` | segment | `SEQ=<s>,DTS=<t>,DUR=<d>,TIMESCALE=<ts>` |
 
 RFC 8216bis §4.1 makes every `#EXT` line a tag and §6.3.1 requires clients to
@@ -99,7 +101,7 @@ JSON, and no clock reads: every instant is an argument.
 
 ```toml
 [dependencies]
-dvr-runtime = { version = "0.1", features = ["fs"] }
+dvr-runtime = { version = "0.2", features = ["fs"] }
 ```
 
 The core has no I/O and no clock: the host supplies the instant, the wall
@@ -167,6 +169,7 @@ builds and executes the plan for you.
 ## Examples
 
 ```text
+cargo run -p dvr-runtime --example plan_in_memory
 cargo run -p dvr-runtime --example record_ts_file --all-features -- fixtures/ts/h264-aac.ts
 cargo run -p dvr-runtime --example list_programmes --all-features -- fixtures/ts/tnt-5w-12732v-isi6-10s.ts
 ```

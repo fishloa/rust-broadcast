@@ -12,7 +12,7 @@
 //! # Usage
 //!
 //! ```bash
-//! cargo run --example origin_playlist -p hls-runtime
+//! cargo run --features server --example origin_playlist -p hls-runtime
 //! ```
 
 use std::num::NonZeroUsize;

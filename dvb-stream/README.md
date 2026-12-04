@@ -7,6 +7,11 @@
 
 **Async/tokio `Stream` adapters over `dvb-si`'s `SiDemux` and `dvb-t2mi`'s `T2miPump`: feed a file, TCP socket or UDP/multicast source, receive owned SI section or T2-MI events.**
 
+Built on `dvb-si`, `dvb-t2mi`, `mpeg-ts`, `rtp-packet` and `broadcast-net`;
+used by applications and services. The
+[crate-root guide](https://docs.rs/dvb-stream) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 `dvb-stream` wraps the synchronous demuxers as `futures_core::Stream`s so an
@@ -44,14 +49,14 @@ delegated.
 
 | Feature | Default | What it enables |
 |---|---|---|
-| `udp` | yes | `UdpSectionStream`, `UdpT2miStream`, `udp::bind_udp` over `broadcast_net::net::UdpOptions` (`socket2` bind and join: `SO_RCVBUF`, opt-in `SO_REUSEADDR`/`SO_REUSEPORT`, multicast interface), `tokio_util::udp::UdpFramed` framing |
+| `udp` | yes | `UdpSectionStream`, `UdpT2miStream` over a caller-bound socket (`broadcast_net::udp_bind::bind_udp` applies `broadcast_net::net::UdpOptions`: `SO_RCVBUF`, opt-in `SO_REUSEADDR`/`SO_REUSEPORT`, multicast interface), with `tokio_util::udp::UdpFramed` framing |
 
 `std` only. Versioned and released independently of the `dvb-si`/`dvb-t2mi`
 lockstep (0.x), because tokio's MSRV moves faster than the workspace pin.
 
 ```toml
 [dependencies]
-dvb-stream = "0.11"
+dvb-stream = "0.12"
 ```
 
 ## Quick start
@@ -99,8 +104,9 @@ let _stream = UdpSectionStream::from_socket(tokio::net::UdpSocket::from_std(sock
 # }
 ```
 
-Examples: `cargo run -p dvb-stream --example count_sections` and
-`--example stream_stats` (table-type tally plus demux and resync statistics).
+Examples: `cargo run -p dvb-stream --example count_sections`,
+`--example stream_stats` (table-type tally plus demux and resync statistics),
+`--example t2mi_events` and `--example udp_loopback`.
 
 ## What is implemented
 
@@ -108,10 +114,8 @@ Examples: `cargo run -p dvb-stream --example count_sections` and
 |---|---|
 | `SectionStream<R>` (`new`, `with_demux`, `stats`, `resync_stats`, `take_io_error`) | `AsyncRead` to `SectionEvent` stream |
 | `T2miEventStream<R>` (`new(reader, pid: Pid)`, `with_pump`, `stats`, `resync_stats`, `take_io_error`) | `AsyncRead` to `T2miEvent` stream |
-| `UdpSectionStream`, `UdpT2miStream` (`from_socket`, `bind_multicast`, `bind(bind_addr, &MulticastJoin)`, `stats`, `resync_stats`, `take_io_error`) | UDP/multicast sources (`udp` feature) |
-| `udp::bind_udp(SocketAddr, &UdpOptions)`, `udp::check_udp` | The workspace's one datagram bind: `SO_REUSEADDR`/`SO_REUSEPORT`, `SO_RCVBUF`, optional IPv4/IPv6 multicast join (any-source or source-specific), non-blocking. Options are `broadcast_net::net::UdpOptions` |
-| `TsDecoder` (`new`, `datagram`, `resync_stats`) | `tokio_util::codec::Decoder` for aligned TS packets; `datagram()` resyncs each datagram independently and unwraps RTP |
-| `resync::{resync, resync_confirmed, unconfirmed_candidate, TS_PACKET_SIZE, TS_SYNC_BYTE}`, `ResyncStats { resyncs, bytes_discarded, desyncs }` | The 188-byte alignment scan shared by every stream |
+| `UdpSectionStream`, `UdpT2miStream` (`from_socket` on both, `from_socket_with_demux` on `UdpSectionStream`, plus `stats`, `resync_stats`, `take_io_error`) | UDP/multicast sources (`udp` feature); the caller binds the socket through `broadcast_net::udp_bind::bind_udp` |
+| `TsDecoder::datagram()` | `tokio_util::codec::Decoder` for aligned TS packets; each datagram is resynced independently and an RTP header is unwrapped when present; `resync_stats()` reports discarded bytes. The 188-byte scan itself is `mpeg_ts::resync`, not a public module here. |
 
 `take_io_error` surfaces the I/O error that ended a stream (a `Stream` item has
 no error channel).

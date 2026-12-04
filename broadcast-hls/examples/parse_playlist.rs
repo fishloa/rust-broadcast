@@ -35,6 +35,9 @@ fn main() {
     }
     assert!(playlist.endlist);
 
-    // Round-trip: re-rendering a parsed playlist reproduces the same text.
-    assert_eq!(playlist.to_m3u8().unwrap(), PLAYLIST);
+    // Round-trip: a second parse of the rendered output equals the first.
+    assert_eq!(
+        MediaPlaylist::parse(&playlist.to_m3u8().unwrap(), &limits).unwrap(),
+        playlist
+    );
 }

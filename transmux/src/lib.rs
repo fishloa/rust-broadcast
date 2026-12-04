@@ -1,171 +1,190 @@
-//! `transmux` — an any-to-any media container muxing hub (ISO/IEC 14496-12:2026,
-//! 13818-1, 23009-1, RFC 8216/3550, [MS-SSTR]).
+//! `transmux` is the any-to-any media **container** hub: it demuxes MPEG-2 TS,
+//! fMP4/CMAF, progressive MP4, MPEG-PS, Matroska/WebM, FLV and RTMP into one
+//! streaming [`DemuxEvent`] vocabulary (a [`TrackSpec`] plus opaque coded
+//! [`Sample`]s), then muxes those events into CMAF/fMP4, progressive MP4, TS,
+//! Matroska, FLV, RTMP, HLS, DASH or Smooth Streaming. It sits above
+//! `isobmff`, `broadcast-matroska`, `mpeg-ts`, `mpeg-ps`, `broadcast-hls`,
+//! `broadcast-dash` and `broadcast-bitstream`, and below `hls-runtime`,
+//! `dash-runtime`, `media-plane` and `multimux`. It parses codec config
+//! headers to build boxes, never encodes or decodes samples.
 //!
-//! transmux demuxes any supported container into one neutral intermediate
-//! representation ([`DemuxEvent`] stream) and muxes from it into any
-//! supported container — the demux and mux spokes meet at the IR, so every
-//! `{input} → {output}` combination composes, with one documented exception:
-//! WebM's Vorbis tracks ([`CodecConfig::Vorbis`]) have no published ISOBMFF
-//! carriage, so `{WebM} → {CMAF/progressive-MP4/DASH/LL-DASH/CMAF-HLS/LL-HLS/
-//! Smooth}` fails on them with [`Error::UnsupportedCodec`]; only
-//! `WebM → WebM`/[`MkvMuxStage`] round-trips them. VP8 ([`CodecConfig::Vp8`])
-//! is carried as a `vp08` sample entry with `vpcC`.
-//! It **never encodes or decodes media**: it parses codec *config/parameter
-//! headers* only to build container boxes and derive metadata; coded samples
-//! pass through opaque. `no_std` + `alloc`, except the XML manifest paths
-//! ([`dash`], [`smooth`], [`LlDashPackager`] and
-//! the PlayReady [`playready_wrmheader`]/[`playready_pro`]/[`playready_pssh`]
-//! builders), which are built on `quick-xml` and need the `std` feature.
+//! # Quickstart
 //!
-//! The demux spoke is the streaming container stage (container →
-//! [`DemuxEvent`] stream). Every muxer, segmenter, transform and
-//! protection pass is a [`Stage`](broadcast_core::stage::Stage) over
-//! [`mux_stage`]'s one vocabulary: [`mux_stage::MuxInput`] in,
-//! [`mux_stage::MuxOutput`] out. Nothing holds the samples it converts.
+//! Repackage a TS file to CMAF in bounded memory: each demux event goes
+//! straight into the mux stage, and no input is held whole. The host owns the
+//! file, the clock and the output bytes.
 //!
-//! - **Demux inputs:** MPEG-2 TS (the event-driven [`StreamingTsDemux`] —
-//!   issue #555),
-//!   fMP4/CMAF and progressive (non-fragmented) MP4 through the streaming MP4
-//!   stage [`mp4_demux::Mp4Demux`] (seekable byte ranges or forward-only
-//!   input), MPEG
-//!   Program Stream ([`StreamingPsDemux`]),
-//!   WebM/Matroska ([`MatroskaDemux`] — Xiph/EBML/fixed-size laced blocks are
-//!   unlaced into one sample per frame, see the module docs), FLV
-//!   ([`StreamingFlvDemux`] — non-AVC video and non-AAC audio tracks are
-//!   silently skipped, no event/error, see the module docs), and RTMP through
-//!   `rtmp-runtime`'s session engine feeding [`StreamingFlvDemux`].
-//! - **Mux stages:** CMAF/fMP4 ([`CmafMuxStage`]), progressive single-file
-//!   MP4 ([`ProgressiveMuxStage`]), MPEG-2 TS ([`TsMuxStage`]), Matroska
-//!   ([`MkvMuxStage`]), FLV ([`FlvMuxStage`]), RTMP ([`RtmpMuxStage`]), RTP
-//!   ([`RtpPacketiserStage`]).
-//! - **Segmenters and manifest renderers:** CMAF ([`Segmenter`]), TS-segment
-//!   HLS ([`StreamingTsHlsSegmenter`]), low-latency HLS ([`LlHlsSegmenter`],
-//!   live-edge open segments via [`broadcast_hls::OpenSegment`]), low-latency
-//!   DASH ([`LlSegmenter`]), Smooth Streaming ([`SmoothSegmenter`]); the
-//!   renderers ([`HlsPackager`], [`DashPackager`], [`LlDashPackager`],
-//!   [`SmoothPackager`] — H.264 video + AAC-LC audio only, every other codec
-//!   rejected) never see a sample: they take a track-spec slice and a
-//!   [`segment_log::SegmentSummaryLog`] and return a `String`.
-//! - **Transforms:** resegment / trim / track-select (the `test-harness` `Repackage` driver over the stages);
-//!   streaming CMAF segmentation ([`Segmenter`]); streaming classic-HLS
-//!   segmentation ([`StreamingTsHlsSegmenter`]); IR timeline conditioning —
-//!   PTS/DTS rebase and offset, discontinuity-gap insertion as sample stages
-//!   ([`RebaseStage`] / [`OffsetStage`] / [`GapStage`], via each absolute
-//!   [`Sample`] `dts`/`pts` — 33-bit MPEG wrap-unroll happens once, at the
-//!   demux edge, see [`ts_demux`]);
-//!   timeline splice / concatenation → SSAI as a sample stage
-//!   ([`SpliceStage`] driven by a [`SplicePlan`], or plan-less
-//!   [`SpliceStage::switching`] holding one GOP to snap to the preceding sync);
-//!   an opaque data track's container identity across families
-//!   ([`DataIdentityStage`] over a caller-built [`DataIdentityMap`]).
-//! - **Crypto:** CENC/CBCS (`cenc`, AES-CTR/AES-CBC-pattern) decrypt
-//!   ([`CencDecryptStage`]) + encrypt ([`CencEncryptStage`], which populates
-//!   [`TrackSpec::protection`](crate::TrackSpec::protection) for the muxer's `sinf`/`senc`/`saio`/`saiz` box
-//!   emission — [`cenc_segment::protect_init_segment`] /
-//!   [`isobmff::writer::fragmented::protect_media_segment`]); DRM signalling driven off
-//!   that same `TrackSpec::protection` — [`DashPackager`] auto-derives the
-//!   generic-CENC `ContentProtection` (plus caller-supplied per-DRM-system
-//!   `cenc:pssh`), [`broadcast_hls::cenc_ext_x_key`] renders the HLS
-//!   `#EXT-X-KEY` for `cbcs` (`METHOD=SAMPLE-AES`) and `cenc`
-//!   (`METHOD=SAMPLE-AES-CTR`, RFC 8216bis §4.4.4.4 — see the
-//!   `broadcast-hls` crate's module docs); HLS Sample-AES + full-segment
-//!   AES-128 encrypt/decrypt (`sample-aes`, [`sample_aes`]).
-//! - **RTP/RTCP:** packetise ([`RtpPacketiserStage`]),
-//!   streaming depayload ([`RtpStreamDepacketiser`]) + SDP fmtp→config helpers
-//!   ([`rtp_sdp`]); RTCP control packets (`rtp_packet::rtcp`).
-//! - **Display geometry:** a video track's coded size, SPS VUI sample aspect
-//!   ratio and VUI colour signalling (the coded facts themselves live in
-//!   `broadcast_bitstream::facts`) on
-//!   `TrackSpec::display`, derived from the `avcC`/`hvcC` first SPS by
-//!   `TrackSpec::new` so every demux path carries it, plus the per-picture
-//!   state ([`DisplayInfo`]) on `Sample::display` with a
-//!   [`DemuxEvent::DisplayChanged`] carrying the [`DisplayChangeSet`] that
-//!   names what changed (design: `docs/display-geometry/DESIGN.md`; tables:
-//!   `private/specs-verified/mpeg/transmux/codec/vui-colour-tables.md`).
-//! - **Payload plug-ins:** a caller-owned [`payload::PayloadRegistry`] of
-//!   object-safe [`payload::PayloadDecoder`]s turns one opaque data-track
-//!   sample into named values (a decoding crate registers itself; each plug-in
-//!   is a cargo feature).
-//! - **Conformance:** structural fMP4/CMAF validator ([`validate_init_segment`]
-//!   / [`validate_media_segment`] / [`validate_cmaf_track`]).
-//! - **Utilities:** NAL keyframe classification
-//!   ([`broadcast_bitstream::is_keyframe_nal`] /
-//!   [`broadcast_bitstream::nal_unit_type`]); I-frame trick-play track derivation as a sample stage ([`TrickPlayStage`]);
-//!   the single ISO/IEC 14496-12:2026 §8.8.7/§8.8.8 fragment
-//!   sample-offset resolver shared by the demuxer, decryptor and validator
-//!   ([`isobmff::frag_offsets`]).
+//! ```no_run
+//! use std::io::Read;
+//! use broadcast_core::stage::{Instant, Stage};
+//! use transmux::mux_stage::{MuxInput, MuxOutput};
+//! use transmux::{
+//!     CmafMuxStage, DemuxEvent, FragmentCut, StreamingTsDemux, TsDemuxLimits,
+//!     VIDEO_CLOCK_TIMESCALE,
+//! };
 //!
-//! **Codec config coverage** (header parse → container box; no en/decode):
-//! H.264/AVC, H.265/HEVC, H.266/VVC, AV1, VP9, VP8, MPEG-2 video (H.262); AAC,
-//! AC-3, E-AC-3, AC-4, DTS, Opus, FLAC, Vorbis*, MPEG-1/2 audio (MP1/2/3), MPEG-H
-//! 3D Audio. (*Vorbis has no published ISOBMFF carriage — WebM-native only,
-//! see the `{input} → {output}` exception noted above.)
-//!
-//! The crate README is the reference for the standards table and the
-//! input x output and codec matrices; this root doc is hand-maintained
-//! alongside it.
-//!
-//! Lower-level entry points remain: [`build_init_segment`]/[`build_media_segment`]
-//! (batch CMAF). See the
-//! crate README for the full **feature matrix** and the `examples/` directory for
-//! runnable end-to-end walkthroughs.
-//!
-//! This crate root also exposes the low-level ISOBMFF framing it is built on:
-//! [`isobmff::BoxHeader`] (optional 64-bit `largesize` / `uuid` extended type),
-//! [`isobmff::FullBoxHeader`] (`version` + `flags`), and a size-driven box walker
-//! ([`isobmff::BoxIter`]) that skips unknown box types by advancing by `size`.
-//!
-//! # Quick start
-//!
-//! ```rust
-//! use isobmff::{parse_box, BoxHeader, BoxType};
-//! use broadcast_core::Parse;
-//!
-//! // Parse a simple ftyp box header.
-//! let bytes = [0, 0, 0, 12, b'f', b't', b'y', b'p', 0, 0, 0, 0];
-//! let header = BoxHeader::parse(&bytes).unwrap();
-//! assert_eq!(header.box_type.to_string(), "ftyp");
+//! let limits = TsDemuxLimits::new(
+//!     std::num::NonZeroUsize::new(1 << 20).unwrap(),
+//!     4 << 20, 64 << 20, 4 << 20, 1 << 20, 512, 2048, 64 << 20,
+//! );
+//! let isobmff_limits = isobmff::Limits {
+//!     max_depth: 16,
+//!     max_moov_bytes: 1 << 20,
+//!     max_samples_per_track: 1 << 20,
+//!     max_sample_bytes: 1 << 20,
+//!     max_fragment_bytes: 1 << 20,
+//!     max_metadata_item_bytes: 1 << 20,
+//!     max_items: 1 << 12,
+//!     max_properties: 1 << 12,
+//!     max_references: 1 << 12,
+//!     max_fragment_samples: 1 << 20,
+//!     max_item_ranges: 1 << 16,
+//!     max_zero_width_trun_samples: 1 << 20,
+//!     max_remembered_indexes: 64,
+//!     max_carried_box_bytes: 1 << 20,
+//!     max_resync_scan_bytes: 1 << 20,
+//!     max_mdat_ranges_per_fragment: 64,
+//!     max_top_level_boxes: 1 << 12,
+//! };
+//! let mut demux = StreamingTsDemux::new(limits);
+//! let mut mux = CmafMuxStage::new(
+//!     VIDEO_CLOCK_TIMESCALE, FragmentCut::OnFlush, 1, isobmff_limits,
+//! );
+//! let mut file = std::fs::File::open("input.ts").expect("input file");
+//! let mut buf = [0u8; 64 * 1024];
+//! loop {
+//!     let read = file.read(&mut buf).expect("file read");
+//!     if read == 0 {
+//!         break;
+//!     }
+//!     demux.feed(&buf[..read]).expect("TS demux");
+//!     while let Some(event) = demux.poll_event() {
+//!         match event {
+//!             DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
+//!                 mux.feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
+//!                     .expect("track announcement");
+//!             }
+//!             DemuxEvent::Sample { track_id, sample, .. } => {
+//!                 mux.feed(MuxInput::Sample { track: track_id, sample }, Instant::ZERO)
+//!                     .expect("sample");
+//!             }
+//!             DemuxEvent::Discontinuity { .. } => {
+//!                 mux.feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)
+//!                     .expect("discontinuity");
+//!             }
+//!             _ => {}
+//!         }
+//!         while let Some(output) = mux.poll() {
+//!             if let MuxOutput::Init(bytes) = output {
+//!                 std::fs::write("init.mp4", bytes).expect("init segment");
+//!             }
+//!         }
+//!     }
+//! }
+//! demux.finish().expect("demux finish");
+//! mux.finish().expect("mux finish");
 //! ```
 //!
-//! # Spec citations
+//! # How do I...
 //!
-//! - **Box / FullBox**: ISO/IEC 14496-12:2026 §4.2.
-//! - **Box order**: §7.3.4 (recommendations; only `ftyp` before variable-length and
-//!   `moof` sequence_number are mandatory).
-//! - **Skip-unknown rule**: §4.2 — unknown type → ignore + skip via size.
+//! - Repackage any input to any output through stages: [`mux_stage`],
+//!   [`StreamingTsDemux`], [`CmafMuxStage`], `examples/transmux_hub.rs`.
+//! - Use the batch CMAF builders instead of stages: [`build_init_segment`] and
+//!   [`build_media_segment`], `examples/segment_and_validate.rs`.
+//! - Interleave samples from several tracks before a muxer: [`mux_stage`],
+//!   `examples/transmux_hub.rs`.
+//! - Cut CMAF fragments or HLS segments: [`Segmenter`], [`FragmentCut`],
+//!   `examples/segment_and_validate.rs`, `examples/cenc_encrypt.rs`.
+//! - Produce TS-HLS or low-latency HLS output: [`StreamingTsHlsSegmenter`],
+//!   [`LlHlsSegmenter`], `examples/segment_and_validate.rs`.
+//! - Render a manifest from emitted segment summaries: [`HlsPackager`],
+//!   [`DashPackager`], [`LlDashPackager`], [`SmoothPackager`],
+//!   `examples/segment_and_validate.rs`, `examples/packaging_protection_rtp.rs`.
+//! - Rebase or offset timestamps, insert gaps: [`RebaseStage`],
+//!   [`OffsetStage`], [`GapStage`], `examples/packaging_protection_rtp.rs`.
+//! - Splice or concatenate timelines for SSAI: [`SpliceStage`],
+//!   [`SplicePlan`], `examples/ssai_ad_stitch/main.rs`,
+//!   `examples/ssai_ad_stitch/demo.rs`.
+//! - Derive an I-frame-only trick-play track: [`TrickPlayStage`],
+//!   `examples/packaging_protection_rtp.rs`.
+//! - Encrypt or decrypt CENC/CBCS: [`CencEncryptStage`],
+//!   [`CencDecryptStage`], `examples/cenc_encrypt.rs`,
+//!   `examples/packaging_protection_rtp.rs`.
+//! - Apply HLS Sample-AES or AES-128: [`sample_aes`],
+//!   `examples/packaging_protection_rtp.rs`.
+//! - Packetise or depacketise RTP, or read SDP fmtp: [`RtpPacketiserStage`],
+//!   [`RtpStreamDepacketiser`], [`rtp_sdp`], `examples/packaging_protection_rtp.rs`.
+//! - Insert a caller's codec adapter: [`TranscodeStage`],
+//!   `examples/transcode_pass_through.rs`.
+//! - Validate a fMP4/CMAF structure: [`validate_init_segment`],
+//!   [`validate_media_segment`], `examples/segment_and_validate.rs`.
+//! - Run the packager binary: [`cli`], `examples/packaging_protection_rtp.rs`.
+//!
+//! # Modules
+//!
+//! Container input and output: [`mp4_demux`] (streaming ISOBMFF reader),
+//! [`ts_demux`] (streaming TS), [`ps_demux`] (MPEG-2 Program Stream),
+//! [`matroska_demux`], [`mkv_mux`], [`flv_stream`], [`flv`], [`rtmp`],
+//! [`ts_mux`], [`media`] (CMAF mux stage), [`pipeline`] (batch builders and
+//! IR types), [`progressive`], [`mux_stage`] (the one stage vocabulary),
+//! [`container`] (container identity), [`segment_demux`] (segmented input).
+//!
+//! Segments and manifests: [`segmenter`], [`segment_cut`], [`ts_hls`],
+//! [`ll_hls`], [`ll_dash`], [`dash`], [`smooth`], [`smooth_codec`],
+//! [`segment_log`], [`stitch`].
+//!
+//! Timeline and IR transforms: [`ir`] (neutral event, sample, track and
+//! display types), [`rebase`], [`live_join`], [`timeline`], [`splice`],
+//! [`trickplay`], [`data_identity`], [`plan_pass`], [`mpeg2_display`],
+//! [`interlace`], [`dts_derive`], [`nal_params`], [`audio_profile`].
+//!
+//! Protection: [`cenc_decrypt`], [`cenc_encrypt`], [`cenc_segment`],
+//! [`drm`], [`sample_aes`], [`dovi_config`].
+//!
+//! RTP and SDP: [`rtp`], [`rtp_align`], [`rtp_sdp`], [`rtp_stream`],
+//! [`payload`].
+//!
+//! Codec and caption glue: [`transcode`], [`caption_detect`].
+//!
+//! Diagnostics and CLI: [`error`], [`validate`],
+//! [`DemuxEvent::InputDegraded`], [`cli`], `collect` (test-only driver).
 //!
 //! # Feature flags
 //!
 //! | Feature | Default | Description |
 //! |---------|---------|-------------|
-//! | `std`   | yes     | `std::error::Error` impls, plus every XML path (DASH/LL-DASH MPD, Smooth Streaming, PlayReady WRMHEADER) via `quick-xml` |
-//! | `serde` | no      | `serde::Serialize` for box types |
-//! | `cenc`  | yes     | CENC/CBCS (ISO/IEC 23001-7) AES-CTR/AES-CBC sample decrypt ([`CencDecryptStage`]) + encrypt ([`CencEncryptStage`]) via the RustCrypto `aes`/`ctr`/`cbc` crates. DASH/HLS DRM signalling ([`DashPackager::content_protection`], [`broadcast_hls::cenc_ext_x_key`]) reads the always-available `TrackSpec::protection`/`cenc` box types and needs no feature |
-//! | `flv`   | yes     | the FLV container spoke — [`FlvMuxStage`], [`StreamingFlvDemux`], and the RTMP signalling that carries FLV, over `rtmp-runtime` |
-//! | `rtp`   | yes     | the RTP/RTCP spoke — [`RtpPacketiserStage`], [`RtpStreamDepacketiser`], the RTCP packet types, the A/V alignment helper, over `rtp-packet` |
-//! | `ps`    | yes     | the MPEG-2 Program Stream demux stage ([`StreamingPsDemux`]), over `mpeg-ps` |
-//! | `matroska` | yes  | the EBML/Matroska/WebM spoke — [`MatroskaDemux`] and [`MkvMuxStage`], over `broadcast-matroska` |
-//! | `hls`   | yes     | the HLS segmenters ([`StreamingTsHlsSegmenter`], [`LlHlsSegmenter`]), the [`HlsPackager`] playlist renderer, and the HLS `INSTREAM-ID` half of caption detection, over `broadcast-hls` |
-//! | `captions` | yes  | caption presence detection ([`caption_detect`]) over `cc-data` |
-//! | `sample-aes` | no | HLS Sample-AES + full-segment AES-128 (AES-128-CBC) content protection ([`sample_aes`]); implies `cenc` and `hls`, adds the RustCrypto `cbc` crate |
-//! | `cli`   | no      | the `transmux` command-line packager binary (`clap`; implies `std` and every container spoke) — see [`cli`] and `docs/CLI-STANDARD.md` |
-
-// The crate is `no_std` without the `std` feature, but its in-crate test modules
-// use the std prelude (`Vec`, `String`, `vec!`, `eprintln!`, `thread_local!`)
-// bare, so a *test* build always links std. This keeps
-// `cargo test --no-default-features` buildable; the non-test
-// `--no-default-features` build (CI) still proves the library itself is `no_std`:
-// `cargo build --no-default-features` is the guard against `std` in non-test code.
+//! | `std` | yes | `std::error::Error` impls, plus the DASH/LL-DASH MPD, Smooth and PlayReady XML paths |
+//! | `serde` | no | `serde::Serialize` for box and IR types |
+//! | `cenc` | yes | CENC/CBCS decrypt and encrypt over RustCrypto `aes`/`ctr`/`cbc`; DRM signalling needs no feature |
+//! | `flv` | yes | the FLV and RTMP spokes, over `rtmp-runtime` |
+//! | `rtp` | yes | the RTP/RTCP spoke, over `rtp-packet` |
+//! | `ps` | yes | the MPEG-2 Program Stream demux stage, over `mpeg-ps` |
+//! | `matroska` | yes | the EBML/Matroska/WebM spoke, over `broadcast-matroska` |
+//! | `hls` | yes | HLS segmenters, [`HlsPackager`], caption `INSTREAM-ID`, over `broadcast-hls` |
+//! | `captions` | yes | caption presence detection over `cc-data` |
+//! | `sample-aes` | no | HLS Sample-AES and AES-128 content protection; implies `cenc` and `hls` |
+//! | `codec` | no | the `broadcast-codec` seam in the pipeline, with no codec dependency |
+//! | `cli` | no | the `transmux` packager binary; implies `std` and every container spoke |
+//!
+//! # Spec citations
+//!
+//! ISO/IEC 14496-12:2026 §4.2 (boxes), §8.8.7/§8.8.8 (fragment sample
+//! offsets), ISO/IEC 13818-1 (TS, PES, PCR), ISO/IEC 23009-1 (DASH), RFC
+//! 8216/8216bis (HLS), RFC 3550 (RTP/RTCP), [MS-SSTR] (Smooth). Private
+//! transcriptions: `private/specs-verified/mpeg/transmux/`.
+//!
+//! See [`README.md`](https://github.com/fishloa/rust-broadcast/blob/main/transmux/README.md)
+//! for the standards, input x output and codec matrices; `examples/` holds
+//! runnable end-to-end walkthroughs.
+#![deny(missing_docs)]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 extern crate alloc;
 
-// Compile-check every Rust snippet in the README so it cannot rot.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
-
 pub mod audio_profile;
 #[cfg(feature = "captions")]
 pub mod caption_detect;

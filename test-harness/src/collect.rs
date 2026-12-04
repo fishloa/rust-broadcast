@@ -1676,10 +1676,12 @@ const LIMITS_TOP_LEVEL_BOXES: u64 = 1 << 24;
 const PENDING_SAMPLES: usize = 7200;
 const PENDING_BYTES: usize = 1 << 30;
 
+/// Test-size pending-sample bounds used by the collection bridges.
 pub fn pending_limits() -> transmux::segmenter::PendingLimits {
     pending_limits_with_samples(PENDING_SAMPLES)
 }
 
+/// Test-size pending bounds with an explicit sample ceiling.
 pub fn pending_limits_with_samples(samples: usize) -> transmux::segmenter::PendingLimits {
     transmux::segmenter::PendingLimits {
         max_samples: core::num::NonZeroUsize::new(samples).unwrap_or(core::num::NonZeroUsize::MIN),
@@ -1688,6 +1690,7 @@ pub fn pending_limits_with_samples(samples: usize) -> transmux::segmenter::Pendi
     }
 }
 
+/// Test-size AMF0 nesting and value bounds.
 pub const fn amf0_limits() -> rtmp_runtime::amf0::Amf0Limits {
     rtmp_runtime::amf0::Amf0Limits {
         max_depth: AMF0_MAX_DEPTH,
@@ -1695,10 +1698,12 @@ pub const fn amf0_limits() -> rtmp_runtime::amf0::Amf0Limits {
     }
 }
 
+/// Test-size FLV demux bounds.
 pub const fn flv_demux_limits() -> transmux::FlvDemuxLimits {
     transmux::FlvDemuxLimits::new(amf0_limits(), FLV_MAX_RESYNC_BYTES)
 }
 
+/// Test-size RTMP chunk-stream bounds.
 pub const fn rtmp_chunk_limits() -> rtmp_runtime::chunk::ChunkLimits {
     rtmp_runtime::chunk::ChunkLimits {
         max_chunk_size: RTMP_MAX_CHUNK_SIZE,
@@ -1708,6 +1713,7 @@ pub const fn rtmp_chunk_limits() -> rtmp_runtime::chunk::ChunkLimits {
     }
 }
 
+/// Test-size RTMP publish-server configuration.
 pub fn rtmp_server_config() -> rtmp_runtime::server::RtmpServerConfig {
     rtmp_runtime::server::RtmpServerConfig::new(
         rtmp_runtime::server::ServerLimits {
@@ -1722,6 +1728,7 @@ pub fn rtmp_server_config() -> rtmp_runtime::server::RtmpServerConfig {
     )
 }
 
+/// Test-size RTMP playback-client configuration.
 pub fn rtmp_client_config() -> rtmp_runtime::client::RtmpClientConfig {
     rtmp_runtime::client::RtmpClientConfig::new(
         rtmp_runtime::client::ClientLimits {
@@ -1748,6 +1755,7 @@ const RTMP_MAX_MESSAGE_LEN: u32 = 8 * 1024 * 1024;
 const RTMP_MAX_CSIDS: usize = 64;
 const RTMP_MAX_IN_PROGRESS_BYTES: usize = 16 * 1024 * 1024;
 
+/// Test-size ISOBMFF reader limits.
 pub fn isobmff_limits() -> isobmff::Limits {
     isobmff::Limits {
         max_depth: LIMITS_WALK_DEPTH,

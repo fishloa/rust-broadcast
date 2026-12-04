@@ -6,6 +6,7 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-04
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
 ### Added
@@ -90,7 +91,7 @@ This crate has never been published: there is no earlier release to migrate from
   next known element id; a resync that finds no boundary no longer emits a
   second report for the same damage.
 - `Lacing::Ebml::delta_width: VintWidth` is `delta_widths: Vec<VintWidth>`, one width per delta (#4617).
-- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- Follows the broadcast-core 0.1 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `reader::ByteRange` is deleted: use `broadcast_core::range::ByteRange` (accessors, checked `end()`). An element whose range ends past the largest 64-bit offset is an `InvalidValue` error.
 - `writer::TrackSpec` has two more fields, `codec_delay_ns` and `seek_pre_roll_ns` (`CodecDelay` and `SeekPreRoll`, RFC 9559 §5.1.4.1.6 and §5.1.4.1.7); a literal needs `None` for each. `tracks_element` writes them when set.
 - Every cap is the caller's: `Limits::new(LimitValues { .. })` takes all eleven numbers, and `Limits::default()`, `Limits::new()` and every `DEFAULT_MAX_*` constant are gone (#4385).

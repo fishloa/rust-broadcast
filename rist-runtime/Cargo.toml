@@ -1,8 +1,8 @@
 [package]
 name         = "rist-runtime"
-version      = "0.9.0"
+version      = "0.10.0"
 edition      = "2024"
-description  = "RIST Simple Profile (VSF TR-06-1:2020) RTCP message types: Generic NACK (RFC 4585), Range NACK, RTT Echo, and compound packet builders."
+description  = "RIST Simple Profile (VSF TR-06-1:2020) RTCP codecs (Range NACK, RTT Echo, compounds built on rtp-packet's Generic NACK) and a sans-IO NACK/ARQ recovery engine; no_std."
 license      = "MIT OR Apache-2.0"
 authors      = ["Alex Fishlock <alex.fishlock@racingjag.com>"]
 keywords     = ["rist", "rtcp", "nack", "no-std", "broadcast"]
@@ -17,9 +17,9 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.0.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
-rtp-packet        = { path = "../rtp-packet",       version = "0.9.0", default-features = false }
+rtp-packet        = { path = "../rtp-packet",       version = "0.10.0", default-features = false }
 thiserror        = { version = "2", default-features = false }
 
 [dev-dependencies]

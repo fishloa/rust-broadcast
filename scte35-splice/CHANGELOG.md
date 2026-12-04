@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [9.0.0] - 2026-12-04
 ### Breaking
 
 - `SpliceTracker::feed` returns `Vec<NoCue>`, one entry per section the call completed that is not a cue, in order (it returned one `FeedOutcome` and kept only the last); `FeedOutcome` is removed. `SpliceTracker::observe_section` returns `Result<SpliceObservation, NoCue>` (it returned an `Option`). `NoCue::Cancelled { event_id, was_open }` is new (R12-7, R12-8, #4730).
@@ -9,7 +10,7 @@
 - `SpliceInfoSection::parse` refuses a `section_length` past 4093, which it accepted and could not serialize back (R12-12, #4730).
 - `TrackerLimits::max_open_events` is a `NonZeroUsize`: a zero evicted every event as it was inserted, so every later "in" was reported unmatched. `SpliceObservation` gains `evicted_event` (the open event the cap pushed out) and `SpliceTracker::observe_evicting` returns it, so an eviction is reported rather than silent (#4702, R6-7).
 - `traits::CommandDef` and `traits::SpliceDescriptorDef` are sealed: they are dispatch plumbing implemented by this crate's own commands and descriptors only.
-- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- Follows the broadcast-core 0.1 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - A compact splice writer that runs out of room reports `OutputBufferTooSmall`.
 - `tracker::MAX_OPEN_EVENTS` is removed: `SpliceTracker::new(TrackerLimits { max_open_events })` takes the bound, and `SpliceTracker` no longer implements `Default` (#4583).
 - `dvb_ta::base64_encode` is removed; use `broadcast_common::base64::base64_encode` (it returns a `String`).

@@ -846,6 +846,9 @@ impl Pcr {
 pub struct Ltw {
     /// LTW offset valid flag.
     pub ltw_valid_flag: bool,
+    /// Offset from the PCR to the start of the legal time window, in
+    /// 27 MHz clock ticks (ISO/IEC 13818-1 §2.4.3.5); meaningful only when
+    /// `ltw_valid_flag` is set.
     pub ltw_offset: LtwOffset,
 }
 

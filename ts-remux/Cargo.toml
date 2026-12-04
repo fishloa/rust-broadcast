@@ -11,10 +11,10 @@ categories   = ["multimedia::video", "no-std"]
 readme       = "README.md"
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.0.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
-mpeg-ts   = { path = "../mpeg-ts",  version = "0.10.0", default-features = false }
-dvb-si    = { path = "../dvb-si",   version = "16.0.0", default-features = false, features = ["ts"] }
+mpeg-ts   = { path = "../mpeg-ts",  version = "0.11.0", default-features = false }
+dvb-si    = { path = "../dvb-si",   version = "17.0.0", default-features = false, features = ["ts"] }
 thiserror = { version = "2", default-features = false }
 clap      = { workspace = true, optional = true, features = ["derive"] }
 
@@ -32,7 +32,7 @@ required-features = ["cli"]
 test-fixtures = { path = "../test-fixtures" }
 test-harness = { path = "../test-harness" }
 test-alloc = { path = "../test-alloc" }
-dvb-conformance = { path = "../dvb-conformance", version = "16.0.0" }
+dvb-conformance = { path = "../dvb-conformance", version = "17.0.0" }
 
 [package.metadata.docs.rs]
 all-features = true

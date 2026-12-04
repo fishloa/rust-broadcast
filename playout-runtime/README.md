@@ -8,6 +8,8 @@ Sans-IO **linear channel playout** (issue
 [#748](https://github.com/fishloa/rust-broadcast/issues/748)): a schedule model
 (programme / ad / slate), transition planning across the join between two
 sources, and the SCTE-35 `splice_insert()` emission points a transition implies.
+The [crate-root guide](https://docs.rs/playout-runtime) has the quickstart, the
+`How do I...` task index, the module map and feature flags.
 
 ## What it does / what it does not
 
@@ -121,7 +123,7 @@ assert!(insert.out_of_network_indicator);
   unrolls a raw 33-bit PTS first.
 - **`scte35`**: `build_splice_insert(BreakEdge, event_id, requested_pts:
   Clock33, candidates: &[Clock33], max_delta: Duration, break_duration:
-  Option<Duration>)` returns the `ConditionedSplicePoint` and the
+  Option<Duration>)` returns the `ssai-runtime` `ConditionedSplicePoint` and the
   `SpliceInsert`; `to_section` wraps it in a clear `SpliceInfoSection`.
   Distances are circular on the 33-bit PTS clock, and the reported point and
   the cue's `pts_time` name the same boundary.
@@ -148,12 +150,15 @@ worse than no scheduler." The tests hold `TransitionPlan` to that bar:
 ```sh
 cargo run -p playout-runtime --example schedule_and_transition
 cargo run -p playout-runtime --example emit_splice_from_real_cue
+cargo run -p playout-runtime --example rebase_and_return
 ```
 
 - `schedule_and_transition`: a programme, ad, programme schedule and every
   transition it implies.
 - `emit_splice_from_real_cue`: decode the real cue, plan the transition,
   condition the splice point, emit and byte-exact round-trip the `splice_insert()`.
+- `rebase_and_return`: rebase an ad's wrapping clock onto the channel timeline and
+  emit the return-to-network `splice_insert()`.
 
 ## Design notes
 

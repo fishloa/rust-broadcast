@@ -1,9 +1,151 @@
-#![doc = include_str!("../README.md")]
+//! Media container-format detection over a byte prefix: give it the first
+//! bytes of a file or a network read and it says which container or
+//! elementary stream they are (MPEG-2 TS at any of the 188/192/204/208 strides
+//! and any packet phase, ISOBMFF, Matroska/WebM, MPEG-PS, FLV, MXF, WAV, Ogg,
+//! ASF, and ADTS AAC, MP3 and H.264 Annex B elementary streams), how sure it
+//! is, or that it needs to read more. Every prober runs on every call and
+//! scores its evidence; the highest score wins and a near-tie is reported as
+//! [`Probe::Ambiguous`] rather than silently picked, so the verdict never
+//! depends on declaration order. Scoring is structural, not magic bytes: a TS
+//! lane must sync over half its positions and an elementary stream needs a
+//! chain of frames whose lengths agree.
+//!
+//! It is the detector `transmux`, `media-doctor` and `multimux` use to choose
+//! a demuxer, and it depends only on `broadcast-core` and on
+//! `broadcast-bitstream`'s ADTS and MPEG audio header parsers, so a probe can
+//! never disagree with a demuxer about what a frame header is. It is a pure,
+//! `no_std` + `alloc` function over a caller-owned slice: no I/O, no demuxing,
+//! no codec identification and no streaming state. A caller that needs more
+//! bytes reads them and probes again, guided by [`Probe::Insufficient`].
+//!
+//! # Quickstart
+//!
+//! Probe a buffer of transport-stream packets, then a prefix too short to
+//! decide from:
+//!
+//! ```
+//! use container_probe::{Detail, Format, Probe, probe};
+//!
+//! let mut ts = vec![0xFFu8; 188 * 16];
+//! for packet in ts.chunks_mut(188) {
+//!     packet[..4].copy_from_slice(&[0x47, 0x1F, 0xFF, 0x10]);
+//! }
+//! match probe(&ts) {
+//!     Probe::Identified { format, confidence, detail, .. } => {
+//!         assert_eq!(format, Format::MpegTs);
+//!         println!("{format} at {confidence}");
+//!         assert!(matches!(detail, Detail::Ts { stride: 188, phase: 0, .. }));
+//!     }
+//!     other => panic!("expected TS, got {other}"),
+//! }
+//!
+//! match probe(&ts[..8]) {
+//!     Probe::Insufficient { need_at_least, .. } => assert!(need_at_least > 8),
+//!     other => panic!("expected a request for more bytes, got {other}"),
+//! }
+//! ```
+//!
+//! # How do I...
+//!
+//! - Identify a file's container from its first bytes: [`probe`],
+//!   [`Probe`], `examples/identify.rs`.
+//! - Read what the winning prober learned (TS stride and phase, ISOBMFF
+//!   brand and layout, EBML `DocType`): [`Detail`], `examples/identify.rs`.
+//! - Handle a near-tie: [`Probe::Ambiguous`], `examples/identify.rs`.
+//! - Compare the strength of the evidence: [`Confidence`], [`Candidate`],
+//!   [`Probe::best_confidence`]; no example yet.
+//! - Read more until the probe can answer: [`probe_with_budget`],
+//!   [`Probe::Insufficient`], `examples/streaming_probe.rs`; cap the loop with
+//!   [`probe_within`] (see [Reading until the probe can
+//!   answer](#reading-until-the-probe-can-answer)).
+//! - Check that a fetched HLS/DASH segment body is media and not an error
+//!   page: [`segment::ts_structure`], [`segment::media_fragment`],
+//!   [`segment::progressive_movie`]; no example yet.
+//! - Tell an MXF header, body or footer partition apart:
+//!   [`Detail::Mxf`], `examples/identify.rs`.
+//!
+//! # Modules
+//!
+//! - [`segment`]: structural "is this body a media segment" checks for
+//!   fetched HLS/DASH segments.
+//!
+//! The probe itself ([`probe`], [`probe_with_budget`], [`probe_within`],
+//! [`DEFAULT_BUDGET`]) and its verdict types ([`Probe`], [`Format`],
+//! [`Candidate`], [`Confidence`], [`Detail`], [`IsobmffLayout`],
+//! [`DocType`], [`PartitionKind`]) are at the root.
+//!
+//! # Feature flags
+//!
+//! - `std` (default): forwards `std` to `broadcast-core` and
+//!   `broadcast-bitstream`; off gives `no_std` + `alloc`.
+//!
+//! # Spec citations
+//!
+//! Each prober checks only its format's framing: ISO/IEC 13818-1 §2.4
+//! (TS) and §2.5.3 Table 2-39 (PS pack header), H.222.0 08/2023; ISO/IEC
+//! 14496-12:2026 §4.2 (ISOBMFF boxes); RFC 8794 and RFC 9559 (EBML,
+//! Matroska); SMPTE ST 377-1 §7.1 (MXF Partition Pack); the Adobe FLV File
+//! Format Specification v10.1 Annex E; ISO/IEC 13818-7 §6.2 (ADTS); ISO/IEC
+//! 11172-3 §2.4.2.3 (MP3); ITU-T H.264 Annex B. WAV, Ogg and ASF are matched
+//! on their published signatures.
+//!
+//! # Reading until the probe can answer
+//!
+//! [`Probe::Insufficient`] means "read more"; [`Probe::Unknown`] means
+//! "stop". `need_at_least` always exceeds the bytes *examined*
+//! (`min(len, budget)`), so a caller that grows the buffer while passing a
+//! fixed budget can stall once the budget caps the read. Feed the buffer
+//! length back as the budget, and cap the loop with [`probe_within`]:
+//!
+//! ```no_run
+//! use container_probe::{DEFAULT_BUDGET, Probe, probe_within};
+//! # fn read_at_least(_n: usize) -> Vec<u8> { Vec::new() }
+//! const MAX_PREFIX: usize = 1 << 20;
+//! let mut buf = read_at_least(DEFAULT_BUDGET);
+//! let verdict = loop {
+//!     match probe_within(&buf, buf.len(), MAX_PREFIX) {
+//!         Probe::Insufficient { need_at_least, .. } if need_at_least > buf.len() => {
+//!             let grown = read_at_least(need_at_least);
+//!             if grown.len() <= buf.len() {
+//!                 break Probe::Unknown;
+//!             }
+//!             buf = grown;
+//!         }
+//!         other => break other,
+//!     }
+//! };
+//! # let _ = verdict;
+//! ```
+//!
+//! `need_at_least` grows geometrically when no structural need can be named,
+//! so the loop converges in O(log n) reads.
+//!
+//! # Confidence model
+//!
+//! A prober scores its evidence in one of the [`Confidence`] tiers, from
+//! [`Confidence::CERTAIN`] (magic plus a structural confirmation) down to
+//! [`Confidence::HEURISTIC`]. The top two within a fixed threshold yield
+//! [`Probe::Ambiguous`]. A container matched at
+//! [`Confidence::LATTICE_STRONG`] or above zeroes every elementary-stream
+//! candidate, because elementary-stream frames inside a container payload are
+//! expected data.
+//!
+//! # Known gaps
+//!
+//! - Annex B detection is H.264 only: HEVC, with its 2-byte NAL header, is
+//!   not detected.
+//! - 204-byte TS is covered only by a synthetic fixture; 208-byte TS has
+//!   none.
 #![no_std]
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![deny(missing_docs)]
 
 extern crate alloc;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 // Unit tests in the prober modules need `std` for fixture file IO; the test
 // build links it even though the crate is `#![no_std]`.
@@ -495,8 +637,8 @@ const TIE_THRESHOLD: u8 = 16;
 ///
 /// Public because a caller draining an [`Probe::Insufficient`] loop needs it:
 /// `probe` never examines more than this many bytes however long the buffer
-/// is, so growing the buffer alone can stall. See the crate-root "The loop
-/// that terminates".
+/// is, so growing the buffer alone can stall. See the crate-root "Reading
+/// until the probe can answer".
 pub const DEFAULT_BUDGET: usize = 64 * 1024;
 
 /// The named tiers, exposed for tests. A prober assigns one of these (e.g.

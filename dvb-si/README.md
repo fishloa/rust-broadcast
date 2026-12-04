@@ -11,7 +11,13 @@ table and descriptor a DVB transport stream carries, cited clause-by-clause to t
 programmes exist, the NIT/SDT/BAT that name networks and services, the EIT that carries the
 programme guide, the TDT/TOT clock, the AIT that launches HbbTV apps, the DSM-CC carousels that
 deliver files and software updates — into typed Rust values, and turns those values back into
-byte-identical wire sections.
+byte-identical wire sections. It also ships the receiver and head-end pieces built on those
+types: `SiDemux` (sections from TS packets), multi-section collection, a service list with
+logical channel numbers, a bounded EPG store, DSM-CC module reassembly and `SiMux` (PSI/SI
+repetition and packetisation). Built on `broadcast-core`, `broadcast-common` and `mpeg-ts`;
+`no_std` + `alloc` without the default `std` feature, and no I/O. The
+[crate-root guide](https://docs.rs/dvb-si) has the quickstart, the `How do I...` task index,
+the module map, feature flags and spec citations.
 
 ## At a glance
 
@@ -105,7 +111,7 @@ anything that needs to reason about a broadcast stream's signalling.
 
 ```toml
 [dependencies]
-dvb-si = "16"
+dvb-si = "17"
 ```
 
 ### Parse one section, walk it, serialize it back
@@ -192,8 +198,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 More: [`examples/build_and_parse_pat.rs`](examples/build_and_parse_pat.rs),
-[`examples/list_services.rs`](examples/list_services.rs) (`cargo run -p dvb-si --example
-list_services`), and the [`dvb-tools`](https://crates.io/crates/dvb-tools) CLI
+[`examples/list_services.rs`](examples/list_services.rs),
+[`examples/service_list.rs`](examples/service_list.rs) (channel list with LCNs),
+[`examples/epg_now_next.rs`](examples/epg_now_next.rs),
+[`examples/si_mux.rs`](examples/si_mux.rs),
+[`examples/carousel_module.rs`](examples/carousel_module.rs),
+[`examples/private_descriptor.rs`](examples/private_descriptor.rs)
+(`cargo run -p dvb-si --example <name>`), and the [`dvb-tools`](https://crates.io/crates/dvb-tools) CLI
 (`dvb-tools dump file.ts --json`) for a complete analyser built on this crate.
 
 ## Which API do I use?
@@ -259,11 +270,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 `serde` is opt-in and off by default; enable it explicitly:
 
 ```toml
-dvb-si = { version = "16", features = ["serde"] }
+dvb-si = { version = "17", features = ["serde"] }
 ```
 
 ```toml
-dvb-si = { version = "16", default-features = false }   # no_std + alloc, bring your own sections
+dvb-si = { version = "17", default-features = false }   # no_std + alloc, bring your own sections
 ```
 
 ## Detailed coverage

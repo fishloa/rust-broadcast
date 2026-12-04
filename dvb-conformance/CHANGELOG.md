@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [17.0.0] - 2026-12-04
 ### Breaking
 
 - `Config::new(max_tracked_si_keys)` and `ConformanceMonitor::new(max_tracked_si_keys)` take the caller's bound (a `NonZeroUsize`); `Config::default()`, `ConformanceMonitor::default()` and the unlimited default are gone (#4365).
@@ -16,16 +17,14 @@
 
 ### Changed
 
+- Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
+
 - The PAT interval default's citation names ETSI TS 101 154 V2.10.1 clause 4.1.7; no behaviour change (#4548).
 - indicator 2.5 reads the PES header through `mpeg-pes` (`PesPacket::announces_pts`) instead of a local copy of the stream_id list and flag offsets; new dependency on `mpeg-pes` (#4398).
 
 ### Tests
 
 - `tests/it/real_faults.rs` proves each indicator on a real faulty stream (a TSDuck-suite or off-air recording) or on a clean real capture with one documented fault injected, and asserts agreement with `tsp -P continuity` and `tsanalyze` where TSDuck reports the same fault. Seven indicators with no such stream are listed in the test as hand-built only, and the README gains a "Proved on" column (#4566).
-
-## [16.0.1] - 2026-11-23
-### Changed
-- Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
 
 ## [16.0.0] - 2026-11-22
 ### Breaking

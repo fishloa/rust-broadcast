@@ -5,6 +5,8 @@
 
 Sans-IO RTMP 1.0 publish engine, both ends: an ingest server that receives a live push from OBS or ffmpeg, and a publish client that pushes to a remote RTMP server. An optional `tokio` adapter provides sockets.
 
+The [crate-root guide](https://docs.rs/rtmp-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
+
 ## What it does / what it does not
 
 **Does:** own the RTMP wire layer for both publishing and playing, and the FLV tag-body syntax an RTMP media message carries (`flv::VideoTagHeader`, `flv::AudioTagHeader` and their AVC/AAC packet headers, the signed `CompositionTime`, and the `onMetaData` script body), plus `flv::publish_open`, the ordered messages a publisher sends before its first frame. That is the handshake, chunk-stream assembly and writing, protocol control messages, AMF0 commands, and the `connect`, `createStream`, `publish` flow on the server/publish side, plus a sans-IO client in `ClientMode::Play` that runs `connect` -> `createStream` -> `SetBufferLength` + `play` and reports `ClientEvent::Playing`, `ClientEvent::Media { flv }` (FLV tags, first chunk prefixed with the FLV file header), `ClientEvent::StreamEnded` and `ClientEvent::Error`. The server hands the received audio, video and data back as **FLV bytes** (feed them to `transmux`'s FLV demuxer); the client play mode hands the same FLV bytes back through `ClientEvent::Media`.
@@ -27,10 +29,11 @@ Verified against a real ffmpeg publish capture (`../fixtures/rtmp/obs-publish.bi
 
 | Feature | Default | Description |
 |---|---|---|
-| `serde` | no | `Serialize`/`Deserialize` on `ServerEvent`, `ServerConfig`, `Amf0Value`, `Command`. |
+| `serde` | no | `Serialize` on `ServerEvent` and `RtmpServerConfig` (write-only); `Serialize`/`Deserialize` on `Amf0Value`, `Command`, limits and FLV wire types. |
 | `tokio` | no | `io::AsyncRtmpServer`, `RtmpConnection`, `io::AsyncRtmpClient`, `io::Timeouts` and `target::RtmpTarget` (`rtmp://host[:port]/app/key`, parsed with `url`). |
+| `target` | no | `target::RtmpTarget` and the `rtmp[s]://` URL grammar without sockets. Implied by `tokio`. |
 
-The core is `std` and needs no runtime; it has `#![forbid(unsafe_code)]`.
+The sans-IO core is `no_std` + `alloc`; `tokio` or `target` brings in `std`. There is no async runtime in the core; it has `#![forbid(unsafe_code)]`.
 
 ## Quick start
 
@@ -123,7 +126,7 @@ for _ in 0..32 {
 assert!(client.is_publishing() && accepted);
 ```
 
-With the `tokio` feature, `io::AsyncRtmpServer` binds a listener and drives one `ServerSession` per connection, and `io::AsyncRtmpClient` publishes to an `RtmpTarget` URL. See the `ingest_to_flv` and `capture_publish` examples.
+With the `tokio` feature, `io::AsyncRtmpServer` binds a listener and drives one `ServerSession` per connection, and `io::AsyncRtmpClient` publishes to an `RtmpTarget` URL. See the `ingest_to_flv`, `publish_loopback`, `parse_target` and `capture_publish` examples.
 
 ## What is implemented
 
@@ -133,7 +136,7 @@ With the `tokio` feature, `io::AsyncRtmpServer` binds a listener and drives one 
 - **AMF0** (`amf0`): `Amf0Value` and `Command` encode and decode.
 - **`server::ServerSession`**: `connect`, `createStream`, `publish`, plus the OBS extras `releaseStream` and `FCPublish`; replies `_result`, StreamBegin and `onStatus`; acknowledgement accounting; optional `expected_stream_key` gate. Events: `Connected`, `Publish`, `Media`, `Eof`, `Unsupported`.
 - **`client::ClientSession`**: client handshake and the auto-advancing publish flow, then `send_audio`, `send_video`, `send_metadata`.
-- **Security defaults:** `ServerConfig::expected_stream_key = None` admits any publisher, so a server reachable from untrusted networks must set a key (compared in constant time). `Debug` never prints the stream key. In-progress message size is capped by the `max_in_progress_bytes` you pass in `ChunkLimits`; the crate chooses no limit.
+- **Security defaults:** `RtmpServerConfig::expected_stream_key = None` admits any publisher, so a server reachable from untrusted networks must set a key (compared in constant time). `Debug` never prints the stream key. In-progress message size is capped by the `max_in_progress_bytes` you pass in `ChunkLimits`; the crate chooses no limit.
 
 ## Damage reports
 
@@ -162,7 +165,7 @@ Bytes-in, (bytes-out, events) engine with partial-input buffering, so it runs on
 
 ## Related crates
 
-Depends on `broadcast-core` and `broadcast-net`; `transmux` (a dev-dependency here) demuxes the FLV the server emits. `multimux` builds its RTMP input and push on this crate; `rtsp-runtime` is the sibling sans-IO client and server engine.
+Depends on `broadcast-core`, `broadcast-common` and `broadcast-net`; `transmux` (a dev-dependency here) demuxes the FLV the server emits. `multimux` builds its RTMP input and push on this crate; `rtsp-runtime` is the sibling sans-IO client and server engine.
 
 ## MSRV and licence
 

@@ -17,6 +17,8 @@ engine is an identity pass-through. It is used to clean up captures, cut a
 single programme out of a multiplex, and fix PCR timelines before playout, and
 it ships both as a library (`TsFix`) and as the `ts-fix` command-line tool.
 
+The [crate-root guide](https://docs.rs/ts-fix) has the quickstart, the `How do I...` task index, the module map, feature flags and spec citations.
+
 It does not parse or re-encode codec bitstreams (samples are opaque), does not
 descramble, does not remux between containers (see `transmux`), and does not
 grade a stream (see `dvb-conformance` / `media-doctor`; `ts-fix` reuses their
@@ -39,7 +41,7 @@ them).
 
 ```toml
 [dependencies]
-ts-fix = { version = "0.11", default-features = false } # library only
+ts-fix = { version = "0.12", default-features = false } # library only
 ```
 
 ## Library quick start

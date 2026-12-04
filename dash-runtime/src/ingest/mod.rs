@@ -5,7 +5,7 @@
 //! and the per-track header/segment state machine ([`IngestState`]).
 //!
 //! No sockets, no tokio, no axum: inputs are plain Rust values. Cited against
-//! `private/specs/dashif_live_media_ingest_v1.3.html` §5.2, §5.3, §6.2
+//! `private/specs-md/dashif_live_media_ingest_v1.3.md` §5.2, §5.3, §6.2
 //! (items 1, 11, 18, 16 a-h, 17 a-e, 19) and ISO/IEC 23009-1 §5.3.9.4.4
 //! (template grammar) as implemented by [`broadcast_dash::template`].
 
@@ -21,11 +21,15 @@ use http::StatusCode;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum IngestMethod {
+    /// A POST request carrying a manifest, init segment or segment body
+    /// (§5.2.1).
     Post,
+    /// A PUT request carrying an init segment or segment body (§5.2.1).
     Put,
 }
 
 impl IngestMethod {
+    /// The uppercase HTTP method token used by the status and error text.
     pub fn name(&self) -> &'static str {
         match self {
             IngestMethod::Post => "POST",
@@ -40,11 +44,14 @@ impl_spec_display!(IngestMethod);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ManifestFormat {
+    /// A DASH MPD (`.mpd`, §6.2.2).
     Dash,
+    /// An HLS media playlist (`.m3u8`, §6.2.17).
     Hls,
 }
 
 impl ManifestFormat {
+    /// The lowercase format label used in logs and diagnostics.
     pub fn name(&self) -> &'static str {
         match self {
             ManifestFormat::Dash => "dash",
@@ -59,11 +66,16 @@ impl_spec_display!(ManifestFormat);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Addressing {
+    /// The media template carries `$Number$`; segments are addressed by
+    /// sequence number.
     Number,
+    /// The media template carries `$Time$`; segments are addressed by the
+    /// MPD's media timeline.
     Time,
 }
 
 impl Addressing {
+    /// The lowercase `SegmentTemplate` identifier this mode was derived from.
     pub fn name(&self) -> &'static str {
         match self {
             Addressing::Number => "number",
@@ -78,19 +90,28 @@ impl_spec_display!(Addressing);
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ObjectKind {
+    /// An empty-body request probing liveness (§5.2.1).
     Probe,
+    /// A manifest request; the payload names the playlist flavour.
     Manifest(ManifestFormat),
+    /// An init segment request for one representation.
     Header {
+        /// The `$RepresentationID$` matched from the URL.
         representation_id: String,
     },
+    /// A media segment request for one representation.
     Segment {
+        /// The `$RepresentationID$` matched from the URL.
         representation_id: String,
+        /// The `$Number$` matched from the URL, if addressed by number.
         number: Option<u64>,
+        /// The `$Time$` matched from the URL, if addressed by time.
         time: Option<u64>,
     },
 }
 
 impl ObjectKind {
+    /// A short label for this request shape, used in diagnostics.
     pub fn name(&self) -> &'static str {
         match self {
             ObjectKind::Probe => "probe",
@@ -107,12 +128,18 @@ impl_spec_display!(ObjectKind);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SegmentDisposition {
+    /// A new segment, safe to emit downstream.
     Accepted,
+    /// A segment whose number or time equals the previous one; its bytes
+    /// are swallowed by the session rather than emitted twice.
     Duplicate,
+    /// A segment whose number or time is lower than the previous one;
+    /// reported as damage and then emitted.
     Regression,
 }
 
 impl SegmentDisposition {
+    /// The lowercase label of this disposition.
     pub fn name(&self) -> &'static str {
         match self {
             SegmentDisposition::Accepted => "accepted",
@@ -128,10 +155,15 @@ impl_spec_display!(SegmentDisposition);
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct RequestMeta<'a> {
+    /// The HTTP method, which decides whether an empty body is a probe.
     pub method: IngestMethod,
+    /// The request target path, matched against the MPD templates.
     pub path: &'a str,
+    /// The declared `Content-Length` in bytes, if any.
     pub content_length: Option<u64>,
+    /// Whether the request uses chunked transfer encoding.
     pub chunked: bool,
+    /// Whether the request arrived with no body; this makes it a probe.
     pub body_empty: bool,
 }
 
@@ -175,9 +207,15 @@ impl<'a> RequestMeta<'a> {
 /// Grouping extracted from a DASH MPD per §6.2.16.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManifestGrouping {
+    /// The common `SegmentTemplate@media` initialisation template, with one
+    /// `$RepresentationID$` identifier.
     pub init_template: String,
+    /// The common `SegmentTemplate@media` media template, with one
+    /// `$RepresentationID$` and exactly one `$Number$` or `$Time$`.
     pub media_template: String,
+    /// Which segment identifier the media template uses.
     pub addressing: Addressing,
+    /// One list of representation ids per `AdaptationSet`, in MPD order.
     pub switching_sets: Vec<Vec<String>>,
     /// §6.2.16e SHOULD: raw `MPD@availabilityStartTime`.
     pub availability_start_time: Option<String>,
@@ -189,34 +227,54 @@ pub struct ManifestGrouping {
 #[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum IngestError {
+    /// Returned when a segment arrives before an init segment for its
+    /// representation (§5.3.5c).
     #[error("segment without a usable header (§5.3.5c)")]
     SegmentWithoutHeader,
 
+    /// Returned for a receiver-side fault unrelated to the request
+    /// (§5.3.5d).
     #[error("receiver-side fault (§5.3.5d)")]
     Internal,
 
+    /// Returned when a request's path or body cannot be interpreted
+    /// (§5.3.5e).
     #[error("malformed request (§5.3.5e)")]
     BadRequest,
 
+    /// Returned when a non-manifest request arrives before any MPD.
     #[error("no manifest received yet")]
     NoManifest,
 
+    /// Returned when the MPD has more than one `Period` (§6.2.16h).
     #[error("MPD has multiple Period elements (§6.2.16h)")]
     MpdMultiplePeriods,
 
+    /// Returned when representations disagree on a template attribute or the
+    /// attribute has the wrong identifiers (§6.2.16a/b/c).
     #[error("MPD SegmentTemplate {attr} template mismatch (§6.2.16a/b/c)")]
     #[non_exhaustive]
-    MpdTemplateMismatch { attr: &'static str },
+    MpdTemplateMismatch {
+        /// The offending template attribute, `initialization` or `media`.
+        attr: &'static str,
+    },
 
+    /// Returned when the MPD carries a `BaseURL` (§6.2.16d).
     #[error("MPD contains a BaseURL element (§6.2.16d)")]
     MpdBaseUrlPresent,
 
+    /// Returned when an `AdaptationSet` or `Representation` has no usable
+    /// `SegmentTemplate` (§6.2.16 intro).
     #[error("MPD AdaptationSet/Representation lacks a SegmentTemplate (§6.2.16 intro)")]
     MpdMissingSegmentTemplate,
 
+    /// Returned when an init segment changes after it was first accepted
+    /// (§6.2.19).
     #[error("header changed mid-session (§6.2.19)")]
     HeaderChanged,
 
+    /// Returned when a second segment opens for a representation before the
+    /// first is finished.
     #[error("segment already in progress for this representation (§5.3 catch-all)")]
     SegmentInProgress,
 }
@@ -228,6 +286,9 @@ impl IngestError {
         Self::MpdTemplateMismatch { attr }
     }
 
+    /// The HTTP status an origin should return for this error (§5.3):
+    /// 412 for a missing header, 500 for an internal fault, 409 for a
+    /// segment already in progress, 400 for the remaining request errors.
     pub fn status(&self) -> StatusCode {
         match self {
             IngestError::SegmentWithoutHeader => StatusCode::PRECONDITION_FAILED,
@@ -239,6 +300,9 @@ impl IngestError {
 }
 
 impl ManifestGrouping {
+    /// Parse an MPD under `limits` and extract the shared segment templates
+    /// and switching sets (§6.2.16). Refuses multi-Period MPDs, `BaseURL`s,
+    /// missing templates, and templates whose identifiers disagree.
     pub fn from_mpd(
         bytes: &[u8],
         limits: &broadcast_dash::limits::Limits,
@@ -372,6 +436,9 @@ fn count_ident(template: &str, name: &str) -> usize {
     count
 }
 
+/// Classify one ingest request as a probe, manifest, init segment or
+/// media segment. Paths are matched against `grouping`'s templates;
+/// a non-manifest request before an MPD is [`IngestError::NoManifest`].
 pub fn classify(
     req: &RequestMeta<'_>,
     grouping: Option<&ManifestGrouping>,
@@ -422,10 +489,13 @@ pub struct IngestState {
 }
 
 impl IngestState {
+    /// Create an empty per-track ingest state.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Record an init segment for `id` and clear its segment ordering state,
+    /// as required when a track restarts (§6.2.19).
     pub fn on_header(&mut self, id: &str) {
         self.headers.insert(id.to_string());
         // Restart the track (§6.2.19): clear monotonic state.
@@ -434,10 +504,15 @@ impl IngestState {
         self.last_segments.remove(id);
     }
 
+    /// Whether an init segment has been accepted for `id`.
     pub fn has_header(&self, id: &str) -> bool {
         self.headers.contains(id)
     }
 
+    /// Classify an incoming segment's `number`/`time` against the previous
+    /// values for `id`, update those values, and return whether the segment
+    /// is new, duplicate or regressed. Returns
+    /// [`IngestError::SegmentWithoutHeader`] before an init segment.
     pub fn on_segment(
         &mut self,
         id: &str,
@@ -503,10 +578,13 @@ impl IngestState {
         Ok(disposition)
     }
 
+    /// Mark `id` as the most recently seen segment in a switching set
+    /// (§6.2.18).
     pub fn mark_last(&mut self, id: &str) {
         self.last_segments.insert(id.to_string());
     }
 
+    /// Whether `id` was marked as the last segment of its switching set.
     pub fn is_last(&self, id: &str) -> bool {
         self.last_segments.contains(id)
     }

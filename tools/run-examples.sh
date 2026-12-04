@@ -83,6 +83,8 @@ example_args() {
             echo "adts fixtures/audio/aac.adts" ;;
         broadcast-bitstream/print_mpeg_audio_headers)
             echo "fixtures/audio/audio.mp3" ;;
+        broadcast-bitstream/decode_hevc_sps)
+            echo "fixtures/ts/hevc/main10.ts" ;;
         isobmff/heif_info) echo "fixtures/heif/thumb.heic" ;;
         isobmff/build_avif) echo "fixtures/avif/plain.avif" ;;
         isobmff/heif_2025) echo "fixtures/heif/groups.mp4" ;;
@@ -91,6 +93,7 @@ example_args() {
         broadcast-matroska/dump_elements) echo "fixtures/mkv/vp9-opus.webm" ;;
         broadcast-matroska/list_tracks)   echo "fixtures/mkv/vp9-opus.webm" ;;
         broadcast-matroska/list_samples)  echo "fixtures/mkv/vp9-opus.webm" ;;
+        broadcast-matroska/seek)          echo "fixtures/mkv/vp9-opus.webm" ;;
         broadcast-matroska/remux)         echo "fixtures/mkv/vp9-opus.webm $WORKDIR/remux.mkv" ;;
         # Both directions are keystream transforms over opaque bytes, so each
         # runs standalone against the same input — no ordering dependency
@@ -112,6 +115,8 @@ example_args() {
         isobmff-tokio/read_sample) echo "fixtures/mp4/progressive/av-prog.mp4" ;;
         isobmff/read_tags)    echo "fixtures/mp4/progressive/av-prog.mp4" ;;
         isobmff/write_tags)   echo "fixtures/mp4/progressive/av-prog.mp4 $WORKDIR/tags.udta" ;;
+        isobmff/write_fragmented) echo "$WORKDIR/write-fragmented.mp4" ;;
+        isobmff/write_progressive) echo "$WORKDIR/write-progressive.mp4" ;;
         transmux/transcode_pass_through) echo "$WORKDIR/transcode.cmaf" ;;
         dvr-runtime/list_programmes)
             echo "fixtures/ts/tnt-5w-12732v-isi6-10s.ts" ;;

@@ -6,6 +6,11 @@
 
 **MPEG-2 Transport Stream framing: TS packets, adaptation fields, PCR, PSI section reassembly and packetisation, byte-stream resync.**
 
+Lowest framing layer of the workspace, above `broadcast-core`/`broadcast-common`
+and below `dvb-si`, `mpeg-pes`, `dvb-conformance` and `transmux`. The
+[crate-root guide](https://docs.rs/mpeg-ts) has the quickstart, the `How do
+I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 `mpeg-ts` is the lowest layer of the workspace's broadcast stack. It turns a
@@ -22,9 +27,12 @@ It does:
 - reassemble PSI/SI sections from TS payloads (`pointer_field`, multi-packet,
   several sections per packet) and packetise sections back, with continuity
   counters and `0xFF` stuffing;
-- schedule repeating SI tables into a TS packet stream (`SiMux`);
-- recover packet alignment from a raw byte stream (188- and 204-byte strides);
-- accumulate PUSI-delimited payloads on non-PSI PIDs (e.g. DASH `emsg`);
+- packetise sections into TS packets (`SectionPacketiser`); table repetition
+  scheduling lives in `dvb_si::mux::SiMux`;
+- recover packet alignment from a raw byte stream (188-, 192- and 204-byte
+  strides);
+- reassemble a payload unit across TS packets (`unit::UnitReassembler`,
+  including PUSI-delimited `emsg`);
 - provide an owned, mutable packet type for in-place edits (continuity counter,
   PCR).
 
@@ -52,7 +60,7 @@ stream conformance (see `dvb-conformance`), or do any I/O.
 `serde` is opt-in and off by default; enable it explicitly:
 
 ```toml
-mpeg-ts = { version = "0.10", features = ["serde"] }
+mpeg-ts = { version = "0.11", features = ["serde"] }
 ```
 
 The crate is `#![no_std]` + `alloc` and `#![forbid(unsafe_code)]`;
@@ -60,9 +68,9 @@ The crate is `#![no_std]` + `alloc` and `#![forbid(unsafe_code)]`;
 
 ```toml
 [dependencies]
-mpeg-ts = "0.10"
+mpeg-ts = "0.11"
 # embedded:
-# mpeg-ts = { version = "0.8", default-features = false }
+# mpeg-ts = { version = "0.11", default-features = false }
 ```
 
 ## Quick start
@@ -130,15 +138,18 @@ Runnable examples: `cargo run -p mpeg-ts --example demux`, `--example iter_packe
 
 | Module | Public API | Purpose |
 |---|---|---|
-| `ts` | `TsPacket<'a>`, `TsHeader`, `ContinuityCounter`, `AdaptationField<'a>`, `AdaptationFieldExtension<'a>`, `Pcr`, `Ltw`, `LtwOffset`, `PiecewiseRate`, `SeamlessSplice`, `ScramblingControl`, `AdaptationFieldControl`, `SectionReassembler`, `iter_packets`, `extract_ts_payload`, `TS_PACKET_SIZE`, `TS_BYTES_PER_DATAGRAM` | Zero-copy packet view, bit-exact adaptation field, PCR (27 MHz) and per-PID PSI section reassembly (`SectionReassembler::feed_with_continuity` drops a legally retransmitted same-counter continuation packet, and processes it when `discontinuity_indicator` is set) |
+| `ts` | `TsPacket<'a>`, `TsHeader`, `ContinuityCounter`, `AdaptationField<'a>`, `AdaptationFieldExtension<'a>`, `Pcr`, `Ltw`, `LtwOffset`, `PiecewiseRate`, `SeamlessSplice`, `ScramblingControl`, `AdaptationFieldControl`, `SectionReassembler`, `iter_packets`, `extract_ts_payload`, `payload_range`, `TS_PACKET_SIZE`, `TS_SYNC_BYTE`, `TS_PACKETS_PER_DATAGRAM`, `TS_BYTES_PER_DATAGRAM`, `AF_DISCONTINUITY`, `DTS_NEXT_AU_FIELD_LEN` | Zero-copy packet view, bit-exact adaptation field, PCR (27 MHz) and per-PID PSI section reassembly (`SectionReassembler::feed_with_continuity` drops a legally retransmitted same-counter continuation packet, and processes it when `discontinuity_indicator` is set) |
 | `owned` | `OwnedTsPacket` | Owned 188-byte packet: build (`null_packet`, `serialize_with_payload`), mutate (`set_continuity_counter`, `set_pcr`, `set_opcr`, `payload_mut`), inspect |
-| `pid` | `Pid` (`try_new`, `from_wire_masked`, `from_const`), `PidOutOfRange`, `well_known::{PAT, CAT, TSDT, IPMP_CIT, NIT, SDT_BAT, EIT, RST, TDT_TOT, NETWORK_SYNC, RNT, SAT, MEASUREMENT, DIT, SIT, ATSC_PSIP, NULL}` | Typed 13-bit PID newtype |
+| `pid` | `Pid` (`try_new`, `from_wire_masked`, `from_const`, decimal or `0x` `FromStr`), `PidOutOfRange`, `ParsePidError`, `well_known::{PAT, CAT, TSDT, IPMP_CIT, NIT, SDT_BAT, EIT, RST, TDT_TOT, NETWORK_SYNC, RNT, SAT, MEASUREMENT, DIT, SIT, ATSC_PSIP, INBAND_SIGNALLING, NULL}` | Typed 13-bit PID newtype |
 | `section` | `Section<'a>`, `validate_crc`, `crc_ok` | Generic section header (`table_id`, syntax indicator, length, version, section numbers, CRC validation) |
-| `mux` | `SectionPacketiser`, `SiMux` (`upsert`, `upsert_pat`, `upsert_pmt`, `upsert_sdt_actual`, `upsert_tdt`, `upsert_tot`, `rejected`, `poll`, `poll_into`), `SectionKey`, `SectionRejection`, `SectionInterval` | Sections to TS packets with continuity and stuffing; interval-scheduled SI repetition keyed by `(pid, table_id, section_number)` on a `broadcast_core::stage::Instant` clock |
+| `mux` | `SectionPacketiser`, `split_sections` | Sections to TS packets with continuity and stuffing. Repeating SI tables are scheduled by `dvb_si::mux::SiMux`. |
 | `descriptor_loop` | `RawDescriptorLoop` (`entries`, `tags`, `parse_with`, `raw`), `DescriptorEntry`, `frame_at`, `DESCRIPTOR_HEADER_LEN` | The one ISO/IEC 13818-1 §2.6 `descriptor()` tag/length walk, zero-copy and byte-verbatim; a truncated entry is a typed error. |
-| `resync` | `TsResync`, `PacketStride` (`Ts188`, `Rs204`), `ResyncStats`; stateless `resync`, `resync_confirmed`, `unconfirmed_candidate` | Alignment recovery from raw bytes; `feed_into` appends to a caller-owned vector. Drain `take_losses()` regularly: the post-lock loss list is unbounded and only that call empties it. `TsResync::take_tail_packets` drains the aligned packets `finish` recovered at end of input. |
+| `resync` | `TsResync`, `ResyncConfig`, `Unlocked`, `PacketStride` (`Ts188`, `M2ts192`, `Rs204`, `ALL`, `TS_ONLY`), `ResyncStats`, `ResyncLoss`, `M2TS_PACKET_SIZE`, `M2TS_EXTRA_HEADER_LEN`, `LOCK_CONFIRMATIONS`; stateless `resync`, `resync_confirmed`, `unconfirmed_candidate` | Alignment recovery from raw bytes; `TsResync::new` takes the caller's `ResyncConfig` and `feed_into` appends to a caller-owned vector. The reader (`reader::PacketReader`, feature `std`) drains the loss list itself while keeping the counts in `ResyncStats`; direct callers drain `take_losses()`. `take_tail_packets` returns the aligned packets `finish` recovered at end of input. |
 | `ts_dup` | `is_legal_duplicate_pair`, `check_duplicate`, `DuplicateVerdict` (`NotDuplicate`, `Legal`, `IllegalThirdRepeat`) | One reading of H.222.0 §2.4.3.3 legal duplicate packets, shared by `dvb-conformance`, `media-doctor` and `ts-fix` (moved here from `broadcast-common`) |
 | `pcr` | `pcr_step_exceeds`, `PcrDiscDetector` | The TR 101 290 indicator 2.3b PCR step classifier (a step wider than the caller's limit, in either direction and across the wrap), one per-PID PCR memory shared by `dvb-conformance`, `ts-fix` and `ts-remux`; ITU-T H.222.0 clauses 2.4.2.3 and 2.4.3.5 |
+| `reader` (feature `std`) | `PacketReader`, `resync_stats` | Yields aligned 188-byte packets from any `std::io::Read`, with a caller-supplied chunk length and `ResyncConfig`. |
+| `unit` | `UnitReassembler`, `UnitOptions`, `UnitLength`, `AfterContinuation`, `PointerCheck`, `Duplicates`, `Continuity`, `Fed` | The one caller-bounded payload-unit reassembler across TS packets (PUSI plus `pointer_field`), on which `SectionReassembler` is built. |
+| `bitrate` | `PcrBitrateEstimator`, `PcrBitrate` | Multiplex bitrate from the PCR PID with the most samples, one clock per PID, unwrapped across the PCR wrap. |
 | `error` | `Error`, `Result` | Structured `thiserror` errors (`BufferTooShort`, `CrcMismatch`, `InvalidSyncByte`, `OutputBufferTooSmall`, `FieldOverflow`, ...) |
 
 Typed PIDs: `Pid` is used everywhere (`TsHeader::pid`, the mux types,
@@ -166,9 +177,12 @@ taken from the wire; there is deliberately no `From<u16>`. `Pid` implements
 
 ## Related crates
 
-Depends on `broadcast-common` and `broadcast-core`. Built on by `dvb-si` (tables/descriptors),
-`mpeg-pes`, `dvb-stream`, `dvb-conformance`, `ts-fix`, `media-doctor` and
-`transmux`. Spec citations: ``docs/``.
+Depends on `broadcast-common`, `broadcast-core`, `bytes` and `thiserror`
+(optional `serde`). Built on by `dvb-si` (tables/descriptors), `mpeg-pes`,
+`dvb-stream`, `dvb-conformance`, `ts-fix`, `media-doctor` and `transmux`.
+Module docs cite ISO/IEC 13818-1 (H.222.0 v9, 08/2023) by clause and
+ETSI EN 300 468 V1.19.1; verified transcriptions live in
+`private/specs-verified/`.
 Users migrating from `dvb-si <= 7.x`: `ts`, `mux`, `resync` and `pid` moved here
 unchanged in name.
 

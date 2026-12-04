@@ -375,7 +375,11 @@ pub enum ReconnectState {
     /// Connected (or never had a connection to tear down yet).
     Ready,
     /// Disconnected; do not dial again until `resume_at`.
-    Backoff { resume_at: Instant },
+    Backoff {
+        /// Absolute instant at which the next reconnect attempt is allowed,
+        /// in the caller's monotonic clock.
+        resume_at: Instant,
+    },
     /// Gave up permanently (exceeded `max_attempts`).
     Failed,
 }
@@ -617,6 +621,7 @@ fn publish_metrics<T: PushTransport>(
 #[cfg(test)]
 static DRIVE_PUSH_TURNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Drives one push task from a trunk to its destination until cancellation, returning its accumulated metrics.
 pub async fn drive_push<T: PushTransport>(
     trunk: Arc<Trunk>,
     url: String,

@@ -6,6 +6,11 @@
 
 **ETSI TR 101 290 transport-stream conformance monitor: feed TS packets with a caller-supplied clock, get structured per-indicator events for the first, second and third measurement priorities.**
 
+Built on `dvb-si`, `mpeg-ts`, `mpeg-pes`, `broadcast-common` and `broadcast-core`; used by
+`compliance-probe`, `media-doctor`, `ts-fix`, `multimux` and `transmux`. The
+[crate-root guide](https://docs.rs/dvb-conformance) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 `ConformanceMonitor` is a sans-IO state machine that checks a transport stream
@@ -43,12 +48,12 @@ models only part of the T-STD (see below).
 `serde` is opt-in and off by default; enable it explicitly:
 
 ```toml
-dvb-conformance = { version = "16", features = ["serde"] }
+dvb-conformance = { version = "17", features = ["serde"] }
 ```
 
 ```toml
 [dependencies]
-dvb-conformance = "16"
+dvb-conformance = "17"
 ```
 
 ## Quick start
@@ -71,10 +76,13 @@ let stats = monitor.stats();
 assert!(stats.packets > 0 && stats.in_sync);
 ```
 
-`ConformanceMonitor::with_config(Config { .. })` tunes every threshold: PAT/PMT
-intervals, `pid_error_period`, sync acquire/loss counts, PCR repetition and
-discontinuity limits, PTS repetition, SI repetition intervals, the 3.4
-unreferenced-PID period, the 25 ms minimum gap and the `_other` intervals.
+`ConformanceMonitor::with_config(config)` tunes every threshold: build
+`Config::new(caller_cap)` (the tracked-SI-key bound is required), set the fields
+you need, then pass it in: PAT/PMT intervals, `pid_error_period`, sync
+acquire/loss counts, PCR repetition and discontinuity limits, PTS repetition,
+SI repetition intervals, the 3.4 unreferenced-PID period, the 25 ms minimum gap
+and the `_other` intervals. `Config` is `#[non_exhaustive]`, so a struct literal
+from outside the crate does not compile.
 Examples: `cargo run -p dvb-conformance --example monitor_stream` and
 `--example priority_breakdown`.
 
@@ -83,7 +91,9 @@ Examples: `cargo run -p dvb-conformance --example monitor_stream` and
 | Item | Purpose |
 |---|---|
 | `ConformanceMonitor` (`new`, `with_config`, `feed(packet, t) -> &[ConformanceEvent]`, `stats`) | The monitor |
-| `Config` | Hysteresis/timeout parameters (defaults are the TR 101 290 values) |
+| `repetition::RepetitionTable` (`STANDARD`) | The TR 101 211 §4.4 section intervals the 3.2 checks use |
+| `rules::{sync_byte_error, PtsBaseline, PtsRepetitionTracker, CcObservation, CcVerdict, ContinuityCounterTracker, PcrDiscontinuity, pcr_discontinuity}` | The individual indicator rules, usable without the monitor |
+| `Config` | Hysteresis/timeout parameters (`Config::new(max_tracked_si_keys)`, then field assignment; remaining defaults are the TR 101 290 values) |
 | `ConformanceEvent { indicator, priority, pid: Option<Pid>, at, detail }` | One raised error |
 | `Indicator` (28 variants; `priority()`, `name()`, `clause()`), `Priority` (`First`, `Second`, `Third`) | What was raised |
 | `Stats { packets, events, in_sync }` | Diagnostic counters |

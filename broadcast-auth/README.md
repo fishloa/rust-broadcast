@@ -5,6 +5,8 @@
 
 Shared multi-scheme HTTP and RTSP authentication: a client that answers `WWW-Authenticate` challenges, and a server that issues and verifies them (Basic, Digest, Bearer, reverse-proxy Forwarded, signed URLs).
 
+The [crate-root guide](https://docs.rs/broadcast-auth) has the quickstart, the `How do I...` task index with an example for each task and the module map.
+
 ## What it does / what it does not
 
 **Does:** one `Credentials` model (`Basic`/`Digest` user and password, or a `Bearer` token); a client side (`Authenticator`, `respond`) that turns a server challenge into an `Authorization` value and keeps Digest's nonce count advancing across a session; a server side (`server::Verifier`) that renders the `WWW-Authenticate` challenge for a `401` and verifies an incoming `RequestContext` (method, URI, body, headers, peer address); and typed `WWW-Authenticate` challenge parsing (`challenge::parse_challenges`) including RFC 9728 `resource_metadata`. Secrets are wiped on drop and compared in constant time.
@@ -21,7 +23,7 @@ Shared multi-scheme HTTP and RTSP authentication: a client that answers `WWW-Aut
 | RFC 7235 HTTP authentication framework | RFC 7235 (not vendored, unverified here) | `WWW-Authenticate` / `Authorization` header handling | Full | Via `http-auth`'s `ChallengeParser` |
 | RFC 2326 RTSP 1.0 §14 and §16 | RFC 2326 (private repo: `private/specs-verified/ietf/specs/rfc2326_rtsp.txt`) | RTSP reuses Basic and Digest; only the request URI differs | Full | Used by `rtsp-runtime` |
 | Forwarded (reverse-proxy trust) | Workspace scheme, not a standard | Trusts a configured header (default convention `X-Forwarded-User`) | Full, server only | Safe only behind a proxy that strips client-supplied copies |
-| Signed URLs (HMAC-SHA256 over method, path and the whole canonical query; `exp`/`kid`/`sig`, optional `ip`) | Workspace scheme, CDN-style, not a standard | Mint and verify, key rotation across `kid`s, optional IP scope, constant-time compare | Full, server only | `signed_url::SignedUrlKeySet` |
+| Signed URLs (HMAC-SHA256 over method, path and the whole canonical query; `exp`/`kid`/`sig`, optional `ip`) | Workspace scheme, CDN-style, not a standard | Mint and verify, key rotation across `kid`s, optional IP scope, constant-time compare | Full: mint (`SignedUrlKeySet::sign`) and verify (`Verifier::signed_url`) | `signed_url::SignedUrlKeySet` |
 
 ## Features
 
@@ -77,12 +79,14 @@ let uri = format!("/stream/media.m3u8?{query}");
 assert_eq!(verifier.verify(&RequestContext::new("GET", &uri)), AuthResult::Ok);
 ```
 
-Runnable programs: `cargo run -p broadcast-auth --example client_respond` and `--example server_verify`.
+Runnable programs: `cargo run -p broadcast-auth --example <name>` with `client_respond`, `client_flow`, `server_verify` or `signed_url`.
 
 ## What is implemented
 
-- **Client:** `Credentials::new` (answers whichever of Basic or Digest the challenge advertises) and `Credentials::bearer`; `Authenticator::from_challenge` plus `authorization` for session reuse; one-shot `respond`.
+- **Client:** `Credentials::new` (a `Password` credential answering whichever of Basic or Digest the challenge advertises, Digest preferred), `Credentials::{Basic,Digest,Bearer}` to pin one wire scheme, and `Credentials::bearer`; `Authenticator::from_challenge` / `from_challenge_with_floor` (algorithm floor) plus `authorization` for session reuse; one-shot `respond`. An offer the credentials refuse is `Error::SchemeNotOffered`.
+- **Challenge helpers:** `Challenge::is_stale`, `is_stale_challenge`, `parse_challenges` (explicit `max_challenges`), `Scheme`, `DigestAlgorithm` and `BearerError` with `name()` / `Display`.
 - **Server:** `Verifier::new` (scheme chosen by the `Credentials` variant: Basic, Digest or Bearer; returns `Error::RandomSource` when the OS random source is unavailable), `Verifier::forwarded_from`, `Verifier::signed_url`, `challenge` / `challenge_for`, `verify` returning `AuthResult`; the Digest and signed-URL verifiers take their clock as a required argument.
+- **Sans-IO flow:** `AuthState::new(origin, extra_headers, AuthLimits)`, `request_headers`, `handle_unauthorized`, `receive_cookies`, `authorization` and `CookieWatch`; `AuthLimits` holds the cookie/challenge/path budgets (no library default).
 - **`RequestContext`:** method, URI, optional body and headers (case-insensitive `header` lookup), peer address.
 - **Security properties:** `Credentials`, `Verifier`, nonce keys and `SignedUrlKeySet` zeroize on drop; comparisons use `subtle::ConstantTimeEq`; Digest nonces are stateless-signed and replay-windowed; a `secret_debug_guard` test forbids derived `Debug` over secrets.
 
@@ -92,7 +96,7 @@ Delegates challenge parsing and Digest hashing to `http-auth`; types are `#[non_
 
 ## Related crates
 
-Consumed by `rtsp-runtime` (re-exports `Credentials`), `hls-runtime` (client adapter) and `multimux` (input adapters and the shared output-auth gate). It depends on no other workspace crate.
+Consumed by `rtsp-runtime` (which takes `broadcast_auth::Credentials`), `hls-runtime` (client adapter) and `multimux` (input adapters and the shared output-auth gate). It depends on `broadcast-core` (types and spec helpers), `broadcast-common` (base64 and time units) and `broadcast-net` (URL helpers).
 
 ## MSRV and licence
 

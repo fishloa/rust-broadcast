@@ -114,23 +114,32 @@ pub const MVHD: [u8; 4] = *b"mvhd";
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct MovieHeaderBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.2.2.)
     pub version: u8,
+    /// The FullBox flags carried verbatim; the clause assigns no meaning to them. (ISO/IEC 14496-12:2026 §8.2.2.)
     pub flags: u32,
+    /// The creation time as seconds since 1904-01-01 UTC; the source clock is not defined by the format. (ISO/IEC 14496-12:2026 §8.2.2.)
     pub creation_time: u64,
+    /// The last modification time as seconds since 1904-01-01 UTC; the source clock is not defined by the format. (ISO/IEC 14496-12:2026 §8.2.2.)
     pub modification_time: u64,
     /// `timescale` as read: `None` when the box states 0, which no time in
     /// this timescale can mean (the box layer carries it; its users decide).
     /// [`Self::raw_timescale`] is the wire value.
     #[cfg_attr(feature = "serde", serde(serialize_with = "crate::ser_timescale"))]
     pub timescale: Option<Timescale>,
+    /// The duration in the enclosing header's timescale; version 1 holds a 64-bit count. (ISO/IEC 14496-12:2026 §8.2.2.)
     pub duration: u64,
+    /// The preferred playback rate as a 16.16 fixed-point value; `0x00010000` is normal speed. (ISO/IEC 14496-12:2026 §8.2.2.)
     pub rate: u32,
+    /// The preferred playback volume as an 8.8 fixed-point value; `0x0100` is full volume. (ISO/IEC 14496-12:2026 §8.2.2.)
     pub volume: u16,
     /// The reserved bytes after `volume` (§8.2.2.2), carried verbatim.
     pub reserved: [u8; MVHD_RESERVED_LEN],
+    /// The display transformation matrix as nine 16.16 fixed-point entries in row-major order. (ISO/IEC 14496-12:2026 §8.2.2.)
     pub matrix: [i32; MATRIX_VALUES],
     /// `pre_defined[6]` after the matrix (§8.2.2.2), carried verbatim.
     pub pre_defined: [u8; MVHD_PRE_DEFINED_LEN],
+    /// The track ID a writer should assign next; unique among the tracks of this movie. (ISO/IEC 14496-12:2026 §8.2.2.)
     pub next_track_id: TrackId,
 }
 
@@ -418,23 +427,35 @@ pub const TKHD: [u8; 4] = *b"tkhd";
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct TrackHeaderBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.3.2.)
     pub version: u8,
+    /// The `tkhd` flags: bit 0 enabled, bit 1 in movie, bit 2 in preview, bit 3 size is aspect ratio. (ISO/IEC 14496-12:2026 §8.3.2.)
     pub flags: u32,
+    /// The creation time as seconds since 1904-01-01 UTC; the source clock is not defined by the format. (ISO/IEC 14496-12:2026 §8.3.2.)
     pub creation_time: u64,
+    /// The last modification time as seconds since 1904-01-01 UTC; the source clock is not defined by the format. (ISO/IEC 14496-12:2026 §8.3.2.)
     pub modification_time: u64,
+    /// The `track_ID` of the `tkhd` this structure belongs to, unique in the file. (ISO/IEC 14496-12:2026 §8.3.2.)
     pub track_id: TrackId,
     /// The reserved word after `track_ID` (§8.3.2.2), carried verbatim.
     pub reserved: [u8; TKHD_RESERVED_LEN],
+    /// The duration in the enclosing header's timescale; version 1 holds a 64-bit count. (ISO/IEC 14496-12:2026 §8.3.2.)
     pub duration: u64,
     /// The two reserved words after `duration` (§8.3.2.2), carried verbatim.
     pub reserved_2: [u8; TKHD_RESERVED_PAIR_LEN],
+    /// The compositing layer of this track; lower layers are drawn first. (ISO/IEC 14496-12:2026 §8.3.2.)
     pub layer: i16,
+    /// The group of tracks whose alternatives are to be presented exclusively; zero means no group. (ISO/IEC 14496-12:2026 §8.3.2.)
     pub alternate_group: i16,
+    /// The preferred playback volume as an 8.8 fixed-point value; `0x0100` is full volume. (ISO/IEC 14496-12:2026 §8.3.2.)
     pub volume: i16,
     /// The reserved field after `volume` (§8.3.2.2), carried verbatim.
     pub reserved_3: [u8; TKHD_TRAILING_RESERVED_LEN],
+    /// The display transformation matrix as nine 16.16 fixed-point entries in row-major order. (ISO/IEC 14496-12:2026 §8.3.2.)
     pub matrix: [i32; MATRIX_VALUES],
+    /// The visual width in 16.16 fixed-point pixels. (ISO/IEC 14496-12:2026 §8.3.2.)
     pub width: u32,
+    /// The visual height in 16.16 fixed-point pixels. (ISO/IEC 14496-12:2026 §8.3.2.)
     pub height: u32,
 }
 
@@ -681,16 +702,22 @@ pub const MDHD: [u8; 4] = *b"mdhd";
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct MediaHeaderBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.4.2.)
     pub version: u8,
+    /// The FullBox flags carried verbatim; the clause assigns no meaning to them. (ISO/IEC 14496-12:2026 §8.4.2.)
     pub flags: u32,
+    /// The creation time as seconds since 1904-01-01 UTC; the source clock is not defined by the format. (ISO/IEC 14496-12:2026 §8.4.2.)
     pub creation_time: u64,
+    /// The last modification time as seconds since 1904-01-01 UTC; the source clock is not defined by the format. (ISO/IEC 14496-12:2026 §8.4.2.)
     pub modification_time: u64,
     /// `timescale` as read: `None` when the box states 0, which no time in
     /// this timescale can mean (the box layer carries it; its users decide).
     /// [`Self::raw_timescale`] is the wire value.
     #[cfg_attr(feature = "serde", serde(serialize_with = "crate::ser_timescale"))]
     pub timescale: Option<Timescale>,
+    /// The duration in the enclosing header's timescale; version 1 holds a 64-bit count. (ISO/IEC 14496-12:2026 §8.4.2.)
     pub duration: u64,
+    /// The packed three-letter ISO-639-2/T language code: three 5-bit letters offset by 0x60. (ISO/IEC 14496-12:2026 §8.4.2.)
     pub language: u16,
     /// The trailing `quality`/`pre_defined` field (§8.4.2.2), carried
     /// verbatim.
@@ -854,16 +881,20 @@ pub const HDLR: [u8; 4] = *b"hdlr";
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct HandlerBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.4.3.)
     pub version: u8,
+    /// The FullBox flags carried verbatim for an exact rewrite. (ISO/IEC 14496-12:2026 §8.4.3.)
     pub flags: u32,
     /// The `pre_defined` field (§8.4.3.2). ISO files write 0; a QuickTime
     /// file's own convention puts the component type there (`mhlr`/`dhlr`),
     /// which is carried verbatim so a `.mov` round-trips.
     pub pre_defined: u32,
+    /// The four-character handler type, such as `vide` or `soun`, naming the media handler. (ISO/IEC 14496-12:2026 §8.4.3.)
     pub handler_type: [u8; BOX_TYPE_SIZE],
     /// The 12 reserved bytes after `handler_type` (§8.4.3.2), carried verbatim:
     /// Apple writes its manufacturer code and flags there.
     pub reserved: [u8; HDLR_RESERVED_LEN],
+    /// The null-terminated handler name as raw bytes, carried verbatim for a byte-exact rewrite. (ISO/IEC 14496-12:2026 §8.4.3.)
     pub name: Vec<u8>,
 }
 
@@ -967,9 +998,13 @@ const VMHD_BODY_LEN: usize = 8;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct VideoMediaHeaderBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §12.1.2.)
     pub version: u8,
+    /// The FullBox flags carried verbatim for an exact rewrite. (ISO/IEC 14496-12:2026 §12.1.2.)
     pub flags: u32,
+    /// The graphics compositing mode of the video media header; 0 is the normal copy mode. (ISO/IEC 14496-12:2026 §12.1.2.)
     pub graphicsmode: u16,
+    /// The three red, green and blue graphics-mode colour components of `vmhd`. (ISO/IEC 14496-12:2026 §12.1.2.)
     pub opcolor: [u16; OPCOLOR_VALUES],
 }
 
@@ -1040,8 +1075,11 @@ const SMHD_RESERVED_OFFSET: usize = SMHD_BALANCE_OFFSET + core::mem::size_of::<i
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SoundMediaHeaderBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §12.2.2.)
     pub version: u8,
+    /// The FullBox flags carried verbatim for an exact rewrite. (ISO/IEC 14496-12:2026 §12.2.2.)
     pub flags: u32,
+    /// The stereo balance as an 8.8 fixed-point value: -1.0 left, 0.0 centre, 1.0 right. (ISO/IEC 14496-12:2026 §12.2.2.)
     pub balance: i16,
     /// The reserved field after `balance` (§12.2.2), carried verbatim.
     pub reserved: [u8; SMHD_RESERVED_LEN],
@@ -1506,8 +1544,11 @@ const URN_NAME_TERMINATOR_LEN: usize = 1;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct DataReferenceBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.7.2.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.7.2.)
     pub flags: u32,
+    /// The table entries in wire order, one per described run, sample, chunk or reference. (ISO/IEC 14496-12:2026 §8.7.2.)
     pub entries: Vec<DataEntry>,
     /// Bytes after the last entry the count declares (§8.7.2.1), carried
     /// verbatim so a rewrite is exact. Not a field of the box.
@@ -1699,8 +1740,11 @@ impl Serialize for DataReferenceBox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct DataEntryUrlBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.7.2.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.7.2.)
     pub flags: u32,
+    /// The null-terminated media location as raw bytes, kept with its terminator for an exact rewrite. (ISO/IEC 14496-12:2026 §8.7.2.)
     pub location: Vec<u8>,
 }
 
@@ -1796,7 +1840,9 @@ fn write_data_entry_header(
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct DataEntryUrnBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.7.2.2)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.7.2.2)
     pub flags: u32,
     /// `name` without its NUL terminator.
     pub name: Vec<u8>,
@@ -1858,8 +1904,11 @@ impl Serialize for DataEntryUrnBox {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct DataEntryImdaBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.7.2.2)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.7.2.2)
     pub flags: u32,
+    /// The identifier matching the `imda_identifier` of the referenced `imda` box. (ISO/IEC 14496-12:2026 §8.7.2.2)
     pub imda_ref_identifier: u32,
 }
 
@@ -1905,7 +1954,9 @@ impl Serialize for DataEntryImdaBox {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct DataEntrySeqNumImdaBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.7.2.2)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.7.2.2)
     pub flags: u32,
 }
 
@@ -2037,8 +2088,11 @@ const STSC_ENTRY_LEN: usize = 3 * core::mem::size_of::<u32>();
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct StscEntry {
+    /// The one-based index of the first chunk that uses `samples_per_chunk`. (ISO/IEC 14496-12:2026 §8.7.4)
     pub first_chunk: u32,
+    /// The number of samples in each chunk of this run. (ISO/IEC 14496-12:2026 §8.7.4)
     pub samples_per_chunk: u32,
+    /// The one-based index of the sample description (sample entry) used by this run. (ISO/IEC 14496-12:2026 §8.7.4)
     pub sample_description_index: u32,
 }
 
@@ -2046,8 +2100,11 @@ pub struct StscEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SampleToChunkBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.7.4.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.7.4.)
     pub flags: u32,
+    /// The table entries in wire order, one per described run, sample, chunk or reference. (ISO/IEC 14496-12:2026 §8.7.4.)
     pub entries: Vec<StscEntry>,
 }
 
@@ -2156,10 +2213,15 @@ const STSZ_PREFIX_LEN: usize = FLAT_TABLE_HEADER_LEN + core::mem::size_of::<u32>
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SampleSizeBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.7.3.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.7.3.)
     pub flags: u32,
+    /// This sample's byte size, when the `trun` entry states it. (ISO/IEC 14496-12:2026 §8.7.3.)
     pub sample_size: u32,
+    /// The number of samples described by the box or this entry. (ISO/IEC 14496-12:2026 §8.7.3.)
     pub sample_count: u32,
+    /// The table entries in wire order, one per described run, sample, chunk or reference. (ISO/IEC 14496-12:2026 §8.7.3.)
     pub entries: Vec<u32>,
     /// Bytes after the last sample size the header accounts for (§8.7.3.2),
     /// carried verbatim so a rewrite is exact. Not a field of the box.
@@ -2310,8 +2372,11 @@ impl Serialize for SampleSizeBox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ChunkOffsetBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.7.5)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.7.5)
     pub flags: u32,
+    /// The table entries in wire order, one per described run, sample, chunk or reference. (ISO/IEC 14496-12:2026 §8.7.5)
     pub entries: Vec<u32>,
 }
 
@@ -2369,8 +2434,11 @@ impl Serialize for ChunkOffsetBox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ChunkLargeOffsetBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.7.5)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.7.5)
     pub flags: u32,
+    /// The table entries in wire order, one per described run, sample, chunk or reference. (ISO/IEC 14496-12:2026 §8.7.5)
     pub entries: Vec<u64>,
 }
 
@@ -2428,7 +2496,9 @@ impl Serialize for ChunkLargeOffsetBox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SyncSampleBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.6.2.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.6.2.)
     pub flags: u32,
     /// 1-based sample numbers that are sync samples.
     pub entries: Vec<u32>,
@@ -2657,11 +2727,15 @@ impl CompactFieldSize {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct CompactSampleSizeBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.7.3.3.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.7.3.3.)
     pub flags: u32,
     /// Width of one size entry in bits: 4, 8 or 16 (§8.7.3.3.2).
     pub field_size: u8,
+    /// The number of samples described by the box or this entry. (ISO/IEC 14496-12:2026 §8.7.3.3.)
     pub sample_count: u32,
+    /// The table entries in wire order, one per described run, sample, chunk or reference. (ISO/IEC 14496-12:2026 §8.7.3.3.)
     pub entries: Vec<u32>,
 }
 
@@ -2820,7 +2894,9 @@ const SDTP_FIELD_MASK: u8 = 0x03;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SampleDependencyTypeBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.6.4.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.6.4.)
     pub flags: u32,
     /// One packed dependency byte per sample (§8.6.4.2).
     pub entries: Vec<u8>,
@@ -2963,6 +3039,7 @@ impl AudioSampleEntryV1 {
 pub struct SamplingRateBox {
     /// Version of the `FullBox` (`srat` is defined with version 0, flags 0).
     pub version: u8,
+    /// The FullBox flags carried verbatim for an exact rewrite. (ISO/IEC 14496-12:2026 §12.2.3.1.)
     pub flags: u32,
     /// Actual sampling rate in Hz.
     pub sampling_rate: u32,
@@ -3087,17 +3164,22 @@ pub struct Mp4aSampleEntry {
     /// (QuickTime's `revision_level` + `vendor`, ISO/IEC 14496-12:2026's
     /// `reserved[3]`). Written back verbatim so a real file round-trips.
     pub reserved_1: [u8; AUDIO_SAMPLE_ENTRY_RESERVED_LEN],
+    /// The one-based index of the data reference entry locating this sample's media data. (ISO/IEC 14496-12:2026 §12.2.3.)
     pub data_reference_index: u16,
+    /// The number of audio channels declared by the sample entry. (ISO/IEC 14496-12:2026 §12.2.3.)
     pub channelcount: u16,
+    /// The sample size in bits declared by the sample entry; 16 is the usual PCM size. (ISO/IEC 14496-12:2026 §12.2.3.)
     pub samplesize: u16,
     /// The `pre_defined` + `reserved` pair (ISO/IEC 14496-12:2026 §12.2.3) — or, in
     /// a QuickTime sound description, `compression_ID` + `packet_size`.
     /// QuickTime's VBR marker is `compression_ID = -2` (`ff fe`), so this is
     /// not always zero and must survive a round trip.
     pub compression_id_and_packet_size: [u8; core::mem::size_of::<u32>()],
+    /// The sampling rate as a 16.16 fixed-point value; an `srat` box carries rates that do not fit. (ISO/IEC 14496-12:2026 §12.2.3.)
     pub samplerate: u32,
     /// The QuickTime version 1/2 extension, when the entry carries one.
     pub quicktime: Option<QuickTimeSound>,
+    /// The codec configuration boxes after the fixed sample-entry fields, in wire order. (ISO/IEC 14496-12:2026 §12.2.3.)
     pub config_boxes: Vec<OpaqueBox>,
     /// Bytes after the last complete child, kept verbatim.
     pub trailing: Vec<u8>,
@@ -3129,17 +3211,22 @@ pub struct Ac3SampleEntry {
     /// (QuickTime's `revision_level` + `vendor`, ISO/IEC 14496-12:2026's
     /// `reserved[3]`). Written back verbatim so a real file round-trips.
     pub reserved_1: [u8; AUDIO_SAMPLE_ENTRY_RESERVED_LEN],
+    /// The one-based index of the data reference entry locating this sample's media data.
     pub data_reference_index: u16,
+    /// The number of audio channels declared by the sample entry.
     pub channelcount: u16,
+    /// The sample size in bits declared by the sample entry; 16 is the usual PCM size.
     pub samplesize: u16,
     /// The `pre_defined` + `reserved` pair (ISO/IEC 14496-12:2026 §12.2.3) — or, in
     /// a QuickTime sound description, `compression_ID` + `packet_size`.
     /// QuickTime's VBR marker is `compression_ID = -2` (`ff fe`), so this is
     /// not always zero and must survive a round trip.
     pub compression_id_and_packet_size: [u8; core::mem::size_of::<u32>()],
+    /// The sampling rate as a 16.16 fixed-point value; an `srat` box carries rates that do not fit.
     pub samplerate: u32,
     /// The QuickTime version 1/2 extension, when the entry carries one.
     pub quicktime: Option<QuickTimeSound>,
+    /// The codec configuration boxes after the fixed sample-entry fields, in wire order.
     pub config_boxes: Vec<OpaqueBox>,
     /// Bytes after the last complete child, kept verbatim.
     pub trailing: Vec<u8>,
@@ -3197,17 +3284,22 @@ pub struct Ec3SampleEntry {
     /// (QuickTime's `revision_level` + `vendor`, ISO/IEC 14496-12:2026's
     /// `reserved[3]`). Written back verbatim so a real file round-trips.
     pub reserved_1: [u8; AUDIO_SAMPLE_ENTRY_RESERVED_LEN],
+    /// The one-based index of the data reference entry locating this sample's media data.
     pub data_reference_index: u16,
+    /// The number of audio channels declared by the sample entry.
     pub channelcount: u16,
+    /// The sample size in bits declared by the sample entry; 16 is the usual PCM size.
     pub samplesize: u16,
     /// The `pre_defined` + `reserved` pair (ISO/IEC 14496-12:2026 §12.2.3) — or, in
     /// a QuickTime sound description, `compression_ID` + `packet_size`.
     /// QuickTime's VBR marker is `compression_ID = -2` (`ff fe`), so this is
     /// not always zero and must survive a round trip.
     pub compression_id_and_packet_size: [u8; core::mem::size_of::<u32>()],
+    /// The sampling rate as a 16.16 fixed-point value; an `srat` box carries rates that do not fit.
     pub samplerate: u32,
     /// The QuickTime version 1/2 extension, when the entry carries one.
     pub quicktime: Option<QuickTimeSound>,
+    /// The codec configuration boxes after the fixed sample-entry fields, in wire order.
     pub config_boxes: Vec<OpaqueBox>,
     /// Bytes after the last complete child, kept verbatim.
     pub trailing: Vec<u8>,
@@ -3264,17 +3356,22 @@ pub struct OpusSampleEntry {
     /// (QuickTime's `revision_level` + `vendor`, ISO/IEC 14496-12:2026's
     /// `reserved[3]`). Written back verbatim so a real file round-trips.
     pub reserved_1: [u8; AUDIO_SAMPLE_ENTRY_RESERVED_LEN],
+    /// The one-based index of the data reference entry locating this sample's media data. (ISO/IEC 14496-12:2026 §4.3.2.)
     pub data_reference_index: u16,
+    /// The number of audio channels declared by the sample entry. (ISO/IEC 14496-12:2026 §4.3.2.)
     pub channelcount: u16,
+    /// The sample size in bits declared by the sample entry; 16 is the usual PCM size. (ISO/IEC 14496-12:2026 §4.3.2.)
     pub samplesize: u16,
     /// The `pre_defined` + `reserved` pair (ISO/IEC 14496-12:2026 §12.2.3) — or, in
     /// a QuickTime sound description, `compression_ID` + `packet_size`.
     /// QuickTime's VBR marker is `compression_ID = -2` (`ff fe`), so this is
     /// not always zero and must survive a round trip.
     pub compression_id_and_packet_size: [u8; core::mem::size_of::<u32>()],
+    /// The sampling rate as a 16.16 fixed-point value; an `srat` box carries rates that do not fit. (ISO/IEC 14496-12:2026 §4.3.2.)
     pub samplerate: u32,
     /// The QuickTime version 1/2 extension, when the entry carries one.
     pub quicktime: Option<QuickTimeSound>,
+    /// The codec configuration boxes after the fixed sample-entry fields, in wire order. (ISO/IEC 14496-12:2026 §4.3.2.)
     pub config_boxes: Vec<OpaqueBox>,
     /// Bytes after the last complete child, kept verbatim.
     pub trailing: Vec<u8>,
@@ -3347,17 +3444,22 @@ pub struct FlacSampleEntry {
     /// (QuickTime's `revision_level` + `vendor`, ISO/IEC 14496-12:2026's
     /// `reserved[3]`). Written back verbatim so a real file round-trips.
     pub reserved_1: [u8; AUDIO_SAMPLE_ENTRY_RESERVED_LEN],
+    /// The one-based index of the data reference entry locating this sample's media data.
     pub data_reference_index: u16,
+    /// The number of audio channels declared by the sample entry.
     pub channelcount: u16,
+    /// The sample size in bits declared by the sample entry; 16 is the usual PCM size.
     pub samplesize: u16,
     /// The `pre_defined` + `reserved` pair (ISO/IEC 14496-12:2026 §12.2.3) — or, in
     /// a QuickTime sound description, `compression_ID` + `packet_size`.
     /// QuickTime's VBR marker is `compression_ID = -2` (`ff fe`), so this is
     /// not always zero and must survive a round trip.
     pub compression_id_and_packet_size: [u8; core::mem::size_of::<u32>()],
+    /// The sampling rate as a 16.16 fixed-point value; an `srat` box carries rates that do not fit.
     pub samplerate: u32,
     /// The QuickTime version 1/2 extension, when the entry carries one.
     pub quicktime: Option<QuickTimeSound>,
+    /// The codec configuration boxes after the fixed sample-entry fields, in wire order.
     pub config_boxes: Vec<OpaqueBox>,
     /// Bytes after the last complete child, kept verbatim.
     pub trailing: Vec<u8>,
@@ -3430,17 +3532,22 @@ pub struct Ac4SampleEntry {
     /// (QuickTime's `revision_level` + `vendor`, ISO/IEC 14496-12:2026's
     /// `reserved[3]`). Written back verbatim so a real file round-trips.
     pub reserved_1: [u8; AUDIO_SAMPLE_ENTRY_RESERVED_LEN],
+    /// The one-based index of the data reference entry locating this sample's media data.
     pub data_reference_index: u16,
+    /// The number of audio channels declared by the sample entry.
     pub channelcount: u16,
+    /// The sample size in bits declared by the sample entry; 16 is the usual PCM size.
     pub samplesize: u16,
     /// The `pre_defined` + `reserved` pair (ISO/IEC 14496-12:2026 §12.2.3) — or, in
     /// a QuickTime sound description, `compression_ID` + `packet_size`.
     /// QuickTime's VBR marker is `compression_ID = -2` (`ff fe`), so this is
     /// not always zero and must survive a round trip.
     pub compression_id_and_packet_size: [u8; core::mem::size_of::<u32>()],
+    /// The sampling rate as a 16.16 fixed-point value; an `srat` box carries rates that do not fit.
     pub samplerate: u32,
     /// The QuickTime version 1/2 extension, when the entry carries one.
     pub quicktime: Option<QuickTimeSound>,
+    /// The codec configuration boxes after the fixed sample-entry fields, in wire order.
     pub config_boxes: Vec<OpaqueBox>,
     /// Bytes after the last complete child, kept verbatim.
     pub trailing: Vec<u8>,
@@ -3521,17 +3628,22 @@ pub struct DtsSampleEntry {
     /// (QuickTime's `revision_level` + `vendor`, ISO/IEC 14496-12:2026's
     /// `reserved[3]`). Written back verbatim so a real file round-trips.
     pub reserved_1: [u8; AUDIO_SAMPLE_ENTRY_RESERVED_LEN],
+    /// The one-based index of the data reference entry locating this sample's media data.
     pub data_reference_index: u16,
+    /// The number of audio channels declared by the sample entry.
     pub channelcount: u16,
+    /// The sample size in bits declared by the sample entry; 16 is the usual PCM size.
     pub samplesize: u16,
     /// The `pre_defined` + `reserved` pair (ISO/IEC 14496-12:2026 §12.2.3) — or, in
     /// a QuickTime sound description, `compression_ID` + `packet_size`.
     /// QuickTime's VBR marker is `compression_ID = -2` (`ff fe`), so this is
     /// not always zero and must survive a round trip.
     pub compression_id_and_packet_size: [u8; core::mem::size_of::<u32>()],
+    /// The sampling rate as a 16.16 fixed-point value; an `srat` box carries rates that do not fit.
     pub samplerate: u32,
     /// Config and any extra child boxes (typically one `ddts`).
     pub quicktime: Option<QuickTimeSound>,
+    /// The codec configuration boxes after the fixed sample-entry fields, in wire order.
     pub config_boxes: Vec<OpaqueBox>,
     /// Bytes after the last complete child, kept verbatim.
     pub trailing: Vec<u8>,
@@ -3618,17 +3730,22 @@ pub struct MhaSampleEntry {
     /// (QuickTime's `revision_level` + `vendor`, ISO/IEC 14496-12:2026's
     /// `reserved[3]`). Written back verbatim so a real file round-trips.
     pub reserved_1: [u8; AUDIO_SAMPLE_ENTRY_RESERVED_LEN],
+    /// The one-based index of the data reference entry locating this sample's media data. (ISO/IEC 14496-12:2026 §20.)
     pub data_reference_index: u16,
+    /// The number of audio channels declared by the sample entry. (ISO/IEC 14496-12:2026 §20.)
     pub channelcount: u16,
+    /// The sample size in bits declared by the sample entry; 16 is the usual PCM size. (ISO/IEC 14496-12:2026 §20.)
     pub samplesize: u16,
     /// The `pre_defined` + `reserved` pair (ISO/IEC 14496-12:2026 §12.2.3) — or, in
     /// a QuickTime sound description, `compression_ID` + `packet_size`.
     /// QuickTime's VBR marker is `compression_ID = -2` (`ff fe`), so this is
     /// not always zero and must survive a round trip.
     pub compression_id_and_packet_size: [u8; core::mem::size_of::<u32>()],
+    /// The sampling rate as a 16.16 fixed-point value; an `srat` box carries rates that do not fit. (ISO/IEC 14496-12:2026 §20.)
     pub samplerate: u32,
     /// Config and any extra child boxes (typically one `mhaC`).
     pub quicktime: Option<QuickTimeSound>,
+    /// The codec configuration boxes after the fixed sample-entry fields, in wire order. (ISO/IEC 14496-12:2026 §20.)
     pub config_boxes: Vec<OpaqueBox>,
     /// Bytes after the last complete child, kept verbatim.
     pub trailing: Vec<u8>,
@@ -3995,7 +4112,9 @@ impl Mp4aSampleEntry {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub enum SampleEntryVariant {
+    /// An AVC video sample entry (`avc1`); its `avcC` holds the decoder configuration.
     Avc1(Box<crate::sample_entries::AVCSampleEntry>),
+    /// An HEVC video sample entry (`hvc1`/`hev1`); its `hvcC` holds the decoder configuration.
     Hevc1(crate::sample_entries::HEVCSampleEntry),
     /// AVC parameter set stream entry (`avcp`) — ISO/IEC 14496-15:2017 §5.4.3.1.
     /// It parses and serializes; the IR has no track kind for it, so a demux
@@ -4008,17 +4127,25 @@ pub enum SampleEntryVariant {
     /// MPEG visual sample entry (`mp4v`, esds-bearing) — used for MPEG-2 video
     /// (H.262). ISO/IEC 14496-14 §5.6.
     Mp4v(Box<crate::sample_entries::Mp4vSampleEntry>),
+    /// An AV1 sample entry (`av01`), carrying its `av1C` configuration box.
     Av01(Box<crate::av1::Av1SampleEntry>),
+    /// A VP9 sample entry (`vp09`), carrying its `vpcC` configuration box.
     Vp09(Box<crate::vp9::Vp9SampleEntry>),
+    /// An audio sample entry (`mp4a`), typically AAC with an `esds` configuration.
     Mp4a(Box<Mp4aSampleEntry>),
+    /// An AC-3 audio sample entry (`ac-3`) with a `dac3` configuration box (ETSI TS 102 366 F.3).
     Ac3(Box<Ac3SampleEntry>),
+    /// An E-AC-3 audio sample entry (`ec-3`) with a `dec3` configuration box (ETSI TS 102 366 F.5).
     Ec3(Box<Ec3SampleEntry>),
     /// ISO/IEC 14496-30 TTML/IMSC XML subtitle sample entry (`stpp`).
     Stpp(Box<crate::subtitle_entries::XmlSubtitleSampleEntry>),
     /// ISO/IEC 14496-30 WebVTT subtitle sample entry (`wvtt`).
     Wvtt(Box<crate::subtitle_entries::WvttSampleEntry>),
+    /// An AC-4 audio sample entry (`ac-4`) with a `dac4` configuration box (ETSI TS 103 190-2 E.4).
     Ac4(Box<Ac4SampleEntry>),
+    /// An Opus audio sample entry (`Opus`) with a `dOps` configuration box.
     Opus(Box<OpusSampleEntry>),
+    /// A FLAC audio sample entry (`fLaC`) with a `dfLa` configuration box.
     Flac(Box<FlacSampleEntry>),
     /// Apple Lossless audio sample entry (`alac`), carrying the codec's magic
     /// cookie directly or inside a QuickTime `wave` atom.
@@ -4119,6 +4246,7 @@ pub enum SampleEntryVariant {
     Pcm(Box<crate::pcm::PcmSampleEntry>),
     /// The event message sample entry (`evte`) — ISO/IEC 23001-18 7.2.
     EventMessage(Box<crate::event_track::EventMessageSampleEntry>),
+    /// A sample entry this crate does not model, held as an opaque box for a byte-exact rewrite.
     Unknown(OpaqueBox),
 }
 
@@ -4356,8 +4484,11 @@ pub const STSD: [u8; 4] = *b"stsd";
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SampleDescriptionBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.5.2.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.5.2.)
     pub flags: u32,
+    /// The table entries in wire order, one per described run, sample, chunk or reference. (ISO/IEC 14496-12:2026 §8.5.2.)
     pub entries: Vec<SampleEntryVariant>,
     /// Bytes after the last entry the count declares (§8.5.2.2), carried
     /// verbatim so a rewrite is exact. Not a field of the box.
@@ -4690,26 +4821,40 @@ impl Serialize for SampleDescriptionBox {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub enum StblChild {
+    /// A sample description box (`stsd`), listing the sample entries available to this track.
     Stsd(SampleDescriptionBox),
+    /// A time-to-sample box (`stts`), mapping runs of samples to decode-time deltas.
     Stts(crate::timing::TimeToSampleBox),
+    /// A composition offset box (`ctts`), mapping runs of samples to composition offsets.
     Ctts(crate::timing::CompositionOffsetBox),
+    /// A sample-to-chunk box (`stsc`), mapping runs of chunks to sample counts and descriptions.
     Stsc(SampleToChunkBox),
+    /// A sample size box (`stsz`) with one size per sample or a uniform size.
     Stsz(SampleSizeBox),
+    /// A compact sample size box (`stz2`) with 4-, 8- or 16-bit size fields.
     Stz2(CompactSampleSizeBox),
+    /// A sample dependency type box (`sdtp`), holding one dependency byte per sample.
     Sdtp(SampleDependencyTypeBox),
+    /// A 32-bit chunk offset box (`stco`), holding the file offset of each chunk.
     Stco(ChunkOffsetBox),
+    /// A 64-bit chunk offset box (`co64`), holding the file offset of each chunk.
     Co64(ChunkLargeOffsetBox),
+    /// A sync sample box (`stss`), listing the one-based indices of random-access samples.
     Stss(SyncSampleBox),
     /// QuickTime partial sync sample atom (`stps`).
     Stps(PartialSyncSampleBox),
+    /// A degradation priority box (`stdp`), holding one priority per sample.
     Stdp(crate::sample_tables_extra::DegradationPriorityBox),
+    /// A padding bits box (`padb`), holding the padding bit count of each sample.
     Padb(crate::sample_tables_extra::PaddingBitsBox),
+    /// A compact sample-to-group box (`csgp`), assigning samples to sample groups.
     Csgp(crate::sample_groups::CompactSampleToGroupBox),
     /// DVB sample to group box (`dstg`) — ETSI TS 102 833 V1.2.1 5.3.4.2.
     Dstg(crate::dvb_file::DvbSampleToGroupBox),
     /// DVB sample group description box (`dsgd`) — ETSI TS 102 833 V1.2.1
     /// 5.3.4.3.
     Dsgd(crate::dvb_file::DvbSampleGroupDescriptionBox),
+    /// An unmodelled `stbl` child, preserved verbatim for a byte-exact rewrite.
     Opaque(Vec<u8>),
 }
 
@@ -4886,7 +5031,9 @@ pub const STBL: [u8; 4] = *b"stbl";
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// Sample Table Box (`stbl`, ISO/IEC 14496-12:2026 §8.5.1): the typed and opaque children that describe one track's samples and their timing.
 pub struct SampleTableBox {
+    /// The children of this `stbl` in wire order: sample description, sample tables and any unmodelled boxes.
     pub children: Vec<StblChild>,
 }
 
@@ -4931,8 +5078,11 @@ impl Serialize for SampleTableBox {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// Data Information Box (`dinf`, ISO/IEC 14496-12:2026 §8.4.4): locates the media data referenced by this track's samples.
 pub struct DataInformationBox {
+    /// The contained data reference box, absent when the file carries only opaque entries.
     pub dref: Option<DataReferenceBox>,
+    /// Unmodelled child boxes in wire order, preserved for a byte-exact rewrite.
     pub opaque: Vec<OpaqueBox>,
     /// The wire order of this container's children (audit r05-W12).
     pub order: ChildOrder,
@@ -5064,8 +5214,11 @@ const MINF_TYPED_CHILDREN_MAX: usize = 9;
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// Media Information Box (`minf`, ISO/IEC 14496-12:2026 §8.4.4): holds the media-specific header, data information and sample table for one track.
 pub struct MediaInformationBox {
+    /// The video media header of this media information box, if present.
     pub vmhd: Option<VideoMediaHeaderBox>,
+    /// The sound media header of this media information box, if present.
     pub smhd: Option<SoundMediaHeaderBox>,
     /// The null media header (`nmhd`, §8.4.5.2), when present.
     pub nmhd: Option<NullMediaHeaderBox>,
@@ -5077,8 +5230,11 @@ pub struct MediaInformationBox {
     pub sthd: Option<SubtitleMediaHeaderBox>,
     /// The QuickTime base media information header (`gmhd`), when present.
     pub gmhd: Option<crate::quicktime::gmhd::GmhdAtom>,
+    /// The data information box locating this media's data, if present.
     pub dinf: Option<DataInformationBox>,
+    /// The sample table box describing this media's samples and timing, if present.
     pub stbl: Option<SampleTableBox>,
+    /// Unmodelled child boxes in wire order, preserved for a byte-exact rewrite.
     pub opaque: Vec<OpaqueBox>,
     /// The wire order of this container's children (audit r05-W12).
     pub order: ChildOrder,
@@ -5482,12 +5638,17 @@ const MDIA_TYPED_CHILDREN_MAX: usize = 4;
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// Media Box (`mdia`, ISO/IEC 14496-12:2026 §8.4.1): holds the media header, handler and media information for one track.
 pub struct MediaBox {
+    /// The media header declaring this media's timescale and duration.
     pub mdhd: Option<MediaHeaderBox>,
+    /// The handler box naming this media's handler type and name.
     pub hdlr: Option<HandlerBox>,
+    /// The media information box holding the media header and sample table.
     pub minf: Option<MediaInformationBox>,
     /// The extended language tag (§8.4.6), when present.
     pub elng: Option<crate::track_desc::ExtendedLanguageBox>,
+    /// Unmodelled child boxes in wire order, preserved for a byte-exact rewrite.
     pub opaque: Vec<OpaqueBox>,
     /// The wire order of this container's children (audit r05-W12).
     pub order: ChildOrder,
@@ -5671,8 +5832,11 @@ pub const EDTS: [u8; 4] = *b"edts";
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// Edit Box (`edts`, ISO/IEC 14496-12:2026 §8.6.5): holds the edit list mapping presentation time to media time.
 pub struct EditBox {
+    /// The edit list mapping the presentation timeline to the media timeline.
     pub elst: Option<crate::timing::EditListBox>,
+    /// Unmodelled child boxes in wire order, preserved for a byte-exact rewrite.
     pub opaque: Vec<OpaqueBox>,
     /// The wire order of this container's children (audit r05-W12).
     pub order: ChildOrder,
@@ -5789,12 +5953,17 @@ const TRAK_TYPED_CHILDREN_MAX: usize = 4;
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// Track Box (`trak`, ISO/IEC 14496-12:2026 §8.3.1): one track's header, edits and media.
 pub struct TrackBox {
+    /// The track header declaring this track's identifier, duration and geometry.
     pub tkhd: TrackHeaderBox,
+    /// The edit box holding this track's edit list.
     pub edts: Option<EditBox>,
+    /// The media box holding this track's media header, handler and media information.
     pub mdia: Option<MediaBox>,
     /// The track groups (§8.3.4), when present.
     pub trgr: Option<crate::track_desc::TrackGroupBox>,
+    /// Unmodelled child boxes in wire order, preserved for a byte-exact rewrite.
     pub opaque: Vec<OpaqueBox>,
     /// The wire order of this container's children (audit r05-W12).
     pub order: ChildOrder,
@@ -6313,6 +6482,7 @@ pub const MVEX: [u8; 4] = *b"mvex";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+/// Movie Extends Box (`mvex`, ISO/IEC 14496-12:2026 §8.8.1): declares the defaults used by the movie's fragments.
 pub struct MovieExtendsBox {
     /// One `trex` per track.
     pub trex: Vec<TrackExtendsBox>,
@@ -6478,10 +6648,13 @@ pub const MOOV: [u8; 4] = *b"moov";
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct MovieBox {
+    /// The movie header declaring the movie timescale, duration and next track ID. (ISO/IEC 14496-12:2026 §8.2.1.)
     pub mvhd: MovieHeaderBox,
+    /// The track boxes of this movie, in wire order. (ISO/IEC 14496-12:2026 §8.2.1.)
     pub tracks: Vec<TrackBox>,
     /// Movie-extends box (`mvex`) present in fragmented-init movies.
     pub mvex: Option<MovieExtendsBox>,
+    /// Unmodelled child boxes in wire order, preserved for a byte-exact rewrite. (ISO/IEC 14496-12:2026 §8.2.1.)
     pub opaque: Vec<OpaqueBox>,
     /// The wire order of this container's children (audit r05-W12).
     pub order: ChildOrder,

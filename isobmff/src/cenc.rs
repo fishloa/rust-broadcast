@@ -101,12 +101,19 @@ pub const TENC: [u8; 4] = *b"tenc";
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct TrackEncryptionBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields.
     pub version: u8,
+    /// The number of encrypted 16-byte blocks in each pattern; zero means no pattern.
     pub default_crypt_byte_block: u8,
+    /// The number of clear 16-byte blocks in each pattern; zero means no pattern.
     pub default_skip_byte_block: u8,
+    /// Whether samples without their own protection information are encrypted.
     pub default_is_protected: u8,
+    /// The per-sample IV width in bytes; version 1 also encodes the constant-IV flag here.
     pub default_per_sample_iv_size: u8,
+    /// The key identifier used by samples without a `seig` group key.
     pub default_kid: [u8; crate::box_types::KEY_ID_LEN],
+    /// The constant IV used when the per-sample IV size field states one.
     pub default_constant_iv: Option<Vec<u8>>,
     /// The box's reserved bytes, flags and trailing bytes, carried as read;
     /// `None` when they are all zero and there are none, as in a built box.
@@ -634,7 +641,9 @@ const SEIG_MULTI_KEYS_START: usize = 5;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SampleEncryptionEntry {
+    /// The IV bytes of one protected sample, in the width declared by the box.
     pub initialization_vector: Vec<u8>,
+    /// The clear and protected byte runs of one subsample-encrypted sample.
     pub subsamples: Vec<SubSampleEntry>,
 }
 
@@ -644,7 +653,9 @@ pub struct SampleEncryptionEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SubSampleEntry {
+    /// The number of leading clear bytes in this subsample.
     pub bytes_of_clear_data: u16,
+    /// The number of encrypted bytes following the clear bytes in this subsample.
     pub bytes_of_protected_data: u32,
 }
 
@@ -677,9 +688,13 @@ pub const SENC: [u8; 4] = *b"senc";
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SampleEncryptionBox {
+    /// The `senc` version; version 1 uses the multi-key entry layout.
     pub version: u8,
+    /// The flags naming the per-sample IV size field and subsample encryption.
     pub flags: u32,
+    /// The IV width signalled in the `senc` flags, used when the box has no explicit IV field.
     pub per_sample_iv_size: u8,
+    /// The table entries in wire order, one per described run, sample, chunk or reference.
     pub entries: Vec<SampleEncryptionEntry>,
 }
 
@@ -1178,7 +1193,9 @@ impl Serialize for SampleEncryptionBox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct KeyIv {
+    /// The one-based index of the `seig` key protecting this IV or subsample.
     pub key_index: u16,
+    /// The IV bytes of one protected sample, in the width declared by the box.
     pub initialization_vector: Vec<u8>,
 }
 
@@ -1188,8 +1205,11 @@ pub struct KeyIv {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct KeyedSubSample {
+    /// The one-based index of the `seig` key protecting this IV or subsample.
     pub key_index: u16,
+    /// The number of leading clear bytes in this subsample.
     pub bytes_of_clear_data: u16,
+    /// The number of encrypted bytes following the clear bytes in this subsample.
     pub bytes_of_protected_data: u32,
 }
 
@@ -1212,7 +1232,9 @@ pub struct KeyedSubSample {
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct MultiKeySampleInfo {
+    /// The per-sample IVs, each naming the key that protects it.
     pub ivs: Vec<KeyIv>,
+    /// The clear and protected byte runs of one subsample-encrypted sample.
     pub subsamples: Vec<KeyedSubSample>,
     /// The width of the key index in front of each IV: the one this entry was
     /// read with, and the one it is written with, so a box that carries 8-bit
@@ -1686,9 +1708,13 @@ fn fullbox_header<'a>(
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ProtectionSystemSpecificHeaderBox {
+    /// The FullBox version byte carried verbatim for an exact rewrite.
     pub version: u8,
+    /// The 16-byte DRM system identifier naming the protection system this header serves.
     pub system_id: [u8; crate::box_types::KEY_ID_LEN],
+    /// The key identifiers the protection system data refers to.
     pub kids: Vec<[u8; crate::box_types::KEY_ID_LEN]>,
+    /// The box payload bytes after the header, carried verbatim.
     pub data: Vec<u8>,
 }
 
@@ -1861,12 +1887,17 @@ pub const SAIZ: [u8; 4] = *b"saiz";
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SampleAuxInfoSizesBox {
+    /// The FullBox version byte carried verbatim for an exact rewrite. (ISO/IEC 14496-12:2026 §8.7.8.)
     pub version: u8,
+    /// The FullBox flags bit 0 sets a default aux-info size for all samples. (ISO/IEC 14496-12:2026 §8.7.8.)
     pub flags: u32,
+    /// The four-character auxiliary data type of the sample auxiliary information. (ISO/IEC 14496-12:2026 §8.7.8.)
     pub aux_info_type: Option<u32>,
+    /// The parameter qualifying `aux_info_type`, or zero when it has none. (ISO/IEC 14496-12:2026 §8.7.8.)
     pub aux_info_type_parameter: Option<u32>,
     /// Width on the wire follows `version`: 8, 16 or 32 bits (§8.7.8.2).
     pub default_sample_info_size: u32,
+    /// The number of samples described by the box or this entry. (ISO/IEC 14496-12:2026 §8.7.8.)
     pub sample_count: u32,
     /// Same width as `default_sample_info_size`.
     pub sample_info_sizes: Vec<u32>,
@@ -2054,10 +2085,15 @@ pub const SAIO: [u8; 4] = *b"saio";
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SampleAuxInfoOffsetsBox {
+    /// The FullBox version byte carried verbatim for an exact rewrite. (ISO/IEC 14496-12:2026 §8.7.9.)
     pub version: u8,
+    /// The FullBox flags bit 0 sets `sample_offset` as the base for all offsets. (ISO/IEC 14496-12:2026 §8.7.9.)
     pub flags: u32,
+    /// The four-character auxiliary data type of the sample auxiliary information. (ISO/IEC 14496-12:2026 §8.7.9.)
     pub aux_info_type: Option<u32>,
+    /// The parameter qualifying `aux_info_type`, or zero when it has none. (ISO/IEC 14496-12:2026 §8.7.9.)
     pub aux_info_type_parameter: Option<u32>,
+    /// The file offsets at which each sample's auxiliary information begins. (ISO/IEC 14496-12:2026 §8.7.9.)
     pub offsets: Vec<u64>,
 }
 
@@ -2197,6 +2233,7 @@ const FRMA: [u8; crate::box_types::BOX_TYPE_SIZE] = *b"frma";
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct OriginalFormatBox {
+    /// The original sample entry four-character code before protection (ISO/IEC 14496-12:2026 §13.4.3). (ISO/IEC 14496-12:2026 §13.4.3.)
     pub data_format: [u8; crate::box_types::BOX_TYPE_SIZE],
 }
 
@@ -2245,10 +2282,15 @@ impl Serialize for OriginalFormatBox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SchemeTypeBox {
+    /// The FullBox version byte carried verbatim for an exact rewrite. (ISO/IEC 14496-12:2026 §13.4.6.)
     pub version: u8,
+    /// The FullBox flags carried verbatim for an exact rewrite. (ISO/IEC 14496-12:2026 §13.4.6.)
     pub flags: u32,
+    /// The four-character protection scheme identifier, such as `cenc`. (ISO/IEC 14496-12:2026 §13.4.6.)
     pub scheme_type: [u8; crate::box_types::BOX_TYPE_SIZE],
+    /// The protection scheme version, split into 16-bit major and minor numbers. (ISO/IEC 14496-12:2026 §13.4.6.)
     pub scheme_version: u32,
+    /// The scheme URI carried as a null-terminated string. (ISO/IEC 14496-12:2026 §13.4.6.)
     pub scheme_uri: Option<Vec<u8>>,
     /// Bytes after `scheme_version` when the `scheme_uri` flag is clear, as
     /// read, so the box writes back to its own bytes.
@@ -2334,6 +2376,7 @@ impl Serialize for SchemeTypeBox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SchemeInformationBox {
+    /// The Track Encryption Box when the scheme uses it, held as a typed value. (ISO/IEC 14496-12:2026 §13.4.7.)
     pub tenc: Option<TrackEncryptionBox>,
     /// The stereoscopic-video scheme box (§13.5.4.2), when `scheme_type` is
     /// `stvi`.
@@ -2341,6 +2384,7 @@ pub struct SchemeInformationBox {
     /// The sample-packing information box (§13.5.6.2), when `scheme_type` is
     /// `spkt`.
     pub spki: Option<crate::scheme::SamplePackingInformationBox>,
+    /// Additional child boxes in wire order, preserved for a byte-exact rewrite. (ISO/IEC 14496-12:2026 §13.4.7.)
     pub extra_boxes: Vec<crate::box_support::OpaqueBox>,
 }
 
@@ -2573,8 +2617,11 @@ pub struct ProtectionSchemeInfoBox {
     /// The `frma`: mandatory in a protected sample entry, absent from the
     /// entries of an `ipro` (§13.4.2).
     pub original_format: Option<OriginalFormatBox>,
+    /// The `schm` box naming the protection scheme applied to this sample entry. (ISO/IEC 14496-12:2026 §13.4.2.)
     pub scheme_type: Option<SchemeTypeBox>,
+    /// The `schi` box carrying the scheme-specific protection boxes. (ISO/IEC 14496-12:2026 §13.4.2.)
     pub scheme_info: Option<SchemeInformationBox>,
+    /// Unmodelled `sinf` children in wire order, preserved for a byte-exact rewrite. (ISO/IEC 14496-12:2026 §13.4.2.)
     pub extra_boxes: Vec<crate::box_support::OpaqueBox>,
 }
 

@@ -6,13 +6,14 @@
 
 Closed-caption **`cc_data()` carriage** (CEA-608 / CEA-708) parser and builder, plus
 an optional CEA-608 / CEA-708 **caption decoder**. `no_std` + `alloc`, depends only
-on `broadcast-common`.
+on `broadcast-core`. The [crate-root guide](https://docs.rs/cc-data) has the
+quickstart, the `How do I...` task index, the module map and feature flags.
 
 > Formerly `dvb-cc` (through 0.2.0); a `dvb-cc` 0.2.1 shim re-exports this crate.
 
 ```toml
 [dependencies]
-cc-data = "0.11"
+cc-data = "0.12"
 ```
 
 ## What it does / what it does not
@@ -27,7 +28,7 @@ feature it interprets those byte pairs into displayed text.
 It does **not** locate `cc_data()` inside a picture's `user_data` / SEI (the caller,
 or `transmux`, does that), render pixels, or decode the XDS metadata catalogue
 (field-2 XDS is detected and skipped). Format conversion to WebVTT / SRT lives in
-`timed-metadata` and `caption-convert`.
+`caption-convert`.
 
 ## Standards supported
 
@@ -102,8 +103,8 @@ assert_eq!(dec.channel_text(Cea608Channel::Cc1), "HI");
 # fn main() {}
 ```
 
-Examples: `parse_cc_data`, `build_cc_data`, `decode_cea608`, `decode_cea708`
-(`cargo run -p cc-data --example <name>`).
+Examples: `parse_cc_data`, `build_cc_data`, `decode_cea608`, `decode_cea708`,
+`decode_cc_data` (`cargo run -p cc-data --example <name>`).
 
 ## What is implemented
 
@@ -116,9 +117,12 @@ Examples: `parse_cc_data`, `build_cc_data`, `decode_cea608`, `decode_cea708`
   channel of the last control code on their field.
 - **`Cea708Decoder`** (`decode`): a Caption Channel Packet that spans several
   `cc_data()` access units is kept across calls and decoded when complete; exposes
-  the six services' window text.
+  the six services' window text. `delay_commands_ignored(service)` counts the
+  `DLY` / `DLC` commands a service carried but the decoder did not apply; callers
+  can size their own arrays from `decode::NUM_WINDOWS` and `decode::SCREEN_ROWS`.
 - **Caption detection helpers**: `Cea608Decoder::has_caption_text(channel)` reports whether displayable text has been written to a CC1-CC4 channel; `Cea608Channel` is `Copy`/`PartialOrd`/`Ord`/`Hash` with `number()` (1 to 4); `Cea708Decoder::services_seen()` lists service numbers 1 to 63 that received a non-null byte (issue #1428).
-- **`CcData`**: `processed_triplets()` returns all triplets when `process_cc_data_flag` is set and none otherwise (ETSI TS 101 154 Table B.9: discarded when the flag is clear); `cea608()`/`cea708()` iterate over those.
+- **`CcData`**: `consumed_len()` reports the byte length of one structure on the
+  wire; `processed_triplets()` returns all triplets when `process_cc_data_flag` is set and none otherwise (ETSI TS 101 154 Table B.9: discarded when the flag is clear); `cea608()`/`cea708()` iterate over those.
 - Both decoders are one-way (bytes to caption state) and panic-free on arbitrary,
   truncated or malformed input (`tests/it/hostility.rs`).
 
@@ -126,14 +130,15 @@ Examples: `parse_cc_data`, `build_cc_data`, `decode_cea608`, `decode_cea708`
 
 - Zero-copy-style `Parse` / `Serialize` pair; the carriage round trip is
   byte-identical, including the preserved flag bits and `reserved_byte1`.
-- `Error` is `#[non_exhaustive]`; odd-parity checking is `broadcast_common::parity`.
+- `Error` is `#[non_exhaustive]`; the examples use `broadcast_common::parity`
+  for odd-parity checking (a dev-dependency).
 - Decode is grounded in the transcriptions under `private/specs-verified/captions/cc-data/decode/`; CTA-608-E/708-E
   are not vendored (see the standards table); GY/T 270-2013 is the vendored cross-source for the DTVCC layer.
 
 ## Related crates
 
-Depends only on `broadcast-core`. Used by `timed-metadata` (cue extraction),
-and `caption-convert`. `dvb-vbi` carries VBI data units (Teletext, Closed Captioning)
+Depends only on `broadcast-core`. Used by `caption-convert` (cue extraction),
+and `transmux` (TS caption carriage). `dvb-vbi` carries VBI data units (Teletext, Closed Captioning)
 separately.
 
 ## MSRV and licence

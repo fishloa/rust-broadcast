@@ -50,10 +50,10 @@ crates' manifests by [`tools/gen-crate-index.py`](tools/gen-crate-index.py);
 | Crate | What it does | Headline standards | Status |
 |---|---|---|---|
 | [`broadcast-auth`](broadcast-auth/) | Shared HTTP/RTSP auth: Basic/Digest/Bearer client credentials and a server-side challenge+verify Verifier. | RFC 7235, RFC 7616 / RFC 2617 (Digest), RFC 6750 (Bearer), RFC 2326 §14 | [![crates.io](https://img.shields.io/crates/v/broadcast-auth.svg)](https://crates.io/crates/broadcast-auth) |
-| [`broadcast-bitstream`](broadcast-bitstream/) | Codec bitstream parsers: exp-Golomb/RBSP reader, NAL classification, Annex B conversion, access units, parameter sets, slice headers, interlace and HDR facts below the muxing hub. | ITU-T H.264 §7.3/§7.4/§9.1 (incl. §7.3.2.2 PPS and §7.3.3 slice header), ITU-T H.265 §7.3/§7.4/§9.2.2, H.264/H.265 Annex D/E (pic_timing, VUI); ISO/IEC 14496-15:2017 §4.3.3 and §5.3.3.1.2 (length-prefix conversion, avcC); SMPTE ST 2094-40 (HDR10+); ITU-T H.265 D.2.28/D.2.35 (mdcv/clli); ATSC A/53 Part 4 (caption SEI) | internal, `publish = false` |
-| [`broadcast-codec`](broadcast-codec/) | Codec seam: raw frame types, object-safe sans-IO Decoder/Encoder traits, and the registry that chooses among providers; holds no codec. | none (codec seam; no wire format of its own) | internal, `publish = false` |
+| [`broadcast-bitstream`](broadcast-bitstream/) | Codec bitstream parsers: exp-Golomb/RBSP reader, NAL classification, Annex B conversion, access units, parameter sets, slice headers, interlace and HDR facts below the muxing hub. | ITU-T H.264 §7.3/§7.4/§9.1 (incl. §7.3.2.2 PPS and §7.3.3 slice header), ITU-T H.265 §7.3/§7.4/§9.2.2, H.264/H.265 Annex D/E (pic_timing, VUI); ISO/IEC 14496-15:2017 §4.3.3 and §5.3.3.1.2 (length-prefix conversion, avcC); SMPTE ST 2094-40 (HDR10+); ITU-T H.265 D.2.28/D.2.35 (mdcv/clli); ATSC A/53 Part 4 (caption SEI) | [![crates.io](https://img.shields.io/crates/v/broadcast-bitstream.svg)](https://crates.io/crates/broadcast-bitstream) |
+| [`broadcast-codec`](broadcast-codec/) | Codec seam: raw frame types, object-safe sans-IO Decoder/Encoder traits, and the registry that chooses among providers; holds no codec. | none (codec seam; no wire format of its own) | [![crates.io](https://img.shields.io/crates/v/broadcast-codec.svg)](https://crates.io/crates/broadcast-codec) |
 | [`broadcast-common`](broadcast-common/) | CRC-32/MPEG-2, BCD/time/hex/base64 codecs, modular and 33-bit clock arithmetic, KLV/BER, bounded reads and the bounded XML reader. | ISO/IEC 13818-1 CRC-32 (Annex A) | [![crates.io](https://img.shields.io/crates/v/broadcast-common.svg)](https://crates.io/crates/broadcast-common) |
-| [`broadcast-core`](broadcast-core/) | Frozen contract: Parse/Serialize, the Stage contract, checked field widths, bit I/O, shared errors, the checked wire cursor, damage report, timescale and the CENC scheme identity. | ISO/IEC 23001-7 scheme identity (`cenc`); no format of its own | internal, `publish = false` |
+| [`broadcast-core`](broadcast-core/) | Frozen contract: Parse/Serialize, the Stage contract, checked field widths, bit I/O, shared errors, the checked wire cursor, damage report, timescale and the CENC scheme identity. | ISO/IEC 23001-7 scheme identity (`cenc`); no format of its own | [![crates.io](https://img.shields.io/crates/v/broadcast-core.svg)](https://crates.io/crates/broadcast-core) |
 | [`broadcast-net`](broadcast-net/) | Runtime foundation: retry/reconnect schedules, timeouts, ABR choice, UDP options, byte spans and HTTP range/Date/URL helpers. | RFC 9110 (Range, Content-Range, HTTP-date), RFC 3986 reference resolution; policy vocabulary otherwise | not on crates.io |
 
 **MPEG-2 TS / PES / PS framing**
@@ -186,7 +186,7 @@ workspace dependencies:
 
 ```toml
 [dependencies]
-dvb-si = "16"
+dvb-si = "17"
 ```
 
 Read SDT service names from a transport stream:

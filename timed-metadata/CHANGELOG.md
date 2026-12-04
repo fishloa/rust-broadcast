@@ -4,6 +4,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-04
 ### Breaking
 
 - `EmsgConfig::event_duration` / `EmsgConfig::new`'s duration argument is `Option<u32>`: `None` writes `0xFFFFFFFF` for an unknown duration (ANSI/SCTE 214-1:2024 §7.7.3(4), `private/specs-verified/scte/dash/scte-214-1-2024.md`), not `0`. Wrap a known duration in `Some(..)`; `0` remains an expressible known duration.

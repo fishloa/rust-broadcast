@@ -6,6 +6,10 @@ DVB bitmap subtitling segment parser and serializer, per ETSI EN 300 743 V1.6.1.
 [![docs.rs](https://docs.rs/dvb-subtitle/badge.svg)](https://docs.rs/dvb-subtitle)
 [![licence](https://img.shields.io/crates/l/dvb-subtitle.svg)](#licence)
 
+Depends only on `broadcast-core`; fed from `mpeg-ts` and `mpeg-pes`. The
+[crate-root guide](https://docs.rs/dvb-subtitle) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 **Does.** Takes the reassembled PES data field of a DVB subtitle stream (the
@@ -17,8 +21,9 @@ stream analysers and head-end tooling.
 
 **Does not.**
 - It does not render. It decodes 2/4/8-bit pixel-data run codes into runs
-  (`PixelDataSubBlock::runs`), but never composes a page, applies a CLUT to
-  produce RGBA, or draws text from character codes.
+  (`PixelDataSubBlock::runs`) and exposes CLUT entries as RGBA values, but
+  never composes a page, paints pixels with a CLUT, or draws text from character
+  codes.
 - It does not inflate the zlib data of a progressive pixel block
   (`ProgressivePixelBlock::compressed_data` stays opaque).
 - It does not convert DVB bitmap subtitles to text or WebVTT/SRT (no OCR);
@@ -65,7 +70,7 @@ let field = PesDataField::parse(&bytes).unwrap();
 assert_eq!(field.segments.len(), 1);
 ```
 
-Two runnable examples ship in `examples/` (`parse_segment`, `parse_full_pes`);
+Three runnable examples ship in `examples/` (`parse_segment`, `parse_full_pes`, `roundtrip`);
 run with `cargo run -p dvb-subtitle --example <name>`.
 
 ## What is implemented
@@ -78,11 +83,11 @@ run with `cargo run -p dvb-subtitle --example <name>`.
   `ObjectType`, `ObjectProviderFlag`), `DisplayDefinitionSegment`,
   `EndOfDisplaySetSegment`, `StuffingSegment`.
 - **Colour:** `ClutDefinitionSegment`/`ClutEntry` (full and reduced-range
-  entries), `AlternativeClutSegment` (`DynamicRangeColourGamut`,
-  `OutputBitDepth`).
+  entries, `applies_to(PixelDepth)` and `rgba()` accessors), `AlternativeClutSegment`
+  (`DynamicRangeColourGamut`, `OutputBitDepth`).
 - **Objects:** `ObjectDataSegment` with `ObjectDataPayload` (interlaced pixel
   sub-blocks, character codes, progressive block, reserved), `PixelDataSubBlock`,
-  `PixelRun` iterator.
+  `PixelDepth`, `PixelRun` iterator.
 - **3D:** `DisparitySignallingSegment` (regions, subregions, shift update
   sequences).
 - **Errors:** `Error` (`#[non_exhaustive]`), including `FieldOverflow` for a

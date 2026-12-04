@@ -118,6 +118,7 @@ pub(crate) const SEGMENTER_LIMITS: media_plane::segmenter::program::SegmenterLim
     };
 
 impl RouteHandle {
+    /// Builds the segmenter configuration this route uses: target durations, container and all caller-owned bounds.
     pub fn segmenter_config(&self) -> SegmenterConfig {
         SegmenterConfig::new(
             SEGMENTER_LIMITS,
@@ -139,6 +140,7 @@ impl RouteHandle {
     }
 }
 
+/// Applies a batch of segmenter events to the route's published programme state.
 pub fn apply_segmenter_events(
     route: &RouteHandle,
     program: ProgramId,
@@ -214,6 +216,7 @@ fn apply_audio_part_targets(segmenter: &mut ProgramSegmenter, route: &RouteHandl
     }
 }
 
+/// Pumps one programme segmenter once and reports how many parts and segments it published.
 pub fn pump_segmenter(
     segmenter: &mut ProgramSegmenter,
     program: ProgramId,
@@ -227,6 +230,7 @@ pub fn pump_segmenter(
     counts
 }
 
+/// Builds segmenters for newly admitted programmes and pumps every existing one; returns whether any programme remains backlogged.
 pub fn drive_program_segmenters<S: IngestSession>(
     driver: &IngestDriver<S>,
     route_handle: &RouteHandle,

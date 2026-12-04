@@ -1,6 +1,157 @@
-#![doc = include_str!("../README.md")]
+//! Sans-IO RTSP 1.0 (RFC 2326): the client and server session state machines
+//! of Appendix A, request building with `CSeq` correlation, the typed
+//! `Transport` (§12.39) and `Session` (§12.37) headers, `$`-interleaved RTP and
+//! RTCP framing (§10.12), the `DESCRIBE` to `SETUP` to `PLAY` plan, Basic,
+//! Digest and Bearer client authentication through `broadcast-auth`, and the
+//! keepalive timer. The message codec is `rtsp-types` and SDP is written and
+//! read through `sdp-types`; RTP and RTCP payloads stay bytes for `rtp-packet`.
+//! `broadcast-client` (RTSP pull) and `multimux` (RTSP pull and push) build on
+//! it.
+//!
+//! The core opens no socket and reads no clock: requests come out as bytes,
+//! responses and frames go in as bytes, and the keepalive asks for the caller's
+//! `broadcast_core::stage::Instant`. Every framing cap and queue depth is the
+//! caller's [`RtspLimits`]. Junk between frames, an uncorrelated response or a
+//! media section left out of a plan is reported as [`ClientEvent::Damage`],
+//! and the caller's damage policy decides whether it ends the session. The
+//! optional `tokio` feature puts both roles on real TCP connections, and `tls`
+//! adds `rtsps://`.
+//!
+//! # Quickstart
+//!
+//! A client talking to a server entirely in memory (no socket):
+//!
+//! ```rust
+//! use rtsp_runtime::{
+//!     ClientEvent, ClientSession, InterleavedFrame, RtspClientConfig, RtspServerConfig, ServerSession,
+//!     SessionIdSource, SessionState, Transport, TransportSpec,
+//! };
+//!
+//! use core::time::Duration;
+//! use broadcast_net::timeouts::Timeouts;
+//! use rtsp_runtime::RtspLimits;
+//!
+//! // The caller supplies every bound; the library holds no default.
+//! let limits = RtspLimits {
+//!     max_head_bytes: 64 * 1024,
+//!     max_message_bytes: 2 * 1024 * 1024,
+//!     max_inbound_bytes: 1024 * 1024,
+//!     max_pending_requests: 64,
+//!     max_session_warnings: 16,
+//!     min_keepalive_interval: Duration::from_secs(1),
+//!     max_pending_media_frames: 1024,
+//!     max_drain_items: 64,
+//!     max_auth_retries: 3,
+//!     max_auth_challenges: 16,
+//! };
+//! let timeouts = Timeouts::new(Duration::from_secs(10), Duration::from_secs(10), Duration::from_secs(30), Duration::from_secs(10));
+//!
+//! let url = "rtsp://127.0.0.1/stream";
+//! let track = "rtsp://127.0.0.1/stream/trackID=0";
+//!
+//! // A fixed id is fine here; a real server draws ids from the CSPRNG
+//! // (`SessionIdSource::default()`).
+//! let mut server = ServerSession::new(
+//!     RtspServerConfig::new(limits, timeouts)
+//!         .with_session_ids(SessionIdSource::counter(0x0123_4567_89ab_cdef)),
+//! )
+//! .unwrap();
+//! let mut client = ClientSession::new(RtspClientConfig::new(limits)).unwrap();
+//!
+//! let req = client.options(url).unwrap();
+//! let (resp, _) = server.handle_request(&req).unwrap();
+//! client.handle_data_strict(&resp).unwrap();
+//!
+//! let transport = Transport::single(TransportSpec::rtp_avp_tcp_interleaved(0, 1));
+//! let req = client.setup(track, &transport).unwrap();
+//! let (resp, _) = server.handle_request(&req).unwrap();
+//! client.handle_data_strict(&resp).unwrap();
+//! assert_eq!(client.state(), SessionState::Ready);
+//! assert!(client.session_id().is_some());
+//!
+//! let req = client.play(url).unwrap();
+//! let (resp, _) = server.handle_request(&req).unwrap();
+//! client.handle_data_strict(&resp).unwrap();
+//! assert_eq!(client.state(), SessionState::Playing);
+//!
+//! // While playing, RTP is tunnelled on interleaved channel 0 over the same connection.
+//! let rtp = [0x80, 0x60, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 1, 0xde, 0xad];
+//! let wire = InterleavedFrame::slice_to_bytes(0, &rtp).unwrap();
+//! let events = client.handle_data_strict(&wire).unwrap();
+//! assert!(matches!(&events[0], ClientEvent::MediaData { channel: 0, data } if data.as_ref() == rtp));
+//!
+//! let req = client.teardown(url).unwrap();
+//! let (resp, _) = server.handle_request(&req).unwrap();
+//! client.handle_data_strict(&resp).unwrap();
+//! assert_eq!(client.state(), SessionState::Init);
+//! ```
+//!
+//! # How do I...
+//!
+//! - Run a client and a server without sockets: [`ClientSession`],
+//!   [`ServerSession`], `examples/client_server_loopback.rs`.
+//! - Pull a stream from a `DESCRIBE` answer (one `SETUP` per track, then
+//!   `PLAY`): [`PlayPlan`], [`PlayPlan::accept_setup`], `examples/play_plan.rs`.
+//! - Serve a `DESCRIBE` body: [`session_description`],
+//!   [`RtspServerConfig::with_describe_sdp`], `examples/play_plan.rs`.
+//! - Keep a session alive: [`ClientSession::next_deadline`],
+//!   [`ClientSession::on_deadline`], `examples/play_plan.rs`.
+//! - Answer a `401` with Basic, Digest or Bearer credentials:
+//!   [`ClientSession::with_credentials`], [`ClientEvent::AuthRetry`],
+//!   `examples/client_auth.rs`.
+//! - Parse, offer and serialize a `Transport` header: [`Transport`],
+//!   [`Transport::parse`], `examples/transport_and_framing.rs`.
+//! - Demultiplex interleaved RTP and RTCP from a TCP byte stream:
+//!   [`InterleavedFrame`], [`interleaved::parse_frames`],
+//!   `examples/transport_and_framing.rs`.
+//! - Pull over a real TCP connection with tokio: [`AsyncRtspClient::start_play`],
+//!   [`AsyncRtspServer`], `examples/tcp_play.rs`.
+//! - Publish with `ANNOUNCE` and `RECORD`: [`AsyncRtspClient::start_record`];
+//!   no example yet.
+//! - Connect to an `rtsps://` server: [`tls::TlsClientConfig`],
+//!   [`AsyncRtspClient::connect_tls`]; no example yet.
+//!
+//! # Modules
+//!
+//! Sessions: [`client`] (the client engine and its events), [`server`] (the
+//! server engine and its events), [`state`] (the Appendix A states),
+//! [`play`] (the pull plan), [`config`] (one configuration per role),
+//! [`limits`] (the caller's bounds).
+//!
+//! Wire: [`transport`] (the `Transport` header), [`session_header`] (the
+//! `Session` header), [`interleaved`] (`$` framing), [`sdp`] (the SDP builder
+//! and typed view).
+//!
+//! Sockets: [`io`] (feature `tokio`, the async client and server), [`tls`]
+//! (feature `tls`, `rtsps://` configuration and streams).
+//!
+//! Errors: [`error`].
+//!
+//! # Feature flags
+//!
+//! - `serde`: `Serialize` on the public wire and event types.
+//! - `tokio`: [`AsyncRtspClient`] and [`AsyncRtspServer`] over `tokio-util`
+//!   framing; keepalive at half the session timeout.
+//! - `tls`: implies `tokio`; `rtsps://` through `tokio-rustls`.
+//! - `test-seams`: implies `tokio`; hidden framing seams for the fuzz target,
+//!   not supported API.
+//!
+//! The core is `std` and needs no async runtime.
+//!
+//! # Spec citations
+//!
+//! RFC 2326 Appendix A (state machines), §10 (methods), §10.12 (interleaved
+//! data), §12.17 (`CSeq`), §12.37 (`Session`), §12.39 (`Transport`), §14
+//! (authentication), Appendix C.1.1 (control URLs)
+//! (`private/specs-verified/ietf/specs/rfc2326_rtsp.txt`, transcribed in
+//! `private/specs-verified/rtp/rtsp-runtime/rfc2326.md`); RFC 8866 for SDP.
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![deny(missing_docs)]
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 #[cfg(test)]
 mod auth;

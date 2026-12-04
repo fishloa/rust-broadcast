@@ -1,7 +1,87 @@
-#![doc = include_str!("../README.md")]
+//! A live probe for an MPEG-2 transport stream: ETSI TR 101 290 priority 1,
+//! 2 and 3 indicators (through `dvb-conformance`), a per-PID PCR drift and
+//! jitter estimate, SCTE-35 `splice_insert` cue sanity (future, past,
+//! immediate or malformed against the programme's PTS), and `media-doctor`'s
+//! structural checks. Every result is recorded through the `metrics` facade,
+//! so a host that installs a Prometheus recorder (as `multimux` does) exposes
+//! it with no more work; a Grafana dashboard ships in
+//! `dashboards/compliance-probe.json`.
+//!
+//! [`Probe`] is fed 188-byte packets with an arrival time the caller supplies,
+//! and that clock is part of the measurement: most indicators are timeouts.
+//! With `std` the probe attaches to `media-plane` through bounded,
+//! non-blocking cursors (a `ByteTap` for the raw wire bytes, a `Trunk` event
+//! cursor for SCTE-35), never holding a second copy of the stream. Every bound
+//! is the caller's ([`PcrLimits`], the monitor's table size). The PCR drift is
+//! a software-clock signal and is not TR 101 290 indicator 2.4, which needs
+//! hardware arrival timing and is not emitted.
+//!
+//! # Quickstart
+//!
+//! Check a committed capture. A file has no arrival time, so the caller
+//! assumes 40 µs per packet (about 37.6 Mbit/s):
+//!
+//! ```rust
+//! use std::time::Duration;
+//! use compliance_probe::{PcrLimits, Probe};
+//!
+//! let data = test_fixtures::read("ts/m6-single.ts");
+//! let mut probe = Probe::new(std::num::NonZeroUsize::new(1024).unwrap(), PcrLimits::new(Duration::from_secs(10), 0.1));
+//! for (i, chunk) in data.chunks_exact(188).enumerate() {
+//!     let packet: &[u8; 188] = chunk.try_into().unwrap();
+//!     probe.feed_ts_packet(packet, Duration::from_micros(i as u64 * 40));
+//! }
+//! let stats = probe.conformance_stats();
+//! assert_eq!(stats.packets, 1264);
+//! assert!(stats.in_sync);
+//! ```
+//!
+//! # How do I...
+//!
+//! - Check a TS file or buffer for TR 101 290 errors: [`Probe`],
+//!   [`Probe::feed_ts_packet`], [`Probe::conformance_stats`],
+//!   `examples/fixture_report.rs`.
+//! - Probe a live input inside a `media-plane` origin:
+//!   [`Probe::drain_byte_tap`], [`trunk_bridge::TrunkBridge`],
+//!   `examples/byte_tap_live.rs`.
+//! - Judge SCTE-35 cues against the programme clock:
+//!   [`scte35::check_section`], [`Scte35Sanity`],
+//!   `examples/cues_and_structure.rs`.
+//! - Run the structural checks over a window: [`run_structural_checks`],
+//!   `examples/cues_and_structure.rs`.
+//! - Judge the cues a trunk already parsed: [`Probe::drain_event_cursor`],
+//!   [`Probe::note_media_time`]; no example yet.
+//! - Name the metrics on a dashboard or an alert: [`metric_names`]; the
+//!   shipped dashboard is `dashboards/compliance-probe.json`.
+//!
+//! # Modules
+//!
+//! - [`conformance`]: PCR drift and jitter per PID, and its limits.
+//! - [`scte35`]: SCTE-35 cue sanity on the wire path.
+//! - [`structural`]: `media-doctor`'s structural checks over a window.
+//! - [`trunk_bridge`] (feature `std`): the `media-plane` attachment points.
+//! - [`metric_names`]: the Prometheus metric names this crate records.
+//!
+//! # Feature flags
+//!
+//! - `std` (default): metric recording through `metrics` and the
+//!   [`trunk_bridge`]. Without it the crate is `no_std` with `alloc`: every
+//!   check still runs, nothing is recorded.
+//!
+//! # Spec citations
+//!
+//! ETSI TR 101 290 V1.4.1 (2020-06), as implemented by `dvb-conformance`;
+//! ANSI/SCTE 35 2023r1 §9.6.1 and §9.7.3.1 (`splice_insert`, `pts_time`);
+//! ITU-T H.222.0 (08/2023) §2.4.2.2 (PCR) and §2.4.3.4 and §2.4.3.5
+//! (`discontinuity_indicator`).
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 extern crate alloc;
 

@@ -4,13 +4,14 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-04
 ### Breaking
 
 - `media::MediaTransportBounds` gains `replay_window` (the SRTP and SRTCP replay-list size in packets, at least the new `MIN_REPLAY_WINDOW` of 64, RFC 3711 section 3.3.2; `MediaTransport::new` refuses less) and `max_consecutive_bad_dtls_records`. `MediaEvent` gains `UnselectedSource` and `DtlsRecordDiscarded`.
 - `HttpRequest` and `HttpResponse` no longer derive `Debug`: theirs prints the method, origin and path, the header names and the body length, never a header value, userinfo or query (R8-6).
 - `MediaTransport::new` refuses a `MediaTransportBounds` with a zero `timer_floor` (the floor that stops `on_deadline` spinning a core) or a zero `max_remote_candidates` (every datagram from every peer was dropped without an event) as the new `MediaError::InvalidBounds { field, rule }`; `MediaTransportBounds::validate` is added (#4702, R6-7).
 - `MediaTransport::poll_timeout` is `next_deadline`, `handle_timeout` is `on_deadline`, and `restart_ice` / `handle_datagram` take the clock last.
-- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- Follows the broadcast-core 0.1 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - The transport hands back the exact deadline it scheduled (a sub-microsecond part was dropped, so the deadline loop could spin on one instant).
 - `sdp::session_answer` takes a `declined: &[sdp::DeclinedMedia]` argument, and `offer::ParsedOffer` has a `declined` field: an offer with sections beside its one `m=video` (a viewer's or publisher's `m=audio`) is now parsed, and the answer carries each of those sections with port zero in the offer's order (RFC 3264 section 6) instead of the offer being refused. Pass `&[]` for a single-section offer. An offer with no video section, or two, is still `offer::Error::Sections`. Found by mediamtx's WHEP source, which always offers audio and video.
 - `sdp::CodecAttributeName` gains `Ssrc` (`a=ssrc`, RFC 5576 section 4.1), which a receiver with more than one media section needs to attribute the stream.

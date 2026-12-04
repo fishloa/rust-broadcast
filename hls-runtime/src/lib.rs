@@ -1,8 +1,177 @@
-#![doc = include_str!("../README.md")]
+//! Sans-IO HTTP Live Streaming engines: a playback client and a live origin.
+//! The client follows RFC 8216 and its second edition (RFC 8216bis, the
+//! Internet-Draft of 1 May 2026): Low-Latency HLS with Blocking Playlist
+//! Reload, Partial Segments, preload hints and Playlist Delta Updates, fMP4
+//! (CMAF) and classic MPEG-TS segments, and whole-segment AES-128. The
+//! origin (feature `server`) renders media and multivariant playlists and
+//! resolves blocking-reload and part-availability requests straight from a
+//! `media_plane::Trunk`, without a second copy of the media.
+//!
+//! Playlist syntax is `broadcast-hls`; segments are demuxed through
+//! `transmux` (`Mp4Demux` per init segment, `StreamingTsDemux` for TS).
+//! `broadcast-client` builds its HLS source on the client and `multimux`
+//! serves its LL-HLS routes through the origin. Neither engine opens a socket
+//! or reads a clock: the client tells the caller what to fetch and when to
+//! wait, the caller performs the GET and feeds the bytes back, and every bound
+//! ([`client::ClientBounds`], the playlist and demux limits) is the caller's.
+//! Reading is best effort: a skipped segment, a degraded playlist line or a
+//! damaged sample is an [`client::Output::Damage`] report in order with the
+//! samples, and the caller's damage policy decides whether it stops the pull.
+//!
+//! # Quickstart
+//!
+//! Play an on-demand fMP4 Media Playlist, handing the client the playlist
+//! text and the segment files by hand:
+//!
+//! ```rust
+//! use hls_runtime::client::{Action, HlsClient, Output};
+//! use url::Url;
+//!
+//! let playlist = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n\
+//!     #EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"init.mp4\"\n\
+//!     #EXTINF:1.000000,\nindex0.m4s\n#EXTINF:1.000000,\nindex1.m4s\n#EXTINF:1.000000,\nindex2.m4s\n\
+//!     #EXT-X-ENDLIST\n";
+//!
+//! // The caller's bounds for classic-TS segments: no PES ceiling, 4 MiB of probe
+//! // backlog per PID, 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
+//! let ts_limits = transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20, 1 << 20, 512, 2048, 64 << 20);
+//! let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
+//!     Url::parse("http://origin/live/index.m3u8").unwrap(),
+//!     core::num::NonZeroUsize::MAX,
+//!     ts_limits,
+//!     broadcast_hls::limits::Limits {
+//!         max_playlist_bytes: 4 << 20,
+//!         max_segments: 1_000_000,
+//!         max_segment_bytes: 64 << 20,
+//!     },
+//!     hls_runtime::client::ClientBounds {
+//!         max_pending_keyed_bytes: 1 << 20,
+//!         max_pending_demux_bytes: 1 << 20,
+//!         max_pending_errors: 16,
+//!         max_init_slots: 8,
+//!         max_init_bytes: 1 << 20,
+//!         max_reported_diagnostics: 64,
+//!         max_reload_wait: core::time::Duration::from_secs(10),
+//!         reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
+//!         demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(65_535),
+//!
+//!         max_outstanding_resource_fetches: core::num::NonZeroUsize::MIN.saturating_add(31),
+//!         max_segment_failures: 8,
+//!         max_playlist_failures: 8,
+//!     }, isobmff::Limits {
+//!         max_depth: 16,
+//!         max_moov_bytes: 1 << 20,
+//!         max_samples_per_track: 1 << 20,
+//!         max_sample_bytes: 1 << 20,
+//!         max_fragment_bytes: 1 << 20,
+//!         max_metadata_item_bytes: 1 << 20,
+//!         max_items: 1 << 12,
+//!         max_properties: 1 << 12,
+//!         max_references: 1 << 12,
+//!         max_fragment_samples: 1 << 20,
+//!         max_item_ranges: 1 << 12,
+//!         max_zero_width_trun_samples: 1 << 16,
+//!         max_remembered_indexes: 16,
+//!         max_carried_box_bytes: 0,
+//!         max_resync_scan_bytes: 1 << 20,
+//!         max_mdat_ranges_per_fragment: 1 << 10,
+//!         max_top_level_boxes: 1 << 16,
+//!     },
+//! ));
+//! // The first action is always a plain playlist GET.
+//! assert!(matches!(client.poll(), Some(Action::FetchPlaylist(_))));
+//! client.on_playlist(playlist.as_bytes()).unwrap();
+//!
+//! let (mut init, mut samples) = (0, 0);
+//! loop {
+//!     while let Some(action) = client.poll() {
+//!         if let Action::FetchResource { id, url, .. } = action {
+//!             let file = url.path_segments().and_then(|s| s.last()).unwrap();
+//!             let bytes = test_fixtures::read(&format!("hls/cmaf-fmp4/{file}"));
+//!             client.on_resource(id, &bytes).unwrap();
+//!         }
+//!     }
+//!     let mut progressed = false;
+//!     while let Some(out) = client.next_output() {
+//!         progressed = true;
+//!         match out {
+//!             Output::Init(_) => init += 1,
+//!             Output::Samples { samples: s, .. } => samples += s.len(),
+//!             _ => {}
+//!         }
+//!     }
+//!     if !progressed {
+//!         break;
+//!     }
+//! }
+//! assert_eq!(init, 1, "exactly one init precedes the samples");
+//! assert!(samples > 0, "real H.264 and AAC access units came out");
+//! ```
+//!
+//! # How do I...
+//!
+//! - Play an on-demand fMP4 playlist: [`client::HlsClient`],
+//!   [`client::Output`], `examples/play_vod.rs`.
+//! - Follow a live LL-HLS playlist with blocking reloads and parts:
+//!   [`client::Action::FetchPlaylist`], [`client::HlsClient::on_playlist`],
+//!   `examples/client_stepping.rs`.
+//! - Retry or give up on a failed fetch: [`client::HlsClient::on_failure`],
+//!   [`client::FailureVerdict`], [`client::HlsClient::retry_resource`],
+//!   `examples/fetch_failures.rs`.
+//! - Skip a missing segment and read the damage report:
+//!   [`client::HlsClient::skip_resource_due_to`], [`client::SkipReason`],
+//!   `examples/fetch_failures.rs`.
+//! - Know when to poll again: [`client::Action::Wait`],
+//!   `examples/client_stepping.rs`.
+//! - Supply AES-128 keys: [`client::Action::FetchKey`],
+//!   [`client::HlsClient::on_key`]; no example yet.
+//! - Serve LL-HLS playlists and parts from a trunk: [`server::HlsOrigin`],
+//!   [`server::HlsRequest`], `examples/origin_playlist.rs`.
+//! - Hold a blocking-reload request until the media exists:
+//!   [`server::BlockingQuery`], `media_plane::egress::EgressResponse::Await`,
+//!   `examples/origin_playlist.rs`.
+//! - Render a multivariant playlist: [`server::master_playlist_m3u8`],
+//!   `examples/origin_playlist.rs`.
+//! - Resume an origin's numbering after a restart:
+//!   [`server::HlsContinuation`]; no example yet.
+//!
+//! # Modules
+//!
+//! Playback: [`client`] (the [`client::HlsClient`] state machine, its actions,
+//! outputs, bounds and errors).
+//!
+//! Origin (feature `server`): [`server`] (the [`server::HlsOrigin`] engine,
+//! playlist rendering and rendition declarations), [`server::resource`] (the
+//! init, segment, part and I-frame resource names), [`server::event`] (`emsg`
+//! boxes spliced into a resolved segment).
+//!
+//! # Feature flags
+//!
+//! - `std` (default): links the standard library; without it the client core
+//!   is `no_std` + `alloc`. It does not enable `server`.
+//! - `server`: the origin engine and the `media-plane` dependency; implies
+//!   `std`. Both `origin_playlist` and `client_stepping` need it.
+//! - `serde`: `Serialize` on the public action, output and id types.
+//!
+//! # Spec citations
+//!
+//! RFC 8216bis §6.2.5.2 (Blocking Playlist Reload) and the Partial Segment,
+//! preload hint, delta update and rendition report clauses
+//! (`private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`);
+//! RFC 8216 for classic TS-segment playback
+//! (`private/specs-verified/ietf/specs/ietf_rfc8216_hls.txt`); Apple's HLS
+//! timed metadata for SCTE-35 as `EXT-X-DATERANGE`
+//! (`private/specs-verified/hls/apple/apple_hls_timed_metadata.html`); ANSI/SCTE
+//! 214-1:2024 §7.7.3 for inband `emsg`; RFC 3986 and RFC 3339 through `url` and
+//! `jiff`.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
-#![warn(missing_docs)]
+#![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 extern crate alloc;
 

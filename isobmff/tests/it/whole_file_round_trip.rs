@@ -1625,7 +1625,7 @@ fn sweep_one(bytes: &[u8]) -> Sweep {
 /// carry. A file moves out of this table when its rewrite becomes identical and
 /// the class must stay exact, so a change of behaviour is seen. The reasons each
 /// remaining class cannot be reproduced, and the file names in each, are in
-/// `isobmff/README.md`.
+/// `isobmff/docs/COVERAGE.md`.
 struct Listed {
     class: &'static str,
     reason: &'static str,

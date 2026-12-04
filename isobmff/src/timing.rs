@@ -88,7 +88,9 @@ const MFRO_TYPE: u32 = u32::from_be_bytes(*b"mfro");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SttsEntry {
+    /// The number of samples described by the box or this entry. (ISO/IEC 14496-12:2026 §8.6.1.2)
     pub sample_count: u32,
+    /// The duration of each sample in the media timescale. (ISO/IEC 14496-12:2026 §8.6.1.2)
     pub sample_delta: u32,
 }
 
@@ -99,8 +101,11 @@ pub struct SttsEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct TimeToSampleBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.6.1.2.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.6.1.2.)
     pub flags: u32,
+    /// The table entries in wire order, one per described run, sample, chunk or reference. (ISO/IEC 14496-12:2026 §8.6.1.2.)
     pub entries: Vec<SttsEntry>,
 }
 
@@ -193,6 +198,7 @@ impl Serialize for TimeToSampleBox {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct CttsEntry {
+    /// The number of samples described by the box or this entry.
     pub sample_count: u32,
     /// Composition offset.
     ///
@@ -211,8 +217,11 @@ pub struct CttsEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct CompositionOffsetBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.6.1.3.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.6.1.3.)
     pub flags: u32,
+    /// The table entries in wire order, one per described run, sample, chunk or reference. (ISO/IEC 14496-12:2026 §8.6.1.3.)
     pub entries: Vec<CttsEntry>,
 }
 
@@ -307,12 +316,19 @@ impl Serialize for CompositionOffsetBox {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct CompositionToDecodeBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.6.1.4.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.6.1.4.)
     pub flags: u32,
+    /// The offset to add to the earliest composition time to obtain the decode time. (ISO/IEC 14496-12:2026 §8.6.1.4.)
     pub composition_to_dts_shift: i64,
+    /// The smallest decode-to-display time delta, in media timescale units. (ISO/IEC 14496-12:2026 §8.6.1.4.)
     pub least_decode_to_display_delta: i64,
+    /// The largest decode-to-display time delta, in media timescale units. (ISO/IEC 14496-12:2026 §8.6.1.4.)
     pub greatest_decode_to_display_delta: i64,
+    /// The composition time of the earliest sample in the media timeline. (ISO/IEC 14496-12:2026 §8.6.1.4.)
     pub composition_start_time: i64,
+    /// The composition time just after the last sample in the media timeline. (ISO/IEC 14496-12:2026 §8.6.1.4.)
     pub composition_end_time: i64,
 }
 
@@ -450,9 +466,13 @@ impl Serialize for CompositionToDecodeBox {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct EditListEntry {
+    /// The duration of this edit segment in the movie timescale. (ISO/IEC 14496-12:2026 §8.6.6)
     pub segment_duration: u64,
+    /// The start time in the media timescale, or -1 for an empty edit. (ISO/IEC 14496-12:2026 §8.6.6)
     pub media_time: i64,
+    /// The integer part of the media playback rate; 1 is normal speed. (ISO/IEC 14496-12:2026 §8.6.6)
     pub media_rate_integer: i16,
+    /// The 16-bit fractional part of the media playback rate. (ISO/IEC 14496-12:2026 §8.6.6)
     pub media_rate_fraction: i16,
 }
 
@@ -463,8 +483,11 @@ pub struct EditListEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct EditListBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.6.6.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.6.6.)
     pub flags: u32,
+    /// The table entries in wire order, one per described run, sample, chunk or reference. (ISO/IEC 14496-12:2026 §8.6.6.)
     pub entries: Vec<EditListEntry>,
 }
 
@@ -638,18 +661,24 @@ pub struct SidxReference {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SegmentIndexBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.14.3.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.14.3.)
     pub flags: u32,
+    /// The `reference_ID` of the track or stream this index describes. (ISO/IEC 14496-12:2026 §8.14.3.)
     pub reference_id: u32,
     /// `timescale` as read: `None` when the box states 0, which no time in
     /// this timescale can mean (the box layer carries it; its users decide).
     /// [`Self::raw_timescale`] is the wire value.
     pub timescale: Option<Timescale>,
+    /// The earliest presentation time in the timescale named by the box header. (ISO/IEC 14496-12:2026 §8.14.3.)
     pub earliest_presentation_time: u64,
+    /// The byte offset from the index box to the first referenced byte. (ISO/IEC 14496-12:2026 §8.14.3.)
     pub first_offset: u64,
     /// The 16 reserved bits before `reference_count` (§8.14.3.2), carried
     /// verbatim.
     pub reserved: u16,
+    /// The indexed references, each with its duration, size and reference-type flags. (ISO/IEC 14496-12:2026 §8.14.3.)
     pub references: Vec<SidxReference>,
     /// Bytes after the last reference the count declares (§8.14.3.2), carried
     /// verbatim so a rewrite is exact. Not a field of the box.
@@ -933,15 +962,22 @@ pub struct TrackFragmentRandomAccessEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct TrackFragmentRandomAccessBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.8.10.)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.8.10.)
     pub flags: u32,
+    /// The `track_ID` of the `tkhd` this structure belongs to, unique in the file. (ISO/IEC 14496-12:2026 §8.8.10.)
     pub track_id: TrackId,
+    /// The byte width of each `traf_number` field, derived from the flags. (ISO/IEC 14496-12:2026 §8.8.10.)
     pub length_size_of_traf_num: u8,
+    /// The byte width of each `trun_number` field, derived from the flags. (ISO/IEC 14496-12:2026 §8.8.10.)
     pub length_size_of_trun_num: u8,
+    /// The byte width of each `sample_number` field, derived from the flags. (ISO/IEC 14496-12:2026 §8.8.10.)
     pub length_size_of_sample_num: u8,
     /// The reserved bits of the field-widths word (§8.8.10.2), carried
     /// verbatim.
     pub reserved_widths: u32,
+    /// The table entries in wire order, one per described run, sample, chunk or reference. (ISO/IEC 14496-12:2026 §8.8.10.)
     pub entries: Vec<TrackFragmentRandomAccessEntry>,
     /// Bytes after the last entry the count declares (§8.8.10.2), carried
     /// verbatim so a rewrite is exact. Not a field of the box.
@@ -1208,7 +1244,9 @@ fn write_uint(buf: &mut [u8], at: usize, value: u32, wire_value: u8) -> Result<u
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct MovieFragmentRandomAccessOffsetBox {
+    /// The FullBox `version` byte; determines the width of the version-dependent fields. (ISO/IEC 14496-12:2026 §8.8.11)
     pub version: u8,
+    /// The FullBox 24-bit `flags`; interpreted per the clause for this box. (ISO/IEC 14496-12:2026 §8.8.11)
     pub flags: u32,
     /// The number of bytes of the enclosing `mfra` box (§8.8.11.3).
     pub parent_size: u32,
@@ -1283,7 +1321,9 @@ impl Serialize for MovieFragmentRandomAccessOffsetBox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct MovieFragmentRandomAccessBox {
+    /// The per-track random access tables in wire order, one `tfra` per indexed track.
     pub tfra: Vec<TrackFragmentRandomAccessBox>,
+    /// The closing size field of this `mfra`, used to find the box from the end of the file.
     pub mfro: MovieFragmentRandomAccessOffsetBox,
 }
 

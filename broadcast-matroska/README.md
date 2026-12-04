@@ -2,15 +2,18 @@
 
 [![license](https://img.shields.io/crates/l/broadcast-matroska.svg)](#license)
 
-EBML (RFC 8794) and Matroska/WebM (RFC 9559) **element syntax**, `no_std` +
-`alloc`, depending only on `broadcast-core`.
+EBML (RFC 8794) and Matroska/WebM (RFC 9559) **element syntax** plus the
+sans-IO reader and writer over it, `no_std` + `alloc`, depending on
+`broadcast-core`, `thiserror` and `bytes` (optional `serde`).
 
 This crate is the element layer below the `transmux` muxing hub: it parses and
 serializes the EBML element framing (Element IDs, Element Data Sizes including
 the unknown size, the EBML header, `Void` and `CRC-32`), the scalar payload
 types, and every Matroska master and leaf element, including the `SimpleBlock`
-and `Block` header with all four lacing forms. It never knows the media IR or a
-codec bitstream.
+and `Block` header with all four lacing forms. A piece-at-a-time `Reader`
+answers byte demands and yields one Cluster header, one Block or one metadata
+unit at a time; a `Writer` emits the EBML header, Tracks, Clusters, Cues and the
+`Info.Duration` patch. It never knows the media IR or a codec bitstream.
 
 A file read and rewritten through this crate comes back byte for byte: the
 encoded width of every size and integer is preserved, child order is the file's
@@ -29,6 +32,8 @@ order, and an element the crate does not name keeps its id and payload.
 | `matroska::element` | `Segment`, `SeekHead`/`Seek`, `Info`, `Tracks`/`TrackEntry` (`Video` with `Colour`/`Projection`, `Audio`, `ContentEncodings`), `Cluster`, `Cues`, `Chapters`, `Tags`, `Attachments`, and the rest of the registry |
 | `matroska::block` | `SimpleBlock` / `Block` (track VINT, relative timestamp, flags, none/Xiph/EBML/fixed lacing) |
 | `matroska::accessors` | typed field accessors (`track_type`, `pixel_width`, `cluster_position`, …) |
+| `matroska::statistics`, `matroska::types` | typed tag statistics (`Tag::statistics`, `Tags::statistics_for_track`) and the value types they share |
+| `reader::TrackInfo` | per-track codec delay and seek pre-roll in nanoseconds and the `is_content_encrypted` flag beside the codec identity |
 | `reader` | sans-IO reader: `step`/`supply`, `Info`/`Tracks`/`Cues`, one Block frame at a time, Cues seeking |
 | `writer` | sans-IO writer: EBML header, unknown-size `Segment`, Clusters, Cues, `Info.Duration` patch |
 | `driver` | blocking `FileReader`/`ForwardReader` (feature `std`) |
@@ -54,7 +59,8 @@ RFC 9559 transcription loaded from the private repo at test time.
 broadcast-matroska = "0.1.0"
 ```
 
-The default `std` feature is only glue; without it the crate is `no_std` +
+The default `std` feature links `std` and enables the blocking drivers (it
+also forwards `std` to `bytes` and `serde`); without it the crate is `no_std` +
 `alloc`. The optional `serde` feature derives `serde::Serialize` on the element
 types.
 
@@ -74,12 +80,13 @@ types.
 cargo run -p broadcast-matroska --example dump_elements -- fixtures/mkv/vp9-opus.webm
 cargo run -p broadcast-matroska --example list_tracks -- fixtures/mkv/vp9-opus.webm
 cargo run -p broadcast-matroska --example list_samples -- fixtures/mkv/vp9-opus.webm
+cargo run -p broadcast-matroska --example seek -- fixtures/mkv/vp9-opus.webm
 cargo run -p broadcast-matroska --example remux -- fixtures/mkv/vp9-opus.webm out.mkv
 ```
 
 The reader and writer are sans-IO and `no_std` + `alloc`: the caller feeds
 structure bytes and receives byte ranges, so neither ever holds the file. The
-`std` feature adds only the blocking drivers.
+`std` feature adds the blocking drivers and links `std`.
 
 ## License
 

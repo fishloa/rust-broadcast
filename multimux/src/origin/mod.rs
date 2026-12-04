@@ -1471,6 +1471,7 @@ fn resolve_verifier(
     }
 }
 
+/// The one way to construct and drive a `multimux` origin: config, registry, and an optional file for admin reload.
 pub mod serve_request;
 
 pub use serve_request::ServeRequest;

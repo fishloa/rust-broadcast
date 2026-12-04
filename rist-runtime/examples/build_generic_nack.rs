@@ -1,25 +1,20 @@
-//! Build a Generic NACK (RFC 4585), serialize, parse back, and print.
+//! Build a Generic NACK (RFC 4585 §6.2.1) for a list of missing sequence
+//! numbers, serialize it, parse it back, and print it. [`seqs_to_fci`] packs
+//! the sorted list into PID and bitmask entries: 100 alone, then 200 with 201
+//! and 202 in the bitmask.
 //!
 //! Usage: cargo run -p rist-runtime --example build_generic_nack
 
 use broadcast_core::{Parse, Serialize};
+use rist_runtime::arq::seqs_to_fci;
 use rtp_packet::Ssrc;
-use rtp_packet::rtcp::{GenericNack, NackFci};
+use rtp_packet::rtcp::GenericNack;
 
 fn main() {
     let nack = GenericNack {
         sender_ssrc: Ssrc::new(0x1111_2222),
         media_ssrc: Ssrc::new(0x3333_4444),
-        entries: vec![
-            NackFci {
-                pid: 100,
-                blp: 0x0000,
-            },
-            NackFci {
-                pid: 200,
-                blp: 0x0003,
-            },
-        ],
+        entries: seqs_to_fci(&[100, 200, 201, 202]),
         padding: None,
     };
 
@@ -28,6 +23,11 @@ fn main() {
     println!("Wire: {bytes:02X?}");
 
     let parsed = GenericNack::parse(&bytes).expect("round-trip parse");
+    assert_eq!(parsed.entries.len(), 2, "two FCI entries");
+    assert_eq!(
+        (parsed.entries[1].pid, parsed.entries[1].blp),
+        (200, 0x0003)
+    );
     assert_eq!(parsed, nack, "round-trip mismatch");
 
     println!("\nGeneric NACK:");

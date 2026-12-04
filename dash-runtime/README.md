@@ -5,7 +5,7 @@ Sans-IO MPEG-DASH (ISO/IEC 23009-1): the MPD model and parser, segment addressin
 [![crates.io](https://img.shields.io/crates/v/dash-runtime.svg)](https://crates.io/crates/dash-runtime)
 [![docs.rs](https://docs.rs/dash-runtime/badge.svg)](https://docs.rs/dash-runtime)
 
-Use it to build a DASH player or repackager without taking a dependency on an HTTP stack, an async runtime or a media pipeline: the host performs the HTTP requests this crate asks for, tells it the time, and gets back ordered, demuxed samples with the clock, availability, refresh, Period and failure handling already decided. `broadcast-client` plays DASH through it (`SourceKind::Dash`), and `multimux`'s `dash_pull` is built on it, keeping its own tokio loop and pinning `DashConfig::cross_origin_urls` to `false` unless a route opts in. Design notes, including every decision where the standard is silent or contradicts itself, are in [`docs/dash-runtime/DESIGN.md`](https://github.com/fishloa/rust-broadcast/blob/main/docs/dash-runtime/DESIGN.md).
+Use it to build a DASH player or repackager without taking a dependency on an HTTP stack, an async runtime or a media pipeline: the host performs the HTTP requests this crate asks for, tells it the time, and gets back ordered, demuxed samples with the clock, availability, refresh, Period and failure handling already decided. `broadcast-client` plays DASH through it (`SourceKind::Dash`), and `multimux`'s `dash_pull` is built on it, keeping its own tokio loop and pinning `DashConfig::cross_origin_urls` to `false` unless a route opts in. The [crate-root guide](https://docs.rs/dash-runtime) has the quickstart, the `How do I...` task index, the module map, feature flags and spec citations. Design notes, including every decision where the standard is silent or contradicts itself, are in [`docs/dash-runtime/DESIGN.md`](https://github.com/fishloa/rust-broadcast/blob/main/docs/dash-runtime/DESIGN.md).
 
 ## What it does / what it does not
 
@@ -31,22 +31,7 @@ Use it to build a DASH player or repackager without taking a dependency on an HT
 
 ## Standards supported
 
-| Standard | Edition | Scope | Status | Notes |
-|---|---|---|---|---|
-| ISO/IEC 23009-1 | 2026 (6th ed.) | 5.3.1-5.3.7 MPD, Period, AdaptationSet, Representation | Full (consumed) | `Preselection`, `EventStream`, `ServiceDescription`, `Resync` are flagged, not modelled |
-| | | 5.3.9 Segment information, 5.3.9.4 templates, 5.3.9.5 derivation, 5.3.9.6 timeline | Full | `$Number$` is `startNumber + k - 1` (see DESIGN section 11); `$Time$` uses the raw `S@t` even with a non-zero `@presentationTimeOffset` (documented choice) |
-| | | 5.3.2.1 PeriodStart rules, Period kinds | Full | |
-| | | 5.6 BaseURL, 5.6.5 alternates | Full | `@weight` parsed, not used (no random source) |
-| | | 5.8.5.7 UTCTiming | Parsed, sampled, used | `direct`, `http-xsdate`, `http-iso`, `http-ntp` and `http-head` (re-issued as `GET` after `405`/`501`) drive the clock; `ntp`/`sntp` are skipped with `Notice::UtcSchemeUnsupported` (no UDP in a sans-IO core); `http-ntp` reads an 8-byte RFC 5905 timestamp |
-| | | 5.4 MPD updates, 5.4.2 MPD Reset | Client behaviour | stale `publishTime` ignored, `MPD@id`/`availabilityStartTime` change or the reset descriptor rejoins the live edge |
-| | | Annex A.2, A.7, A.11 | Client behaviour | FetchTime at the exchange midpoint; early/expired/missing classification with a clock re-sync and MPD refresh on the first in-window error (at most one re-sync per 30 s); `Location` over redirect over the original URL |
-| RFC 8470 | 2018 | 425 Too Early | Used | classified as not-yet-available for a live presentation |
-| | | Annex A.3 availability, Annex I.2 URL parameters | Full / minimal | Only `$querypart$` or no `@queryTemplate` |
-| DASH-IF IOP | v4.3 | 4.3.3.2 live timing, 4.7 UTC timing | Full | Table 10 worked example is a test; the last (short) segment follows 5.3.9.5.3, not the IOP's nominal duration |
-| ETSI TS 103 285 | 1.4.1 | 10.8.2 BaseURL `@dvb:priority` | Priority, rotation after 2 failures | `@weight` parsed, never used |
-| ISO/IEC 23009-1 | 2026 (6th ed.) | 5.3.2.4 continuity, A.9 playback across Periods | Continuity honoured, connectivity treated as a discontinuity | the client; spec notes in `private/specs-verified/dash/23009-1-2026/` |
-| ISO/IEC 14496-12:2026 | 2026 | 8.8.4 `moof`/`mdat`, 8.14.3 `sidx` | Used | structural segment check via `container-probe`; `sidx` ranges via `transmux` |
-| W3C XML Schema Part 2 | 2004 | 3.2.7 `xs:dateTime` | Accepted subset | `private/specs-verified/dash/docs-specs/xs-datetime-subset.md` |
+The verified standard/edition/scope table is in [`docs/COVERAGE.md`](docs/COVERAGE.md).
 
 ## Quick start
 
@@ -136,7 +121,7 @@ let limits = dash_runtime::client::PullLimits {
 };
 
 
-// Every instant is the host's own monotonic clock (`Instant` counts nanoseconds).
+// Every instant is the host's own monotonic clock (`Instant` is nanosecond-based; this example builds one from microseconds).
 let at = |us: u64| Instant::from_micros(us);
 let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/vod/manifest.mpd").unwrap(), core::num::NonZeroUsize::MAX, dash, limits));
 let Some(Action::FetchMpd { url, .. }) = client.poll(at(0)) else { unreachable!() };
@@ -224,8 +209,8 @@ cargo run -p dash-runtime --example play_live -- --mpd fixtures/dash/live-timeli
 - Lazy segment plans for `SegmentTemplate`, `SegmentTimeline`, `SegmentList` and `SegmentBase` with `sidx`, including availability windows.
 - The UTC clock (`UTCTiming`, host clock, response `Date`) and live-edge arithmetic.
 - `DashClient`, playing static and dynamic MPDs to ordered `Mp4Demux` samples with typed failure classes.
-- `ingest`: the DASH-IF Live Media Ingest (Interface-1) sans-IO engine: request classification (`classify`), MPD manifest grouping, the §5.3 status mapping and the per-track header/segment state machine (`DashifIngestSession` with `DashifIngestConfig` limits).
-- `server`: the live-origin engine an HTTP origin serves a dynamic MPD from. `DashState` is one program's window of closed segments (drained from the caller's segment log), its track-spec log, its `PeriodCursor` and its rendered-MPD cache (`cached_mpd` renders once per `MpdStamp`); `period_plans`/`period_runs`/`PeriodAnchor` split that window into the MPD's Periods; `render_mpd_at` assembles the MPD over `broadcast-dash` (per-init-generation `initialization` URLs, `startNumber`, `@presentationTimeOffset`, the period-continuity/connectivity descriptors of a resumed program, an `AssetIdentifier` for a run of connected Periods, the SCTE-35 inband event declaration) and the low-latency flavour adds `availabilityTimeOffset`, `ServiceDescription`/`Latency` and a part-sized `minimumUpdatePeriod` to the same document. `select_representable_track` skips an opaque (data/subtitle) track ahead of the first one with a derivable RFC 6381 codec string. Nothing reads a clock: the presentation `origin` is an argument, and `format_iso8601`/`publish_time` render the wire strings through `broadcast-dash`'s `xs:dateTime` codec. `multimux`'s DASH routes are a thin HTTP adapter over it.
+- `ingest`: the DASH-IF Live Media Ingest (Interface-1) sans-IO engine: request classification (`classify`), MPD manifest grouping, the §5.3 status mapping and, behind the `server` feature, the per-track header/segment state machine (`DashifIngestSession` with `DashifIngestConfig` limits).
+- `server` (feature `server`, off by default): the live-origin engine an HTTP origin serves a dynamic MPD from. `DashState` is one program's window of closed segments (drained from the caller's segment log), its track-spec log, its `PeriodCursor` and its rendered-MPD cache (`cached_mpd` renders once per `MpdStamp`); `period_plans`/`period_runs`/`PeriodAnchor` split that window into the MPD's Periods; `render_mpd_at` assembles the MPD over `broadcast-dash` (per-init-generation `initialization` URLs, `startNumber`, `@presentationTimeOffset`, the period-continuity/connectivity descriptors of a resumed program, an `AssetIdentifier` for a run of connected Periods, the SCTE-35 inband event declaration) and the low-latency flavour adds `availabilityTimeOffset`, `ServiceDescription`/`Latency` and a part-sized `minimumUpdatePeriod` to the same document. `select_representable_track` skips an opaque (data/subtitle) track ahead of the first one with a derivable RFC 6381 codec string. Nothing reads a clock: the presentation `origin` is an argument, and `format_iso8601`/`publish_time` render the wire strings through `broadcast-dash`'s `xs:dateTime` codec. `multimux`'s DASH routes are a thin HTTP adapter over it.
 
 ## Static presentations: behaviour worth knowing
 
@@ -265,7 +250,7 @@ The decision log, including every point where the standard is silent or contradi
 
 ## Feature flags
 
-None. The crate is `std` (the XML reader, `quick-xml`, needs it).
+`server` (default off): the live-origin engine and `ingest::session`; implies `media-plane`. The core is `std` (the XML reader, `quick-xml`, needs it).
 
 ## Damage reports
 

@@ -7,10 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-04
 ### Breaking
 
 - `rtcp::packet::CommonHeader::write` returns `Result<()>` (an over-range count is `InvalidValue`).
-- Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
+- Follows the broadcast-core 0.1 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `Error::FieldOverflow` is new (a bit-field value wider than its field).
 - `rtcp::RtcpPacket` gains `TransportFeedback(TransportFeedback)` and `RtcpPacketType` gains `TransportFeedback`: an RTPFB packet (PT 205) is typed instead of `RtcpPacket::Unknown`, with Generic NACK as `TransportFeedback::GenericNack` and any other `FMT` as `OtherFeedback` (typed header, opaque feedback control information).
 - `RtcpPacket::Unknown` is the verbatim variant for any `PT`: serializing one with PT 200-204 is no longer refused.
@@ -37,7 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `ReorderBuffer::distance` resolves a packet exactly half the 16-bit sequence space away as ahead (distance `+32768`), as `broadcast_common::modular` does everywhere; it was behind (`-32768`) and was dropped as late. Its expected-number steps run through `modular` (#4489).- Every wire field is read (and written) through the checked
+- `ReorderBuffer::distance` resolves a packet exactly half the 16-bit sequence space away as ahead (distance `+32768`), as `broadcast_common::modular` does everywhere; it was behind (`-32768`) and was dropped as late. Its expected-number steps run through `modular` (#4489).
+- Every wire field is read (and written) through the checked
   `broadcast_core::wire` family (`Reader`, `Writer`, `field`) instead of the
   panicking `*_at` readers; accepted input and error values are
   unchanged (owner decision Q5).

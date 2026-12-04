@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-04
 ### Breaking
 
 - `udp::bind_udp`, `udp::check_udp` and `udp::recv_buffer_size` are deleted: the one applier of `UdpOptions` is `broadcast_net::udp_bind` (feature `socket2`, same names and behaviour; `recv_buffer_size` takes any `AsFd` socket). The `udp` feature enables `broadcast-net/socket2` and no longer depends on `socket2` or `tracing` itself (#4664).

@@ -42,10 +42,9 @@
 //! # `std`-only
 //!
 //! Like [`media_plane::Trunk`] itself, this module needs `std::sync::Mutex`,
-//! so it is only compiled when this crate's `std` feature is enabled (the
-//! default, and the only thing that pulls in the `media-plane` dependency at
-//! all — see this crate's `Cargo.toml`). A caller building
-//! `--no-default-features` (e.g. an embedded playback-only client) gets
+//! so it is only compiled when this crate's `server` feature is enabled (off
+//! by default, and the only thing that pulls in the `media-plane` dependency
+//! at all — see this crate's `Cargo.toml`). A client-only build gets
 //! [`crate::client`] but not `server`.
 
 mod continuation;
