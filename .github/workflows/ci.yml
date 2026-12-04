@@ -895,17 +895,29 @@ jobs:
   # accounts; GitHub-hosted macOS runners do not preinstall it. This job needs
   # a self-hosted macOS runner that has the tool on PATH (the repo's own runner
   # with Apple's Additional Tools installed). `REQUIRE_MSV=1` makes a missing
-  # tool fail the job, so a vacuous skip can never be reported as green.
+  # tool fail the job, so a vacuous skip can never be reported as green. The
+  # job is opt-in through `vars.MACOS_MSV_RUNNER` so an unprovisioned repo never
+  # leaves a PR pending for 24 h; see docs/README.md for registration. Fork PRs
+  # never reach the owner's Mac.
   mediastreamvalidator-oracle:
     name: HLS conformance oracle (Apple validator, macOS)
     runs-on: [self-hosted, macos]
     timeout-minutes: 60
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    needs: [private-fixtures, changes]
+    if: >-
+      needs.changes.outputs.rust == 'true' && vars.MACOS_MSV_RUNNER == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     env:
       REQUIRE_MSV: "1"
+      REQUIRE_PRIVATE_FIXTURES: "1"
     steps:
       - uses: actions/checkout@v5
+      - name: Private fixtures (hls/spec oracle case)
+        uses: ./.github/actions/private-fixtures
+        with:
+          mode: use
+          deploy-key: ${{ secrets.PRIVATE_FIXTURES_DEPLOY_KEY }}
+          skip: ${{ vars.SKIP_PRIVATE_FIXTURES }}
       - uses: Swatinem/rust-cache@v2
       - name: Require mediastreamvalidator
         run: |
