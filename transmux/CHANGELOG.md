@@ -9,11 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
-- `ProgressiveStage` clones its `isobmff::writer::Layout` when starting its writer, which now carries the source `mdat` spans; no caller-visible behaviour changes (#4704).
 - Caller configuration mistakes, stage-misuse conditions, caller caps and a missing CENC key are typed: `Error::InvalidConfig { field, rule }`, `Error::FedAfterFinish`, `Error::InputModeMismatch`, `Error::TrackSetFixed`, `Error::TrackRemovalNotCarried`, the shared `Error::LimitExceeded` and `Error::CencKeyNotFound { track, kid }`. They replace `InvalidInput`/`UnsupportedFeature` strings for target durations, part targets, windows, MTUs, plan bounds, post-finish feeds, input modes, fixed track sets, reorder/pending/PT caps and a missing `default_KID` key. Match the variant, not the text (#4700 R5-2, #4701 item 8).
-
 - The stage conditions formerly returned as `Error::InvalidInput("duplicate track_id")` / `"... no tracks"` / `"too many tracks: elementary PID exceeds 0x1FFF"` are typed: `Error::DuplicateTrack { track }`, `Error::NoTracks` and `Error::PidSpaceExhausted`. Match the variant; the strings are deleted (#4700, #4701 item 8).
-
 - `TsDemuxLimits` has a last field, `damaged_units: UnitLossPolicy`; `TsDemuxLimits::new` keeps its arguments and sets `Drop`, `with_damaged_units` states it. A packet buffered before the PMT and a live packet follow the one policy: under the default `Drop` a unit that lost packets (a continuity gap inside it) or is short of its declared length is dropped and reported for both, so a capture whose units are all damaged (the public `m6-single.ts` E-AC-3 PIDs) announces no track for them; `DeliverFlagged` delivers them (#4717).
 - `SampleFlags` has a `damaged` field; its `Debug` text names it only when set, so every existing golden of an undamaged sample is unchanged (#4717).
 - `TsDemuxLimits::new` takes three more arguments, and the struct three more fields, all the caller's: `max_programs` (programmes the PAT may name, past which each is reported as `DamageKind::LimitReached` and not followed), `max_es_pids` (elementary PIDs the PMTs may declare, likewise) and `max_pes_total_bytes` (bytes allocated by every PID's in-progress PES buffer together, counted by capacity; past it the PID whose buffer grew loses its unit with a `DiscontinuityKind::BudgetExceeded` and damage, and resynchronises at its next PUSI). The `transmux` binary, `media-doctor` and `multimux` hold 512, 2048 and 64 MiB (audit R9-2, R9-6, #4708).
@@ -646,6 +643,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `ProgressiveStage` clones its `isobmff::writer::Layout` when starting its writer, which now carries the source `mdat` spans; no caller-visible behaviour changes (#4704).
 - Re-pinned for the damaged-unit policy (#4717, owner-approved): the demux baselines (`fixtures/ts/demux-baseline.txt` and its private twin), `fixtures/golden/mp4/track-ids.txt` and the `ts/m6-single.ts` hash of `sweep_output_golden`. Under the default `Drop` the E-AC-3 PIDs of the decimated `m6-*.ts` captures announce no track; no surviving sample changed. The notes are in the PROVENANCE files.
 - `choose_anchor` picks the first track of the most preferred media type (video, then audio, then any other that can advance a clock) instead of the first video track, else the first track that can.
 - Fuzz targets `transmux_ll_hls_segmenter` and `transmux_segmenters` model a segment's and part's stated duration from the stating track (the anchor when it has time, else the most preferred type that does) and assert that an LL-HLS segment lists a part; the old model counted the anchor's samples only and tolerated a zero-duration segment with no parts.
