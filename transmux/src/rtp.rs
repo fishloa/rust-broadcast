@@ -53,10 +53,10 @@
 //! (RFC 3550 §5.1 requires a monotonic increment, not a reset), and the
 //! timestamp reports the jump as given — the sender's media clock may step and
 //! RFC 3550 §5.1 leaves the increment between access units unconstrained. The
-//! only per-format signal left is the marker bit: for audio it means "first
-//! packet of a talkspurt" (RFC 3551 §4.1), so the first packet of each
-//! affected audio access unit after the break sets it; for H.264 it means
-//! "last packet of the access unit" (RFC 6184 §5.1), so a break adds none.
+//! marker bit keeps its payload-format meaning throughout: RFC 3640 §3.1 and
+//! RFC 6184 §5.1 both make it "last packet of the access unit", so a break
+//! adds none. RFC 3551 §4.1's generic "first packet of a talkspurt" meaning
+//! does not apply to either payload format.
 //!
 //! This module does **not** validate sequence-number continuity —
 //! [`crate::rtp_stream`]'s stateful
@@ -260,11 +260,6 @@ struct RtpTrackState {
     /// The running sum of preceding durations — the timestamp fallback for a
     /// sample with no `pts`.
     ticks: u64,
-    /// A [`MuxInput::Discontinuity`] announced a timeline break before this
-    /// track's next access unit: an audio packet opens a talkspurt and
-    /// carries the marker bit (RFC 3551 §4.1); a video access unit's marker
-    /// already means "last packet of the access unit" and gets no extra one.
-    mark_talkspurt: bool,
 }
 
 #[cfg(feature = "rtp")]
@@ -450,7 +445,6 @@ impl RtpPacketiserStage {
             seq,
             first_pts: None,
             ticks: 0,
-            mark_talkspurt: false,
         });
         if let Some(packet) = stap {
             self.out.push_back(MuxOutput::Bytes(packet.as_contiguous()));
@@ -465,10 +459,9 @@ impl RtpPacketiserStage {
         sample: &Sample,
         timestamp: u32,
     ) -> Result<Vec<RtpPacket>> {
-        // RFC 3551 §4.1 gives the marker bit the "first packet of a
-        // talkspurt" meaning for audio; RFC 6184 §5.1 makes it "last packet
-        // of an access unit" for H.264, so a break adds nothing here.
-        self.tracks[index].mark_talkspurt = false;
+        // RFC 3640 §3.1 and RFC 6184 §5.1 both make the marker "last packet
+        // of the access unit"; RFC 3551 §4.1's talkspurt meaning is for a
+        // generic audio stream and does not apply here.
         let pt = self.tracks[index].pt;
         let mut packets = Vec::new();
         push_video_nals(
@@ -510,14 +503,13 @@ impl RtpPacketiserStage {
         let au = sample_data;
         let section = aac::au_headers_section(au.len()).map_err(map_rtp_error)?;
         let clock = self.tracks[index].spec.timescale;
-        let talkspurt = core::mem::take(&mut self.tracks[index].mark_talkspurt);
         let timestamp = self.tracks[index].timestamp(sample, clock);
         let mut packets = Vec::new();
         let fragments = aac::fragments(au.len(), per_packet).map_err(map_rtp_error)?;
         let last_fragment = fragments.len() - 1;
         for (f, range) in fragments.into_iter().enumerate() {
             let seq = self.tracks[index].seq.next();
-            let marker = f == last_fragment || (talkspurt && f == 0);
+            let marker = f == last_fragment;
             let rtp_hdr = rtp_header(pt, marker, seq, timestamp, self.ssrc);
             let frag = &au[range];
             let mut buf = bytes::BytesMut::with_capacity(
@@ -551,14 +543,7 @@ impl Stage for RtpPacketiserStage {
                 sample.require_no_key_group(track, "the RTP packetiser")?;
                 (track, sample)
             }
-            MuxInput::Discontinuity { track } => {
-                for state in &mut self.tracks {
-                    if track.is_none_or(|broken| state.spec.track_id == broken) {
-                        state.mark_talkspurt = true;
-                    }
-                }
-                return Ok(());
-            }
+            MuxInput::Discontinuity { .. } => return Ok(()),
             MuxInput::Flush => return Ok(()),
             MuxInput::TrackRemoved { .. } => {
                 return Err(Error::TrackRemovalNotCarried { stage: "rtp" });
