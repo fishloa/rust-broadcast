@@ -1,7 +1,7 @@
 # broadcast-core
 
 **The frozen wire-format contract of the rust-broadcast workspace: the
-symmetric `Parse`/`Serialize` traits, checked field-width helpers, MSB-first
+symmetric `Parse`/`ParsePrefix`/`ParseWith`/`Serialize` traits, checked field-width helpers, MSB-first
 bit I/O, typed reserved-bit fields, the big-endian wire field readers, media
 timescales, the shared error kinds and the container-independent CENC scheme
 identity.**
@@ -24,16 +24,16 @@ wraps in its own `Error`.
 
 | Path | What it is |
 |---|---|
-| `traits` (`Parse`, `ParsePrefix`, `Serialize`) | The symmetric parse/serialize contract every wire type implements, re-exported at the crate root (the root re-exports these traits and nothing else). |
-| `len` | Range-checked narrowing for wire length/count fields (`fit_u8`, `fit_u16`, `fit_bits`, `fit_mask`, …). |
+| `traits` (`Parse`, `ParsePrefix`, `ParseWith`, `Serialize`) | The symmetric parse/serialize contract every wire type implements, re-exported at the crate root (the root re-exports these four traits and nothing else). `ParseWith` bounds work or nesting through the caller's limits; `ParsePrefix` returns the bytes a length-delimited structure took. |
+| `len` | Range-checked narrowing for wire length/count fields (`fit_u8`, `fit_u16`, `fit_bits`, `fit_mask`, …) and `check_limit`, the read-side twin that reports a caller-supplied limit exceeded. |
 | `bits` | Backing MSB-first `BitReader`, `BitWriter` and growable `BitBuf`; `BitError` carries the shared kinds. |
-| `error` | The shared failure kinds (`BufferTooShort`, `FieldOverflow`, `CrcMismatch`, …), each `#[non_exhaustive]` with a `const fn new`, and `WireError`, all of them as one enum. |
+| `error` | The shared failure kinds (`BufferTooShort`, `FieldOverflow`, `CrcMismatch`, `LimitExceeded`, …), each `#[non_exhaustive]` with a `const fn new`, and `WireError`, all of them as one enum. |
 | `ids` (`TrackId`) | The one track identity the box layer, the muxing hub and damage reports share. |
 | `range` (`ByteRange`) | An absolute byte range of the input, with a checked end. |
 | `stage` (`Stage`, `Demand`, `Instant`) | The streaming-stage contract and the nanosecond monotonic clock it is driven on. |
 | `damage` | The report of content a reader skipped, and the caller's policy for it. |
 | `units` | Decimal time-unit and byte ratios. |
-| `reserved` | Typed runs of reserved bits that round-trip what was parsed. |
+| `reserved` | Typed runs of reserved bits that round-trip what was parsed, including `FieldValue<BITS>` for a catch-all arm's wire bits. |
 | `timescale` (`timescale!`) | A non-zero media timescale and wrap-safe rescaling. |
 | `cenc` (`cenc::CencScheme`) | The container-independent CENC scheme identity: `cenc`, `cens`, `cbc1`, `cbcs`. |
 | `wire` | The checked `Reader` cursor and `Writer`, with big-endian, little-endian, signed and 24/48-bit forms, and `field::<N>()` for an offset the caller already holds. |
@@ -59,7 +59,7 @@ The API is **meant to be frozen** at `1.0`: it is the stable floor the
 wire-format crates build on. What `1.0` promises:
 
 - every item's name, signature, trait items, derives and `impl` set, and the
-  expansion of the two exported macros (the `core_api_pin` workspace guard
+  expansion of the two exported macros, `timescale!` and `impl_spec_display!` (the `core_api_pin` workspace guard
   pins all of them and fails on any un-reviewed change);
 - the shared error kinds stay `Copy`, carry only `&'static str` labels and
   plain numbers, and grow only by new fields reached through their

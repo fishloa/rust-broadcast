@@ -2,7 +2,7 @@
 //!
 //! This crate holds only settled, low-level pieces that do not change as the
 //! DVB/MPEG format crates grow: the symmetric [`Parse`] / [`ParsePrefix`] /
-//! [`Serialize`] traits, checked field-width helpers ([`len`]), MSB-first bit
+//! [`ParseWith`] / [`Serialize`] traits (the four root re-exports), checked field-width helpers ([`len`]), MSB-first bit
 //! I/O ([`bits`]), the shared error kinds ([`error`]), typed reserved-bit
 //! fields ([`reserved`]), the media [`timescale`](mod@timescale) codec, the
 //! container-independent CENC scheme identity ([`cenc`]), the checked wire
