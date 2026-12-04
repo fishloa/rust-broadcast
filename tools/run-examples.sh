@@ -93,6 +93,7 @@ example_args() {
         broadcast-matroska/dump_elements) echo "fixtures/mkv/vp9-opus.webm" ;;
         broadcast-matroska/list_tracks)   echo "fixtures/mkv/vp9-opus.webm" ;;
         broadcast-matroska/list_samples)  echo "fixtures/mkv/vp9-opus.webm" ;;
+        broadcast-matroska/seek)          echo "fixtures/mkv/vp9-opus.webm" ;;
         broadcast-matroska/remux)         echo "fixtures/mkv/vp9-opus.webm $WORKDIR/remux.mkv" ;;
         # Both directions are keystream transforms over opaque bytes, so each
         # runs standalone against the same input — no ordering dependency

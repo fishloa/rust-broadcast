@@ -53,3 +53,7 @@ required-features = ["std"]
 [[example]]
 name = "remux"
 required-features = ["std"]
+
+[[example]]
+name = "seek"
+required-features = ["std"]
