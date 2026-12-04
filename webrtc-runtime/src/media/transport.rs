@@ -353,6 +353,42 @@ pub struct MediaTransportConfig {
     pub stun_server: Option<SocketAddr>,
 }
 
+/// Embedded: a small ICE candidate set. Provisional until measured on armv7/wasm32 (#4766).
+const TRANSPORT_MAX_REMOTE_CANDIDATES_EMBEDDED: usize = 32;
+/// Device: a single peer's candidates.
+const TRANSPORT_MAX_REMOTE_CANDIDATES_DEVICE: usize = 64;
+/// Server: a full WebRTC candidate set.
+const TRANSPORT_MAX_REMOTE_CANDIDATES_SERVER: usize = MAX_REMOTE_CANDIDATES;
+/// Headend: the widest set admitted.
+const TRANSPORT_MAX_REMOTE_CANDIDATES_HEADEND: usize = 256;
+
+/// Embedded: a short timer floor. Provisional until measured on armv7/wasm32 (#4766).
+const TRANSPORT_TIMER_FLOOR_EMBEDDED: Duration = Duration::from_millis(5);
+/// Device: a normal event-loop floor.
+const TRANSPORT_TIMER_FLOOR_DEVICE: Duration = Duration::from_millis(5);
+/// Server: a floor that keeps a busy loop from spinning.
+const TRANSPORT_TIMER_FLOOR_SERVER: Duration = Duration::from_millis(10);
+/// Headend: the production floor.
+const TRANSPORT_TIMER_FLOOR_HEADEND: Duration = Duration::from_millis(10);
+
+/// Embedded: the RFC 3711 §3.3.2 replay window. Provisional until measured on armv7/wasm32 (#4766).
+const TRANSPORT_REPLAY_WINDOW_EMBEDDED: usize = MIN_REPLAY_WINDOW;
+/// Device: one service's packet window.
+const TRANSPORT_REPLAY_WINDOW_DEVICE: usize = 128;
+/// Server: a lossy path's packet window.
+const TRANSPORT_REPLAY_WINDOW_SERVER: usize = 256;
+/// Headend: the widest packet window.
+const TRANSPORT_REPLAY_WINDOW_HEADEND: usize = 512;
+
+/// Embedded: a few bad DTLS records before giving up. Provisional until measured on armv7/wasm32 (#4766).
+const TRANSPORT_MAX_BAD_DTLS_RECORDS_EMBEDDED: usize = 4;
+/// Device: the usual spoof tolerance.
+const TRANSPORT_MAX_BAD_DTLS_RECORDS_DEVICE: usize = 8;
+/// Server: a noisy public endpoint.
+const TRANSPORT_MAX_BAD_DTLS_RECORDS_SERVER: usize = 16;
+/// Headend: the widest spoof tolerance.
+const TRANSPORT_MAX_BAD_DTLS_RECORDS_HEADEND: usize = 32;
+
 /// What a [`MediaTransport`] is built against, both chosen by the caller: the clock origin its
 /// [`stage::Instant`]s count from, and the cap on remote ICE candidates
 /// [`MediaTransport::add_remote_candidate`] admits before it rejects further ones (RFC 8445
@@ -380,6 +416,78 @@ pub struct MediaTransportBounds {
 }
 
 impl MediaTransportBounds {
+    /// The [`broadcast_core::Profile`] preset: every number is a documented constant of
+    /// this module, replaceable through its `with_*` setter. The clock origin is not a
+    /// limit and is the caller's: it is the one argument beyond the profile.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile, epoch: Instant) -> Self {
+        Self {
+            epoch,
+            max_remote_candidates: profile.select(
+                TRANSPORT_MAX_REMOTE_CANDIDATES_EMBEDDED,
+                TRANSPORT_MAX_REMOTE_CANDIDATES_DEVICE,
+                TRANSPORT_MAX_REMOTE_CANDIDATES_SERVER,
+                TRANSPORT_MAX_REMOTE_CANDIDATES_HEADEND,
+            ),
+            timer_floor: profile.select(
+                TRANSPORT_TIMER_FLOOR_EMBEDDED,
+                TRANSPORT_TIMER_FLOOR_DEVICE,
+                TRANSPORT_TIMER_FLOOR_SERVER,
+                TRANSPORT_TIMER_FLOOR_HEADEND,
+            ),
+            replay_window: profile.select(
+                TRANSPORT_REPLAY_WINDOW_EMBEDDED,
+                TRANSPORT_REPLAY_WINDOW_DEVICE,
+                TRANSPORT_REPLAY_WINDOW_SERVER,
+                TRANSPORT_REPLAY_WINDOW_HEADEND,
+            ),
+            max_consecutive_bad_dtls_records: profile.select(
+                TRANSPORT_MAX_BAD_DTLS_RECORDS_EMBEDDED,
+                TRANSPORT_MAX_BAD_DTLS_RECORDS_DEVICE,
+                TRANSPORT_MAX_BAD_DTLS_RECORDS_SERVER,
+                TRANSPORT_MAX_BAD_DTLS_RECORDS_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::epoch`].
+    #[must_use]
+    pub fn with_epoch(mut self, epoch: Instant) -> Self {
+        self.epoch = epoch;
+        self
+    }
+
+    /// Replace [`Self::max_remote_candidates`].
+    #[must_use]
+    pub fn with_max_remote_candidates(mut self, max_remote_candidates: usize) -> Self {
+        self.max_remote_candidates = max_remote_candidates;
+        self
+    }
+
+    /// Replace [`Self::timer_floor`].
+    #[must_use]
+    pub fn with_timer_floor(mut self, timer_floor: Duration) -> Self {
+        self.timer_floor = timer_floor;
+        self
+    }
+
+    /// Replace [`Self::replay_window`].
+    #[must_use]
+    pub fn with_replay_window(mut self, replay_window: usize) -> Self {
+        self.replay_window = replay_window;
+        self
+    }
+
+    /// Replace [`Self::max_consecutive_bad_dtls_records`].
+    #[must_use]
+    pub fn with_max_consecutive_bad_dtls_records(
+        mut self,
+        max_consecutive_bad_dtls_records: usize,
+    ) -> Self {
+        self.max_consecutive_bad_dtls_records = max_consecutive_bad_dtls_records;
+        self
+    }
+
     /// Refuse a bound that cannot work: a `timer_floor` of zero removes the floor that stops
     /// [`MediaTransport::on_deadline`] spinning a core, and `max_remote_candidates == 0` drops
     /// every datagram from every peer so ICE can never complete.
@@ -2205,6 +2313,39 @@ mod tests {
     }
 
     const TEST_EPOCH_ELAPSED_US: u64 = 1_000_000;
+
+    #[test]
+    fn transport_presets_pin_the_server_and_headend_values() {
+        use broadcast_core::Profile;
+        let epoch = Instant::now();
+        let server = MediaTransportBounds::for_profile(Profile::Server, epoch);
+        assert_eq!(server.epoch, epoch);
+        assert_eq!(server.max_remote_candidates, MAX_REMOTE_CANDIDATES);
+        assert_eq!(server.timer_floor, Duration::from_millis(10));
+        assert_eq!(server.replay_window, 256);
+        let headend = MediaTransportBounds::for_profile(Profile::Headend, epoch);
+        assert_eq!(headend.max_remote_candidates, 256);
+        assert_eq!(headend.replay_window, 512);
+    }
+
+    #[test]
+    fn transport_caps_grow_with_the_profile() {
+        use broadcast_core::Profile;
+        let epoch = Instant::now();
+        let values = Profile::ALL.map(|p| {
+            let l = MediaTransportBounds::for_profile(p, epoch);
+            [
+                l.max_remote_candidates,
+                l.replay_window,
+                l.max_consecutive_bad_dtls_records,
+            ]
+        });
+        assert!(
+            values
+                .windows(2)
+                .all(|w| w[0].iter().zip(w[1].iter()).all(|(a, b)| a <= b))
+        );
+    }
 
     #[test]
     fn timers_are_scheduled_from_the_callers_epoch_not_the_clock() {

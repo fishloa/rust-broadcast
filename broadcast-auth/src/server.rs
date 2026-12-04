@@ -199,6 +199,24 @@ pub struct Verifier {
 /// The time source a [`Verifier`] reads nonce ages from.
 type Clock = Box<dyn Fn() -> jiff::Timestamp + Send + Sync>;
 
+/// Embedded: a short nonce life on a small device. Provisional until measured on armv7/wasm32 (#4766).
+const DIGEST_NONCE_LIFETIME_EMBEDDED: Duration = Duration::from_secs(60);
+/// Device: one service's login window.
+const DIGEST_NONCE_LIFETIME_DEVICE: Duration = Duration::from_secs(300);
+/// Server: ten minutes, long enough for a stale nonce to be refreshed once without holding replay state all day.
+const DIGEST_NONCE_LIFETIME_SERVER: Duration = Duration::from_secs(600);
+/// Headend: a proxied caller's long replay window.
+const DIGEST_NONCE_LIFETIME_HEADEND: Duration = Duration::from_secs(900);
+
+/// Embedded: the smallest replay table. Provisional until measured on armv7/wasm32 (#4766).
+const DIGEST_NC_CAPACITY_EMBEDDED: usize = 256;
+/// Device: one playback client's challenges.
+const DIGEST_NC_CAPACITY_DEVICE: usize = 1024;
+/// Server: several callers' challenges.
+const DIGEST_NC_CAPACITY_SERVER: usize = 4096;
+/// Headend: many proxied callers' challenges.
+const DIGEST_NC_CAPACITY_HEADEND: usize = 16 << 10;
+
 /// The two numbers a Digest [`Verifier`] needs, both chosen by the caller
 /// (RFC 7616 §5.4 leaves the nonce lifetime to the server).
 ///
@@ -214,6 +232,42 @@ pub struct DigestLimits {
     pub nonce_lifetime: Duration,
     /// How many `(nonce, cnonce)` pairs are tracked.
     pub nc_capacity: usize,
+}
+
+impl DigestLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            nonce_lifetime: profile.select(
+                DIGEST_NONCE_LIFETIME_EMBEDDED,
+                DIGEST_NONCE_LIFETIME_DEVICE,
+                DIGEST_NONCE_LIFETIME_SERVER,
+                DIGEST_NONCE_LIFETIME_HEADEND,
+            ),
+            nc_capacity: profile.select(
+                DIGEST_NC_CAPACITY_EMBEDDED,
+                DIGEST_NC_CAPACITY_DEVICE,
+                DIGEST_NC_CAPACITY_SERVER,
+                DIGEST_NC_CAPACITY_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::nonce_lifetime`].
+    #[must_use]
+    pub fn with_nonce_lifetime(mut self, nonce_lifetime: Duration) -> Self {
+        self.nonce_lifetime = nonce_lifetime;
+        self
+    }
+
+    /// Replace [`Self::nc_capacity`].
+    #[must_use]
+    pub fn with_nc_capacity(mut self, nc_capacity: usize) -> Self {
+        self.nc_capacity = nc_capacity;
+        self
+    }
 }
 
 /// Width of the per-pair `nc` anti-replay window: how far below the highest
@@ -2346,5 +2400,35 @@ mod tests {
         }
         assert_eq!(decode_ext_value("UTF-8''ad%6din").as_deref(), Some("admin"));
         assert_eq!(decode_ext_value("utf-8''admin").as_deref(), Some("admin"));
+    }
+
+    #[test]
+    fn digest_presets_pin_every_server_field_as_a_literal() {
+        use broadcast_core::Profile;
+        let l = DigestLimits::for_profile(Profile::Server);
+        assert_eq!(l.nonce_lifetime, Duration::from_secs(600));
+        assert_eq!(l.nc_capacity, 4096);
+    }
+
+    #[test]
+    fn digest_presets_pin_every_headend_field_as_a_literal() {
+        use broadcast_core::Profile;
+        let l = DigestLimits::for_profile(Profile::Headend);
+        assert_eq!(l.nonce_lifetime, Duration::from_secs(900));
+        assert_eq!(l.nc_capacity, 16 * 1024);
+    }
+
+    #[test]
+    fn digest_caps_grow_with_the_profile() {
+        use broadcast_core::Profile;
+        let values = Profile::ALL.map(|p| {
+            let l = DigestLimits::for_profile(p);
+            (l.nonce_lifetime, l.nc_capacity)
+        });
+        assert!(
+            values
+                .windows(2)
+                .all(|w| w[0].0 <= w[1].0 && w[0].1 <= w[1].1)
+        );
     }
 }

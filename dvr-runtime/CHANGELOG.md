@@ -5,6 +5,10 @@ All notable changes to this crate are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+
+- `CacheLimits::for_profile` sets the segment byte ceiling to 64 MiB on every profile (Embedded was 4 MiB, Headend 256 MiB), so a 4K segment fits everywhere (#4766).
+
 ### Added
 
 - `FsError::Shared(Arc<FsError>)` carries a failed slot's original error to its immediate caller without rebuilding an I/O error and losing `raw_os_error`; `Handover::error()` still exposes the original failure.
@@ -12,6 +16,10 @@ All notable changes to this crate are documented here. The format follows
 ### Fixed
 
 - A failed `RecorderSlot` no longer reports a clean handover: the error that failed it and the backlog it dropped are carried into `Handover::error` and `Handover::lost`, including after a later `finish` attempt or a retarget. The backlog stays owned by the slot so segments published after the failure are counted at handover, not when it fails (#4780).
+
+### Breaking
+
+- `RetentionLimits::unset()` is replaced by `RetentionLimits::unlimited()`: the two `Option` fields become `RetentionCap::{Limited, Unlimited}`, so an unlimited axis is an explicit variant rather than an absent value. `RetentionLimits` and `fs::CacheLimits` gain `for_profile` and typed `with_*` setters (#4766).
 
 ## [0.2.0] - 2026-12-04
 ### Breaking

@@ -560,7 +560,7 @@ impl DvrConfig {
     }
 
     fn retention(&self) -> RetentionLimits {
-        let mut retention = RetentionLimits::unset();
+        let mut retention = RetentionLimits::unlimited();
         if let Some(periods) = NonZeroUsize::new(self.retention_periods) {
             retention = retention.with_periods(periods);
         }
@@ -1015,8 +1015,14 @@ mod tests {
         assert_eq!(config.container, ArchiveContainer::Ts);
         assert_eq!(config.target_duration, Duration::from_secs(2));
         assert_eq!(config.period_duration, Some(Duration::from_secs(60)));
-        assert_eq!(config.retention.periods, NonZeroUsize::new(4));
-        assert_eq!(config.retention.bytes, NonZeroU64::new(4096));
+        assert_eq!(
+            config.retention.periods,
+            dvr_runtime::RetentionCap::Limited(NonZeroUsize::new(4).expect("nonzero"))
+        );
+        assert_eq!(
+            config.retention.bytes,
+            dvr_runtime::RetentionCap::Limited(NonZeroU64::new(4096).expect("nonzero"))
+        );
         assert_eq!(config.seq_offset, 41);
         assert_eq!(config.programme_service.map(|p| p.service_id), Some(0x0601));
 
