@@ -295,6 +295,35 @@ fn a_zero_target_duration_is_refused_with_a_typed_error() {
     );
 }
 
+/// A duration shorter than half a tick rounds to zero and is refused, not
+/// clamped to one tick.
+#[test]
+fn a_target_duration_below_one_tick_is_refused() {
+    let state = state(1);
+    let error = render_period_document(
+        &state.window_segments(),
+        &[video_spec(1)],
+        PeriodDocument::new(
+            1,
+            true,
+            1,
+            Generation::new(1),
+            origin(),
+            Duration::from_nanos(5),
+            PART,
+            Duration::from_secs(2),
+            DashFlavour::Standard,
+        )
+        .expect("nonzero duration"),
+        &test_harness::limits::dash(),
+    )
+    .expect_err("zero ticks");
+    assert!(
+        matches!(error, dash_runtime::server::DurationError::ZeroTicks { .. }),
+        "{error:?}"
+    );
+}
+
 /// The typed duration error reaches a caller that renders through `render_mpd_at`.
 #[test]
 fn render_mpd_at_reports_a_zero_target_duration_to_the_caller() {
@@ -705,7 +734,8 @@ fn assembled_periods_keep_the_presentation_level_attributes() {
         .expect("valid period"),
         &test_harness::limits::dash(),
     )
-    .expect("renders");
+    .expect("renderable")
+    .expect("MPD");
     let template = broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .expect("parses");
     let min_buffer_time = template.min_buffer_time;
