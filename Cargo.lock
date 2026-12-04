@@ -2535,6 +2535,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mp4-emsg"
+version = "0.10.0"
+
+[[package]]
 name = "mpeg-pes"
 version = "0.11.0"
 dependencies = [
@@ -3480,6 +3484,10 @@ dependencies = [
  "sansio",
  "url",
 ]
+
+[[package]]
+name = "rtcp-packet"
+version = "0.6.0"
 
 [[package]]
 name = "rtmp-runtime"
@@ -4601,6 +4609,10 @@ dependencies = [
  "test-harness",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "tshttp-runtime"
+version = "0.2.0"
 
 [[package]]
 name = "ttml-subtitle"
