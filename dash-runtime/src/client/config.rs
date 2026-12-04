@@ -942,7 +942,10 @@ mod dash_client_presets {
     fn pull_limits_pin_every_server_field_as_a_literal() {
         let l = PullLimits::for_profile(Profile::Server);
         assert_eq!(l.limits.max_bytes, 16 * 1024 * 1024);
-        assert_eq!(l.isobmff_limits, isobmff::Limits::for_profile(Profile::Server));
+        assert_eq!(
+            l.isobmff_limits,
+            isobmff::Limits::for_profile(Profile::Server)
+        );
         assert_eq!(l.max_segment_bytes, 128 * 1024 * 1024);
         assert_eq!(l.max_inflight_segments, 4);
         assert_eq!(l.max_segment_failures, 8);
@@ -955,7 +958,10 @@ mod dash_client_presets {
     fn pull_limits_pin_every_headend_field_as_a_literal() {
         let l = PullLimits::for_profile(Profile::Headend);
         assert_eq!(l.limits.max_bytes, 64 * 1024 * 1024);
-        assert_eq!(l.isobmff_limits, isobmff::Limits::for_profile(Profile::Headend));
+        assert_eq!(
+            l.isobmff_limits,
+            isobmff::Limits::for_profile(Profile::Headend)
+        );
         assert_eq!(l.max_segment_bytes, 256 * 1024 * 1024);
         assert_eq!(l.max_inflight_segments, 16);
         assert_eq!(l.max_segment_failures, 16);

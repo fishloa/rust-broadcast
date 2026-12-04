@@ -476,7 +476,12 @@ fn read_full(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
 /// Run the container codec checks over an MP4 by driving the seekable demux
 /// stage with bounded reads.
 fn check_mp4_input(file: &mut File, len: u64, report: &mut Report) -> io::Result<()> {
-    check_mp4_file(file, len, report, isobmff::Limits::for_profile(broadcast_core::Profile::Headend))
+    check_mp4_file(
+        file,
+        len,
+        report,
+        isobmff::Limits::for_profile(broadcast_core::Profile::Headend),
+    )
 }
 
 fn emit_check_report(report: &Report, json: bool) -> Result<(), Box<dyn std::error::Error>> {

@@ -773,7 +773,9 @@ mod retention_presets {
         );
         assert_eq!(
             server.bytes,
-            RetentionCap::Limited(std::num::NonZeroU64::new(64 * 1024 * 1024 * 1024).expect("nonzero"))
+            RetentionCap::Limited(
+                std::num::NonZeroU64::new(64 * 1024 * 1024 * 1024).expect("nonzero")
+            )
         );
         let headend = RetentionLimits::for_profile(Profile::Headend);
         assert_eq!(
@@ -782,7 +784,9 @@ mod retention_presets {
         );
         assert_eq!(
             headend.bytes,
-            RetentionCap::Limited(std::num::NonZeroU64::new(512 * 1024 * 1024 * 1024).expect("nonzero"))
+            RetentionCap::Limited(
+                std::num::NonZeroU64::new(512 * 1024 * 1024 * 1024).expect("nonzero")
+            )
         );
     }
 

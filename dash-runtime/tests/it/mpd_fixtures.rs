@@ -168,7 +168,6 @@ fn every_committed_mpd_parses_under_the_embedded_preset() {
     assert!(!files.is_empty(), "expected committed MPD fixtures");
     for file in files {
         let bytes = std::fs::read(&file).expect("read MPD fixture");
-        Mpd::parse_with(&bytes, &limits)
-            .unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        Mpd::parse_with(&bytes, &limits).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
     }
 }
