@@ -2510,3 +2510,151 @@ mod tests {
         assert_eq!(samples, 1, "the empty access unit is still a sample");
     }
 }
+
+/// Embedded: 16 levels and 1024 values, a small encoder's onMetaData. Provisional until measured on armv7/wasm32 (#4766).
+const FLV_DEMUX_AMF0_EMBEDDED: Amf0Limits = Amf0Limits {
+    max_depth: 16,
+    max_values: 1024,
+};
+/// Device: 32 levels and 4096 values, above any encoder's onMetaData.
+const FLV_DEMUX_AMF0_DEVICE: Amf0Limits = Amf0Limits {
+    max_depth: 32,
+    max_values: 4096,
+};
+/// Server: 32 levels and 4096 values, the origin's RTMP values.
+const FLV_DEMUX_AMF0_SERVER: Amf0Limits = Amf0Limits {
+    max_depth: 32,
+    max_values: 4096,
+};
+/// Headend: 32 levels and 4096 values, the packager's values.
+const FLV_DEMUX_AMF0_HEADEND: Amf0Limits = Amf0Limits {
+    max_depth: 32,
+    max_values: 4096,
+};
+/// Embedded: 256 KiB scanned per feed behind a damaged header. Provisional until measured on armv7/wasm32 (#4766).
+const FLV_DEMUX_MAX_RESYNC_BYTES_EMBEDDED: core::num::NonZeroUsize =
+    crate::units::non_zero(256 * 1024);
+/// Device: 1 MiB scanned per feed behind a damaged header.
+const FLV_DEMUX_MAX_RESYNC_BYTES_DEVICE: core::num::NonZeroUsize =
+    crate::units::non_zero(crate::units::BYTES_PER_MIB);
+/// Server: 1 MiB, the origin's resync window.
+const FLV_DEMUX_MAX_RESYNC_BYTES_SERVER: core::num::NonZeroUsize =
+    crate::units::non_zero(crate::units::BYTES_PER_MIB);
+/// Headend: 1 MiB, the packager's resync window.
+const FLV_DEMUX_MAX_RESYNC_BYTES_HEADEND: core::num::NonZeroUsize =
+    crate::units::non_zero(crate::units::BYTES_PER_MIB);
+
+impl FlvDemuxLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            amf0: profile.select(
+                FLV_DEMUX_AMF0_EMBEDDED,
+                FLV_DEMUX_AMF0_DEVICE,
+                FLV_DEMUX_AMF0_SERVER,
+                FLV_DEMUX_AMF0_HEADEND,
+            ),
+            max_resync_bytes: profile.select(
+                FLV_DEMUX_MAX_RESYNC_BYTES_EMBEDDED,
+                FLV_DEMUX_MAX_RESYNC_BYTES_DEVICE,
+                FLV_DEMUX_MAX_RESYNC_BYTES_SERVER,
+                FLV_DEMUX_MAX_RESYNC_BYTES_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::amf0`].
+    #[must_use]
+    pub fn with_amf0(mut self, amf0: Amf0Limits) -> Self {
+        self.amf0 = amf0;
+        self
+    }
+
+    /// Replace [`Self::max_resync_bytes`].
+    #[must_use]
+    pub fn with_max_resync_bytes(mut self, max_resync_bytes: core::num::NonZeroUsize) -> Self {
+        self.max_resync_bytes = max_resync_bytes;
+        self
+    }
+}
+
+#[cfg(test)]
+mod flv_demux_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = FlvDemuxLimits::for_profile(Profile::Embedded);
+            assert_eq!(limits.amf0, FLV_DEMUX_AMF0_EMBEDDED, "amf0");
+            assert_eq!(
+                limits.max_resync_bytes, FLV_DEMUX_MAX_RESYNC_BYTES_EMBEDDED,
+                "max_resync_bytes"
+            );
+        }
+        {
+            let limits = FlvDemuxLimits::for_profile(Profile::Device);
+            assert_eq!(limits.amf0, FLV_DEMUX_AMF0_DEVICE, "amf0");
+            assert_eq!(
+                limits.max_resync_bytes, FLV_DEMUX_MAX_RESYNC_BYTES_DEVICE,
+                "max_resync_bytes"
+            );
+        }
+        {
+            let limits = FlvDemuxLimits::for_profile(Profile::Server);
+            assert_eq!(limits.amf0, FLV_DEMUX_AMF0_SERVER, "amf0");
+            assert_eq!(
+                limits.max_resync_bytes, FLV_DEMUX_MAX_RESYNC_BYTES_SERVER,
+                "max_resync_bytes"
+            );
+        }
+        {
+            let limits = FlvDemuxLimits::for_profile(Profile::Headend);
+            assert_eq!(limits.amf0, FLV_DEMUX_AMF0_HEADEND, "amf0");
+            assert_eq!(
+                limits.max_resync_bytes, FLV_DEMUX_MAX_RESYNC_BYTES_HEADEND,
+                "max_resync_bytes"
+            );
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| FlvDemuxLimits::for_profile(p).amf0.max_depth);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "amf0.max_depth: {v:?}");
+        let v = Profile::ALL.map(|p| FlvDemuxLimits::for_profile(p).amf0.max_values);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "amf0.max_values: {v:?}");
+        let v = Profile::ALL.map(|p| FlvDemuxLimits::for_profile(p).max_resync_bytes);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_resync_bytes: {v:?}"
+        );
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = FlvDemuxLimits::for_profile(Profile::Server);
+            let value = Amf0Limits {
+                max_depth: 1,
+                max_values: 1,
+            };
+            let changed = base.with_amf0(value);
+            assert_eq!(changed.amf0, value);
+            assert_eq!(
+                changed.max_resync_bytes, base.max_resync_bytes,
+                "max_resync_bytes"
+            );
+        }
+        {
+            let base = FlvDemuxLimits::for_profile(Profile::Server);
+            let value = crate::units::non_zero(1);
+            let changed = base.with_max_resync_bytes(value);
+            assert_eq!(changed.max_resync_bytes, value);
+            assert_eq!(changed.amf0, base.amf0, "amf0");
+        }
+    }
+}

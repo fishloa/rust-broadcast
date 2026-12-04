@@ -2595,3 +2595,315 @@ mod tests {
         assert!(hold <= MAX_REORDER_DEPTH + 1, "held {hold}");
     }
 }
+
+/// Embedded: 1 MiB, one HD access unit of a camera stream. Provisional until measured on armv7/wasm32 (#4766).
+const RTP_STREAM_MAX_AU_BYTES_EMBEDDED: usize = crate::units::BYTES_PER_MIB;
+/// Device: 4 MiB, the value the depacketiser used before it became the caller's.
+const RTP_STREAM_MAX_AU_BYTES_DEVICE: usize = 4 * crate::units::BYTES_PER_MIB;
+/// Server: 4 MiB, the origin's value.
+const RTP_STREAM_MAX_AU_BYTES_SERVER: usize = 4 * crate::units::BYTES_PER_MIB;
+/// Headend: 4 MiB, one UHD access unit.
+const RTP_STREAM_MAX_AU_BYTES_HEADEND: usize = 4 * crate::units::BYTES_PER_MIB;
+/// Embedded: 64 access units awaiting presentation order. Provisional until measured on armv7/wasm32 (#4766).
+const RTP_STREAM_MAX_REORDER_WINDOW_EMBEDDED: usize = 64;
+/// Device: 256 access units, the depacketiser's former value.
+const RTP_STREAM_MAX_REORDER_WINDOW_DEVICE: usize = 256;
+/// Server: 256 access units, the origin's value.
+const RTP_STREAM_MAX_REORDER_WINDOW_SERVER: usize = 256;
+/// Headend: 256 access units.
+const RTP_STREAM_MAX_REORDER_WINDOW_HEADEND: usize = 256;
+/// Embedded: 8 packets of sequence reorder. Provisional until measured on armv7/wasm32 (#4766).
+const RTP_STREAM_REORDER_DEPTH_EMBEDDED: usize = 8;
+/// Device: 16 packets, the depacketiser's former value.
+const RTP_STREAM_REORDER_DEPTH_DEVICE: usize = 16;
+/// Server: 16 packets, the origin's value.
+const RTP_STREAM_REORDER_DEPTH_SERVER: usize = 16;
+/// Headend: 16 packets.
+const RTP_STREAM_REORDER_DEPTH_HEADEND: usize = 16;
+/// Embedded: 16 pending loss signals between drains. Provisional until measured on armv7/wasm32 (#4766).
+const RTP_STREAM_MAX_LOSS_EVENTS_EMBEDDED: core::num::NonZeroUsize = crate::units::non_zero(16);
+/// Device: 64 pending loss signals between drains.
+const RTP_STREAM_MAX_LOSS_EVENTS_DEVICE: core::num::NonZeroUsize = crate::units::non_zero(64);
+/// Server: 64 pending loss signals, the origin's WHIP value.
+const RTP_STREAM_MAX_LOSS_EVENTS_SERVER: core::num::NonZeroUsize = crate::units::non_zero(64);
+/// Headend: 256 pending loss signals across many sessions' bursts.
+const RTP_STREAM_MAX_LOSS_EVENTS_HEADEND: core::num::NonZeroUsize = crate::units::non_zero(256);
+/// Every profile reads tracks within one hour of each other as one sender's offset, the origin's value.
+const RTP_STREAM_MAX_TRACK_WALL_SKEW: core::time::Duration = core::time::Duration::from_secs(3600);
+
+impl RtpStreamLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_au_bytes: profile.select(
+                RTP_STREAM_MAX_AU_BYTES_EMBEDDED,
+                RTP_STREAM_MAX_AU_BYTES_DEVICE,
+                RTP_STREAM_MAX_AU_BYTES_SERVER,
+                RTP_STREAM_MAX_AU_BYTES_HEADEND,
+            ),
+            max_reorder_window: profile.select(
+                RTP_STREAM_MAX_REORDER_WINDOW_EMBEDDED,
+                RTP_STREAM_MAX_REORDER_WINDOW_DEVICE,
+                RTP_STREAM_MAX_REORDER_WINDOW_SERVER,
+                RTP_STREAM_MAX_REORDER_WINDOW_HEADEND,
+            ),
+            reorder_depth: profile.select(
+                RTP_STREAM_REORDER_DEPTH_EMBEDDED,
+                RTP_STREAM_REORDER_DEPTH_DEVICE,
+                RTP_STREAM_REORDER_DEPTH_SERVER,
+                RTP_STREAM_REORDER_DEPTH_HEADEND,
+            ),
+            max_loss_events: profile.select(
+                RTP_STREAM_MAX_LOSS_EVENTS_EMBEDDED,
+                RTP_STREAM_MAX_LOSS_EVENTS_DEVICE,
+                RTP_STREAM_MAX_LOSS_EVENTS_SERVER,
+                RTP_STREAM_MAX_LOSS_EVENTS_HEADEND,
+            ),
+            max_track_wall_skew: RTP_STREAM_MAX_TRACK_WALL_SKEW,
+        }
+    }
+
+    /// Replace [`Self::max_au_bytes`].
+    #[must_use]
+    pub fn with_max_au_bytes(mut self, max_au_bytes: usize) -> Self {
+        self.max_au_bytes = max_au_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_reorder_window`].
+    #[must_use]
+    pub fn with_max_reorder_window(mut self, max_reorder_window: usize) -> Self {
+        self.max_reorder_window = max_reorder_window;
+        self
+    }
+
+    /// Replace [`Self::reorder_depth`].
+    #[must_use]
+    pub fn with_reorder_depth(mut self, reorder_depth: usize) -> Self {
+        self.reorder_depth = reorder_depth;
+        self
+    }
+
+    /// Replace [`Self::max_loss_events`].
+    #[must_use]
+    pub fn with_max_loss_events(mut self, max_loss_events: core::num::NonZeroUsize) -> Self {
+        self.max_loss_events = max_loss_events;
+        self
+    }
+
+    /// Replace [`Self::max_track_wall_skew`].
+    #[must_use]
+    pub fn with_max_track_wall_skew(mut self, max_track_wall_skew: core::time::Duration) -> Self {
+        self.max_track_wall_skew = max_track_wall_skew;
+        self
+    }
+}
+
+#[cfg(test)]
+mod rtp_stream_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = RtpStreamLimits::for_profile(Profile::Embedded);
+            assert_eq!(
+                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES_EMBEDDED,
+                "max_au_bytes"
+            );
+            assert_eq!(
+                limits.max_reorder_window, RTP_STREAM_MAX_REORDER_WINDOW_EMBEDDED,
+                "max_reorder_window"
+            );
+            assert_eq!(
+                limits.reorder_depth, RTP_STREAM_REORDER_DEPTH_EMBEDDED,
+                "reorder_depth"
+            );
+            assert_eq!(
+                limits.max_loss_events, RTP_STREAM_MAX_LOSS_EVENTS_EMBEDDED,
+                "max_loss_events"
+            );
+            assert_eq!(
+                limits.max_track_wall_skew, RTP_STREAM_MAX_TRACK_WALL_SKEW,
+                "max_track_wall_skew"
+            );
+        }
+        {
+            let limits = RtpStreamLimits::for_profile(Profile::Device);
+            assert_eq!(
+                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES_DEVICE,
+                "max_au_bytes"
+            );
+            assert_eq!(
+                limits.max_reorder_window, RTP_STREAM_MAX_REORDER_WINDOW_DEVICE,
+                "max_reorder_window"
+            );
+            assert_eq!(
+                limits.reorder_depth, RTP_STREAM_REORDER_DEPTH_DEVICE,
+                "reorder_depth"
+            );
+            assert_eq!(
+                limits.max_loss_events, RTP_STREAM_MAX_LOSS_EVENTS_DEVICE,
+                "max_loss_events"
+            );
+            assert_eq!(
+                limits.max_track_wall_skew, RTP_STREAM_MAX_TRACK_WALL_SKEW,
+                "max_track_wall_skew"
+            );
+        }
+        {
+            let limits = RtpStreamLimits::for_profile(Profile::Server);
+            assert_eq!(
+                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES_SERVER,
+                "max_au_bytes"
+            );
+            assert_eq!(
+                limits.max_reorder_window, RTP_STREAM_MAX_REORDER_WINDOW_SERVER,
+                "max_reorder_window"
+            );
+            assert_eq!(
+                limits.reorder_depth, RTP_STREAM_REORDER_DEPTH_SERVER,
+                "reorder_depth"
+            );
+            assert_eq!(
+                limits.max_loss_events, RTP_STREAM_MAX_LOSS_EVENTS_SERVER,
+                "max_loss_events"
+            );
+            assert_eq!(
+                limits.max_track_wall_skew, RTP_STREAM_MAX_TRACK_WALL_SKEW,
+                "max_track_wall_skew"
+            );
+        }
+        {
+            let limits = RtpStreamLimits::for_profile(Profile::Headend);
+            assert_eq!(
+                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES_HEADEND,
+                "max_au_bytes"
+            );
+            assert_eq!(
+                limits.max_reorder_window, RTP_STREAM_MAX_REORDER_WINDOW_HEADEND,
+                "max_reorder_window"
+            );
+            assert_eq!(
+                limits.reorder_depth, RTP_STREAM_REORDER_DEPTH_HEADEND,
+                "reorder_depth"
+            );
+            assert_eq!(
+                limits.max_loss_events, RTP_STREAM_MAX_LOSS_EVENTS_HEADEND,
+                "max_loss_events"
+            );
+            assert_eq!(
+                limits.max_track_wall_skew, RTP_STREAM_MAX_TRACK_WALL_SKEW,
+                "max_track_wall_skew"
+            );
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| RtpStreamLimits::for_profile(p).max_au_bytes);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_au_bytes: {v:?}");
+        let v = Profile::ALL.map(|p| RtpStreamLimits::for_profile(p).max_reorder_window);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_reorder_window: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| RtpStreamLimits::for_profile(p).reorder_depth);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "reorder_depth: {v:?}");
+        let v = Profile::ALL.map(|p| RtpStreamLimits::for_profile(p).max_loss_events);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_loss_events: {v:?}");
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = RtpStreamLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_au_bytes(value);
+            assert_eq!(changed.max_au_bytes, value);
+            assert_eq!(
+                changed.max_reorder_window, base.max_reorder_window,
+                "max_reorder_window"
+            );
+            assert_eq!(changed.reorder_depth, base.reorder_depth, "reorder_depth");
+            assert_eq!(
+                changed.max_loss_events, base.max_loss_events,
+                "max_loss_events"
+            );
+            assert_eq!(
+                changed.max_track_wall_skew, base.max_track_wall_skew,
+                "max_track_wall_skew"
+            );
+        }
+        {
+            let base = RtpStreamLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_reorder_window(value);
+            assert_eq!(changed.max_reorder_window, value);
+            assert_eq!(changed.max_au_bytes, base.max_au_bytes, "max_au_bytes");
+            assert_eq!(changed.reorder_depth, base.reorder_depth, "reorder_depth");
+            assert_eq!(
+                changed.max_loss_events, base.max_loss_events,
+                "max_loss_events"
+            );
+            assert_eq!(
+                changed.max_track_wall_skew, base.max_track_wall_skew,
+                "max_track_wall_skew"
+            );
+        }
+        {
+            let base = RtpStreamLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_reorder_depth(value);
+            assert_eq!(changed.reorder_depth, value);
+            assert_eq!(changed.max_au_bytes, base.max_au_bytes, "max_au_bytes");
+            assert_eq!(
+                changed.max_reorder_window, base.max_reorder_window,
+                "max_reorder_window"
+            );
+            assert_eq!(
+                changed.max_loss_events, base.max_loss_events,
+                "max_loss_events"
+            );
+            assert_eq!(
+                changed.max_track_wall_skew, base.max_track_wall_skew,
+                "max_track_wall_skew"
+            );
+        }
+        {
+            let base = RtpStreamLimits::for_profile(Profile::Server);
+            let value = crate::units::non_zero(1);
+            let changed = base.with_max_loss_events(value);
+            assert_eq!(changed.max_loss_events, value);
+            assert_eq!(changed.max_au_bytes, base.max_au_bytes, "max_au_bytes");
+            assert_eq!(
+                changed.max_reorder_window, base.max_reorder_window,
+                "max_reorder_window"
+            );
+            assert_eq!(changed.reorder_depth, base.reorder_depth, "reorder_depth");
+            assert_eq!(
+                changed.max_track_wall_skew, base.max_track_wall_skew,
+                "max_track_wall_skew"
+            );
+        }
+        {
+            let base = RtpStreamLimits::for_profile(Profile::Server);
+            let value = core::time::Duration::from_secs(1);
+            let changed = base.with_max_track_wall_skew(value);
+            assert_eq!(changed.max_track_wall_skew, value);
+            assert_eq!(changed.max_au_bytes, base.max_au_bytes, "max_au_bytes");
+            assert_eq!(
+                changed.max_reorder_window, base.max_reorder_window,
+                "max_reorder_window"
+            );
+            assert_eq!(changed.reorder_depth, base.reorder_depth, "reorder_depth");
+            assert_eq!(
+                changed.max_loss_events, base.max_loss_events,
+                "max_loss_events"
+            );
+        }
+    }
+}

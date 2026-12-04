@@ -838,3 +838,128 @@ mod last_dts_tests {
         assert_eq!(clock.tick(&dts_only(140)), 40);
     }
 }
+
+/// Embedded: 1800 samples, 30 s of a 60 fps anchor. Provisional until measured on armv7/wasm32 (#4766).
+const PENDING_MAX_SAMPLES_EMBEDDED: core::num::NonZeroUsize = crate::units::non_zero(1800);
+/// Device: 7200 samples, 60 s of an anchor at 120 frames a second.
+const PENDING_MAX_SAMPLES_DEVICE: core::num::NonZeroUsize = crate::units::non_zero(7200);
+/// Server: 7200 samples, 60 s of an anchor at 120 frames a second.
+const PENDING_MAX_SAMPLES_SERVER: core::num::NonZeroUsize = crate::units::non_zero(7200);
+/// Headend: 7200 samples, the production headend value.
+const PENDING_MAX_SAMPLES_HEADEND: core::num::NonZeroUsize = crate::units::non_zero(7200);
+/// Embedded: 32 MiB of coded data waiting for a sync sample. Provisional until measured on armv7/wasm32 (#4766).
+const PENDING_MAX_BYTES_EMBEDDED: core::num::NonZeroUsize =
+    crate::units::non_zero(32 * crate::units::BYTES_PER_MIB);
+/// Device: 128 MiB of coded data waiting for a sync sample.
+const PENDING_MAX_BYTES_DEVICE: core::num::NonZeroUsize =
+    crate::units::non_zero(128 * crate::units::BYTES_PER_MIB);
+/// Server: 512 MiB, the origin's un-cut bound per track.
+const PENDING_MAX_BYTES_SERVER: core::num::NonZeroUsize =
+    crate::units::non_zero(512 * crate::units::BYTES_PER_MIB);
+/// Headend: 512 MiB, the packager's un-cut bound per track.
+const PENDING_MAX_BYTES_HEADEND: core::num::NonZeroUsize =
+    crate::units::non_zero(512 * crate::units::BYTES_PER_MIB);
+
+impl PendingLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_samples: profile.select(
+                PENDING_MAX_SAMPLES_EMBEDDED,
+                PENDING_MAX_SAMPLES_DEVICE,
+                PENDING_MAX_SAMPLES_SERVER,
+                PENDING_MAX_SAMPLES_HEADEND,
+            ),
+            max_bytes: profile.select(
+                PENDING_MAX_BYTES_EMBEDDED,
+                PENDING_MAX_BYTES_DEVICE,
+                PENDING_MAX_BYTES_SERVER,
+                PENDING_MAX_BYTES_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_samples`].
+    #[must_use]
+    pub fn with_max_samples(mut self, max_samples: core::num::NonZeroUsize) -> Self {
+        self.max_samples = max_samples;
+        self
+    }
+
+    /// Replace [`Self::max_bytes`].
+    #[must_use]
+    pub fn with_max_bytes(mut self, max_bytes: core::num::NonZeroUsize) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+}
+
+#[cfg(test)]
+mod pending_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = PendingLimits::for_profile(Profile::Embedded);
+            assert_eq!(
+                limits.max_samples, PENDING_MAX_SAMPLES_EMBEDDED,
+                "max_samples"
+            );
+            assert_eq!(limits.max_bytes, PENDING_MAX_BYTES_EMBEDDED, "max_bytes");
+        }
+        {
+            let limits = PendingLimits::for_profile(Profile::Device);
+            assert_eq!(
+                limits.max_samples, PENDING_MAX_SAMPLES_DEVICE,
+                "max_samples"
+            );
+            assert_eq!(limits.max_bytes, PENDING_MAX_BYTES_DEVICE, "max_bytes");
+        }
+        {
+            let limits = PendingLimits::for_profile(Profile::Server);
+            assert_eq!(
+                limits.max_samples, PENDING_MAX_SAMPLES_SERVER,
+                "max_samples"
+            );
+            assert_eq!(limits.max_bytes, PENDING_MAX_BYTES_SERVER, "max_bytes");
+        }
+        {
+            let limits = PendingLimits::for_profile(Profile::Headend);
+            assert_eq!(
+                limits.max_samples, PENDING_MAX_SAMPLES_HEADEND,
+                "max_samples"
+            );
+            assert_eq!(limits.max_bytes, PENDING_MAX_BYTES_HEADEND, "max_bytes");
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| PendingLimits::for_profile(p).max_samples);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_samples: {v:?}");
+        let v = Profile::ALL.map(|p| PendingLimits::for_profile(p).max_bytes);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_bytes: {v:?}");
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = PendingLimits::for_profile(Profile::Server);
+            let value = crate::units::non_zero(1);
+            let changed = base.with_max_samples(value);
+            assert_eq!(changed.max_samples, value);
+            assert_eq!(changed.max_bytes, base.max_bytes, "max_bytes");
+        }
+        {
+            let base = PendingLimits::for_profile(Profile::Server);
+            let value = crate::units::non_zero(1);
+            let changed = base.with_max_bytes(value);
+            assert_eq!(changed.max_bytes, value);
+            assert_eq!(changed.max_samples, base.max_samples, "max_samples");
+        }
+    }
+}

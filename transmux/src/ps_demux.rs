@@ -2759,3 +2759,561 @@ mod unit_limit_tests {
         );
     }
 }
+
+/// Embedded: 256 KiB examined to decide a stream's codec. Provisional until measured on armv7/wasm32 (#4766).
+const PS_DEMUX_MAX_PROBE_BYTES_EMBEDDED: usize = 256 * 1024;
+/// Device: 1 MiB, the probe the demuxer used before it became the caller's.
+const PS_DEMUX_MAX_PROBE_BYTES_DEVICE: usize = crate::units::BYTES_PER_MIB;
+/// Server: 1 MiB, the origin's file probe.
+const PS_DEMUX_MAX_PROBE_BYTES_SERVER: usize = crate::units::BYTES_PER_MIB;
+/// Headend: 1 MiB, the packager's probe.
+const PS_DEMUX_MAX_PROBE_BYTES_HEADEND: usize = crate::units::BYTES_PER_MIB;
+/// Embedded: 512 samples held per stream before its track is announced. Provisional until measured on armv7/wasm32 (#4766).
+const PS_DEMUX_MAX_HELD_SAMPLES_EMBEDDED: usize = 512;
+/// Device: 4096 samples, the value the demuxer used before it became the caller's.
+const PS_DEMUX_MAX_HELD_SAMPLES_DEVICE: usize = 4096;
+/// Server: 4096 samples, the origin's file value.
+const PS_DEMUX_MAX_HELD_SAMPLES_SERVER: usize = 4096;
+/// Headend: 4096 samples, the packager's value.
+const PS_DEMUX_MAX_HELD_SAMPLES_HEADEND: usize = 4096;
+/// Embedded: 8 MiB held per stream before its track is announced. Provisional until measured on armv7/wasm32 (#4766).
+const PS_DEMUX_MAX_HELD_BYTES_EMBEDDED: usize = 8 * crate::units::BYTES_PER_MIB;
+/// Device: 64 MiB held per stream.
+const PS_DEMUX_MAX_HELD_BYTES_DEVICE: usize = 64 * crate::units::BYTES_PER_MIB;
+/// Server: 256 MiB, the origin's file value.
+const PS_DEMUX_MAX_HELD_BYTES_SERVER: usize = 256 * crate::units::BYTES_PER_MIB;
+/// Headend: 256 MiB, the packager's value.
+const PS_DEMUX_MAX_HELD_BYTES_HEADEND: usize = 256 * crate::units::BYTES_PER_MIB;
+/// Embedded: 16 MiB held across every stream. Provisional until measured on armv7/wasm32 (#4766).
+const PS_DEMUX_MAX_TOTAL_HELD_BYTES_EMBEDDED: usize = 16 * crate::units::BYTES_PER_MIB;
+/// Device: 128 MiB held across every stream.
+const PS_DEMUX_MAX_TOTAL_HELD_BYTES_DEVICE: usize = 128 * crate::units::BYTES_PER_MIB;
+/// Server: 512 MiB, the origin's file value.
+const PS_DEMUX_MAX_TOTAL_HELD_BYTES_SERVER: usize = 512 * crate::units::BYTES_PER_MIB;
+/// Headend: 512 MiB, the packager's value.
+const PS_DEMUX_MAX_TOTAL_HELD_BYTES_HEADEND: usize = 512 * crate::units::BYTES_PER_MIB;
+/// Embedded: 16 elementary streams. Provisional until measured on armv7/wasm32 (#4766).
+const PS_DEMUX_MAX_STREAMS_EMBEDDED: usize = 16;
+/// Device: 64 elementary streams.
+const PS_DEMUX_MAX_STREAMS_DEVICE: usize = 64;
+/// Server: 256 elementary streams, the origin's file value.
+const PS_DEMUX_MAX_STREAMS_SERVER: usize = 256;
+/// Headend: 256 elementary streams, the packager's value.
+const PS_DEMUX_MAX_STREAMS_HEADEND: usize = 256;
+/// Embedded: 4 MiB, one HD picture. Provisional until measured on armv7/wasm32 (#4766).
+const PS_DEMUX_MAX_UNIT_BYTES_EMBEDDED: usize = 4 * crate::units::BYTES_PER_MIB;
+/// Device: 16 MiB, one UHD picture.
+const PS_DEMUX_MAX_UNIT_BYTES_DEVICE: usize = 16 * crate::units::BYTES_PER_MIB;
+/// Server: 64 MiB, the origin's file value.
+const PS_DEMUX_MAX_UNIT_BYTES_SERVER: usize = 64 * crate::units::BYTES_PER_MIB;
+/// Headend: 64 MiB, the packager's value.
+const PS_DEMUX_MAX_UNIT_BYTES_HEADEND: usize = 64 * crate::units::BYTES_PER_MIB;
+/// Every profile: 3600 ticks of 90 kHz, a 25 frames per second picture.
+const PS_DEMUX_FALLBACK_FRAME_DURATION: u32 = 3600;
+/// Every profile holds the largest PES a 16-bit `PES_packet_length` describes.
+const PS_DEMUX_SCANNER: PsLimits = PsLimits {
+    max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
+};
+
+impl PsDemuxLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_probe_bytes: profile.select(
+                PS_DEMUX_MAX_PROBE_BYTES_EMBEDDED,
+                PS_DEMUX_MAX_PROBE_BYTES_DEVICE,
+                PS_DEMUX_MAX_PROBE_BYTES_SERVER,
+                PS_DEMUX_MAX_PROBE_BYTES_HEADEND,
+            ),
+            max_held_samples: profile.select(
+                PS_DEMUX_MAX_HELD_SAMPLES_EMBEDDED,
+                PS_DEMUX_MAX_HELD_SAMPLES_DEVICE,
+                PS_DEMUX_MAX_HELD_SAMPLES_SERVER,
+                PS_DEMUX_MAX_HELD_SAMPLES_HEADEND,
+            ),
+            max_held_bytes: profile.select(
+                PS_DEMUX_MAX_HELD_BYTES_EMBEDDED,
+                PS_DEMUX_MAX_HELD_BYTES_DEVICE,
+                PS_DEMUX_MAX_HELD_BYTES_SERVER,
+                PS_DEMUX_MAX_HELD_BYTES_HEADEND,
+            ),
+            max_total_held_bytes: profile.select(
+                PS_DEMUX_MAX_TOTAL_HELD_BYTES_EMBEDDED,
+                PS_DEMUX_MAX_TOTAL_HELD_BYTES_DEVICE,
+                PS_DEMUX_MAX_TOTAL_HELD_BYTES_SERVER,
+                PS_DEMUX_MAX_TOTAL_HELD_BYTES_HEADEND,
+            ),
+            max_streams: profile.select(
+                PS_DEMUX_MAX_STREAMS_EMBEDDED,
+                PS_DEMUX_MAX_STREAMS_DEVICE,
+                PS_DEMUX_MAX_STREAMS_SERVER,
+                PS_DEMUX_MAX_STREAMS_HEADEND,
+            ),
+            max_unit_bytes: profile.select(
+                PS_DEMUX_MAX_UNIT_BYTES_EMBEDDED,
+                PS_DEMUX_MAX_UNIT_BYTES_DEVICE,
+                PS_DEMUX_MAX_UNIT_BYTES_SERVER,
+                PS_DEMUX_MAX_UNIT_BYTES_HEADEND,
+            ),
+            fallback_frame_duration: PS_DEMUX_FALLBACK_FRAME_DURATION,
+            scanner: PS_DEMUX_SCANNER,
+        }
+    }
+
+    /// Replace [`Self::max_probe_bytes`].
+    #[must_use]
+    pub fn with_max_probe_bytes(mut self, max_probe_bytes: usize) -> Self {
+        self.max_probe_bytes = max_probe_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_held_samples`].
+    #[must_use]
+    pub fn with_max_held_samples(mut self, max_held_samples: usize) -> Self {
+        self.max_held_samples = max_held_samples;
+        self
+    }
+
+    /// Replace [`Self::max_held_bytes`].
+    #[must_use]
+    pub fn with_max_held_bytes(mut self, max_held_bytes: usize) -> Self {
+        self.max_held_bytes = max_held_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_total_held_bytes`].
+    #[must_use]
+    pub fn with_max_total_held_bytes(mut self, max_total_held_bytes: usize) -> Self {
+        self.max_total_held_bytes = max_total_held_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_streams`].
+    #[must_use]
+    pub fn with_max_streams(mut self, max_streams: usize) -> Self {
+        self.max_streams = max_streams;
+        self
+    }
+
+    /// Replace [`Self::max_unit_bytes`].
+    #[must_use]
+    pub fn with_max_unit_bytes(mut self, max_unit_bytes: usize) -> Self {
+        self.max_unit_bytes = max_unit_bytes;
+        self
+    }
+
+    /// Replace [`Self::fallback_frame_duration`].
+    #[must_use]
+    pub fn with_fallback_frame_duration(mut self, fallback_frame_duration: u32) -> Self {
+        self.fallback_frame_duration = fallback_frame_duration;
+        self
+    }
+
+    /// Replace [`Self::scanner`].
+    #[must_use]
+    pub fn with_scanner(mut self, scanner: PsLimits) -> Self {
+        self.scanner = scanner;
+        self
+    }
+}
+
+#[cfg(test)]
+mod ps_demux_limits_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = PsDemuxLimits::for_profile(Profile::Embedded);
+            assert_eq!(
+                limits.max_probe_bytes, PS_DEMUX_MAX_PROBE_BYTES_EMBEDDED,
+                "max_probe_bytes"
+            );
+            assert_eq!(
+                limits.max_held_samples, PS_DEMUX_MAX_HELD_SAMPLES_EMBEDDED,
+                "max_held_samples"
+            );
+            assert_eq!(
+                limits.max_held_bytes, PS_DEMUX_MAX_HELD_BYTES_EMBEDDED,
+                "max_held_bytes"
+            );
+            assert_eq!(
+                limits.max_total_held_bytes, PS_DEMUX_MAX_TOTAL_HELD_BYTES_EMBEDDED,
+                "max_total_held_bytes"
+            );
+            assert_eq!(
+                limits.max_streams, PS_DEMUX_MAX_STREAMS_EMBEDDED,
+                "max_streams"
+            );
+            assert_eq!(
+                limits.max_unit_bytes, PS_DEMUX_MAX_UNIT_BYTES_EMBEDDED,
+                "max_unit_bytes"
+            );
+            assert_eq!(
+                limits.fallback_frame_duration, PS_DEMUX_FALLBACK_FRAME_DURATION,
+                "fallback_frame_duration"
+            );
+            assert_eq!(limits.scanner, PS_DEMUX_SCANNER, "scanner");
+        }
+        {
+            let limits = PsDemuxLimits::for_profile(Profile::Device);
+            assert_eq!(
+                limits.max_probe_bytes, PS_DEMUX_MAX_PROBE_BYTES_DEVICE,
+                "max_probe_bytes"
+            );
+            assert_eq!(
+                limits.max_held_samples, PS_DEMUX_MAX_HELD_SAMPLES_DEVICE,
+                "max_held_samples"
+            );
+            assert_eq!(
+                limits.max_held_bytes, PS_DEMUX_MAX_HELD_BYTES_DEVICE,
+                "max_held_bytes"
+            );
+            assert_eq!(
+                limits.max_total_held_bytes, PS_DEMUX_MAX_TOTAL_HELD_BYTES_DEVICE,
+                "max_total_held_bytes"
+            );
+            assert_eq!(
+                limits.max_streams, PS_DEMUX_MAX_STREAMS_DEVICE,
+                "max_streams"
+            );
+            assert_eq!(
+                limits.max_unit_bytes, PS_DEMUX_MAX_UNIT_BYTES_DEVICE,
+                "max_unit_bytes"
+            );
+            assert_eq!(
+                limits.fallback_frame_duration, PS_DEMUX_FALLBACK_FRAME_DURATION,
+                "fallback_frame_duration"
+            );
+            assert_eq!(limits.scanner, PS_DEMUX_SCANNER, "scanner");
+        }
+        {
+            let limits = PsDemuxLimits::for_profile(Profile::Server);
+            assert_eq!(
+                limits.max_probe_bytes, PS_DEMUX_MAX_PROBE_BYTES_SERVER,
+                "max_probe_bytes"
+            );
+            assert_eq!(
+                limits.max_held_samples, PS_DEMUX_MAX_HELD_SAMPLES_SERVER,
+                "max_held_samples"
+            );
+            assert_eq!(
+                limits.max_held_bytes, PS_DEMUX_MAX_HELD_BYTES_SERVER,
+                "max_held_bytes"
+            );
+            assert_eq!(
+                limits.max_total_held_bytes, PS_DEMUX_MAX_TOTAL_HELD_BYTES_SERVER,
+                "max_total_held_bytes"
+            );
+            assert_eq!(
+                limits.max_streams, PS_DEMUX_MAX_STREAMS_SERVER,
+                "max_streams"
+            );
+            assert_eq!(
+                limits.max_unit_bytes, PS_DEMUX_MAX_UNIT_BYTES_SERVER,
+                "max_unit_bytes"
+            );
+            assert_eq!(
+                limits.fallback_frame_duration, PS_DEMUX_FALLBACK_FRAME_DURATION,
+                "fallback_frame_duration"
+            );
+            assert_eq!(limits.scanner, PS_DEMUX_SCANNER, "scanner");
+        }
+        {
+            let limits = PsDemuxLimits::for_profile(Profile::Headend);
+            assert_eq!(
+                limits.max_probe_bytes, PS_DEMUX_MAX_PROBE_BYTES_HEADEND,
+                "max_probe_bytes"
+            );
+            assert_eq!(
+                limits.max_held_samples, PS_DEMUX_MAX_HELD_SAMPLES_HEADEND,
+                "max_held_samples"
+            );
+            assert_eq!(
+                limits.max_held_bytes, PS_DEMUX_MAX_HELD_BYTES_HEADEND,
+                "max_held_bytes"
+            );
+            assert_eq!(
+                limits.max_total_held_bytes, PS_DEMUX_MAX_TOTAL_HELD_BYTES_HEADEND,
+                "max_total_held_bytes"
+            );
+            assert_eq!(
+                limits.max_streams, PS_DEMUX_MAX_STREAMS_HEADEND,
+                "max_streams"
+            );
+            assert_eq!(
+                limits.max_unit_bytes, PS_DEMUX_MAX_UNIT_BYTES_HEADEND,
+                "max_unit_bytes"
+            );
+            assert_eq!(
+                limits.fallback_frame_duration, PS_DEMUX_FALLBACK_FRAME_DURATION,
+                "fallback_frame_duration"
+            );
+            assert_eq!(limits.scanner, PS_DEMUX_SCANNER, "scanner");
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let v = Profile::ALL.map(|p| PsDemuxLimits::for_profile(p).scanner.max_pes_bytes);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "scanner.max_pes_bytes: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| PsDemuxLimits::for_profile(p).max_probe_bytes);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_probe_bytes: {v:?}");
+        let v = Profile::ALL.map(|p| PsDemuxLimits::for_profile(p).max_held_samples);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_held_samples: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| PsDemuxLimits::for_profile(p).max_held_bytes);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_held_bytes: {v:?}");
+        let v = Profile::ALL.map(|p| PsDemuxLimits::for_profile(p).max_total_held_bytes);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_total_held_bytes: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| PsDemuxLimits::for_profile(p).max_streams);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_streams: {v:?}");
+        let v = Profile::ALL.map(|p| PsDemuxLimits::for_profile(p).max_unit_bytes);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_unit_bytes: {v:?}");
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = PsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_probe_bytes(value);
+            assert_eq!(changed.max_probe_bytes, value);
+            assert_eq!(
+                changed.max_held_samples, base.max_held_samples,
+                "max_held_samples"
+            );
+            assert_eq!(
+                changed.max_held_bytes, base.max_held_bytes,
+                "max_held_bytes"
+            );
+            assert_eq!(
+                changed.max_total_held_bytes, base.max_total_held_bytes,
+                "max_total_held_bytes"
+            );
+            assert_eq!(changed.max_streams, base.max_streams, "max_streams");
+            assert_eq!(
+                changed.max_unit_bytes, base.max_unit_bytes,
+                "max_unit_bytes"
+            );
+            assert_eq!(
+                changed.fallback_frame_duration, base.fallback_frame_duration,
+                "fallback_frame_duration"
+            );
+            assert_eq!(changed.scanner, base.scanner, "scanner");
+        }
+        {
+            let base = PsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_held_samples(value);
+            assert_eq!(changed.max_held_samples, value);
+            assert_eq!(
+                changed.max_probe_bytes, base.max_probe_bytes,
+                "max_probe_bytes"
+            );
+            assert_eq!(
+                changed.max_held_bytes, base.max_held_bytes,
+                "max_held_bytes"
+            );
+            assert_eq!(
+                changed.max_total_held_bytes, base.max_total_held_bytes,
+                "max_total_held_bytes"
+            );
+            assert_eq!(changed.max_streams, base.max_streams, "max_streams");
+            assert_eq!(
+                changed.max_unit_bytes, base.max_unit_bytes,
+                "max_unit_bytes"
+            );
+            assert_eq!(
+                changed.fallback_frame_duration, base.fallback_frame_duration,
+                "fallback_frame_duration"
+            );
+            assert_eq!(changed.scanner, base.scanner, "scanner");
+        }
+        {
+            let base = PsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_held_bytes(value);
+            assert_eq!(changed.max_held_bytes, value);
+            assert_eq!(
+                changed.max_probe_bytes, base.max_probe_bytes,
+                "max_probe_bytes"
+            );
+            assert_eq!(
+                changed.max_held_samples, base.max_held_samples,
+                "max_held_samples"
+            );
+            assert_eq!(
+                changed.max_total_held_bytes, base.max_total_held_bytes,
+                "max_total_held_bytes"
+            );
+            assert_eq!(changed.max_streams, base.max_streams, "max_streams");
+            assert_eq!(
+                changed.max_unit_bytes, base.max_unit_bytes,
+                "max_unit_bytes"
+            );
+            assert_eq!(
+                changed.fallback_frame_duration, base.fallback_frame_duration,
+                "fallback_frame_duration"
+            );
+            assert_eq!(changed.scanner, base.scanner, "scanner");
+        }
+        {
+            let base = PsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_total_held_bytes(value);
+            assert_eq!(changed.max_total_held_bytes, value);
+            assert_eq!(
+                changed.max_probe_bytes, base.max_probe_bytes,
+                "max_probe_bytes"
+            );
+            assert_eq!(
+                changed.max_held_samples, base.max_held_samples,
+                "max_held_samples"
+            );
+            assert_eq!(
+                changed.max_held_bytes, base.max_held_bytes,
+                "max_held_bytes"
+            );
+            assert_eq!(changed.max_streams, base.max_streams, "max_streams");
+            assert_eq!(
+                changed.max_unit_bytes, base.max_unit_bytes,
+                "max_unit_bytes"
+            );
+            assert_eq!(
+                changed.fallback_frame_duration, base.fallback_frame_duration,
+                "fallback_frame_duration"
+            );
+            assert_eq!(changed.scanner, base.scanner, "scanner");
+        }
+        {
+            let base = PsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_streams(value);
+            assert_eq!(changed.max_streams, value);
+            assert_eq!(
+                changed.max_probe_bytes, base.max_probe_bytes,
+                "max_probe_bytes"
+            );
+            assert_eq!(
+                changed.max_held_samples, base.max_held_samples,
+                "max_held_samples"
+            );
+            assert_eq!(
+                changed.max_held_bytes, base.max_held_bytes,
+                "max_held_bytes"
+            );
+            assert_eq!(
+                changed.max_total_held_bytes, base.max_total_held_bytes,
+                "max_total_held_bytes"
+            );
+            assert_eq!(
+                changed.max_unit_bytes, base.max_unit_bytes,
+                "max_unit_bytes"
+            );
+            assert_eq!(
+                changed.fallback_frame_duration, base.fallback_frame_duration,
+                "fallback_frame_duration"
+            );
+            assert_eq!(changed.scanner, base.scanner, "scanner");
+        }
+        {
+            let base = PsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_max_unit_bytes(value);
+            assert_eq!(changed.max_unit_bytes, value);
+            assert_eq!(
+                changed.max_probe_bytes, base.max_probe_bytes,
+                "max_probe_bytes"
+            );
+            assert_eq!(
+                changed.max_held_samples, base.max_held_samples,
+                "max_held_samples"
+            );
+            assert_eq!(
+                changed.max_held_bytes, base.max_held_bytes,
+                "max_held_bytes"
+            );
+            assert_eq!(
+                changed.max_total_held_bytes, base.max_total_held_bytes,
+                "max_total_held_bytes"
+            );
+            assert_eq!(changed.max_streams, base.max_streams, "max_streams");
+            assert_eq!(
+                changed.fallback_frame_duration, base.fallback_frame_duration,
+                "fallback_frame_duration"
+            );
+            assert_eq!(changed.scanner, base.scanner, "scanner");
+        }
+        {
+            let base = PsDemuxLimits::for_profile(Profile::Server);
+            let value = 1;
+            let changed = base.with_fallback_frame_duration(value);
+            assert_eq!(changed.fallback_frame_duration, value);
+            assert_eq!(
+                changed.max_probe_bytes, base.max_probe_bytes,
+                "max_probe_bytes"
+            );
+            assert_eq!(
+                changed.max_held_samples, base.max_held_samples,
+                "max_held_samples"
+            );
+            assert_eq!(
+                changed.max_held_bytes, base.max_held_bytes,
+                "max_held_bytes"
+            );
+            assert_eq!(
+                changed.max_total_held_bytes, base.max_total_held_bytes,
+                "max_total_held_bytes"
+            );
+            assert_eq!(changed.max_streams, base.max_streams, "max_streams");
+            assert_eq!(
+                changed.max_unit_bytes, base.max_unit_bytes,
+                "max_unit_bytes"
+            );
+            assert_eq!(changed.scanner, base.scanner, "scanner");
+        }
+        {
+            let base = PsDemuxLimits::for_profile(Profile::Server);
+            let value = PsLimits { max_pes_bytes: 1 };
+            let changed = base.with_scanner(value);
+            assert_eq!(changed.scanner, value);
+            assert_eq!(
+                changed.max_probe_bytes, base.max_probe_bytes,
+                "max_probe_bytes"
+            );
+            assert_eq!(
+                changed.max_held_samples, base.max_held_samples,
+                "max_held_samples"
+            );
+            assert_eq!(
+                changed.max_held_bytes, base.max_held_bytes,
+                "max_held_bytes"
+            );
+            assert_eq!(
+                changed.max_total_held_bytes, base.max_total_held_bytes,
+                "max_total_held_bytes"
+            );
+            assert_eq!(changed.max_streams, base.max_streams, "max_streams");
+            assert_eq!(
+                changed.max_unit_bytes, base.max_unit_bytes,
+                "max_unit_bytes"
+            );
+            assert_eq!(
+                changed.fallback_frame_duration, base.fallback_frame_duration,
+                "fallback_frame_duration"
+            );
+        }
+    }
+}

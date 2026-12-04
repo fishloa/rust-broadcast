@@ -1686,3 +1686,83 @@ mod tests {
         );
     }
 }
+
+/// Every profile fills a PCR gap up to 10 s (about 47 kB of PCR-only packets).
+const TS_HLS_MAX_PCR_FILL: core::time::Duration = core::time::Duration::from_secs(10);
+/// Every profile holds a cut 1 s for lagging audio, the origin's production value.
+const TS_HLS_CATCH_UP_HOLD: core::time::Duration = core::time::Duration::from_secs(1);
+
+impl TsHlsTimings {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter. Neither time sizes
+    /// memory, so every profile gets the same two.
+    #[must_use]
+    pub fn for_profile(_profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_pcr_fill: TS_HLS_MAX_PCR_FILL,
+            catch_up_hold: TS_HLS_CATCH_UP_HOLD,
+        }
+    }
+
+    /// Replace [`Self::max_pcr_fill`].
+    #[must_use]
+    pub fn with_max_pcr_fill(mut self, max_pcr_fill: core::time::Duration) -> Self {
+        self.max_pcr_fill = max_pcr_fill;
+        self
+    }
+
+    /// Replace [`Self::catch_up_hold`].
+    #[must_use]
+    pub fn with_catch_up_hold(mut self, catch_up_hold: core::time::Duration) -> Self {
+        self.catch_up_hold = catch_up_hold;
+        self
+    }
+}
+
+#[cfg(test)]
+mod ts_hls_timings_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn every_field_is_its_named_constant() {
+        {
+            let limits = TsHlsTimings::for_profile(Profile::Embedded);
+            assert_eq!(limits.max_pcr_fill, TS_HLS_MAX_PCR_FILL, "max_pcr_fill");
+            assert_eq!(limits.catch_up_hold, TS_HLS_CATCH_UP_HOLD, "catch_up_hold");
+        }
+        {
+            let limits = TsHlsTimings::for_profile(Profile::Device);
+            assert_eq!(limits.max_pcr_fill, TS_HLS_MAX_PCR_FILL, "max_pcr_fill");
+            assert_eq!(limits.catch_up_hold, TS_HLS_CATCH_UP_HOLD, "catch_up_hold");
+        }
+        {
+            let limits = TsHlsTimings::for_profile(Profile::Server);
+            assert_eq!(limits.max_pcr_fill, TS_HLS_MAX_PCR_FILL, "max_pcr_fill");
+            assert_eq!(limits.catch_up_hold, TS_HLS_CATCH_UP_HOLD, "catch_up_hold");
+        }
+        {
+            let limits = TsHlsTimings::for_profile(Profile::Headend);
+            assert_eq!(limits.max_pcr_fill, TS_HLS_MAX_PCR_FILL, "max_pcr_fill");
+            assert_eq!(limits.catch_up_hold, TS_HLS_CATCH_UP_HOLD, "catch_up_hold");
+        }
+    }
+
+    #[test]
+    fn each_setter_changes_only_its_field() {
+        {
+            let base = TsHlsTimings::for_profile(Profile::Server);
+            let value = core::time::Duration::from_millis(1);
+            let changed = base.with_max_pcr_fill(value);
+            assert_eq!(changed.max_pcr_fill, value);
+            assert_eq!(changed.catch_up_hold, base.catch_up_hold, "catch_up_hold");
+        }
+        {
+            let base = TsHlsTimings::for_profile(Profile::Server);
+            let value = core::time::Duration::from_millis(1);
+            let changed = base.with_catch_up_hold(value);
+            assert_eq!(changed.catch_up_hold, value);
+            assert_eq!(changed.max_pcr_fill, base.max_pcr_fill, "max_pcr_fill");
+        }
+    }
+}
