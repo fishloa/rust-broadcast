@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use broadcast_common::base64::{base64_decode_strict, base64_encode};
-use broadcast_common::clock33::Clock33;
+use broadcast_common::clock33::{Clock33, WRAP_33BIT};
 use broadcast_common::hex::{hex_decode, hex_encode};
 use broadcast_core::{Parse, Serialize};
 use scte35_splice::commands::{AnyCommand, ProgramSplice, SpliceInsert, SpliceMode, TimeSignal};
@@ -22,7 +22,7 @@ use scte35_splice::descriptors::{
 use scte35_splice::time::{BreakDuration, SpliceTime, duration_to_ticks, ticks_to_duration};
 use scte35_splice::{SpliceInfoSection, splice_event};
 
-const MAX_33_BIT: u64 = (1 << 33) - 1;
+const MAX_33_BIT: u64 = WRAP_33BIT - 1;
 const MAX_40_BIT: u64 = (1 << 40) - 1;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
