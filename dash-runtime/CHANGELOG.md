@@ -3,6 +3,9 @@
 All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
+### Fixed
+
+- `PeriodDocument::new` refuses a zero target duration or part target with `DurationError::ZeroDuration` instead of letting the MPD renderer panic in debug builds or emit `PT0S` and a one-tick duration in release. `xs_duration_secs_checked` is deleted (#4786).
 
 ## [0.8.0] - 2026-12-04
 ### Fixed

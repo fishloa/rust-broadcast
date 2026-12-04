@@ -963,17 +963,18 @@ pub fn render_mpd_at(
         return render_period_document(
             window,
             &only.specs,
-            PeriodDocument {
-                start_number: first_number,
-                has_segments: only.has_segments,
-                instance: only.instance,
-                init_generation: only.init_generation,
+            PeriodDocument::new(
+                first_number,
+                only.has_segments,
+                only.instance,
+                only.init_generation,
                 origin,
                 target_duration,
                 part_target,
                 min_buffer_time,
                 flavour,
-            },
+            )
+            .ok()?,
             limits,
         );
     }
@@ -984,17 +985,18 @@ pub fn render_mpd_at(
         let xml = render_period_document(
             window,
             &plan.specs,
-            PeriodDocument {
-                start_number: plan.anchor.first_public_seq,
-                has_segments: plan.has_segments,
-                instance: plan.instance,
-                init_generation: plan.init_generation,
+            PeriodDocument::new(
+                plan.anchor.first_public_seq,
+                plan.has_segments,
+                plan.instance,
+                plan.init_generation,
                 origin,
                 target_duration,
                 part_target,
                 min_buffer_time,
                 flavour,
-            },
+            )
+            .ok()?,
             limits,
         )?;
         if periods.is_empty() {
@@ -1222,6 +1224,13 @@ pub enum DurationError {
         /// The rejected value.
         secs: f64,
     },
+    /// A duration the MPD requires to be positive was zero.
+    #[error("invalid xs:duration input: {field} is zero")]
+    #[non_exhaustive]
+    ZeroDuration {
+        /// The named field the caller left at zero.
+        field: &'static str,
+    },
 }
 
 /// A whole/fractional second count as an `xs:duration` via
@@ -1274,7 +1283,7 @@ impl PeriodDocument {
     /// `origin`, its segments cut by `instance` under `init_generation`, its
     /// `SegmentTemplate@startNumber` `start_number`, and describing a segment
     /// when `has_segments`.
-    pub const fn new(
+    pub fn new(
         start_number: u64,
         has_segments: bool,
         instance: u64,
@@ -1284,8 +1293,18 @@ impl PeriodDocument {
         part_target: Duration,
         min_buffer_time: Duration,
         flavour: DashFlavour,
-    ) -> Self {
-        PeriodDocument {
+    ) -> Result<Self, DurationError> {
+        if target_duration.is_zero() {
+            return Err(DurationError::ZeroDuration {
+                field: "target_duration",
+            });
+        }
+        if part_target.is_zero() {
+            return Err(DurationError::ZeroDuration {
+                field: "part_target",
+            });
+        }
+        Ok(Self {
             start_number,
             has_segments,
             instance,
@@ -1295,7 +1314,7 @@ impl PeriodDocument {
             part_target,
             min_buffer_time,
             flavour,
-        }
+        })
     }
 }
 
@@ -1338,8 +1357,13 @@ pub fn render_period_document(
     let mut spec = select_representable_track(specs)?;
     spec.track_id = TrackId::new(DEFAULT_REPRESENTATION_TRACK);
     let timescale = spec.timescale;
-    let nominal_ticks =
-        ((target_duration.as_secs_f64() * f64::from(timescale.get())).round() as u64).max(1);
+    let nominal_ticks = u64::try_from(
+        target_duration
+            .as_nanos()
+            .checked_mul(u128::from(timescale.get()))?
+            .checked_div(u128::from(NANOS_PER_SEC))?,
+    )
+    .ok()?;
     let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
     if has_segments || flavour == DashFlavour::LowLatency {
         log.push_part(
@@ -1370,18 +1394,15 @@ pub fn render_period_document(
         media_template: "seg-$RepresentationID$-$Number$.m4s".to_string(),
         availability_start_time: Some(format_iso8601(origin).ok()?),
         publish_time: Some(publish_time(origin, window).ok()?),
-        minimum_update_period: Some(xs_duration_secs_checked(
-            "minimum_update_period",
-            if flavour == DashFlavour::LowLatency {
+        minimum_update_period: Some(
+            xs_duration_secs(if flavour == DashFlavour::LowLatency {
                 part_target.as_secs_f64().max(MIN_DURATION_SECS)
             } else {
                 target_duration_secs
-            },
-        )),
-        time_shift_buffer_depth: Some(xs_duration_secs_checked(
-            "time_shift_buffer_depth",
-            time_shift_buffer_depth_secs,
-        )),
+            })
+            .ok()?,
+        ),
+        time_shift_buffer_depth: Some(xs_duration_secs(time_shift_buffer_depth_secs).ok()?),
         segments: log
             .track(spec.track_id)
             .filter(|_| has_segments || flavour == DashFlavour::LowLatency)
@@ -1431,26 +1452,4 @@ pub fn render_period_document(
         mpd.service_descriptions.push(sd);
     }
     mpd.to_xml().ok()
-}
-
-/// [`xs_duration_secs`] for a duration a caller's config validation should
-/// already have rejected — a route's target duration/part target is validated
-/// at config time. An invalid value here renders `PT0S` and logs an error
-/// rather than returning `None` (which would make the manifest route 404);
-/// `debug_assert!` trips it in tests.
-pub fn xs_duration_secs_checked(field: &'static str, secs: f64) -> String {
-    match xs_duration_secs(secs) {
-        Ok(s) => s,
-        Err(e) => {
-            debug_assert!(false, "invalid {field} {secs}: {e}");
-            tracing::error!(
-                field,
-                secs,
-                error = %e,
-                "DASH xs:duration could not be rendered for a value that should have been \
-                 rejected at config validation; emitting PT0S"
-            );
-            "PT0S".to_string()
-        }
-    }
 }

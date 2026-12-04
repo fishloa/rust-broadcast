@@ -20,7 +20,7 @@ use dash_runtime::server::{
     DashFlavour, DashServing, DashState, DashWindowSegment, FIRST_SEGMENT_NUMBER, MpdStamp,
     PeriodAnchor, PeriodDocument, PresentationEpoch, assemble_mpd, first_period, format_iso8601,
     period_plans, period_runs, publish_time, render_mpd_at, render_period_document,
-    select_representable_track, start_number, xs_duration_secs, xs_duration_secs_checked,
+    select_representable_track, start_number, xs_duration_secs,
 };
 use jiff::Timestamp;
 use media_plane::ids::{Generation, SegmentSeq};
@@ -243,16 +243,9 @@ fn the_increment_wire_spellings_are_pinned() {
     let max =
         jiff::fmt::temporal::SpanPrinter::new().duration_to_string(&jiff::SignedDuration::MAX);
     assert_eq!(xs_duration_secs(1.0e19).expect("valid"), max);
-    // A value the caller's validation should have rejected renders `PT0S`
-    // (and trips a `debug_assert!` in a debug build).
-    assert_eq!(
-        xs_duration_secs_checked("minimum_update_period", 4.0),
-        "PT4S"
-    );
-    assert_eq!(
-        xs_duration_secs_checked("time_shift_buffer_depth", 60.0),
-        "PT1M"
-    );
+    // The valid spellings the MPD renderer relies on.
+    assert_eq!(xs_duration_secs(4.0).expect("valid"), "PT4S");
+    assert_eq!(xs_duration_secs(60.0).expect("valid"), "PT1M");
 }
 
 #[test]
@@ -273,19 +266,58 @@ fn xs_duration_secs_refuses_every_value_that_is_not_a_positive_finite_duration()
     }
 }
 
+/// A zero target duration is refused where it enters the library, rather
+/// than panicking in a debug build or rendering `PT0S` in a release one.
 #[test]
-#[cfg(debug_assertions)]
-#[should_panic(expected = "invalid minimum_update_period")]
-fn xs_duration_secs_checked_debug_asserts_on_an_invalid_value() {
-    let _ = xs_duration_secs_checked("minimum_update_period", f64::NAN);
+fn a_zero_target_duration_is_refused_with_a_typed_error() {
+    let error = PeriodDocument::new(
+        1,
+        true,
+        1,
+        Generation::new(1),
+        origin(),
+        Duration::ZERO,
+        PART,
+        Duration::from_secs(2),
+        DashFlavour::Standard,
+    )
+    .expect_err("zero target duration");
+    assert!(
+        matches!(
+            error,
+            dash_runtime::server::DurationError::ZeroDuration {
+                field: "target_duration",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
 }
 
+/// A zero part target is refused for the same reason.
 #[test]
-#[cfg(not(debug_assertions))]
-fn xs_duration_secs_checked_renders_pt0s_in_a_release_build() {
-    assert_eq!(
-        xs_duration_secs_checked("minimum_update_period", f64::NAN),
-        "PT0S"
+fn a_zero_part_target_is_refused_with_a_typed_error() {
+    let error = PeriodDocument::new(
+        1,
+        true,
+        1,
+        Generation::new(1),
+        origin(),
+        TARGET,
+        Duration::ZERO,
+        Duration::from_secs(2),
+        DashFlavour::LowLatency,
+    )
+    .expect_err("zero part target");
+    assert!(
+        matches!(
+            error,
+            dash_runtime::server::DurationError::ZeroDuration {
+                field: "part_target",
+                ..
+            }
+        ),
+        "{error:?}"
     );
 }
 
@@ -616,14 +648,8 @@ fn xs_duration_secs_rejects_invalid_inputs_and_renders_valid_ones() {
         );
     }
     assert_eq!(xs_duration_secs(4.0).expect("valid"), "PT4S");
-    assert_eq!(
-        xs_duration_secs_checked("minimum_update_period", 4.0),
-        "PT4S"
-    );
-    assert_eq!(
-        xs_duration_secs_checked("time_shift_buffer_depth", 60.0),
-        "PT1M"
-    );
+    assert_eq!(xs_duration_secs(4.0).expect("valid"), "PT4S");
+    assert_eq!(xs_duration_secs(60.0).expect("valid"), "PT1M");
 }
 
 #[test]
@@ -644,7 +670,8 @@ fn assembled_periods_keep_the_presentation_level_attributes() {
             PART,
             core::time::Duration::from_secs(2),
             DashFlavour::Standard,
-        ),
+        )
+        .expect("valid period"),
         &test_harness::limits::dash(),
     )
     .expect("renders");
