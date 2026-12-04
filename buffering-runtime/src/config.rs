@@ -1,7 +1,8 @@
 //! Configuration, units and the single source of defaults.
 //!
-//! The jitter and policy values a caller may pass are named constants
-//! (`JitterConfig::for_profile(broadcast_core::Profile::Server)`, `PolicyConfig::for_profile(broadcast_core::Profile::Server)`); there is no `Default`
+//! The jitter and policy values are the caller's: a preset
+//! (`JitterConfig::for_profile`, `PolicyConfig::for_profile`,
+//! `ControllerConfig::for_profile`) or its own numbers. There is no `Default`
 //! impl, and the event queue and track caps are always the caller's
 //! (`ControllerConfig::new`). Each value carries its evidence tag in
 //! `docs/buffering-runtime/DESIGN.md` section 4 (`[tuned]` / `[sourced]` /

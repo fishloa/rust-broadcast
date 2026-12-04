@@ -17,7 +17,6 @@
 //! plain-data C ABI ([`EventRecord`], [`ABI_VERSION`]). `broadcast-client`
 //! drives it for TS over HTTP.
 //!
-
 //! # Choosing limits
 //!
 //! No limit struct here has a `Default`. Each one offers
