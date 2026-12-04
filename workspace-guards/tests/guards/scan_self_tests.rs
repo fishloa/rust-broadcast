@@ -102,6 +102,24 @@ fn test_only_field_with_nested_generics_and_braces_is_one_region() {
 }
 
 #[test]
+fn arrival_origin_lock_is_guarded_by_a_clock_check() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../hls-runtime/src/server/engine.rs");
+    let src = std::fs::read_to_string(path).expect("hls-runtime origin source");
+    let lock = src
+        .find("let mut origin = locked(&self.arrival_origin)")
+        .expect("arrival origin lock");
+    let before = &src[..lock];
+    let at = before
+        .rfind("if self.arrival_clock.is_some() {")
+        .expect("the origin mutex must not be locked when no arrival clock is configured");
+    assert!(
+        !before[at..].contains('}'),
+        "the clock check must enclose the origin lock"
+    );
+}
+
+#[test]
 fn an_attribute_that_starts_with_test_is_test_code_even_with_a_feature() {
     assert!(test_starting_attribute("#[cfg(test)]"));
     assert!(test_starting_attribute(

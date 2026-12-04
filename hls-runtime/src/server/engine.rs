@@ -3134,7 +3134,7 @@ impl HlsOrigin {
                     // segment drains into the window while an arrival clock is
                     // configured. "this segment ended about now, so it started
                     // duration ago" (issue #1423 B2a).
-                    {
+                    if self.arrival_clock.is_some() {
                         let mut origin = locked(&self.arrival_origin);
                         if origin.is_none()
                             && let Some(clock) = &self.arrival_clock
