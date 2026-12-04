@@ -316,50 +316,42 @@ fn unix_to_mjd_bcd(unix_secs: u64) -> Option<[u8; UTC_TIME_LEN]> {
     broadcast_common::time::encode_mjd_bcd_utc(jiff::Timestamp::from_second(secs).ok()?)
 }
 
-/// The host clock as a 5-byte DVB `UTC_time`, or `None` when the clock reads
-/// an instant that field cannot represent (a pre-1970 clock, or one past
-/// 2141-09-09).
-fn system_utc() -> Option<[u8; UTC_TIME_LEN]> {
-    let now = std::time::SystemTime::now();
-    now.duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|d| unix_to_mjd_bcd(d.as_secs()))
+/// The caller's wall-clock instant, as a 5-byte DVB `UTC_time`, or `None` when
+/// the instant is outside the field's 16-bit MJD range (before 1858-11-17, or
+/// from MJD 65536 = 2141-09-10 on).
+fn utc_time(now: Option<jiff::Timestamp>) -> Option<[u8; UTC_TIME_LEN]> {
+    unix_to_mjd_bcd(u64::try_from(now?.as_second()).ok()?)
 }
 
 /// Date-Time (§8.5.2) — host-provided. On `date_time_enq` replies with the
-/// current UTC; if the enquiry's `response_interval` is non-zero, re-sends every
-/// `response_interval` seconds (driven by [`tick`](Resource::tick)).
+/// UTC instant the caller's `clock` yields; if the enquiry's
+/// `response_interval` is non-zero, re-sends every `response_interval`
+/// seconds (driven by [`tick`](Resource::tick)).
 pub struct DateTime {
-    clock: fn() -> Option<[u8; UTC_TIME_LEN]>,
+    clock: Box<dyn Fn() -> Option<[u8; UTC_TIME_LEN]>>,
     interval: u8,
     since: Duration,
 }
 
-impl Default for DateTime {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl DateTime {
-    /// New handler using the system clock.
+    /// New handler reading UTC from the caller's clock.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(clock: fn() -> Option<jiff::Timestamp>) -> Self {
         Self {
-            clock: system_utc,
+            clock: Box::new(move || utc_time(clock())),
             interval: 0,
             since: Duration::ZERO,
         }
     }
 
-    /// New handler with an injected clock (for tests / a host-supplied source).
+    /// New handler with an injected wire-clock (for tests / a host-supplied source).
     ///
     /// The clock yields `None` for an instant the 5-byte `UTC_time` field
     /// cannot represent (a pre-1970 clock, or one past 2141-09-09).
     #[must_use]
     pub fn with_clock(clock: fn() -> Option<[u8; UTC_TIME_LEN]>) -> Self {
         Self {
-            clock,
+            clock: Box::new(clock),
             interval: 0,
             since: Duration::ZERO,
         }
@@ -1222,13 +1214,18 @@ mod tests {
     }
 
     #[test]
-    fn system_clock_is_representable_today() {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        assert_eq!(system_utc(), unix_to_mjd_bcd(now));
-        assert!(system_utc().is_some());
+    fn caller_wall_clock_is_encoded_as_utc_time() {
+        let fixed = || jiff::Timestamp::from_second(1_702_839_374).ok();
+        let mut h = DateTime::new(fixed);
+        let out = h
+            .on_apdu(&s(&DateTimeEnq {
+                length_form: dvb_ci::length::LengthForm::Minimal,
+                response_interval: 0,
+            }))
+            .unwrap();
+        assert_eq!(out.apdus.len(), 1);
+        let expected = unix_to_mjd_bcd(1_702_839_374).expect("representable instant");
+        assert!(out.apdus[0].windows(UTC_TIME_LEN).any(|w| w == expected));
     }
 
     #[test]
@@ -1360,7 +1357,10 @@ mod tests {
                 "AI len {len}"
             );
             assert!(ConditionalAccess.on_apdu(&buf).is_err(), "CA len {len}");
-            assert!(DateTime::default().on_apdu(&buf).is_err(), "DT len {len}");
+            assert!(
+                DateTime::new(|| None).on_apdu(&buf).is_err(),
+                "DT len {len}"
+            );
             assert!(HostControl.on_apdu(&buf).is_err(), "HC len {len}");
         }
     }
@@ -1390,7 +1390,7 @@ mod tests {
             ResourceOut::default()
         );
         assert_eq!(
-            DateTime::default()
+            DateTime::new(|| None)
                 .on_apdu(&tag::PROFILE_ENQ.to_bytes())
                 .unwrap(),
             ResourceOut::default()

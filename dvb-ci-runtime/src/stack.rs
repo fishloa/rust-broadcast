@@ -82,7 +82,7 @@ impl CiStack {
     /// advertises the Resource Manager and registers the RM + application_information +
     /// conditional_access handlers.
     #[must_use]
-    pub fn new(bounds: StackBounds) -> Self {
+    pub fn new(bounds: StackBounds, wall_clock: fn() -> Option<jiff::Timestamp>) -> Self {
         // The host *provides* all six resources it implements; the module opens
         // a session to each (module → host `open_session_request`, host accepts),
         // and this is the list the RM advertises in its `profile` reply. Verified
@@ -108,7 +108,7 @@ impl CiStack {
                 Box::new(ResourceManager::new(host_provided.clone())),
                 Box::new(ApplicationInformation),
                 Box::new(ConditionalAccess),
-                Box::new(DateTime::new()),
+                Box::new(DateTime::new(wall_clock)),
                 Box::new(Mmi::default()),
                 Box::new(HostControl),
             ],
@@ -501,7 +501,7 @@ mod tests {
 
     #[test]
     fn init_resets_and_opens_transport() {
-        let mut s = CiStack::new(STACK);
+        let mut s = CiStack::new(STACK, || None);
         let a = s.handle(Event::Host(HostRequest::Init));
         assert_eq!(a[0], Action::Reset);
         assert_eq!(a[1], Action::QuerySlot);
@@ -513,7 +513,7 @@ mod tests {
     /// builds up (session table, cached CAIDs, the transport connection).
     #[test]
     fn shutdown_resets_device_and_clears_stack_state() {
-        let mut s = CiStack::new(STACK);
+        let mut s = CiStack::new(STACK, || None);
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         let osr = ser(&OpenSessionRequest {
@@ -544,7 +544,7 @@ mod tests {
     /// opens under the same number for a different resource.
     #[test]
     fn init_clears_stale_session_state_from_a_previous_connection() {
-        let mut s = CiStack::new(STACK);
+        let mut s = CiStack::new(STACK, || None);
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         let osr = ser(&OpenSessionRequest {
@@ -574,7 +574,7 @@ mod tests {
     /// `ready` field), so the module idles forever after a re-insert.
     #[test]
     fn re_init_after_a_completed_handshake_fires_cam_ready_again() {
-        let mut s = CiStack::new(STACK);
+        let mut s = CiStack::new(STACK, || None);
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         let osr = ser(&OpenSessionRequest {
@@ -625,7 +625,7 @@ mod tests {
 
     #[test]
     fn full_pipeline_opens_a_session_for_a_provided_resource() {
-        let mut s = CiStack::new(STACK);
+        let mut s = CiStack::new(STACK, || None);
         s.handle(Event::Host(HostRequest::Init));
         // module accepts the transport connection
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
@@ -660,7 +660,7 @@ mod tests {
 
     #[test]
     fn tick_drives_poll_when_active() {
-        let mut s = CiStack::new(STACK);
+        let mut s = CiStack::new(STACK, || None);
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         let a = s.handle(Event::Tick {
@@ -757,7 +757,7 @@ mod tests {
         use dvb_ci::resource::{APPLICATION_INFORMATION, CONDITIONAL_ACCESS_SUPPORT, MMI};
         use dvb_ci::spdu::{CreateSessionResponse, OpenSessionRequest, SessionStatus};
 
-        let mut s = CiStack::new(STACK);
+        let mut s = CiStack::new(STACK, || None);
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         // module opens the host's resource_manager → RM session 1
@@ -1051,7 +1051,7 @@ mod tests {
         }
 
         let resource = ResourceId(0x0BAD_0001);
-        let mut s = CiStack::new(STACK);
+        let mut s = CiStack::new(STACK, || None);
         s.register(Box::new(TickCounter(resource)));
         s.session.bind_for_test(10, resource);
         s.session.bind_for_test(11, resource);

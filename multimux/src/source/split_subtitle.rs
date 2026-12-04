@@ -96,6 +96,7 @@ pub(super) fn build_followers(
     route: &RouteHandle,
     trunk: &Trunk,
     tracks: &[TrackSpec],
+    wall_clock: media_plane::WallClock,
 ) -> Vec<SubtitleFollower> {
     let (pairs, damage) = resolve(route, trunk, tracks);
     let mut followers: Vec<SubtitleFollower> = pairs
@@ -109,6 +110,7 @@ pub(super) fn build_followers(
                 media_plane::publish_queue::PublishQueueLimits::for_profile(
                     broadcast_core::Profile::Server,
                 ),
+                wall_clock.clone(),
             )
         })
         .collect();
@@ -124,6 +126,8 @@ mod tests {
     use crate::route::RouteConfig;
     use dvb_si::descriptors::teletext::TeletextEntry;
     use dvb_si::descriptors::{AnyDescriptor, parse_loop};
+    use std::sync::Arc;
+    use std::time::Instant;
     use transmux::pipeline::CodecConfig;
 
     const TELETEXT_FIXTURE: &str = "input/test-012.ts";
@@ -266,7 +270,12 @@ mod tests {
         };
         let entries = fixture_entries(&base);
         let (route, trunk) = rig();
-        let followers = build_followers(&route, &trunk, &[with_entries(&base, entries)]);
+        let followers = build_followers(
+            &route,
+            &trunk,
+            &[with_entries(&base, entries)],
+            Arc::new(Instant::now),
+        );
         assert_eq!(followers.len(), 2, "both fixture pages yield followers");
         for follower in &followers {
             assert_eq!(

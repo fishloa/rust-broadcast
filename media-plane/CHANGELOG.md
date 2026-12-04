@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- Pacing, publish-queue and segmenter-timeline clocks come from the caller: `StreamingFileSession::new`, `ProgramSegmenter::try_new`/`try_new_with_siblings`, `AudioFollower::try_new`, `SubtitleFollower::try_new`, `SiblingTrunks` and `drain_publish_queue` take a `WallClock` (or an `Instant`). A new `deadlines` guard rejects unreviewed host-clock reads in this crate and `dvb-ci-runtime`; the one blocking `SegmentWriter::publish_segment` wait is documented and allowlisted (#4801).
+
 ### Added
 
 - `for_profile(Profile)` presets and a typed `with_*` setter per field on `TrunkLimits`, `SegmenterLimits`, `AudioFollowerLimits`, `PublishQueueLimits`, `HeldLimits`, `TsSessionLimits` and `FileStreamLimits` (which also takes the Matroska stage's `MatroskaDemuxConfig`), and `IngestConfig::for_profile(profile, handshake)` with `with_handshake`. Every preset number is a documented constant; `Embedded` values are provisional until measured on armv7/wasm32 (#4766).

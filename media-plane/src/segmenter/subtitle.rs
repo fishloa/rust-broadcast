@@ -497,6 +497,7 @@ pub struct SubtitleFollower {
     timescale: Timescale,
     core: Core<TeletextToWebVtt>,
     writer: SegmentWriter,
+    wall_clock: crate::WallClock,
     pending: VecDeque<PendingPublish>,
     pending_since: Option<Instant>,
     next_timeline_ns: u64,
@@ -512,6 +513,7 @@ impl SubtitleFollower {
         timescale: Timescale,
         trunk: &Arc<Trunk>,
         publish: PublishQueueLimits,
+        wall_clock: crate::WallClock,
     ) -> Option<Self> {
         let writer = trunk.segment_writer()?;
         Some(SubtitleFollower {
@@ -519,6 +521,7 @@ impl SubtitleFollower {
             timescale,
             core: Core::new(TeletextToWebVtt::new(page.magazine, page.page)),
             writer,
+            wall_clock,
             pending: VecDeque::new(),
             pending_since: None,
             next_timeline_ns: 0,
@@ -614,6 +617,7 @@ impl SubtitleFollower {
             &mut self.pending,
             &mut self.pending_since,
             self.publish,
+            (self.wall_clock)(),
         );
     }
 }
@@ -1180,6 +1184,7 @@ mod tests {
             Timescale::try_new(90_000).expect("non-zero timescale"),
             &trunk,
             crate::publish_queue::test_publish_limits(),
+            Arc::new(Instant::now),
         );
         assert!(follower.is_some());
         assert!(
@@ -1188,6 +1193,7 @@ mod tests {
                 Timescale::try_new(90_000).expect("non-zero timescale"),
                 &trunk,
                 crate::publish_queue::test_publish_limits(),
+                Arc::new(Instant::now),
             )
             .is_none(),
             "a second follower cannot share the trunk's segment writer"
@@ -1210,6 +1216,7 @@ mod tests {
             Timescale::try_new(90_000).expect("non-zero timescale"),
             &trunk,
             crate::publish_queue::test_publish_limits(),
+            Arc::new(Instant::now),
         )
         .expect("follower");
         let mut cursor = trunk.subscribe_segments();

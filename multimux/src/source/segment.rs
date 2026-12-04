@@ -1,6 +1,8 @@
 //! Thin glue over `media_plane::segmenter::program::ProgramSegmenter`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
 
 use media_plane::ingress::{IngestDriver, IngestSession, ProgramId};
 use media_plane::segmenter::program::{
@@ -17,6 +19,7 @@ impl SiblingTrunks for RouteHandle {
         mapped: &[(usize, transmux::pipeline::TrackSpec)],
         target_duration: std::time::Duration,
         part_target: std::time::Duration,
+        wall_clock: media_plane::WallClock,
     ) -> Vec<media_plane::segmenter::audio::AudioFollower> {
         // Delegate to split_audio's core builder (applies init to origin).
         crate::source::split_audio::build_core_followers(
@@ -25,6 +28,7 @@ impl SiblingTrunks for RouteHandle {
             mapped,
             target_duration,
             part_target,
+            wall_clock,
         )
     }
 
@@ -32,8 +36,9 @@ impl SiblingTrunks for RouteHandle {
         &self,
         trunk: &Trunk,
         tracks: &[transmux::pipeline::TrackSpec],
+        wall_clock: media_plane::WallClock,
     ) -> Vec<media_plane::segmenter::subtitle::SubtitleFollower> {
-        crate::source::split_subtitle::build_followers(self, trunk, tracks)
+        crate::source::split_subtitle::build_followers(self, trunk, tracks, wall_clock)
     }
 }
 
@@ -114,15 +119,17 @@ impl SiblingTrunks for &RouteHandle {
         mapped: &[(usize, transmux::pipeline::TrackSpec)],
         target_duration: std::time::Duration,
         part_target: std::time::Duration,
+        wall_clock: media_plane::WallClock,
     ) -> Vec<media_plane::segmenter::audio::AudioFollower> {
-        (**self).build_audio_followers(trunk, mapped, target_duration, part_target)
+        (**self).build_audio_followers(trunk, mapped, target_duration, part_target, wall_clock)
     }
     fn build_subtitle_followers(
         &self,
         trunk: &Trunk,
         tracks: &[transmux::pipeline::TrackSpec],
+        wall_clock: media_plane::WallClock,
     ) -> Vec<media_plane::segmenter::subtitle::SubtitleFollower> {
-        (**self).build_subtitle_followers(trunk, tracks)
+        (**self).build_subtitle_followers(trunk, tracks, wall_clock)
     }
 }
 
@@ -166,8 +173,12 @@ pub fn drive_program_segmenters<S: IngestSession>(
         let Some(trunk) = driver.trunk(program) else {
             continue;
         };
-        let (segmenter, ctor_events) =
-            ProgramSegmenter::try_new_with_siblings(trunk, config.clone(), route_handle);
+        let (segmenter, ctor_events) = ProgramSegmenter::try_new_with_siblings(
+            trunk,
+            config.clone(),
+            route_handle,
+            Arc::new(Instant::now),
+        );
         apply_segmenter_events(route_handle, program, ctor_events);
         let Some(mut segmenter) = segmenter else {
             continue;

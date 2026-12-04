@@ -118,6 +118,18 @@
 
 extern crate alloc;
 
+#[cfg(feature = "std")]
+use std::sync::Arc;
+#[cfg(feature = "std")]
+use std::time::Instant;
+
+/// A caller-supplied wall clock, for the pacing and publish gates that work in
+/// `std::time::Instant`. The crate never reads a clock itself; a host passes
+/// `Arc::new(Instant::now)` and a test passes a controllable closure.
+#[cfg(feature = "std")]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+pub type WallClock = Arc<dyn Fn() -> Instant + Send + Sync>;
+
 pub mod byte_merge;
 pub mod byte_stage;
 pub mod byte_tap;

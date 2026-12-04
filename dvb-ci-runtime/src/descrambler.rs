@@ -790,7 +790,7 @@ mod tests {
 
     #[test]
     fn add_service_delegates() {
-        let d = Driver::new(MockCaDevice::new([]), DRIVER);
+        let d = Driver::new(MockCaDevice::new([]), DRIVER, || None);
         let mut descrambler = descrambler_with(d, []);
 
         let pmt_bytes = build_clear_pmt_fixture(999);

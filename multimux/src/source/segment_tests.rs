@@ -8,7 +8,8 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Instant, Stage};
@@ -1445,8 +1446,12 @@ fn program_segmenter_notes_each_segments_start_media_time() {
             .with_part_target(Duration::from_millis(250))
             .with_window_segments(8),
     );
-    let (segmenter, _) =
-        ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), &route);
+    let (segmenter, _) = ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        &route,
+        Arc::new(Instant::now),
+    );
     let mut segmenter = segmenter.expect("segmenter builds");
     // `pump_segmenter` drains the backlog cursor and publishes whatever
     // segments that produced, applying the returned events to the route —
@@ -1654,8 +1659,12 @@ fn jump_source_starts(jump: i64) -> Vec<Option<u64>> {
             .with_part_target(Duration::from_millis(250))
             .with_window_segments(8),
     );
-    let (segmenter, _) =
-        ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), &route);
+    let (segmenter, _) = ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        &route,
+        Arc::new(Instant::now),
+    );
     let mut segmenter = segmenter.expect("segmenter");
     for i in 0..120u32 {
         let base = if i < 60 { i } else { i + 2 };
@@ -1789,8 +1798,12 @@ fn route_segments_without_any_output_auth() {
             .with_window_segments(8),
     );
     let trunk = media_plane::trunk::Trunk::new(trunk_config());
-    let (segmenter, events) =
-        ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), &route);
+    let (segmenter, events) = ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        &route,
+        Arc::new(Instant::now),
+    );
     assert!(events.is_empty(), "an empty trunk builds no segmenter");
     assert!(segmenter.is_none(), "an empty trunk builds no segmenter");
 }

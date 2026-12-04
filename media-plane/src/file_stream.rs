@@ -33,6 +33,8 @@ use crate::file_source::{
 use crate::ingress::{ProgramId, SessionEvent};
 use crate::trunk::RetentionClass;
 
+pub use crate::WallClock;
+
 /// How many passes over the file a session plays.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -463,6 +465,7 @@ pub struct StreamingFileSession {
     looping: Looping,
     pace: bool,
     limits: FileStreamLimits,
+    wall_clock: WallClock,
     demux: Option<Demux>,
     phase: Phase,
     established: bool,
@@ -494,13 +497,14 @@ pub struct StreamingFileSession {
 
 impl StreamingFileSession {
     /// Build a session for `container`, replaying it as `looping` says and
-    /// pacing against the wall clock when `pace` is set.
+    /// pacing against the wall clock `wall_clock` when `pace` is set.
     pub fn new(
         container: StreamContainer,
         program: ProgramId,
         looping: Looping,
         pace: bool,
         limits: FileStreamLimits,
+        wall_clock: WallClock,
     ) -> Self {
         let demux = Demux::new(container, &limits);
         Self {
@@ -509,6 +513,7 @@ impl StreamingFileSession {
             looping,
             pace,
             limits,
+            wall_clock,
             demux: Some(demux),
             phase: Phase::Streaming,
             established: false,
@@ -587,8 +592,7 @@ impl StreamingFileSession {
         let first = self.pass_first_due?;
         let relative = (front.due - first).max(0.0);
         let wait = secs_to_duration(relative).ok()?;
-        base.checked_add(wait)
-            .or_else(|| Instant::now().checked_sub(Duration::ZERO))
+        base.checked_add(wait).or_else(|| Some((self.wall_clock)()))
     }
 
     /// `true` once the session has finished and nothing further will be
@@ -925,13 +929,13 @@ impl StreamingFileSession {
             if self.pass_first_due.is_none() {
                 self.pass_first_due = Some(due);
                 if self.pass_wall_start.is_none() {
-                    self.pass_wall_start = Some(Instant::now());
+                    self.pass_wall_start = Some((self.wall_clock)());
                 }
             }
             let base = self.pass_wall_start?;
             let first = self.pass_first_due?;
             let wait = secs_to_duration((due - first).max(0.0)).ok()?;
-            if base.elapsed() < wait {
+            if (self.wall_clock)().saturating_duration_since(base) < wait {
                 return None;
             }
         }

@@ -8,7 +8,9 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::Mutex;
+use std::time::Instant as WallInstant;
 
 use broadcast_core::stage::{Instant, Stage};
 use media_plane::file_stream::{
@@ -100,6 +102,7 @@ fn drive_from_disk(path: &Path, container: StreamContainer, chunk: usize, passes
         Looping::Passes(passes),
         false,
         limits(),
+        Arc::new(WallInstant::now),
     );
     let mut buffer = vec![0u8; chunk];
     let mut offset = 0u64;

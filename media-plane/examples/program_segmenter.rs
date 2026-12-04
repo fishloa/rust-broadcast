@@ -183,7 +183,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let writer = trunk.writer().expect("the single sample writer");
     writer.set_tracks(session.tracks.clone());
     let program = media_plane::ingress::ProgramId::new(PROGRAM);
-    let (mut segmenter, _events) = ProgramSegmenter::try_new(&trunk, config());
+    let (mut segmenter, _events) =
+        ProgramSegmenter::try_new(&trunk, config(), Arc::new(std::time::Instant::now));
     let Some(segmenter) = segmenter.as_mut() else {
         return Err("the capture announced no muxable track".into());
     };

@@ -68,7 +68,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Bytes in one mebibyte.
 const MIB: u64 = 1 << 20;
@@ -342,6 +342,7 @@ impl FileReader {
             looping(self.config.loop_file, self.config.max_loops),
             self.config.pace,
             limits,
+            Arc::new(Instant::now),
         );
         let mut file = probed.file;
         let mut buffer = vec![0u8; FILE_READ_CHUNK];
@@ -990,6 +991,7 @@ impl StreamingFileIngest {
             looping(loop_file, None),
             true,
             limits,
+            Arc::new(Instant::now),
         );
         Self { session }
     }
@@ -1231,6 +1233,7 @@ mod playout_tests {
                 matroska: matroska_config(total),
                 ..file_stream_limits(total)
             },
+            Arc::new(Instant::now),
         );
         let outcome = drive_matroska(&mut session, &bytes, |released| released > 0).await;
         let error = match outcome {
@@ -1261,6 +1264,7 @@ mod playout_tests {
                 matroska: matroska_config(total),
                 ..file_stream_limits(total)
             },
+            Arc::new(Instant::now),
         );
         let released = drive_matroska(&mut session, &bytes, |_| false)
             .await

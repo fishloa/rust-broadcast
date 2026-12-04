@@ -28,7 +28,7 @@ fn stack_bounds() -> StackBounds {
 }
 
 fn main() {
-    let mut stack = CiStack::new(stack_bounds());
+    let mut stack = CiStack::new(stack_bounds(), || None);
 
     // Host brings the interface up: reset + query slot + open transport.
     show("Init", &stack.handle(Event::Host(HostRequest::Init)));

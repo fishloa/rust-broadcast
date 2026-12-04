@@ -69,6 +69,7 @@ pub fn drain_publish_queue(
     pending: &mut VecDeque<PendingPublish>,
     pending_since: &mut Option<Instant>,
     limits: PublishQueueLimits,
+    now: Instant,
 ) {
     loop {
         let Some(item) = pending.pop_front() else {
@@ -108,7 +109,6 @@ pub fn drain_publish_queue(
                     }
                     Err(TryPublishSegmentError::WouldStall(entry)) => {
                         pending.push_front(PendingPublish::Segment(entry));
-                        let now = Instant::now();
                         let since = *pending_since.get_or_insert(now);
                         let waited_too_long =
                             now.saturating_duration_since(since) >= limits.max_wait;
@@ -182,7 +182,13 @@ mod tests {
         let mut writer = trunk.segment_writer().expect("segment writer");
         let mut pending = VecDeque::from([PendingPublish::Segment(segment(1))]);
         let mut since = Some(Instant::now());
-        drain_publish_queue(&mut writer, &mut pending, &mut since, test_publish_limits());
+        drain_publish_queue(
+            &mut writer,
+            &mut pending,
+            &mut since,
+            test_publish_limits(),
+            Instant::now(),
+        );
         assert!(pending.is_empty());
         assert!(since.is_none());
     }
@@ -213,7 +219,13 @@ mod tests {
             .map(|seq| PendingPublish::Segment(segment(seq)))
             .collect();
         let mut since = None;
-        drain_publish_queue(&mut writer, &mut pending, &mut since, test_publish_limits());
+        drain_publish_queue(
+            &mut writer,
+            &mut pending,
+            &mut since,
+            test_publish_limits(),
+            Instant::now(),
+        );
 
         assert!(
             pending.is_empty(),
@@ -232,6 +244,42 @@ mod tests {
             }
         }
         assert!(terminated, "the pin reports Terminated, not silent loss");
+    }
+
+    /// An injected clock past `max_wait` expires the blocking pin even when
+    /// the queue is shallower than the depth bound.
+    #[test]
+    fn injected_clock_past_max_wait_expires_the_pin() {
+        let trunk = Trunk::new(
+            TrunkConfig::for_test()
+                .with_timed_capacity(nz(8))
+                .with_sparse_capacity(nz(8))
+                .with_segment_capacity(nz(1))
+                .with_event_capacity(nz(8))
+                .with_part_capacity(nz(8)),
+        );
+        let mut writer = trunk.segment_writer().expect("segment writer");
+        let mut pin = trunk.pin_segments(ArchiveOverrun::StallIngest);
+        writer
+            .try_publish_segment(segment(1))
+            .expect("the first segment fits");
+
+        let base = Instant::now();
+        let mut pending = VecDeque::from([PendingPublish::Segment(segment(2))]);
+        let mut since = Some(base);
+        drain_publish_queue(
+            &mut writer,
+            &mut pending,
+            &mut since,
+            test_publish_limits(),
+            base + TEST_PENDING_PUBLISH_MAX_WAIT + Duration::from_secs(1),
+        );
+        assert!(pending.is_empty(), "the wait bound must unblock the queue");
+        assert!(since.is_none());
+        assert!(matches!(
+            pin.poll(),
+            Some(crate::trunk::SegmentCursorItem::Terminated)
+        ));
     }
 }
 

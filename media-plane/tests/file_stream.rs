@@ -6,6 +6,7 @@
 #![cfg(feature = "std")]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use broadcast_core::ids::TrackId;
@@ -155,6 +156,7 @@ fn drive_passes(
         Looping::Passes(passes),
         false,
         limits(),
+        Arc::new(Instant::now),
     );
     drive(&mut session, bytes, chunk)
 }
@@ -402,6 +404,7 @@ fn a_matroska_file_streams_from_disk_ranges() {
         Looping::Once,
         false,
         limits,
+        Arc::new(Instant::now),
     );
     let got = drive(&mut session, &bytes, CHUNK);
     let want = test_harness::collect::media_from_matroska(
@@ -595,6 +598,7 @@ fn events_start_established_then_new_program_then_samples() {
         Looping::Once,
         false,
         limits(),
+        Arc::new(Instant::now),
     );
     let mut events = Vec::new();
     let mut offset = 0usize;
@@ -689,6 +693,7 @@ fn an_untimed_data_track_is_released_in_arrival_order_and_does_not_stall() {
         Looping::Once,
         false,
         limits.clone(),
+        Arc::new(Instant::now),
     );
     let mut out = Vec::new();
     let mut offset = 0usize;
@@ -779,6 +784,7 @@ fn no_playable_samples_is_a_typed_error_after_the_first_pass() {
         Looping::Passes(2),
         false,
         limits(),
+        Arc::new(Instant::now),
     );
     session
         .feed(FileInput::Bytes(&bytes), stage::Instant::ZERO)
@@ -801,6 +807,7 @@ fn truncated_tail_plays_whole_samples_and_loops_cleanly() {
         Looping::Passes(2),
         false,
         limits(),
+        Arc::new(Instant::now),
     );
     let mut passes: Vec<Vec<Emitted>> = Vec::new();
     let mut current = Vec::new();
@@ -930,6 +937,7 @@ fn demand_is_wait_once_the_read_ahead_is_full_and_bytes_after_draining() {
         Looping::Once,
         false,
         limits(),
+        Arc::new(Instant::now),
     );
     let mut offset = 0usize;
     while session.file_demand() == FileDemand::Bytes {
@@ -961,6 +969,7 @@ fn a_track_set_change_between_passes_is_reannounced() {
         Looping::Passes(2),
         false,
         limits(),
+        Arc::new(Instant::now),
     );
     let mut announced: Vec<Vec<TrackSpec>> = Vec::new();
     let mut bytes: &[u8] = &first;
@@ -1041,12 +1050,18 @@ fn loop_offsets_overflow_is_a_typed_error() {
 #[test]
 fn paced_sample_is_not_released_before_it_is_due() {
     let bytes = test_fixtures::read("ts/h264-aac.ts");
+    let fake_now = Arc::new(std::sync::Mutex::new(Instant::now()));
+    let clock = {
+        let fake_now = Arc::clone(&fake_now);
+        Arc::new(move || *fake_now.lock().expect("clock lock"))
+    };
     let mut session = StreamingFileSession::new(
         StreamContainer::MpegTs,
         ProgramId::new(0),
         Looping::Once,
         true,
         limits(),
+        clock,
     );
     let mut offset = 0usize;
     let mut eof_sent = false;
@@ -1089,10 +1104,16 @@ fn paced_sample_is_not_released_before_it_is_due() {
     }
     assert_eq!(samples, 1, "the first sample is due immediately");
     let due = session.next_due().expect("a paced session has a deadline");
-    assert!(due > Instant::now(), "the next sample is not due yet");
+    let injected_now = *fake_now.lock().expect("clock lock");
+    assert!(due > injected_now, "the next sample is not due yet");
     assert!(
         !matches!(session.poll(), Some(SessionEvent::Sample { .. })),
         "polling before the deadline releases nothing"
+    );
+    *fake_now.lock().expect("clock lock") = due;
+    assert!(
+        (0..64).any(|_| matches!(session.poll(), Some(SessionEvent::Sample { .. }))),
+        "advancing the injected clock to the deadline releases the next sample"
     );
 }
 
@@ -1105,6 +1126,7 @@ fn drive_mp4(bytes: &[u8], limits: FileStreamLimits) -> Vec<Emitted> {
         Looping::Once,
         false,
         limits,
+        Arc::new(Instant::now),
     );
     let mut out = Vec::new();
     for _iteration in 0..(bytes.len() + 4096) {
@@ -1289,6 +1311,7 @@ fn samples_queued_for_a_removed_track_are_delivered_before_the_removal() {
         Looping::Once,
         false,
         limits(),
+        Arc::new(Instant::now),
     );
     session
         .feed(FileInput::Bytes(&bytes), stage::Instant::ZERO)

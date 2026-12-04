@@ -133,6 +133,7 @@ pub struct AudioFollower {
     pub source_track_id: TrackId,
     seg: LlHlsSegmenter,
     writer: SegmentWriter,
+    wall_clock: crate::WallClock,
     pending: VecDeque<PendingPublish>,
     pending_since: Option<Instant>,
     held: VecDeque<Sample>,
@@ -180,6 +181,7 @@ impl AudioFollower {
         target_duration: Duration,
         part_target: Duration,
         limits: AudioFollowerLimits,
+        wall_clock: crate::WallClock,
     ) -> Option<Self> {
         let writer = trunk.segment_writer()?;
         let next_seq = writer.next_sequence_number().value();
@@ -209,6 +211,7 @@ impl AudioFollower {
             source_track_id: spec.track_id,
             seg,
             writer,
+            wall_clock,
             pending: VecDeque::new(),
             pending_since: None,
             held: VecDeque::new(),
@@ -460,6 +463,7 @@ impl AudioFollower {
             &mut self.pending,
             &mut self.pending_since,
             self.limits.publish,
+            (self.wall_clock)(),
         );
     }
 }
@@ -542,6 +546,7 @@ mod follower_tests {
             Duration::from_secs(4),
             Duration::from_millis(500),
             test_limits(),
+            Arc::new(Instant::now),
         )
         .expect("follower");
         let mut leaders = LeaderDurations::new();
@@ -567,6 +572,7 @@ mod follower_tests {
             Duration::from_secs(4),
             Duration::from_millis(500),
             test_limits(),
+            Arc::new(Instant::now),
         )
         .expect("follower");
         assert!(follower.take_init().is_some_and(|init| !init.is_empty()));
@@ -577,7 +583,8 @@ mod follower_tests {
                 &trunk,
                 Duration::from_secs(4),
                 Duration::from_millis(500),
-                test_limits()
+                test_limits(),
+                Arc::new(Instant::now)
             )
             .is_none()
         );
@@ -612,6 +619,7 @@ mod follower_tests {
             Duration::from_secs(1),
             Duration::from_millis(250),
             test_limits(),
+            Arc::new(Instant::now),
         )
         .expect("follower");
         (trunk, follower)
@@ -961,6 +969,7 @@ mod follower_tests {
             Duration::from_secs(4),
             Duration::from_millis(500),
             test_limits(),
+            Arc::new(Instant::now),
         );
         assert!(follower.is_some());
         assert_eq!(trunk.segment_len(), 0);

@@ -495,6 +495,7 @@ pub trait SiblingTrunks {
         mapped: &[(usize, transmux::pipeline::TrackSpec)],
         target_duration: Duration,
         part_target: Duration,
+        wall_clock: crate::WallClock,
     ) -> Vec<crate::segmenter::audio::AudioFollower>;
     /// Builds subtitle followers for `trunk`. Called after
     /// [`Self::build_audio_followers`] so rendition order is stable.
@@ -502,6 +503,7 @@ pub trait SiblingTrunks {
         &self,
         trunk: &crate::trunk::Trunk,
         tracks: &[transmux::pipeline::TrackSpec],
+        wall_clock: crate::WallClock,
     ) -> Vec<crate::segmenter::subtitle::SubtitleFollower>;
 }
 
@@ -512,6 +514,7 @@ impl SiblingTrunks for () {
         _mapped: &[(usize, transmux::pipeline::TrackSpec)],
         _target_duration: Duration,
         _part_target: Duration,
+        _wall_clock: crate::WallClock,
     ) -> Vec<crate::segmenter::audio::AudioFollower> {
         Vec::new()
     }
@@ -519,6 +522,7 @@ impl SiblingTrunks for () {
         &self,
         _trunk: &crate::trunk::Trunk,
         _tracks: &[transmux::pipeline::TrackSpec],
+        _wall_clock: crate::WallClock,
     ) -> Vec<crate::segmenter::subtitle::SubtitleFollower> {
         Vec::new()
     }
@@ -907,6 +911,8 @@ pub struct ProgramSegmenter {
     /// stuck — `None` whenever `pending` is empty. Compared against
     /// [`PublishQueueLimits::max_wait`] in [`Self::drain_pending`].
     pub(crate) pending_since: Option<Instant>,
+    /// Caller-supplied wall clock for the publish queue and the timeline jump detector.
+    pub(crate) wall_clock: crate::WallClock,
     /// The mapping from the trunk's internal segment timeline to the
     /// source's own media (90 kHz) clock — see [`MediaAnchor`]. Reported to
     /// the trunk via [`SegmentWriter::note_segment_start`] so
@@ -1122,8 +1128,9 @@ impl ProgramSegmenter {
     pub fn try_new(
         trunk: &Arc<Trunk>,
         config: SegmenterConfig,
+        wall_clock: crate::WallClock,
     ) -> (Option<Self>, Vec<SegmenterEvent>) {
-        Self::try_new_with_siblings(trunk, config, &())
+        Self::try_new_with_siblings(trunk, config, &(), wall_clock)
     }
 
     /// Builds a segmenter for `trunk`, or returns `None` when it has no
@@ -1133,6 +1140,7 @@ impl ProgramSegmenter {
         trunk: &Arc<Trunk>,
         config: SegmenterConfig,
         siblings: &dyn SiblingTrunks,
+        wall_clock: crate::WallClock,
     ) -> (Option<Self>, Vec<SegmenterEvent>) {
         let target_duration = config.target_duration;
         let part_target = config.part_target;
@@ -1237,10 +1245,15 @@ impl ProgramSegmenter {
                 return (None, Vec::new());
             }
         };
-        let followers =
-            siblings.build_audio_followers(trunk, &mapped, target_duration, part_target);
+        let followers = siblings.build_audio_followers(
+            trunk,
+            &mapped,
+            target_duration,
+            part_target,
+            wall_clock.clone(),
+        );
         let subtitle_followers = if matches!(config.container, Container::Fmp4) {
-            siblings.build_subtitle_followers(trunk, &tracks)
+            siblings.build_subtitle_followers(trunk, &tracks, wall_clock.clone())
         } else {
             Vec::new()
         };
@@ -1277,6 +1290,7 @@ impl ProgramSegmenter {
             published_tracks,
             gate_video_only: false,
             pending: VecDeque::new(),
+            wall_clock: wall_clock.clone(),
             pending_since: None,
             anchor: None,
             pending_anchor: None,
@@ -1300,7 +1314,7 @@ impl ProgramSegmenter {
             captions_scan_complete: false,
             part_target_published: None,
             timeline: transmux::JumpDetector::new(config.timeline_jump),
-            ingest_origin: Instant::now(),
+            ingest_origin: (wall_clock.clone())(),
         };
         ps.timeline.on_tracks(&ps.published_tracks);
         (Some(ps), Vec::new())
@@ -1342,6 +1356,7 @@ impl ProgramSegmenter {
             &mut self.pending,
             &mut self.pending_since,
             self.config.limits.publish,
+            (self.wall_clock)(),
         );
     }
 
@@ -1733,8 +1748,8 @@ impl ProgramSegmenter {
                 .map(|t| t.timescale)
             && timescale.get() > 0
         {
-            let now_us =
-                u64::try_from(self.ingest_origin.elapsed().as_micros()).unwrap_or(u64::MAX);
+            let elapsed = (self.wall_clock)().saturating_duration_since(self.ingest_origin);
+            let now_us = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
             let re_anchor = match self.anchor {
                 None => true,
                 Some(_) => self.timeline.is_jump(track_id, &sample, None, now_us),
@@ -1990,10 +2005,14 @@ impl ProgramSegmenter {
                                 &mapped,
                                 self.config.target_duration,
                                 self.config.part_target,
+                                self.wall_clock.clone(),
                             );
                             self.subtitle_followers.clear();
-                            self.subtitle_followers =
-                                siblings.build_subtitle_followers(trunk, &new_tracks);
+                            self.subtitle_followers = siblings.build_subtitle_followers(
+                                trunk,
+                                &new_tracks,
+                                self.wall_clock.clone(),
+                            );
                             if !self.followers.is_empty() || !self.subtitle_followers.is_empty() {
                                 self.seg.record_part_cuts();
                             }
@@ -2574,6 +2593,7 @@ mod segmenter_tests {
             published_tracks: trunk.tracks(),
             gate_video_only: false,
             pending: VecDeque::new(),
+            wall_clock: Arc::new(Instant::now),
             pending_since: None,
             anchor: None,
             pending_anchor: None,
@@ -2629,8 +2649,12 @@ mod segmenter_tests {
 
     /// Build a segmenter for `trunk` with the route-like config a test wants.
     pub(super) fn segmenter_for(trunk: &Arc<Trunk>, config: SegmenterConfig) -> ProgramSegmenter {
-        let (segmenter, events) =
-            ProgramSegmenter::try_new_with_siblings(trunk, config, &NO_SIBLINGS);
+        let (segmenter, events) = ProgramSegmenter::try_new_with_siblings(
+            trunk,
+            config,
+            &NO_SIBLINGS,
+            Arc::new(Instant::now),
+        );
         assert!(
             events.is_empty(),
             "a healthy build emits no constructor events"
@@ -3869,6 +3893,7 @@ mod segmenter_tests {
                 &mapped,
                 Duration::from_secs(1),
                 Duration::from_millis(250),
+                Arc::new(Instant::now),
             )
             .is_empty()
         );
@@ -3877,11 +3902,13 @@ mod segmenter_tests {
                 &(),
                 &trunk,
                 &[track_spec(TrackId::new(1))],
+                Arc::new(Instant::now),
             )
             .is_empty()
         );
 
-        let (segmenter, events) = ProgramSegmenter::try_new(&trunk, fmp4_config());
+        let (segmenter, events) =
+            ProgramSegmenter::try_new(&trunk, fmp4_config(), Arc::new(Instant::now));
         assert!(events.is_empty());
         let mut segmenter = segmenter.expect("a segmenter builds with the unit siblings");
         assert!(segmenter.followers.is_empty());
@@ -4375,6 +4402,7 @@ mod segmenter_tests {
             mapped: &[(usize, transmux::pipeline::TrackSpec)],
             target_duration: Duration,
             part_target: Duration,
+            wall_clock: crate::WallClock,
         ) -> Vec<AudioFollower> {
             let Some(sibling) = &self.audio else {
                 return Vec::new();
@@ -4393,6 +4421,7 @@ mod segmenter_tests {
                     publish: crate::publish_queue::test_publish_limits(),
                     pending: test_harness::pending_limits(),
                 },
+                wall_clock,
             )
             .into_iter()
             .collect()
@@ -4402,6 +4431,7 @@ mod segmenter_tests {
             &self,
             _trunk: &Trunk,
             tracks: &[transmux::pipeline::TrackSpec],
+            wall_clock: crate::WallClock,
         ) -> Vec<SubtitleFollower> {
             let Some(sibling) = &self.subtitle else {
                 return Vec::new();
@@ -4424,6 +4454,7 @@ mod segmenter_tests {
                 spec.timescale,
                 sibling,
                 crate::publish_queue::test_publish_limits(),
+                wall_clock,
             )
             .into_iter()
             .collect()
@@ -4515,7 +4546,8 @@ mod segmenter_tests {
     #[test]
     fn try_new_gates_on_tracks_and_container_codec_rules() {
         let (valid, _writer) = video_trunk();
-        let (segmenter, events) = ProgramSegmenter::try_new(&valid, ts_config());
+        let (segmenter, events) =
+            ProgramSegmenter::try_new(&valid, ts_config(), Arc::new(Instant::now));
         assert!(segmenter.is_some(), "a muxable classic-TS track set builds");
         assert!(events.is_empty());
 
@@ -4527,7 +4559,8 @@ mod segmenter_tests {
                 .with_event_capacity(nz(8))
                 .with_part_capacity(nz(8)),
         );
-        let (segmenter, events) = ProgramSegmenter::try_new(&empty, ts_config());
+        let (segmenter, events) =
+            ProgramSegmenter::try_new(&empty, ts_config(), Arc::new(Instant::now));
         assert!(segmenter.is_none(), "no tracks means no segmenter");
         assert!(events.is_empty());
 
@@ -4537,7 +4570,8 @@ mod segmenter_tests {
             transmux::VIDEO_CLOCK_TIMESCALE,
             hevc_config(),
         )]);
-        let (segmenter, events) = ProgramSegmenter::try_new(&hevc_trunk, ts_config());
+        let (segmenter, events) =
+            ProgramSegmenter::try_new(&hevc_trunk, ts_config(), Arc::new(Instant::now));
         assert!(segmenter.is_none(), "HEVC cannot be muxed into classic TS");
         assert!(matches!(
             events.as_slice(),
@@ -5155,8 +5189,12 @@ mod segmenter_tests {
         let config = fmp4_config().with_audio_rendition_sources(vec![
             transmux::audio_profile::AudioTrackSelector::Index(0),
         ]);
-        let (segmenter, _events) =
-            ProgramSegmenter::try_new_with_siblings(&trunk, config, &siblings);
+        let (segmenter, _events) = ProgramSegmenter::try_new_with_siblings(
+            &trunk,
+            config,
+            &siblings,
+            Arc::new(Instant::now),
+        );
         let mut segmenter = segmenter.expect("segmenter");
         let mut events = Vec::new();
         segmenter.enter_gap(ProgramId::new(0), &trunk, &mut events, &siblings);
@@ -5185,8 +5223,12 @@ mod segmenter_tests {
         let config = fmp4_config().with_audio_rendition_sources(vec![
             transmux::audio_profile::AudioTrackSelector::Index(0),
         ]);
-        let (segmenter, _events) =
-            ProgramSegmenter::try_new_with_siblings(&trunk, config, &siblings);
+        let (segmenter, _events) = ProgramSegmenter::try_new_with_siblings(
+            &trunk,
+            config,
+            &siblings,
+            Arc::new(Instant::now),
+        );
         let mut segmenter = segmenter.expect("segmenter");
         let mut events = Vec::new();
         for _ in 0..TEST_LEADER_DURATION_HISTORY * 2 {
@@ -5239,8 +5281,12 @@ mod segmenter_tests {
         let config = fmp4_config().with_audio_rendition_sources(vec![
             transmux::audio_profile::AudioTrackSelector::Index(0),
         ]);
-        let (segmenter, _events) =
-            ProgramSegmenter::try_new_with_siblings(&trunk, config, &siblings);
+        let (segmenter, _events) = ProgramSegmenter::try_new_with_siblings(
+            &trunk,
+            config,
+            &siblings,
+            Arc::new(Instant::now),
+        );
         let mut segmenter = segmenter.expect("segmenter");
         let mut audio_segments = audio_trunk.subscribe_segments();
 
@@ -5296,8 +5342,12 @@ mod segmenter_tests {
             audio: None,
             subtitle: Some(subtitle_trunk.clone()),
         };
-        let (segmenter, _events) =
-            ProgramSegmenter::try_new_with_siblings(&trunk, fmp4_config(), &siblings);
+        let (segmenter, _events) = ProgramSegmenter::try_new_with_siblings(
+            &trunk,
+            fmp4_config(),
+            &siblings,
+            Arc::new(Instant::now),
+        );
         let mut segmenter = segmenter.expect("segmenter");
 
         writer.set_tracks(vec![
@@ -5344,8 +5394,12 @@ mod segmenter_tests {
         let config = fmp4_config().with_audio_rendition_sources(vec![
             transmux::audio_profile::AudioTrackSelector::Index(0),
         ]);
-        let (segmenter, events) =
-            ProgramSegmenter::try_new_with_siblings(&trunk, config, &siblings);
+        let (segmenter, events) = ProgramSegmenter::try_new_with_siblings(
+            &trunk,
+            config,
+            &siblings,
+            Arc::new(Instant::now),
+        );
         assert!(events.is_empty());
         (
             trunk,
@@ -5417,6 +5471,7 @@ mod segmenter_tests {
                 Timescale::try_new(90_000).expect("non-zero timescale"),
                 &subtitle_trunk,
                 crate::publish_queue::test_publish_limits(),
+                Arc::new(Instant::now),
             )
             .expect("subtitle follower"),
         ];
@@ -5518,8 +5573,12 @@ mod segmenter_tests {
         let config = fmp4_config().with_audio_rendition_sources(vec![
             transmux::audio_profile::AudioTrackSelector::Index(0),
         ]);
-        let (segmenter, events) =
-            ProgramSegmenter::try_new_with_siblings(&trunk, config, &siblings);
+        let (segmenter, events) = ProgramSegmenter::try_new_with_siblings(
+            &trunk,
+            config,
+            &siblings,
+            Arc::new(Instant::now),
+        );
         assert!(events.is_empty());
         let mut segmenter = segmenter.expect("segmenter");
         assert_eq!(segmenter.followers.len(), 1);
@@ -5592,8 +5651,12 @@ mod segmenter_tests {
             audio: None,
             subtitle: Some(subtitle_trunk.clone()),
         };
-        let (segmenter, events) =
-            ProgramSegmenter::try_new_with_siblings(&trunk, fmp4_config(), &siblings);
+        let (segmenter, events) = ProgramSegmenter::try_new_with_siblings(
+            &trunk,
+            fmp4_config(),
+            &siblings,
+            Arc::new(Instant::now),
+        );
         assert!(events.is_empty());
         let mut segmenter = segmenter.expect("segmenter");
         let mut cursor = subtitle_trunk.subscribe_segments();
@@ -5636,8 +5699,12 @@ mod segmenter_tests {
             audio: None,
             subtitle: Some(subtitle_trunk.clone()),
         };
-        let (segmenter, events) =
-            ProgramSegmenter::try_new_with_siblings(&trunk, fmp4_config(), &siblings);
+        let (segmenter, events) = ProgramSegmenter::try_new_with_siblings(
+            &trunk,
+            fmp4_config(),
+            &siblings,
+            Arc::new(Instant::now),
+        );
         assert!(events.is_empty());
         let mut segmenter = segmenter.expect("segmenter");
         assert_eq!(segmenter.subtitle_followers.len(), 1);
