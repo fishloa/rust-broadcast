@@ -1,20 +1,112 @@
-//! Async (tokio) driver over the [`isobmff`] sans-IO MP4 reader.
+//! The async (tokio) driver over the [`isobmff`] sans-IO MP4 reader: open an
+//! ISO/IEC 14496-12:2026 file (progressive or fragmented MP4, CMAF, MOV)
+//! through any `AsyncRead + AsyncSeek` source and walk its tracks, fragments
+//! and samples without holding the file. [`AsyncFileReader`] answers the
+//! reader's structure demands itself and yields the same
+//! [`DriverStep`]s as the blocking [`isobmff::driver::FileReader`]; sample
+//! bytes are fetched one at a time with [`AsyncFileReader::read_sample`].
 //!
-//! [`AsyncFileReader`] wraps an `AsyncRead + AsyncSeek` source and answers the
-//! reader's structure demands itself, exactly like the blocking
-//! [`isobmff::driver::FileReader`]. It holds one `moov`/`moof` buffer bounded
-//! by the reader's own [`isobmff::Limits`], never a whole input, and reuses
-//! the blocking driver's buffer-sizing helpers and error type so the two
-//! cannot drift.
+//! It sits directly on `isobmff` (box syntax, the reader state machine and
+//! the blocking driver, whose buffer-sizing helpers and [`DriverError`] it
+//! reuses so the two cannot drift) and `tokio`'s I/O traits. It holds one
+//! `moov`/`moof` buffer bounded by the caller's [`isobmff::Limits`], never a
+//! whole input; every cap is the application's, with no library default. The
+//! reader is best effort: content it has to skip is reported as
+//! [`DriverStep::Damage`] rather than ending the walk. When the
+//! [`ReaderConfig`] names no total length, [`AsyncFileReader::new`] seeks to
+//! the end to learn it, so a box of size 0 can run to the end of the file.
+//! There is no forward-only form: the driver requires `AsyncSeek`.
 //!
-//! The one async-only fact is the total input length: when a
-//! [`ReaderConfig`] names none, [`AsyncFileReader::new`]
-//! seeks to the end to learn it, so a box of size 0 can run to the end of the
-//! file.
+//! # Quickstart
 //!
-//! There is no forward-only form here: the driver requires `AsyncSeek`, so
-//! every demand and every sample is reached directly and
-//! [`AsyncFileReader::read_sample`] works on a fragmented file.
+//! Walk a progressive MP4, count its samples per track, and read the first
+//! sample's bytes:
+//!
+//! ```
+//! use std::collections::BTreeMap;
+//!
+//! use isobmff::driver::DriverStep;
+//! use isobmff::{Limits, ReaderConfig, SampleOrder};
+//! use isobmff_tokio::AsyncFileReader;
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let limits = Limits {
+//!     max_depth: 16,
+//!     max_moov_bytes: 256 << 20,
+//!     max_samples_per_track: 50_000_000,
+//!     max_sample_bytes: 64 << 20,
+//!     max_fragment_bytes: 64 << 20,
+//!     max_metadata_item_bytes: 16 << 20,
+//!     max_items: 1 << 20,
+//!     max_properties: 1 << 20,
+//!     max_references: 1 << 20,
+//!     max_fragment_samples: 1 << 26,
+//!     max_item_ranges: 1 << 20,
+//!     max_zero_width_trun_samples: 1 << 20,
+//!     max_remembered_indexes: 16,
+//!     max_carried_box_bytes: 0,
+//!     max_resync_scan_bytes: 64 << 20,
+//!     max_mdat_ranges_per_fragment: 1 << 16,
+//!     max_top_level_boxes: 1 << 20,
+//! };
+//! let file = tokio::fs::File::open("../fixtures/mp4/progressive/av-prog.mp4").await?;
+//! let config = ReaderConfig::new(limits).with_order(SampleOrder::File);
+//! let mut reader = AsyncFileReader::new(file, config).await?;
+//!
+//! let mut counts = BTreeMap::new();
+//! let mut first = None;
+//! loop {
+//!     match reader.step().await? {
+//!         DriverStep::Tracks(tracks) => println!("{} tracks", tracks.len()),
+//!         DriverStep::Sample(sample) => {
+//!             *counts.entry(sample.track).or_insert(0u32) += 1;
+//!             first.get_or_insert(sample);
+//!         }
+//!         DriverStep::Damage(damage) => eprintln!("skipped: {damage}"),
+//!         DriverStep::Done => break,
+//!         _ => {}
+//!     }
+//! }
+//! assert_eq!(counts.len(), 2);
+//!
+//! let mut bytes = Vec::new();
+//! reader.read_sample(&first.expect("a sample"), &mut bytes).await?;
+//! assert!(!bytes.is_empty());
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # How do I...
+//!
+//! - Open an MP4 and list its tracks and sample counts:
+//!   [`AsyncFileReader::new`], [`AsyncFileReader::step`], [`DriverStep`],
+//!   `examples/list_samples.rs`.
+//! - Read one sample's bytes: [`AsyncFileReader::read_sample`],
+//!   `examples/read_sample.rs`.
+//! - Choose file order or decode order: [`ReaderConfig::with_order`],
+//!   [`SampleOrder`], `examples/list_samples.rs`.
+//! - Seek to a decode time: [`AsyncFileReader::seek_to`]; no example yet.
+//! - Get the progressive sample plan once `moov` is parsed:
+//!   [`AsyncFileReader::plan`]; no example yet.
+//! - Hear about skipped or damaged content: [`DriverStep::Damage`]; the
+//!   Quickstart above.
+//!
+//! # Modules
+//!
+//! The crate has no public modules: [`AsyncFileReader`] and the async
+//! [`read_up_to`] helper are at the root, and the step, error and
+//! configuration types come from [`isobmff`].
+//!
+//! # Feature flags
+//!
+//! None. The blocking `isobmff::driver` this crate builds on is behind
+//! `isobmff`'s `std` feature, which this crate always enables.
+//!
+//! # Spec citations
+//!
+//! ISO/IEC 14496-12:2026 (ISO Base Media File Format), as implemented by
+//! [`isobmff`]; this crate adds only the async I/O.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
