@@ -18,7 +18,6 @@
 //! a value that would inject a tag line. A second parse of the rendered text
 //! equals the first parse; tag order and whitespace are canonicalised.
 //!
-
 //! # Choosing limits
 //!
 //! No limit struct here has a `Default`. Each one offers

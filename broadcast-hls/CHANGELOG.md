@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `limits::Limits::for_profile(broadcast_core::Profile)` with typed `with_*` setters (#4766, #4775).
+- `limits::Limits::for_profile(broadcast_core::Profile)`, a preset whose every value is a documented constant, with a typed `with_*` setter for every field (#4766, #4775). The `Server` preset is the bound `multimux` always parsed under.
 
 ## [0.10.0] - 2026-12-04
 ### Fixed
