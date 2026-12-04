@@ -875,7 +875,7 @@ fn assert_paced_after_udp_startup(deltas: &[i64]) {
         deltas.get(guesses)
     );
     assert!(
-        guesses <= MAX_GUESSED_FRAMES,
+        guesses == MAX_GUESSED_FRAMES,
         "ffmpeg guessed {guesses} start-up frames, limit {MAX_GUESSED_FRAMES}: {deltas:?}"
     );
     let (rebase, settled) = deltas[guesses..].split_first().unwrap_or((&0, &[]));
