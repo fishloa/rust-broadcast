@@ -55,6 +55,129 @@ const TS_MOVIE_TIMESCALE: Timescale = transmux::VIDEO_CLOCK_TIMESCALE;
 /// durations from the end of the Playlist file").
 const LIVE_EDGE_TARGET_DURATIONS: f64 = 3.0;
 
+/// One media body's byte ceiling on every profile: a body over the window is refused, so a 4K segment must fit on Embedded too, and a ceiling allocates nothing (#4766).
+const MEDIA_UNIT_MAX_BYTES: usize = 64 << 20;
+
+/// One init segment's byte ceiling on every profile: init boxes stay far under it, and a ceiling allocates nothing (#4766).
+const INIT_MAX_BYTES: usize = 16 << 20;
+
+/// Embedded: a few error reports. Provisional until measured on armv7/wasm32 (#4766).
+const CLIENT_MAX_PENDING_ERRORS_EMBEDDED: usize = 32;
+/// Device: one session's error reports.
+const CLIENT_MAX_PENDING_ERRORS_DEVICE: usize = 64;
+/// Server: several sessions' reports.
+const CLIENT_MAX_PENDING_ERRORS_SERVER: usize = 256;
+/// Headend: the full error history.
+const CLIENT_MAX_PENDING_ERRORS_HEADEND: usize = 1024;
+
+/// Embedded: a few init generations. Provisional until measured on armv7/wasm32 (#4766).
+const CLIENT_MAX_INIT_SLOTS_EMBEDDED: usize = 8;
+/// Device: one service's init generations.
+const CLIENT_MAX_INIT_SLOTS_DEVICE: usize = 16;
+/// Server: several programs' init generations.
+const CLIENT_MAX_INIT_SLOTS_SERVER: usize = 64;
+/// Headend: the full init history.
+const CLIENT_MAX_INIT_SLOTS_HEADEND: usize = 256;
+
+/// Embedded: a few remembered diagnostics. Provisional until measured on armv7/wasm32 (#4766).
+const CLIENT_MAX_REPORTED_DIAGNOSTICS_EMBEDDED: usize = 256;
+/// Device: one session's diagnostics.
+const CLIENT_MAX_REPORTED_DIAGNOSTICS_DEVICE: usize = 1024;
+/// Server: several sessions' diagnostics.
+const CLIENT_MAX_REPORTED_DIAGNOSTICS_SERVER: usize = 4096;
+/// Headend: the full diagnostic history.
+const CLIENT_MAX_REPORTED_DIAGNOSTICS_HEADEND: usize = 16 << 10;
+
+/// Embedded: a short reload cap. Provisional until measured on armv7/wasm32 (#4766).
+const CLIENT_MAX_RELOAD_WAIT_EMBEDDED: Duration = Duration::from_secs(10);
+/// Device: the usual player reload cap.
+const CLIENT_MAX_RELOAD_WAIT_DEVICE: Duration = Duration::from_secs(30);
+/// Server: the origin's reload cap.
+const CLIENT_MAX_RELOAD_WAIT_SERVER: Duration = Duration::from_secs(60);
+/// Headend: the production reload cap.
+const CLIENT_MAX_RELOAD_WAIT_HEADEND: Duration = Duration::from_secs(60);
+
+/// Embedded: the RFC 8216bis minimum reload cadence. Provisional until measured on armv7/wasm32 (#4766).
+const CLIENT_RELOAD_DIVISOR_EMBEDDED: core::num::NonZeroU32 = match core::num::NonZeroU32::new(2) {
+    Some(n) => n,
+    None => core::num::NonZeroU32::MIN,
+};
+/// Device: the same cadence.
+const CLIENT_RELOAD_DIVISOR_DEVICE: core::num::NonZeroU32 = match core::num::NonZeroU32::new(2) {
+    Some(n) => n,
+    None => core::num::NonZeroU32::MIN,
+};
+/// Server: a slightly slower cadence.
+const CLIENT_RELOAD_DIVISOR_SERVER: core::num::NonZeroU32 = match core::num::NonZeroU32::new(3) {
+    Some(n) => n,
+    None => core::num::NonZeroU32::MIN,
+};
+/// Headend: the production cadence.
+const CLIENT_RELOAD_DIVISOR_HEADEND: core::num::NonZeroU32 = match core::num::NonZeroU32::new(3) {
+    Some(n) => n,
+    None => core::num::NonZeroU32::MIN,
+};
+
+/// Embedded: a small feed unit. Provisional until measured on armv7/wasm32 (#4766).
+const CLIENT_DEMUX_FEED_BYTES_EMBEDDED: NonZeroUsize = match NonZeroUsize::new(16 << 10) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Device: a normal feed unit.
+const CLIENT_DEMUX_FEED_BYTES_DEVICE: NonZeroUsize = match NonZeroUsize::new(32 << 10) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Server: a large feed unit.
+const CLIENT_DEMUX_FEED_BYTES_SERVER: NonZeroUsize = match NonZeroUsize::new(64 << 10) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Headend: the largest feed unit.
+const CLIENT_DEMUX_FEED_BYTES_HEADEND: NonZeroUsize = match NonZeroUsize::new(256 << 10) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+
+/// Embedded: a few outstanding fetches. Provisional until measured on armv7/wasm32 (#4766).
+const CLIENT_MAX_OUTSTANDING_RESOURCE_FETCHES_EMBEDDED: NonZeroUsize = match NonZeroUsize::new(4) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Device: one service's fetches.
+const CLIENT_MAX_OUTSTANDING_RESOURCE_FETCHES_DEVICE: NonZeroUsize = match NonZeroUsize::new(8) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Server: several programs' fetches.
+const CLIENT_MAX_OUTSTANDING_RESOURCE_FETCHES_SERVER: NonZeroUsize = match NonZeroUsize::new(32) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Headend: the largest fetch window.
+const CLIENT_MAX_OUTSTANDING_RESOURCE_FETCHES_HEADEND: NonZeroUsize = match NonZeroUsize::new(128) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+
+/// Embedded: a short segment retry budget. Provisional until measured on armv7/wasm32 (#4766).
+const CLIENT_MAX_SEGMENT_FAILURES_EMBEDDED: u32 = 2;
+/// Device: one service's segment retry budget.
+const CLIENT_MAX_SEGMENT_FAILURES_DEVICE: u32 = 4;
+/// Server: a live origin's segment retry budget.
+const CLIENT_MAX_SEGMENT_FAILURES_SERVER: u32 = 8;
+/// Headend: the production segment retry budget.
+const CLIENT_MAX_SEGMENT_FAILURES_HEADEND: u32 = 16;
+
+/// Embedded: a short playlist retry budget. Provisional until measured on armv7/wasm32 (#4766).
+const CLIENT_MAX_PLAYLIST_FAILURES_EMBEDDED: u32 = 2;
+/// Device: one service's playlist retry budget.
+const CLIENT_MAX_PLAYLIST_FAILURES_DEVICE: u32 = 4;
+/// Server: a live origin's playlist retry budget.
+const CLIENT_MAX_PLAYLIST_FAILURES_SERVER: u32 = 8;
+/// Headend: the production playlist retry budget.
+const CLIENT_MAX_PLAYLIST_FAILURES_HEADEND: u32 = 16;
+
 /// The memory and pacing bounds of one [`HlsClient`], all the caller's: the
 /// library supplies no number, so there is no `Default`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +228,160 @@ pub struct ClientBounds {
     /// client gives up on the stream. `0` makes the first failure final;
     /// `u32::MAX` retries forever.
     pub max_playlist_failures: u32,
+}
+
+impl ClientBounds {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_pending_keyed_bytes: MEDIA_UNIT_MAX_BYTES,
+            max_pending_demux_bytes: MEDIA_UNIT_MAX_BYTES,
+            max_pending_errors: profile.select(
+                CLIENT_MAX_PENDING_ERRORS_EMBEDDED,
+                CLIENT_MAX_PENDING_ERRORS_DEVICE,
+                CLIENT_MAX_PENDING_ERRORS_SERVER,
+                CLIENT_MAX_PENDING_ERRORS_HEADEND,
+            ),
+            max_init_slots: profile.select(
+                CLIENT_MAX_INIT_SLOTS_EMBEDDED,
+                CLIENT_MAX_INIT_SLOTS_DEVICE,
+                CLIENT_MAX_INIT_SLOTS_SERVER,
+                CLIENT_MAX_INIT_SLOTS_HEADEND,
+            ),
+            max_init_bytes: INIT_MAX_BYTES,
+            max_reported_diagnostics: profile.select(
+                CLIENT_MAX_REPORTED_DIAGNOSTICS_EMBEDDED,
+                CLIENT_MAX_REPORTED_DIAGNOSTICS_DEVICE,
+                CLIENT_MAX_REPORTED_DIAGNOSTICS_SERVER,
+                CLIENT_MAX_REPORTED_DIAGNOSTICS_HEADEND,
+            ),
+            max_reload_wait: profile.select(
+                CLIENT_MAX_RELOAD_WAIT_EMBEDDED,
+                CLIENT_MAX_RELOAD_WAIT_DEVICE,
+                CLIENT_MAX_RELOAD_WAIT_SERVER,
+                CLIENT_MAX_RELOAD_WAIT_HEADEND,
+            ),
+            reload_divisor: profile.select(
+                CLIENT_RELOAD_DIVISOR_EMBEDDED,
+                CLIENT_RELOAD_DIVISOR_DEVICE,
+                CLIENT_RELOAD_DIVISOR_SERVER,
+                CLIENT_RELOAD_DIVISOR_HEADEND,
+            ),
+            demux_feed_bytes: profile.select(
+                CLIENT_DEMUX_FEED_BYTES_EMBEDDED,
+                CLIENT_DEMUX_FEED_BYTES_DEVICE,
+                CLIENT_DEMUX_FEED_BYTES_SERVER,
+                CLIENT_DEMUX_FEED_BYTES_HEADEND,
+            ),
+            max_outstanding_resource_fetches: profile.select(
+                CLIENT_MAX_OUTSTANDING_RESOURCE_FETCHES_EMBEDDED,
+                CLIENT_MAX_OUTSTANDING_RESOURCE_FETCHES_DEVICE,
+                CLIENT_MAX_OUTSTANDING_RESOURCE_FETCHES_SERVER,
+                CLIENT_MAX_OUTSTANDING_RESOURCE_FETCHES_HEADEND,
+            ),
+            max_segment_failures: profile.select(
+                CLIENT_MAX_SEGMENT_FAILURES_EMBEDDED,
+                CLIENT_MAX_SEGMENT_FAILURES_DEVICE,
+                CLIENT_MAX_SEGMENT_FAILURES_SERVER,
+                CLIENT_MAX_SEGMENT_FAILURES_HEADEND,
+            ),
+            max_playlist_failures: profile.select(
+                CLIENT_MAX_PLAYLIST_FAILURES_EMBEDDED,
+                CLIENT_MAX_PLAYLIST_FAILURES_DEVICE,
+                CLIENT_MAX_PLAYLIST_FAILURES_SERVER,
+                CLIENT_MAX_PLAYLIST_FAILURES_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_pending_keyed_bytes`].
+    #[must_use]
+    pub fn with_max_pending_keyed_bytes(mut self, max_pending_keyed_bytes: usize) -> Self {
+        self.max_pending_keyed_bytes = max_pending_keyed_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_pending_demux_bytes`].
+    #[must_use]
+    pub fn with_max_pending_demux_bytes(mut self, max_pending_demux_bytes: usize) -> Self {
+        self.max_pending_demux_bytes = max_pending_demux_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_pending_errors`].
+    #[must_use]
+    pub fn with_max_pending_errors(mut self, max_pending_errors: usize) -> Self {
+        self.max_pending_errors = max_pending_errors;
+        self
+    }
+
+    /// Replace [`Self::max_init_slots`].
+    #[must_use]
+    pub fn with_max_init_slots(mut self, max_init_slots: usize) -> Self {
+        self.max_init_slots = max_init_slots;
+        self
+    }
+
+    /// Replace [`Self::max_init_bytes`].
+    #[must_use]
+    pub fn with_max_init_bytes(mut self, max_init_bytes: usize) -> Self {
+        self.max_init_bytes = max_init_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_reported_diagnostics`].
+    #[must_use]
+    pub fn with_max_reported_diagnostics(mut self, max_reported_diagnostics: usize) -> Self {
+        self.max_reported_diagnostics = max_reported_diagnostics;
+        self
+    }
+
+    /// Replace [`Self::max_reload_wait`].
+    #[must_use]
+    pub fn with_max_reload_wait(mut self, max_reload_wait: Duration) -> Self {
+        self.max_reload_wait = max_reload_wait;
+        self
+    }
+
+    /// Replace [`Self::reload_divisor`].
+    #[must_use]
+    pub fn with_reload_divisor(mut self, reload_divisor: core::num::NonZeroU32) -> Self {
+        self.reload_divisor = reload_divisor;
+        self
+    }
+
+    /// Replace [`Self::demux_feed_bytes`].
+    #[must_use]
+    pub fn with_demux_feed_bytes(mut self, demux_feed_bytes: NonZeroUsize) -> Self {
+        self.demux_feed_bytes = demux_feed_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_outstanding_resource_fetches`].
+    #[must_use]
+    pub fn with_max_outstanding_resource_fetches(
+        mut self,
+        max_outstanding_resource_fetches: NonZeroUsize,
+    ) -> Self {
+        self.max_outstanding_resource_fetches = max_outstanding_resource_fetches;
+        self
+    }
+
+    /// Replace [`Self::max_segment_failures`].
+    #[must_use]
+    pub fn with_max_segment_failures(mut self, max_segment_failures: u32) -> Self {
+        self.max_segment_failures = max_segment_failures;
+        self
+    }
+
+    /// Replace [`Self::max_playlist_failures`].
+    #[must_use]
+    pub fn with_max_playlist_failures(mut self, max_playlist_failures: u32) -> Self {
+        self.max_playlist_failures = max_playlist_failures;
+        self
+    }
 }
 
 /// The fetch an [`HlsClient::on_failure`] report is about.
@@ -6207,5 +6484,53 @@ mod tests {
             "a duration the video span misses by more than the tolerance is a finding"
         );
         assert_eq!(reported[0].location().track(), Some(TrackId::new(1)));
+    }
+}
+
+#[cfg(test)]
+mod client_bound_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn presets_pin_the_server_and_headend_values() {
+        let server = ClientBounds::for_profile(Profile::Server);
+        assert_eq!(server.max_pending_keyed_bytes, 64 << 20);
+        assert_eq!(server.max_reported_diagnostics, 4096);
+        assert_eq!(server.max_reload_wait, Duration::from_secs(60));
+        assert_eq!(server.max_segment_failures, 8);
+        let headend = ClientBounds::for_profile(Profile::Headend);
+        assert_eq!(headend.max_pending_keyed_bytes, 64 << 20);
+        assert_eq!(headend.max_init_slots, 256);
+        assert_eq!(headend.max_segment_failures, 16);
+    }
+
+    #[test]
+    fn per_unit_caps_are_equal_on_every_profile() {
+        for profile in Profile::ALL {
+            let b = ClientBounds::for_profile(profile);
+            assert_eq!(b.max_pending_keyed_bytes, 64 << 20);
+            assert_eq!(b.max_pending_demux_bytes, 64 << 20);
+            assert_eq!(b.max_init_bytes, 16 << 20);
+        }
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let values = Profile::ALL.map(|p| {
+            let b = ClientBounds::for_profile(p);
+            [
+                b.max_pending_errors,
+                b.max_init_slots,
+                b.max_reported_diagnostics,
+                b.demux_feed_bytes.get(),
+                b.max_outstanding_resource_fetches.get(),
+            ]
+        });
+        assert!(
+            values
+                .windows(2)
+                .all(|w| w[0].iter().zip(w[1].iter()).all(|(a, b)| a <= b))
+        );
     }
 }

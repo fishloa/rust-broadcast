@@ -89,7 +89,8 @@ fn segment(seq: u32) -> SegmentCursorItem {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let retention = RetentionLimits::unset().with_periods(NonZeroUsize::new(8).ok_or("non-zero")?);
+    let retention =
+        RetentionLimits::unlimited().with_periods(NonZeroUsize::new(8).ok_or("non-zero")?);
     let config = ArchiveConfig::new(
         ArchiveContainer::Ts,
         SEGMENT,

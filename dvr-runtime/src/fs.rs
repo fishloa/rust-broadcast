@@ -37,6 +37,45 @@ use crate::{
     ArchiveConfig, ArchiveContainer, ArchiveError, ArchiveName, ConfigError, PeriodNum, WriterEvent,
 };
 
+/// One media segment's byte ceiling on every profile: a 4K segment must fit on Embedded too, and a ceiling allocates nothing (#4766).
+const MEDIA_UNIT_MAX_BYTES: usize = 64 << 20;
+
+/// Embedded: a few playlists on a small device. Provisional until measured on armv7/wasm32 (#4766).
+const CACHE_ENTRIES_EMBEDDED: usize = 8;
+/// Device: one service's recent periods.
+const CACHE_ENTRIES_DEVICE: usize = 32;
+/// Server: several programs' periods.
+const CACHE_ENTRIES_SERVER: usize = 256;
+/// Headend: a whole multiplex's periods.
+const CACHE_ENTRIES_HEADEND: usize = 1024;
+
+/// Embedded: a small segment index. Provisional until measured on armv7/wasm32 (#4766).
+const CACHE_SEGMENTS_EMBEDDED: usize = 4096;
+/// Device: one service's segments.
+const CACHE_SEGMENTS_DEVICE: usize = 16 << 10;
+/// Server: several programs' segments.
+const CACHE_SEGMENTS_SERVER: usize = 64 << 10;
+/// Headend: a whole multiplex's segments.
+const CACHE_SEGMENTS_HEADEND: usize = 1 << 20;
+
+/// Embedded: a small playlist. Provisional until measured on armv7/wasm32 (#4766).
+const CACHE_PLAYLIST_BYTES_EMBEDDED: usize = 1 << 20;
+/// Device: one service's playlist.
+const CACHE_PLAYLIST_BYTES_DEVICE: usize = 4 << 20;
+/// Server: a long DVR playlist.
+const CACHE_PLAYLIST_BYTES_SERVER: usize = 16 << 20;
+/// Headend: the longest playlist carried.
+const CACHE_PLAYLIST_BYTES_HEADEND: usize = 64 << 20;
+
+/// Embedded: few segments in a small playlist. Provisional until measured on armv7/wasm32 (#4766).
+const CACHE_PLAYLIST_SEGMENTS_EMBEDDED: usize = 4096;
+/// Device: one service's playlist.
+const CACHE_PLAYLIST_SEGMENTS_DEVICE: usize = 64 << 10;
+/// Server: a long DVR playlist.
+const CACHE_PLAYLIST_SEGMENTS_SERVER: usize = 1 << 20;
+/// Headend: the longest playlist carried.
+const CACHE_PLAYLIST_SEGMENTS_HEADEND: usize = 4 << 20;
+
 /// The caller's bounds on one [`FsArchive`]'s parsed-playlist cache: the
 /// least recently used playlist is dropped while either is exceeded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +90,62 @@ pub struct CacheLimits {
 }
 
 impl CacheLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            entries: profile.select(
+                CACHE_ENTRIES_EMBEDDED,
+                CACHE_ENTRIES_DEVICE,
+                CACHE_ENTRIES_SERVER,
+                CACHE_ENTRIES_HEADEND,
+            ),
+            segments: profile.select(
+                CACHE_SEGMENTS_EMBEDDED,
+                CACHE_SEGMENTS_DEVICE,
+                CACHE_SEGMENTS_SERVER,
+                CACHE_SEGMENTS_HEADEND,
+            ),
+            playlist: broadcast_hls::limits::Limits {
+                max_playlist_bytes: profile.select(
+                    CACHE_PLAYLIST_BYTES_EMBEDDED,
+                    CACHE_PLAYLIST_BYTES_DEVICE,
+                    CACHE_PLAYLIST_BYTES_SERVER,
+                    CACHE_PLAYLIST_BYTES_HEADEND,
+                ),
+                max_segments: profile.select(
+                    CACHE_PLAYLIST_SEGMENTS_EMBEDDED,
+                    CACHE_PLAYLIST_SEGMENTS_DEVICE,
+                    CACHE_PLAYLIST_SEGMENTS_SERVER,
+                    CACHE_PLAYLIST_SEGMENTS_HEADEND,
+                ),
+                max_segment_bytes: MEDIA_UNIT_MAX_BYTES,
+            },
+        }
+    }
+
+    /// Replace [`Self::entries`].
+    #[must_use]
+    pub fn with_entries(mut self, entries: usize) -> Self {
+        self.entries = entries;
+        self
+    }
+
+    /// Replace [`Self::segments`].
+    #[must_use]
+    pub fn with_segments(mut self, segments: usize) -> Self {
+        self.segments = segments;
+        self
+    }
+
+    /// Replace [`Self::playlist`].
+    #[must_use]
+    pub fn with_playlist(mut self, playlist: broadcast_hls::limits::Limits) -> Self {
+        self.playlist = playlist;
+        self
+    }
+
     /// At most `entries` playlists holding at most `segments` segments, each
     /// read under `playlist`.
     #[must_use]
@@ -2382,6 +2477,48 @@ mod tests {
                 .lock_cache()
                 .entries
                 .contains_key(&PeriodNum::new(3))
+        );
+    }
+
+    #[test]
+    fn cache_presets_pin_the_server_and_headend_values() {
+        use broadcast_core::Profile;
+        let server = CacheLimits::for_profile(Profile::Server);
+        assert_eq!(server.entries, 256);
+        assert_eq!(server.segments, 64 << 10);
+        assert_eq!(server.playlist.max_playlist_bytes, 16 << 20);
+        let headend = CacheLimits::for_profile(Profile::Headend);
+        assert_eq!(headend.entries, 1024);
+        assert_eq!(headend.playlist.max_segment_bytes, 64 << 20);
+    }
+
+    #[test]
+    fn cache_segment_cap_is_equal_on_every_profile() {
+        use broadcast_core::Profile;
+        for profile in Profile::ALL {
+            assert_eq!(
+                CacheLimits::for_profile(profile).playlist.max_segment_bytes,
+                64 << 20
+            );
+        }
+    }
+
+    #[test]
+    fn cache_caps_grow_with_the_profile() {
+        use broadcast_core::Profile;
+        let values = Profile::ALL.map(|p| {
+            let l = CacheLimits::for_profile(p);
+            [
+                l.entries,
+                l.segments,
+                l.playlist.max_playlist_bytes,
+                l.playlist.max_segments,
+            ]
+        });
+        assert!(
+            values
+                .windows(2)
+                .all(|w| w[0].iter().zip(w[1].iter()).all(|(a, b)| a <= b))
         );
     }
 }

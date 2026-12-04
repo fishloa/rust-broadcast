@@ -221,10 +221,12 @@ pub const TABLE: &[Crate] = &[
     // action/value types the caller builds; `WebRtcClientConfig` already
     // carries the attribute.
     runtime("webrtc-runtime", &[], &["HttpRequest", "HttpResponse"]),
-    runtime(
-        "dvr-runtime",
-        &[],
-        &[
+    Crate {
+        name: "dvr-runtime",
+        skip: &[],
+        variants: false,
+        structs: true,
+        struct_skip: &[
             "ArchiveName",
             "PeriodNum",
             "InitGeneration",
@@ -237,5 +239,6 @@ pub const TABLE: &[Crate] = &[
             "LiveSegment",
             "ArchiveScan",
         ],
-    ),
+        struct_extra: &[],
+    },
 ];

@@ -220,6 +220,51 @@ pub fn read_attributes_checked<E>(
     Ok(out)
 }
 
+/// Embedded: one small manifest on a 32-bit or wasm32 device. Provisional until measured on armv7/wasm32 (#4766).
+const XML_MAX_BYTES_EMBEDDED: usize = 256 << 10;
+/// Device: one service's playlist or manifest.
+const XML_MAX_BYTES_DEVICE: usize = 4 << 20;
+/// Server: an untrusted publisher's document.
+const XML_MAX_BYTES_SERVER: usize = 32 << 20;
+/// Headend: a full SI/EPG document set.
+const XML_MAX_BYTES_HEADEND: usize = 128 << 20;
+
+/// Embedded: a shallow document. Provisional until measured on armv7/wasm32 (#4766).
+const XML_MAX_DEPTH_EMBEDDED: usize = 16;
+/// Device: the depth a DASH MPD reaches.
+const XML_MAX_DEPTH_DEVICE: usize = 32;
+/// Server: a deeply nested XML document from an unknown origin.
+const XML_MAX_DEPTH_SERVER: usize = 64;
+/// Headend: the deepest catalogue document.
+const XML_MAX_DEPTH_HEADEND: usize = 128;
+
+/// Embedded: few elements in a small document. Provisional until measured on armv7/wasm32 (#4766).
+const XML_MAX_ELEMENTS_EMBEDDED: usize = 1 << 12;
+/// Device: the elements one manifest carries.
+const XML_MAX_ELEMENTS_DEVICE: usize = 1 << 16;
+/// Server: a multi-period manifest.
+const XML_MAX_ELEMENTS_SERVER: usize = 1 << 20;
+/// Headend: a whole multiplex's EPG.
+const XML_MAX_ELEMENTS_HEADEND: usize = 4 << 20;
+
+/// Embedded: a short attribute value. Provisional until measured on armv7/wasm32 (#4766).
+const XML_MAX_ATTRIBUTE_BYTES_EMBEDDED: usize = 4 << 10;
+/// Device: a codec private data attribute.
+const XML_MAX_ATTRIBUTE_BYTES_DEVICE: usize = 64 << 10;
+/// Server: a long PlayReady header.
+const XML_MAX_ATTRIBUTE_BYTES_SERVER: usize = 1 << 20;
+/// Headend: the longest attribute the catalogue carries.
+const XML_MAX_ATTRIBUTE_BYTES_HEADEND: usize = 4 << 20;
+
+/// Embedded: a small attribute set. Provisional until measured on armv7/wasm32 (#4766).
+const XML_MAX_ATTRIBUTES_EMBEDDED: usize = 16;
+/// Device: the attributes one element carries.
+const XML_MAX_ATTRIBUTES_DEVICE: usize = 64;
+/// Server: an element with many extension attributes.
+const XML_MAX_ATTRIBUTES_SERVER: usize = 256;
+/// Headend: the widest element in a full EPG.
+const XML_MAX_ATTRIBUTES_HEADEND: usize = 512;
+
 /// Hostile-input bounds for a document read from a server the caller does not
 /// control. The caller supplies every number.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,6 +279,81 @@ pub struct XmlLimits {
     pub max_attribute_bytes: usize,
     /// Most attributes on one element.
     pub max_attributes: usize,
+}
+
+impl XmlLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_bytes: profile.select(
+                XML_MAX_BYTES_EMBEDDED,
+                XML_MAX_BYTES_DEVICE,
+                XML_MAX_BYTES_SERVER,
+                XML_MAX_BYTES_HEADEND,
+            ),
+            max_depth: profile.select(
+                XML_MAX_DEPTH_EMBEDDED,
+                XML_MAX_DEPTH_DEVICE,
+                XML_MAX_DEPTH_SERVER,
+                XML_MAX_DEPTH_HEADEND,
+            ),
+            max_elements: profile.select(
+                XML_MAX_ELEMENTS_EMBEDDED,
+                XML_MAX_ELEMENTS_DEVICE,
+                XML_MAX_ELEMENTS_SERVER,
+                XML_MAX_ELEMENTS_HEADEND,
+            ),
+            max_attribute_bytes: profile.select(
+                XML_MAX_ATTRIBUTE_BYTES_EMBEDDED,
+                XML_MAX_ATTRIBUTE_BYTES_DEVICE,
+                XML_MAX_ATTRIBUTE_BYTES_SERVER,
+                XML_MAX_ATTRIBUTE_BYTES_HEADEND,
+            ),
+            max_attributes: profile.select(
+                XML_MAX_ATTRIBUTES_EMBEDDED,
+                XML_MAX_ATTRIBUTES_DEVICE,
+                XML_MAX_ATTRIBUTES_SERVER,
+                XML_MAX_ATTRIBUTES_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_bytes`].
+    #[must_use]
+    pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_depth`].
+    #[must_use]
+    pub fn with_max_depth(mut self, max_depth: usize) -> Self {
+        self.max_depth = max_depth;
+        self
+    }
+
+    /// Replace [`Self::max_elements`].
+    #[must_use]
+    pub fn with_max_elements(mut self, max_elements: usize) -> Self {
+        self.max_elements = max_elements;
+        self
+    }
+
+    /// Replace [`Self::max_attribute_bytes`].
+    #[must_use]
+    pub fn with_max_attribute_bytes(mut self, max_attribute_bytes: usize) -> Self {
+        self.max_attribute_bytes = max_attribute_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_attributes`].
+    #[must_use]
+    pub fn with_max_attributes(mut self, max_attributes: usize) -> Self {
+        self.max_attributes = max_attributes;
+        self
+    }
 }
 
 /// Which bound of [`XmlLimits`] was exceeded.
@@ -812,5 +932,36 @@ mod tests {
     fn the_refusal_names_the_char_production() {
         assert_eq!(WriteRefusal::InvalidChar.name(), BAD_CHAR);
         assert_eq!(WriteRefusal::InvalidChar.to_string(), BAD_CHAR);
+    }
+
+    #[test]
+    fn xml_presets_pin_the_server_and_headend_values() {
+        let server = XmlLimits::for_profile(broadcast_core::Profile::Server);
+        assert_eq!(server.max_bytes, 32 << 20);
+        assert_eq!(server.max_depth, 64);
+        assert_eq!(server.max_elements, 1 << 20);
+        let headend = XmlLimits::for_profile(broadcast_core::Profile::Headend);
+        assert_eq!(headend.max_bytes, 128 << 20);
+        assert_eq!(headend.max_depth, 128);
+    }
+
+    #[test]
+    fn xml_caps_grow_with_the_profile() {
+        use broadcast_core::Profile;
+        let values = Profile::ALL.map(|p| {
+            let l = XmlLimits::for_profile(p);
+            [
+                l.max_bytes,
+                l.max_depth,
+                l.max_elements,
+                l.max_attribute_bytes,
+                l.max_attributes,
+            ]
+        });
+        assert!(
+            values
+                .windows(2)
+                .all(|w| w[0].iter().zip(w[1].iter()).all(|(a, b)| a <= b))
+        );
     }
 }

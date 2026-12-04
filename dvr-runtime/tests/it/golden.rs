@@ -21,7 +21,7 @@ const SEQ_OFFSET: u64 = 116;
 
 fn input() -> (ArchiveWriter, PresentEventTracker) {
     let retention =
-        RetentionLimits::unset().with_periods(std::num::NonZeroUsize::new(5).expect("nonzero"));
+        RetentionLimits::unlimited().with_periods(std::num::NonZeroUsize::new(5).expect("nonzero"));
     let config = ArchiveConfig::new(
         ArchiveContainer::Fmp4,
         Duration::from_secs(3),

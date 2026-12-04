@@ -41,7 +41,7 @@
 //! let config = ArchiveConfig::new(
 //!     ArchiveContainer::Ts,
 //!     Duration::from_secs(2),
-//!     RetentionLimits::unset().with_periods(NonZeroUsize::new(8).unwrap()),
+//!     RetentionLimits::unlimited().with_periods(NonZeroUsize::new(8).unwrap()),
 //!     3,
 //!     NonZeroUsize::new(4).unwrap(),
 //!     4 << 20,
@@ -115,6 +115,22 @@
 //! - Prune an archive nobody records any more: [`fs::enforce_retention`]; no
 //!   example yet.
 //! - Rebuild a lost fMP4 period index: [`recover::Fmp4Scan`]; no example yet.
+//!
+//! # Choosing limits
+//!
+//! No limit struct here has a `Default`. Each one offers
+//! `for_profile(broadcast_core::Profile)`, a complete preset whose every
+//! number is a documented constant, and a typed `with_*` setter per field:
+//!
+//! | Profile | Sized for |
+//! |---|---|
+//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values provisional until measured, #4766) |
+//! | `Device` | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
+//! | `Server` | a live origin or HLS server carrying several programs |
+//! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
+//!
+//! The presets: `RetentionLimits` and `fs::CacheLimits`. A preset delivers a damaged unit flagged; dropping it
+//! is the caller's opt-in.
 //!
 //! # Modules
 //!
@@ -347,54 +363,134 @@ impl std::fmt::Display for PeriodNum {
     }
 }
 
-/// Whole-period retention bounds. `None` disables that axis; at least one
-/// must be set, or the archive would grow without bound.
+/// Embedded: a few closed periods on a small device. Provisional until measured on armv7/wasm32 (#4766).
+const RETENTION_PERIODS_EMBEDDED: NonZeroUsize = match NonZeroUsize::new(8) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Device: about thirty seconds of periods.
+const RETENTION_PERIODS_DEVICE: NonZeroUsize = match NonZeroUsize::new(16) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Server: a few hours of closed periods.
+const RETENTION_PERIODS_SERVER: NonZeroUsize = match NonZeroUsize::new(64) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Headend: a full DVR window.
+const RETENTION_PERIODS_HEADEND: NonZeroUsize = match NonZeroUsize::new(256) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+
+/// Embedded: a small archive on a 32-bit device. Provisional until measured on armv7/wasm32 (#4766).
+const RETENTION_BYTES_EMBEDDED: NonZeroU64 = match NonZeroU64::new(512 << 20) {
+    Some(n) => n,
+    None => NonZeroU64::MIN,
+};
+/// Device: a playback device's archive.
+const RETENTION_BYTES_DEVICE: NonZeroU64 = match NonZeroU64::new(4 << 30) {
+    Some(n) => n,
+    None => NonZeroU64::MIN,
+};
+/// Server: a several-program archive.
+const RETENTION_BYTES_SERVER: NonZeroU64 = match NonZeroU64::new(64 << 30) {
+    Some(n) => n,
+    None => NonZeroU64::MIN,
+};
+/// Headend: a whole multiplex's DVR.
+const RETENTION_BYTES_HEADEND: NonZeroU64 = match NonZeroU64::new(512 << 30) {
+    Some(n) => n,
+    None => NonZeroU64::MIN,
+};
+
+/// One axis of whole-period retention: a finite cap, or the explicit choice not
+/// to enforce that axis. `Unlimited` is a caller's decision, not an absent value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RetentionCap<T> {
+    /// Keep at most this much.
+    Limited(T),
+    /// Do not bound this axis.
+    Unlimited,
+}
+
+/// Whole-period retention bounds. Both axes are explicit: the caller chooses a
+/// finite cap or [`RetentionCap::Unlimited`], and at least one axis must be
+/// limited for the archive to have a bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetentionLimits {
-    /// Keep at most this many closed periods.
-    pub periods: Option<NonZeroUsize>,
-    /// Keep at most this many total bytes across the media files.
-    pub bytes: Option<NonZeroU64>,
+    /// Closed periods kept.
+    pub periods: RetentionCap<NonZeroUsize>,
+    /// Total bytes across the media files.
+    pub bytes: RetentionCap<NonZeroU64>,
 }
 
 impl RetentionLimits {
-    /// Bounds with no axis set: add one with [`Self::with_periods`] or [`Self::with_bytes`].
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
     #[must_use]
-    pub const fn unset() -> Self {
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            periods: None,
-            bytes: None,
+            periods: RetentionCap::Limited(profile.select(
+                RETENTION_PERIODS_EMBEDDED,
+                RETENTION_PERIODS_DEVICE,
+                RETENTION_PERIODS_SERVER,
+                RETENTION_PERIODS_HEADEND,
+            )),
+            bytes: RetentionCap::Limited(profile.select(
+                RETENTION_BYTES_EMBEDDED,
+                RETENTION_BYTES_DEVICE,
+                RETENTION_BYTES_SERVER,
+                RETENTION_BYTES_HEADEND,
+            )),
+        }
+    }
+
+    /// Bounds with both axes unlimited: add one with [`Self::with_periods`] or [`Self::with_bytes`].
+    #[must_use]
+    pub const fn unlimited() -> Self {
+        Self {
+            periods: RetentionCap::Unlimited,
+            bytes: RetentionCap::Unlimited,
         }
     }
 
     /// Keep at most `periods` closed periods.
     #[must_use]
     pub fn with_periods(mut self, periods: NonZeroUsize) -> Self {
-        self.periods = Some(periods);
+        self.periods = RetentionCap::Limited(periods);
         self
     }
 
     /// Keep at most `bytes` bytes across the media files.
     #[must_use]
     pub fn with_bytes(mut self, bytes: NonZeroU64) -> Self {
-        self.bytes = Some(bytes);
+        self.bytes = RetentionCap::Limited(bytes);
         self
     }
 
-    /// Whether either axis is set.
+    /// Whether either axis is limited.
     #[must_use]
     pub fn is_active(&self) -> bool {
-        self.periods.is_some() || self.bytes.is_some()
+        matches!(self.periods, RetentionCap::Limited(_))
+            || matches!(self.bytes, RetentionCap::Limited(_))
     }
 
     /// The most bytes one period's media file may hold: `bytes / (periods +
     /// 1)`, at least one. The `+ 1` reserves room for the open period, so
     /// `periods` closed periods plus the one being written fit inside the
-    /// cap; with `periods` unset this is the whole cap.
+    /// cap; with `periods` unlimited this is the whole cap.
     #[must_use]
     pub fn per_period_byte_budget(&self) -> Option<NonZeroU64> {
-        let bytes = self.bytes?;
-        let periods = self.periods.map_or(0, NonZeroUsize::get);
+        let RetentionCap::Limited(bytes) = self.bytes else {
+            return None;
+        };
+        let periods = match self.periods {
+            RetentionCap::Limited(n) => n.get(),
+            RetentionCap::Unlimited => 0,
+        };
         let divisor = u64::try_from(periods).unwrap_or(u64::MAX).saturating_add(1);
         let budget = (bytes.get() / divisor.max(1)).max(1);
         NonZeroU64::new(budget)
@@ -564,7 +660,7 @@ impl ArchiveConfig {
         }
         if self.period_duration.is_none()
             && self.programme_service.is_none()
-            && self.retention.bytes.is_none()
+            && matches!(self.retention.bytes, RetentionCap::Unlimited)
         {
             return Err(ConfigError::UnboundedPeriod);
         }
@@ -662,4 +758,55 @@ pub enum ArchiveError {
     /// `broadcast-hls` rejected a rendered line.
     #[error(transparent)]
     Render(#[from] broadcast_hls::Error),
+}
+
+#[cfg(test)]
+mod retention_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn presets_pin_the_server_and_headend_values() {
+        let server = RetentionLimits::for_profile(Profile::Server);
+        assert_eq!(
+            server.periods,
+            RetentionCap::Limited(std::num::NonZeroUsize::new(64).expect("nonzero"))
+        );
+        assert_eq!(
+            server.bytes,
+            RetentionCap::Limited(
+                std::num::NonZeroU64::new(64 * 1024 * 1024 * 1024).expect("nonzero")
+            )
+        );
+        let headend = RetentionLimits::for_profile(Profile::Headend);
+        assert_eq!(
+            headend.periods,
+            RetentionCap::Limited(std::num::NonZeroUsize::new(256).expect("nonzero"))
+        );
+        assert_eq!(
+            headend.bytes,
+            RetentionCap::Limited(
+                std::num::NonZeroU64::new(512 * 1024 * 1024 * 1024).expect("nonzero")
+            )
+        );
+    }
+
+    #[test]
+    fn caps_grow_with_the_profile() {
+        let values = Profile::ALL.map(|p| {
+            let l = RetentionLimits::for_profile(p);
+            let RetentionCap::Limited(periods) = l.periods else {
+                panic!("preset must not be unlimited");
+            };
+            let RetentionCap::Limited(bytes) = l.bytes else {
+                panic!("preset must not be unlimited");
+            };
+            (periods.get(), bytes.get())
+        });
+        assert!(
+            values
+                .windows(2)
+                .all(|w| w[0].0 <= w[1].0 && w[0].1 <= w[1].1)
+        );
+    }
 }

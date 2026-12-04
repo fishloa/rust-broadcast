@@ -83,24 +83,20 @@ pub struct WatchArgs {
     /// connection beyond this is closed immediately at accept, so a flood of
     /// idle clients cannot exhaust the process's tasks or file descriptors;
     /// 0 (which would refuse every scrape while the server runs) is rejected.
+    /// Absent, the `Headend` preset's cap is used.
     #[arg(
         long = "metrics-max-conns",
-        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..),
-        default_value_t = DEFAULT_METRICS_MAX_CONNS
+        value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..)
     )]
-    pub metrics_max_conns: usize,
+    pub metrics_max_conns: Option<usize>,
 
     /// Total time a metrics connection may take, from accept to response
     /// written, before it is dropped (milliseconds). A *total* deadline, not
     /// a per-read timeout: a peer that dribbles one byte at a time cannot
-    /// hold a connection open indefinitely.
-    #[arg(
-        long = "metrics-io-timeout-ms",
-        value_parser = parse_timeout_ms,
-        default_value = "5000",
-        hide_default_value = true
-    )]
-    pub metrics_io_timeout: Duration,
+    /// hold a connection open indefinitely. Absent, the `Headend` preset's
+    /// deadline is used.
+    #[arg(long = "metrics-io-timeout-ms", value_parser = parse_timeout_ms)]
+    pub metrics_io_timeout: Option<Duration>,
 
     /// Requested `SO_RCVBUF` for the UDP socket, in bytes (the kernel may cap
     /// it; a warning is printed when it grants less than requested). Must be
@@ -144,9 +140,6 @@ impl WatchArgs {
         ))
     }
 }
-
-/// Default concurrent-connection cap for the metrics endpoint.
-pub const DEFAULT_METRICS_MAX_CONNS: usize = 32;
 
 /// Parse a `--metrics-io-timeout-ms` value as a whole number of milliseconds.
 ///

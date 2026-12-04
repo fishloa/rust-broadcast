@@ -338,6 +338,7 @@ fn resegment_preserves_full_sample_sequence() {
 
 fn minimal_hevc_config() -> HEVCConfigurationBox {
     HEVCConfigurationBox::new(HEVCDecoderConfigurationRecord {
+        reserved: isobmff::HvcCReserved::default(),
         configuration_version: 1,
         general_profile_space: 0,
         general_tier_flag: false,

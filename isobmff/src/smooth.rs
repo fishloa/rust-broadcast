@@ -22,7 +22,7 @@ use broadcast_core::{Parse, Serialize};
 use crate::box_support::{
     OpaqueBox, capture_children, put, uuid_full_box, uuid_full_box_len, write_uuid_full_box_header,
 };
-use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BoxIter, UUID, UUID_TYPE_SIZE};
+use crate::box_types::{BoxIter, UUID, UUID_TYPE_SIZE};
 use crate::cenc::{SAIO, SAIZ, SENC};
 use crate::error::{Error, Result};
 use crate::movie_fragment::{TFHD, TRAF, TrackFragmentHeaderBox};
@@ -415,8 +415,9 @@ pub enum FragmentState {
     Clear,
     /// A `senc`/`saiz`/`saio` (or PIFF `uuid`) box inside a `moof`/`traf`.
     Encrypted,
-    /// A malformed or truncated `moof` (or a top-level box that does not
-    /// parse): it cannot be proven clear and is not provably encrypted either.
+    /// A malformed or truncated `moof`, a top-level box that does not parse,
+    /// or a byte run with no `moof` at all: it cannot be proven clear and is
+    /// not provably encrypted either.
     Undetermined,
 }
 
@@ -444,24 +445,15 @@ broadcast_core::impl_spec_display!(FragmentState);
 /// clear `mdat` payload. The walk reads every box header through
 /// [`BoxIter`], so a `moof` in the 64-bit `largesize` form or the `size == 0`
 /// to-end form is walked like any other. A fragment that cannot be walked to
-/// the end after a `moof` was seen fails closed as
-/// [`FragmentState::Undetermined`].
+/// the end after a `moof` was seen, or without ever seeing one, fails closed
+/// as [`FragmentState::Undetermined`].
 #[must_use]
 pub fn fragment_state(bytes: &[u8]) -> FragmentState {
     let mut saw_moof = false;
-    let mut next = 0usize;
     for item in BoxIter::new(bytes) {
         let Ok(item) = item else {
-            let at_moof = bytes
-                .get(next + BOX_TYPE_OFFSET..next + BOX_HEADER_MIN_SIZE)
-                .is_some_and(|box_type| box_type == MOOF);
-            return if saw_moof || at_moof {
-                FragmentState::Undetermined
-            } else {
-                FragmentState::Clear
-            };
+            return FragmentState::Undetermined;
         };
-        next = item.end;
         if !item.header.box_type.is(&MOOF) {
             continue;
         }
@@ -472,7 +464,11 @@ pub fn fragment_state(bytes: &[u8]) -> FragmentState {
             Some(false) => {}
         }
     }
-    FragmentState::Clear
+    if saw_moof {
+        FragmentState::Clear
+    } else {
+        FragmentState::Undetermined
+    }
 }
 
 fn moof_is_encrypted(moof_body: &[u8]) -> Option<bool> {
@@ -590,6 +586,15 @@ mod tests {
             &compact_box(b"traf", &compact_box(b"tfhd", &[0; 8])),
         );
         assert_eq!(fragment_state(&clear), FragmentState::Clear);
+    }
+
+    #[test]
+    fn a_walk_that_cannot_frame_a_box_or_reaches_the_end_without_a_moof_is_undetermined() {
+        assert_eq!(fragment_state(&[0, 0, 0]), FragmentState::Undetermined);
+        assert_eq!(
+            fragment_state(&compact_box(b"mdat", &[1, 2, 3])),
+            FragmentState::Undetermined
+        );
     }
 
     #[test]

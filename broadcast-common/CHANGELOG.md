@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `XmlLimits::for_profile` sizes the document, depth, element and attribute caps for the four deployment profiles (#4766).
+
 ## [15.0.0] - 2026-12-04
 ### Breaking
 
