@@ -560,29 +560,29 @@ none of it and writes this crate's own conventional layout.
 The `isobmff/tests/it/whole_file_round_trip.rs` tests state exactly which
 shapes a rewrite reproduces byte for byte. `every_movie_fixture_rewrites_identically_or_is_a_listed_class`
 rewrites every movie file of the public fixtures, the private fixtures and the
-MPEG conformance suite (read in place): 656 files; every movie file but 28 rewrites
-byte for byte (media segments with no `moov` are not movies); those 31 are listed
-by name with where the first differing byte falls (`NOT_IDENTICAL`), and any change
-in either direction fails the test. A fragmented file is rewritten with its `sidx`
-placed ahead of the fragments (the writer is run once to measure it). The 28:
+MPEG conformance suite (read in place): 656 files; every movie file but 25 rewrites
+byte for byte (media segments with no `moov` are not movies); those 25 are listed
+by name, by the first differing box and by a per-file reason (`NOT_IDENTICAL`), and
+any change in either direction fails the test. A fragmented file is rewritten with
+its `sidx` placed ahead of the fragments (the writer is run once to measure it).
+The rewrite carries a source `styp`, a `sidx` per segment, an `ssix` beside its
+`index`, and a recorded index whose reference count, size, duration, SAP fields and
+first offset agree with the fragments it writes. The 25:
 
-- 11 `sidx`: two audio files whose `sidx` states a first duration the fragment's
-  samples do not add up to; three excerpts whose `sidx` indexes more segments than
-  the file carries (the writer states the segments it wrote); two with an `ssix`
-  after the `sidx`, which the writer does not write (nor a `sidx` per segment); two
-  whose `first_offset` is not 0; two compressed-box files whose `moof` is not read
-  as a fragment, so there is no fragment to index.
+- 8 `sidx`: two audio files whose first `sidx` duration is 88064 while the samples
+  total 89088; one excerpt whose `sidx` states 183 references for six fragments;
+  one whose 16 references describe two fragments; one whose six references describe
+  one; one whose `subsegment_duration` is 4992 while the samples total 5000; one
+  whose `referenced_size` includes an `ssix` the writer measures separately; and two
+  compressed-box files whose `!mof` is not read as a fragment.
 - 7 `mfra`: five whose `tfra` `time` is the decode time where the writer states the
-  presentation time (FFmpeg and GPAC output, with a non-zero composition offset),
-  and two whose `tfra` offsets are stale (a box was inserted into the file after the
-  index was written; the rewrite states the real offsets).
+  presentation time (FFmpeg output), and two whose `tfra` offsets are stale (a box
+  was inserted after the index was written; the rewrite states the real offsets).
 - 5 `moov`: one whose samples sit in two `mdat` boxes (the writer writes one), and
   four whose tracks share the same sample bytes (each track gets its own copy).
 - 4 refused by the test's rebuild: three whose samples are in another file, and one
   progressive file cut inside its `mdat` (a plan that describes samples the input
   does not hold is `PlanIncomplete`, never a file that lies).
-- 1 `styp`: a segment appended to an init segment, whose `styp` the caller states
-  per fragment and whose `sidx` precedes the `prft`.
 
 A source `tfra` that numbers every `traf` 1 (FFmpeg), lists every fragment's first
 sample whether sync or not, or lists every sync sample is reproduced as it is, as is
