@@ -471,8 +471,9 @@ fn arm_body_end(b: &[u8], start: usize) -> usize {
 /// Whether the `=` at `j` is an assignment or a discriminant, not part of
 /// `==`, `=>`, `<=`, `>=` or `!=`.
 fn is_assignment(b: &[u8], j: usize) -> bool {
-    !matches!(b.get(j + 1), Some(b'=' | b'>'))
-        && !(j > 0 && matches!(b[j - 1], b'=' | b'<' | b'>' | b'!'))
+    let next = b.get(j + 1);
+    let previous = j.checked_sub(1).and_then(|p| b.get(p));
+    !matches!(next, Some(b'=' | b'>')) && !matches!(previous, Some(b'=' | b'<' | b'>' | b'!'))
 }
 
 /// Index just past a field's `,` (at the `}` or `)` closing the enclosing
