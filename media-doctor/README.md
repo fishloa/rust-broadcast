@@ -5,6 +5,8 @@
 
 **A lint-style diagnostics harness for MPEG-2 Transport Streams, fMP4/CMAF codec signalling, HLS playlists and DASH MPDs, with a CLI and a live UDP `watch` mode that serves Prometheus metrics.**
 
+The [crate-root guide](https://docs.rs/media-doctor) has the library quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags; this README also documents the CLI.
+
 ## What it does / what it does not
 
 Each `Diagnostic` checks one rule against a transport stream one packet at a
@@ -187,7 +189,7 @@ MISB ST 0601 one returns after the release, #4266), so the option reports that
 none is available; the library's `payload` module takes any
 `transmux::payload::PayloadDecoder`.
 
-Two runnable library examples (`std::fs`, committed fixtures, no network): `check_ts` runs the TS diagnostic harness over a capture and prints a per-rule tally; `check_playlists` lints the committed `fixtures/hls/*.m3u8` set with `check_hls_playlist`.
+Runnable library examples (committed fixtures, no network): `check_ts` runs the TS diagnostic harness over a capture and prints a per-rule tally; `check_playlists` lints the committed `fixtures/hls/*.m3u8` set with `check_hls_playlist`; `check_mpd` validates DASH MPDs; `check_mp4` checks an MP4's codec signalling; `watch_offline` (feature `metrics`) feeds the `watch` state from a file and renders its Prometheus text.
 
 ```console
 $ cargo run -p media-doctor --example check_ts --all-features

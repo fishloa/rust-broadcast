@@ -10,6 +10,18 @@ readme       = "README.md"
 keywords     = ["mpeg-ts", "dvb", "diagnostics", "scte-35", "hls"]
 categories   = ["multimedia::video", "command-line-utilities"]
 
+[[example]]
+name = "check_mpd"
+required-features = ["dash"]
+
+[[example]]
+name = "check_mp4"
+required-features = ["std"]
+
+[[example]]
+name = "watch_offline"
+required-features = ["metrics"]
+
 [[bin]]
 name = "media-doctor"
 path = "src/bin/media-doctor.rs"
