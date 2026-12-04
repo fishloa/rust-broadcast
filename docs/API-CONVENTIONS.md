@@ -121,7 +121,7 @@ The exceptions, each with its reason, are the `GLOBAL_EXCEPTIONS` of `workspace-
 | `tokio` | the explicitly async adapter APIs are about tokio's types; 1.x |
 | `thiserror` | a derive macro; its name never appears in a signature |
 
-A per-crate entry in the same file is a reasoned exception for one dependency in one crate (an adapter whose purpose is the dependency, such as `dvb-stream`'s `futures_core::Stream`); the open ones name the audit item that removes them, and a stale entry fails the guard.
+A per-crate entry in the same file is a reasoned exception for one dependency in one crate (an adapter whose purpose is the dependency, such as `dvb-stream`'s `futures_core::Stream`); the open ones name the audit item that removes them, and a stale entry fails the guard. `transmux` has one for `motion-imagery-metadata`: the owner-decided typed KLV read-out (`Sample::misb()`, #4266) is that crate's packet borrowing the sample's bytes, with no rust-broadcast twin to wrap it.
 
 ## Surface
 

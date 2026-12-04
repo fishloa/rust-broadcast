@@ -153,7 +153,14 @@ pub const TABLE: &[Crate] = &[
     plain!("mpeg-ts"),
     plain!("ts-fix"),
     plain!("ts-remux"),
-    plain!("transmux"),
+    Crate {
+        name: "transmux",
+        allow: &[(
+            "motion-imagery-metadata",
+            "the optional `motion-imagery-metadata` feature's `Sample::misb()` is the typed read-out owner-requested in #4266; the packet borrows the sample's bytes and has no rust-broadcast twin",
+        )],
+        facade: &[],
+    },
     plain!("rtsp-runtime"),
     plain!("rtmp-runtime"),
     Crate {
