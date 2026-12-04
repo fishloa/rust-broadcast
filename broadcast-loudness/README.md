@@ -29,7 +29,9 @@ a measurement with the Chinese GY/T targets.
   and GY/T 263-2012 (meter requirements) are not implemented as such: the crate
   measures with BS.1770-5, which the GY/T 282 / 377 / 379 standards accept within
   a stated 2 dB measurement-device tolerance.
-- Tech 3341 / 3342 cases that need the EBU reference WAV files are not exercised.
+- Tech 3341 true-peak cases 20-23 are checked against the EBU reference WAVs
+  when the private fixtures are checked out; Tech 3342 cases 5-6 need real
+  programme files and are not exercised.
 
 ## Standards supported
 
@@ -46,7 +48,9 @@ a measurement with the Chinese GY/T targets.
 Editions were checked against the vendored texts in `private/specs-md/`
 (`itu_r_bs1770-5_202311_loudness`, `ebu_r128_v5_202311_...`,
 `ebu_tech_3341_v4_202311_...`, `ebu_tech_3342_v4_202311_...`, and the
-`nrta_gyt_282_2014` / `377_2023` / `379_2023` conversions).
+`nrta_gyt_282_2014` / `377_2023` / `379_2023` conversions). GY/T 379's
+clause 10 is cited from the English transcription in `private/specs-md-en/`
+(`nrta_gyt_379_2023_dtv_audio_loudness_monitoring.en.md`).
 
 ## Features
 
@@ -107,7 +111,9 @@ and `--example measure_true_peak`. For interleaved or multichannel input use
   `over_limit_ratio`, `consecutive_over_limit_ratio`, `classify_ratio`,
   `classify_units`, `ACCEPTABLE_MAX_RATIO`, `OVER_LIMIT_MAX_RATIO`).
 - **`Error`**: `Finished`, `ChannelMismatch`, `InvalidSampleRate` (outside
-  `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE`), `NonFiniteSample`, `SampleTooLoud`.
+  `MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE`), `NonFiniteSample`, `SampleTooLoud`,
+  `InvalidChannelWeights` (custom weights must be finite, non-negative and not
+  all zero).
 
 ## Design notes
 
