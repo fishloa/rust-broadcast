@@ -6,6 +6,11 @@
 
 **ETSI TR 101 290 transport-stream conformance monitor: feed TS packets with a caller-supplied clock, get structured per-indicator events for the first, second and third measurement priorities.**
 
+Built on `dvb-si`, `mpeg-ts`, `mpeg-pes`, `broadcast-common` and `broadcast-core`; used by
+`compliance-probe`, `media-doctor`, `ts-fix`, `multimux` and `transmux`. The
+[crate-root guide](https://docs.rs/dvb-conformance) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 `ConformanceMonitor` is a sans-IO state machine that checks a transport stream

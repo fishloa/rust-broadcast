@@ -6,6 +6,10 @@
 
 **DVB-S2 / S2X / T2 Base-Band Frame (BBFRAME) header parser and builder, ISSY decoding, and Transport Stream user-packet extraction in Normal and High Efficiency Mode.**
 
+Built on `broadcast-common` and `broadcast-core`; used by `dvb-t2mi`. The
+[crate-root guide](https://docs.rs/dvb-bbframe) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 A BBFRAME is the unit of payload in a DVB-S2/S2X/T2 baseband stream: a 10-byte

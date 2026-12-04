@@ -1,17 +1,95 @@
-#![doc = include_str!("../README.md")]
+//! ETSI TR 101 290 V1.4.1 transport-stream conformance monitor: feed TS packets
+//! with a caller-supplied monotonic clock and get structured per-indicator
+//! events for the first, second and third measurement priorities. The monitor
+//! follows the PAT to discover PMTs and elementary-stream PIDs itself, and
+//! parses sections through `dvb-si` and `mpeg-ts` (it depends on `mpeg-pes`,
+//! `broadcast-common` and `broadcast-core` too). `compliance-probe` drives it
+//! over a live trunk; `media-doctor`, `ts-fix`, `multimux` and `transmux` also
+//! depend on it.
+//!
+//! It is sans-IO and owns no clock: every presence and absence check runs on the
+//! [`Duration`] passed with each packet, so indicator 2.4
+//! (`PCR_accuracy_error`, which needs hardware timestamps) is never emitted.
+//! The T-STD buffer model behind indicators 3.3, 3.9 and 3.10 is partial. The
+//! crate is `no_std` + `alloc` without the `std` feature.
+//!
+//! # Quickstart
+//!
+//! ```rust
+//! use core::time::Duration;
+//! use dvb_conformance::ConformanceMonitor;
+//!
+//! let data = std::fs::read("../fixtures/ts/m6-single.ts").unwrap();
+//! let mut monitor = ConformanceMonitor::new(std::num::NonZeroUsize::new(1024).unwrap());
+//! for (i, pkt) in data.chunks_exact(188).enumerate() {
+//!     let t = Duration::from_micros(i as u64 * 40);
+//!     for event in monitor.feed(pkt, t) {
+//!         eprintln!("[{}] {} (clause {}): {}", event.priority.name(),
+//!                   event.indicator.name(), event.indicator.clause(), event.detail);
+//!     }
+//! }
+//! let stats = monitor.stats();
+//! assert!(stats.packets > 0 && stats.in_sync);
+//! ```
+//!
+//! # How do I...
+//!
+//! - Monitor a capture and read the headline stats: [`ConformanceMonitor`],
+//!   `examples/monitor_stream.rs`.
+//! - Break the findings down by priority and indicator: [`Priority`],
+//!   [`ConformanceEvent`], `examples/priority_breakdown.rs`.
+//! - Tune the thresholds (PAT interval, sync hysteresis, PCR and PTS limits, SI
+//!   intervals): [`Config`] with [`ConformanceMonitor::with_config`],
+//!   `examples/custom_config.rs`.
+//! - Get accumulated counts per indicator: [`ConformanceMonitor::indicator_counts`]
+//!   and [`IndicatorCount`], `examples/custom_config.rs`.
+//! - Look up the spec clause of an indicator: [`Indicator::clause`], shown in
+//!   the quickstart above.
+//! - Check continuity counters without the monitor: [`rules::ContinuityCounterTracker`],
+//!   `examples/rules_standalone.rs`.
+//! - Judge a PCR step or the sync byte on their own: [`rules::pcr_discontinuity`]
+//!   and [`rules::sync_byte_error`], `examples/rules_standalone.rs`.
+//! - Check PTS repetition on its own: [`rules::PtsRepetitionTracker`],
+//!   `examples/rules_standalone.rs`.
+//! - Read the standard SI repetition intervals: [`repetition::RepetitionTable`],
+//!   `examples/custom_config.rs`.
+//! - Restrict a per-PCR-PID metric to the PIDs the stream designates:
+//!   [`ConformanceMonitor::declares_pcr_pid`], no example yet.
+//! - Serialise events to JSON: [`ConformanceEvent`] with the `serde` feature, no
+//!   example yet.
+//!
+//! # Modules
+//!
+//! Monitor and vocabulary, at the crate root: [`ConformanceMonitor`], [`Config`],
+//! [`ConformanceEvent`], [`Indicator`], [`Priority`], [`Stats`] and
+//! [`IndicatorCount`].
+//!
+//! Rules and tables: [`rules`] (the individual indicator rules, usable without
+//! the monitor), [`repetition`] (the TR 101 211 §4.4 section intervals).
+//!
+//! # Feature flags
+//!
+//! - `std` (default): forwards `std` to `broadcast-common`, `broadcast-core`,
+//!   `dvb-si`, `mpeg-pes` and `mpeg-ts`; off gives `no_std` + `alloc`.
+//! - `serde`: serialize-only `serde::Serialize` on [`ConformanceEvent`],
+//!   [`Indicator`], [`Priority`] and [`Stats`].
+//!
+//! # Spec citations
+//!
+//! ETSI TR 101 290 V1.4.1 §5.2.1 Table 5.0a (indicators 1.1 to 1.6), §5.2.2 Table
+//! 5.0b (2.1 to 2.3b, 2.5, 2.6), §5.2.3 Table 5.0c (3.1 to 3.10); ETSI
+//! TR 101 211 V1.9.1 §4.4 (minimum repetition rates); ITU-T H.222.0 / ISO/IEC
+//! 13818-1 §2.4.3.3 (continuity counter and legal duplicates), §2.4.2.4 (T-STD
+//! transport buffers); ETSI EN 300 468 (SI table-id sets). Transcriptions:
+//! `private/specs-verified/dvb/dvb-conformance/`.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
-// Runnable examples, embedded so they render on docs.rs and stay in sync with
-// the actual `examples/*.rs` files (shown, not compiled).
-#![doc = "\n# Examples\n"]
-#![doc = "Two runnable examples ship with this crate (`cargo run -p dvb-conformance --example <name>`).\n"]
-#![doc = "\n## `monitor_stream`\n\n```rust,ignore"]
-#![doc = include_str!("../examples/monitor_stream.rs")]
-#![doc = "```\n\n## `priority_breakdown`\n\n```rust,ignore"]
-#![doc = include_str!("../examples/priority_breakdown.rs")]
-#![doc = "```"]
 #![deny(missing_docs)]
 extern crate alloc;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 mod tstd;
 

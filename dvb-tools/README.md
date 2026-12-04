@@ -5,6 +5,11 @@
 
 **`dvb-tools`: a command-line DVB transport-stream analyzer (`dump`, `services`, `epg`, `pids`, `t2mi`) built on the rust-broadcast library crates.**
 
+Built on `dvb-si`, `dvb-t2mi` and `mpeg-ts`. As a binary crate it has no
+docs.rs API page: this README carries the quickstart, the `How do I...` task
+index and the full command-line reference, kept in step with the crate-root
+docs of `src/main.rs`.
+
 ## What it does / what it does not
 
 `dvb-tools` is a std-only **binary crate** (no library API). Point it at a
@@ -42,6 +47,27 @@ cargo run -p dvb-tools --locked -- pids fixtures/ts/m6-single.ts
 ```
 
 Add `--json` to `dump` and `epg` for machine-readable output. The sections below list every subcommand and flag.
+
+## How do I...
+
+- Decode every PSI/SI section with its descriptor loops: `dvb-tools dump
+  <FILE>`; add `--json` for each table as pretty JSON.
+- Read a capture with 204-byte packets: `dump` accepts 188- or 204-byte
+  packet files.
+- List services with their logical channel numbers: `dvb-tools services
+  <FILE>` (SDT plus NIT/LCN tree, service type and running status).
+- See the EIT schedule: `dvb-tools epg <FILE>`; add `--json` for machine
+  output.
+- See which PIDs carry the bandwidth: `dvb-tools pids <FILE>` (packets and
+  share per PID, PCR-derived bitrate, `n/a` when at most one PCR is seen).
+- Dump T2-MI packets: `dvb-tools t2mi <FILE> --pid 0x0040`; the default PID
+  is `0x0006`.
+- Read a bare T2-MI byte stream: `dvb-tools t2mi <FILE> --pid raw`.
+- Extract the inner transport stream and analyse its SI: `dvb-tools t2mi
+  <FILE> --pid 0x0040 --inner > inner.ts`, then `dvb-tools dump inner.ts`.
+- Pick one PLP of a multi-PLP T2-MI capture: add `--plp N` to `--inner`.
+  Without it a regular file with more than one PLP exits non-zero and lists
+  the PLPs; a pipe stops at the second PLP it sees.
 
 ## Command line
 

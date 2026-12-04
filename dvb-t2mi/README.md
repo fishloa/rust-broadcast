@@ -6,6 +6,11 @@
 
 **DVB-T2 Modulator Interface (T2-MI, ETSI TS 102 773) packet and payload parser and builder, with a TS-in/typed-payload-out pump and one-call inner-TS recovery.**
 
+Built on `mpeg-ts`, `dvb-bbframe`, `broadcast-common` and `broadcast-core`; used by
+`dvb-tools` and `dvb-stream`. The [crate-root guide](https://docs.rs/dvb-t2mi) has the
+quickstart, the `How do I...` task index, the module map, feature flags and
+spec citations.
+
 ## What it does / what it does not
 
 T2-MI is the protocol between a DVB-T2 gateway and a DVB-T2 modulator. Each
