@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-04
 ### Breaking
 
 - `segmenter::subtitle::teletext_pages` returns `(pages, damage)` instead of just `pages`: a page with no BCP 47 language and a page past the caller's slot count are now reported to the caller rather than only logged (#4731).

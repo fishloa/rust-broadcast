@@ -12,7 +12,7 @@ on `broadcast-common`.
 
 ```toml
 [dependencies]
-cc-data = "0.11"
+cc-data = "0.12"
 ```
 
 ## What it does / what it does not

@@ -6,6 +6,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-04
 ### Breaking
 
 - The `Credentials` variant pins the wire scheme: `Basic` answers only a Basic challenge and `Digest` only a Digest one, so a Digest caller is never sent as cleartext Basic by whoever sends the 401. A challenge offering nothing the credentials allow is the new `Error::SchemeNotOffered`. `Credentials::Password` (what `Credentials::new` now builds) is the opt-in to either, Digest preferred. Among several Digest challenges the strongest algorithm wins, and `Authenticator::from_challenge_with_floor` refuses one below a `DigestAlgorithm` floor (R8-4, #4707).

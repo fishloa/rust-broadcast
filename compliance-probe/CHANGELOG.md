@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-04
 ### Breaking
 
 - Follows `scte35-splice`: the tracker's `max_open_events` is a `NonZeroUsize`, so a zero cannot evict every event (#4702, R6-7).

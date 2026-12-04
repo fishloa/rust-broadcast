@@ -4,6 +4,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
 ### Fixed
 
 - A `SegmentTimeline` run whose last segment start does not fit in `@timescale` ticks is a typed `AddressError::Overflow`; it is no longer counted by `len()` while every `get()` past the representable prefix returns `None` (fuzz `dash_address`).

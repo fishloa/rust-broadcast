@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-04
 ### Breaking
 
 - `bounds::SrtTimings` and `srt::SrtCallerConfig` carry a required `drift_window` (`NonZeroU32`), the TSBPD drift-sampling window the SRT draft leaves to the caller (#4702).

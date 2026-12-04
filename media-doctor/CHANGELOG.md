@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-04
 ### Changed
 
 - The CLI's TS demuxer delivers a damaged access unit flagged instead of dropping it: an analysis tool wants every unit (#4717).

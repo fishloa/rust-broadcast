@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-04
 ### Breaking
 
 - A byte-exact round trip needs fields these types dropped: `DisparityShiftUpdateSequence::trailing`, `ObjectDataSegment::reserved`, `ObjectDataPayload::Characters { trailing, .. }` (a pattern needs `..`), `ProgressivePixelBlock::trailing`, `RegionObjectEntry::reserved` and `DisplayDefinitionSegment::trailing` are new public fields, so a struct literal of any of them needs the new field (R12-6, R12-10, R12-12, #4730).

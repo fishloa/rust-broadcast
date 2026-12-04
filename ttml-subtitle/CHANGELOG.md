@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-04
 ### Fixed
 
 - `flatten::flatten` resolved style references with no memo and no cycle detection: a 150-byte document (`<style xml:id="a" style="a a"/>`) made 2^depth calls and never returned. Each style is now resolved once and reused (linear in the references), a reference back into a style being resolved is skipped and reported as the new `FindingKind::StyleCycle`, and a chain past `max_style_depth` is reported as `FindingKind::StyleChainTooDeep` instead of resolving to nothing silently (#4702, R6-1). `FindingKind` is not `#[non_exhaustive]`: two variants were added.

@@ -32,7 +32,7 @@ dash = ["std", "dep:broadcast-dash"]
 
 [dependencies]
 broadcast-core   = { path = "../broadcast-core", version = "0.1.0", default-features = false }
-broadcast-dash   = { path = "../broadcast-dash", version = "0.3.0", optional = true }
+broadcast-dash   = { path = "../broadcast-dash", version = "0.4.0", optional = true }
 jiff      = { version = "1", default-features = false, optional = true }
 url       = { version = "2", default-features = false, optional = true }
 thiserror = { version = "2", default-features = false }

@@ -4,6 +4,7 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-04
 ### Breaking
 
 - `media::MediaTransportBounds` gains `replay_window` (the SRTP and SRTCP replay-list size in packets, at least the new `MIN_REPLAY_WINDOW` of 64, RFC 3711 section 3.3.2; `MediaTransport::new` refuses less) and `max_consecutive_bad_dtls_records`. `MediaEvent` gains `UnselectedSource` and `DtlsRecordDiscarded`.

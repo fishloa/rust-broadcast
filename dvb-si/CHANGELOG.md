@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [17.0.0] - 2026-12-04
 ### Fixed
 
 - `carousel::ModuleReassembler::note_dii` refuses a module announced with more blocks than the 16-bit `blockNumber` can number (it could never complete and held its budget until `max_idle`), and reports every module a DII had refused, including a zero size, a size over `max_module_size` and no slot or byte budget left, through the new `refused_modules()` and `take_damage()` (R13-8, #4729).

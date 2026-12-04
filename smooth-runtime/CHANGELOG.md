@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
 ### Breaking
 
 - `SmoothClient::on_manifest`, `on_fragment` and `on_failure` take the clock last (`on_manifest(id, bytes, now)`); `next_deadline` returns `Option<Instant>` (was `Option<u64>` microseconds). `RequestId` and `StreamId` keep their numbers private: `new(n)` and `get()`.

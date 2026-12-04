@@ -1,6 +1,6 @@
 [package]
 name          = "st2022"
-version       = "0.6.0"
+version       = "0.7.0"
 description   = "SMPTE ST 2022-6 HBRMT (SDI-over-IP) RTP payload header parser"
 authors.workspace     = true
 edition.workspace     = true
@@ -30,7 +30,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dev-dependencies]
-broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false, features = ["std"] }
+broadcast-common = { path = "../broadcast-common", version = "15.0.0", default-features = false, features = ["std"] }
 test-fixtures = { path = "../test-fixtures" }
 
 [lints]

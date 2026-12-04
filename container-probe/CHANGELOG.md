@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-04
 ### Breaking
 
 - `BRAND_LEN` is no longer re-exported from `isobmff`: import it from there.

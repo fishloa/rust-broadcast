@@ -1,6 +1,6 @@
 [package]
 name         = "broadcast-common"
-version      = "14.0.0"
+version      = "15.0.0"
 edition      = "2024"
 description  = "Foundation for the rust-broadcast crates: CRC-32/MPEG-2, BCD + MJD time codecs, hex and base64 codecs, 33-bit/PCR clock arithmetic, the incremental Stage contract and the bounded XML reader. no_std + alloc."
 license      = "MIT OR Apache-2.0"

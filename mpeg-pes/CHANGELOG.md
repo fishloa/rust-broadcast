@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-04
 ### Breaking
 
 - `ScramblingControl::Reserved` carries a `broadcast_core::reserved::FieldValue<2>` instead of a `u8`: a value the field cannot hold is refused when the arm is built, and `to_bits` no longer masks one into a different value. Build the arm with `ScramblingControl::from_u8`/`from_bits` or `FieldValue::try_new` (#4632).

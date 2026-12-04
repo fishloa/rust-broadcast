@@ -11,7 +11,7 @@ WebVTT/SRT timestamp grammar.
 
 ```toml
 [dependencies]
-caption-convert = "0.8"
+caption-convert = "0.9"
 ```
 
 ## What it does / what it does not

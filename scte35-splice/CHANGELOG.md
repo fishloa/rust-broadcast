@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [9.0.0] - 2026-12-04
 ### Breaking
 
 - `SpliceTracker::feed` returns `Vec<NoCue>`, one entry per section the call completed that is not a cue, in order (it returned one `FeedOutcome` and kept only the last); `FeedOutcome` is removed. `SpliceTracker::observe_section` returns `Result<SpliceObservation, NoCue>` (it returned an `Option`). `NoCue::Cancelled { event_id, was_open }` is new (R12-7, R12-8, #4730).

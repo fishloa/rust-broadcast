@@ -7,9 +7,9 @@ Sans-IO RTSP 1.0 (RFC 2326) session engine: a driveable client and a server stat
 
 ```toml
 [dependencies]
-rtsp-runtime = "0.14"                                       # sans-IO core
-rtsp-runtime = { version = "0.14", features = ["tokio"] }   # + real sockets
-rtsp-runtime = { version = "0.14", features = ["tls"] }     # + rtsps:// (TLS)
+rtsp-runtime = "0.15"                                       # sans-IO core
+rtsp-runtime = { version = "0.15", features = ["tokio"] }   # + real sockets
+rtsp-runtime = { version = "0.15", features = ["tls"] }     # + rtsps:// (TLS)
 ```
 
 ## What it does / what it does not

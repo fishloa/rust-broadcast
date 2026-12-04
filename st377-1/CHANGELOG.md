@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-04
 ### Breaking
 
 - The `broadcast_common::klv` re-exports are deleted: `st377_1::{BerLength, KlvItem, collect_klv_items, walk_klv_items, decode_ber_length, encode_ber_length_as, ber_length_size_for}` are imported from `broadcast_common::klv`. The crate keeps `FILL_ITEM_KEY_PREFIX`, `FILL_ITEM_KEY_SUFFIX` and `is_fill_item_key`.

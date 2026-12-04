@@ -6,6 +6,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-04
 ### Breaking
 
 - The TSBPD drift-sampling window is caller-supplied: `tsbpd::TsbpdScheduler::new`, `link::CallerParams::new` and `io::IoConfig::new` take it (a `NonZeroU32` in the first two, a `u32` refused when zero by `IoConfig::validate` with `Error::InvalidConfig { field: "drift_sample_count" }`); `tsbpd::DRIFT_SAMPLE_COUNT` is deleted. The draft gives no number (#4702).

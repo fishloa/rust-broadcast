@@ -10,7 +10,7 @@ independently versioned.
 
 ```toml
 [dependencies]
-timed-metadata = "0.12"
+timed-metadata = "0.13"
 ```
 
 ## What it does / what it does not
@@ -55,7 +55,7 @@ CEA-608/708 and Teletext cue extractors and the WebVTT/SRT writers, over
 `serde` is opt-in and off by default; enable it explicitly:
 
 ```toml
-timed-metadata = { version = "0.12", features = ["serde"] }
+timed-metadata = { version = "0.13", features = ["serde"] }
 ```
 
 ## Quick start

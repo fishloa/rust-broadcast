@@ -31,7 +31,7 @@ test-fixtures = { path = "../test-fixtures" }
 test-harness  = { path = "../test-harness" }
 # Tests and two examples read a whole small document under a named limit
 # (`bounded`) and name the stage `Timestamp`; neither is part of the box layer.
-broadcast-common = { path = "../broadcast-common", version = "14.0.0" }
+broadcast-common = { path = "../broadcast-common", version = "15.0.0" }
 # Counting/capping test allocator (path-only, publish = false; never published).
 test-alloc    = { path = "../test-alloc" }
 # The outside-construction guard shares the workspace source scanner.

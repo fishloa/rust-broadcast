@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [17.0.0] - 2026-12-04
 ### Changed
 
 - The `services` command passes its own `ServiceListLimits` (65 536 services).

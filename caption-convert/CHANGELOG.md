@@ -4,6 +4,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-04
 ### Breaking
 
 - `into_webvtt()` and `into_srt()` on `Cea608ToWebVtt`, `Cea708ToWebVtt` and `TeletextToWebVtt` return `Converted { text, report }` (they returned a `String`), the shape the TTML path already has; `into_imsc_text` merges what extraction left out into its report. The report lists the position each cue had (`Feature::Placement`), styling (`Feature::Style`), Teletext bytes that failed parity (`Feature::UnmappableCharacter`), CEA-708 `DLY`/`DLC` commands (`Feature::DelayIgnored`), cues that never had a duration (`Feature::BelowTimeResolution`) and timeline breaks (`Feature::TimelineDiscontinuity`) (R12-16, #4730).

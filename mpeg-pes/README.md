@@ -40,7 +40,7 @@ Depends only on `broadcast-common` and `broadcast-core`; WASM-clean.
 
 ```toml
 [dependencies]
-mpeg-pes = "0.10"
+mpeg-pes = "0.11"
 ```
 
 ## Quick start

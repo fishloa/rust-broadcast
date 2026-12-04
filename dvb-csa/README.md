@@ -110,7 +110,7 @@ CBC undo.
 
 ```toml
 [dependencies]
-dvb-csa = { version = "0.9", features = ["bitsliced"] }
+dvb-csa = { version = "0.10", features = ["bitsliced"] }
 ```
 
 ```rust

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-04
 ### Fixed
 
 - An overflowing `BYTERANGE` or preload-hint range parses and keeps its values; the consumer that resolves it refuses only that segment (#4710).

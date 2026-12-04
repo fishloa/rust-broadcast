@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-04
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
 ### Fixed

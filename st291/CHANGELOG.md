@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-04
 ### Added
 
 - `AncContent::build_words` and `AncPacket::build_words` build packets from raw 10-bit `User_Data_Word` values. A UDW has no parity rule (ST 291-1 §6.6), so the existing 8-bit-value builders could not produce every packet this crate parses; the new builders store all ten bits verbatim and derive the `Data_Count` and `Checksum_Word` from them.

@@ -6,6 +6,7 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
 ### Breaking
 
 - Archive format version 2 (#4711, R11-a): each period's `EXT-X-RUSTBROADCAST-ARCHIVE` marker carries `DISCONTINUITIES`, the count of discontinuous segments in every older period (evicted ones included). Version 1 archives stay readable: a playlist with no count has it rebuilt once from the older periods and reported in `ArchiveScan::rebuilt_bases`. `ArchiveConfig::discontinuity_base` / `with_discontinuity_base` carry the count into a restarted recorder (`FsArchive::discontinuity_total`). `read::window` returns `Windowed { segments, dropped_discontinuities }`; `CatchupKind::Live` gains `discontinuity_sequence`; `ArchiveScan` gains `leading_discontinuities` and `rebuilt_bases`; `PeriodPlaylist` gains `discontinuities_before`. A live catch-up playlist that removes leading segments carries an exact, non-decreasing `EXT-X-DISCONTINUITY-SEQUENCE`. The `p4.m3u8` golden is re-pinned for the marker line only.

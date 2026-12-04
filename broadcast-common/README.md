@@ -53,7 +53,7 @@ The runtime and HTTP helpers (`backoff`, `timeouts`, `abr`, `net`, `range`, `con
 
 ```toml
 [dependencies]
-broadcast-common = "14"
+broadcast-common = "15"
 # embedded (no_std + alloc):
 # broadcast-common = { version = "12", default-features = false }
 ```

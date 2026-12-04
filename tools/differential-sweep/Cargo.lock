@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-common"
-version = "14.0.0"
+version = "15.0.0"
 dependencies = [
  "base64 0.23.1",
  "broadcast-core",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-dash"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -145,7 +145,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-hls"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-smooth"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -193,7 +193,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "caption-convert"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -216,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "cc-data"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "broadcast-core",
  "serde",
@@ -294,7 +294,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "container-probe"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-core",
@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "dash-runtime"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-bbframe"
-version = "16.0.1"
+version = "17.0.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -443,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-conformance"
-version = "16.0.1"
+version = "17.0.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-si"
-version = "16.0.1"
+version = "17.0.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-t2mi"
-version = "16.0.1"
+version = "17.0.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-vbi"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -810,7 +810,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "media-doctor"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-common",
@@ -832,7 +832,7 @@ dependencies = [
 
 [[package]]
 name = "media-plane"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-common",
@@ -867,7 +867,7 @@ checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
 name = "mpeg-pes"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -877,7 +877,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ps"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -889,7 +889,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ts"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1018,7 +1018,7 @@ dependencies = [
 
 [[package]]
 name = "rtmp-runtime"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "rtp-packet"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1052,7 +1052,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "scte35-splice"
-version = "8.0.0"
+version = "9.0.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1140,7 +1140,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "st291"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1223,7 +1223,7 @@ dependencies = [
 
 [[package]]
 name = "timed-metadata"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -1278,7 +1278,7 @@ dependencies = [
 
 [[package]]
 name = "transmux"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "aes",
  "broadcast-bitstream",
@@ -1311,7 +1311,7 @@ dependencies = [
 
 [[package]]
 name = "ttml-subtitle"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",

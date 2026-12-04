@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-04
 ### Breaking
 
 - `ByteRange` is renamed `ByteRangeSpec` (type name only: its fields, `Display` and wire form `first-last` / `first-` are unchanged). It is a manifest syntax type with an optional end, not a resolved range, and no longer shares a name with `broadcast_core::range::ByteRange`.

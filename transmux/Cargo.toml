@@ -1,6 +1,6 @@
 [package]
 name         = "transmux"
-version      = "0.33.0"
+version      = "0.34.0"
 edition      = "2024"
 license      = "MIT OR Apache-2.0"
 repository   = "https://github.com/fishloa/rust-broadcast"
@@ -13,7 +13,7 @@ readme       = "README.md"
 [dependencies]
 # Floored at 9.2: `cenc::CencScheme` and `hex::hex_encode` (the definitions this
 # crate re-exports, shared with `broadcast-hls` — issue #878) landed there.
-broadcast-common = { path = "../broadcast-common", version = "14.0.0", default-features = false, features = ["base64"] }
+broadcast-common = { path = "../broadcast-common", version = "15.0.0", default-features = false, features = ["base64"] }
 # The bitstream parsers that used to be private modules here (the bit reader,
 # NAL classification, Annex B conversion, access-unit splitting).
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", default-features = false, features = ["h264", "hevc", "vvc", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio", "isobmff"] }
@@ -25,8 +25,8 @@ serde      = { version = "1", default-features = false, features = ["derive", "a
 # HLS (M3U8) playlist syntax (issue #878): the `ts_hls`/`ll_hls` segmenters
 # produce `broadcast_hls::MediaPlaylist`/`MediaSegment` values; the playlist
 # syntax itself no longer lives in this crate.
-broadcast-hls = { path = "../broadcast-hls", version = "0.9.0", default-features = false, optional = true }
-broadcast-dash = { path = "../broadcast-dash", version = "0.3.0", optional = true, default-features = false }
+broadcast-hls = { path = "../broadcast-hls", version = "0.10.0", default-features = false, optional = true }
+broadcast-dash = { path = "../broadcast-dash", version = "0.4.0", optional = true, default-features = false }
 # EBML (RFC 8794) / Matroska (RFC 9559) element syntax plus the sans-IO reader and
 # writer below transmux: `MatroskaDemux` drives the reader, `MkvMuxStage` writes
 # through the writer, so no EBML element ID is spelled in this crate.
@@ -35,18 +35,18 @@ broadcast-matroska = { path = "../broadcast-matroska", version = "0.1.0", defaul
 # set, sample tables, CENC boxes). It sits below transmux (broadcast-common +
 # thiserror only), so a box-only consumer need not pull in the muxing hub.
 isobmff    = { path = "../isobmff", version = "0.1.0", default-features = false }
-mpeg-ts    = { path = "../mpeg-ts",  version = "0.10.0", default-features = false }
-mpeg-pes   = { path = "../mpeg-pes", version = "0.10.0", default-features = false }
-mpeg-ps    = { path = "../mpeg-ps",  version = "0.10.0", default-features = false, optional = true }
-rtp-packet = { path = "../rtp-packet", version = "0.9.0", default-features = false, optional = true }
+mpeg-ts    = { path = "../mpeg-ts",  version = "0.11.0", default-features = false }
+mpeg-pes   = { path = "../mpeg-pes", version = "0.11.0", default-features = false }
+mpeg-ps    = { path = "../mpeg-ps",  version = "0.11.0", default-features = false, optional = true }
+rtp-packet = { path = "../rtp-packet", version = "0.10.0", default-features = false, optional = true }
 bytes      = { version = "1", default-features = false }
 # Caption presence detection (`caption_detect`): `cc_data()` triplets and the 708 service decoder.
-cc-data    = { path = "../cc-data", version = "0.11.0", default-features = false, features = ["decode"], optional = true }
+cc-data    = { path = "../cc-data", version = "0.12.0", default-features = false, features = ["decode"], optional = true }
 # Typed PMT ES_info audio metadata (issue #1162 R1): `TrackSpec::audio_metadata`
 # reuses dvb-si's `iso_639_language_descriptor` + `supplementary_audio_descriptor`
 # parsers instead of re-parsing. dvb-si does not depend on transmux (no cycle);
 # `no_std`+`alloc` with default features off.
-dvb-si     = { path = "../dvb-si", version = "16.0.0", default-features = false }
+dvb-si     = { path = "../dvb-si", version = "17.0.0", default-features = false }
 # XML codec for the DASH MPD / Smooth Streaming / PlayReady WRMHEADER paths: the
 # only XML dependency of the crates that read or write XML (transmux,
 # dvb-mabr, ttml-subtitle, multimux). std-only (quick-xml needs std).
@@ -55,7 +55,7 @@ quick-xml  = { workspace = true, optional = true }
 # manifest syntax sits below the container hub, as broadcast-hls does. It does
 # not depend on transmux (no cycle). Optional because the manifest path is an
 # XML path: this crate stays `no_std` without `std`, and `std` turns it on.
-broadcast-smooth = { path = "../broadcast-smooth", version = "0.3.0", optional = true, default-features = false }
+broadcast-smooth = { path = "../broadcast-smooth", version = "0.4.0", optional = true, default-features = false }
 aes        = { version = "0.9", default-features = false, optional = true }
 ctr        = { version = "0.10", default-features = false, optional = true }
 cbc        = { version = "0.2", default-features = false, optional = true }
@@ -68,12 +68,12 @@ clap       = { workspace = true, optional = true, features = ["derive"] }
 # handshake, chunk stream, protocol control messages and AMF0 commands live in
 # rtmp-runtime, whose core is no_std + alloc. rtmp-runtime does not depend on
 # transmux, so there is no cycle.
-rtmp-runtime = { path = "../rtmp-runtime", version = "0.12.0", default-features = false, optional = true }
+rtmp-runtime = { path = "../rtmp-runtime", version = "0.13.0", default-features = false, optional = true }
 # `cli` container detection (issue #960 / audit r05-W29): the CLI's
 # `detect_container` used a fixed-offset TS check that missed M2TS (192-byte
 # stride) and mid-packet captures; `container-probe` is the crate built to
 # replace exactly that. Optional so the `no_std` library build stays free of it.
-container-probe = { path = "../container-probe", version = "0.6.0", default-features = false, optional = true }
+container-probe = { path = "../container-probe", version = "0.7.0", default-features = false, optional = true }
 # The codec seam (`codec` feature): the `Decoder`/`Encoder` traits and the raw
 # frame types a `TranscodeStage` maps `Sample`s to and back. It holds no codec,
 # and this crate gains no dependency on a codec implementation.
@@ -148,7 +148,7 @@ codec  = ["dep:broadcast-codec"]
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
 test-harness = { path = "../test-harness" }
-container-probe = { path = "../container-probe", version = "0.6.0" }
+container-probe = { path = "../container-probe", version = "0.7.0" }
 # `tests/it/rtp.rs` / `golden_wire.rs` render the session description over
 # `rtp_run::RtpOutput::medias` with the one workspace builder (`rtsp-runtime::sdp`).
 # Dev-only: transmux itself never depends on the RTSP crate.
@@ -173,7 +173,7 @@ isobmff      = { path = "../isobmff", version = "0.1.0", features = ["scan-count
 # dependency (see `splice.rs`'s module docs, "Follow-up") — selecting splice
 # *points* from SCTE-35 cues is left to callers, and this example is exactly
 # that follow-up wiring, not a library dependency.
-scte35-splice  = { path = "../scte35-splice", version = "8.0.0", default-features = false, features = ["std"] }
+scte35-splice  = { path = "../scte35-splice", version = "9.0.0", default-features = false, features = ["std"] }
 timed-metadata = { path = "../timed-metadata", default-features = false, features = ["std"] }
 # timed_metadata_sei_caption_fixture.rs / timed_metadata_teletext_tsduck_oracle.rs
 # feed caption-convert's cue extractors from transmux's own SEI unwrap and TS

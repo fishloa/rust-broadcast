@@ -59,7 +59,7 @@ scanner.finish();
 
 ```toml
 [dependencies]
-mpeg-ps = "0.10"
+mpeg-ps = "0.11"
 ```
 
 ## Quick start

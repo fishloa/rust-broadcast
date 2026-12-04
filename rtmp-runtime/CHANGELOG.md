@@ -6,6 +6,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-04
 ### Breaking
 
 - `amf0_parse_values_with` returns `(Vec<Amf0Value>, Vec<Damage>)`: the defects a value carried that did not stop it being usable (an ECMA Array whose count disagrees with its entries, a Date with a time zone) are returned, not dropped; `Amf0Value::parse_with_diagnostics` and `OnMetadata::parse_body_with_diagnostics` are the single-value forms (R8-14, #4707).

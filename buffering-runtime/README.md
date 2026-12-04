@@ -55,7 +55,7 @@ All in `JitterConfig::DEFAULT` and `PolicyConfig::DEFAULT` (the owner-approved p
 
 ```toml
 [dependencies]
-buffering-runtime = "0.5"
+buffering-runtime = "0.6"
 ```
 
 ```rust

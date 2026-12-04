@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-04
 ### Breaking
 
 - `section::Section::into_owned` is removed: it leaked the payload it copied (`Box::leak`), so every call lost its bytes for the life of the process. Hold the section's bytes in your own `Vec<u8>` and parse a view when you need one.

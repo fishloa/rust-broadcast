@@ -7,6 +7,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-04
 ### Fixed
 
 - Spliced SCTE 35 `emsg` boxes are version 1 with `presentation_time` relative to PeriodStart, and an unknown duration is written as `0xFFFFFFFF` and read back as unknown (214-1 2024 §7.7.1(2), §7.7.3(4)); the event-box citation names that part.

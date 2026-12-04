@@ -6,6 +6,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-04
 ### Breaking
 
 - `StatusCode::from_code` is the only way to build `StatusCode::Extension`; its private `ExtensionStatus` cannot hold a code outside `100..=999`. Codes 99 and 1000 are refused, 100 and 999 are three-digit, and a malformed response status is reported as damage (R5-7, #4700).

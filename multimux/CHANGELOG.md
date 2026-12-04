@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-04
 - The DASH SCTE 35 scheme citation names ANSI/SCTE 214-1:2024 §7.7.3 (`private/specs-verified/scte/dash/scte-214-1-2024.md`).
 
 ### Added

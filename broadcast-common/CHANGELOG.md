@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [15.0.0] - 2026-12-04
 ### Breaking
 
 - `sdp::SdpMediaType::Other` holds the new `sdp::OtherMediaType`, which only `SdpMediaType::parse` builds, and `From<&str> for SdpMediaType` is replaced by `SdpMediaType::parse(&str) -> Result<_, InvalidSdpToken>`: a registered token is always its variant (`Other("video")` was a second value for `Video`), and a text with a space, control character or other non-`token` byte is refused instead of being written into an `m=` line. The module and `SdpMedia` docs state which lines of a section the model keeps (#4702, R6-9, R6-12).

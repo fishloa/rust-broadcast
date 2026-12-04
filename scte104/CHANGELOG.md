@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-04
 - `insert_audio_provisioning` cites ANSI/SCTE 242-1:2022 §7 Table 1 (`private/specs-verified/scte/audio/scte-242-1-2022.md`) for `channel_mode`; its `u8` field is unchanged.
 
 ### Breaking

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-04
 ### Breaking
 
 - `TS_PACKET_LEN` and the whole-crate `dvb_ci` re-export are deleted: use `mpeg_ts::ts::TS_PACKET_SIZE` and depend on `dvb-ci` directly.

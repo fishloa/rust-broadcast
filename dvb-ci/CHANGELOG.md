@@ -6,6 +6,7 @@ versioning.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-04
 ### Breaking
 
 - `ConnectionState::Reserved`, `CaEnable::Rfu` and both `ActivationState::Reserved` (`ci_ext::status_query`, `ci_ext::power_manager`) carry a `broadcast_core::reserved::FieldValue` (2, 7, 3 and 4 bits) instead of a `u8`: an out-of-range value is refused when the arm is built and `to_u8` no longer masks one into a different value. Build the arm with `from_u8` (#4632).
