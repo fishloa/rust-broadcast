@@ -36,8 +36,8 @@ fn started(c: &mut BufferController) -> bool {
 
 fn controller_config() -> ControllerConfig {
     ControllerConfig::new(
-        JitterConfig::DEFAULT,
-        PolicyConfig::DEFAULT,
+        JitterConfig::for_profile(broadcast_core::Profile::Server),
+        PolicyConfig::for_profile(broadcast_core::Profile::Server),
         Duration::from_millis(20),
         Duration::from_millis(200),
         16,

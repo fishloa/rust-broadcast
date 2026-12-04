@@ -1,6 +1,6 @@
 //! Sparse still-image slate start (zenith-tv Apple TV pipeline log) and the
 //! rai-gulp 600 s clean baseline, replayed verbatim through the current
-//! controller (`PolicyConfig::DEFAULT`, `initial_us` 500 ms, no seed; format
+//! controller (`PolicyConfig::for_profile(broadcast_core::Profile::Server)`, `initial_us` 500 ms, no seed; format
 //! `kind,now_us,a,b` as in `apple_tv_input_logs.rs`; fixtures in
 //! `private/fixtures/logs/buffering/`, see PROVENANCE.md).
 //!
@@ -68,7 +68,7 @@ impl Replay {
 
 fn config(f: impl FnOnce(ControllerConfig) -> ControllerConfig) -> ControllerConfig {
     let d = crate::support::controller_config();
-    let mut p = PolicyConfig::DEFAULT;
+    let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = dur(500_000);
     f(ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap())
 }

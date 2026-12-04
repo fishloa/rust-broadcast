@@ -1,7 +1,7 @@
 //! Configuration, units and the single source of defaults.
 //!
 //! The jitter and policy values a caller may pass are named constants
-//! (`JitterConfig::DEFAULT`, `PolicyConfig::DEFAULT`); there is no `Default`
+//! (`JitterConfig::for_profile(broadcast_core::Profile::Server)`, `PolicyConfig::for_profile(broadcast_core::Profile::Server)`); there is no `Default`
 //! impl, and the event queue and track caps are always the caller's
 //! (`ControllerConfig::new`). Each value carries its evidence tag in
 //! `docs/buffering-runtime/DESIGN.md` section 4 (`[tuned]` / `[sourced]` /
@@ -72,21 +72,6 @@ pub struct JitterConfig {
 }
 
 impl JitterConfig {
-    /// The documented defaults.
-    pub const DEFAULT: Self = Self {
-        min_window: Duration::from_secs(2),
-        interval: Duration::from_millis(500),
-        outlier: Duration::from_millis(500),
-        bucket: Duration::from_millis(10),
-        buckets: 400,
-        forget_q15: 32113,
-        quantile_permille: 990,
-        hold: Duration::from_secs(60),
-        decay: Duration::from_secs(60),
-        max_samples: 4096,
-        discontinuity: Duration::from_secs(1),
-    };
-
     /// Check every field.
     ///
     /// # Errors
@@ -170,20 +155,6 @@ pub struct PolicyConfig {
 }
 
 impl PolicyConfig {
-    /// The documented defaults.
-    pub const DEFAULT: Self = Self {
-        min: Duration::from_millis(300),
-        initial: Duration::from_millis(1_800),
-        max: Duration::from_secs(3),
-        k1_q8: 512,
-        margin: Duration::from_millis(100),
-        k2_q8: 307,
-        after_rebuffer_q8: 320,
-        max_step_down_per_s: Duration::from_millis(100),
-        reprime_floor: Duration::ZERO,
-        reprime_hold: Duration::from_secs(2),
-    };
-
     /// Check every field.
     ///
     /// # Errors
@@ -241,35 +212,35 @@ pub struct ControllerConfig {
 }
 
 /// Default of [`ControllerConfig::track_silence_timeout`].
-pub const DEFAULT_TRACK_SILENCE_TIMEOUT: Duration = Duration::from_secs(3);
+const SERDE_TRACK_SILENCE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Default of [`ControllerConfig::track_granularity`].
-pub const DEFAULT_TRACK_GRANULARITY: bool = true;
+const SERDE_TRACK_GRANULARITY: bool = true;
 /// Default of [`ControllerConfig::granularity_hold`].
-pub const DEFAULT_GRANULARITY_HOLD: Duration = Duration::from_secs(30);
+const SERDE_GRANULARITY_HOLD: Duration = Duration::from_secs(30);
 /// Default of [`ControllerConfig::granularity_decay`].
-pub const DEFAULT_GRANULARITY_DECAY: Duration = Duration::from_secs(30);
+const SERDE_GRANULARITY_DECAY: Duration = Duration::from_secs(30);
 
 #[cfg(feature = "serde")]
 fn default_track_silence_timeout() -> Duration {
-    DEFAULT_TRACK_SILENCE_TIMEOUT
+    SERDE_TRACK_SILENCE_TIMEOUT
 }
 #[cfg(feature = "serde")]
 fn default_track_granularity() -> bool {
-    DEFAULT_TRACK_GRANULARITY
+    SERDE_TRACK_GRANULARITY
 }
 #[cfg(feature = "serde")]
 fn default_granularity_hold() -> Duration {
-    DEFAULT_GRANULARITY_HOLD
+    SERDE_GRANULARITY_HOLD
 }
 #[cfg(feature = "serde")]
 fn default_granularity_decay() -> Duration {
-    DEFAULT_GRANULARITY_DECAY
+    SERDE_GRANULARITY_DECAY
 }
 
 impl ControllerConfig {
-    /// Build and validate a configuration from the caller's `event_queue_cap` and `max_tracks`
-    /// (the per-track silence timeout takes its documented policy value; change it with
-    /// [`with_track_silence_timeout`](Self::with_track_silence_timeout)).
+    /// Build and validate a configuration from the caller's bounds. The four
+    /// per-track fields take the values a config file omits; `for_profile`
+    /// states every field explicitly.
     ///
     /// # Errors
     /// See [`ControllerConfig::validate`].
@@ -286,10 +257,10 @@ impl ControllerConfig {
             policy,
             starve_threshold,
             nodata_after,
-            track_silence_timeout: DEFAULT_TRACK_SILENCE_TIMEOUT,
-            track_granularity: DEFAULT_TRACK_GRANULARITY,
-            granularity_hold: DEFAULT_GRANULARITY_HOLD,
-            granularity_decay: DEFAULT_GRANULARITY_DECAY,
+            track_silence_timeout: SERDE_TRACK_SILENCE_TIMEOUT,
+            track_granularity: SERDE_TRACK_GRANULARITY,
+            granularity_hold: SERDE_GRANULARITY_HOLD,
+            granularity_decay: SERDE_GRANULARITY_DECAY,
             event_queue_cap,
             max_tracks,
         };
@@ -362,14 +333,14 @@ impl ControllerConfig {
 #[cfg(test)]
 pub(crate) fn test_config() -> ControllerConfig {
     ControllerConfig {
-        jitter: JitterConfig::DEFAULT,
-        policy: PolicyConfig::DEFAULT,
+        jitter: JitterConfig::for_profile(broadcast_core::Profile::Server),
+        policy: PolicyConfig::for_profile(broadcast_core::Profile::Server),
         starve_threshold: Duration::from_millis(20),
         nodata_after: Duration::from_millis(200),
-        track_silence_timeout: DEFAULT_TRACK_SILENCE_TIMEOUT,
-        track_granularity: DEFAULT_TRACK_GRANULARITY,
-        granularity_hold: DEFAULT_GRANULARITY_HOLD,
-        granularity_decay: DEFAULT_GRANULARITY_DECAY,
+        track_silence_timeout: SERDE_TRACK_SILENCE_TIMEOUT,
+        track_granularity: SERDE_TRACK_GRANULARITY,
+        granularity_hold: SERDE_GRANULARITY_HOLD,
+        granularity_decay: SERDE_GRANULARITY_DECAY,
         event_queue_cap: 16,
         max_tracks: 16,
     }
@@ -384,9 +355,9 @@ mod tests {
     #[test]
     fn the_defaults_are_spans_and_validate() {
         super::test_config().validate().expect("defaults validate");
-        assert_eq!(JitterConfig::DEFAULT.min_window, Duration::from_secs(2));
-        assert_eq!(JitterConfig::DEFAULT.range(), Duration::from_secs(4));
-        assert_eq!(PolicyConfig::DEFAULT.max, Duration::from_secs(3));
+        assert_eq!(JitterConfig::for_profile(broadcast_core::Profile::Server).min_window, Duration::from_secs(2));
+        assert_eq!(JitterConfig::for_profile(broadcast_core::Profile::Server).range(), Duration::from_secs(4));
+        assert_eq!(PolicyConfig::for_profile(broadcast_core::Profile::Server).max, Duration::from_secs(3));
         assert_eq!(
             super::test_config().nodata_after,
             Duration::from_millis(200)
@@ -400,7 +371,7 @@ mod tests {
     fn a_zero_length_window_is_rejected() {
         let jitter = JitterConfig {
             min_window: Duration::ZERO,
-            ..JitterConfig::DEFAULT
+            ..JitterConfig::for_profile(broadcast_core::Profile::Server)
         };
         assert_eq!(jitter.validate(), Err(Error::ZeroLengthWindow));
     }
@@ -424,7 +395,7 @@ mod tests {
         let mut jitter = JitterConfig {
             min_window: Duration::from_secs(1),
             interval: Duration::from_millis(500),
-            ..JitterConfig::DEFAULT
+            ..JitterConfig::for_profile(broadcast_core::Profile::Server)
         };
         assert_eq!(jitter.validate(), Ok(()));
         jitter.min_window = Duration::from_micros(999_999);
@@ -438,7 +409,7 @@ mod tests {
     fn a_zero_bucket_or_zero_bucket_count_is_rejected() {
         let jitter = JitterConfig {
             bucket: Duration::ZERO,
-            ..JitterConfig::DEFAULT
+            ..JitterConfig::for_profile(broadcast_core::Profile::Server)
         };
         assert_eq!(
             jitter.validate(),
@@ -446,7 +417,7 @@ mod tests {
         );
         let jitter = JitterConfig {
             buckets: 0,
-            ..JitterConfig::DEFAULT
+            ..JitterConfig::for_profile(broadcast_core::Profile::Server)
         };
         assert_eq!(
             jitter.validate(),
@@ -458,7 +429,7 @@ mod tests {
     fn the_quantile_accepts_exactly_one_thousand_permille() {
         let mut jitter = JitterConfig {
             quantile_permille: 1_000,
-            ..JitterConfig::DEFAULT
+            ..JitterConfig::for_profile(broadcast_core::Profile::Server)
         };
         assert_eq!(jitter.validate(), Ok(()));
         jitter.quantile_permille = 1_001;
@@ -472,7 +443,7 @@ mod tests {
     fn the_sample_cap_accepts_exactly_the_minimum_and_rejects_one_less() {
         let mut jitter = JitterConfig {
             max_samples: 8,
-            ..JitterConfig::DEFAULT
+            ..JitterConfig::for_profile(broadcast_core::Profile::Server)
         };
         assert_eq!(jitter.validate(), Ok(()));
         jitter.max_samples = 7;
@@ -488,13 +459,13 @@ mod tests {
             min: Duration::from_millis(300),
             initial: Duration::from_millis(300),
             max: Duration::from_millis(300),
-            ..PolicyConfig::DEFAULT
+            ..PolicyConfig::for_profile(broadcast_core::Profile::Server)
         };
         assert_eq!(policy.validate(), Ok(()));
         let policy = PolicyConfig {
             initial: Duration::from_millis(301),
             max: Duration::from_millis(300),
-            ..PolicyConfig::DEFAULT
+            ..PolicyConfig::for_profile(broadcast_core::Profile::Server)
         };
         assert_eq!(
             policy.validate(),
@@ -504,10 +475,10 @@ mod tests {
 
     #[test]
     fn the_policy_max_may_fill_the_histogram_range_exactly() {
-        let jitter = JitterConfig::DEFAULT;
+        let jitter = JitterConfig::for_profile(broadcast_core::Profile::Server);
         let policy = PolicyConfig {
             max: Duration::from_secs(4),
-            ..PolicyConfig::DEFAULT
+            ..PolicyConfig::for_profile(broadcast_core::Profile::Server)
         };
         let cfg = ControllerConfig {
             jitter,
@@ -517,7 +488,7 @@ mod tests {
         assert_eq!(cfg.validate(), Ok(()));
         let policy = PolicyConfig {
             max: Duration::from_secs(4) + Duration::from_micros(1),
-            ..PolicyConfig::DEFAULT
+            ..PolicyConfig::for_profile(broadcast_core::Profile::Server)
         };
         let cfg = ControllerConfig {
             jitter,

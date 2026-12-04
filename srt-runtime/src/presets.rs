@@ -37,25 +37,32 @@ const SENDER_PACING_BURST_PACKETS_DEVICE: usize = 8;
 const SENDER_PACING_BURST_PACKETS_SERVER: usize = 16;
 const SENDER_PACING_BURST_PACKETS_HEADEND: usize = 32;
 
-const LISTENER_MAX_PENDING_EMBEDDED: usize = 16;
-const LISTENER_MAX_PENDING_DEVICE: usize = 64;
-const LISTENER_MAX_PENDING_SERVER: usize = 1024;
-const LISTENER_MAX_PENDING_HEADEND: usize = 4096;
-
-const LISTENER_PENDING_TICK_EMBEDDED: Duration = Duration::from_millis(250);
-const LISTENER_PENDING_TICK_DEVICE: Duration = Duration::from_millis(200);
-const LISTENER_PENDING_TICK_SERVER: Duration = Duration::from_millis(100);
-const LISTENER_PENDING_TICK_HEADEND: Duration = Duration::from_millis(100);
-
-const LISTENER_COOKIE_KEY_ROTATION_EMBEDDED: Duration = Duration::from_secs(120);
-const LISTENER_COOKIE_KEY_ROTATION_DEVICE: Duration = Duration::from_secs(90);
-const LISTENER_COOKIE_KEY_ROTATION_SERVER: Duration = Duration::from_secs(60);
-const LISTENER_COOKIE_KEY_ROTATION_HEADEND: Duration = Duration::from_secs(60);
-
-const LISTENER_RECENT_ACCEPT_TTL_EMBEDDED: Duration = Duration::from_secs(20);
-const LISTENER_RECENT_ACCEPT_TTL_DEVICE: Duration = Duration::from_secs(15);
-const LISTENER_RECENT_ACCEPT_TTL_SERVER: Duration = Duration::from_secs(10);
-const LISTENER_RECENT_ACCEPT_TTL_HEADEND: Duration = Duration::from_secs(10);
+#[cfg(feature = "tokio")]
+mod listener_values {
+    use super::*;
+    const LISTENER_MAX_PENDING_EMBEDDED: usize = 16;
+    const LISTENER_MAX_PENDING_DEVICE: usize = 64;
+    const LISTENER_MAX_PENDING_SERVER: usize = 1024;
+    const LISTENER_MAX_PENDING_HEADEND: usize = 4096;
+    
+    const LISTENER_PENDING_TICK_EMBEDDED: Duration = Duration::from_millis(250);
+    const LISTENER_PENDING_TICK_DEVICE: Duration = Duration::from_millis(200);
+    const LISTENER_PENDING_TICK_SERVER: Duration = Duration::from_millis(100);
+    const LISTENER_PENDING_TICK_HEADEND: Duration = Duration::from_millis(100);
+    
+    const LISTENER_COOKIE_KEY_ROTATION_EMBEDDED: Duration = Duration::from_secs(120);
+    const LISTENER_COOKIE_KEY_ROTATION_DEVICE: Duration = Duration::from_secs(90);
+    const LISTENER_COOKIE_KEY_ROTATION_SERVER: Duration = Duration::from_secs(60);
+    const LISTENER_COOKIE_KEY_ROTATION_HEADEND: Duration = Duration::from_secs(60);
+    
+    const LISTENER_RECENT_ACCEPT_TTL_EMBEDDED: Duration = Duration::from_secs(20);
+    const LISTENER_RECENT_ACCEPT_TTL_DEVICE: Duration = Duration::from_secs(15);
+    const LISTENER_RECENT_ACCEPT_TTL_SERVER: Duration = Duration::from_secs(10);
+    const LISTENER_RECENT_ACCEPT_TTL_HEADEND: Duration = Duration::from_secs(10);
+    
+}
+#[cfg(feature = "tokio")]
+use listener_values::*;
 
 const HANDSHAKE_LATENCY_EMBEDDED: Duration = Duration::from_millis(80);
 const HANDSHAKE_LATENCY_DEVICE: Duration = Duration::from_millis(120);
@@ -203,6 +210,7 @@ impl crate::arq::ArqBounds {
     }
 }
 
+#[cfg(feature = "tokio")]
 impl crate::io::ListenerLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
@@ -320,15 +328,19 @@ mod tests {
         let headend = crate::arq::ArqBounds::for_profile(Profile::Headend);
         assert_eq!(headend.receiver.max_pending_skips, 4096);
         assert_eq!(headend.sender.pacing_burst_packets, 32);
+        #[cfg(feature = "tokio")]
         let listener = crate::io::ListenerLimits::for_profile(Profile::Server);
-        assert_eq!(listener.max_pending, 1024);
-        assert_eq!(listener.pending_tick, Duration::from_millis(100));
-        assert_eq!(listener.cookie_key_rotation, Duration::from_secs(60));
-        assert_eq!(listener.recent_accept_ttl, Duration::from_secs(10));
-        assert_eq!(
-            crate::io::ListenerLimits::for_profile(Profile::Headend).max_pending,
-            4096
-        );
+        #[cfg(feature = "tokio")]
+        {
+            assert_eq!(listener.max_pending, 1024);
+            assert_eq!(listener.pending_tick, Duration::from_millis(100));
+            assert_eq!(listener.cookie_key_rotation, Duration::from_secs(60));
+            assert_eq!(listener.recent_accept_ttl, Duration::from_secs(10));
+            assert_eq!(
+                crate::io::ListenerLimits::for_profile(Profile::Headend).max_pending,
+                4096
+            );
+        }
         let handshake = crate::handshake_sm::HandshakeConfig::for_profile(Profile::Server);
         assert_eq!(handshake.latency, Duration::from_millis(120));
         assert_eq!(handshake.mtu, 1500);
@@ -347,7 +359,11 @@ mod tests {
         assert!(windows.windows(2).all(|w| w[0] <= w[1]));
         let skips = Profile::ALL.map(|p| crate::arq::ReceiverBounds::for_profile(p).max_pending_skips);
         assert!(skips.windows(2).all(|w| w[0] <= w[1]));
-        let pending = Profile::ALL.map(|p| crate::io::ListenerLimits::for_profile(p).max_pending);
-        assert!(pending.windows(2).all(|w| w[0] <= w[1]));
+        #[cfg(feature = "tokio")]
+        {
+            let pending =
+                Profile::ALL.map(|p| crate::io::ListenerLimits::for_profile(p).max_pending);
+            assert!(pending.windows(2).all(|w| w[0] <= w[1]));
+        }
     }
 }

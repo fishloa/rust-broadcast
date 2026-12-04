@@ -683,8 +683,8 @@ pub fn config() -> Config {
 
 fn controller_config() -> buffering_runtime::ControllerConfig {
     buffering_runtime::ControllerConfig::new(
-        buffering_runtime::JitterConfig::DEFAULT,
-        buffering_runtime::PolicyConfig::DEFAULT,
+        buffering_runtime::JitterConfig::for_profile(broadcast_core::Profile::Server),
+        buffering_runtime::PolicyConfig::for_profile(broadcast_core::Profile::Server),
         BUFFERING_STARVE_THRESHOLD,
         BUFFERING_NODATA_AFTER,
         BUFFERING_EVENT_QUEUE_CAP,

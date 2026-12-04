@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `JitterConfig`, `PolicyConfig` and `ControllerConfig` carry `for_profile(broadcast_core::Profile)` presets with typed `with_*` setters (#4766, #4775).
+
+### Changed
+
+- `JitterConfig::DEFAULT` and `PolicyConfig::DEFAULT` are deleted; callers pass a preset or their own values (#4560, #4775).
+
 ## [0.6.0] - 2026-12-04
 ### Breaking
 

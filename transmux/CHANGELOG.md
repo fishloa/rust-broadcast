@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `TimelineJumpConfig::for_profile(broadcast_core::Profile)` with typed `with_*` setters (#4766, #4775).
+
+### Added
+
 - `for_profile(Profile)` presets and a typed `with_*` setter per field on `TsDemuxLimits`, `PendingLimits`, `TsHlsTimings`, `FlvDemuxLimits`, `InterleaveLimits`, `PsDemuxLimits` and `RtpStreamLimits`. Every preset number is a documented constant; a preset delivers a damaged unit flagged (`UnitLossPolicy::DeliverFlagged`) and dropping it stays the caller's opt-in (#4766).
 - `SegmentSummary::duration()` returns the segment's duration as a `Duration` (`None` for a zero timescale), converted exactly from ticks with no float (#4770).
 - `DiscontinuityKind::TimelineReanchored` carries a `TimelineStep` (signed ticks plus timescale) and the `DamageKind::TimelineRepaired` report beside it states the same step: its media time range runs from where the timeline stood to where it landed, so `end - start` is the signed step, negative for a step back (#4771).

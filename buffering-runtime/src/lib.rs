@@ -29,8 +29,8 @@
 //!
 //! // The queue and track caps (the last two numbers) are yours; the library supplies none.
 //! let config = ControllerConfig::new(
-//!     JitterConfig::DEFAULT,
-//!     PolicyConfig::DEFAULT,
+//!     JitterConfig::for_profile(broadcast_core::Profile::Server),
+//!     PolicyConfig::for_profile(broadcast_core::Profile::Server),
 //!     Duration::from_millis(20),
 //!     Duration::from_millis(200),
 //!     16,
@@ -119,6 +119,7 @@ struct ReadmeDoctests;
 extern crate alloc;
 
 pub mod config;
+pub mod presets;
 pub mod controller;
 pub mod error;
 pub mod events;

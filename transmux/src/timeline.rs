@@ -43,6 +43,50 @@ impl TimelineJumpConfig {
             forward_slack,
         }
     }
+
+    /// The [`broadcast_core::Profile`] preset, replaceable through its `with_*`
+    /// setters. A larger profile tolerates more reordering before declaring a
+    /// new timeline. Embedded values are provisional until measured on
+    /// armv7/wasm32 (#4766).
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        const BACKWARD_EMBEDDED: Duration = Duration::from_millis(250);
+        const BACKWARD_DEVICE: Duration = Duration::from_millis(500);
+        const BACKWARD_SERVER: Duration = Duration::from_secs(1);
+        const BACKWARD_HEADEND: Duration = Duration::from_secs(1);
+        const FORWARD_SLACK_EMBEDDED: Duration = Duration::from_secs(2);
+        const FORWARD_SLACK_DEVICE: Duration = Duration::from_secs(3);
+        const FORWARD_SLACK_SERVER: Duration = Duration::from_secs(5);
+        const FORWARD_SLACK_HEADEND: Duration = Duration::from_secs(5);
+        Self::new(
+            profile.select(
+                BACKWARD_EMBEDDED,
+                BACKWARD_DEVICE,
+                BACKWARD_SERVER,
+                BACKWARD_HEADEND,
+            ),
+            profile.select(
+                FORWARD_SLACK_EMBEDDED,
+                FORWARD_SLACK_DEVICE,
+                FORWARD_SLACK_SERVER,
+                FORWARD_SLACK_HEADEND,
+            ),
+        )
+    }
+
+    /// Replace [`Self::backward`].
+    #[must_use]
+    pub const fn with_backward(mut self, backward: Duration) -> Self {
+        self.backward = backward;
+        self
+    }
+
+    /// Replace [`Self::forward_slack`].
+    #[must_use]
+    pub const fn with_forward_slack(mut self, forward_slack: Duration) -> Self {
+        self.forward_slack = forward_slack;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -298,6 +342,17 @@ impl JumpDetector {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn timeline_jump_preset_literals_grow_with_the_profile() {
+        use broadcast_core::Profile;
+        let server = TimelineJumpConfig::for_profile(Profile::Server);
+        assert_eq!(server.backward, Duration::from_secs(1));
+        assert_eq!(server.forward_slack, Duration::from_secs(5));
+        assert_eq!(TimelineJumpConfig::for_profile(Profile::Headend), server);
+        let values = Profile::ALL.map(|p| TimelineJumpConfig::for_profile(p).forward_slack);
+        assert!(values.windows(2).all(|w| w[0] <= w[1]));
+    }
+
     fn test_jump() -> TimelineJumpConfig {
         TimelineJumpConfig::new(
             core::time::Duration::from_secs(1),

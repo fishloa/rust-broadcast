@@ -165,7 +165,7 @@ mod tests {
         let cfg = PolicyConfig {
             reprime_floor: Duration::from_millis(250),
             reprime_hold: Duration::from_millis(1_500),
-            ..PolicyConfig::DEFAULT
+            ..PolicyConfig::for_profile(broadcast_core::Profile::Server)
         };
         let mut p = Policy::new(cfg);
         assert_eq!(p.max(), Duration::from_secs(3));
