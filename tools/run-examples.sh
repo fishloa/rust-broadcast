@@ -83,6 +83,8 @@ example_args() {
             echo "adts fixtures/audio/aac.adts" ;;
         broadcast-bitstream/print_mpeg_audio_headers)
             echo "fixtures/audio/audio.mp3" ;;
+        broadcast-bitstream/decode_hevc_sps)
+            echo "fixtures/ts/hevc/main10.ts" ;;
         isobmff/heif_info) echo "fixtures/heif/thumb.heic" ;;
         isobmff/build_avif) echo "fixtures/avif/plain.avif" ;;
         isobmff/heif_2025) echo "fixtures/heif/groups.mp4" ;;

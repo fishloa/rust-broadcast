@@ -127,3 +127,9 @@ Run with `cargo run -p broadcast-bitstream --example <name>`:
   frame count.
 - `split_audio_frames` splits an ADTS or AC-3 elementary stream into frames with
   the shared `FrameSync` walker.
+- `decode_hevc_sps` takes a transport-stream capture carrying HEVC,
+  e.g. `fixtures/ts/hevc/main10.ts`, and prints the first SPS's resolution,
+  profile, tier, level, bit depth and RFC 6381 `hvc1` string.
+- `aac_config` takes no input: it parses two `AudioSpecificConfig`s (AAC-LC and
+  explicitly signalled HE-AAC), round-trips them, and prints their codec
+  strings and the ADTS header each implies.
