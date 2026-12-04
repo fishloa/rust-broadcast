@@ -20,32 +20,6 @@ use media_doctor::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// Bytes in one mebibyte.
-const MIB: u64 = 1 << 20;
-
-/// The hostile-input caps this binary reads MP4 and HEIF under. The library
-/// supplies none; these are the values it used to default to, and a field
-/// that was unlimited stays unlimited.
-const ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
-    max_depth: 16,
-    max_moov_bytes: 256 * MIB,
-    max_samples_per_track: 50_000_000,
-    max_sample_bytes: 64 << 20,
-    max_fragment_bytes: 64 * MIB,
-    max_metadata_item_bytes: 16 * MIB,
-    max_items: u32::MAX,
-    max_properties: u32::MAX,
-    max_references: u32::MAX,
-    max_fragment_samples: u64::MAX,
-    max_item_ranges: u64::MAX,
-    max_zero_width_trun_samples: 1 << 20,
-    max_remembered_indexes: 16,
-    max_carried_box_bytes: 0,
-    max_resync_scan_bytes: u64::MAX,
-    max_mdat_ranges_per_fragment: 1 << 16,
-    max_top_level_boxes: 1 << 20,
-};
-
 /// The CLI's PES unit ceiling for a Transport Stream: 64 MiB.
 const CLI_TS_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
     match core::num::NonZeroUsize::new(64 << 20) {
@@ -88,8 +62,9 @@ const MPD_LIMIT: Limit = Limit::new("MPD", MPD_BYTES);
 
 /// The parse bounds `check-hls` validates under. A playlist is read whole up
 /// to [`PLAYLIST_BYTES`] and no count in it can exceed its length, so none of
-/// these can report a readable playlist as unparseable; a segment body is
-/// capped at that length too.
+/// these can report a readable playlist as unparseable. `check-hls` never
+/// fetches a segment body, so its `max_segment_bytes` field is only a required
+/// value, not a cap this command applies.
 const HLS_PARSE_LIMITS: broadcast_hls::limits::Limits = broadcast_hls::limits::Limits {
     max_playlist_bytes: PLAYLIST_BYTES as usize,
     max_segments: PLAYLIST_BYTES as usize,
@@ -339,7 +314,7 @@ fn run_container_input(
             len,
             registry,
             &mut |sample| emit_decoded(sample, json),
-            ISOBMFF_LIMITS,
+            isobmff::Limits::for_profile(broadcast_core::Profile::Headend),
         )?;
     }
     Ok(())
@@ -382,7 +357,7 @@ fn run_check(
                     len,
                     registry,
                     &mut |sample| emit_decoded(sample, args.json),
-                    ISOBMFF_LIMITS,
+                    isobmff::Limits::for_profile(broadcast_core::Profile::Headend),
                 )?;
             }
         }
@@ -501,7 +476,7 @@ fn read_full(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
 /// Run the container codec checks over an MP4 by driving the seekable demux
 /// stage with bounded reads.
 fn check_mp4_input(file: &mut File, len: u64, report: &mut Report) -> io::Result<()> {
-    check_mp4_file(file, len, report, ISOBMFF_LIMITS)
+    check_mp4_file(file, len, report, isobmff::Limits::for_profile(broadcast_core::Profile::Headend))
 }
 
 fn emit_check_report(report: &Report, json: bool) -> Result<(), Box<dyn std::error::Error>> {
@@ -595,7 +570,7 @@ fn run_watch(args: &WatchArgs) -> Result<(), Box<dyn std::error::Error>> {
         listener.local_addr()?
     );
 
-    let profile = broadcast_core::Profile::Server;
+    let profile = broadcast_core::Profile::Headend;
     let mut state = WatchState::new(media_doctor::WatchLimits::for_profile(profile));
     let (mut publisher, receiver) = metrics_server::channel(&state, PUBLISH_INTERVAL);
     let shutdown = CancellationToken::new();

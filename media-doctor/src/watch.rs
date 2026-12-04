@@ -2414,15 +2414,13 @@ mod watch_presets {
     #[test]
     fn presets_pin_the_server_and_headend_values() {
         let server = WatchLimits::for_profile(Profile::Server);
-        assert_eq!(server.si_gate_capacity, WATCH_SI_GATE_CAPACITY_SERVER);
-        assert_eq!(server.conformance_keys, WATCH_CONFORMANCE_KEYS_SERVER);
-        assert_eq!(
-            server.scte35.max_open_events,
-            WATCH_SCTE35_OPEN_EVENTS_SERVER
-        );
+        assert_eq!(server.si_gate_capacity.get(), 8192);
+        assert_eq!(server.conformance_keys.get(), 1024);
+        assert_eq!(server.scte35.max_open_events.get(), 1024);
         let headend = WatchLimits::for_profile(Profile::Headend);
-        assert_eq!(headend.si_gate_capacity, WATCH_SI_GATE_CAPACITY_HEADEND);
+        assert_eq!(headend.si_gate_capacity.get(), 65_536);
         assert_eq!(headend.conformance_keys.get(), 2048);
+        assert_eq!(headend.scte35.max_open_events.get(), 2048);
     }
 
     #[test]
