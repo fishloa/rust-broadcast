@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A slot read of "absent" inside the settle window after the driver's own `CA_RESET` is the reset settling, not a removal, until the module first reads present or the window ends: no `HotPlug::CamRemoved`, no re-`Init`, no restart of the settle window, so `Create_T_C` is written only after the window instead of failing with `EINVAL` and forcing a reconnect. An absent read after the window is still a hot-unplug (#4767).
+
 ## [0.23.0] - 2026-12-04
 ### Breaking
 

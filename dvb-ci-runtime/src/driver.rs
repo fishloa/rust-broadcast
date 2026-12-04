@@ -119,6 +119,11 @@ pub struct Driver<D: CaDevice> {
     /// `CA_RESET` ([`CaDevice::reset_settle`]); no transport traffic is sent
     /// or read before it. `None` = not settling.
     settle_until: Option<Instant>,
+    /// The driver's own `CA_RESET` has not yet been followed by a present
+    /// slot read: some bridges report the module absent right after it, which
+    /// is the reset settling and not a removal. Cleared by the first present
+    /// read, by the end of the settle window and by a module-state reset.
+    awaiting_present: bool,
     /// Link-layer writes the stack emitted after the reset (the `Create_T_C`),
     /// held back until `settle_until` passes.
     deferred_writes: Vec<Vec<u8>>,
@@ -150,6 +155,7 @@ impl<D: CaDevice> Driver<D> {
             clock: default_clock(),
             requery_pending: None,
             settle_until: None,
+            awaiting_present: false,
             deferred_writes: Vec::new(),
             slot_ready_deadline: None,
         }
@@ -569,6 +575,10 @@ impl<D: CaDevice> Driver<D> {
                 return Ok(false);
             }
             self.settle_until = None;
+            if std::mem::take(&mut self.awaiting_present) {
+                let info = self.device.slot_info()?;
+                self.handle_slot_info(info)?;
+            }
             let mut pending = std::mem::take(&mut self.deferred_writes).into_iter();
             while let Some(w) = pending.next() {
                 match self.device.write(&w) {
@@ -767,6 +777,7 @@ impl<D: CaDevice> Driver<D> {
                     self.settle_until = (!settle.is_zero()).then(|| now + settle);
                     self.slot_ready_deadline =
                         (!settle.is_zero()).then(|| now + settle + self.bounds.slot_ready_grace);
+                    self.awaiting_present = !settle.is_zero();
                 }
                 Action::QuerySlot => {
                     let info = self.device.slot_info()?;
@@ -792,6 +803,12 @@ impl<D: CaDevice> Driver<D> {
     /// an already-inserted module would spuriously report a hot-plug and
     /// recurse into re-driving its own in-progress handshake.
     fn handle_slot_info(&mut self, info: SlotInfo) -> io::Result<()> {
+        if self.awaiting_present {
+            if !info.module_present {
+                return Ok(());
+            }
+            self.awaiting_present = false;
+        }
         let prev = self.last_slot.replace(info);
         match prev {
             Some(prev) if !prev.module_present && info.module_present => {
@@ -824,6 +841,7 @@ impl<D: CaDevice> Driver<D> {
     fn reset_module_state(&mut self) {
         self.stack = CiStack::new(self.bounds.stack);
         self.settle_until = None;
+        self.awaiting_present = false;
         self.slot_ready_deadline = None;
         self.deferred_writes.clear();
         self.next_timer = None;
@@ -1537,14 +1555,120 @@ pub(crate) mod tests {
         assert_eq!(create_tc_writes(&d), 1);
     }
 
-    /// r10-O-10 (d): slot sampling (hot-plug detection) keeps working while
-    /// the transport is held back.
+    fn slot_queries(d: &Driver<SettleDevice>) -> usize {
+        d.device()
+            .inner
+            .ops
+            .iter()
+            .filter(|o| matches!(o, DeviceOp::SlotInfo))
+            .count()
+    }
+
+    /// #4767: a slot read of "absent" inside the window after the driver's own
+    /// reset is the reset settling, not a removal: no hot-plug, no re-`Init`,
+    /// no settle restart, and `Create_T_C` goes out only after the window.
     #[test]
-    fn slot_sampling_continues_while_settling() {
+    fn an_absent_slot_read_inside_the_settle_window_is_not_a_removal() {
+        let clock = TestClock::new();
+        let mut d = settling_driver(&clock);
+        d.device_mut().inner.slot.module_present = false;
+        d.init().unwrap();
+        d.take_notifications();
+        let queries = slot_queries(&d);
+
+        clock.advance(Duration::from_millis(500));
+        d.pump(Duration::from_millis(10)).unwrap();
+        clock.advance(Duration::from_millis(500));
+        d.pump(Duration::from_millis(10)).unwrap();
+        assert!(slot_queries(&d) > queries, "the slot is still sampled");
+        assert!(d.take_notifications().is_empty());
+
+        d.device_mut().inner.slot.module_present = true;
+        clock.advance(Duration::from_millis(500));
+        d.pump(Duration::from_millis(10)).unwrap();
+        assert!(
+            d.take_notifications().is_empty(),
+            "the module reappearing is no insertion"
+        );
+        assert_eq!(create_tc_writes(&d), 0, "still inside the settle window");
+        let resets = d
+            .device()
+            .inner
+            .ops
+            .iter()
+            .filter(|o| matches!(o, DeviceOp::Reset))
+            .count();
+        assert_eq!(resets, 1, "no second Init");
+
+        clock.advance(SETTLE);
+        d.pump(Duration::from_millis(10)).unwrap();
+        assert_eq!(create_tc_writes(&d), 1, "sent once, after the window");
+    }
+
+    /// #4767: a module pulled during the settle window is reported at expiry
+    /// and the queued `Create_T_C` is not written to the empty slot.
+    #[test]
+    fn a_module_pulled_through_the_settle_window_is_removed_at_expiry() {
+        let clock = TestClock::new();
+        let mut d = settling_driver(&clock);
+        d.pump(Duration::from_millis(10)).unwrap();
+        d.device_mut().inner.slot.module_present = false;
+        d.init().unwrap();
+        d.take_notifications();
+        clock.advance(Duration::from_millis(500));
+        d.pump(Duration::from_millis(10)).unwrap();
+        assert!(d.take_notifications().is_empty());
+
+        clock.advance(SETTLE);
+        d.pump(Duration::from_millis(10)).unwrap();
+        let notes = d.take_notifications();
+        assert!(
+            notes
+                .iter()
+                .any(|n| matches!(n, Notification::HotPlug(HotPlug::CamRemoved))),
+            "{notes:?}"
+        );
+        assert_eq!(
+            create_tc_writes(&d),
+            0,
+            "nothing is written to an empty slot"
+        );
+    }
+
+    /// #4767: once the window has ended an absent read is a real removal.
+    #[test]
+    fn an_absent_slot_read_after_the_settle_window_is_a_removal() {
         let clock = TestClock::new();
         let mut d = settling_driver(&clock);
         d.init().unwrap();
         d.take_notifications();
+        clock.advance(SETTLE + Duration::from_millis(100));
+        d.pump(Duration::from_millis(10)).unwrap();
+        d.take_notifications();
+
+        d.device_mut().inner.slot.module_present = false;
+        clock.advance(Duration::from_millis(100));
+        d.pump(Duration::from_millis(10)).unwrap();
+        let notes = d.take_notifications();
+        assert!(
+            notes
+                .iter()
+                .any(|n| matches!(n, Notification::HotPlug(HotPlug::CamRemoved))),
+            "{notes:?}"
+        );
+    }
+
+    /// #4767: absent after the module first read present inside the window is
+    /// a removal as well.
+    #[test]
+    fn an_absent_read_after_a_present_one_inside_the_window_is_a_removal() {
+        let clock = TestClock::new();
+        let mut d = settling_driver(&clock);
+        d.init().unwrap();
+        d.take_notifications();
+        clock.advance(Duration::from_millis(500));
+        d.pump(Duration::from_millis(10)).unwrap();
+
         d.device_mut().inner.slot.module_present = false;
         clock.advance(Duration::from_millis(500));
         d.pump(Duration::from_millis(10)).unwrap();

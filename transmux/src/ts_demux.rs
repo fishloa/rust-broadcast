@@ -287,10 +287,7 @@ use broadcast_bitstream::frame::{
 };
 use broadcast_bitstream::mhas::find_mpegh3da_config;
 use broadcast_bitstream::nal::HEVC_PREFIX_SEI_NUT;
-use broadcast_bitstream::nal::{
-    AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, access_unit_is_rap, is_keyframe_nal,
-    nal_unit_type, parameter_set_is_valid,
-};
+use broadcast_bitstream::nal::{NalCodec, access_unit_is_rap, is_keyframe_nal, nal_unit_type};
 use broadcast_core::wire::Reader;
 use dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;
 use isobmff::mp4esds::{
@@ -467,12 +464,6 @@ const DESC_EXT_TAG_AC4: u8 = 0x15;
 /// ignored on decoding" (ETSI TS 103 190-1 Table E.2 note 2) and the in-band
 /// configuration does not state it.
 const AC4_CHANNEL_COUNT_UNSPECIFIED: u16 = 2;
-/// VVC `nal_unit_type` of a VPS (ITU-T H.266 Table 5).
-const VVC_NAL_VPS: u8 = 14;
-/// VVC `nal_unit_type` of an SPS.
-const VVC_NAL_SPS: u8 = 15;
-/// VVC `nal_unit_type` of a PPS.
-const VVC_NAL_PPS: u8 = 16;
 /// DTS descriptor tag (ETSI EN 300 468 Annex G, Table G.1).
 const DESC_TAG_DTS: u8 = 0x7B;
 // ── Section-carried stream_types (ISO/IEC 13818-1 Table 2-34) — issue #576 ──
@@ -498,13 +489,6 @@ const STREAM_TYPE_DSMCC_SYNC_DOWNLOAD: u8 = 0x14;
 const STREAM_TYPE_SCTE35: u8 = 0x86;
 
 // ── Codec-config recovery constants ─────────────────────────────────────────
-
-/// H.265 `nal_unit_type` for VPS (`VPS_NUT`) — ITU-T H.265 Table 7-1 (type 32).
-const H265_NAL_VPS: u8 = 32;
-/// H.265 `nal_unit_type` for SPS (`SPS_NUT`) — ITU-T H.265 Table 7-1 (type 33).
-const H265_NAL_SPS: u8 = 33;
-/// H.265 `nal_unit_type` for PPS (`PPS_NUT`) — ITU-T H.265 Table 7-1 (type 34).
-const H265_NAL_PPS: u8 = 34;
 
 /// `esds` `objectTypeIndication` for MPEG-2 Main Visual (ISO/IEC 14496-1 Table 5).
 /// `pub(crate)`: also used by `ps_demux` (C6, #1009) to build the same `esds`.
@@ -1954,9 +1938,14 @@ fn events_dropped_unit(
 /// a track's decode timestamps, which `docs/API-CONVENTIONS.md`'s
 /// best-effort-reading rule requires it to say, located at the track, the new
 /// time base and, when the reader knows it, the packet that began it.
+///
+/// The media time range runs from where the track's timeline stood to where it
+/// landed, so `end - start` is the signed step applied (negative for a step
+/// back).
 fn timeline_repair_damage(
     track_id: TrackId,
-    media_time: MediaTimeRange,
+    step: TimelineStep,
+    landed: i64,
     provenance: EventProvenance,
 ) -> Damage {
     let mut damage = Damage::new(
@@ -1965,11 +1954,20 @@ fn timeline_repair_damage(
         "decode timestamp",
     )
     .with_track(track_id)
-    .with_media_time(media_time);
+    .with_media_time(MediaTimeRange::new(
+        step.timescale(),
+        landed.saturating_sub(step.ticks()),
+        landed,
+    ));
     if let Some(index) = provenance.packet_index {
         damage = damage.with_byte_range(ByteRange::new(index.saturating_mul(TS_PACKET_BYTES), 0));
     }
     damage
+}
+
+/// The signed step from `from` to `to`, in [`VIDEO_TIMESCALE`] ticks.
+fn video_step(from: i128, to: i128) -> TimelineStep {
+    TimelineStep::new(to_ticks(to.saturating_sub(from)), VIDEO_TIMESCALE)
 }
 
 /// Report one track's timeline break (issue #4196): the per-track
@@ -1977,20 +1975,25 @@ fn timeline_repair_damage(
 /// decoder on, and beside it the [`DamageKind::TimelineRepaired`] report. The
 /// event's contract is per track — its `track` field names the one the break
 /// was observed on — so every track whose timeline stepped is reported, not
-/// only the audio one.
+/// only the audio one. Both carry the signed step from `from` to `to`.
 fn report_timeline_break(
     track_id: TrackId,
-    media_time: MediaTimeRange,
+    from: i128,
+    to: i128,
     provenance: EventProvenance,
     events: &mut VecDeque<DemuxEvent>,
 ) {
+    let step = video_step(from, to);
     events.push_back(DemuxEvent::Discontinuity {
         track: Some(track_id),
-        kind: DiscontinuityKind::TimelineReanchored,
+        kind: DiscontinuityKind::TimelineReanchored { step },
         provenance,
     });
     events.push_back(DemuxEvent::damage(timeline_repair_damage(
-        track_id, media_time, provenance,
+        track_id,
+        step,
+        to_ticks(to),
+        provenance,
     )));
 }
 
@@ -2238,8 +2241,8 @@ fn advance_one_behind(
     // other non-break: the track moved, the program clock did not, so the
     // client's own jump detector owns that decision.
     let last_wire_dts_uw = pending.as_ref().and_then(|prev| prev.last_wire_dts_uw);
-    let stepped_back = dts_source == DtsSource::Wire
-        && last_wire_dts_uw.is_some_and(|last_wire| dts_uw < last_wire);
+    let stepped_back_from =
+        last_wire_dts_uw.filter(|&last_wire| dts_source == DtsSource::Wire && dts_uw < last_wire);
     if let Some(prev) = pending.take() {
         let span = if duration_from_pts {
             pts_uw.saturating_sub(prev.pts_uw)
@@ -2289,13 +2292,8 @@ fn advance_one_behind(
             },
         });
     }
-    if stepped_back {
-        report_timeline_break(
-            track_id,
-            MediaTimeRange::at(VIDEO_TIMESCALE, to_ticks(dts_uw)),
-            provenance,
-            events,
-        );
+    if let Some(last_wire) = stepped_back_from {
+        report_timeline_break(track_id, last_wire, dts_uw, provenance, events);
     }
     *pending = Some(PendingOneBehind {
         data,
@@ -2741,14 +2739,16 @@ fn emit_audio_au(
             .sum()
     });
     let seed = anchor.seed;
+    let mut expected_dts_uw = None;
     let mut fresh_anchor = match &seed {
         None => true,
         Some(seed) => {
-            let expected_dts_uw = seed.anchor_dts_uw
+            let expected = seed.anchor_dts_uw
                 + ((seed.ticks_since_anchor + lead_ticks) as i128
                     * i128::from(VIDEO_TIMESCALE.get()))
                     / i128::from(sample_rate.get());
-            (dts_uw - expected_dts_uw).abs() > audio_discontinuity_threshold_90k(sample_rate)
+            expected_dts_uw = Some(expected);
+            (dts_uw - expected).abs() > audio_discontinuity_threshold_90k(sample_rate)
         }
     };
     // No frame commences in this payload (it only finishes the carried one):
@@ -2797,13 +2797,8 @@ fn emit_audio_au(
     // "discontinue" from anything). The re-anchor re-derives the track's
     // decode timestamps from the wire clock, so it is reported per track and
     // as a timeline repair (issue #4196).
-    if fresh_anchor && seed.is_some() {
-        report_timeline_break(
-            track_id,
-            MediaTimeRange::at(VIDEO_TIMESCALE, to_ticks(dts_uw)),
-            provenance,
-            events,
-        );
+    if fresh_anchor && let Some(expected) = expected_dts_uw {
+        report_timeline_break(track_id, expected, dts_uw, provenance, events);
     }
     let (dts0, pts0) = match (fresh_anchor, &seed) {
         (false, Some(seed)) => (seed.next_dts, seed.next_pts),
@@ -3263,32 +3258,15 @@ fn nal_codec_of(codec: Codec) -> NalCodec {
 }
 
 /// Count the parameter-set NALs in `data` that look like one (header type
-/// SPS/PPS, or VPS/SPS/PPS for HEVC) but fail [`parameter_set_is_valid`].
+/// SPS/PPS, or VPS/SPS/PPS for HEVC) but fail
+/// [`parameter_set_is_valid`](broadcast_bitstream::nal::parameter_set_is_valid).
 fn count_invalid_parameter_sets(codec: Codec, data: &[u8]) -> usize {
-    let mut n = 0;
     match codec {
-        Codec::H264 => {
-            for nal in iter_annexb_nals(data) {
-                if !matches!(nal[0] & NAL_TYPE_MASK, AVC_NAL_SPS | AVC_NAL_PPS) {
-                    continue;
-                }
-                n += usize::from(!parameter_set_is_valid(nal_codec_of(codec), nal));
-            }
+        Codec::H264 | Codec::Hevc => {
+            broadcast_bitstream::annexb::parameter_sets(nal_codec_of(codec), data).invalid_count()
         }
-        Codec::Hevc => {
-            for nal in iter_annexb_nals(data) {
-                if !matches!(
-                    nal_unit_type(NalCodec::Hevc, nal),
-                    Some(H265_NAL_VPS | H265_NAL_SPS | H265_NAL_PPS)
-                ) {
-                    continue;
-                }
-                n += usize::from(!parameter_set_is_valid(nal_codec_of(codec), nal));
-            }
-        }
-        _ => {}
+        _ => 0,
     }
-    n
 }
 
 /// The parameter sets a track has seen, each remembered separately so an
@@ -3379,38 +3357,19 @@ impl ParameterSets {
     /// headers on every keyframe, in any rotation of its PPS/SPS ids, produces
     /// — is not a change.
     fn observe(&mut self, codec: Codec, data: &[u8]) -> bool {
+        if !matches!(codec, Codec::H264 | Codec::Hevc) {
+            return false;
+        }
+        let found = broadcast_bitstream::annexb::parameter_sets(nal_codec_of(codec), data);
         let mut changed = false;
-        match codec {
-            Codec::H264 => {
-                for nal in iter_annexb_nals(data) {
-                    match nal[0] & NAL_TYPE_MASK {
-                        AVC_NAL_SPS if parameter_set_is_valid(nal_codec_of(codec), nal) => {
-                            changed |= self.sps.record_current(nal)
-                        }
-                        AVC_NAL_PPS if parameter_set_is_valid(nal_codec_of(codec), nal) => {
-                            changed |= self.pps.record_pps(pps_id(codec, nal), nal)
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            Codec::Hevc => {
-                for nal in iter_annexb_nals(data) {
-                    match nal_unit_type(NalCodec::Hevc, nal) {
-                        Some(H265_NAL_VPS) if parameter_set_is_valid(nal_codec_of(codec), nal) => {
-                            changed |= self.vps.record_current(nal)
-                        }
-                        Some(H265_NAL_SPS) if parameter_set_is_valid(nal_codec_of(codec), nal) => {
-                            changed |= self.sps.record_current(nal)
-                        }
-                        Some(H265_NAL_PPS) if parameter_set_is_valid(nal_codec_of(codec), nal) => {
-                            changed |= self.pps.record_pps(pps_id(codec, nal), nal)
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            _ => {}
+        for nal in found.vps() {
+            changed |= self.vps.record_current(nal);
+        }
+        for nal in found.sps() {
+            changed |= self.sps.record_current(nal);
+        }
+        for nal in found.pps() {
+            changed |= self.pps.record_pps(pps_id(codec, nal), nal);
         }
         changed
     }
@@ -3590,20 +3549,12 @@ fn finalize_probe(
             // separate PES packets), and since r04-W47 only the newest access
             // unit is scanned — so the field that held the SPS two access
             // units ago is what carries it forward.
-            for nal in iter_annexb_nals(latest) {
-                match nal[0] & NAL_TYPE_MASK {
-                    AVC_NAL_SPS
-                        if sps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
-                    {
-                        *sps = Some(nal.to_vec())
-                    }
-                    AVC_NAL_PPS
-                        if pps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
-                    {
-                        *pps = Some(nal.to_vec())
-                    }
-                    _ => {}
-                }
+            let found = broadcast_bitstream::annexb::parameter_sets(nal_codec_of(codec), latest);
+            if sps.is_none() {
+                *sps = found.sps().first().map(|nal| nal.to_vec());
+            }
+            if pps.is_none() {
+                *pps = found.pps().first().map(|nal| nal.to_vec());
             }
             let (sps_bytes, pps_bytes) = (sps.as_ref()?, pps.as_ref()?);
             // Coded dimensions + high-profile chroma/bit-depth from the SPS
@@ -3647,38 +3598,31 @@ fn finalize_probe(
         } => {
             // Accumulated across access units, exactly like the H.264 arm
             // above (r04-W47: only the newest access unit is scanned).
+            let found = broadcast_bitstream::annexb::parameter_sets(NalCodec::Hevc, latest);
+            if vps.is_none() {
+                *vps = found.vps().first().map(|nal| nal.to_vec());
+            }
+            if sps.is_none() {
+                *sps = found.sps().first().map(|nal| nal.to_vec());
+            }
+            if pps.is_none() {
+                *pps = found.pps().first().map(|nal| nal.to_vec());
+            }
             for nal in iter_annexb_nals(latest) {
-                match nal_unit_type(NalCodec::Hevc, nal) {
-                    Some(H265_NAL_VPS)
-                        if vps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
-                    {
-                        *vps = Some(nal.to_vec())
-                    }
-                    Some(H265_NAL_SPS)
-                        if sps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
-                    {
-                        *sps = Some(nal.to_vec())
-                    }
-                    Some(H265_NAL_PPS)
-                        if pps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
-                    {
-                        *pps = Some(nal.to_vec())
-                    }
-                    Some(HEVC_PREFIX_SEI_NUT) => {
-                        let mut have = HdrStaticMetadata::default();
-                        for kept in hdr_sei.iter() {
-                            have.absorb_hevc_sei_nal(kept, findings);
-                        }
-                        let mut with = have;
-                        with.absorb_hevc_sei_nal(nal, findings);
-                        if with != have
-                            && let Ok(Some(declarative)) = with.to_hevc_declarative_sei_nal()
-                        {
-                            hdr_sei.clear();
-                            hdr_sei.push(declarative);
-                        }
-                    }
-                    _ => {}
+                if nal_unit_type(NalCodec::Hevc, nal) != Some(HEVC_PREFIX_SEI_NUT) {
+                    continue;
+                }
+                let mut have = HdrStaticMetadata::default();
+                for kept in hdr_sei.iter() {
+                    have.absorb_hevc_sei_nal(kept, findings);
+                }
+                let mut with = have;
+                with.absorb_hevc_sei_nal(nal, findings);
+                if with != have
+                    && let Ok(Some(declarative)) = with.to_hevc_declarative_sei_nal()
+                {
+                    hdr_sei.clear();
+                    hdr_sei.push(declarative);
                 }
             }
             // Decode the SPS for geometry + profile/tier/level/chroma/bit-depth.
@@ -3714,25 +3658,15 @@ fn finalize_probe(
             ))
         }
         ConfigProbe::Vvc { vps, sps, pps } => {
-            for nal in iter_annexb_nals(latest) {
-                match nal_unit_type(NalCodec::Vvc, nal) {
-                    Some(VVC_NAL_VPS)
-                        if vps.is_none() && parameter_set_is_valid(NalCodec::Vvc, nal) =>
-                    {
-                        *vps = Some(nal.to_vec())
-                    }
-                    Some(VVC_NAL_SPS)
-                        if sps.is_none() && parameter_set_is_valid(NalCodec::Vvc, nal) =>
-                    {
-                        *sps = Some(nal.to_vec())
-                    }
-                    Some(VVC_NAL_PPS)
-                        if pps.is_none() && parameter_set_is_valid(NalCodec::Vvc, nal) =>
-                    {
-                        *pps = Some(nal.to_vec())
-                    }
-                    _ => {}
-                }
+            let found = broadcast_bitstream::annexb::parameter_sets(NalCodec::Vvc, latest);
+            if vps.is_none() {
+                *vps = found.vps().first().map(|nal| nal.to_vec());
+            }
+            if sps.is_none() {
+                *sps = found.sps().first().map(|nal| nal.to_vec());
+            }
+            if pps.is_none() {
+                *pps = found.pps().first().map(|nal| nal.to_vec());
             }
             let sps_bytes = sps.as_ref()?;
             let info = broadcast_bitstream::sps::decode_vvc_sps(sps_bytes).ok()?;
@@ -4886,12 +4820,17 @@ fn on_completed_pes(
         (0, 0)
     };
     let mut lifted = false;
+    let mut last_emitted = 0i128;
     if stream.pending_rebase {
         // The first stamp of the new time base lifts the whole timeline by
         // whatever the jump backwards would have been, so decode order stays
         // monotonic across the discontinuity (r04-W50). The indicator may
         // arrive while the *old* base's last unit is still completing, in which
         // case this call is a no-op and the wait continues.
+        last_emitted = stream
+            .wrap
+            .prev_dts_uw
+            .saturating_add(stream.wrap.discontinuity_offset);
         let verdict = stream
             .wrap
             .rebase_at_discontinuity(dts, stream.last_frame_period, epoch);
@@ -4908,9 +4847,11 @@ fn on_completed_pes(
             packet_index: Some(stream.pes_start_offset / TS_PACKET_BYTES),
             program_number: None,
         };
-        let media_time = MediaTimeRange::at(VIDEO_TIMESCALE, to_ticks(dts_uw));
         events.push_back(DemuxEvent::damage(timeline_repair_damage(
-            track_id, media_time, provenance,
+            track_id,
+            video_step(last_emitted, dts_uw),
+            to_ticks(dts_uw),
+            provenance,
         )));
     }
     let dts_source = if !stamped {
@@ -4948,7 +4889,7 @@ fn on_completed_section(
 /// resolving unchanged.
 pub use crate::ir::{
     AbandonReason, DegradationRecord, DemuxEvent, DiscontinuityKind, EventProvenance,
-    InputDegradation,
+    InputDegradation, TimelineStep,
 };
 
 /// `program_clock_reference`'s native clock rate (ISO/IEC 13818-1 §2.4.3.5) —
@@ -7708,6 +7649,10 @@ impl Stage for StreamingTsDemux {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use broadcast_bitstream::nal::{
+        AVC_NAL_PPS, AVC_NAL_SPS, HEVC_PPS_NUT as H265_NAL_PPS, HEVC_SPS_NUT as H265_NAL_SPS,
+        HEVC_VPS_NUT as H265_NAL_VPS, NAL_TYPE_MASK, parameter_set_is_valid,
+    };
 
     #[test]
     fn a_stamp_exactly_half_the_clock_ahead_unwraps_forward() {
@@ -10540,7 +10485,9 @@ pub(crate) mod tests {
         let mut demux = StreamingTsDemux::new(test_limits());
         demux.feed(&input).expect("valid timing");
         demux.finish().expect("valid timing");
-        let got: Vec<i64> = std::iter::from_fn(|| demux.poll_event())
+        let events: Vec<DemuxEvent> = std::iter::from_fn(|| demux.poll_event()).collect();
+        let got: Vec<i64> = events
+            .iter()
             .filter_map(|e| match e {
                 DemuxEvent::Sample { sample, .. } => sample.timing.and_then(|t| t.dts()),
                 _ => None,
@@ -10567,6 +10514,23 @@ pub(crate) mod tests {
         assert!(
             seam <= PERIODS[0] + 1,
             "the seam must continue the cadence (one period), not jump:              largest step {seam}, steps={steps:?}"
+        );
+        let repair: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                DemuxEvent::Damage(d) if d.kind() == DamageKind::TimelineRepaired => {
+                    d.location().media_time()
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(repair.len(), 1, "one lifted seam, one report: {repair:?}");
+        let applied = repair[0].end() - repair[0].start();
+        assert!(
+            applied > 0 && applied <= PERIODS[0] + 1,
+            "the report states the step from the last emitted dts to the seam's first, \
+             one period forward, not the lift ({}): {applied}",
+            BASE_A - BASE_B
         );
     }
 
@@ -12613,7 +12577,7 @@ pub(crate) mod tests {
                 matches!(
                     e,
                     DemuxEvent::Discontinuity {
-                        kind: DiscontinuityKind::TimelineReanchored,
+                        kind: DiscontinuityKind::TimelineReanchored { .. },
                         ..
                     }
                 )
@@ -12669,7 +12633,7 @@ pub(crate) mod tests {
                 matches!(
                     e,
                     DemuxEvent::Discontinuity {
-                        kind: DiscontinuityKind::TimelineReanchored,
+                        kind: DiscontinuityKind::TimelineReanchored { .. },
                         ..
                     }
                 )
@@ -12680,6 +12644,21 @@ pub(crate) mod tests {
             "one genuine gap must produce exactly one TimelineReanchored — not \
              zero (the anchor silently absorbing a real splice) and not one \
              per following access unit"
+        );
+        let step = events
+            .iter()
+            .find_map(|e| match e {
+                DemuxEvent::Discontinuity {
+                    kind: DiscontinuityKind::TimelineReanchored { step },
+                    ..
+                } => Some(*step),
+                _ => None,
+            })
+            .expect("the gap is reported");
+        assert_eq!(step.timescale(), VIDEO_TIMESCALE);
+        assert!(
+            (step.ticks() - GAP_TICKS as i64).abs() <= PES_INCREMENT_TICKS as i64,
+            "a forward gap reports the signed distance it moved: {step}"
         );
     }
 
@@ -17878,7 +17857,7 @@ pub(crate) mod tests {
                 matches!(
                     e,
                     DemuxEvent::Discontinuity {
-                        kind: DiscontinuityKind::TimelineReanchored,
+                        kind: DiscontinuityKind::TimelineReanchored { .. },
                         ..
                     }
                 )

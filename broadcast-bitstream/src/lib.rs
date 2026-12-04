@@ -279,9 +279,10 @@ pub use ac3_syncframe::{
     split_eac3_syncframes,
 };
 pub use annexb::{
-    AnnexBNalIter, NAL_LENGTH_SIZE, NAL_LENGTH_SIZE_MINUS_ONE, VALID_NAL_LENGTH_SIZES,
-    annexb_to_length_prefixed, iter_annexb_nals, iter_length_prefixed_nals,
+    AnnexBNalIter, NAL_LENGTH_SIZE, NAL_LENGTH_SIZE_MINUS_ONE, ParameterSets,
+    VALID_NAL_LENGTH_SIZES, annexb_to_length_prefixed, iter_annexb_nals, iter_length_prefixed_nals,
     iter_length_prefixed_nals_with, length_prefixed_to_annexb, normalise_nal_length_size,
+    parameter_sets,
 };
 pub use au::{AccessUnitSplitter, split_access_units};
 #[cfg(all(feature = "aac", feature = "isobmff"))]

@@ -69,7 +69,7 @@ pub use display::{
 };
 pub use event::{
     AbandonReason, DegradationRecord, DemuxEvent, DiscontinuityKind, EventProvenance,
-    InputDegradation,
+    InputDegradation, TimelineStep,
 };
 pub use ids::ProgramNumber;
 pub(crate) use ids::following_track_id;

@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `process_unique_instance()` (feature `std`): a non-zero `HlsOriginConfig` instance token that differs on every call and on every process start, so a caller no longer hand-rolls one. It is the only place the crate reads a clock; the engines stay sans-IO and a caller wanting determinism still passes its own value (#4769).
+
 ## [0.17.0] - 2026-12-04
 ### Fixed
 

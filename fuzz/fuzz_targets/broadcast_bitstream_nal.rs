@@ -3,8 +3,10 @@
 use broadcast_bitstream::annexb::{
     annexb_to_length_prefixed, iter_annexb_nals, iter_length_prefixed_nals,
     iter_length_prefixed_nals_with, length_prefixed_to_annexb, normalise_nal_length_size,
+    parameter_sets,
 };
 use broadcast_bitstream::au::{AccessUnitSplitter, split_access_units};
+use broadcast_bitstream::codec_config_ext::config_from_annexb_au;
 use broadcast_bitstream::nal::{
     NalCodec, access_unit_is_idr, access_unit_is_keyframe, access_unit_is_rap,
     avc_access_unit_parameter_sets, caption_cc_data, is_idr_nal, is_keyframe_nal, nal_unit_type,
@@ -46,6 +48,8 @@ fuzz_target!(|data: &[u8]| {
             );
         }
 
+        let _ = parameter_sets(codec, data);
+        let _ = config_from_annexb_au(codec, data);
         let _ = split_access_units(codec, data, &mut broadcast_bitstream::Findings::new());
         // A small caller-supplied bound: a hostile stream that never closes a
         // NAL must be rejected, not buffered without limit.

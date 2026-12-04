@@ -279,7 +279,12 @@ fn afd_persistence_labels() {
 #[test]
 fn discontinuity_kind_labels() {
     label!(DiscontinuityKind::Signalled, "signalled");
-    label!(DiscontinuityKind::TimelineReanchored, "timeline reanchored");
+    label!(
+        DiscontinuityKind::TimelineReanchored {
+            step: transmux::TimelineStep::new(0, broadcast_core::timescale::Timescale::NANOS)
+        },
+        "timeline reanchored"
+    );
     label!(
         DiscontinuityKind::BudgetExceeded { bytes: 4 },
         "budget exceeded"
