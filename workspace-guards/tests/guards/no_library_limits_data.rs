@@ -314,16 +314,6 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/lib.rs",
-                "const DEFAULT_PCR_DISCONTINUITY_LIMIT_MS: u64 = 100;",
-                PROTOCOL_VALUE,
-            ),
-            (
-                "src/lib.rs",
-                "const DEFAULT_PTS_REPETITION_LIMIT_MS: u64 = 700;",
-                PROTOCOL_VALUE,
-            ),
-            (
-                "src/lib.rs",
                 "const DEFAULT_UNREFERENCED_PID_PERIOD_MS: u64 = 500;",
                 PROTOCOL_VALUE,
             ),
@@ -962,59 +952,9 @@ pub const TABLE: &[Crate] = &[
 /// reason)`. Later phases of #4766 shrink the list; it never grows.
 pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
     (
-        "broadcast-auth",
-        "AuthLimits",
-        "#4766 phase 2: auth limits get a preset with the client crates",
-    ),
-    (
-        "broadcast-auth",
-        "DigestLimits",
-        "#4766 phase 2: auth limits get a preset with the client crates",
-    ),
-    (
-        "broadcast-common",
-        "XmlLimits",
-        "#4766 phase 2: XML reading limits get a preset with the manifest crates",
-    ),
-    (
         "broadcast-matroska",
         "Limits",
         "#4766 phase 2: Matroska limits get a preset; FileStreamLimits takes the stage config until then",
-    ),
-    (
-        "broadcast-smooth",
-        "SmoothLimits",
-        "#4766 phase 2: manifest syntax limits get a preset with the Smooth runtime",
-    ),
-    (
-        "caption-convert",
-        "TtmlLimits",
-        "#4766 phase 2: caption conversion limits get a preset with ttml-subtitle",
-    ),
-    (
-        "dash-runtime",
-        "DashTimings",
-        "#4766 phase 2: DASH client bounds get a preset with broadcast-client",
-    ),
-    (
-        "dash-runtime",
-        "DashBounds",
-        "#4766 phase 2: DASH client bounds get a preset with broadcast-client",
-    ),
-    (
-        "dash-runtime",
-        "PullLimits",
-        "#4766 phase 2: DASH client bounds get a preset with broadcast-client",
-    ),
-    (
-        "dash-runtime",
-        "DashifIngestLimits",
-        "#4766 phase 2: DASH-IF ingest bounds get a preset with the server crates",
-    ),
-    (
-        "dash-runtime",
-        "AddressBounds",
-        "#4766 phase 2: DASH client bounds get a preset with broadcast-client",
     ),
     (
         "dvb-ci-runtime",
@@ -1035,51 +975,6 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "dvb-ci-runtime",
         "TransportBounds",
         "device facts, not deployment sizes: named per-device constructors exempt it from Profile presets (#4766, #4560)",
-    ),
-    (
-        "dvr-runtime",
-        "CacheLimits",
-        "#4766 phase 2: DVR archive limits get a preset with the server crates",
-    ),
-    (
-        "dvr-runtime",
-        "RetentionLimits",
-        "#4766 phase 2: DVR archive limits get a preset with the server crates",
-    ),
-    (
-        "hls-runtime",
-        "ClientBounds",
-        "#4766 phase 2: HLS client bounds get a preset with broadcast-client",
-    ),
-    (
-        "media-doctor",
-        "WatchLimits",
-        "#4766 phase 2: diagnostics limits get a preset with the probe crates",
-    ),
-    (
-        "rtsp-runtime",
-        "RtspLimits",
-        "#4766 phase 2: RTSP session limits get a preset with the client crates",
-    ),
-    (
-        "ssai-runtime",
-        "SessionLimits",
-        "#4766 phase 2: SSAI session limits get a preset with the server crates",
-    ),
-    (
-        "ttml-subtitle",
-        "FlattenLimits",
-        "#4766 phase 2: timed-text limits get a preset with caption-convert",
-    ),
-    (
-        "webrtc-runtime",
-        "MediaTransportBounds",
-        "#4766 phase 2: WHIP/WHEP bounds get a preset with the server crates",
-    ),
-    (
-        "webrtc-runtime",
-        "AuthBounds",
-        "#4766 phase 2: WHIP/WHEP bounds get a preset with the server crates",
     ),
 ];
 

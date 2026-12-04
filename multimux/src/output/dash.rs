@@ -215,6 +215,10 @@ fn render_mpd_at_with_flavour(
         )
         .dash_limits,
     )
+    .unwrap_or_else(|error| {
+        tracing::warn!(route = route.name(), %error, "DASH MPD refused");
+        None
+    })
 }
 
 /// This route's answer to `dash_runtime::server::DashServing`: the retained

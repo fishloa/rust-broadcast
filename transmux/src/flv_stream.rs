@@ -129,8 +129,13 @@ struct PendingSample {
     timing: SampleTiming,
 }
 
-/// The smallest span a sample can declare, used for a track's only sample.
+/// Smallest span a sample can declare, used for a track's only sample.
 const MIN_SAMPLE_SPAN: NonZeroU32 = NonZeroU32::MIN;
+
+/// `FrameType` is the high nibble of the first `VIDEODATA` byte (FLV v10.1
+/// §E.4.3); value 5 is a video info/command frame, which carries no sample.
+const FRAME_TYPE_SHIFT: u32 = 4;
+const FRAME_TYPE_VIDEO_INFO: u8 = 5;
 
 /// Offsets of the `F`, `L`, `V` signature bytes in the FLV file header
 /// (FLV §E.4.1).
@@ -1014,10 +1019,25 @@ impl StreamingFlvDemux {
         events: &mut VecDeque<DemuxEvent>,
         announced: &mut bool,
     ) -> Result<(), FlvError> {
-        // A body too short for its packet header is dropped, and any video tag
-        // that is not AVC is out of scope — both skipped leniently, as before
-        // the tag-body syntax moved to `rtmp_runtime::flv` (issue #4237).
+        // A video info/command frame carries no media unit, whatever its
+        // body length: it is not a truncated AVC header.
+        if body
+            .first()
+            .is_some_and(|first| first >> FRAME_TYPE_SHIFT == FRAME_TYPE_VIDEO_INFO)
+        {
+            return Ok(());
+        }
+        // A body too short for its packet header is a dropped media unit in
+        // the AVC track; any video tag that is not AVC is out of scope.
         let Ok(header) = VideoTagHeader::parse(body) else {
+            Self::report_tag_damage(
+                events,
+                offset,
+                tag_len,
+                DamageKind::MediaUnitDropped,
+                Severity::Degraded,
+                "FLV video tag body",
+            );
             return Ok(());
         };
         if header.codec_id != CodecId::Avc {
@@ -1172,10 +1192,17 @@ impl StreamingFlvDemux {
         events: &mut VecDeque<DemuxEvent>,
         announced: &mut bool,
     ) -> Result<(), FlvError> {
-        // A body too short for its packet header is dropped, and any audio tag
-        // that is not AAC is out of scope — both skipped leniently, as before
-        // the tag-body syntax moved to `rtmp_runtime::flv` (issue #4237).
+        // A body too short for its packet header is a dropped media unit in
+        // the AAC track; any audio tag that is not AAC is out of scope.
         let Ok(header) = AudioTagHeader::parse(body) else {
+            Self::report_tag_damage(
+                events,
+                offset,
+                tag_len,
+                DamageKind::MediaUnitDropped,
+                Severity::Degraded,
+                "FLV audio tag body",
+            );
             return Ok(());
         };
         if header.sound_format != SoundFormat::Aac {
@@ -1745,6 +1772,37 @@ mod tests {
         // Fewer bytes than the header needs: must not error, must not panic.
         demux.feed(&flv[..5]).unwrap();
         assert!(demux.poll_event().is_none());
+    }
+
+    #[test]
+    fn a_truncated_avc_tag_body_is_damage_not_a_silent_drop() {
+        let mut out = flv_header();
+        let mut seq_body = vec![
+            (1u8 << 4) | codec_id_avc(),
+            avc_packet_type::sequence_header(),
+        ];
+        seq_body.extend_from_slice(&[0, 0, 0]);
+        seq_body.extend_from_slice(&minimal_avcc_bytes());
+        write_tag(&mut out, tag_type::VIDEO, 0, &seq_body);
+        let short_body = [(1u8 << 4) | codec_id_avc(), avc_packet_type::nalu()];
+        write_tag(&mut out, tag_type::VIDEO, 1, &short_body);
+        let body_at = out
+            .windows(short_body.len())
+            .position(|w| w == short_body)
+            .expect("the truncated body is in the FLV");
+        let tag_offset = (body_at - TAG_HEADER_LEN) as u64;
+
+        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        let events = feed_and_drain(&mut demux, &out).expect("a short body is not fatal");
+        assert!(
+            events.iter().any(|ev| matches!(
+                ev,
+                DemuxEvent::Damage(damage)
+                    if damage.kind() == DamageKind::MediaUnitDropped
+                        && damage.location().byte_range().is_some_and(|r| r.offset() == tag_offset)
+            )),
+            "the truncated AVC tag must be reported at its offset: {events:?}"
+        );
     }
 
     #[test]
@@ -2432,18 +2490,44 @@ mod tests {
         );
     }
 
-    /// A video tag body too short to hold `AVCVIDEOPACKET` (§E.4.3.2) is
-    /// skipped, never indexed past its end.
+    /// A video tag body too short to hold `AVCVIDEOPACKET` (§E.4.3.2) is a
+    /// dropped media unit, reported at the tag's offset.
     #[test]
-    fn short_video_tag_bodies_are_skipped() {
+    fn short_video_tag_bodies_are_reported() {
         for len in [0usize, 1, 2, 4] {
             let mut out = flv_header();
             write_tag(&mut out, tag_type::VIDEO, 0, &vec![0x17u8; len]);
             let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
-            let events = feed_and_drain(&mut demux, &out).expect("a short body is skipped");
-            assert!(events.is_empty(), "len {len} must produce no event");
+            let events = feed_and_drain(&mut demux, &out).expect("a short body is not fatal");
+            assert!(
+                events.iter().any(|ev| matches!(
+                    ev,
+                    DemuxEvent::Damage(damage)
+                        if damage.kind() == DamageKind::MediaUnitDropped
+                            && damage.location().byte_range().is_some_and(|r| {
+                                r.offset()
+                                    == u64::try_from(FLV_HEADER_LEN + PREV_TAG_SIZE_LEN)
+                                        .expect("a small FLV offset")
+                            })
+                )),
+                "len {len} must report the dropped video unit: {events:?}"
+            );
             assert_eq!(demux.pending.len(), 0, "len {len}");
         }
+    }
+
+    /// A video info/command frame (FrameType 5, FLV v10.1 §E.4.3) is not a
+    /// media unit: a legal two-byte body is not damage.
+    #[test]
+    fn a_video_info_frame_is_not_damage() {
+        let mut out = flv_header();
+        write_tag(&mut out, tag_type::VIDEO, 0, &[0x57, 0x00]);
+        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        let events = feed_and_drain(&mut demux, &out).expect("a video info frame is legal");
+        assert!(
+            !events.iter().any(|ev| matches!(ev, DemuxEvent::Damage(_))),
+            "a command frame leaves no media unit out: {events:?}"
+        );
     }
 
     /// An empty AVC sequence header is ignored, not parsed as an `avcC`.
@@ -2477,15 +2561,23 @@ mod tests {
     }
 
     /// An audio tag body too short for `AudioTagHeader`+`AACPacketType`
-    /// (§E.4.2) is skipped; an AAC raw tag with no data still counts as one.
+    /// (§E.4.2) is a dropped media unit; an AAC raw tag with no data still
+    /// counts as one.
     #[test]
-    fn short_audio_tag_bodies_are_skipped_and_empty_raw_still_counts() {
+    fn short_audio_tag_bodies_are_reported_and_empty_raw_still_counts() {
         for len in [0usize, 1] {
             let mut out = flv_header();
             write_tag(&mut out, tag_type::AUDIO, 0, &vec![0xAFu8; len]);
             let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
-            let events = feed_and_drain(&mut demux, &out).expect("a short body is skipped");
-            assert!(events.is_empty(), "len {len} must produce no event");
+            let events = feed_and_drain(&mut demux, &out).expect("a short body is not fatal");
+            assert!(
+                events.iter().any(|ev| matches!(
+                    ev,
+                    DemuxEvent::Damage(damage)
+                        if damage.kind() == DamageKind::MediaUnitDropped
+                )),
+                "len {len} must report the dropped audio unit: {events:?}"
+            );
         }
 
         // A real sequence header, then an AAC raw tag with no payload.

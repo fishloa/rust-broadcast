@@ -5,6 +5,18 @@ All notable changes to `rtmp-runtime` are documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Documentation
+
+- Corrected the crate summary to state both ends: a server-side publish session and a client play mode (#4797).
+
+### Changed
+
+- `RtmpTarget::parse` uses one nginx-rtmp rule for publish and play: the first path segment is the app, every later non-empty segment is part of the stream key (decoded individually and joined with `/`), and the query is appended as written (`rtmp://h/app/inst/key` names app `app`, key `inst/key`; `rtmp://h/live/a/b%20c?token=x` names app `live`, key `a/b c?token=x`). `RtmpTarget::parse_app` returns the app without requiring a key (#4783).
+- Serialising an AVC or AAC tag body without its packet-type byte is `RtmpError::Malformed` instead of writing bytes that parse back with a different header and shorter data (#4782).
+
+### Breaking
+
+- `flv::PublishTarget` is deleted. Parse publish URLs with `target::RtmpTarget::parse` (the one URL split, with the query and percent-decoded path); callers that need app/key separately use `RtmpTarget::from_parts` (#4783).
 
 ### Added
 

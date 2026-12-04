@@ -6,7 +6,7 @@
 //! A tripwire is lexical, not a proof: a call split across lines, or reached
 //! through a wrapper, can evade it.
 
-use workspace_guards::scan::non_test_source_blanked;
+use workspace_guards::scan::non_test_source;
 use workspace_guards::{crate_dir, src_files};
 
 pub struct Crate {
@@ -20,7 +20,7 @@ const RUSTLS_STACK: [&str; 4] = ["rustls", "tokio-rustls", "hyper-rustls", "reqw
 fn problems_in(name: &str, files: &[(String, String)]) -> Vec<String> {
     let mut hits = Vec::new();
     for (path, text) in files {
-        for (no, line) in non_test_source_blanked(text).lines().enumerate() {
+        for (no, line) in non_test_source(text).lines().enumerate() {
             if let Some(call) = BANNED.iter().find(|b| line.contains(*b)) {
                 hits.push(format!(
                     "{name}: {path}:{}: `{call}` takes the process-default CryptoProvider; use `builder_with_provider`",

@@ -30,13 +30,15 @@ use transmux::mux_stage::{
 };
 
 /// Per-connection configuration for the RTMP push transport.
+///
+/// The target is parsed once by the caller with [`RtmpTarget::parse`] (or
+/// [`RtmpTarget::parse_or_default`]); the transport never parses the URL
+/// again, so the app, key and `tcUrl` cannot disagree between the two.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct RtmpTransportConfig {
-    /// RTMP `app` name.
-    pub app: String,
-    /// Publishing name (stream key).
-    pub stream_key: String,
+    /// The fully resolved publish target.
+    pub target: RtmpTarget,
     /// Bounds on every awaited IO the push performs (SP6.1, defect 4; audit run
     /// 7, W17): the connect and handshake, and each outbound write. A test, or
     /// an operator with an unusually slow peer, overrides them here.
@@ -48,36 +50,17 @@ pub struct RtmpTransportConfig {
 impl std::fmt::Debug for RtmpTransportConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RtmpTransportConfig")
-            .field("app", &self.app)
-            .field("stream_key", &"<redacted>")
+            .field("target", &self.target)
             .field("timeouts", &self.timeouts)
             .finish()
     }
 }
 
-impl Default for RtmpTransportConfig {
-    fn default() -> Self {
-        Self {
-            app: "live".to_string(),
-            stream_key: String::new(),
-            timeouts: crate::source::default_timeouts(),
-        }
-    }
-}
-
 impl RtmpTransportConfig {
-    /// Set the RTMP `app` name.
+    /// A publish target and the caller's IO bounds.
     #[must_use]
-    pub fn with_app(mut self, app: String) -> Self {
-        self.app = app;
-        self
-    }
-
-    /// Set the publishing name (stream key).
-    #[must_use]
-    pub fn with_stream_key(mut self, stream_key: String) -> Self {
-        self.stream_key = stream_key;
-        self
+    pub fn new(target: RtmpTarget, timeouts: broadcast_net::timeouts::Timeouts) -> Self {
+        Self { target, timeouts }
     }
 
     /// Set the IO timeouts (SP6.1).
@@ -205,14 +188,11 @@ impl PushTransport for RtmpTransport {
     type Config = RtmpTransportConfig;
     type Error = RtmpPushError;
 
-    async fn connect(url: &str, config: &Self::Config) -> Result<Self, Self::Error> {
-        // Host, port and the (IPv6-bracketed) `tcUrl` come from `RtmpTarget`,
-        // which builds tcUrl through the `url` crate — the hand-rolled
-        // `format!("rtmp://{host}:{port}/{app}")` produced
-        // `rtmp://::1:1935/live` for an IPv6 address (defect 8). The `app`/
-        // `stream_key` come from the config, not the URL path.
-        let target = RtmpTarget::from_parts(url, &config.app, &config.stream_key)
-            .map_err(|e| RtmpPushError::Connect(e.into()))?;
+    async fn connect(_url: &str, config: &Self::Config) -> Result<Self, Self::Error> {
+        // The caller parsed the URL once; the (IPv6-bracketed) `tcUrl`, app
+        // and stream key all come from that one target, so the connect and
+        // publish commands can never disagree with the origin's routing.
+        let target = config.target.clone();
 
         // Every IO the adapter performs is bounded (SP6.1, defect 4):
         // connect/handshake and each write by `config.timeouts` (audit run 7, W17).
@@ -412,25 +392,13 @@ pub enum RtmpProtocolError {
     Encode(#[from] std::io::Error),
 }
 
-/// `test-seams` hook: build the `tcUrl` through [`RtmpTarget::from_parts`] —
-/// the real path the connect uses (production takes `app`/`stream_key` from
-/// config and only the host/port from the URL) — so the test exercises the
-/// same constructor. The `app` is the URL's first path segment and the stream
-/// key the rest.
+/// `test-seams` hook: the `tcUrl` the shared URL parser gives the transport.
 #[cfg(feature = "test-seams")]
 #[doc(hidden)]
 pub fn tc_url_for_test(url: &str) -> Result<String, String> {
-    let parsed = url::Url::parse(url).map_err(|e| e.to_string())?;
-    let mut segs = parsed
-        .path_segments()
-        .map(|s| s.filter(|p| !p.is_empty()))
-        .into_iter()
-        .flatten();
-    let app = segs.next().unwrap_or("").to_string();
-    let stream_key = segs.collect::<Vec<_>>().join("/");
-    RtmpTarget::from_parts(url, &app, &stream_key)
-        .map(|t| t.tc_url().to_owned())
-        .map_err(|e| e.to_string())
+    RtmpTarget::parse(url)
+        .map(|target| target.tc_url().to_owned())
+        .map_err(|err| err.to_string())
 }
 
 #[cfg(test)]
@@ -456,14 +424,13 @@ mod tests {
             }
         });
 
-        let cfg = RtmpTransportConfig {
-            app: "live".to_string(),
-            stream_key: "test".to_string(),
-            timeouts: crate::source::default_timeouts()
+        let url = format!("rtmp://{addr}/live/test");
+        let cfg = RtmpTransportConfig::new(
+            RtmpTarget::parse(&url).expect("a valid test target"),
+            crate::source::default_timeouts()
                 .with_connect(std::time::Duration::from_millis(200))
                 .with_handshake(std::time::Duration::from_millis(200)),
-        };
-        let url = format!("rtmp://{addr}/live/test");
+        );
         let started = std::time::Instant::now();
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(10),

@@ -89,8 +89,18 @@
 //! ETSI TS 101 154 V2.6.1 §B.5 Table B.9
 //! (`private/specs-verified/captions/cc-data/ts_101_154/b9-cc-data.md`);
 //! ANSI/CTA-608-E and ANSI/CTA-708-E, from the transcriptions under
-//! `private/specs-verified/captions/cc-data/decode/`; 47 CFR §79.102 for the
-//! 708 decoder model.
+//! `private/specs-verified/captions/cc-data/decode/`; ANSI/CTA-708.1 S-2022
+//! (`private/specs-verified/captions/cta-708/cta-708-1-s2022-3d-extensions.md`
+//! §3.2–§3.6) for SetDepth; 47 CFR §79.102 for the 708 decoder model.
+//!
+//! # What the decoders report
+//!
+//! [`decode::Cea708Decoder`] counts uninterpreted and truncated C3 commands
+//! and hands the counts over through
+//! [`decode::Cea708Decoder::take_skipped_counts`], including a truncated
+//! SetDepth command. Malformed CCPs and service blocks stay errors of the
+//! caller's input, not reports, because no caption state can be recovered from
+//! them.
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]

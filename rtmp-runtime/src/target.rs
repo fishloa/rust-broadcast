@@ -120,28 +120,43 @@ pub enum RtmpUrlError {
 }
 
 impl RtmpTarget {
-    /// Parses `rtmp[s]://host[:port]/app/stream-key[?query]`. The app is the
-    /// first path segment; the stream key is the rest of the path, with the
-    /// query appended as written. Path text is percent-decoded (RFC 3986
-    /// §2.1: `a%20b` names `a b`); a key that is only a query is no key.
+    /// Parses `rtmp[s]://host[:port]/app/stream-key[?query]` by the
+    /// nginx-rtmp convention, shared by publish and play: the **first** path
+    /// segment is the app, and every later segment is part of the stream key.
+    /// Non-empty segments are percent-decoded individually (RFC 3986 §2.1:
+    /// `b%20c` names `b c`), joined with `/`, and the query is appended as
+    /// written. Empty segments and a trailing slash are ignored, so
+    /// `rtmp://h/app/inst/key` names app `app` and key `inst/key`, and
+    /// `rtmp://h/live/a/b%20c?token=x` names app `live` and key
+    /// `a/b c?token=x`. A path of one segment names only an app.
     pub fn parse(url: &str) -> Result<Self, RtmpUrlError> {
         let base = parse_base(url)?;
-        let mut segs = base.path_segments().ok_or(RtmpUrlError::NoApp)?;
-        let app = decode(
-            segs.next()
-                .filter(|s| !s.is_empty())
-                .ok_or(RtmpUrlError::NoApp)?,
-        )?;
-        let rest: Vec<&str> = segs.collect();
-        let mut key = decode(&rest.join("/"))?;
-        if key.is_empty() {
-            return Err(RtmpUrlError::NoStreamKey);
-        }
-        if let Some(q) = base.query() {
-            key.push('?');
-            key.push_str(q);
-        }
+        let (app, key) = split_path(&base)?;
+        let key = key.ok_or(RtmpUrlError::NoStreamKey)?;
         Self::build(&base, &app, &key)
+    }
+
+    /// The app a URL names, without requiring a stream key: used by a caller
+    /// that can publish with a configured default key.
+    pub fn parse_app(url: &str) -> Result<String, RtmpUrlError> {
+        let base = parse_base(url)?;
+        Ok(split_path(&base)?.0)
+    }
+
+    /// Parse a URL, substituting a caller's `app` when it names none and
+    /// `stream_key` when it names no key. Other errors are returned unchanged
+    /// so the caller can report or skip the output.
+    pub fn parse_or_default(url: &str, app: &str, stream_key: &str) -> Result<Self, RtmpUrlError> {
+        match Self::parse(url) {
+            Ok(target) => Ok(target),
+            Err(RtmpUrlError::NoApp) => Self::from_parts(url, app, stream_key),
+            Err(RtmpUrlError::NoStreamKey) => {
+                let base = parse_base(url)?;
+                let parsed_app = split_path(&base)?.0;
+                Self::build(&base, &parsed_app, stream_key)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// Host and port from `base` (any path/query is ignored), `app` and
@@ -202,6 +217,30 @@ fn parse_base(url: &str) -> Result<Url, RtmpUrlError> {
     Ok(u)
 }
 
+/// The app and optional stream key a URL's path names, by the rule documented
+/// on [`RtmpTarget::parse`].
+fn split_path(base: &Url) -> Result<(String, Option<String>), RtmpUrlError> {
+    let mut raw = base.path_segments().ok_or(RtmpUrlError::NoApp)?;
+    let app = decode(
+        raw.next()
+            .filter(|s| !s.is_empty())
+            .ok_or(RtmpUrlError::NoApp)?,
+    )?;
+    let mut parts = Vec::new();
+    for segment in raw.filter(|s| !s.is_empty()) {
+        parts.push(decode(segment)?);
+    }
+    if parts.is_empty() {
+        return Ok((app, None));
+    }
+    let mut key = parts.join("/");
+    if let Some(query) = base.query() {
+        key.push('?');
+        key.push_str(query);
+    }
+    Ok((app, Some(key)))
+}
+
 fn decode(raw: &str) -> Result<String, RtmpUrlError> {
     percent_encoding::percent_decode_str(raw)
         .decode_utf8()
@@ -251,15 +290,67 @@ mod tests {
     }
 
     #[test]
-    fn stream_key_keeps_extra_path_segments_and_trailing_slash_is_tolerated() {
+    fn every_segment_after_the_app_is_the_stream_key() {
+        let t = RtmpTarget::parse("rtmp://h/live/a/b/c").unwrap();
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("live", "a/b/c"));
+        let t = RtmpTarget::parse("rtmp://h/app/inst/key").unwrap();
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("app", "inst/key"));
+        assert_eq!(t.tc_url(), "rtmp://h/app");
+        let t = RtmpTarget::parse("rtmp://h/a/b/c/d").unwrap();
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("a", "b/c/d"));
+        assert_eq!(t.tc_url(), "rtmp://h/a");
+    }
+
+    #[test]
+    fn empty_segments_and_a_trailing_slash_are_ignored() {
+        let t = RtmpTarget::parse("rtmp://h/app/inst/key/").unwrap();
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("app", "inst/key"));
+        let t = RtmpTarget::parse("rtmp://h/app/inst//key").unwrap();
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("app", "inst/key"));
+    }
+
+    #[test]
+    fn key_segments_are_percent_decoded_and_the_query_is_kept_raw() {
+        let t = RtmpTarget::parse("rtmp://h/app/my%20inst/key").unwrap();
         assert_eq!(
-            RtmpTarget::parse("rtmp://h/live/a/b/c").unwrap().stream_key,
-            "a/b/c"
+            (t.app.as_str(), t.stream_key.as_str()),
+            ("app", "my inst/key")
+        );
+        assert!(matches!(
+            RtmpTarget::parse("rtmp://h/app/in%FFst/key"),
+            Err(RtmpUrlError::PathNotUtf8)
+        ));
+    }
+
+    #[test]
+    fn parse_or_default_keeps_the_named_app_and_fills_only_the_missing_piece() {
+        let t = RtmpTarget::parse_or_default("rtmp://h/myapp", "live", "default").unwrap();
+        assert_eq!(
+            (t.app.as_str(), t.stream_key.as_str()),
+            ("myapp", "default")
+        );
+        let t = RtmpTarget::parse_or_default("rtmp://h/", "live", "default").unwrap();
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("live", "default"));
+        assert!(matches!(
+            RtmpTarget::parse_or_default("rtmp://h/app/%FF", "live", "default"),
+            Err(RtmpUrlError::PathNotUtf8)
+        ));
+    }
+
+    #[test]
+    fn parse_app_keeps_the_app_when_no_stream_key_is_named() {
+        assert_eq!(
+            RtmpTarget::parse_app("rtmp://h/myapp").expect("an app is named"),
+            "myapp"
         );
         assert_eq!(
-            RtmpTarget::parse("rtmp://h/live/key/").unwrap().stream_key,
-            "key/"
+            RtmpTarget::parse_app("rtmp://h/app/inst/key").expect("an app is named"),
+            "app"
         );
+        assert!(matches!(
+            RtmpTarget::parse_app("rtmp://h/"),
+            Err(RtmpUrlError::NoApp)
+        ));
     }
 
     #[test]

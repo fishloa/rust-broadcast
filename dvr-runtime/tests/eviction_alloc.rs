@@ -42,7 +42,7 @@ fn step(writer: &mut ArchiveWriter, seq: u32) {
 }
 
 fn bytes_to_plan_one_segment(closed_periods: u32) -> usize {
-    let retention = RetentionLimits::unset().with_periods(NonZeroUsize::MAX);
+    let retention = RetentionLimits::unlimited().with_periods(NonZeroUsize::MAX);
     let config = ArchiveConfig::new(
         ArchiveContainer::Ts,
         Duration::from_secs(SEGMENT_SECS),

@@ -16,6 +16,7 @@ use multimux::push::{
     PushTransport, RtmpTransport, RtmpTransportConfig, RtspTransport, RtspTransportConfig,
     SrtTransport, SrtTransportConfig, drive_push,
 };
+use rtmp_runtime::target::RtmpTarget;
 use tokio_util::sync::CancellationToken;
 
 /// A transport whose connect error echoes the URL it was given — the worst
@@ -112,7 +113,13 @@ fn push_logs_and_errors_never_contain_the_destination_secrets() {
             // transport whose error text echoes the whole URL.
             drive::<RtmpTransport>(
                 "rtmp://admin:hunter2@127.0.0.1:1/app/STREAMKEY123?token=abc",
-                RtmpTransportConfig::default(),
+                RtmpTransportConfig::new(
+                    RtmpTarget::parse(
+                        "rtmp://admin:hunter2@127.0.0.1:1/app/STREAMKEY123?token=abc",
+                    )
+                    .expect("a valid test target"),
+                    multimux::source::default_timeouts(),
+                ),
             )
             .await;
             drive::<RtspTransport>(

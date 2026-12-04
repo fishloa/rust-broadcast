@@ -20,32 +20,6 @@ use media_doctor::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// Bytes in one mebibyte.
-const MIB: u64 = 1 << 20;
-
-/// The hostile-input caps this binary reads MP4 and HEIF under. The library
-/// supplies none; these are the values it used to default to, and a field
-/// that was unlimited stays unlimited.
-const ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
-    max_depth: 16,
-    max_moov_bytes: 256 * MIB,
-    max_samples_per_track: 50_000_000,
-    max_sample_bytes: 64 << 20,
-    max_fragment_bytes: 64 * MIB,
-    max_metadata_item_bytes: 16 * MIB,
-    max_items: u32::MAX,
-    max_properties: u32::MAX,
-    max_references: u32::MAX,
-    max_fragment_samples: u64::MAX,
-    max_item_ranges: u64::MAX,
-    max_zero_width_trun_samples: 1 << 20,
-    max_remembered_indexes: 16,
-    max_carried_box_bytes: 0,
-    max_resync_scan_bytes: u64::MAX,
-    max_mdat_ranges_per_fragment: 1 << 16,
-    max_top_level_boxes: 1 << 20,
-};
-
 /// The CLI's PES unit ceiling for a Transport Stream: 64 MiB.
 const CLI_TS_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
     match core::num::NonZeroUsize::new(64 << 20) {
@@ -77,24 +51,6 @@ const SCTE35_LIMITS: scte35_splice::TrackerLimits = scte35_splice::TrackerLimits
     },
 };
 
-/// Bounds of the `watch` accumulator: version gates the SI demultiplexer
-/// holds, and wire-keyed SI timers the conformance monitor keeps (this probe
-/// runs for weeks).
-const WATCH_LIMITS: media_doctor::WatchLimits = media_doctor::WatchLimits {
-    si_gate_capacity: match core::num::NonZeroUsize::new(65_536) {
-        Some(n) => n,
-        None => core::num::NonZeroUsize::MIN,
-    },
-    conformance_keys: match core::num::NonZeroUsize::new(1024) {
-        Some(n) => n,
-        None => core::num::NonZeroUsize::MIN,
-    },
-    scte35: SCTE35_LIMITS,
-};
-
-/// Pause after a failed `accept()` on the metrics endpoint.
-const METRICS_ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
-
 /// Bytes of one HLS playlist this binary reads.
 const PLAYLIST_BYTES: u64 = 4 << 20;
 /// Bytes of one MPD this binary reads.
@@ -106,12 +62,13 @@ const MPD_LIMIT: Limit = Limit::new("MPD", MPD_BYTES);
 
 /// The parse bounds `check-hls` validates under. A playlist is read whole up
 /// to [`PLAYLIST_BYTES`] and no count in it can exceed its length, so none of
-/// these can report a readable playlist as unparseable; a byte range may name
-/// any length.
+/// these can report a readable playlist as unparseable. `check-hls` never
+/// fetches a segment body, so its `max_segment_bytes` field is only a required
+/// value, not a cap this command applies.
 const HLS_PARSE_LIMITS: broadcast_hls::limits::Limits = broadcast_hls::limits::Limits {
     max_playlist_bytes: PLAYLIST_BYTES as usize,
     max_segments: PLAYLIST_BYTES as usize,
-    max_segment_bytes: usize::MAX,
+    max_segment_bytes: PLAYLIST_BYTES as usize,
 };
 
 /// The parse bounds `check-dash` validates under: every count in an MPD read
@@ -241,7 +198,7 @@ fn ts_lattice(prefix: &[u8]) -> Option<(usize, usize)> {
 /// Read the leading prefix used to decide the TS lattice.
 fn read_probe_prefix(file: &mut File, len: u64) -> io::Result<Vec<u8>> {
     let want = usize::try_from(len)
-        .unwrap_or(usize::MAX)
+        .unwrap_or(PROBE_READ_LEN)
         .min(PROBE_READ_LEN);
     file.seek(SeekFrom::Start(0))?;
     let mut prefix = vec![0u8; want];
@@ -357,7 +314,7 @@ fn run_container_input(
             len,
             registry,
             &mut |sample| emit_decoded(sample, json),
-            ISOBMFF_LIMITS,
+            isobmff::Limits::for_profile(broadcast_core::Profile::Headend),
         )?;
     }
     Ok(())
@@ -400,7 +357,7 @@ fn run_check(
                     len,
                     registry,
                     &mut |sample| emit_decoded(sample, args.json),
-                    ISOBMFF_LIMITS,
+                    isobmff::Limits::for_profile(broadcast_core::Profile::Headend),
                 )?;
             }
         }
@@ -478,7 +435,7 @@ fn route_probe(probe: &container_probe::Probe) -> Routed {
 /// and the file has more to give.
 fn probe_file(file: &mut File, len: u64) -> io::Result<Option<container_probe::Probe>> {
     let limit = usize::try_from(len)
-        .unwrap_or(usize::MAX)
+        .unwrap_or(PROBE_PREFIX_MAX)
         .min(PROBE_PREFIX_MAX);
     if limit == 0 {
         return Ok(None);
@@ -519,7 +476,12 @@ fn read_full(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
 /// Run the container codec checks over an MP4 by driving the seekable demux
 /// stage with bounded reads.
 fn check_mp4_input(file: &mut File, len: u64, report: &mut Report) -> io::Result<()> {
-    check_mp4_file(file, len, report, ISOBMFF_LIMITS)
+    check_mp4_file(
+        file,
+        len,
+        report,
+        isobmff::Limits::for_profile(broadcast_core::Profile::Headend),
+    )
 }
 
 fn emit_check_report(report: &Report, json: bool) -> Result<(), Box<dyn std::error::Error>> {
@@ -613,13 +575,15 @@ fn run_watch(args: &WatchArgs) -> Result<(), Box<dyn std::error::Error>> {
         listener.local_addr()?
     );
 
-    let mut state = WatchState::new(WATCH_LIMITS);
+    let profile = broadcast_core::Profile::Headend;
+    let mut state = WatchState::new(media_doctor::WatchLimits::for_profile(profile));
     let (mut publisher, receiver) = metrics_server::channel(&state, PUBLISH_INTERVAL);
     let shutdown = CancellationToken::new();
+    let preset = MetricsServerConfig::for_profile(profile);
     let config = MetricsServerConfig::new(
-        args.metrics_max_conns,
-        args.metrics_io_timeout,
-        METRICS_ACCEPT_ERROR_BACKOFF,
+        args.metrics_max_conns.unwrap_or(preset.max_conns),
+        args.metrics_io_timeout.unwrap_or(preset.io_timeout),
+        preset.accept_error_backoff,
     );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

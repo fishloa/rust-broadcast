@@ -26,6 +26,7 @@
 
 use multimux::push::{PushTransport, RtmpTransport, RtmpTransportConfig};
 use rtmp_runtime::server::{ServerEvent, ServerSession};
+use rtmp_runtime::target::RtmpTarget;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -88,10 +89,11 @@ async fn rtmp_push_ships_flv_framed_media_a_real_rtmp_server_can_decode() {
 
     // The client side: exactly what `crate::origin::spawn_push_outputs` +
     // `crate::push::drive_push` drive for a configured `rtmp_push` output.
-    let cfg = RtmpTransportConfig::default()
-        .with_app("studio".to_string())
-        .with_stream_key("test".to_string());
     let url = format!("rtmp://{addr}/live/test");
+    let cfg = RtmpTransportConfig::new(
+        RtmpTarget::from_parts(&url, "studio", "test").expect("a valid test target"),
+        multimux::source::default_timeouts(),
+    );
     let mut transport = tokio::time::timeout(GUARD, RtmpTransport::connect(&url, &cfg))
         .await
         .expect("connect must not hang")
@@ -129,7 +131,7 @@ async fn rtmp_push_ships_flv_framed_media_a_real_rtmp_server_can_decode() {
     assert_eq!(
         published_app.as_deref(),
         Some("studio"),
-        "with_app must set the app the server sees"
+        "the configured target app must reach the server"
     );
     assert!(!flv_bytes.is_empty(), "server must have received media");
 

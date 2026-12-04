@@ -135,6 +135,106 @@ async fn an_rtmp_push_output_publishes_with_the_urls_app_and_key() {
     server.abort();
 }
 
+/// A configured RTMP push URL reaches the publish command with the stream
+/// key `RtmpTarget::parse` derives: the query is kept and the path decoded
+/// (#4783).
+async fn assert_publish_key(url_path: &str, expected_app: &str, expected_key: &str) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtmp");
+    let rtmp_addr = listener.local_addr().expect("rtmp addr");
+    let ingest = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        let mut session =
+            ServerSession::new(multimux::client_defaults::rtmp_server_session_config());
+        let mut seen = Seen::default();
+        let mut buf = vec![0u8; 65536];
+        while seen.publish.is_none() {
+            let n = sock.read(&mut buf).await.expect("server read");
+            assert_ne!(n, 0, "publisher closed before sending publish");
+            let (out, events) = session.handle_data(&buf[..n]).expect("decode");
+            if !out.is_empty() {
+                sock.write_all(&out).await.expect("reply");
+            }
+            for ev in events {
+                match ev {
+                    ServerEvent::Connected { app } => seen.connect_app = Some(app),
+                    ServerEvent::Publish {
+                        app, stream_key, ..
+                    } => seen.publish = Some((app, stream_key)),
+                    _ => {}
+                }
+            }
+        }
+        seen
+    });
+
+    let (bind_addr, bind_listener) = bind_tcp();
+    let server = serve(
+        config(
+            bind_addr,
+            vec![OutputKind::RtmpPush {
+                url: format!("rtmp://{rtmp_addr}/{url_path}"),
+                format: None,
+                reconnect: None,
+            }],
+        ),
+        bind_listener,
+    );
+    let seen = tokio::time::timeout(GUARD, ingest)
+        .await
+        .expect("the push output never reached the RTMP server")
+        .expect("server task");
+    assert_eq!(seen.connect_app.as_deref(), Some(expected_app));
+    assert_eq!(
+        seen.publish,
+        Some((expected_app.to_string(), expected_key.to_string()))
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn an_rtmp_push_keeps_the_query_in_the_stream_key() {
+    assert_publish_key("app/key?token=abc", "app", "key?token=abc").await;
+}
+
+#[tokio::test]
+async fn an_rtmp_push_decodes_the_stream_key_path() {
+    assert_publish_key("app/a%20b", "app", "a b").await;
+}
+
+#[tokio::test]
+async fn an_rtmp_push_with_only_an_app_keeps_that_app() {
+    assert_publish_key("myapp", "myapp", "").await;
+}
+
+#[tokio::test]
+async fn an_rtmp_push_uses_the_first_segment_as_the_app() {
+    assert_publish_key("app/inst/key", "app", "inst/key").await;
+}
+
+#[tokio::test]
+async fn an_unparseable_rtmp_push_url_dials_nothing() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtmp");
+    let rtmp_addr = listener.local_addr().expect("rtmp addr");
+    let (bind_addr, bind_listener) = bind_tcp();
+    let server = serve(
+        config(
+            bind_addr,
+            vec![OutputKind::RtmpPush {
+                url: format!("rtmp://{rtmp_addr}/app/%FF"),
+                format: None,
+                reconnect: None,
+            }],
+        ),
+        bind_listener,
+    );
+    let accepted = tokio::time::timeout(Duration::from_secs(1), listener.accept()).await;
+    assert!(
+        accepted.is_err(),
+        "an invalid URL must be skipped, not published to an empty app and key"
+    );
+    server.abort();
+}
+
 /// A route with `rtsp_push` dials the configured host and opens with an
 /// `OPTIONS` for the URL's own path, while `llhls` is still served.
 #[tokio::test]

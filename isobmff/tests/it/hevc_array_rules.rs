@@ -54,6 +54,7 @@ fn array(completeness: bool, nal_unit_type: u8) -> HevcNalArray {
 fn record(arrays: Vec<HevcNalArray>) -> HEVCDecoderConfigurationRecord {
     let template = hevc_entry(&test_fixtures::read(HVC1_CONFORMANT));
     HEVCDecoderConfigurationRecord {
+        reserved: isobmff::HvcCReserved::default(),
         arrays,
         ..template.config.config
     }

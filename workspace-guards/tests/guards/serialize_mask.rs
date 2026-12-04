@@ -179,7 +179,7 @@ fn is_public_getter(line: &str) -> bool {
 }
 
 fn hits_in(body: &str) -> Vec<(usize, String)> {
-    let prod = workspace_guards::scan::non_test_source_blanked(body);
+    let prod = workspace_guards::scan::non_test_source(body);
     let mut cur_fn = String::new();
     let mut in_getter = false;
     let mut out = Vec::new();

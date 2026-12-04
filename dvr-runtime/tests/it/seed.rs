@@ -515,7 +515,7 @@ fn a_restart_counts_each_seeded_periods_real_size() {
     let cfg = ArchiveConfig::new(
         ArchiveContainer::Ts,
         Duration::from_secs(2),
-        dvr_runtime::RetentionLimits::unset()
+        dvr_runtime::RetentionLimits::unlimited()
             .with_bytes(std::num::NonZeroU64::new(2000).expect("nonzero")),
         3,
         std::num::NonZeroUsize::MAX,

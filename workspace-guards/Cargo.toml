@@ -8,6 +8,10 @@ rust-version.workspace = true
 publish = false
 description = "Workspace-wide lexical guard tests with per-crate data tables (unpublished)."
 
+[dependencies]
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
+syn         = { version = "3.0.10", default-features = false, features = ["full", "parsing", "printing", "visit"] }
+
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0" }
