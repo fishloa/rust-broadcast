@@ -640,7 +640,12 @@ mod tests {
             data,
         };
         let bytes = command.try_to_bytes().unwrap();
-        assert_eq!(bytes.len(), 3 + 2 + 2 + 6);
+        assert_eq!(
+            bytes,
+            [
+                0x10, 0x93, 0xCA, 0x2E, 0x00, 0xF8, 0x74, 0x0B, 0x92, 0xB7, 0x22, 0x92, 0xA7,
+            ]
+        );
         let back = SetDepth::parse(&bytes).unwrap();
         assert_eq!(back, command);
         assert_eq!(back.try_to_bytes().unwrap(), bytes);
@@ -719,5 +724,22 @@ mod command_type_tests {
             Ok(command) => assert!(command.try_to_bytes().is_err()),
             Err(_) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod byte_pin_tests {
+    use super::*;
+
+    #[test]
+    fn fixed_disparity_bytes_are_pinned() {
+        let command = SetDepth::parse(&[0x10, 0x92, 0xC2, 0x87, 0xF0]).unwrap();
+        assert!(command.data.all_windows);
+        assert_eq!(command.data.starting_disparity, -16);
+        assert_eq!(command.data.temporal, None);
+        assert_eq!(
+            command.try_to_bytes().unwrap(),
+            [0x10, 0x92, 0xC2, 0x87, 0xF0]
+        );
     }
 }
