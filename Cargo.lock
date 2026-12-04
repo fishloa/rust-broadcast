@@ -456,16 +456,6 @@ dependencies = [
 
 [[package]]
 name = "broadcast-common"
-version = "14.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31202a938d0d1a4980db26635ed37be7b452c62453069974bc03f27d048d36e2"
-dependencies = [
- "hex",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "broadcast-common"
 version = "15.0.0"
 dependencies = [
  "base64 0.23.1",
@@ -479,6 +469,16 @@ dependencies = [
  "serde",
  "test-alloc",
  "test-fixtures",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "broadcast-common"
+version = "14.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31202a938d0d1a4980db26635ed37be7b452c62453069974bc03f27d048d36e2"
+dependencies = [
+ "hex",
  "thiserror 2.0.21",
 ]
 
@@ -1468,7 +1468,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2389,6 +2389,7 @@ dependencies = [
 name = "media-doctor"
 version = "0.19.0"
 dependencies = [
+ "motion-imagery-metadata",
  "broadcast-bitstream",
  "broadcast-common 15.0.0",
  "broadcast-core",
@@ -2407,7 +2408,6 @@ dependencies = [
  "media-doctor",
  "metrics",
  "metrics-exporter-prometheus",
- "motion-imagery-metadata",
  "mpeg-pes",
  "mpeg-ts",
  "scte35-splice",
@@ -3618,7 +3618,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3675,7 +3675,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4555,6 +4555,7 @@ dependencies = [
 name = "transmux"
 version = "0.34.0"
 dependencies = [
+ "motion-imagery-metadata",
  "aes 0.9.4",
  "broadcast-bitstream",
  "broadcast-codec",
@@ -4577,7 +4578,6 @@ dependencies = [
  "dvb-vbi",
  "isobmff",
  "jiff",
- "motion-imagery-metadata",
  "mpeg-pes",
  "mpeg-ps",
  "mpeg-ts",
