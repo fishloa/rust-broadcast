@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `WatchLimits::for_profile` and `MetricsServerConfig::for_profile` replace the hand-picked watch and metrics numbers; the CLI takes the `Server` preset when `--metrics-max-conns` and `--metrics-io-timeout-ms` are absent, and its playlist parse bounds are finite (#4560, #4766).
+
 ## [0.19.0] - 2026-12-04
 ### Changed
 

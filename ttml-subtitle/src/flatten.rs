@@ -1205,6 +1205,15 @@ impl Flow {
     }
 }
 
+/// Embedded: a short style chain on a small device. Provisional until measured on armv7/wasm32 (#4766).
+const FLATTEN_MAX_STYLE_DEPTH_EMBEDDED: usize = 8;
+/// Device: one service's style graph.
+const FLATTEN_MAX_STYLE_DEPTH_DEVICE: usize = 16;
+/// Server: a caption file from an unknown publisher.
+const FLATTEN_MAX_STYLE_DEPTH_SERVER: usize = 32;
+/// Headend: the deepest chain a full EPG caption set carries.
+const FLATTEN_MAX_STYLE_DEPTH_HEADEND: usize = 64;
+
 /// The caller's bound for [`flatten`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FlattenLimits {
@@ -1214,6 +1223,29 @@ pub struct FlattenLimits {
     /// once and the result reused, so the work is linear in the references;
     /// the cut falls on the path by which a style is first reached.
     pub max_style_depth: usize,
+}
+
+impl FlattenLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_style_depth: profile.select(
+                FLATTEN_MAX_STYLE_DEPTH_EMBEDDED,
+                FLATTEN_MAX_STYLE_DEPTH_DEVICE,
+                FLATTEN_MAX_STYLE_DEPTH_SERVER,
+                FLATTEN_MAX_STYLE_DEPTH_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_style_depth`].
+    #[must_use]
+    pub fn with_max_style_depth(mut self, max_style_depth: usize) -> Self {
+        self.max_style_depth = max_style_depth;
+        self
+    }
 }
 
 /// Flatten `doc` into timed paragraphs, following style chains as deep as
@@ -1277,4 +1309,28 @@ pub fn flatten(doc: &Document, limits: FlattenLimits) -> Result<Flattened, Error
     let mut out = walk.out;
     out.paragraphs.sort_by_key(|p| (p.begin_ns, p.end_ns));
     Ok(out)
+}
+
+#[cfg(test)]
+mod flatten_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn presets_pin_the_server_and_headend_values() {
+        assert_eq!(
+            FlattenLimits::for_profile(Profile::Server).max_style_depth,
+            32
+        );
+        assert_eq!(
+            FlattenLimits::for_profile(Profile::Headend).max_style_depth,
+            64
+        );
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let depths = Profile::ALL.map(|p| FlattenLimits::for_profile(p).max_style_depth);
+        assert!(depths.windows(2).all(|w| w[0] <= w[1]));
+    }
 }

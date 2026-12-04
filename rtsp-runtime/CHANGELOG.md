@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `RtspLimits::for_profile` sizes the framing caps, queue depths and keepalive floor for the four deployment profiles (#4766).
+
 ## [0.15.0] - 2026-12-04
 ### Breaking
 

@@ -4,6 +4,10 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `AuthBounds::for_profile` and `MediaTransportBounds::for_profile` size the replay and transport caps for the four deployment profiles; the latter takes the caller's clock epoch as its one non-limit argument (#4766).
+
 ## [0.11.0] - 2026-12-04
 ### Breaking
 

@@ -34,7 +34,7 @@ fn trunk_config() -> TrunkConfig {
 }
 
 fn dvr_config() -> ArchiveConfig {
-    let retention = RetentionLimits::unset().with_periods(nz(8));
+    let retention = RetentionLimits::unlimited().with_periods(nz(8));
     ArchiveConfig::new(
         ArchiveContainer::Ts,
         Duration::from_secs(2),
@@ -303,7 +303,7 @@ fn the_eit_transition_closes_p0_and_opens_p1_with_the_new_event() {
     let config = ArchiveConfig::new(
         ArchiveContainer::Ts,
         Duration::from_secs(2),
-        RetentionLimits::unset().with_periods(nz(8)),
+        RetentionLimits::unlimited().with_periods(nz(8)),
         3,
         std::num::NonZeroUsize::MAX,
         test_harness::limits::hls().max_playlist_bytes,

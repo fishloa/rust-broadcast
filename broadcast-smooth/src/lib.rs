@@ -91,6 +91,22 @@
 //! - Decode `CodecPrivateData` within a bound: [`hex_decode`]; no example
 //!   yet.
 //!
+//! # Choosing limits
+//!
+//! No limit struct here has a `Default`. Each one offers
+//! `for_profile(broadcast_core::Profile)`, a complete preset whose every
+//! number is a documented constant, and a typed `with_*` setter per field:
+//!
+//! | Profile | Sized for |
+//! |---|---|
+//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values provisional until measured, #4766) |
+//! | `Device` | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
+//! | `Server` | a live origin or HLS server carrying several programs |
+//! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
+//!
+//! The presets: [`manifest::SmoothLimits`]. A preset delivers a damaged unit flagged; dropping it
+//! is the caller's opt-in.
+//!
 //! # Modules
 //!
 //! The crate has no public modules: every item is exported at the root. By

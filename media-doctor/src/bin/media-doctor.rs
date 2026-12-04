@@ -77,24 +77,6 @@ const SCTE35_LIMITS: scte35_splice::TrackerLimits = scte35_splice::TrackerLimits
     },
 };
 
-/// Bounds of the `watch` accumulator: version gates the SI demultiplexer
-/// holds, and wire-keyed SI timers the conformance monitor keeps (this probe
-/// runs for weeks).
-const WATCH_LIMITS: media_doctor::WatchLimits = media_doctor::WatchLimits {
-    si_gate_capacity: match core::num::NonZeroUsize::new(65_536) {
-        Some(n) => n,
-        None => core::num::NonZeroUsize::MIN,
-    },
-    conformance_keys: match core::num::NonZeroUsize::new(1024) {
-        Some(n) => n,
-        None => core::num::NonZeroUsize::MIN,
-    },
-    scte35: SCTE35_LIMITS,
-};
-
-/// Pause after a failed `accept()` on the metrics endpoint.
-const METRICS_ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
-
 /// Bytes of one HLS playlist this binary reads.
 const PLAYLIST_BYTES: u64 = 4 << 20;
 /// Bytes of one MPD this binary reads.
@@ -106,12 +88,12 @@ const MPD_LIMIT: Limit = Limit::new("MPD", MPD_BYTES);
 
 /// The parse bounds `check-hls` validates under. A playlist is read whole up
 /// to [`PLAYLIST_BYTES`] and no count in it can exceed its length, so none of
-/// these can report a readable playlist as unparseable; a byte range may name
-/// any length.
+/// these can report a readable playlist as unparseable; a segment body is
+/// capped at that length too.
 const HLS_PARSE_LIMITS: broadcast_hls::limits::Limits = broadcast_hls::limits::Limits {
     max_playlist_bytes: PLAYLIST_BYTES as usize,
     max_segments: PLAYLIST_BYTES as usize,
-    max_segment_bytes: usize::MAX,
+    max_segment_bytes: PLAYLIST_BYTES as usize,
 };
 
 /// The parse bounds `check-dash` validates under: every count in an MPD read
@@ -241,7 +223,7 @@ fn ts_lattice(prefix: &[u8]) -> Option<(usize, usize)> {
 /// Read the leading prefix used to decide the TS lattice.
 fn read_probe_prefix(file: &mut File, len: u64) -> io::Result<Vec<u8>> {
     let want = usize::try_from(len)
-        .unwrap_or(usize::MAX)
+        .unwrap_or(PROBE_READ_LEN)
         .min(PROBE_READ_LEN);
     file.seek(SeekFrom::Start(0))?;
     let mut prefix = vec![0u8; want];
@@ -478,7 +460,7 @@ fn route_probe(probe: &container_probe::Probe) -> Routed {
 /// and the file has more to give.
 fn probe_file(file: &mut File, len: u64) -> io::Result<Option<container_probe::Probe>> {
     let limit = usize::try_from(len)
-        .unwrap_or(usize::MAX)
+        .unwrap_or(PROBE_PREFIX_MAX)
         .min(PROBE_PREFIX_MAX);
     if limit == 0 {
         return Ok(None);
@@ -613,13 +595,15 @@ fn run_watch(args: &WatchArgs) -> Result<(), Box<dyn std::error::Error>> {
         listener.local_addr()?
     );
 
-    let mut state = WatchState::new(WATCH_LIMITS);
+    let profile = broadcast_core::Profile::Server;
+    let mut state = WatchState::new(media_doctor::WatchLimits::for_profile(profile));
     let (mut publisher, receiver) = metrics_server::channel(&state, PUBLISH_INTERVAL);
     let shutdown = CancellationToken::new();
+    let preset = MetricsServerConfig::for_profile(profile);
     let config = MetricsServerConfig::new(
-        args.metrics_max_conns,
-        args.metrics_io_timeout,
-        METRICS_ACCEPT_ERROR_BACKOFF,
+        args.metrics_max_conns.unwrap_or(preset.max_conns),
+        args.metrics_io_timeout.unwrap_or(preset.io_timeout),
+        preset.accept_error_backoff,
     );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

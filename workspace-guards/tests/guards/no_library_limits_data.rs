@@ -993,16 +993,6 @@ pub const TABLE: &[Crate] = &[
 /// reason)`. Later phases of #4766 shrink the list; it never grows.
 pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
     (
-        "broadcast-auth",
-        "AuthLimits",
-        "#4766 phase 2: auth limits get a preset with the client crates",
-    ),
-    (
-        "broadcast-auth",
-        "DigestLimits",
-        "#4766 phase 2: auth limits get a preset with the client crates",
-    ),
-    (
         "broadcast-client",
         "RtmpPlayBounds",
         "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
@@ -1048,11 +1038,6 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
     ),
     (
-        "broadcast-common",
-        "XmlLimits",
-        "#4766 phase 2: XML reading limits get a preset with the manifest crates",
-    ),
-    (
         "broadcast-dash",
         "Limits",
         "#4766 phase 2: manifest syntax limits get a preset with the DASH runtime",
@@ -1068,44 +1053,9 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "#4766 phase 2: Matroska limits get a preset; FileStreamLimits takes the stage config until then",
     ),
     (
-        "broadcast-smooth",
-        "SmoothLimits",
-        "#4766 phase 2: manifest syntax limits get a preset with the Smooth runtime",
-    ),
-    (
-        "caption-convert",
-        "TtmlLimits",
-        "#4766 phase 2: caption conversion limits get a preset with ttml-subtitle",
-    ),
-    (
         "compliance-probe",
         "PcrLimits",
         "#4766 phase 2: probe limits get a preset with dvb-conformance",
-    ),
-    (
-        "dash-runtime",
-        "DashTimings",
-        "#4766 phase 2: DASH client bounds get a preset with broadcast-client",
-    ),
-    (
-        "dash-runtime",
-        "DashBounds",
-        "#4766 phase 2: DASH client bounds get a preset with broadcast-client",
-    ),
-    (
-        "dash-runtime",
-        "PullLimits",
-        "#4766 phase 2: DASH client bounds get a preset with broadcast-client",
-    ),
-    (
-        "dash-runtime",
-        "DashifIngestLimits",
-        "#4766 phase 2: DASH-IF ingest bounds get a preset with the server crates",
-    ),
-    (
-        "dash-runtime",
-        "AddressBounds",
-        "#4766 phase 2: DASH client bounds get a preset with broadcast-client",
     ),
     (
         "dvb-ci-runtime",
@@ -1153,26 +1103,6 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "#4766 phase 2: T2-MI limits get a preset with the SI crates",
     ),
     (
-        "dvr-runtime",
-        "CacheLimits",
-        "#4766 phase 2: DVR archive limits get a preset with the server crates",
-    ),
-    (
-        "dvr-runtime",
-        "RetentionLimits",
-        "#4766 phase 2: DVR archive limits get a preset with the server crates",
-    ),
-    (
-        "hls-runtime",
-        "ClientBounds",
-        "#4766 phase 2: HLS client bounds get a preset with broadcast-client",
-    ),
-    (
-        "media-doctor",
-        "WatchLimits",
-        "#4766 phase 2: diagnostics limits get a preset with the probe crates",
-    ),
-    (
         "mpeg-ps",
         "PsLimits",
         "#4766 phase 2: the scanner bound gets a preset; PsDemuxLimits states it until then",
@@ -1196,11 +1126,6 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "rtmp-runtime",
         "ServerLimits",
         "#4766 phase 2: RTMP session limits get a preset with the client crates",
-    ),
-    (
-        "rtsp-runtime",
-        "RtspLimits",
-        "#4766 phase 2: RTSP session limits get a preset with the client crates",
     ),
     (
         "scte35-splice",
@@ -1228,28 +1153,8 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "#4766 phase 2: SRT bounds get a preset with the client crates",
     ),
     (
-        "ssai-runtime",
-        "SessionLimits",
-        "#4766 phase 2: SSAI session limits get a preset with the server crates",
-    ),
-    (
         "ts-remux",
         "RemuxLimits",
         "#4766 phase 2: remux limits get a preset with the Headend values",
-    ),
-    (
-        "ttml-subtitle",
-        "FlattenLimits",
-        "#4766 phase 2: timed-text limits get a preset with caption-convert",
-    ),
-    (
-        "webrtc-runtime",
-        "MediaTransportBounds",
-        "#4766 phase 2: WHIP/WHEP bounds get a preset with the server crates",
-    ),
-    (
-        "webrtc-runtime",
-        "AuthBounds",
-        "#4766 phase 2: WHIP/WHEP bounds get a preset with the server crates",
     ),
 ];

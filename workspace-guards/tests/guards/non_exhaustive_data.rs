@@ -221,10 +221,14 @@ pub const TABLE: &[Crate] = &[
     // action/value types the caller builds; `WebRtcClientConfig` already
     // carries the attribute.
     runtime("webrtc-runtime", &[], &["HttpRequest", "HttpResponse"]),
-    runtime(
-        "dvr-runtime",
-        &[],
-        &[
+    // A caller-built retention choice; `non_exhaustive` would stop callers
+    // naming the cap variants they pass in.
+    Crate {
+        name: "dvr-runtime",
+        skip: &["RetentionCap"],
+        variants: false,
+        structs: true,
+        struct_skip: &[
             "ArchiveName",
             "PeriodNum",
             "InitGeneration",
@@ -237,5 +241,6 @@ pub const TABLE: &[Crate] = &[
             "LiveSegment",
             "ArchiveScan",
         ],
-    ),
+        struct_extra: &[],
+    },
 ];
