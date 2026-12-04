@@ -42,11 +42,11 @@ Options:
       --config <FILE>          JSON config file describing routes + segmentation/window/bind parameters
       --rtsp <URL>             Single-route quick start: RTSP source URL to pull (requires --name)
       --name <NAME>            Single-route quick start: served stream name, i.e. the URL path segment (requires --rtsp)
-      --bind <ADDR>            host:port the HTTP origin binds [default: 0.0.0.0:8080]
+      --bind <ADDR>            `host:port` the HTTP origin binds. [default: 0.0.0.0:8080]
       --target-duration <SECS> Target full-segment duration, in seconds [default: 4]
       --part-ms <MS>           LL-HLS part target, in milliseconds [default: 500]
       --window <N>             Rolling window depth: full segments retained in RAM [default: 8]
-      --outputs <LIST>         Quick start: delivery protocol(s), comma-separated (llhls, dash) [default: llhls]
+      --outputs <LIST>         Single-route quick start: which delivery protocol(s) to serve the ingested stream as, comma-separated (`llhls`, `dash`). Ignored when `--config` is used (a config file sets `outputs` per route; see `multimux::config::Route::outputs`). [default: llhls]
       --dash                   Quick start shorthand for --outputs llhls,dash
       --srt-push <URL>         Push to a remote SRT Listener (Caller mode). Repeatable
       --rtmp-push <URL>        Push to a remote RTMP server (client publish). Repeatable
@@ -55,7 +55,9 @@ Options:
   -V, --version                Print version
 ```
 
-`--config` conflicts with `--rtsp`, `--name`, `--outputs` and `--dash`.
+`--config` conflicts with `--rtsp` and `--name`. `--outputs` and `--dash`
+are accepted but ignored when `--config` is used (the config sets `outputs`
+per route).
 
 ### 1. Single camera, LL-HLS
 
