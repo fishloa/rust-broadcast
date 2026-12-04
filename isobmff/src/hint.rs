@@ -484,6 +484,12 @@ macro_rules! stat_u32_box {
                     self.value
                 }
 
+                /// The bytes after the field, kept for rewrite.
+                #[must_use]
+                pub fn trailing(&self) -> &[u8] {
+                    &self.trailing
+                }
+
                 /// Parse the payload after the 8-byte box header.
                 pub fn parse_body(body: &[u8]) -> Result<Self> {
                     need_in(body, U32_LEN, stringify!($ty))?;
@@ -3414,5 +3420,25 @@ mod tests {
         let parsed = PaytBox::parse(&bytes).unwrap();
         assert_eq!(parsed.rtpmap_string(), b"L16");
         assert_eq!(written(&parsed), bytes);
+    }
+
+    #[test]
+    fn every_statistics_box_family_reports_its_trailing_bytes() {
+        let body = [0, 0, 0, 0, 0, 0, 0, 9, 0xAA, 0xBB, 0xCC, 0xDD];
+        assert_eq!(
+            TrpyBox::parse(&plain_box(b"trpy", &body))
+                .unwrap()
+                .trailing(),
+            [0xAA, 0xBB, 0xCC, 0xDD]
+        );
+        let totl = TotlBox::parse(&plain_box(b"totl", &body)).unwrap();
+        assert_eq!(totl.bytes_sent(), 0);
+        assert_eq!(totl.trailing(), [0, 0, 0, 9, 0xAA, 0xBB, 0xCC, 0xDD]);
+        assert_eq!(
+            TminBox::parse(&plain_box(b"tmin", &body))
+                .unwrap()
+                .trailing(),
+            [0, 0, 0, 9, 0xAA, 0xBB, 0xCC, 0xDD]
+        );
     }
 }

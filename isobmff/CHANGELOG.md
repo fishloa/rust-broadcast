@@ -11,12 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `ProtectionSchemeInfoBox` is `#[non_exhaustive]` and carries the wire order of its children privately; build one with `ProtectionSchemeInfoBox::new` (#4787).
 - `HEVCDecoderConfigurationRecord` gains the typed reserved field `reserved: HvcCReserved`; a record written as a struct literal adds `reserved: HvcCReserved::default()` (the clause's all-ones value) (#4788).
+- The hint statistics boxes (`trpy`, `nump`, `tpyl`, `totl`, `npck`, `tpay`, `maxr`, `dmed`, `dimm`, `drep`, `tmin`, `tmax`, `pmax`, `dmax`) and `PaytBox` carry their trailing bytes, so they are no longer `Copy` and their `new` is no longer `const` (#4790).
 
 ### Fixed
 
 - `SampleEntryInfo` finds an entry's child boxes (`btrt`, `rinf`, `sinf`, ...) where that entry's own fixed part ends: `SampleEntryVariant::fixed_len` measures every typed entry from what was parsed, so a QuickTime version 1 or 2 sound description (`lpcm`, `twos`, `sowt`, `in24`, `alac`, `samr`, ...), an entry with string fields (`stpp`, `metx`, `mett`, `sbtt`), `tx3g`, `tmcd`, the hint entries and `3gvo` are read correctly, `rgan` is measured as the metadata entry it is, and an untyped `encv`/`enca` keeps its wrapped class (#4785).
 - A `sinf` rewrite keeps its children in wire order, keeps a repeated `frma`/`schm`/`schi`, and carries bytes its box walk cannot frame as trailing bytes instead of reordering or dropping them; each typed child is written from its field, so an edit to `original_format`, `scheme_type`, `scheme_info` or `extra_boxes` on a parsed box reaches the output (#4787).
-- Hint statistics boxes (`trpy`, `nump`, `tpyl`, `totl`, `maxr`, `dmed`, `dimm`, `drep`, `pmax`, `tmin`, `tmax`, `dmax`) and `payt` carry the bytes after their fields on rewrite instead of shrinking the box (#4790).
+- Hint statistics boxes (`trpy`, `nump`, `tpyl`, `totl`, `maxr`, `dmed`, `dimm`, `drep`, `pmax`, `tmin`, `tmax`, `dmax`) and `payt` carry the bytes after their fields on rewrite instead of shrinking the box; each reports them through `trailing()` (#4790).
 - `HEVCDecoderConfigurationRecord` carries the five `hvcC` reserved runs it parsed, so a record with zero reserved bits round-trips byte for byte; `HEVCConfigurationBox` uses the record's runs instead of a second copy (#4788).
 - `smooth::fragment_state` reports `Undetermined` for a byte run with no `moof` and for any box-header error, instead of classifying an HTTP error body, a bare `mdat` or a fragment truncated before its first `moof` as clear (#4791).
 
