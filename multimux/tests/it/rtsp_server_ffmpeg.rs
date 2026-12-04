@@ -20,7 +20,9 @@ use std::time::Duration;
 
 use broadcast_auth::{AuthResult, DigestLimits, RequestContext, Verifier};
 use broadcast_core::Parse as _;
+use broadcast_core::Serialize as _;
 use multimux::client_defaults::DEFAULT_RTSP_LIMITS;
+use rtp_packet::Ssrc;
 use rtp_packet::rtcp::SenderReport;
 use rtsp_runtime::{
     InterleavedFrame, LowerTransport, Method, RtspServerConfig, ServerEvent, ServerSession,
@@ -52,9 +54,7 @@ const RTP_PAYLOAD_TYPE_AT: usize = 1;
 const RTCP_PACKET_TYPES: std::ops::RangeInclusive<u8> = 192..=223;
 const RTP_TIMESTAMP_AT: std::ops::Range<usize> = 4..8;
 const RTP_SSRC_AT: std::ops::Range<usize> = 8..12;
-const RTCP_SR_PACKET: u8 = 200;
-const RTCP_SR_LEN_WORDS: u16 = 6;
-const RTCP_SR_BYTES: usize = 28;
+const RTCP_SR_INTERVAL: Duration = Duration::from_secs(5);
 const NTP_UNIX_OFFSET_SECS: u64 = 2_208_988_800;
 const MIN_SETTLED_FRAMES: usize = 16;
 const MAX_GUESSED_FRAMES: usize = 0;
@@ -72,6 +72,7 @@ struct Served {
     methods: Vec<Method>,
     timestamps: Vec<u32>,
     rtp_ssrc: u32,
+    sr_rtp_timestamps: Vec<u32>,
     transport: Option<LowerTransport>,
     unauthorised: usize,
     ended: Vec<String>,
@@ -142,7 +143,15 @@ fn rtp_timestamp(datagram: &[u8]) -> Option<u32> {
     Some(u32::from_be_bytes(bytes))
 }
 
-fn sender_report(rtp: &[u8]) -> [u8; RTCP_SR_BYTES] {
+fn ntp_seconds_now() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        .wrapping_add(NTP_UNIX_OFFSET_SECS) as u32
+}
+
+fn sender_report(rtp: &[u8], wall: std::time::SystemTime) -> Vec<u8> {
     let ssrc: [u8; 4] = rtp
         .get(RTP_SSRC_AT)
         .and_then(|b| b.try_into().ok())
@@ -151,20 +160,24 @@ fn sender_report(rtp: &[u8]) -> [u8; RTCP_SR_BYTES] {
         .get(RTP_TIMESTAMP_AT)
         .and_then(|b| b.try_into().ok())
         .expect("RTP header has a timestamp");
-    let wall = std::time::SystemTime::now()
+    let since_unix = wall
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    let ntp_secs = wall.as_secs().wrapping_add(NTP_UNIX_OFFSET_SECS) as u32;
-    let ntp_frac = ((wall.subsec_nanos() as u64) << 32) / 1_000_000_000;
-    let mut report = [0u8; RTCP_SR_BYTES];
-    report[0] = 0x80;
-    report[1] = RTCP_SR_PACKET;
-    report[2..4].copy_from_slice(&RTCP_SR_LEN_WORDS.to_be_bytes());
-    report[4..8].copy_from_slice(&ssrc);
-    report[8..12].copy_from_slice(&ntp_secs.to_be_bytes());
-    report[12..16].copy_from_slice(&(ntp_frac as u32).to_be_bytes());
-    report[16..20].copy_from_slice(&timestamp);
-    report
+    let ntp_msw = since_unix.as_secs().wrapping_add(NTP_UNIX_OFFSET_SECS) as u32;
+    let ntp_lsw = ((since_unix.subsec_nanos() as u64) << 32) / 1_000_000_000;
+    let report = SenderReport::new(
+        Ssrc::new(u32::from_be_bytes(ssrc)),
+        ntp_msw,
+        ntp_lsw as u32,
+        u32::from_be_bytes(timestamp),
+        0,
+        0,
+        Vec::new(),
+    );
+    let mut bytes = vec![0u8; report.serialized_len()];
+    let written = report.serialize_into(&mut bytes).expect("serialize SR");
+    bytes.truncate(written);
+    bytes
 }
 
 struct Server {
@@ -183,10 +196,11 @@ struct Shared {
     drop_every_other: bool,
     control_sr: bool,
     sr_capture: Arc<Mutex<Vec<Vec<u8>>>>,
+    media_tx: broadcast::Sender<Vec<u8>>,
     log: Log,
 }
 
-async fn serve(shared: Shared, media: broadcast::Sender<Vec<u8>>) -> Server {
+async fn serve(shared: Shared) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtsp");
     let addr = listener.local_addr().expect("rtsp addr");
     let log = Arc::clone(&shared.log);
@@ -196,13 +210,13 @@ async fn serve(shared: Shared, media: broadcast::Sender<Vec<u8>>) -> Server {
             let Ok((stream, peer)) = listener.accept().await else {
                 return;
             };
-            tokio::spawn(connection(stream, peer, shared.clone(), media.subscribe()));
+            tokio::spawn(connection(stream, peer, shared.clone()));
         }
     });
     Server {
         addr,
         log,
-        sr_capture: sr_capture,
+        sr_capture,
     }
 }
 
@@ -267,15 +281,10 @@ async fn sr_capture_proxy(upstream: SocketAddr, capture: Arc<Mutex<Vec<Vec<u8>>>
     addr
 }
 
-async fn connection(
-    stream: TcpStream,
-    peer: SocketAddr,
-    shared: Shared,
-    media: broadcast::Receiver<Vec<u8>>,
-) {
+async fn connection(stream: TcpStream, peer: SocketAddr, shared: Shared) {
     let log = Arc::clone(&shared.log);
     log.lock().expect("log").accepted += 1;
-    let ended = connection_loop(stream, peer, shared, media).await;
+    let ended = connection_loop(stream, peer, shared).await;
     let settled = {
         let mut served = log.lock().expect("log");
         served.ended.push(ended);
@@ -342,12 +351,7 @@ async fn send_datagram(
     }
 }
 
-async fn connection_loop(
-    mut stream: TcpStream,
-    peer: SocketAddr,
-    shared: Shared,
-    mut media: broadcast::Receiver<Vec<u8>>,
-) -> String {
+async fn connection_loop(mut stream: TcpStream, peer: SocketAddr, shared: Shared) -> String {
     let Shared {
         sdp,
         verifier,
@@ -357,6 +361,7 @@ async fn connection_loop(
         drop_every_other,
         control_sr,
         sr_capture: _,
+        media_tx,
         log,
     } = shared;
     let config = RtspServerConfig::new(
@@ -375,7 +380,9 @@ async fn connection_loop(
     let mut buf = Vec::new();
     let mut chunk = [0u8; READ_CHUNK];
     let mut playing: Option<rtsp_runtime::TransportSpec> = None;
+    let mut media_rx: Option<broadcast::Receiver<Vec<u8>>> = None;
     let mut sr_sent = false;
+    let mut last_sr: Option<tokio::time::Instant> = None;
     let mut datagram_index = 0usize;
     loop {
         tokio::select! {
@@ -427,6 +434,9 @@ async fn connection_loop(
                             }
                             ServerEvent::RequestAccepted { method, .. } => {
                                 log.lock().expect("log").methods.push(method.clone());
+                                if method == Method::Play {
+                                    media_rx = Some(media_tx.subscribe());
+                                }
                                 torn_down |= method == Method::Teardown;
                             }
                             _ => {}
@@ -441,7 +451,12 @@ async fn connection_loop(
                     }
                 }
             }
-            datagram = media.recv(), if session.state() == rtsp_runtime::SessionState::Playing => {
+            datagram = async {
+                match media_rx.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending::<Result<Vec<u8>, broadcast::error::RecvError>>().await,
+                }
+            }, if session.state() == rtsp_runtime::SessionState::Playing => {
                 let Ok(datagram) = datagram else { continue };
                 let is_rtp = rtp_timestamp(&datagram).is_some();
                 let dropped = drop_every_other && is_rtp && datagram_index % 2 == 1;
@@ -457,8 +472,10 @@ async fn connection_loop(
                     }
                 }
                 let Some(spec) = &playing else { continue };
-                if is_rtp && !sr_sent {
-                    let report = sender_report(&datagram);
+                let ts = rtp_timestamp(&datagram);
+                let due = !sr_sent || last_sr.is_some_and(|at| at.elapsed() >= RTCP_SR_INTERVAL);
+                if let (Some(ts), true) = (ts, due) {
+                    let report = sender_report(&datagram, std::time::SystemTime::now());
                     let sent = send_datagram(
                         &mut stream,
                         &server_rtp,
@@ -482,7 +499,10 @@ async fn connection_loop(
                             Err(e) => return format!("control sender report framing failed: {e}"),
                         }
                     }
+                    let mut served = log.lock().expect("log");
+                    served.sr_rtp_timestamps.push(ts);
                     sr_sent = true;
+                    last_sr = Some(tokio::time::Instant::now());
                 }
                 if let Err(e) = send_datagram(
                     &mut stream,
@@ -630,20 +650,18 @@ async fn run_with(case: &Case, drop_every_other: bool) -> Outcome {
         )
     });
     let sr_capture: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
-    let server = serve(
-        Shared {
-            sdp,
-            verifier,
-            server_rtp,
-            server_rtcp,
-            server_ports: (rtp_port, rtp_port.wrapping_add(SERVER_RTP_PORT_GAP)),
-            drop_every_other,
-            control_sr: !case.via_mediamtx && case.transport == "tcp",
-            sr_capture: Arc::clone(&sr_capture),
-            log: Arc::default(),
-        },
-        media,
-    )
+    let server = serve(Shared {
+        sdp,
+        verifier,
+        server_rtp,
+        server_rtcp,
+        server_ports: (rtp_port, rtp_port.wrapping_add(SERVER_RTP_PORT_GAP)),
+        drop_every_other,
+        control_sr: !case.via_mediamtx && case.transport == "tcp",
+        sr_capture: Arc::clone(&sr_capture),
+        media_tx: media.clone(),
+        log: Arc::default(),
+    })
     .await;
 
     let userinfo = if case.digest {
@@ -774,6 +792,19 @@ fn assert_received_what_was_served(outcome: &Outcome, lower: LowerTransport) {
                 .iter()
                 .all(|report| report.ssrc.get() == served.rtp_ssrc),
             "captured sender-report SSRC does not match the RTP SSRC"
+        );
+        assert!(
+            reports
+                .iter()
+                .all(|report| served.sr_rtp_timestamps.contains(&report.rtp_timestamp)),
+            "captured sender-report RTP timestamp is not a packet sent at that time"
+        );
+        let now_ntp = ntp_seconds_now();
+        assert!(
+            reports
+                .iter()
+                .all(|report| report.ntp_msw.abs_diff(now_ntp) <= RTCP_SR_INTERVAL.as_secs() as u32),
+            "captured sender-report NTP time is not the time the report was sent"
         );
     }
 
