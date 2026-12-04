@@ -3787,7 +3787,7 @@ mod headend_preset_pins {
             ts_demux_limits(),
             TsDemuxLimits::new(
                 nz(64 * MIB),
-                4 * MIB,
+                64 * MIB,
                 64 * MIB,
                 4 * MIB,
                 1 << 20,
