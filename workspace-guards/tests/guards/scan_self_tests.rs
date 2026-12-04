@@ -91,6 +91,17 @@ fn code_after_test_only_enum_variants_and_raw_fields_is_kept() {
 }
 
 #[test]
+fn test_only_field_with_nested_generics_and_braces_is_one_region() {
+    let src = "pub struct M { #[cfg(test)] m: HashMap<u8, ArrayVec<u8, 16>>, }\npub struct T { #[cfg(test)] t: if x {1} else {2}, }\nfn production() { marker_nested(); }\n";
+    let out = non_test_source(src);
+    assert!(!out.contains("ArrayVec"), "{out:?}");
+    assert!(!out.contains("else {2}"), "{out:?}");
+    assert!(out.contains("pub struct M"), "{out:?}");
+    assert!(out.contains("pub struct T"), "{out:?}");
+    assert!(out.contains("marker_nested"), "{out:?}");
+}
+
+#[test]
 fn an_attribute_that_starts_with_test_is_test_code_even_with_a_feature() {
     assert!(test_starting_attribute("#[cfg(test)]"));
     assert!(test_starting_attribute(

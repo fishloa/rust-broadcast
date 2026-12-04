@@ -301,10 +301,22 @@ fn field_head(b: &[u8], start: usize) -> bool {
     matches!(head.get(k), Some(b':' | b',' | b'}' | b'<' | b')' | b'(' | b'='))
 }
 
+/// Whether the field's bracket, angle and brace nestings are all closed.
+fn flat_at(brackets: i32, angles: i32, braces: i32) -> bool {
+    brackets == 0 && angles == 0 && braces == 0
+}
+
+/// Number of opening `<` characters at `i` (nested generic paths use `<<`).
+fn angle_openings(b: &[u8], i: usize) -> i32 {
+    b[i..].iter().take_while(|c| **c == b'<').count() as i32
+}
+
 /// Index just past a struct field's `;` (or its `}` for an anonymous body).
 fn field_end(b: &[u8], start: usize) -> Option<usize> {
     let mut j = start;
     let mut brackets = 0i32;
+    let mut angles = 0i32;
+    let mut braces = 0i32;
     while j < b.len() {
         match b[j] {
             b'/' if b.get(j + 1) == Some(&b'/') => {
@@ -330,13 +342,24 @@ fn field_end(b: &[u8], start: usize) -> Option<usize> {
                 brackets -= 1;
                 j += 1;
             }
-            b')' if brackets == 0 => return Some(j),
+            b')' if flat_at(brackets, angles, braces) => return Some(j),
             b')' => {
                 brackets -= 1;
                 j += 1;
             }
-            b'{' if brackets == 0 => return Some(skip_block(b, j)),
-            b';' | b',' if brackets == 0 => {
+            b'<' if b.get(j + 1) != Some(&b'=') => {
+                angles += angle_openings(b, j);
+                j += angle_openings(b, j) as usize;
+            }
+            b'>' if angles > 0 && b.get(j + 1) != Some(&b'=') => {
+                angles -= 1;
+                j += 1;
+            }
+            b'{' => {
+                braces += 1;
+                j += 1;
+            }
+            b';' | b',' if flat_at(brackets, angles, braces) => {
                 let mut after = skip_ws(b, j + 1);
                 while b[after..].starts_with(b"//") {
                     after = skip_ws(
@@ -349,7 +372,11 @@ fn field_end(b: &[u8], start: usize) -> Option<usize> {
                 }
                 return Some(j + 1);
             }
-            b'}' if brackets == 0 => return Some(j),
+            b'}' if braces > 0 => {
+                braces -= 1;
+                j += 1;
+            }
+            b'}' if flat_at(brackets, angles, braces) => return Some(j),
             _ => j += 1,
         }
     }
