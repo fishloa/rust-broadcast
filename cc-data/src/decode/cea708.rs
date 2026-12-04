@@ -913,10 +913,10 @@ impl Cea708Decoder {
         };
         const SET_DEPTH_HEADER_PREFIX: u8 = 0xC0;
         if header & SET_DEPTH_HEADER_PREFIX != SET_DEPTH_HEADER_PREFIX {
-            damage.observe(DamageKind::MetadataUninterpreted);
             let len = usize::from(header & C3_LENGTH_MASK);
             let consumed = C3_VARIABLE_HEADER_LEN + len;
             return if consumed <= data.len() {
+                damage.observe(DamageKind::MetadataUninterpreted);
                 consumed
             } else {
                 damage.observe(DamageKind::InputTruncated);

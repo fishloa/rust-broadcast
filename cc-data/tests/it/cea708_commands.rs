@@ -920,3 +920,14 @@ fn skipped_counts_carry_the_count_not_a_position() {
     assert_eq!(counts.uninterpreted(), 60);
     assert_eq!(counts.truncated(), 0);
 }
+
+#[test]
+fn truncated_non_osc_set_depth_header_is_counted_once_as_truncated() {
+    let mut dec = Cea708Decoder::new();
+    let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    cmds.extend_from_slice(&[0x10, 0x91, 0x05, b'A']);
+    dec.push_packet(&ccp(6, &cmds));
+    let counts = dec.take_skipped_counts();
+    assert_eq!(counts.truncated(), 1);
+    assert_eq!(counts.uninterpreted(), 0);
+}
