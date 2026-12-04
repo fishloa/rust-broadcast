@@ -46,17 +46,19 @@ pub struct EitCollector {
     max_logical_keys: usize,
 }
 
-/// EIT logical keys one service can occupy: present/following plus the 16
-/// schedule table_ids of one kind (ETSI EN 300 468 §5.1.3 Table 2).
-const EIT_LOGICAL_KEYS_PER_SERVICE: usize = 17;
+/// EIT logical keys one service can occupy: one present/following key plus
+/// up to 16 schedule table_ids for one schedule kind (ETSI EN 300 468
+/// §5.1.3 Table 2). A caller sizing `EpgLimits` multiplies its service cap by
+/// this factor so the two bounds agree.
+pub const EIT_LOGICAL_KEYS_PER_SERVICE: usize = 17;
 /// Embedded: 16 times the EIT logical keys per service. Provisional until measured on armv7/wasm32 (#4766).
-const EIT_KEYS_EMBEDDED: usize = 16 * EIT_LOGICAL_KEYS_PER_SERVICE;
+pub(crate) const EIT_KEYS_EMBEDDED: usize = 16 * EIT_LOGICAL_KEYS_PER_SERVICE;
 /// Device: 128 services' worth of EIT logical keys.
-const EIT_KEYS_DEVICE: usize = 128 * EIT_LOGICAL_KEYS_PER_SERVICE;
+pub(crate) const EIT_KEYS_DEVICE: usize = 128 * EIT_LOGICAL_KEYS_PER_SERVICE;
 /// Server: 512 services' worth of EIT logical keys.
-const EIT_KEYS_SERVER: usize = 512 * EIT_LOGICAL_KEYS_PER_SERVICE;
+pub(crate) const EIT_KEYS_SERVER: usize = 512 * EIT_LOGICAL_KEYS_PER_SERVICE;
 /// Headend: 1024 services' worth of EIT logical keys, the production value.
-const EIT_KEYS_HEADEND: usize = 1024 * EIT_LOGICAL_KEYS_PER_SERVICE;
+pub(crate) const EIT_KEYS_HEADEND: usize = 1024 * EIT_LOGICAL_KEYS_PER_SERVICE;
 
 impl EitCollector {
     /// Create an empty EIT collector holding at most `max_logical_keys` keys.
@@ -88,6 +90,12 @@ impl EitCollector {
             EIT_KEYS_SERVER,
             EIT_KEYS_HEADEND,
         ))
+    }
+
+    /// The logical-key cap this collector works within.
+    #[must_use]
+    pub fn max_logical_keys(&self) -> usize {
+        self.max_logical_keys
     }
 
     /// Number of section-set keys evicted so far to admit a new key at
