@@ -5,11 +5,13 @@
 
 ATSC 3.0 ROUTE (A/331 Annex A) binary framing: the ROUTE-specific delta on top of the LCT/ALC/FLUTE wire formats in `rmt-flute`.
 
-> **ARCHIVED: ATSC 3.0 work in this workspace is abandoned.** The sibling `atsc3` signalling crate is permanently unpublished; `atsc3-route` is live on crates.io (0.2.0) and receives only maintenance releases. The market is closed enough that real captures are scarce: the two ROUTE header extensions this crate once decoded appear in zero of 14,000+ real captured packets. `rmt-flute` is useful independently.
+> **ARCHIVED: ATSC 3.0 work in this workspace is abandoned.** The sibling `atsc3` signalling crate is permanently unpublished; `atsc3-route` is live on crates.io (0.8.0) and receives only maintenance releases. The market is closed enough that real captures are scarce: the two ROUTE header extensions this crate once decoded appear in zero of 14,000+ real captured packets. `rmt-flute` is useful independently.
 
 ```toml
 [dependencies]
 atsc3-route = "0.8"
+broadcast-core = "0.1" # Parse / Serialize traits
+rmt-flute = "0.12" # the LCT types the quick start embeds
 ```
 
 ## What it does / what it does not
@@ -35,7 +37,7 @@ It does **not**:
 
 | Feature | Default | Enables |
 |---------|---------|---------|
-| `std`   | yes     | Links the standard library (also enables `std` in `rmt-flute`, `broadcast-common`). Without it the crate is `#![no_std]` + `alloc`. |
+| `std`   | yes     | Links the standard library (also enables `std` in `rmt-flute`). Without it the crate is `#![no_std]` + `alloc`. |
 | `serde` | no      | `serde::Serialize` derives on the public types (and `rmt-flute/serde`). |
 
 ## Quick start
@@ -87,7 +89,7 @@ cargo run -p atsc3-route --example build_route_media_fragment
 - `ext`: `HET_EXT_ROUTE_PRESENTATION_TIME` (66), `HET_EXT_TOL_24` (194), `HET_EXT_TOL_48` (67), for walking an LCT extension chain.
 - `fec`: `SourceFecPayloadId` (Compact No-Code `start_offset`, source flows), `RepairFecPayloadId` (`SBN`/`ESI`, repair flows, `MAX_ESI`), dispatched by `RouteFecPayloadId` on the LCT SPI bit (`ROUTE_FEC_PAYLOAD_ID_LEN` bytes).
 - `codepoint`: `Codepoint` (named values 1-9, reserved 0 and 10-127, indirect 128-255), `FormatId` (Table A.3.2: File, Entity, Unsigned Package, Signed Package), `FragMode`, `CodepointSemantics` and `Codepoint::known_semantics()` for the directly-resolvable values 1-9.
-- The `rmt_flute` crate is re-exported so a `RoutePacket` can be built without a direct `rmt-flute` dependency.
+- `RoutePacket` embeds `rmt_flute::LctHeader` from the direct `rmt-flute` dependency; this crate does not re-export that crate.
 
 ## Design notes
 

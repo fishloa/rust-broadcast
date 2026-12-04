@@ -84,7 +84,7 @@ Runnable examples: `cargo run -p dvb-vbi --example build_data_field` and
   `ClosedCaptioningDataField`, `MonochromeDataField`.
 - `teletext`: the EN 300 706 decode of a `TeletextDataField`'s block —
   `PageAssembler` (one `(magazine, page)` composed into display text, with
-  `display_text()`/`push`), `PageHeader` (`parse`), `decode_hamming_8_4` /
+  `display_text()`/`push`/`unrendered_attributes()`), `PageHeader` (`parse`), `decode_hamming_8_4` /
   `encode_hamming_8_4`, `decode_packet_address` / `PacketAddress`,
   `NationalOption`, `latin_g0_char`.
 - `Error` (`#[non_exhaustive]`): `BufferTooShort`, `OutputBufferTooSmall`,

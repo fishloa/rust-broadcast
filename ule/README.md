@@ -18,7 +18,7 @@ It is a framing library. It does **not**:
 - parse the PDU itself (IPv4/IPv6/Ethernet bytes are returned opaque; use an IP stack for that);
 - open or demultiplex a Transport Stream (you pick the ULE PID and hand over TS payloads; use `mpeg-ts` for TS framing);
 - decode the inner structure of Mandatory extension headers (Test-SNDU, Bridged-Frame, TS-Concat, PDU-Concat bodies are kept as opaque bytes);
-- perform IP/MAC filtering, address resolution, or the RFC 4326 §7.3 continuity-counter bookkeeping (call `UleReceiver::reset` yourself on a discontinuity);
+- perform IP/MAC filtering or address resolution; continuity-counter handling is optional (`push_with_continuity` discards a legal duplicate and reports it, `push` stays payload-only);
 - implement ULE over anything other than MPEG-2 TS (for example the generic-stream/GSE encapsulation of DVB-S2 is a different standard and is not covered).
 
 ## Standards supported
@@ -64,7 +64,7 @@ cargo run -p ule --example receive_sndu
 - `Sndu` — the SNDU wire structure (RFC 4326 §4): the `D` bit, 15-bit `Length` and 16-bit `Type`, an optional 6-byte Destination NPA address (present iff `D = 0`), the PDU, and the 4-byte CRC-32 trailer. `Length` and the CRC are **recomputed on serialize** from the typed fields. `is_end_indicator` recognises the `0xFFFF` End Indicator.
 - `TypeField` — the §4.4 split at `0x0600`: a Next-Header (`H-LEN`/`H-Type`) below, an EtherType at or above (`ETHERTYPE_IPV4`, `ETHERTYPE_IPV6` helpers).
 - `ExtensionHeader` / `PayloadChain` — chained extension headers: Optional headers (`H-LEN = 1..=5`, total `2*H-LEN` bytes) terminated by an EtherType or a Mandatory header. `MandatoryHType` names Test-SNDU `0x00`, Bridged-Frame `0x01`, TS-Concat `0x02`, PDU-Concat `0x03`; `OptionalHType` names Extension-Padding `0x00` and TimeStamp `0x01`. `ExtensionHeader::validate` rejects an Optional header whose body length is not `2*H-LEN - 2`.
-- `UleReceiver` — TS-payload de-fragmentation (RFC 4326 §6, §7): PUSI plus 1-byte Payload Pointer handling, fragmentation across packets, several SNDUs packed in one packet, End-Indicator and `0xFF` padding. `push` returns the completed SNDUs as owned byte vectors (header through CRC) that you then feed to `Sndu::parse`.
+- `UleReceiver` — TS-payload de-fragmentation (RFC 4326 §6, §7): PUSI plus 1-byte Payload Pointer handling, fragmentation across packets, several SNDUs packed in one packet, End-Indicator and `0xFF` padding. `push` returns the completed SNDUs as owned byte vectors (header through CRC) that you then feed to `Sndu::parse`; `push_with_continuity(payload, pusi, counter, discontinuity)` also drops a legal repeated TS packet and reports it as `mpeg_ts::unit::Fed::Duplicate`.
 
 ## Design notes
 
