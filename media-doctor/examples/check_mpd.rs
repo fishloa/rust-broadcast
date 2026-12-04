@@ -10,7 +10,14 @@
 //! cargo run -p media-doctor --example check_mpd
 //! ```
 
+use std::path::PathBuf;
+
+use broadcast_common::bounded::{Limit, read_file_bounded_string};
 use media_doctor::{Report, check_dash_mpd};
+
+/// The largest MPD this example reads; the fixture is a few kilobytes.
+const MPD_BYTES: u64 = 1 << 20;
+const MPD_LIMIT: Limit = Limit::new("MPD", MPD_BYTES);
 
 const FINDING_CAP: usize = 100;
 const BROKEN: &str = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="dynamic"
@@ -53,10 +60,12 @@ fn check(name: &str, text: &str) -> Report {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let clean = check(
-        "list.mpd",
-        &test_fixtures::read_to_string("dash/segmentlist/list.mpd"),
-    );
+    let path = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| test_fixtures::path("dash/segmentlist/list.mpd"));
+    let xml = read_file_bounded_string(&path, MPD_LIMIT)?;
+    let clean = check("list.mpd", &xml);
     let broken = check("broken dynamic MPD", BROKEN);
     if !clean.findings().is_empty() || broken.findings().len() < 2 {
         return Err("expected a clean fixture and two findings in the broken MPD".into());
