@@ -2,6 +2,45 @@
 
 _Released 2026-12-04._
 
+This release follows `rtp-packet` 0.9.0 and is breaking. It is the first release in which RTP payload formats live beside the RTP/RTCP codecs: H.264, AAC, KLV and MP2T packetisation and reassembly move here from `transmux`, and RTCP gains a typed transport-feedback packet and a lenient compound reader. The AV3A frame cap is caller-supplied. Upgrade when the application wants the payload code without the muxing hub, and check the RTCP match arms that used to see `Unknown`.
+
+## Highlights
+
+- **Payload formats in one crate.** `payload::h264` (STAP-A/FU-A and access-unit reassembly, RFC 6184), `payload::aac` (RFC 3640 AU headers), `payload::klv` (RFC 6597) and `payload::mp2t` (RFC 2250 packetiser, aligned-TS check) are available without `transmux`. `ReorderBuffer<T>` is the one reorder and gap-skip core.
+- **Lossless reassembly reports.** `payload::Reassembly`, `h264::reassemble_reporting` and `klv::reassemble_reporting` return discarded units with a `broadcast_core::damage::Damage` positioned by packet index.
+- **Typed RTPFB and lenient compounds.** PT 205 is `rtcp::TransportFeedback` with Generic NACK as a typed variant; `CompoundPacket::parse` keeps a malformed sub-packet as `RtcpPacket::Unknown` while `parse_strict` refuses it and `parse_lenient` reports `Damage`.
+- **Checked wire fields.** Every field is read and written through `broadcast_core::wire`, and an over-range RTCP count is `InvalidValue` instead of being masked.
+
+```rust
+use rtp_packet::payload::h264;
+
+let report = h264::reassemble_reporting(&packets)?;
+for unit in report.units {
+    let _nal_units = unit;
+}
+for damage in report.damage {
+    let _ = damage;
+}
+```
+
+## Breaking changes and migration
+
+**RTCP (#4435, #4245).** `RtcpPacket` gains `TransportFeedback(TransportFeedback)` and `RtcpPacketType` gains `TransportFeedback`; add an arm or a wildcard that handles it. `CompoundPacket::parse` is now lenient, so callers wanting the old failure use `parse_strict`, and callers wanting the report use `parse_lenient`. `RtcpPacket::Unknown` serialises with any PT, including 200-204. `rtcp::packet::CommonHeader::write` returns `Result<()>` and refuses an over-range count; `Bye::parse` refuses trailing bytes it would not write back.
+
+**Payload moves and bounds (#4424, #4481, #4489).** The `av3a` module is `payload::av3a`, and `Av3aDepacketizer::new(max_frame_bytes)` replaces `Default`, `with_max_frame_bytes` and `DEFAULT_MAX_FRAME_BYTES`. The SDP `a=fmtp` renderers are `payload::h264::fmtp` and `payload::aac::fmtp`. `payload::mp2t` adds the `mpeg-ts` dependency for the TS packet length and sync byte. `ReorderBuffer::distance` resolves the exactly-half-sequence case as ahead (`+32768`) and uses `broadcast_common::modular`.
+
+**Shared contract.** `Parse`, `Serialize`, `stage::Instant` (nanoseconds), `Demand`, damage and error kinds come from `broadcast-core` 0.1; `Error::FieldOverflow` covers a value wider than its field, `OutputBufferTooSmall` has a `what` field, and struct-like error variants need `..` in a pattern.
+
+## Fixed
+
+- **RTCP headers (#4624):** an over-range count is refused with `InvalidValue` instead of being masked.
+- **H.264 reassembly (#4480, #4481, #4483):** an empty-payload packet counts as received; STAP-B, MTAP16, MTAP24, FU-B and types 30/31 no longer deliver a corrupt NAL; a gap keeps an access unit already complete.
+- **KLV reassembly (#4482):** the sequence number is read, so a unit with a lost fragment is never returned complete.
+- **Reorder buffer (#4436, #4467):** wrap distance uses `broadcast_common::modular`; `skip_to` releases held packets and `hold` ignores packets at or behind the expected count.
+
+## Full changelog
+
+
 ### Breaking
 
 - `rtcp::packet::CommonHeader::write` returns `Result<()>` (an over-range count is `InvalidValue`).

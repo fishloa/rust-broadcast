@@ -2,6 +2,38 @@
 
 _Released 2026-12-04._
 
+This release follows `media-doctor` 0.18.0 and is breaking. The checker now reads TS and MP4 captures one packet or byte range at a time, takes every parse and finding cap from the caller, and uses `isobmff::Mode::Strict` so a validator sees a fault instead of accepting a repaired file. The `motion-imagery-metadata` plug-in is removed until after the release. Upgrade for bounded-memory analysis and strict MP4 checking; plan a configuration change for the new caps.
+
+## Highlights
+
+- **Bounded container reads.** `PmtStreamCollector`, `DiagnosticRunner` and `ContainerCodecChecker` replace whole-buffer entry points; `check_mp4_file` drives `Mp4Demux::seekable` with bounded reads. Fixture findings are byte-identical.
+- **Strict MP4 reads.** Every MP4 read asks for `isobmff::Mode::Strict`, so a fault is reported rather than quietly repaired past.
+- **Shared HLS/DASH parsing.** `PlaylistSignature` and `PlaylistLines` from `broadcast-hls` replace the local classifier and line re-parser; findings are unchanged.
+- **Plug-in path in the library.** `payload::registry` and `payload::{decode_ts, decode_mp4}` decode one data-track sample at a time, and `check --plugin <name>` prints the values; no plug-in is compiled in until the removed metadata one returns.
+- **Capped reports.** `Report::with_cap(cap)` keeps the first findings and folds the rest into one `Suppressed` entry per rule, while totals still count every finding.
+
+```rust
+use media_doctor::Report;
+
+let mut report = Report::with_cap(10_000);
+```
+
+## Breaking changes and migration
+
+**Whole-buffer APIs (#4560, #4357, #4377, #4489).** `run_all`, `Diagnostic::run`, `PmtStreamIndex::from_ts` and `check_container_codec` are behind the non-default `test-support` feature; use `DiagnosticRunner`, `PmtStreamCollector` and `ContainerCodecChecker` fed a packet or demux event at a time. `Diagnostic::scan` builds the incremental pass; `run` remains a default method for a caller already holding a buffer. `Report::new()` and `Report::default()` are gone: build `Report::with_cap(cap)` and pass the cap to `DiagnosticRunner::new`. `check_hls_playlist` and `check_dash_mpd` take caller parse limits, `check_playlist` is deleted, and validators read under explicit `broadcast_hls::limits::Limits` / `broadcast_dash::limits::Limits`.
+
+**Caller-supplied bounds (#4583, #4560, #4378).** `WatchState::new(WatchLimits { si_gate_capacity, conformance_keys })`, `Scte35Check::new(TrackerLimits)` and `FpsCadenceCheck::new(limits)` replace built-in numbers. `payload::{TsPayloadDecoder, decode_ts}` and `check_container_codec`, `check_mp4_file` and `payload::decode_mp4` take the TS demux and `isobmff::Limits`. `metrics_server::MetricsServerConfig` has no `Default` and `serve` takes a shutdown future with `bytes::Bytes` exposition.
+
+**Moved and removed surfaces.** `payload::{PayloadRegistry, PayloadValue}` are no longer re-exported: import them from `transmux`, with `PayloadValue` re-exported here for plug-in authors. NAL and Annex B helpers come from `broadcast-bitstream`. The `motion-imagery-metadata` feature and `st0601` module are removed (#4266). The crate no longer depends on `dvb-stream`; `udp::bind_udp` and `udp::recv_buffer_size` call `broadcast_net::udp_bind` (#4664). `Parse`, `Serialize`, `stage::Instant`, `Demand`, damage and error kinds follow `broadcast-core` 0.1, with `#[non_exhaustive]` struct-like error variants.
+
+## Fixed
+
+- **Ciphertext (#4599):** scrambled TS packets and protected samples are not fed to PES, SPS, key-frame and codec-signalling diagnostics.
+- **DASH citations:** the validator cites ISO/IEC 23009-1:2026 Tables 3, 10 and 24, and a duration-pattern `S` without `@d` ends the running end time.
+
+## Full changelog
+
+
 ### Changed
 
 - The CLI's TS demuxer delivers a damaged access unit flagged instead of dropping it: an analysis tool wants every unit (#4717).

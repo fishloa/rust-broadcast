@@ -2,6 +2,41 @@
 
 _Released 2026-12-04._
 
+This release follows `webrtc-runtime` 0.10.0 and is breaking. It moves all HTTP signing through `broadcast-auth`, adds SRTP replay protection and WHEP viewer sessions, and turns the media transport's queue sizes and clock origin into caller-owned inputs. Upgrade for the replay protection and to serve viewers that offer audio beside video; expect to supply new bounds and to rework any `401` handling that pre-emptively sent Digest credentials.
+
+## Highlights
+
+- **Replay protection and source control.** SRTP and SRTCP reject a captured packet on second use and report `MediaEvent::AuthFailure`; a datagram from an address other than the selected pair is dropped and reported as `MediaEvent::UnselectedSource`.
+- **WHEP viewer sessions.** `whep::viewer::WhepSession` stamps each viewer's RTP sequence, timestamp, SSRC and payload type, and rescales onto the 90 kHz video clock. `DecryptedRtp::to_wire` keeps RFC 8285 `mid`/`rid`/CVO intact for a depacketiser.
+- **Offers with extra sections.** `sdp::session_answer` takes declined sections and answers an `m=audio` beside `m=video` with port zero, as mediamtx and browsers send, instead of refusing the offer.
+- **No timer spin.** `MediaTransport::timer_floor`, `timer_fire_at` and `timer_due` own the floor between deadline calls and the absolute firing instant.
+
+```rust
+use webrtc_runtime::ice_fragment::parse_fragment;
+
+let fragment = parse_fragment(patch_body)?;
+```
+
+## Breaking changes and migration
+
+**Auth (#4427, #4226).** `WebRtcClientConfig::new(endpoint_url, auth)` takes `AuthBounds { max_replays, .. }` with the shared `broadcast_auth::AuthLimits`; every `Authorization` header comes from `broadcast-auth`. `Credentials::Digest` no longer sends Basic before a challenge, and a `401` the client cannot answer is `Error::Unauthorized { cause: AuthFailure }` with `NoCredentials`, `CrossOrigin`, `UnsupportedChallenge` or `Rejected`. A second `401` after one replay is `Rejected`. A plain re-challenge of an already authenticated request is `AuthFailure::Rejected`.
+
+**Caller-owned transport inputs (#4702, #4432, #4393, #4583).** `MediaTransport::new` takes `MediaTransportBounds { epoch, max_remote_candidates, timer_floor, replay_window, max_consecutive_bad_dtls_records, .. }`; a zero timer floor or candidate cap, or a replay window below `MIN_REPLAY_WINDOW`, is `MediaError::InvalidBounds`. `WebRtcClientConfig::new` also takes a signed TSBPD-free monotonic clock origin from the caller; the transport no longer reads `Instant::now()` at construction.
+
+**Renamed verbs and shared contract.** `MediaTransport::poll_timeout` is `next_deadline`, `handle_timeout` is `on_deadline`, and `restart_ice`/`handle_datagram` take the clock last. `broadcast_core::stage::Instant` replaces the old timestamp in `handle_timeout`, `handle_datagram`, `restart_ice`, `close`, `rekey`, `now_at` and `stamp_of`; its constructors and arithmetic are unchanged (#4485, #4513). `Parse`, `Serialize`, damage and error kinds follow `broadcast-core` 0.1, with `#[non_exhaustive]` struct-like variants. No `sdp-types` or `headers` type remains in the public API: `ParsedOffer::media` and `AnswerTransport::offer` are `broadcast_common::sdp::SdpMedia`.
+
+**Security (#4684).** The certificate-curve check now runs only until SRTP keys are installed; a later spoofed plaintext Certificate is left to the DTLS endpoint.
+
+## Fixed
+
+- **Replay (#4707):** a captured RTP packet or RTCP BYE is rejected on second use and reported; media from an unselected address is reported.
+- **ICE restart (#4707):** a selected-pair change moves the live DTLS association instead of opening a second handshake.
+- **Bad DTLS records (#4707):** an undecodable record is discarded and reported; only `max_consecutive_bad_dtls_records` in a row gives up the association.
+- **Certificate curve (#4610):** a peer certificate on a curve `rtc-dtls` cannot verify is named in `MediaError::UnsupportedCertificateCurve`.
+
+## Full changelog
+
+
 ### Breaking
 
 - `media::MediaTransportBounds` gains `replay_window` (the SRTP and SRTCP replay-list size in packets, at least the new `MIN_REPLAY_WINDOW` of 64, RFC 3711 section 3.3.2; `MediaTransport::new` refuses less) and `max_consecutive_bad_dtls_records`. `MediaEvent` gains `UnselectedSource` and `DtlsRecordDiscarded`.

@@ -2,6 +2,44 @@
 
 _Released 2026-12-04._
 
+This release follows `srt-runtime` 0.12.0 and is breaking. Every handshake timer, ARQ bound, channel capacity and TSBPD sampling window is now supplied by the caller, the socket adapter applies explicit UDP options, and the link takes the host's monotonic `Instant` instead of `u64` microseconds. It also fixes timestamping, retransmission timing, SYN-cookie forgery and unbounded listener state found in review. Upgrade when the application can state the policy numbers; the wire protocol stays SRT draft-sharabayko-srt-01.
+
+## Highlights
+
+- **Correct packet timing.** A retransmitted DATA packet keeps its first-send timestamp, and the tokio adapter stamps a payload when the application hands it over, not when the driver loop next wakes. Data and SHUTDOWN timestamps count from handshake start (#4703, #4643, #4662).
+- **Key and cookie safety.** SYN cookies are HMAC-SHA-256 over the peer address, Socket ID and time bucket under a listener secret; a send key is never used past 2^31 packets, ending the link with `KeyExhausted` instead of repeating the AES-CTR keystream (#4703).
+- **Damage reaches the application.** `SrtSocket::recv_event` yields `Payload` or `Damage`; a full delivery channel reports dropped media units instead of looking like a clean end of stream (#4702).
+- **Explicit socket options.** `SrtSocketConfig::new(handshake, io, udp)` applies the caller's `UdpOptions` on every socket the adapter binds, including receive-buffer size (#4664).
+
+```rust
+use broadcast_core::stage::Instant;
+use srt_runtime::io::{IoConfig, SrtSocketConfig};
+
+let io = IoConfig::new(max_datagram, timeouts, cadence, listener, arq, drift, channels, max_bw)?;
+let socket = SrtSocketConfig::new(handshake, io, udp);
+```
+
+## Breaking changes and migration
+
+**Caller-owned timers, bounds and channels (#4702, #4583, #4390, #4679).** `IoConfig::new(max_datagram, timeouts, cadence, listener, arq, drift_sample_count, channels, max_bw)` replaces every `Default` and silently clamped value; it returns `Err(Error::InvalidConfig { field, rule })` for a bad MTU ceiling, zero pending queue or tick, zero channel capacity or invalid ARQ bound. `ChannelCapacities::{rx, unrouted, send, deliver, accept}` are `NonZeroUsize`; the old `*_channel_capacity` accessors become `IoConfig::channels`. `HandshakeConfig::new(latency, mtu, max_flow_window_size, retransmit_after, max_retries)`, `arq::Receiver::new(dest, isn, window, mtu, ReceiverBounds)` and `arq::Sender::new(dest, SenderBounds)` replace `Default` and the old constants. `CallerParams::new` takes `LinkTimers` and a key-refresh seed, with no random read in the sans-IO link. `tsbpd::DRIFT_SAMPLE_COUNT`, `link::PACING_BURST_CAP`, `SRT_TIMEOUTS`, `DEFAULT_CADENCE`, `DEFAULT_LISTENER_LIMITS` and the fixed channel, accept and delivery sizes are gone; `link::DEFAULT_CADENCE` remains as a named set for callers that want it.
+
+**Clocks and renamed verbs.** `Link`, `CallerLink`, `FileCc` and the ARQ sender/receiver take `broadcast_core::stage::Instant` (nanoseconds) instead of `now_us: u64`; `next_deadline_us(now_us)` is `next_deadline(now)`, `next_ack_us` is `next_ack`, `epoch_us` is `epoch`, and `Receiver::next_timeout` is `next_deadline`. `link::LinkSetup::peer_timestamp_us` is `time_base_us: i64`, signed, and `with_time_base_us` sets a base from an earlier clock origin (#4662). `HandshakeExtensionFlags`, `HandshakeExtensionMessageFlags` and `GroupFlags` build with `new(bits)` and read with `get()`; `EncryptionKeyField::Reserved` takes `FieldValue<2>` and builds through `from_u8`/`from_bits` (#4632).
+
+**Cookies, limits and shared contract.** `handshake_sm::derive_cookie` and `derive_listener_ids` are `cookie` module functions taking the peer socket address, Caller Socket ID, time bucket and secret; `cookie::validate_cookie` compares current and previous buckets in constant time. `KmRefreshThresholds::new` refuses a refresh period past the key-exhaustion point, and `LinkEnd::KeyExhausted` / `LinkCounts::key_refresh_unconfirmed` report it. `TickOutcome::dropped` is `Vec<DroppedPacket>` with a reason and due play time. `Parse`, `Serialize`, `Demand`, damage and error kinds follow `broadcast-core` 0.1, with `#[non_exhaustive]` struct-like error variants; runtime modules come from `broadcast-net`, and `Timeouts::default()` is gone.
+
+## Fixed
+
+- **Timestamping (#4703, #4662, #4643, #4679):** retransmissions keep their original timestamp; send and shutdown stamps count from handshake start, and application hand-over time is used in the adapter.
+- **Cookies and keys (#4703):** a cookie from one source no longer validates for computable others, and key use stops before keystream repetition.
+- **Listener state (#4703):** an empty queue per INDUCTION source is removed once its datagrams are sent or fail, instead of living for the listener's whole life.
+- **Rendezvous (#4703):** packets with the wrong Socket ID or cookie are ignored once the peer is known, and a duplicate WAVEAHAND gets the last CONCLUSION.
+- **Damage delivery (#4702, R6-3):** a full delivery channel reports dropped payloads and coalesced reports instead of ending cleanly.
+- **Half sequence step (#4489):** TSBPD unwrapping through `broadcast_common::modular` resolves an exactly-half step forward.
+- **Test timing (#4678, #4594, #4689):** host-stall-sensitive loopback and listener tests now assert what they control; deterministic timing remains in paused-clock unit tests.
+
+## Full changelog
+
+
 ### Breaking
 
 - The TSBPD drift-sampling window is caller-supplied: `tsbpd::TsbpdScheduler::new`, `link::CallerParams::new` and `io::IoConfig::new` take it (a `NonZeroU32` in the first two, a `u32` refused when zero by `IoConfig::validate` with `Error::InvalidConfig { field: "drift_sample_count" }`); `tsbpd::DRIFT_SAMPLE_COUNT` is deleted. The draft gives no number (#4702).

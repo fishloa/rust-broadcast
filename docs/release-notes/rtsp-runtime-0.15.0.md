@@ -2,6 +2,40 @@
 
 _Released 2026-12-04._
 
+This release follows `rtsp-runtime` 0.14.0 and is breaking. The crate now owns its RTSP method and status-code vocabulary, keeps TLS library types out of its signatures, and takes every session bound from the caller. It also reports junk resynchronisation and refused SETUPs as damage while the rest of the session carries on. Upgrade when the application can state the session bounds and use the crate's own `tls` and `sdp` types.
+
+## Highlights
+
+- **Resync over junk.** Bytes between interleaved `$` frames are reported as one `Damage` with their absolute byte range, and decoding continues with the next frame. A head whose lines end in bare LF or lone CR is accepted by rewriting to CRLF (#4210, #4488).
+- **Partial play plans.** A refused `SETUP` drops only that media section, reports `TrackDropped`, and plays the others; `start_play` fails only when no section can be set up.
+- **Caller-owned TLS and limits.** `AsyncRtspClient::connect_tls` takes `&tls::TlsClientConfig`, and `RtspClientConfig::new(RtspLimits)` / `RtspServerConfig::new(RtspLimits, Timeouts)` replace `Default` and the old constants.
+- **One authority.** `PlayPlan` sends every request to the authority the caller connected to; a foreign `Content-Base` supplies its path only, and a foreign absolute control is skipped and reported (#4707).
+
+```rust
+use rtsp_runtime::RtspClientConfig;
+
+let config = RtspClientConfig::new(limits);
+```
+
+## Breaking changes and migration
+
+**Own vocabulary and TLS (#4702, #4700).** `Method` and `StatusCode` are this crate's enums with `name()` and `Display`; `Method::as_str` gives the request token, and `StatusCode::code`/`from_code` the number. `From<&str> for Method` becomes `TryFrom<&str>`, and `StatusCode::from_code` is fallible outside `100..=999`; `StatusCode::Extension` is built only through `from_code`, and `Method::Extension` through the new `ExtensionMethod`. Four previously missing RFC 2326 status names are added. The `tls` feature exposes `tls::{TlsClientConfig, TlsServerConfig, TlsRoots, TlsIdentity}`; replace `io::default_tls_client_config()` with `TlsClientConfig::platform_roots()` and connect through `tls::connect`/`tls::accept`.
+
+**Caller-supplied session bounds (#4389, #4427).** `RtspLimits` is a required argument of `RtspClientConfig::new`, `RtspServerConfig::new(limits, timeouts)` and `RtspClientIoConfig::new(session, timeouts)`. No session config has `Default`, and the old `MAX_*`, `MIN_KEEPALIVE_INTERVAL` and `Timeouts::default()` are gone. `RtspLimits::validate` refuses a zero bound. `ClientEvent::Damage(Box<broadcast_core::damage::Damage>)` joins the event stream; `RtspClientConfig` has a `damage_policy`, and `Error::Damage` ends the session when that policy is `Fail`. `Client::{poll_timeout, handle_timeout, mark_activity}` become `next_deadline`, `on_deadline` and `Instant`-carrying (#4485, #4513).
+
+**Moved types and renamed verbs.** The `auth` module and its `broadcast-auth` re-exports are deleted: import `Authenticator`, `Credentials`, `RequestContext` and `is_stale_challenge` from `broadcast-auth`. No `sdp-types` type is public: `sdp::session_description` takes `sdp::SessionOrigin` and `&[broadcast_common::sdp::SdpMedia]`, `MediaDescription` is deleted, and the closure of `PlayPlan::from_describe_selecting` sees `&SdpMedia`. `sdp::resolve_control` and `PlayPlan` follow RFC 2326 C.1.1 base order. `ClientSession::poll_timeout` is `next_deadline` and `handle_timeout` is `on_deadline`. `Parse`, `Serialize`, damage and error kinds follow `broadcast-core` 0.1; third-party errors are boxed sources, and struct-like error variants need `..` in a pattern.
+
+## Fixed
+
+- **Transport and Session headers (#4707):** the server ignores a client-chosen `destination`, `source` and `ttl`, and a client adopts a `Session` id only from `SETUP`.
+- **Codec performance (#4713):** blank lines before a request are dropped instead of re-parsing the whole growing buffer; a fuzz case that took about 45 s in a debug build no longer does.
+- **Framing (#4366, #4488):** head and parser share CRLF CRLF, with a bare line feed refused early and bare-LF/lone-CR heads rewritten inside the cap.
+- **Async adapter (#4210):** `recv_interleaved` and `drain_inbound` return resync `Damage` in wire order instead of swallowing it.
+- **Docs (#4479):** the doubled `control_url` sentence is one sentence.
+
+## Full changelog
+
+
 ### Breaking
 
 - `StatusCode::from_code` is the only way to build `StatusCode::Extension`; its private `ExtensionStatus` cannot hold a code outside `100..=999`. Codes 99 and 1000 are refused, 100 and 999 are three-digit, and a malformed response status is reported as damage (R5-7, #4700).
