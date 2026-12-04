@@ -3725,3 +3725,100 @@ mod key_redaction_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod headend_preset_pins {
+    use super::*;
+    use core::num::NonZeroUsize;
+
+    const MIB: usize = 1 << 20;
+    const MIB_U64: u64 = 1 << 20;
+
+    fn nz(n: usize) -> NonZeroUsize {
+        NonZeroUsize::new(n).expect("non-zero pin")
+    }
+
+    #[test]
+    fn the_binary_runs_under_these_headend_values() {
+        assert_eq!(
+            isobmff_limits(),
+            isobmff::Limits {
+                max_depth: 16,
+                max_moov_bytes: 256 * MIB_U64,
+                max_samples_per_track: 50_000_000,
+                max_sample_bytes: 64 << 20,
+                max_fragment_bytes: 64 * MIB_U64,
+                max_metadata_item_bytes: 16 * MIB_U64,
+                max_items: 1 << 24,
+                max_properties: 1 << 24,
+                max_references: 1 << 24,
+                max_fragment_samples: 1 << 30,
+                max_item_ranges: 1 << 24,
+                max_zero_width_trun_samples: 1 << 20,
+                max_remembered_indexes: 16,
+                max_carried_box_bytes: 16 * MIB_U64,
+                max_resync_scan_bytes: 1024 * MIB_U64,
+                max_mdat_ranges_per_fragment: 1 << 16,
+                max_top_level_boxes: 1 << 20,
+            }
+        );
+        assert_eq!(
+            pending_limits(),
+            PendingLimits {
+                max_samples: nz(7200),
+                max_bytes: nz(512 * MIB),
+            }
+        );
+        let timings = ts_hls_timings();
+        assert_eq!(
+            (timings.max_pcr_fill, timings.catch_up_hold),
+            (Duration::from_secs(10), Duration::from_secs(1))
+        );
+        assert_eq!(
+            interleave_limits(),
+            InterleaveLimits {
+                max_held_samples: nz(1 << 16),
+                max_held_bytes: nz(16 * MIB),
+            }
+        );
+        assert_eq!(
+            flv_limits(),
+            crate::FlvDemuxLimits::new(
+                rtmp_runtime::amf0::Amf0Limits {
+                    max_depth: 32,
+                    max_values: 4096,
+                },
+                nz(MIB),
+            )
+        );
+        assert_eq!(
+            ts_demux_limits(),
+            TsDemuxLimits::new(
+                nz(64 * MIB),
+                4 * MIB,
+                64 * MIB,
+                4 * MIB,
+                1 << 20,
+                512,
+                2048,
+                64 * MIB,
+            )
+            .with_damaged_units(UnitLossPolicy::DeliverFlagged)
+        );
+        assert_eq!(
+            ps_demux_limits(),
+            PsDemuxLimits::new(
+                MIB,
+                4096,
+                256 * MIB,
+                512 * MIB,
+                256,
+                64 * MIB,
+                3600,
+                mpeg_ps::PsLimits {
+                    max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
+                },
+            )
+        );
+    }
+}
