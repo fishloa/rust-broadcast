@@ -820,8 +820,9 @@ impl LlHlsSegmenter {
             if let Some((start, prev_ts)) = previous_part
                 && cmp_ticks(p.start, ts, start, prev_ts).is_lt()
             {
-                return Err(Error::InvalidInput(
-                    "follow: part starts must be non-decreasing",
+                return Err(Error::invalid_config(
+                    "part starts",
+                    "must be non-decreasing",
                 ));
             }
             previous_part = Some((p.start, ts));
