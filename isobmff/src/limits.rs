@@ -213,13 +213,13 @@ const PRESET_MAX_ITEM_RANGES_SERVER: u64 = 1 << 20;
 /// Headend: 16 777 216 item data ranges, finite in place of the former unlimited count.
 const PRESET_MAX_ITEM_RANGES_HEADEND: u64 = 1 << 24;
 /// Embedded: 65 536 zero-width trun entries. Provisional until measured on armv7/wasm32 (#4766).
-const PRESET_MAX_ZERO_WIDTH_TRUN_SAMPLES_EMBEDDED: usize = 1 << 16;
+const PRESET_MAX_FIELDLESS_TRUN_SAMPLES_EMBEDDED: usize = 1 << 16;
 /// Device: 1 048 576 zero-width trun entries.
-const PRESET_MAX_ZERO_WIDTH_TRUN_SAMPLES_DEVICE: usize = 1 << 20;
+const PRESET_MAX_FIELDLESS_TRUN_SAMPLES_DEVICE: usize = 1 << 20;
 /// Server: 1 048 576 zero-width trun entries, the origin's value.
-const PRESET_MAX_ZERO_WIDTH_TRUN_SAMPLES_SERVER: usize = 1 << 20;
+const PRESET_MAX_FIELDLESS_TRUN_SAMPLES_SERVER: usize = 1 << 20;
 /// Headend: 1 048 576 zero-width trun entries, the packager's value.
-const PRESET_MAX_ZERO_WIDTH_TRUN_SAMPLES_HEADEND: usize = 1 << 20;
+const PRESET_MAX_FIELDLESS_TRUN_SAMPLES_HEADEND: usize = 1 << 20;
 /// Embedded: 4 remembered sidx indexes. Provisional until measured on armv7/wasm32 (#4766).
 const PRESET_MAX_REMEMBERED_INDEXES_EMBEDDED: usize = 4;
 /// Device: 16 remembered sidx indexes.
@@ -323,10 +323,10 @@ impl Limits {
                 PRESET_MAX_ITEM_RANGES_HEADEND,
             ),
             max_zero_width_trun_samples: profile.select(
-                PRESET_MAX_ZERO_WIDTH_TRUN_SAMPLES_EMBEDDED,
-                PRESET_MAX_ZERO_WIDTH_TRUN_SAMPLES_DEVICE,
-                PRESET_MAX_ZERO_WIDTH_TRUN_SAMPLES_SERVER,
-                PRESET_MAX_ZERO_WIDTH_TRUN_SAMPLES_HEADEND,
+                PRESET_MAX_FIELDLESS_TRUN_SAMPLES_EMBEDDED,
+                PRESET_MAX_FIELDLESS_TRUN_SAMPLES_DEVICE,
+                PRESET_MAX_FIELDLESS_TRUN_SAMPLES_SERVER,
+                PRESET_MAX_FIELDLESS_TRUN_SAMPLES_HEADEND,
             ),
             max_remembered_indexes: profile.select(
                 PRESET_MAX_REMEMBERED_INDEXES_EMBEDDED,
@@ -524,7 +524,7 @@ mod limits_presets {
                 "max_item_ranges"
             );
             assert_eq!(
-                limits.max_zero_width_trun_samples, PRESET_MAX_ZERO_WIDTH_TRUN_SAMPLES_EMBEDDED,
+                limits.max_zero_width_trun_samples, PRESET_MAX_FIELDLESS_TRUN_SAMPLES_EMBEDDED,
                 "max_zero_width_trun_samples"
             );
             assert_eq!(
@@ -589,7 +589,7 @@ mod limits_presets {
                 "max_item_ranges"
             );
             assert_eq!(
-                limits.max_zero_width_trun_samples, PRESET_MAX_ZERO_WIDTH_TRUN_SAMPLES_DEVICE,
+                limits.max_zero_width_trun_samples, PRESET_MAX_FIELDLESS_TRUN_SAMPLES_DEVICE,
                 "max_zero_width_trun_samples"
             );
             assert_eq!(
@@ -654,7 +654,7 @@ mod limits_presets {
                 "max_item_ranges"
             );
             assert_eq!(
-                limits.max_zero_width_trun_samples, PRESET_MAX_ZERO_WIDTH_TRUN_SAMPLES_SERVER,
+                limits.max_zero_width_trun_samples, PRESET_MAX_FIELDLESS_TRUN_SAMPLES_SERVER,
                 "max_zero_width_trun_samples"
             );
             assert_eq!(
@@ -719,7 +719,7 @@ mod limits_presets {
                 "max_item_ranges"
             );
             assert_eq!(
-                limits.max_zero_width_trun_samples, PRESET_MAX_ZERO_WIDTH_TRUN_SAMPLES_HEADEND,
+                limits.max_zero_width_trun_samples, PRESET_MAX_FIELDLESS_TRUN_SAMPLES_HEADEND,
                 "max_zero_width_trun_samples"
             );
             assert_eq!(

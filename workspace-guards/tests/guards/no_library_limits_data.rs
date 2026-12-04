@@ -988,3 +988,268 @@ pub const TABLE: &[Crate] = &[
     },
     library("isobmff-tokio"),
 ];
+
+/// Limit structs that have no `for_profile` preset yet: `(crate, struct,
+/// reason)`. Later phases of #4766 shrink the list; it never grows.
+pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
+    (
+        "broadcast-auth",
+        "AuthLimits",
+        "#4766 phase 2: auth limits get a preset with the client crates",
+    ),
+    (
+        "broadcast-auth",
+        "DigestLimits",
+        "#4766 phase 2: auth limits get a preset with the client crates",
+    ),
+    (
+        "broadcast-client",
+        "RtmpPlayBounds",
+        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
+    ),
+    (
+        "broadcast-client",
+        "SessionLimits",
+        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
+    ),
+    (
+        "broadcast-client",
+        "TsHttpTimings",
+        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
+    ),
+    (
+        "broadcast-client",
+        "TsHttpBounds",
+        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
+    ),
+    (
+        "broadcast-client",
+        "UdpReorderLimits",
+        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
+    ),
+    (
+        "broadcast-client",
+        "SrtTimings",
+        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
+    ),
+    (
+        "broadcast-client",
+        "SessionTimings",
+        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
+    ),
+    (
+        "broadcast-client",
+        "RetryBounds",
+        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
+    ),
+    (
+        "broadcast-client",
+        "EngineBounds",
+        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
+    ),
+    (
+        "broadcast-common",
+        "XmlLimits",
+        "#4766 phase 2: XML reading limits get a preset with the manifest crates",
+    ),
+    (
+        "broadcast-dash",
+        "Limits",
+        "#4766 phase 2: manifest syntax limits get a preset with the DASH runtime",
+    ),
+    (
+        "broadcast-hls",
+        "Limits",
+        "#4766 phase 2: playlist syntax limits get a preset with the HLS runtime",
+    ),
+    (
+        "broadcast-matroska",
+        "Limits",
+        "#4766 phase 2: Matroska limits get a preset; FileStreamLimits takes the stage config until then",
+    ),
+    (
+        "broadcast-smooth",
+        "SmoothLimits",
+        "#4766 phase 2: manifest syntax limits get a preset with the Smooth runtime",
+    ),
+    (
+        "caption-convert",
+        "TtmlLimits",
+        "#4766 phase 2: caption conversion limits get a preset with ttml-subtitle",
+    ),
+    (
+        "compliance-probe",
+        "PcrLimits",
+        "#4766 phase 2: probe limits get a preset with dvb-conformance",
+    ),
+    (
+        "dash-runtime",
+        "DashTimings",
+        "#4766 phase 2: DASH client bounds get a preset with broadcast-client",
+    ),
+    (
+        "dash-runtime",
+        "DashBounds",
+        "#4766 phase 2: DASH client bounds get a preset with broadcast-client",
+    ),
+    (
+        "dash-runtime",
+        "PullLimits",
+        "#4766 phase 2: DASH client bounds get a preset with broadcast-client",
+    ),
+    (
+        "dash-runtime",
+        "DashifIngestLimits",
+        "#4766 phase 2: DASH-IF ingest bounds get a preset with the server crates",
+    ),
+    (
+        "dash-runtime",
+        "AddressBounds",
+        "#4766 phase 2: DASH client bounds get a preset with broadcast-client",
+    ),
+    (
+        "dvb-ci-runtime",
+        "DriverBounds",
+        "hardware facts, not sizes: #4766 gives it a named per-device constructor, never a Profile",
+    ),
+    (
+        "dvb-ci-runtime",
+        "CiDataTimings",
+        "hardware facts, not sizes: #4766 gives it a named per-device constructor, never a Profile",
+    ),
+    (
+        "dvb-ci-runtime",
+        "StackBounds",
+        "hardware facts, not sizes: #4766 gives it a named per-device constructor, never a Profile",
+    ),
+    (
+        "dvb-ci-runtime",
+        "TransportBounds",
+        "hardware facts, not sizes: #4766 gives it a named per-device constructor, never a Profile",
+    ),
+    (
+        "dvb-si",
+        "ReassemblerLimits",
+        "#4766 phase 2: SI limits get a preset with the Headend EPG values",
+    ),
+    (
+        "dvb-si",
+        "EpgLimits",
+        "#4766 phase 2: SI limits get a preset with the Headend EPG values",
+    ),
+    (
+        "dvb-si",
+        "SiMuxLimits",
+        "#4766 phase 2: SI limits get a preset with the Headend EPG values",
+    ),
+    (
+        "dvb-si",
+        "ServiceListLimits",
+        "#4766 phase 2: SI limits get a preset with the Headend EPG values",
+    ),
+    (
+        "dvb-t2mi",
+        "RawLimits",
+        "#4766 phase 2: T2-MI limits get a preset with the SI crates",
+    ),
+    (
+        "dvr-runtime",
+        "CacheLimits",
+        "#4766 phase 2: DVR archive limits get a preset with the server crates",
+    ),
+    (
+        "dvr-runtime",
+        "RetentionLimits",
+        "#4766 phase 2: DVR archive limits get a preset with the server crates",
+    ),
+    (
+        "hls-runtime",
+        "ClientBounds",
+        "#4766 phase 2: HLS client bounds get a preset with broadcast-client",
+    ),
+    (
+        "media-doctor",
+        "WatchLimits",
+        "#4766 phase 2: diagnostics limits get a preset with the probe crates",
+    ),
+    (
+        "mpeg-ps",
+        "PsLimits",
+        "#4766 phase 2: the scanner bound gets a preset; PsDemuxLimits states it until then",
+    ),
+    (
+        "rtmp-runtime",
+        "Amf0Limits",
+        "#4766 phase 2: RTMP limits get a preset; FlvDemuxLimits states it until then",
+    ),
+    (
+        "rtmp-runtime",
+        "ChunkLimits",
+        "#4766 phase 2: RTMP session limits get a preset with the client crates",
+    ),
+    (
+        "rtmp-runtime",
+        "ClientLimits",
+        "#4766 phase 2: RTMP session limits get a preset with the client crates",
+    ),
+    (
+        "rtmp-runtime",
+        "ServerLimits",
+        "#4766 phase 2: RTMP session limits get a preset with the client crates",
+    ),
+    (
+        "rtsp-runtime",
+        "RtspLimits",
+        "#4766 phase 2: RTSP session limits get a preset with the client crates",
+    ),
+    (
+        "scte35-splice",
+        "TrackerLimits",
+        "#4766 phase 2: cue tracker limits get a preset with the SSAI crates",
+    ),
+    (
+        "srt-runtime",
+        "ArqBounds",
+        "#4766 phase 2: SRT bounds get a preset with the client crates",
+    ),
+    (
+        "srt-runtime",
+        "ReceiverBounds",
+        "#4766 phase 2: SRT bounds get a preset with the client crates",
+    ),
+    (
+        "srt-runtime",
+        "SenderBounds",
+        "#4766 phase 2: SRT bounds get a preset with the client crates",
+    ),
+    (
+        "srt-runtime",
+        "ListenerLimits",
+        "#4766 phase 2: SRT bounds get a preset with the client crates",
+    ),
+    (
+        "ssai-runtime",
+        "SessionLimits",
+        "#4766 phase 2: SSAI session limits get a preset with the server crates",
+    ),
+    (
+        "ts-remux",
+        "RemuxLimits",
+        "#4766 phase 2: remux limits get a preset with the Headend values",
+    ),
+    (
+        "ttml-subtitle",
+        "FlattenLimits",
+        "#4766 phase 2: timed-text limits get a preset with caption-convert",
+    ),
+    (
+        "webrtc-runtime",
+        "MediaTransportBounds",
+        "#4766 phase 2: WHIP/WHEP bounds get a preset with the server crates",
+    ),
+    (
+        "webrtc-runtime",
+        "AuthBounds",
+        "#4766 phase 2: WHIP/WHEP bounds get a preset with the server crates",
+    ),
+];
