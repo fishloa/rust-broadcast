@@ -197,7 +197,7 @@ fn gated_stmt_attrs<'a>(
             !attr.path().is_ident("doc")
                 && src
                     .get(attr.span().byte_range())
-                    .is_some_and(|text| matches(text))
+                    .is_some_and(matches)
         })
     };
     let mut expr = match stmt {
