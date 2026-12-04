@@ -1,6 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
+#![deny(missing_docs)]
 // The README is the single text for crates.io and docs.rs (docs/DOC-STANDARD.md rule 1).
 
 extern crate alloc;

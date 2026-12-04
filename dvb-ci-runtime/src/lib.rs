@@ -3,7 +3,7 @@
 // (`#[allow(unsafe_code)]` in `linux`) uses ioctls, so this is `deny`, not
 // `forbid`.
 #![deny(unsafe_code)]
-#![warn(missing_docs)]
+#![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 pub mod dataplane;

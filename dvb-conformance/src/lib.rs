@@ -10,6 +10,7 @@
 #![doc = "```\n\n## `priority_breakdown`\n\n```rust,ignore"]
 #![doc = include_str!("../examples/priority_breakdown.rs")]
 #![doc = "```"]
+#![deny(missing_docs)]
 extern crate alloc;
 
 mod tstd;

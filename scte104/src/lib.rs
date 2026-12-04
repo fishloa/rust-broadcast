@@ -6,7 +6,7 @@
 #![doc = "```"]
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![warn(missing_docs)]
+#![deny(missing_docs)]
 
 extern crate alloc;
 

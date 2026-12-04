@@ -74,7 +74,7 @@
 //! cargo run -p dvr-runtime --example list_programmes --all-features -- fixtures/ts/tnt-5w-12732v-isi6-10s.ts
 //! ```
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![warn(missing_docs)]
+#![deny(missing_docs)]
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use std::num::{NonZeroU64, NonZeroUsize};

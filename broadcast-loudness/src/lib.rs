@@ -1,7 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![warn(missing_docs)]
+#![deny(missing_docs)]
 #![doc = "\n## Runnable examples\n"]
 #![doc = "Run with `cargo run -p broadcast-loudness --example <name>`.\n"]
 #![doc = "\n### `measure_loudness`\n\n```rust,ignore"]

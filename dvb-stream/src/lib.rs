@@ -9,6 +9,7 @@
 #![doc = include_str!("../examples/stream_stats.rs")]
 #![doc = "```"]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![deny(missing_docs)]
 
 // Drift-guard exemption (issue #806): this crate defines no `pub enum` at
 // all (only stream adapter structs and `ResyncStats` below), so neither the

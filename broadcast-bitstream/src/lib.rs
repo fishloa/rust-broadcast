@@ -1,7 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![no_std]
 #![forbid(unsafe_code)]
-#![warn(missing_docs)]
+#![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc = "\n## Runnable examples\n"]
 #![doc = "Run with `cargo run -p broadcast-bitstream --example <name>`.\n"]

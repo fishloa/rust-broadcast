@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![deny(missing_docs)]
 
 //! Sans-IO Smooth Streaming (MS-SSTR) client engine (issue #2370).
 //!
