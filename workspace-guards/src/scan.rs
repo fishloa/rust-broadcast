@@ -196,8 +196,8 @@ fn without_attributed_items_blanked(
             slot = true;
             continue;
         }
-        slot = matches!(b[i], b'\n' | b'(' | b',' | b'{')
-            || (slot && (b[i] == b' ' || b[i] == b'\t'));
+        slot =
+            matches!(b[i], b'\n' | b'(' | b',' | b'{') || (slot && (b[i] == b' ' || b[i] == b'\t'));
         let ch = src[i..].chars().next().unwrap_or('\0');
         out.push(ch);
         i += ch.len_utf8();
@@ -289,8 +289,20 @@ fn field_head(b: &[u8], start: usize) -> bool {
     let word = &head[name..j];
     if matches!(
         word,
-        b"fn" | b"const" | b"static" | b"mod" | b"type" | b"use" | b"impl" | b"struct"
-            | b"enum" | b"trait" | b"union" | b"extern" | b"async" | b"macro_rules"
+        b"fn"
+            | b"const"
+            | b"static"
+            | b"mod"
+            | b"type"
+            | b"use"
+            | b"impl"
+            | b"struct"
+            | b"enum"
+            | b"trait"
+            | b"union"
+            | b"extern"
+            | b"async"
+            | b"macro_rules"
     ) {
         return false;
     }
@@ -298,7 +310,10 @@ fn field_head(b: &[u8], start: usize) -> bool {
     while k < head.len() && (head[k] == b' ' || head[k] == b'\t' || head[k] == b'\n') {
         k += 1;
     }
-    matches!(head.get(k), Some(b':' | b',' | b'}' | b'<' | b')' | b'(' | b'='))
+    matches!(
+        head.get(k),
+        Some(b':' | b',' | b'}' | b'<' | b')' | b'(' | b'=')
+    )
 }
 
 /// Whether the field's bracket, angle and brace nestings are all closed.
