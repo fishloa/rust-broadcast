@@ -15,7 +15,7 @@ reference for the host contract and the per-source behaviour.
 
 Does: one sans-IO `Session` over every source kind (TS-over-HTTP, HLS, DASH, Smooth Streaming, RTMP, RTSP, UDP/RTP, SRT), with auth, redirects, cookies, retry and backoff, buffering and join decisions. Bytes go in, `Action`s come out, and time is the caller's monotonic `now`.
 
-Every limit and timing is the caller's: `Config`, `TsHttpConfig`, `UdpConfig`, `SrtCallerConfig` and `DashConfig` take plain `*Limits`/`*Timings`/`*Bounds` literals (`SessionLimits`, `SessionTimings`, `TsHttpBounds`, `TsHttpTimings`, `UdpReorderLimits`, `SrtTimings`, `DashBounds`, `DashTimings`) and none has a `Default`. Where this document quotes a "default" number below, it is the value `multimux::client_defaults` passes, not one the crate chooses.
+Every limit and timing is the caller's: `Config`, `TsHttpConfig`, `UdpConfig`, `SrtCallerConfig` and `DashConfig` take plain `*Limits`/`*Timings`/`*Bounds` literals (`SessionLimits`, `SessionTimings`, `TsHttpBounds`, `TsHttpTimings`, `UdpReorderLimits`, `SrtTimings`, `DashBounds`, `DashTimings`) and none has a `Default`. `Config::for_profile(profile, source)` builds every group from a `broadcast_core::Profile` preset; where this document quotes a "default" number below, it is the `Server` preset's value, not one the crate chooses.
 
 Does not: open sockets, run a TLS stack, spawn threads or read a clock. The host executes each `Action` and reports the result back (see the Host contract below).
 
@@ -518,8 +518,8 @@ Seeded cookies obey the same rules (over 4096 bytes dropped; `__Secure-`/`__Host
 The library supplies no default `Config`: the host builds one with
 `Config::new(limits, timings, retry, engines, sources, buffer)` from caller-built
 `SessionLimits`, `SessionTimings`, `RetryBounds`, `EngineBounds`, `SourceTuning` and
-`buffering_runtime::ControllerConfig` values (`multimux::client_defaults::config()` is
-a worked example in an application crate).
+`buffering_runtime::ControllerConfig` values, or with
+`Config::for_profile(profile, source)`, which builds each of them from its `Profile` preset.
 
 ```rust,ignore
 use broadcast_client::Session;
