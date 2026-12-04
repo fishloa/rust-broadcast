@@ -2613,9 +2613,31 @@ pub fn clear_sample_entry(entry: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Where one `sinf` child sat on the wire, so a rewrite keeps the order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SinfChild {
+    /// The typed `frma`, written from [`ProtectionSchemeInfoBox::original_format`].
+    OriginalFormat,
+    /// The typed `schm`, written from [`ProtectionSchemeInfoBox::scheme_type`].
+    SchemeType,
+    /// The typed `schi`, written from [`ProtectionSchemeInfoBox::scheme_info`].
+    SchemeInfo,
+    /// One entry of [`ProtectionSchemeInfoBox::extra_boxes`].
+    Extra(usize),
+    /// A second `frma`, `schm` or `schi`, kept as read.
+    Repeat(Vec<u8>),
+}
+
 /// Protection Scheme Information Box (`sinf`) — §13.4.2.
+///
+/// The first `frma`, `schm` and `schi` are typed; a parsed box writes its
+/// children back in the order it read them, each typed one from its field, so
+/// editing a field changes the output. A repeated `frma`/`schm`/`schi` is kept
+/// as read, and bytes after the last child the walk can frame are kept as
+/// [`trailing`](Self::trailing).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
 pub struct ProtectionSchemeInfoBox {
     /// The first `frma` child, when present.
     pub original_format: Option<OriginalFormatBox>,
@@ -2626,13 +2648,14 @@ pub struct ProtectionSchemeInfoBox {
     /// Unmodelled `sinf` children, kept for a byte-exact rewrite.
     pub extra_boxes: Vec<crate::box_support::OpaqueBox>,
     #[cfg_attr(feature = "serde", serde(skip))]
-    children: Vec<Vec<u8>>,
+    order: Vec<SinfChild>,
     #[cfg_attr(feature = "serde", serde(skip))]
     trailing: Box<[u8]>,
 }
 
 impl ProtectionSchemeInfoBox {
-    /// Build an `sinf` from its known children, in wire order.
+    /// Build an `sinf` from its children, written as `frma`, `schm`, `schi`,
+    /// then `extra_boxes`.
     #[must_use]
     pub fn new(
         original_format: Option<OriginalFormatBox>,
@@ -2645,21 +2668,88 @@ impl ProtectionSchemeInfoBox {
             scheme_type,
             scheme_info,
             extra_boxes,
-            children: Vec::new(),
+            order: Vec::new(),
             trailing: Box::default(),
         }
-    }
-
-    /// The children in wire order, each including its own box header.
-    #[must_use]
-    pub fn children(&self) -> &[Vec<u8>] {
-        &self.children
     }
 
     /// The bytes after the last child the walk could frame.
     #[must_use]
     pub fn trailing(&self) -> &[u8] {
         &self.trailing
+    }
+
+    /// The children to write, in order: those read, in wire order, then any
+    /// field set or extra box added since.
+    fn write_order(&self) -> Vec<&SinfChild> {
+        const CANONICAL: [SinfChild; 3] = [
+            SinfChild::OriginalFormat,
+            SinfChild::SchemeType,
+            SinfChild::SchemeInfo,
+        ];
+        let mut out: Vec<&SinfChild> = self.order.iter().collect();
+        for slot in &CANONICAL {
+            if !self.order.contains(slot) {
+                out.push(slot);
+            }
+        }
+        out
+    }
+
+    fn extras_after_order(&self) -> &[crate::box_support::OpaqueBox] {
+        let listed = self
+            .order
+            .iter()
+            .filter(|slot| matches!(slot, SinfChild::Extra(_)))
+            .count();
+        self.extra_boxes.get(listed..).unwrap_or_default()
+    }
+
+    fn child_len(&self, slot: &SinfChild) -> usize {
+        match slot {
+            SinfChild::OriginalFormat => self
+                .original_format
+                .as_ref()
+                .map_or(0, Serialize::serialized_len),
+            SinfChild::SchemeType => self
+                .scheme_type
+                .as_ref()
+                .map_or(0, Serialize::serialized_len),
+            SinfChild::SchemeInfo => self
+                .scheme_info
+                .as_ref()
+                .map_or(0, Serialize::serialized_len),
+            SinfChild::Extra(index) => self
+                .extra_boxes
+                .get(*index)
+                .map_or(0, Serialize::serialized_len),
+            SinfChild::Repeat(bytes) => bytes.len(),
+        }
+    }
+
+    fn write_child(&self, slot: &SinfChild, buf: &mut [u8]) -> Result<usize> {
+        match slot {
+            SinfChild::OriginalFormat => self
+                .original_format
+                .as_ref()
+                .map_or(Ok(0), |child| child.serialize_into(buf)),
+            SinfChild::SchemeType => self
+                .scheme_type
+                .as_ref()
+                .map_or(Ok(0), |child| child.serialize_into(buf)),
+            SinfChild::SchemeInfo => self
+                .scheme_info
+                .as_ref()
+                .map_or(Ok(0), |child| child.serialize_into(buf)),
+            SinfChild::Extra(index) => self
+                .extra_boxes
+                .get(*index)
+                .map_or(Ok(0), |child| child.serialize_into(buf)),
+            SinfChild::Repeat(bytes) => {
+                buf[..bytes.len()].copy_from_slice(bytes);
+                Ok(bytes.len())
+            }
+        }
     }
 }
 
@@ -2674,7 +2764,7 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
         let mut scheme_type = None;
         let mut scheme_info = None;
         let mut extra_boxes = Vec::new();
-        let mut children = Vec::new();
+        let mut order = Vec::new();
 
         while off + crate::box_types::BOX_HEADER_MIN_SIZE <= body.len() {
             let sz = Reader::at(body, off).u32("sz")? as usize;
@@ -2690,14 +2780,16 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
                 break;
             }
             let end = box_end;
+            let child = &body[off..end];
             let boxtype = Reader::at(body, off + crate::box_types::BOX_TYPE_SIZE)
                 .u32("boxtype")?
                 .to_be_bytes();
-            match &boxtype {
+            let slot = match &boxtype {
                 b"frma" if original_format.is_none() => {
-                    original_format = Some(OriginalFormatBox::parse(&body[off..end])?);
+                    original_format = Some(OriginalFormatBox::parse(child)?);
+                    SinfChild::OriginalFormat
                 }
-                b"schm" => {
+                b"schm" if scheme_type.is_none() => {
                     let full_end = off + BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE;
                     if sz < BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE || end < full_end {
                         return Err(Error::BufferTooShort(BufferTooShort::new(
@@ -2707,19 +2799,18 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
                         )));
                     }
                     let full = &body[off + BOX_HEADER_MIN_SIZE..full_end];
-                    if scheme_type.is_none() {
-                        scheme_type = Some(SchemeTypeBox::parse_body(
-                            &body[full_end..end],
-                            full[0],
-                            fullbox_flags(full),
-                        )?);
-                    }
+                    scheme_type = Some(SchemeTypeBox::parse_body(
+                        &body[full_end..end],
+                        full[0],
+                        fullbox_flags(full),
+                    )?);
+                    SinfChild::SchemeType
                 }
-                b"schi" => {
-                    if scheme_info.is_none() {
-                        scheme_info = Some(SchemeInformationBox::parse(&body[off..end])?);
-                    }
+                b"schi" if scheme_info.is_none() => {
+                    scheme_info = Some(SchemeInformationBox::parse(child)?);
+                    SinfChild::SchemeInfo
                 }
+                b"frma" | b"schm" | b"schi" => SinfChild::Repeat(child.to_vec()),
                 _ => {
                     extra_boxes.push(crate::box_support::OpaqueBox {
                         box_type: boxtype,
@@ -2727,9 +2818,10 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
                         to_end: false,
                         largesize: false,
                     });
+                    SinfChild::Extra(extra_boxes.len() - 1)
                 }
-            }
-            children.push(body[off..end].to_vec());
+            };
+            order.push(slot);
             off = end;
         }
         Ok(Self {
@@ -2737,7 +2829,7 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
             scheme_type,
             scheme_info,
             extra_boxes,
-            children,
+            order,
             trailing: body[off..].into(),
         })
     }
@@ -2746,50 +2838,27 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
 impl Serialize for ProtectionSchemeInfoBox {
     type Error = Error;
     fn serialized_len(&self) -> usize {
-        let mut n = BOX_HEADER_MIN_SIZE;
-        if self.children.is_empty() {
-            if let Some(ref frma) = self.original_format {
-                n += frma.serialized_len();
-            }
-            if let Some(ref st) = self.scheme_type {
-                n += st.serialized_len();
-            }
-            if let Some(ref si) = self.scheme_info {
-                n += si.serialized_len();
-            }
-            for b in &self.extra_boxes {
-                n += b.serialized_len();
-            }
-        } else {
-            for child in &self.children {
-                n += child.len();
-            }
-        }
-        crate::box_types::box_len(n + self.trailing.len())
+        let children: usize = self
+            .write_order()
+            .into_iter()
+            .map(|slot| self.child_len(slot))
+            .sum();
+        let extras: usize = self
+            .extras_after_order()
+            .iter()
+            .map(Serialize::serialized_len)
+            .sum();
+        crate::box_types::box_len(BOX_HEADER_MIN_SIZE + children + extras + self.trailing.len())
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "ProtectionSchemeInfoBox")?;
-        let mut c = 0usize;
-        c += crate::box_types::write_box_header(buf, b"sinf", need)?;
-        if self.children.is_empty() {
-            if let Some(ref frma) = self.original_format {
-                c += frma.serialize_into(&mut buf[c..])?;
-            }
-            if let Some(ref st) = self.scheme_type {
-                c += st.serialize_into(&mut buf[c..])?;
-            }
-            if let Some(ref si) = self.scheme_info {
-                c += si.serialize_into(&mut buf[c..])?;
-            }
-            for b in &self.extra_boxes {
-                c += b.serialize_into(&mut buf[c..])?;
-            }
-        } else {
-            for child in &self.children {
-                buf[c..c + child.len()].copy_from_slice(child);
-                c += child.len();
-            }
+        let mut c = crate::box_types::write_box_header(buf, b"sinf", need)?;
+        for slot in self.write_order() {
+            c += self.write_child(slot, &mut buf[c..])?;
+        }
+        for extra in self.extras_after_order() {
+            c += extra.serialize_into(&mut buf[c..])?;
         }
         buf[c..c + self.trailing.len()].copy_from_slice(&self.trailing);
         c += self.trailing.len();
@@ -4069,7 +4138,7 @@ mod tests {
         let bytes = container_box(b"sinf", &body);
         assert_eq!(bytes.len(), 16);
         let parsed = ProtectionSchemeInfoBox::parse(&bytes).unwrap();
-        assert!(parsed.children().is_empty());
+        assert!(parsed.original_format.is_none() && parsed.extra_boxes.is_empty());
         assert_eq!(parsed.trailing(), &bytes[8..]);
     }
 
