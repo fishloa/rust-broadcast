@@ -505,13 +505,13 @@ pub struct PeriodPlan {
     pub anchor: PeriodAnchor,
     /// The origin instance (`HlsOrigin::instance`) whose init segment the
     /// Period names, and its generation there.
-    instance: u64,
+    pub instance: u64,
     /// The init generation the Period's last segment was cut under.
-    init_generation: Generation,
+    pub init_generation: Generation,
     /// The track specs the Period describes.
     pub specs: Vec<TrackSpec>,
     /// The Period lists at least one media segment.
-    has_segments: bool,
+    pub has_segments: bool,
     /// The number after the Period's last listed segment, when a later Period
     /// or a gap follows: `@duration` ends there.
     pub end_seq: Option<u64>,
@@ -877,7 +877,7 @@ pub struct MpdStamp {
     /// The media timeline's publish counter (`media_plane::Trunk::generation`).
     pub media: u64,
     /// The origin's setter epoch (`hls_runtime::server::HlsOrigin::render_epoch`).
-    origin: u64,
+    pub origin: u64,
     /// The track-spec log's epoch ([`DashState::track_epoch`]).
     pub tracks: u64,
 }
