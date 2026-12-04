@@ -1,16 +1,91 @@
-#![doc = include_str!("../README.md")]
+//! DVB bitmap subtitling (ETSI EN 300 743 V1.6.1): the PES data field of a
+//! subtitle stream (`data_identifier` 0x20) as typed segments (page, region,
+//! CLUT, object data, display definition, disparity signalling, alternative
+//! CLUT, end of display set and stuffing), each serialising back to the same
+//! bytes. It sits below subtitle extractors and head-end tooling, is fed the
+//! reassembled PES payload from `mpeg-ts` and `mpeg-pes`, and depends only on
+//! `broadcast-core`.
+//!
+//! The crate decodes; it does not render. Pixel-data run codes decode on
+//! request and CLUT entries read as RGBA, but no page is composed. It is
+//! `no_std` + `alloc`, and a segment it cannot type is kept verbatim as
+//! [`AnySegment::Unknown`] or [`AnySegment::Malformed`] so a capture still
+//! round-trips.
+//!
+//! # Quickstart
+//!
+//! ```rust
+//! use broadcast_core::Parse;
+//! use dvb_subtitle::{AnySegment, DATA_IDENTIFIER, END_OF_PES_MARKER, PesDataField, SYNC_BYTE};
+//!
+//! let bytes = [
+//!     DATA_IDENTIFIER,
+//!     0x00,
+//!     SYNC_BYTE,
+//!     0x80, 0x00, 0x01, 0x00, 0x00,
+//!     END_OF_PES_MARKER,
+//! ];
+//! let field = PesDataField::parse(&bytes)?;
+//! assert_eq!(field.segments.len(), 1);
+//! assert!(matches!(field.segments[0], AnySegment::EndOfDisplaySet(_)));
+//! # Ok::<(), dvb_subtitle::Error>(())
+//! ```
+//!
+//! # How do I...
+//!
+//! - Parse a PES data field into segments: [`PesDataField`],
+//!   `examples/parse_segment.rs`.
+//! - Walk every segment kind of a multi-segment field: [`AnySegment`],
+//!   `examples/parse_full_pes.rs`.
+//! - Serialise a field back to identical bytes: [`PesDataField`],
+//!   `examples/roundtrip.rs`.
+//! - Read a display's size: [`DisplayDefinitionSegment`],
+//!   `examples/parse_segment.rs`.
+//! - Read page regions and character strings: [`PageCompositionSegment`],
+//!   [`ObjectDataSegment`], `examples/parse_full_pes.rs`.
+//! - Decode 2/4/8-bit pixel runs: [`PixelDataSubBlock::runs`], no example yet.
+//! - Read CLUT colours as RGBA: [`ClutDefinitionSegment`], no example yet.
+//!
+//! # Modules
+//!
+//! The crate has no public modules; everything is re-exported at the root.
+//!
+//! Container: [`PesDataField`], [`AnySegment`], [`SegmentDef`] and the wire
+//! constants [`DATA_IDENTIFIER`], [`SUBTITLE_STREAM_ID`], [`SYNC_BYTE`],
+//! [`END_OF_PES_MARKER`].
+//!
+//! Composition: [`PageCompositionSegment`], [`RegionCompositionSegment`],
+//! [`DisplayDefinitionSegment`], [`EndOfDisplaySetSegment`],
+//! [`StuffingSegment`].
+//!
+//! Colour: [`ClutDefinitionSegment`], [`AlternativeClutSegment`].
+//!
+//! Objects: [`ObjectDataSegment`] with [`ObjectDataPayload`],
+//! [`PixelDataSubBlock`] and [`PixelRun`].
+//!
+//! 3D: [`DisparitySignallingSegment`].
+//!
+//! Errors: [`Error`] and [`Result`].
+//!
+//! # Feature flags
+//!
+//! - `std` (default): links `std` and the `std::error::Error` impls.
+//! - `serde`: serialize-only `serde::Serialize` on segments.
+//!
+//! # Spec citations
+//!
+//! ETSI EN 300 743 V1.6.1: §7.1 (PES data field), §7.2.1 (display
+//! definition), §7.2.2 (page composition), §7.2.3 (region composition),
+//! §7.2.4 (CLUT definition), §7.2.5 (object data), §7.2.6 (end of display set),
+//! §7.2.7 (disparity signalling), §7.2.8 (alternative CLUT), Table 7
+//! (stuffing).
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
-// Runnable examples, embedded so they render on docs.rs and stay in sync with
-// the actual `examples/*.rs` files (shown, not compiled).
-#![doc = "\n# Examples\n"]
-#![doc = "Two runnable examples ship with this crate (`cargo run -p dvb-subtitle --example <name>`).\n"]
-#![doc = "\n## `parse_segment`\n\n```rust,ignore"]
-#![doc = include_str!("../examples/parse_segment.rs")]
-#![doc = "```\n\n## `parse_full_pes`\n\n```rust,ignore"]
-#![doc = include_str!("../examples/parse_full_pes.rs")]
-#![doc = "```"]
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 extern crate alloc;
 

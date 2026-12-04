@@ -8,6 +8,11 @@ EN 301 775 PES data field, covering VPS, WSS, Closed Captioning, EBU/Inverted
 Teletext and monochrome 4:2:2 luminance sample data units, plus the EN 300 706
 decode of a carried Teletext page.
 
+Depends on `broadcast-common` and `broadcast-core`; fed from `mpeg-ts` and
+`mpeg-pes`, and feeds `caption-convert`. The
+[crate-root guide](https://docs.rs/dvb-vbi) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 **Does.** VBI data (analogue lines carrying teletext, widescreen signalling,
@@ -69,8 +74,8 @@ field.serialize_into(&mut buf).unwrap();
 assert_eq!(DataField::parse(&buf).unwrap(), field);
 ```
 
-Runnable examples: `cargo run -p dvb-vbi --example build_data_field` and
-`--example parse_data_field`.
+Runnable examples: `cargo run -p dvb-vbi --example build_data_field`,
+`--example parse_data_field` and `--example teletext_page`.
 
 ## What is implemented
 

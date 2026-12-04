@@ -37,5 +37,9 @@ serde = ["dep:serde"]
 # and on by default, so a carriage-only consumer can turn it off.
 teletext = []
 
+[[example]]
+name              = "teletext_page"
+required-features = ["teletext"]
+
 [lints]
 workspace = true

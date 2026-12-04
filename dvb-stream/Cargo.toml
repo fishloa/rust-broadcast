@@ -44,5 +44,9 @@ default = ["udp"]
 # just gates the convenience constructors themselves.
 udp = ["broadcast-net/socket2", "tokio-util/net"]
 
+[[example]]
+name              = "udp_loopback"
+required-features = ["udp"]
+
 [lints]
 workspace = true

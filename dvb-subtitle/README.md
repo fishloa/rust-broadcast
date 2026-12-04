@@ -6,6 +6,10 @@ DVB bitmap subtitling segment parser and serializer, per ETSI EN 300 743 V1.6.1.
 [![docs.rs](https://docs.rs/dvb-subtitle/badge.svg)](https://docs.rs/dvb-subtitle)
 [![licence](https://img.shields.io/crates/l/dvb-subtitle.svg)](#licence)
 
+Depends only on `broadcast-core`; fed from `mpeg-ts` and `mpeg-pes`. The
+[crate-root guide](https://docs.rs/dvb-subtitle) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 **Does.** Takes the reassembled PES data field of a DVB subtitle stream (the
@@ -66,7 +70,7 @@ let field = PesDataField::parse(&bytes).unwrap();
 assert_eq!(field.segments.len(), 1);
 ```
 
-Two runnable examples ship in `examples/` (`parse_segment`, `parse_full_pes`);
+Three runnable examples ship in `examples/` (`parse_segment`, `parse_full_pes`, `roundtrip`);
 run with `cargo run -p dvb-subtitle --example <name>`.
 
 ## What is implemented

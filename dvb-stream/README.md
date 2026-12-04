@@ -7,6 +7,11 @@
 
 **Async/tokio `Stream` adapters over `dvb-si`'s `SiDemux` and `dvb-t2mi`'s `T2miPump`: feed a file, TCP socket or UDP/multicast source, receive owned SI section or T2-MI events.**
 
+Built on `dvb-si`, `dvb-t2mi`, `mpeg-ts`, `rtp-packet` and `broadcast-net`;
+used by applications and services. The
+[crate-root guide](https://docs.rs/dvb-stream) has the quickstart, the
+`How do I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 `dvb-stream` wraps the synchronous demuxers as `futures_core::Stream`s so an
@@ -99,8 +104,9 @@ let _stream = UdpSectionStream::from_socket(tokio::net::UdpSocket::from_std(sock
 # }
 ```
 
-Examples: `cargo run -p dvb-stream --example count_sections` and
-`--example stream_stats` (table-type tally plus demux and resync statistics).
+Examples: `cargo run -p dvb-stream --example count_sections`,
+`--example stream_stats` (table-type tally plus demux and resync statistics),
+`--example t2mi_events` and `--example udp_loopback`.
 
 ## What is implemented
 
