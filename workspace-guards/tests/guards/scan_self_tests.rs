@@ -78,6 +78,19 @@ fn code_after_test_only_tuple_fields_is_kept() {
 }
 
 #[test]
+fn code_after_test_only_enum_variants_and_raw_fields_is_kept() {
+    let src = "pub enum E {\n    A,\n    #[cfg(test)]\n    B(u8),\n}\npub enum V { A, #[cfg(test)] B = 3, }\npub struct R { #[cfg(test)] r#type: u8, }\nfn production() { marker_enum(); }\n";
+    let out = non_test_source(src);
+    assert!(!out.contains("B(u8)"), "{out:?}");
+    assert!(!out.contains("B = 3"), "{out:?}");
+    assert!(!out.contains("r#type"), "{out:?}");
+    assert!(out.contains("pub enum E"), "{out:?}");
+    assert!(out.contains("pub enum V"), "{out:?}");
+    assert!(out.contains("pub struct R"), "{out:?}");
+    assert!(out.contains("marker_enum"), "{out:?}");
+}
+
+#[test]
 fn an_attribute_that_starts_with_test_is_test_code_even_with_a_feature() {
     assert!(test_starting_attribute("#[cfg(test)]"));
     assert!(test_starting_attribute(

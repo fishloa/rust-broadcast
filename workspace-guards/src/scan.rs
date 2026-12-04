@@ -274,6 +274,9 @@ fn field_head(b: &[u8], start: usize) -> bool {
         }
     }
     let name = j;
+    if head.get(name..name + 2) == Some(b"r#") {
+        j += 2;
+    }
     if matches!(head.get(name), Some(b'[' | b'&' | b'*' | b'!')) {
         return true;
     }
@@ -295,7 +298,7 @@ fn field_head(b: &[u8], start: usize) -> bool {
     while k < head.len() && (head[k] == b' ' || head[k] == b'\t' || head[k] == b'\n') {
         k += 1;
     }
-    matches!(head.get(k), Some(b':' | b',' | b'}' | b'<' | b')'))
+    matches!(head.get(k), Some(b':' | b',' | b'}' | b'<' | b')' | b'(' | b'='))
 }
 
 /// Index just past a struct field's `;` (or its `}` for an anonymous body).
