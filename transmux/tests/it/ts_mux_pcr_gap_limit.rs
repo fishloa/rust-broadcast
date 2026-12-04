@@ -254,3 +254,40 @@ fn a_limit_under_the_pcr_interval_never_breaks_ordinary_video() {
         }
     }
 }
+
+const TRUNCATED_ES_INFO: [u8; 3] = [0x0A, 0x09, 0x01];
+
+#[test]
+fn dropped_tails_and_a_pcr_gap_are_each_reported_once() {
+    let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX, FILL_LIMIT);
+    for id in [1, 2] {
+        let mut spec = transmux::TrackSpec::new(TrackId::new(id), timescale(1), video_config());
+        spec.es_info_descriptors = TRUNCATED_ES_INFO.to_vec();
+        Stage::feed(&mut stage, MuxInput::Track(Box::new(spec)), Instant::ZERO).expect("track");
+    }
+    for dts in [0, HUGE_JUMP_SECONDS] {
+        Stage::feed(
+            &mut stage,
+            MuxInput::Sample {
+                track: TrackId::new(1),
+                sample: sample_at(dts),
+            },
+            Instant::ZERO,
+        )
+        .expect("sample");
+    }
+    Stage::finish(&mut stage).expect("finish");
+    let mut reports = Vec::new();
+    while let Some(damage) = stage.take_damage() {
+        reports.push((damage.kind(), damage.location().track()));
+    }
+    reports.sort_by_key(|(kind, track)| (format!("{kind:?}"), *track));
+    assert_eq!(
+        reports,
+        vec![
+            (DamageKind::LimitReached, Some(TrackId::new(1))),
+            (DamageKind::MetadataSkipped, Some(TrackId::new(1))),
+            (DamageKind::MetadataSkipped, Some(TrackId::new(2))),
+        ]
+    );
+}

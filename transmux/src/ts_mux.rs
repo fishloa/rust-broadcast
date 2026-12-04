@@ -754,6 +754,10 @@ pub struct TsMuxStage {
     discontinuity_marks: Vec<Pid>,
     pcr_gap_breaks: u64,
     damage: Option<Damage>,
+    /// Tracks whose dropped `ES_info` tail is already reported (at most one
+    /// entry per announced track), and the reports not yet taken.
+    es_info_reported: Vec<TrackId>,
+    es_info_damage: VecDeque<Damage>,
     /// Samples stamped earlier than the stream origin and clamped to it, and
     /// the report of those not yet taken.
     clamped_samples: u64,
@@ -856,6 +860,8 @@ impl TsMuxStage {
             discontinuity_marks: Vec::new(),
             pcr_gap_breaks: 0,
             damage: None,
+            es_info_reported: Vec::new(),
+            es_info_damage: VecDeque::new(),
             clamped_samples: 0,
             clamp_damage: None,
             ids: IdAllocator::retaining(),
@@ -864,15 +870,21 @@ impl TsMuxStage {
         }
     }
 
-    /// The report of PCR gaps left unfilled since the last call (or, once
-    /// none is waiting, of samples stamped at the stream origin because they
-    /// decoded before it), or `None` when there is nothing to report.
+    /// The report of PCR gaps left unfilled since the last call, then (once
+    /// none is waiting) one `MetadataSkipped` report per track whose PMT
+    /// `ES_info` descriptor loop ended mid-descriptor and had its tail
+    /// dropped, then of samples stamped at the stream origin because they
+    /// decoded before it; `None` when there is nothing to report.
     ///
-    /// Reports coalesce: one report covers every break since the previous
-    /// call, names the track of the latest, and its ordinal is the running
-    /// count of breaks. A call returns one report; call again for the next.
+    /// PCR-gap and clamp reports coalesce: one report covers every event since
+    /// the previous call, names the track of the latest, and its ordinal is
+    /// the running count. A dropped-tail report is made once per track. A call
+    /// returns one report; call again for the next.
     pub fn take_damage(&mut self) -> Option<Damage> {
-        self.damage.take().or_else(|| self.clamp_damage.take())
+        self.damage
+            .take()
+            .or_else(|| self.es_info_damage.pop_front())
+            .or_else(|| self.clamp_damage.take())
     }
 
     /// The configured PAT/PMT repetition interval (`None` = written once).
@@ -958,8 +970,12 @@ impl TsMuxStage {
     fn rebuild_plans(&mut self) -> Result<()> {
         let specs: Vec<TrackSpec> = self.tracks.iter().map(|t| t.spec.clone()).collect();
         let (plans, planned_idx, dropped) = plan_plans_with(&specs, &mut self.ids)?;
-        if let Some((track, dropped)) = dropped.into_iter().next() {
-            self.damage = Some(es_info_damage(track, dropped));
+        for (track, dropped) in dropped {
+            if !self.es_info_reported.contains(&track) {
+                self.es_info_reported.push(track);
+                self.es_info_damage
+                    .push_back(es_info_damage(track, dropped));
+            }
         }
         for track in &mut self.tracks {
             track.plan = None;
