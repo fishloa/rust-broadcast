@@ -1561,7 +1561,8 @@ impl HlsOriginConfig {
     ///
     /// `instance` must differ for every origin whose resource names a client
     /// may still hold (across restarts too): the engine reads no clock, so
-    /// the caller derives it.
+    /// the caller derives it, or takes [`crate::process_unique_instance`] (feature
+    /// `std`).
     #[must_use]
     pub fn new(
         trunk: Arc<Trunk>,
