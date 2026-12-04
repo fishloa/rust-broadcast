@@ -1266,6 +1266,87 @@ mod playout_tests {
         );
     }
 
+    /// A pacing deadline with no new input must advance the session clock: a
+    /// driver driven only by `on_deadline` releases the next due sample.
+    #[test]
+    fn on_deadline_alone_releases_the_next_paced_sample() {
+        use media_plane::ingress::HandshakePolicy;
+        use media_plane::trunk::SampleCursorItem;
+
+        let bytes = mkv_bytes(&[(0, 1), (100, 2)]);
+        let total = u64::try_from(bytes.len()).expect("length fits u64");
+        let mut driver = IngestDriver::new(
+            StreamingFileIngest::new(StreamContainer::Matroska, false, total),
+            crate::source::base_ingest_config(HandshakePolicy::establish_by(
+                stage::Instant::from_nanos(u64::MAX),
+            ))
+            .with_trunk(file_trunk_config(2))
+            .with_max_programs(std::num::NonZeroUsize::new(1).expect("one program")),
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut samples = 0usize;
+        let mut cursor = None;
+        for _ in 0..256 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the paced file must announce and release its first sample"
+            );
+            match driver.session().file_demand() {
+                FileDemand::BytesAt { offset, len } => {
+                    let start = usize::try_from(offset)
+                        .unwrap_or(usize::MAX)
+                        .min(bytes.len());
+                    let end = start.saturating_add(len).min(bytes.len());
+                    driver.feed(
+                        FileInput::At {
+                            offset,
+                            bytes: bytes[start..end].to_vec().into(),
+                        },
+                        stage::Instant::ZERO,
+                    );
+                }
+                FileDemand::Bytes => driver.feed(FileInput::Bytes(&bytes), stage::Instant::ZERO),
+                FileDemand::Eof => driver.feed(FileInput::Eof, stage::Instant::ZERO),
+                FileDemand::Wait => driver.on_deadline(stage::Instant::ZERO),
+                FileDemand::Rewind | FileDemand::Done => {}
+                _ => {}
+            }
+            if cursor.is_none() && driver.programs().next().is_some() {
+                let program = driver.programs().next().expect("a program");
+                cursor = driver
+                    .trunk(program)
+                    .map(|trunk| trunk.subscribe_from_backlog());
+            }
+            if let Some(existing) = cursor.as_mut() {
+                while let Some(item) = existing.poll() {
+                    if matches!(item, SampleCursorItem::Timed { .. }) {
+                        samples += 1;
+                    }
+                }
+            }
+            if samples >= 1 {
+                break;
+            }
+        }
+        assert_eq!(samples, 1, "the first sample is due immediately");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while samples < 2 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "on_deadline must advance the pacing clock; only {samples} samples released"
+            );
+            driver.on_deadline(stage::Instant::from_millis(100));
+            if let Some(existing) = cursor.as_mut() {
+                while let Some(item) = existing.poll() {
+                    if matches!(item, SampleCursorItem::Timed { .. }) {
+                        samples += 1;
+                    }
+                }
+            }
+        }
+    }
+
     /// Pacing sleeps by the sample's own delta from the file start: the second
     /// sample (100 ms after the first) is due ~100 ms after the first was
     /// released, and the third (200 ms after the second) ~200 ms later.
