@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `insert_audio_provisioning` cites ANSI/SCTE 242-1:2022 §7 Table 1 (`private/specs-verified/scte/audio/scte-242-1-2022.md`) for `channel_mode`; its `u8` field is unchanged.
+
 ### Breaking
 
 - `traits::OperationDef` is sealed: it is dispatch plumbing implemented by this crate's own operations only, so an associated item can be added later without breaking an implementor.

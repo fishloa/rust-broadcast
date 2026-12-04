@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The SCTE 35 `emsg` citation names ANSI/SCTE 214-1:2024 §7.7.3 (`private/specs-verified/scte/dash/scte-214-1-2024.md`); the inband rules formerly cited to 214-3 2015 moved there.
+
 ### Fixed
 
 - Whole-file rewrites of progressive files with several `mdat` boxes or several tracks pointing at one sample range are byte-identical: the plan carries the source box positions and header forms, the writer emits each box at its source boundary and writes a shared byte range once while every track's chunk offsets name it (#4704).

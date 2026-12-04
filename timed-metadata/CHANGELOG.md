@@ -6,6 +6,9 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ### Breaking
 
+- `EmsgConfig::event_duration` / `EmsgConfig::new`'s duration argument is `Option<u32>`: `None` writes `0xFFFFFFFF` for an unknown duration (ANSI/SCTE 214-1:2024 §7.7.3(4), `private/specs-verified/scte/dash/scte-214-1-2024.md`), not `0`. Wrap a known duration in `Some(..)`; `0` remains an expressible known duration.
+- `scte35_to_emsg` requires a version 1 `presentation_time` and refuses `PresentationTime::Delta` with `Error::Scte35EmsgVersionZero`: version 0 is prohibited for inband events (214-1 2024 §7.7.1(2)). Re-time a v0 box with `emsg_to_v1` and the segment's timing before emission.
+- `emsg_to_v0` refuses SCTE 35 scheme boxes with `Error::Scte35EmsgVersionZeroConversion`; the general conversion stays available for other schemes.
 - `MediaTime` and `MediaDuration` keep their 90 kHz tick count private: `MediaTime::from_90khz_ticks(ticks)` / `ticks_90khz()` replace the tuple constructor and `.0`; likewise `MediaDuration`.
 - `timed_metadata::DateRange` and `timed_metadata::PTS_HZ` are no longer re-exported; use `broadcast_hls::DateRange` and `broadcast_common::clock33::PTS_HZ` (#4560).
 - `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
@@ -28,6 +31,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ### Added
 
+- `convert::scte35_event_duration` reads an unknown `emsg` duration as `None` rather than a 13-hour span; `UNKNOWN_EVENT_DURATION` and `MAX_KNOWN_EVENT_DURATION` name the wire boundary.
 - `Error::EmsgZeroTimescale`: an emsg stating `timescale` 0 (which `isobmff` now carries as read) is refused by the conversions (#4318).
 - `convert::{event_emsg, unique_id, event_timescale}`: one timed event as the
   `emsg` box that carries it (ANSI/SCTE 214-3 §8.3.3) over the same

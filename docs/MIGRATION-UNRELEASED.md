@@ -614,3 +614,23 @@ A struct literal of `TsDemuxLimits` names the new `damaged_units` field. The
 `transmux` CLI takes `--damaged-units <drop|deliver-flagged>`; `multimux` takes
 `damaged_units` in its config (a config without it behaves as before); the
 `media-doctor` CLI delivers flagged.
+
+## 16. SCTE 35 inband `emsg` follows 214-1 2024
+
+`timed-metadata` now builds SCTE 35 `emsg` boxes as version 1 and writes
+`0xFFFFFFFF` when the duration is unknown (ANSI/SCTE 214-1:2024 §7.7.1(2),
+§7.7.3(4); `private/specs-verified/scte/dash/scte-214-1-2024.md`). The rules
+previously cited from 214-3 2015 moved into 214-1 2024; the old 214-3 `0xFFFF`
+value is superseded.
+
+```rust
+// before
+let cfg = EmsgConfig::new(ts, PresentationTime::Delta(0), 0, value, id);
+// after: version 1, PeriodStart-relative presentation_time, typed unknown duration
+let cfg = EmsgConfig::new(ts, PresentationTime::Absolute(ticks), None, value, id);
+```
+
+`scte35_event_duration` reads `0xFFFFFFFF` as `None` rather than a 13-hour span.
+`emsg_to_v0` still converts other schemes but refuses SCTE 35 boxes with
+`Error::Scte35EmsgVersionZeroConversion`; re-time a received v0 box with
+`emsg_to_v1` before re-emitting it.

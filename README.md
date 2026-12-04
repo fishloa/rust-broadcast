@@ -100,7 +100,7 @@ crates' manifests by [`tools/gen-crate-index.py`](tools/gen-crate-index.py);
 |---|---|---|---|
 | [`scte104`](scte104/) | SCTE 104 automation-to-compression messages: single/multiple operation messages and the DPI operations. | ANSI/SCTE 104 2023 | [![crates.io](https://img.shields.io/crates/v/scte104.svg)](https://crates.io/crates/scte104) |
 | [`scte35-splice`](scte35-splice/) | SCTE 35 splice_info_section: every splice command and descriptor, segmentation tables, builders. | ANSI/SCTE 35 2023r1; ETSI TS 103 752-1 V1.2.1 (DVB targeted advertising profile) | [![crates.io](https://img.shields.io/crates/v/scte35-splice.svg)](https://crates.io/crates/scte35-splice) |
-| [`timed-metadata`](timed-metadata/) | Convert SCTE 35 to/from DASH emsg and to HLS EXT-X-DATERANGE; 33-bit PTS wrap unrolling. | ANSI/SCTE 214-3 §8.3.3 (emsg carriage); RFC 8216 / rfc8216bis §4.4.5.1 (DATERANGE) | [![crates.io](https://img.shields.io/crates/v/timed-metadata.svg)](https://crates.io/crates/timed-metadata) |
+| [`timed-metadata`](timed-metadata/) | Convert SCTE 35 to/from DASH emsg and to HLS EXT-X-DATERANGE; 33-bit PTS wrap unrolling. | ANSI/SCTE 214-1:2024 §7.7.3 (inband emsg carriage; `private/specs-verified/scte/dash/scte-214-1-2024.md`); RFC 8216 / rfc8216bis §4.4.5.1 (DATERANGE) | [![crates.io](https://img.shields.io/crates/v/timed-metadata.svg)](https://crates.io/crates/timed-metadata) |
 
 **Containers and adaptive streaming**
 

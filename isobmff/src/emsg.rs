@@ -213,7 +213,7 @@ impl<'a> EmsgBox<'a> {
 
     /// `true` if `scheme_id_uri` names a SCTE 35 scheme (`urn:scte:scte35...`),
     /// in which case [`Self::message_data`] carries a SCTE 35
-    /// `splice_info_section` (SCTE 214-1 / ANSI/SCTE 35 — see crate root).
+    /// `splice_info_section` (ANSI/SCTE 214-1:2024 §7.7.3, `private/specs-verified/scte/dash/scte-214-1-2024.md`).
     pub fn is_scte35(&self) -> bool {
         // Match the prefix *with* its colon so an unrelated scheme that merely
         // starts with the same letters (`urn:scte:scte35x`) is not classified
@@ -443,10 +443,10 @@ impl broadcast_core::Serialize for EmsgBox<'_> {
 }
 
 /// The SCTE 35 scheme-URI prefix carried in `emsg.scheme_id_uri` (e.g.
-/// `urn:scte:scte35:2013:bin`), per **ANSI/SCTE 214-3 §8.3.3** for the
-/// inband form. This previously cited 214-1, which is the *MPD* carriage
-/// (`urn:scte:scte35:2014:xml+bin`, §6.8.4) — a different part for a
-/// different thing. Settled from DASH-IF IOP v4.3 §5.4.3 p.163 (#951).
+/// `urn:scte:scte35:2013:bin`), per **ANSI/SCTE 214-1:2024 §7.7.3**
+/// (`private/specs-verified/scte/dash/scte-214-1-2024.md`). The older 214-3
+/// 2015 §7.3.2 held only the scheme identity; the rules now live in 214-1
+/// 2024 (§7.7.1 bans version 0, §7.7.3 sets the time fields).
 pub const SCTE35_SCHEME_PREFIX: &str = "urn:scte:scte35";
 
 /// Parse a null-terminated UTF-8 string from the front of `data`, returning the

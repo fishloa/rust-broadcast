@@ -32,8 +32,8 @@ fn main() {
     // Build emsg config: 90 kHz timescale, segment-relative delta 0, 24 s duration.
     let cfg = EmsgConfig::new(
         timescale(90_000),
-        PresentationTime::Delta(0),
-        2_160_000,        // 24s * 90000
+        PresentationTime::Absolute(90_000),
+        Some(2_160_000),  // 24s * 90000
         "34".to_string(), // segmentation_type_id for Provider Ad Start
         event.id.unwrap_or(0),
     );

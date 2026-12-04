@@ -1,8 +1,9 @@
 //! insert_audio_provisioning request — ANSI/SCTE 104 2023 §9.8.12, Tables 9-34
 //! and 9-35 (opID 0x0112).
 //!
-//! Control usage. Carries, per audio service, the `channel_mode` (SCTE 242-1
-//! Table 1) to be set and the `Codec_index` (Table 9-35). Transcription:
+//! Control usage. Carries, per audio service, the `channel_mode` (ANSI/SCTE
+//! 242-1:2022 §7, Table 1, `private/specs-verified/scte/audio/scte-242-1-2022.md`)
+//! to be set and the `Codec_index` (Table 9-35). Transcription:
 //! `private/specs-verified/scte/scte104/ansi_scte_104/audio-and-alternate-break.md`.
 
 use alloc::vec::Vec;
@@ -90,7 +91,7 @@ broadcast_core::impl_spec_display!(CodecIndex, Unknown);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct AudioProvisioningEntry {
-    /// `channel_mode` — 1 byte, per SCTE 242-1 Table 1.
+    /// `channel_mode` — 1 byte, per ANSI/SCTE 242-1:2022 §7, Table 1.
     pub channel_mode: u8,
     /// `Codec_index` — Table 9-35.
     pub codec_index: CodecIndex,

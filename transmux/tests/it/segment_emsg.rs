@@ -15,8 +15,8 @@
 //! - ISO/IEC 14496-12:2026 §8.8 (movie fragments).
 //! - DASH-IF IOP Part 10 §6.1 (Events and Timed Metadata in MPEG-DASH / CMAF):
 //!   `emsg` boxes follow `styp` and precede `moof` in each media segment.
-//! - ANSI/SCTE 214-3 §8.3.3: SCTE 35 binary scheme for the inband `emsg`
-//!   `urn:scte:scte35:2013:bin`.
+//! - ANSI/SCTE 214-1:2024 §7.7.3 (`private/specs-verified/scte/dash/scte-214-1-2024.md`):
+//!   SCTE 35 binary scheme, version 1, and the inband `emsg` time fields.
 
 use broadcast_core::ids::TrackId;
 use isobmff::emsg::{EMSG_BOX_TYPE, EmsgBox, EmsgVersion, PresentationTime};
@@ -24,7 +24,7 @@ use transmux::{FragmentTrackData, Sample, build_media_segment, build_media_segme
 
 use test_harness::values::timescale;
 /// The SCTE 35 scheme URI for binary `splice_info_section` delivery
-/// (ANSI/SCTE 214-3 §8.3.3).
+/// (ANSI/SCTE 214-1:2024 §7.7.3, `private/specs-verified/scte/dash/scte-214-1-2024.md`).
 const SCTE35_SCHEME: &str = "urn:scte:scte35:2013:bin";
 
 /// Load the committed SCTE 35 `emsg` v0 fixture and return the raw `emsg` box

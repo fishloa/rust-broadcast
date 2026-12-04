@@ -1,6 +1,6 @@
 //! The inband event step a fMP4 origin runs over a resolved segment: the
 //! segment's timed events, as `emsg` boxes spliced in after its `styp`
-//! (ANSI/SCTE 214-3 §8.3.3).
+//! (ANSI/SCTE 214-1:2024 §7.7.3, `private/specs-verified/scte/dash/scte-214-1-2024.md`).
 //!
 //! A whole-segment request resolves to the segment's stored bytes, which are
 //! the bytes every view of it must keep (an I-frame playlist's

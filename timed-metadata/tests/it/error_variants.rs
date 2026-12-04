@@ -7,6 +7,7 @@ use timed_metadata::Error;
 use timed_metadata::convert::{SegmentTiming, emsg_to_scte35, emsg_to_v0, emsg_to_v1};
 
 const SCTE35_SCHEME: &str = "urn:scte:scte35:2013:bin";
+const GENERAL_SCHEME: &str = "urn:example:event:000:00";
 const TIMESCALE: Timescale = broadcast_core::timescale!(90_000);
 const MILLIS: Timescale = broadcast_core::timescale!(1_000);
 
@@ -52,13 +53,13 @@ fn a_non_scte35_emsg_names_its_scheme() {
 fn a_delta_beyond_u32_is_reported_with_its_value() {
     let ept = 1_000;
     let delta = u64::from(u32::MAX) + 5;
-    let e = emsg(SCTE35_SCHEME, PresentationTime::Absolute(ept + delta));
+    let e = emsg(GENERAL_SCHEME, PresentationTime::Absolute(ept + delta));
     assert!(matches!(
         emsg_to_v0(&e, &timing(ept)),
         Err(Error::EmsgDeltaOverflow(d)) if d == delta
     ));
     let at_limit = emsg(
-        SCTE35_SCHEME,
+        GENERAL_SCHEME,
         PresentationTime::Absolute(ept + u64::from(u32::MAX)),
     );
     let v0 = emsg_to_v0(&at_limit, &timing(ept)).unwrap();
@@ -67,7 +68,7 @@ fn a_delta_beyond_u32_is_reported_with_its_value() {
 
 #[test]
 fn a_presentation_time_before_the_segment_start_cannot_be_a_v0_delta() {
-    let e = emsg(SCTE35_SCHEME, PresentationTime::Absolute(99));
+    let e = emsg(GENERAL_SCHEME, PresentationTime::Absolute(99));
     assert!(matches!(
         emsg_to_v0(&e, &timing(100)),
         Err(Error::EmsgPresentationTimeBeforeEpt)
@@ -76,7 +77,7 @@ fn a_presentation_time_before_the_segment_start_cannot_be_a_v0_delta() {
 
 #[test]
 fn a_timescale_mismatch_reports_both_timescales() {
-    let e = emsg(SCTE35_SCHEME, PresentationTime::Delta(1));
+    let e = emsg(GENERAL_SCHEME, PresentationTime::Delta(1));
     let mut t = timing(0);
     t.timescale = MILLIS;
     assert!(matches!(

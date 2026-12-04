@@ -94,7 +94,7 @@ paths; every one of them is private-only now.
 |---|---|---|---|---|---|---|
 | ANSI/SCTE 35 | Digital Program Insertion cueing | 2023r1 | `scte35-splice` (and consumers `timed-metadata`, `ssai-runtime`, `playout-runtime`, `media-doctor`, `compliance-probe`) | Full | `scte35-splice/docs/` | All splice commands and descriptors. |
 | ANSI/SCTE 104 | Automation to compression API | 2023 | `scte104` | Full (messages + operations) | `private/specs-verified/scte/scte104/ansi_scte_104/` | |
-| ANSI/SCTE 214-3 | SCTE 35 in DASH (`emsg`) | edition unverified | `timed-metadata`, `isobmff`, `transmux` | Partial | — | §8.3.3 `emsg` carriage, scheme `urn:scte:scte35:2013:bin`. |
+| ANSI/SCTE 214-1 | SCTE 35 in DASH (`emsg`) | 2024, `private/specs-verified/scte/dash/scte-214-1-2024.md` | `timed-metadata`, `isobmff`, `transmux`, `hls-runtime` | Partial | — | §7.7.1 inband events, §7.7.3 `emsg` carriage, scheme `urn:scte:scte35:2013:bin`; the 214-3 2015 rules moved here. |
 | ANSI/CTA-608-E | Line 21 data services | S-2019 | `cc-data` (`decode`), `caption-convert`, `timed-metadata` | Partial | `private/specs-verified/captions/cc-data/decode/cea608-decode.md` | Byte-pair decode model. |
 | ANSI/CTA-708-E | DTV closed captioning | S-2023 | `cc-data` (`decode`), `caption-convert`, `timed-metadata` | Partial | `private/specs-verified/captions/cc-data/decode/cea708-decode.md` | Service-block decode model. |
 | ATSC A/53 Part 4 | MPEG-2 video system characteristics (caption carriage) | 2009 | `transmux`, `cc-data` | Partial | `private/specs-verified/mpeg/transmux/codec/a53-caption-sei.md` | `GA94` user data / SEI extraction. |

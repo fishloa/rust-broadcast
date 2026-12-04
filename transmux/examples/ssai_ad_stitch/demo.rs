@@ -524,7 +524,7 @@ pub fn run() -> Result<Demo, Box<dyn Error>> {
     let emsg_cfg = EmsgConfig::new(
         spliced_video.spec.timescale,
         PresentationTime::Absolute(at_ticks),
-        ad_duration_ticks_90k as u32,
+        Some(ad_duration_ticks_90k as u32),
         EMSG_VALUE_PROVIDER_AD_START.to_string(),
         SPLICE_EVENT_ID,
     );

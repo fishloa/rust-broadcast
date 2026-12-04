@@ -310,7 +310,7 @@ lifecycle = "active"
 [crate.timed-metadata]
 domain = "signalling"
 summary = "Convert SCTE 35 to/from DASH emsg and to HLS EXT-X-DATERANGE; 33-bit PTS wrap unrolling."
-standards = "ANSI/SCTE 214-3 §8.3.3 (emsg carriage); RFC 8216 / rfc8216bis §4.4.5.1 (DATERANGE)"
+standards = "ANSI/SCTE 214-1:2024 §7.7.3 (inband emsg carriage; `private/specs-verified/scte/dash/scte-214-1-2024.md`); RFC 8216 / rfc8216bis §4.4.5.1 (DATERANGE)"
 what = "Lossless conversion of SCTE 35 cues between in-band TS, DASH `emsg` (both directions) and HLS `EXT-X-DATERANGE` (SCTE 35 to DATERANGE only), keeping the original section bytes, with a `Timeline` that unrolls 33-bit PTS wraps (its `PtsUnroller` is shared with `caption-convert`). Caption conversion lives in `caption-convert`."
 crates_io = true
 lifecycle = "active"
