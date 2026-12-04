@@ -21,6 +21,7 @@ use media_plane::trunk::{RetentionClass, Trunk};
 use multimux::config::PushFormat;
 use multimux::push::{RtmpTransport, RtmpTransportConfig, drive_push};
 use rtmp_runtime::server::{ServerEvent, ServerSession};
+use rtmp_runtime::target::RtmpTarget;
 use test_harness::values::timescale;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -138,10 +139,11 @@ async fn drive_push_negotiates_and_carries_only_flv_compatible_tracks() {
     // The client side: `drive_push` itself -- the production entry point
     // `crate::origin::spawn_push_outputs` calls for a configured
     // `rtmp_push` output.
-    let cfg = RtmpTransportConfig::default()
-        .with_app("live".to_string())
-        .with_stream_key("test".to_string());
     let url = format!("rtmp://{addr}/live/test");
+    let cfg = RtmpTransportConfig::new(
+        RtmpTarget::parse(&url).expect("a valid test target"),
+        multimux::source::default_timeouts(),
+    );
     let cancel = CancellationToken::new();
     let push_cancel = cancel.clone();
     let push_task = tokio::spawn(async move {

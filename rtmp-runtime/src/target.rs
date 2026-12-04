@@ -144,11 +144,7 @@ impl RtmpTarget {
     /// Parse a URL, substituting a caller's `app` when it names none and
     /// `stream_key` when it names no key. Other errors are returned unchanged
     /// so the caller can report or skip the output.
-    pub fn parse_or_default(
-        url: &str,
-        app: &str,
-        stream_key: &str,
-    ) -> Result<Self, RtmpUrlError> {
+    pub fn parse_or_default(url: &str, app: &str, stream_key: &str) -> Result<Self, RtmpUrlError> {
         match Self::parse(url) {
             Ok(target) => Ok(target),
             Err(RtmpUrlError::NoApp) => Self::from_parts(url, app, stream_key),
@@ -310,9 +306,7 @@ mod tests {
         assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("app/inst", "key"));
         assert_eq!(t.tc_url(), "rtmp://h/app/inst");
         assert_eq!(
-            RtmpTarget::parse("rtmp://h/live/key/")
-                .unwrap()
-                .stream_key,
+            RtmpTarget::parse("rtmp://h/live/key/").unwrap().stream_key,
             "key/"
         );
     }
@@ -320,7 +314,10 @@ mod tests {
     #[test]
     fn parse_or_default_keeps_the_named_app_and_fills_only_the_missing_piece() {
         let t = RtmpTarget::parse_or_default("rtmp://h/myapp", "live", "default").unwrap();
-        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("myapp", "default"));
+        assert_eq!(
+            (t.app.as_str(), t.stream_key.as_str()),
+            ("myapp", "default")
+        );
         let t = RtmpTarget::parse_or_default("rtmp://h/", "live", "default").unwrap();
         assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("live", "default"));
         assert!(matches!(

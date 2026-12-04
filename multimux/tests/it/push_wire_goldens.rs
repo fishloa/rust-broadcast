@@ -15,6 +15,7 @@
 
 use multimux::push::{PushTransport, RtmpTransport, RtmpTransportConfig};
 use rtmp_runtime::server::{ServerEvent, ServerSession};
+use rtmp_runtime::target::RtmpTarget;
 use std::fmt::Write as _;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -107,10 +108,11 @@ async fn rtmp_push_wire_bodies_match_the_recorded_golden() {
         flv_bytes
     });
 
-    let cfg = RtmpTransportConfig::default()
-        .with_app("live".to_string())
-        .with_stream_key("test".to_string());
     let url = format!("rtmp://{addr}/live/test");
+    let cfg = RtmpTransportConfig::new(
+        RtmpTarget::parse(&url).expect("a valid test target"),
+        multimux::source::default_timeouts(),
+    );
     let mut transport = tokio::time::timeout(GUARD, RtmpTransport::connect(&url, &cfg))
         .await
         .expect("connect must not hang")

@@ -1751,11 +1751,12 @@ fn spawn_push_outputs(
                     let (url, reconnect) = (url.clone(), reconnect.clone());
                     async move {
                         tracing::info!(url = %crate::redact::redact_destination(&url), "RTMP push output starting");
-                        let defaults = crate::push::RtmpTransportConfig::default();
+                        let default_app = "live".to_string();
+                        let default_key = String::new();
                         let target = match rtmp_runtime::target::RtmpTarget::parse_or_default(
                             &url,
-                            &defaults.app,
-                            &defaults.stream_key,
+                            &default_app,
+                            &default_key,
                         ) {
                             Ok(target) => target,
                             Err(err) => {
@@ -1767,11 +1768,10 @@ fn spawn_push_outputs(
                                 return;
                             }
                         };
-                        let config = crate::push::RtmpTransportConfig {
-                            app: target.app,
-                            stream_key: target.stream_key,
-                            ..defaults
-                        };
+                        let config = crate::push::RtmpTransportConfig::new(
+                            target,
+                            crate::source::default_timeouts(),
+                        );
                         crate::push::drive_push::<crate::push::RtmpTransport>(
                             trunk, url, config, format, reconnect, cancel,
                         )

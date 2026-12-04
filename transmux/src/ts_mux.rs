@@ -3416,7 +3416,9 @@ mod tests {
         inherited.extend_from_slice(&ca);
         inherited.extend_from_slice(&private);
 
-        let merged = merge_es_info_descriptors(&inherited, &[]).expect("no overflow").0;
+        let merged = merge_es_info_descriptors(&inherited, &[])
+            .expect("no overflow")
+            .0;
 
         let mut expected = lang;
         expected.extend_from_slice(&private);
@@ -3449,7 +3451,9 @@ mod tests {
         inherited.extend_from_slice(&after);
 
         let synthesized = alloc::vec![mpegh_3daudio_descriptor(0x0B, 0x01).unwrap()];
-        let merged = merge_es_info_descriptors(&inherited, &synthesized).expect("no overflow").0;
+        let merged = merge_es_info_descriptors(&inherited, &synthesized)
+            .expect("no overflow")
+            .0;
 
         // Exactly one occurrence of the extension tag, holding the
         // synthesized (grounded-in-CodecConfig) bytes, not the stale
@@ -3493,7 +3497,9 @@ mod tests {
         let inherited = other_extension.clone();
 
         let synthesized = alloc::vec![mpegh_3daudio_descriptor(0x0B, 0x01).unwrap()];
-        let merged = merge_es_info_descriptors(&inherited, &synthesized).expect("no overflow").0;
+        let merged = merge_es_info_descriptors(&inherited, &synthesized)
+            .expect("no overflow")
+            .0;
 
         let mut expected = other_extension;
         expected.extend_from_slice(&mpegh_3daudio_descriptor(0x0B, 0x01).unwrap());
@@ -3514,7 +3520,9 @@ mod tests {
             core::iter::repeat_n(descriptor, 1365).flatten().collect();
         assert_eq!(at_cap.len(), MAX_ES_INFO_LENGTH);
         assert_eq!(
-            merge_es_info_descriptors(&at_cap, &[]).expect("exactly at the cap is legal").0,
+            merge_es_info_descriptors(&at_cap, &[])
+                .expect("exactly at the cap is legal")
+                .0,
             at_cap,
             "a loop of exactly the cap is neither truncated nor refused"
         );
