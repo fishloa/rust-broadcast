@@ -127,9 +127,9 @@ assert!(matches!(parsed.clear.as_ref().unwrap().command, AnyCommand::TimeSignal(
   Serializers reject `sap_type` > 3, `encryption_algorithm` > 63, audio
   `bit_stream_mode` > 7 and `num_channels` > 15 with `Error::FieldOverflow`.
 - **DVB-TA** (`dvb_ta`): `DVB_DAS_descriptor`, compact SCTE 35 (Tables 6 and 8 as
-  re-aligned from the PDF, typed preserved `reserved` fields), stream-event payload
-  with an RFC 4648 base-64 helper, PPO/DPO profiling helpers.
-- **Live cue tracking** (`tracker`): `SpliceTracker` (open `splice_insert` events, oldest evicted past `TrackerLimits::max_open_events`; `feed` rejects a legally repeated packet by its continuity counter and reports every non-cue section as `NoCue` instead of dropping it), `splice_event`, `judge_splice_time` and the `SpliceSanity`/`SpliceObservation` verdicts, the one cue-sanity engine shared by `media-doctor` and `compliance-probe`.
+  re-aligned from the PDF, typed preserved `reserved` fields), stream-event payload,
+  PPO/DPO profiling helpers. Base-64 encoding lives in `broadcast_common::base64`.
+- **Live cue tracking** (`tracker`): `SpliceTracker` (open `splice_insert` events, oldest evicted past `TrackerLimits::max_open_events`; `feed` rejects a legally repeated packet by its continuity counter and reports every non-cue section as `NoCue` instead of dropping it), `splice_event`, `judge_splice_time` and the `SpliceSanity`/`SpliceObservation` verdicts, and `CueTiming` / `classify_cue_timing` for immediate / future / past target times, the one cue-sanity engine shared by `media-doctor` and `compliance-probe`.
 - **Dispatch**: `AnyCommand` and `AnySpliceDescriptor` are generated from single
   `declare_*!` lists with compile-time drift tests; adding a type is one line.
 
@@ -137,7 +137,8 @@ assert!(matches!(parsed.clear.as_ref().unwrap().command, AnyCommand::TimeSignal(
 
 - Zero-copy `Parse<'a>` / `Serialize`; parse, serialize, byte-identical round trip is a
   hard invariant, exercised on real captures (`fixtures/ts/scte35-*.ts`).
-- Reserved bits are written as `1` on serialize and ignored on parse.
+- Reserved bits are typed `ReservedOnes<N>` fields written back as parsed; a
+  hand-built value uses the spec's all-ones fill by default.
 - `Error` is `#[non_exhaustive]`; the crate is `no_std` + `alloc` without `std`.
 - `serde` output is Serialize-only (no Deserialize).
 

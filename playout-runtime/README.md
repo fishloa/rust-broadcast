@@ -121,7 +121,7 @@ assert!(insert.out_of_network_indicator);
   unrolls a raw 33-bit PTS first.
 - **`scte35`**: `build_splice_insert(BreakEdge, event_id, requested_pts:
   Clock33, candidates: &[Clock33], max_delta: Duration, break_duration:
-  Option<Duration>)` returns the `ConditionedSplicePoint` and the
+  Option<Duration>)` returns the `ssai-runtime` `ConditionedSplicePoint` and the
   `SpliceInsert`; `to_section` wraps it in a clear `SpliceInfoSection`.
   Distances are circular on the 33-bit PTS clock, and the reported point and
   the cue's `pts_time` name the same boundary.
