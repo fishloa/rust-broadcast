@@ -1,7 +1,7 @@
 //! The `broadcast_core::Profile` presets of this crate's bounds. Every number is
 //! a documented constant used only by a `for_profile` body; the caller replaces
-//! any field through its typed `with_*` setter. Embedded values are provisional
-//! until measured on armv7/wasm32 (#4766).
+//! any field through its typed `with_*` setter. No preset refuses a message a
+//! real encoder sends.
 
 use crate::amf0::Amf0Limits;
 use crate::chunk::ChunkLimits;
@@ -9,44 +9,76 @@ use crate::client::ClientLimits;
 use crate::server::ServerLimits;
 use broadcast_core::Profile;
 
-const CHUNK_MAX_CHUNK_SIZE_EMBEDDED: u32 = 1 << 16;
-const CHUNK_MAX_CHUNK_SIZE_DEVICE: u32 = 1 << 20;
+/// Embedded: 16 MiB, so no peer's Set Chunk Size is refused (a refused size mis-frames the session); memory is bounded by the in-progress cap. Provisional until measured on armv7/wasm32 (#4766).
+const CHUNK_MAX_CHUNK_SIZE_EMBEDDED: u32 = 16 * 1024 * 1024;
+/// Device: 16 MiB, so no server's Set Chunk Size is refused; memory is bounded by the in-progress cap.
+const CHUNK_MAX_CHUNK_SIZE_DEVICE: u32 = 16 * 1024 * 1024;
+/// Server: 16 MiB, so no encoder's Set Chunk Size is refused.
 const CHUNK_MAX_CHUNK_SIZE_SERVER: u32 = 16 * 1024 * 1024;
+/// Headend: 16 MiB, so no encoder's Set Chunk Size is refused.
 const CHUNK_MAX_CHUNK_SIZE_HEADEND: u32 = 16 * 1024 * 1024;
 
-const CHUNK_MAX_MESSAGE_LEN_EMBEDDED: u32 = 1 << 16;
-const CHUNK_MAX_MESSAGE_LEN_DEVICE: u32 = 1 << 20;
+/// Embedded: 8 MiB holds a 4K keyframe message, so real video is never dropped. Provisional until measured on armv7/wasm32 (#4766).
+const CHUNK_MAX_MESSAGE_LEN_EMBEDDED: u32 = 8 * 1024 * 1024;
+/// Device: 8 MiB holds a 4K keyframe message.
+const CHUNK_MAX_MESSAGE_LEN_DEVICE: u32 = 8 * 1024 * 1024;
+/// Server: 8 MiB holds a 4K keyframe message.
 const CHUNK_MAX_MESSAGE_LEN_SERVER: u32 = 8 * 1024 * 1024;
-const CHUNK_MAX_MESSAGE_LEN_HEADEND: u32 = 8 * 1024 * 1024;
+/// Headend: 16 MiB, above the 24-bit `message_length` field's largest value.
+const CHUNK_MAX_MESSAGE_LEN_HEADEND: u32 = 16 * 1024 * 1024;
 
+/// Embedded: 16 chunk streams, several times the handful a real peer opens. Provisional until measured on armv7/wasm32 (#4766).
 const CHUNK_MAX_CSID_EMBEDDED: usize = 16;
+/// Device: 32 chunk streams, several times the handful a real server opens.
 const CHUNK_MAX_CSID_DEVICE: usize = 32;
+/// Server: 64 chunk streams, several times what an encoder opens.
 const CHUNK_MAX_CSID_SERVER: usize = 64;
+/// Headend: 256 chunk streams across a contribution encoder's many streams.
 const CHUNK_MAX_CSID_HEADEND: usize = 256;
 
-const CHUNK_MAX_IN_PROGRESS_BYTES_EMBEDDED: usize = 1 << 20;
-const CHUNK_MAX_IN_PROGRESS_BYTES_DEVICE: usize = 4 * 1024 * 1024;
+/// Embedded: 8 MiB, one largest message in progress. Provisional until measured on armv7/wasm32 (#4766).
+const CHUNK_MAX_IN_PROGRESS_BYTES_EMBEDDED: usize = 8 * 1024 * 1024;
+/// Device: 16 MiB, a largest video message beside interleaved audio.
+const CHUNK_MAX_IN_PROGRESS_BYTES_DEVICE: usize = 16 * 1024 * 1024;
+/// Server: 16 MiB, a largest video message beside interleaved audio.
 const CHUNK_MAX_IN_PROGRESS_BYTES_SERVER: usize = 16 * 1024 * 1024;
+/// Headend: 64 MiB across every in-progress message of a busy contribution link.
 const CHUNK_MAX_IN_PROGRESS_BYTES_HEADEND: usize = 64 * 1024 * 1024;
 
-const AMF0_MAX_DEPTH_EMBEDDED: usize = 8;
-const AMF0_MAX_DEPTH_DEVICE: usize = 16;
+/// Embedded: 16 levels, far deeper than any command or metadata object nests. Provisional until measured on armv7/wasm32 (#4766).
+const AMF0_MAX_DEPTH_EMBEDDED: usize = 16;
+/// Device: 32 levels, far deeper than any command or metadata object nests.
+const AMF0_MAX_DEPTH_DEVICE: usize = 32;
+/// Server: 32 levels, far deeper than any command or metadata object nests.
 const AMF0_MAX_DEPTH_SERVER: usize = 32;
+/// Headend: 32 levels, far deeper than any command or metadata object nests.
 const AMF0_MAX_DEPTH_HEADEND: usize = 32;
 
-const AMF0_MAX_VALUES_EMBEDDED: usize = 256;
-const AMF0_MAX_VALUES_DEVICE: usize = 1024;
+/// Embedded: 1024 values, many times a live `connect` or `onMetaData` body. Provisional until measured on armv7/wasm32 (#4766).
+const AMF0_MAX_VALUES_EMBEDDED: usize = 1024;
+/// Device: 4096 values, many times a live `onMetaData` body.
+const AMF0_MAX_VALUES_DEVICE: usize = 4096;
+/// Server: 4096 values, many times an encoder's `onMetaData` body.
 const AMF0_MAX_VALUES_SERVER: usize = 4096;
+/// Headend: 16 384 values, room for an `onMetaData` with a keyframe index.
 const AMF0_MAX_VALUES_HEADEND: usize = 16_384;
 
+/// Embedded: 16 KiB of command body, several times a real `connect`. Provisional until measured on armv7/wasm32 (#4766).
 const SERVER_MAX_COMMAND_LEN_EMBEDDED: usize = 16 * 1024;
+/// Device: 32 KiB of command body, several times a real `connect`.
 const SERVER_MAX_COMMAND_LEN_DEVICE: usize = 32 * 1024;
+/// Server: 64 KiB of command body, several times a real `connect`.
 const SERVER_MAX_COMMAND_LEN_SERVER: usize = 64 * 1024;
+/// Headend: 64 KiB of command body, several times a real `connect`.
 const SERVER_MAX_COMMAND_LEN_HEADEND: usize = 64 * 1024;
 
+/// Embedded: 2 wrong stream keys, a mistyped key and its retry. Provisional until measured on armv7/wasm32 (#4766).
 const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_EMBEDDED: u32 = 2;
+/// Device: 2 wrong stream keys, a mistyped key and its retry.
 const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_DEVICE: u32 = 2;
+/// Server: 3 wrong stream keys before the connection is closed, slowing key guessing.
 const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_SERVER: u32 = 3;
+/// Headend: 8 wrong stream keys, for an encoder cycling its configured keys.
 const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_HEADEND: u32 = 8;
 
 impl ChunkLimits {
@@ -249,6 +281,16 @@ mod tests {
             crate::server::ServerLimits::for_profile(Profile::Headend).max_failed_publish_attempts,
             8
         );
+    }
+
+    #[test]
+    fn every_preset_holds_a_4k_keyframe_message() {
+        for profile in Profile::ALL {
+            let chunk = ChunkLimits::for_profile(profile);
+            assert!(chunk.max_message_len >= 8 * 1024 * 1024, "{profile:?}");
+            assert!(chunk.max_in_progress_bytes >= chunk.max_message_len as usize, "{profile:?}");
+            assert_eq!(chunk.max_chunk_size, 16 * 1024 * 1024, "{profile:?}");
+        }
     }
 
     #[test]

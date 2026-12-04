@@ -8,7 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `ChunkLimits`, `Amf0Limits`, `ClientLimits` and `ServerLimits` carry `for_profile(broadcast_core::Profile)` presets with typed `with_*` setters (#4766, #4775).
+- `ChunkLimits`, `Amf0Limits`, `ClientLimits` and `ServerLimits` carry `for_profile(broadcast_core::Profile)` presets with typed `with_*` setters (#4766, #4775). Every preset accepts any Set Chunk Size up to 16 MiB and buffers a message of at least 8 MiB, so a 4K keyframe is never dropped.
 
 ## [0.13.0] - 2026-12-04
 ### Breaking
