@@ -198,6 +198,7 @@ fn no_descriptor_declares_nothing() {
 fn hevc_config() -> CodecConfig {
     CodecConfig::Hevc {
         config: HEVCConfigurationBox::new(HEVCDecoderConfigurationRecord {
+            reserved: isobmff::HvcCReserved::default(),
             configuration_version: 1,
             general_profile_space: 0,
             general_tier_flag: false,

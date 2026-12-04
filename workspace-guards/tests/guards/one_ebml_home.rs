@@ -97,7 +97,7 @@ fn check(c: &Crate, files: &[(String, String)]) -> Vec<String> {
     let mut violations = Vec::new();
     let mut used = vec![false; c.allow.len()];
     for (rel, text) in files {
-        let source = workspace_guards::scan::non_test_source_blanked(text);
+        let source = workspace_guards::scan::non_test_source(text);
         let masked = workspace_guards::scan::blank_comments_and_strings(&source);
         for (index, line) in masked.lines().enumerate() {
             if !line.contains("0x") && !line.contains("0X") {

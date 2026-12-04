@@ -130,6 +130,44 @@ pub struct DashifIngestConfig {
     pub mpd_limits: broadcast_dash::limits::Limits,
 }
 
+/// One ingested media object's byte ceiling on every profile: a 4K object must fit on Embedded too, and a ceiling allocates nothing (#4766).
+const MEDIA_UNIT_MAX_BYTES: usize = 64 << 20;
+
+/// Embedded: the buffered object body cap for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
+const INGEST_MAX_BUFFERED_OBJECT_BYTES_EMBEDDED: usize = 4 << 20;
+/// Device: the buffered object body cap for this deployment class.
+const INGEST_MAX_BUFFERED_OBJECT_BYTES_DEVICE: usize = 16 << 20;
+/// Server: the buffered object body cap for this deployment class.
+const INGEST_MAX_BUFFERED_OBJECT_BYTES_SERVER: usize = 64 << 20;
+/// Headend: the buffered object body cap for this deployment class.
+const INGEST_MAX_BUFFERED_OBJECT_BYTES_HEADEND: usize = 256 << 20;
+
+/// Embedded: the total buffered object bytes for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
+const INGEST_BUFFERED_BUDGET_BYTES_EMBEDDED: usize = 16 << 20;
+/// Device: the total buffered object bytes for this deployment class.
+const INGEST_BUFFERED_BUDGET_BYTES_DEVICE: usize = 64 << 20;
+/// Server: the total buffered object bytes for this deployment class.
+const INGEST_BUFFERED_BUDGET_BYTES_SERVER: usize = 256 << 20;
+/// Headend: the total buffered object bytes for this deployment class.
+const INGEST_BUFFERED_BUDGET_BYTES_HEADEND: usize = 512 << 20;
+
+/// Embedded: the buffered samples per object for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
+const INGEST_MAX_BUFFERED_SAMPLES_EMBEDDED: usize = 256;
+/// Device: the buffered samples per object for this deployment class.
+const INGEST_MAX_BUFFERED_SAMPLES_DEVICE: usize = 1024;
+/// Server: the buffered samples per object for this deployment class.
+const INGEST_MAX_BUFFERED_SAMPLES_SERVER: usize = 4096;
+/// Headend: the buffered samples per object for this deployment class.
+const INGEST_MAX_BUFFERED_SAMPLES_HEADEND: usize = 16 << 10;
+
+/// Embedded: the one read chunk for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
+const INGEST_MAX_READ_BYTES_EMBEDDED: usize = 1 << 20;
+/// Device: the one read chunk for this deployment class.
+const INGEST_MAX_READ_BYTES_DEVICE: usize = 4 << 20;
+/// Server: the one read chunk for this deployment class.
+const INGEST_MAX_READ_BYTES_SERVER: usize = 16 << 20;
+/// Headend: the one read chunk for this deployment class.
+const INGEST_MAX_READ_BYTES_HEADEND: usize = 64 << 20;
 /// The byte caps of a [`DashifIngestConfig`], all the caller's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DashifIngestLimits {
@@ -143,6 +181,76 @@ pub struct DashifIngestLimits {
     pub max_buffered_samples: usize,
     /// See [`DashifIngestConfig::max_read_bytes`].
     pub max_read_bytes: usize,
+}
+
+impl DashifIngestLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_object_bytes: MEDIA_UNIT_MAX_BYTES,
+            max_buffered_object_bytes: profile.select(
+                INGEST_MAX_BUFFERED_OBJECT_BYTES_EMBEDDED,
+                INGEST_MAX_BUFFERED_OBJECT_BYTES_DEVICE,
+                INGEST_MAX_BUFFERED_OBJECT_BYTES_SERVER,
+                INGEST_MAX_BUFFERED_OBJECT_BYTES_HEADEND,
+            ),
+            buffered_budget_bytes: profile.select(
+                INGEST_BUFFERED_BUDGET_BYTES_EMBEDDED,
+                INGEST_BUFFERED_BUDGET_BYTES_DEVICE,
+                INGEST_BUFFERED_BUDGET_BYTES_SERVER,
+                INGEST_BUFFERED_BUDGET_BYTES_HEADEND,
+            ),
+            max_buffered_samples: profile.select(
+                INGEST_MAX_BUFFERED_SAMPLES_EMBEDDED,
+                INGEST_MAX_BUFFERED_SAMPLES_DEVICE,
+                INGEST_MAX_BUFFERED_SAMPLES_SERVER,
+                INGEST_MAX_BUFFERED_SAMPLES_HEADEND,
+            ),
+            max_read_bytes: profile.select(
+                INGEST_MAX_READ_BYTES_EMBEDDED,
+                INGEST_MAX_READ_BYTES_DEVICE,
+                INGEST_MAX_READ_BYTES_SERVER,
+                INGEST_MAX_READ_BYTES_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_object_bytes`].
+    #[must_use]
+    pub fn with_max_object_bytes(mut self, max_object_bytes: usize) -> Self {
+        self.max_object_bytes = max_object_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_buffered_object_bytes`].
+    #[must_use]
+    pub fn with_max_buffered_object_bytes(mut self, max_buffered_object_bytes: usize) -> Self {
+        self.max_buffered_object_bytes = max_buffered_object_bytes;
+        self
+    }
+
+    /// Replace [`Self::buffered_budget_bytes`].
+    #[must_use]
+    pub fn with_buffered_budget_bytes(mut self, buffered_budget_bytes: usize) -> Self {
+        self.buffered_budget_bytes = buffered_budget_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_buffered_samples`].
+    #[must_use]
+    pub fn with_max_buffered_samples(mut self, max_buffered_samples: usize) -> Self {
+        self.max_buffered_samples = max_buffered_samples;
+        self
+    }
+
+    /// Replace [`Self::max_read_bytes`].
+    #[must_use]
+    pub fn with_max_read_bytes(mut self, max_read_bytes: usize) -> Self {
+        self.max_read_bytes = max_read_bytes;
+        self
+    }
 }
 
 impl DashifIngestConfig {
@@ -1008,5 +1116,59 @@ mod tests {
             }
             other => panic!("expected the damage stop, got {other:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod ingest_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn ingest_object_cap_is_equal_on_every_profile() {
+        for profile in Profile::ALL {
+            assert_eq!(
+                DashifIngestLimits::for_profile(profile).max_object_bytes,
+                64 * 1024 * 1024
+            );
+        }
+    }
+
+    #[test]
+    fn ingest_presets_pin_every_server_field_as_a_literal() {
+        let l = DashifIngestLimits::for_profile(Profile::Server);
+        assert_eq!(l.max_object_bytes, 64 * 1024 * 1024);
+        assert_eq!(l.max_buffered_object_bytes, 64 * 1024 * 1024);
+        assert_eq!(l.buffered_budget_bytes, 256 * 1024 * 1024);
+        assert_eq!(l.max_buffered_samples, 4096);
+        assert_eq!(l.max_read_bytes, 16 * 1024 * 1024);
+    }
+
+    #[test]
+    fn ingest_presets_pin_every_headend_field_as_a_literal() {
+        let l = DashifIngestLimits::for_profile(Profile::Headend);
+        assert_eq!(l.max_object_bytes, 64 * 1024 * 1024);
+        assert_eq!(l.max_buffered_object_bytes, 256 * 1024 * 1024);
+        assert_eq!(l.buffered_budget_bytes, 512 * 1024 * 1024);
+        assert_eq!(l.max_buffered_samples, 16 * 1024);
+        assert_eq!(l.max_read_bytes, 64 * 1024 * 1024);
+    }
+
+    #[test]
+    fn caps_grow_with_the_profile() {
+        let values = Profile::ALL.map(|p| {
+            let l = DashifIngestLimits::for_profile(p);
+            [
+                l.max_buffered_object_bytes,
+                l.buffered_budget_bytes,
+                l.max_buffered_samples,
+                l.max_read_bytes,
+            ]
+        });
+        assert!(
+            values
+                .windows(2)
+                .all(|w| w[0].iter().zip(w[1].iter()).all(|(a, b)| a <= b))
+        );
     }
 }

@@ -888,6 +888,17 @@ struct MpdCache {
     entries: HashMap<DashFlavour, Arc<OnceLock<Option<String>>>>,
 }
 
+/// Keeps an unrepresentable Period a missing MPD, not a caller error.
+fn period_or_none(
+    result: Result<Option<String>, DurationError>,
+) -> Result<Option<String>, DurationError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(DurationError::Unrepresentable) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Render the MPD for a program's window, with the presentation `origin` for
 /// `availabilityStartTime` so a golden can freeze the wall-clock value.
 ///
@@ -940,8 +951,10 @@ struct MpdCache {
 /// `$Number$` there numbers segments consecutively, and `S@n` would change the
 /// addressing every client of this `@duration` MPD relies on (§5.3.9.6).
 ///
-/// `None` if no track in the window's specs is representable (nothing
-/// recorded yet, or every recorded track is opaque).
+/// `Err(DurationError)` when a duration the MPD needs is zero or invalid.
+/// `Ok(None)` if no track in the window's specs is representable (nothing
+/// recorded yet, or every recorded track is opaque) or a Period cannot be
+/// rendered, on the single-Period and the multi-Period path alike.
 pub fn render_mpd_at(
     name: &str,
     state: &DashState,
@@ -953,7 +966,33 @@ pub fn render_mpd_at(
     flavour: DashFlavour,
     serving: Option<&dyn DashServing>,
     limits: &broadcast_dash::limits::Limits,
-) -> Option<String> {
+) -> Result<Option<String>, DurationError> {
+    period_or_none(render_periods(
+        name,
+        state,
+        window,
+        origin,
+        target_duration,
+        part_target,
+        min_buffer_time,
+        flavour,
+        serving,
+        limits,
+    ))
+}
+
+fn render_periods(
+    name: &str,
+    state: &DashState,
+    window: &[DashWindowSegment],
+    origin: Timestamp,
+    target_duration: Duration,
+    part_target: Duration,
+    min_buffer_time: Duration,
+    flavour: DashFlavour,
+    serving: Option<&dyn DashServing>,
+    limits: &broadcast_dash::limits::Limits,
+) -> Result<Option<String>, DurationError> {
     let plans = period_plans(state, window, serving);
     let first_number = state.epoch.first_number;
     if let [only] = plans.as_slice()
@@ -963,17 +1002,17 @@ pub fn render_mpd_at(
         return render_period_document(
             window,
             &only.specs,
-            PeriodDocument {
-                start_number: first_number,
-                has_segments: only.has_segments,
-                instance: only.instance,
-                init_generation: only.init_generation,
+            PeriodDocument::new(
+                first_number,
+                only.has_segments,
+                only.instance,
+                only.init_generation,
                 origin,
                 target_duration,
                 part_target,
                 min_buffer_time,
                 flavour,
-            },
+            )?,
             limits,
         );
     }
@@ -981,39 +1020,54 @@ pub fn render_mpd_at(
     let mut xml_of_first = String::new();
     let mut rendered: Vec<u64> = Vec::new();
     for plan in &plans {
-        let xml = render_period_document(
+        let Some(xml) = render_period_document(
             window,
             &plan.specs,
-            PeriodDocument {
-                start_number: plan.anchor.first_public_seq,
-                has_segments: plan.has_segments,
-                instance: plan.instance,
-                init_generation: plan.init_generation,
+            PeriodDocument::new(
+                plan.anchor.first_public_seq,
+                plan.has_segments,
+                plan.instance,
+                plan.init_generation,
                 origin,
                 target_duration,
                 part_target,
                 min_buffer_time,
                 flavour,
-            },
+            )?,
             limits,
-        )?;
+        )?
+        else {
+            return Ok(None);
+        };
         if periods.is_empty() {
             xml_of_first = xml.clone();
         }
-        let parsed = Mpd::parse_with(xml.as_bytes(), limits).ok()?;
+        let parsed =
+            Mpd::parse_with(xml.as_bytes(), limits).map_err(|_| DurationError::Unrepresentable)?;
         if parsed.periods.is_empty() {
             continue;
         }
-        let mut period = parsed.periods.first()?.clone();
+        let mut period = parsed
+            .periods
+            .first()
+            .ok_or(DurationError::Unrepresentable)?
+            .clone();
         let nominal_secs = target_duration.as_secs_f64();
-        let start = period_start(plan.anchor.first_public_seq, first_number, nominal_secs)?;
+        let start = period_start(plan.anchor.first_public_seq, first_number, nominal_secs)
+            .ok_or(DurationError::Unrepresentable)?;
         period.id = Some(plan.anchor.ordinal.to_string());
         period.start = Some(start);
         period.duration = match plan.end_seq {
-            Some(end) => Some(period_start(end, first_number, nominal_secs)?.checked_sub(start)?),
+            Some(end) => Some(
+                period_start(end, first_number, nominal_secs)
+                    .and_then(|end| end.checked_sub(start))
+                    .ok_or(DurationError::Unrepresentable)?,
+            ),
             None => None,
         };
-        set_presentation_time_offset(&mut period, plan.anchor.media_start_ns)?;
+        if set_presentation_time_offset(&mut period, plan.anchor.media_start_ns).is_none() {
+            return Err(DurationError::Unrepresentable);
+        }
         let asset = plan.anchor.asset.or_else(|| {
             plans
                 .iter()
@@ -1040,8 +1094,10 @@ pub fn render_mpd_at(
         rendered.push(plan.anchor.ordinal);
         periods.push(period);
     }
-    let template = Mpd::parse_with(xml_of_first.as_bytes(), limits).ok()?;
-    assemble_mpd(&template, periods, origin, window)
+    let Ok(template) = Mpd::parse_with(xml_of_first.as_bytes(), limits) else {
+        return Ok(None);
+    };
+    Ok(assemble_mpd(&template, periods, origin, window))
 }
 
 /// The plans, one per Period element, of `window`.
@@ -1222,6 +1278,24 @@ pub enum DurationError {
         /// The rejected value.
         secs: f64,
     },
+    /// A duration the MPD requires to be positive was zero.
+    #[error("invalid xs:duration input: {field} is zero")]
+    #[non_exhaustive]
+    ZeroDuration {
+        /// The named field the caller left at zero.
+        field: &'static str,
+    },
+    /// The Period cannot be represented with the caller's track specs,
+    /// limits or sequence bounds.
+    #[error("the DASH period cannot be represented")]
+    Unrepresentable,
+    /// A positive duration rounds to zero ticks at the selected timescale.
+    #[error("target duration is shorter than one tick at the selected timescale")]
+    #[non_exhaustive]
+    ZeroTicks {
+        /// The rejected duration in seconds.
+        secs: f64,
+    },
 }
 
 /// A whole/fractional second count as an `xs:duration` via
@@ -1250,23 +1324,23 @@ pub fn xs_duration_secs(secs: f64) -> Result<String, DurationError> {
 #[non_exhaustive]
 pub struct PeriodDocument {
     /// The Period's `SegmentTemplate@startNumber`.
-    pub start_number: u64,
+    start_number: u64,
     /// The Period lists at least one media segment.
-    pub has_segments: bool,
+    has_segments: bool,
     /// The origin instance whose init segment the Period names.
-    pub instance: u64,
+    instance: u64,
     /// The init generation the Period's last segment was cut under.
-    pub init_generation: Generation,
+    init_generation: Generation,
     /// The presentation start.
-    pub origin: Timestamp,
+    origin: Timestamp,
     /// The configured target full-segment duration.
-    pub target_duration: Duration,
+    target_duration: Duration,
     /// The configured part target.
-    pub part_target: Duration,
+    part_target: Duration,
     /// `MPD@minBufferTime` the document declares: the caller's number.
-    pub min_buffer_time: Duration,
+    min_buffer_time: Duration,
     /// The flavour to render.
-    pub flavour: DashFlavour,
+    flavour: DashFlavour,
 }
 
 impl PeriodDocument {
@@ -1274,7 +1348,7 @@ impl PeriodDocument {
     /// `origin`, its segments cut by `instance` under `init_generation`, its
     /// `SegmentTemplate@startNumber` `start_number`, and describing a segment
     /// when `has_segments`.
-    pub const fn new(
+    pub fn new(
         start_number: u64,
         has_segments: bool,
         instance: u64,
@@ -1284,8 +1358,18 @@ impl PeriodDocument {
         part_target: Duration,
         min_buffer_time: Duration,
         flavour: DashFlavour,
-    ) -> Self {
-        PeriodDocument {
+    ) -> Result<Self, DurationError> {
+        if target_duration.is_zero() {
+            return Err(DurationError::ZeroDuration {
+                field: "target_duration",
+            });
+        }
+        if part_target.is_zero() {
+            return Err(DurationError::ZeroDuration {
+                field: "part_target",
+            });
+        }
+        Ok(Self {
             start_number,
             has_segments,
             instance,
@@ -1295,7 +1379,61 @@ impl PeriodDocument {
             part_target,
             min_buffer_time,
             flavour,
-        }
+        })
+    }
+
+    /// The Period's `SegmentTemplate@startNumber`.
+    #[must_use]
+    pub const fn start_number(&self) -> u64 {
+        self.start_number
+    }
+
+    /// Whether the Period lists at least one media segment.
+    #[must_use]
+    pub const fn has_segments(&self) -> bool {
+        self.has_segments
+    }
+
+    /// The origin instance whose init segment the Period names.
+    #[must_use]
+    pub const fn instance(&self) -> u64 {
+        self.instance
+    }
+
+    /// The init generation the Period's last segment was cut under.
+    #[must_use]
+    pub const fn init_generation(&self) -> Generation {
+        self.init_generation
+    }
+
+    /// The presentation start.
+    #[must_use]
+    pub const fn origin(&self) -> Timestamp {
+        self.origin
+    }
+
+    /// The configured target full-segment duration.
+    #[must_use]
+    pub const fn target_duration(&self) -> Duration {
+        self.target_duration
+    }
+
+    /// The configured part target.
+    #[must_use]
+    pub const fn part_target(&self) -> Duration {
+        self.part_target
+    }
+
+    /// `MPD@minBufferTime` the document declares.
+    #[must_use]
+    pub const fn min_buffer_time(&self) -> Duration {
+        self.min_buffer_time
+    }
+
+    /// The flavour to render.
+    #[must_use]
+    pub const fn flavour(&self) -> DashFlavour {
+        self.flavour
     }
 }
 
@@ -1316,72 +1454,86 @@ impl PeriodDocument {
 /// that do not exist once the window slid. `@duration` is the nominal target,
 /// constant across MPD refreshes.
 ///
-/// `None` when no spec is representable, the durations cannot be rendered or
-/// the packager refuses the track.
+/// `Ok(None)` when no spec is representable or the packager refuses the track.
+/// `Err(DurationError)` when a duration is zero or rounds to zero ticks.
 pub fn render_period_document(
     window: &[DashWindowSegment],
     specs: &[TrackSpec],
     period: PeriodDocument,
     limits: &broadcast_dash::limits::Limits,
-) -> Option<String> {
-    let PeriodDocument {
-        start_number,
-        has_segments,
-        instance,
-        init_generation,
-        origin,
-        target_duration,
-        part_target,
-        min_buffer_time,
-        flavour,
-    } = period;
-    let mut spec = select_representable_track(specs)?;
+) -> Result<Option<String>, DurationError> {
+    let start_number = period.start_number();
+    let has_segments = period.has_segments();
+    let instance = period.instance();
+    let init_generation = period.init_generation();
+    let origin = period.origin();
+    let target_duration = period.target_duration();
+    let part_target = period.part_target();
+    let min_buffer_time = period.min_buffer_time();
+    let flavour = period.flavour();
+    let target_duration_secs = target_duration.as_secs_f64();
+    let Some(mut spec) = select_representable_track(specs) else {
+        return Ok(None);
+    };
     spec.track_id = TrackId::new(DEFAULT_REPRESENTATION_TRACK);
     let timescale = spec.timescale;
-    let nominal_ticks =
-        ((target_duration.as_secs_f64() * f64::from(timescale.get())).round() as u64).max(1);
+    let scaled = target_duration
+        .as_nanos()
+        .saturating_mul(u128::from(timescale.get()))
+        .saturating_add(u128::from(NANOS_PER_SEC) / ROUNDING_DIVISOR)
+        / u128::from(NANOS_PER_SEC);
+    let nominal_ticks = match u64::try_from(scaled) {
+        Ok(ticks) if ticks > 0 => ticks,
+        _ => {
+            return Err(DurationError::ZeroTicks {
+                secs: target_duration_secs,
+            });
+        }
+    };
     let mut log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
     if has_segments || flavour == DashFlavour::LowLatency {
-        log.push_part(
-            &TrackPart {
-                track: spec.track_id,
-                start: 0,
-                duration: nominal_ticks,
-                timescale: timescale.get(),
-                bytes: 0,
-                samples: 0,
-            },
-            true,
-        )
-        .ok()?;
+        let push_result = log
+            .push_part(
+                &TrackPart {
+                    track: spec.track_id,
+                    start: 0,
+                    duration: nominal_ticks,
+                    timescale: timescale.get(),
+                    bytes: 0,
+                    samples: 0,
+                },
+                true,
+            )
+            .ok();
+        if push_result.is_none() {
+            return Ok(None);
+        }
     }
-    let target_duration_secs = target_duration.as_secs_f64();
     let time_shift_buffer_depth_secs = target_duration_secs * (window.len().max(1) as f64);
     let init_template = format!(
         "init-$RepresentationID$-{}-{}.mp4",
         instance,
         init_generation.value()
     );
+    let (Ok(availability_start_time), Ok(published)) =
+        (format_iso8601(origin), publish_time(origin, window))
+    else {
+        return Ok(None);
+    };
     let mut packager = DashPackager {
         dynamic: true,
         addressing: Addressing::Number,
         start_number,
         init_template,
         media_template: "seg-$RepresentationID$-$Number$.m4s".to_string(),
-        availability_start_time: Some(format_iso8601(origin).ok()?),
-        publish_time: Some(publish_time(origin, window).ok()?),
-        minimum_update_period: Some(xs_duration_secs_checked(
-            "minimum_update_period",
-            if flavour == DashFlavour::LowLatency {
-                part_target.as_secs_f64().max(MIN_DURATION_SECS)
-            } else {
-                target_duration_secs
-            },
-        )),
-        time_shift_buffer_depth: Some(xs_duration_secs_checked(
-            "time_shift_buffer_depth",
-            time_shift_buffer_depth_secs,
-        )),
+        availability_start_time: Some(availability_start_time),
+        publish_time: Some(published),
+        minimum_update_period: Some(xs_duration_secs(if flavour == DashFlavour::LowLatency {
+            part_target.as_secs_f64().max(MIN_DURATION_SECS)
+        } else {
+            target_duration_secs
+        })?),
+        time_shift_buffer_depth: Some(xs_duration_secs(time_shift_buffer_depth_secs)?),
         segments: log
             .track(spec.track_id)
             .filter(|_| has_segments || flavour == DashFlavour::LowLatency)
@@ -1400,9 +1552,11 @@ pub fn render_period_document(
             scheme_id_uri: "urn:scte:scte35:2013:bin".to_string(),
             value: None,
         });
-    let xml = packager.render(core::slice::from_ref(&spec), &log).ok()?;
+    let Ok(xml) = packager.render(core::slice::from_ref(&spec), &log) else {
+        return Ok(None);
+    };
     if flavour != DashFlavour::LowLatency {
-        return Some(xml);
+        return Ok(Some(xml));
     }
     let part_target_ms = u32::try_from(part_target.as_millis().max(1)).unwrap_or(u32::MAX);
     let chunk_duration_secs = f64::from(part_target_ms) / MILLIS_PER_SEC_F64;
@@ -1410,7 +1564,9 @@ pub fn render_period_document(
         u32::try_from(u64::from(part_target_ms) * LATENCY_TARGET_PARTS).unwrap_or(u32::MAX);
     let ato = (target_duration_secs - chunk_duration_secs).max(0.0);
     let ato = (ato * MILLIS_PER_SEC_F64).round() / MILLIS_PER_SEC_F64;
-    let mut mpd = Mpd::parse_with(xml.as_bytes(), limits).ok()?;
+    let Ok(mut mpd) = Mpd::parse_with(xml.as_bytes(), limits) else {
+        return Ok(None);
+    };
     for template in mpd
         .periods
         .iter_mut()
@@ -1430,27 +1586,5 @@ pub fn render_period_document(
         sd.latencies.push(latency);
         mpd.service_descriptions.push(sd);
     }
-    mpd.to_xml().ok()
-}
-
-/// [`xs_duration_secs`] for a duration a caller's config validation should
-/// already have rejected — a route's target duration/part target is validated
-/// at config time. An invalid value here renders `PT0S` and logs an error
-/// rather than returning `None` (which would make the manifest route 404);
-/// `debug_assert!` trips it in tests.
-pub fn xs_duration_secs_checked(field: &'static str, secs: f64) -> String {
-    match xs_duration_secs(secs) {
-        Ok(s) => s,
-        Err(e) => {
-            debug_assert!(false, "invalid {field} {secs}: {e}");
-            tracing::error!(
-                field,
-                secs,
-                error = %e,
-                "DASH xs:duration could not be rendered for a value that should have been \
-                 rejected at config validation; emitting PT0S"
-            );
-            "PT0S".to_string()
-        }
-    }
+    Ok(mpd.to_xml().ok())
 }

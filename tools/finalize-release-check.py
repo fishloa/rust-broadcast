@@ -2,7 +2,7 @@
 """Read-only pre-tag check of a prepared release: a PASS/FAIL table.
 
 Usage:
-    tools/finalize-release-check.py docs/release-plan-2026-10.pairs
+    tools/finalize-release-check.py docs/history/release-plan-2026-10.pairs
     tools/finalize-release-check.py crate=version [crate=version ...]
     tools/finalize-release-check.py PAIRS_FILE --skip-cargo     # no cargo calls
     tools/finalize-release-check.py PAIRS_FILE --root DIR       # check another tree

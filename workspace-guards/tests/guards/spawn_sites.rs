@@ -75,7 +75,7 @@ fn check(c: &Crate, files: &[(String, String)]) -> Vec<String> {
         let mut current = "<top>".to_string();
         let mut ordinal = 0usize;
         let mut declarations: std::collections::HashMap<String, usize> = Default::default();
-        for (no, line) in workspace_guards::scan::non_test_source_blanked(text)
+        for (no, line) in workspace_guards::scan::non_test_source(text)
             .lines()
             .enumerate()
             .map(|(i, l)| (i + 1, l))

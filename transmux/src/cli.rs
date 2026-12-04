@@ -975,12 +975,12 @@ struct MeasuredSegment {
 
 enum Kind {
     Cmaf(Box<CmafMuxStage>),
-    Ts(TsMuxStage),
+    Ts(Box<TsMuxStage>),
     Hls {
         segmenter: Segmenter,
         measured: Vec<MeasuredSegment>,
     },
-    TsHls(StreamingTsHlsSegmenter),
+    TsHls(Box<StreamingTsHlsSegmenter>),
     Dash(Box<DashStream>),
     Progressive(Box<ProgressiveMuxStage>),
     Mkv(Box<MkvMuxStage>),
@@ -1183,7 +1183,7 @@ impl CliStream {
                 for spec in &specs {
                     stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
                 }
-                Kind::Ts(stage)
+                Kind::Ts(Box::new(stage))
             }
             OutputFormat::Hls => {
                 let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
@@ -1212,7 +1212,7 @@ impl CliStream {
                 for (spec, base) in specs.iter().zip(&offsets) {
                     segmenter.set_start_decode_time(spec.track_id, *base)?;
                 }
-                Kind::TsHls(segmenter)
+                Kind::TsHls(Box::new(segmenter))
             }
             OutputFormat::Dash => Kind::Dash(Box::new(DashStream::new(
                 specs.clone(),
@@ -1511,9 +1511,9 @@ impl CliStream {
         let mut outputs = Vec::new();
         match &mut self.kind {
             Kind::Cmaf(stage) => drain_stage(stage.as_mut(), &mut outputs),
-            Kind::Ts(stage) => drain_stage(stage, &mut outputs),
+            Kind::Ts(stage) => drain_stage(&mut **stage, &mut outputs),
             Kind::Hls { segmenter, .. } => drain_stage(segmenter, &mut outputs),
-            Kind::TsHls(stage) => drain_stage(stage, &mut outputs),
+            Kind::TsHls(stage) => drain_stage(&mut **stage, &mut outputs),
             Kind::Progressive(stage) => drain_stage(stage.as_mut(), &mut outputs),
             Kind::Mkv(stage) => drain_stage(stage.as_mut(), &mut outputs),
             Kind::Flv(stage) => drain_stage(stage.as_mut(), &mut outputs),

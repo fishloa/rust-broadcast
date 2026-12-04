@@ -157,3 +157,17 @@ fn a_representation_inherits_the_adaptation_sets_timeline() {
     );
     assert_eq!(info.multi.timescale, timescale(90_000));
 }
+
+#[test]
+fn every_committed_mpd_parses_under_the_embedded_preset() {
+    use broadcast_core::Profile;
+    use dash_runtime::client::PullLimits;
+
+    let limits = PullLimits::for_profile(Profile::Embedded).limits;
+    let files = all_mpds();
+    assert!(!files.is_empty(), "expected committed MPD fixtures");
+    for file in files {
+        let bytes = std::fs::read(&file).expect("read MPD fixture");
+        Mpd::parse_with(&bytes, &limits).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    }
+}

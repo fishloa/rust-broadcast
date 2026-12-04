@@ -5,14 +5,14 @@ repo tests use. Purpose: find behavioural differences that no in-repo test pins,
 before the wave is tagged (the wave's regressions so far were found by a
 downstream user on a real lossy capture, not by CI).
 
-Tool and how to rerun: [`tools/differential-sweep/`](../tools/differential-sweep/README.md).
-Acknowledged differences (with reasons): [`tools/differential-sweep/expected.json`](../tools/differential-sweep/expected.json).
+Tool and how to rerun: [`tools/differential-sweep/`](../../tools/differential-sweep/README.md).
+Acknowledged differences (with reasons): [`tools/differential-sweep/expected.json`](../../tools/differential-sweep/expected.json).
 
 Three runs are recorded: **run 3** (HEAD = `f5d6aa430`, the release candidate, after #1327 / #1329 / #1330 / #1332) is the current state and is the first section below; **run 2** (HEAD = `ca638fbaf`, after #1319 / #1322 / #1326) and **run 1** (HEAD = `db41ae3c0`) are kept for comparison.
 
 ## Run 3 result (HEAD `f5d6aa430`, final pre-release sweep)
 
-Baseline `a9e9694a6` (transmux 0.26.0 tag commit; re-verified: `transmux/Cargo.toml` there is 0.26.0, matching `docs/release-plan-2026-10.md` "Live now"). Same corpus as run 2 (293 files, private submodule `4d876654`), 1273 (fixture, probe) results per tree, 15 probes, 0 panics, 0 timeouts. `diff.py`: **UNEXPLAINED 0, BUG 0, INTENDED 2998 rows over 210 differing records**, exit 0. Exit 0 is earned by fixes, not by acknowledgement: run 2's two BUG rows were deleted from `expected.json` because the code is fixed, and the one new blanket `multimux.ts_ingest` entry is backed by `crosscheck.py` (below).
+Baseline `a9e9694a6` (transmux 0.26.0 tag commit; re-verified: `transmux/Cargo.toml` there is 0.26.0, matching `docs/history/release-plan-2026-10.md` "Live now"). Same corpus as run 2 (293 files, private submodule `4d876654`), 1273 (fixture, probe) results per tree, 15 probes, 0 panics, 0 timeouts. `diff.py`: **UNEXPLAINED 0, BUG 0, INTENDED 2998 rows over 210 differing records**, exit 0. Exit 0 is earned by fixes, not by acknowledgement: run 2's two BUG rows were deleted from `expected.json` because the code is fixed, and the one new blanket `multimux.ts_ingest` entry is backed by `crosscheck.py` (below).
 
 | class | records | detail |
 |---|---|---|
@@ -64,7 +64,7 @@ Two consecutive HEAD runs of `multimux.ts_ingest` are byte-identical. The probe'
 
 ## Method and coverage (runs 1 and 2)
 
-* **Baseline** = commit `a9e9694a6` (the newest commit any live `<crate>-v*` / `v11.1.0` tag points at). Re-verified for run 2 against `docs/release-plan-2026-10.md` section 3 "Live now": transmux 0.26.0, dvb-si / dvb-t2mi / dvb-tools 11.1.0, ts-fix 0.6.0, multimux 0.12.0, media-plane 0.6.0, hls-runtime 0.8.0, media-doctor 0.10.0, mpeg-ts 0.5.0 all equal the `Cargo.toml` versions at the baseline commit.
+* **Baseline** = commit `a9e9694a6` (the newest commit any live `<crate>-v*` / `v11.1.0` tag points at). Re-verified for run 2 against `docs/history/release-plan-2026-10.md` section 3 "Live now": transmux 0.26.0, dvb-si / dvb-t2mi / dvb-tools 11.1.0, ts-fix 0.6.0, multimux 0.12.0, media-plane 0.6.0, hls-runtime 0.8.0, media-doctor 0.10.0, mpeg-ts 0.5.0 all equal the `Cargo.toml` versions at the baseline commit.
 * **Fixtures**: 293 files from `fixtures/` + `private/fixtures/` (same files fed to both trees; submodule pinned at `4d876654`), 277 of which at least one probe applies to. No network fetches (the 4.9 GB `russia-t2mi-scte35` capture is **not** covered).
 * **Run 2: 1273 (fixture, probe) results per tree**, 15 probes, 0 panics, 0 timeouts in either tree. Run 2 added the `multimux.ts_ingest` probe (92 TS captures) and, to `transmux.stream`, the counters `tracks_resolved:{pre,at}_finish` and `samples_before_first_resolved`.
 * `multimux.ts_ingest` drives multimux's `TsIngestSession` (the shared ingest of `ts_udp` / `ts_http` / `srt`) with 7-packet feeds and records the programmes announced and, per track, the samples it publishes (count, bytes, first / last dts, SHA-256). The programmes are recorded as sorted track-id sets: `ProgramTracker` assigns `ProgramId`s by iterating a `HashMap`, so ids and announce order are random per process on an MPTS (observation O-3).

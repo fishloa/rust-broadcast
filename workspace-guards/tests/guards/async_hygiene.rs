@@ -63,7 +63,7 @@ const UNBOUNDED_CRATES: &[&str] = &[
 fn scan(crate_name: &str, files: &[(String, String)], needles: &[&str]) -> Vec<String> {
     let mut violations = Vec::new();
     for (rel, text) in files {
-        for (no, line) in workspace_guards::scan::non_test_source_blanked(text)
+        for (no, line) in workspace_guards::scan::non_test_source(text)
             .lines()
             .enumerate()
             .map(|(i, l)| (i + 1, l))

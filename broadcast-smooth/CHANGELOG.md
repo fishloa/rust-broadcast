@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SmoothLimits::for_profile` sizes the chunk-run and codec-private-data caps for the four deployment profiles (#4766).
+
 ## [0.4.0] - 2026-12-04
 ### Breaking
 

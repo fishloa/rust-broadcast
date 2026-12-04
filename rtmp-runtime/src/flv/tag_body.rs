@@ -407,6 +407,11 @@ impl Serialize for VideoTagHeader<'_> {
                 what: "FLV CompositionTime for a codec without AVCVIDEOPACKET",
             });
         }
+        if self.codec_id == CodecId::Avc && self.avc_packet_type.is_none() {
+            return Err(RtmpError::Malformed {
+                what: "FLV AVCVIDEOPACKET without AVCPacketType",
+            });
+        }
         let len = self.serialized_len();
         if buf.len() < len {
             return Err(RtmpError::OutputBufferTooSmall(
@@ -798,7 +803,7 @@ impl<'a> AudioTagHeader<'a> {
     ///
     /// # Errors
     /// [`RtmpError::Malformed`] when an `AACPacketType` is stated for a
-    /// `SoundFormat` that carries none.
+    /// `SoundFormat` that carries none, or when an AAC body states none.
     pub fn to_bytes(&self) -> BodyResult<Vec<u8>> {
         if self.sound_format != SoundFormat::Aac && self.aac_packet_type.is_some() {
             return Err(RtmpError::Malformed {
@@ -886,6 +891,11 @@ impl Serialize for AudioTagHeader<'_> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
+        if self.sound_format == SoundFormat::Aac && self.aac_packet_type.is_none() {
+            return Err(RtmpError::Malformed {
+                what: "FLV AACAUDIODATA without AACPacketType",
+            });
+        }
         let len = self.serialized_len();
         if buf.len() < len {
             return Err(RtmpError::OutputBufferTooSmall(

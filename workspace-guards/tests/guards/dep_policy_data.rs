@@ -93,6 +93,10 @@ pub const PURPOSES: &[Purpose] = &[
     one("test certificates", &["rcgen"]),
     one("X.509 certificate parsing", &["x509-parser"]),
     family(
+        "Rust-source parser for the guard crate (one family)",
+        &["syn", "proc-macro2"],
+    ),
+    family(
         "futures utilities (one family)",
         &["futures-core", "futures-util"],
     ),

@@ -90,6 +90,81 @@ use mpeg_ts::resync::TsResync;
 use mpeg_ts::ts::{ScramblingControl, TS_PACKET_SIZE, TsPacket};
 use scte35_splice::SpliceTracker;
 
+/// Embedded: a few SI versions on a small device. Provisional until measured on armv7/wasm32 (#4766).
+const WATCH_SI_GATE_CAPACITY_EMBEDDED: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(256) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// Device: one service's SI tables.
+const WATCH_SI_GATE_CAPACITY_DEVICE: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(1024) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// Server: a few programs' SI tables.
+const WATCH_SI_GATE_CAPACITY_SERVER: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(8192) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// Headend: a full SI/EPG table set.
+const WATCH_SI_GATE_CAPACITY_HEADEND: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(65_536) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+
+/// Embedded: few conformance keys on a small device. Provisional until measured on armv7/wasm32 (#4766).
+const WATCH_CONFORMANCE_KEYS_EMBEDDED: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(64) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// Device: one service's PIDs.
+const WATCH_CONFORMANCE_KEYS_DEVICE: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(256) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// Server: a few programs' PIDs.
+const WATCH_CONFORMANCE_KEYS_SERVER: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(1024) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// Headend: up to 2048 PIDs.
+const WATCH_CONFORMANCE_KEYS_HEADEND: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(2048) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+
+/// Embedded: a small splice tracker. Provisional until measured on armv7/wasm32 (#4766).
+const WATCH_SCTE35_OPEN_EVENTS_EMBEDDED: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(64) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// Device: one service's open cues.
+const WATCH_SCTE35_OPEN_EVENTS_DEVICE: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(256) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// Server: a few programs' open cues.
+const WATCH_SCTE35_OPEN_EVENTS_SERVER: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(1024) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+/// Headend: the full multiplex's open cues.
+const WATCH_SCTE35_OPEN_EVENTS_HEADEND: core::num::NonZeroUsize =
+    match core::num::NonZeroUsize::new(2048) {
+        Some(n) => n,
+        None => core::num::NonZeroUsize::MIN,
+    };
+
 /// Caller-supplied bounds for a [`WatchState`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WatchLimits {
@@ -100,6 +175,57 @@ pub struct WatchLimits {
     pub conformance_keys: core::num::NonZeroUsize,
     /// Bound of each SCTE-35 PID's splice tracker.
     pub scte35: scte35_splice::TrackerLimits,
+}
+
+impl WatchLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            si_gate_capacity: profile.select(
+                WATCH_SI_GATE_CAPACITY_EMBEDDED,
+                WATCH_SI_GATE_CAPACITY_DEVICE,
+                WATCH_SI_GATE_CAPACITY_SERVER,
+                WATCH_SI_GATE_CAPACITY_HEADEND,
+            ),
+            conformance_keys: profile.select(
+                WATCH_CONFORMANCE_KEYS_EMBEDDED,
+                WATCH_CONFORMANCE_KEYS_DEVICE,
+                WATCH_CONFORMANCE_KEYS_SERVER,
+                WATCH_CONFORMANCE_KEYS_HEADEND,
+            ),
+            scte35: scte35_splice::TrackerLimits {
+                max_open_events: profile.select(
+                    WATCH_SCTE35_OPEN_EVENTS_EMBEDDED,
+                    WATCH_SCTE35_OPEN_EVENTS_DEVICE,
+                    WATCH_SCTE35_OPEN_EVENTS_SERVER,
+                    WATCH_SCTE35_OPEN_EVENTS_HEADEND,
+                ),
+            },
+        }
+    }
+
+    /// Replace [`Self::si_gate_capacity`].
+    #[must_use]
+    pub fn with_si_gate_capacity(mut self, si_gate_capacity: core::num::NonZeroUsize) -> Self {
+        self.si_gate_capacity = si_gate_capacity;
+        self
+    }
+
+    /// Replace [`Self::conformance_keys`].
+    #[must_use]
+    pub fn with_conformance_keys(mut self, conformance_keys: core::num::NonZeroUsize) -> Self {
+        self.conformance_keys = conformance_keys;
+        self
+    }
+
+    /// Replace [`Self::scte35`].
+    #[must_use]
+    pub fn with_scte35(mut self, scte35: scte35_splice::TrackerLimits) -> Self {
+        self.scte35 = scte35;
+        self
+    }
 }
 
 /// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
@@ -2277,5 +2403,40 @@ pub(crate) mod tests {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod watch_presets {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn presets_pin_the_server_and_headend_values() {
+        let server = WatchLimits::for_profile(Profile::Server);
+        assert_eq!(server.si_gate_capacity.get(), 8192);
+        assert_eq!(server.conformance_keys.get(), 1024);
+        assert_eq!(server.scte35.max_open_events.get(), 1024);
+        let headend = WatchLimits::for_profile(Profile::Headend);
+        assert_eq!(headend.si_gate_capacity.get(), 65_536);
+        assert_eq!(headend.conformance_keys.get(), 2048);
+        assert_eq!(headend.scte35.max_open_events.get(), 2048);
+    }
+
+    #[test]
+    fn caps_grow_with_the_profile() {
+        let values = Profile::ALL.map(|p| {
+            let l = WatchLimits::for_profile(p);
+            [
+                l.si_gate_capacity.get(),
+                l.conformance_keys.get(),
+                l.scte35.max_open_events.get(),
+            ]
+        });
+        assert!(
+            values
+                .windows(2)
+                .all(|w| w[0].iter().zip(w[1].iter()).all(|(a, b)| a <= b))
+        );
     }
 }

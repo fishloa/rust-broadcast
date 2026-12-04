@@ -63,6 +63,10 @@ it, and how do I call it.
 9. **Workspace-wide facts live once.** MSRV, licence and the
    `Parse`/`Serialize` contract are stated briefly per crate and linked to the
    workspace docs rather than re-explained at length.
+10. **Claims match the code.** `tools/check-readme-claims.py` (CI lane `docs`)
+    fails when a README names a feature absent from the crate's `[features]`,
+    claims `no_std` without a crate-root attribute, or states a crate count
+    that disagrees with `docs/crates-index.toml`.
 
 ## Status vocabulary
 

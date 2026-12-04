@@ -121,11 +121,11 @@ fn hint_statistics_children_round_trip() {
     assert_eq!(parsed.packets_sent(), Some(99));
     assert_eq!(parsed.largest_packet(), Some(1_500));
     assert!(matches!(
-        parsed.children()[10],
+        &parsed.children()[10],
         HintStatisticsChild::Tmin(b) if b.time() == -5
     ));
     assert!(matches!(
-        parsed.children()[11],
+        &parsed.children()[11],
         HintStatisticsChild::Tmax(b) if b.time() == 250
     ));
     let payt = parsed

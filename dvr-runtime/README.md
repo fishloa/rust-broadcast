@@ -130,7 +130,7 @@ use media_plane::trunk::SegmentCursorItem;
 # fn host() -> Result<(), Box<dyn std::error::Error>> {
 # let (mut cursor, mut store) = (Cursor, Store);
 # let (now, wall) = (Instant::from_micros(0), None);
-let retention = RetentionLimits::unset()
+let retention = RetentionLimits::unlimited()
     .with_periods(NonZeroUsize::new(8).unwrap());
 // Every number is the host's: retries per segment, queued init generations, playlist size.
 let config = ArchiveConfig::new(

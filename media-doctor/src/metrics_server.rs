@@ -32,6 +32,33 @@ use crate::WatchState;
 /// Prometheus text exposition content type (format 0.0.4), as the old server sent.
 const EXPOSITION_CONTENT_TYPE: &str = "text/plain; version=0.0.4";
 
+/// Embedded: a few scrapers on a small device. Provisional until measured on armv7/wasm32 (#4766).
+const METRICS_MAX_CONNS_EMBEDDED: usize = 4;
+/// Device: one local scraper.
+const METRICS_MAX_CONNS_DEVICE: usize = 8;
+/// Server: the live origin's scraper set.
+const METRICS_MAX_CONNS_SERVER: usize = 32;
+/// Headend: many monitors scraping one endpoint.
+const METRICS_MAX_CONNS_HEADEND: usize = 128;
+
+/// Embedded: a short deadline on a small device. Provisional until measured on armv7/wasm32 (#4766).
+const METRICS_IO_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(2);
+/// Device: a local scrape.
+const METRICS_IO_TIMEOUT_DEVICE: Duration = Duration::from_secs(3);
+/// Server: the live origin's scrape deadline.
+const METRICS_IO_TIMEOUT_SERVER: Duration = Duration::from_secs(5);
+/// Headend: the production scrape deadline.
+const METRICS_IO_TIMEOUT_HEADEND: Duration = Duration::from_secs(10);
+
+/// Embedded: a short accept pause. Provisional until measured on armv7/wasm32 (#4766).
+const METRICS_ACCEPT_BACKOFF_EMBEDDED: Duration = Duration::from_millis(10);
+/// Device: a local accept pause.
+const METRICS_ACCEPT_BACKOFF_DEVICE: Duration = Duration::from_millis(20);
+/// Server: the live origin's accept pause.
+const METRICS_ACCEPT_BACKOFF_SERVER: Duration = Duration::from_millis(50);
+/// Headend: the production accept pause.
+const METRICS_ACCEPT_BACKOFF_HEADEND: Duration = Duration::from_millis(100);
+
 /// Server limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -48,6 +75,53 @@ pub struct MetricsServerConfig {
 }
 
 impl MetricsServerConfig {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
+    /// this module, replaceable through its `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_conns: profile.select(
+                METRICS_MAX_CONNS_EMBEDDED,
+                METRICS_MAX_CONNS_DEVICE,
+                METRICS_MAX_CONNS_SERVER,
+                METRICS_MAX_CONNS_HEADEND,
+            ),
+            io_timeout: profile.select(
+                METRICS_IO_TIMEOUT_EMBEDDED,
+                METRICS_IO_TIMEOUT_DEVICE,
+                METRICS_IO_TIMEOUT_SERVER,
+                METRICS_IO_TIMEOUT_HEADEND,
+            ),
+            accept_error_backoff: profile.select(
+                METRICS_ACCEPT_BACKOFF_EMBEDDED,
+                METRICS_ACCEPT_BACKOFF_DEVICE,
+                METRICS_ACCEPT_BACKOFF_SERVER,
+                METRICS_ACCEPT_BACKOFF_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_conns`].
+    #[must_use]
+    pub fn with_max_conns(mut self, max_conns: usize) -> Self {
+        self.max_conns = max_conns;
+        self
+    }
+
+    /// Replace [`Self::io_timeout`].
+    #[must_use]
+    pub fn with_io_timeout(mut self, io_timeout: Duration) -> Self {
+        self.io_timeout = io_timeout;
+        self
+    }
+
+    /// Replace [`Self::accept_error_backoff`].
+    #[must_use]
+    pub fn with_accept_error_backoff(mut self, accept_error_backoff: Duration) -> Self {
+        self.accept_error_backoff = accept_error_backoff;
+        self
+    }
+
     /// A config with the given connection cap, per-connection deadline and
     /// accept-error pause.
     #[must_use]
@@ -198,6 +272,32 @@ mod tests {
 
     const REQ: &[u8] = b"GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n";
     const BODY: &str = "# HELP media_doctor_packets_total x\n# TYPE media_doctor_packets_total counter\nmedia_doctor_packets_total 0\n";
+
+    #[test]
+    fn metrics_presets_pin_the_server_and_headend_values() {
+        use broadcast_core::Profile;
+        let server = MetricsServerConfig::for_profile(Profile::Server);
+        assert_eq!(server.max_conns, 32);
+        assert_eq!(server.io_timeout, Duration::from_secs(5));
+        assert_eq!(server.accept_error_backoff, Duration::from_millis(50));
+        let headend = MetricsServerConfig::for_profile(Profile::Headend);
+        assert_eq!(headend.max_conns, 128);
+        assert_eq!(headend.io_timeout, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn metrics_caps_grow_with_the_profile() {
+        use broadcast_core::Profile;
+        let values = Profile::ALL.map(|p| {
+            let c = MetricsServerConfig::for_profile(p);
+            (c.max_conns, c.io_timeout, c.accept_error_backoff)
+        });
+        assert!(
+            values
+                .windows(2)
+                .all(|w| w[0].0 <= w[1].0 && w[0].1 <= w[1].1 && w[0].2 <= w[1].2)
+        );
+    }
 
     struct Server {
         addr: std::net::SocketAddr,

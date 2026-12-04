@@ -19,4 +19,17 @@ pub enum Error {
     /// A bit Table B.9 fixes to a constant value didn't have that value.
     #[error(transparent)]
     ReservedBits(#[from] broadcast_core::error::ReservedBits),
+    /// An invalid value in a SetDepth command.
+    #[error("invalid SetDepth command: {reason}")]
+    #[non_exhaustive]
+    InvalidSetDepth {
+        /// Why the command is not valid.
+        reason: &'static str,
+    },
+    /// An invalid bit-field value.
+    #[error(transparent)]
+    InvalidValue(#[from] broadcast_core::error::InvalidValue),
+    /// A value did not fit its bit field.
+    #[error(transparent)]
+    FieldOverflow(#[from] broadcast_core::error::FieldOverflow),
 }
