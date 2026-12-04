@@ -53,6 +53,20 @@ fn a_conditional_module_that_is_not_test_only_is_kept() {
 }
 
 #[test]
+fn item_after_a_test_only_last_field_is_kept() {
+    let src = "pub struct Config {\n    pub kept: u32,\n    #[cfg(test)]\n    pub test_only: u32,\n}\nfn production() { marker_production(); }\n";
+    let out = non_test_source(src);
+    assert!(!out.contains("test_only"), "{out:?}");
+    assert!(out.contains("pub struct Config"), "{out:?}");
+    assert!(out.contains("marker_production"), "{out:?}");
+    let blanked = workspace_guards::scan::non_test_source_blanked(src);
+    assert!(blanked.contains("pub struct Config"), "{blanked:?}");
+    assert!(blanked.contains("marker_production"), "{blanked:?}");
+    assert_eq!(blanked.lines().count(), src.lines().count(), "{blanked:?}");
+    assert_eq!(out.lines().count(), src.lines().count() - 2, "{out:?}");
+}
+
+#[test]
 fn an_attribute_that_starts_with_test_is_test_code_even_with_a_feature() {
     assert!(test_starting_attribute("#[cfg(test)]"));
     assert!(test_starting_attribute(

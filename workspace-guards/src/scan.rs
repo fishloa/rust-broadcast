@@ -240,7 +240,90 @@ fn attributed_item_end(
         found |= matches(&src[start..j]);
         j = skip_ws(b, j);
     }
-    found.then(|| item_end(b, j))?
+    found
+        .then(|| if field_head(b, j) { field_end(b, j) } else { item_end(b, j) })?
+}
+
+/// Whether the item head at `j` is a struct/union field (`name: Type`), not a
+/// declaration such as `const NAME: Type = …`. A field's `#[cfg(test)]` must
+/// remove only the field, so the rest of the enclosing struct stays scanned.
+fn field_head(b: &[u8], start: usize) -> bool {
+    let Some(head) = b.get(start..) else { return false };
+    let mut j = 0;
+    if head.starts_with(b"pub") {
+        j = 3;
+        while head.get(j).is_some_and(|b| b.is_ascii_whitespace()) {
+            j += 1;
+        }
+        if head.get(j) == Some(&b'(') {
+            let Some(end) = head[j..].iter().position(|b| *b == b')') else {
+                return false;
+            };
+            j += end + 1;
+            while head.get(j).is_some_and(|b| b.is_ascii_whitespace()) {
+                j += 1;
+            }
+        }
+    }
+    let name = j;
+    while j < head.len() && (head[j].is_ascii_alphanumeric() || head[j] == b'_') {
+        j += 1;
+    }
+    if j == name || j > name + 1 && head[name..j].iter().all(u8::is_ascii_digit) {
+        return false;
+    }
+    let mut k = j;
+    while k < head.len() && (head[k] == b' ' || head[k] == b'\t' || head[k] == b'\n') {
+        k += 1;
+    }
+    head.get(k) == Some(&b':')
+}
+
+/// Index just past a struct field's `;` (or its `}` for an anonymous body).
+fn field_end(b: &[u8], start: usize) -> Option<usize> {
+    let mut j = start;
+    let mut brackets = 0i32;
+    while j < b.len() {
+        match b[j] {
+            b'/' if b.get(j + 1) == Some(&b'/') => {
+                while j < b.len() && b[j] != b'\n' {
+                    j += 1;
+                }
+            }
+            b'/' if b.get(j + 1) == Some(&b'*') => j = skip_comment(b, j),
+            b'r' | b'b' if is_raw_string_start(b, j) => j = skip_raw_string(b, j),
+            b'"' => {
+                j += 1;
+                while j < b.len() && b[j] != b'"' {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+                j += 1;
+            }
+            b'\'' => j = skip_char_literal(b, j),
+            b'[' | b'(' => {
+                brackets += 1;
+                j += 1;
+            }
+            b']' | b')' => {
+                brackets -= 1;
+                j += 1;
+            }
+            b'{' if brackets == 0 => return Some(skip_block(b, j)),
+            b';' | b',' if brackets == 0 => {
+                let mut after = skip_ws(b, j + 1);
+                while b[after..].starts_with(b"//") {
+                    after = skip_ws(b, after + 2 + b[after..].iter().take_while(|b| **b != b'\n').count());
+                }
+                if b.get(after) == Some(&b'}') {
+                    return Some(after);
+                }
+                return Some(j + 1);
+            }
+            b'}' if brackets == 0 => return Some(j),
+            _ => j += 1,
+        }
+    }
+    None
 }
 
 /// Index just past the item whose head starts at `j`: a `;`-terminated
