@@ -721,6 +721,10 @@ mod command_type_tests {
             CaptionDisparityData::fixed(true, 0, 0),
         );
         assert!(command.is_err());
+
+        let mut command = SetDepth::parse(&[0x10, 0x92, 0xC2, 0x87, 0xF0]).unwrap();
+        command.command_type = CommandType::Beginning;
+        assert!(command.try_to_bytes().is_err());
     }
 }
 
