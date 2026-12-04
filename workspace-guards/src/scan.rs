@@ -240,15 +240,22 @@ fn attributed_item_end(
         found |= matches(&src[start..j]);
         j = skip_ws(b, j);
     }
-    found
-        .then(|| if field_head(b, j) { field_end(b, j) } else { item_end(b, j) })?
+    found.then(|| {
+        if field_head(b, j) {
+            field_end(b, j)
+        } else {
+            item_end(b, j)
+        }
+    })?
 }
 
 /// Whether the item head at `j` is a struct/union field (`name: Type` or a
 /// tuple field `Type,`), not a declaration such as `const NAME: Type = …`. A field's `#[cfg(test)]` must
 /// remove only the field, so the rest of the enclosing struct stays scanned.
 fn field_head(b: &[u8], start: usize) -> bool {
-    let Some(head) = b.get(start..) else { return false };
+    let Some(head) = b.get(start..) else {
+        return false;
+    };
     let mut j = 0;
     if head.starts_with(b"pub") {
         j = 3;
@@ -312,7 +319,10 @@ fn field_end(b: &[u8], start: usize) -> Option<usize> {
             b';' | b',' if brackets == 0 => {
                 let mut after = skip_ws(b, j + 1);
                 while b[after..].starts_with(b"//") {
-                    after = skip_ws(b, after + 2 + b[after..].iter().take_while(|b| **b != b'\n').count());
+                    after = skip_ws(
+                        b,
+                        after + 2 + b[after..].iter().take_while(|b| **b != b'\n').count(),
+                    );
                 }
                 if b.get(after) == Some(&b'}') {
                     return Some(after);
