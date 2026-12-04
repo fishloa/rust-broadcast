@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+
+- `RemuxLimits::for_profile` sizes every remux bound by `broadcast_core::Profile`, with a typed `with_*` setter per field and a reason on each preset constant. Headend carries the production 65 536 queued packets, 65 536 section gate keys and 2048 report keys; the CLI's `DEFAULT_MAX_DISPLACEMENT_MS` is renamed to a plain named constant (#4766).
 
 ## [0.1.0] - 2026-12-04
 ### Changed

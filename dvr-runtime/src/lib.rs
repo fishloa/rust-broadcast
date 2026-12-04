@@ -611,7 +611,7 @@ pub enum ConfigError {
 }
 
 /// A write or seed failure the writer itself detected.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 #[non_exhaustive]
 pub enum ArchiveError {
     /// The configuration is invalid.
