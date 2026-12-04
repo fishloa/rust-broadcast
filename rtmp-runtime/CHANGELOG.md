@@ -9,6 +9,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Serialising an AVC or AAC tag body without its packet-type byte is `RtmpError::Malformed` instead of writing bytes that parse back with a different header and shorter data (#4782).
+
+### Breaking
+
 - `flv::PublishTarget` is deleted. Parse publish URLs with `target::RtmpTarget::parse` (the one URL split, with the query and percent-decoded path); callers that need app/key separately use `RtmpTarget::from_parts` (#4783).
 
 ## [0.13.0] - 2026-12-04
