@@ -62,8 +62,6 @@ const SENTINEL: &str =
     "sentinel or width clamp: names an unknown or saturated value and bounds nothing";
 const OPTIONAL_ATTRIBUTE: &str = "optional filter or specification attribute whose absence is the document's own state, not a growth bound";
 const PROTOCOL_VALUE: &str = "protocol-derived value; the specification citation is in the crate or module docs rather than on the item";
-const PRESET_VALUE: &str =
-    "documented value of a `broadcast_core::Profile` preset, chosen by the caller (#4766)";
 const SERIALISED_CONFIG_FALLBACK: &str =
     "value used only when a serialised config omits a field (#4560); every preset states it";
 
@@ -717,94 +715,6 @@ pub const TABLE: &[Crate] = &[
                 "src/buffer.rs",
                 "const PENDING_TRACK_KEY: u32 = u32::MAX;",
                 SENTINEL,
-            ),
-            (
-                "src/presets.rs",
-                "const DASH_UTC_TIMEOUT: Duration = Duration::from_secs(2);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const DASH_UTC_WAIT: Duration = Duration::from_secs(5);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const DASH_UTC_MAX_RTT: Duration = Duration::from_secs(2);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const DASH_UTC_RESYNC: Duration = Duration::from_secs(600);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const DASH_HOST_CLOCK_UNCERTAINTY: Duration = Duration::from_millis(500);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const DASH_EARLY_RETRY: Duration = Duration::from_millis(250);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const DASH_EARLY_RETRY_CAP: Duration = Duration::from_secs(1);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const DASH_MISSING_TAIL_MAX: Duration = Duration::from_millis(50);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const DASH_FORCED_RESYNC_MIN_GAP: Duration = Duration::from_secs(30);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const SMOOTH_REFRESH_MIN: Duration = Duration::from_millis(500);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const SMOOTH_REFRESH_MAX: Duration = Duration::from_secs(5);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const HLS_PLAYLIST_RETRIES: u32 = u32::MAX;",
-                PRESET_VALUE,
-            ),
-            ("src/presets.rs", "Duration::from_secs(10),", PRESET_VALUE),
-            ("src/presets.rs", "Duration::from_secs(30),", PRESET_VALUE),
-            ("src/presets.rs", "Duration::from_secs(60),", PRESET_VALUE),
-            (
-                "src/presets.rs",
-                "const VOD_DEVICE: Duration = Duration::from_millis(500);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const LIVE_EMBEDDED: Duration = Duration::from_secs(2);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const LIVE_DEVICE: Duration = Duration::from_secs(4);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const LIVE_SERVER: Duration = Duration::from_secs(6);",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "const LIVE_HEADEND: Duration = Duration::from_secs(6);",
-                PRESET_VALUE,
             ),
             (
                 "src/buffer.rs",
