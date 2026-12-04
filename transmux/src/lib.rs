@@ -90,33 +90,35 @@
 //! - Repackage any input to any output through stages: [`mux_stage`],
 //!   [`StreamingTsDemux`], [`CmafMuxStage`], `examples/transmux_hub.rs`.
 //! - Use the batch CMAF builders instead of stages: [`build_init_segment`] and
-//!   [`build_media_segment`], `examples/transmux_any_to_any.rs`.
+//!   [`build_media_segment`], `examples/segment_and_validate.rs`.
 //! - Interleave samples from several tracks before a muxer: [`mux_stage`],
 //!   `examples/transmux_hub.rs`.
 //! - Cut CMAF fragments or HLS segments: [`Segmenter`], [`FragmentCut`],
-//!   `examples/transmux_any_to_any.rs`.
+//!   `examples/segment_and_validate.rs`, `examples/cenc_encrypt.rs`.
 //! - Produce TS-HLS or low-latency HLS output: [`StreamingTsHlsSegmenter`],
-//!   [`LlHlsSegmenter`], `examples/transmux_any_to_any.rs`.
+//!   [`LlHlsSegmenter`], `examples/segment_and_validate.rs`.
 //! - Render a manifest from emitted segment summaries: [`HlsPackager`],
 //!   [`DashPackager`], [`LlDashPackager`], [`SmoothPackager`],
-//!   `examples/transmux_any_to_any.rs`.
+//!   `examples/segment_and_validate.rs`, `examples/packaging_protection_rtp.rs`.
 //! - Rebase or offset timestamps, insert gaps: [`RebaseStage`],
-//!   [`OffsetStage`], [`GapStage`], `examples/ssai_ad_stitch/main.rs`.
+//!   [`OffsetStage`], [`GapStage`], `examples/packaging_protection_rtp.rs`.
 //! - Splice or concatenate timelines for SSAI: [`SpliceStage`],
-//!   [`SplicePlan`], `examples/ssai_ad_stitch/main.rs`.
+//!   [`SplicePlan`], `examples/ssai_ad_stitch/main.rs`,
+//!   `examples/ssai_ad_stitch/demo.rs`.
 //! - Derive an I-frame-only trick-play track: [`TrickPlayStage`],
-//!   `examples/ssai_ad_stitch/main.rs`.
+//!   `examples/packaging_protection_rtp.rs`.
 //! - Encrypt or decrypt CENC/CBCS: [`CencEncryptStage`],
-//!   [`CencDecryptStage`], `examples/cenc_encrypt.rs`.
+//!   [`CencDecryptStage`], `examples/cenc_encrypt.rs`,
+//!   `examples/packaging_protection_rtp.rs`.
 //! - Apply HLS Sample-AES or AES-128: [`sample_aes`],
-//!   `examples/cenc_encrypt.rs`.
+//!   `examples/packaging_protection_rtp.rs`.
 //! - Packetise or depacketise RTP, or read SDP fmtp: [`RtpPacketiserStage`],
-//!   [`RtpStreamDepacketiser`], [`rtp_sdp`], `examples/transmux_any_to_any.rs`.
+//!   [`RtpStreamDepacketiser`], [`rtp_sdp`], `examples/packaging_protection_rtp.rs`.
 //! - Insert a caller's codec adapter: [`TranscodeStage`],
 //!   `examples/transcode_pass_through.rs`.
 //! - Validate a fMP4/CMAF structure: [`validate_init_segment`],
-//!   [`validate_media_segment`], `examples/transmux_any_to_any.rs`.
-//! - Run the packager binary: [`cli`], `examples/transmux_hub.rs`.
+//!   [`validate_media_segment`], `examples/segment_and_validate.rs`.
+//! - Run the packager binary: [`cli`], `examples/packaging_protection_rtp.rs`.
 //!
 //! # Modules
 //!

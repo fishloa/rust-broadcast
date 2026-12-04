@@ -53,10 +53,10 @@
 //!   [`convert::emsg_to_v1`], `examples/scte35_to_dash.rs`.
 //! - Map PTS to UTC and unwrap 33-bit timestamps: [`Timeline`] and
 //!   [`TimeAnchor`], `examples/scte35_to_hls.rs`.
-//! - Unroll PTS outside a session: [`PtsUnroller`], `timed-metadata`'s tests.
+//! - Unroll PTS outside a session: [`PtsUnroller`], `examples/scte35_to_hls.rs`.
 //! - Read a neutral event's id, kind and source: [`TimedEvent`] and
 //!   [`SourcePayload`], `examples/scte35_to_hls.rs`.
-//! - Handle typed conversion failures: [`Error`], `timed-metadata`'s tests.
+//! - Handle typed conversion failures: [`Error`], `examples/scte35_to_hls.rs`.
 //!
 //! # Modules
 //!

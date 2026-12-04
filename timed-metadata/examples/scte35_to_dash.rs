@@ -55,6 +55,23 @@ fn main() {
             .join("")
     );
 
+    use timed_metadata::convert::{emsg_to_v0, emsg_to_v1, scte35_to_emsg, SegmentTiming};
+    let direct = scte35_to_emsg(&raw, &cfg).expect("direct conversion");
+    assert_eq!(direct, emsg_bytes);
+    let timing = SegmentTiming {
+        earliest_presentation_time: 90_000,
+        presentation_time_offset: 0,
+        timescale: timescale(90_000),
+    };
+    let emsg = isobmff::emsg::EmsgBox::parse(&emsg_bytes).expect("emsg parses");
+    let v1 = emsg_to_v1(&emsg, &timing).expect("v1 conversion");
+    let v0 = emsg_to_v0(&v1, &timing);
+    println!(
+        "re-timed emsg: v1={} bytes, v0={:?}",
+        v1.serialized_len(),
+        v0.as_ref().map(|e| e.serialized_len()).map_err(|e| e.to_string())
+    );
+
     // Verify round-trip: extract the splice from the emsg and compare.
     use timed_metadata::convert::emsg_to_scte35;
     let extracted = emsg_to_scte35(&emsg_bytes).expect("round-trip");

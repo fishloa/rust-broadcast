@@ -55,20 +55,20 @@
 //! - Parse an MPD and enumerate segment URLs: [`address::plan_representation`],
 //!   `examples/list_segments.rs`.
 //! - Join a live presentation near its availability window:
-//!   [`client::DashClient`], `examples/live_window.rs`.
+//!   [`client::DashClient`], `examples/play_live.rs`.
 //! - Play a static presentation to ordered samples with the host doing HTTP:
 //!   [`client::DashClient`], `examples/play_static.rs`.
 //! - Play a dynamic presentation across live MPD refreshes:
 //!   [`client::DashClient`], `examples/play_live.rs`.
 //! - Turn `UTCTiming` samples into a wall-clock mapping: [`timing::clock::UtcClock`],
-//!   `examples/play_live.rs`.
+//!   `examples/live_window.rs`.
 //! - Choose a representation or switch audio: [`selection`],
 //!   `examples/play_static.rs`.
 //! - Bound what the parser and planner may read: [`limits`],
 //!   `examples/list_segments.rs`.
-//! - Drive a DASH-IF ingest origin: [`ingest`], `dash-runtime`'s server tests.
+//! - Drive a DASH-IF ingest origin: [`ingest`], `examples/ingest_origin.rs`.
 //! - Assemble a dynamic MPD from media-plane state: [`server::render_mpd_at`],
-//!   `dash-runtime`'s server tests.
+//!   `examples/ingest_origin.rs`.
 //!
 //! # Modules
 //!
