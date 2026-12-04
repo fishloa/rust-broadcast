@@ -389,7 +389,7 @@ impl CmafMuxStage {
         let anchor = self
             .anchor
             .or_else(|| self.tracks.first().map(|t| t.track_id))
-            .ok_or(Error::InvalidInput("CmafMuxStage: no track to describe"))?;
+            .ok_or(Error::NoTracks)?;
         let tracks: Vec<crate::mux_stage::TrackPart> = self
             .tracks
             .iter()
@@ -514,7 +514,7 @@ impl Stage for CmafMuxStage {
 
     fn finish(&mut self) -> Result<()> {
         if self.tracks.is_empty() {
-            return Err(Error::InvalidInput("cannot package media with no tracks"));
+            return Err(Error::NoTracks);
         }
         self.ensure_writer()?;
         self.flush_fragment()
@@ -675,15 +675,13 @@ impl HlsPackager {
     /// Render the media playlist for `tracks` from the segments `log` recorded.
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] when `tracks` is empty, when every track is
+    /// [`Error::NoTracks`] when `tracks` is empty, [`Error::InvalidInput`] when every track is
     /// timestamp-less (a section-carried track records no duration, so it has
     /// no `#EXTINF`), when the presentation span is not a representable
     /// decimal seconds value, or when the shared init segment cannot be built.
     pub fn render(&self, tracks: &[TrackSpec], log: &SegmentSummaryLog) -> Result<String> {
         if tracks.is_empty() {
-            return Err(Error::InvalidInput(
-                "cannot render a playlist with no tracks",
-            ));
+            return Err(Error::NoTracks);
         }
         // A section-carried track (SCTE-35 `stream_type` 0x86, DSM-CC, private
         // sections) has no timestamps at all (`Sample::duration` is `None` for

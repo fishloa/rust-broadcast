@@ -118,7 +118,7 @@ impl ProgressiveMuxStage {
             .take()
             .ok_or(Error::InvalidInput("progressive: the plan is gone"))?;
         if plan.tracks().is_empty() {
-            return Err(Error::InvalidInput("cannot package media with no tracks"));
+            return Err(Error::NoTracks);
         }
         self.counts = vec![0; plan.tracks().len()];
         let mut writer =

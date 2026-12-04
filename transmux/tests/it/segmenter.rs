@@ -249,6 +249,38 @@ fn single_segment_is_byte_identical_to_batch_builder() {
 }
 
 #[test]
+fn empty_track_set_is_a_typed_no_tracks_error() {
+    let err = Segmenter::new(
+        vec![],
+        timescale(1000),
+        Duration::from_secs(2),
+        test_harness::pending_limits(),
+    )
+    .err()
+    .expect("no tracks");
+    assert_eq!(format!("{err:?}"), "NoTracks");
+}
+
+#[test]
+fn duplicate_track_id_is_a_typed_error() {
+    let err = Segmenter::new(
+        vec![video_track(), video_track()],
+        timescale(1000),
+        Duration::from_secs(2),
+        test_harness::pending_limits(),
+    )
+    .err()
+    .expect("duplicate track");
+    assert!(
+        matches!(
+            err,
+            transmux::Error::DuplicateTrack { track, .. } if track == video_track().track_id
+        ),
+        "got {err:?}"
+    );
+}
+
+#[test]
 fn rejects_bad_construction() {
     assert!(
         Segmenter::new(

@@ -217,7 +217,7 @@ impl LlSegmenter {
     /// (a live presentation passes its manifest window).
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] if `tracks` is empty, has duplicate `track_id`s,
+    /// [`Error::NoTracks`] if `tracks` is empty, [`Error::DuplicateTrack`] if it has duplicate `track_id`s,
     /// `target_duration` is zero, `chunk_samples == 0`,
     /// or no track is anchor-capable (every track is section-carried).
     pub fn new(
@@ -230,7 +230,7 @@ impl LlSegmenter {
     ) -> Result<Self> {
         let movie_timescale = movie_timescale.into();
         if tracks.is_empty() {
-            return Err(Error::InvalidInput("ll segmenter needs at least one track"));
+            return Err(Error::NoTracks);
         }
         if target_duration.is_zero() {
             return Err(Error::InvalidInput("target_duration must be positive"));
@@ -241,7 +241,7 @@ impl LlSegmenter {
         }
         for (i, a) in tracks.iter().enumerate() {
             if tracks[i + 1..].iter().any(|b| b.track_id == a.track_id) {
-                return Err(Error::InvalidInput("duplicate track_id"));
+                return Err(Error::DuplicateTrack { track: a.track_id });
             }
         }
 

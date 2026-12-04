@@ -205,7 +205,7 @@ pub fn stating_track(anchor: Option<usize>, spans: &[(MediaPreference, u64)]) ->
 /// case is a construction error instead.
 ///
 /// # Errors
-/// [`Error::InvalidInput`] if `configs` is empty, or no track is
+/// [`Error::NoTracks`] if `configs` is empty, or [`Error::InvalidInput`] if no track is
 /// anchor-capable (every track is a section-carried [`CodecConfig::Data`]
 /// track).
 pub fn choose_anchor<'a, I>(configs: I) -> Result<usize>
@@ -495,7 +495,7 @@ impl Segmenter {
     /// `movie_timescale` matches [`build_init_segment`].
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] if `tracks` is empty, has duplicate `track_id`s,
+    /// [`Error::NoTracks`] if `tracks` is empty, [`Error::DuplicateTrack`] if it has duplicate `track_id`s,
     /// `target_duration` is zero, or no track is anchor-capable (every track is
     /// section-carried, so no cut boundary could ever advance — see
     /// [`choose_anchor`]).
@@ -507,7 +507,7 @@ impl Segmenter {
     ) -> Result<Self> {
         let movie_timescale: broadcast_core::timescale::Timescale = movie_timescale.into();
         if tracks.is_empty() {
-            return Err(Error::InvalidInput("segmenter needs at least one track"));
+            return Err(Error::NoTracks);
         }
         if target_duration.is_zero() {
             return Err(Error::InvalidInput("target_duration must be positive"));
@@ -516,7 +516,7 @@ impl Segmenter {
         // Reject duplicate track IDs (they would collide in the moof/moov).
         for (i, a) in tracks.iter().enumerate() {
             if tracks[i + 1..].iter().any(|b| b.track_id == a.track_id) {
-                return Err(Error::InvalidInput("duplicate track_id"));
+                return Err(Error::DuplicateTrack { track: a.track_id });
             }
         }
 

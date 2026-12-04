@@ -303,7 +303,7 @@ impl PlanPass {
     /// Finish every track's last sample and build the plan.
     fn finalize(&mut self) -> Result<()> {
         if self.tracks.is_empty() {
-            return Err(Error::InvalidInput("cannot package media with no tracks"));
+            return Err(Error::NoTracks);
         }
         self.ensure_builder()?;
         for index in 0..self.tracks.len() {

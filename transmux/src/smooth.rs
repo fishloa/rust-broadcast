@@ -252,7 +252,7 @@ impl SmoothPackager {
     /// [`broadcast_smooth::FragmentUrlPattern`]).
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] when `tracks` is empty, or a track's codec has
+    /// [`Error::NoTracks`] when `tracks` is empty, or [`Error::InvalidInput`] when a track's codec has
     /// no Smooth description ([`resolve_codec`]).
     pub fn render(&self, tracks: &[TrackSpec], log: &SegmentSummaryLog) -> Result<String> {
         let streams = self.stream_infos(tracks, log)?;
@@ -283,9 +283,7 @@ impl SmoothPackager {
         log: &SegmentSummaryLog,
     ) -> Result<Vec<StreamInfo>> {
         if tracks.is_empty() {
-            return Err(Error::InvalidInput(
-                "cannot render a manifest with no tracks",
-            ));
+            return Err(Error::NoTracks);
         }
         tracks
             .iter()
@@ -846,7 +844,7 @@ impl SmoothSegmenter {
     /// keyframes, with `c@t` measured from `origin`.
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] if `tracks` is empty, has duplicate
+    /// [`Error::NoTracks`] if `tracks` is empty, [`Error::DuplicateTrack`] if it has duplicate
     /// `track_id`s, or `target_duration` is zero.
     pub fn new(
         tracks: Vec<TrackSpec>,
@@ -855,16 +853,14 @@ impl SmoothSegmenter {
         pending_limits: PendingLimits,
     ) -> Result<Self> {
         if tracks.is_empty() {
-            return Err(Error::InvalidInput(
-                "smooth segmenter needs at least one track",
-            ));
+            return Err(Error::NoTracks);
         }
         if target_duration.is_zero() {
             return Err(Error::InvalidInput("target_duration must be positive"));
         }
         for (i, a) in tracks.iter().enumerate() {
             if tracks[i + 1..].iter().any(|b| b.track_id == a.track_id) {
-                return Err(Error::InvalidInput("duplicate track_id"));
+                return Err(Error::DuplicateTrack { track: a.track_id });
             }
         }
         let seconds = target_duration.as_secs().max(1);

@@ -124,6 +124,27 @@ pub enum Error {
         limit: u64,
     },
 
+    /// A stage or segmenter was given two tracks with the same `track_id`.
+    /// The ID must name one track in every mux or segment, so the caller must
+    /// renumber one of them.
+    #[error("duplicate track id {track}")]
+    #[non_exhaustive]
+    DuplicateTrack {
+        /// The duplicated track ID.
+        track: TrackId,
+    },
+
+    /// A muxer, segmenter or manifest renderer was asked to work with no
+    /// tracks at all: there is nothing to describe or carry.
+    #[error("no tracks to package")]
+    #[non_exhaustive]
+    NoTracks,
+
+    /// The TS muxer ran out of elementary PIDs below the 13-bit limit.
+    #[error("elementary PID space exhausted")]
+    #[non_exhaustive]
+    PidSpaceExhausted,
+
     /// A [`RebaseStage`](crate::rebase::RebaseStage) built with an exact
     /// origin was fed a sample of a track the origin does not name.
     #[error("rebase: no origin was supplied for track {track}")]

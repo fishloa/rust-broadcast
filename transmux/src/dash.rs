@@ -1319,7 +1319,7 @@ impl DashPackager {
     /// before serialising.
     pub(crate) fn build_mpd(&self, tracks: &[TrackSpec], log: &SegmentSummaryLog) -> Result<Mpd> {
         if tracks.is_empty() {
-            return Err(Error::InvalidInput("cannot render an MPD with no tracks"));
+            return Err(Error::NoTracks);
         }
         let mut reprs = Vec::with_capacity(tracks.len());
         for spec in tracks {

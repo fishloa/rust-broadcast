@@ -497,7 +497,7 @@ impl LlHlsSegmenter {
     /// `movie_timescale` matches [`build_init_segment`].
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] if `tracks` is empty, has duplicate `track_id`s,
+    /// [`Error::NoTracks`] if `tracks` is empty, [`Error::DuplicateTrack`] if it has duplicate `track_id`s,
     /// `target_duration` or `part_target` is zero, or no track is
     /// anchor-capable (every track is section-carried).
     pub fn with_part_target(
@@ -509,9 +509,7 @@ impl LlHlsSegmenter {
     ) -> Result<Self> {
         let movie_timescale = movie_timescale.into();
         if tracks.is_empty() {
-            return Err(Error::InvalidInput(
-                "ll-hls segmenter needs at least one track",
-            ));
+            return Err(Error::NoTracks);
         }
         if target_duration.is_zero() {
             return Err(Error::InvalidInput("target_duration must be positive"));
@@ -523,7 +521,7 @@ impl LlHlsSegmenter {
         let part_target_ms = u32::try_from(part_target.as_millis()).unwrap_or(u32::MAX);
         for (i, a) in tracks.iter().enumerate() {
             if tracks[i + 1..].iter().any(|b| b.track_id == a.track_id) {
-                return Err(Error::InvalidInput("duplicate track_id"));
+                return Err(Error::DuplicateTrack { track: a.track_id });
             }
         }
 
@@ -1026,10 +1024,7 @@ impl LlHlsSegmenter {
         let independent = frags
             .first()
             .is_some_and(|f| f.samples.iter().any(|s| s.flags.is_sync));
-        let first_ti = active
-            .iter()
-            .position(|&a| a)
-            .ok_or(Error::InvalidInput("follow_part: part has no track"))?;
+        let first_ti = active.iter().position(|&a| a).ok_or(Error::NoTracks)?;
         let duration = span_duration(
             &self.tracks[first_ti],
             self.tracks[first_ti].part_start,
@@ -1203,7 +1198,9 @@ impl LlHlsSegmenter {
                 .tracks
                 .iter()
                 .position(|t| t.spec.track_id == first.track_id)
-                .ok_or(Error::InvalidInput("follow: part track vanished"))?;
+                .ok_or(Error::UnannouncedTrack {
+                    track: first.track_id,
+                })?;
             let independent = first.samples.iter().any(|s| s.flags.is_sync);
             let duration = span_duration(
                 &self.tracks[first_ti],

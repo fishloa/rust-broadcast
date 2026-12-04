@@ -385,7 +385,9 @@ impl RtpPacketiserStage {
     /// Announce one track, assigning its payload type.
     fn announce(&mut self, spec: TrackSpec) -> Result<()> {
         if self.tracks.iter().any(|t| t.spec.track_id == spec.track_id) {
-            return Err(Error::InvalidInput("rtp: duplicate track id"));
+            return Err(Error::DuplicateTrack {
+                track: spec.track_id,
+            });
         }
         let (kind, pt) = match &spec.config {
             CodecConfig::Avc { .. } => {

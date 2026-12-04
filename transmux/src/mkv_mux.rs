@@ -351,7 +351,7 @@ impl MkvMuxStage {
             return Ok(());
         }
         if self.tracks.is_empty() {
-            return Err(Error::InvalidInput("cannot mux a stream with no tracks"));
+            return Err(Error::NoTracks);
         }
         let specs: Vec<TrackSpec<'_>> = self
             .tracks
@@ -393,7 +393,9 @@ impl MkvMuxStage {
             .iter()
             .any(|track| track.track_id == spec.track_id)
         {
-            return Err(Error::InvalidInput("mkv: duplicate track id"));
+            return Err(Error::DuplicateTrack {
+                track: spec.track_id,
+            });
         }
         let number = u64::try_from(self.tracks.len())
             .unwrap_or(u64::MAX)
