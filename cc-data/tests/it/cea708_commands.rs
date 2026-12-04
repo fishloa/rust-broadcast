@@ -835,10 +835,18 @@ fn set_depth_applies_to_the_linked_service_and_is_reported() {
         broadcast_core::damage::DamageKind::MetadataUninterpreted
     );
 
-    let mut swc = define_window(3, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
-    swc.extend_from_slice(&set_depth_bytes);
+    let target = define_window(3, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    let mut swc = set_depth_bytes.clone();
+    swc.push(0x00);
+    let mut blocks = vec![(2 << 5) | target.len() as u8];
+    blocks.extend_from_slice(&target);
+    blocks.push((6 << 5) | swc.len() as u8);
+    blocks.extend_from_slice(&swc);
+    let size_code = (blocks.len().div_ceil(2) + 1) as u8 & 0x3F;
+    let mut packet = vec![size_code];
+    packet.extend_from_slice(&blocks);
     let mut dec2 = Cea708Decoder::new();
-    dec2.push_packet(&ccp(6, &swc));
+    dec2.push_packet(&packet);
     let window = dec2.windows(2)[3].as_ref().unwrap();
     assert_eq!(window.set_depth.as_ref().unwrap().starting_disparity, -7);
     assert_eq!(window.set_depth.as_ref().unwrap().caption_window_id, 3);
