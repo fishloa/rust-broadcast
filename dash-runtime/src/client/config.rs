@@ -941,7 +941,22 @@ mod dash_client_presets {
     #[test]
     fn pull_limits_pin_every_server_field_as_a_literal() {
         let l = PullLimits::for_profile(Profile::Server);
-        assert_eq!(l.limits.max_bytes, 16 * 1024 * 1024);
+        assert_eq!(
+            l.limits,
+            broadcast_dash::limits::Limits {
+                max_bytes: 16 * 1024 * 1024,
+                max_depth: 64,
+                max_elements: 400_000,
+                max_attribute_bytes: 256 * 1024,
+                max_attributes: 512,
+                max_periods: 1024,
+                max_adaptation_sets: 4096,
+                max_representations: 16 * 1024,
+                max_timeline_entries: 1024 * 1024,
+                max_base_urls: 1024,
+                max_segment_urls: 1024 * 1024,
+            }
+        );
         assert_eq!(
             l.isobmff_limits,
             isobmff::Limits::for_profile(Profile::Server)
@@ -957,7 +972,22 @@ mod dash_client_presets {
     #[test]
     fn pull_limits_pin_every_headend_field_as_a_literal() {
         let l = PullLimits::for_profile(Profile::Headend);
-        assert_eq!(l.limits.max_bytes, 64 * 1024 * 1024);
+        assert_eq!(
+            l.limits,
+            broadcast_dash::limits::Limits {
+                max_bytes: 64 * 1024 * 1024,
+                max_depth: 128,
+                max_elements: 2 * 1024 * 1024,
+                max_attribute_bytes: 1024 * 1024,
+                max_attributes: 2048,
+                max_periods: 4096,
+                max_adaptation_sets: 16 * 1024,
+                max_representations: 64 * 1024,
+                max_timeline_entries: 4 * 1024 * 1024,
+                max_base_urls: 4096,
+                max_segment_urls: 4 * 1024 * 1024,
+            }
+        );
         assert_eq!(
             l.isobmff_limits,
             isobmff::Limits::for_profile(Profile::Headend)
