@@ -13,8 +13,8 @@ use isobmff::{AVCDecoderConfigurationRecord, AvcPps, AvcSps};
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::segment_log::{LogCapacity, SegmentSummaryLog};
 use transmux::{
-    CodecConfig, FragmentTrackData, HlsPackager, Sample, Segmenter, TrackSpec,
-    StreamingTsHlsSegmenter, TsHlsTimings, validate_init_segment, validate_media_segment,
+    CodecConfig, FragmentTrackData, HlsPackager, Sample, Segmenter, StreamingTsHlsSegmenter,
+    TrackSpec, TsHlsTimings, validate_init_segment, validate_media_segment,
 };
 
 const TRACK: TrackId = TrackId::new(1);
@@ -26,7 +26,9 @@ fn spec() -> TrackSpec {
         profile_compatibility: 0,
         level_indication: 30,
         length_size_minus_one: 3,
-        sps: vec![AvcSps::new(vec![0x67, 0x42, 0xc0, 0x1e, 0xd9, 0x00, 0x80, 0x1e, 0x24])],
+        sps: vec![AvcSps::new(vec![
+            0x67, 0x42, 0xc0, 0x1e, 0xd9, 0x00, 0x80, 0x1e, 0x24,
+        ])],
         pps: vec![AvcPps::new(vec![0x68, 0xce, 0x3c, 0x80])],
         chroma_format: None,
         bit_depth_luma_minus8: None,
@@ -47,8 +49,7 @@ fn spec() -> TrackSpec {
 fn au(sync: bool) -> Sample {
     static NEXT_DTS: AtomicI64 = AtomicI64::new(0);
     let dts = NEXT_DTS.fetch_add(1000, Ordering::Relaxed);
-    Sample::new(vec![0u8; 4], Some(dts), Some(dts), Some(1000), sync)
-        .expect("valid timing")
+    Sample::new(vec![0u8; 4], Some(dts), Some(dts), Some(1000), sync).expect("valid timing")
 }
 
 fn pending() -> transmux::segmenter::PendingLimits {
@@ -83,8 +84,12 @@ fn limits() -> isobmff::Limits {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let track = spec();
     let movie_timescale = Timescale::try_new(1000).expect("non-zero timescale");
-    let init = transmux::build_init_segment(&[track.clone()], movie_timescale)?;
-    println!("batch init: {} bytes, {} issue(s)", init.len(), validate_init_segment(&init).len());
+    let init = transmux::build_init_segment(std::slice::from_ref(&track), movie_timescale)?;
+    println!(
+        "batch init: {} bytes, {} issue(s)",
+        init.len(),
+        validate_init_segment(&init).len()
+    );
 
     let media = transmux::build_media_segment(
         1,

@@ -9,7 +9,7 @@ use isobmff::{AVCDecoderConfigurationRecord, AvcPps, AvcSps};
 use transmux::mux_stage::MuxInput;
 use transmux::segment_log::{LogCapacity, SegmentSummaryLog};
 use transmux::{
-    CodecConfig, CencDecryptStage, KeyMap, LlDashPackager, RtpMediaKind, RtpPacketiserStage,
+    CencDecryptStage, CodecConfig, KeyMap, LlDashPackager, RtpMediaKind, RtpPacketiserStage,
     RtpStreamDepacketiser, RtpStreamLimits, RtpStreamTrack, Sample, SampleAesOp, SampleAesStage,
     SmoothPackager, TrackSpec,
 };
@@ -23,7 +23,9 @@ fn spec() -> TrackSpec {
         profile_compatibility: 0,
         level_indication: 30,
         length_size_minus_one: 3,
-        sps: vec![AvcSps::new(vec![0x67, 0x42, 0xc0, 0x1e, 0xd9, 0x00, 0x80, 0x1e, 0x24])],
+        sps: vec![AvcSps::new(vec![
+            0x67, 0x42, 0xc0, 0x1e, 0xd9, 0x00, 0x80, 0x1e, 0x24,
+        ])],
         pps: vec![AvcPps::new(vec![0x68, 0xce, 0x3c, 0x80])],
         chroma_format: None,
         bit_depth_luma_minus8: None,
@@ -45,7 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let track = spec();
     let log = SegmentSummaryLog::with_capacity(LogCapacity::Unbounded);
 
-    let ll_dash = LlDashPackager::new(
+    let mut ll_dash = LlDashPackager::new(
         std::time::Duration::from_secs(2),
         std::time::Duration::from_millis(200),
         std::time::Duration::from_secs(4),
@@ -54,10 +56,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     ll_dash.base.publish_time = Some("2026-01-01T00:00:00Z".to_string());
     let mpd = ll_dash.render(std::slice::from_ref(&track), &log);
-    println!("LL-DASH render: {}", mpd.map(|m| format!("{} bytes", m.len())).unwrap_or_else(|e| e.to_string()));
+    println!(
+        "LL-DASH render: {}",
+        mpd.map(|m| format!("{} bytes", m.len()))
+            .unwrap_or_else(|e| e.to_string())
+    );
 
     let smooth = SmoothPackager.render(std::slice::from_ref(&track), &log);
-    println!("Smooth render: {}", smooth.map(|m| format!("{} bytes", m.len())).unwrap_or_else(|e| e.to_string()));
+    println!(
+        "Smooth render: {}",
+        smooth
+            .map(|m| format!("{} bytes", m.len()))
+            .unwrap_or_else(|e| e.to_string())
+    );
 
     let mut decrypt = CencDecryptStage::new(KeyMap::new(), 1 << 20);
     decrypt.feed(MuxInput::Track(Box::new(track.clone())), Instant::ZERO)?;
@@ -82,7 +93,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("RTP packets emitted: {packets}");
 
-    let rtp_track = RtpStreamTrack::new(TRACK, RtpMediaKind::H264, track.config.clone(), track.timescale);
+    let rtp_track = RtpStreamTrack::new(
+        TRACK,
+        RtpMediaKind::H264,
+        track.config.clone(),
+        track.timescale,
+    );
     let limits = RtpStreamLimits::new(
         1 << 20,
         64,
@@ -94,11 +110,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = depacketiser.push(TRACK, &[0u8; 12]);
     println!("RTP depacketiser ready");
 
-    assert!(transmux::rtp_sdp::fmtp_param("sprop-parameter-sets=AAAA", "sprop-parameter-sets").is_some());
+    assert!(
+        transmux::rtp_sdp::fmtp_param("sprop-parameter-sets=AAAA", "sprop-parameter-sets")
+            .is_some()
+    );
 
-    let mut rebase = transmux::RebaseStage::new();
+    let mut rebase = transmux::RebaseStage::with_origin(transmux::RebaseOrigin::new());
     rebase.feed(
-        (TRACK, Sample::new(vec![0u8; 4], Some(0), Some(0), Some(1000), true)?),
+        MuxInput::Sample {
+            track: TRACK,
+            sample: Sample::new(vec![0u8; 4], Some(0), Some(0), Some(1000), true)?,
+        },
         Instant::ZERO,
     )?;
     let mut offset = transmux::OffsetStage::new(100);

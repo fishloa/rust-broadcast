@@ -8,7 +8,9 @@
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::well_known;
 use mpeg_ts::ts::{SectionReassembler, TsPacket};
-use mpeg_ts::unit::{AfterContinuation, Duplicates, Framing, PointerCheck, UnitLength, UnitOptions, UnitReassembler};
+use mpeg_ts::unit::{
+    AfterContinuation, Duplicates, Framing, PointerCheck, UnitLength, UnitOptions, UnitReassembler,
+};
 
 // A real PAT packet extracted from the m6-single.ts test fixture.
 // PID = 0x0000, PUSI = 1, table_id = 0x00 (PAT), transport_stream_id = 1.
@@ -68,8 +70,8 @@ fn main() {
 
     while let Some(section) = reasm.pop_section() {
         let mut packets = Vec::new();
-        let count = SectionPacketiser::new(well_known::PAT)
-            .packetise_into(&[section], &mut packets);
+        let count =
+            SectionPacketiser::new(well_known::PAT).packetise_into(&[&section], &mut packets);
         println!(
             "re-packetised {count} PAT packet(s), section: {} bytes, table_id=0x{:02X}",
             section.len(),

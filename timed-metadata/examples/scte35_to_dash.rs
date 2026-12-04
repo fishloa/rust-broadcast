@@ -55,7 +55,7 @@ fn main() {
             .join("")
     );
 
-    use timed_metadata::convert::{emsg_to_v0, emsg_to_v1, scte35_to_emsg, SegmentTiming};
+    use timed_metadata::convert::{SegmentTiming, emsg_to_v0, emsg_to_v1, scte35_to_emsg};
     let direct = scte35_to_emsg(&raw, &cfg).expect("direct conversion");
     assert_eq!(direct, emsg_bytes);
     let timing = SegmentTiming {
@@ -69,7 +69,9 @@ fn main() {
     println!(
         "re-timed emsg: v1={} bytes, v0={:?}",
         v1.serialized_len(),
-        v0.as_ref().map(|e| e.serialized_len()).map_err(|e| e.to_string())
+        v0.as_ref()
+            .map(|e| e.serialized_len())
+            .map_err(|e| e.to_string())
     );
 
     // Verify round-trip: extract the splice from the emsg and compare.

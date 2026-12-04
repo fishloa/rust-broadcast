@@ -38,7 +38,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Convert to a DATERANGE.
     let daterange = timeline.to_daterange(&event).expect("anchor is set");
     let pure: Result<_, Error> = timed_metadata::convert::scte35_to_daterange(&event, &anchor);
-    assert_eq!(pure.expect("SCTE-35-sourced event").to_tag_line()?, daterange.to_tag_line()?);
+    assert_eq!(
+        pure.expect("SCTE-35-sourced event").to_tag_line()?,
+        daterange.to_tag_line()?
+    );
     let mut unroller = PtsUnroller::seeded(0);
     println!("unrolled PTS: {}", unroller.unroll(90_000));
 
