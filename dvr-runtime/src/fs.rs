@@ -104,6 +104,23 @@ pub enum FsError {
     },
 }
 
+impl Clone for FsError {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Archive(error) => Self::Archive(error.clone()),
+            Self::Io { op, path, source } => Self::Io {
+                op: *op,
+                path: path.clone(),
+                source: std::io::Error::new(source.kind(), source.to_string()),
+            },
+            Self::Programme { source } => Self::Programme {
+                source: Box::new(source.as_ref().clone()),
+            },
+            Self::Locked { path } => Self::Locked { path: path.clone() },
+        }
+    }
+}
+
 fn path_of(dir: &Path, op: &StoreOp, container: ArchiveContainer) -> PathBuf {
     match op {
         StoreOp::CreateDir => dir.to_path_buf(),
@@ -203,7 +220,7 @@ impl FsRecorder {
         let feed = RecorderFeed::new(config.programme_service, config.max_queued_inits);
         let dir = layout::route_dir(root, &name);
         let lock = lock_dir(&dir)?;
-        Self::open(dir, lock, config, trunk, feed, None)
+        Self::open(dir, lock, config, trunk, feed, None).map_err(|(error, _)| error)
     }
 
     /// The recorder of a new run on this recorder's archive, keeping this
@@ -217,7 +234,7 @@ impl FsRecorder {
         trunk: &Arc<Trunk>,
         feed: RecorderFeed,
         backlog: Option<SegmentCursor>,
-    ) -> Result<Self, FsError> {
+    ) -> Result<Self, (FsError, u64)> {
         let Self { dir, _lock, .. } = self;
         Self::open(dir, _lock, config, trunk, feed, backlog)
     }
@@ -232,43 +249,49 @@ impl FsRecorder {
         config: ArchiveConfig,
         trunk: &Arc<Trunk>,
         feed: RecorderFeed,
-        backlog: Option<SegmentCursor>,
-    ) -> Result<Self, FsError> {
-        let container = config.container;
-        let overrun = config.overrun;
-        let store_retries = config.store_retries;
-        let (existing, stale_temps) = list_archive(&dir, container)?;
-        let tracks_programme = config.programme_service.is_some();
-        let mut writer = ArchiveWriter::new(config)?;
-        writer.seed(&existing)?;
-        writer.note_stale_temp_playlists(&stale_temps)?;
-        let history = feed.take_history();
-        let init_fed = !history.is_empty();
-        if init_fed {
-            writer.on_inits(&history)?;
-        }
-        let programme_retry = if tracks_programme {
-            feed.programme()
-                .map(dvb_si::epg::PresentEventChange::Baseline)
-        } else {
-            None
+        mut backlog: Option<SegmentCursor>,
+    ) -> Result<Self, (FsError, u64)> {
+        let open = || -> Result<Self, FsError> {
+            let container = config.container;
+            let overrun = config.overrun;
+            let store_retries = config.store_retries;
+            let (existing, stale_temps) = list_archive(&dir, container)?;
+            let tracks_programme = config.programme_service.is_some();
+            let mut writer = ArchiveWriter::new(config)?;
+            writer.seed(&existing)?;
+            writer.note_stale_temp_playlists(&stale_temps)?;
+            let history = feed.take_history();
+            let init_fed = !history.is_empty();
+            if init_fed {
+                writer.on_inits(&history)?;
+            }
+            let programme_retry = if tracks_programme {
+                feed.programme()
+                    .map(dvb_si::epg::PresentEventChange::Baseline)
+            } else {
+                None
+            };
+            Ok(Self {
+                writer,
+                cursor: trunk.pin_segments(overrun),
+                backlog: backlog.take(),
+                last_seen: None,
+                trunk: Arc::clone(trunk),
+                dir,
+                _lock: lock,
+                feed,
+                container,
+                retry: None,
+                programme_retry,
+                stalled: false,
+                init_fed,
+                wall_anchor: None,
+                store_retries,
+            })
         };
-        Ok(Self {
-            writer,
-            cursor: trunk.pin_segments(overrun),
-            backlog,
-            last_seen: None,
-            trunk: Arc::clone(trunk),
-            dir,
-            _lock: lock,
-            feed,
-            container,
-            retry: None,
-            programme_retry,
-            stalled: false,
-            init_fed,
-            wall_anchor: None,
-            store_retries,
+        open().map_err(|error| {
+            let lost = backlog.as_mut().map(count_unarchived).unwrap_or_default();
+            (error, lost)
         })
     }
 
@@ -718,6 +741,7 @@ pub struct RecorderSlot {
     feed: RecorderFeed,
     retry: LockRetry,
     slot: Slot,
+    failure: Option<(FsError, u64)>,
 }
 
 impl RecorderSlot {
@@ -747,6 +771,7 @@ impl RecorderSlot {
                 backoff: retry.first,
                 inherited: None,
             })),
+            failure: None,
         }
     }
 
@@ -861,6 +886,18 @@ impl RecorderSlot {
         now: Instant,
         now_wall: Option<jiff::Timestamp>,
     ) -> Handover {
+        if matches!(self.slot, Slot::Failed)
+            && let Some((error, lost)) = self.failure.take()
+        {
+            return Handover {
+                root: self.root,
+                name: self.name,
+                config: self.config,
+                recorder: None,
+                lost,
+                error: Some(error),
+            };
+        }
         let mut error = None;
         let mut flushed = false;
         for _ in 0..attempts {
@@ -897,6 +934,12 @@ impl RecorderSlot {
                 (waiting.inherited, lost)
             }
             Slot::Failed => (None, 0),
+        };
+        let (lost, error) = match (self.failure.take(), error) {
+            (Some((error, stored_lost)), later) => {
+                (lost.max(stored_lost), Some(later.unwrap_or(error)))
+            }
+            (None, error) => (lost, error),
         };
         Handover {
             root: self.root,
@@ -954,8 +997,8 @@ impl RecorderSlot {
                 name: previous.name,
                 config: previous.config,
                 recorder: None,
-                lost: 0,
-                error: None,
+                lost: previous.failure.as_ref().map_or(0, |(_, lost)| *lost),
+                error: previous.failure.map(|(error, _)| error),
             },
         }
     }
@@ -989,7 +1032,8 @@ impl RecorderSlot {
                         return Err(e);
                     }
                     Err(e) => {
-                        self.fail();
+                        let lost = self.take_backlog_lost();
+                        self.fail(e.clone(), lost);
                         return Err(e);
                     }
                 };
@@ -1011,15 +1055,23 @@ impl RecorderSlot {
                 self.slot = Slot::Started(Box::new(recorder));
                 Ok(())
             }
-            Err(e) => {
-                self.fail();
+            Err((e, lost)) => {
+                self.fail(e.clone(), lost);
                 Err(e)
             }
         }
     }
 
-    fn fail(&mut self) {
+    fn take_backlog_lost(&mut self) -> u64 {
+        match &mut self.slot {
+            Slot::Waiting(waiting) => count_unarchived(&mut waiting.backlog),
+            _ => 0,
+        }
+    }
+
+    fn fail(&mut self, error: FsError, lost: u64) {
         self.slot = Slot::Failed;
+        self.failure = Some((error, lost));
         self.feed.close();
     }
 }

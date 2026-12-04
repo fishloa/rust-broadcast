@@ -229,6 +229,42 @@ fn a_slot_that_never_starts_reports_every_segment_lost() {
     assert!(!handover.is_clean());
 }
 
+/// A slot that fails to start reports the error and everything its backlog
+/// held, even after a later finish attempt sees the failed state. Before,
+/// `finish` cleared the error and reported `lost = 0`.
+#[test]
+fn a_slot_failing_to_start_reports_its_error_and_backlog() {
+    let root = scratch("slot-failed-start");
+    std::fs::write(root.join("blocked"), b"not a directory").expect("blocker");
+    let trunk = trunk();
+    let writer = trunk.segment_writer().expect("writer");
+    let slot = slot(&root, "blocked", &trunk, false);
+    for seq in 1..=3 {
+        writer.publish_segment(segment(seq)).expect("publish");
+    }
+    let handover = slot.finish(2, at(0), None);
+    assert!(!handover.is_clean());
+    assert!(matches!(handover.error(), Some(FsError::Io { .. })));
+    assert_eq!(handover.lost(), 3);
+}
+
+/// A slot failed by an earlier poll stays failed through `finish`.
+#[test]
+fn a_slot_failed_by_a_poll_is_not_clean_at_finish() {
+    let root = scratch("slot-failed-poll");
+    std::fs::write(root.join("broken"), b"not a directory").expect("blocker");
+    let trunk = trunk();
+    let writer = trunk.segment_writer().expect("writer");
+    let mut slot = slot(&root, "broken", &trunk, false);
+    writer.publish_segment(segment(1)).expect("publish");
+    assert!(matches!(slot.poll(at(0), None), Err(FsError::Io { .. })));
+    assert!(slot.is_failed());
+    let handover = slot.finish(1, at(0), None);
+    assert!(!handover.is_clean());
+    assert!(matches!(handover.error(), Some(FsError::Io { .. })));
+    assert_eq!(handover.lost(), 1);
+}
+
 fn playlists(root: &std::path::Path, name: &str) -> Vec<String> {
     let mut found: Vec<String> = std::fs::read_dir(root.join(name))
         .expect("archive")
