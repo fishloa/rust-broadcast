@@ -468,7 +468,7 @@ impl Serialize for SetDepth {
         out[1] = SERVICE_LINK_BASE + self.service_link.number();
         out[HEADER_BYTE_INDEX] = (self.command_type.bits() << HEADER_TYPE_SHIFT)
             | broadcast_core::len::fit_mask(
-                self.data.serialized_len() as u8,
+                broadcast_core::len::fit_u8(self.data.serialized_len(), "SetDepth length")?,
                 C3_LENGTH_MASK,
                 "SetDepth length",
             )?;
