@@ -23,8 +23,8 @@ const RTSP_MAX_MESSAGE_BYTES_SERVER: usize = 4 << 20;
 /// Headend: the largest SDP carried.
 const RTSP_MAX_MESSAGE_BYTES_HEADEND: usize = 16 << 20;
 
-/// Embedded: a small inbound buffer. Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MAX_INBOUND_BYTES_EMBEDDED: usize = 64 << 10;
+/// Embedded: one maximum-size interleaved frame (4-byte header plus a 65 535-byte payload). Provisional until measured on armv7/wasm32 (#4766).
+const RTSP_MAX_INBOUND_BYTES_EMBEDDED: usize = 128 << 10;
 /// Device: one interleaved frame.
 const RTSP_MAX_INBOUND_BYTES_DEVICE: usize = 1 << 20;
 /// Server: several frames in flight.
@@ -50,14 +50,14 @@ const RTSP_MAX_SESSION_WARNINGS_SERVER: usize = 128;
 /// Headend: the full warning history.
 const RTSP_MAX_SESSION_WARNINGS_HEADEND: usize = 512;
 
-/// Embedded: a short keepalive floor. Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MIN_KEEPALIVE_INTERVAL_EMBEDDED: Duration = Duration::from_secs(5);
-/// Device: the usual player keepalive floor.
-const RTSP_MIN_KEEPALIVE_INTERVAL_DEVICE: Duration = Duration::from_secs(10);
-/// Server: the origin's keepalive floor.
-const RTSP_MIN_KEEPALIVE_INTERVAL_SERVER: Duration = Duration::from_secs(30);
-/// Headend: the production keepalive floor.
-const RTSP_MIN_KEEPALIVE_INTERVAL_HEADEND: Duration = Duration::from_secs(30);
+/// Embedded: the established one-second keepalive floor, below any usable server `timeout=`. Provisional until measured on armv7/wasm32 (#4766).
+const RTSP_MIN_KEEPALIVE_INTERVAL_EMBEDDED: Duration = Duration::from_secs(1);
+/// Device: the same floor; a longer one would outlive a short session timeout.
+const RTSP_MIN_KEEPALIVE_INTERVAL_DEVICE: Duration = Duration::from_secs(1);
+/// Server: the same floor.
+const RTSP_MIN_KEEPALIVE_INTERVAL_SERVER: Duration = Duration::from_secs(1);
+/// Headend: the same floor.
+const RTSP_MIN_KEEPALIVE_INTERVAL_HEADEND: Duration = Duration::from_secs(1);
 
 /// Embedded: a few interleaved frames. Provisional until measured on armv7/wasm32 (#4766).
 const RTSP_MAX_PENDING_MEDIA_FRAMES_EMBEDDED: usize = 8;
@@ -300,15 +300,33 @@ mod presets {
     use broadcast_core::Profile;
 
     #[test]
-    fn presets_pin_the_server_and_headend_values() {
+    fn presets_pin_every_server_field_as_a_literal() {
         let server = RtspLimits::for_profile(Profile::Server);
-        assert_eq!(server.max_head_bytes, 128 << 10);
-        assert_eq!(server.max_message_bytes, 4 << 20);
-        assert_eq!(server.min_keepalive_interval, Duration::from_secs(30));
+        assert_eq!(server.max_head_bytes, 128 * 1024);
+        assert_eq!(server.max_message_bytes, 4 * 1024 * 1024);
+        assert_eq!(server.max_inbound_bytes, 4 * 1024 * 1024);
+        assert_eq!(server.max_pending_requests, 64);
+        assert_eq!(server.max_session_warnings, 128);
+        assert_eq!(server.min_keepalive_interval, Duration::from_secs(1));
+        assert_eq!(server.max_pending_media_frames, 128);
+        assert_eq!(server.max_drain_items, 256);
         assert_eq!(server.max_auth_retries, 4);
+        assert_eq!(server.max_auth_challenges, 16);
+    }
+
+    #[test]
+    fn presets_pin_every_headend_field_as_a_literal() {
         let headend = RtspLimits::for_profile(Profile::Headend);
-        assert_eq!(headend.max_head_bytes, 512 << 10);
-        assert_eq!(headend.max_message_bytes, 16 << 20);
+        assert_eq!(headend.max_head_bytes, 512 * 1024);
+        assert_eq!(headend.max_message_bytes, 16 * 1024 * 1024);
+        assert_eq!(headend.max_inbound_bytes, 16 * 1024 * 1024);
+        assert_eq!(headend.max_pending_requests, 256);
+        assert_eq!(headend.max_session_warnings, 512);
+        assert_eq!(headend.min_keepalive_interval, Duration::from_secs(1));
+        assert_eq!(headend.max_pending_media_frames, 512);
+        assert_eq!(headend.max_drain_items, 1024);
+        assert_eq!(headend.max_auth_retries, 8);
+        assert_eq!(headend.max_auth_challenges, 32);
     }
 
     #[test]
