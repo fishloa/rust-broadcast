@@ -151,7 +151,7 @@ codec  = ["dep:broadcast-codec"]
 # `motion-imagery-metadata` adds `Sample::misb()`, this sample's bytes read as
 # an MISB ST 0601 UAS Datalink Local Set packet. Off by default: the container
 # paths never decode the payload.
-motion-imagery-metadata = ["dep:motion-imagery-metadata"]
+motion-imagery-metadata = ["dep:motion-imagery-metadata", "broadcast-common/std"]
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }

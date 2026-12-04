@@ -251,18 +251,6 @@ impl SampleTiming {
     }
 }
 
-/// The 16-byte Universal Label of the MISB ST 0601 UAS Datalink Local Set
-/// (SMPTE ST 336 key, MISB ST 0601 §7 Table 1).
-#[cfg(feature = "motion-imagery-metadata")]
-const MISB_0601_KEY: [u8; 16] = [
-    0x06, 0x0E, 0x2B, 0x34, 0x02, 0x0B, 0x01, 0x01, 0x0E, 0x01, 0x03, 0x01, 0x01, 0x00, 0x00, 0x00,
-];
-
-/// The Universal Label's version byte (MISB ST 0601 §7 Table 1): the only
-/// byte that may differ between editions of the same Local Set.
-#[cfg(feature = "motion-imagery-metadata")]
-const MISB_KEY_VERSION_INDEX: usize = 12;
-
 /// A Local Set value begins with tag 2 (Precision Time Stamp): a one-byte
 /// BER-OID tag and its 8-byte value length (MISB ST 0601 §7 Table 1).
 #[cfg(feature = "motion-imagery-metadata")]
@@ -547,26 +535,34 @@ impl Sample {
         &self,
     ) -> Option<Result<motion_imagery_metadata::St0601Packet<'_>, broadcast_core::damage::Damage>>
     {
+        use broadcast_common::klv::UNIVERSAL_LABEL_LEN;
+        use motion_imagery_metadata::{St0601Packet, St0601PacketError};
+
         let bytes = self.readable_prefix();
         if let Some(packet) = value_only_misb(bytes) {
             return Some(Ok(packet));
         }
         let mut offset = 0usize;
         while offset < bytes.len() {
-            let Some((key, _, end)) = next_klv_unit(bytes, offset) else {
-                if is_st0601_key_prefix(bytes, offset) {
-                    return Some(Err(misb_damage("malformed KLV")));
-                }
-                return None;
+            let Some((_, _, end)) = next_klv_unit(bytes, offset) else {
+                return match St0601Packet::parse(&bytes[offset..]) {
+                    Err(St0601PacketError::WrongKey) => None,
+                    Err(_) if bytes.len() - offset >= UNIVERSAL_LABEL_LEN => {
+                        Some(Err(misb_damage("malformed KLV")))
+                    }
+                    _ => None,
+                };
             };
-            if is_st0601_key(key) {
-                return Some(
-                    motion_imagery_metadata::St0601Packet::parse(&bytes[offset..end])
-                        .map(|(packet, _)| packet)
-                        .map_err(|error| misb_damage(error.name())),
-                );
+            match St0601Packet::parse(&bytes[offset..end]) {
+                Err(St0601PacketError::WrongKey) => offset = end,
+                other => {
+                    return Some(
+                        other
+                            .map(|(packet, _)| packet)
+                            .map_err(|error| misb_damage(error.name())),
+                    );
+                }
             }
-            offset = end;
         }
         None
     }
@@ -955,20 +951,6 @@ fn misb_damage(reason: &'static str) -> broadcast_core::damage::Damage {
 }
 
 #[cfg(feature = "motion-imagery-metadata")]
-fn is_st0601_key(key: &[u8]) -> bool {
-    key.len() == MISB_0601_KEY.len()
-        && key[..MISB_KEY_VERSION_INDEX] == MISB_0601_KEY[..MISB_KEY_VERSION_INDEX]
-        && key[MISB_KEY_VERSION_INDEX + 1..] == MISB_0601_KEY[MISB_KEY_VERSION_INDEX + 1..]
-}
-
-#[cfg(feature = "motion-imagery-metadata")]
-fn is_st0601_key_prefix(bytes: &[u8], offset: usize) -> bool {
-    bytes
-        .get(offset..offset.saturating_add(MISB_0601_KEY.len()))
-        .is_some_and(is_st0601_key)
-}
-
-#[cfg(feature = "motion-imagery-metadata")]
 fn value_only_misb(bytes: &[u8]) -> Option<motion_imagery_metadata::St0601Packet<'_>> {
     if !bytes.starts_with(&MISB_LOCAL_SET_VALUE_PREFIX) || bytes.len() < MISB_TIMESTAMP_ITEM_LEN {
         return None;
@@ -983,7 +965,7 @@ fn value_only_misb(bytes: &[u8]) -> Option<motion_imagery_metadata::St0601Packet
 
 #[cfg(feature = "motion-imagery-metadata")]
 fn next_klv_unit(bytes: &[u8], offset: usize) -> Option<(&[u8], &[u8], usize)> {
-    let key_end = offset.checked_add(MISB_0601_KEY.len())?;
+    let key_end = offset.checked_add(broadcast_common::klv::UNIVERSAL_LABEL_LEN)?;
     let key = bytes.get(offset..key_end)?;
     let first = *bytes.get(key_end)?;
     let (len, value_start) = if first & BER_LONG_FORM == 0 {
@@ -1081,6 +1063,14 @@ mod misb_tests {
 
     use super::Sample;
 
+    const MISB_0601_KEY: [u8; 16] = [
+        0x06, 0x0E, 0x2B, 0x34, 0x02, 0x0B, 0x01, 0x01, 0x0E, 0x01, 0x03, 0x01, 0x01, 0x00, 0x00,
+        0x00,
+    ];
+
+    const KEY_VERSION_INDEX: usize = 7;
+    const KEY_REGISTRY_INDEX: usize = 12;
+
     const OTHER_KEY: [u8; 16] = [
         0x06, 0x0E, 0x2B, 0x34, 0x02, 0x0B, 0x01, 0x01, 0x0E, 0x01, 0x03, 0x02, 0x01, 0x00, 0x00,
         0x00,
@@ -1112,11 +1102,19 @@ mod misb_tests {
 
     #[test]
     fn a_different_version_of_the_st0601_key_is_still_claimed() {
-        let mut key = super::MISB_0601_KEY;
-        key[super::MISB_KEY_VERSION_INDEX] = 0x02;
+        let mut key = MISB_0601_KEY;
+        key[KEY_VERSION_INDEX] = 0x02;
         let sample = timed(klv(&key, &local_set_value()));
-        let result = sample.misb();
-        assert!(result.is_some(), "version is the one free byte");
+        assert!(matches!(sample.misb(), Some(Ok(_))));
+    }
+
+    /// Only the version byte is free: any other key difference is another
+    /// Local Set, not claimed and not damage.
+    #[test]
+    fn a_change_to_any_other_key_byte_is_not_claimed() {
+        let mut key = MISB_0601_KEY;
+        key[KEY_REGISTRY_INDEX] = 0x02;
+        assert!(timed(klv(&key, &local_set_value())).misb().is_none());
     }
 
     #[test]
@@ -1136,7 +1134,7 @@ mod misb_tests {
 
     #[test]
     fn an_unframeable_st0601_packet_is_damage_not_a_panic() {
-        let mut packet = klv(&super::MISB_0601_KEY, &local_set_value());
+        let mut packet = klv(&MISB_0601_KEY, &local_set_value());
         packet[16] = 0x40;
         let sample = timed(packet);
         let result = sample.misb();
@@ -1149,7 +1147,7 @@ mod misb_tests {
     #[test]
     fn the_st0601_packet_is_found_after_another_klv_unit() {
         let mut packet = klv(&OTHER_KEY, b"X");
-        packet.extend_from_slice(&klv(&super::MISB_0601_KEY, &local_set_value()));
+        packet.extend_from_slice(&klv(&MISB_0601_KEY, &local_set_value()));
         assert!(matches!(timed(packet).misb(), Some(Ok(_))));
     }
 }
