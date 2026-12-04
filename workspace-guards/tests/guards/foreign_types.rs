@@ -570,9 +570,15 @@ pub fn findings_in(src: &str, scan: &Scan) -> Vec<Finding> {
     out
 }
 
+fn names_type(token: &str, path: &str) -> bool {
+    token
+        .strip_prefix(path)
+        .is_some_and(|rest| !rest.chars().next().is_some_and(is_ident_char))
+}
+
 fn type_exception(c: &Crate, root: &str, token: &str, withheld: Option<&str>) -> bool {
     c.type_allow.iter().any(|(dep, ty, _)| {
-        ident(dep) == root && token.starts_with(&format!("{root}::{ty}")) && withheld != Some(*ty)
+        ident(dep) == root && names_type(token, &format!("{root}::{ty}")) && withheld != Some(*ty)
     })
 }
 
@@ -598,13 +604,30 @@ fn scan_crate_without(
                 .any(|(a, _)| ident(a) == *d && withheld != Some(*a))
         })
         .collect();
-    let files = src_files(c.name);
-    let names = pub_names(&files);
+    scan_files(
+        c,
+        &src_files(c.name),
+        &foreign,
+        &siblings,
+        withheld,
+        withheld_type,
+    )
+}
+
+fn scan_files(
+    c: &Crate,
+    files: &[(String, String)],
+    foreign: &BTreeSet<String>,
+    siblings: &BTreeSet<String>,
+    withheld: Option<&str>,
+    withheld_type: Option<&str>,
+) -> Vec<String> {
+    let names = pub_names(files);
     let mut hits = Vec::new();
-    for (rel, text) in &files {
+    for (rel, text) in files {
         let scan = Scan {
-            foreign: &foreign,
-            siblings: &siblings,
+            foreign,
+            siblings,
             own: c.name,
             imported: imports(&code_of(text)),
             pub_names: &names,
@@ -667,6 +690,20 @@ fn table_covers_every_member() {
 }
 
 #[test]
+fn a_type_exception_does_not_cover_a_longer_type_name() {
+    assert!(names_type(
+        "a::St0601Packet` in `pub fn f()",
+        "a::St0601Packet"
+    ));
+    assert!(names_type("a::St0601Packet<'a>", "a::St0601Packet"));
+    assert!(!names_type(
+        "a::St0601PacketX` in `pub fn f()",
+        "a::St0601Packet"
+    ));
+    assert!(!names_type("a::St0601Packet_2", "a::St0601Packet"));
+}
+
+#[test]
 fn a_type_exception_does_not_cover_its_sibling_types() {
     let c = Crate {
         name: "transmux",
@@ -690,6 +727,27 @@ fn a_type_exception_does_not_cover_its_sibling_types() {
         "motion_imagery_metadata::St0601Value` in `pub fn f()",
         None
     ));
+}
+
+fn facade_is_stale(c: &Crate, sibling: &str, files: &[(String, String)]) -> bool {
+    let siblings = members_as_idents();
+    !scan_files(c, files, &BTreeSet::new(), &siblings, Some(sibling), None)
+        .iter()
+        .any(|hit| hit.contains(&format!("from the sibling crate `{}`", ident(sibling))))
+}
+
+#[test]
+fn a_used_facade_is_not_stale_and_an_unused_one_is() {
+    let c = Crate {
+        name: "transmux",
+        allow: &[],
+        type_allow: &[],
+        facade: &[("isobmff", "the re-exported box")],
+    };
+    let used = [("x.rs".to_string(), "pub use isobmff::Ftyp;".to_string())];
+    let unused = [("x.rs".to_string(), "pub fn f() {}".to_string())];
+    assert!(!facade_is_stale(&c, "isobmff", &used));
+    assert!(facade_is_stale(&c, "isobmff", &unused));
 }
 
 #[test]
@@ -724,10 +782,7 @@ fn every_exception_is_used() {
             }
         }
         for (sibling, _) in c.facade {
-            if !scan_crate_without(c, None, Some(sibling))
-                .iter()
-                .any(|hit| hit.contains(&format!("from the sibling crate `{}`", ident(sibling))))
-            {
+            if facade_is_stale(c, sibling, &src_files(c.name)) {
                 problems.push(format!(
                     "{}: facade `{sibling}` is not needed (stale)",
                     c.name
