@@ -102,9 +102,9 @@ and `--example parse_cw_provision`.
 - **C(P)SIG-(P)SIG:** `CpSigMessageType`, `CpSigParameterType`.
 - **Errors:** `Error` / `Result` (`#[non_exhaustive]`).
 
-Field-level transcriptions live in the crate's `docs/` directory
-(`message-framing.md`, `ecmg-scs.md`, `emmg-pdg-mux.md`, `cpsig-psig.md`,
-`parameter-types.md`).
+Field-level transcriptions live in
+`private/specs-verified/dvb/dvb-simulcrypt/` (`message-framing.md`, `ecmg-scs.md`,
+`emmg-pdg-mux.md`, `cpsig-psig.md`, `parameter-types.md`).
 
 ## Design notes
 
