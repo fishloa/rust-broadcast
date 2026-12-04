@@ -1059,6 +1059,7 @@ impl CursorState {
         self.done = true;
     }
 
+    /// Return the next sample without consuming it, or `None` when the track is exhausted; a table error marks the cursor done.
     pub fn peek(&mut self, stbl: &SampleTableBox) -> Result<Option<SampleRef>> {
         match self.peek_inner(stbl) {
             Ok(value) => Ok(value),

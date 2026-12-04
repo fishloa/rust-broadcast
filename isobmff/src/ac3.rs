@@ -96,11 +96,17 @@ fn put_bits(w: &mut BitWriter<'_>, n: usize, value: u64, what: &'static str) -> 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Ac3SpecificBox {
+    /// The AC-3 sample-rate code (ETSI TS 102 366 Table F.1): 0 is 48 kHz, 1 is 44.1 kHz, 2 is 32 kHz.
     pub fscod: u8,
+    /// The AC-3 bitstream identification code; 8 identifies AC-3, 16 identifies E-AC-3.
     pub bsid: u8,
+    /// The bitstream mode describing the programme content and channel usage.
     pub bsmod: u8,
+    /// The audio coding mode describing the channel configuration.
     pub acmod: u8,
+    /// Whether the low-frequency effects channel is present.
     pub lfeon: bool,
+    /// The index into the AC-3 bit-rate table (ETSI TS 102 366 Table F.2).
     pub bit_rate_code: u8,
     /// The 5 reserved bits at the end of the body, carried as read.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -209,12 +215,19 @@ impl Serialize for Ac3SpecificBox {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Ec3Substream {
+    /// The AC-3 sample-rate code (ETSI TS 102 366 Table F.1): 0 is 48 kHz, 1 is 44.1 kHz, 2 is 32 kHz.
     pub fscod: u8,
+    /// The AC-3 bitstream identification code; 8 identifies AC-3, 16 identifies E-AC-3.
     pub bsid: u8,
+    /// The associated-content flag of an E-AC-3 substream.
     pub asvc: bool,
+    /// The bitstream mode describing the programme content and channel usage.
     pub bsmod: u8,
+    /// The audio coding mode describing the channel configuration.
     pub acmod: u8,
+    /// Whether the low-frequency effects channel is present.
     pub lfeon: bool,
+    /// The number of dependent substreams in this E-AC-3 substream.
     pub num_dep_sub: u8,
     /// Present exactly when `num_dep_sub > 0`; the serializer refuses any other
     /// pairing.
@@ -244,6 +257,7 @@ pub struct Ec3SubstreamReserved {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Ec3SpecificBox {
+    /// The E-AC-3 data rate index in 8 kbit/s units, with 0 meaning 384 kbit/s.
     pub data_rate: u16,
     /// Number of independent substreams. Actual count is `num_ind_sub + 1`.
     pub num_ind_sub: u8,
