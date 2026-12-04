@@ -408,6 +408,7 @@ const RETENTION_BYTES_HEADEND: NonZeroU64 = match NonZeroU64::new(512 << 30) {
 /// One axis of whole-period retention: a finite cap, or the explicit choice not
 /// to enforce that axis. `Unlimited` is a caller's decision, not an absent value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RetentionCap<T> {
     /// Keep at most this much.
     Limited(T),
