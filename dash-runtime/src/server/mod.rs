@@ -951,10 +951,37 @@ fn period_or_none(
 /// `$Number$` there numbers segments consecutively, and `S@n` would change the
 /// addressing every client of this `@duration` MPD relies on (§5.3.9.6).
 ///
-/// `Err(DurationError)` when a duration the MPD needs is zero or otherwise
-/// unrepresentable. `Ok(None)` if no track in the window's specs is
-/// representable (nothing recorded yet, or every recorded track is opaque).
+/// `Err(DurationError)` when a duration the MPD needs is zero or invalid.
+/// `Ok(None)` if no track in the window's specs is representable (nothing
+/// recorded yet, or every recorded track is opaque) or a Period cannot be
+/// rendered, on the single-Period and the multi-Period path alike.
 pub fn render_mpd_at(
+    name: &str,
+    state: &DashState,
+    window: &[DashWindowSegment],
+    origin: Timestamp,
+    target_duration: Duration,
+    part_target: Duration,
+    min_buffer_time: Duration,
+    flavour: DashFlavour,
+    serving: Option<&dyn DashServing>,
+    limits: &broadcast_dash::limits::Limits,
+) -> Result<Option<String>, DurationError> {
+    period_or_none(render_periods(
+        name,
+        state,
+        window,
+        origin,
+        target_duration,
+        part_target,
+        min_buffer_time,
+        flavour,
+        serving,
+        limits,
+    ))
+}
+
+fn render_periods(
     name: &str,
     state: &DashState,
     window: &[DashWindowSegment],
@@ -972,7 +999,7 @@ pub fn render_mpd_at(
         && only.end_seq.is_none()
         && only.anchor == first_period(first_number)
     {
-        return period_or_none(render_period_document(
+        return render_period_document(
             window,
             &only.specs,
             PeriodDocument::new(
@@ -987,13 +1014,13 @@ pub fn render_mpd_at(
                 flavour,
             )?,
             limits,
-        ));
+        );
     }
     let mut periods: Vec<Period> = Vec::new();
     let mut xml_of_first = String::new();
     let mut rendered: Vec<u64> = Vec::new();
     for plan in &plans {
-        let Some(xml) = period_or_none(render_period_document(
+        let Some(xml) = render_period_document(
             window,
             &plan.specs,
             PeriodDocument::new(
@@ -1008,7 +1035,7 @@ pub fn render_mpd_at(
                 flavour,
             )?,
             limits,
-        ))?
+        )?
         else {
             return Ok(None);
         };
@@ -1488,18 +1515,19 @@ pub fn render_period_document(
         instance,
         init_generation.value()
     );
+    let (Ok(availability_start_time), Ok(published)) =
+        (format_iso8601(origin), publish_time(origin, window))
+    else {
+        return Ok(None);
+    };
     let mut packager = DashPackager {
         dynamic: true,
         addressing: Addressing::Number,
         start_number,
         init_template,
         media_template: "seg-$RepresentationID$-$Number$.m4s".to_string(),
-        availability_start_time: Some(
-            format_iso8601(origin).map_err(|_| DurationError::Unrepresentable)?,
-        ),
-        publish_time: Some(
-            publish_time(origin, window).map_err(|_| DurationError::Unrepresentable)?,
-        ),
+        availability_start_time: Some(availability_start_time),
+        publish_time: Some(published),
         minimum_update_period: Some(xs_duration_secs(if flavour == DashFlavour::LowLatency {
             part_target.as_secs_f64().max(MIN_DURATION_SECS)
         } else {
@@ -1524,9 +1552,9 @@ pub fn render_period_document(
             scheme_id_uri: "urn:scte:scte35:2013:bin".to_string(),
             value: None,
         });
-    let xml = packager
-        .render(core::slice::from_ref(&spec), &log)
-        .map_err(|_| DurationError::Unrepresentable)?;
+    let Ok(xml) = packager.render(core::slice::from_ref(&spec), &log) else {
+        return Ok(None);
+    };
     if flavour != DashFlavour::LowLatency {
         return Ok(Some(xml));
     }
@@ -1536,8 +1564,9 @@ pub fn render_period_document(
         u32::try_from(u64::from(part_target_ms) * LATENCY_TARGET_PARTS).unwrap_or(u32::MAX);
     let ato = (target_duration_secs - chunk_duration_secs).max(0.0);
     let ato = (ato * MILLIS_PER_SEC_F64).round() / MILLIS_PER_SEC_F64;
-    let mut mpd =
-        Mpd::parse_with(xml.as_bytes(), limits).map_err(|_| DurationError::Unrepresentable)?;
+    let Ok(mut mpd) = Mpd::parse_with(xml.as_bytes(), limits) else {
+        return Ok(None);
+    };
     for template in mpd
         .periods
         .iter_mut()
@@ -1557,7 +1586,5 @@ pub fn render_period_document(
         sd.latencies.push(latency);
         mpd.service_descriptions.push(sd);
     }
-    mpd.to_xml()
-        .map_err(|_| DurationError::Unrepresentable)
-        .map(Some)
+    Ok(mpd.to_xml().ok())
 }

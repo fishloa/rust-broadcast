@@ -871,3 +871,89 @@ fn availability_start_time_is_the_presentation_origin() {
         "{later}"
     );
 }
+
+fn render_with_origin(
+    state: &DashState,
+    specs_origin: Timestamp,
+) -> Result<Option<String>, dash_runtime::server::DurationError> {
+    render_mpd_at(
+        "late",
+        state,
+        &state.window_segments(),
+        specs_origin,
+        TARGET,
+        PART,
+        Duration::from_secs(2),
+        DashFlavour::Standard,
+        None,
+        &test_harness::limits::dash(),
+    )
+}
+
+#[test]
+fn a_period_document_for_an_opaque_track_is_none_not_an_error() {
+    let state = state(1);
+    let document = render_period_document(
+        &state.window_segments(),
+        &[teletext_spec(1)],
+        PeriodDocument::new(
+            1,
+            true,
+            1,
+            Generation::new(1),
+            origin(),
+            TARGET,
+            PART,
+            Duration::from_secs(2),
+            DashFlavour::Standard,
+        )
+        .expect("nonzero durations"),
+        &test_harness::limits::dash(),
+    );
+    assert_eq!(document, Ok(None));
+}
+
+#[test]
+fn a_period_document_that_cannot_be_dated_is_none_not_an_error() {
+    let state = state(4);
+    drain(&state, vec![media(1), media(2)]);
+    let document = render_period_document(
+        &state.window_segments(),
+        &[video_spec(1)],
+        PeriodDocument::new(
+            1,
+            true,
+            1,
+            Generation::new(1),
+            Timestamp::MAX,
+            TARGET,
+            PART,
+            Duration::from_secs(2),
+            DashFlavour::Standard,
+        )
+        .expect("nonzero durations"),
+        &test_harness::limits::dash(),
+    );
+    assert_eq!(document, Ok(None));
+}
+
+#[test]
+fn an_unrepresentable_origin_is_a_missing_mpd_on_the_single_period_path() {
+    let state = state(4);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1), media(2)]);
+    assert_eq!(render_with_origin(&state, Timestamp::MAX), Ok(None));
+}
+
+#[test]
+fn an_unrepresentable_origin_is_a_missing_mpd_on_the_multi_period_path() {
+    let state = state(8);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1), media(2), gap(3), media(4)]);
+    assert!(
+        render_with_origin(&state, origin())
+            .expect("renders")
+            .is_some()
+    );
+    assert_eq!(render_with_origin(&state, Timestamp::MAX), Ok(None));
+}
