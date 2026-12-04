@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Fixed
 
+- The Annex B access-unit scanner advances past a start code by its named prefix length (#4774).
 - The crate builds with `vvc` enabled and `hevc` off (the temporal-id mask the VVC parameter-set check shares was gated on `hevc`) (#4773).
 
 ### Added

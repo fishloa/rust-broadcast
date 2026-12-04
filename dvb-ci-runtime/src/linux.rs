@@ -78,6 +78,27 @@ pub struct CiDataTimings {
     pub torn_packet_timeout: Duration,
 }
 
+/// Settle time after `CA_RESET` for CXD2099-based CI bridges: 3000 ms was
+/// validated in a manual live test with a DD Octopus CXD2099 and an AlphaCrypt
+/// module. At 2 s the resource-manager open intermittently raced the module.
+pub const CXD2099_RESET_SETTLE: Duration = Duration::from_millis(3000);
+/// `write(2)` stall timeout for a Linux DVB CA data device: 50 ms is a few
+/// module turns, enough to drain a full 3948-byte chunk.
+const LINUX_WRITE_STALL_TIMEOUT: Duration = Duration::from_millis(50);
+/// Room-to-finish timeout for a torn packet: 2 s spans several CI exchanges.
+const LINUX_TORN_PACKET_TIMEOUT: Duration = Duration::from_secs(2);
+
+impl CiDataTimings {
+    /// Waits of a Linux DVB CI data device. The kernel fixes neither.
+    #[must_use]
+    pub const fn linux_dvb_ci() -> Self {
+        Self {
+            write_stall_timeout: LINUX_WRITE_STALL_TIMEOUT,
+            torn_packet_timeout: LINUX_TORN_PACKET_TIMEOUT,
+        }
+    }
+}
+
 /// Bytes of the `[slot, connection_id]` link header the CA device expects in
 /// front of every TPDU written to it.
 const LINK_HEADER_LEN: usize = 2;
@@ -637,11 +658,16 @@ impl CiDataDevice for LinuxCiDataDevice {
 mod tests {
     use super::*;
 
-    const TEST_TIMINGS: CiDataTimings = CiDataTimings {
-        write_stall_timeout: Duration::from_millis(50),
-        torn_packet_timeout: Duration::from_secs(2),
-    };
-    const TEST_RESET_SETTLE: Duration = Duration::from_millis(3000);
+    const TEST_TIMINGS: CiDataTimings = CiDataTimings::linux_dvb_ci();
+    const TEST_RESET_SETTLE: Duration = CXD2099_RESET_SETTLE;
+
+    #[test]
+    fn device_constructor_pins_linux_values() {
+        assert_eq!(TEST_TIMINGS.write_stall_timeout, Duration::from_millis(50));
+        assert_eq!(TEST_TIMINGS.torn_packet_timeout, Duration::from_secs(2));
+        assert_eq!(TEST_RESET_SETTLE, Duration::from_millis(3000));
+    }
+
     use std::sync::mpsc;
 
     /// Create a fresh FIFO (named pipe) under the OS temp dir and return its

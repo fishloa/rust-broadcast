@@ -1,9 +1,13 @@
 //! Tripwire: `mediastreamvalidator` must only be invoked through the shared
-//! runner in `test-fixtures/src/process/msv.rs`.
+//! runner in `test-fixtures/src/process/msv.rs`, and its presence checked only
+//! through `msv::available`.
 
 #[test]
 fn no_direct_mediastreamvalidator_command_outside_shared_runner() {
-    let needle = "Command::new(\"mediastreamvalidator\")";
+    let needles = [
+        "Command::new(\"mediastreamvalidator\")",
+        "tool_available(\"mediastreamvalidator\"",
+    ];
     let mut bad = Vec::new();
     for member in workspace_guards::workspace_members() {
         let root = workspace_guards::crate_dir(&member);
@@ -17,7 +21,7 @@ fn no_direct_mediastreamvalidator_command_outside_shared_runner() {
                 continue;
             }
             let text = std::fs::read_to_string(&path).expect("read source");
-            if text.contains(needle) {
+            if needles.iter().any(|needle| text.contains(needle)) {
                 bad.push(rel);
             }
         }

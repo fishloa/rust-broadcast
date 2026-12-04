@@ -1014,6 +1014,7 @@ One test binary that walks every crate named in each guard's data table (`non_ex
 - **Version (in-tree):** 0.1.0 · **Status:** internal, `publish = false` · **`no_std` proven in CI:** no · **Layer:** 0
 - **Depends on (workspace):** none
 - **Used by (workspace):** none
+- **Links:** [CHANGELOG](../workspace-guards/CHANGELOG.md)
 
 #### test-fixtures
 

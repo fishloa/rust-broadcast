@@ -67,6 +67,23 @@
 //! Rules and tables: [`rules`] (the individual indicator rules, usable without
 //! the monitor), [`repetition`] (the TR 101 211 §4.4 section intervals).
 //!
+//! # Choosing limits
+//!
+//! `Config` has no `Default`. It offers
+//! `for_profile(broadcast_core::Profile)` for the caller's bound on tracked
+//! SI keys, and a typed `with_*` setter per field:
+//!
+//! | Profile | Sized for |
+//! |---|---|
+//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values provisional until measured, #4766) |
+//! | `Device` | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
+//! | `Server` | a live origin or HLS server carrying several programs |
+//! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
+//!
+//! The TR 101 290 timing thresholds stay the specification's in every
+//! profile; only `max_tracked_si_keys` is sized. `ConformanceMonitor` has the
+//! same `for_profile` constructor.
+//!
 //! # Feature flags
 //!
 //! - `std` (default): forwards `std` to `broadcast-common`, `broadcast-core`,
@@ -91,6 +108,7 @@ extern crate alloc;
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 
+mod preset_units;
 mod tstd;
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -649,7 +667,141 @@ pub struct Config {
     pub max_tracked_si_keys: NonZeroUsize,
 }
 
+/// Embedded: 32 tracked SI keys on one program. Provisional until measured on armv7/wasm32 (#4766).
+const TRACKED_KEYS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(32);
+/// Device: 128 tracked SI keys for one service.
+const TRACKED_KEYS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(128);
+/// Server: 1024 tracked SI keys across a live origin's programs.
+const TRACKED_KEYS_SERVER: NonZeroUsize = crate::preset_units::non_zero(1024);
+/// Headend: 1024 tracked SI keys, the production value.
+const TRACKED_KEYS_HEADEND: NonZeroUsize = crate::preset_units::non_zero(1024);
+
 impl Config {
+    /// The TR 101 290 thresholds with the [`broadcast_core::Profile`] bound on
+    /// the wire-keyed tables. Every timing stays the specification's; only
+    /// the caller's key cap is sized by the profile.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self::new(profile.select(
+            TRACKED_KEYS_EMBEDDED,
+            TRACKED_KEYS_DEVICE,
+            TRACKED_KEYS_SERVER,
+            TRACKED_KEYS_HEADEND,
+        ))
+    }
+
+    /// Replace the tracked-key cap.
+    #[must_use]
+    pub fn with_max_tracked_si_keys(mut self, value: NonZeroUsize) -> Self {
+        self.max_tracked_si_keys = value;
+        self
+    }
+
+    /// Replace the PAT maximum interval.
+    #[must_use]
+    pub fn with_pat_max_interval(mut self, value: Duration) -> Self {
+        self.pat_max_interval = value;
+        self
+    }
+
+    /// Replace the PMT maximum interval.
+    #[must_use]
+    pub fn with_pmt_max_interval(mut self, value: Duration) -> Self {
+        self.pmt_max_interval = value;
+        self
+    }
+
+    /// Replace the referenced-PID error period.
+    #[must_use]
+    pub fn with_pid_error_period(mut self, value: Duration) -> Self {
+        self.pid_error_period = value;
+        self
+    }
+
+    /// Replace the sync-acquisition threshold.
+    #[must_use]
+    pub fn with_sync_acquire_packets(mut self, value: u8) -> Self {
+        self.sync_acquire_packets = value;
+        self
+    }
+
+    /// Replace the sync-loss threshold.
+    #[must_use]
+    pub fn with_sync_loss_packets(mut self, value: u8) -> Self {
+        self.sync_loss_packets = value;
+        self
+    }
+
+    /// Replace the PCR repetition limit.
+    #[must_use]
+    pub fn with_pcr_repetition_limit(mut self, value: Duration) -> Self {
+        self.pcr_repetition_limit = value;
+        self
+    }
+
+    /// Replace the PCR discontinuity limit.
+    #[must_use]
+    pub fn with_pcr_discontinuity_limit(mut self, value: Duration) -> Self {
+        self.pcr_discontinuity_limit = value;
+        self
+    }
+
+    /// Replace the PTS repetition limit.
+    #[must_use]
+    pub fn with_pts_repetition_limit(mut self, value: Duration) -> Self {
+        self.pts_repetition_limit = value;
+        self
+    }
+
+    /// Replace the NIT repetition interval.
+    #[must_use]
+    pub fn with_si_nit_interval(mut self, value: Duration) -> Self {
+        self.si_nit_interval = value;
+        self
+    }
+
+    /// Replace the SDT repetition interval.
+    #[must_use]
+    pub fn with_si_sdt_interval(mut self, value: Duration) -> Self {
+        self.si_sdt_interval = value;
+        self
+    }
+
+    /// Replace the EIT P/F repetition interval.
+    #[must_use]
+    pub fn with_si_eit_pf_interval(mut self, value: Duration) -> Self {
+        self.si_eit_pf_interval = value;
+        self
+    }
+
+    /// Replace the TDT repetition interval.
+    #[must_use]
+    pub fn with_si_tdt_interval(mut self, value: Duration) -> Self {
+        self.si_tdt_interval = value;
+        self
+    }
+
+    /// Replace the unreferenced-PID persistence threshold.
+    #[must_use]
+    pub fn with_unreferenced_pid_period(mut self, value: Duration) -> Self {
+        self.unreferenced_pid_period = value;
+        self
+    }
+
+    /// Replace the SI minimum-gap interval.
+    #[must_use]
+    pub fn with_si_min_gap(mut self, value: Duration) -> Self {
+        self.si_min_gap = value;
+        self
+    }
+
+    /// Replace the `_other` section interval.
+    #[must_use]
+    pub fn with_si_other_interval(mut self, value: Duration) -> Self {
+        self.si_other_interval = value;
+        self
+    }
+
     /// The TR 101 290 v1.4.1 thresholds with the caller's bound on the
     /// wire-keyed tables ([`max_tracked_si_keys`](Self::max_tracked_si_keys)).
     #[must_use]
@@ -933,6 +1085,11 @@ impl ConformanceMonitor {
     /// on the wire-keyed tables (see [`Config::max_tracked_si_keys`]).
     pub fn new(max_tracked_si_keys: NonZeroUsize) -> Self {
         Self::with_config(Config::new(max_tracked_si_keys))
+    }
+
+    /// Create a monitor with the [`broadcast_core::Profile`] tracked-key cap.
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self::with_config(Config::for_profile(profile))
     }
 
     /// Create a monitor with the given configuration.

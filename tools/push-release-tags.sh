@@ -394,7 +394,7 @@ for tag in "${TAGS[@]}"; do
             echo ""
             echo "STOP $tag: its release run is WAITING on the crates-io environment approval gate."
             echo "    gh run list --branch $tag --json databaseId,status,url"
-            echo "    Approve it (docs/RELEASE-RUNBOOK-2026-10.md), then re-run this same command."
+            echo "    Approve it (docs/history/RELEASE-RUNBOOK-2026-10.md), then re-run this same command."
             exit 2
         fi
         if [ "$(live_version "$crate")" = "$want" ]; then published=1; echo " -> on the index ($want)"; break; fi

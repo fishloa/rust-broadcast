@@ -77,6 +77,101 @@ pub struct ReassemblerLimits {
     pub max_idle: u64,
 }
 
+impl ReassemblerLimits {
+    /// The [`broadcast_core::Profile`] preset; replace any field with its
+    /// `with_*` setter.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_module_size: profile.select(
+                REASSEMBLER_MODULE_EMBEDDED,
+                REASSEMBLER_MODULE_DEVICE,
+                REASSEMBLER_MODULE_SERVER,
+                REASSEMBLER_MODULE_HEADEND,
+            ),
+            max_total_bytes: profile.select(
+                REASSEMBLER_BYTES_EMBEDDED,
+                REASSEMBLER_BYTES_DEVICE,
+                REASSEMBLER_BYTES_SERVER,
+                REASSEMBLER_BYTES_HEADEND,
+            ),
+            max_slots: profile.select(
+                REASSEMBLER_SLOTS_EMBEDDED,
+                REASSEMBLER_SLOTS_DEVICE,
+                REASSEMBLER_SLOTS_SERVER,
+                REASSEMBLER_SLOTS_HEADEND,
+            ),
+            max_idle: profile.select(
+                REASSEMBLER_IDLE_EMBEDDED,
+                REASSEMBLER_IDLE_DEVICE,
+                REASSEMBLER_IDLE_SERVER,
+                REASSEMBLER_IDLE_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace the largest accepted module size.
+    #[must_use]
+    pub fn with_max_module_size(mut self, value: u32) -> Self {
+        self.max_module_size = value;
+        self
+    }
+
+    /// Replace the total held byte budget.
+    #[must_use]
+    pub fn with_max_total_bytes(mut self, value: usize) -> Self {
+        self.max_total_bytes = value;
+        self
+    }
+
+    /// Replace the in-progress slot cap.
+    #[must_use]
+    pub fn with_max_slots(mut self, value: usize) -> Self {
+        self.max_slots = value;
+        self
+    }
+
+    /// Replace the idle eviction threshold.
+    #[must_use]
+    pub fn with_max_idle(mut self, value: u64) -> Self {
+        self.max_idle = value;
+        self
+    }
+}
+
+/// Embedded: 1 MiB modules on one small program. Provisional until measured on armv7/wasm32 (#4766).
+const REASSEMBLER_MODULE_EMBEDDED: u32 = 1 << 20;
+/// Device: 4 MiB modules a player may fetch.
+const REASSEMBLER_MODULE_DEVICE: u32 = 4 << 20;
+/// Server: 16 MiB modules a live origin receives.
+const REASSEMBLER_MODULE_SERVER: u32 = 16 << 20;
+/// Headend: 64 MiB modules, the largest whole-carousel file.
+const REASSEMBLER_MODULE_HEADEND: u32 = 64 << 20;
+/// Embedded: 2 MiB held across carousels. Provisional until measured on armv7/wasm32 (#4766).
+const REASSEMBLER_BYTES_EMBEDDED: usize = 2 << 20;
+/// Device: 8 MiB held across carousels.
+const REASSEMBLER_BYTES_DEVICE: usize = 8 << 20;
+/// Server: 32 MiB held across carousels.
+const REASSEMBLER_BYTES_SERVER: usize = 32 << 20;
+/// Headend: 128 MiB held across a whole multiplex's carousels.
+const REASSEMBLER_BYTES_HEADEND: usize = 128 << 20;
+/// Embedded: 4 in-progress modules. Provisional until measured on armv7/wasm32 (#4766).
+const REASSEMBLER_SLOTS_EMBEDDED: usize = 4;
+/// Device: 16 in-progress modules.
+const REASSEMBLER_SLOTS_DEVICE: usize = 16;
+/// Server: 64 in-progress modules.
+const REASSEMBLER_SLOTS_SERVER: usize = 64;
+/// Headend: 256 in-progress modules across the multiplex.
+const REASSEMBLER_SLOTS_HEADEND: usize = 256;
+/// Embedded: 256 feed calls without a block before eviction. Provisional until measured on armv7/wasm32 (#4766).
+const REASSEMBLER_IDLE_EMBEDDED: u64 = 256;
+/// Device: 512 feed calls without a block before eviction.
+const REASSEMBLER_IDLE_DEVICE: u64 = 512;
+/// Server: 1024 feed calls without a block before eviction.
+const REASSEMBLER_IDLE_SERVER: u64 = 1024;
+/// Headend: 4096 feed calls across a full carousel cycle before eviction.
+const REASSEMBLER_IDLE_HEADEND: u64 = 4096;
+
 /// Collects DDB blocks into complete modules.
 ///
 /// Usage: call [`note_dii`](Self::note_dii) for every DII (repeats are
@@ -839,5 +934,41 @@ mod tests {
         r.note_dii(&dii(1, 4, vec![module(1, 8, 1)]));
         assert_eq!(r.pending(), 1);
         assert_eq!(r.pending_bytes(), SLOT_OVERHEAD);
+    }
+
+    #[test]
+    fn profile_presets_are_pinned() {
+        let server = ReassemblerLimits::for_profile(broadcast_core::Profile::Server);
+        assert_eq!(
+            server,
+            ReassemblerLimits {
+                max_module_size: 16 << 20,
+                max_total_bytes: 32 << 20,
+                max_slots: 64,
+                max_idle: 1024,
+            }
+        );
+        let headend = ReassemblerLimits::for_profile(broadcast_core::Profile::Headend);
+        assert_eq!(
+            headend,
+            ReassemblerLimits {
+                max_module_size: 64 << 20,
+                max_total_bytes: 128 << 20,
+                max_slots: 256,
+                max_idle: 4096,
+            }
+        );
+        let embedded = ReassemblerLimits::for_profile(broadcast_core::Profile::Embedded);
+        let device = ReassemblerLimits::for_profile(broadcast_core::Profile::Device);
+        assert!(embedded.max_module_size <= device.max_module_size);
+        assert!(device.max_module_size <= server.max_module_size);
+        assert!(server.max_module_size <= headend.max_module_size);
+        assert!(embedded.max_total_bytes <= device.max_total_bytes);
+        assert!(device.max_total_bytes <= server.max_total_bytes);
+        assert!(server.max_total_bytes <= headend.max_total_bytes);
+        assert!(embedded.max_slots <= device.max_slots);
+        assert!(device.max_slots <= server.max_slots);
+        assert!(server.max_slots <= headend.max_slots);
+        assert_eq!(headend.with_max_slots(1).max_slots, 1);
     }
 }
