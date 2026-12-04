@@ -42,7 +42,7 @@ CMAF output is the segments `transmux` writes: accepted by Apple's `mediastreamv
 |---|---|---|---|---|
 | IETF HLS 2nd edition `draft-pantos-hls-rfc8216bis` | `-22`, 1 May 2026 (vendored) | LL-HLS output: parts, preload hint, blocking reload (§6.2.5.2), server control; HLS pull input (incl. `METHOD=AES-128` segment decryption; other methods fail with a typed error) | Partial | Playlist Delta Updates (`_HLS_skip=YES`, proved by `origin_hls_skip::hls_skip_yes_returns_ext_x_skip`) and `EXT-X-RENDITION-REPORT` for the split-audio and I-frame playlists (`split_audio::split_audio_each_playlist_carries_rendition_reports`, `origin_iframe::iframe_rendition_report_uses_configured_playlist_name`) are served; see `hls-runtime` |
 | IETF RFC 8216 HLS | RFC 8216 (vendored) | Classic TS-segment HLS output (`ts_hls`), catch-up playlists | Full for the served shape | |
-| ISO/IEC 23009-1 MPEG-DASH, ETSI TS 103 285 | 23009-1 not vendored (edition unverified); TS 103 285 v1.4.1 vendored | `dash` and `ll_dash` output (live MPD, `availabilityStartTime`, `SegmentTemplate`), DASH pull incl. `SegmentTimeline` | Partial | Chunked-transfer LL-DASH |
+| ISO/IEC 23009-1 MPEG-DASH, ETSI TS 103 285 | ISO/IEC 23009-1:2026 not vendored (edition unverified); TS 103 285 v1.4.1 vendored | `dash` and `ll_dash` output (live MPD, `availabilityStartTime`, `SegmentTemplate`), DASH pull incl. `SegmentTimeline` | Partial | Chunked-transfer LL-DASH |
 | Microsoft MS-SSTR Smooth Streaming | Vendored | Smooth output and pull | Partial | H.264 and AAC only |
 | IETF RFC 2326 RTSP 1.0 | RFC 2326 (vendored) | RTSP pull (`rtsp`, `rtsps://`) and RTSP push (ANNOUNCE/RECORD) | Partial | Via `rtsp-runtime` |
 | Adobe RTMP 1.0 | Vendored | RTMP publish ingest and RTMP push | Partial | Publish only; via `rtmp-runtime` |
@@ -187,9 +187,9 @@ Each route names one ingest transport (`InputSpec`):
 | `dashif_ingest` | **Push** ingest: binds a `listen` address and accepts DASH-IF Live Media Ingest (Interface-1, CMAF) POST/PUT from an encoder/packager | optional `auth`, `publishing_point`, `max_object_bytes`, `body_timeout_secs` — see [DASH-IF ingest](#dash-if-live-media-ingest) |
 | `whip` | **Push** ingest: binds a `listen` address and accepts WHIP (RFC 9725) publishers; H.264 video only (feature `whip`, ICE + DTLS-SRTP via `webrtc-runtime`) | see [WHIP / WHEP](#whip--whep-session-resources) |
 
-`rtsp` accepts `rtsps://` for RTSP over TLS. `rtmp` is the only *push* input —
-nothing is dialled out to; it binds and accepts, and one stalled publisher does
-not block another.
+`rtsp` accepts `rtsps://` for RTSP over TLS. The push (listener-mode) inputs
+are `rtmp`, `whip` and `dashif_ingest`; each binds and accepts, and one stalled
+publisher does not block another. SRT can be either caller or listener.
 
 `rtsp`/`ts_http`/`hls_pull`/`dash_pull`/`smooth_pull` each accept an optional `auth` — either
 `{ "username": "...", "password": "..." }` (answered as Basic or Digest,
@@ -356,8 +356,8 @@ With the `whip` / `whep` Cargo features, a route can accept a WebRTC publisher
 `MPD@availabilityStartTime` is the program's **presentation origin** (the
 instant its `Trunk` was minted, `RouteHandle::presentation_origin(program)`),
 not the route's construction time, so `AST + (N - startNumber) * duration`
-holds across a reconnect that restarts at segment 1 (ISO/IEC 23009-1 5.3.1.2,
-5.3.9.5.3); before a program is published the MPD answers `503`. A live
+holds across a reconnect that restarts at segment 1 (ISO/IEC 23009-1:2026 §5.3.1.2,
+§5.3.9.5.3); before a program is published the MPD answers `503`. A live
 `SegmentTimeline` (`$Time$`) MPD refresh in DASH pull is extended by time
 (`S@t` is absolute), and a negative `S@r` is resolved to the next `@t`/Period
 end; tests use real DASH-IF livesim2 MPDs. The `xs:duration` spelling is the one
@@ -524,6 +524,17 @@ rejects reload with a clear error — add/remove/list still work normally.
   "max_ingest_pes_unit_bytes": 4194304,
   "ingest_connect_timeout_secs": 10.0,
   "ingest_read_timeout_secs": 30.0,
+  "blocking_wait_timeout_secs": 5.0,
+  "signalling_max_pending_requests": 256,
+  "signalling_max_body_bytes": 65536,
+  "signalling_read_timeout_secs": 10.0,
+  "max_http_body_bytes": 67108864,
+  "max_inflight_fetches": 8,
+  "live_event_queue_bytes": 33554432,
+  "reconnect_first_wait_secs": 0.5,
+  "reconnect_max_wait_secs": 30.0,
+  "reconnect_growth": 2.0,
+  "healthy_connection_secs": 30.0,
   "playlist_name": "media.m3u8",
   "output_auth": null,
   "admin": null,
@@ -733,13 +744,21 @@ complete, runnable example.
   exponential backoff on connect failure, pipeline error, or source EOF,
   rather than dying on the first failure. The push reconnect backoff (and
   attempt budget) reset only after a connection stays up for
-  `client_defaults::DEFAULT_HEALTHY_CONNECTION` (30 s); a destination that accepts and drops
-  within seconds is treated as failing.
+  `healthy_connection_secs` (30 s); a destination that accepts and drops
+  within seconds is treated as failing. `reconnect_first_wait_secs` (0.5 s),
+  `reconnect_max_wait_secs` (30 s) and `reconnect_growth` (2.0) bound every
+  supervised reconnect.
 - **HTTP resource limits + ingest timeouts** — per-request timeout,
   concurrency bound, and request-body cap on the listener
   (`request_timeout_secs`/`max_concurrent_requests`/
-  `max_request_body_bytes`); connect/read timeouts on every ingest source
-  (`ingest_connect_timeout_secs`/`ingest_read_timeout_secs`); and a PES unit
+  `max_request_body_bytes`); `blocking_wait_timeout_secs` (5 s, which
+  `request_timeout_secs` must exceed) bounds a playlist, part, segment, DASH
+  and Smooth wait; `max_http_body_bytes`, `max_inflight_fetches` and
+  `live_event_queue_bytes` bound each pull input; `signalling_max_pending_requests`,
+  `signalling_max_body_bytes` and `signalling_read_timeout_secs` bound WHIP and
+  WHEP signalling; connect/read timeouts on every ingest source
+  (`ingest_connect_timeout_secs`/`ingest_read_timeout_secs`); SRT inputs take
+  `recv_buffer_bytes`, `reuse_address` and `reuse_port`; and a PES unit
   ceiling on every network TS source (`max_ingest_pes_unit_bytes`, default
   4 MiB, `null` for unlimited); `damaged_units` (`"drop"` by default,
   `"deliver-flagged"`) sets what every TS demuxer does with an access unit that

@@ -2,7 +2,7 @@
 name         = "rist-runtime"
 version      = "0.10.0"
 edition      = "2024"
-description  = "RIST Simple Profile (VSF TR-06-1:2020) RTCP message types: Generic NACK (RFC 4585), Range NACK, RTT Echo, and compound packet builders."
+description  = "RIST Simple Profile (VSF TR-06-1:2020) RTCP codecs (Range NACK, RTT Echo, compounds built on rtp-packet's Generic NACK) and a sans-IO NACK/ARQ recovery engine; no_std."
 license      = "MIT OR Apache-2.0"
 authors      = ["Alex Fishlock <alex.fishlock@racingjag.com>"]
 keywords     = ["rist", "rtcp", "nack", "no-std", "broadcast"]

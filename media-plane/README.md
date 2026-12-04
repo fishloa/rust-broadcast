@@ -43,6 +43,7 @@ media-plane implements an architecture, not a wire standard, so there is no spec
 |---|---|---|
 | `std` | yes | `Trunk`, `ingress`, `egress`, `retention` and their re-exports, plus the `transmux`, `timed-metadata`, `event-listener` and `parking_lot` dependencies. Without it only the byte layer exists. |
 | `test-support` | no | Implies `std` and compiles `ts_session::test_support`: real `TsMuxStage`-muxed TS bytes, `TrunkConfig` and `HandshakePolicy` builders for a host crate's tests of a TS transport. Meant for `[dev-dependencies]`, not for production builds. |
+| `serde` | no | Implements `Deserialize` for `segmenter::program::TsHlsIdrFallback` for hosts that read segmenter configuration from a file. |
 
 **`no_std` note:** only the byte layer (`byte_stage`, `byte_tap`, `byte_merge`, `ids`) is `no_std` + `alloc`. `Trunk` and everything above it need `std`. `cargo build --no-default-features` builds the byte layer alone.
 
@@ -72,8 +73,9 @@ let writer = trunk.writer().expect("the first writer is always granted");
 let mut cursor = trunk.subscribe(); // live tail: reads what is published from now on
 
 let ts = std::fs::read("../fixtures/ts/h264-aac.ts").unwrap();
-// The caller's bounds: no PES ceiling, 4 MiB of probe backlog per PID,
-// 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
+// The caller's bounds: no PES ceiling; 4 MiB probe backlog per PID; 64 MiB
+// total; 4 MiB for PIDs no PMT has claimed; 1 MiB of undrained degradation
+// events; 512 programs; 2048 elementary PIDs; 64 MiB of PES buffers in total.
 let limits = transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20, 1 << 20, 512, 2048, 64 << 20);
 let mut demux = StreamingTsDemux::new(limits);
 for chunk in ts.chunks(188 * 64) {
@@ -117,13 +119,13 @@ The full ingress to `Trunk` to cursor pipeline, driven by `IngestDriver` against
 - **Byte layer:** `ByteStage` (pre-demux byte-to-byte work, a specialisation of `broadcast_core::stage::Stage`), `ByteTap` (non-blocking positional observer for conformance and analysis, with `Lagged`), `ByteMerge` (the single bounded N-to-1 primitive, with `MergePolicy::FirstArrival` and `Failover`; messages, not a byte soup).
 - **`Trunk`:** dual-retention sample ring (`Timed`, `Sparse`), segment log with pinning cursors for lossless DVR (`pin_segments`, `ArchiveOverrun` policy instead of writer back-pressure), live part log, 90 kHz event log (`EventCursor`, `EventAnchor`, `events_between`, `events_in_segment`), reader wake through `listen()`, single-writer enforcement with handover across reconnects, `time_anchor()`, `open_segment` (the lowest segment above the last closed one that has resident parts).
 - **Typed ids (`ids`):** `SegmentSeq` (and `Generation`) newtypes with checked arithmetic (`checked_next`, `checked_add`, `checked_sub`, `checked_distance_from`), explicit `wrapping_next` and `saturating_next`, and no overflowing operators. Tracks are `broadcast_core::ids::TrackId`. A part's index is `broadcast_hls::PartIndex`. A swapped segment/part argument is a compile error.
-- **`ingress`:** `Dialer`, `Listener`, `IngestSession`, `IngestDriver`, `ListenDriver`, `DialSupervisor`, `ReconnectPolicy`, `HandshakePolicy`, `HealthState`, with a `max_programs` bound on how many trunks one session may mint.
+- **`ingress`:** `Dialer`, `Listener`, `IngestSession`, `IngestDriver`, `ListenDriver`, `DialSupervisor`, `HandshakePolicy`, `HealthState`, with a `max_programs` bound on how many trunks one session may mint. The reconnect policy is `broadcast_net::backoff::ReconnectPolicy`.
 - **`ingress` drivers:** `IngestDriver::new(session, IngestConfig)` / `ListenDriver::new(listener, IngestConfig)`, and `AdmittedDriver` for concurrently admitting push ingest (one plain session per admitted peer, per-session clocks, a live admitted-session counter). `IngestConfig::new(handshake, trunk, max_programs)` takes every bound from the caller; `TrunkConfig::new(TrunkLimits { .. })` sizes every ring.
 - **`egress`:** `ServedEgress` (request/response with bounded `Await`; production implementors in `hls-runtime` and `multimux`), `SegmentEgress` (production implementors in `multimux`), `PushEgress` (connection-oriented push of samples; `multimux` implements it over its SRT/RTMP/RTSP push transports with a `PushTransportEgress` and drives it through `push_session`).
 - **`push_session`:** `PushSession`, the sans-IO decision core for a push output. It owns the connected `PushEgress` and answers one `PushDecision` per host input (track renegotiation by generation, lag and degrade accounting, drop-or-reconnect via `PushErrorKind`/`PushErrorClass`, `ReconnectCause`, `FlushResult`, `PushCounters`). It has no clock, no async and no I/O; the host keeps every await, backoff and metric.
 - **`retention`:** `Retention::HotOnly` and `Tiered`, `RetentionDriver` draining a pinning segment cursor into a caller-supplied sans-IO `SegmentSink`, and `locate` for catch-up against an evicted segment.
 - **`ts_session` (feature `std`):** `TsIngestSession`, the shared MPEG-2 TS ingest session every TS-carrying source of a host feeds (program tracking, held-sample and silent-PID bounds).
-- **`file_source` (feature `std`):** the sans-IO file playout core: `select_demuxer`/`probe_and_demux`, `ParsedFile`, `PublishItem`, `FileIngestSession` (paced, looping replay with monotonic offsets).
+- **`file_source` (feature `std`):** the bounded-prefix container probe (`select_demuxer`, `probe_prefix`/`ProbeStep`, `DemuxerKind`, `PassRange`, `advance_offsets`) and its typed `FileReaderError`. Streaming playout lives in `file_stream`; the whole-file reference path moved to `test_harness::file_playout` and is not public API here.
 - **`file_stream` (feature `std`):** `StreamingFileSession`, the bounded-memory playout session for TS, FLV, MP4, PS and Matroska (`FileInput`/`FileDemand`, per-track merge, wall-clock pacing, looping).
 - **`segmenter` (feature `std`):** `program::ProgramSegmenter` (cuts a `Trunk`'s samples into parts and segments for fMP4 or TS, `SegmenterConfig`, `SegmenterEvent`, `TsHlsIdrFallback`), `audio::AudioFollower` (split-mux audio renditions) and `subtitle::SubtitleFollower` (WebVTT renditions from DVB teletext, `teletext_pages`).
 - **`publish_queue` (feature `std`):** `PendingPublish`, `drain_publish_queue`, `part_entry`: the non-blocking queue a segmenter publishes to a `Trunk` through.
@@ -142,9 +144,9 @@ vocabulary: `SampleCursor::take_damage()` and
 the loss covers when the ring can name both ends. `SessionEvent::Damage` carries
 what an input's reader reported (the ingest driver holds each report for its host
 until `take_damage`), and the segmenter publishes `SegmenterEvent::Damage` for a
-cursor it fell behind and a source-clock break it re-anchored on. The whole-file
-path keeps the reader's reports in `ParsedFile::damage` and publishes them before
-the content they describe.
+cursor it fell behind and a source-clock break it re-anchored on. The bounded
+`file_stream` path forwards the reader's own reports through its session events,
+so they reach the host before the content they describe.
 
 What stays an error: a non-monotonic segment sequence number (the segment index
 would be corrupted) and a program with no admitted tracks.

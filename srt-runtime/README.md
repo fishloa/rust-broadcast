@@ -8,7 +8,7 @@ SRT (Secure Reliable Transport): packet codecs plus sans-IO handshake, ARQ, deli
 ```toml
 [dependencies]
 srt-runtime = "0.13"
-# srt-runtime = { version = "0.9", features = ["tokio", "crypto"] }
+# srt-runtime = { version = "0.13", features = ["tokio", "crypto"] }
 ```
 
 ## What it does / what it does not
@@ -35,7 +35,8 @@ Typical users: an SRT ingest or contribution endpoint (`multimux` builds its SRT
 | `std` | yes | Links the standard library. Without it the crate is `#![no_std]` and needs only `alloc`; the packet codecs and sans-IO engines are fully `no_std`. Also adds `url::SrtUrl`, the typed `srt://` URL (host/port, `streamid`, `latency`, `mode`, `passphrase`), which parses with the `url` crate. |
 | `serde` | no | `Serialize` on the public wire types. |
 | `crypto` | no | `crypto` (AES-CTR, RFC 3394 key wrap, PBKDF2/HMAC-SHA1), `handshake_sm::CryptoConfig` key exchange in the handshake, `km_refresh::KmRefreshDriver` (§6.1.6). Std-only dependencies; secrets are wiped on drop and compared in constant time. |
-| `tokio` | no | `io::SrtSocket` and `io::SrtListener` over UDP (implies `std`): each connection sleeps until its own next deadline, datagrams are `bytes::Bytes`, `io::IoConfig` sets timeouts and `max_datagram`, rendezvous via `SrtSocket::rendezvous`, socket options (`SO_RCVBUF`, reuse) from the config's `UdpOptions` and the granted receive buffer from `recv_buffer_size`. Randomised ISN and socket id. |
+| `tokio` | no | `io::SrtSocket` and `io::SrtListener` over UDP (implies `std` and `link`): each connection sleeps until its own next deadline, datagrams are `bytes::Bytes`, `io::IoConfig` sets timeouts and `max_datagram`, rendezvous via `SrtSocket::rendezvous`, socket options (`SO_RCVBUF`, reuse) from the config's `UdpOptions` and the granted receive buffer from `recv_buffer_size`. Randomised ISN and socket id. |
+| `link` | no | The sans-IO one-connection engine: `Link`, `CallerLink`, `LinkSetup`, `Delivered`, `LinkCounts`, `LinkEnd` and `cookie`. Implies `crypto`; `tokio` implies `link`. |
 
 ## Quick start
 
@@ -134,7 +135,7 @@ The kernel may grant less than was asked (it clamps to a system maximum) or more
 - **Handshakes:** `CallerHandshake`, `ListenerHandshake`, `RendezvousHandshake` (cookie contest, Initiator or Responder at runtime), shared `HandshakeConfig`, `NegotiatedParams`, `HandshakeOutput`, `RejectionReason`; each gains `set_elapsed(Duration)` so the handshake machines read no clock, and the driver stamps the elapsed time before each start/feed/tick.
 - **`arq`:** `Sender`, `Receiver`, wrap-safe `seq` arithmetic (over `broadcast_common::modular::Modulus`), `rtt::RttEstimator`.
 - **`tsbpd`:** `TsbpdScheduler`. **`livecc`:** `LiveCC` and `MaxBwConfig` (MAXBW_SET, INPUTBW_SET, INPUTBW_ESTIMATED). **`filecc`:** `FileCc` (Slow Start then Congestion Avoidance).
-- **`crypto`, `km_refresh`** (feature `crypto`) and **`io`** (feature `tokio`) as in the features table. The tokio adapter is verified against a real libsrt peer including rendezvous.
+- **`crypto`, `km_refresh`** (feature `crypto`), **`link` and `cookie`** (feature `link`) and **`io`** (feature `tokio`) as in the features table. `Link` and `CallerLink` drive one established connection from caller datagrams and `broadcast_core::stage::Instant`, returning `Delivered` payloads and damage and the datagrams to send; `LinkCounts` totals what was unparseable, refused, undecryptable, late, duplicate or lost. The tokio adapter is verified against a real libsrt peer including rendezvous.
 
 ## Damage reports
 

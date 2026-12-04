@@ -26,7 +26,7 @@ is playable on its own. Two vendor tags carry the archive's own facts:
 
 | Tag | Level | Attributes |
 |---|---|---|
-| `#EXT-X-RUSTBROADCAST-ARCHIVE` | playlist | `VERSION=1,CONTAINER=FMP4\|TS,PERIOD=<N>` |
+| `#EXT-X-RUSTBROADCAST-ARCHIVE` | playlist | `VERSION=2,CONTAINER=FMP4\|TS,PERIOD=<N>,DISCONTINUITIES=<count>` |
 | `#EXT-X-RUSTBROADCAST-TIMING` | segment | `SEQ=<s>,DTS=<t>,DUR=<d>,TIMESCALE=<ts>` |
 
 RFC 8216bis §4.1 makes every `#EXT` line a tag and §6.3.1 requires clients to

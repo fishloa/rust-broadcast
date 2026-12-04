@@ -57,7 +57,7 @@
 //!
 //! | Feature | Adds |
 //! |---|---|
-//! | `fs` | [`fs::FsRecorder`] (executes the writer's plans on `std::fs`) and [`fs::FsArchive`] (the read half plus its per-archive parsed-playlist cache). Both blocking. |
+//! | `fs` | [`fs::FsRecorder`], [`fs::RecorderSlot`] (the recorder's lock, backoff, handover and final flush), [`fs::enforce_retention`], and [`fs::FsArchive`] (the read half with its caller-bounded parsed-playlist cache). All blocking; [`lifecycle`] becomes available too. |
 //!
 //! The core is `std` (it reuses `media_plane`'s `std`-gated segment types) but
 //! performs no I/O, starts no thread, reads no clock and has no async, no
