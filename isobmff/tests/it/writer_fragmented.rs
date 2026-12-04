@@ -1592,3 +1592,38 @@ fn a_fragment_past_the_file_offset_range_is_refused() {
         "{error}"
     );
 }
+
+#[test]
+fn one_sidx_per_segment_is_emitted_before_its_own_fragment() {
+    let mut writer = writer_with_one_track();
+    let sidx = isobmff::box_support::OpaqueBox::new(*b"sidx", vec![7; 8]);
+    let index = isobmff::frag_layout::FragmentIndex {
+        per_fragment_index: vec![vec![sidx.clone()]],
+        ..isobmff::frag_layout::FragmentIndex::default()
+    };
+    writer.set_index_layout(index, 1);
+    writer
+        .push(
+            TrackId::new(1),
+            SampleMeta {
+                duration: 1,
+                composition_offset: 0,
+                sync: true,
+                aux: None,
+                description_index: 1,
+            },
+            &[9],
+        )
+        .expect("push");
+    let fragment = writer.flush().expect("flush").expect("a fragment");
+    let prefix = sidx.try_to_bytes().expect("sidx bytes");
+    assert!(
+        fragment.bytes.starts_with(&prefix),
+        "the segment index precedes this fragment"
+    );
+    assert_eq!(
+        fragment.moof_offset,
+        prefix.len() as u64,
+        "the moof offset includes the carried index"
+    );
+}

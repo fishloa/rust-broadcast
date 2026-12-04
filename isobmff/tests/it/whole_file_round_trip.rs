@@ -1017,6 +1017,19 @@ fn a_file_that_cannot_be_reproduced_is_listed_and_still_matches_structurally() {
 
 #[test]
 fn every_exception_names_an_exact_reason() {
+    for (name, listed) in NOT_IDENTICAL {
+        assert!(
+            listed.reason.starts_with("(a)")
+                || listed.reason.starts_with("(b)")
+                || listed.reason.starts_with("(c)"),
+            "{name}: no per-file reason"
+        );
+        assert!(
+            listed.reason.contains(' ') && !listed.reason.is_empty(),
+            "{name}: no reason recorded"
+        );
+        assert!(!BYTE_IDENTICAL.contains(name), "{name}: listed twice");
+    }
     for exception in EXCEPTIONS {
         assert!(
             !exception.reason.is_empty(),
@@ -1613,94 +1626,186 @@ fn sweep_one(bytes: &[u8]) -> Sweep {
 /// the class must stay exact, so a change of behaviour is seen. The reasons each
 /// remaining class cannot be reproduced, and the file names in each, are in
 /// `isobmff/README.md`.
-const NOT_IDENTICAL: &[(&str, &str)] = &[
-    ("public:dash/ondemand-gpac-pto-quirk/a_dashinit.mp4", "sidx"),
-    ("public:dash/ondemand-sidx/a_dashinit.mp4", "sidx"),
-    ("public:mp4/boxes/ssix-sidx.mp4", "sidx"),
+struct Listed {
+    class: &'static str,
+    reason: &'static str,
+}
+
+const NOT_IDENTICAL: &[(&str, Listed)] = &[
+    (
+        "public:dash/ondemand-gpac-pto-quirk/a_dashinit.mp4",
+        Listed {
+            class: "sidx",
+            reason: "(b) source sidx subsegment_duration 88064 for the first fragment but its samples total 89088",
+        },
+    ),
+    (
+        "public:dash/ondemand-sidx/a_dashinit.mp4",
+        Listed {
+            class: "sidx",
+            reason: "(b) source sidx subsegment_duration 88064 for the first fragment but its samples total 89088",
+        },
+    ),
     (
         "public:mp4/cmaf-av-subtitle/av-aac-subtitle-frag.mp4",
-        "mfra",
+        Listed {
+            class: "mfra",
+            reason: "(b) source tfra.moof_offset 45056 for track 2 and 1021678 for track 3, but the fragments' moofs are at 46080 and 1044898",
+        },
     ),
-    ("public:mp4/cmaf-tools/ffmpeg-cmaf-file/avc-aac.mp4", "mfra"),
+    (
+        "public:mp4/cmaf-tools/ffmpeg-cmaf-file/avc-aac.mp4",
+        Listed {
+            class: "mfra",
+            reason: "(b) source tfra.time 45056 for track 2 but the fragment's first sample presents at 46080",
+        },
+    ),
     (
         "public:mp4/cmaf-tools/ffmpeg-cmaf-file/hevc-ac3.mp4",
-        "mfra",
+        Listed {
+            class: "mfra",
+            reason: "(b) source tfra.time 44288 for track 2 but the fragment's first sample presents at 44544",
+        },
     ),
-    ("public:mp4/frag/mpegh-stereo.frag.mp4", "sidx"),
-    ("public:mp4/smooth/ffmpeg-ismv-lookahead.mp4", "mfra"),
-    ("public:mp4/uuid-boxes/moov-uuid.mp4", "mfra"),
-    ("public:mp4/uuid-boxes/segment-uuid.mp4", "mfra"),
+    (
+        "public:mp4/frag/mpegh-stereo.frag.mp4",
+        Listed {
+            class: "sidx",
+            reason: "(b) source sidx reference_count 183 but the excerpt carries 6 moofs",
+        },
+    ),
+    (
+        "public:mp4/smooth/ffmpeg-ismv-lookahead.mp4",
+        Listed {
+            class: "mfra",
+            reason: "(b) source tfra.time 8126984 for track 2 but the fragment's first sample presents at 8359184",
+        },
+    ),
+    (
+        "public:mp4/uuid-boxes/moov-uuid.mp4",
+        Listed {
+            class: "mfra",
+            reason: "(b) source tfra.moof_offset 770 but the fragment's moof is at 858",
+        },
+    ),
+    (
+        "public:mp4/uuid-boxes/segment-uuid.mp4",
+        Listed {
+            class: "mfra",
+            reason: "(b) source tfra.moof_offset 770 but the fragment's moof is at 858",
+        },
+    ),
     (
         "conformance:file_features/published/green/video_2500000bps_0.mp4",
-        "sidx",
+        Listed {
+            class: "sidx",
+            reason: "(b) source sidx reference_count 16 but the file carries 2 moofs (durations 20000000 and 10400000)",
+        },
     ),
     (
         "conformance:file_features/published/isobmff/02_dref_edts_img.mp4",
-        "refused: range end index 9626 out of range for slice of length 3386",
+        Listed {
+            class: "refused: range end index 9626 out of range for slice of length 3386",
+            reason: "(a) the reader refuses the file: its samples are in an external data reference and the excerpt ends before them",
+        },
     ),
     (
         "conformance:file_features/published/isobmff/04_bifs_video.mp4",
-        "refused: range end index 4009 out of range for slice of length 3950",
+        Listed {
+            class: "refused: range end index 4009 out of range for slice of length 3950",
+            reason: "(a) the reader refuses the file: a sample extends past the truncated mdat",
+        },
     ),
     (
         "conformance:file_features/published/isobmff/21_segment.mp4",
-        "styp",
+        Listed {
+            class: "sidx",
+            reason: "(b) source sidx subsegment_duration 4992 but the fragment's samples total 5000",
+        },
     ),
     (
         "conformance:file_features/published/isobmff/FX-VY-9436R.3_qhd-variant.mp4",
-        "mfra",
+        Listed {
+            class: "mfra",
+            reason: "(b) source tfra.time 324324000 but the rewritten track's first sample presents at 13513500",
+        },
     ),
     (
         "conformance:file_features/published/isobmff/FX-VY-9436R.3_qhd.mp4",
-        "sidx",
+        Listed {
+            class: "sidx",
+            reason: "(b) source sidx reference_count 6 with durations 324324000 and 554053500 but the read carries 1 fragment of 549549000 ticks",
+        },
     ),
     (
         "conformance:file_features/published/isobmff/a6_tone_multifile.mp4",
-        "refused: range end index 850 out of range for slice of length 844",
+        Listed {
+            class: "refused: range end index 850 out of range for slice of length 844",
+            reason: "(a) the reader refuses the file: its samples are in another file and this excerpt ends inside the mdat",
+        },
     ),
     (
         "conformance:file_features/published/isobmff/sg-tl-st.mp4",
-        "sidx",
+        Listed {
+            class: "sidx",
+            reason: "(b) source sidx reference_count 1 but its referenced_size 373734 includes 28 bytes of ssix the writer measures separately",
+        },
     ),
     (
         "conformance:file_features/published/maf/vsaf/1.mp4",
-        "refused: finish: PlanIncomplete { track: 2, missing: 1 }",
+        Listed {
+            class: "refused: finish: PlanIncomplete { track: 2, missing: 1 }",
+            reason: "(a) the reader refuses the file: track 2 describes a sample this excerpt does not hold",
+        },
     ),
     (
         "conformance:file_features/published/nalu/hevc/hvc2_extractors.mp4",
-        "moov",
+        Listed {
+            class: "moov",
+            reason: "(c) the rewrite would have to hold both source mdats (24122 and 834 bytes) to place their boundary after one moov; the writer writes one mdat",
+        },
     ),
     (
         "conformance:file_features/under_consideration/compressed_boxes/comp_moof_nobrand.mp4",
-        "sidx",
+        Listed {
+            class: "sidx",
+            reason: "(b) source sidx reference_count 2 but the compressed !mof boxes carry no readable fragment",
+        },
     ),
     (
         "conformance:file_features/under_consideration/compressed_boxes/comp_moof_otyp.mp4",
-        "sidx",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_inband_ps_1280x720_qp37.mp4",
-        "sidx",
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/RA_BodeMuseum_outband_ps_1920x1080_qp37.mp4",
-        "sidx",
+        Listed {
+            class: "sidx",
+            reason: "(b) source sidx reference_count 2 but the compressed !mof boxes carry no readable fragment",
+        },
     ),
     (
         "conformance:file_features/under_consideration/vvc/vvc_substitute_subpicture_single_sample_track.mp4",
-        "moov",
+        Listed {
+            class: "moov",
+            reason: "(c) four tracks share the source sample range at offset 69137; the writer holds one moov and must give each track its own copy",
+        },
     ),
     (
         "conformance:file_features/under_consideration/vvc/vvc_substitute_subpictures_all_frames.mp4",
-        "moov",
+        Listed {
+            class: "moov",
+            reason: "(c) four tracks share the source sample range at offset 69345; the writer holds one moov and must give each track its own copy",
+        },
     ),
     (
         "conformance:file_features/under_consideration/vvc/vvc_substitute_subpictures_single_sample_track.mp4",
-        "moov",
+        Listed {
+            class: "moov",
+            reason: "(c) four tracks share the source sample range at offset 69263; the writer holds one moov and must give each track its own copy",
+        },
     ),
     (
         "conformance:file_features/under_consideration/vvc/vvc_substitute_subpictures_track.mp4",
-        "moov",
+        Listed {
+            class: "moov",
+            reason: "(c) four tracks share the source sample range at offset 69471; the writer holds one moov and must give each track its own copy",
+        },
     ),
 ];
 
@@ -1715,7 +1820,7 @@ fn sweep_class(outcome: &Sweep) -> Option<String> {
 #[test]
 fn every_movie_fixture_rewrites_identically_or_is_a_listed_class() {
     let mut identical = 0usize;
-    let mut listed = 0usize;
+    let mut listed_count = 0usize;
     let mut problems: Vec<String> = Vec::new();
     for (name, path) in sweep_files() {
         let bytes = std::fs::read(&path).expect("read");
@@ -1737,13 +1842,13 @@ fn every_movie_fixture_rewrites_identically_or_is_a_listed_class() {
                     "{name}: rewrite differs ({outcome:?}) and is not listed (class {class})"
                 ));
             }
-            (Some(class), Some((_, expected))) => {
-                if class != *expected {
+            (Some(class), Some((_, listed))) => {
+                if class != listed.class {
                     problems.push(format!(
                         "{name}: the class of difference changed to {class} ({outcome:?})"
                     ));
                 }
-                listed += 1;
+                listed_count += 1;
             }
         }
     }
@@ -1752,7 +1857,7 @@ fn every_movie_fixture_rewrites_identically_or_is_a_listed_class() {
         identical > MIN_SWEEP_IDENTICAL,
         "{identical} files rewrote identically"
     );
-    assert!(listed > 0, "no listed file was seen");
+    assert!(listed_count > 0, "no listed file was seen");
 }
 
 const BASE_PROGRESSIVE: &str = "mp4/progressive/av-prog.mp4";
