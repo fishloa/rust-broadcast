@@ -117,6 +117,9 @@ pub struct DashConfig {
     pub forced_resync_min_gap: Duration,
 }
 
+/// One media segment's byte ceiling on every profile: a 4K segment must fit on Embedded too, and a ceiling allocates nothing, so profiles differ in counts and concurrency only (#4766).
+const MEDIA_UNIT_MAX_BYTES: usize = 64 << 20;
+
 /// Embedded: the MPD reader bounds for that deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const PULL_MPD_LIMITS_EMBEDDED: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
     max_bytes: 1 << 20,
@@ -319,15 +322,6 @@ const DASH_BOUNDS_UTC_MAX_BODY_BYTES_DEVICE: usize = 4096;
 const DASH_BOUNDS_UTC_MAX_BODY_BYTES_SERVER: usize = 4096;
 /// Headend: the UTC timing response body cap for this deployment class.
 const DASH_BOUNDS_UTC_MAX_BODY_BYTES_HEADEND: usize = 16 << 10;
-
-/// Embedded: the accepted init, index or segment body for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
-const PULL_MAX_SEGMENT_BYTES_EMBEDDED: usize = 32 << 20;
-/// Device: the accepted init, index or segment body for this deployment class.
-const PULL_MAX_SEGMENT_BYTES_DEVICE: usize = 64 << 20;
-/// Server: the accepted init, index or segment body for this deployment class.
-const PULL_MAX_SEGMENT_BYTES_SERVER: usize = 128 << 20;
-/// Headend: the accepted init, index or segment body for this deployment class.
-const PULL_MAX_SEGMENT_BYTES_HEADEND: usize = 256 << 20;
 
 /// Embedded: the outstanding segment fetches for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const PULL_MAX_INFLIGHT_SEGMENTS_EMBEDDED: usize = 1;
@@ -754,12 +748,7 @@ impl PullLimits {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_segment_bytes: profile.select(
-                PULL_MAX_SEGMENT_BYTES_EMBEDDED,
-                PULL_MAX_SEGMENT_BYTES_DEVICE,
-                PULL_MAX_SEGMENT_BYTES_SERVER,
-                PULL_MAX_SEGMENT_BYTES_HEADEND,
-            ),
+            max_segment_bytes: MEDIA_UNIT_MAX_BYTES,
             max_inflight_segments: profile.select(
                 PULL_MAX_INFLIGHT_SEGMENTS_EMBEDDED,
                 PULL_MAX_INFLIGHT_SEGMENTS_DEVICE,
@@ -961,7 +950,7 @@ mod dash_client_presets {
             l.isobmff_limits,
             isobmff::Limits::for_profile(Profile::Server)
         );
-        assert_eq!(l.max_segment_bytes, 128 * 1024 * 1024);
+        assert_eq!(l.max_segment_bytes, 64 * 1024 * 1024);
         assert_eq!(l.max_inflight_segments, 4);
         assert_eq!(l.max_segment_failures, 8);
         assert_eq!(l.max_init_failures, 8);
@@ -992,12 +981,22 @@ mod dash_client_presets {
             l.isobmff_limits,
             isobmff::Limits::for_profile(Profile::Headend)
         );
-        assert_eq!(l.max_segment_bytes, 256 * 1024 * 1024);
+        assert_eq!(l.max_segment_bytes, 64 * 1024 * 1024);
         assert_eq!(l.max_inflight_segments, 16);
         assert_eq!(l.max_segment_failures, 16);
         assert_eq!(l.max_init_failures, 16);
         assert_eq!(l.policy, broadcast_net::abr::Policy::default());
         assert!(l.preferred_audio_language.is_none());
+    }
+
+    #[test]
+    fn segment_cap_is_equal_on_every_profile() {
+        for profile in Profile::ALL {
+            assert_eq!(
+                PullLimits::for_profile(profile).max_segment_bytes,
+                64 * 1024 * 1024
+            );
+        }
     }
 
     #[test]
@@ -1010,7 +1009,6 @@ mod dash_client_presets {
                 b.address.max_timeline_segments,
                 u64::try_from(b.address.max_base_candidates).unwrap_or(u64::MAX),
                 u64::try_from(b.utc_max_body_bytes).unwrap_or(u64::MAX),
-                u64::try_from(l.max_segment_bytes).unwrap_or(u64::MAX),
                 u64::try_from(l.max_inflight_segments).unwrap_or(u64::MAX),
             ]
         });

@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `ClientBounds::for_profile` sets `max_pending_keyed_bytes` and `max_pending_demux_bytes` (a body over either is refused) to 64 MiB, and `max_init_bytes` to 16 MiB, on every profile, so a 4K segment is accepted on Embedded too. Counts, capacities and retention still scale with the profile (#4766).
+
 ### Fixed
 
 - The origin clock anchor is left unset when a segment's timeline position does not fit in 90 kHz media-time ticks, instead of silently saturating to the tick sentinel (#4774).

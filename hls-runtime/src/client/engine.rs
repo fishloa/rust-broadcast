@@ -55,23 +55,11 @@ const TS_MOVIE_TIMESCALE: Timescale = transmux::VIDEO_CLOCK_TIMESCALE;
 /// durations from the end of the Playlist file").
 const LIVE_EDGE_TARGET_DURATIONS: f64 = 3.0;
 
-/// Embedded: a small keyed-body window. Provisional until measured on armv7/wasm32 (#4766).
-const CLIENT_MAX_PENDING_KEYED_BYTES_EMBEDDED: usize = 8 << 20;
-/// Device: one service's keyed bodies.
-const CLIENT_MAX_PENDING_KEYED_BYTES_DEVICE: usize = 32 << 20;
-/// Server: a multi-program keyed-body window.
-const CLIENT_MAX_PENDING_KEYED_BYTES_SERVER: usize = 128 << 20;
-/// Headend: the largest keyed-body window.
-const CLIENT_MAX_PENDING_KEYED_BYTES_HEADEND: usize = 512 << 20;
+/// One media body's byte ceiling on every profile: a body over the window is refused, so a 4K segment must fit on Embedded too, and a ceiling allocates nothing (#4766).
+const MEDIA_UNIT_MAX_BYTES: usize = 64 << 20;
 
-/// Embedded: a small demux window. Provisional until measured on armv7/wasm32 (#4766).
-const CLIENT_MAX_PENDING_DEMUX_BYTES_EMBEDDED: usize = 8 << 20;
-/// Device: one service's demux window.
-const CLIENT_MAX_PENDING_DEMUX_BYTES_DEVICE: usize = 32 << 20;
-/// Server: a multi-program demux window.
-const CLIENT_MAX_PENDING_DEMUX_BYTES_SERVER: usize = 128 << 20;
-/// Headend: the largest demux window.
-const CLIENT_MAX_PENDING_DEMUX_BYTES_HEADEND: usize = 512 << 20;
+/// One init segment's byte ceiling on every profile: init boxes stay far under it, and a ceiling allocates nothing (#4766).
+const INIT_MAX_BYTES: usize = 16 << 20;
 
 /// Embedded: a few error reports. Provisional until measured on armv7/wasm32 (#4766).
 const CLIENT_MAX_PENDING_ERRORS_EMBEDDED: usize = 32;
@@ -90,15 +78,6 @@ const CLIENT_MAX_INIT_SLOTS_DEVICE: usize = 16;
 const CLIENT_MAX_INIT_SLOTS_SERVER: usize = 64;
 /// Headend: the full init history.
 const CLIENT_MAX_INIT_SLOTS_HEADEND: usize = 256;
-
-/// Embedded: a small init segment. Provisional until measured on armv7/wasm32 (#4766).
-const CLIENT_MAX_INIT_BYTES_EMBEDDED: usize = 1 << 20;
-/// Device: one service's init segment.
-const CLIENT_MAX_INIT_BYTES_DEVICE: usize = 4 << 20;
-/// Server: a large init segment.
-const CLIENT_MAX_INIT_BYTES_SERVER: usize = 16 << 20;
-/// Headend: the largest init segment.
-const CLIENT_MAX_INIT_BYTES_HEADEND: usize = 64 << 20;
 
 /// Embedded: a few remembered diagnostics. Provisional until measured on armv7/wasm32 (#4766).
 const CLIENT_MAX_REPORTED_DIAGNOSTICS_EMBEDDED: usize = 256;
@@ -257,18 +236,8 @@ impl ClientBounds {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_pending_keyed_bytes: profile.select(
-                CLIENT_MAX_PENDING_KEYED_BYTES_EMBEDDED,
-                CLIENT_MAX_PENDING_KEYED_BYTES_DEVICE,
-                CLIENT_MAX_PENDING_KEYED_BYTES_SERVER,
-                CLIENT_MAX_PENDING_KEYED_BYTES_HEADEND,
-            ),
-            max_pending_demux_bytes: profile.select(
-                CLIENT_MAX_PENDING_DEMUX_BYTES_EMBEDDED,
-                CLIENT_MAX_PENDING_DEMUX_BYTES_DEVICE,
-                CLIENT_MAX_PENDING_DEMUX_BYTES_SERVER,
-                CLIENT_MAX_PENDING_DEMUX_BYTES_HEADEND,
-            ),
+            max_pending_keyed_bytes: MEDIA_UNIT_MAX_BYTES,
+            max_pending_demux_bytes: MEDIA_UNIT_MAX_BYTES,
             max_pending_errors: profile.select(
                 CLIENT_MAX_PENDING_ERRORS_EMBEDDED,
                 CLIENT_MAX_PENDING_ERRORS_DEVICE,
@@ -281,12 +250,7 @@ impl ClientBounds {
                 CLIENT_MAX_INIT_SLOTS_SERVER,
                 CLIENT_MAX_INIT_SLOTS_HEADEND,
             ),
-            max_init_bytes: profile.select(
-                CLIENT_MAX_INIT_BYTES_EMBEDDED,
-                CLIENT_MAX_INIT_BYTES_DEVICE,
-                CLIENT_MAX_INIT_BYTES_SERVER,
-                CLIENT_MAX_INIT_BYTES_HEADEND,
-            ),
+            max_init_bytes: INIT_MAX_BYTES,
             max_reported_diagnostics: profile.select(
                 CLIENT_MAX_REPORTED_DIAGNOSTICS_EMBEDDED,
                 CLIENT_MAX_REPORTED_DIAGNOSTICS_DEVICE,
@@ -6531,14 +6495,24 @@ mod client_bound_presets {
     #[test]
     fn presets_pin_the_server_and_headend_values() {
         let server = ClientBounds::for_profile(Profile::Server);
-        assert_eq!(server.max_pending_keyed_bytes, 128 << 20);
+        assert_eq!(server.max_pending_keyed_bytes, 64 << 20);
         assert_eq!(server.max_reported_diagnostics, 4096);
         assert_eq!(server.max_reload_wait, Duration::from_secs(60));
         assert_eq!(server.max_segment_failures, 8);
         let headend = ClientBounds::for_profile(Profile::Headend);
-        assert_eq!(headend.max_pending_keyed_bytes, 512 << 20);
+        assert_eq!(headend.max_pending_keyed_bytes, 64 << 20);
         assert_eq!(headend.max_init_slots, 256);
         assert_eq!(headend.max_segment_failures, 16);
+    }
+
+    #[test]
+    fn per_unit_caps_are_equal_on_every_profile() {
+        for profile in Profile::ALL {
+            let b = ClientBounds::for_profile(profile);
+            assert_eq!(b.max_pending_keyed_bytes, 64 << 20);
+            assert_eq!(b.max_pending_demux_bytes, 64 << 20);
+            assert_eq!(b.max_init_bytes, 16 << 20);
+        }
     }
 
     #[test]
@@ -6546,11 +6520,8 @@ mod client_bound_presets {
         let values = Profile::ALL.map(|p| {
             let b = ClientBounds::for_profile(p);
             [
-                b.max_pending_keyed_bytes,
-                b.max_pending_demux_bytes,
                 b.max_pending_errors,
                 b.max_init_slots,
-                b.max_init_bytes,
                 b.max_reported_diagnostics,
                 b.demux_feed_bytes.get(),
                 b.max_outstanding_resource_fetches.get(),

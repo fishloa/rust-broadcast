@@ -37,6 +37,9 @@ use crate::{
     ArchiveConfig, ArchiveContainer, ArchiveError, ArchiveName, ConfigError, PeriodNum, WriterEvent,
 };
 
+/// One media segment's byte ceiling on every profile: a 4K segment must fit on Embedded too, and a ceiling allocates nothing (#4766).
+const MEDIA_UNIT_MAX_BYTES: usize = 64 << 20;
+
 /// Embedded: a few playlists on a small device. Provisional until measured on armv7/wasm32 (#4766).
 const CACHE_ENTRIES_EMBEDDED: usize = 8;
 /// Device: one service's recent periods.
@@ -72,15 +75,6 @@ const CACHE_PLAYLIST_SEGMENTS_DEVICE: usize = 64 << 10;
 const CACHE_PLAYLIST_SEGMENTS_SERVER: usize = 1 << 20;
 /// Headend: the longest playlist carried.
 const CACHE_PLAYLIST_SEGMENTS_HEADEND: usize = 4 << 20;
-
-/// Embedded: a small segment body. Provisional until measured on armv7/wasm32 (#4766).
-const CACHE_SEGMENT_BYTES_EMBEDDED: usize = 4 << 20;
-/// Device: one service's segment.
-const CACHE_SEGMENT_BYTES_DEVICE: usize = 16 << 20;
-/// Server: a large segment.
-const CACHE_SEGMENT_BYTES_SERVER: usize = 64 << 20;
-/// Headend: the largest segment carried.
-const CACHE_SEGMENT_BYTES_HEADEND: usize = 256 << 20;
 
 /// The caller's bounds on one [`FsArchive`]'s parsed-playlist cache: the
 /// least recently used playlist is dropped while either is exceeded.
@@ -126,12 +120,7 @@ impl CacheLimits {
                     CACHE_PLAYLIST_SEGMENTS_SERVER,
                     CACHE_PLAYLIST_SEGMENTS_HEADEND,
                 ),
-                max_segment_bytes: profile.select(
-                    CACHE_SEGMENT_BYTES_EMBEDDED,
-                    CACHE_SEGMENT_BYTES_DEVICE,
-                    CACHE_SEGMENT_BYTES_SERVER,
-                    CACHE_SEGMENT_BYTES_HEADEND,
-                ),
+                max_segment_bytes: MEDIA_UNIT_MAX_BYTES,
             },
         }
     }
@@ -2500,7 +2489,18 @@ mod tests {
         assert_eq!(server.playlist.max_playlist_bytes, 16 << 20);
         let headend = CacheLimits::for_profile(Profile::Headend);
         assert_eq!(headend.entries, 1024);
-        assert_eq!(headend.playlist.max_segment_bytes, 256 << 20);
+        assert_eq!(headend.playlist.max_segment_bytes, 64 << 20);
+    }
+
+    #[test]
+    fn cache_segment_cap_is_equal_on_every_profile() {
+        use broadcast_core::Profile;
+        for profile in Profile::ALL {
+            assert_eq!(
+                CacheLimits::for_profile(profile).playlist.max_segment_bytes,
+                64 << 20
+            );
+        }
     }
 
     #[test]
@@ -2513,7 +2513,6 @@ mod tests {
                 l.segments,
                 l.playlist.max_playlist_bytes,
                 l.playlist.max_segments,
-                l.playlist.max_segment_bytes,
             ]
         });
         assert!(

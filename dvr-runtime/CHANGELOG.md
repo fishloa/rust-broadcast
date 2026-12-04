@@ -5,6 +5,10 @@ All notable changes to this crate are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+
+- `CacheLimits::for_profile` sets the segment byte ceiling to 64 MiB on every profile (Embedded was 4 MiB, Headend 256 MiB), so a 4K segment fits everywhere (#4766).
+
 ### Added
 
 - `FsError::Shared(Arc<FsError>)` carries a failed slot's original error to its immediate caller without rebuilding an I/O error and losing `raw_os_error`; `Handover::error()` still exposes the original failure.

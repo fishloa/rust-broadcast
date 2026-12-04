@@ -3,6 +3,10 @@
 All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
+### Changed
+
+- Every profile, Embedded included, accepts a 4K media segment: `PullLimits::max_segment_bytes` and `DashifIngestLimits::max_object_bytes` are 64 MiB on all four profiles (Server was 128 MiB, Headend 256 MiB and 512 MiB, Embedded 32 MiB). A per-unit byte cap is a ceiling, not an allocation, so profiles differ in counts and concurrency only (#4766).
+
 ### Breaking
 
 - `PeriodDocument::new` is no longer `const` and returns `Result<Self, DurationError>`: it refuses a zero target duration or part target with `DurationError::ZeroDuration` instead of letting the MPD renderer panic in debug builds or emit `PT0S` in release. Its fields are private behind accessors, so no caller can reintroduce a zero after construction. `xs_duration_secs_checked` is deleted (#4786).
