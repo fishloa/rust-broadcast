@@ -107,4 +107,8 @@ pub const TABLE: &[Crate] = &[
     plain("broadcast-smooth"),
     plain("smooth-runtime"),
     plain("dvr-runtime"),
+    // tombstone: no code
+    plain("tombstones/mp4-emsg"),
+    plain("tombstones/rtcp-packet"),
+    plain("tombstones/tshttp-runtime"),
 ];

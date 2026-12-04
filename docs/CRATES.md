@@ -80,7 +80,7 @@ builds (see the table above against the in-tree versions below).
 ## The crates
 
 <!-- BEGIN GENERATED: crate-index (tools/gen-crate-index.py) -->
-**72 workspace members.** 58 are on crates.io; 49 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
+**75 workspace members.** 61 are on crates.io; 49 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
 
 ### Overview
 
@@ -154,7 +154,10 @@ builds (see the table above against the in-tree versions below).
 | [`dvb-mabr`](#dvb-mabr) | IP and multicast delivery over broadcast | 0.8.0 | [![crates.io](https://img.shields.io/crates/v/dvb-mabr.svg)](https://crates.io/crates/dvb-mabr) | yes | 2 | on crates.io |
 | [`ule`](#ule) | IP and multicast delivery over broadcast | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/ule.svg)](https://crates.io/crates/ule) | yes | 3 | on crates.io |
 | [`broadcast-loudness`](#broadcast-loudness) | Measurement | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-loudness.svg)](https://crates.io/crates/broadcast-loudness) | yes | 1 | on crates.io |
+| [`mp4-emsg`](#mp4-emsg) | Internal test helpers (never published) | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/mp4-emsg.svg)](https://crates.io/crates/mp4-emsg) | no | 0 | archived, on crates.io |
+| [`rtcp-packet`](#rtcp-packet) | Internal test helpers (never published) | 0.7.0 | [![crates.io](https://img.shields.io/crates/v/rtcp-packet.svg)](https://crates.io/crates/rtcp-packet) | no | 0 | archived, on crates.io |
 | [`test-alloc`](#test-alloc) | Internal test helpers (never published) | 0.1.0 | — | no | 0 | internal, `publish = false` |
+| [`tshttp-runtime`](#tshttp-runtime) | Internal test helpers (never published) | 0.3.0 | [![crates.io](https://img.shields.io/crates/v/tshttp-runtime.svg)](https://crates.io/crates/tshttp-runtime) | no | 0 | archived, on crates.io |
 | [`workspace-guards`](#workspace-guards) | Internal test helpers (never published) | 0.1.0 | — | no | 0 | internal, `publish = false` |
 | [`test-fixtures`](#test-fixtures) | Internal test helpers (never published) | 0.1.0 | — | no | 1 | internal, `publish = false` |
 | [`test-harness`](#test-harness) | Internal test helpers (never published) | 0.1.0 | — | no | 9 | internal, `publish = false` |
@@ -959,6 +962,28 @@ K-weighting at any non-zero sample rate (coefficients derived by bilinear transf
 
 `publish = false` dev-dependencies shared by the workspace's test suites.
 
+#### mp4-emsg
+
+No code and no dependencies. This crate exists only to give the crates.io page a final migration notice; its former history is in the tombstone CHANGELOG.
+
+- **Standards:** n/a
+- **Cargo description:** Deprecated: moved to isobmff (isobmff::emsg). This crate now carries migration documentation only.
+- **Version (in-tree):** 0.10.0 · **Status:** archived, on crates.io · **`no_std` proven in CI:** no · **Layer:** 0
+- **Depends on (workspace):** none
+- **Used by (workspace):** none
+- **Links:** [README](../tombstones/mp4-emsg/README.md) · [CHANGELOG](../tombstones/mp4-emsg/CHANGELOG.md) · [crates.io](https://crates.io/crates/mp4-emsg) · [docs.rs](https://docs.rs/mp4-emsg)
+
+#### rtcp-packet
+
+No code and no dependencies. This crate exists only to give the crates.io page a final migration notice; its former history is in the tombstone CHANGELOG.
+
+- **Standards:** n/a
+- **Cargo description:** Deprecated: moved to rtp-packet (rtp_packet::rtcp). This crate now carries migration documentation only.
+- **Version (in-tree):** 0.7.0 · **Status:** archived, on crates.io · **`no_std` proven in CI:** no · **Layer:** 0
+- **Depends on (workspace):** none
+- **Used by (workspace):** none
+- **Links:** [README](../tombstones/rtcp-packet/README.md) · [CHANGELOG](../tombstones/rtcp-packet/CHANGELOG.md) · [crates.io](https://crates.io/crates/rtcp-packet) · [docs.rs](https://docs.rs/rtcp-packet)
+
 #### test-alloc
 
 The single audited copy of the counting and capping allocators used by allocation-bound tests in several crates. Every impl delegates unchanged to `System`.
@@ -968,6 +993,17 @@ The single audited copy of the counting and capping allocators used by allocatio
 - **Version (in-tree):** 0.1.0 · **Status:** internal, `publish = false` · **`no_std` proven in CI:** no · **Layer:** 0
 - **Depends on (workspace):** none
 - **Used by (workspace):** none
+
+#### tshttp-runtime
+
+No code and no dependencies. This crate exists only to give the crates.io page a final migration notice; its former history is in the tombstone CHANGELOG.
+
+- **Standards:** n/a
+- **Cargo description:** Deprecated: moved to broadcast-client (broadcast_client::session::Session). This crate now carries migration documentation only.
+- **Version (in-tree):** 0.3.0 · **Status:** archived, on crates.io · **`no_std` proven in CI:** no · **Layer:** 0
+- **Depends on (workspace):** none
+- **Used by (workspace):** none
+- **Links:** [README](../tombstones/tshttp-runtime/README.md) · [CHANGELOG](../tombstones/tshttp-runtime/CHANGELOG.md) · [crates.io](https://crates.io/crates/tshttp-runtime) · [docs.rs](https://docs.rs/tshttp-runtime)
 
 #### workspace-guards
 
@@ -1004,7 +1040,7 @@ One copy of the DASH loopback simulator (world/synth/capture/loopback), the RTMP
 Layer 0 has no workspace dependencies; every other crate sits one layer above its deepest workspace dependency. Normal dependencies only (dev-dependencies are excluded, so the test helpers appear at layer 0 with no edges).
 
 ```text
-layer 0: broadcast-core, test-alloc, workspace-guards
+layer 0: broadcast-core, mp4-emsg, rtcp-packet, test-alloc, tshttp-runtime, workspace-guards
 layer 1: broadcast-codec, broadcast-common, broadcast-loudness, broadcast-matroska, cc-data, dvb-simulcrypt, dvb-subtitle, isobmff, rdd29, rmt-flute, scte104, st2022, st337, test-fixtures
 layer 2: atsc3-route, broadcast-bitstream, broadcast-dash, broadcast-hls, broadcast-smooth, buffering-runtime, dvb-bbframe, dvb-mabr, dvb-vbi, isobmff-private-format, isobmff-tokio, mpeg-pes, mpeg-ts, st12-1, st377-1, ttml-subtitle
 layer 3: broadcast-net, container-probe, dvb-csa, dvb-si, dvb-t2mi, mpeg-ps, rtp-packet, scte35-splice, ssai-runtime, ule
@@ -1021,6 +1057,11 @@ The same graph as a diagram (transitive edges removed, so an arrow means "depend
 
 ```mermaid
 flowchart BT
+  subgraph L0["layer 0"]
+    mp4_emsg["mp4-emsg"]
+    rtcp_packet["rtcp-packet"]
+    tshttp_runtime["tshttp-runtime"]
+  end
   subgraph L1["layer 1"]
     broadcast_common["broadcast-common"]
     broadcast_loudness["broadcast-loudness"]

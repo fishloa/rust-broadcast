@@ -18,6 +18,10 @@ pub const EXEMPT: &[&str] = &[
     "test-alloc",
     "test-fixtures",
     "test-harness",
+    // tombstone: no code
+    "tombstones/mp4-emsg",
+    "tombstones/rtcp-packet",
+    "tombstones/tshttp-runtime",
 ];
 
 pub const TABLE: &[Crate] = &[

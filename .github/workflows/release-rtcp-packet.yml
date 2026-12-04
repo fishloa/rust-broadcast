@@ -1,0 +1,18 @@
+name: Release rtcp-packet
+
+# Tombstone release: rtcp-packet moved to rtp_packet::rtcp and this crate
+# carries migration documentation only. CI is the only source of published artifacts.
+
+on:
+  push:
+    tags: ["rtcp-packet-v*"]
+
+jobs:
+  publish:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-crate.yml
+    secrets: inherit
+    with:
+      crate: rtcp-packet
+      build-gate: bare-metal

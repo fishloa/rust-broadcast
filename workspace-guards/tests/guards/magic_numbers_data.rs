@@ -24,6 +24,9 @@ pub const EXEMPT: &[Exemption] = &[
         "test-harness",
         "unpublished test-helper crate: test harness scaffolding, not production wire code",
     ),
+    ("tombstones/mp4-emsg", "tombstone: no code"),
+    ("tombstones/rtcp-packet", "tombstone: no code"),
+    ("tombstones/tshttp-runtime", "tombstone: no code"),
 ];
 
 pub const TABLE: &[Crate] = &[

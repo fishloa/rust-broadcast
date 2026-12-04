@@ -43,6 +43,10 @@ pub const EXEMPT: &[&str] = &[
     "test-harness",
     "workspace-guards",
     "examples/isobmff-private-format",
+    // tombstone: no code
+    "tombstones/mp4-emsg",
+    "tombstones/rtcp-packet",
+    "tombstones/tshttp-runtime",
 ];
 
 macro_rules! plain {

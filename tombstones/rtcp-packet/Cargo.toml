@@ -1,0 +1,14 @@
+[package]
+name = "rtcp-packet"
+version = "0.7.0"
+description = "Deprecated: moved to rtp-packet (rtp_packet::rtcp). This crate now carries migration documentation only."
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["broadcast", "media", "no-std", "rfc3550", "rtcp"]
+categories = ["multimedia", "no-std", "parser-implementations"]
+
+[lib]
+path = "src/lib.rs"

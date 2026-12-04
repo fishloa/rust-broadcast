@@ -18,6 +18,10 @@ pub const EXEMPT: &[&str] = &[
     "examples/isobmff-private-format",
     "test-alloc",
     "test-fixtures",
+    // tombstone: no code
+    "tombstones/mp4-emsg",
+    "tombstones/rtcp-packet",
+    "tombstones/tshttp-runtime",
 ];
 
 const fn plain(name: &'static str) -> Crate {

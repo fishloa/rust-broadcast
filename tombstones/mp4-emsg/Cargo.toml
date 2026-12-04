@@ -1,0 +1,14 @@
+[package]
+name = "mp4-emsg"
+version = "0.10.0"
+description = "Deprecated: moved to isobmff (isobmff::emsg). This crate now carries migration documentation only."
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["cmaf", "dash", "emsg", "isobmff", "scte35"]
+categories = ["multimedia", "parser-implementations", "no-std"]
+
+[lib]
+path = "src/lib.rs"

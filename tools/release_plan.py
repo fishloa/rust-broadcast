@@ -137,7 +137,7 @@ def load_workspace(metadata: dict) -> dict[str, Crate]:
         out[p["name"]] = Crate(
             name=p["name"],
             version=p["version"],
-            dir=Path(p["manifest_path"]).parent.name,
+            dir=str(Path(p["manifest_path"]).parent.relative_to(ROOT)),
             deps=publish_edges(p["dependencies"], members) - {p["name"]},
         )
     return out

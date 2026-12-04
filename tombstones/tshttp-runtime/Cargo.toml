@@ -1,0 +1,14 @@
+[package]
+name = "tshttp-runtime"
+version = "0.3.0"
+description = "Deprecated: moved to broadcast-client (broadcast_client::session::Session). This crate now carries migration documentation only."
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["http", "live", "mpeg-ts", "no-std", "streaming"]
+categories = ["multimedia", "no-std", "network-programming"]
+
+[lib]
+path = "src/lib.rs"
