@@ -5,6 +5,8 @@
 
 **A live TR 101 290 + PCR drift/jitter + SCTE-35 cue-sanity probe that records what it finds through the `metrics` facade, for a host process to render as Prometheus.**
 
+The [crate-root guide](https://docs.rs/compliance-probe) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
+
 ## What it does / what it does not
 
 Point it at a continuous feed and it checks, packet by packet, what an
@@ -105,7 +107,8 @@ assert!(stats.in_sync);
 
 Runnable examples: `cargo run -p compliance-probe --example fixture_report`
 (plain byte-buffer feed, cross-checked against `dvb-conformance`) and
-`--example byte_tap_live` (the `media_plane::ByteTap` attachment point).
+`--example byte_tap_live` (the `media_plane::ByteTap` attachment point) and
+`--example cues_and_structure` (SCTE-35 cue sanity and the structural checks).
 
 ## What is implemented
 
