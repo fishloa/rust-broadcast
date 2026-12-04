@@ -297,6 +297,38 @@ pub struct RawLimits {
     pub hunt_bytes: usize,
 }
 
+impl RawLimits {
+    /// The [`broadcast_core::Profile`] preset; replace the field with
+    /// [`with_hunt_bytes`](Self::with_hunt_bytes).
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            hunt_bytes: profile.select(
+                RAW_HUNT_EMBEDDED,
+                RAW_HUNT_DEVICE,
+                RAW_HUNT_SERVER,
+                RAW_HUNT_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace the hunt-buffer cap.
+    #[must_use]
+    pub fn with_hunt_bytes(mut self, value: usize) -> Self {
+        self.hunt_bytes = value;
+        self
+    }
+}
+
+/// Embedded: 8192 bytes, one maximum-size T2-MI packet. Provisional until measured on armv7/wasm32 (#4766).
+const RAW_HUNT_EMBEDDED: usize = 8192;
+/// Device: 16 384 bytes, two maximum-size packets of resynchronisation reach.
+const RAW_HUNT_DEVICE: usize = 16_384;
+/// Server: 65 536 bytes across a live origin's inputs.
+const RAW_HUNT_SERVER: usize = 65_536;
+/// Headend: 262 144 bytes across a whole multiplex's damaged raw input.
+const RAW_HUNT_HEADEND: usize = 262_144;
+
 enum PumpMode {
     /// TS-encapsulated: filter packets to this PID.
     Ts { pid: Pid },
@@ -1341,5 +1373,19 @@ mod tests {
             }
             other => panic!("expected Unknown, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn profile_presets_are_pinned() {
+        let server = RawLimits::for_profile(broadcast_core::Profile::Server);
+        assert_eq!(server.hunt_bytes, 65_536);
+        let headend = RawLimits::for_profile(broadcast_core::Profile::Headend);
+        assert_eq!(headend.hunt_bytes, 262_144);
+        let embedded = RawLimits::for_profile(broadcast_core::Profile::Embedded);
+        let device = RawLimits::for_profile(broadcast_core::Profile::Device);
+        assert!(embedded.hunt_bytes <= device.hunt_bytes);
+        assert!(device.hunt_bytes <= server.hunt_bytes);
+        assert!(server.hunt_bytes <= headend.hunt_bytes);
+        assert_eq!(headend.with_hunt_bytes(1).hunt_bytes, 1);
     }
 }

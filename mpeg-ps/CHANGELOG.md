@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `PsLimits::for_profile` sizes the held-PES bound by `broadcast_core::Profile`, from 16 KiB (Embedded) to the 16-bit `PES_packet_length` maximum (Headend); `with_max_pes_bytes` replaces it (#4766).
+
 ## [0.11.0] - 2026-12-04
 ### Breaking
 
