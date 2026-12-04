@@ -156,8 +156,20 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             echo "::notice::GitHub Release $GITHUB_REF_NAME already exists — leaving it alone"
           else
+            NOTE="docs/release-notes/$CRATE-$V.md"
+            BODY="$RUNNER_TEMP/release-body.md"
+            # GitHub rejects a release body over 125000 characters (HTTP 422):
+            # past that, the body keeps everything above "## Full changelog"
+            # and links the complete note at this tag.
+            if [ "$(wc -m < "$NOTE")" -gt 120000 ]; then
+              sed '/^## Full changelog/,$d' "$NOTE" > "$BODY"
+              printf '## Full changelog\n\nThe complete changelog is in [`%s`](https://github.com/%s/blob/%s/%s) at this tag; it is longer than a GitHub Release body allows.\n' \
+                "$NOTE" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$NOTE" >> "$BODY"
+            else
+              cp "$NOTE" "$BODY"
+            fi
             gh release create "$GITHUB_REF_NAME" \
               --title "$CRATE $V" \
-              --notes-file "docs/release-notes/$CRATE-$V.md"
+              --notes-file "$BODY"
             echo "::notice::created GitHub Release $GITHUB_REF_NAME"
           fi
