@@ -385,7 +385,8 @@ the UTC time once:
   body; the session ignores its `Content-Length`.
 - `Config::dash: DashConfig` holds the DASH-only knobs (`clock_policy`, `utc_timeout` 2 s, `utc_wait`
   5 s, `utc_max_rtt` 2 s, `utc_resync` `Some(600 s)`, `host_clock_uncertainty` 500 ms, `live_delay: Option<Duration>`,
-  `availability_margin`, `early_retry` 250 ms, `early_grace` 1 s, `min_mpd_refresh` 1 s,
+  `availability_margin`, `early_retry` 250 ms, `early_retry_cap`, `early_grace` 1 s, `min_mpd_refresh` 1 s,
+  `missing_tail_max`, `forced_resync_min_gap`, `http_ntp_resolution`, `live_delay`,
   `use_availability_time_offset`, `cross_origin_urls`), every span a `Duration`. `Session::open` rejects, as
   `Error::InvalidConfig { field: "dash.<name>" }`, a zero `utc_timeout`, `utc_wait`, `utc_max_rtt`,
   `utc_resync` (`Some(Duration::ZERO)`), `early_retry` or `min_mpd_refresh`, and a `utc_wait` shorter than
@@ -421,7 +422,7 @@ and answers them exactly as for HLS; what differs is below.
 **Shared knobs.** `max_redirects`, `extra_headers`, cookies, `variant_policy` (`max_bandwidth`, `max_height`,
 `supported_codecs`), `preferred_audio_language`, `auto_select_audio`, `backoff`,
 `max_segment_failures`, `max_inflight_segments`, `request_timeout` (MPD, init, index), `segment_timeout`, `segment_inactivity_timeout`,
-`max_manifest_bytes` (MPD), `max_segment_bytes`, `max_key_failures` (consecutive init and MPD-parse failures),
+`max_manifest_bytes` (MPD), `max_segment_bytes`, `max_key_failures` (consecutive init and MPD-parse failures), `DashBounds::address` and `DashBounds::utc_max_body_bytes`,
 `playout`, `timeline_jump` and `max_queued_events` apply as for HLS. A `UTCTiming` request is bounded by
 `dash.utc_timeout` and its body by `DashBounds::utc_max_body_bytes` (which the host supplies). `Config::hls_key_timeout` and `max_key_bytes` are HLS-only.
 

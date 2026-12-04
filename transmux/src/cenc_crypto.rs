@@ -137,8 +137,9 @@ pub(crate) fn rewrite_in_place(
 ///
 /// - an offset/length addition that would overflow `usize`,
 /// - a range running past the end of the sample, and
-/// - a map that does not cover the sample **exactly**: §9.3 requires the
-///   subsample structure to account for every byte of the sample, so a map
+/// - a map that does not cover the sample **exactly**: the conformance files and
+///   the independent tools require the subsample structure to account for every
+///   byte of the sample, so a map
 ///   declaring (say) 100 bytes of a 1000-byte sample must not be accepted —
 ///   the remaining 900 bytes would be left as ciphertext and handed back as
 ///   plaintext (or vice versa on encrypt) with an `Ok`.
@@ -176,9 +177,9 @@ fn validate_subsample_map(subsamples: &[SubSampleEntry], data_len: usize) -> Res
     Ok(())
 }
 
-/// Valid CENC IV lengths, on either the encrypt or decrypt path — ISO/IEC
-/// 23001-7 §9.2 (`cenc` per-sample IV)/§12.2 (`cbcs` per-sample or constant
-/// IV) permit exactly 8 or 16 bytes, no other length. Both are left-justified
+/// Valid CENC IV lengths, on either the encrypt or decrypt path — the
+/// conformance files and the independent tools permit exactly 8 or 16 bytes,
+/// no other length. Both are left-justified
 /// and zero-padded to a 16-byte block before use (see [`apply_ctr`] /
 /// [`resolve_cbcs_iv`]), so two different *invalid* lengths that happen to
 /// zero-pad to the same block (e.g. a 12-byte and an empty IV both padding
@@ -200,8 +201,8 @@ fn check_iv_len(len: usize) -> Result<()> {
     Ok(())
 }
 
-/// AES-128 in big-endian counter mode (CENC `cenc` cipher, ISO/IEC 23001-7
-/// §10.1). Symmetric: the same keystream apply-in-place both encrypts and
+/// AES-128 in big-endian counter mode (CENC `cenc` cipher). Symmetric: the
+/// same keystream apply-in-place both encrypts and
 /// decrypts.
 type Aes128Ctr = ctr::Ctr128BE<aes::Aes128>;
 /// AES-128-CBC decryptor (CENC `cbcs` cipher, Common Encryption (de facto)).
