@@ -83,7 +83,7 @@ assert_eq!(reparsed.segments, playlist.segments);
 assert_eq!(reparsed.to_m3u8().unwrap(), m3u8);
 ```
 
-Runnable programs: `cargo run -p broadcast-hls --example build_playlist` and `--example parse_playlist`.
+Runnable programs (`cargo run -p broadcast-hls --example <name>`): `build_playlist`, `parse_playlist`, `multivariant` (a real BipBop multivariant playlist), `low_latency` (parts, preload hint, rendition reports) and `daterange` (SCTE-35 cues and an HLS Interstitial).
 
 ## What is implemented
 

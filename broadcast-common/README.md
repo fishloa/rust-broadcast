@@ -4,7 +4,7 @@
 [![docs.rs](https://img.shields.io/docsrs/broadcast-common)](https://docs.rs/broadcast-common)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#related-crates-and-licence)
 
-**Shared primitives of the rust-broadcast workspace above the frozen `broadcast-core` contract: CRC-32/MPEG-2, BCD and MJD time codecs, the 33-bit/PCR clock arithmetic and wrap-safe modular counters, BER lengths and KLV triplets, odd parity, hex, bounded whole-document reads, the SDP media-section model and the bounded XML reader.**
+**Shared primitives of the rust-broadcast workspace above the `broadcast-core` wire contract: CRC-32/MPEG-2, BCD and MJD time codecs, the 33-bit/PCR clock arithmetic and wrap-safe modular counters, BER lengths and KLV triplets, odd parity, hex, bounded whole-document reads, the SDP media-section model and the bounded XML reader.**
 
 ## What it does / what it does not
 
@@ -105,7 +105,7 @@ assert_eq!(toy.try_to_bytes()?, wire); // the workspace round-trip invariant
 # Ok::<(), &'static str>(())
 ```
 
-Runnable example: `cargo run -p broadcast-common --example crc_and_bcd`. The
+Runnable examples: `crc_and_bcd`, `timestamps`, `dvb_time` and `klv_items` (`cargo run -p broadcast-common --example <name>`). The
 `implement_parse_serialize` example lives in `broadcast-core`:
 `cargo run -p broadcast-core --example implement_parse_serialize`.
 

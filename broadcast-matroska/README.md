@@ -80,6 +80,7 @@ types.
 cargo run -p broadcast-matroska --example dump_elements -- fixtures/mkv/vp9-opus.webm
 cargo run -p broadcast-matroska --example list_tracks -- fixtures/mkv/vp9-opus.webm
 cargo run -p broadcast-matroska --example list_samples -- fixtures/mkv/vp9-opus.webm
+cargo run -p broadcast-matroska --example seek -- fixtures/mkv/vp9-opus.webm
 cargo run -p broadcast-matroska --example remux -- fixtures/mkv/vp9-opus.webm out.mkv
 ```
 

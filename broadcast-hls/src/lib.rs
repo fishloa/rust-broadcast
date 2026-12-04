@@ -1,18 +1,133 @@
-#![doc = include_str!("../README.md")]
+//! HLS (M3U8) playlist syntax, per RFC 8216 and its second edition
+//! `draft-pantos-hls-rfc8216bis` (-22) with Low-Latency HLS: typed Media and
+//! Multivariant Playlists that parse from text and render back, covering all
+//! 32 tags of the draft's §4.4 (30 as typed fields, 2 kept verbatim), partial
+//! segments, blocking reload, delta updates, preload hints and rendition
+//! reports, I-frame trick play, discontinuities, typed `EXT-X-DATERANGE`
+//! (SCTE-35 cues and HLS Interstitials), and the `EXT-X-KEY` line for CENC and
+//! CBCS protected CMAF. `EXT-X-VERSION` is computed from the content, never
+//! trusted from the caller.
+//!
+//! The crate is playlist syntax only, kept below the container hub so a
+//! consumer that needs only playlists (`hls-runtime`'s client and origin,
+//! `media-doctor`, `ssai-runtime`, `timed-metadata`, a fuzz target) does not
+//! take `transmux`, whose HLS segmenters render through it. It depends only
+//! on `broadcast-core`, `broadcast-common`, `thiserror` and `jiff`, is
+//! `no_std` + `alloc` without the `std` feature, and does no I/O. Parsing is
+//! bounded by the caller's [`limits::Limits`]; rendering is fallible, refusing
+//! a value that would inject a tag line. A second parse of the rendered text
+//! equals the first parse; tag order and whitespace are canonicalised.
+//!
+//! # Quickstart
+//!
+//! Build a media playlist from fields, render it, and parse it back:
+//!
+//! ```
+//! use broadcast_hls::limits::Limits;
+//! use broadcast_hls::{DecimalSeconds, MediaPlaylist, MediaSegment};
+//!
+//! let playlist = MediaPlaylist {
+//!     target_duration: 10,
+//!     segments: vec![
+//!         MediaSegment {
+//!             uri: "seg0.m4s".into(),
+//!             duration: DecimalSeconds::new(9.009)?,
+//!             ..Default::default()
+//!         },
+//!         MediaSegment {
+//!             uri: "seg1.m4s".into(),
+//!             duration: DecimalSeconds::new(3.003)?,
+//!             ..Default::default()
+//!         },
+//!     ],
+//!     endlist: true,
+//!     ..Default::default()
+//! };
+//! let m3u8 = playlist.to_m3u8()?;
+//! assert!(m3u8.starts_with("#EXTM3U"));
+//!
+//! let limits = Limits {
+//!     max_playlist_bytes: 1 << 20,
+//!     max_segments: 10_000,
+//!     max_segment_bytes: 16 << 20,
+//! };
+//! let parsed = MediaPlaylist::parse(&m3u8, &limits)?;
+//! assert_eq!(parsed.segments, playlist.segments);
+//! assert!(parsed.endlist);
+//! # Ok::<(), broadcast_hls::Error>(())
+//! ```
+//!
+//! # How do I...
+//!
+//! - Parse a media playlist: [`MediaPlaylist::parse`], [`limits::Limits`],
+//!   `examples/parse_playlist.rs`.
+//! - Build and render a media playlist: [`MediaPlaylist`], [`MediaSegment`],
+//!   [`DecimalSeconds`], [`MediaPlaylist::to_m3u8`],
+//!   `examples/build_playlist.rs`.
+//! - Read a multivariant playlist's variants, I-frame variants and
+//!   renditions: [`MasterPlaylist::parse`], [`Variant`], [`IFrameVariant`],
+//!   [`MediaRendition`], [`MasterPlaylist::dangling_group_references`],
+//!   `examples/multivariant.rs`.
+//! - Tell a multivariant from a media playlist before parsing:
+//!   [`PlaylistSignature::of`], `examples/multivariant.rs`.
+//! - Read Low-Latency parts, the open segment, the preload hint and
+//!   rendition reports: [`LowLatencyConfig`], [`PartSpec`], [`OpenSegment`],
+//!   [`RenditionReport`], `examples/low_latency.rs`.
+//! - Read SCTE-35 cues from `EXT-X-DATERANGE`: [`DateRange::parse_tag_line`],
+//!   [`DateRange::scte35`], [`Scte35Kind`], `examples/daterange.rs`.
+//! - Build an HLS Interstitial: [`DateRange`], [`INTERSTITIAL_CLASS`],
+//!   [`INTERSTITIAL_ASSET_URI`], [`DateRange::set_quoted_client_attr`],
+//!   `examples/daterange.rs`.
+//! - Append segments to a live playlist without re-rendering it:
+//!   [`MediaPlaylist::render_header`], [`MediaPlaylist::render_segment`],
+//!   [`MediaPlaylist::render_endlist`]; no example yet.
+//! - Find the key in effect for each segment:
+//!   [`MediaPlaylist::segment_keys`], [`MediaKey`]; no example yet.
+//! - Signal CENC or CBCS protection: [`cenc_ext_x_key`],
+//!   [`CENC_KEYFORMAT`]; no example yet.
+//! - Keep a vendor tag attached to its segment: [`ParseOptions`],
+//!   [`CustomTagName`], [`MediaPlaylist::parse_with_options`]; no example
+//!   yet.
+//! - Mark discontinuities where the init segment changes:
+//!   [`mark_init_discontinuities`]; no example yet.
+//! - Read or write an attribute list directly:
+//!   [`parse_attribute_list_strict`], [`render_attribute_list`],
+//!   [`AttrValue`]; no example yet.
+//!
+//! # Modules
+//!
+//! - [`limits`]: the caller's hostile-input bounds for parsing.
+//! - [`seq`]: the media sequence number and part index types.
+//!
+//! Everything else is at the root: the playlists ([`MediaPlaylist`],
+//! [`MasterPlaylist`]) and their parts, the typed tags, [`DateRange`] and
+//! [`CustomTag`], the attribute-list helpers, the line readers
+//! ([`PlaylistLines`], [`PlaylistSignature`]) and [`Error`].
+//!
+//! # Feature flags
+//!
+//! - `std` (default): links `std`; without it the crate is `no_std` +
+//!   `alloc`.
+//! - `serde`: `serde::Serialize` on the public types.
+//!
+//! # Spec citations
+//!
+//! - `draft-pantos-hls-rfc8216bis-22` (1 May 2026): §4.4 tags, §8 protocol
+//!   version derivation, §9 examples (`private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`).
+//! - RFC 8216: §4.2 attribute lists and quoted strings, §4.3 tags including
+//!   I-frame variants (`private/specs-verified/ietf/specs/ietf_rfc8216_hls.txt`).
+//! - Apple HLS timed metadata: `EXT-X-DATERANGE` and SCTE-35 attributes; the
+//!   HLS Interstitials `CLASS` and `X-` attributes.
+//! - ISO/IEC 23001-7: the CENC scheme a `#EXT-X-KEY` signals.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
-// Runnable examples, embedded so they render on docs.rs and stay in sync with
-// the actual `examples/*.rs` files (shown, not compiled).
-#![doc = "\n## Runnable examples\n"]
-#![doc = "Run with `cargo run -p broadcast-hls --example <name>`.\n"]
-#![doc = "\n### `build_playlist`\n\n```rust,ignore"]
-#![doc = include_str!("../examples/build_playlist.rs")]
-#![doc = "```\n\n### `parse_playlist`\n\n```rust,ignore"]
-#![doc = include_str!("../examples/parse_playlist.rs")]
-#![doc = "```"]
 
 extern crate alloc;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 mod custom_tag;
 mod daterange;

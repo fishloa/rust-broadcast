@@ -27,4 +27,9 @@ This crate has no optional features.
 - `build_mpd` — build a small static MPD (one video + one audio Representation
   with `SegmentTemplate`) in code and render it with `Mpd::to_xml`.
 
-Run with `cargo run -p broadcast-dash --example parse_mpd` (and `build_mpd`).
+- `segment_urls` — resolve each Representation's `SegmentTemplate` through
+  inheritance and list its initialization and media Segment URLs.
+- `live_mpd` — read a live MPD's availability start, update period, time-shift
+  buffer and Segment cadence.
+
+Run with `cargo run -p broadcast-dash --example <name>`.

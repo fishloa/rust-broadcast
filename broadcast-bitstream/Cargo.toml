@@ -82,6 +82,14 @@ name = "print_capture_slices"
 required-features = ["std", "h264"]
 
 [[example]]
+name = "decode_hevc_sps"
+required-features = ["std", "hevc"]
+
+[[example]]
+name = "aac_config"
+required-features = ["std", "aac"]
+
+[[example]]
 name = "split_audio_frames"
 required-features = ["std", "aac", "ac3"]
 
