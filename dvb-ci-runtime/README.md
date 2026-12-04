@@ -82,7 +82,7 @@ fn main() -> std::io::Result<()> {
         slot_ready_grace: Duration::from_secs(12),
         slot_retry: Duration::from_millis(250),
     };
-    let mut driver = Driver::new(dev, bounds, || None);
+    let mut driver = Driver::new(dev, bounds, std::sync::Arc::new(|| None));
 
     driver.init()?; // reset + open the transport connection
 

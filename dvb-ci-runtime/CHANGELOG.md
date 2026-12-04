@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
-- `Driver::new`, `CiStack::new` and `resource::DateTime::new` take the caller's UTC clock (`fn() -> Option<jiff::Timestamp>`). The Date-Time resource no longer reads `SystemTime::now()`; a host supplies its own clock, and `DateTime::default` is deleted. `DateTime::with_clock` remains for a caller that already has the encoded `UTC_time` (#4801).
+- `Driver::new`, `CiStack::new` and `resource::DateTime::new` take a stateful caller clock (`resource::WallClock = Arc<dyn Fn() -> Option<jiff::Timestamp> + Send + Sync>`). The Date-Time resource no longer reads `SystemTime::now()`; a host supplies its own clock, and `DateTime::default` is deleted. Pre-1970 UTC instants now encode as 16-bit MJD rather than being refused. `DateTime::with_clock` remains for a caller that already has the encoded `UTC_time` (#4801).
 
 ### Added
 

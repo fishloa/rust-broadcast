@@ -24,7 +24,7 @@
 //!
 //! let dev = MockCaDevice::new([vec![tags::C_T_C_REPLY, 0x01, 0x01]]);
 //! let bounds = DriverBounds::en50221_host();
-//! let mut driver = Driver::new(dev, bounds, || None);
+//! let mut driver = Driver::new(dev, bounds, std::sync::Arc::new(|| None));
 //! driver.init()?;
 //! for _ in 0..4 {
 //!     driver.pump(Duration::from_millis(100))?;

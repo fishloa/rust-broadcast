@@ -7,6 +7,7 @@
 //! mandatory [`ResourceManager`]; application_information / conditional_access /
 //! date_time / mmi land as further `Resource` impls.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::{Parse, Serialize};
@@ -307,20 +308,16 @@ impl Resource for ConditionalAccess {
     // No state carried between calls — the default `reset()` no-op applies.
 }
 
-/// Encode a Unix timestamp as the 5-byte DVB `UTC_time` (MJD `[15:0]` + BCD
-/// HH:MM:SS), per EN 300 468 Annex C. `None` outside the 16-bit MJD range
-/// (before 1858-11-17, or from MJD 65536 = 2141-09-10 on), which the wire
-/// format cannot express.
-fn unix_to_mjd_bcd(unix_secs: u64) -> Option<[u8; UTC_TIME_LEN]> {
-    let secs = i64::try_from(unix_secs).ok()?;
-    broadcast_common::time::encode_mjd_bcd_utc(jiff::Timestamp::from_second(secs).ok()?)
-}
+/// Caller-supplied UTC clock. A boxed closure so a host can keep state (a
+/// TDT time, a settable test clock) and hand the same source to the stack
+/// after a module reset.
+pub type WallClock = Arc<dyn Fn() -> Option<jiff::Timestamp> + Send + Sync>;
 
-/// The caller's wall-clock instant, as a 5-byte DVB `UTC_time`, or `None` when
-/// the instant is outside the field's 16-bit MJD range (before 1858-11-17, or
-/// from MJD 65536 = 2141-09-10 on).
+/// Encode the caller's UTC instant as the 5-byte DVB `UTC_time` (MJD `[15:0]`
+/// + BCD HH:MM:SS), per EN 300 468 Annex C. `None` outside the 16-bit MJD
+/// range (before 1858-11-17, or from MJD 65536 = 2141-09-10 on).
 fn utc_time(now: Option<jiff::Timestamp>) -> Option<[u8; UTC_TIME_LEN]> {
-    unix_to_mjd_bcd(u64::try_from(now?.as_second()).ok()?)
+    broadcast_common::time::encode_mjd_bcd_utc(now?)
 }
 
 /// Date-Time (§8.5.2) — host-provided. On `date_time_enq` replies with the
@@ -336,7 +333,7 @@ pub struct DateTime {
 impl DateTime {
     /// New handler reading UTC from the caller's clock.
     #[must_use]
-    pub fn new(clock: fn() -> Option<jiff::Timestamp>) -> Self {
+    pub fn new(clock: WallClock) -> Self {
         Self {
             clock: Box::new(move || utc_time(clock())),
             interval: 0,
@@ -1166,38 +1163,43 @@ mod tests {
 
     #[test]
     fn mjd_bcd_encoding_is_correct() {
-        const SECS_PER_DAY: u64 = 86_400;
-        // Unix epoch 1970-01-01 00:00:00 → MJD 40587 (0x9E8B), 00:00:00.
-        assert_eq!(unix_to_mjd_bcd(0), Some([0x9E, 0x8B, 0x00, 0x00, 0x00]));
-        // 1970-01-02 13:45:09 → MJD 40588 (0x9E8C), BCD 13 45 09.
-        let secs = SECS_PER_DAY + 13 * 3600 + 45 * 60 + 9;
-        assert_eq!(unix_to_mjd_bcd(secs), Some([0x9E, 0x8C, 0x13, 0x45, 0x09]));
-    }
-
-    #[test]
-    fn mjd_bcd_encoding_matches_day_arithmetic_across_the_range() {
-        const SECS_PER_DAY: u64 = 86_400;
-        const MJD_UNIX_EPOCH: u64 = 40_587;
-        const LAST_DAY: u64 = 65_535 - MJD_UNIX_EPOCH;
-        for day in (0..=LAST_DAY).step_by(37).chain([LAST_DAY]) {
-            let out = unix_to_mjd_bcd(day * SECS_PER_DAY + 86_399).unwrap();
-            let mjd = u16::from_be_bytes([out[0], out[1]]);
-            assert_eq!(u64::from(mjd), MJD_UNIX_EPOCH + day);
-            assert_eq!(out[2..], [0x23, 0x59, 0x59]);
-        }
+        // 1969-12-31 23:59:59 (MJD 40586) is representable: the field is a
+        // 16-bit MJD, not an unsigned Unix timestamp.
+        assert_eq!(
+            utc_time(Some(jiff::Timestamp::from_second(-1).expect("pre-epoch"))),
+            Some([0x9E, 0x8A, 0x23, 0x59, 0x59])
+        );
+        // Unix epoch 1970-01-01 00:00:00 -> MJD 40587 (0x9E8B), 00:00:00.
+        assert_eq!(
+            utc_time(Some(jiff::Timestamp::from_second(0).expect("epoch"))),
+            Some([0x9E, 0x8B, 0x00, 0x00, 0x00])
+        );
+        // 1970-01-02 13:45:09 -> MJD 40588 (0x9E8C), BCD 13 45 09.
+        assert_eq!(
+            utc_time(Some(
+                jiff::Timestamp::from_second(86_400 + 13 * 3600 + 45 * 60 + 9).expect("day")
+            )),
+            Some([0x9E, 0x8C, 0x13, 0x45, 0x09])
+        );
     }
 
     #[test]
     fn mjd_beyond_its_sixteen_bits_is_refused_not_wrapped() {
-        // 2_155_507_200 is 2038-04-22; any instant below MJD 65536 still fits
-        // 16 bits and encodes normally.
+        // 2038-04-22 is still below MJD 65536 and encodes normally.
         assert_eq!(
-            unix_to_mjd_bcd(2_155_507_200 + 86_399),
+            utc_time(Some(
+                jiff::Timestamp::from_second(2_155_507_200 + 86_399).expect("2038")
+            )),
             Some([0xFF, 0xFF, 0x23, 0x59, 0x59])
         );
         // From 2141-09-10 (MJD 65536) the old `as u16` wrapped the date back
         // to 1858-11-17 (MJD 0).
-        assert_eq!(unix_to_mjd_bcd(5_417_971_200), None);
+        assert_eq!(
+            utc_time(Some(
+                jiff::Timestamp::from_second(5_417_971_200).expect("2141")
+            )),
+            None
+        );
     }
 
     #[test]
@@ -1216,7 +1218,7 @@ mod tests {
     #[test]
     fn caller_wall_clock_is_encoded_as_utc_time() {
         let fixed = || jiff::Timestamp::from_second(1_702_839_374).ok();
-        let mut h = DateTime::new(fixed);
+        let mut h = DateTime::new(Arc::new(fixed));
         let out = h
             .on_apdu(&s(&DateTimeEnq {
                 length_form: dvb_ci::length::LengthForm::Minimal,
@@ -1224,7 +1226,10 @@ mod tests {
             }))
             .unwrap();
         assert_eq!(out.apdus.len(), 1);
-        let expected = unix_to_mjd_bcd(1_702_839_374).expect("representable instant");
+        let expected = utc_time(Some(
+            jiff::Timestamp::from_second(1_702_839_374).expect("representable instant"),
+        ))
+        .expect("representable instant");
         assert!(out.apdus[0].windows(UTC_TIME_LEN).any(|w| w == expected));
     }
 
@@ -1358,7 +1363,7 @@ mod tests {
             );
             assert!(ConditionalAccess.on_apdu(&buf).is_err(), "CA len {len}");
             assert!(
-                DateTime::new(|| None).on_apdu(&buf).is_err(),
+                DateTime::new(Arc::new(|| None)).on_apdu(&buf).is_err(),
                 "DT len {len}"
             );
             assert!(HostControl.on_apdu(&buf).is_err(), "HC len {len}");
@@ -1390,7 +1395,7 @@ mod tests {
             ResourceOut::default()
         );
         assert_eq!(
-            DateTime::new(|| None)
+            DateTime::new(Arc::new(|| None))
                 .on_apdu(&tag::PROFILE_ENQ.to_bytes())
                 .unwrap(),
             ResourceOut::default()

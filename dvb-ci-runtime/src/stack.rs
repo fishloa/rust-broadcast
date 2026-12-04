@@ -82,7 +82,7 @@ impl CiStack {
     /// advertises the Resource Manager and registers the RM + application_information +
     /// conditional_access handlers.
     #[must_use]
-    pub fn new(bounds: StackBounds, wall_clock: fn() -> Option<jiff::Timestamp>) -> Self {
+    pub fn new(bounds: StackBounds, wall_clock: crate::resource::WallClock) -> Self {
         // The host *provides* all six resources it implements; the module opens
         // a session to each (module → host `open_session_request`, host accepts),
         // and this is the list the RM advertises in its `profile` reply. Verified
@@ -480,6 +480,7 @@ mod tests {
     use dvb_ci::resource::RESOURCE_MANAGER;
     use dvb_ci::spdu::{OpenSessionRequest, tags as spdu_tags};
     use dvb_ci::tpdu::{SbValue, tags as tpdu_tags};
+    use std::sync::Arc;
     use std::time::Duration;
 
     fn ser<S: Serialize>(s: &S) -> Vec<u8> {
@@ -501,7 +502,7 @@ mod tests {
 
     #[test]
     fn init_resets_and_opens_transport() {
-        let mut s = CiStack::new(STACK, || None);
+        let mut s = CiStack::new(STACK, Arc::new(|| None));
         let a = s.handle(Event::Host(HostRequest::Init));
         assert_eq!(a[0], Action::Reset);
         assert_eq!(a[1], Action::QuerySlot);
@@ -513,7 +514,7 @@ mod tests {
     /// builds up (session table, cached CAIDs, the transport connection).
     #[test]
     fn shutdown_resets_device_and_clears_stack_state() {
-        let mut s = CiStack::new(STACK, || None);
+        let mut s = CiStack::new(STACK, Arc::new(|| None));
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         let osr = ser(&OpenSessionRequest {
@@ -544,7 +545,7 @@ mod tests {
     /// opens under the same number for a different resource.
     #[test]
     fn init_clears_stale_session_state_from_a_previous_connection() {
-        let mut s = CiStack::new(STACK, || None);
+        let mut s = CiStack::new(STACK, Arc::new(|| None));
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         let osr = ser(&OpenSessionRequest {
@@ -574,7 +575,7 @@ mod tests {
     /// `ready` field), so the module idles forever after a re-insert.
     #[test]
     fn re_init_after_a_completed_handshake_fires_cam_ready_again() {
-        let mut s = CiStack::new(STACK, || None);
+        let mut s = CiStack::new(STACK, Arc::new(|| None));
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         let osr = ser(&OpenSessionRequest {
@@ -625,7 +626,7 @@ mod tests {
 
     #[test]
     fn full_pipeline_opens_a_session_for_a_provided_resource() {
-        let mut s = CiStack::new(STACK, || None);
+        let mut s = CiStack::new(STACK, Arc::new(|| None));
         s.handle(Event::Host(HostRequest::Init));
         // module accepts the transport connection
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
@@ -660,7 +661,7 @@ mod tests {
 
     #[test]
     fn tick_drives_poll_when_active() {
-        let mut s = CiStack::new(STACK, || None);
+        let mut s = CiStack::new(STACK, Arc::new(|| None));
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         let a = s.handle(Event::Tick {
@@ -757,7 +758,7 @@ mod tests {
         use dvb_ci::resource::{APPLICATION_INFORMATION, CONDITIONAL_ACCESS_SUPPORT, MMI};
         use dvb_ci::spdu::{CreateSessionResponse, OpenSessionRequest, SessionStatus};
 
-        let mut s = CiStack::new(STACK, || None);
+        let mut s = CiStack::new(STACK, Arc::new(|| None));
         s.handle(Event::Host(HostRequest::Init));
         s.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
         // module opens the host's resource_manager → RM session 1
@@ -1051,7 +1052,7 @@ mod tests {
         }
 
         let resource = ResourceId(0x0BAD_0001);
-        let mut s = CiStack::new(STACK, || None);
+        let mut s = CiStack::new(STACK, Arc::new(|| None));
         s.register(Box::new(TickCounter(resource)));
         s.session.bind_for_test(10, resource);
         s.session.bind_for_test(11, resource);
@@ -1074,5 +1075,52 @@ mod tests {
         let bounds = StackBounds::en50221_host();
         assert_eq!(bounds.transport, TransportBounds::en50221_host());
         assert_eq!(bounds.max_sessions, 32);
+    }
+
+    /// The stack hands the caller's UTC clock to the Date-Time resource, and
+    /// keeps the same clock source across a module reset.
+    #[test]
+    fn date_time_resource_replies_from_the_callers_clock_after_reset() {
+        use dvb_ci::objects::date_time::{DateTimeEnq, UTC_TIME_LEN};
+
+        let state = Arc::new(std::sync::Mutex::new(Some(
+            jiff::Timestamp::from_second(1_702_839_374).expect("first instant"),
+        )));
+        let clock: crate::resource::WallClock = {
+            let state = Arc::clone(&state);
+            Arc::new(move || *state.lock().expect("clock lock"))
+        };
+        let mut stack = CiStack::new(STACK, Arc::clone(&clock));
+        let enq = ser(&DateTimeEnq {
+            length_form: dvb_ci::length::LengthForm::Minimal,
+            response_interval: 0,
+        });
+        let has_utc = |actions: &[Action], want: [u8; UTC_TIME_LEN]| {
+            actions.iter().any(|action| match action {
+                Action::Write(bytes) => bytes.windows(UTC_TIME_LEN).any(|window| window == want),
+                _ => false,
+            })
+        };
+
+        stack.handle(Event::Host(HostRequest::Init));
+        stack.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
+        stack.session.bind_for_test(10, DATE_TIME);
+        let first = stack.handle(Event::Readable(&r_apdu(10, &enq)));
+        println!("{first:?}");
+        assert!(
+            has_utc(&first, [0x9F, 0x84, 0x41, 0x05, 0xEB]),
+            "the stack must encode the caller's clock"
+        );
+
+        *state.lock().expect("clock lock") =
+            Some(jiff::Timestamp::from_second(0).expect("second instant"));
+        stack.handle(Event::Host(HostRequest::Init));
+        stack.handle(Event::Readable(&[tpdu_tags::C_T_C_REPLY, 0x01, 0x01]));
+        stack.session.bind_for_test(11, DATE_TIME);
+        let second = stack.handle(Event::Readable(&r_apdu(11, &enq)));
+        assert!(
+            has_utc(&second, [0x9E, 0x8B, 0x00, 0x00, 0x00]),
+            "a reset must keep the caller's stateful clock"
+        );
     }
 }

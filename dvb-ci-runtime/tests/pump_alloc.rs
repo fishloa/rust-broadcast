@@ -36,7 +36,7 @@ fn stack_bounds() -> StackBounds {
 fn pump_does_not_copy_the_received_frame() {
     const FRAME: usize = 4096; // the driver's whole receive buffer
     let mock = MockCaDevice::new([vec![0u8; FRAME]]);
-    let mut driver = Driver::new(mock, driver_bounds(), || None);
+    let mut driver = Driver::new(mock, driver_bounds(), std::sync::Arc::new(|| None));
     A.reset_largest();
     let _ = driver.pump(Duration::from_millis(1));
     let largest = A.largest();
