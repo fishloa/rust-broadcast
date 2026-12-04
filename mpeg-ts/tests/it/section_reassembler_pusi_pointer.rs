@@ -423,3 +423,14 @@ fn a_real_capture_with_continuity_gaps_on_the_eit_pid_reassembles_no_spliced_sec
     );
     assert!(sections.len() > 1000);
 }
+
+#[test]
+fn a_packet_without_payload_between_two_payload_packets_does_not_hide_a_gap() {
+    let lost = section(300, 0x50, 0x11);
+    let mut r = SectionReassembler::default();
+    r.feed_with_continuity(&start_payload(&lost, 100), true, cc(3), false);
+    r.feed(&[], false);
+    r.feed_with_continuity(&lost[100..], false, cc(5), false);
+    assert!(r.pop_section().is_none());
+    assert_eq!(r.discarded_partials(), 1);
+}

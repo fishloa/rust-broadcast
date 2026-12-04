@@ -284,7 +284,9 @@ impl<F: Framing> UnitReassembler<F> {
         }
     }
 
-    /// Feed one packet's payload and its PUSI flag. With `continuity`, a legal
+    /// Feed one packet's payload and its PUSI flag. An empty continuation (a
+    /// packet with no payload) changes nothing, so the counter reference of the
+    /// last payload-bearing packet survives it. With `continuity`, a legal
     /// duplicate of the previous payload (same counter, identical bytes, no
     /// discontinuity) is discarded.
     pub fn feed(&mut self, payload: &[u8], pusi: bool, continuity: Option<Continuity>) -> Fed {
@@ -311,6 +313,7 @@ impl<F: Framing> UnitReassembler<F> {
                     return Fed::Duplicate;
                 }
             }
+            None if payload.is_empty() && !pusi => return Fed::Accepted,
             None => self.last = None,
         }
         if pusi {
