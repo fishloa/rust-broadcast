@@ -30,7 +30,6 @@
 //! Only this module (and `main.rs`) is `std`; the library stays `no_std`.
 
 use broadcast_core::ids::TrackId;
-use core::num::NonZeroUsize;
 use std::fmt;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -83,6 +82,45 @@ use std::time::Duration;
 // `cli`-only optional dependency, so this detection is available exactly where
 // it is used: the `transmux` binary, never the `no_std` library.
 
+/// The deployment profile every limit of this binary is sized for: a packager
+/// handed whole multiplexes.
+const PROFILE: broadcast_core::Profile = broadcast_core::Profile::Headend;
+
+/// The hostile-input caps this binary reads MP4 and HEIF under.
+fn isobmff_limits() -> isobmff::Limits {
+    isobmff::Limits::for_profile(PROFILE)
+}
+
+/// What every segmenter the CLI builds may hold un-cut per track.
+fn pending_limits() -> PendingLimits {
+    PendingLimits::for_profile(PROFILE)
+}
+
+/// The PCR fill and audio catch-up of the TS and TS-HLS outputs.
+fn ts_hls_timings() -> crate::TsHlsTimings {
+    crate::TsHlsTimings::for_profile(PROFILE)
+}
+
+/// What the decode-order interleave holds before it releases out of order.
+fn interleave_limits() -> InterleaveLimits {
+    InterleaveLimits::for_profile(PROFILE)
+}
+
+/// The bounds the CLI's FLV demuxer runs under.
+fn flv_limits() -> crate::FlvDemuxLimits {
+    crate::FlvDemuxLimits::for_profile(PROFILE)
+}
+
+/// The CLI's Transport Stream bounds, with its own PES unit ceiling.
+fn ts_demux_limits() -> TsDemuxLimits {
+    TsDemuxLimits::for_profile(PROFILE).with_max_pes_unit_bytes(CLI_TS_MAX_PES_UNIT_BYTES)
+}
+
+/// The CLI's Program Stream bounds.
+fn ps_demux_limits() -> PsDemuxLimits {
+    PsDemuxLimits::for_profile(PROFILE)
+}
+
 /// Default segment duration in seconds when `--segment-duration` is omitted.
 const DEFAULT_SEGMENT_DURATION_SECS: u32 = 6;
 
@@ -90,36 +128,6 @@ const DEFAULT_SEGMENT_DURATION_SECS: u32 = 6;
 /// is silent: 64 MiB, its own documented default.
 const TS_MUX_HELD_LIMIT_BYTES: u64 = 64 << 20;
 
-/// The largest PCR gap the `transmux` binary's TS output fills with PCR-only
-/// packets (10 s, about 47 kB); a larger gap is marked discontinuous.
-const TS_MUX_MAX_PCR_FILL: Duration = Duration::from_secs(10);
-/// The CLI's hold for lagging audio when cutting a TS-HLS segment.
-const TS_HLS_CATCH_UP_HOLD: Duration = Duration::from_secs(1);
-/// Bytes in one mebibyte.
-const MIB: u64 = 1 << 20;
-
-/// The hostile-input caps this binary reads MP4 and HEIF under. The library
-/// supplies none; these are the values it used to default to, and a field
-/// that was unlimited stays unlimited.
-const ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
-    max_depth: 16,
-    max_moov_bytes: 256 * MIB,
-    max_samples_per_track: 50_000_000,
-    max_sample_bytes: 64 << 20,
-    max_fragment_bytes: 64 * MIB,
-    max_metadata_item_bytes: 16 * MIB,
-    max_items: u32::MAX,
-    max_properties: u32::MAX,
-    max_references: u32::MAX,
-    max_fragment_samples: u64::MAX,
-    max_item_ranges: u64::MAX,
-    max_zero_width_trun_samples: 1 << 20,
-    max_remembered_indexes: 16,
-    max_carried_box_bytes: 0,
-    max_resync_scan_bytes: u64::MAX,
-    max_mdat_ranges_per_fragment: 1 << 16,
-    max_top_level_boxes: 1 << 20,
-};
 /// The most one Matroska `Cluster` spans.
 const MKV_CLUSTER_SPAN: Duration = Duration::from_secs(5);
 /// The part target of the LL-HLS output (`#EXT-X-PART-INF:PART-TARGET`), cut
@@ -754,22 +762,6 @@ fn container_from_format(format: container_probe::Format) -> CliResult<Container
 const DEFAULT_MOVIE_TIMESCALE: u32 = 1_000;
 /// Bytes read from an input per feed.
 const READ_CHUNK_BYTES: usize = 256 * 1024;
-/// Largest amount of sample data the decode-order interleave holds before it
-/// releases out of order. Application policy: a real multiplex interleaves
-/// its tracks within a few frames, so this only trips on a pathological source.
-const MAX_INTERLEAVE_BYTES: usize = 16 * 1024 * 1024;
-/// Most samples the decode-order interleave holds.
-const MAX_INTERLEAVE_SAMPLES: usize = 1 << 16;
-const INTERLEAVE_LIMITS: InterleaveLimits = InterleaveLimits {
-    max_held_samples: match NonZeroUsize::new(MAX_INTERLEAVE_SAMPLES) {
-        Some(limit) => limit,
-        None => NonZeroUsize::MIN,
-    },
-    max_held_bytes: match NonZeroUsize::new(MAX_INTERLEAVE_BYTES) {
-        Some(limit) => limit,
-        None => NonZeroUsize::MIN,
-    },
-};
 /// Sample bytes buffered from a forward-only FLV before its track set is taken
 /// as settled (FLV declares no track set up front).
 const FLV_TRACK_SETTLE_BYTES: u64 = 1024 * 1024;
@@ -1028,7 +1020,7 @@ impl SmoothStream {
             specs.to_vec(),
             SmoothOrigin::new(origin.ticks().0, origin.ticks().1),
             Duration::from_secs(u64::from(segment_duration.max(1))),
-            CLI_PENDING_LIMITS,
+            pending_limits(),
         )?;
         Ok(Self {
             segmenter,
@@ -1145,7 +1137,7 @@ impl CliStream {
             Some(keys) => {
                 let mut stage = crate::cenc_decrypt::CencDecryptStage::new(
                     keys,
-                    ISOBMFF_LIMITS.max_need_bytes(),
+                    isobmff_limits().max_need_bytes(),
                 );
                 for spec in &specs {
                     stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
@@ -1176,7 +1168,7 @@ impl CliStream {
                     },
                     Err(_) => FragmentCut::OnFlush,
                 };
-                let mut stage = CmafMuxStage::new(movie_timescale, cut, 1, ISOBMFF_LIMITS);
+                let mut stage = CmafMuxStage::new(movie_timescale, cut, 1, isobmff_limits());
                 for spec in &specs {
                     stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
                 }
@@ -1186,7 +1178,7 @@ impl CliStream {
                 let mut stage = TsMuxStage::new(
                     Some(DEFAULT_PSI_INTERVAL),
                     TS_MUX_HELD_LIMIT_BYTES,
-                    TS_MUX_MAX_PCR_FILL,
+                    ts_hls_timings().max_pcr_fill,
                 );
                 for spec in &specs {
                     stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
@@ -1196,7 +1188,7 @@ impl CliStream {
             OutputFormat::Hls => {
                 let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
                 let mut segmenter =
-                    Segmenter::new(specs.clone(), movie_timescale, target, CLI_PENDING_LIMITS)?;
+                    Segmenter::new(specs.clone(), movie_timescale, target, pending_limits())?;
                 for (spec, base) in specs.iter().zip(&offsets) {
                     segmenter.set_start_decode_time(spec.track_id, *base)?;
                 }
@@ -1214,11 +1206,8 @@ impl CliStream {
                     specs.clone(),
                     opts.segment_duration,
                     usize::MAX,
-                    CLI_PENDING_LIMITS,
-                    crate::TsHlsTimings {
-                        max_pcr_fill: TS_MUX_MAX_PCR_FILL,
-                        catch_up_hold: TS_HLS_CATCH_UP_HOLD,
-                    },
+                    pending_limits(),
+                    ts_hls_timings(),
                 )?;
                 for (spec, base) in specs.iter().zip(&offsets) {
                     segmenter.set_start_decode_time(spec.track_id, *base)?;
@@ -1258,7 +1247,7 @@ impl CliStream {
                     movie_timescale,
                     target,
                     part_target,
-                    CLI_PENDING_LIMITS,
+                    pending_limits(),
                 )?;
                 for (spec, base) in specs.iter().zip(&offsets) {
                     segmenter.set_start_decode_time(spec.track_id, *base)?;
@@ -1284,7 +1273,7 @@ impl CliStream {
                     isobmff::writer::Sink::Seekable,
                 );
                 let movie = isobmff::writer::MovieHeader::new(movie_timescale);
-                let mut stage = ProgressiveMuxStage::new(plan, layout, movie, ISOBMFF_LIMITS);
+                let mut stage = ProgressiveMuxStage::new(plan, layout, movie, isobmff_limits());
                 for spec in &specs {
                     stage.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
                 }
@@ -1292,7 +1281,7 @@ impl CliStream {
             }
         };
         let mut interleave = InterleaveStage::new(
-            INTERLEAVE_LIMITS,
+            interleave_limits(),
             if matches!(opts.format, OutputFormat::Hls | OutputFormat::LlHls) {
                 InterleaveOrder::SortedWithinTrack
             } else {
@@ -1757,7 +1746,7 @@ fn protect_init(mut init: Vec<u8>, specs: &[TrackSpec]) -> crate::Result<Vec<u8>
                 &init,
                 spec.track_id,
                 protection,
-                &ISOBMFF_LIMITS,
+                &isobmff_limits(),
             )?;
         }
         if let Some(protection) = &spec.unrecognised_protection {
@@ -1765,7 +1754,7 @@ fn protect_init(mut init: Vec<u8>, specs: &[TrackSpec]) -> crate::Result<Vec<u8>
                 &init,
                 spec.track_id,
                 protection,
-                &ISOBMFF_LIMITS,
+                &isobmff_limits(),
             )?;
         }
     }
@@ -1781,7 +1770,7 @@ impl DashStream {
     ) -> CliResult<Self> {
         let target = Duration::from_secs(u64::from(opts.segment_duration.max(1)));
         let mut segmenter =
-            Segmenter::new(specs.clone(), movie_timescale, target, CLI_PENDING_LIMITS)?;
+            Segmenter::new(specs.clone(), movie_timescale, target, pending_limits())?;
         for (spec, base) in specs.iter().zip(offsets) {
             segmenter.set_start_decode_time(spec.track_id, *base)?;
         }
@@ -2144,22 +2133,6 @@ fn plan_consume(state: &mut DashTrack, end: u64, last: bool, final_input: bool) 
 const DEFAULT_MOVIE_TIMESCALE_TS: Timescale = broadcast_core::timescale!(DEFAULT_MOVIE_TIMESCALE);
 /// Bytes read from an input to answer one container probe step.
 const PROBE_STEP_BYTES: usize = 4096;
-/// The AMF0 bounds the CLI reads an FLV `onMetaData` body under.
-const CLI_AMF0_LIMITS: rtmp_runtime::amf0::Amf0Limits = rtmp_runtime::amf0::Amf0Limits {
-    max_depth: 32,
-    max_values: 4096,
-};
-
-/// The most bytes the CLI examines per feed looking for a tag chain behind a
-/// damaged FLV header: 1 MiB.
-const CLI_FLV_MAX_RESYNC_BYTES: core::num::NonZeroUsize =
-    match core::num::NonZeroUsize::new(1 << 20) {
-        Some(bytes) => bytes,
-        None => core::num::NonZeroUsize::MIN,
-    };
-/// The bounds the CLI's FLV demuxer runs under.
-const CLI_FLV_LIMITS: crate::FlvDemuxLimits =
-    crate::FlvDemuxLimits::new(CLI_AMF0_LIMITS, CLI_FLV_MAX_RESYNC_BYTES);
 
 /// The CLI's PES unit ceiling for a Transport Stream: 64 MiB, the figure the
 /// Program Stream path already holds one access unit to.
@@ -2169,47 +2142,11 @@ const CLI_TS_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
         None => core::num::NonZeroUsize::MIN,
     };
 
-/// The CLI's un-cut sample bound per track: 60 s of an anchor at 120 frames a
-/// second, the figure the segmenters held before it became the caller's.
-const CLI_PENDING_MAX_SAMPLES: core::num::NonZeroUsize =
-    match core::num::NonZeroUsize::new(60 * 120) {
-        Some(samples) => samples,
-        None => core::num::NonZeroUsize::MIN,
-    };
-
-/// The CLI's un-cut byte bound per track: 512 MiB.
-const CLI_PENDING_MAX_BYTES: core::num::NonZeroUsize = match core::num::NonZeroUsize::new(512 << 20)
-{
-    Some(bytes) => bytes,
-    None => core::num::NonZeroUsize::MIN,
-};
-
 /// `SegmentTemplate@tolerance` when absent: the percentage of `@duration` a
 /// segment's MPD start time may differ from its presentation time (ISO/IEC
 /// 23009-1:2026 Table 19).
 const DASH_DEFAULT_TOLERANCE_PERCENT: u64 = 50;
 const PERCENT: u64 = 100;
-
-/// What every segmenter the CLI builds may hold un-cut per track.
-const CLI_PENDING_LIMITS: PendingLimits = PendingLimits {
-    max_samples: CLI_PENDING_MAX_SAMPLES,
-    max_bytes: CLI_PENDING_MAX_BYTES,
-};
-
-/// The CLI's Transport Stream bounds: a 64 MiB PES unit, 4 MiB of probe
-/// backlog per PID, 64 MiB across all PIDs and 4 MiB of payload for PIDs no
-/// PMT has claimed yet, with at most 512 programmes, 2048 elementary PIDs and
-/// 64 MiB of in-progress PES buffers across all PIDs.
-const CLI_TS_DEMUX_LIMITS: TsDemuxLimits = TsDemuxLimits::new(
-    CLI_TS_MAX_PES_UNIT_BYTES,
-    4 << 20,
-    64 << 20,
-    4 << 20,
-    1 << 20,
-    512,
-    2048,
-    64 << 20,
-);
 
 /// The CLI's read window for a forward-only MP4 (standard input): samples are
 /// emitted once their batch spans 1 MiB.
@@ -2218,27 +2155,6 @@ const CLI_MP4_READ_WINDOW: usize = 1 << 20;
 /// The CLI's bound on Matroska Blocks held behind an earlier track that has
 /// not been announced: 64 MiB.
 const CLI_MATROSKA_MAX_HELD_BYTES: usize = 64 << 20;
-
-/// Duration, in 90 kHz ticks, of a Program Stream video frame whose spacing cannot be
-/// measured (25 frames per second).
-const CLI_PS_FALLBACK_FRAME_DURATION: u32 = 3600;
-
-/// The CLI's Program Stream bounds: a 1 MiB codec probe, 4096 samples or
-/// 256 MiB held per stream before its track is announced, and a 64 MiB
-/// largest access unit (the values the demuxer used before they became the
-/// caller's), with the scanner's conformant PES maximum.
-const CLI_PS_DEMUX_LIMITS: PsDemuxLimits = PsDemuxLimits::new(
-    1 << 20,
-    4096,
-    256 << 20,
-    512 << 20,
-    256,
-    64 << 20,
-    CLI_PS_FALLBACK_FRAME_DURATION,
-    mpeg_ps::PsLimits {
-        max_pes_bytes: mpeg_ps::MAX_PES_BYTES,
-    },
-);
 
 /// Probe `reader`'s leading bytes until the container is decided, returning the
 /// bytes consumed (they are replayed when the input cannot seek).
@@ -2325,7 +2241,7 @@ fn drive_seekable<R: Read + Seek>(
     match container {
         Container::MpegTs => {
             let mut demux =
-                StreamingTsDemux::new(CLI_TS_DEMUX_LIMITS.with_damaged_units(damaged_units));
+                StreamingTsDemux::new(ts_demux_limits().with_damaged_units(damaged_units));
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -2343,7 +2259,7 @@ fn drive_seekable<R: Read + Seek>(
             Ok(())
         }
         Container::Flv => {
-            let mut demux = StreamingFlvDemux::new(CLI_FLV_LIMITS);
+            let mut demux = StreamingFlvDemux::new(flv_limits());
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -2365,7 +2281,7 @@ fn drive_seekable<R: Read + Seek>(
         }
         Container::Mp4 => {
             let mut demux =
-                Mp4Demux::seekable(Mp4DemuxConfig::new(ISOBMFF_LIMITS).with_total_len(total_len));
+                Mp4Demux::seekable(Mp4DemuxConfig::new(isobmff_limits()).with_total_len(total_len));
             crate::mp4_demux::drive_read_seek::<_, CliError>(
                 &mut demux,
                 reader,
@@ -2374,7 +2290,7 @@ fn drive_seekable<R: Read + Seek>(
             Ok(())
         }
         Container::MpegPs => {
-            let mut demux = StreamingPsDemux::new(CLI_PS_DEMUX_LIMITS);
+            let mut demux = StreamingPsDemux::new(ps_demux_limits());
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -2437,7 +2353,7 @@ fn drive_forward<R: Read>(
     match container {
         Container::MpegTs => {
             let mut demux =
-                StreamingTsDemux::new(CLI_TS_DEMUX_LIMITS.with_damaged_units(damaged_units));
+                StreamingTsDemux::new(ts_demux_limits().with_damaged_units(damaged_units));
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -2455,7 +2371,7 @@ fn drive_forward<R: Read>(
             Ok(())
         }
         Container::Flv => {
-            let mut demux = StreamingFlvDemux::new(CLI_FLV_LIMITS);
+            let mut demux = StreamingFlvDemux::new(flv_limits());
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -2477,7 +2393,7 @@ fn drive_forward<R: Read>(
         }
         Container::Mp4 => {
             let mut demux = Mp4Demux::sequential(
-                Mp4DemuxConfig::new(ISOBMFF_LIMITS)
+                Mp4DemuxConfig::new(isobmff_limits())
                     .with_read_window(core::num::NonZeroUsize::new(CLI_MP4_READ_WINDOW)),
             );
             let mut declared = false;
@@ -2506,7 +2422,7 @@ fn drive_forward<R: Read>(
             Ok(())
         }
         Container::MpegPs => {
-            let mut demux = StreamingPsDemux::new(CLI_PS_DEMUX_LIMITS);
+            let mut demux = StreamingPsDemux::new(ps_demux_limits());
             loop {
                 let read = reader.read(&mut buf)?;
                 if read == 0 {
@@ -3222,7 +3138,7 @@ fn progressive_plan<R: Read + Seek>(
     specs: &[TrackSpec],
     movie: Timescale,
 ) -> CliResult<isobmff::plan::OwnedPlan> {
-    let mut pass = PlanPass::new(movie, ISOBMFF_LIMITS);
+    let mut pass = PlanPass::new(movie, isobmff_limits());
     for spec in specs {
         pass.feed(MuxInput::Track(Box::new(spec.clone())), Instant::ZERO)?;
     }
@@ -3409,7 +3325,7 @@ fn segment_ticks(segment: &[u8]) -> CliResult<u64> {
             .map_err(|_| crate::Error::InvalidInput("media segment box could not be parsed"))?;
         if bx.header.box_type.is(&isobmff::segments::MOOF) {
             let moof = MovieFragmentBox::parse_body_budgeted(bx.body, &mut {
-                ISOBMFF_LIMITS.max_zero_width_trun_samples
+                isobmff_limits().max_zero_width_trun_samples
             })
             .map_err(|_| crate::Error::InvalidInput("moof box could not be parsed"))?;
             let mut longest = 0u64;
