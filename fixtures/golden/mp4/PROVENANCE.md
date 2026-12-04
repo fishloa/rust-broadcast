@@ -64,3 +64,19 @@ unit (2 samples to 1). The remaining three Data tracks are unchanged (ids renumb
 E-AC-3 tracks no longer precede them). Checked sample by sample against the previous demux output:
 every remaining sample is byte- and timestamp-identical to one the old output had.
 
+Owner-authorised re-pins for the same policy and the pre-PMT replay path (#4708, #4717), made after
+the nightly soak first demuxed these captures at their full length:
+
+- `private/fixtures/suites/tsduck/input/test-002.ts`: tracks 8, 14 and 22 each lose one sample.
+  Their PMT ES PIDs 85, 5513 and 5840 carry one or two scrambled packets (TSDuck also reports
+  4,072 transport-error packets in the capture); a scrambled packet is dropped before the
+  damaged-unit policy can deliver it. The PAT has one version throughout.
+- `private/fixtures/suites/tsduck/input/test-062.ts`: 15 tracks become 9. TSDuck counts nine wholly
+  scrambled PIDs in each of the two 0x4800 programmes (0x100, 0x110, 0x140, 0x160, 0x161, 0x162,
+  0x170, 0x171, 0x172); their units have no clear payload to deliver. The PAT has one version
+  throughout, so no programme was dropped.
+- `private/fixtures/ts/france-tnt-uhf32-si-audio.ts`: a new track 1 (`1x97`) is AVC 1920x1080 on
+  PID 620 (programme 1542), a PMT-declared stream whose intact units were held before the PMT
+  under the old mixed replay path. The owner kept it. Every later id shifts by one and the old
+  H.264 track 6 drops 108 to 106 units under the same damaged-unit rule.
+

@@ -103,13 +103,13 @@ fixtures/ts/scte35-unbalanced.ts:
 fixtures/ts/tnt-5w-12732v-isi6-10s.ts: 1x294 2x294 3x294 4x294 5x294 6x294 7x294 8x300 9x300 10x300 11x294 12x18 13x21 14x19 15x22 16x19 17x20 18x22 19x19
 fixtures/ts/ts-204-stride-synthetic.ts: 1x75 2x131
 fixtures/ts/ts-midpacket-phase.ts: 1x75 2x131
-private/fixtures/suites/tsduck/input/test-002.ts: 1x92 2x94 3x93 4x93 5x449 6x5 7x13 8x95 9x4 10x42 11x145 12x19 13x44 14x60 15x43 16x147 17x41 18x148 19x40 20x146 21x43 22x148
+private/fixtures/suites/tsduck/input/test-002.ts: 1x92 2x94 3x93 4x93 5x449 6x5 7x13 8x94 9x4 10x42 11x145 12x19 13x44 14x59 15x43 16x147 17x41 18x148 19x40 20x145 21x43 22x147
 private/fixtures/suites/tsduck/input/test-012.ts: 1x916
 private/fixtures/suites/tsduck/input/test-013.ts: 1x31494
 private/fixtures/suites/tsduck/input/test-016.ts: 1x698 2x950 3x344 4x875 5x1289 6x1039 7x1291 8x3
 private/fixtures/suites/tsduck/input/test-040.ts: 1x239 2x255 3x499 4x248 5x248 6x255 7x249 8x255
 private/fixtures/suites/tsduck/input/test-059.ts: 1x153 2x126 3x84 4x126 5x77 6x16 7x16 8x16 9x33 10x15 11x46 12x36 13x36 14x36 15x5 16x4
-private/fixtures/suites/tsduck/input/test-062.ts: 1x27 2x212 3x13 4x10 5x33 6x188 7x16 8x14 9x33 10x35 11x35 12x4 13x9 14x34 15x5
+private/fixtures/suites/tsduck/input/test-062.ts: 1x27 2x212 3x13 4x10 5x35 6x4 7x9 8x34 9x5
 private/fixtures/suites/tsduck/input/test-084.ts: 1x752 2x1236 3x748 4x6
 private/fixtures/suites/tsduck/input/test-089.ts: 1x368 2x324 3x343 4x330 5x350 6x38 7x38 8x38 9x76 10x34
 private/fixtures/suites/tsduck/input/test-091.ts:
@@ -131,7 +131,7 @@ private/fixtures/suites/tsduck/reference/test-115/test-115.pack.ts:
 private/fixtures/suites/tsduck/reference/test-124/test-124.ts: 1x150 2x138 3x155 4x126 5x126 6x120 7x153 8x138 9x168 10x156 11x151 12x120 13x120 14x151 15x180 16x186 17x180 18x149 19x126 20x15 21x14 22x14 23x15 24x16 25x13 26x15 27x13
 private/fixtures/suites/tsduck/reference/test-147/test-147.ts: 1x234 2x277
 private/fixtures/suites/tsduck/reference/test-149/test-149.ts: 1x214 2x351 3x11
-private/fixtures/ts/france-tnt-uhf32-si-audio.ts: 1x1560 2x1536 3x1533 4x1518 5x1542 6x108 7x1536 8x1566 9x1540 10x1566 11x1524 12x1542 13x1603 14x143 15x142 16x143 17x142 18x134 19x141 20x63 21x142 22x64 23x139 24x142 25x64 26x225
+private/fixtures/ts/france-tnt-uhf32-si-audio.ts: 1x97 2x1560 3x1536 4x1533 5x1518 6x1542 7x106 8x1536 9x1566 10x1540 11x102 12x1566 13x1524 14x1542 15x1603 16x143 17x142 18x143 19x142 20x134 21x141 22x63 23x142 24x64 25x139 26x142 27x64 28x225
 private/fixtures/ts/france-tnt-uhf32-video-head-6-mb.ts: 1x62 2x54 3x54 4x49 5x47 6x54 7x54 8x49 9x48 10x48 11x42 12x55 13x48 14x55 15x48 16x48 17x56 18x5 19x5 20x5 21x4 22x4 23x4 24x3 25x4 26x3 27x4 28x5 29x3 30x7
 private/fixtures/ts/france-tnt-uhf32-video-w30-mb-10-mb.ts: 1x96 2x72 3x78 4x56 5x72 6x72 7x72 8x65 9x72 10x72 11x77 12x67 13x78 14x86 15x66 16x66 17x91 18x8 19x8 20x8 21x8 22x5 23x8 24x4 25x8 26x4 27x9 28x8 29x4 30x9
 private/fixtures/ts/hotbird-mhp-si.ts: 1x1534 2x30 3x31 4x2059 5x1289 6x1534

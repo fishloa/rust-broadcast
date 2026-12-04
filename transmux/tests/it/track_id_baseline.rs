@@ -33,6 +33,9 @@
 //! - `private/fixtures/ts/france-tnt-uhf32-si-audio.ts` track 6 `6x569` -> `6x108` (issue #1950): track 6 is the H.264 video track in an excerpt made by deleting video packets, so the old 569 "samples" were mostly truncated fragments; PR #1760 drops a video unit whose tail was lost instead of delivering it truncated (lost-tail rule), so the golden value was what was wrong.
 //! - `fixtures/ts/m2ts-192.m2ts` `(none)` -> `1x25 2x4` (#3988). The file is 192-byte M2TS, a 4-byte `TP_extra_header` before every 188-byte TS packet (its PROVENANCE records the verified 192/phase-4 lattice), which the resynchroniser could not lock onto, so the fixture demuxed to no track at all. `mpeg_ts::resync::TsResync` now locks at 192 and strips the header; `ffprobe` agrees the file carries H.264 video and AAC audio.
 //! - `private/fixtures/suites/tsduck/input/test-059.ts` tracks 11-16 `11x85 12x48 13x60 14x54 15x8 16x7` -> `11x46 12x36 13x36 14x36 15x5 16x4` (audit R9-5): the PAT drops programme 1045 for a stretch, and a programme absent from the PAT is released with its tracks (see `fixtures/golden/mp4/PROVENANCE.md`).
+//! - `private/fixtures/suites/tsduck/input/test-002.ts` tracks 8, 14 and 22 each lose one sample (audit R9-4, owner decision #4717): their PMT ES PIDs 85, 5513 and 5840 carry one or two scrambled packets, and a scrambled packet is dropped before any policy can deliver it. The PAT has one version throughout.
+//! - `private/fixtures/suites/tsduck/input/test-062.ts` 15 tracks -> 9 (audit R9-4, owner decision #4717): TSDuck counts nine wholly scrambled PIDs (0x100, 0x110, 0x140, 0x160, 0x161, 0x162, 0x170, 0x171, 0x172) in both 0x4800 programmes, and their units now have no clear payload to deliver. The PAT has one version throughout, so no programme was dropped.
+//! - `private/fixtures/ts/france-tnt-uhf32-si-audio.ts` gains track 1, `1x97`: AVC 1920x1080 on PID 620 (programme 1542), a PMT-declared stream whose intact units were held before the PMT under the old mixed replay path (#4708). The owner kept the stream (issue #4717). Every later id shifts by one; the old H.264 track 6 drops 108 -> 106 units under the same damaged-unit rule.
 //!
 //! Regenerate (only for an intentional behaviour change):
 //! `RUST_BROADCAST_SOAK=1 TRACK_ID_BLESS=1 cargo test -p transmux --all-features --test track_id_baseline`
@@ -45,9 +48,12 @@ use std::path::{Path, PathBuf};
 use test_harness::collect::Collected as Media;
 
 /// Largest capture demuxed in a PR run. It keeps the `test-013` (9.4 MB) and
-/// `test-089` captures that pin #1255/#1579; the full 40 MB corpus runs when
+/// `test-089` captures that pin #1255/#1579, and the three captures whose
+/// damaged units and first-announced streams moved under the one loss policy
+/// (#4737, #4717): `test-002` (20 MB), `test-062` (19 MB) and
+/// `france-tnt-uhf32-si-audio.ts` (16 MB). The full 40 MB corpus runs when
 /// `RUST_BROADCAST_SOAK` is set.
-const PR_MAX_BYTES: u64 = 10 * 1024 * 1024;
+const PR_MAX_BYTES: u64 = 22 * 1024 * 1024;
 const SOAK_MAX_BYTES: u64 = 40 * 1024 * 1024;
 
 fn max_bytes() -> u64 {
