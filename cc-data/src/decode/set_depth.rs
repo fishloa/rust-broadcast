@@ -613,7 +613,7 @@ mod tests {
         assert_eq!(command.command_type, CommandType::OneSegment);
         assert!(command.data.all_windows);
         assert_eq!(command.data.starting_disparity, -16);
-        assert!(!command.data.temporal.is_some());
+        assert!(command.data.temporal.is_none());
 
         assert_eq!(command.try_to_bytes().unwrap(), fixed_bytes());
     }
@@ -720,10 +720,7 @@ mod command_type_tests {
             CommandType::Beginning,
             CaptionDisparityData::fixed(true, 0, 0),
         );
-        match command {
-            Ok(command) => assert!(command.try_to_bytes().is_err()),
-            Err(_) => {}
-        }
+        assert!(command.is_err());
     }
 }
 
