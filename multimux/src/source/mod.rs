@@ -142,26 +142,16 @@ pub(crate) fn ts_demux_limits(
     .with_damaged_units(damaged_units)
 }
 
-/// Samples a TS-carrying input holds for tracks the demux announced before
-/// their programme is: 65 536, the value the library used to impose.
-const TS_HELD_SAMPLES: usize = 65_536;
-
-/// Payload bytes of that pre-programme hold: 64 MiB.
-const TS_HELD_BYTES: usize = 64 * 1024 * 1024;
-
 /// How long a TS-carrying input waits for a PID the PMT declares but that has
 /// sent nothing before it announces the programme without it: one second, the
 /// order of the settle `broadcast-client` allows a freshly joined stream.
 const TS_SILENT_PID_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The pre-programme hold of every input that announces its own programme
-/// ([`media_plane::ts_session::ProgramTracker`]).
+/// ([`media_plane::ts_session::ProgramTracker`]): the
+/// [`broadcast_core::Profile::Server`] preset.
 pub(crate) fn held_limits() -> media_plane::ts_session::HeldLimits {
-    media_plane::ts_session::HeldLimits {
-        samples: core::num::NonZeroUsize::new(TS_HELD_SAMPLES)
-            .unwrap_or(core::num::NonZeroUsize::MIN),
-        bytes: TS_HELD_BYTES,
-    }
+    media_plane::ts_session::HeldLimits::for_profile(broadcast_core::Profile::Server)
 }
 
 /// The largest read a TS transport hands a session at a time, and the size of a
@@ -349,31 +339,6 @@ fn source_nz(n: usize) -> std::num::NonZeroUsize {
     std::num::NonZeroUsize::new(n).expect("source::mod.rs capacity constants are all non-zero")
 }
 
-/// Ring capacities of every live program's `Trunk` this server builds, beyond
-/// the segment log's own capacity (the route's advertised window): timed and
-/// sparse samples, events and parts. The segmenter-fed pipeline publishes
-/// finished segments and parts, not raw samples, so these are sized for
-/// headroom for a sample-level consumer (a push tap, a DVR cursor) rather
-/// than for the pipeline itself.
-const LIVE_TIMED_CAPACITY: usize = 64;
-const LIVE_WAITER_CAPACITY: usize = 65_536;
-const MAX_PROGRAMS_PER_SESSION: usize = 64;
-
-/// Source reconnects a cursor may fall behind before it reports the lost
-/// discontinuity as `Lagged`: 32.
-const HANDOVER_LOG_CAPACITY: usize = 32;
-
-/// Track-change markers a trunk keeps before the oldest is evicted: 1024.
-const TRACK_CHANGE_LOG_CAPACITY: usize = 1024;
-
-/// How long a segment publish stalled behind an archive pin waits before it
-/// evicts anyway: 30 s.
-const STALL_INGEST_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-const LIVE_SPARSE_CAPACITY: usize = 16;
-const BASE_SEGMENT_CAPACITY: usize = 8;
-const LIVE_EVENT_CAPACITY: usize = 64;
-const LIVE_PART_CAPACITY: usize = 64;
-
 /// The [`media_plane::trunk::TrunkConfig`] of a live program: the one place
 /// this server sizes a `Trunk`'s rings, shared by the route registry and every
 /// driver-backed `run_*` entry point. `window_segments` is the segment log's
@@ -382,29 +347,8 @@ const LIVE_PART_CAPACITY: usize = 64;
 pub(crate) fn live_trunk_config(
     window_segments: std::num::NonZeroUsize,
 ) -> media_plane::trunk::TrunkConfig {
-    crate::source::base_trunk_config()
-        .with_timed_capacity(source_nz(LIVE_TIMED_CAPACITY))
-        .with_sparse_capacity(source_nz(LIVE_SPARSE_CAPACITY))
-        .with_segment_capacity(window_segments)
-        .with_event_capacity(source_nz(LIVE_EVENT_CAPACITY))
-        .with_part_capacity(source_nz(LIVE_PART_CAPACITY))
+    base_trunk_config().with_segment_capacity(window_segments)
 }
-
-/// The ring bounds every trunk starts from before a route sets its own:
-/// 64 timed, 16 sparse, 8 segment, 64 event and 64 part entries, and 65,536
-/// concurrent waiters.
-pub(crate) const BASE_TRUNK_LIMITS: media_plane::trunk::TrunkLimits =
-    media_plane::trunk::TrunkLimits {
-        timed_capacity: const_nz(LIVE_TIMED_CAPACITY),
-        sparse_capacity: const_nz(LIVE_SPARSE_CAPACITY),
-        segment_capacity: const_nz(BASE_SEGMENT_CAPACITY),
-        event_capacity: const_nz(LIVE_EVENT_CAPACITY),
-        part_capacity: const_nz(LIVE_PART_CAPACITY),
-        waiter_capacity: const_nz(LIVE_WAITER_CAPACITY),
-        handover_log_capacity: const_nz(HANDOVER_LOG_CAPACITY),
-        track_change_log_capacity: const_nz(TRACK_CHANGE_LOG_CAPACITY),
-        stall_ingest_max_wait: STALL_INGEST_MAX_WAIT,
-    };
 
 pub(crate) const fn const_nz(n: usize) -> std::num::NonZeroUsize {
     match std::num::NonZeroUsize::new(n) {
@@ -413,20 +357,21 @@ pub(crate) const fn const_nz(n: usize) -> std::num::NonZeroUsize {
     }
 }
 
+/// The ring bounds every trunk starts from before a route sets its own: the
+/// [`broadcast_core::Profile::Server`] preset.
 pub(crate) fn base_trunk_config() -> media_plane::trunk::TrunkConfig {
-    media_plane::trunk::TrunkConfig::new(BASE_TRUNK_LIMITS)
+    media_plane::trunk::TrunkConfig::new(media_plane::trunk::TrunkLimits::for_profile(
+        broadcast_core::Profile::Server,
+    ))
 }
 
-/// An ingest configuration for `handshake` over [`base_trunk_config`], with
-/// 64 programs per session.
+/// An ingest configuration for `handshake`: the
+/// [`broadcast_core::Profile::Server`] preset, every program's trunk
+/// [`base_trunk_config`].
 pub(crate) fn base_ingest_config(
     handshake: media_plane::ingress::HandshakePolicy,
 ) -> media_plane::ingress::IngestConfig {
-    media_plane::ingress::IngestConfig::new(
-        handshake,
-        base_trunk_config(),
-        source_nz(MAX_PROGRAMS_PER_SESSION),
-    )
+    media_plane::ingress::IngestConfig::for_profile(broadcast_core::Profile::Server, handshake)
 }
 
 /// [`live_trunk_config`] for a window given as a plain count (at least 1).
@@ -439,8 +384,8 @@ pub(crate) fn driver_trunk_config(window_segments: usize) -> media_plane::trunk:
 /// Timed-ring depth for a pull source's `Trunk`. A pull source delivers a
 /// whole segment's samples in one fetch (every frame of a 2-10 s CMAF/TS
 /// segment, video plus audio), all written before the segmenter's cursor is
-/// next polled, so the ring must hold a full segment: at the 64-entry
-/// [`LIVE_TIMED_CAPACITY`] a typical segment overran it, the cursor
+/// next polled, so the ring must hold a full segment: at the 64-entry base
+/// timed ring a typical segment overran it, the cursor
 /// reported `Lagged`, and the dropped samples meant no segment ever closed
 /// (round-9 F5). 2048 entries cover about 19 s of 60 fps video plus AAC.
 const PULL_TIMED_CAPACITY: usize = 2048;
