@@ -83,7 +83,7 @@ Two runnable examples ship with the crate (`cargo run -p dvb-ci --example <name>
 
 | Layer | Objects |
 |---|---|
-| APDU framework | `ApduTag` (3 bytes, Table 58 constants); ASN.1 `length_field` codec with the coding form preserved (`length::LengthForm`); `AnyApdu` tag dispatch (`declare_apdus!` + drift test, 40 typed `apdu_tag`s plus an `Unknown` lossless fallthrough); 4-octet `ResourceId` |
+| APDU framework | `ApduTag` (3 bytes, Table 58 constants); ASN.1 `length_field` codec with the coding form preserved (`length::LengthForm`); `AnyApdu` tag dispatch (`declare_apdus!` + drift test, 40 typed `apdu_tag`s plus an `Unknown` lossless fallthrough); sealed `traits::ApduDef` dispatch plumbing; 4-octet `ResourceId` |
 | Resource Manager | `profile_enq` / `profile` / `profile_change` |
 | Application Information | `application_info_enq` / `application_info` / `enter_menu` |
 | CA Support | `ca_info_enq` / `ca_info`, `ca_pmt`, `ca_pmt_reply` |
@@ -105,8 +105,9 @@ Two runnable examples ship with the crate (`cargo run -p dvb-ci --example <name>
   rejected). A property test drives every dispatch enum with pseudo-random bodies.
 - **Preserved framing.** A CAM may code a length in a longer form than necessary
   (`82 00 09` for 9, captured on real hardware); `LengthForm` is kept on every
-  object and re-emitted. Reserved bits a peer sent are kept in typed `reserved`
-  fields (`broadcast_core::reserved::Reserved`), defaulting to the spec fill.
+  object and re-emitted. Reserved bits a peer sent are kept in typed
+  `broadcast_core::reserved::ReservedOnes` / `ReservedZero` fields, defaulting
+  to the spec fill; an out-of-range value is refused when the field is built.
 - **Typed PIDs.** Every 13-bit PID field is `mpeg_ts::pid::Pid`.
 - **Resource-scoped dispatch.** The extension resources reuse `0x9F80xx` tags, so
   they cannot join the global `AnyApdu`; dispatch is by resource id first.
