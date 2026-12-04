@@ -29,12 +29,14 @@ use crate::init_segment::{
     SampleEntryVariant, SampleSizeBox, SampleTableBox, StblChild,
 };
 use crate::limits::Limits;
-use crate::plan::{BoxPosition, MdatHeaderForm, MovieShell, OwnedPlan, PlannedTrack, SampleSizes};
+use crate::plan::{
+    BoxPosition, MdatHeaderForm, MdatSpan, MovieShell, OwnedPlan, PlannedTrack, SampleSizes,
+};
 use crate::sample_table::build_stsc_with_descriptions;
 use crate::segments::{FileTypeBox, MDAT};
 use crate::timing::{EditListBox, EditListEntry};
 use alloc::borrow::Cow;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 use broadcast_core::Serialize;
@@ -51,6 +53,8 @@ const HEADER_WRITES: usize = 3;
 /// Writes [`ProgressiveWriter::finish`] reserves on top of the carried
 /// top-level boxes: the trailing `moov` and nothing else.
 const TRAILER_WRITES: usize = 2;
+/// Number of adjacent source `mdat` spans that make a boundary observable.
+const ADJACENT_MDATS: usize = 2;
 
 /// Where a finished file's bytes go.
 #[non_exhaustive]
@@ -86,7 +90,7 @@ pub enum Interleave {
 
 /// The progressive writer's caller-owned choices.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
     /// `true` places `moov` before `mdat` (progressive download).
     pub faststart: bool,
@@ -109,6 +113,10 @@ pub struct Layout {
     /// which the caller then writes through
     /// [`ProgressiveWriter::leading_mdats`].
     pub leading_mdats: u64,
+    /// Source `mdat` boxes to reproduce, in source order. A built plan carries
+    /// none; a plan read from a file supplies them through its
+    /// [`MovieShell`].
+    pub mdats: Vec<MdatSpan>,
 }
 
 impl Layout {
@@ -122,6 +130,7 @@ impl Layout {
             fragments_follow: false,
             media_lead: 0,
             leading_mdats: 0,
+            mdats: Vec::new(),
         }
     }
 
@@ -137,6 +146,13 @@ impl Layout {
     #[must_use]
     pub const fn with_media_lead(mut self, len: u64) -> Self {
         self.media_lead = len;
+        self
+    }
+
+    /// This layout with the source `mdat` boxes to reproduce.
+    #[must_use]
+    pub fn with_mdats(mut self, mdats: Vec<MdatSpan>) -> Self {
+        self.mdats = mdats;
         self
     }
 
@@ -273,6 +289,9 @@ fn serialized(shell: &MovieShell, position: BoxPosition, ends_file: bool) -> Res
     shell.top_level_bytes(position, ends_file)
 }
 
+/// One chunk's interleave key and its place in a track's sample order.
+type PendingChunk = (u64, usize, usize, usize);
+
 /// One planned chunk: a run of consecutive samples of one track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Chunk {
@@ -366,6 +385,10 @@ pub struct ProgressiveWriter {
     moov: Vec<u8>,
     moov_len: u64,
     mdat_header: Vec<u8>,
+    extra_mdat_headers: Vec<PlannedMdat>,
+    mdat_start: u64,
+    source_mapped: bool,
+    written_offsets: BTreeSet<u64>,
     extras: TopLevelExtras,
     payload_offset: u64,
     payload_len: u64,
@@ -418,6 +441,12 @@ impl ProgressiveWriter {
                 }
             }
         }
+        let mut layout = layout;
+        if let Some(shell) = plan.shell()
+            && layout.mdats.is_empty()
+        {
+            layout.mdats = shell.mdats.clone();
+        }
         let extras = TopLevelExtras::new(plan.shell(), layout.fragments_follow, layout.faststart)?;
         let planned = plan_layout(&plan, &layout, movie.timescale)?;
 
@@ -434,20 +463,38 @@ impl ProgressiveWriter {
         }
 
         let payload_len = planned.payload_len;
-        let mdat_form = plan
-            .shell()
-            .map_or(MdatHeaderForm::Compact, |shell| shell.mdat_header);
-        let mdat_form = match mdat_form {
-            MdatHeaderForm::ToEnd
-                if !layout.faststart || layout.fragments_follow || extras.after_mdat_len() > 0 =>
-            {
-                MdatHeaderForm::Compact
-            }
-            form => form,
+        let source_mapped = !planned.mdats.is_empty();
+        if source_mapped {
+            layout.media_lead = 0;
+            layout.leading_mdats = 0;
+        }
+        let (mdat_header, extra_mdat_headers, mdat_form, first_payload_len) = if source_mapped {
+            let mut headers = planned.mdats.clone().into_iter();
+            let first = headers.next().ok_or(Error::NoPlan {
+                what: "mdat header",
+            })?;
+            let form = first.form;
+            let len = first.payload_len;
+            (first.header, headers.collect::<Vec<_>>(), form, len)
+        } else {
+            let mdat_form = plan
+                .shell()
+                .map_or(MdatHeaderForm::Compact, |shell| shell.mdat_header);
+            let mdat_form = match mdat_form {
+                MdatHeaderForm::ToEnd
+                    if !layout.faststart
+                        || layout.fragments_follow
+                        || extras.after_mdat_len() > 0 =>
+                {
+                    MdatHeaderForm::Compact
+                }
+                form => form,
+            };
+            let mdat = mdat_box_header(mdat_form, payload_len);
+            let mut mdat_header = vec![0u8; mdat.header_size()];
+            mdat.serialize_into(&mut mdat_header)?;
+            (mdat_header, Vec::new(), mdat_form, payload_len)
         };
-        let mdat = mdat_box_header(mdat_form, payload_len);
-        let mut mdat_header = vec![0u8; mdat.header_size()];
-        mdat.serialize_into(&mut mdat_header)?;
 
         let source_chunks = matches!(layout.interleave, Interleave::AsPlanned);
         // A chunk whose *relative* offset already passes the 32-bit field needs
@@ -470,7 +517,7 @@ impl ProgressiveWriter {
                 u64::try_from(ftyp.len()).unwrap_or(u64::MAX),
                 moov_len,
                 &extras,
-                payload_len,
+                first_payload_len,
                 layout.faststart,
                 layout.leading_mdats,
                 mdat_form,
@@ -539,13 +586,17 @@ impl ProgressiveWriter {
             moov_len,
             moov,
             mdat_header,
+            extra_mdat_headers,
+            mdat_start: payload_offset.saturating_sub(mdat_header_len),
+            source_mapped,
+            written_offsets: BTreeSet::new(),
             extras,
             payload_offset,
             payload_len,
             media_lead: layout.media_lead,
-            media_lead_written: layout.media_lead == 0,
+            media_lead_written: source_mapped || layout.media_lead == 0,
             leading_mdats: layout.leading_mdats,
-            leading_mdats_written: layout.leading_mdats == 0,
+            leading_mdats_written: source_mapped || layout.leading_mdats == 0,
             leading_offset,
             moov_offset,
             placements,
@@ -567,7 +618,8 @@ impl ProgressiveWriter {
     pub fn header(&mut self) -> Vec<Write<'_>> {
         let capacity = HEADER_WRITES
             .saturating_add(self.extras.after_ftyp.len())
-            .saturating_add(self.extras.after_moov.len());
+            .saturating_add(self.extras.after_moov.len())
+            .saturating_add(self.extra_mdat_headers.len());
         let mut out = Vec::with_capacity(capacity);
         if !self.ftyp.is_empty() {
             out.push(Write {
@@ -592,6 +644,12 @@ impl ProgressiveWriter {
             offset,
             bytes: Cow::Borrowed(&self.mdat_header),
         });
+        for extra in &self.extra_mdat_headers {
+            out.push(Write {
+                offset: self.mdat_start.saturating_add(extra.rel_start),
+                bytes: Cow::Borrowed(&extra.header),
+            });
+        }
         out
     }
 
@@ -599,6 +657,13 @@ impl ProgressiveWriter {
     /// reserved: exactly that many bytes, placed directly before this file's
     /// own `mdat` header.
     pub fn leading_mdats<'a>(&mut self, bytes: &'a [u8]) -> Result<Write<'a>> {
+        self.leading_mdats_written = true;
+        if self.source_mapped {
+            return Ok(Write {
+                offset: self.leading_offset,
+                bytes: Cow::Borrowed(&[]),
+            });
+        }
         if u64::try_from(bytes.len()).ok() != Some(self.leading_mdats) {
             return Err(Error::InvalidInput(
                 "the leading mdat boxes are not the length the layout reserved",
@@ -614,6 +679,13 @@ impl ProgressiveWriter {
     /// Write the `mdat` slack [`Layout::with_media_lead`] reserved: exactly
     /// that many bytes, placed at the start of the `mdat` payload.
     pub fn media_lead<'a>(&mut self, bytes: &'a [u8]) -> Result<Write<'a>> {
+        self.media_lead_written = true;
+        if self.source_mapped {
+            return Ok(Write {
+                offset: self.payload_offset,
+                bytes: Cow::Borrowed(&[]),
+            });
+        }
         if u64::try_from(bytes.len()).ok() != Some(self.media_lead) {
             return Err(Error::InvalidInput(
                 "the media lead is not the length the layout reserved",
@@ -711,7 +783,15 @@ impl ProgressiveWriter {
         if self.placements[track_index].pushed.contains(index as usize) {
             return Err(Error::InvalidInput("sample pushed twice"));
         }
+        if data.is_empty() {
+            self.placements[track_index].pushed.insert(index as usize);
+            return Ok(Vec::new());
+        }
         let offset = self.sample_offset(track_index, index)?;
+        if !self.written_offsets.insert(offset) {
+            self.placements[track_index].pushed.insert(index as usize);
+            return Ok(Vec::new());
+        }
         match self.sink {
             SinkState::Seekable => {
                 self.placements[track_index].pushed.insert(index as usize);
@@ -869,11 +949,21 @@ impl ProgressiveWriter {
     }
 }
 
+/// A planned `mdat` header and where it goes, relative to the first payload.
+#[derive(Debug, Clone)]
+struct PlannedMdat {
+    rel_start: u64,
+    header: Vec<u8>,
+    payload_len: u64,
+    form: MdatHeaderForm,
+}
+
 /// A planned `mdat`: every track's chunks and the cross-track file order.
 struct PlannedLayout {
     tracks: Vec<Vec<Chunk>>,
     order: Vec<(usize, usize)>,
     payload_len: u64,
+    mdats: Vec<PlannedMdat>,
 }
 
 /// Per-sample decode times of one track, from the `stts` runs (§8.6.1.2).
@@ -930,8 +1020,45 @@ fn plan_layout(
     layout: &Layout,
     movie_timescale: Timescale,
 ) -> Result<PlannedLayout> {
-    let mut pending: Vec<(u64, usize, usize, usize)> = Vec::new();
-    let mut track_chunks: Vec<Vec<Chunk>> = Vec::with_capacity(plan.tracks().len());
+    let (mut pending, mut track_chunks) = cut_chunks(plan, layout, movie_timescale)?;
+    let duplicate_offset = pending
+        .iter()
+        .map(|(key, ..)| *key)
+        .collect::<BTreeSet<_>>()
+        .len()
+        != pending.len();
+    if matches!(layout.interleave, Interleave::AsPlanned)
+        && !layout.mdats.is_empty()
+        && layout.media_lead == 0
+        && layout.leading_mdats == 0
+        && (duplicate_offset
+            || layout
+                .mdats
+                .windows(ADJACENT_MDATS)
+                .any(|pair| pair[0].end() == pair[1].box_start))
+        && let Some(mapped) = plan_layout_source(plan, layout, &pending, &mut track_chunks)?
+    {
+        return Ok(mapped);
+    }
+    let merged = interleave_order(core::mem::take(&mut pending));
+    let (order, payload_len) =
+        assign_sequential(plan, &mut track_chunks, merged, layout.media_lead)?;
+    Ok(PlannedLayout {
+        tracks: track_chunks,
+        order,
+        payload_len,
+        mdats: Vec::new(),
+    })
+}
+
+/// Cut every track's samples into chunks and collect their interleave keys.
+fn cut_chunks(
+    plan: &OwnedPlan,
+    layout: &Layout,
+    movie_timescale: Timescale,
+) -> Result<(Vec<PendingChunk>, Vec<Vec<Chunk>>)> {
+    let mut pending = Vec::new();
+    let mut track_chunks = Vec::with_capacity(plan.tracks().len());
     for (index, track) in plan.tracks().iter().enumerate() {
         let chunks = match layout.interleave {
             Interleave::ByDuration { millis } => duration_chunks(track, millis, movie_timescale)?,
@@ -958,10 +1085,102 @@ fn plan_layout(
                 .collect(),
         );
     }
-    let merged = interleave_order(pending);
+    Ok((pending, track_chunks))
+}
+
+/// Place chunks at their source positions, emitting one header per source
+/// `mdat`. Returns `None` when a chunk lies outside the recorded spans, so the
+/// caller falls back to a conventional single-`mdat` layout.
+fn plan_layout_source(
+    _plan: &OwnedPlan,
+    layout: &Layout,
+    pending: &[(u64, usize, usize, usize)],
+    track_chunks: &mut [Vec<Chunk>],
+) -> Result<Option<PlannedLayout>> {
+    let mut spans = layout.mdats.clone();
+    spans.sort_by_key(|span| span.box_start);
+    let Some(first) = spans.first().copied() else {
+        return Ok(None);
+    };
+    if pending.iter().any(|(key, ..)| {
+        !spans
+            .iter()
+            .any(|span| *key >= span.payload_start && *key < span.end())
+    }) {
+        return Ok(None);
+    }
+    let mut headers = Vec::with_capacity(spans.len());
+    for (index, span) in spans.iter().enumerate() {
+        let form = match span.header {
+            MdatHeaderForm::ToEnd if index + 1 < spans.len() => MdatHeaderForm::Compact,
+            form => form,
+        };
+        let header = mdat_box_header(form, span.payload_len());
+        let mut bytes = vec![0u8; header.header_size()];
+        header.serialize_into(&mut bytes)?;
+        headers.push(PlannedMdat {
+            rel_start: span.box_start.saturating_sub(first.box_start),
+            header: bytes,
+            payload_len: span.payload_len(),
+            form,
+        });
+    }
+    let mdats = headers;
+    let base = first.payload_start;
+    let payload_len = spans
+        .last()
+        .map_or(0, |last| last.end().saturating_sub(base));
+    let mut claimed: BTreeMap<u64, u64> = BTreeMap::new();
+    let merged = interleave_order(pending.to_vec());
     let mut order = Vec::with_capacity(merged.len());
     let mut cursors = vec![0usize; track_chunks.len()];
-    let mut payload_len = layout.media_lead;
+    let mut file_pos = 0u64;
+    for (key, track_index, first_sample, count) in merged {
+        let index = cursors[track_index];
+        let chunk = track_chunks
+            .get_mut(track_index)
+            .and_then(|chunks| chunks.get_mut(index))
+            .ok_or(Error::InvalidInput(
+                "progressive: chunk plan is inconsistent",
+            ))?;
+        if chunk.first_sample != u32::try_from(first_sample).unwrap_or(u32::MAX)
+            || chunk.count != u32::try_from(count).unwrap_or(u32::MAX)
+        {
+            return Err(Error::InvalidInput(
+                "progressive: chunk plan is out of order",
+            ));
+        }
+        cursors[track_index] += 1;
+        let rel = if let Some(rel) = claimed.get(&key) {
+            *rel
+        } else {
+            let rel = key.saturating_sub(base);
+            claimed.insert(key, rel);
+            rel
+        };
+        chunk.rel_offset = rel;
+        chunk.file_pos = file_pos;
+        file_pos = file_pos.saturating_add(u64::try_from(count).unwrap_or(u64::MAX));
+        order.push((track_index, index));
+    }
+    Ok(Some(PlannedLayout {
+        tracks: track_chunks.to_vec(),
+        order,
+        payload_len,
+        mdats,
+    }))
+}
+
+/// Pack chunks in file order into one `mdat` (§8.7.5).
+fn assign_sequential(
+    plan: &OwnedPlan,
+    track_chunks: &mut [Vec<Chunk>],
+    merged: Vec<(u64, usize, usize, usize)>,
+    media_lead: u64,
+) -> Result<(Vec<(usize, usize)>, u64)> {
+    let mut order = Vec::with_capacity(merged.len());
+    let mut cursors = vec![0usize; track_chunks.len()];
+    let mut payload_len = media_lead;
     let mut file_pos = 0u64;
     for (_, track_index, first, count) in merged {
         let index = cursors[track_index];
@@ -992,11 +1211,7 @@ fn plan_layout(
         file_pos = file_pos.saturating_add(u64::from(chunk.count));
         order.push((track_index, index));
     }
-    Ok(PlannedLayout {
-        tracks: track_chunks,
-        order,
-        payload_len,
-    })
+    Ok((order, payload_len))
 }
 
 /// Cut one track into chunks of about `millis` of the movie timeline.
