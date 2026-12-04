@@ -5,7 +5,7 @@ edition      = "2024"
 license      = "MIT OR Apache-2.0"
 repository   = "https://github.com/fishloa/rust-broadcast"
 rust-version.workspace = true
-description  = "The ingress/egress spine for a live media origin: Dialer/Listener -> byte stages -> IngestSession -> Trunk (bounded sample/segment/event/part rings with cursor subscribers), three egress shapes (served/push/segment), and tiered retention with DVR pinning. Built on broadcast_common::Stage. no_std + alloc byte layer; Trunk and above require std."
+description  = "The ingress/egress spine for a live media origin: Dialer/Listener -> byte stages -> IngestSession -> Trunk (bounded sample/segment/event/part rings with cursor subscribers), three egress shapes (served/push/segment), and tiered retention with DVR pinning. Built on broadcast_core::stage::Stage. no_std + alloc byte layer; Trunk and above require std."
 keywords     = ["streaming", "ingest", "no-std", "media"]
 categories   = ["multimedia", "no-std"]
 readme       = "README.md"
@@ -68,9 +68,11 @@ std     = ["broadcast-common/std", "broadcast-net/std", "broadcast-core/std", "t
 
 [package.metadata.docs.rs]
 # `all-features = true` alone is not enough here: this crate's `std` feature
-# is not just additive API, it gates four of the seven top-level modules
-# (`egress`/`ingress`/`retention`/`trunk`, plus their re-exports) — see the
-# crate-root docs' "no_std note" for why `Trunk` needs `std::sync::Mutex`.
+# is not just additive API, it gates ten of the fourteen top-level modules
+# (`egress`, `file_source`, `file_stream`, `ingress`, `publish_queue`,
+# `push_session`, `retention`, `segmenter`, `trunk`, `ts_session`, plus their
+# re-exports) — see the crate-root docs' "no_std note" for why `Trunk` needs
+# a mutex and condition variable.
 # `rustdoc-args = ["--cfg", "docsrs"]` (+ `#![cfg_attr(docsrs, ...)]` in
 # `src/lib.rs`) turns those `#[cfg(feature = "std")]` items into visible
 # doc(cfg) pills instead of vanishing silently, matching `rtmp-runtime`'s
