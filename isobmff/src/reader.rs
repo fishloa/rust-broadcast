@@ -780,6 +780,23 @@ impl TimedMetadataEntry<'_> {
 }
 
 impl SampleEntryInfo {
+    /// Wrap a sample-entry box and its typed parse for a caller that already
+    /// read them from a `stsd`.
+    #[must_use]
+    pub fn new(
+        fourcc: [u8; BOX_TYPE_SIZE],
+        body: Vec<u8>,
+        typed: Option<crate::init_segment::SampleEntryVariant>,
+    ) -> Self {
+        Self {
+            fourcc,
+            body,
+            typed,
+            error: None,
+            registered: None,
+        }
+    }
+
     /// The timed-metadata entry this sample description is, when it is one
     /// (§12.3.3, §12.5.3, §12.8.4.1).
     #[must_use]
@@ -923,27 +940,16 @@ impl SampleEntryInfo {
 
     /// The SampleEntry fixed-part length this entry uses, in bytes.
     fn entry_fixed_len(&self) -> usize {
-        use crate::init_segment::SampleEntryVariant as V;
         const SAMPLE_ENTRY_BASE: usize = 8;
         const AUDIO_FIXED: usize = 28;
         const VISUAL_FIXED: usize = 78;
-        match self.typed.as_ref() {
-            Some(V::Avc1(_) | V::Hevc1(_) | V::Vvc(_) | V::Mp4v(_) | V::Av01(_) | V::Vp09(_)) => {
-                VISUAL_FIXED
-            }
-            Some(V::Mp4a(_) | V::Ac3(_) | V::Ec3(_) | V::Ac4(_) | V::Opus(_) | V::Flac(_))
-            | Some(V::Mha(_) | V::Dts(_) | V::RestrictedAudio(_) | V::IncompleteAudio(_)) => {
-                AUDIO_FIXED
-            }
-            Some(V::RestrictedVideo(_) | V::Vp08(_) | V::Ffv1(_) | V::Vc1(_)) => VISUAL_FIXED,
-            Some(V::Iamf(_) | V::DtsUhd(_) | V::Mlp(_) | V::Pcm(_)) => AUDIO_FIXED,
-            Some(V::Transform(entry)) => entry.base().fixed_len(),
-            Some(_) => SAMPLE_ENTRY_BASE,
-            None => match &self.fourcc {
-                b"resv" | b"icpv" => VISUAL_FIXED,
-                b"resa" | b"icpa" => AUDIO_FIXED,
-                _ => SAMPLE_ENTRY_BASE,
-            },
+        if let Some(entry) = self.typed.as_ref() {
+            return entry.fixed_len();
+        }
+        match &self.fourcc {
+            b"resv" | b"icpv" => VISUAL_FIXED,
+            b"resa" | b"icpa" => AUDIO_FIXED,
+            _ => SAMPLE_ENTRY_BASE,
         }
     }
 

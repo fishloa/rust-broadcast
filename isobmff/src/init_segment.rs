@@ -4269,6 +4269,79 @@ impl SampleEntryVariant {
         }
     }
 
+    /// The fixed-part length of this entry's class, in bytes.
+    #[must_use]
+    pub fn fixed_len(&self) -> usize {
+        const SAMPLE_ENTRY_BASE_LEN: usize = 8;
+        const AUDIO_FIXED_LEN: usize = 28;
+        const VISUAL_FIXED_LEN: usize = 78;
+        match self {
+            Self::Avc1(_) => VISUAL_FIXED_LEN,
+            Self::Hevc1(_) => VISUAL_FIXED_LEN,
+            Self::AvcParameterSet(_) => VISUAL_FIXED_LEN,
+            Self::Vvc(_) => VISUAL_FIXED_LEN,
+            Self::Mp4v(_) => VISUAL_FIXED_LEN,
+            Self::Av01(_) => VISUAL_FIXED_LEN,
+            Self::Vp09(_) => VISUAL_FIXED_LEN,
+            Self::Mp4a(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime),
+            Self::Ac3(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime),
+            Self::Ec3(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime),
+            Self::Stpp(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Wvtt(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Ac4(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime),
+            Self::Opus(_) => AUDIO_FIXED_LEN,
+            Self::Flac(_) => AUDIO_FIXED_LEN,
+            Self::Alac(entry) => crate::quicktime::sound::fixed_len(&entry.quicktime().cloned()),
+            Self::Mha(_) => AUDIO_FIXED_LEN,
+            Self::Dts(_) => AUDIO_FIXED_LEN,
+            Self::Tmcd(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::ClosedCaption(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Metx(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Text(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Urim(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Mebx(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Rgan(_) => VISUAL_FIXED_LEN,
+            Self::QuickTimeSound(_) => AUDIO_FIXED_LEN,
+            Self::QuickTimeVideo(_) => VISUAL_FIXED_LEN,
+            Self::ThreeGppAudio(_) => AUDIO_FIXED_LEN,
+            Self::ThreeGppH263(_) => VISUAL_FIXED_LEN,
+            Self::ThreeGppCvo(_) => VISUAL_FIXED_LEN,
+            Self::ThreeGppMetadata(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::RestrictedVideo(_) => VISUAL_FIXED_LEN,
+            Self::RestrictedAudio(_) => AUDIO_FIXED_LEN,
+            Self::Sbtt(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Transform(entry) => entry.base().fixed_len(),
+            Self::IncompleteAudio(_) => AUDIO_FIXED_LEN,
+            Self::Mjpeg(_) => VISUAL_FIXED_LEN,
+            Self::NaluVideo(_) => VISUAL_FIXED_LEN,
+            Self::Mp4s(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Mp4AudioEnhancement(_) => AUDIO_FIXED_LEN,
+            Self::Hint(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::DvbIndex(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Uncv(_) => VISUAL_FIXED_LEN,
+            Self::ThreeGpp2Speech(_) => AUDIO_FIXED_LEN,
+            Self::Dims(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::TimedText(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Vp08(_) => VISUAL_FIXED_LEN,
+            Self::Ffv1(_) => VISUAL_FIXED_LEN,
+            Self::Vc1(_) => VISUAL_FIXED_LEN,
+            Self::Iamf(entry) => {
+                crate::quicktime::sound::fixed_len(&entry.quicktime().cloned())
+            }
+            Self::DtsUhd(entry) => {
+                crate::quicktime::sound::fixed_len(&entry.quicktime().cloned())
+            }
+            Self::Mlp(entry) => {
+                crate::quicktime::sound::fixed_len(&entry.quicktime().cloned())
+            }
+            Self::Pcm(entry) => {
+                crate::quicktime::sound::fixed_len(&entry.quicktime().cloned())
+            }
+            Self::EventMessage(_) => SAMPLE_ENTRY_BASE_LEN,
+            Self::Unknown(_) => SAMPLE_ENTRY_BASE_LEN,
+        }
+    }
+
     /// The channel layout (`chnl`) this audio sample entry carries, when
     /// present.
     #[must_use]

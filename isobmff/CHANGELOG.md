@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SampleEntryInfo` finds child boxes in ALAC, QuickTime video and sound, 3GPP, uncompressed and other typed sample entries by taking the fixed part from the typed entry, including QuickTime v1/v2 sound descriptions; `btrt`, `rinf` and other children no longer go unseen (#4785).
 - A `sinf` rewrite keeps its children in wire order, keeps repeated `schm`/`schi` children, and carries bytes its box walk cannot frame as trailing bytes instead of reordering or dropping them (#4787).
 - Hint statistics boxes (`trpy`, `nump`, `tpyl`, `totl`, `maxr`, `dmed`, `dimm`, `drep`, `pmax`, `tmin`, `tmax`, `dmax`) and `payt` carry the bytes after their fields on rewrite instead of shrinking the box (#4790).
 - `HEVCDecoderConfigurationRecord` carries the five `hvcC` reserved runs it parsed, so a record with zero reserved bits round-trips byte for byte; `HEVCConfigurationBox` uses the record's runs instead of a second copy (#4788).
@@ -16,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SampleEntryInfo::new(fourcc, body, typed)` wraps a sample-entry box a caller already read from an `stsd` (#4785).
 - `Limits::for_profile(Profile)` and `GpmfLimits::for_profile(Profile)` presets, with a typed `with_*` setter per field. Every preset number is a documented, finite constant; `max_carried_box_bytes` is 0 for `Embedded` and `Device` (players do not repackage), 1 MiB for `Server` and 16 MiB for `Headend` (#4766).
 
 ## [0.1.0] - 2026-12-04

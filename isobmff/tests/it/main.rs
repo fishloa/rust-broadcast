@@ -57,6 +57,7 @@ mod quicktime_write;
 mod reader_fragmented;
 mod reader_progressive;
 mod registry;
+mod sample_entry_fixed_len;
 mod reserved_bits;
 mod sample_bytes_budget;
 mod sample_entry_audit;
