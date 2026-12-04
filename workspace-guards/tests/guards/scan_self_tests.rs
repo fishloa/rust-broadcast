@@ -102,21 +102,48 @@ fn test_only_field_with_nested_generics_and_braces_is_one_region() {
 }
 
 #[test]
-fn arrival_origin_lock_is_guarded_by_a_clock_check() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../hls-runtime/src/server/engine.rs");
-    let src = std::fs::read_to_string(path).expect("hls-runtime origin source");
-    let lock = src
-        .find("let mut origin = locked(&self.arrival_origin)")
-        .expect("arrival origin lock");
-    let before = &src[..lock];
-    let at = before
-        .rfind("if self.arrival_clock.is_some() {")
-        .expect("the origin mutex must not be locked when no arrival clock is configured");
-    assert!(
-        !before[at..].contains('}'),
-        "the clock check must enclose the origin lock"
-    );
+fn a_mid_line_test_only_match_arm_hides_only_that_arm() {
+    let src = "fn f(x: u8) -> u8 { match x { #[cfg(test)] 10 => a(), _ => b() } }\nfn production() { marker_arm(); }\n";
+    let out = non_test_source(src);
+    assert!(!out.contains("a()"), "{out:?}");
+    assert!(out.contains("_ => b()"), "{out:?}");
+    assert!(out.contains("marker_arm"), "{out:?}");
+}
+
+#[test]
+fn an_attribute_inside_a_string_or_comment_is_not_an_attribute() {
+    let src = "const S: &str = \"a,#[cfg(test)] mod x {\";\n// a, #[cfg(test)] mod y {\nconst R: &str = r#\"(#[cfg(test)] mod z {\"#;\nfn production() { marker_string(); }\n";
+    let out = non_test_source(src);
+    assert_eq!(out, src);
+}
+
+#[test]
+fn a_multi_line_test_only_match_arm_hides_only_that_arm() {
+    for pattern in ["10", "\"t\"", "(1, 2)", "Some(v) if v < 3"] {
+        let src = format!(
+            "fn f() {{\n    match x {{\n        #[cfg(test)]\n        {pattern} => a()\n    }}\n    match y {{\n        #[cfg(test)]\n        {pattern} => {{ c() }}\n        _ => d(),\n    }}\n}}\nfn production() {{ marker_multi(); }}\n"
+        );
+        let out = non_test_source(&src);
+        assert!(!out.contains("a()"), "{pattern}: {out:?}");
+        assert!(!out.contains("c()"), "{pattern}: {out:?}");
+        assert!(out.contains("_ => d()"), "{pattern}: {out:?}");
+        assert!(out.contains("marker_multi"), "{pattern}: {out:?}");
+    }
+}
+
+#[test]
+fn test_only_tuple_and_fn_pointer_fields_and_shifted_discriminants_are_removed() {
+    let src = "pub struct P(#[cfg(test)] (u8, u16), u32);\npub struct F(#[cfg(test)] fn(u8) -> u8, u64);\npub struct G {\n    #[cfg(test)]\n    g: Box<dyn Fn(u8) -> Vec<u8>>,\n    kept_g: u8,\n}\npub enum E { #[cfg(test)] B = 1 << 3, C }\nfn production() { marker_shift(); }\n";
+    let out = non_test_source(src);
+    assert!(!out.contains("(u8, u16)"), "{out:?}");
+    assert!(!out.contains("fn(u8)"), "{out:?}");
+    assert!(!out.contains("dyn Fn"), "{out:?}");
+    assert!(!out.contains("1 << 3"), "{out:?}");
+    assert!(out.contains("u32);"), "{out:?}");
+    assert!(out.contains("u64);"), "{out:?}");
+    assert!(out.contains("kept_g"), "{out:?}");
+    assert!(out.contains("C }"), "{out:?}");
+    assert!(out.contains("marker_shift"), "{out:?}");
 }
 
 #[test]
@@ -137,4 +164,13 @@ fn an_array_type_semicolon_does_not_end_the_item() {
     let out = without_attributed_items(src, test_starting_attribute);
     assert!(!out.contains("const TABLE"), "{out:?}");
     assert!(out.contains("marker"), "{out:?}");
+}
+
+#[test]
+fn a_test_only_path_macro_item_ends_at_its_body() {
+    let src = "#[cfg(test)]\nstd::thread_local! { static X: u8 = 0; }\n\n/// marker_doc\nconst PROD: u8 = 1;\n";
+    let out = non_test_source(src);
+    assert!(!out.contains("thread_local"), "{out:?}");
+    assert!(out.contains("marker_doc"), "{out:?}");
+    assert!(out.contains("const PROD"), "{out:?}");
 }

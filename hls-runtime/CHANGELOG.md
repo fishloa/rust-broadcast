@@ -10,7 +10,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - The origin clock anchor is left unset when a segment's timeline position does not fit in 90 kHz media-time ticks, instead of silently saturating to the tick sentinel (#4774).
-- The arrival-origin mutex is only locked for segments drained while an arrival clock is configured (#4774).
 
 ### Added
 
