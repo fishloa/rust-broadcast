@@ -581,8 +581,7 @@ fn parsed_manifest_codec_glue_builds_working_init_segment() {
 fn empty_media_rejected() {
     let media = Media::new(vec![], timescale(90_000));
     let err = crate::packagers::smooth(&SmoothPackager, &media)
-        .err()
-        .expect("empty Media must not package");
+        .expect_err("empty Media must not package");
     assert_eq!(format!("{err:?}"), "NoTracks");
 }
 

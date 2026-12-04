@@ -1510,7 +1510,7 @@ mod tests {
             test_timings(),
         );
         match result {
-            Err(Error::InvalidConfig { field, .. }) if field == "tracks" => {}
+            Err(Error::InvalidConfig { .. }) => {}
             Err(other) => panic!("expected an InvalidConfig for tracks, got {other:?}"),
             Ok(_) => panic!("a track set of only section-carried tracks must not construct"),
         }

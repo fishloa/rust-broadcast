@@ -229,8 +229,6 @@ fn cmaf_package_is_byte_transparent_over_build_helpers() {
 #[test]
 fn empty_media_rejected() {
     let media = Media::new(vec![], timescale(1000));
-    let err = crate::cmaf::package(&media)
-        .err()
-        .expect("empty Media must not package");
+    let err = crate::cmaf::package(&media).expect_err("empty Media must not package");
     assert_eq!(format!("{err:?}"), "NoTracks");
 }
