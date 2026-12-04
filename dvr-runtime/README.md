@@ -8,6 +8,8 @@ Sans-IO DVR archive for a live origin: the on-disk period format, the writer's
 roll/retention state machine, and catch-up read planning. No I/O, no async, no
 clock reads in the core; the `fs` feature adds the blocking `std::fs` adapter.
 
+The [crate-root guide](https://docs.rs/dvr-runtime) has the quickstart, the `How do I...` task index with an example for each task, the module map and the feature flags.
+
 ## The format
 
 One directory per archive, one period per media file:
@@ -167,6 +169,7 @@ builds and executes the plan for you.
 ## Examples
 
 ```text
+cargo run -p dvr-runtime --example plan_in_memory
 cargo run -p dvr-runtime --example record_ts_file --all-features -- fixtures/ts/h264-aac.ts
 cargo run -p dvr-runtime --example list_programmes --all-features -- fixtures/ts/tnt-5w-12732v-isi6-10s.ts
 ```
