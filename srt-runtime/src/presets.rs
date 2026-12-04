@@ -40,25 +40,25 @@ const SENDER_PACING_BURST_PACKETS_HEADEND: usize = 32;
 #[cfg(feature = "tokio")]
 mod listener_values {
     use super::*;
-    const LISTENER_MAX_PENDING_EMBEDDED: usize = 16;
-    const LISTENER_MAX_PENDING_DEVICE: usize = 64;
-    const LISTENER_MAX_PENDING_SERVER: usize = 1024;
-    const LISTENER_MAX_PENDING_HEADEND: usize = 4096;
+    pub(super) const LISTENER_MAX_PENDING_EMBEDDED: usize = 16;
+    pub(super) const LISTENER_MAX_PENDING_DEVICE: usize = 64;
+    pub(super) const LISTENER_MAX_PENDING_SERVER: usize = 1024;
+    pub(super) const LISTENER_MAX_PENDING_HEADEND: usize = 4096;
     
-    const LISTENER_PENDING_TICK_EMBEDDED: Duration = Duration::from_millis(250);
-    const LISTENER_PENDING_TICK_DEVICE: Duration = Duration::from_millis(200);
-    const LISTENER_PENDING_TICK_SERVER: Duration = Duration::from_millis(100);
-    const LISTENER_PENDING_TICK_HEADEND: Duration = Duration::from_millis(100);
+    pub(super) const LISTENER_PENDING_TICK_EMBEDDED: Duration = Duration::from_millis(250);
+    pub(super) const LISTENER_PENDING_TICK_DEVICE: Duration = Duration::from_millis(200);
+    pub(super) const LISTENER_PENDING_TICK_SERVER: Duration = Duration::from_millis(100);
+    pub(super) const LISTENER_PENDING_TICK_HEADEND: Duration = Duration::from_millis(100);
     
-    const LISTENER_COOKIE_KEY_ROTATION_EMBEDDED: Duration = Duration::from_secs(120);
-    const LISTENER_COOKIE_KEY_ROTATION_DEVICE: Duration = Duration::from_secs(90);
-    const LISTENER_COOKIE_KEY_ROTATION_SERVER: Duration = Duration::from_secs(60);
-    const LISTENER_COOKIE_KEY_ROTATION_HEADEND: Duration = Duration::from_secs(60);
+    pub(super) const LISTENER_COOKIE_KEY_ROTATION_EMBEDDED: Duration = Duration::from_secs(120);
+    pub(super) const LISTENER_COOKIE_KEY_ROTATION_DEVICE: Duration = Duration::from_secs(90);
+    pub(super) const LISTENER_COOKIE_KEY_ROTATION_SERVER: Duration = Duration::from_secs(60);
+    pub(super) const LISTENER_COOKIE_KEY_ROTATION_HEADEND: Duration = Duration::from_secs(60);
     
-    const LISTENER_RECENT_ACCEPT_TTL_EMBEDDED: Duration = Duration::from_secs(20);
-    const LISTENER_RECENT_ACCEPT_TTL_DEVICE: Duration = Duration::from_secs(15);
-    const LISTENER_RECENT_ACCEPT_TTL_SERVER: Duration = Duration::from_secs(10);
-    const LISTENER_RECENT_ACCEPT_TTL_HEADEND: Duration = Duration::from_secs(10);
+    pub(super) const LISTENER_RECENT_ACCEPT_TTL_EMBEDDED: Duration = Duration::from_secs(20);
+    pub(super) const LISTENER_RECENT_ACCEPT_TTL_DEVICE: Duration = Duration::from_secs(15);
+    pub(super) const LISTENER_RECENT_ACCEPT_TTL_SERVER: Duration = Duration::from_secs(10);
+    pub(super) const LISTENER_RECENT_ACCEPT_TTL_HEADEND: Duration = Duration::from_secs(10);
     
 }
 #[cfg(feature = "tokio")]

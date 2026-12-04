@@ -50,3 +50,74 @@ impl Limits {
         }
     }
 }
+
+const DASH_BYTES: [usize; 4] = [1 << 20, 2 << 20, 4 << 20, 16 << 20];
+const DASH_DEPTH: [usize; 4] = [16, 32, 32, 64];
+const DASH_ELEMENTS: [usize; 4] = [25_000, 50_000, 100_000, 400_000];
+const DASH_ATTRIBUTE_BYTES: [usize; 4] = [4096, 8192, 8192, 32_768];
+const DASH_ATTRIBUTES: [usize; 4] = [64, 128, 256, 1024];
+const DASH_PERIODS: [usize; 4] = [128, 512, 1000, 4096];
+const DASH_BASE_URLS: [usize; 4] = [16, 32, 64, 256];
+
+impl Limits {
+    /// The [`broadcast_core::Profile`] preset, replaceable through its `with_*`
+    /// setters. Embedded values are provisional until measured on armv7/wasm32
+    /// (#4766).
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        fn pick(profile: broadcast_core::Profile, values: &[usize; 4]) -> usize {
+            profile.select(values[0], values[1], values[2], values[3])
+        }
+        Self {
+            max_bytes: pick(profile, &DASH_BYTES),
+            max_depth: pick(profile, &DASH_DEPTH),
+            max_elements: pick(profile, &DASH_ELEMENTS),
+            max_attribute_bytes: pick(profile, &DASH_ATTRIBUTE_BYTES),
+            max_attributes: pick(profile, &DASH_ATTRIBUTES),
+            max_periods: pick(profile, &DASH_PERIODS),
+            max_adaptation_sets: pick(profile, &DASH_PERIODS),
+            max_representations: pick(profile, &DASH_PERIODS),
+            max_timeline_entries: pick(profile, &DASH_ELEMENTS),
+            max_base_urls: pick(profile, &DASH_BASE_URLS),
+            max_segment_urls: pick(profile, &DASH_ELEMENTS),
+        }
+    }
+
+    /// Replace [`Self::max_bytes`].
+    #[must_use]
+    pub fn with_max_bytes(mut self, value: usize) -> Self {
+        self.max_bytes = value;
+        self
+    }
+
+    /// Replace [`Self::max_depth`].
+    #[must_use]
+    pub fn with_max_depth(mut self, value: usize) -> Self {
+        self.max_depth = value;
+        self
+    }
+
+    /// Replace [`Self::max_elements`].
+    #[must_use]
+    pub fn with_max_elements(mut self, value: usize) -> Self {
+        self.max_elements = value;
+        self
+    }
+}
+
+#[cfg(test)]
+mod preset_tests {
+    use super::*;
+    use broadcast_core::Profile;
+
+    #[test]
+    fn server_literals_and_growth_are_pinned() {
+        let server = Limits::for_profile(Profile::Server);
+        assert_eq!(server.max_bytes, 4 << 20);
+        assert_eq!(server.max_elements, 100_000);
+        assert_eq!(server.max_periods, 1000);
+        assert_eq!(Limits::for_profile(Profile::Headend).max_bytes, 16 << 20);
+        let bytes = Profile::ALL.map(|p| Limits::for_profile(p).max_bytes);
+        assert!(bytes.windows(2).all(|w| w[0] <= w[1]));
+    }
+}

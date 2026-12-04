@@ -145,8 +145,8 @@ broadcast_core::impl_spec_display!(TracksHold);
 /// scheduling the next segment or fragment request, and a request already in
 /// flight completes. UDP, RTP, SRT and RTMP are not paced.
 ///
-/// [`Self::Unlimited`] means the session never paces a source: memory is then
-/// bounded only by the host's own buffering.
+/// [`Self::Unlimited`] is an explicit choice that never paces a source; no
+/// absent `None` implies it.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

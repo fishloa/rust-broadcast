@@ -64,7 +64,7 @@ pub async fn run_ts_http(
     cancel: tokio_util::sync::CancellationToken,
 ) -> Result<()> {
     let timeouts = route.target.timeouts;
-    let mut config = crate::client_defaults::config().into_relay();
+    let mut config = broadcast_client::Config::for_profile(broadcast_core::Profile::Server, broadcast_client::SourceKind::Auto).into_relay();
     config.kind = SourceKind::TsHttp;
     config.max_queued_bytes = route.target.limits.live_event_queue_bytes;
     config.ts_http.ts_demux =

@@ -185,7 +185,7 @@ async fn push_over_srt(media: &Media, samples: &[(usize, Sample)]) -> (Vec<u8>, 
     let mut listener = SrtListener::bind(
         "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap(),
         SrtSocketConfig::new(
-            multimux::client_defaults::srt_handshake_config(),
+            multimux::presets::srt_handshake_config(),
             srt_io_config(),
             broadcast_net::net::UdpOptions::new(),
         ),
@@ -464,9 +464,9 @@ fn srt_io_config() -> srt_runtime::io::IoConfig {
             cookie_key_rotation: Duration::from_secs(60),
             recent_accept_ttl: Duration::from_secs(10),
         },
-        multimux::client_defaults::SRT_ARQ_BOUNDS,
-        multimux::client_defaults::SRT_DRIFT_SAMPLE_COUNT,
-        multimux::client_defaults::SRT_CHANNELS,
+        srt_runtime::arq::ArqBounds::for_profile(broadcast_core::Profile::Server),
+        multimux::presets::SRT_DRIFT_SAMPLE_COUNT,
+        multimux::presets::SRT_CHANNELS,
         srt_runtime::livecc::MaxBwConfig::Set(125_000_000),
     )
     .expect("valid config")

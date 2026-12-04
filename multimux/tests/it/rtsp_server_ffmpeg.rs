@@ -19,7 +19,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use broadcast_auth::{AuthResult, DigestLimits, RequestContext, Verifier};
-use multimux::client_defaults::DEFAULT_RTSP_LIMITS;
 use rtsp_runtime::{
     InterleavedFrame, LowerTransport, Method, RtspServerConfig, ServerEvent, ServerSession,
     SessionIdSource,
@@ -206,7 +205,7 @@ async fn connection_loop(
         log,
     } = shared;
     let config = RtspServerConfig::new(
-        DEFAULT_RTSP_LIMITS,
+        rtsp_runtime::RtspLimits { max_head_bytes: 64 * 1024, max_message_bytes: 2 * 1024 * 1024, max_inbound_bytes: 1024 * 1024, max_pending_requests: 64, max_session_warnings: 16, min_keepalive_interval: core::time::Duration::from_secs(1), max_pending_media_frames: 1024, max_drain_items: 64, max_auth_retries: 2, max_auth_challenges: 16 },
         broadcast_net::timeouts::Timeouts::new(
             Duration::from_secs(10),
             Duration::from_secs(10),

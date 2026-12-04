@@ -83,7 +83,7 @@ async fn an_rtmp_push_output_publishes_with_the_urls_app_and_key() {
     let ingest = tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.expect("accept");
         let mut session =
-            ServerSession::new(multimux::client_defaults::rtmp_server_session_config());
+            ServerSession::new(multimux::presets::rtmp_server_session_config());
         let mut seen = Seen::default();
         let mut buf = vec![0u8; 65536];
         while seen.media_events == 0 {

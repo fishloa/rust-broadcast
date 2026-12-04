@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `limits::Limits::for_profile(broadcast_core::Profile)` with typed `with_*` setters (#4766, #4775).
+
 ## [0.4.0] - 2026-12-04
 ### Breaking
 

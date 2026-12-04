@@ -33,7 +33,7 @@ pub struct SrtTransportConfig {
 impl Default for SrtTransportConfig {
     fn default() -> Self {
         Self {
-            srt_config: crate::client_defaults::srt_handshake_config(),
+            srt_config: srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server),
             udp: broadcast_net::net::UdpOptions::new(),
         }
     }
@@ -298,7 +298,7 @@ mod tests {
         let mut listener = SrtListener::bind(
             listener_addr,
             SrtSocketConfig::new(
-                crate::client_defaults::srt_handshake_config(),
+                srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server),
                 crate::source::srt::io_config(),
                 broadcast_net::net::UdpOptions::new(),
             ),
@@ -371,7 +371,7 @@ mod tests {
     #[test]
     fn with_srt_config_keeps_the_supplied_handshake() {
         let handshake =
-            crate::client_defaults::srt_handshake_config().with_latency(Duration::from_millis(250));
+            srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server).with_latency(Duration::from_millis(250));
         let cfg = SrtTransportConfig::default().with_srt_config(handshake.clone());
         assert_eq!(cfg.srt_config.latency, Duration::from_millis(250));
         assert_eq!(cfg.srt_config, handshake);
@@ -451,7 +451,7 @@ mod tests {
                 .parse::<std::net::SocketAddr>()
                 .expect("loopback addr"),
             SrtSocketConfig::new(
-                crate::client_defaults::srt_handshake_config(),
+                srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server),
                 crate::source::srt::io_config(),
                 broadcast_net::net::UdpOptions::new(),
             ),

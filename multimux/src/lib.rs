@@ -47,7 +47,7 @@
 //!
 //! Configuration and startup:
 //! - [`config`]: JSON-shaped configuration, validation and typed spec enums.
-//! - [`client_defaults`]: this application's documented numbers for its client libraries.
+//! - [`presets`]: this application's client numbers, taken from the libraries' deployment presets.
 //! - [`dvr`]: the archive writer bridge and catch-up index a route owns.
 //! - [`origin`]: router, admin API, server request and supervised route drivers.
 //!
@@ -80,7 +80,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
-pub mod client_defaults;
+pub mod presets;
 pub(crate) mod clock;
 pub mod config;
 pub(crate) mod defaults;

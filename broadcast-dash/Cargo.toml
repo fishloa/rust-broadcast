@@ -17,8 +17,8 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.0.0", default-features = false, features = ["std", "xml"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.0.0", default-features = false, features = ["std", "xml"] }
 jiff             = { version = "1", default-features = false, features = ["std"] }
 quick-xml        = { workspace = true }
 thiserror        = "2"

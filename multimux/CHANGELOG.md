@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Client-side limits now come from `broadcast_client::Config::for_profile(Profile::Server, ..)` and the libraries' matching presets. `client_defaults` is deleted; its private `::MAX` caps and unlimited retry choices become finite Server values. SRT channels, RTMP chunk/AMF0/FLV bounds and the timeline-jump thresholds are stated as preset values; the SRT handshake's 120 ms latency, 1500-byte MTU, 8192-packet flow window, 83.333 ms retransmit and 12 retries stay unchanged (#4775, #4766).
+
 - The trunk, ingest, segmenter, pending, publish-queue, audio-follower, pre-programme hold and push-interleave bounds come from the `Profile::Server` presets of `media-plane` and `transmux`; the private `BASE_TRUNK_LIMITS`, `PENDING_LIMITS`, `SEGMENTER_LIMITS` and `PUBLISH_QUEUE_LIMITS` constants are deleted. The values are unchanged (#4766).
 
 ## [0.22.0] - 2026-12-04

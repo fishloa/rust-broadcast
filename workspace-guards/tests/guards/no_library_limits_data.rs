@@ -1003,64 +1003,9 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "#4766 phase 2: auth limits get a preset with the client crates",
     ),
     (
-        "broadcast-client",
-        "RtmpPlayBounds",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "SessionLimits",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "TsHttpTimings",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "TsHttpBounds",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "UdpReorderLimits",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "SrtTimings",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "SessionTimings",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "RetryBounds",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "EngineBounds",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
         "broadcast-common",
         "XmlLimits",
         "#4766 phase 2: XML reading limits get a preset with the manifest crates",
-    ),
-    (
-        "broadcast-dash",
-        "Limits",
-        "#4766 phase 2: manifest syntax limits get a preset with the DASH runtime",
-    ),
-    (
-        "broadcast-hls",
-        "Limits",
-        "#4766 phase 2: playlist syntax limits get a preset with the HLS runtime",
     ),
     (
         "broadcast-matroska",
@@ -1178,26 +1123,6 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "#4766 phase 2: the scanner bound gets a preset; PsDemuxLimits states it until then",
     ),
     (
-        "rtmp-runtime",
-        "Amf0Limits",
-        "#4766 phase 2: RTMP limits get a preset; FlvDemuxLimits states it until then",
-    ),
-    (
-        "rtmp-runtime",
-        "ChunkLimits",
-        "#4766 phase 2: RTMP session limits get a preset with the client crates",
-    ),
-    (
-        "rtmp-runtime",
-        "ClientLimits",
-        "#4766 phase 2: RTMP session limits get a preset with the client crates",
-    ),
-    (
-        "rtmp-runtime",
-        "ServerLimits",
-        "#4766 phase 2: RTMP session limits get a preset with the client crates",
-    ),
-    (
         "rtsp-runtime",
         "RtspLimits",
         "#4766 phase 2: RTSP session limits get a preset with the client crates",
@@ -1206,26 +1131,6 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "scte35-splice",
         "TrackerLimits",
         "#4766 phase 2: cue tracker limits get a preset with the SSAI crates",
-    ),
-    (
-        "srt-runtime",
-        "ArqBounds",
-        "#4766 phase 2: SRT bounds get a preset with the client crates",
-    ),
-    (
-        "srt-runtime",
-        "ReceiverBounds",
-        "#4766 phase 2: SRT bounds get a preset with the client crates",
-    ),
-    (
-        "srt-runtime",
-        "SenderBounds",
-        "#4766 phase 2: SRT bounds get a preset with the client crates",
-    ),
-    (
-        "srt-runtime",
-        "ListenerLimits",
-        "#4766 phase 2: SRT bounds get a preset with the client crates",
     ),
     (
         "ssai-runtime",

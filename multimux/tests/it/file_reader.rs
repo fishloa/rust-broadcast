@@ -300,7 +300,7 @@ async fn ts_with_a_silent_declared_pid_publishes_everything_at_end_of_input() {
 async fn flv_publishes_its_trailing_samples_at_end_of_input() {
     let rel = "fixtures/flv/av.flv";
     let bytes = std::fs::read(fixture(rel)).unwrap();
-    let mut demux = transmux::StreamingFlvDemux::new(multimux::client_defaults::RTMP_FLV_LIMITS);
+    let mut demux = transmux::StreamingFlvDemux::new(transmux::FlvDemuxLimits::new(rtmp_runtime::amf0::Amf0Limits::for_profile(broadcast_core::Profile::Server), core::num::NonZeroUsize::new(1 << 20).expect("non-zero")));
     demux.feed(&bytes).expect("feed flv");
     demux.finish().expect("the fixture is complete");
     let mut expected = 0usize;

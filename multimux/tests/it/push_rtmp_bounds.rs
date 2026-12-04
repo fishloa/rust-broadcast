@@ -39,7 +39,7 @@ fn spawn_peer(listener: TcpListener, after: AfterPublish) -> tokio::task::JoinHa
     tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.expect("accept");
         let mut session =
-            ServerSession::new(multimux::client_defaults::rtmp_server_session_config());
+            ServerSession::new(multimux::presets::rtmp_server_session_config());
         let mut raw = Vec::new();
         let mut buf = vec![0u8; 65536];
         loop {
@@ -70,9 +70,9 @@ fn captured_tc_url(raw: &[u8]) -> String {
     );
     // The client announces its own chunk size (SetChunkSize) before `connect`
     // and frames everything after it with that size.
-    let messages = ChunkAssembler::new(multimux::client_defaults::RTMP_CHUNK_LIMITS)
+    let messages = ChunkAssembler::new(rtmp_runtime::chunk::ChunkLimits::for_profile(broadcast_core::Profile::Server))
         .with_chunk_size(
-            rtmp_runtime::ChunkSize::new(multimux::client_defaults::RTMP_CHUNK_SIZE)
+            rtmp_runtime::ChunkSize::new(multimux::presets::RTMP_CHUNK_SIZE)
                 .expect("the default client chunk size is valid"),
         )
         .push(&raw[HANDSHAKE_PREFIX..])
@@ -81,7 +81,7 @@ fn captured_tc_url(raw: &[u8]) -> String {
         .iter()
         .filter(|m| m.message_type_id == MSG_COMMAND_AMF0)
     {
-        let cmd = Command::parse_with(&m.payload, &multimux::client_defaults::RTMP_AMF0_LIMITS)
+        let cmd = Command::parse_with(&m.payload, &multimux::presets::RTMP_AMF0_LIMITS)
             .expect("amf0 command");
         if cmd.name != "connect" {
             continue;
