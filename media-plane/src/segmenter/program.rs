@@ -174,18 +174,31 @@ pub struct SegmenterTargets {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct SegmenterConfig {
+    /// Output container family: fMP4/CMAF parts or classic MPEG-TS segments.
     pub container: transmux::Container,
+    /// Where a classic-TS segment is cut: IDR-only or any random-access point.
     pub ts_cut_policy: transmux::SegmentCutPolicy,
+    /// What to do when no IDR arrives within the TS-HLS fallback bound.
     pub ts_idr_fallback: TsHlsIdrFallback,
+    /// Timeline-jump detection thresholds; `None` disables detection.
     pub timeline_jump: Option<transmux::TimelineJumpConfig>,
+    /// Target duration of a closed segment, in wall-clock time.
     pub target_duration: Duration,
+    /// Target duration of an LL-HLS part, in wall-clock time.
     pub part_target: Duration,
+    /// Maximum number of segments held in the advertised live window.
     pub window_segments_cap: std::num::NonZeroUsize,
+    /// Route label used in warnings and admin status, not part of any playlist.
     pub route_name: String,
+    /// Selectors naming the source audio tracks for split-mux renditions.
     pub audio_rendition_sources: Vec<transmux::audio_profile::AudioTrackSelector>,
+    /// Declared audio profile overrides applied before segmenting.
     pub audio_profiles: Vec<transmux::audio_profile::AudioProfileOverride>,
+    /// Whether teletext-to-WebVTT subtitle followers are built.
     pub subtitles_enabled: bool,
+    /// Ring bounds for the trunks this configuration creates.
     pub trunk_config: crate::trunk::TrunkConfig,
+    /// All remaining caller-supplied bounds of the segmenter and its followers.
     pub limits: SegmenterLimits,
 }
 
@@ -211,34 +224,42 @@ impl SegmenterConfig {
         }
     }
 
+    /// Sets the output container family.
     pub fn with_container(mut self, v: transmux::Container) -> Self {
         self.container = v;
         self
     }
+    /// Sets where a classic-TS segment may be cut.
     pub fn with_ts_cut_policy(mut self, v: transmux::SegmentCutPolicy) -> Self {
         self.ts_cut_policy = v;
         self
     }
+    /// Sets what happens when a TS-HLS stream carries no IDR picture.
     pub fn with_ts_idr_fallback(mut self, v: TsHlsIdrFallback) -> Self {
         self.ts_idr_fallback = v;
         self
     }
+    /// Sets the target duration of a closed segment.
     pub fn with_target_duration(mut self, v: Duration) -> Self {
         self.target_duration = v;
         self
     }
+    /// Sets the target duration of an LL-HLS part.
     pub fn with_part_target(mut self, v: Duration) -> Self {
         self.part_target = v;
         self
     }
+    /// Sets how many segments the live window advertises.
     pub fn with_window_segments_cap(mut self, v: std::num::NonZeroUsize) -> Self {
         self.window_segments_cap = v;
         self
     }
+    /// Sets the route label used in warnings and admin status.
     pub fn with_route_name(mut self, v: impl Into<String>) -> Self {
         self.route_name = v.into();
         self
     }
+    /// Sets the selectors naming split-mux audio rendition sources.
     pub fn with_audio_rendition_sources(
         mut self,
         v: Vec<transmux::audio_profile::AudioTrackSelector>,
@@ -246,6 +267,7 @@ impl SegmenterConfig {
         self.audio_rendition_sources = v;
         self
     }
+    /// Sets the audio profile overrides declared by the host.
     pub fn with_audio_profiles(
         mut self,
         v: Vec<transmux::audio_profile::AudioProfileOverride>,
@@ -253,15 +275,20 @@ impl SegmenterConfig {
         self.audio_profiles = v;
         self
     }
+    /// Enables or disables teletext-to-WebVTT subtitle followers.
     pub fn with_subtitles(mut self, v: bool) -> Self {
         self.subtitles_enabled = v;
         self
     }
+    /// Sets the ring bounds of the trunks this configuration creates.
     pub fn with_trunk_config(mut self, v: crate::trunk::TrunkConfig) -> Self {
         self.trunk_config = v;
         self
     }
 
+    /// Applies this configuration's declared overrides to `tracks`,
+    /// returning the track set to segment. Selectors that match no track or
+    /// cannot be applied are warned about and left as the source stated them.
     pub fn apply_declared_audio_profiles(
         &self,
         tracks: Vec<transmux::pipeline::TrackSpec>,
@@ -276,6 +303,8 @@ impl SegmenterConfig {
         applied.tracks
     }
 
+    /// Resolves the configured rendition selectors against `tracks`,
+    /// returning `(rendition index, source spec)` pairs in configuration order.
     pub fn resolve_audio_sources(
         &self,
         tracks: &[transmux::pipeline::TrackSpec],
@@ -288,26 +317,45 @@ impl SegmenterConfig {
     }
 }
 
+/// What [`ProgramSegmenter::pump`] and [`ProgramSegmenter::flush`] hand back
+/// to the host: track and init changes, caption services, TS-HLS cut
+/// failures, and loss reports. Never a media sample; the host renders
+/// playlists from these and the trunk's segment log.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum SegmenterEvent {
+    /// The current set of track specs, re-announced after a track change.
     TrackSpecs(Vec<transmux::pipeline::TrackSpec>),
+    /// Whether the programme has any active track to serve.
     TracksActive(bool),
+    /// A new track set that takes effect at `first_segment`.
     BeginTrackSpecs {
+        /// First segment sequence number using these specs.
         first_segment: SegmentSeq,
+        /// The track specs to use from that segment onward.
         specs: Vec<transmux::pipeline::TrackSpec>,
     },
+    /// fMP4 init bytes for an output that needs them in a separate response.
     Init(Vec<u8>),
+    /// Init bytes that take effect at `first_segment`.
     InitFrom {
+        /// The init segment bytes.
         init: Vec<u8>,
+        /// First segment sequence number described by these bytes.
         first_segment: SegmentSeq,
     },
+    /// A changed LL-HLS part target, in wall-clock time.
     PartTarget(Duration),
+    /// Closed-caption services detected in the programme's media.
     ClosedCaptions {
+        /// The detected CEA-608/708 service identifiers.
         detected: Vec<InstreamId>,
+        /// Each detected service paired with its declared language.
         languages: Vec<(InstreamId, String)>,
     },
+    /// No IDR picture arrived within the TS-HLS fallback bound.
     TsIdrMissing(TsHlsIdrStatus),
+    /// A track's codec cannot be carried by a classic-TS HLS output.
     OutputFailed(TsHlsRejection),
     /// Content the segmenter lost: a cursor that fell behind the trunk's rings,
     /// a retention eviction, or a timeline it re-anchored. The in-band
@@ -403,6 +451,7 @@ pub enum TsHlsRejection {
 }
 
 impl TsHlsRejection {
+    /// The admin-status and metric-label token for the codec.
     pub fn name(&self) -> &'static str {
         match self {
             TsHlsRejection::Hevc => "HEVC",
@@ -431,6 +480,10 @@ impl TsHlsRejection {
 
 broadcast_core::impl_spec_display!(TsHlsRejection);
 
+/// Supplies the sibling trunks a segmenter's audio and subtitle followers
+/// write into. The unit implementation builds none; a host with split-mux
+/// renditions implements this so the master playlist sees them all from the
+/// start.
 pub trait SiblingTrunks {
     /// Build audio follower renditions for `trunk`. The only registration
     /// call besides [`Self::build_subtitle_followers`]: the host builds the
@@ -443,6 +496,8 @@ pub trait SiblingTrunks {
         target_duration: Duration,
         part_target: Duration,
     ) -> Vec<crate::segmenter::audio::AudioFollower>;
+    /// Builds subtitle followers for `trunk`. Called after
+    /// [`Self::build_audio_followers`] so rendition order is stable.
     fn build_subtitle_followers(
         &self,
         trunk: &crate::trunk::Trunk,
@@ -792,9 +847,13 @@ pub(crate) struct GapState {
 /// reimplementing it. Most callers should use the
 /// `multimux::source::segment::drive_program_segmenters` facade instead.
 pub struct ProgramSegmenter {
+    /// The caller's configuration and bounds for this programme.
     pub config: SegmenterConfig,
+    /// Parts published into the trunk since construction.
     pub parts_produced: usize,
+    /// Segments published into the trunk since construction.
     pub segments_produced: usize,
+    /// TS-HLS cuts made on a non-IDR random-access point.
     pub non_idr_ts_cuts: u64,
     pub(crate) cursor: SampleCursor,
     /// The last [`Self::pump`] stopped at its per-call item budget with samples still queued.
@@ -1067,6 +1126,9 @@ impl ProgramSegmenter {
         Self::try_new_with_siblings(trunk, config, &())
     }
 
+    /// Builds a segmenter for `trunk`, or returns `None` when it has no
+    /// muxable track yet. The returned events describe the track set and any
+    /// startup refusal; a refusal is reported, not propagated.
     pub fn try_new_with_siblings(
         trunk: &Arc<Trunk>,
         config: SegmenterConfig,
@@ -2089,23 +2151,23 @@ impl ProgramSegmenter {
         });
     }
 
-    /// Finalize any trailing buffered partial segment — called once the
-    /// driver reaches a terminal health state, so a
-    /// disconnecting driver-backed route doesn't silently drop its last
-    /// partial segment the way the pre-flush `run_pipeline` regression once
-    /// did (see that module's `eos_flush_emits_buffered_tail_segment` test).
-    /// Returns `(parts_published, segments_published)` this call — see
-    /// [`Self::pump`].
+    /// Parts published into the trunk since construction.
     pub fn parts_produced(&self) -> usize {
         self.parts_produced
     }
+    /// Segments published into the trunk since construction.
     pub fn segments_produced(&self) -> usize {
         self.segments_produced
     }
+    /// TS-HLS cuts made on a non-IDR random-access point.
     pub fn non_idr_ts_cuts(&self) -> u64 {
         self.non_idr_ts_cuts
     }
 
+    /// Finalizes the trailing partial segment and finishes every follower.
+    /// Call once when the driver reaches a terminal health state, so a
+    /// disconnecting route does not drop its last partial segment.
+    /// Returns `(parts_published, segments_published)` from this call.
     pub fn flush(&mut self) -> (usize, usize) {
         if let Err(e) = self.seg.finish() {
             tracing::warn!(error = %e, "driver-backed segmenter flush failed");

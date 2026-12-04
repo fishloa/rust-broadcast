@@ -167,6 +167,7 @@ impl std::fmt::Debug for DashifIngestRoute {
 }
 
 impl DashifIngestRoute {
+    /// Builds a DASH-IF ingest route bound to `listen` with the given route name and publishing point.
     pub fn new(
         name: impl Into<String>,
         listen: impl Into<String>,
@@ -184,6 +185,7 @@ impl DashifIngestRoute {
         }
     }
 
+    /// Builds a DASH-IF ingest route from a listener already bound by the caller.
     pub fn with_listener(
         name: impl Into<String>,
         listener: TcpListener,
@@ -206,18 +208,21 @@ impl DashifIngestRoute {
     }
 
     #[must_use]
+    /// Replaces the timeouts applied to this route's HTTP requests.
     pub fn with_timeouts(mut self, timeouts: broadcast_net::timeouts::Timeouts) -> Self {
         self.timeouts = timeouts;
         self
     }
 
     #[must_use]
+    /// Replaces the verifier used to authenticate ingest requests; `None` leaves the route open.
     pub fn with_auth(mut self, auth: Option<Arc<broadcast_auth::Verifier>>) -> Self {
         self.auth = auth;
         self
     }
 
     #[must_use]
+    /// Sets the largest single object this route accepts from an ingest request.
     pub fn with_max_object_bytes(mut self, n: usize) -> Self {
         self.ingest = self.ingest.with_max_object_bytes(n);
         self
@@ -238,6 +243,7 @@ impl DashifIngestRoute {
     }
 
     #[must_use]
+    /// Sets the body-read timeout; `None` leaves the request without one.
     pub fn with_body_timeout(mut self, t: Option<tokio::time::Duration>) -> Self {
         self.body_timeout = t;
         self
@@ -436,6 +442,7 @@ struct HandlerState {
     body_timeout: Option<tokio::time::Duration>,
 }
 
+/// Serves the DASH-IF ingest route until the listener fails or the host abandons the task.
 pub async fn run_dashif_ingest(
     route: &DashifIngestRoute,
     trunk_config: TrunkConfig,

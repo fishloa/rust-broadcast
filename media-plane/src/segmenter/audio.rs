@@ -58,6 +58,8 @@ pub struct AudioFollowerLimits {
     pub pending: transmux::segmenter::PendingLimits,
 }
 
+/// Leader part durations keyed by their 1-based media sequence number, used
+/// to size the follower's gap placeholders without holding leader samples.
 pub type LeaderDurations = BTreeMap<u32, Duration>;
 
 /// Maps each rendition to the source audio track its selector names.
@@ -127,6 +129,7 @@ pub fn leader_tracks(tracks: &[TrackSpec], mapped: &[(usize, TrackSpec)]) -> Vec
 
 /// One separate audio rendition being segmented.
 pub struct AudioFollower {
+    /// The source audio track whose samples this rendition segments.
     pub source_track_id: TrackId,
     seg: LlHlsSegmenter,
     writer: SegmentWriter,
@@ -273,12 +276,17 @@ impl AudioFollower {
         }
     }
 
+    /// Anchors this rendition's fMP4 timeline at `start` (elapsed time since
+    /// the programme's epoch); the next part is marked discontinuous.
     pub fn set_start_time(&mut self, start: Duration) {
         self.seg.set_start_time(start);
         self.next_timeline_ns = u64::try_from(start.as_nanos()).unwrap_or(u64::MAX);
         self.first_discontinuous = true;
     }
 
+    /// Feeds one source audio sample. Samples before the shared origin are
+    /// ignored; before the first cut they are held up to the caller's
+    /// `max_held_samples`, with a `Damage` report on overflow.
     pub fn push(&mut self, sample: Sample, leaders: &LeaderDurations) {
         self.size_part_target(&sample);
         if self.precedes_origin(&sample) {
@@ -319,6 +327,8 @@ impl AudioFollower {
         }
     }
 
+    /// Applies part boundaries the leader has just cut, cutting matching
+    /// audio parts as soon as the audio reaches each boundary.
     pub fn on_part_cuts(&mut self, cuts: Vec<PartCutReady>, leaders: &LeaderDurations) {
         self.cuts.extend(cuts);
         self.release_cuts(false);

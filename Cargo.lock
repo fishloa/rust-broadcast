@@ -2420,6 +2420,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
+ "broadcast-matroska",
  "broadcast-net",
  "bytes",
  "caption-convert",

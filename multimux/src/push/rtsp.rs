@@ -439,14 +439,17 @@ pub fn push_media_for_test() -> Vec<SdpMedia> {
 #[derive(Debug, thiserror::Error)]
 pub enum RtspPushError {
     #[error("RTSP connect failed: {0}")]
+    /// The TCP or TLS connect to the RTSP server failed.
     Connect(#[from] RtspConnectError),
     #[error("RTSP protocol error: {0}")]
+    /// An RTSP request or response could not be exchanged or parsed.
     Protocol(#[from] RtspProtocolError),
     /// The server no longer has the session (RFC 2326 §11.3.4 `454 Session
     /// Not Found`) — the push must reconnect rather than keep sending.
     #[error("RTSP session lost: {0}")]
     SessionLost(rtsp_runtime::Error),
     #[error("RTSP I/O error: {0}")]
+    /// A socket read or write failed during the RTSP push session.
     Io(#[from] std::io::Error),
 }
 

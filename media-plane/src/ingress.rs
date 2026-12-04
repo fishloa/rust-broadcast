@@ -870,6 +870,11 @@ impl DroppedPairs {
     }
 }
 
+/// Drives one [`IngestSession`], publishing the trunks it mints into a
+/// bounded program map. [`IngestConfig`] supplies the handshake policy, the
+/// ring bounds of each trunk, and the maximum number of distinct programs a
+/// source may announce; a further announcement is counted as refused, not
+/// admitted.
 pub struct IngestDriver<S: IngestSession> {
     session: S,
     trunk_config: TrunkConfig,

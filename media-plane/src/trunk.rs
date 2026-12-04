@@ -2733,6 +2733,9 @@ pub enum TryPublishSegmentError {
     NonMonotonic(#[from] NonMonotonicSequenceNumber),
 }
 
+/// The single handle that publishes finished segments into a [`Trunk`]'s
+/// segment log, obtained from [`Trunk::segment_writer`]. Only one writer is
+/// granted at a time; handover happens on writer drop.
 pub struct SegmentWriter {
     trunk: Arc<Trunk>,
 }
@@ -3299,6 +3302,8 @@ impl SampleCursor {
         self.damage.push(damage);
     }
 
+    /// Awaits the next cursor item, waking when the trunk's data listener is
+    /// notified. Returns in-band loss items as well as samples.
     pub async fn next(&mut self) -> SampleCursorItem {
         loop {
             let listener = self.trunk.data_listener();

@@ -237,6 +237,7 @@ fn parse_period_filename(file: &str) -> Option<u32> {
 }
 
 #[derive(Debug, Default, Deserialize)]
+/// Query parameters accepted by a catch-up playlist request: an optional trailing time window and programme selector.
 pub struct CatchupPlaylistQuery {
     /// Bound the catch-up window to this many trailing seconds (see
     /// [`dvr_runtime::read::window`]). Omitted or `0`: the whole archive
