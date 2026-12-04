@@ -9,12 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The fragmented writer skips a recorded track whose `trun` declares samples the walk never delivered instead of failing the whole rewrite with `LayoutMismatch` (#4704).
+- A whole-file rewrite carries a source `styp` and the boxes around its segment index, one `sidx` per segment, and a recorded `sidx`'s reference count, duration, size, SAP fields and first offset when those agree with the fragments written, so those files rewrite byte for byte (#4704).
 - A `trun.data_offset` that leaves the signed 32-bit field is now a typed `Error::FragmentTooLarge` instead of `InvalidValue`, so a rewrite whose source fragment cannot be placed in the output refuses with the size-limit class the callers already handle (#4704).
 - The fragmented writer carries the bytes past a recorded `trun` sample table instead of dropping them, so a fragment whose run has a tail rewrites byte for byte (#4704).
 - Checked arithmetic on file-supplied times and offsets: a `trun` duration that runs a decode time past `u64`, a `sidx` reference end past `u64` or a `dref` bias that runs a sample offset past `u64` is reported as `DamageKind::MediaUnitDropped` and dropped (typed `Error::ArithmeticOverflow` in `Mode::Strict`), never pinned to a maximum or zero. The fragmented writer refuses a negative sync time, a decode time past `u64` or a fragment whose end leaves the file offset range instead of emitting a wrong timestamp (#4704).
 
 ### Breaking
 
+- `frag_layout::SegmentIndexForm` is no longer `Copy` and gains `reserved`, `first_offset`, `references: Vec<SegmentIndexReference>` and `fragments`; `SegmentIndexReference`, `FragmentIndex::index_prefix`/`index_suffix`/`per_fragment_index` are new. The fragmented writer emits the recorded per-segment index boxes before their own fragment (#4704).
 - `frag_layout::RunLayout` gains `trailing: Vec<u8>` (the bytes past the recorded `trun` sample table).
 - `Error::ArithmeticOverflow` and `Error::TimeOverflow` are new variants.
 

@@ -479,8 +479,28 @@ pub struct MfraForm {
     pub tracks: Vec<MfraTrackForm>,
 }
 
+/// One recorded `sidx` reference (§8.14.3). Its size is recomputed from the
+/// fragment the writer placed; every other field is the source's value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct SegmentIndexReference {
+    /// `reference_type`: 0 for a media fragment, 1 for a nested index.
+    pub reference_type: u8,
+    /// `referenced_size` as the source stated it, recomputed when a writer
+    /// has no recorded reference.
+    pub referenced_size: u32,
+    /// `subsegment_duration`, in the index's timescale.
+    pub duration: u32,
+    /// `starts_with_sap`.
+    pub starts_with_sap: u8,
+    /// `SAP_type`.
+    pub sap_type: u8,
+    /// `sap_delta_time`.
+    pub sap_delta_time: u32,
+}
+
 /// The form of a `sidx` (§8.14.3) over the fragments that follow it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SegmentIndexForm {
     /// `sidx` version: 0 makes the presentation time and first offset 32-bit.
@@ -499,6 +519,16 @@ pub struct SegmentIndexForm {
     /// `SAP_type` (§8.14.3) each reference states for a segment that starts
     /// with a stream access point; 0 states none.
     pub sap_type: u8,
+    /// The 16 reserved bits before `reference_count` (§8.14.3.2).
+    pub reserved: u16,
+    /// `first_offset`: the byte offset of the first fragment from the index's
+    /// anchor, recomputed from where the writer places that fragment.
+    pub first_offset: u64,
+    /// The source's references, in wire order, when they agree with the
+    /// fragments this rewrite writes. Empty for a writer-made index.
+    pub references: Vec<SegmentIndexReference>,
+    /// How many written fragments this index describes.
+    pub fragments: usize,
 }
 
 impl SegmentIndexForm {
@@ -513,6 +543,10 @@ impl SegmentIndexForm {
             earliest_presentation_time: 0,
             reference_type: 0,
             sap_type: crate::writer::index::SIDX_SAP_TYPE_CLOSED_GOP,
+            reserved: 0,
+            first_offset: 0,
+            references: Vec::new(),
+            fragments: 0,
         }
     }
 }
@@ -526,6 +560,14 @@ pub struct FragmentIndex {
     pub sidx: Option<SegmentIndexForm>,
     /// The random-access form, when the file ends with an `mfra`.
     pub mfra: Option<MfraForm>,
+    /// Boxes the source placed before its segment index (`styp`), in order.
+    pub index_prefix: Vec<OpaqueBox>,
+    /// Boxes the source placed after its segment index (`prft`), in order.
+    pub index_suffix: Vec<OpaqueBox>,
+    /// Opaque index boxes to place before each successive fragment, for a
+    /// source with one `sidx` per segment. Each inner vector is one segment's
+    /// prefix, in wire order.
+    pub per_fragment_index: Vec<Vec<OpaqueBox>>,
 }
 
 impl TrackFragmentLayout {

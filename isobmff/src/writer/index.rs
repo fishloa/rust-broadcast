@@ -70,6 +70,7 @@ impl WrittenFragment {
 pub(crate) fn segment_index(
     form: Option<&SegmentIndexForm>,
     written: &[WrittenFragment],
+    carried_bytes: u64,
 ) -> Result<Option<Vec<u8>>> {
     let Some(form) = form else {
         return Ok(None);
@@ -79,15 +80,18 @@ pub(crate) fn segment_index(
             "a segment index of nested sub-segment indexes is not regenerated",
         ));
     }
-    let mut references = Vec::with_capacity(written.len());
+    let mut generated = Vec::with_capacity(written.len());
     for (index, fragment) in written.iter().enumerate() {
         let end = match written.get(index.saturating_add(1)) {
             Some(next) => next.moof_offset,
             None => fragment.end,
         };
-        let referenced_size = end.saturating_sub(fragment.moof_offset);
+        let mut referenced_size = end.saturating_sub(fragment.moof_offset);
+        if index == 0 {
+            referenced_size = referenced_size.saturating_add(carried_bytes);
+        }
         let track = fragment.track(form.reference_id);
-        references.push(SidxReference {
+        generated.push(SidxReference {
             reference_type: form.reference_type,
             referenced_size: u32::try_from(referenced_size).map_err(|_| {
                 Error::InvalidInput("a fragment is larger than a sidx referenced_size can state")
@@ -101,15 +105,43 @@ pub(crate) fn segment_index(
             sap_delta_time: 0,
         });
     }
-    let boxed = SegmentIndexBox::new(
+    let recorded = form.references.len() == generated.len()
+        && form
+            .references
+            .iter()
+            .zip(&generated)
+            .all(|(source, made)| {
+                source.reference_type == made.reference_type
+                    && source.referenced_size == made.referenced_size
+                    && source.duration == made.subsegment_duration
+            });
+    let references: Vec<SidxReference> = if recorded {
+        form.references
+            .iter()
+            .map(|source| SidxReference {
+                reference_type: source.reference_type,
+                referenced_size: source.referenced_size,
+                subsegment_duration: source.duration,
+                starts_with_sap: source.starts_with_sap,
+                sap_type: source.sap_type,
+                sap_delta_time: source.sap_delta_time,
+            })
+            .collect()
+    } else {
+        generated
+    };
+    let mut boxed = SegmentIndexBox::new(
         form.version,
         form.flags,
         form.reference_id.value(),
         form.timescale,
         form.earliest_presentation_time,
-        0,
+        if recorded { form.first_offset } else { 0 },
         references,
     );
+    if recorded {
+        boxed.reserved = form.reserved;
+    }
     Ok(Some(boxed.try_to_bytes()?))
 }
 
@@ -206,12 +238,35 @@ pub(crate) fn sidx_bytes(
     index: &FragmentIndex,
     written: &[WrittenFragment],
 ) -> Result<Option<Vec<u8>>> {
-    segment_index(index.sidx.as_ref(), written)
+    if !index.per_fragment_index.is_empty() {
+        return Ok(None);
+    }
+    let mut carried = 0u64;
+    for boxed in &index.index_suffix {
+        let bytes = boxed.clone().try_to_bytes()?;
+        carried = carried.saturating_add(bytes.len() as u64);
+    }
+    let segment = segment_index(index.sidx.as_ref(), written, carried)?;
+    if segment.is_none() && index.index_prefix.is_empty() && index.index_suffix.is_empty() {
+        return Ok(None);
+    }
+    let mut out = Vec::new();
+    for boxed in &index.index_prefix {
+        out.extend_from_slice(&boxed.clone().try_to_bytes()?);
+    }
+    if let Some(segment) = segment {
+        out.extend_from_slice(&segment);
+    }
+    for boxed in &index.index_suffix {
+        out.extend_from_slice(&boxed.clone().try_to_bytes()?);
+    }
+    Ok(Some(out))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use broadcast_core::Parse;
     use broadcast_core::ids::TrackId;
 
     fn entry(time: u64, moof_offset: u64) -> TrackFragmentRandomAccessEntry {
@@ -222,6 +277,90 @@ mod tests {
             trun_number: 1,
             sample_number: 1,
         }
+    }
+
+    #[test]
+    fn a_source_styp_and_prft_are_emitted_around_the_generated_sidx() {
+        let styp = crate::box_support::OpaqueBox::new(*b"styp", vec![0, 0, 0, 0]);
+        let prft = crate::box_support::OpaqueBox::new(*b"prft", vec![1, 2, 3, 4]);
+        let index = FragmentIndex {
+            sidx: Some(SegmentIndexForm::new(
+                TrackId::new(1),
+                Timescale::new(1000).expect("timescale"),
+            )),
+            index_prefix: vec![styp.clone()],
+            index_suffix: vec![prft.clone()],
+            ..FragmentIndex::default()
+        };
+        let bytes = sidx_bytes(
+            &index,
+            &[WrittenFragment {
+                moof_offset: 64,
+                end: 128,
+                tracks: vec![WrittenTrack {
+                    track_id: TrackId::new(1),
+                    timescale: Timescale::new(1000).expect("timescale"),
+                    traf_number: 1,
+                    duration: 1000,
+                    starts_with_sync: true,
+                    syncs: vec![(1, 1, 0)],
+                }],
+            }],
+        )
+        .expect("writes")
+        .expect("an index");
+        assert!(
+            bytes.starts_with(&styp.clone().try_to_bytes().expect("styp")),
+            "the styp precedes the index"
+        );
+        assert!(
+            bytes.ends_with(&prft.clone().try_to_bytes().expect("prft")),
+            "the prft follows the index"
+        );
+    }
+
+    #[test]
+    fn a_recorded_sidx_keeps_the_source_duration_and_first_offset() {
+        let mut form =
+            SegmentIndexForm::new(TrackId::new(1), Timescale::new(1000).expect("timescale"));
+        form.first_offset = 7;
+        form.reserved = 3;
+        form.references
+            .push(crate::frag_layout::SegmentIndexReference {
+                reference_type: 0,
+                referenced_size: 64,
+                duration: 1000,
+                starts_with_sap: 1,
+                sap_type: 2,
+                sap_delta_time: 9,
+            });
+        let bytes = segment_index(
+            Some(&form),
+            &[WrittenFragment {
+                moof_offset: 64,
+                end: 128,
+                tracks: vec![WrittenTrack {
+                    track_id: TrackId::new(1),
+                    timescale: Timescale::new(1000).expect("timescale"),
+                    traf_number: 1,
+                    duration: 1000,
+                    starts_with_sync: false,
+                    syncs: Vec::new(),
+                }],
+            }],
+            0,
+        )
+        .expect("writes")
+        .expect("an index");
+        let parsed = SegmentIndexBox::parse(&bytes).expect("parses");
+        assert_eq!(parsed.first_offset, 7, "the first offset is the source's");
+        assert_eq!(parsed.reserved, 3, "the reserved bits are the source's");
+        assert_eq!(parsed.references.len(), 1, "one recorded reference");
+        assert_eq!(parsed.references[0].subsegment_duration, 1000);
+        assert_eq!(parsed.references[0].starts_with_sap, 1);
+        assert_eq!(parsed.references[0].sap_type, 2);
+        assert_eq!(parsed.references[0].sap_delta_time, 9);
+        assert_eq!(parsed.references[0].referenced_size, 64);
     }
 
     #[test]

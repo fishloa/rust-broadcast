@@ -86,6 +86,7 @@ pub struct FragmentedWriter {
     mfra_window: usize,
     sidx_window: usize,
     unindexed: u64,
+    fragment_count: usize,
 }
 
 impl FragmentedWriter {
@@ -119,6 +120,7 @@ impl FragmentedWriter {
             mfra_window: 0,
             sidx_window: 0,
             unindexed: 0,
+            fragment_count: 0,
         })
     }
 
@@ -414,7 +416,20 @@ impl FragmentedWriter {
                         .as_ref()
                         .is_some_and(|layout| layout.track(self.tracks[i].setup.track_id).is_some())
             })
+            .filter(|&i| {
+                !self.tracks[i].samples.is_empty()
+                    || !self
+                        .layout
+                        .as_ref()
+                        .and_then(|layout| layout.track(self.tracks[i].setup.track_id))
+                        .is_some_and(|track| track.runs.iter().any(|run| run.sample_count > 0))
+            })
             .collect();
+        if active.is_empty() {
+            self.layout = None;
+            self.compact = false;
+            return Ok(None);
+        }
         let mut sample_sets: Vec<Vec<SampleData<'_>>> = Vec::with_capacity(active.len());
         let mut anchors: Vec<(TrackId, u64, TrexDefaults)> = Vec::with_capacity(active.len());
         for &i in &active {
@@ -446,7 +461,10 @@ impl FragmentedWriter {
                 },
             )
             .collect();
-        let declared: Vec<TrackId> = self.tracks.iter().map(|t| t.setup.track_id).collect();
+        let declared: Vec<TrackId> = active
+            .iter()
+            .map(|&i| self.tracks[i].setup.track_id)
+            .collect();
         let pending = self
             .layout
             .take()
@@ -457,25 +475,44 @@ impl FragmentedWriter {
             None if compact => Some(FragmentLayout::compact(&fragment_tracks)?),
             None => None,
         };
+        let mut prefix = Vec::new();
+        if let Some(boxes) = self.index.per_fragment_index.get(self.fragment_count) {
+            for boxed in boxes {
+                prefix.extend_from_slice(&boxed.clone().try_to_bytes()?);
+            }
+        }
+        let prefix_len = u64::try_from(prefix.len())
+            .map_err(|_| Error::InvalidInput("index prefix is past the 64-bit offset range"))?;
+        let start = self
+            .position
+            .checked_add(prefix_len)
+            .ok_or(Error::InvalidInput(
+                "fragment start overflows the file offset range",
+            ))?;
         let options = FragmentOptions {
             sequence_number: self.sequence_number,
             styp,
             events,
             layout: layout.as_ref(),
-            position: self.position,
+            position: start,
         };
-        let start = self.position;
-        let fragment = fragmented_segment(&fragment_tracks, &options)?;
+        let mut fragment = fragmented_segment(&fragment_tracks, &options)?;
         let written = self.written_fragment(&fragment_tracks, layout.as_ref(), start, &fragment)?;
         self.record_written(written);
         let length = u64::try_from(fragment.bytes.len())
             .map_err(|_| Error::InvalidInput("fragment is past the 64-bit offset range"))?;
         self.position = self
             .position
-            .checked_add(length)
+            .checked_add(prefix_len)
+            .and_then(|position| position.checked_add(length))
             .ok_or(Error::InvalidInput(
                 "fragment end overflows the file offset range",
             ))?;
+        if !prefix.is_empty() {
+            prefix.append(&mut fragment.bytes);
+            fragment.bytes = prefix;
+        }
+        self.fragment_count = self.fragment_count.saturating_add(1);
         for state in &mut self.tracks {
             state.samples.clear();
             state.active = false;

@@ -1780,6 +1780,12 @@ pub struct Reader {
     open_box: Option<ByteRange>,
     indexes: Vec<SegmentIndex>,
     index: crate::frag_layout::FragmentIndex,
+    sidx_count: usize,
+    first_sidx: Option<OpaqueBox>,
+    first_ssix: Option<OpaqueBox>,
+    last_ssix_offset: Option<u64>,
+    seen_sidx_times: Vec<u64>,
+    seen_sidx_offsets: Vec<u64>,
     between: Vec<crate::box_support::OpaqueBox>,
     pre_moov_between: usize,
     between_at_mdat: usize,
@@ -1849,6 +1855,12 @@ impl Reader {
             open_box: None,
             indexes: Vec::new(),
             index: crate::frag_layout::FragmentIndex::default(),
+            sidx_count: 0,
+            first_sidx: None,
+            first_ssix: None,
+            last_ssix_offset: None,
+            seen_sidx_times: Vec::new(),
+            seen_sidx_offsets: Vec::new(),
             between: Vec::new(),
             pre_moov_between: 0,
             between_at_mdat: 0,
@@ -2736,6 +2748,31 @@ impl Reader {
             Ok(index) => self.subsegment_index = Some(index),
             Err(err) => self.skip_faulty(*b"ssix", range, err)?,
         }
+        if self.sidx_count == 0 {
+            return Ok(());
+        }
+        let carried = OpaqueBox::new(
+            *b"ssix",
+            bytes
+                .get(crate::box_types::BOX_HEADER_MIN_SIZE..)
+                .unwrap_or_default()
+                .to_vec(),
+        );
+        if self
+            .last_ssix_offset
+            .is_some_and(|offset| offset == range.offset())
+        {
+            return Ok(());
+        }
+        self.last_ssix_offset = Some(range.offset());
+        if let Some(slot) = self.index.per_fragment_index.last_mut() {
+            slot.push(carried);
+        } else {
+            if self.index.sidx.is_some() {
+                self.index.index_suffix.push(carried.clone());
+            }
+            self.first_ssix = Some(carried);
+        }
         Ok(())
     }
 
@@ -2760,6 +2797,64 @@ impl Reader {
                 carried: u64::try_from(index.trailing().len()).unwrap_or(u64::MAX),
             });
         }
+        let carried = OpaqueBox::new(
+            *b"sidx",
+            bytes
+                .get(crate::box_types::BOX_HEADER_MIN_SIZE..)
+                .unwrap_or_default()
+                .to_vec(),
+        );
+        let repeated = self.seen_sidx_offsets.contains(&range.offset());
+        self.seen_sidx_offsets.push(range.offset());
+        let repeated = repeated
+            || self
+                .seen_sidx_times
+                .contains(&index.earliest_presentation_time)
+            || self
+                .index
+                .per_fragment_index
+                .iter()
+                .any(|slot| slot.first().is_some_and(|first| first.data == carried.data));
+        self.seen_sidx_times.push(index.earliest_presentation_time);
+        if self.sidx_count > 0 && !repeated {
+            if self.index.per_fragment_index.len() < self.config.limits.max_remembered_indexes {
+                if self.index.sidx.is_some() {
+                    self.index.sidx = None;
+                    let mut first_boxes = Vec::new();
+                    if let Some(first) = self.first_sidx.take() {
+                        first_boxes.push(first);
+                    }
+                    if let Some(first) = self.first_ssix.take() {
+                        first_boxes.push(first);
+                    }
+                    self.index.per_fragment_index.push(first_boxes);
+                    self.index.index_prefix.clear();
+                    self.index.index_suffix.clear();
+                }
+                if self
+                    .index
+                    .per_fragment_index
+                    .last()
+                    .is_some_and(|slot| slot.len() == 1)
+                {
+                    if let Some(slot) = self.index.per_fragment_index.last_mut() {
+                        slot[0] = carried.clone();
+                    }
+                } else {
+                    self.index
+                        .per_fragment_index
+                        .push(alloc::vec![carried.clone()]);
+                }
+            } else {
+                self.warn(Warning::CarryBudgetExceeded {
+                    box_type: *b"sidx",
+                    offset: range.offset(),
+                    size: bytes.len() as u64,
+                });
+            }
+        }
+        self.sidx_count = self.sidx_count.saturating_add(1);
+        self.first_sidx = Some(carried);
         if self.index.sidx.is_none() {
             self.index.sidx = Some(crate::frag_layout::SegmentIndexForm {
                 version: index.version,
@@ -2769,6 +2864,21 @@ impl Reader {
                 earliest_presentation_time: index.earliest_presentation_time,
                 reference_type: index.references.first().map_or(0, |r| r.reference_type),
                 sap_type: index.references.first().map_or(0, |r| r.sap_type),
+                reserved: index.reserved,
+                first_offset: index.first_offset,
+                references: index
+                    .references
+                    .iter()
+                    .map(|reference| crate::frag_layout::SegmentIndexReference {
+                        reference_type: reference.reference_type,
+                        referenced_size: reference.referenced_size,
+                        duration: reference.subsegment_duration,
+                        starts_with_sap: reference.starts_with_sap,
+                        sap_type: reference.sap_type,
+                        sap_delta_time: reference.sap_delta_time,
+                    })
+                    .collect(),
+                fragments: index.references.len(),
             });
         }
         let current = SegmentIndex {
@@ -3575,7 +3685,7 @@ impl Reader {
         self.pos = end;
         if !header.box_type.is(b"mdat")
             && size <= self.config.limits.max_metadata_item_bytes
-            && carried_top_level(&header.box_type.get())
+            && (carried_top_level(&header.box_type.get()) || header.box_type.is(b"styp"))
             && (self.config.limits.max_carried_box_bytes > 0
                 || typed_top_level(&header.box_type.get()))
         {
@@ -3872,6 +3982,14 @@ impl Reader {
             to_end: item.to_end(),
             largesize: item.has_largesize(),
         };
+        if !self.saw_moof && carried.box_type == *b"styp" {
+            self.index.index_prefix.push(carried);
+            return Ok(());
+        }
+        if !self.saw_moof && carried.box_type == *b"prft" && !self.index.index_prefix.is_empty() {
+            self.index.index_suffix.push(carried);
+            return Ok(());
+        }
         if self.saw_mdat {
             if self.movie.is_none() {
                 self.pre_moov_between = self.pre_moov_between.saturating_add(1);
