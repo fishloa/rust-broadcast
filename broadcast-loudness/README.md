@@ -6,7 +6,9 @@
 
 EBU R 128 / ITU-R BS.1770-5 loudness measurement for Rust: K-weighting,
 momentary / short-term / integrated loudness (LUFS), loudness range (LU) and
-true-peak (dBTP), plus the Chinese NRTA loudness target profiles.
+true-peak (dBTP), plus the Chinese NRTA loudness target profiles. The
+[crate-root guide](https://docs.rs/broadcast-loudness) has the quickstart, the
+`How do I...` task index and the module map.
 
 ## What it does / what it does not
 
@@ -89,8 +91,8 @@ let report = GY_T_282_2014.check_meters(&meter, peak_dbtp);
 assert!(report.is_compliant()); // -24 LKFS +-2 LU, <= -2 dBTP
 ```
 
-Two runnable examples: `cargo run -p broadcast-loudness --example measure_loudness`
-and `--example measure_true_peak`. For interleaved or multichannel input use
+Runnable examples: `cargo run -p broadcast-loudness --example measure_loudness`,
+`--example measure_true_peak` and `--example compliance_check`. For interleaved or multichannel input use
 `push_f32` / `push_f64` instead of `push_stereo_planar_f32`.
 
 ## What is implemented
