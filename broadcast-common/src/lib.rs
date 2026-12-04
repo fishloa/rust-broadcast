@@ -1,5 +1,132 @@
-#![doc = include_str!("../README.md")]
-#![doc = "\n"]
+//! Shared primitives of the rust-broadcast workspace, one layer above the
+//! [`broadcast_core`] wire contract: the CRC-32/MPEG-2 that protects PSI/SI
+//! sections, the BCD and MJD time codecs of ETSI EN 300 468, the 33-bit
+//! PTS/DTS and 27 MHz PCR clock arithmetic of ITU-T H.222.0, wrap-safe
+//! counters for RTP and SRT sequence numbers, BER lengths and SMPTE ST 336
+//! KLV triplets, odd parity, hex, the SDP media-section model the RTP crates
+//! exchange, bounded whole-document reads, and (behind features) base64,
+//! ISO 639 to BCP 47 language tags and the bounded XML reader every
+//! XML-reading crate shares. Each of these is defined here exactly once so
+//! the format crates above (`mpeg-ts`, `mpeg-pes`, `dvb-si`, `scte35-splice`,
+//! `srt-runtime`, `transmux`, ...) cannot disagree about it.
+//!
+//! It depends on `broadcast-core` and re-exports nothing from it: import the
+//! `Parse`/`Serialize` traits, bit I/O and error kinds as
+//! `broadcast_core::...`. The crate is `no_std` + `alloc` without the `std`
+//! feature, forbids `unsafe`, does no I/O outside [`bounded`], and has no
+//! shared error enum: each module returns its own small typed error. HTTP and
+//! runtime helpers live in `broadcast-net`.
+//!
+//! # Quickstart
+//!
+//! Check the CRC of a real PAT section, decode a BCD byte and take a
+//! wrap-safe PTS distance:
+//!
+//! ```
+//! use broadcast_common::{bcd, clock33, crc32_mpeg2};
+//!
+//! let pat = [
+//!     0x00, 0xB0, 0x0D, 0x00, 0x01, 0xC1, 0x00, 0x00, 0x04, 0x01, 0xE0, 0x64,
+//!     0xF9, 0xB4, 0x63, 0xEF,
+//! ];
+//! assert_eq!(crc32_mpeg2::verify_trailer(&pat, "PAT"), Some(Ok(())));
+//! assert_eq!(crc32_mpeg2::compute(&pat[..pat.len() - 4]), 0xF9B4_63EF);
+//!
+//! assert_eq!(bcd::from_bcd_byte(0x42), Some(42));
+//!
+//! let just_before_wrap = clock33::WRAP_33BIT - 10;
+//! assert_eq!(clock33::signed_distance(just_before_wrap, 5), 15);
+//! assert_eq!(clock33::add(just_before_wrap, 15), 5);
+//! ```
+//!
+//! # How do I...
+//!
+//! - Compute, check or seal a CRC-32/MPEG-2: [`crc32_mpeg2::compute`],
+//!   [`crc32_mpeg2::verify_trailer`], [`crc32_mpeg2::seal`],
+//!   `examples/crc_and_bcd.rs`.
+//! - Decode or encode BCD fields: [`bcd::from_bcd_byte`],
+//!   [`bcd::to_bcd_byte`], [`bcd::bcd_to_decimal`],
+//!   `examples/crc_and_bcd.rs`.
+//! - Decode a DVB UTC time (MJD + BCD) or BCD duration:
+//!   [`time::decode_mjd_bcd`], [`time::encode_mjd_bcd`],
+//!   [`time::decode_bcd_duration`], `examples/dvb_time.rs`.
+//! - Read or write a 5-byte PTS/DTS marker-bit field:
+//!   [`clock33::unpack_marked`], [`clock33::pack_marked`],
+//!   `examples/timestamps.rs`.
+//! - Compare or step PTS/DTS values across the 33-bit wrap:
+//!   [`clock33::Clock33`], [`clock33::signed_distance`],
+//!   `examples/timestamps.rs`.
+//! - Build or split a 27 MHz PCR: [`clock33::Clock27`],
+//!   [`clock33::pcr_from_parts`], [`clock33::pcr_split`],
+//!   `examples/timestamps.rs`.
+//! - Unwrap a 16-bit RTP or 31-bit SRT counter onto a timeline:
+//!   [`modular::Modulus`], [`modular::Unwrapper`], `examples/timestamps.rs`.
+//! - Walk or build KLV triplets with BER lengths: [`klv::KlvItem`],
+//!   [`klv::walk_klv_items`], [`ber::decode_ber_length`],
+//!   `examples/klv_items.rs`.
+//! - Check or set odd parity on teletext and CEA-608 bytes:
+//!   [`parity::has_odd_parity`], [`parity::strip_parity`]; no example yet.
+//! - Hex-encode or decode an opaque field: [`hex::hex_encode`],
+//!   [`hex::hex_decode_into`]; no example yet.
+//! - Describe an RTP media section without an SDP library:
+//!   [`sdp::SdpMedia`], [`sdp::SdpAttribute`]; no example yet.
+//! - Read a small document whole under a named size limit:
+//!   [`bounded::read_bounded`], [`bounded::Limit`]; no example yet.
+//! - Read a bounded, DOCTYPE-free XML document into a tree (`xml` feature):
+//!   [`xml::read_tree`], [`xml_chars::XmlLimits`]; no example yet.
+//! - Declare a `#[repr]` spec enum with checked conversions:
+//!   [`wire_enum!`]; see its documentation.
+//!
+//! # Modules
+//!
+//! Wire codecs: [`crc32_mpeg2`] (CRC-32/MPEG-2), [`bcd`] (binary-coded
+//! decimal), [`time`] (MJD + BCD UTC time and BCD durations), [`parity`]
+//! (odd-parity bytes), [`ber`] (BER definite-form lengths), [`klv`] (SMPTE
+//! ST 336 Key-Length-Value triplets), [`hex`](mod@hex) (hex text of byte
+//! fields), [`base64`](mod@base64) (RFC 4648, feature `base64`).
+//!
+//! Clocks and counters: [`clock33`] (33-bit PTS/DTS, 27 MHz PCR and the
+//! marker-bit timestamp field), [`modular`] (wrap-safe counters of any width
+//! up to 63 bits).
+//!
+//! Session and language vocabulary: [`sdp`] (the SDP media-section model),
+//! [`lang`] (ISO 639 to BCP 47, feature `lang`).
+//!
+//! Bounded input: [`bounded`] (size-limited whole-document reads, `std`),
+//! [`xml`] (the bounded namespace-aware XML tree reader, feature `xml`),
+//! [`xml_chars`] (XML 1.0 character-data checks, limits and the writer,
+//! feature `xml`).
+//!
+//! Registry support: [`erased`] (the type-erased value face behind the
+//! `dvb-si` and `dvb-t2mi` runtime registries, with
+//! [`declare_object_trait!`]).
+//!
+//! # Feature flags
+//!
+//! - `std` (default): links `std` and adds [`bounded`]; off gives `no_std` +
+//!   `alloc`.
+//! - `jiff`: `jiff::Timestamp` faces of the [`time`] codecs.
+//! - `serde`: `serde::Serialize` on the shared types that carry one, and the
+//!   serde half of [`declare_object_trait!`].
+//! - `xml`: [`xml`] and [`xml_chars`] (implies `std`).
+//! - `lang`: [`lang`] and the root [`bcp47_language`] (implies `std`).
+//! - `base64`: [`base64`](mod@base64).
+//!
+//! # Spec citations
+//!
+//! - ITU-T H.222.0 v9 (08/2023) / ISO/IEC 13818-1: the CRC-32 decoder model
+//!   (Annex A), the 33-bit PTS/DTS and 27 MHz PCR clocks and the marker-bit
+//!   timestamp field (§2.4.3.4, §2.4.3.7).
+//! - ETSI EN 300 468 V1.20.1: the CRC-32 (Annex A), MJD + BCD UTC time and
+//!   BCD durations (Annex C).
+//! - ETSI TS 102 773 V1.4.1 Annex A: the same CRC-32 over T2-MI packets.
+//! - ETSI EN 300 706 V1.2.1 §8.1: the odd-parity protected byte.
+//! - SMPTE ST 336, as constrained for MXF by SMPTE ST 377-1:2019 §6.3: KLV
+//!   triplets and BER lengths.
+//! - RFC 4566 §5.13, §5.14: the SDP media section.
+//! - RFC 4648: base64. RFC 5646: BCP 47 language tags. XML 1.0 §2.2: the
+//!   `Char` production.
+//!
 //! # Reserved-bit and trailing-byte policy
 //!
 //! One workspace-wide rule for every wire crate (issue #1139):
@@ -36,13 +163,10 @@
 #![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(not(feature = "std"), no_std)]
-// The crate's runnable examples, embedded so they render on docs.rs and stay in
-// sync with the actual `examples/*.rs` files (shown, not compiled).
-#![doc = "\n# Examples\n"]
-#![doc = "One runnable example ships with this crate (`cargo run -p broadcast-common --example crc_and_bcd`).\n"]
-#![doc = "\n## `crc_and_bcd`\n\n```rust,ignore"]
-#![doc = include_str!("../examples/crc_and_bcd.rs")]
-#![doc = "```"]
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 extern crate alloc;
 
