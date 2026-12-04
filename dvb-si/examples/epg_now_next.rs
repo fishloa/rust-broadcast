@@ -65,12 +65,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if let Err(error) = store.feed(event.bytes()) {
                     println!("EIT section skipped: {error}");
                 }
-            } else if event.table_id() == TableId::ServiceDescriptionActual as u8 {
-                if let Ok(Some(complete)) =
+            } else if event.table_id() == TableId::ServiceDescriptionActual as u8
+                && let Ok(Some(complete)) =
                     sdt_collector.push_section_with_pid(Some(event.pid()), event.bytes())
-                {
-                    store.feed_sdt(&complete.sdt()?);
-                }
+            {
+                store.feed_sdt(&complete.sdt()?);
             }
         }
     }
