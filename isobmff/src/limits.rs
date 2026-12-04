@@ -228,8 +228,17 @@ const PRESET_MAX_REMEMBERED_INDEXES_DEVICE: usize = 16;
 const PRESET_MAX_REMEMBERED_INDEXES_SERVER: usize = 16;
 /// Headend: 16 remembered sidx indexes, the packager's value.
 const PRESET_MAX_REMEMBERED_INDEXES_HEADEND: usize = 16;
-/// Every profile reads only the headers of the boxes a rewrite would carry; a rewriter raises it.
-const PRESET_MAX_CARRIED_BOX_BYTES: u64 = 0;
+/// Embedded: 0, a player does not repackage, so it reads only the headers of
+/// the boxes a rewrite would carry. Provisional until measured on armv7/wasm32 (#4766).
+const PRESET_MAX_CARRIED_BOX_BYTES_EMBEDDED: u64 = 0;
+/// Device: 0, a player does not repackage, so it reads only those headers.
+const PRESET_MAX_CARRIED_BOX_BYTES_DEVICE: u64 = 0;
+/// Server: 1 MiB of `free`/`uuid`/`meta` boxes kept, so a repackaging origin
+/// reproduces them byte-exact rather than dropping them.
+const PRESET_MAX_CARRIED_BOX_BYTES_SERVER: u64 = BYTES_PER_MIB;
+/// Headend: 16 MiB of carried boxes kept, so a packager keeps large `meta` and
+/// `uuid` payloads byte-exact (best effort over dropping).
+const PRESET_MAX_CARRIED_BOX_BYTES_HEADEND: u64 = 16 * BYTES_PER_MIB;
 /// Embedded: 1 MiB scanned for the next box after an impossible size. Provisional until measured on armv7/wasm32 (#4766).
 const PRESET_MAX_RESYNC_SCAN_BYTES_EMBEDDED: u64 = BYTES_PER_MIB;
 /// Device: 64 MiB scanned for the next box.
@@ -334,7 +343,12 @@ impl Limits {
                 PRESET_MAX_REMEMBERED_INDEXES_SERVER,
                 PRESET_MAX_REMEMBERED_INDEXES_HEADEND,
             ),
-            max_carried_box_bytes: PRESET_MAX_CARRIED_BOX_BYTES,
+            max_carried_box_bytes: profile.select(
+                PRESET_MAX_CARRIED_BOX_BYTES_EMBEDDED,
+                PRESET_MAX_CARRIED_BOX_BYTES_DEVICE,
+                PRESET_MAX_CARRIED_BOX_BYTES_SERVER,
+                PRESET_MAX_CARRIED_BOX_BYTES_HEADEND,
+            ),
             max_resync_scan_bytes: profile.select(
                 PRESET_MAX_RESYNC_SCAN_BYTES_EMBEDDED,
                 PRESET_MAX_RESYNC_SCAN_BYTES_DEVICE,
@@ -532,7 +546,7 @@ mod limits_presets {
                 "max_remembered_indexes"
             );
             assert_eq!(
-                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES,
+                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES_EMBEDDED,
                 "max_carried_box_bytes"
             );
             assert_eq!(
@@ -597,7 +611,7 @@ mod limits_presets {
                 "max_remembered_indexes"
             );
             assert_eq!(
-                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES,
+                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES_DEVICE,
                 "max_carried_box_bytes"
             );
             assert_eq!(
@@ -662,7 +676,7 @@ mod limits_presets {
                 "max_remembered_indexes"
             );
             assert_eq!(
-                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES,
+                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES_SERVER,
                 "max_carried_box_bytes"
             );
             assert_eq!(
@@ -727,7 +741,7 @@ mod limits_presets {
                 "max_remembered_indexes"
             );
             assert_eq!(
-                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES,
+                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES_HEADEND,
                 "max_carried_box_bytes"
             );
             assert_eq!(
@@ -791,6 +805,11 @@ mod limits_presets {
         assert!(
             v.windows(2).all(|w| w[0] <= w[1]),
             "max_remembered_indexes: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| Limits::for_profile(p).max_carried_box_bytes);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_carried_box_bytes: {v:?}"
         );
         let v = Profile::ALL.map(|p| Limits::for_profile(p).max_resync_scan_bytes);
         assert!(

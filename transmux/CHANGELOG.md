@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The `transmux` binary sizes its limits with `Profile::Headend` in place of its own constants. Its values are unchanged except the MP4/HEIF caps that were unlimited, which are now the preset's finite numbers (2^24 items, properties and references, 2^30 fragment samples, 2^24 item ranges, a 1 GiB resync scan); the 64 MiB TS PES unit ceiling stays the binary's own (#4766).
+- The `transmux` binary sizes its limits with `Profile::Headend` in place of its own constants. Its values are unchanged except the MP4/HEIF caps that were unlimited, which are now the preset's finite numbers (2^24 items, properties and references, 2^30 fragment samples, 2^24 item ranges, a 1 GiB resync scan); the 64 MiB TS PES unit ceiling stays the binary's own (#4766). The binary now keeps up to 16 MiB of top-level `free`, `skip`, `uuid` and file-level `meta` boxes it read (`max_carried_box_bytes` was 0) so a rewrite reproduces them byte-exact instead of dropping them (#4766).
 
 ## [0.34.0] - 2026-12-04
 - SCTE 35 `emsg` examples and tests use version 1 with a PeriodStart-relative `presentation_time` (ANSI/SCTE 214-1:2024 §7.7.1(2), §7.7.3, `private/specs-verified/scte/dash/scte-214-1-2024.md`).
