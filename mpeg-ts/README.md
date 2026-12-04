@@ -6,6 +6,11 @@
 
 **MPEG-2 Transport Stream framing: TS packets, adaptation fields, PCR, PSI section reassembly and packetisation, byte-stream resync.**
 
+Lowest framing layer of the workspace, above `broadcast-core`/`broadcast-common`
+and below `dvb-si`, `mpeg-pes`, `dvb-conformance` and `transmux`. The
+[crate-root guide](https://docs.rs/mpeg-ts) has the quickstart, the `How do
+I...` task index, the module map, feature flags and spec citations.
+
 ## What it does / what it does not
 
 `mpeg-ts` is the lowest layer of the workspace's broadcast stack. It turns a

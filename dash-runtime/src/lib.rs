@@ -1,6 +1,109 @@
-#![doc = include_str!("../README.md")]
+//! Sans-IO MPEG-DASH (ISO/IEC 23009-1): bounded MPD parsing, lazy segment
+//! plans, UTC timing and live-edge arithmetic, a client state machine that
+//! plays static and dynamic presentations to ordered `Mp4Demux` samples, and a
+//! live-origin ingest engine. It depends on `broadcast-core`, `broadcast-dash`,
+//! `broadcast-net`, `broadcast-hls`, `container-probe`, `isobmff`, `jiff`,
+//! `mpeg-ts`, `timed-metadata`, `transmux` and `url` (plus `media-plane` under
+//! `server`); `broadcast-client` and `multimux` build their DASH paths on it.
+//! The crate does no I/O and no clock reads.
+//!
+//! # Quickstart
+//!
+//! Parse an MPD under caller-supplied bounds and list the segments of one
+//! representation. The host still owns every HTTP request and clock reading.
+//!
+//! ```rust
+//! use broadcast_core::ParseWith;
+//! use broadcast_dash::Mpd;
+//! use broadcast_dash::limits::Limits;
+//! use dash_runtime::address::{PlanOptions, plan_representation};
+//! use dash_runtime::limits::AddressBounds;
+//! use dash_runtime::selection::RepRef;
+//!
+//! let xml = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static"
+//!                   mediaPresentationDuration="PT6S">
+//!   <Period><AdaptationSet mimeType="video/mp4">
+//!     <SegmentTemplate timescale="1000" duration="2000" startNumber="0"
+//!                      media="$RepresentationID$/$Number%03d$.m4s"/>
+//!     <Representation id="v1" bandwidth="500000"/>
+//!   </AdaptationSet></Period>
+//! </MPD>"#;
+//! let limits = Limits {
+//!     max_bytes: 4 << 20,
+//!     max_depth: 32,
+//!     max_elements: 100_000,
+//!     max_attribute_bytes: 8 * 1024,
+//!     max_attributes: 256,
+//!     max_periods: 1_000,
+//!     max_adaptation_sets: 1_000,
+//!     max_representations: 1_000,
+//!     max_timeline_entries: 100_000,
+//!     max_base_urls: 64,
+//!     max_segment_urls: 100_000,
+//! };
+//! let mpd = Mpd::parse_with(xml.as_bytes(), &limits).unwrap();
+//! let options = PlanOptions::new(AddressBounds {
+//!     max_timeline_segments: 1_000_000,
+//!     max_base_candidates: 64,
+//! });
+//! let planned = plan_representation(&mpd, RepRef::at(0, 0, 0), &options).unwrap();
+//! assert_eq!(planned.plan.len(), Some(3));
+//! ```
+//!
+//! # How do I...
+//!
+//! - Parse an MPD and enumerate segment URLs: [`address::plan_representation`],
+//!   `examples/list_segments.rs`.
+//! - Join a live presentation near its availability window:
+//!   [`client::DashClient`], `examples/live_window.rs`.
+//! - Play a static presentation to ordered samples with the host doing HTTP:
+//!   [`client::DashClient`], `examples/play_static.rs`.
+//! - Play a dynamic presentation across live MPD refreshes:
+//!   [`client::DashClient`], `examples/play_live.rs`.
+//! - Turn `UTCTiming` samples into a wall-clock mapping: [`timing::clock::UtcClock`],
+//!   `examples/play_live.rs`.
+//! - Choose a representation or switch audio: [`selection`],
+//!   `examples/play_static.rs`.
+//! - Bound what the parser and planner may read: [`limits`],
+//!   `examples/list_segments.rs`.
+//! - Drive a DASH-IF ingest origin: [`ingest`], `dash-runtime`'s server tests.
+//! - Assemble a dynamic MPD from media-plane state: [`server::render_mpd_at`],
+//!   `dash-runtime`'s server tests.
+//!
+//! # Modules
+//!
+//! Parsing and planning: [`mpd`] (consume-only MPD model), [`address`] (lazy
+//! segment plans), [`limits`] (caller-supplied bounds), [`timing`] (UTC clock
+//! and availability windows).
+//!
+//! Playback: [`client`] (state machine, actions, failures), [`selection`]
+//! (AdaptationSet and Representation choice).
+//!
+//! Origination: [`ingest`] (DASH-IF Interface-1 sans-IO core), [`server`]
+//! (feature `server`, the live-origin engine).
+//!
+//! Shared vocabulary: [`error`], [`ingest::IngestError`] (typed failures).
+//!
+//! # Feature flags
+//!
+//! - `std` (default): `std::error::Error` impls and the `server` engine.
+//! - `server`: the live-origin ingest and manifest assembly, over
+//!   `media-plane`.
+//! - `serde`: serialize/deserialize on supported model types.
+//!
+//! # Spec citations
+//!
+//! ISO/IEC 23009-1:2026 §5.3.9.4 (SegmentTemplate grammar), §5.3.9.5
+//! (derivation), §5.6 (BaseURL), §5.8.5.7 (UTCTiming), §5.10.3.3 (`emsg`),
+//! DASH-IF IOP v4.3 §4.3.3.2, ETSI EN 300 468 §5.1.1. Private transcriptions:
+//! `private/specs-verified/dash/23009-1-2026/`.
+#![deny(missing_docs)]
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 pub mod address;
 pub mod client;
