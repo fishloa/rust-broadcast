@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CEA-708: `BS` erases the one cell it backs over instead of truncating the rest of the row (R12-9, #4730).
 - CEA-708: an extended service block header carrying a number below 7, which §6.2.2 does not permit, is ignored instead of being routed to service 1-6 (R12-14, #4730).
 - CEA-708: `SetPenAttributes` with a non-zero text tag leaves the other pen attributes unchanged, as §8.10.5.9 (corrected by the May 2023 errata) requires; a zero text tag still applies them.
+- CEA-708: an identical repeated `DefineWindow` is ignored, so it no longer reapplies preset styles over attributes changed by `SetWindowAttributes` or `SetPenAttributes` (§8.10.5.2).
 
 ## [0.11.0] - 2026-11-22
 ### Breaking

@@ -316,6 +316,8 @@ pub struct Window {
     pub bg_opacity: Opacity,
     /// Text grid, `row_count` rows of `column_count` chars (rows are `String`s).
     rows: Vec<String>,
+    /// The six DefineWindow parameter bytes of the last applied definition.
+    definition: Option<[u8; 6]>,
     /// Current pen row.
     pen_row: usize,
     /// Current pen column.
@@ -357,6 +359,7 @@ impl Window {
             bg_color: Color::BLACK,
             bg_opacity: Opacity::Solid,
             rows: Vec::new(),
+            definition: None,
             pen_row: 0,
             pen_col: 0,
         }
@@ -893,7 +896,8 @@ impl Cea708Decoder {
         WINDOW_MAP_CMD_LEN
     }
 
-    /// DefineWindow DF0–DF7 (§8.10.5.2): 6 parameter bytes.
+    /// DefineWindow DF0–DF7 (§8.10.5.2): 6 parameter bytes. A repeat of the
+    /// stored definition is ignored, including its style presets.
     fn define_window(service: &mut Service, data: &[u8]) -> usize {
         const TOTAL: usize = 7;
         if data.len() < TOTAL {
@@ -907,8 +911,14 @@ impl Cea708Decoder {
         let p5 = data[P5_OFFSET];
         let p6 = data[P6_OFFSET];
 
+        let params = [p1, p2, p3, p4, p5, p6];
         let creating = service.windows[id].is_none();
         let w = service.windows[id].get_or_insert_with(Window::new);
+        if !creating && w.definition == Some(params) {
+            service.current_window = Some(id);
+            return TOTAL;
+        }
+        w.definition = Some(params);
 
         w.priority = p1 & WINDOW_PRIORITY_MASK;
         w.column_lock = (p1 >> COLUMN_LOCK_SHIFT) & BIT_FLAG_MASK != 0;
