@@ -5422,6 +5422,8 @@ impl StreamingTsDemux {
         self
     }
 
+    /// Set whether AFD and bar data persist until replaced or reset at a
+    /// random-access picture without AFD (ANSI/SCTE 128-1 §8.2.3-8.2.4).
     #[must_use]
     pub fn with_afd_persistence(mut self, policy: AfdPersistence) -> Self {
         self.afd_persistence = policy;
@@ -5453,6 +5455,8 @@ impl StreamingTsDemux {
         self.limits.max_pes_unit_bytes
     }
 
+    /// The number of degraded-input events dropped by the caller-supplied
+    /// queue cap since this demuxer was built.
     pub fn degraded_events_dropped(&self) -> u64 {
         self.degraded_dropped
     }

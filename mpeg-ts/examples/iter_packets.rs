@@ -31,6 +31,7 @@ const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::new
     &mpeg_ts::resync::PacketStride::ALL,
     mpeg_ts::resync::Unlocked::KeepWindow,
 );
+use mpeg_ts::resync::TsResync;
 use mpeg_ts::ts::{ScramblingControl, TsPacket};
 
 fn main() {
@@ -45,6 +46,7 @@ fn main() {
         std::process::exit(1);
     });
 
+    let mut resync = TsResync::new(RESYNC);
     let mut total = 0u64;
     let mut scrambled = 0u64;
     let mut pid_counts: HashMap<u16, u64> = HashMap::new();
@@ -57,6 +59,7 @@ fn main() {
         let Ok(pkt) = TsPacket::parse(&raw) else {
             continue;
         };
+        resync.feed(&raw);
         total += 1;
         let hdr = &pkt.header;
         *pid_counts.entry(hdr.pid.value()).or_insert(0) += 1;

@@ -438,6 +438,10 @@ impl DashifIngestSession {
         self.finish_segment(handle)
     }
 
+    /// Open one segment for `rep` with its `number`/`time` from the URL.
+    /// Returns [`IngestError::SegmentInProgress`] if a segment is already
+    /// open, or the header/manifest errors when prerequisites are absent.
+    /// Duplicate segments are marked to be swallowed when bytes arrive.
     pub fn begin_segment(
         &mut self,
         rep: impl AsRef<str>,
@@ -480,6 +484,10 @@ impl DashifIngestSession {
         })
     }
 
+    /// Supply the next bytes of an open segment. Complete `styp`/`moof`/`mdat`
+    /// box groups are demuxed and emitted as soon as their `mdat` ends; the
+    /// remainder stays buffered in the handle. Duplicate segments are
+    /// consumed without emission.
     pub fn push_segment_bytes(
         &mut self,
         handle: &mut SegmentHandle,
@@ -570,6 +578,8 @@ impl DashifIngestSession {
         Ok(())
     }
 
+    /// Close an open segment, flushing any complete box group and reporting
+    /// an incomplete remainder as damaged (§5.3.5e).
     pub fn finish_segment(&mut self, mut handle: SegmentHandle) -> Result<(), SessionError> {
         let push_res = self.push_segment_bytes(&mut handle, &[]);
         let rep_id = handle.rep_id.clone();

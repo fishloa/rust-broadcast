@@ -5,7 +5,12 @@
 //! Demonstrates feeding a 188-byte TS packet into `SectionReassembler` and
 //! recovering the completed PSI section bytes.
 
+use mpeg_ts::mux::SectionPacketiser;
+use mpeg_ts::pid::well_known;
 use mpeg_ts::ts::{SectionReassembler, TsPacket};
+use mpeg_ts::unit::{
+    AfterContinuation, Duplicates, Framing, PointerCheck, UnitLength, UnitOptions, UnitReassembler,
+};
 
 // A real PAT packet extracted from the m6-single.ts test fixture.
 // PID = 0x0000, PUSI = 1, table_id = 0x00 (PAT), transport_stream_id = 1.
@@ -24,6 +29,19 @@ const PAT_PACKET: [u8; 188] = [
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
 ];
 
+/// The PAT section is length-prefixed; this example's framing reads that
+/// one-byte length and treats `0xFF` as stuffing.
+struct PatFraming;
+
+impl Framing for PatFraming {
+    fn length(&self, buf: &[u8]) -> UnitLength {
+        match buf[0] {
+            0xFF => UnitLength::Stuffing,
+            len => UnitLength::Total(usize::from(len) + 1),
+        }
+    }
+}
+
 fn main() {
     let pkt = TsPacket::parse(&PAT_PACKET).expect("hardcoded packet must parse");
     println!(
@@ -32,6 +50,7 @@ fn main() {
         pkt.header.pusi,
         pkt.header.has_payload()
     );
+    assert_eq!(pkt.header.pid, well_known::PAT);
 
     let mut reasm = SectionReassembler::default();
 
@@ -39,9 +58,22 @@ fn main() {
         reasm.feed(payload, pkt.header.pusi);
     }
 
+    let mut units = UnitReassembler::new(
+        PatFraming,
+        UnitOptions::new(
+            AfterContinuation::DiscardRest,
+            PointerCheck::Authoritative,
+            Duplicates::Any,
+            std::num::NonZeroUsize::new(1024).unwrap(),
+        ),
+    );
+
     while let Some(section) = reasm.pop_section() {
+        let mut packets = Vec::new();
+        let count =
+            SectionPacketiser::new(well_known::PAT).packetise_into(&[&section], &mut packets);
         println!(
-            "section: {} bytes, table_id=0x{:02X}",
+            "re-packetised {count} PAT packet(s), section: {} bytes, table_id=0x{:02X}",
             section.len(),
             section[0]
         );
@@ -49,6 +81,12 @@ fn main() {
         if section.len() >= 5 {
             let ts_id = u16::from_be_bytes([section[3], section[4]]);
             println!("  transport_stream_id={ts_id}");
+        }
+        if let Some(payload) = pkt.payload {
+            units.feed(payload, pkt.header.pusi, None);
+            if let Some(unit) = units.pop() {
+                println!("  unit reassembled: {} bytes", unit.len());
+            }
         }
     }
 }

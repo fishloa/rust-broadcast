@@ -8,6 +8,12 @@ Convert DPI / timed-metadata signalling between **SCTE-35**, **HLS
 `EXT-X-DATERANGE`** and **DASH `emsg`** losslessly. `no_std` + `alloc`,
 independently versioned.
 
+Built on `scte35-splice`, `isobmff`, `broadcast-hls`, `broadcast-common` and
+`broadcast-core`; used by `caption-convert`, `transmux`, `hls-runtime` and
+`multimux`. The [crate-root guide](https://docs.rs/timed-metadata) has the
+quickstart, the `How do I...` task index, the module map, feature flags and
+spec citations.
+
 ```toml
 [dependencies]
 timed-metadata = "0.13"
