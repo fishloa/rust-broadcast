@@ -23,14 +23,14 @@ assert_eq!(&merge.poll().unwrap().0[..], b"next-packet");
 
 ## How do I...
 
-- Observe raw bytes without blocking a source? `ByteTap`, `TapPoint`, `examples/byte_tap_wire_observer.rs`.
-- Reduce several byte inputs to one stream? `ByteMerge`, `MergePolicy`, `examples/ingest_trunk_playback.rs`.
-- Drive a protocol session into a trunk? `IngestDriver`, `ListenDriver`, `AdmittedDriver`, `examples/ingest_trunk_playback.rs`.
-- Publish and read samples and segments? `Trunk`, `TrunkWriter`, `SampleCursor`, `SegmentCursor`, `examples/ingest_trunk_playback.rs`.
-- Cut a programme into parts and segments? `ProgramSegmenter` in `segmenter::program`.
-- Serve a request or push a rendition? `ServedEgress`, `SegmentEgress`, `PushEgress`.
-- Read a bounded file input? `StreamingFileSession`, `FileInput` in `file_stream`.
-- Reclaim old segments into storage? `RetentionDriver`, `SegmentSink` in `retention`.
+- Observe raw bytes without blocking a source? `ByteTap`, `TapPoint`, `examples/byte_merge_observer.rs`.
+- Reduce several byte inputs to one stream? `ByteMerge`, `MergePolicy`, `examples/byte_merge_observer.rs`.
+- Drive a protocol session into a trunk? `IngestDriver`, `ListenDriver`, `AdmittedDriver`, `IngestSession`, `examples/listen_admitted.rs`.
+- Publish and read samples and segments? `Trunk`, `TrunkWriter`, `SegmentCursor`, `SampleCursor`, `examples/segment_egress_retention.rs`.
+- Cut a programme into parts and segments? `ProgramSegmenter`, `examples/program_segmenter.rs`.
+- Serve a request from a trunk? `ServedEgress`, `SegmentEgress`, `examples/segment_egress_retention.rs`.
+- Read a bounded file input? `StreamingFileSession`, `FileInput`, `examples/file_stream_playout.rs`.
+- Reclaim old segments into storage? `RetentionDriver`, `SegmentSink`, `examples/segment_egress_retention.rs`.
 
 ## Modules
 

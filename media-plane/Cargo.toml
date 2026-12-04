@@ -43,6 +43,7 @@ broadcast-hls     = { path = "../broadcast-hls", version = "0.10.0", optional = 
 [dev-dependencies]
 mpeg-ts = { path = "../mpeg-ts", version = "0.11.0", default-features = false }
 mpeg-ps = { path = "../mpeg-ps", version = "0.11.0", default-features = false }
+broadcast-matroska = { path = "../broadcast-matroska", version = "0.1.0", default-features = false }
 test-fixtures = { path = "../test-fixtures" }
 # The bounded-memory file-playout tests generate their 256 MiB captures at test
 # time with `test_harness::big_media`'s incremental writers and measure the

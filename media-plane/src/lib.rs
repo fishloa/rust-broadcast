@@ -33,25 +33,23 @@
 //! # How do I...
 //!
 //! - **Observe raw bytes without blocking a source?** [`ByteTap`] and
-//!   [`TapPoint`] in `examples/byte_tap_wire_observer.rs`.
+//!   [`TapPoint`] in `examples/byte_merge_observer.rs`.
 //! - **Reduce several byte inputs to one stream?** [`ByteMerge`] and
-//!   [`MergePolicy`] in `examples/ingest_trunk_playback.rs`.
+//!   [`MergePolicy`] in `examples/byte_merge_observer.rs`.
 //! - **Drive a protocol session into a trunk?** [`IngestDriver`],
-//!   [`ListenDriver`], [`IngestSession`] and [`AdmittedDriver`] in
-//!   `examples/ingest_trunk_playback.rs`.
+//!   [`ListenDriver`], [`AdmittedDriver`] and [`IngestSession`] in
+//!   `examples/listen_admitted.rs`.
 //! - **Publish and read samples and segments?** [`Trunk`], [`TrunkWriter`],
-//!   [`SampleCursor`] and [`SegmentCursor`] in
-//!   `examples/ingest_trunk_playback.rs`.
-//! - **Cut a programme into parts and segments?** [`segmenter::program::ProgramSegmenter`] in
-//!   `media-plane/src/segmenter/program.rs`; hosts drive it through
-//!   `multimux::source::segment`.
-//! - **Serve a request from a trunk?** [`ServedEgress`], [`SegmentEgress`]
-//!   and [`PushEgress`]; the working implementations live in `hls-runtime`
-//!   and `multimux`.
+//!   [`SegmentCursor`] and [`SampleCursor`] in
+//!   `examples/segment_egress_retention.rs`.
+//! - **Cut a programme into parts and segments?** [`segmenter::program::ProgramSegmenter`]
+//!   in `examples/program_segmenter.rs`.
+//! - **Serve a request from a trunk?** [`ServedEgress`] and [`SegmentEgress`]
+//!   in `examples/segment_egress_retention.rs`.
 //! - **Read a bounded file input?** [`file_stream::StreamingFileSession`] and
-//!   [`file_stream::FileInput`] in `file_stream`.
+//!   [`file_stream::FileInput`] in `examples/file_stream_playout.rs`.
 //! - **Reclaim old segments into storage?** [`RetentionDriver`] and
-//!   [`SegmentSink`] in `retention`.
+//!   [`SegmentSink`] in `examples/segment_egress_retention.rs`.
 //!
 //! # Modules
 //!
