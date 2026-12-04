@@ -110,7 +110,7 @@ use broadcast_bitstream::nal::{AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, nal_unit_ty
 use broadcast_core::ids::TrackId;
 use isobmff::mp4esds::{EsdsBox, OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO};
 use isobmff::nalu_types::HEVC_SPS_NUT;
-use mpeg_ts::descriptor_loop::{DESCRIPTOR_HEADER_LEN, RawDescriptorLoop};
+use mpeg_ts::descriptor_loop::RawDescriptorLoop;
 
 // ── PID / PSI constants (ISO/IEC 13818-1 §2.4.4) ────────────────────────────
 
@@ -1746,17 +1746,12 @@ fn merge_es_info_descriptors(inherited: &[u8], synthesized: &[Vec<u8>]) -> Resul
 
     let mut out = Vec::with_capacity(inherited.len() + total_param_len(synthesized));
     for item in RawDescriptorLoop::new(inherited).entries() {
-        let (tag, body, raw) = match item {
-            Ok(e) => (e.tag, e.body, e.raw),
-            Err(mpeg_ts::Error::DescriptorBodyTruncated { offset, tag, .. }) => {
-                let tail = &inherited[offset..];
-                (tag, &tail[DESCRIPTOR_HEADER_LEN..], tail)
-            }
-            Err(_) => break,
+        let Ok(entry) = item else {
+            break;
         };
-        let key = descriptor_dedup_key(tag, body);
-        if tag != DESCRIPTOR_TAG_CA && !synthesized_keys.contains(&key) {
-            out.extend_from_slice(raw);
+        let key = descriptor_dedup_key(entry.tag, entry.body);
+        if entry.tag != DESCRIPTOR_TAG_CA && !synthesized_keys.contains(&key) {
+            out.extend_from_slice(entry.raw);
         }
     }
     for d in synthesized {
@@ -3297,6 +3292,49 @@ mod tests {
     }
 
     // ── ES_info descriptor passthrough policy (issue #775) ──────────────────
+
+    #[test]
+    fn merge_es_info_descriptors_drops_a_truncated_tail_before_appending() {
+        // A trailing ISO_639_language_descriptor declares nine body bytes but
+        // carries one. Keeping it would make its length swallow the
+        // synthesized registration descriptor appended after it (#4789).
+        let inherited = alloc::vec![
+            DESCRIPTOR_TAG_ISO_639_LANGUAGE_FOR_TEST,
+            0x04,
+            b'H',
+            b'E',
+            b'V',
+            b'C',
+            0x0A,
+            0x09,
+            0x01
+        ];
+        let synthesized = alloc::vec![alloc::vec![0x05, 0x04, b'D', b'O', b'V', b'I']];
+        let merged = merge_es_info_descriptors(&inherited, &synthesized).expect("no overflow");
+        let entries: alloc::vec::Vec<_> = RawDescriptorLoop::new(&merged).entries().collect();
+        assert!(
+            entries.iter().all(|e| e.is_ok()),
+            "every descriptor in the merged loop must be framed: {entries:?}"
+        );
+        assert_eq!(
+            merged,
+            alloc::vec![
+                DESCRIPTOR_TAG_ISO_639_LANGUAGE_FOR_TEST,
+                0x04,
+                b'H',
+                b'E',
+                b'V',
+                b'C',
+                0x05,
+                0x04,
+                b'D',
+                b'O',
+                b'V',
+                b'I'
+            ],
+            "the complete descriptor survives and only the truncated tail is dropped"
+        );
+    }
 
     #[test]
     fn merge_es_info_descriptors_denies_ca_and_preserves_order() {
