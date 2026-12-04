@@ -115,10 +115,13 @@ characters, 708 delays, timeline breaks). See `examples/cc_to_webvtt.rs`.
   `webvtt_to_srt`, `srt_to_webvtt`.
 - `ttml_to_webvtt` / `ttml_to_srt` / `parse_ttml` (feature `ttml`): TTML / IMSC 1.1
   Text to cues (`StyledCue`) and to WebVTT / SRT, returning `Converted { text,
-  report }`; the caller supplies the `XmlLimits`. `write_imsc_text`,
+  report }`; the caller supplies `TtmlLimits { xml, max_style_depth }`. `write_imsc_text`,
   `imsc_text_from_cues` / `_webvtt` / `_srt` and `into_imsc_text` write IMSC 1.1
   Text with `ttp:tickRate="90000"` times (exact), a region per CEA-608
   placement (`PlacedCue`, `Placement`), and a report.
+- `ConversionReport` / `Converted` / `Feature` / `ReportItem` (available with
+  `cc-data` or `teletext`, not just `ttml`): the extractors and converters expose
+  `take_report()`, which drains what extraction left out since the last read.
 - `matrix`: `MATRIX`, `MatrixEntry`, `SourceFormat`, `TargetFormat`, `Support`,
   `lookup` (returns `Option`, never panics), `check` (returns `Error::Unsupported`
   with the reason).
@@ -137,7 +140,7 @@ characters, 708 delays, timeline breaks). See `examples/cc_to_webvtt.rs`.
 
 ## Related crates
 
-Depends on `timed-metadata` (`MediaTime`, the 33-bit PTS unroll), `cc-data`,
+Depends on `timed-metadata` (`timed_metadata::MediaTime`, the 33-bit PTS unroll), `cc-data`,
 `dvb-vbi` (carriage and EN 300 706 page decode), `broadcast-common`. Siblings: `dvb-subtitle` (bitmap segments), `ttml-subtitle`
 (TTML/IMSC parsing and validation).
 

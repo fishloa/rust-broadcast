@@ -17,12 +17,13 @@ packagers, QC tools and converters that need the model rather than a rendering.
 
 **Does not.**
 - It does not render, lay out or burn in subtitles, and does not resolve style
-  inheritance or region geometry.
+  inheritance or region geometry in the typed tree; the separate `flatten`
+  pass resolves style references and region flow for text converters.
 - It is not a full IMSC conformance checker: `valid: true` means only that the
   implemented checks passed (see "Standards supported").
-- It does not convert TTML to WebVTT/SRT (`caption-convert` lists TTML/IMSC
-  source conversion as a documented gap) and does not decode image data
-  carried in `<image>` / `smpte:image`.
+- It does not convert TTML to WebVTT/SRT itself; `caption-convert` uses the
+  `flatten` pass to do that and owns the WebVTT/SRT writers. It does not decode
+  image data carried in `<image>` / `smpte:image`.
 - It does not package TTML into ISO BMFF (`transmux` does that).
 - Comments, processing instructions and attribute order are not preserved (see
   "Round-Trip Guarantee"); round-trip is semantic, not byte-exact.
@@ -90,6 +91,10 @@ cargo run -p ttml-subtitle --example from_scratch
   serializes them.
 - **Time:** `TimeExpression` and `time::parse_time_expression`.
 - **Foreign content:** `ForeignAttribute`, `UnknownElement`, `UnknownNode`.
+- **Flatten:** `flatten::flatten(doc, limits)` resolves timing, referential
+  styling, region flow and inline text into timed paragraphs; uncarryable facts
+  are `Finding`s, including `FindingKind::StyleCycle` and
+  `FindingKind::StyleChainTooDeep`. The caller supplies `FlattenLimits`.
 - **Validation:** `Validator::new(Profile, ImscVersion)` returning a
   `ValidationResult` listing every violation found (not just the first).
 - **Errors:** `Error` / `Result`.
@@ -109,7 +114,7 @@ cargo run -p ttml-subtitle --example from_scratch
 ## Related crates
 
 Depends on `broadcast-common` and `broadcast-core` (error/length helpers) and `quick-xml`.
-`caption-convert` documents TTML/IMSC source conversion as not yet supported;
+`caption-convert` consumes `flatten` for TTML/IMSC source conversion;
 `transmux` packages subtitle tracks; `dvb-subtitle` handles DVB bitmap
 subtitles (a different format).
 

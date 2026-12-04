@@ -104,7 +104,7 @@ assert_eq!(emsg_to_scte35(&emsg).unwrap(), raw);
 - **`Timeline` / `TimeAnchor`**: stateful session, PTS to UTC mapping, 33-bit PTS
   wrap-unroll via `broadcast_common::clock33`; RFC 3339 output through `jiff`
   (out-of-range instants clamp rather than print odd years).
-- **`DateRange`**: re-exported from `broadcast-hls`, the workspace's one typed
+- **`DateRange`**: from `broadcast-hls`, the workspace's one typed
   `EXT-X-DATERANGE` model (checked rendering: `to_tag_line` returns `Result`,
   and an `ID`/`CLASS` containing `"`, CR or LF, or a NaN / negative duration,
   is rejected). This crate only decides which attributes a SCTE-35 event puts
