@@ -208,8 +208,8 @@ broadcast_core::impl_spec_display!(PreloadHintType);
 #[non_exhaustive]
 pub enum ParseDiagnosticKind {
     /// An `#EXT-X-PROGRAM-DATE-TIME` value that is not an ISO 8601 date-time (RFC 8216 §4.3.2.6;
-    /// a bare date is one): the tag was dropped and its segment has no
-    /// [`MediaSegment::program_date_time`].
+    /// a bare date is one): the tag is kept verbatim among the segment's
+    /// pre-tags and reported, but sets no [`MediaSegment::program_date_time`].
     InvalidProgramDateTime,
     /// An `#EXTINF` or `#EXT-X-BYTERANGE` (a tag that needs a following URI
     /// line to close a Media Segment) appeared with no URI line before the end
@@ -240,7 +240,7 @@ impl ParseDiagnosticKind {
 broadcast_core::impl_spec_display!(ParseDiagnosticKind);
 
 /// A defect [`MediaPlaylist::parse`] tolerated instead of failing the playlist: parsing went on,
-/// and the offending tag was dropped unless its [`ParseDiagnosticKind`] says it is kept. Read
+/// and the offending tag's treatment is stated by its [`ParseDiagnosticKind`]. Read
 /// from [`MediaPlaylist::diagnostics`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -3128,7 +3128,7 @@ impl AttrValue {
     /// one), choosing [`Self::quoted`] or [`Self::bare`] from a static
     /// table of known RFC 8216bis quoted-string attribute names
     /// (§4.4.6.2 / §4.4.6.2.1 — spec text at
-    /// `private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt` lines 2637-2980) for a
+    /// `private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`, lines 2643-3055) for a
     /// recognized name, falling back to sniffing the value's content for
     /// one this crate doesn't recognize (a non-`,`/`"`/whitespace/
     /// non-empty value is left unquoted). Prefer calling
