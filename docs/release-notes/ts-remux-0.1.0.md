@@ -1,7 +1,3 @@
----
-status: DRAFT
----
-
 # ts-remux 0.1.0
 
 _Released 2026-12-04._

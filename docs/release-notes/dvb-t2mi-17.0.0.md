@@ -1,7 +1,3 @@
----
-status: DRAFT
----
-
 # dvb-t2mi 17.0.0
 
 _Released 2026-12-04._

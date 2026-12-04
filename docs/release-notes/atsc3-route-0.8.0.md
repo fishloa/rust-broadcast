@@ -1,7 +1,3 @@
----
-status: DRAFT
----
-
 # atsc3-route 0.8.0
 
 _Released 2026-12-04._
