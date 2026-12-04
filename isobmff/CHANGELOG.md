@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Whole-file rewrites of progressive files with several `mdat` boxes or several tracks pointing at one sample range are byte-identical: the plan carries the source box positions and header forms, the writer emits each box at its source boundary and writes a shared byte range once while every track's chunk offsets name it (#4704).
+- The progressive writer emits no write for a zero-length sample, so a duplicate zero-size track does not claim a range its samples share (#4704).
 - The fragmented writer skips a recorded track whose `trun` declares samples the walk never delivered instead of failing the whole rewrite with `LayoutMismatch` (#4704).
 - A whole-file rewrite carries a source `styp` and the boxes around its segment index, one `sidx` per segment, and a recorded `sidx`'s reference count, duration, size, SAP fields and first offset when those agree with the fragments written, so those files rewrite byte for byte (#4704).
 - A `trun.data_offset` that leaves the signed 32-bit field is now a typed `Error::FragmentTooLarge` instead of `InvalidValue`, so a rewrite whose source fragment cannot be placed in the output refuses with the size-limit class the callers already handle (#4704).
@@ -17,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `writer::Layout` is no longer `Copy` (it carries the source `mdat` spans) and gains `mdats: Vec<plan::MdatSpan>` with `Layout::with_mdats`. `plan::MovieShell` gains `mdats: Vec<plan::MdatSpan>`. `plan::SamplePlan::new` takes one more argument. `plan::SourceChunks::new` is the constructor for the new-plan field (#4704).
+- `plan::MdatSpan` is new (`new`, `payload_len`, `end`), as is `writer::ProgressiveWriter` behaviour: `media_lead`/`leading_mdats` accept a caller's bytes but emit nothing when the source `mdat` layout is reproduced (#4704).
 - `frag_layout::SegmentIndexForm` is no longer `Copy` and gains `reserved`, `first_offset`, `references: Vec<SegmentIndexReference>` and `fragments`; `SegmentIndexReference`, `FragmentIndex::index_prefix`/`index_suffix`/`per_fragment_index` are new. The fragmented writer emits the recorded per-segment index boxes before their own fragment (#4704).
 - `frag_layout::RunLayout` gains `trailing: Vec<u8>` (the bytes past the recorded `trun` sample table).
 - `Error::ArithmeticOverflow` and `Error::TimeOverflow` are new variants.
