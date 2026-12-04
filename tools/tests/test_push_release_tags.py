@@ -464,3 +464,14 @@ def test_only_stale_run_at_another_sha_is_nothing_ran(env):
     env.gh_raw("cratea-v1.0.0", "completed failure " + "0" * 40 + "\n")
     r = env.run("cratea-v1.0.0", "crateb-v1.0.0", "cratec-v1.0.0")
     assert r.returncode != 0
+
+
+def test_member_outside_the_root_is_found_through_the_workspace_list(env):
+    env.commit_file("Cargo.toml", '[workspace]\nmembers = ["cratea", "crateb", "tombstones/cratet"]\n')
+    env.commit_file("tombstones/cratet/Cargo.toml", '[package]\nname = "cratet"\nversion = "0.3.0"\n')
+    env.commit_file("docs/release-notes/cratet-0.3.0.md", "# cratet 0.3.0\n\nbody\n")
+    env.git("tag", "cratet-v0.3.0")
+    env.gh("cratet-v0.3.0", "completed success\n")
+    r = env.run("cratet-v0.3.0")
+    assert r.returncode == 0, r.stdout
+    assert env.remote_tags() == ["cratet-v0.3.0"]

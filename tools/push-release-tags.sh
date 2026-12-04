@@ -163,10 +163,11 @@ dep_live() {
 deps_live_at() {
     local ref="$1" skip="$2"
     shift 2
-    local c manifest dep req line rc deps_out drc members
+    local c cdir manifest dep req line rc deps_out drc members
     members=$(git show "$ref:Cargo.toml" 2>/dev/null | python3 "$RELEASE_DEPS" members 2>/dev/null | paste -sd, -) || members=""
     for c in "$@"; do
-        manifest=$(git show "$ref:$c/Cargo.toml" 2>/dev/null) || { echo "$c: no $c/Cargo.toml in $ref"; return 1; }
+        cdir=$(crate_dir "$ref" "$c")
+        manifest=$(git show "$ref:$cdir/Cargo.toml" 2>/dev/null) || { echo "$c: no $cdir/Cargo.toml in $ref"; return 1; }
         deps_out=$(printf '%s\n' "$manifest" | python3 "$RELEASE_DEPS" deps --skip "$skip" --members "$members" 2>&1); drc=$?
         if [ "$drc" -ne 0 ]; then
             echo "$c: release_deps.py deps failed (exit $drc): $deps_out"
@@ -181,7 +182,16 @@ deps_live_at() {
     return 0
 }
 
-manifest_version() { grep -m1 '^version' "$1/Cargo.toml" 2>/dev/null | sed 's/.*"\(.*\)".*/\1/'; }
+# The directory of crate <2> in <1>'s tree ("" = the working tree).
+crate_dir() {
+    local root
+    if [ -z "$1" ]; then root=$(cat Cargo.toml 2>/dev/null)
+    else root=$(git show "$1:Cargo.toml" 2>/dev/null); fi
+    [ -n "$root" ] || { echo "$2"; return; }
+    printf '%s\n' "$root" | python3 "$RELEASE_DEPS" member-dir "$2"
+}
+
+manifest_version() { grep -m1 '^version' "$(crate_dir "" "$1")/Cargo.toml" 2>/dev/null | sed 's/.*"\(.*\)".*/\1/'; }
 
 is_lockstep_tag() { [[ "$1" =~ ^v[0-9] ]]; }
 
@@ -255,13 +265,14 @@ for tag in "${TAGS[@]}"; do
         echo "  $n. $tag  REFUSED: tag points at ${tagc:0:12} but HEAD is ${HEAD_SHA:0:12} (check out the release commit, or pass --allow-tag-commit <sha>)"
         errors=$((errors + 1)); continue
     fi
-    have=$(git show "$tag:$crate/Cargo.toml" 2>/dev/null | python3 "$RELEASE_DEPS" version 2>/dev/null)
+    cdir=$(crate_dir "$tag" "$crate")
+    have=$(git show "$tag:$cdir/Cargo.toml" 2>/dev/null | python3 "$RELEASE_DEPS" version 2>/dev/null) || have=""
     if [ -z "$have" ]; then
-        echo "  $n. $tag  REFUSED: no readable $crate/Cargo.toml in the tagged tree"
+        echo "  $n. $tag  REFUSED: no readable $cdir/Cargo.toml in the tagged tree"
         errors=$((errors + 1)); continue
     fi
     if [ "$have" != "$want" ]; then
-        echo "  $n. $tag  REFUSED: $crate/Cargo.toml at the tag says $have, tag says $want"
+        echo "  $n. $tag  REFUSED: $cdir/Cargo.toml at the tag says $have, tag says $want"
         errors=$((errors + 1)); continue
     fi
     note="docs/release-notes/$crate-$want.md"
