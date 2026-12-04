@@ -575,7 +575,10 @@ impl<D: CaDevice> Driver<D> {
                 return Ok(false);
             }
             self.settle_until = None;
-            self.awaiting_present = false;
+            if std::mem::take(&mut self.awaiting_present) {
+                let info = self.device.slot_info()?;
+                self.handle_slot_info(info)?;
+            }
             let mut pending = std::mem::take(&mut self.deferred_writes).into_iter();
             while let Some(w) = pending.next() {
                 match self.device.write(&w) {
@@ -1600,6 +1603,36 @@ pub(crate) mod tests {
         clock.advance(SETTLE);
         d.pump(Duration::from_millis(10)).unwrap();
         assert_eq!(create_tc_writes(&d), 1, "sent once, after the window");
+    }
+
+    /// #4767: a module pulled during the settle window is reported at expiry
+    /// and the queued `Create_T_C` is not written to the empty slot.
+    #[test]
+    fn a_module_pulled_through_the_settle_window_is_removed_at_expiry() {
+        let clock = TestClock::new();
+        let mut d = settling_driver(&clock);
+        d.pump(Duration::from_millis(10)).unwrap();
+        d.device_mut().inner.slot.module_present = false;
+        d.init().unwrap();
+        d.take_notifications();
+        clock.advance(Duration::from_millis(500));
+        d.pump(Duration::from_millis(10)).unwrap();
+        assert!(d.take_notifications().is_empty());
+
+        clock.advance(SETTLE);
+        d.pump(Duration::from_millis(10)).unwrap();
+        let notes = d.take_notifications();
+        assert!(
+            notes
+                .iter()
+                .any(|n| matches!(n, Notification::HotPlug(HotPlug::CamRemoved))),
+            "{notes:?}"
+        );
+        assert_eq!(
+            create_tc_writes(&d),
+            0,
+            "nothing is written to an empty slot"
+        );
     }
 
     /// #4767: once the window has ended an absent read is a real removal.
