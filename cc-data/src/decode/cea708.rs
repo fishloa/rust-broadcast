@@ -511,6 +511,50 @@ impl Service {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct DamageCounts {
+    uninterpreted: usize,
+    truncated: usize,
+}
+
+impl DamageCounts {
+    fn observe(&mut self, kind: DamageKind) {
+        match kind {
+            DamageKind::MetadataUninterpreted => {
+                self.uninterpreted = self.uninterpreted.saturating_add(1)
+            }
+            DamageKind::InputTruncated => self.truncated = self.truncated.saturating_add(1),
+            _ => {}
+        }
+    }
+
+    fn take(&mut self) -> Vec<Damage> {
+        let mut out = Vec::new();
+        if self.uninterpreted > 0 {
+            out.push(
+                Damage::new(
+                    DamageKind::MetadataUninterpreted,
+                    Severity::Informational,
+                    "C3 variable-length command",
+                )
+                .with_ordinal(self.uninterpreted as u64),
+            );
+        }
+        if self.truncated > 0 {
+            out.push(
+                Damage::new(
+                    DamageKind::InputTruncated,
+                    Severity::Degraded,
+                    "C3 variable-length command",
+                )
+                .with_ordinal(self.truncated as u64),
+            );
+        }
+        *self = Self::default();
+        out
+    }
+}
+
 /// CEA-708 (DTVCC) caption decoder.
 ///
 /// Feed it [`CcTriplet`]s (or raw `cc_data` byte pairs) from the DTVCC stream
@@ -537,9 +581,10 @@ pub struct Cea708Decoder {
     /// Bit `n` set once a service block with content has arrived for service
     /// `n` (1 to 63), whether or not this decoder models that service.
     services_seen: u64,
-    /// Reports for C3 commands the decoder skipped without interpreting.
+    /// One counter per kind of report: the decoder never holds more than the
+    /// two reports it can emit, whatever the length of the input stream.
     #[cfg_attr(feature = "serde", serde(skip))]
-    damage: Vec<Damage>,
+    damage: DamageCounts,
 }
 
 impl Default for Cea708Decoder {
@@ -557,7 +602,7 @@ impl Cea708Decoder {
             packet: Vec::new(),
             last_seq: None,
             services_seen: 0,
-            damage: Vec::new(),
+            damage: DamageCounts::default(),
         }
     }
 
@@ -748,7 +793,7 @@ impl Cea708Decoder {
         services: &mut [Service; NUM_SERVICES],
         index: usize,
         block: &[u8],
-        damage: &mut Vec<Damage>,
+        damage: &mut DamageCounts,
     ) {
         let mut i = 0usize;
         while i < block.len() {
@@ -775,7 +820,7 @@ impl Cea708Decoder {
         services: &mut [Service; NUM_SERVICES],
         index: usize,
         data: &[u8],
-        damage: &mut Vec<Damage>,
+        damage: &mut DamageCounts,
     ) -> usize {
         let b = data[0];
         match b {
@@ -817,7 +862,7 @@ impl Cea708Decoder {
         services: &mut [Service; NUM_SERVICES],
         index: usize,
         data: &[u8],
-        damage: &mut Vec<Damage>,
+        damage: &mut DamageCounts,
     ) -> usize {
         let Some(&base) = data.get(1) else {
             return 1;
@@ -846,23 +891,9 @@ impl Cea708Decoder {
                     .map_or(0, |d| (d & C3_LENGTH_MASK) as usize);
                 let consumed = C3_VARIABLE_HEADER_LEN + n;
                 if consumed <= data.len() {
-                    damage.push(
-                        Damage::new(
-                            DamageKind::MetadataUninterpreted,
-                            Severity::Informational,
-                            "C3 variable-length command",
-                        )
-                        .with_ordinal(u64::from(base)),
-                    );
+                    damage.observe(DamageKind::MetadataUninterpreted);
                 } else {
-                    damage.push(
-                        Damage::new(
-                            DamageKind::InputTruncated,
-                            Severity::Degraded,
-                            "C3 variable-length command",
-                        )
-                        .with_ordinal(u64::from(base)),
-                    );
+                    damage.observe(DamageKind::InputTruncated);
                 }
                 consumed
             }
@@ -880,44 +911,28 @@ impl Cea708Decoder {
     fn handle_set_depth(
         services: &mut [Service; NUM_SERVICES],
         data: &[u8],
-        damage: &mut Vec<Damage>,
+        damage: &mut DamageCounts,
     ) -> usize {
         let Some(&header) = data.get(C3_LENGTH_BYTE_OFFSET) else {
-            damage.push(Damage::new(
-                DamageKind::InputTruncated,
-                Severity::Degraded,
-                "SetDepth header",
-            ));
+            damage.observe(DamageKind::InputTruncated);
             return data.len().max(1);
         };
         const SET_DEPTH_HEADER_PREFIX: u8 = 0xC0;
         if header & SET_DEPTH_HEADER_PREFIX != SET_DEPTH_HEADER_PREFIX {
-            damage.push(Damage::new(
-                DamageKind::MetadataUninterpreted,
-                Severity::Informational,
-                "C3 command with SetDepth service-link code",
-            ));
+            damage.observe(DamageKind::MetadataUninterpreted);
             let len = usize::from(header & C3_LENGTH_MASK);
             let consumed = C3_VARIABLE_HEADER_LEN + len;
             return if consumed <= data.len() {
                 consumed
             } else {
-                damage.push(Damage::new(
-                    DamageKind::InputTruncated,
-                    Severity::Degraded,
-                    "C3 variable-length command",
-                ));
+                damage.observe(DamageKind::InputTruncated);
                 data.len().max(1)
             };
         }
         let len = usize::from(header & C3_LENGTH_MASK);
         let consumed = C3_VARIABLE_HEADER_LEN + len;
         if consumed > data.len() {
-            damage.push(Damage::new(
-                DamageKind::InputTruncated,
-                Severity::Degraded,
-                "SetDepth body",
-            ));
+            damage.observe(DamageKind::InputTruncated);
             return data.len().max(1);
         }
         match SetDepth::parse(&data[..consumed]) {
@@ -936,11 +951,7 @@ impl Cea708Decoder {
                     }
                 }
             }
-            Err(_) => damage.push(Damage::new(
-                DamageKind::MetadataUninterpreted,
-                Severity::Informational,
-                "SetDepth",
-            )),
+            Err(_) => damage.observe(DamageKind::MetadataUninterpreted),
         }
         consumed
     }
@@ -1279,11 +1290,11 @@ impl Cea708Decoder {
         self.services[service_number - 1].delay_commands_ignored
     }
 
-    /// Take the damage reports accumulated since the last call: C3 commands
-    /// the decoder skipped without interpreting, and truncated SetDepth
-    /// commands. Each report names the C3 command that caused it.
+    /// Take the damage reports accumulated since the last call. One report
+    /// per kind is emitted, with the count of observations in its ordinal, so
+    /// the decoder's state stays bounded whatever the input length.
     pub fn take_damage(&mut self) -> Vec<Damage> {
-        core::mem::take(&mut self.damage)
+        self.damage.take()
     }
 
     /// All decoded text for a service (`1`–`6`), visible-window text joined with

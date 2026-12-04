@@ -539,8 +539,8 @@ fn ext1_c3_block_lengths() {
     let cases: &[(&[u8], char)] = &[
         (&[0x10, 0x80, 0x00, 0x00, 0x00, 0x00, b'A'], 'A'),
         (&[0x10, 0x89, 0x00, 0x00, 0x00, 0x00, 0x00, b'B'], 'B'),
-        // Variable length: n = (0x02 & 0x3F) + 1 = 3 -> command + 3 data bytes.
-        (&[0x10, 0x90, 0x02, 0x00, 0x00, b'!', b'C'], 'C'),
+        // Variable length: L=3 -> command + three data bytes.
+        (&[0x10, 0x90, 0x03, 0x00, 0x00, b'!', b'C'], 'C'),
     ];
     for (cmds, expected) in cases {
         let mut dec = Cea708Decoder::new();
@@ -878,13 +878,16 @@ fn set_depth_with_non_osc_header_is_skipped_by_its_length() {
     cmds.extend_from_slice(&[0x10, 0x91, 0x02, b'A', b'B', b'Z']);
     dec.push_packet(&ccp(6, &cmds));
     assert_eq!(text(&dec, 6, 0), "Z");
-    assert_eq!(dec.take_damage()[0].kind(), DamageKind::MetadataUninterpreted);
+    assert_eq!(
+        dec.take_damage()[0].kind(),
+        DamageKind::MetadataUninterpreted
+    );
 }
 
 #[test]
 fn service_link_codes_outside_adjunct_service_are_skipped_generically() {
-    use broadcast_core::damage::DamageKind;
     use broadcast_core::Serialize;
+    use broadcast_core::damage::DamageKind;
     use cc_data::decode::{CaptionDisparityData, CommandType, ServiceLink, SetDepth};
 
     let command = SetDepth::new(
@@ -909,5 +912,30 @@ fn service_link_codes_outside_adjunct_service_are_skipped_generically() {
     assert_eq!(text(&dec, 1, 0), "Z");
     let window = dec.windows(2)[0].as_ref().unwrap();
     assert_eq!(window.set_depth, None);
-    assert_eq!(dec.take_damage()[0].kind(), DamageKind::MetadataUninterpreted);
+    assert_eq!(
+        dec.take_damage()[0].kind(),
+        DamageKind::MetadataUninterpreted
+    );
+}
+
+#[test]
+fn damage_reports_are_bounded_by_kind() {
+    let mut dec = Cea708Decoder::new();
+    for seq in 0..12 {
+        let mut cmds = Vec::new();
+        for _ in 0..5 {
+            cmds.extend_from_slice(&[0x10, 0x9A, 0xC0, b'A']);
+        }
+        dec.push_packet(&ccp_seq(seq, 6, &cmds));
+    }
+    let damage = dec.take_damage();
+    assert!(
+        damage.len() <= 2,
+        "{} reports from 64 skipped commands",
+        damage.len()
+    );
+    assert_eq!(
+        damage[0].kind(),
+        broadcast_core::damage::DamageKind::MetadataUninterpreted
+    );
 }
