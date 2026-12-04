@@ -910,7 +910,7 @@ mod tests {
     #[test]
     fn the_signalling_body_cap_is_64_kib() {
         assert_eq!(
-            crate::config::DEFAULT_SIGNALLING_LIMITS.max_body_bytes,
+            crate::config::SignallingLimits::for_profile(broadcast_core::Profile::Server).max_body_bytes,
             65_536
         );
     }

@@ -47,7 +47,6 @@
 //!
 //! Configuration and startup:
 //! - [`config`]: JSON-shaped configuration, validation and typed spec enums.
-//! - [`presets`]: this application's client numbers, taken from the libraries' deployment presets.
 //! - [`dvr`]: the archive writer bridge and catch-up index a route owns.
 //! - [`origin`]: router, admin API, server request and supervised route drivers.
 //!
@@ -91,7 +90,6 @@ mod http;
 pub mod ingest_golden;
 pub mod origin;
 pub mod output;
-pub mod presets;
 pub mod prometheus;
 pub mod push;
 pub mod redact;

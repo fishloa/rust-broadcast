@@ -75,44 +75,13 @@ use broadcast_net::net::UdpOptions;
 use media_plane::ingress::{Dialer, HandshakePolicy, IngestDriver};
 use media_plane::trunk::TrunkConfig;
 use srt_runtime::HandshakeConfig;
-use srt_runtime::io::{IoConfig, ListenerLimits, SrtListener, SrtSocket, SrtSocketConfig};
-use srt_runtime::link::LinkCadence;
+use srt_runtime::io::{IoConfig, SrtListener, SrtSocket, SrtSocketConfig};
 use std::num::NonZeroU32;
 
-const SRT_DATAGRAM_BYTES: usize = 1500;
-const SRT_CADENCE: LinkCadence = LinkCadence {
-    handshake_retransmit: Duration::from_millis(250),
-    keepalive: Duration::from_secs(1),
-    km_resend: Duration::from_millis(500),
-    kmreq_min_interval: Duration::from_millis(100),
-};
-const SRT_LISTENER: ListenerLimits = ListenerLimits {
-    max_pending: 1024,
-    pending_tick: Duration::from_millis(100),
-    cookie_key_rotation: Duration::from_secs(60),
-    recent_accept_ttl: Duration::from_secs(10),
-};
-const SRT_TIMEOUTS: broadcast_net::timeouts::Timeouts = broadcast_net::timeouts::Timeouts::new(
-    Duration::from_secs(10),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-);
-
 /// The tokio adapter's sizes, timers and listener bounds every SRT socket of this crate runs
-/// with.
+/// with: the `Server` preset.
 pub(crate) fn io_config() -> IoConfig {
-    IoConfig::new(
-        SRT_DATAGRAM_BYTES,
-        SRT_TIMEOUTS,
-        SRT_CADENCE,
-        SRT_LISTENER,
-        srt_runtime::arq::ArqBounds::for_profile(broadcast_core::Profile::Server),
-        crate::presets::SRT_DRIFT_SAMPLE_COUNT,
-        crate::presets::SRT_CHANNELS,
-        srt_runtime::livecc::MaxBwConfig::Set(crate::presets::SRT_MAX_BW_BYTES_PER_SEC),
-    )
-    .expect("the origin's SRT constants are valid")
+    IoConfig::for_profile(broadcast_core::Profile::Server)
 }
 use tokio::sync::{Mutex, OnceCell};
 
@@ -208,7 +177,7 @@ impl SrtRoute {
     }
 
     /// Overrides the negotiated TSBPD latency (`draft-sharabayko-srt-01`
-    /// §4.3.1.2); `None` keeps [`crate::presets::srt_handshake_config`]'s value.
+    /// §4.3.1.2); `None` keeps [`srt_runtime::HandshakeConfig::for_profile`]'s value.
     #[must_use]
     pub fn with_latency(mut self, latency: Option<Duration>) -> Self {
         self.latency = latency;

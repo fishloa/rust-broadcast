@@ -2900,28 +2900,68 @@ pub struct SignallingLimits {
     pub read_timeout: std::time::Duration,
 }
 
-const DEFAULT_MAX_PENDING_REQUESTS: usize = 256;
-const DEFAULT_MAX_BODY_BYTES: usize = 64 * 1024;
-const DEFAULT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Embedded: 16 concurrent signalling requests, a few publishers at once. Provisional until measured on armv7/wasm32 (#4766).
+const SIGNALLING_MAX_PENDING_REQUESTS_EMBEDDED: usize = 16;
+/// Device: 64 concurrent signalling requests.
+const SIGNALLING_MAX_PENDING_REQUESTS_DEVICE: usize = 64;
+/// Server: 256 concurrent signalling requests, the value the origin always used.
+const SIGNALLING_MAX_PENDING_REQUESTS_SERVER: usize = 256;
+/// Headend: 1024 concurrent signalling requests.
+const SIGNALLING_MAX_PENDING_REQUESTS_HEADEND: usize = 1024;
+/// Every profile: a 64 KiB body, far above an SDP offer with many ICE candidates.
+const SIGNALLING_MAX_BODY_BYTES: usize = 64 * 1024;
+/// Every profile: 10 s for a whole signalling request, so a stalled peer is closed.
+const SIGNALLING_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// The signalling bounds a route uses unless its configuration sets its own:
-/// 256 pending requests, a 64 KiB body and a 10 s request timeout.
-pub const DEFAULT_SIGNALLING_LIMITS: SignallingLimits = SignallingLimits {
-    max_pending_requests: DEFAULT_MAX_PENDING_REQUESTS,
-    max_body_bytes: DEFAULT_MAX_BODY_BYTES,
-    read_timeout: DEFAULT_READ_TIMEOUT,
-};
+impl SignallingLimits {
+    /// The [`broadcast_core::Profile`] preset, replaceable through its `with_*`
+    /// setters.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_pending_requests: profile.select(
+                SIGNALLING_MAX_PENDING_REQUESTS_EMBEDDED,
+                SIGNALLING_MAX_PENDING_REQUESTS_DEVICE,
+                SIGNALLING_MAX_PENDING_REQUESTS_SERVER,
+                SIGNALLING_MAX_PENDING_REQUESTS_HEADEND,
+            ),
+            max_body_bytes: SIGNALLING_MAX_BODY_BYTES,
+            read_timeout: SIGNALLING_READ_TIMEOUT,
+        }
+    }
+
+    /// Replace [`Self::max_pending_requests`].
+    #[must_use]
+    pub fn with_max_pending_requests(mut self, max_pending_requests: usize) -> Self {
+        self.max_pending_requests = max_pending_requests;
+        self
+    }
+
+    /// Replace [`Self::max_body_bytes`].
+    #[must_use]
+    pub fn with_max_body_bytes(mut self, max_body_bytes: usize) -> Self {
+        self.max_body_bytes = max_body_bytes;
+        self
+    }
+
+    /// Replace [`Self::read_timeout`].
+    #[must_use]
+    pub fn with_read_timeout(mut self, read_timeout: std::time::Duration) -> Self {
+        self.read_timeout = read_timeout;
+        self
+    }
+}
 
 fn default_signalling_max_pending_requests() -> std::num::NonZeroUsize {
-    non_zero(DEFAULT_SIGNALLING_LIMITS.max_pending_requests)
+    non_zero(SignallingLimits::for_profile(broadcast_core::Profile::Server).max_pending_requests)
 }
 
 fn default_signalling_max_body_bytes() -> std::num::NonZeroUsize {
-    non_zero(DEFAULT_SIGNALLING_LIMITS.max_body_bytes)
+    non_zero(SignallingLimits::for_profile(broadcast_core::Profile::Server).max_body_bytes)
 }
 
 fn default_signalling_read_timeout_secs() -> Duration {
-    DEFAULT_SIGNALLING_LIMITS.read_timeout
+    SignallingLimits::for_profile(broadcast_core::Profile::Server).read_timeout
 }
 
 fn default_live_event_queue_bytes() -> std::num::NonZeroUsize {
@@ -3620,7 +3660,7 @@ mod tests {
     fn the_signalling_bounds_default_parse_and_reject_zero() {
         assert_eq!(
             Config::default().signalling_limits(),
-            DEFAULT_SIGNALLING_LIMITS
+            SignallingLimits::for_profile(broadcast_core::Profile::Server)
         );
         let parsed: Config = serde_json::from_str(
             r#"{"routes": [], "signalling_max_pending_requests": 3,
@@ -3888,6 +3928,62 @@ mod tests {
             cfg.validate()
                 .unwrap_or_else(|e| panic!("route name {good:?} must validate, got {e:?}"));
         }
+    }
+
+    /// A push output's `reconnect` keeps the config spelling multimux has always read:
+    /// `max_attempts` as a number, `null` or absent for retry forever.
+    #[test]
+    fn push_reconnect_reads_max_attempts_as_before() {
+        let parse = |reconnect: &str| {
+            let json = format!(
+                r#"{{
+                    "routes": [
+                        {{
+                          "name": "cam1",
+                          "input": {{ "type": "rtsp", "url": "rtsp://host/s1" }},
+                          "outputs": [
+                            "llhls",
+                            {{ "srt_push": {{
+                                "url": "srt://relay.example:9000",
+                                "reconnect": {reconnect}
+                            }} }}
+                          ]
+                        }}
+                    ]
+                }}"#
+            );
+            let cfg: Config = serde_json::from_str(&json).unwrap();
+            let policy = cfg.routes[0]
+                .outputs
+                .iter()
+                .find_map(|output| match output {
+                    OutputKind::SrtPush { reconnect, .. } => reconnect.clone(),
+                    _ => None,
+                })
+                .expect("the srt_push output carries its reconnect policy");
+            assert_eq!(
+                policy.backoff.steps,
+                [Duration::from_secs(1), Duration::from_secs(2)]
+            );
+            assert_eq!(policy.backoff.cap, Duration::from_secs(30));
+            policy.limit
+        };
+        let backoff = r#""backoff": {
+            "steps": [{ "secs": 1, "nanos": 0 }, { "secs": 2, "nanos": 0 }],
+            "cap": { "secs": 30, "nanos": 0 }
+        }"#;
+        assert_eq!(
+            parse(&format!(r#"{{ {backoff}, "max_attempts": 3 }}"#)),
+            broadcast_net::backoff::RetryLimit::AtMost(NonZeroU32::new(3).unwrap())
+        );
+        assert_eq!(
+            parse(&format!(r#"{{ {backoff}, "max_attempts": null }}"#)),
+            broadcast_net::backoff::RetryLimit::Forever
+        );
+        assert_eq!(
+            parse(&format!(r#"{{ {backoff} }}"#)),
+            broadcast_net::backoff::RetryLimit::Forever
+        );
     }
 
     /// `"outputs": ["llhls","llhls"]` mounts the same axum route twice, which

@@ -2,9 +2,16 @@
 
 ## [Unreleased]
 
-### Changed
+### Breaking
 
-- Client-side limits now come from `broadcast_client::Config::for_profile(Profile::Server, ..)` and the libraries' matching presets. `client_defaults` is deleted; its private `::MAX` caps and unlimited retry choices become finite Server values. SRT channels, RTMP chunk/AMF0/FLV bounds and the timeline-jump thresholds are stated as preset values; the SRT handshake's 120 ms latency, 1500-byte MTU, 8192-packet flow window, 83.333 ms retransmit and 12 retries stay unchanged (#4775, #4766).
+- The public `client_defaults` module is deleted with every constant and builder in it. Every client session, SRT socket, RTMP session, FLV demuxer, WHIP depacketiser, WHIP/WHEP signalling listener and MP4/HEIF reader takes the `Profile::Server` preset of its owning crate instead (`broadcast_client::Config::for_profile`, `srt_runtime::io::IoConfig::for_profile`, `rtmp_runtime::server::RtmpServerConfig::for_profile`, `rtmp_runtime::client::RtmpClientConfig::for_profile`, `transmux::FlvDemuxLimits::for_profile`, `transmux::RtpStreamLimits::for_profile`, `isobmff::Limits::for_profile`), and `config::DEFAULT_SIGNALLING_LIMITS` is `config::SignallingLimits::for_profile(Profile::Server)` (#4775, #4766).
+- Values that change, every other value being the one multimux always used (#4775, #4766):
+  - A pulled HLS playlist that fails to reload 8640 times in a row (a day at the 10 s backoff cap) now ends the session with `PlaylistFetchFailed`; it was retried without end (`u32::MAX`).
+  - TS-over-HTTP demuxing: one PES unit is capped at 4 MiB (was unlimited) and the probe backlog across all PIDs at 64 MiB (was unlimited); a larger unit is dropped and reported as a discontinuity, as it was under any finite cap.
+  - MP4 and HEIF reading (client sessions, file inputs, the Smooth output and DASH-IF ingest): items, properties and references are capped at 1 048 576 each (was unlimited), samples per fragment at 16 777 216 (was unlimited), item byte ranges at 1 048 576 (was unlimited), the damaged-box resync scan at 256 MiB (was unlimited), and up to 1 MiB of top-level `free`/`skip`/`uuid`/`meta` boxes is now carried for a byte-exact rewrite (was 0).
+- Unchanged and stated by the presets: the HLS reload every half target duration, the unpaced TS-over-HTTP read-ahead (`ReadAhead::Unlimited`), DASH `max_timeline_segments` of 1 000 000 and `max_remembered_done` of 4096, the buffering event queue and track caps of 16, the SRT handshake (120 ms latency, 1500-byte MTU, 8192-packet flow window, 83.333 ms retransmit, 12 retries), SRT channels and timeouts, and the RTMP chunk, AMF0, FLV and session values.
+
+### Changed
 
 - The trunk, ingest, segmenter, pending, publish-queue, audio-follower, pre-programme hold and push-interleave bounds come from the `Profile::Server` presets of `media-plane` and `transmux`; the private `BASE_TRUNK_LIMITS`, `PENDING_LIMITS`, `SEGMENTER_LIMITS` and `PUBLISH_QUEUE_LIMITS` constants are deleted. The values are unchanged (#4766).
 

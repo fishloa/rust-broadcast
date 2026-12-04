@@ -38,7 +38,7 @@ enum AfterPublish {
 fn spawn_peer(listener: TcpListener, after: AfterPublish) -> tokio::task::JoinHandle<Vec<u8>> {
     tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.expect("accept");
-        let mut session = ServerSession::new(multimux::presets::rtmp_server_session_config());
+        let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(broadcast_core::Profile::Server));
         let mut raw = Vec::new();
         let mut buf = vec![0u8; 65536];
         loop {
@@ -73,7 +73,7 @@ fn captured_tc_url(raw: &[u8]) -> String {
         broadcast_core::Profile::Server,
     ))
     .with_chunk_size(
-        rtmp_runtime::ChunkSize::new(multimux::presets::RTMP_CHUNK_SIZE)
+        rtmp_runtime::ChunkSize::new(rtmp_runtime::client::RtmpClientConfig::for_profile(broadcast_core::Profile::Server).chunk_size)
             .expect("the default client chunk size is valid"),
     )
     .push(&raw[HANDSHAKE_PREFIX..])
@@ -82,7 +82,7 @@ fn captured_tc_url(raw: &[u8]) -> String {
         .iter()
         .filter(|m| m.message_type_id == MSG_COMMAND_AMF0)
     {
-        let cmd = Command::parse_with(&m.payload, &multimux::presets::RTMP_AMF0_LIMITS)
+        let cmd = Command::parse_with(&m.payload, &rtmp_runtime::amf0::Amf0Limits::for_profile(broadcast_core::Profile::Server))
             .expect("amf0 command");
         if cmd.name != "connect" {
             continue;
