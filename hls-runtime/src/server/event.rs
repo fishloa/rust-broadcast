@@ -269,6 +269,12 @@ mod tests {
         let mut offset = 0usize;
         while offset < boxes.len() {
             let parsed = isobmff::emsg::EmsgBox::parse(&boxes[offset..]).expect("parses");
+            assert_eq!(
+                parsed.version(),
+                isobmff::emsg::EmsgVersion::RepresentationRelative,
+                "214-1 2024 §7.7.1(2) prohibits v0 for SCTE 35"
+            );
+            assert_eq!(parsed.event_duration, 90_000);
             let consumed = parsed.serialized_len();
             ids.push(parsed.id);
             offset += consumed;
@@ -278,6 +284,32 @@ mod tests {
             present_segment(&trunk, SegmentSeq::new(1), source, &cache),
             presented,
             "a repeated request answers from the cache with the same bytes"
+        );
+    }
+
+    #[test]
+    fn an_unknown_event_duration_is_written_as_all_ones() {
+        let trunk = trunk_with_event_capacity(4);
+        let writer = trunk.writer().expect("the sample/event writer");
+        trunk
+            .segment_writer()
+            .expect("the segment writer")
+            .note_segment_start(SegmentSeq::new(1), MediaTime::from_90khz_ticks(90_000));
+        let raw = splice_2002();
+        let event = timed_metadata::TimedEvent::new(
+            timed_metadata::EventKind::BreakEnd,
+            timed_metadata::SourcePayload::Scte35 { raw: raw.to_vec() },
+        );
+        writer.publish_event(
+            event,
+            EventAnchor::Media(MediaTime::from_90khz_ticks(90_000)),
+        );
+        let boxes = segment_event_boxes(&trunk, SegmentSeq::new(1));
+        let parsed = isobmff::emsg::EmsgBox::parse(&boxes).expect("one emsg");
+        assert_eq!(parsed.event_duration, u32::MAX);
+        assert_eq!(
+            timed_metadata::convert::scte35_event_duration(&boxes).expect("duration"),
+            None
         );
     }
 
