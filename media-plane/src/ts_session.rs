@@ -694,6 +694,7 @@ pub mod test_support {
     /// NAL header of an IDR slice, which marks a sync sample.
     const IDR_NAL_HEADER: u8 = 0x65;
 
+    /// Builds a timescale for a test fixture, where zero is invalid input.
     #[cfg(test)]
     pub fn timescale(value: u32) -> Timescale {
         Timescale::try_new(value).expect("a non-zero timescale")

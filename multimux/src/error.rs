@@ -296,71 +296,137 @@ impl MultimuxError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ConfigField {
+    /// The config field `admin.bind` failed validation.
     AdminBind,
+    /// The config field `admin.allowed_roots` failed validation.
     AdminAllowedRoots,
+    /// The config field `admin.reload` failed validation.
     AdminReload,
+    /// The config field `audio_profiles` failed validation.
     AudioProfiles,
+    /// The config field `audio_rendition_sources` failed validation.
     AudioRenditionSources,
+    /// The config field `audio_renditions` failed validation.
     AudioRenditions,
+    /// The config field `archive_root` failed validation.
     ArchiveRoot,
+    /// The config field `closed_caption_overrides` failed validation.
     ClosedCaptionOverrides,
+    /// The config field `concurrency_queue_timeout_secs` failed validation.
     ConcurrencyQueueTimeoutSecs,
+    /// The config field `signalling_read_timeout_secs` failed validation.
     SignallingReadTimeoutSecs,
+    /// The config field `dvr` failed validation.
     Dvr,
+    /// The config field `healthy_connection_secs` failed validation.
     HealthyConnectionSecs,
+    /// The config field `blocking_wait_timeout_secs` failed validation.
     BlockingWaitTimeoutSecs,
+    /// The config field `ingest_connect_timeout_secs` failed validation.
     IngestConnectTimeoutSecs,
+    /// The config field `ingest_read_timeout_secs` failed validation.
     IngestReadTimeoutSecs,
+    /// The config field `max_blocking_reloads_per_route` failed validation.
     MaxBlockingReloadsPerRoute,
+    /// The config field `max_concurrent_requests` failed validation.
     MaxConcurrentRequests,
+    /// The config field `max_concurrent_warms_per_route` failed validation.
     MaxConcurrentWarmsPerRoute,
+    /// The config field `max_request_body_bytes` failed validation.
     MaxRequestBodyBytes,
+    /// The config field `output_auth.forwarded_for_header` failed validation.
     OutputAuthForwardedForHeader,
+    /// The config field `output_auth.keys` failed validation.
     OutputAuthKeys,
+    /// The config field `output_auth.keys[].kid` failed validation.
     OutputAuthKeysKid,
+    /// The config field `output_auth.keys[].secret` failed validation.
     OutputAuthKeysSecret,
+    /// The config field `output_auth.token` failed validation.
     OutputAuthToken,
+    /// The config field `output_auth.trusted_proxies` failed validation.
     OutputAuthTrustedProxies,
+    /// The config field `output_auth.user_header` failed validation.
     OutputAuthUserHeader,
+    /// The config field `output_auth.username` failed validation.
     OutputAuthUsername,
+    /// The config field `reconnect_first_wait_secs` failed validation.
     ReconnectFirstWaitSecs,
+    /// The config field `reconnect_growth` failed validation.
     ReconnectGrowth,
+    /// The config field `reconnect_max_wait_secs` failed validation.
     ReconnectMaxWaitSecs,
+    /// The config field `outputs` failed validation.
     Outputs,
+    /// The config field `part_target` failed validation.
     PartTarget,
+    /// The config field `period_duration_secs` failed validation.
     PeriodDurationSecs,
+    /// The config field `playlist_name` failed validation.
     PlaylistName,
+    /// The config field `request_timeout_secs` failed validation.
     RequestTimeoutSecs,
+    /// The config field `retention` failed validation.
     Retention,
+    /// The config field `route_name` failed validation.
     RouteName,
+    /// The config field `rtsp` failed validation.
     Rtsp,
+    /// The config field `routes` failed validation.
     Routes,
+    /// The config field `routes.declared_bandwidth_bps` failed validation.
     RoutesDeclaredBandwidthBps,
+    /// The config field `routes.dvr` failed validation.
     RoutesDvr,
+    /// The config field `routes.input` failed validation.
     RoutesInput,
+    /// The config field `routes.input.addr` failed validation.
     RoutesInputAddr,
+    /// The config field `routes.input.auth.bearer_token` failed validation.
     RoutesInputAuthBearerToken,
+    /// The config field `routes.input.auth.username` failed validation.
     RoutesInputAuthUsername,
+    /// The config field `routes.input.body_timeout_secs` failed validation.
     RoutesInputBodyTimeoutSecs,
+    /// The config field `routes.input.listen` failed validation.
     RoutesInputListen,
+    /// The config field `routes.input.max_object_bytes` failed validation.
     RoutesInputMaxObjectBytes,
+    /// The config field `routes.input.multicast_group` failed validation.
     RoutesInputMulticastGroup,
+    /// The config field `routes.input.multicast_interface` failed validation.
     RoutesInputMulticastInterface,
+    /// The config field `routes.input.path` failed validation.
     RoutesInputPath,
+    /// The config field `routes.input.publishing_point` failed validation.
     RoutesInputPublishingPoint,
+    /// The config field `routes.input.recv_buffer_bytes` failed validation.
     RoutesInputRecvBufferBytes,
+    /// The config field `routes.input.remote` failed validation.
     RoutesInputRemote,
+    /// The config field `routes.input.sdp` failed validation.
     RoutesInputSdp,
+    /// The config field `routes.input.url` failed validation.
     RoutesInputUrl,
+    /// The config field `routes.name` failed validation.
     RoutesName,
+    /// The config field `routes.outputs` failed validation.
     RoutesOutputs,
+    /// The config field `routes.outputs[].format` failed validation.
     RoutesOutputsFormat,
+    /// The config field `routes.outputs[].recv_buffer_bytes` failed validation.
     RoutesOutputsRecvBufferBytes,
+    /// The config field `routes.outputs[].reconnect.backoff.cap` failed validation.
     RoutesOutputsReconnectBackoffCap,
+    /// The config field `routes.outputs[].reconnect.backoff.steps` failed validation.
     RoutesOutputsReconnectBackoffSteps,
+    /// The config field `routes.outputs[].url` failed validation.
     RoutesOutputsUrl,
+    /// The config field `target_duration_secs` failed validation.
     TargetDurationSecs,
+    /// The config field `whep_media_sockets_per_ip` failed validation.
     WhepMediaSocketsPerIp,
+    /// The config field `window_segments` failed validation.
     WindowSegments,
 }
 

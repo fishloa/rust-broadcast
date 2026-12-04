@@ -499,10 +499,15 @@ const SUBTITLE_TRACK_BASE: u32 = 1000;
 /// `HlsOrigin` (issue #1428).
 #[derive(Clone)]
 pub struct SubtitleServing {
+    /// The subtitle rendition declaration rendered into the master playlist.
     pub decl: hls_runtime::server::SubtitleRenditionDecl,
+    /// Stable identity of this rendition across reloads.
     pub identity: String,
+    /// The track id carried in this rendition's init, part and segment filenames.
     pub track_id: broadcast_core::ids::TrackId,
+    /// The sibling trunk holding this rendition's parts and segments.
     pub trunk: std::sync::Arc<Trunk>,
+    /// The origin that renders this rendition's media playlist.
     pub origin: std::sync::Arc<hls_runtime::server::HlsOrigin>,
 }
 
@@ -512,9 +517,13 @@ pub struct SubtitleServing {
 /// pick the right origin.
 #[derive(Clone)]
 pub struct AudioServing {
+    /// The audio rendition declaration rendered into the master playlist.
     pub decl: hls_runtime::server::AudioRenditionDecl,
+    /// The track id carried in this rendition's init, part and segment filenames.
     pub track_id: broadcast_core::ids::TrackId,
+    /// The sibling trunk holding this rendition's parts and segments.
     pub trunk: std::sync::Arc<Trunk>,
+    /// The origin that renders this rendition's media playlist.
     pub origin: std::sync::Arc<hls_runtime::server::HlsOrigin>,
 }
 
@@ -1727,23 +1736,36 @@ fn log_writer_event(route: &str, event: dvr_runtime::WriterEvent) {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct RouteConfig {
+    /// Target duration of a closed segment, in wall-clock time.
     pub target_duration: Duration,
+    /// Target duration of an LL-HLS part, in wall-clock time.
     pub part_target: Duration,
     /// Advertised-window depth: the segment log's capacity, the playlist
     /// window's article, and the segment capacity of every program/trunk
     /// this route builds — one number, one source of truth. Clamped up to
     /// `1`.
     pub window_segments: usize,
+    /// Output container family: fMP4/CMAF or classic MPEG-TS.
     pub container: Container,
+    /// Where a classic-TS segment may be cut: IDR-only or any random-access point.
     pub ts_cut_policy: transmux::SegmentCutPolicy,
+    /// Fallback policy when a TS-HLS stream carries no IDR picture.
     pub ts_idr_fallback: crate::config::TsHlsIdrFallback,
+    /// Source of `EXT-X-PROGRAM-DATE-TIME` values in the playlist.
     pub program_date_time: crate::config::ProgramDateTimeSource,
+    /// Whether an unprimed playlist is held until the first programme is published.
     pub hold_cold_playlist: bool,
+    /// Declared bandwidth rendered in the master playlist; `None` leaves it to the renderer.
     pub declared_bandwidth_bps: Option<u64>,
+    /// Audio renditions declared to the master playlist.
     pub audio_renditions: Vec<hls_runtime::server::AudioRenditionDecl>,
+    /// Selectors naming source tracks for split-mux audio renditions.
     pub audio_rendition_sources: Vec<transmux::audio_profile::AudioTrackSelector>,
+    /// Closed-caption declarations overriding those discovered in the media.
     pub closed_caption_overrides: Vec<hls_runtime::server::ClosedCaptionDecl>,
+    /// Audio profile overrides declared by the host before segmentation.
     pub audio_profiles: Vec<transmux::audio_profile::AudioProfileOverride>,
+    /// Whether teletext-to-WebVTT subtitle renditions are built.
     pub subtitles: bool,
     /// How long a request waits for something not produced yet; see
     /// [`RouteHandle::blocking_wait`].
@@ -1778,12 +1800,14 @@ impl Default for RouteConfig {
 
 impl RouteConfig {
     #[must_use]
+    /// Sets the target duration of a closed segment.
     pub fn with_target_duration(mut self, v: Duration) -> Self {
         self.target_duration = v;
         self
     }
 
     #[must_use]
+    /// Sets the target duration of an LL-HLS part.
     pub fn with_part_target(mut self, v: Duration) -> Self {
         self.part_target = v;
         self
@@ -1806,42 +1830,49 @@ impl RouteConfig {
     }
 
     #[must_use]
+    /// Sets the output container family.
     pub fn with_container(mut self, v: Container) -> Self {
         self.container = v;
         self
     }
 
     #[must_use]
+    /// Sets where a classic-TS segment may be cut.
     pub fn with_ts_cut_policy(mut self, v: transmux::SegmentCutPolicy) -> Self {
         self.ts_cut_policy = v;
         self
     }
 
     #[must_use]
+    /// Sets the fallback policy for TS-HLS streams with no IDR.
     pub fn with_ts_idr_fallback(mut self, v: crate::config::TsHlsIdrFallback) -> Self {
         self.ts_idr_fallback = v;
         self
     }
 
     #[must_use]
+    /// Sets the source of `EXT-X-PROGRAM-DATE-TIME` values.
     pub fn with_program_date_time(mut self, v: crate::config::ProgramDateTimeSource) -> Self {
         self.program_date_time = v;
         self
     }
 
     #[must_use]
+    /// Sets whether a cold playlist is held until the first programme.
     pub fn with_hold_cold_playlist(mut self, v: bool) -> Self {
         self.hold_cold_playlist = v;
         self
     }
 
     #[must_use]
+    /// Sets the bandwidth declared in the master playlist.
     pub fn with_declared_bandwidth_bps(mut self, v: Option<u64>) -> Self {
         self.declared_bandwidth_bps = v;
         self
     }
 
     #[must_use]
+    /// Sets the audio renditions declared to the master playlist.
     pub fn with_audio_renditions(
         mut self,
         v: Vec<hls_runtime::server::AudioRenditionDecl>,
@@ -1851,6 +1882,7 @@ impl RouteConfig {
     }
 
     #[must_use]
+    /// Sets the selectors naming split-mux audio rendition sources.
     pub fn with_audio_rendition_sources(
         mut self,
         v: Vec<transmux::audio_profile::AudioTrackSelector>,
@@ -1860,6 +1892,7 @@ impl RouteConfig {
     }
 
     #[must_use]
+    /// Sets the closed-caption declarations that override discovered captions.
     pub fn with_closed_caption_overrides(
         mut self,
         v: Vec<hls_runtime::server::ClosedCaptionDecl>,
@@ -1869,6 +1902,7 @@ impl RouteConfig {
     }
 
     #[must_use]
+    /// Sets the audio profile overrides applied before segmentation.
     pub fn with_audio_profiles(
         mut self,
         v: Vec<transmux::audio_profile::AudioProfileOverride>,
@@ -1878,6 +1912,7 @@ impl RouteConfig {
     }
 
     #[must_use]
+    /// Enables or disables teletext-to-WebVTT subtitle renditions.
     pub fn with_subtitles(mut self, v: bool) -> Self {
         self.subtitles = v;
         self
@@ -2462,6 +2497,7 @@ impl RouteHandle {
         self
     }
 
+    /// Whether this route builds teletext-to-WebVTT subtitle renditions.
     pub fn subtitles_enabled(&self) -> bool {
         self.subtitles
     }
@@ -2475,6 +2511,7 @@ impl RouteHandle {
         self
     }
 
+    /// The ring bounds applied to every sibling trunk this route builds.
     pub fn trunk_config(&self) -> &TrunkConfig {
         &self.trunk_config
     }
@@ -3101,6 +3138,7 @@ impl RouteHandle {
         }
     }
 
+    /// Publishes init bytes for one audio rendition of a programme; a programme not yet published is warned about, never created here.
     pub fn set_audio_init(&self, program: ProgramId, index: usize, bytes: impl Into<Bytes>) {
         match self.serving(program) {
             Some(serving) => serving.set_audio_init(index, bytes),
@@ -3294,6 +3332,7 @@ impl RouteHandle {
         self.serving(program).map(|s| s.presentation_origin())
     }
 
+    /// The DASH presentation epoch of `program`, or `None` when it is not registered.
     pub fn epoch(&self, program: ProgramId) -> Option<dash_runtime::server::PresentationEpoch> {
         self.serving(program).map(|s| s.epoch())
     }
@@ -3388,6 +3427,7 @@ impl RouteHandle {
 /// Conversion helper so [`RouteHandle::with_declared_bandwidth_bps`] accepts
 /// either a `u64` or an `Option<u64>`.
 pub trait IntoDeclaredBandwidth {
+    /// Converts a `u64` or `Option<u64>` into the optional declared bandwidth.
     fn into_declared_bandwidth(self) -> Option<u64>;
 }
 

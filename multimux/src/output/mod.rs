@@ -99,10 +99,13 @@ pub enum OutputKind {
     /// Push to a remote SRT Listener (Caller mode). Issue #744.
     #[serde(rename = "srt_push")]
     SrtPush {
+        /// Destination URL of the SRT listener that receives this output.
         url: String,
         #[serde(default)]
+        /// Container format to push; omitted means the route's default push format.
         format: Option<crate::config::PushFormat>,
         #[serde(default)]
+        /// Reconnect timing for a dropped SRT push; omitted uses the route's policy.
         reconnect: Option<broadcast_net::backoff::ReconnectPolicy>,
         /// Socket options for the push's UDP socket, as sibling keys
         /// (`recv_buffer_bytes`, `reuse_address`, `reuse_port`); omitted keeps
@@ -113,19 +116,25 @@ pub enum OutputKind {
     /// Push to a remote RTMP server (client publish). Issue #744.
     #[serde(rename = "rtmp_push")]
     RtmpPush {
+        /// Destination URL of the RTMP server that receives this output.
         url: String,
         #[serde(default)]
+        /// Container format to push; omitted means the route's default push format.
         format: Option<crate::config::PushFormat>,
         #[serde(default)]
+        /// Reconnect timing for a dropped RTMP push; omitted uses the route's policy.
         reconnect: Option<broadcast_net::backoff::ReconnectPolicy>,
     },
     /// Push to a remote RTSP server (ANNOUNCE/RECORD). Issue #744.
     #[serde(rename = "rtsp_push")]
     RtspPush {
+        /// Destination URL of the RTSP server that receives this output.
         url: String,
         #[serde(default)]
+        /// Container format to push; omitted means the route's default push format.
         format: Option<crate::config::PushFormat>,
         #[serde(default)]
+        /// Reconnect timing for a dropped RTSP push; omitted uses the route's policy.
         reconnect: Option<broadcast_net::backoff::ReconnectPolicy>,
     },
     /// External output scheme resolved at runtime via

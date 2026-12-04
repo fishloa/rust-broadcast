@@ -21,13 +21,21 @@ pub(crate) const TIMELINE_JUMP: transmux::TimelineJumpConfig =
     transmux::TimelineJumpConfig::new(Duration::from_secs(1), Duration::from_secs(5));
 use transmux::{RtpStreamLimits, TsDemuxLimits};
 
+/// Default time allowed for an SRT caller to establish a connection.
 pub const DEFAULT_SRT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Default time allowed for an SRT send to complete.
 pub const DEFAULT_SRT_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Default upper bound on how long an early reconnect retry is delayed.
 pub const DEFAULT_EARLY_RETRY_CAP: Duration = Duration::from_secs(1);
+/// Default wall-clock duration of one read-ahead slice of a pulled stream.
 pub const DEFAULT_READ_AHEAD_SLICE: Duration = Duration::from_millis(100);
+/// Default maximum number of read-ahead slices held for a pulled stream.
 pub const DEFAULT_MAX_READ_AHEAD_SLICES: usize = 4096;
+/// Default extra time a rendition is held after its leader goes silent.
 pub const DEFAULT_TRACK_SILENCE_MARGIN: Duration = Duration::from_millis(500);
+/// Default number of parked prefix buffers an input may keep.
 pub const DEFAULT_MAX_PARKED_PREFIXES: usize = 8;
+/// Default number of parked segments an input may keep.
 pub const DEFAULT_PARKED_SEGMENTS: usize = 2;
 
 /// Default maximum accepted manifest (playlist) body size.
@@ -51,11 +59,17 @@ pub const DEFAULT_HLS_KEY_TIMEOUT: Duration = Duration::from_secs(20);
 /// Default maximum accepted HLS key response body size.
 pub const DEFAULT_MAX_KEY_BYTES: usize = 4096;
 
+/// Default bytes of pending HLS data held before the client applies back-pressure.
 pub const HLS_PENDING_BYTES: usize = 64 * 1024 * 1024;
+/// Default number of pending HLS errors held before the client applies back-pressure.
 pub const HLS_PENDING_ERRORS: usize = 256;
+/// Default number of HLS init segments held for reuse.
 pub const HLS_INIT_SLOTS: usize = 64;
+/// Default number of HLS diagnostics reported to the host.
 pub const HLS_REPORTED_DIAGNOSTICS: usize = 4096;
+/// Default wait for the next playlist reload from the origin.
 pub const HLS_RELOAD_WAIT: Duration = Duration::from_secs(60);
+/// Default byte size of one feed to the HLS demuxer.
 pub const HLS_DEMUX_FEED_BYTES: usize = 64 * 1024;
 /// Part/Segment fetches an HLS client has handed out and not yet had answered.
 pub const HLS_MAX_OUTSTANDING_FETCHES: usize = 32;
@@ -205,6 +219,7 @@ pub fn smooth_tuning() -> smooth_runtime::SmoothTuning {
     }
 }
 
+/// Builds the `DashConfig` this origin uses: caller-independent timings and bounds.
 pub fn dash_config() -> DashConfig {
     DashConfig::new(DASH_TIMINGS, DASH_BOUNDS)
 }
@@ -518,6 +533,7 @@ pub const DEFAULT_MAX_STALL_NOTICES_PER_POLL: u32 = 64;
 /// Default minimum interval between reconnect attempts.
 pub const DEFAULT_MIN_RECONNECT_INTERVAL: Duration = Duration::from_millis(1_000);
 
+/// Builds the `TsHttpConfig` this origin uses for TS-over-HTTP pulls.
 pub fn ts_http_config() -> TsHttpConfig {
     TsHttpConfig::new(
         broadcast_client::bounds::TsHttpTimings {
@@ -550,6 +566,7 @@ pub fn ts_http_config() -> TsHttpConfig {
     .expect("the shipped TS-over-HTTP numbers pass TsHttpConfig::validate")
 }
 
+/// Builds the `PlayoutConfig` this origin uses for linear playout inputs.
 pub fn playout_config() -> PlayoutConfig {
     PlayoutConfig::new(broadcast_client::bounds::PlayoutLeads {
         vod_start_lead: DEFAULT_VOD_START_LEAD,
@@ -558,6 +575,7 @@ pub fn playout_config() -> PlayoutConfig {
     })
 }
 
+/// Builds the `UdpConfig` this origin uses for UDP sources.
 pub fn udp_config() -> UdpConfig {
     UdpConfig::new(
         broadcast_net::net::UdpOptions::default(),
@@ -569,6 +587,7 @@ pub fn udp_config() -> UdpConfig {
     )
 }
 
+/// Builds the `SrtCallerConfig` this origin uses for SRT caller sources.
 pub fn srt_caller_config() -> SrtCallerConfig {
     SrtCallerConfig::new(
         broadcast_client::bounds::SrtTimings {
@@ -592,6 +611,7 @@ pub fn srt_caller_config() -> SrtCallerConfig {
     )
 }
 
+/// Builds the `Config` this origin uses for shared client sessions.
 pub fn config() -> Config {
     Config::new(
         broadcast_client::bounds::SessionLimits {
