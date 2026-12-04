@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 use std::time::Duration;
-use test_fixtures::process::tool_available;
 
 use broadcast_core::units::NANOS_PER_SEC;
 use broadcast_hls::MasterPlaylist;
@@ -351,7 +350,7 @@ fn every_video_variant_on_a_ts_origin_carries_frame_rate() {
 
 #[test]
 fn mediastreamvalidator_reports_no_missing_frame_rate_on_the_measured_ts_variant() {
-    if !tool_available("mediastreamvalidator", "--version") {
+    if !test_fixtures::process::msv::available() {
         eprintln!(
             "SKIP mediastreamvalidator_reports_no_missing_frame_rate_on_the_measured_ts_variant: mediastreamvalidator not on PATH"
         );

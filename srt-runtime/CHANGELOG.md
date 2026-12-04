@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `link::Link::next_ack` returns no deadline when the clock domain plus the receiver deadline overflows, instead of saturating into a past deadline (#4774).
+
 ## [0.13.0] - 2026-12-04
 ### Breaking
 

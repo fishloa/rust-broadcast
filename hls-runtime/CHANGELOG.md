@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The origin clock anchor is left unset when a segment's timeline position does not fit in 90 kHz media-time ticks, instead of silently saturating to the tick sentinel (#4774).
+
 ### Added
 
 - `process_unique_instance()` (feature `std`): a non-zero `HlsOriginConfig` instance token that differs on every call and on every process start, so a caller no longer hand-rolls one. It is the only place the crate reads a clock; the engines stay sans-IO and a caller wanting determinism still passes its own value (#4769).
