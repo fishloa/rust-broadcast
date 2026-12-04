@@ -1564,7 +1564,7 @@ pub const MAX_PARAMETER_SET_LEN: usize = u16::MAX as usize;
 const NAL_FORBIDDEN_BIT_MASK: u8 = 0x80;
 /// H.265 NAL header byte 1 low 3 bits: `nuh_temporal_id_plus1`, which shall
 /// not be 0 (ITU-T H.265 §7.4.2.2).
-#[cfg(feature = "hevc")]
+#[cfg(any(feature = "hevc", feature = "vvc"))]
 const HEVC_TEMPORAL_ID_PLUS1_MASK: u8 = 0x07;
 /// Shortest AVC NAL that can carry a body: the 1-byte NAL header plus at
 /// least one body byte.
