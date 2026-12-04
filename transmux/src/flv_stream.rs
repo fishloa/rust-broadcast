@@ -129,8 +129,13 @@ struct PendingSample {
     timing: SampleTiming,
 }
 
-/// The smallest span a sample can declare, used for a track's only sample.
+/// Smallest span a sample can declare, used for a track's only sample.
 const MIN_SAMPLE_SPAN: NonZeroU32 = NonZeroU32::MIN;
+
+/// `FrameType` is the high nibble of the first `VIDEODATA` byte (FLV v10.1
+/// §E.4.3); value 5 is a video info/command frame, which carries no sample.
+const FRAME_TYPE_SHIFT: u32 = 4;
+const FRAME_TYPE_VIDEO_INFO: u8 = 5;
 
 /// Offsets of the `F`, `L`, `V` signature bytes in the FLV file header
 /// (FLV §E.4.1).
@@ -1014,6 +1019,14 @@ impl StreamingFlvDemux {
         events: &mut VecDeque<DemuxEvent>,
         announced: &mut bool,
     ) -> Result<(), FlvError> {
+        // A video info/command frame carries no media unit, whatever its
+        // body length: it is not a truncated AVC header.
+        if body
+            .first()
+            .is_some_and(|first| first >> FRAME_TYPE_SHIFT == FRAME_TYPE_VIDEO_INFO)
+        {
+            return Ok(());
+        }
         // A body too short for its packet header is a dropped media unit in
         // the AVC track; any video tag that is not AVC is out of scope.
         let Ok(header) = VideoTagHeader::parse(body) else {
@@ -2501,6 +2514,20 @@ mod tests {
             );
             assert_eq!(demux.pending.len(), 0, "len {len}");
         }
+    }
+
+    /// A video info/command frame (FrameType 5, FLV v10.1 §E.4.3) is not a
+    /// media unit: a legal two-byte body is not damage.
+    #[test]
+    fn a_video_info_frame_is_not_damage() {
+        let mut out = flv_header();
+        write_tag(&mut out, tag_type::VIDEO, 0, &[0x57, 0x00]);
+        let mut demux = StreamingFlvDemux::new(TEST_FLV_LIMITS);
+        let events = feed_and_drain(&mut demux, &out).expect("a video info frame is legal");
+        assert!(
+            !events.iter().any(|ev| matches!(ev, DemuxEvent::Damage(_))),
+            "a command frame leaves no media unit out: {events:?}"
+        );
     }
 
     /// An empty AVC sequence header is ignored, not parsed as an `avcC`.
