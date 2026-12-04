@@ -8,6 +8,7 @@ use crate::arq::{ArqBounds, ReceiverBounds, SenderBounds};
 use crate::handshake_sm::HandshakeConfig;
 #[cfg(feature = "tokio")]
 use crate::io::{ChannelCapacities, IoConfig, ListenerLimits};
+#[cfg(feature = "link")]
 use crate::link::LinkCadence;
 use broadcast_core::Profile;
 #[cfg(feature = "tokio")]
@@ -154,12 +155,16 @@ const HANDSHAKE_MAX_RETRIES_SERVER: u32 = 12;
 /// Headend: 12 retransmissions, about a 1 s connect budget.
 const HANDSHAKE_MAX_RETRIES_HEADEND: u32 = 12;
 
+#[cfg(feature = "link")]
 /// Every profile: resend an unanswered handshake request every 250 ms, libsrt's period.
 const CADENCE_HANDSHAKE_RETRANSMIT: Duration = Duration::from_millis(250);
+#[cfg(feature = "link")]
 /// Every profile: a Keep-Alive after 1 s without a packet, libsrt's period.
 const CADENCE_KEEPALIVE: Duration = Duration::from_secs(1);
+#[cfg(feature = "link")]
 /// Every profile: resend an unconfirmed refresh KMREQ every 500 ms.
 const CADENCE_KM_RESEND: Duration = Duration::from_millis(500);
+#[cfg(feature = "link")]
 /// Every profile: process a peer's Key Material at most every 100 ms, bounding PBKDF2 work.
 const CADENCE_KMREQ_MIN_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -487,6 +492,7 @@ impl HandshakeConfig {
     }
 }
 
+#[cfg(feature = "link")]
 impl LinkCadence {
     /// The [`Profile`] preset, replaceable through its `with_*` setters. The
     /// cadence is a protocol rhythm, the same on every profile.
