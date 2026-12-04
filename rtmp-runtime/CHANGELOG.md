@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Serialising an AVC or AAC tag body without its packet-type byte is `RtmpError::Malformed` instead of writing bytes that parse back with a different header and shorter data (#4782).
+
 ## [0.13.0] - 2026-12-04
 ### Breaking
 
