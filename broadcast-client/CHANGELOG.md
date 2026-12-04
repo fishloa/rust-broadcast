@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Every bound and timing group in `bounds` carries `for_profile(broadcast_core::Profile)`, every value a documented constant, with a typed `with_*` setter per field; `Config::for_profile(profile, source)` builds a complete configuration that passes `Config::validate` for every profile and source kind. The `Device` preset reads ahead 30 s of media under a 512 MiB cap and reloads an HLS playlist once per target duration; the `Server` preset carries the values `multimux` always ran with, including an unpaced TS-over-HTTP read-ahead (`ReadAhead::Unlimited`) and a reload every half target duration (#4766, #4775).
+- Every bound and timing group in `bounds` carries `for_profile(broadcast_core::Profile)`, every value a documented constant, with a typed `with_*` setter per field; `Config::for_profile(profile, source)` builds a complete configuration that passes `Config::validate` for every profile and source kind. The `Device` preset reads ahead 30 s of media under a 512 MiB cap and reloads an HLS playlist once per target duration; every per-unit byte cap is a ceiling, not an allocation, and the same on all four profiles (a 64 MiB segment, Smooth fragment and TS PES unit, a 16 MiB RTMP message, a 4 KiB key, a manifest of at least 4 MiB), so every profile accepts real 4K media; the `Server` preset otherwise carries the values `multimux` always ran with, including an unpaced TS-over-HTTP read-ahead (`ReadAhead::Unlimited`) and a reload every half target duration (#4766, #4775).
 
 ## [0.9.0] - 2026-12-04
 ### Breaking

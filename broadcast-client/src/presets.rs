@@ -40,30 +40,18 @@ const SESSION_MAX_REDIRECTS_DEVICE: u32 = 5;
 const SESSION_MAX_REDIRECTS_SERVER: u32 = 5;
 /// Headend: 8 redirects through a chain of edge and origin CDNs.
 const SESSION_MAX_REDIRECTS_HEADEND: u32 = 8;
-/// Embedded: 2 MiB, a multi-hour VOD playlist with tokenised URLs. Provisional until measured on armv7/wasm32 (#4766).
-const SESSION_MAX_MANIFEST_BYTES_EMBEDDED: usize = 2 << 20;
+/// Embedded: 4 MiB, the largest real VOD playlist or MPD, so no real document is refused. Provisional until measured on armv7/wasm32 (#4766).
+const SESSION_MAX_MANIFEST_BYTES_EMBEDDED: usize = 4 << 20;
 /// Device: 4 MiB, the largest real VOD playlist or MPD a player meets.
 const SESSION_MAX_MANIFEST_BYTES_DEVICE: usize = 4 << 20;
 /// Server: 4 MiB, the value the origin always used.
 const SESSION_MAX_MANIFEST_BYTES_SERVER: usize = 4 << 20;
 /// Headend: 16 MiB, a manifest describing many programmes.
 const SESSION_MAX_MANIFEST_BYTES_HEADEND: usize = 16 << 20;
-/// Embedded: 32 MiB, a 10 s 1080p segment several times over. Provisional until measured on armv7/wasm32 (#4766).
-const SESSION_MAX_SEGMENT_BYTES_EMBEDDED: usize = 32 << 20;
-/// Device: 64 MiB, a 10 s 4K segment at 50 Mbit/s.
-const SESSION_MAX_SEGMENT_BYTES_DEVICE: usize = 64 << 20;
-/// Server: 64 MiB, the value the origin always used.
-const SESSION_MAX_SEGMENT_BYTES_SERVER: usize = 64 << 20;
-/// Headend: 256 MiB, a long mezzanine-rate contribution segment.
-const SESSION_MAX_SEGMENT_BYTES_HEADEND: usize = 256 << 20;
-/// Embedded: 4 KiB, far above a 16-byte AES-128 key response. Provisional until measured on armv7/wasm32 (#4766).
-const SESSION_MAX_KEY_BYTES_EMBEDDED: usize = 4096;
-/// Device: 4 KiB, far above a 16-byte AES-128 key response.
-const SESSION_MAX_KEY_BYTES_DEVICE: usize = 4096;
-/// Server: 4 KiB, the value the origin always used.
-const SESSION_MAX_KEY_BYTES_SERVER: usize = 4096;
-/// Headend: 16 KiB for key servers that wrap the key in a JSON envelope.
-const SESSION_MAX_KEY_BYTES_HEADEND: usize = 16_384;
+/// Every profile: 64 MiB, a ceiling not an allocation, so a 10 s 4K segment at 50 Mbit/s is never refused.
+const SESSION_MAX_SEGMENT_BYTES: usize = 64 << 20;
+/// Every profile: 4 KiB, far above a 16-byte AES-128 key response.
+const SESSION_MAX_KEY_BYTES: usize = 4096;
 /// Embedded: 2 segment or part requests in flight, one ahead of playback. Provisional until measured on armv7/wasm32 (#4766).
 const SESSION_MAX_INFLIGHT_SEGMENTS_EMBEDDED: usize = 2;
 /// Device: 4 segment or part requests in flight, enough for LL-HLS part prefetch.
@@ -80,9 +68,9 @@ const SESSION_MAX_QUEUED_EVENTS_DEVICE: usize = 16_384;
 const SESSION_MAX_QUEUED_EVENTS_SERVER: usize = 100_000;
 /// Headend: 100 000 events between host polls.
 const SESSION_MAX_QUEUED_EVENTS_HEADEND: usize = 100_000;
-/// Embedded: 32 MiB of queued sample bytes, one largest segment. Provisional until measured on armv7/wasm32 (#4766).
-const SESSION_MAX_QUEUED_BYTES_EMBEDDED: usize = 32 << 20;
-/// Device: 64 MiB of queued sample bytes, one largest segment.
+/// Embedded: 64 MiB of queued sample bytes, room for one largest unit. Provisional until measured on armv7/wasm32 (#4766).
+const SESSION_MAX_QUEUED_BYTES_EMBEDDED: usize = 64 << 20;
+/// Device: 64 MiB of queued sample bytes, room for one largest unit.
 const SESSION_MAX_QUEUED_BYTES_DEVICE: usize = 64 << 20;
 /// Server: 256 MiB, the value the origin always used.
 const SESSION_MAX_QUEUED_BYTES_SERVER: usize = 256 << 20;
@@ -581,17 +569,17 @@ const AUTH_MAX_CHALLENGES_SERVER: usize = 16;
 /// Headend: 64 challenges per response.
 const AUTH_MAX_CHALLENGES_HEADEND: usize = 64;
 
-/// Embedded: 32 MiB awaiting a key, one largest segment. Provisional until measured on armv7/wasm32 (#4766).
-const HLS_MAX_PENDING_KEYED_BYTES_EMBEDDED: usize = 32 << 20;
-/// Device: 64 MiB awaiting a key, one 4K segment.
+/// Embedded: 64 MiB awaiting a key, room for one largest segment. Provisional until measured on armv7/wasm32 (#4766).
+const HLS_MAX_PENDING_KEYED_BYTES_EMBEDDED: usize = 64 << 20;
+/// Device: 64 MiB awaiting a key, room for one largest segment.
 const HLS_MAX_PENDING_KEYED_BYTES_DEVICE: usize = 64 << 20;
 /// Server: 64 MiB, the value the origin always used.
 const HLS_MAX_PENDING_KEYED_BYTES_SERVER: usize = 64 << 20;
 /// Headend: 256 MiB awaiting a key.
 const HLS_MAX_PENDING_KEYED_BYTES_HEADEND: usize = 256 << 20;
-/// Embedded: 32 MiB awaiting the demuxer, one largest segment. Provisional until measured on armv7/wasm32 (#4766).
-const HLS_MAX_PENDING_DEMUX_BYTES_EMBEDDED: usize = 32 << 20;
-/// Device: 64 MiB awaiting the demuxer, one 4K segment.
+/// Embedded: 64 MiB awaiting the demuxer, room for one largest segment. Provisional until measured on armv7/wasm32 (#4766).
+const HLS_MAX_PENDING_DEMUX_BYTES_EMBEDDED: usize = 64 << 20;
+/// Device: 64 MiB awaiting the demuxer, room for one largest segment.
 const HLS_MAX_PENDING_DEMUX_BYTES_DEVICE: usize = 64 << 20;
 /// Server: 64 MiB, the value the origin always used.
 const HLS_MAX_PENDING_DEMUX_BYTES_SERVER: usize = 64 << 20;
@@ -733,8 +721,8 @@ const DASH_MAX_BASE_CANDIDATES_SERVER: usize = 64;
 /// Headend: 256 BaseURL candidates.
 const DASH_MAX_BASE_CANDIDATES_HEADEND: usize = 256;
 
-/// Embedded: 2 MiB Smooth manifest. Provisional until measured on armv7/wasm32 (#4766).
-const SMOOTH_MAX_MANIFEST_BYTES_EMBEDDED: usize = 2 << 20;
+/// Embedded: 4 MiB Smooth manifest, so no real document is refused. Provisional until measured on armv7/wasm32 (#4766).
+const SMOOTH_MAX_MANIFEST_BYTES_EMBEDDED: usize = 4 << 20;
 /// Device: 4 MiB Smooth manifest.
 const SMOOTH_MAX_MANIFEST_BYTES_DEVICE: usize = 4 << 20;
 /// Server: 4 MiB, the value the origin always used.
@@ -797,22 +785,16 @@ const SMOOTH_MAX_MANIFEST_FAILURES_SERVER: u32 = 8;
 const SMOOTH_MAX_MANIFEST_FAILURES_HEADEND: u32 = 16;
 /// Every profile: a stream missing from 5 refreshes in a row is abandoned.
 const SMOOTH_MAX_REFRESH_MISSES: u32 = 5;
-/// Embedded: 16 MiB held until every stream has its track id. Provisional until measured on armv7/wasm32 (#4766).
-const SMOOTH_MAX_HELD_BYTES_EMBEDDED: usize = 16 << 20;
-/// Device: 32 MiB held until every stream has its track id.
-const SMOOTH_MAX_HELD_BYTES_DEVICE: usize = 32 << 20;
-/// Server: 32 MiB, the value the origin always used.
-const SMOOTH_MAX_HELD_BYTES_SERVER: usize = 32 << 20;
+/// Embedded: 64 MiB held until every stream has its track id, room for one largest fragment. Provisional until measured on armv7/wasm32 (#4766).
+const SMOOTH_MAX_HELD_BYTES_EMBEDDED: usize = 64 << 20;
+/// Device: 64 MiB held until every stream has its track id, room for one largest fragment.
+const SMOOTH_MAX_HELD_BYTES_DEVICE: usize = 64 << 20;
+/// Server: 64 MiB held until every stream has its track id, room for one largest fragment.
+const SMOOTH_MAX_HELD_BYTES_SERVER: usize = 64 << 20;
 /// Headend: 128 MiB held until every stream has its track id.
 const SMOOTH_MAX_HELD_BYTES_HEADEND: usize = 128 << 20;
-/// Embedded: 8 MiB fragment, a 2 s 4K fragment. Provisional until measured on armv7/wasm32 (#4766).
-const SMOOTH_MAX_FRAGMENT_BYTES_EMBEDDED: usize = 8 << 20;
-/// Device: 16 MiB fragment.
-const SMOOTH_MAX_FRAGMENT_BYTES_DEVICE: usize = 16 << 20;
-/// Server: 16 MiB, the value the origin always used.
-const SMOOTH_MAX_FRAGMENT_BYTES_SERVER: usize = 16 << 20;
-/// Headend: 64 MiB fragment.
-const SMOOTH_MAX_FRAGMENT_BYTES_HEADEND: usize = 64 << 20;
+/// Every profile: 64 MiB, a ceiling not an allocation, so a 4K or contribution-rate fragment is never refused.
+const SMOOTH_MAX_FRAGMENT_BYTES: usize = 64 << 20;
 /// Embedded: 2500 chunks per stream plan. Provisional until measured on armv7/wasm32 (#4766).
 const SMOOTH_MAX_PLAN_LEN_EMBEDDED: usize = 2500;
 /// Device: 5000 chunks per stream plan.
@@ -918,18 +900,8 @@ impl SessionLimits {
                 SESSION_MAX_MANIFEST_BYTES_SERVER,
                 SESSION_MAX_MANIFEST_BYTES_HEADEND,
             ),
-            max_segment_bytes: profile.select(
-                SESSION_MAX_SEGMENT_BYTES_EMBEDDED,
-                SESSION_MAX_SEGMENT_BYTES_DEVICE,
-                SESSION_MAX_SEGMENT_BYTES_SERVER,
-                SESSION_MAX_SEGMENT_BYTES_HEADEND,
-            ),
-            max_key_bytes: profile.select(
-                SESSION_MAX_KEY_BYTES_EMBEDDED,
-                SESSION_MAX_KEY_BYTES_DEVICE,
-                SESSION_MAX_KEY_BYTES_SERVER,
-                SESSION_MAX_KEY_BYTES_HEADEND,
-            ),
+            max_segment_bytes: SESSION_MAX_SEGMENT_BYTES,
+            max_key_bytes: SESSION_MAX_KEY_BYTES,
             max_inflight_segments: profile.select(
                 SESSION_MAX_INFLIGHT_SEGMENTS_EMBEDDED,
                 SESSION_MAX_INFLIGHT_SEGMENTS_DEVICE,
@@ -2232,12 +2204,7 @@ impl SourceTuning {
                     SMOOTH_MAX_HELD_BYTES_SERVER,
                     SMOOTH_MAX_HELD_BYTES_HEADEND,
                 ),
-                max_fragment_bytes: profile.select(
-                    SMOOTH_MAX_FRAGMENT_BYTES_EMBEDDED,
-                    SMOOTH_MAX_FRAGMENT_BYTES_DEVICE,
-                    SMOOTH_MAX_FRAGMENT_BYTES_SERVER,
-                    SMOOTH_MAX_FRAGMENT_BYTES_HEADEND,
-                ),
+                max_fragment_bytes: SMOOTH_MAX_FRAGMENT_BYTES,
                 max_plan_len: profile.select(
                     SMOOTH_MAX_PLAN_LEN_EMBEDDED,
                     SMOOTH_MAX_PLAN_LEN_DEVICE,
@@ -2451,7 +2418,6 @@ mod tests {
     #[test]
     fn headend_literals_are_pinned() {
         let config = Config::for_profile(Profile::Headend, SourceKind::Auto);
-        assert_eq!(config.max_segment_bytes, 256 << 20);
         assert_eq!(config.dash.address.max_timeline_segments, 4_000_000);
         assert_eq!(config.hls_bounds.max_pending_keyed_bytes, 256 << 20);
         assert_eq!(config.ts_http.read_ahead, ReadAhead::Unlimited);
@@ -2459,18 +2425,42 @@ mod tests {
     }
 
     #[test]
+    fn per_unit_caps_are_equal_on_every_profile() {
+        for profile in Profile::ALL {
+            let config = Config::for_profile(profile, SourceKind::Auto);
+            assert_eq!(config.max_segment_bytes, 64 << 20, "{profile:?}");
+            assert_eq!(config.max_key_bytes, 4096, "{profile:?}");
+            assert_eq!(config.hls_limits.max_segment_bytes, 64 << 20, "{profile:?}");
+            assert_eq!(config.smooth.max_fragment_bytes, 64 << 20, "{profile:?}");
+            assert_eq!(
+                config.rtmp_play.limits.chunk.max_message_len,
+                16 << 20,
+                "{profile:?}"
+            );
+            assert_eq!(
+                config.ts_http.ts_demux.max_pes_unit_bytes.get(),
+                64 << 20,
+                "{profile:?}"
+            );
+            assert!(config.max_manifest_bytes >= 4 << 20, "{profile:?}");
+            assert!(config.hls_bounds.max_pending_demux_bytes >= config.max_segment_bytes);
+            assert!(config.smooth.max_held_bytes >= config.smooth.max_fragment_bytes);
+            assert!(config.max_queued_bytes >= config.max_segment_bytes);
+        }
+    }
+
+    #[test]
     fn capacity_fields_grow_with_the_profile() {
         let all = Profile::ALL.map(|p| Config::for_profile(p, SourceKind::Auto));
-        let fields: [fn(&Config) -> u64; 12] = [
-            |c| c.max_segment_bytes as u64,
+        let fields: [fn(&Config) -> u64; 11] = [
             |c| c.max_manifest_bytes as u64,
             |c| c.max_queued_events as u64,
             |c| c.max_queued_bytes as u64,
             |c| c.hls_bounds.max_pending_keyed_bytes as u64,
             |c| c.hls_bounds.max_init_bytes as u64,
+            |c| c.smooth.max_held_bytes as u64,
             |c| c.dash.address.max_timeline_segments,
             |c| c.dash.max_remembered_done as u64,
-            |c| c.smooth.max_fragment_bytes as u64,
             |c| c.udp.reorder_bytes as u64,
             |c| c.ts_http.max_read_ahead_slices as u64,
             |c| c.rtsp_limits.max_inbound_bytes as u64,
