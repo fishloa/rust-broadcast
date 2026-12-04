@@ -1357,6 +1357,20 @@ mod tests {
     }
 
     #[test]
+    fn roll_up_command_inside_roll_up_does_not_erase_display() {
+        let mut d = Cea608Decoder::new();
+        pair(&mut d, 0x14, 0x26);
+        pair(&mut d, 0x13, 0x60);
+        pair(&mut d, b'A', 0x00);
+        pair(&mut d, 0x14, 0x2D);
+        pair(&mut d, b'B', 0x00);
+        pair(&mut d, 0x14, 0x27);
+        pair(&mut d, b'C', 0x00);
+        assert_eq!(d.screen(Cea608Channel::Cc1).rows()[11].text().trim(), "A");
+        assert_eq!(d.screen(Cea608Channel::Cc1).rows()[12].text().trim(), "C");
+    }
+
+    #[test]
     fn roll_up_depth_precedes_a_too_small_base_row() {
         let mut d = Cea608Decoder::new();
         pair(&mut d, 0x14, 0x26);
