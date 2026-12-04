@@ -379,18 +379,20 @@ macro_rules! stat_u64_box {
     ($( $ty:ident , $fourcc:expr , $accessor:ident , $doc:literal ),* $(,)?) => {
         $(
             #[doc = $doc]
-            #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+            #[derive(Debug, Clone, PartialEq, Eq, Default)]
             #[cfg_attr(feature = "serde", derive(serde::Serialize))]
             #[non_exhaustive]
             pub struct $ty {
                 value: u64,
+                #[cfg_attr(feature = "serde", serde(skip))]
+                trailing: Box<[u8]>,
             }
 
             impl $ty {
                 /// Build one with the given 64-bit value.
                 #[must_use]
-                pub const fn new(value: u64) -> Self {
-                    Self { value }
+                pub fn new(value: u64) -> Self {
+                    Self { value, trailing: Box::default() }
                 }
 
                 /// The 64-bit counter.
@@ -399,10 +401,17 @@ macro_rules! stat_u64_box {
                     self.value
                 }
 
+                /// The bytes after the field, kept for rewrite.
+                #[must_use]
+                pub fn trailing(&self) -> &[u8] {
+                    &self.trailing
+                }
+
                 /// Parse the payload after the 8-byte box header.
                 pub fn parse_body(body: &[u8]) -> Result<Self> {
                     need_in(body, U64_LEN, stringify!($ty))?;
                     Ok(Self {
+                        trailing: body[U64_LEN..].into(),
                         value: Reader::at(body, 0).u64(stringify!($ty))?,
                     })
                 }
@@ -421,7 +430,7 @@ macro_rules! stat_u64_box {
                 type Error = Error;
 
                 fn serialized_len(&self) -> usize {
-                    box_len(BOX_HEADER_MIN_SIZE + U64_LEN)
+                    box_len(BOX_HEADER_MIN_SIZE + U64_LEN + self.trailing.len())
                 }
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -430,6 +439,8 @@ macro_rules! stat_u64_box {
                     let mut cursor = write_box_header(buf, &$fourcc, need)?;
                     buf[cursor..cursor + U64_LEN].copy_from_slice(&self.value.to_be_bytes());
                     cursor += U64_LEN;
+                    buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
+                    cursor += self.trailing.len();
                     Ok(cursor)
                 }
             }
@@ -450,18 +461,20 @@ macro_rules! stat_u32_box {
     ($( $ty:ident , $fourcc:expr , $accessor:ident , $doc:literal ),* $(,)?) => {
         $(
             #[doc = $doc]
-            #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+            #[derive(Debug, Clone, PartialEq, Eq, Default)]
             #[cfg_attr(feature = "serde", derive(serde::Serialize))]
             #[non_exhaustive]
             pub struct $ty {
                 value: u32,
+                #[cfg_attr(feature = "serde", serde(skip))]
+                trailing: Box<[u8]>,
             }
 
             impl $ty {
                 /// Build one with the given 32-bit value.
                 #[must_use]
-                pub const fn new(value: u32) -> Self {
-                    Self { value }
+                pub fn new(value: u32) -> Self {
+                    Self { value, trailing: Box::default() }
                 }
 
                 /// The 32-bit value.
@@ -474,6 +487,7 @@ macro_rules! stat_u32_box {
                 pub fn parse_body(body: &[u8]) -> Result<Self> {
                     need_in(body, U32_LEN, stringify!($ty))?;
                     Ok(Self {
+                        trailing: body[U32_LEN..].into(),
                         value: Reader::at(body, 0).u32(stringify!($ty))?,
                     })
                 }
@@ -492,7 +506,7 @@ macro_rules! stat_u32_box {
                 type Error = Error;
 
                 fn serialized_len(&self) -> usize {
-                    box_len(BOX_HEADER_MIN_SIZE + U32_LEN)
+                    box_len(BOX_HEADER_MIN_SIZE + U32_LEN + self.trailing.len())
                 }
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -501,6 +515,8 @@ macro_rules! stat_u32_box {
                     let mut cursor = write_box_header(buf, &$fourcc, need)?;
                     buf[cursor..cursor + U32_LEN].copy_from_slice(&self.value.to_be_bytes());
                     cursor += U32_LEN;
+                    buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
+                    cursor += self.trailing.len();
                     Ok(cursor)
                 }
             }
@@ -520,18 +536,20 @@ macro_rules! stat_i32_box {
     ($( $ty:ident , $fourcc:expr , $accessor:ident , $doc:literal ),* $(,)?) => {
         $(
             #[doc = $doc]
-            #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+            #[derive(Debug, Clone, PartialEq, Eq, Default)]
             #[cfg_attr(feature = "serde", derive(serde::Serialize))]
             #[non_exhaustive]
             pub struct $ty {
                 value: i32,
+                #[cfg_attr(feature = "serde", serde(skip))]
+                trailing: Box<[u8]>,
             }
 
             impl $ty {
                 /// Build one with the given signed value.
                 #[must_use]
-                pub const fn new(value: i32) -> Self {
-                    Self { value }
+                pub fn new(value: i32) -> Self {
+                    Self { value, trailing: Box::default() }
                 }
 
                 /// The signed value.
@@ -540,10 +558,17 @@ macro_rules! stat_i32_box {
                     self.value
                 }
 
+                /// The bytes after the field, kept for rewrite.
+                #[must_use]
+                pub fn trailing(&self) -> &[u8] {
+                    &self.trailing
+                }
+
                 /// Parse the payload after the 8-byte box header.
                 pub fn parse_body(body: &[u8]) -> Result<Self> {
                     need_in(body, U32_LEN, stringify!($ty))?;
                     Ok(Self {
+                        trailing: body[U32_LEN..].into(),
                         value: Reader::at(body, 0).u32(stringify!($ty))? as i32,
                     })
                 }
@@ -562,7 +587,7 @@ macro_rules! stat_i32_box {
                 type Error = Error;
 
                 fn serialized_len(&self) -> usize {
-                    box_len(BOX_HEADER_MIN_SIZE + U32_LEN)
+                    box_len(BOX_HEADER_MIN_SIZE + U32_LEN + self.trailing.len())
                 }
 
                 fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -571,6 +596,8 @@ macro_rules! stat_i32_box {
                     let mut cursor = write_box_header(buf, &$fourcc, need)?;
                     buf[cursor..cursor + U32_LEN].copy_from_slice(&self.value.to_be_bytes());
                     cursor += U32_LEN;
+                    buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
+                    cursor += self.trailing.len();
                     Ok(cursor)
                 }
             }
@@ -584,19 +611,25 @@ stat_i32_box! {
 }
 
 /// Maximum data rate over a period (`maxr`, §9.1.5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct MaxrBox {
     period: u32,
     bytes: u32,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    trailing: Box<[u8]>,
 }
 
 impl MaxrBox {
     /// Build one from a period and its byte count.
     #[must_use]
-    pub const fn new(period: u32, bytes: u32) -> Self {
-        Self { period, bytes }
+    pub fn new(period: u32, bytes: u32) -> Self {
+        Self {
+            period,
+            bytes,
+            trailing: Box::default(),
+        }
     }
 
     /// The period in milliseconds.
@@ -611,12 +644,19 @@ impl MaxrBox {
         self.bytes
     }
 
+    /// The bytes after the fields, kept for rewrite.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+
     /// Parse the payload after the 8-byte box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, U32_LEN + U32_LEN, "maxr")?;
         Ok(Self {
             period: Reader::at(body, 0).u32("maxr period")?,
             bytes: Reader::at(body, U32_LEN).u32("maxr bytes")?,
+            trailing: body[U32_LEN + U32_LEN..].into(),
         })
     }
 }
@@ -634,7 +674,7 @@ impl Serialize for MaxrBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(BOX_HEADER_MIN_SIZE + U32_LEN + U32_LEN)
+        box_len(BOX_HEADER_MIN_SIZE + U32_LEN + U32_LEN + self.trailing.len())
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -645,6 +685,8 @@ impl Serialize for MaxrBox {
         cursor += U32_LEN;
         buf[cursor..cursor + U32_LEN].copy_from_slice(&self.bytes.to_be_bytes());
         cursor += U32_LEN;
+        buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
+        cursor += self.trailing.len();
         Ok(cursor)
     }
 }
@@ -656,6 +698,8 @@ impl Serialize for MaxrBox {
 pub struct PaytBox {
     payload_id: u32,
     rtpmap_string: Vec<u8>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    trailing: Box<[u8]>,
 }
 
 impl PaytBox {
@@ -665,6 +709,7 @@ impl PaytBox {
         Self {
             payload_id,
             rtpmap_string: rtpmap_string.to_vec(),
+            trailing: Box::default(),
         }
     }
 
@@ -680,6 +725,12 @@ impl PaytBox {
         &self.rtpmap_string
     }
 
+    /// The bytes after the string, kept for rewrite.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
+
     /// Parse the payload after the 8-byte box header.
     pub fn parse_body(body: &[u8]) -> Result<Self> {
         need_in(body, U32_LEN + U8_LEN, "payt")?;
@@ -689,6 +740,7 @@ impl PaytBox {
         Ok(Self {
             payload_id: Reader::at(body, 0).u32("payt payloadID")?,
             rtpmap_string: body[start..start + count].to_vec(),
+            trailing: body[start + count..].into(),
         })
     }
 }
@@ -706,7 +758,13 @@ impl Serialize for PaytBox {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(BOX_HEADER_MIN_SIZE + U32_LEN + U8_LEN + self.rtpmap_string.len())
+        box_len(
+            BOX_HEADER_MIN_SIZE
+                + U32_LEN
+                + U8_LEN
+                + self.rtpmap_string.len()
+                + self.trailing.len(),
+        )
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -720,6 +778,8 @@ impl Serialize for PaytBox {
         cursor += U8_LEN;
         buf[cursor..cursor + self.rtpmap_string.len()].copy_from_slice(&self.rtpmap_string);
         cursor += self.rtpmap_string.len();
+        buf[cursor..cursor + self.trailing.len()].copy_from_slice(&self.trailing);
+        cursor += self.trailing.len();
         Ok(cursor)
     }
 }
@@ -3281,5 +3341,57 @@ impl Serialize for RtpSample {
         buf[cursor..cursor + self.extra_data.len()].copy_from_slice(&self.extra_data);
         cursor += self.extra_data.len();
         Ok(cursor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    fn plain_box(box_type: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = ((body.len() + BOX_HEADER_MIN_SIZE) as u32)
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(box_type);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn written<T: Serialize<Error = Error>>(value: &T) -> Vec<u8> {
+        let mut out = vec![0u8; value.serialized_len()];
+        value.serialize_into(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn hint_statistics_boxes_keep_bytes_after_their_fields() {
+        let mut body = [0u8; 12];
+        body[1] = 2;
+        let bytes = plain_box(b"trpy", &body);
+        assert_eq!(written(&TrpyBox::parse(&bytes).unwrap()), bytes);
+        let bytes = plain_box(b"nump", &body);
+        assert_eq!(written(&NumpBox::parse(&bytes).unwrap()), bytes);
+        let bytes = plain_box(b"tpyl", &body);
+        assert_eq!(written(&TpylBox::parse(&bytes).unwrap()), bytes);
+        let bytes = plain_box(b"dmed", &body);
+        assert_eq!(written(&DmedBox::parse(&bytes).unwrap()), bytes);
+        let bytes = plain_box(b"dimm", &body);
+        assert_eq!(written(&DimmBox::parse(&bytes).unwrap()), bytes);
+        let bytes = plain_box(b"totl", &body);
+        assert_eq!(written(&TotlBox::parse(&bytes).unwrap()), bytes);
+        let bytes = plain_box(b"pmax", &body);
+        assert_eq!(written(&PmaxBox::parse(&bytes).unwrap()), bytes);
+        let bytes = plain_box(b"maxr", &body);
+        assert_eq!(written(&MaxrBox::parse(&bytes).unwrap()), bytes);
+    }
+
+    #[test]
+    fn payt_keeps_bytes_after_its_string() {
+        let body = [0, 0, 0, 7, 3, b'L', b'1', b'6', 0xAA, 0xBB];
+        let bytes = plain_box(b"payt", &body);
+        let parsed = PaytBox::parse(&bytes).unwrap();
+        assert_eq!(parsed.rtpmap_string(), b"L16");
+        assert_eq!(written(&parsed), bytes);
     }
 }
