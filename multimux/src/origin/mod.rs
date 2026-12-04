@@ -1755,8 +1755,13 @@ fn spawn_push_outputs(
                         let (app, stream_key) =
                             match rtmp_runtime::target::RtmpTarget::parse(&url) {
                                 Ok(target) => (target.app, target.stream_key),
-                                Err(rtmp_runtime::target::RtmpUrlError::NoApp)
-                                | Err(rtmp_runtime::target::RtmpUrlError::NoStreamKey) => {
+                                Err(rtmp_runtime::target::RtmpUrlError::NoStreamKey) => {
+                                    let app =
+                                        rtmp_runtime::target::RtmpTarget::parse_app(&url)
+                                            .unwrap_or_else(|_| defaults.app.clone());
+                                    (app, defaults.stream_key)
+                                }
+                                Err(rtmp_runtime::target::RtmpUrlError::NoApp) => {
                                     (defaults.app, defaults.stream_key)
                                 }
                                 Err(err) => {

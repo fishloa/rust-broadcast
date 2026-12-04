@@ -137,7 +137,7 @@ async fn an_rtmp_push_output_publishes_with_the_urls_app_and_key() {
 /// A configured RTMP push URL reaches the publish command with the stream
 /// key `RtmpTarget::parse` derives: the query is kept and the path decoded
 /// (#4783).
-async fn assert_publish_key(url_path: &str, expected_key: &str) {
+async fn assert_publish_key(url_path: &str, expected_app: &str, expected_key: &str) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtmp");
     let rtmp_addr = listener.local_addr().expect("rtmp addr");
     let ingest = tokio::spawn(async move {
@@ -182,22 +182,32 @@ async fn assert_publish_key(url_path: &str, expected_key: &str) {
         .await
         .expect("the push output never reached the RTMP server")
         .expect("server task");
-    assert_eq!(seen.connect_app.as_deref(), Some("app"));
+    assert_eq!(seen.connect_app.as_deref(), Some(expected_app));
     assert_eq!(
         seen.publish,
-        Some(("app".to_string(), expected_key.to_string()))
+        Some((expected_app.to_string(), expected_key.to_string()))
     );
     server.abort();
 }
 
 #[tokio::test]
 async fn an_rtmp_push_keeps_the_query_in_the_stream_key() {
-    assert_publish_key("app/key?token=abc", "key?token=abc").await;
+    assert_publish_key("app/key?token=abc", "app", "key?token=abc").await;
 }
 
 #[tokio::test]
 async fn an_rtmp_push_decodes_the_stream_key_path() {
-    assert_publish_key("app/a%20b", "a b").await;
+    assert_publish_key("app/a%20b", "app", "a b").await;
+}
+
+#[tokio::test]
+async fn an_rtmp_push_with_only_an_app_keeps_that_app() {
+    assert_publish_key("myapp", "myapp", "").await;
+}
+
+#[tokio::test]
+async fn an_rtmp_push_uses_a_multi_segment_instance_app() {
+    assert_publish_key("app/inst/key", "app/inst", "key").await;
 }
 
 /// A route with `rtsp_push` dials the configured host and opens with an

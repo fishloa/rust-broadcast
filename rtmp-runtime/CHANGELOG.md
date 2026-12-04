@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `RtmpTarget::parse` uses the app/instance convention common to nginx-rtmp and SRS: the app is the first path segment, or the first plus an instance segment when the URL has three or more (`rtmp://h/app/inst/key` names app `app/inst`, key `key`). `RtmpTarget::parse_app` returns the app without requiring a key (#4783).
 - Serialising an AVC or AAC tag body without its packet-type byte is `RtmpError::Malformed` instead of writing bytes that parse back with a different header and shorter data (#4782).
 
 ### Breaking
