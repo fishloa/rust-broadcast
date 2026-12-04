@@ -16,7 +16,7 @@ use isobmff::emsg::{EmsgBox, PresentationTime};
 pub const SCTE35_SCHEME: &str = "urn:scte:scte35:2013:bin";
 
 /// The `event_duration` wire value meaning "not known" (214-1 2024 §7.7.3(4)).
-pub const UNKNOWN_EVENT_DURATION: u32 = u32::MAX;
+pub const UNKNOWN_EVENT_DURATION: u32 = 0xFFFF_FFFF;
 
 /// The largest expressible known duration, one below [`UNKNOWN_EVENT_DURATION`].
 pub const MAX_KNOWN_EVENT_DURATION: u32 = UNKNOWN_EVENT_DURATION - 1;
