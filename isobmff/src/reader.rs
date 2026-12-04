@@ -1793,6 +1793,8 @@ pub struct Reader {
     leading_mdats: Option<ByteRange>,
     first_chunk: Option<u64>,
     mdat_header: crate::plan::MdatHeaderForm,
+    mdats: Vec<crate::plan::MdatSpan>,
+    mdat_layout_warned: bool,
     track_fragments: Vec<u64>,
     last_mdat: Option<MdatRange>,
     earlier_mdats: alloc::collections::VecDeque<MdatRange>,
@@ -1868,6 +1870,8 @@ impl Reader {
             leading_mdats: None,
             first_chunk: None,
             mdat_header: crate::plan::MdatHeaderForm::Compact,
+            mdats: Vec::new(),
+            mdat_layout_warned: false,
             track_fragments: Vec::new(),
             last_mdat: None,
             earlier_mdats: alloc::collections::VecDeque::new(),
@@ -2244,6 +2248,7 @@ impl Reader {
                 self.media_lead,
                 self.leading_mdats,
                 self.mdat_header,
+                &self.mdats,
             )
         })
     }
@@ -3647,6 +3652,7 @@ impl Reader {
             }
             self.last_mdat = Some(range);
             self.remember_mdat(range);
+            self.remember_mdat_span(range, offset, size, header);
             self.note_media_lead(range);
             self.note_leading_mdats();
             self.push_mdat_range(range)?;
@@ -3693,6 +3699,42 @@ impl Reader {
             self.pending = Some(Pending::TopLevel(range));
         }
         Ok(())
+    }
+
+    /// Record an `mdat` for a rewrite, bounded by the caller's mdat-range
+    /// budget. Beyond it the reader still parses the samples; the writer keeps
+    /// only the spans it was given.
+    fn remember_mdat_span(
+        &mut self,
+        payload: MdatRange,
+        offset: u64,
+        size: u64,
+        header: crate::box_types::BoxHeader,
+    ) {
+        let cap = self.config.limits.max_mdat_ranges_per_fragment;
+        if u64::try_from(self.mdats.len()).is_ok_and(|len| len >= u64::from(cap)) {
+            if !self.mdat_layout_warned {
+                self.mdat_layout_warned = true;
+                self.warn(Warning::CarryBudgetExceeded {
+                    box_type: *b"mdat",
+                    offset,
+                    size,
+                });
+            }
+            return;
+        }
+        self.mdats.push(crate::plan::MdatSpan {
+            box_start: offset,
+            box_size: size,
+            payload_start: payload.start(),
+            header: if payload.to_end() {
+                crate::plan::MdatHeaderForm::ToEnd
+            } else if header.header_size() as u64 > crate::box_types::BOX_HEADER_MIN_SIZE as u64 {
+                crate::plan::MdatHeaderForm::Largesize
+            } else {
+                crate::plan::MdatHeaderForm::Compact
+            },
+        });
     }
 
     /// Hand one `mdat`/`imda` payload range to every queued fragment. A
