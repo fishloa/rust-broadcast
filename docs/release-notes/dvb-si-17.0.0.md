@@ -1,7 +1,85 @@
+---
+status: DRAFT
+---
+
 # dvb-si 17.0.0
 
 _Released 2026-12-04._
 
+This is the lockstep major that follows the published 16.0.0 release; an interim 16.0.1 was prepared but never published, so its one version-only entry is folded into this release. Every member of the family moves to 17.0.0 because the wire contract now lives in `broadcast-core` 0.1 and this crate builds against the new epochs of `broadcast-common` and the other foundations. Most of the work here is about keeping a receiver useful on hostile input: every queue and module size is chosen by the caller, damage is reported instead of silently dropped, and sections that parse are written back byte for byte. New typed PMT, SDT, EIT and carousel keying keeps two services or networks from overwriting each other. This release is breaking: constructors take caller-supplied limits, several wire types carry new fields, and trait imports move to `broadcast-core`.
+
+## Highlights
+
+- **Every bound is the caller's.** The SI demux gate, the EPG store, the section collectors, the service list, the multiplexer's rejected-section list and the DSM-CC module reassembler all take explicit limits. At a bound the receiver reports what it refused or evicted and keeps processing what remains usable; there is no library default to inherit.
+- **Sections are keyed by their whole identity.** `mux::SectionKey`, `SectionSetKey` and the `SiDemux` version gate distinguish the sub-table as well as the `table_id_extension`, so a second service's EIT present/following, a second PMT on one PID or the same SDT-other on two networks no longer replaces the first. A PMT PID dropped by the PAT forgets its version gate, so a returning programme's unchanged PMT is emitted again.
+- **DSM-CC carousel damage is visible.** A module that cannot finish, exceeds its byte or slot budget, or announces more blocks than `blockNumber` can name is reported through `refused_modules()` and `take_damage()` rather than holding a slot until it idles out; a BIOP message with an impossible declared size is skipped while the rest of the module stays usable. Decompression now takes the caller's bound and stops one byte past it.
+- **Round trips keep what the wire carried.** The ATSC caption service count up to 31 now serialises as it parsed, and a TOT or SAT section with bytes that belong to no modelled field is refused or retained so that a parsed section always writes back byte for byte. Reserved values in `RunningStatus` and AIT visibility are held in typed fields that cannot silently mask an out-of-range value.
+- **One home for shared plumbing.** PSI section repetition moves here from `mpeg-ts`, the descriptor walkers share `mpeg_ts::descriptor_loop`, CRC-32/MPEG-2 uses `broadcast_common::crc32_mpeg2`, and a new typed `DoviVideoStreamDescriptor` lets a caller read Dolby Vision signalling without depending on `isobmff`.
+
+```rust
+use std::num::NonZeroUsize;
+use dvb_si::demux::{SiDemux, SiDemuxConfig};
+
+let config = SiDemuxConfig::new(NonZeroUsize::new(65_536).unwrap());
+let mut demux = SiDemux::new(config);
+```
+
+## Breaking changes and migration
+
+### Every limit comes from the caller
+
+- `SiDemuxConfig::default()`, `with_gate_capacity` and `GATE_CAPACITY_DEFAULT` are gone: use `SiDemuxConfig::new(gate_capacity)`. The old fixed gate capacity is now the application's number (`dvb-tools` uses 65 536).
+- `EpgStore::new(EpgLimits)`, `collect::EitCollector::new(max_logical_keys)` and `collect::SectionSetCollector::new(max_partial_keys)` replace the defaults and `with_max_*` setters; `EpgLimits` is a plain literal and `EIT_LOGICAL_KEYS_PER_SERVICE` is public for sizing. `PresentEventTracker::new` also takes the change-queue cap.
+- `mux::SiMux::new` takes `SiMuxLimits { max_rejected }`; `rejected()` is an iterator and `take_rejected()` drains it. `services::ServiceList::new` takes `ServiceListLimits { max_services }` and counts refusals in `refused_for_capacity()`.
+- `carousel::ModuleReassembler::new` takes `ReassemblerLimits` with the module, total-byte, slot and idle bounds; `Default` and the `with_*` setters are gone. The budget counts received blocks and slots, not an announced `moduleSize`.
+
+```rust
+// before
+let reasm = ModuleReassembler::new();
+// after
+use dvb_si::carousel::{ModuleReassembler, ReassemblerLimits};
+let reasm = ModuleReassembler::new(ReassemblerLimits {
+    max_module_size: 64 * 1024 * 1024,
+    max_total_bytes: 256 * 1024 * 1024,
+    max_slots: 512,
+    max_idle: 64,
+});
+```
+
+### The wire contract moved to `broadcast-core`
+
+- Import `Parse`, `Serialize`, `ParsePrefix`, `ParseWith`, `len`, `bits`, `error`, `reserved`, `timescale` and `wire` from `broadcast_core`, not `broadcast_common`; `broadcast_common` re-exports none of them. `AnyTableSection::parse_with(bytes, &registry)` has the bytes first. `BiopMessage::parse_at` is now the `ParsePrefix` method `parse_prefix`.
+- `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns `Result`, `Demand` is an enum, and damage tracks are `broadcast_core::ids::TrackId` with `with_*` builders. Struct-like error variants are `#[non_exhaustive]`, so a pattern needs `..`; build one from another crate through its constructor.
+- `OutputBufferTooSmall` carries a `what` name and shared error kinds are built with `Kind::new(..)`, so a match on one needs `..`.
+
+### Types, keys and field values
+
+- `mux::SectionKey` gains `sub_table` and `in_sub_table`; a key from `SectionKey::new` names no sub-table and removes every one's section. `SectionSetKey` carries `SubTableQualifier`, and `ServiceKey` moved from `epg` to `services`.
+- `LangCode`, `MacAddress` and `Checksum` keep their bytes private: `new(bytes)` and `get()` replace the tuple constructor and `.0`.
+- `RunningStatus::Reserved` and `descriptors::ait::Visibility::Other` carry a `broadcast_core::reserved::FieldValue`; build an out-of-range arm with `from_u8` and never rely on masking.
+- `descriptors::scoped::ScopedDescriptorLoop` is sealed; `DescriptorDef`, `TableDef` and `ExtensionBodyDef` remain open because they bound the registries.
+- `decompress_zlib`, `MAX_DECOMPRESSED_MODULE_SIZE` and `MAX_DECOMPRESSED_MODULE_LIMIT` are deleted: pass `decompress_zlib_bounded(data, Limit::new(name, bytes))` with a bound you choose, such as the module descriptor's `original_size`.
+
+## Fixed
+
+### Section identity and reassembly
+
+- Version gates for SDT and EIT now include `original_network_id` and `transport_stream_id`, and a PMT PID dropped from the PAT forgets its gate (R11-e, R11-g, #4711).
+- A complete SDT replaces the services of its own network and transport stream only; `CarouselFs::from_modules` skips an unparseable BIOP message and reports it through `damage()` (R11-f, R11-l, #4711).
+- An ATSC caption descriptor with 17 to 31 services now serialises; counts above 31 remain `FieldOverflow` (#4713).
+
+### Byte-exact round trips
+
+- A TOT `descriptors_loop_length` shorter than the section and a SAT beamhopping `plan_length` longer than its fields are refused, so bytes are neither fabricated nor dropped (#4713).
+- The SAT writer uses one growable `BitWriter` and reports the true encoded length; local CRC copies are gone (#4410, #4408).
+
+### Multiplexer behaviour
+
+- `SiMux` no longer leaks serialised section bytes, and a section that cannot be serialised is rejected when scheduled rather than silently skipped on every poll (R13-8, #4729).
+
+## Full changelog
+
+## [17.0.0] - 2026-12-04
 ### Fixed
 
 - `carousel::ModuleReassembler::note_dii` refuses a module announced with more blocks than the 16-bit `blockNumber` can number (it could never complete and held its budget until `max_idle`), and reports every module a DII had refused, including a zero size, a size over `max_module_size` and no slot or byte budget left, through the new `refused_modules()` and `take_damage()` (R13-8, #4729).
@@ -55,6 +133,8 @@ _Released 2026-12-04._
 
 ### Changed
 
+- Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
+
 - `SiMux::upsert` of a section whose content differs from the one stored makes it due at the next poll instead of waiting out the interval (a new table version goes out at once) (#4541).
 - `tables::sat` writes through the shared growable `bit_io::BitWriter` (one writer); `SatSection::serialized_len` is the true encoded length, no longer clamped at a 1 MiB trial buffer (#4410).
 - one function (`describe`) turns an SDT entry's descriptors into a service description; `ServiceList::absorb_sdt`, `absorb_sdt_section` and `EpgStore::feed_sdt` share it (#4415).
@@ -65,4 +145,4 @@ _Released 2026-12-04._
 
 ---
 
-Published from tag `dvb-si-v17.0.0`.
+Published from tag `v17.0.0`.

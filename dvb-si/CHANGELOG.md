@@ -56,6 +56,8 @@
 
 ### Changed
 
+- Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
+
 - `SiMux::upsert` of a section whose content differs from the one stored makes it due at the next poll instead of waiting out the interval (a new table version goes out at once) (#4541).
 - `tables::sat` writes through the shared growable `bit_io::BitWriter` (one writer); `SatSection::serialized_len` is the true encoded length, no longer clamped at a 1 MiB trial buffer (#4410).
 - one function (`describe`) turns an SDT entry's descriptors into a service description; `ServiceList::absorb_sdt`, `absorb_sdt_section` and `EpgStore::feed_sdt` share it (#4415).
@@ -63,10 +65,6 @@
 - `carousel::biop::message::decompress_zlib_bounded` takes the `broadcast_common::bounded::Limit` it inflates under instead of a `usize`, and `decompress_zlib` uses the new `MAX_DECOMPRESSED_MODULE_LIMIT`. A stream inflating past the limit now fails with the new `Error::TooLarge { limit_name, limit_bytes }`, naming the limit, instead of an `InvalidField` whose message only said a limit existed.
 - The CRC-32 trailer is written and checked through `broadcast_common::crc32_mpeg2::{seal, verify, verify_trailer}`; the local copies are gone, with no change in behaviour (#4408).
 - Internal: value-named constants were renamed for the field or role they describe, one definition now covers the shared bits-per-byte and integer-width concepts, and multi-byte fields are read through slices (`wire::be_u16`) instead of index arithmetic. No output byte change.
-
-## [16.0.1] - 2026-11-23
-### Changed
-- Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
 
 ## [16.0.0] - 2026-11-22
 ### Breaking
