@@ -51,6 +51,7 @@ pub struct SamplePlan<'a> {
     media_lead: Option<ByteRange>,
     leading_mdats: Option<ByteRange>,
     mdat_header: MdatHeaderForm,
+    mdats: &'a [MdatSpan],
 }
 
 impl<'a> SamplePlan<'a> {
@@ -63,6 +64,7 @@ impl<'a> SamplePlan<'a> {
         media_lead: Option<ByteRange>,
         leading_mdats: Option<ByteRange>,
         mdat_header: MdatHeaderForm,
+        mdats: &'a [MdatSpan],
     ) -> Self {
         Self {
             movie,
@@ -73,6 +75,7 @@ impl<'a> SamplePlan<'a> {
             media_lead,
             leading_mdats,
             mdat_header,
+            mdats,
         }
     }
 
@@ -164,6 +167,7 @@ impl<'a> SamplePlan<'a> {
             media_lead: self.media_lead,
             leading_mdats: self.leading_mdats,
             mdat_header: self.mdat_header,
+            mdats: self.mdats.to_vec(),
         };
         Ok(OwnedPlan::new(tracks).with_shell(shell))
     }
@@ -260,6 +264,54 @@ impl MdatHeaderForm {
 
 broadcast_core::impl_spec_display!(MdatHeaderForm);
 
+/// One source `mdat` box a plan keeps for a rewrite (§4.2).
+///
+/// The writer needs its header form and positions, never its sample bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MdatSpan {
+    /// Absolute offset of the box header.
+    pub box_start: u64,
+    /// The box's declared size, header included.
+    pub box_size: u64,
+    /// Absolute offset of the box's payload.
+    pub payload_start: u64,
+    /// The header form the source used.
+    pub header: MdatHeaderForm,
+}
+
+impl MdatSpan {
+    /// A source `mdat` at `box_start` of `box_size` bytes, whose payload begins
+    /// at `payload_start` (§4.2).
+    #[must_use]
+    pub const fn new(
+        box_start: u64,
+        box_size: u64,
+        payload_start: u64,
+        header: MdatHeaderForm,
+    ) -> Self {
+        Self {
+            box_start,
+            box_size,
+            payload_start,
+            header,
+        }
+    }
+
+    /// The payload length the source box declared.
+    #[must_use]
+    pub fn payload_len(&self) -> u64 {
+        self.box_size
+            .saturating_sub(self.payload_start - self.box_start)
+    }
+
+    /// One past the box's last byte.
+    #[must_use]
+    pub fn end(&self) -> u64 {
+        self.box_start.saturating_add(self.box_size)
+    }
+}
+
 /// One top-level box outside `ftyp`/`moov`/`mdat` (`free`, `wide`, `uuid`,
 /// `skip`, a trailing `mfra`), carried with its position so a rewrite
 /// reproduces it.
@@ -314,6 +366,10 @@ pub struct MovieShell {
     /// The header form of the `mdat` holding the first chunk; the writer keeps
     /// it where it can (a to-end `mdat` only when nothing follows it).
     pub mdat_header: MdatHeaderForm,
+    /// Every `mdat` box the reader recorded, in source order. A rewrite lays
+    /// its media out at these positions and emits each box's header at its
+    /// source boundary; no payload bytes are held here.
+    pub mdats: Vec<MdatSpan>,
 }
 
 impl MovieShell {
@@ -464,6 +520,25 @@ pub struct SourceChunks {
     pub description_index: Vec<u32>,
     /// Absolute file offset of each chunk (`stco`/`co64`, §8.7.5).
     pub offsets: Vec<u64>,
+}
+
+impl SourceChunks {
+    /// A source chunk table with `offsets`, `samples_per_chunk` and one-based
+    /// `stsd` index per chunk (§8.7.4, §8.7.5).
+    #[must_use]
+    pub fn new(
+        stsc: SampleToChunkBox,
+        samples_per_chunk: Vec<u32>,
+        description_index: Vec<u32>,
+        offsets: Vec<u64>,
+    ) -> Self {
+        Self {
+            stsc,
+            samples_per_chunk,
+            description_index,
+            offsets,
+        }
+    }
 }
 
 /// One track of an [`OwnedPlan`].

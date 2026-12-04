@@ -1759,13 +1759,6 @@ const NOT_IDENTICAL: &[(&str, Listed)] = &[
         },
     ),
     (
-        "conformance:file_features/published/nalu/hevc/hvc2_extractors.mp4",
-        Listed {
-            class: "moov",
-            reason: "(c) the rewrite would have to hold both source mdats (24122 and 834 bytes) to place their boundary after one moov; the writer writes one mdat",
-        },
-    ),
-    (
         "conformance:file_features/under_consideration/compressed_boxes/comp_moof_nobrand.mp4",
         Listed {
             class: "sidx",
@@ -1777,34 +1770,6 @@ const NOT_IDENTICAL: &[(&str, Listed)] = &[
         Listed {
             class: "sidx",
             reason: "(b) source sidx reference_count 2 but the compressed !mof boxes carry no readable fragment",
-        },
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/vvc_substitute_subpicture_single_sample_track.mp4",
-        Listed {
-            class: "moov",
-            reason: "(c) four tracks share the source sample range at offset 69137; the writer holds one moov and must give each track its own copy",
-        },
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/vvc_substitute_subpictures_all_frames.mp4",
-        Listed {
-            class: "moov",
-            reason: "(c) four tracks share the source sample range at offset 69345; the writer holds one moov and must give each track its own copy",
-        },
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/vvc_substitute_subpictures_single_sample_track.mp4",
-        Listed {
-            class: "moov",
-            reason: "(c) four tracks share the source sample range at offset 69263; the writer holds one moov and must give each track its own copy",
-        },
-    ),
-    (
-        "conformance:file_features/under_consideration/vvc/vvc_substitute_subpictures_track.mp4",
-        Listed {
-            class: "moov",
-            reason: "(c) four tracks share the source sample range at offset 69471; the writer holds one moov and must give each track its own copy",
         },
     ),
 ];

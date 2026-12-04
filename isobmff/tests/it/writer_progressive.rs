@@ -494,9 +494,9 @@ fn a_reversed_push_order_writes_the_same_file() {
     let (_, samples, plan) = read_all(&source);
     let plan = plan.expect("plan");
     let layout = Layout::new(header.faststart, Interleave::AsPlanned, Sink::Seekable);
-    let forward = write_all(&header, plan.clone(), layout, &source, &samples);
+    let forward = write_all(&header, plan.clone(), layout.clone(), &source, &samples);
     let reversed: Vec<SampleRef> = samples.iter().rev().cloned().collect();
-    let backward = write_all(&header, plan, layout, &source, &reversed);
+    let backward = write_all(&header, plan, layout.clone(), &source, &reversed);
     assert_eq!(forward, backward, "the sink is seekable");
 }
 
@@ -878,4 +878,136 @@ fn a_co64_layout_past_four_gigabytes_round_trips_through_the_reader() {
         assert_eq!(sample.size, SAMPLE_BYTES, "sample size");
     }
     let _ = std::fs::remove_file(&path);
+}
+
+fn source_chunks(offset: u64, samples: u32) -> isobmff::plan::SourceChunks {
+    isobmff::plan::SourceChunks::new(
+        isobmff::init_segment::SampleToChunkBox {
+            version: 0,
+            flags: 0,
+            entries: vec![isobmff::init_segment::StscEntry {
+                first_chunk: 1,
+                samples_per_chunk: samples,
+                sample_description_index: 1,
+            }],
+        },
+        vec![samples],
+        vec![1],
+        vec![offset],
+    )
+}
+
+fn shared_range_plan(offset: u64, samples: u32) -> OwnedPlan {
+    let shapes = [
+        TrackShape {
+            track_id: VIDEO_TRACK,
+            handler: *b"vide",
+            handler_name: b"VideoHandler\0",
+            fourcc: *b"mp4a",
+            timescale: VIDEO_TIMESCALE,
+            duration: 1,
+            samples,
+            size: 8,
+            entry: RAW_MP4A,
+        },
+        TrackShape {
+            track_id: AUDIO_TRACK,
+            handler: *b"soun",
+            handler_name: b"SoundHandler\0",
+            fourcc: *b"mp4a",
+            timescale: AUDIO_TIMESCALE,
+            duration: 1,
+            samples,
+            size: 8,
+            entry: RAW_MP4A,
+        },
+    ];
+    let mut tracks = build_plan(&shapes).tracks().to_vec();
+    for track in tracks.iter_mut() {
+        track.chunks = Some(source_chunks(offset, samples));
+    }
+    OwnedPlan::new(tracks)
+}
+
+#[test]
+fn two_tracks_sharing_one_range_write_one_copy() {
+    let samples = 4;
+    let span = isobmff::plan::MdatSpan::new(82, 50, 90, isobmff::plan::MdatHeaderForm::Compact);
+    let plan = shared_range_plan(90, samples);
+    let layout = Layout::new(true, Interleave::AsPlanned, Sink::Seekable).with_mdats(vec![span]);
+    let mut writer = Writer::progressive(
+        plan,
+        layout,
+        FileType::fragmented(),
+        MovieHeader::new(timescale(MOVIE_TIMESCALE)),
+        test_harness::isobmff_limits(),
+    )
+    .expect("writer");
+    let mut copies = 0;
+    for track in [VIDEO_TRACK, AUDIO_TRACK] {
+        for index in 0..samples {
+            let writes = writer
+                .push(TrackId::new(track), index, &[0x5a; 8])
+                .expect("push");
+            copies += writes.len();
+        }
+    }
+    assert_eq!(
+        copies, samples as usize,
+        "the shared bytes are written once"
+    );
+    writer.finish().expect("finish");
+}
+
+#[test]
+fn two_source_mdats_emit_two_headers_at_source_boundaries() {
+    let spans = vec![
+        isobmff::plan::MdatSpan::new(92, 16, 100, isobmff::plan::MdatHeaderForm::Compact),
+        isobmff::plan::MdatSpan::new(108, 16, 116, isobmff::plan::MdatHeaderForm::Compact),
+    ];
+    let shapes = [TrackShape {
+        track_id: VIDEO_TRACK,
+        handler: *b"vide",
+        handler_name: b"VideoHandler\0",
+        fourcc: *b"mp4a",
+        timescale: VIDEO_TIMESCALE,
+        duration: 1,
+        samples: 8,
+        size: 2,
+        entry: RAW_MP4A,
+    }];
+    let mut tracks = build_plan(&shapes).tracks().to_vec();
+    let stsc = isobmff::init_segment::SampleToChunkBox {
+        version: 0,
+        flags: 0,
+        entries: vec![isobmff::init_segment::StscEntry {
+            first_chunk: 1,
+            samples_per_chunk: 4,
+            sample_description_index: 1,
+        }],
+    };
+    let track = &mut tracks[0];
+    track.chunks = Some(isobmff::plan::SourceChunks::new(
+        stsc,
+        vec![4, 4],
+        vec![1, 1],
+        vec![100, 116],
+    ));
+    let plan = OwnedPlan::new(tracks);
+    let layout = Layout::new(true, Interleave::AsPlanned, Sink::Seekable).with_mdats(spans);
+    let mut writer = Writer::progressive(
+        plan,
+        layout,
+        FileType::fragmented(),
+        MovieHeader::new(timescale(MOVIE_TIMESCALE)),
+        test_harness::isobmff_limits(),
+    )
+    .expect("writer");
+    let headers: Vec<_> = writer.header().into_iter().collect();
+    let mdats = headers
+        .iter()
+        .filter(|write| write.bytes.windows(4).any(|window| window == b"mdat"))
+        .collect::<Vec<_>>();
+    assert_eq!(mdats.len(), 2, "one header per source mdat");
+    assert_eq!(mdats[1].offset - mdats[0].offset, 16, "source boundary");
 }

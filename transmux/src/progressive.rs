@@ -121,8 +121,13 @@ impl ProgressiveMuxStage {
             return Err(Error::NoTracks);
         }
         self.counts = vec![0; plan.tracks().len()];
-        let mut writer =
-            Writer::progressive(plan, self.layout, file_type(), self.movie, self.limits)?;
+        let mut writer = Writer::progressive(
+            plan,
+            self.layout.clone(),
+            file_type(),
+            self.movie,
+            self.limits,
+        )?;
         for write in writer.header() {
             let bytes = owned_bytes(write.bytes);
             self.emit(write.offset, bytes);
