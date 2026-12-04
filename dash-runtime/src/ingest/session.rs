@@ -131,9 +131,9 @@ pub struct DashifIngestConfig {
 }
 
 /// Embedded: the DASH-IF object body cap for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
-const INGEST_MAX_OBJECT_BYTES_EMBEDDED: usize = 8 << 20;
+const INGEST_MAX_OBJECT_BYTES_EMBEDDED: usize = 32 << 20;
 /// Device: the DASH-IF object body cap for this deployment class.
-const INGEST_MAX_OBJECT_BYTES_DEVICE: usize = 32 << 20;
+const INGEST_MAX_OBJECT_BYTES_DEVICE: usize = 64 << 20;
 /// Server: the DASH-IF object body cap for this deployment class.
 const INGEST_MAX_OBJECT_BYTES_SERVER: usize = 128 << 20;
 /// Headend: the DASH-IF object body cap for this deployment class.
@@ -1134,6 +1134,14 @@ mod tests {
 mod ingest_presets {
     use super::*;
     use broadcast_core::Profile;
+
+    #[test]
+    fn ingest_presets_pin_the_object_cap_above_a_4k_segment() {
+        let embedded = DashifIngestLimits::for_profile(Profile::Embedded);
+        let device = DashifIngestLimits::for_profile(Profile::Device);
+        assert_eq!(embedded.max_object_bytes, 32 * 1024 * 1024);
+        assert_eq!(device.max_object_bytes, 64 * 1024 * 1024);
+    }
 
     #[test]
     fn ingest_presets_pin_every_server_field_as_a_literal() {
