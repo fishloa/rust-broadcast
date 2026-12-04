@@ -169,7 +169,7 @@ connection), and the HLS fetch failure that made a segment being given up on.
 
 A live source arrives at the rate it plays; a recording over HTTP arrives at network speed. Every
 pull source honours one optional, caller-set read-ahead limit (`ReadAhead`, a required argument of
-`tshttp::Config::new` with no default): `ReadAhead::time_and_bytes(core::time::Duration::from_secs(3600), 1 << 40)`, the host's explicit choice, paces nothing, and
+`tshttp::Config::new` with no default): `ReadAhead::Unlimited`, the host's explicit choice, paces nothing, and
 `ReadAhead::time`, `ReadAhead::bytes` or `ReadAhead::time_and_bytes` bound how far delivered media
 may run ahead of the position reported with `Session::on_playback_position`.
 

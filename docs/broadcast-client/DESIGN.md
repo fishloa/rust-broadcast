@@ -1045,13 +1045,13 @@ delivered samples, the playback position); what the gate closes differs by sourc
 - **DASH pacing** — `dash-runtime` offers a static presentation's whole segment list at once, so a
   gate checked only at delivery would close after the last request was already made. With a limit
   configured, `DashSource` therefore issues one media request per representation at a time,
-  holding the rest until that one is delivered. `ReadAhead::time_and_bytes(core::time::Duration::from_secs(3600), 1 << 40)` (and so every session that
+  holding the rest until that one is delivered. `ReadAhead::Unlimited` (and so every session that
   does not ask for pacing) keeps the unpaced behaviour exactly.
 
 ### Configuration
 
 The library chooses no numbers. `TsHttpConfig::with_read_ahead` takes a public [`ReadAhead`]:
-[`ReadAhead::time_and_bytes(core::time::Duration::from_secs(3600), 1 << 40)`] (the default) never asks the host to pause, so memory is then bounded
+[`ReadAhead::Unlimited`] (the default) never asks the host to pause, so memory is then bounded
 only by the host's own buffering; [`ReadAhead::time`], [`ReadAhead::bytes`] and
 [`ReadAhead::time_and_bytes`] set one or both bounds. The caller may ask for anything (90 s,
 128 GiB, ten minutes): there is no built-in maximum or minimum beyond a non-zero value, and the
