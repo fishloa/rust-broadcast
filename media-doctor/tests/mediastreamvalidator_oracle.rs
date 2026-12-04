@@ -68,6 +68,8 @@
 //! the binary is absent, so `cargo test` stays green on Linux/CI. Run with
 //! `--nocapture` to see the skip line (and, on `spec_fixtures_calibrate`, the
 //! full per-fixture finding dump) without a failure forcing it out.
+//! `REQUIRE_MSV=1` turns that skip into a hard failure, for the macOS job
+//! that owns the tool.
 
 #![cfg(feature = "serde")]
 
@@ -112,6 +114,11 @@ fn validator_available() -> bool {
 macro_rules! skip_unless_validator_available {
     () => {
         if !validator_available() {
+            assert!(
+                !test_fixtures::process::msv::required(),
+                "REQUIRE_MSV=1 but `mediastreamvalidator` is not on PATH: \
+                 this runner must own an Apple Additional Tools for Xcode install"
+            );
             eprintln!(
                 "SKIP mediastreamvalidator_oracle: `mediastreamvalidator` not on PATH \
                  (macOS-only Apple HLS conformance tool; see CLAUDE.md's command list). \

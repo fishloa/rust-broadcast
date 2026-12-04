@@ -14,6 +14,16 @@ pub type Finding = (String, i64, String);
 
 const LEVEL_MUST: i64 = 1;
 
+/// Set to `1` on a runner that owns an Apple `mediastreamvalidator` install:
+/// a missing validator is then a hard failure, never a loud skip.
+pub const REQUIRE_MSV: &str = "REQUIRE_MSV";
+
+/// Whether `REQUIRE_MSV=1` makes a missing validator a hard failure.
+#[must_use]
+pub fn required() -> bool {
+    std::env::var_os(REQUIRE_MSV).as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
 /// Whether `mediastreamvalidator` is on `PATH`.
 #[must_use]
 pub fn available() -> bool {

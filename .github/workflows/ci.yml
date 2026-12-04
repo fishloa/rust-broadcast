@@ -862,12 +862,12 @@ jobs:
   # misreading of the HLS spec that `ffprobe` and `media-doctor`'s own
   # `check_hls_playlist` cannot (both `check_hls_playlist` and our renderer
   # encode the same understanding; `mediastreamvalidator` is independent of
-  # both). The tool is macOS-only — this `ubuntu-latest` runner never has it
-  # on `PATH`, so every test in that file skips itself loudly (an `eprintln!`
-  # naming the reason) and passes trivially here; this step exists only to
-  # keep the file itself building/passing on Linux. The genuine check needs
-  # macOS (not available on this runner) — run it there with Apple's Additional Tools for Xcode
-  # installed (see the command in `CLAUDE.md`).
+  # both). The tool is macOS-only and GitHub-hosted runners do not ship it:
+  # Apple distributes it in Additional Tools for Xcode behind a Developer
+  # account login, so it cannot be installed unattended here. The Linux step
+  # below only keeps the test file building; `mediastreamvalidator-oracle`
+  # runs it for real on a self-hosted macOS runner with `REQUIRE_MSV=1`,
+  # which fails rather than skipping when the tool is absent.
   golden-gate:
     name: golden gate (ffprobe + mediastreamvalidator)
     runs-on: ubuntu-24.04
@@ -887,8 +887,33 @@ jobs:
         run: cargo test -p transmux --test golden_gate --all-features --locked
       - name: Golden gate (LL-HLS reference client, all features)
         run: cargo test -p multimux --test golden_gate --all-features --locked
-      - name: HLS conformance oracle (media-doctor, all features)
+      - name: HLS conformance oracle builds (no validator on Linux)
         run: cargo test -p media-doctor --test mediastreamvalidator_oracle --all-features --locked
+
+  # The genuine Apple oracle (issue #4793). `mediastreamvalidator` ships in
+  # Additional Tools for Xcode, which Apple serves only to signed-in Developer
+  # accounts; GitHub-hosted macOS runners do not preinstall it. This job needs
+  # a self-hosted macOS runner that has the tool on PATH (the repo's own runner
+  # with Apple's Additional Tools installed). `REQUIRE_MSV=1` makes a missing
+  # tool fail the job, so a vacuous skip can never be reported as green.
+  mediastreamvalidator-oracle:
+    name: HLS conformance oracle (Apple validator, macOS)
+    runs-on: [self-hosted, macos]
+    timeout-minutes: 60
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    env:
+      REQUIRE_MSV: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+      - name: Require mediastreamvalidator
+        run: |
+          set -euo pipefail
+          command -v mediastreamvalidator
+          mediastreamvalidator --version
+      - name: HLS conformance oracle (media-doctor, all features)
+        run: cargo test -p media-doctor --test mediastreamvalidator_oracle --all-features --locked -- --nocapture
 
   # Apple-platform cross-check (issue #1162 R6): transmux (std, default
   # features) must keep compiling for tvOS / iOS / macOS so Apple-device
