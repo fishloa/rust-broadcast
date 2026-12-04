@@ -846,10 +846,13 @@ fn unknown_c3_variable_command_is_reported_as_damage() {
     use broadcast_core::damage::DamageKind;
 
     let mut dec = Cea708Decoder::new();
-    // EXT1 + C3 code 0x9A + OSC header (length 2) + two data bytes.
-    dec.push_packet(&ccp(1, &[0x10, 0x9A, 0xC1, 0x00, 0x00]));
+    let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    // EXT1 + C3 code 0x9A + OSC header with L=2 + two data bytes.
+    cmds.extend_from_slice(&[0x10, 0x9A, 0xC2, 0x11, 0x22, b'Z']);
+    dec.push_packet(&ccp(1, &cmds));
     let damage = dec.take_damage();
     assert_eq!(damage.len(), 1);
     assert_eq!(damage[0].kind(), DamageKind::MetadataUninterpreted);
+    assert_eq!(text(&dec, 1, 0), "Z");
     assert!(dec.take_damage().is_empty());
 }

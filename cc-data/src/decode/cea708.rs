@@ -839,7 +839,7 @@ impl Cea708Decoder {
                 // Other C3 variable-length commands: skip by the Type/Length header.
                 let n = data
                     .get(C3_LENGTH_BYTE_OFFSET)
-                    .map_or(0, |d| (d & C3_LENGTH_MASK) as usize + 1);
+                    .map_or(0, |d| (d & C3_LENGTH_MASK) as usize);
                 let consumed = C3_VARIABLE_HEADER_LEN + n;
                 if consumed <= data.len() {
                     damage.push(
