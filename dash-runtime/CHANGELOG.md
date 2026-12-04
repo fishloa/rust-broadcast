@@ -8,7 +8,15 @@ All notable changes to dash-runtime will be documented in this file.
 
 - A `SegmentTimeline` run whose last segment start does not fit in `@timescale` ticks is a typed `AddressError::Overflow`; it is no longer counted by `len()` while every `get()` past the representable prefix returns `None` (fuzz `dash_address`).
 - A `SegmentTimeline` `Pattern` repeat is one run with arithmetic index and time lookup, not one run per segment; `AddressBounds::max_timeline_segments` documents what it bounds. A `@startNumber` near `u64::MAX` is a typed `AddressError::Overflow` at the first unrepresentable number instead of a repeated URL (R10-4, R10-15, #4710).
-
+- A SegmentTemplate or SegmentList with `@k` above 1 (a Segment Sequence) is refused with `Unsupported::SegmentSequence` instead of being addressed as whole Segments of `@duration`.
+- Citations and the `@type="list"` refusal point at ISO/IEC 23009-1:2026 and `private/specs-verified/dash/23009-1-2026/`.
+- The reported `SegmentTimeline` gaps are forgotten once a representation's plan no longer carries them, so a standing gap in a sliding live window keeps one key instead of adding one per refresh (#4373).
+- A damaged media segment reaches the player as exactly one report: the
+  streaming MP4 reader's own `DemuxEvent::Damage`, forwarded as it arrived,
+  instead of that report plus one derived from the demuxer's degradation
+  signal. The report a damaged segment carries is therefore the reader's
+  specific kind (e.g. `Resynchronised` for a malformed `moof`) rather than
+  `MediaUnitDropped`.
 
 ### Breaking
 
@@ -125,18 +133,6 @@ All notable changes to dash-runtime will be documented in this file.
 - The ingest session's test MPDs render from a summary log, matching the
   packager's new sample-free shape.
 - The client demuxes each Representation through one long-lived streaming MP4 stage (`transmux::mp4_demux::Mp4Demux`) that is fed the Initialization Segment once and then each media segment in turn, instead of a fresh whole-input demux of `init ++ segment` per segment. The init is parsed once and no init-plus-segment buffer is allocated per segment; a damaged segment costs only itself, and a segment the reader refuses leaves the following segments playable. The `ingest` session (`DashifIngestSession`) demuxes through the same per-Representation stage. Outputs are unchanged.
-
-### Fixed
-
-- A SegmentTemplate or SegmentList with `@k` above 1 (a Segment Sequence) is refused with `Unsupported::SegmentSequence` instead of being addressed as whole Segments of `@duration`.
-- Citations and the `@type="list"` refusal point at ISO/IEC 23009-1:2026 and `private/specs-verified/dash/23009-1-2026/`.
-- The reported `SegmentTimeline` gaps are forgotten once a representation's plan no longer carries them, so a standing gap in a sliding live window keeps one key instead of adding one per refresh (#4373).
-- A damaged media segment reaches the player as exactly one report: the
-  streaming MP4 reader's own `DemuxEvent::Damage`, forwarded as it arrived,
-  instead of that report plus one derived from the demuxer's degradation
-  signal. The report a damaged segment carries is therefore the reader's
-  specific kind (e.g. `Resynchronised` for a malformed `moof`) rather than
-  `MediaUnitDropped`.
 
 ## [0.7.0] - 2026-11-22
 ### Breaking
