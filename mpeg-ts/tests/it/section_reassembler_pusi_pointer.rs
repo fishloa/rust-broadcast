@@ -282,3 +282,144 @@ fn extract_ts_payload_rejects_a_payload_start_at_the_packet_end() {
 fn extract_ts_payload_of_a_three_byte_slice_is_none() {
     assert!(extract_ts_payload(&[TS_SYNC_BYTE, 0x00, 0x00]).is_none());
 }
+
+fn cc(value: u8) -> ContinuityCounter {
+    ContinuityCounter::try_new(value).expect("4-bit")
+}
+
+fn start_payload(sec: &[u8], head: usize) -> Vec<u8> {
+    let mut start = vec![0x00u8];
+    start.extend_from_slice(&sec[..head]);
+    start
+}
+
+#[test]
+fn a_continuity_gap_drops_the_partial_section_and_the_next_pusi_section_parses() {
+    let lost = section(300, 0x50, 0x11);
+    let next = section(40, 0x51, 0x22);
+    let mut r = SectionReassembler::default();
+
+    r.feed_with_continuity(&start_payload(&lost, 100), true, cc(3), false);
+    assert_eq!(r.len(), 100);
+    r.feed_with_continuity(&lost[200..], false, cc(5), false);
+    assert!(
+        r.pop_section().is_none(),
+        "a spliced section is never valid"
+    );
+    assert!(r.is_empty());
+    assert_eq!(r.discarded_partials(), 1);
+
+    r.feed_with_continuity(&start_payload(&next, next.len()), true, cc(6), false);
+    assert_eq!(drain(&mut r), [next]);
+    assert_eq!(r.discarded_partials(), 1);
+}
+
+#[test]
+fn a_gap_on_the_pusi_packet_drops_the_tail_and_keeps_the_new_section() {
+    let lost = section(300, 0x50, 0x11);
+    let next = section(40, 0x51, 0x22);
+    let mut r = SectionReassembler::default();
+
+    r.feed_with_continuity(&start_payload(&lost, 100), true, cc(15), false);
+    let mut payload = vec![0x04u8];
+    payload.extend_from_slice(&lost[100..104]);
+    payload.extend_from_slice(&next);
+    r.feed_with_continuity(&payload, true, cc(1), false);
+    assert_eq!(drain(&mut r), [next]);
+    assert_eq!(r.discarded_partials(), 1);
+}
+
+#[test]
+fn a_gap_with_the_discontinuity_indicator_keeps_the_section() {
+    let sec = section(300, 0x50, 0x11);
+    let mut r = SectionReassembler::default();
+    r.feed_with_continuity(&start_payload(&sec, 100), true, cc(3), false);
+    r.feed_with_continuity(&sec[100..], false, cc(9), true);
+    assert_eq!(drain(&mut r), [sec]);
+    assert_eq!(r.discarded_partials(), 0);
+}
+
+#[test]
+fn a_duplicate_packet_is_dropped_without_discarding_the_partial() {
+    let sec = section(300, 0x50, 0x11);
+    let mut r = SectionReassembler::default();
+    r.feed_with_continuity(&start_payload(&sec, 100), true, cc(3), false);
+    r.feed_with_continuity(&sec[100..200], false, cc(4), false);
+    r.feed_with_continuity(&sec[100..200], false, cc(4), false);
+    assert_eq!(r.len(), 200);
+    r.feed_with_continuity(&sec[200..], false, cc(5), false);
+    assert_eq!(drain(&mut r), [sec]);
+    assert_eq!(r.discarded_partials(), 0);
+}
+
+#[test]
+fn the_counter_wraps_from_fifteen_to_zero_without_a_gap() {
+    let sec = section(300, 0x50, 0x11);
+    let mut r = SectionReassembler::default();
+    r.feed_with_continuity(&start_payload(&sec, 100), true, cc(15), false);
+    r.feed_with_continuity(&sec[100..], false, cc(0), false);
+    assert_eq!(drain(&mut r), [sec]);
+    assert_eq!(r.discarded_partials(), 0);
+}
+
+const EIT_PID: u16 = 0x12;
+
+fn eit_sections(data: &[u8], with_continuity: bool) -> (Vec<Vec<u8>>, u64) {
+    let mut r = SectionReassembler::default();
+    let mut out = Vec::new();
+    for chunk in data.chunks_exact(TS_PACKET_SIZE) {
+        let Ok(packet) = mpeg_ts::ts::TsPacket::parse(chunk) else {
+            continue;
+        };
+        if packet.header.pid.value() != EIT_PID {
+            continue;
+        }
+        let Some(payload) = packet.payload else {
+            continue;
+        };
+        if with_continuity {
+            let discontinuity = packet
+                .adaptation_field()
+                .and_then(Result::ok)
+                .is_some_and(|af| af.discontinuity_indicator);
+            r.feed_with_continuity(
+                payload,
+                packet.header.pusi,
+                packet.header.continuity_counter,
+                discontinuity,
+            );
+        } else {
+            r.feed(payload, packet.header.pusi);
+        }
+        while let Some(s) = r.pop_section() {
+            out.push(s.to_vec());
+        }
+    }
+    (out, r.discarded_partials())
+}
+
+fn crc_failures(sections: &[Vec<u8>]) -> usize {
+    sections
+        .iter()
+        .filter(|s| broadcast_common::crc32_mpeg2::verify_trailer(s, "section") != Some(Ok(())))
+        .count()
+}
+
+#[test]
+fn a_real_capture_with_continuity_gaps_on_the_eit_pid_reassembles_no_spliced_section() {
+    let Some(data) = test_fixtures::require_bytes(
+        "ts/france-tnt-uhf32-si-audio.ts",
+        "section_reassembler_pusi_pointer",
+    ) else {
+        return;
+    };
+
+    let (sections, discarded) = eit_sections(&data, true);
+    assert!(discarded > 0, "the capture's gaps are counted");
+    assert_eq!(
+        crc_failures(&sections),
+        0,
+        "no spliced section is delivered"
+    );
+    assert!(sections.len() > 1000);
+}
