@@ -9,6 +9,10 @@ All notable changes to dash-runtime will be documented in this file.
 - `render_mpd_at` and `render_period_document` return `Result<Option<String>, DurationError>`; a zero duration or one that rounds to zero ticks reaches the caller as a typed error (`DurationError::ZeroDuration` / `DurationError::ZeroTicks`) instead of `None` or a debug panic. Segment tick duration is rounded, not truncated (#4786).
 - `DurationError::Unrepresentable` is new. `render_mpd_at` and `render_period_document` return `Ok(None)` for a Period they cannot render (refused track, undatable origin, an MPD that does not parse back), on the single-Period and multi-Period paths alike; `Err` is only for zero or invalid durations (#4786).
 
+### Documentation
+
+- Corrected the crate summary: the MPD model and bounded parser live in `broadcast-dash`; this crate consumes them (#4797).
+
 ## [0.8.0] - 2026-12-04
 ### Fixed
 

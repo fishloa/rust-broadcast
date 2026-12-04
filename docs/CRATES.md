@@ -636,7 +636,7 @@ Wire codecs for the RIST Simple Profile RTCP messages on top of `rtp-packet`'s `
 
 #### rtmp-runtime
 
-Server-side publish session engine (`connect` -> `createStream` -> `publish`) over the handshake, chunk-stream and message layers, with an optional tokio adapter. Publish/ingest only; playback is not implemented. Requires `std`.
+Server-side publish session engine (`connect` -> `createStream` -> `publish`) and a client that plays from a server (`ClientMode::Play`) over the handshake, chunk-stream and message layers, with an optional tokio adapter. The core is `no_std` + `alloc` with default features off.
 
 - **Standards:** Adobe RTMP 1.0 (Dec 2012); AMF0
 - **Cargo description:** Sans-IO RTMP 1.0 (Adobe Real-Time Messaging Protocol) publish engine for both ends: a driveable ingest server state machine and a publish client over the handshake, chunk stream, AMF0, and message layers; optional tokio socket adapter.
