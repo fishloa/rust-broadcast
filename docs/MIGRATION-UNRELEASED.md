@@ -492,6 +492,16 @@ StreamingTsHlsSegmenter::new(
 )
 ```
 
+`transmux` also replaces free-text `InvalidInput` reasons with typed errors:
+`Error::DuplicateTrack { track }` for a repeated track id in a segmenter, mux
+or packetiser, `Error::NoTracks` for an empty track set, and
+`Error::PidSpaceExhausted` when the TS muxer has no elementary PID left.
+Match the variant instead of the string.
+
+`rtsp-runtime`: `StatusCode::Extension` holds a private `ExtensionStatus`
+built only by `StatusCode::from_code`, which refuses codes outside `100..=999`;
+a malformed response status is reported as damage (R5-7, #4700).
+
 `media-plane`: `SegmenterLimits` gains `ts_catch_up_hold`; `FileReaderError`
 loses `Read`, `WriterUnavailable`, `NotARegularFile`, `FileChangedContainer`
 and `Cancelled`, which are `multimux::MultimuxError::{FileRead,
