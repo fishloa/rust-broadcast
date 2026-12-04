@@ -1,0 +1,74 @@
+//! The bounds the client examples pass. Every number is the caller's: the
+//! library chooses none.
+
+use core::num::{NonZeroU32, NonZeroUsize};
+use core::time::Duration;
+
+use hls_runtime::client::{ClientBounds, HlsClient, HlsClientConfig};
+use url::Url;
+
+const MIB: usize = 1 << 20;
+
+/// A client for `playlist` with bounds sized for the committed fixtures.
+pub fn client(playlist: Url) -> HlsClient {
+    let ts_limits = transmux::TsDemuxLimits::new(
+        NonZeroUsize::MAX,
+        4 * MIB,
+        64 * MIB,
+        4 * MIB,
+        MIB,
+        512,
+        2048,
+        64 * MIB,
+    );
+    HlsClient::new(HlsClientConfig::new(
+        playlist,
+        NonZeroUsize::MAX,
+        ts_limits,
+        broadcast_hls::limits::Limits {
+            max_playlist_bytes: 4 * MIB,
+            max_segments: 1_000_000,
+            max_segment_bytes: 64 * MIB,
+        },
+        ClientBounds {
+            max_pending_keyed_bytes: MIB,
+            max_pending_demux_bytes: MIB,
+            max_pending_errors: 16,
+            max_init_slots: 8,
+            max_init_bytes: MIB,
+            max_reported_diagnostics: 64,
+            max_reload_wait: Duration::from_secs(10),
+            reload_divisor: NonZeroU32::MIN.saturating_add(1),
+            demux_feed_bytes: NonZeroUsize::MIN.saturating_add(65_535),
+            max_outstanding_resource_fetches: NonZeroUsize::MIN.saturating_add(31),
+            max_segment_failures: 3,
+            max_playlist_failures: 3,
+        },
+        isobmff::Limits {
+            max_depth: 16,
+            max_moov_bytes: 1 << 20,
+            max_samples_per_track: 1 << 20,
+            max_sample_bytes: 1 << 20,
+            max_fragment_bytes: 1 << 20,
+            max_metadata_item_bytes: 1 << 20,
+            max_items: 1 << 12,
+            max_properties: 1 << 12,
+            max_references: 1 << 12,
+            max_fragment_samples: 1 << 20,
+            max_item_ranges: 1 << 12,
+            max_zero_width_trun_samples: 1 << 16,
+            max_remembered_indexes: 16,
+            max_carried_box_bytes: 0,
+            max_resync_scan_bytes: 1 << 20,
+            max_mdat_ranges_per_fragment: 1 << 10,
+            max_top_level_boxes: 1 << 16,
+        },
+    ))
+}
+
+/// The last path segment of `url`: the fixture file a request names.
+pub fn file_name(url: &Url) -> &str {
+    url.path_segments()
+        .and_then(|mut segments| segments.next_back())
+        .unwrap_or("")
+}
