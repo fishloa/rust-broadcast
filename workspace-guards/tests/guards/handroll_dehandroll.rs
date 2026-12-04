@@ -48,7 +48,7 @@ const BANNED: &[(&str, &str)] = &[
 /// match the file) and every `//` comment line removed, from the shared lexer
 /// so a brace or quote inside a string cannot desynchronise it.
 fn non_test_lines(src: &str) -> Vec<(usize, String)> {
-    workspace_guards::scan::non_test_source_blanked(src)
+    workspace_guards::scan::non_test_source(src)
         .lines()
         .enumerate()
         .filter(|(_, line)| !line.trim_start().starts_with("//"))

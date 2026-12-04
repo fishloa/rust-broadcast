@@ -80,7 +80,7 @@ fn narrows(expr: &str, binding: &str) -> bool {
 }
 
 pub fn accessor_hits(body: &str) -> Vec<(usize, String)> {
-    let prod = workspace_guards::scan::non_test_source_blanked(body);
+    let prod = workspace_guards::scan::non_test_source(body);
     let lines: Vec<&str> = prod.lines().collect();
     let mut returns_integer = false;
     let mut out = Vec::new();

@@ -74,7 +74,7 @@ fn check(c: &Crate, files: &[(String, String)]) -> Vec<String> {
     let mut used = vec![false; c.allowlist.len()];
     let c_name = c.name;
     for (rel, body) in files {
-        let prod = workspace_guards::scan::non_test_source_blanked(body);
+        let prod = workspace_guards::scan::non_test_source(body);
         let lines: Vec<&str> = prod.lines().collect();
         for (n, line) in lines.iter().enumerate() {
             let t = line.trim();

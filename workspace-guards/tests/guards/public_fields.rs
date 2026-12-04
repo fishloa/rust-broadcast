@@ -38,7 +38,7 @@ fn is_pub_field(trimmed: &str) -> bool {
 fn scan(name: &str, files: &[(String, String)]) -> Vec<String> {
     let mut problems = Vec::new();
     for (path, body) in files {
-        let production = workspace_guards::scan::non_test_source_blanked(body);
+        let production = workspace_guards::scan::non_test_source(body);
         let mut struct_name: Option<String> = None;
         let mut depth: usize = 0;
         for (number, line) in production.lines().enumerate() {
