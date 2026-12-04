@@ -104,6 +104,12 @@ fn drive(data: &[u8]) -> Option<Run> {
             Step::Done => {
                 let index = reader.fragment_index().clone();
                 let plan = reader.plan()?.to_owned_plan(&isobmff_limits::base()).ok()?;
+                for fragment in &mut fragments {
+                    fragment.samples.retain(|sample| {
+                        plan.track(sample.track)
+                            .is_none_or(|track| sample.index >= track.tables.sample_count)
+                    });
+                }
                 return Some(Run {
                     tracks,
                     samples,
@@ -147,11 +153,13 @@ fn file_type(data: &[u8]) -> FileType {
     }
 }
 
-/// A refusal the rewrite is skipped for: the caller's own size bounds, or a
-/// movie with no track, which the writer documents as unwritable. Every other failure of the write path is a defect and stops the run.
+/// A refusal the rewrite is skipped for: the caller's own size bounds, a
+/// movie with no track, or a timeline the writer cannot state. Every other
+/// failure of the write path is a defect and stops the run.
 enum Refusal {
     SizeLimit,
     NoTracks,
+    BadTimeline,
 }
 
 type Rewrite<T> = Result<T, Refusal>;
@@ -162,6 +170,7 @@ fn judged<T>(result: Result<T, isobmff::Error>, what: &str) -> Rewrite<T> {
         Err(isobmff::Error::LimitExceeded(_) | isobmff::Error::FragmentTooLarge { .. }) => {
             Err(Refusal::SizeLimit)
         }
+        Err(isobmff::Error::TimeOverflow { .. }) => Err(Refusal::BadTimeline),
         Err(err) => panic!("{what}: {err:?}"),
     }
 }
@@ -233,6 +242,7 @@ fn typed_plan(run: &Run) -> OwnedPlan {
         if let Some(first) = track.entries.first() {
             track.setup.entry = first.clone();
         }
+        track.setup.further_entries = track.entries.iter().skip(1).cloned().collect();
     }
     let mut plan = OwnedPlan::new(tracks);
     plan.set_shell(run.plan.shell().cloned());
@@ -376,6 +386,18 @@ fn write_fragments(
                 judged(
                     writer.set_base_decode_time(sample.track, sample.decode_time),
                     "the base decode time of a fragment track",
+                )?;
+            }
+        }
+        for track in &fragment.layout.tracks {
+            if let Some(base) = track.base_decode_time
+                && !based.contains(&track.track_id)
+                && run.tracks.iter().any(|info| info.track_id == track.track_id)
+            {
+                based.push(track.track_id);
+                judged(
+                    writer.set_base_decode_time(track.track_id, base),
+                    "the base decode time of a traf with no sample",
                 )?;
             }
         }

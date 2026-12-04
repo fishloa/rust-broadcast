@@ -2108,6 +2108,7 @@ dependencies = [
  "test-harness",
  "thiserror 2.0.21",
  "transmux",
+ "workspace-guards",
 ]
 
 [[package]]

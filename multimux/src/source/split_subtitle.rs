@@ -50,18 +50,21 @@ pub(crate) fn resolve(
     route: &RouteHandle,
     trunk: &Trunk,
     tracks: &[TrackSpec],
-) -> Vec<(TeletextPage, SubtitleServing)> {
+) -> (
+    Vec<(TeletextPage, SubtitleServing)>,
+    Vec<broadcast_core::damage::Damage>,
+) {
     if !route.subtitles_enabled() || route.container() != transmux::Container::Fmp4 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
-    let pages = teletext_pages(route.name(), MAX_SUBTITLE_RENDITIONS, tracks);
+    let (pages, damage) = teletext_pages(route.name(), MAX_SUBTITLE_RENDITIONS, tracks);
     if pages.is_empty() {
-        return Vec::new();
+        return (Vec::new(), damage);
     }
     let decls = SubtitleRenditionDecl::for_pages(&pages);
     let identities: Vec<String> = pages.iter().map(TeletextPage::identity).collect();
     let Some(servings) = route.declare_subtitles_for_trunk(trunk, &decls, &identities) else {
-        return Vec::new();
+        return (Vec::new(), damage);
     };
     let mut taken = vec![false; servings.len()];
     let mut paired = Vec::new();
@@ -85,7 +88,7 @@ pub(crate) fn resolve(
             ),
         }
     }
-    paired
+    (paired, damage)
 }
 
 /// Builds one follower per declared page.
@@ -94,7 +97,8 @@ pub(super) fn build_followers(
     trunk: &Trunk,
     tracks: &[TrackSpec],
 ) -> Vec<SubtitleFollower> {
-    resolve(route, trunk, tracks)
+    let (pairs, damage) = resolve(route, trunk, tracks);
+    let mut followers: Vec<SubtitleFollower> = pairs
         .into_iter()
         .filter_map(|(page, serving)| {
             let spec = tracks.iter().find(|t| t.track_id == page.source_track)?;
@@ -105,7 +109,11 @@ pub(super) fn build_followers(
                 super::segment::PUBLISH_QUEUE_LIMITS,
             )
         })
-        .collect()
+        .collect();
+    if let Some(follower) = followers.first_mut() {
+        follower.add_damage(damage);
+    }
+    followers
 }
 
 #[cfg(test)]
@@ -196,7 +204,7 @@ mod tests {
         assert_eq!(entries.len(), 2, "fixture lists an SDH and a plain page");
         let (route, trunk) = rig();
 
-        let first = resolve(&route, &trunk, &[with_entries(&base, entries.clone())]);
+        let (first, _) = resolve(&route, &trunk, &[with_entries(&base, entries.clone())]);
         let initial = served(&first);
         assert_eq!(
             initial,
@@ -207,13 +215,13 @@ mod tests {
         );
 
         let reordered = vec![entries[1], entries[0]];
-        let after_reorder = resolve(&route, &trunk, &[with_entries(&base, reordered)]);
+        let (after_reorder, _) = resolve(&route, &trunk, &[with_entries(&base, reordered)]);
         let mut by_page = served(&after_reorder);
         by_page.sort();
         assert_eq!(by_page, initial);
 
         let dropped = vec![entries[1]];
-        let after_drop = resolve(&route, &trunk, &[with_entries(&base, dropped)]);
+        let (after_drop, _) = resolve(&route, &trunk, &[with_entries(&base, dropped)]);
         assert_eq!(
             served(&after_drop),
             [("889".to_string(), false, "subs-1.m3u8".to_string())]
@@ -221,7 +229,7 @@ mod tests {
 
         let mut extra = entries[1];
         extra.page_number = 0x90;
-        let after_add = resolve(
+        let (after_add, _) = resolve(
             &route,
             &trunk,
             &[with_entries(&base, vec![entries[0], extra, entries[1]])],
@@ -242,10 +250,10 @@ mod tests {
         };
         let entries = fixture_entries(&base);
         let (route, trunk) = rig();
-        resolve(&route, &trunk, &[with_entries(&base, entries.clone())]);
+        let _ = resolve(&route, &trunk, &[with_entries(&base, entries.clone())]);
         let mut german = entries[1];
         german.language_code = dvb_si::text::LangCode::new(*b"deu");
-        let after = resolve(&route, &trunk, &[with_entries(&base, vec![german])]);
+        let (after, _) = resolve(&route, &trunk, &[with_entries(&base, vec![german])]);
         assert!(served(&after).is_empty());
     }
 

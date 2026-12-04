@@ -34,7 +34,7 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 
 pub mod fragmented;
-mod index;
+pub(crate) mod index;
 pub mod progressive;
 
 pub use fragmented::{FragmentedWriter, RunSample, fragmented_segment, media_fragment_run};
@@ -236,8 +236,12 @@ pub struct TrackSetup {
     pub height: u32,
     /// `tkhd.volume`, 8.8 fixed point.
     pub volume: i16,
-    /// The single sample entry of the fragmented init.
+    /// The first sample entry of the fragmented init.
     pub entry: SampleEntry,
+    /// The sample entries after the first, in `stsd` order, that a fragmented
+    /// init also declares (a fragment's `sample_description_index` may select
+    /// any of them).
+    pub further_entries: Vec<SampleEntry>,
     /// The track's `trex` defaults; `None` writes the neutral ones.
     pub trex: Option<TrexDefaults>,
     /// CENC protection to wrap the sample entry with.
@@ -275,6 +279,7 @@ impl TrackSetup {
             height: 0,
             volume: 0,
             entry,
+            further_entries: Vec::new(),
             trex: None,
             protection: None,
             gmhd: None,
@@ -475,19 +480,42 @@ pub(crate) fn build_init_segment(
 /// Build one fragmented-init `trak`: empty sample tables plus a single `stsd`
 /// entry.
 fn build_trak(t: &TrackSetup) -> Result<TrackBox> {
-    let entry = track_entry(t)?;
+    let mut entries = vec![track_entry(t)?];
+    for entry in &t.further_entries {
+        entries.push(sample_entry_variant(entry)?);
+    }
     let template = progressive::stbl_template(t.shell.as_ref());
     let stbl = empty_sample_table(
-        empty_sample_description(entry),
+        empty_sample_description(entries),
         uniform_sample_size(template),
     );
     let stbl = match template {
-        Some(template) => SampleTableBox {
-            children: progressive::stbl_children(Some(template), stbl.children),
-        },
+        Some(template) => {
+            let mut built = stbl.children;
+            built.extend(
+                template
+                    .iter()
+                    .filter(|child| declared_empty(child))
+                    .cloned(),
+            );
+            SampleTableBox {
+                children: progressive::stbl_children(Some(template), built),
+            }
+        }
         None => stbl,
     };
     track_box(t, stbl)
+}
+
+/// Whether a source `stbl` child is a table a fragmented init declares with no
+/// entries (`stss`, `ctts`): the init has no samples, but the empty table is
+/// still part of the box a rewrite reproduces.
+fn declared_empty(child: &StblChild) -> bool {
+    match child {
+        StblChild::Stss(stss) => stss.entries.is_empty(),
+        StblChild::Ctts(ctts) => ctts.entries.is_empty(),
+        _ => false,
+    }
 }
 
 /// The constant `sample_size` a source `stbl` declares on its `stsz`, or 0 when
@@ -585,10 +613,15 @@ fn raw_entry_variant(fourcc: [u8; BOX_TYPE_SIZE], body: &[u8]) -> Result<SampleE
     Ok(SampleEntryVariant::Unknown(opaque))
 }
 
-/// An empty `stsd` holding the track's single sample entry: the init segment
+/// An empty `stsd` holding the track's sample entries: the init segment
 /// declares the codec, and every sample arrives through the fragments.
-fn empty_sample_description(entry: SampleEntryVariant) -> SampleDescriptionBox {
-    SampleDescriptionBox::new(entry.required_stsd_version(), 0, vec![entry])
+fn empty_sample_description(entries: Vec<SampleEntryVariant>) -> SampleDescriptionBox {
+    let version = entries
+        .iter()
+        .map(SampleEntryVariant::required_stsd_version)
+        .max()
+        .unwrap_or(0);
+    SampleDescriptionBox::new(version, 0, entries)
 }
 
 /// The empty `stbl` of a fragmented init: `stsd` plus the four sample tables a

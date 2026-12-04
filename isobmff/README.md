@@ -560,15 +560,38 @@ none of it and writes this crate's own conventional layout.
 The `isobmff/tests/it/whole_file_round_trip.rs` tests state exactly which
 shapes a rewrite reproduces byte for byte. `every_movie_fixture_rewrites_identically_or_is_a_listed_class`
 rewrites every movie file of the public fixtures, the private fixtures and the
-MPEG conformance suite (read in place): 656 files; every movie file but 59 rewrites byte for
-byte (media segments with no `moov` are not movies); those 59 are listed by
-name with where the first differing byte falls (`NOT_IDENTICAL`), and any change
-in either direction fails the test. Those 59 are: 17 whose trailing `mfra` is
-regenerated (a source `tfra` that numbers a second `traf` 1 is rewritten with
-the number the standard gives it), 15 whose `moov` is rewritten differently,
-13 whose `sidx` is not regenerated, 4 compressed-box files, 2 `moof`, 1 `styp`,
-1 `mdat`, and 6 that the test's rebuild refuses (data in another file, a
-recorded layout that disagrees with its samples). Boxes the writer does not
+MPEG conformance suite (read in place): 656 files; every movie file but 31 rewrites
+byte for byte (media segments with no `moov` are not movies); those 31 are listed
+by name with where the first differing byte falls (`NOT_IDENTICAL`), and any change
+in either direction fails the test. A fragmented file is rewritten with its `sidx`
+placed ahead of the fragments (the writer is run once to measure it). The 31:
+
+- 11 `sidx`: two audio files whose `sidx` states a first duration the fragment's
+  samples do not add up to; three excerpts whose `sidx` indexes more segments than
+  the file carries (the writer states the segments it wrote); two with an `ssix`
+  after the `sidx`, which the writer does not write (nor a `sidx` per segment); two
+  whose `first_offset` is not 0; two compressed-box files whose `moof` is not read
+  as a fragment, so there is no fragment to index.
+- 7 `mfra`: five whose `tfra` `time` is the decode time where the writer states the
+  presentation time (FFmpeg and GPAC output, with a non-zero composition offset),
+  and two whose `tfra` offsets are stale (a box was inserted into the file after the
+  index was written; the rewrite states the real offsets).
+- 5 `moov`: one whose samples sit in two `mdat` boxes (the writer writes one), and
+  four whose tracks share the same sample bytes (each track gets its own copy).
+- 4 refused by the test's rebuild: three whose samples are in another file, and one
+  progressive file cut inside its `mdat` (a plan that describes samples the input
+  does not hold is `PlanIncomplete`, never a file that lies).
+- 3 `moof`: a `trun` that declares more bytes than its samples need (its tail is a
+  whole `sbgp` box in the VVC `dcfi` and `pase` files); the rewrite writes the samples.
+- 1 `styp`: a segment appended to an init segment, whose `styp` the caller states
+  per fragment and whose `sidx` precedes the `prft`.
+
+A source `tfra` that numbers every `traf` 1 (FFmpeg), lists every fragment's first
+sample whether sync or not, or lists every sync sample is reproduced as it is, as is
+a `sidx` whose `SAP_type` is 0, an `mdat` written with a 64-bit `largesize` header or
+a to-end (`size = 0`) header, an empty `stss` or `ctts` in a fragmented init, every
+`stsd` entry of a fragmented init, and a fragment cut short by the end of the input
+(its recorded layout is cut to the samples delivered). Boxes the writer does not
 model (`free`, `skip`, unknown, `uuid`) are carried in place only between the
 `mdat` and the `moov` of a `moov`-last file; elsewhere, and bytes after the last
 box, a rewrite moves or drops them (`unknown_free_skip_and_uuid_boxes_between_known_ones_rewrite_as_recorded`).

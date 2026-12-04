@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage;
 use broadcast_core::timescale::cmp_ticks;
@@ -146,6 +147,7 @@ pub struct AudioFollower {
     part_target_event: Option<Duration>,
     rendition: Option<usize>,
     limits: AudioFollowerLimits,
+    damage: Vec<Damage>,
 }
 
 fn part_target_for_frame_ms(
@@ -221,6 +223,7 @@ impl AudioFollower {
             part_target_event: None,
             rendition: None,
             limits,
+            damage: Vec::new(),
         })
     }
 
@@ -234,6 +237,16 @@ impl AudioFollower {
     /// The declared rendition this follower serves, when the host tagged it.
     pub fn rendition(&self) -> Option<usize> {
         self.rendition
+    }
+
+    /// Losses this follower suffered, in the workspace's one damage vocabulary.
+    pub fn take_damage(&mut self) -> Vec<Damage> {
+        std::mem::take(&mut self.damage)
+    }
+
+    fn report(&mut self, kind: DamageKind, what: &'static str) {
+        self.damage
+            .push(Damage::new(kind, Severity::Degraded, what));
     }
 
     /// The follower's init segment, once: the host serves it for the rendition.
@@ -274,6 +287,10 @@ impl AudioFollower {
         if self.origin.is_none() {
             if self.held.len() >= self.limits.max_held_samples {
                 self.held.pop_front();
+                self.report(
+                    DamageKind::LimitReached,
+                    "audio follower held samples before the first cut",
+                );
             }
             self.held.push_back(sample);
             return;
@@ -297,6 +314,7 @@ impl AudioFollower {
             self.newest_dts = Some(self.newest_dts.map_or(dts, |n| n.max(dts)));
         }
         if let Err(e) = self.seg.push(self.source_track_id, sample) {
+            self.report(DamageKind::MediaUnitDropped, "audio follower sample push");
             tracing::warn!(error = %e, "audio follower push failed");
         }
     }
@@ -342,6 +360,7 @@ impl AudioFollower {
             .seg
             .follow_part(cut.msn, cut.part_index, cut.start_dts, cut.timescale)
         {
+            self.report(DamageKind::TimelineRepaired, "audio follower leader cut");
             tracing::warn!(error = %e, "audio follower follow_part failed");
         }
         if first {
@@ -644,6 +663,41 @@ mod follower_tests {
             Some(3_000),
             "the oldest sample is dropped first"
         );
+    }
+
+    #[test]
+    fn a_follower_reports_each_loss_instead_of_only_logging_it() {
+        let (_trunk, mut follower) = follower();
+        assert!(follower.take_damage().is_empty());
+
+        let leaders = LeaderDurations::new();
+        for index in 0..TEST_MAX_HELD_SAMPLES {
+            follower.push(frame(i64::try_from(index).unwrap() * 3_000), &leaders);
+        }
+        follower.push(
+            frame(i64::try_from(TEST_MAX_HELD_SAMPLES).unwrap() * 3_000),
+            &leaders,
+        );
+        let evicted = follower.take_damage();
+        assert_eq!(evicted.len(), 1);
+        assert_eq!(evicted[0].kind(), DamageKind::LimitReached);
+
+        follower.source_track_id = TrackId::new(99);
+        follower.push_now(frame(0));
+        let pushed = follower.take_damage();
+        assert_eq!(pushed.len(), 1);
+        assert_eq!(pushed[0].kind(), DamageKind::MediaUnitDropped);
+
+        follower.follow(&cut(2, 0));
+        follower.follow(&cut(1, 0));
+        let cut_damage = follower.take_damage();
+        assert!(
+            cut_damage
+                .iter()
+                .any(|report| report.kind() == DamageKind::TimelineRepaired),
+            "a backwards leader cut must be reported: {cut_damage:?}"
+        );
+        assert!(follower.take_damage().is_empty());
     }
 
     #[test]

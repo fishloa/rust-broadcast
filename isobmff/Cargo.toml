@@ -34,6 +34,8 @@ test-harness  = { path = "../test-harness" }
 broadcast-common = { path = "../broadcast-common", version = "14.0.0" }
 # Counting/capping test allocator (path-only, publish = false; never published).
 test-alloc    = { path = "../test-alloc" }
+# The outside-construction guard shares the workspace source scanner.
+workspace-guards = { path = "../workspace-guards" }
 # The suite's own box-tree dumps are JSON; the conformance test reads them as data.
 serde_json    = { workspace = true }
 

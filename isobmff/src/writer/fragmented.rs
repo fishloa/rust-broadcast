@@ -18,7 +18,7 @@ use crate::emsg::EmsgBox;
 use crate::error::{Error, Result};
 use crate::frag_layout::{
     FragmentIndex, FragmentLayout, MediaPlacement, MfraForm, MfraTrackForm, SegmentIndexForm,
-    TfraLengthSizes, sample_flags,
+    TfraEntries, TfraLengthSizes, sample_flags,
 };
 use crate::limits::Limits;
 use crate::movie_fragment::{
@@ -309,7 +309,8 @@ impl FragmentedWriter {
                     track_id: track.setup.track_id,
                     version: 1,
                     lengths: TfraLengthSizes::default(),
-                    every_sync: false,
+                    entries: TfraEntries::FirstSync,
+                    traf_number: None,
                 })
                 .collect();
             MfraForm { tracks }
@@ -467,11 +468,14 @@ impl FragmentedWriter {
         let fragment = fragmented_segment(&fragment_tracks, &options)?;
         let written = self.written_fragment(&fragment_tracks, layout.as_ref(), start, &fragment)?;
         self.record_written(written);
-        self.position =
-            self.position
-                .saturating_add(u64::try_from(fragment.bytes.len()).map_err(|_| {
-                    Error::InvalidInput("fragment is past the 64-bit offset range")
-                })?);
+        let length = u64::try_from(fragment.bytes.len())
+            .map_err(|_| Error::InvalidInput("fragment is past the 64-bit offset range"))?;
+        self.position = self
+            .position
+            .checked_add(length)
+            .ok_or(Error::InvalidInput(
+                "fragment end overflows the file offset range",
+            ))?;
         for state in &mut self.tracks {
             state.samples.clear();
             state.active = false;
@@ -533,22 +537,26 @@ impl FragmentedWriter {
                 None => vec![ft.samples.len()],
             };
             let traf_number = u32::try_from(slot.saturating_add(1)).unwrap_or(u32::MAX);
-            let every_sync = self.index.mfra.as_ref().is_some_and(|mfra| {
-                mfra.tracks
-                    .iter()
-                    .any(|form| form.track_id == *track_id && form.every_sync)
-            });
+            let entries = self
+                .index
+                .mfra
+                .as_ref()
+                .and_then(|mfra| mfra.tracks.iter().find(|form| form.track_id == *track_id))
+                .map_or(TfraEntries::FirstSync, |form| form.entries);
             written.push(Self::written_track(
                 ft,
                 timescale,
                 &runs,
                 traf_number,
-                every_sync,
-            ));
+                entries,
+            )?);
         }
+        let end = start.checked_add(length).ok_or(Error::InvalidInput(
+            "fragment end overflows the file offset range",
+        ))?;
         Ok(WrittenFragment {
             moof_offset: fragment.moof_offset,
-            end: start.saturating_add(length),
+            end,
             tracks: written,
         })
     }
@@ -560,8 +568,8 @@ impl FragmentedWriter {
         timescale: Timescale,
         runs: &[usize],
         traf_number: u32,
-        every_sync: bool,
-    ) -> WrittenTrack {
+        entries: TfraEntries,
+    ) -> Result<WrittenTrack> {
         let mut decode_time = ft.base_decode_time;
         let mut duration = 0u64;
         let mut syncs = Vec::new();
@@ -576,27 +584,48 @@ impl FragmentedWriter {
                 left = *next;
                 in_run = 0;
             }
-            if sample.meta.sync && (every_sync || syncs.is_empty()) {
+            let listed = match entries {
+                TfraEntries::FirstSync => sample.meta.sync && syncs.is_empty(),
+                TfraEntries::EverySync => sample.meta.sync,
+                TfraEntries::FragmentStart => syncs.is_empty(),
+            };
+            if listed {
                 let time = i128::from(decode_time) + i128::from(sample.meta.composition_offset);
+                let sync_time = u64::try_from(time).map_err(|_| Error::TimeOverflow {
+                    value: time,
+                    what: "sync time",
+                })?;
                 syncs.push((
                     u32::try_from(run.saturating_add(1)).unwrap_or(u32::MAX),
                     in_run.saturating_add(1),
-                    u64::try_from(time).unwrap_or(0),
+                    sync_time,
                 ));
             }
-            duration = duration.saturating_add(u64::from(sample.meta.duration));
-            decode_time = decode_time.saturating_add(u64::from(sample.meta.duration));
+            let next_duration = duration
+                .checked_add(u64::from(sample.meta.duration))
+                .ok_or(Error::TimeOverflow {
+                    value: i128::from(duration) + i128::from(sample.meta.duration),
+                    what: "fragment duration",
+                })?;
+            let next_decode_time = decode_time
+                .checked_add(u64::from(sample.meta.duration))
+                .ok_or(Error::TimeOverflow {
+                    value: i128::from(decode_time) + i128::from(sample.meta.duration),
+                    what: "decode time",
+                })?;
+            duration = next_duration;
+            decode_time = next_decode_time;
             in_run = in_run.saturating_add(1);
             left = left.saturating_sub(1);
         }
-        WrittenTrack {
+        Ok(WrittenTrack {
             track_id: ft.track_id,
             timescale,
             traf_number,
             duration,
             starts_with_sync: ft.samples.first().is_some_and(|sample| sample.meta.sync),
             syncs,
-        }
+        })
     }
 
     fn track_mut(&mut self, track: TrackId) -> Result<&mut TrackState> {
@@ -849,8 +878,20 @@ fn layout_moof(
                 .get(..before)
                 .unwrap_or_default()
                 .iter()
-                .map(|sample| u64::from(sample.meta.duration))
-                .sum();
+                .try_fold(0u64, |sum, sample| {
+                    sum.checked_add(u64::from(sample.meta.duration))
+                })
+                .ok_or(Error::TimeOverflow {
+                    value: i128::from(ft.base_decode_time) + i128::from(u64::MAX),
+                    what: "preceding decode time",
+                })?;
+            let base_decode_time =
+                ft.base_decode_time
+                    .checked_add(preceding)
+                    .ok_or(Error::TimeOverflow {
+                        value: i128::from(ft.base_decode_time) + i128::from(preceding),
+                        what: "preceding decode time",
+                    })?;
             FragmentTrack {
                 samples: ft.samples.get(before..end).ok_or(Error::LayoutMismatch {
                     field: "sample_count",
@@ -859,7 +900,7 @@ fn layout_moof(
                     expected: u64::try_from(end).unwrap_or(u64::MAX),
                     actual: u64::try_from(ft.samples.len()).unwrap_or(u64::MAX),
                 })?,
-                base_decode_time: ft.base_decode_time.saturating_add(preceding),
+                base_decode_time,
                 ..*ft
             }
         } else {
@@ -1233,6 +1274,7 @@ fn place_payload(
     payload_start: i64,
 ) -> Result<()> {
     let mut cursor = payload_start;
+    let mut data_end = 0i64;
     let mut first_traf = true;
     let slices = traf_samples(moof, tracks)?;
     for child in moof.child_order_for_rewrite() {
@@ -1263,12 +1305,20 @@ fn place_payload(
             && traf.tfhd.flags & TFHD_DEFAULT_BASE_IS_MOOF == 0
             && !first_traf
         {
-            delta = cursor;
+            delta = data_end;
         }
         first_traf = false;
         if traf.tfhd.base_data_offset.is_some() {
+            delta = delta.max(
+                i64::try_from(moof_offset)
+                    .map_err(|_| {
+                        Error::InvalidInput("moof offset is past the signed 64-bit range")
+                    })?
+                    .saturating_neg(),
+            );
             traf.tfhd.base_data_offset = Some(absolute_base(moof_offset, delta)?);
         }
+        let traf_base = delta;
         let mut next = 0usize;
         for run in &mut traf.trun {
             if run.data_offset.is_some() {
@@ -1285,6 +1335,7 @@ fn place_payload(
                 next = next.saturating_add(1);
             }
         }
+        data_end = data_end.max(if next == 0 { traf_base } else { cursor });
     }
     Ok(())
 }
