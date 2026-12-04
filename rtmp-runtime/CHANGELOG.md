@@ -5,6 +5,9 @@ All notable changes to `rtmp-runtime` are documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Documentation
+
+- Corrected the crate summary to state both ends: a server-side publish session and a client play mode (#4797).
 
 ## [0.13.0] - 2026-12-04
 ### Breaking
