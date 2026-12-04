@@ -61,13 +61,15 @@ pub fn iter_annexb_nals(annexb: &[u8]) -> AnnexBNalIter<'_> {
 ///
 /// A set that cannot be the base of a decoder configuration (damaged, empty,
 /// too long for a configuration record's length field; see
-/// [`parameter_set_is_valid`](crate::nal::parameter_set_is_valid)) is left out.
+/// [`parameter_set_is_valid`](crate::nal::parameter_set_is_valid)) is left out and
+/// counted by [`ParameterSets::invalid_count`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ParameterSets<'a> {
     vps: Vec<&'a [u8]>,
     sps: Vec<&'a [u8]>,
     pps: Vec<&'a [u8]>,
+    invalid: usize,
 }
 
 impl<'a> ParameterSets<'a> {
@@ -89,6 +91,13 @@ impl<'a> ParameterSets<'a> {
         &self.pps
     }
 
+    /// How many NAL units had a parameter-set `nal_unit_type` but were left
+    /// out as invalid.
+    #[must_use]
+    pub fn invalid_count(&self) -> usize {
+        self.invalid
+    }
+
     /// Whether the access unit carried no parameter set.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -108,6 +117,7 @@ pub fn parameter_sets(codec: crate::nal::NalCodec, au: &[u8]) -> ParameterSets<'
             continue;
         };
         if !crate::nal::parameter_set_is_valid(codec, nal) {
+            found.invalid += 1;
             continue;
         }
         match kind {

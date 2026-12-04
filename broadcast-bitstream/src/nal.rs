@@ -738,9 +738,9 @@ pub fn avc_access_unit_parameter_sets(
     let mut sps = Vec::new();
     let mut pps = Vec::new();
     for nal in iter_length_prefixed_nals(au).unwrap_or_default() {
-        match nal_unit_type(NalCodec::Avc, nal) {
-            Some(AVC_NAL_SPS) => sps.push(AvcSequenceParameterSet::new(nal.to_vec())),
-            Some(AVC_NAL_PPS) => pps.push(AvcPictureParameterSet::new(nal.to_vec())),
+        match parameter_set_kind(NalCodec::Avc, nal) {
+            Some(ParameterSetKind::Sps) => sps.push(AvcSequenceParameterSet::new(nal.to_vec())),
+            Some(ParameterSetKind::Pps) => pps.push(AvcPictureParameterSet::new(nal.to_vec())),
             _ => {}
         }
     }
@@ -1635,42 +1635,36 @@ pub fn parameter_set_is_valid(codec: NalCodec, nal: &[u8]) -> bool {
     let (Some(&first), Some(&last)) = (nal.first(), nal.last()) else {
         return false;
     };
+    let Some(kind) = parameter_set_kind(codec, nal) else {
+        return false;
+    };
     if nal.len() > MAX_PARAMETER_SET_LEN || last == 0 || first & NAL_FORBIDDEN_BIT_MASK != 0 {
         return false;
     }
+    let is_sps = kind == ParameterSetKind::Sps;
     match codec {
         #[cfg(feature = "h264")]
         NalCodec::Avc => {
-            let nal_type = first & NAL_TYPE_MASK;
-            if !matches!(nal_type, AVC_NAL_SPS | AVC_NAL_PPS) || nal.len() < AVC_NAL_MIN_LEN {
-                return false;
-            }
-            nal_type != AVC_NAL_SPS
-                || crate::sps::decode_avc_sps(nal).is_ok_and(|i| i.width() > 0 && i.height() > 0)
+            nal.len() >= AVC_NAL_MIN_LEN
+                && (!is_sps
+                    || crate::sps::decode_avc_sps(nal)
+                        .is_ok_and(|i| i.width() > 0 && i.height() > 0))
         }
         #[cfg(feature = "hevc")]
         NalCodec::Hevc => {
-            let nal_type = nal_unit_type(NalCodec::Hevc, nal);
-            if !matches!(nal_type, Some(HEVC_VPS_NUT | HEVC_SPS_NUT | HEVC_PPS_NUT))
-                || nal.len() < HEVC_NAL_MIN_LEN
-                || nal[1] & HEVC_TEMPORAL_ID_PLUS1_MASK == 0
-            {
-                return false;
-            }
-            nal_type != Some(HEVC_SPS_NUT)
-                || crate::sps::decode_hevc_sps(nal).is_ok_and(|i| i.width() > 0 && i.height() > 0)
+            nal.len() >= HEVC_NAL_MIN_LEN
+                && nal[1] & HEVC_TEMPORAL_ID_PLUS1_MASK != 0
+                && (!is_sps
+                    || crate::sps::decode_hevc_sps(nal)
+                        .is_ok_and(|i| i.width() > 0 && i.height() > 0))
         }
         #[cfg(feature = "vvc")]
         NalCodec::Vvc => {
-            let nal_type = nal_unit_type(NalCodec::Vvc, nal);
-            if !matches!(nal_type, Some(VVC_NAL_VPS | VVC_NAL_SPS | VVC_NAL_PPS))
-                || nal.len() < VVC_NAL_MIN_LEN
-                || nal[1] & HEVC_TEMPORAL_ID_PLUS1_MASK == 0
-            {
-                return false;
-            }
-            nal_type != Some(VVC_NAL_SPS)
-                || crate::sps::decode_vvc_sps(nal).is_ok_and(|i| i.width() > 0 && i.height() > 0)
+            nal.len() >= VVC_NAL_MIN_LEN
+                && nal[1] & HEVC_TEMPORAL_ID_PLUS1_MASK != 0
+                && (!is_sps
+                    || crate::sps::decode_vvc_sps(nal)
+                        .is_ok_and(|i| i.width() > 0 && i.height() > 0))
         }
         #[cfg(not(all(feature = "h264", feature = "hevc", feature = "vvc")))]
         _ => false,

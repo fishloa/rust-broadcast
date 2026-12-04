@@ -85,6 +85,8 @@ fn a_damaged_set_is_skipped_and_the_rest_kept() {
     let after = parameter_sets(NalCodec::Avc, &damaged);
     assert_eq!(after.sps(), sets.sps(), "the garbage SPS adds nothing");
     assert_eq!(after.pps(), sets.pps());
+    assert_eq!(after.invalid_count(), 1, "the garbage SPS is counted");
+    assert_eq!(sets.invalid_count(), 0);
 }
 
 #[test]

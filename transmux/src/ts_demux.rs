@@ -287,10 +287,7 @@ use broadcast_bitstream::frame::{
 };
 use broadcast_bitstream::mhas::find_mpegh3da_config;
 use broadcast_bitstream::nal::HEVC_PREFIX_SEI_NUT;
-use broadcast_bitstream::nal::{
-    AVC_NAL_PPS, AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, access_unit_is_rap, is_keyframe_nal,
-    nal_unit_type, parameter_set_is_valid,
-};
+use broadcast_bitstream::nal::{NalCodec, access_unit_is_rap, is_keyframe_nal, nal_unit_type};
 use broadcast_core::wire::Reader;
 use dvb_si::descriptors::dovi_video_stream::DoviVideoStreamDescriptor;
 use isobmff::mp4esds::{
@@ -467,12 +464,6 @@ const DESC_EXT_TAG_AC4: u8 = 0x15;
 /// ignored on decoding" (ETSI TS 103 190-1 Table E.2 note 2) and the in-band
 /// configuration does not state it.
 const AC4_CHANNEL_COUNT_UNSPECIFIED: u16 = 2;
-/// VVC `nal_unit_type` of a VPS (ITU-T H.266 Table 5).
-const VVC_NAL_VPS: u8 = 14;
-/// VVC `nal_unit_type` of an SPS.
-const VVC_NAL_SPS: u8 = 15;
-/// VVC `nal_unit_type` of a PPS.
-const VVC_NAL_PPS: u8 = 16;
 /// DTS descriptor tag (ETSI EN 300 468 Annex G, Table G.1).
 const DESC_TAG_DTS: u8 = 0x7B;
 // ── Section-carried stream_types (ISO/IEC 13818-1 Table 2-34) — issue #576 ──
@@ -498,13 +489,6 @@ const STREAM_TYPE_DSMCC_SYNC_DOWNLOAD: u8 = 0x14;
 const STREAM_TYPE_SCTE35: u8 = 0x86;
 
 // ── Codec-config recovery constants ─────────────────────────────────────────
-
-/// H.265 `nal_unit_type` for VPS (`VPS_NUT`) — ITU-T H.265 Table 7-1 (type 32).
-const H265_NAL_VPS: u8 = 32;
-/// H.265 `nal_unit_type` for SPS (`SPS_NUT`) — ITU-T H.265 Table 7-1 (type 33).
-const H265_NAL_SPS: u8 = 33;
-/// H.265 `nal_unit_type` for PPS (`PPS_NUT`) — ITU-T H.265 Table 7-1 (type 34).
-const H265_NAL_PPS: u8 = 34;
 
 /// `esds` `objectTypeIndication` for MPEG-2 Main Visual (ISO/IEC 14496-1 Table 5).
 /// `pub(crate)`: also used by `ps_demux` (C6, #1009) to build the same `esds`.
@@ -3274,32 +3258,15 @@ fn nal_codec_of(codec: Codec) -> NalCodec {
 }
 
 /// Count the parameter-set NALs in `data` that look like one (header type
-/// SPS/PPS, or VPS/SPS/PPS for HEVC) but fail [`parameter_set_is_valid`].
+/// SPS/PPS, or VPS/SPS/PPS for HEVC) but fail
+/// [`parameter_set_is_valid`](broadcast_bitstream::nal::parameter_set_is_valid).
 fn count_invalid_parameter_sets(codec: Codec, data: &[u8]) -> usize {
-    let mut n = 0;
     match codec {
-        Codec::H264 => {
-            for nal in iter_annexb_nals(data) {
-                if !matches!(nal[0] & NAL_TYPE_MASK, AVC_NAL_SPS | AVC_NAL_PPS) {
-                    continue;
-                }
-                n += usize::from(!parameter_set_is_valid(nal_codec_of(codec), nal));
-            }
+        Codec::H264 | Codec::Hevc => {
+            broadcast_bitstream::annexb::parameter_sets(nal_codec_of(codec), data).invalid_count()
         }
-        Codec::Hevc => {
-            for nal in iter_annexb_nals(data) {
-                if !matches!(
-                    nal_unit_type(NalCodec::Hevc, nal),
-                    Some(H265_NAL_VPS | H265_NAL_SPS | H265_NAL_PPS)
-                ) {
-                    continue;
-                }
-                n += usize::from(!parameter_set_is_valid(nal_codec_of(codec), nal));
-            }
-        }
-        _ => {}
+        _ => 0,
     }
-    n
 }
 
 /// The parameter sets a track has seen, each remembered separately so an
@@ -3390,38 +3357,19 @@ impl ParameterSets {
     /// headers on every keyframe, in any rotation of its PPS/SPS ids, produces
     /// — is not a change.
     fn observe(&mut self, codec: Codec, data: &[u8]) -> bool {
+        if !matches!(codec, Codec::H264 | Codec::Hevc) {
+            return false;
+        }
+        let found = broadcast_bitstream::annexb::parameter_sets(nal_codec_of(codec), data);
         let mut changed = false;
-        match codec {
-            Codec::H264 => {
-                for nal in iter_annexb_nals(data) {
-                    match nal[0] & NAL_TYPE_MASK {
-                        AVC_NAL_SPS if parameter_set_is_valid(nal_codec_of(codec), nal) => {
-                            changed |= self.sps.record_current(nal)
-                        }
-                        AVC_NAL_PPS if parameter_set_is_valid(nal_codec_of(codec), nal) => {
-                            changed |= self.pps.record_pps(pps_id(codec, nal), nal)
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            Codec::Hevc => {
-                for nal in iter_annexb_nals(data) {
-                    match nal_unit_type(NalCodec::Hevc, nal) {
-                        Some(H265_NAL_VPS) if parameter_set_is_valid(nal_codec_of(codec), nal) => {
-                            changed |= self.vps.record_current(nal)
-                        }
-                        Some(H265_NAL_SPS) if parameter_set_is_valid(nal_codec_of(codec), nal) => {
-                            changed |= self.sps.record_current(nal)
-                        }
-                        Some(H265_NAL_PPS) if parameter_set_is_valid(nal_codec_of(codec), nal) => {
-                            changed |= self.pps.record_pps(pps_id(codec, nal), nal)
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            _ => {}
+        for nal in found.vps() {
+            changed |= self.vps.record_current(nal);
+        }
+        for nal in found.sps() {
+            changed |= self.sps.record_current(nal);
+        }
+        for nal in found.pps() {
+            changed |= self.pps.record_pps(pps_id(codec, nal), nal);
         }
         changed
     }
@@ -3601,20 +3549,12 @@ fn finalize_probe(
             // separate PES packets), and since r04-W47 only the newest access
             // unit is scanned — so the field that held the SPS two access
             // units ago is what carries it forward.
-            for nal in iter_annexb_nals(latest) {
-                match nal[0] & NAL_TYPE_MASK {
-                    AVC_NAL_SPS
-                        if sps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
-                    {
-                        *sps = Some(nal.to_vec())
-                    }
-                    AVC_NAL_PPS
-                        if pps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
-                    {
-                        *pps = Some(nal.to_vec())
-                    }
-                    _ => {}
-                }
+            let found = broadcast_bitstream::annexb::parameter_sets(nal_codec_of(codec), latest);
+            if sps.is_none() {
+                *sps = found.sps().first().map(|nal| nal.to_vec());
+            }
+            if pps.is_none() {
+                *pps = found.pps().first().map(|nal| nal.to_vec());
             }
             let (sps_bytes, pps_bytes) = (sps.as_ref()?, pps.as_ref()?);
             // Coded dimensions + high-profile chroma/bit-depth from the SPS
@@ -3658,23 +3598,18 @@ fn finalize_probe(
         } => {
             // Accumulated across access units, exactly like the H.264 arm
             // above (r04-W47: only the newest access unit is scanned).
+            let found = broadcast_bitstream::annexb::parameter_sets(NalCodec::Hevc, latest);
+            if vps.is_none() {
+                *vps = found.vps().first().map(|nal| nal.to_vec());
+            }
+            if sps.is_none() {
+                *sps = found.sps().first().map(|nal| nal.to_vec());
+            }
+            if pps.is_none() {
+                *pps = found.pps().first().map(|nal| nal.to_vec());
+            }
             for nal in iter_annexb_nals(latest) {
                 match nal_unit_type(NalCodec::Hevc, nal) {
-                    Some(H265_NAL_VPS)
-                        if vps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
-                    {
-                        *vps = Some(nal.to_vec())
-                    }
-                    Some(H265_NAL_SPS)
-                        if sps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
-                    {
-                        *sps = Some(nal.to_vec())
-                    }
-                    Some(H265_NAL_PPS)
-                        if pps.is_none() && parameter_set_is_valid(nal_codec_of(codec), nal) =>
-                    {
-                        *pps = Some(nal.to_vec())
-                    }
                     Some(HEVC_PREFIX_SEI_NUT) => {
                         let mut have = HdrStaticMetadata::default();
                         for kept in hdr_sei.iter() {
@@ -3725,25 +3660,15 @@ fn finalize_probe(
             ))
         }
         ConfigProbe::Vvc { vps, sps, pps } => {
-            for nal in iter_annexb_nals(latest) {
-                match nal_unit_type(NalCodec::Vvc, nal) {
-                    Some(VVC_NAL_VPS)
-                        if vps.is_none() && parameter_set_is_valid(NalCodec::Vvc, nal) =>
-                    {
-                        *vps = Some(nal.to_vec())
-                    }
-                    Some(VVC_NAL_SPS)
-                        if sps.is_none() && parameter_set_is_valid(NalCodec::Vvc, nal) =>
-                    {
-                        *sps = Some(nal.to_vec())
-                    }
-                    Some(VVC_NAL_PPS)
-                        if pps.is_none() && parameter_set_is_valid(NalCodec::Vvc, nal) =>
-                    {
-                        *pps = Some(nal.to_vec())
-                    }
-                    _ => {}
-                }
+            let found = broadcast_bitstream::annexb::parameter_sets(NalCodec::Vvc, latest);
+            if vps.is_none() {
+                *vps = found.vps().first().map(|nal| nal.to_vec());
+            }
+            if sps.is_none() {
+                *sps = found.sps().first().map(|nal| nal.to_vec());
+            }
+            if pps.is_none() {
+                *pps = found.pps().first().map(|nal| nal.to_vec());
             }
             let sps_bytes = sps.as_ref()?;
             let info = broadcast_bitstream::sps::decode_vvc_sps(sps_bytes).ok()?;
@@ -7726,6 +7651,10 @@ impl Stage for StreamingTsDemux {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use broadcast_bitstream::nal::{
+        AVC_NAL_PPS, AVC_NAL_SPS, HEVC_PPS_NUT as H265_NAL_PPS, HEVC_SPS_NUT as H265_NAL_SPS,
+        HEVC_VPS_NUT as H265_NAL_VPS, NAL_TYPE_MASK, parameter_set_is_valid,
+    };
 
     #[test]
     fn a_stamp_exactly_half_the_clock_ahead_unwraps_forward() {
