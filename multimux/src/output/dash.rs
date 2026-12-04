@@ -211,6 +211,8 @@ fn render_mpd_at_with_flavour(
             .map(|c| c as &dyn dash_runtime::server::DashServing),
         &crate::client_defaults::DEFAULT_MPD_LIMITS,
     )
+    .ok()
+    .flatten()
 }
 
 /// This route's answer to `dash_runtime::server::DashServing`: the retained

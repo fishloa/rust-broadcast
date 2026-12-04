@@ -129,6 +129,7 @@ fn render(state: &DashState, flavour: DashFlavour) -> Option<String> {
         None,
         &test_harness::limits::dash(),
     )
+    .expect("renderable")
 }
 
 fn publish_time_of(mpd: &str) -> String {
@@ -280,6 +281,35 @@ fn a_zero_target_duration_is_refused_with_a_typed_error() {
         PART,
         Duration::from_secs(2),
         DashFlavour::Standard,
+    )
+    .expect_err("zero target duration");
+    assert!(
+        matches!(
+            error,
+            dash_runtime::server::DurationError::ZeroDuration {
+                field: "target_duration",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+/// The typed duration error reaches a caller that renders through `render_mpd_at`.
+#[test]
+fn render_mpd_at_reports_a_zero_target_duration_to_the_caller() {
+    let state = state(1);
+    let error = render_mpd_at(
+        "zero",
+        &state,
+        &state.window_segments(),
+        origin(),
+        Duration::ZERO,
+        PART,
+        Duration::from_secs(2),
+        DashFlavour::Standard,
+        None,
+        &test_harness::limits::dash(),
     )
     .expect_err("zero target duration");
     assert!(
@@ -504,7 +534,8 @@ fn a_retained_program_keeps_its_period_listed() {
         Some(&Retained),
         &test_harness::limits::dash(),
     )
-    .expect("renders");
+    .expect("renders")
+    .expect("MPD");
     assert!(mpd.contains("init-$RepresentationID$-9-1.mp4"), "{mpd}");
     assert!(
         !mpd.contains("init-$RepresentationID$-2-1.mp4"),
@@ -709,7 +740,8 @@ fn the_route_serves_the_presentation_origin_after_construction_not_at_it() {
         None,
         &test_harness::limits::dash(),
     )
-    .expect("renders");
+    .expect("renders")
+    .expect("MPD");
     assert!(
         mpd.contains("availabilityStartTime=\"2023-11-14T22:14:20Z\""),
         "the origin the caller passes is the one rendered: {mpd}"
@@ -796,6 +828,7 @@ fn availability_start_time_is_the_presentation_origin() {
             &test_harness::limits::dash(),
         )
         .expect("renders")
+        .expect("MPD")
     };
     let first = at(whole_second(1_700_000_000));
     assert!(
