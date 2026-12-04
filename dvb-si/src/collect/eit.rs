@@ -46,6 +46,18 @@ pub struct EitCollector {
     max_logical_keys: usize,
 }
 
+/// EIT logical keys one service can occupy: present/following plus the 16
+/// schedule table_ids of one kind (ETSI EN 300 468 §5.1.3 Table 2).
+const EIT_LOGICAL_KEYS_PER_SERVICE: usize = 17;
+/// Embedded: 16 times the EIT logical keys per service. Provisional until measured on armv7/wasm32 (#4766).
+const EIT_KEYS_EMBEDDED: usize = 16 * EIT_LOGICAL_KEYS_PER_SERVICE;
+/// Device: 128 services' worth of EIT logical keys.
+const EIT_KEYS_DEVICE: usize = 128 * EIT_LOGICAL_KEYS_PER_SERVICE;
+/// Server: 512 services' worth of EIT logical keys.
+const EIT_KEYS_SERVER: usize = 512 * EIT_LOGICAL_KEYS_PER_SERVICE;
+/// Headend: 1024 services' worth of EIT logical keys, the production value.
+const EIT_KEYS_HEADEND: usize = 1024 * EIT_LOGICAL_KEYS_PER_SERVICE;
+
 impl EitCollector {
     /// Create an empty EIT collector holding at most `max_logical_keys` keys.
     /// The cap is applied independently to the sections and schedules maps.
@@ -65,6 +77,17 @@ impl EitCollector {
             schedules_evicted_for_capacity: 0,
             max_logical_keys,
         }
+    }
+
+    /// Build an empty collector with the [`broadcast_core::Profile`] key cap.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self::new(profile.select(
+            EIT_KEYS_EMBEDDED,
+            EIT_KEYS_DEVICE,
+            EIT_KEYS_SERVER,
+            EIT_KEYS_HEADEND,
+        ))
     }
 
     /// Number of section-set keys evicted so far to admit a new key at
@@ -740,5 +763,21 @@ impl<'a> CompleteEit<'a> {
             last_table_id: first.last_table_id,
             events,
         })
+    }
+}
+
+#[cfg(test)]
+mod preset_tests {
+    #[test]
+    fn eit_collector_profile_presets_are_pinned() {
+        let server = super::EitCollector::for_profile(broadcast_core::Profile::Server);
+        assert_eq!(server.max_logical_keys, 512 * 17);
+        let headend = super::EitCollector::for_profile(broadcast_core::Profile::Headend);
+        assert_eq!(headend.max_logical_keys, 1024 * 17);
+        let embedded = super::EitCollector::for_profile(broadcast_core::Profile::Embedded);
+        let device = super::EitCollector::for_profile(broadcast_core::Profile::Device);
+        assert!(embedded.max_logical_keys <= device.max_logical_keys);
+        assert!(device.max_logical_keys <= server.max_logical_keys);
+        assert!(server.max_logical_keys <= headend.max_logical_keys);
     }
 }
