@@ -1,0 +1,353 @@
+//! The `broadcast_core::Profile` presets of this crate's bounds. Every number is
+//! a documented constant used only by a `for_profile` body; the caller replaces
+//! any field through its typed `with_*` setter. Embedded values are provisional
+//! until measured on armv7/wasm32 (#4766).
+
+use core::time::Duration;
+
+use broadcast_core::Profile;
+
+const RECEIVER_MAX_TRACKED_WINDOW_EMBEDDED: u32 = 1 << 13;
+const RECEIVER_MAX_TRACKED_WINDOW_DEVICE: u32 = 1 << 15;
+const RECEIVER_MAX_TRACKED_WINDOW_SERVER: u32 = 1 << 18;
+const RECEIVER_MAX_TRACKED_WINDOW_HEADEND: u32 = 1 << 18;
+
+const RECEIVER_MAX_PENDING_SKIPS_EMBEDDED: usize = 64;
+const RECEIVER_MAX_PENDING_SKIPS_DEVICE: usize = 256;
+const RECEIVER_MAX_PENDING_SKIPS_SERVER: usize = 1024;
+const RECEIVER_MAX_PENDING_SKIPS_HEADEND: usize = 4096;
+
+const RECEIVER_MAX_OUTSTANDING_ACKS_EMBEDDED: usize = 64;
+const RECEIVER_MAX_OUTSTANDING_ACKS_DEVICE: usize = 256;
+const RECEIVER_MAX_OUTSTANDING_ACKS_SERVER: usize = 1024;
+const RECEIVER_MAX_OUTSTANDING_ACKS_HEADEND: usize = 4096;
+
+const SENDER_MAX_NAK_SEQS_PER_PACKET_EMBEDDED: usize = 1 << 12;
+const SENDER_MAX_NAK_SEQS_PER_PACKET_DEVICE: usize = 1 << 14;
+const SENDER_MAX_NAK_SEQS_PER_PACKET_SERVER: usize = 1 << 16;
+const SENDER_MAX_NAK_SEQS_PER_PACKET_HEADEND: usize = 1 << 16;
+
+const SENDER_MIN_RETRANSMIT_INTERVAL_EMBEDDED: Duration = Duration::from_millis(40);
+const SENDER_MIN_RETRANSMIT_INTERVAL_DEVICE: Duration = Duration::from_millis(30);
+const SENDER_MIN_RETRANSMIT_INTERVAL_SERVER: Duration = Duration::from_millis(20);
+const SENDER_MIN_RETRANSMIT_INTERVAL_HEADEND: Duration = Duration::from_millis(20);
+
+const SENDER_PACING_BURST_PACKETS_EMBEDDED: usize = 4;
+const SENDER_PACING_BURST_PACKETS_DEVICE: usize = 8;
+const SENDER_PACING_BURST_PACKETS_SERVER: usize = 16;
+const SENDER_PACING_BURST_PACKETS_HEADEND: usize = 32;
+
+const LISTENER_MAX_PENDING_EMBEDDED: usize = 16;
+const LISTENER_MAX_PENDING_DEVICE: usize = 64;
+const LISTENER_MAX_PENDING_SERVER: usize = 1024;
+const LISTENER_MAX_PENDING_HEADEND: usize = 4096;
+
+const LISTENER_PENDING_TICK_EMBEDDED: Duration = Duration::from_millis(250);
+const LISTENER_PENDING_TICK_DEVICE: Duration = Duration::from_millis(200);
+const LISTENER_PENDING_TICK_SERVER: Duration = Duration::from_millis(100);
+const LISTENER_PENDING_TICK_HEADEND: Duration = Duration::from_millis(100);
+
+const LISTENER_COOKIE_KEY_ROTATION_EMBEDDED: Duration = Duration::from_secs(120);
+const LISTENER_COOKIE_KEY_ROTATION_DEVICE: Duration = Duration::from_secs(90);
+const LISTENER_COOKIE_KEY_ROTATION_SERVER: Duration = Duration::from_secs(60);
+const LISTENER_COOKIE_KEY_ROTATION_HEADEND: Duration = Duration::from_secs(60);
+
+const LISTENER_RECENT_ACCEPT_TTL_EMBEDDED: Duration = Duration::from_secs(20);
+const LISTENER_RECENT_ACCEPT_TTL_DEVICE: Duration = Duration::from_secs(15);
+const LISTENER_RECENT_ACCEPT_TTL_SERVER: Duration = Duration::from_secs(10);
+const LISTENER_RECENT_ACCEPT_TTL_HEADEND: Duration = Duration::from_secs(10);
+
+const HANDSHAKE_LATENCY_EMBEDDED: Duration = Duration::from_millis(80);
+const HANDSHAKE_LATENCY_DEVICE: Duration = Duration::from_millis(120);
+const HANDSHAKE_LATENCY_SERVER: Duration = Duration::from_millis(120);
+const HANDSHAKE_LATENCY_HEADEND: Duration = Duration::from_millis(120);
+
+const HANDSHAKE_MTU_EMBEDDED: u32 = 1280;
+const HANDSHAKE_MTU_DEVICE: u32 = 1500;
+const HANDSHAKE_MTU_SERVER: u32 = 1500;
+const HANDSHAKE_MTU_HEADEND: u32 = 1500;
+
+const HANDSHAKE_FLOW_WINDOW_EMBEDDED: u32 = 1024;
+const HANDSHAKE_FLOW_WINDOW_DEVICE: u32 = 4096;
+const HANDSHAKE_FLOW_WINDOW_SERVER: u32 = 8192;
+const HANDSHAKE_FLOW_WINDOW_HEADEND: u32 = 8192;
+
+const HANDSHAKE_RETRANSMIT_AFTER_EMBEDDED: Duration = Duration::from_micros(250_000);
+const HANDSHAKE_RETRANSMIT_AFTER_DEVICE: Duration = Duration::from_micros(125_000);
+const HANDSHAKE_RETRANSMIT_AFTER_SERVER: Duration = Duration::from_micros(83_333);
+const HANDSHAKE_RETRANSMIT_AFTER_HEADEND: Duration = Duration::from_micros(83_333);
+
+const HANDSHAKE_MAX_RETRIES_EMBEDDED: u32 = 6;
+const HANDSHAKE_MAX_RETRIES_DEVICE: u32 = 8;
+const HANDSHAKE_MAX_RETRIES_SERVER: u32 = 12;
+const HANDSHAKE_MAX_RETRIES_HEADEND: u32 = 12;
+
+impl crate::arq::ReceiverBounds {
+    /// The [`Profile`] preset, replaceable through its `with_*` setters.
+    #[must_use]
+    pub fn for_profile(profile: Profile) -> Self {
+        Self {
+            max_tracked_window: profile.select(
+                RECEIVER_MAX_TRACKED_WINDOW_EMBEDDED,
+                RECEIVER_MAX_TRACKED_WINDOW_DEVICE,
+                RECEIVER_MAX_TRACKED_WINDOW_SERVER,
+                RECEIVER_MAX_TRACKED_WINDOW_HEADEND,
+            ),
+            max_pending_skips: profile.select(
+                RECEIVER_MAX_PENDING_SKIPS_EMBEDDED,
+                RECEIVER_MAX_PENDING_SKIPS_DEVICE,
+                RECEIVER_MAX_PENDING_SKIPS_SERVER,
+                RECEIVER_MAX_PENDING_SKIPS_HEADEND,
+            ),
+            max_outstanding_acks: profile.select(
+                RECEIVER_MAX_OUTSTANDING_ACKS_EMBEDDED,
+                RECEIVER_MAX_OUTSTANDING_ACKS_DEVICE,
+                RECEIVER_MAX_OUTSTANDING_ACKS_SERVER,
+                RECEIVER_MAX_OUTSTANDING_ACKS_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_tracked_window`].
+    #[must_use]
+    pub fn with_max_tracked_window(mut self, value: u32) -> Self {
+        self.max_tracked_window = value;
+        self
+    }
+
+    /// Replace [`Self::max_pending_skips`].
+    #[must_use]
+    pub fn with_max_pending_skips(mut self, value: usize) -> Self {
+        self.max_pending_skips = value;
+        self
+    }
+
+    /// Replace [`Self::max_outstanding_acks`].
+    #[must_use]
+    pub fn with_max_outstanding_acks(mut self, value: usize) -> Self {
+        self.max_outstanding_acks = value;
+        self
+    }
+}
+
+impl crate::arq::SenderBounds {
+    /// The [`Profile`] preset, replaceable through its `with_*` setters.
+    #[must_use]
+    pub fn for_profile(profile: Profile) -> Self {
+        Self {
+            max_nak_seqs_per_packet: profile.select(
+                SENDER_MAX_NAK_SEQS_PER_PACKET_EMBEDDED,
+                SENDER_MAX_NAK_SEQS_PER_PACKET_DEVICE,
+                SENDER_MAX_NAK_SEQS_PER_PACKET_SERVER,
+                SENDER_MAX_NAK_SEQS_PER_PACKET_HEADEND,
+            ),
+            min_retransmit_interval: profile.select(
+                SENDER_MIN_RETRANSMIT_INTERVAL_EMBEDDED,
+                SENDER_MIN_RETRANSMIT_INTERVAL_DEVICE,
+                SENDER_MIN_RETRANSMIT_INTERVAL_SERVER,
+                SENDER_MIN_RETRANSMIT_INTERVAL_HEADEND,
+            ),
+            pacing_burst_packets: profile.select(
+                SENDER_PACING_BURST_PACKETS_EMBEDDED,
+                SENDER_PACING_BURST_PACKETS_DEVICE,
+                SENDER_PACING_BURST_PACKETS_SERVER,
+                SENDER_PACING_BURST_PACKETS_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_nak_seqs_per_packet`].
+    #[must_use]
+    pub fn with_max_nak_seqs_per_packet(mut self, value: usize) -> Self {
+        self.max_nak_seqs_per_packet = value;
+        self
+    }
+
+    /// Replace [`Self::min_retransmit_interval`].
+    #[must_use]
+    pub fn with_min_retransmit_interval(mut self, value: Duration) -> Self {
+        self.min_retransmit_interval = value;
+        self
+    }
+
+    /// Replace [`Self::pacing_burst_packets`].
+    #[must_use]
+    pub fn with_pacing_burst_packets(mut self, value: usize) -> Self {
+        self.pacing_burst_packets = value;
+        self
+    }
+}
+
+impl crate::arq::ArqBounds {
+    /// The [`Profile`] preset, replaceable through its `with_*` setters.
+    #[must_use]
+    pub fn for_profile(profile: Profile) -> Self {
+        Self {
+            receiver: crate::arq::ReceiverBounds::for_profile(profile),
+            sender: crate::arq::SenderBounds::for_profile(profile),
+        }
+    }
+
+    /// Replace [`Self::receiver`].
+    #[must_use]
+    pub fn with_receiver(mut self, value: crate::arq::ReceiverBounds) -> Self {
+        self.receiver = value;
+        self
+    }
+
+    /// Replace [`Self::sender`].
+    #[must_use]
+    pub fn with_sender(mut self, value: crate::arq::SenderBounds) -> Self {
+        self.sender = value;
+        self
+    }
+}
+
+impl crate::io::ListenerLimits {
+    /// The [`Profile`] preset, replaceable through its `with_*` setters.
+    #[must_use]
+    pub fn for_profile(profile: Profile) -> Self {
+        Self {
+            max_pending: profile.select(
+                LISTENER_MAX_PENDING_EMBEDDED,
+                LISTENER_MAX_PENDING_DEVICE,
+                LISTENER_MAX_PENDING_SERVER,
+                LISTENER_MAX_PENDING_HEADEND,
+            ),
+            pending_tick: profile.select(
+                LISTENER_PENDING_TICK_EMBEDDED,
+                LISTENER_PENDING_TICK_DEVICE,
+                LISTENER_PENDING_TICK_SERVER,
+                LISTENER_PENDING_TICK_HEADEND,
+            ),
+            cookie_key_rotation: profile.select(
+                LISTENER_COOKIE_KEY_ROTATION_EMBEDDED,
+                LISTENER_COOKIE_KEY_ROTATION_DEVICE,
+                LISTENER_COOKIE_KEY_ROTATION_SERVER,
+                LISTENER_COOKIE_KEY_ROTATION_HEADEND,
+            ),
+            recent_accept_ttl: profile.select(
+                LISTENER_RECENT_ACCEPT_TTL_EMBEDDED,
+                LISTENER_RECENT_ACCEPT_TTL_DEVICE,
+                LISTENER_RECENT_ACCEPT_TTL_SERVER,
+                LISTENER_RECENT_ACCEPT_TTL_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_pending`].
+    #[must_use]
+    pub fn with_max_pending(mut self, value: usize) -> Self {
+        self.max_pending = value;
+        self
+    }
+
+    /// Replace [`Self::pending_tick`].
+    #[must_use]
+    pub fn with_pending_tick(mut self, value: Duration) -> Self {
+        self.pending_tick = value;
+        self
+    }
+
+    /// Replace [`Self::cookie_key_rotation`].
+    #[must_use]
+    pub fn with_cookie_key_rotation(mut self, value: Duration) -> Self {
+        self.cookie_key_rotation = value;
+        self
+    }
+
+    /// Replace [`Self::recent_accept_ttl`].
+    #[must_use]
+    pub fn with_recent_accept_ttl(mut self, value: Duration) -> Self {
+        self.recent_accept_ttl = value;
+        self
+    }
+}
+
+impl crate::handshake_sm::HandshakeConfig {
+    /// The [`Profile`] preset, built from this crate's feature set with no
+    /// stream id, group or encryption, replaceable through its `with_*` setters.
+    #[must_use]
+    pub fn for_profile(profile: Profile) -> Self {
+        Self::new(
+            profile.select(
+                HANDSHAKE_LATENCY_EMBEDDED,
+                HANDSHAKE_LATENCY_DEVICE,
+                HANDSHAKE_LATENCY_SERVER,
+                HANDSHAKE_LATENCY_HEADEND,
+            ),
+            profile.select(
+                HANDSHAKE_MTU_EMBEDDED,
+                HANDSHAKE_MTU_DEVICE,
+                HANDSHAKE_MTU_SERVER,
+                HANDSHAKE_MTU_HEADEND,
+            ),
+            profile.select(
+                HANDSHAKE_FLOW_WINDOW_EMBEDDED,
+                HANDSHAKE_FLOW_WINDOW_DEVICE,
+                HANDSHAKE_FLOW_WINDOW_SERVER,
+                HANDSHAKE_FLOW_WINDOW_HEADEND,
+            ),
+            profile.select(
+                HANDSHAKE_RETRANSMIT_AFTER_EMBEDDED,
+                HANDSHAKE_RETRANSMIT_AFTER_DEVICE,
+                HANDSHAKE_RETRANSMIT_AFTER_SERVER,
+                HANDSHAKE_RETRANSMIT_AFTER_HEADEND,
+            ),
+            profile.select(
+                HANDSHAKE_MAX_RETRIES_EMBEDDED,
+                HANDSHAKE_MAX_RETRIES_DEVICE,
+                HANDSHAKE_MAX_RETRIES_SERVER,
+                HANDSHAKE_MAX_RETRIES_HEADEND,
+            ),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_and_headend_literals_are_pinned() {
+        let arq = crate::arq::ArqBounds::for_profile(Profile::Server);
+        assert_eq!(arq.receiver.max_tracked_window, 1 << 18);
+        assert_eq!(arq.receiver.max_pending_skips, 1024);
+        assert_eq!(arq.receiver.max_outstanding_acks, 1024);
+        assert_eq!(arq.sender.max_nak_seqs_per_packet, 1 << 16);
+        assert_eq!(arq.sender.min_retransmit_interval, Duration::from_millis(20));
+        assert_eq!(arq.sender.pacing_burst_packets, 16);
+        let headend = crate::arq::ArqBounds::for_profile(Profile::Headend);
+        assert_eq!(headend.receiver.max_pending_skips, 4096);
+        assert_eq!(headend.sender.pacing_burst_packets, 32);
+        let listener = crate::io::ListenerLimits::for_profile(Profile::Server);
+        assert_eq!(listener.max_pending, 1024);
+        assert_eq!(listener.pending_tick, Duration::from_millis(100));
+        assert_eq!(listener.cookie_key_rotation, Duration::from_secs(60));
+        assert_eq!(listener.recent_accept_ttl, Duration::from_secs(10));
+        assert_eq!(
+            crate::io::ListenerLimits::for_profile(Profile::Headend).max_pending,
+            4096
+        );
+        let handshake = crate::handshake_sm::HandshakeConfig::for_profile(Profile::Server);
+        assert_eq!(handshake.latency, Duration::from_millis(120));
+        assert_eq!(handshake.mtu, 1500);
+        assert_eq!(handshake.max_flow_window_size, 8192);
+        assert_eq!(handshake.retransmit_after, Duration::from_micros(83_333));
+        assert_eq!(handshake.max_retries, 12);
+        assert_eq!(
+            crate::handshake_sm::HandshakeConfig::for_profile(Profile::Headend).mtu,
+            1500
+        );
+    }
+
+    #[test]
+    fn capacities_grow_with_the_profile() {
+        let windows = Profile::ALL.map(|p| crate::arq::ReceiverBounds::for_profile(p).max_tracked_window);
+        assert!(windows.windows(2).all(|w| w[0] <= w[1]));
+        let skips = Profile::ALL.map(|p| crate::arq::ReceiverBounds::for_profile(p).max_pending_skips);
+        assert!(skips.windows(2).all(|w| w[0] <= w[1]));
+        let pending = Profile::ALL.map(|p| crate::io::ListenerLimits::for_profile(p).max_pending);
+        assert!(pending.windows(2).all(|w| w[0] <= w[1]));
+    }
+}

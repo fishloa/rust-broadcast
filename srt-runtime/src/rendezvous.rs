@@ -958,7 +958,7 @@ mod tests {
 
     #[test]
     fn start_is_idempotent_guard() {
-        let mut r = RendezvousHandshake::new(1, 500, HandshakeConfig::default());
+        let mut r = RendezvousHandshake::new(1, 500, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         assert!(r.start().is_ok());
         assert!(matches!(
             r.start(),
@@ -968,7 +968,7 @@ mod tests {
 
     #[test]
     fn wavehand_wire_values_match_draft_4_3_2() {
-        let mut r = RendezvousHandshake::new(0xAAAA_BBBB, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut r = RendezvousHandshake::new(0xAAAA_BBBB, 0xC0FF_EE00, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         let bytes = r.start().unwrap();
         let pkt = ControlPacket::parse(&bytes).unwrap();
         match pkt {
@@ -1004,8 +1004,8 @@ mod tests {
 
     #[test]
     fn greater_cookie_wins_initiator() {
-        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::default());
-        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::default());
+        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
+        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         a.start().unwrap();
         b.start().unwrap();
 
@@ -1107,7 +1107,7 @@ mod tests {
 
     #[test]
     fn identical_cookies_are_rejected_as_a_collision() {
-        let mut a = RendezvousHandshake::new(1, 0x00C0_FFEE, HandshakeConfig::default());
+        let mut a = RendezvousHandshake::new(1, 0x00C0_FFEE, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         a.start().unwrap();
         let outputs = a.feed(&wavehand(2, 0x00C0_FFEE)).unwrap();
         assert_eq!(
@@ -1119,7 +1119,7 @@ mod tests {
 
     #[test]
     fn initiator_attention_entry_sends_hsreq() {
-        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::default());
+        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         a.start().unwrap();
         let outputs = a.feed(&wavehand(2, 100)).unwrap();
         assert_eq!(outputs.len(), 1);
@@ -1145,7 +1145,7 @@ mod tests {
 
     #[test]
     fn responder_attention_entry_sends_empty_conclusion() {
-        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::default());
+        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         b.start().unwrap();
         let outputs = b.feed(&wavehand(1, 500)).unwrap();
         assert_eq!(outputs.len(), 1);
@@ -1166,7 +1166,7 @@ mod tests {
 
     #[test]
     fn malformed_extension_mid_flow_is_rejected_not_panicking() {
-        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::default());
+        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         a.start().unwrap();
         a.feed(&wavehand(2, 100)).unwrap();
         assert_eq!(a.state(), RendezvousHandshakeState::Attention);
@@ -1200,7 +1200,7 @@ mod tests {
 
     #[test]
     fn feed_before_start_is_out_of_sequence() {
-        let mut r = RendezvousHandshake::new(1, 500, HandshakeConfig::default());
+        let mut r = RendezvousHandshake::new(1, 500, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         assert!(matches!(
             r.feed(&wavehand(2, 100)),
             Err(Error::HandshakeOutOfSequence { .. })
@@ -1210,7 +1210,7 @@ mod tests {
     #[test]
     fn feed_rejects_non_handshake_packets_outside_recovery_case() {
         use crate::packet::misc::KeepAlivePacket;
-        let mut r = RendezvousHandshake::new(1, 500, HandshakeConfig::default());
+        let mut r = RendezvousHandshake::new(1, 500, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         r.start().unwrap();
         let ka = ControlPacket::KeepAlive(KeepAlivePacket {
             timestamp: SrtTimestamp::ZERO,
@@ -1244,7 +1244,7 @@ mod tests {
             peer_ip: [0; 4],
             extensions: HandshakeExtensions(Vec::new()),
         };
-        let mut r = RendezvousHandshake::new(1, 5, HandshakeConfig::default());
+        let mut r = RendezvousHandshake::new(1, 5, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         assert!(matches!(
             r.on_attention(&hp),
             Err(Error::HandshakeOutOfSequence { .. })
@@ -1330,7 +1330,7 @@ mod tests {
     /// CONCLUSION+HSRSP directly and completes.
     #[test]
     fn initiator_completes_from_a_crossing_conclusion_with_hsrsp() {
-        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::default());
+        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         a.start().unwrap();
         let outputs = a
             .feed(&conclusion_with_hs_ext(ExtensionType::HsRsp, 2, 100))
@@ -1349,7 +1349,7 @@ mod tests {
     /// change (neither table defines the duplicate).
     #[test]
     fn duplicate_wavehand_in_attention_is_resent() {
-        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::default());
+        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         b.start().unwrap();
         let first = b.feed(&wavehand(1, 500)).unwrap();
         let first_bytes = sent_bytes(&first);
@@ -1362,7 +1362,7 @@ mod tests {
     /// CONCLUSION and stay in Attention (L2357-2360).
     #[test]
     fn responder_attention_without_extensions_resends_empty_conclusion() {
-        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::default());
+        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         b.start().unwrap();
         b.feed(&wavehand(1, 500)).unwrap();
         let outputs = b
@@ -1381,7 +1381,7 @@ mod tests {
     /// Responder Initiated + AGREEMENT: enter Connected and answer AGREEMENT.
     #[test]
     fn responder_initiated_agreement_connects() {
-        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::default());
+        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         b.start().unwrap();
         b.feed(&wavehand(1, 500)).unwrap();
         b.feed(&conclusion_with_hs_ext(ExtensionType::HsReq, 1, 500))
@@ -1402,7 +1402,7 @@ mod tests {
     /// AGREEMENT (recovery rule 4).
     #[test]
     fn connected_engine_answers_a_repeated_conclusion() {
-        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::default());
+        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         a.start().unwrap();
         a.feed(&conclusion_with_hs_ext(ExtensionType::HsRsp, 2, 100))
             .unwrap();
@@ -1422,7 +1422,7 @@ mod tests {
     /// and times out after the retry budget.
     #[test]
     fn tick_retransmits_and_then_times_out() {
-        let config = HandshakeConfig::default();
+        let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server);
         let mut r = RendezvousHandshake::new(1, 500, config.clone());
         let sent = r.start().unwrap();
         let outputs = r.tick(config.retransmit_after);
@@ -1438,7 +1438,7 @@ mod tests {
     /// an Initiator in the same state is an error, not a promotion.
     #[test]
     fn recovery_trigger_promotes_only_a_responder_in_initiated() {
-        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::default());
+        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         b.start().unwrap();
         b.feed(&wavehand(1, 500)).unwrap();
         b.feed(&conclusion_with_hs_ext(ExtensionType::HsReq, 1, 500))
@@ -1452,7 +1452,7 @@ mod tests {
                 .any(|o| matches!(o, HandshakeOutput::Connected(_)))
         );
 
-        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::default());
+        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         a.start().unwrap();
         a.feed(&wavehand(2, 100)).unwrap();
         a.feed(&plain_handshake(HandshakeType::Conclusion, 2, 100))
@@ -1471,7 +1471,7 @@ mod tests {
             libsrt_pad: false,
         });
 
-        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::default());
+        let mut b = RendezvousHandshake::new(2, 100, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         b.start().unwrap();
         b.feed(&wavehand(1, 500)).unwrap();
         b.feed(&conclusion_with_hs_ext(ExtensionType::HsReq, 1, 500))
@@ -1484,7 +1484,7 @@ mod tests {
                 .any(|o| matches!(o, HandshakeOutput::Connected(_)))
         );
 
-        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::default());
+        let mut a = RendezvousHandshake::new(1, 500, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
         a.start().unwrap();
         a.feed(&wavehand(2, 100)).unwrap();
         a.feed(&plain_handshake(HandshakeType::Conclusion, 2, 100))
@@ -1530,7 +1530,7 @@ mod tests {
         );
         let config = HandshakeConfig {
             flags: local,
-            ..HandshakeConfig::default()
+            ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
         let mut r = RendezvousHandshake::new(1, 500, config);
         r.start().unwrap();
@@ -1595,12 +1595,12 @@ mod crypto_echo_tests {
         let config_a = HandshakeConfig {
             encryption_field: EncryptionField::Aes128,
             crypto: Some(crypto.clone()),
-            ..HandshakeConfig::default()
+            ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
         let config_b = HandshakeConfig {
             encryption_field: EncryptionField::Aes128,
             crypto: Some(crypto),
-            ..HandshakeConfig::default()
+            ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
 
         // Untampered run must complete.
@@ -1758,7 +1758,7 @@ mod crypto_echo_tests {
         let config = HandshakeConfig {
             encryption_field: EncryptionField::Aes128,
             crypto,
-            ..HandshakeConfig::default()
+            ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
         let mut r = RendezvousHandshake::new(1, 500, config);
         r.start().unwrap();
@@ -1839,7 +1839,7 @@ mod crypto_echo_tests {
         let config = HandshakeConfig {
             encryption_field: EncryptionField::Aes128,
             crypto: Some(crypto.clone()),
-            ..HandshakeConfig::default()
+            ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
         let mut r = RendezvousHandshake::new(1, 500, config);
         r.start().unwrap();

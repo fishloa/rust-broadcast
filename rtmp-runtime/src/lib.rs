@@ -134,6 +134,7 @@ pub mod ids;
 #[cfg_attr(docsrs, doc(cfg(feature = "tokio")))]
 pub mod io;
 pub mod message;
+pub mod presets;
 pub mod server;
 #[cfg(feature = "target")]
 #[cfg_attr(docsrs, doc(cfg(feature = "target")))]
