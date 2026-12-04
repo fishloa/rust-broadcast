@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+- HEVC config construction states the reserved bits the `hvcC` record now carries (#4788).
 ### Fixed
 
 - The crate builds with `vvc` enabled and `hevc` off (the temporal-id mask the VVC parameter-set check shares was gated on `hevc`) (#4773).

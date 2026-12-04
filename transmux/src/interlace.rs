@@ -255,6 +255,7 @@ mod tests {
     /// record) and 4-byte NAL length prefixes.
     fn hevc_config() -> CodecConfig {
         let record = HEVCDecoderConfigurationRecord {
+            reserved: isobmff::HvcCReserved::default(),
             configuration_version: 1,
             general_profile_space: 0,
             general_tier_flag: false,
