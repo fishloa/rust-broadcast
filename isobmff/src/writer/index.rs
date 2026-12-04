@@ -302,8 +302,7 @@ mod tests {
                     starts_with_sync: true,
                     syncs: vec![(1, 1, 0)],
                 }],
-            }]
-            .to_vec(),
+            }],
         )
         .expect("writes")
         .expect("an index");
