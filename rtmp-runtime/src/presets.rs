@@ -6,9 +6,9 @@
 use crate::amf0::Amf0Limits;
 use crate::chunk::ChunkLimits;
 use crate::client::ClientLimits;
-use crate::server::ServerLimits;
 use crate::client::RtmpClientConfig;
 use crate::server::RtmpServerConfig;
+use crate::server::ServerLimits;
 use broadcast_core::Profile;
 use core::time::Duration;
 
@@ -357,7 +357,10 @@ mod tests {
         for profile in Profile::ALL {
             let chunk = ChunkLimits::for_profile(profile);
             assert!(chunk.max_message_len >= 8 * 1024 * 1024, "{profile:?}");
-            assert!(chunk.max_in_progress_bytes >= chunk.max_message_len as usize, "{profile:?}");
+            assert!(
+                chunk.max_in_progress_bytes >= chunk.max_message_len as usize,
+                "{profile:?}"
+            );
             assert_eq!(chunk.max_chunk_size, 16 * 1024 * 1024, "{profile:?}");
         }
     }
