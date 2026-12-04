@@ -124,16 +124,18 @@ type=BBFRAME (0x00) count=231 superframe_idx=15 stream_id=0 payload_bits=38712
 ...
 
 $ dvb-tools t2mi fixtures/t2mi/colombia-capital-t2mi.ts --pid 0x0040 --inner > inner.ts
--- inner packets written: ts_packets=6000 t2mi_packets=258 crc_failures=0 malformed=0
+-- inner packets written: ts_packets=6000 t2mi_packets=258 crc_failures=0 malformed=0 filtered_bbframes=0
 $ dvb-tools dump inner.ts
 ...
 -- packets=5756 sections=39 emitted=5 suppressed=34 crc_failures=0 malformed=0
 ```
 
-Without `--plp`, `t2mi --inner` scans the capture first and exits non-zero (listing
-the PLPs) when it carries more than one: each PLP is an independent transport
-stream, so choose one with `--plp N`. A closed stdout pipe (`| head`) is a clean
-stop.
+Without `--plp`, `t2mi --inner` on a regular file scans the capture first and
+exits non-zero (listing the PLPs) when it carries more than one: each PLP is an
+independent transport stream, so choose one with `--plp N`. From a pipe or other
+non-seekable input it makes one streaming pass and stops at the second PLP,
+reporting the PLPs it saw before that point. A closed stdout pipe (`| head`) is
+a clean stop.
 
 ## What is implemented
 
