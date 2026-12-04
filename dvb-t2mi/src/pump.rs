@@ -288,14 +288,57 @@ pub struct T2miPump {
 /// raw-mode data keeps arriving without ever producing a CRC-valid resync
 /// point. A T2-MI packet's `payload_len_bits` is 16 bits, so the largest
 /// possible packet is `HEADER_LEN(6) + 8192 + CRC_LEN(4)` = 8202 bytes; a
-/// value of at least that lets the scan span a whole maximum-size packet of
-/// corrupted data, a smaller one trades resynchronisation reach for memory.
+/// value bounds the unsynchronised bytes held while hunting: past it the oldest
+/// are discarded and counted in `raw_hunt_bytes_discarded`. A packet whose
+/// front has been found is held until it completes, whatever the value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RawLimits {
     /// Most bytes the hunt buffer keeps; older bytes are discarded and
     /// counted in [`Stats::raw_hunt_bytes_discarded`].
     pub hunt_bytes: usize,
 }
+
+impl RawLimits {
+    /// The [`broadcast_core::Profile`] preset; replace the field with
+    /// [`with_hunt_bytes`](Self::with_hunt_bytes).
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            hunt_bytes: profile.select(
+                RAW_HUNT_EMBEDDED,
+                RAW_HUNT_DEVICE,
+                RAW_HUNT_SERVER,
+                RAW_HUNT_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace the hunt-buffer cap.
+    #[must_use]
+    pub fn with_hunt_bytes(mut self, value: usize) -> Self {
+        self.hunt_bytes = value;
+        self
+    }
+}
+
+/// T2-MI packet header length (ETSI TS 102 773 §5.1).
+const T2MI_HEADER_LEN: usize = crate::packet::HEADER_LEN;
+/// Largest payload the 16-bit `payload_len_bits` can announce, rounded up to whole bytes.
+const T2MI_MAX_PAYLOAD_BYTES: usize =
+    (u16::MAX as usize).div_ceil(broadcast_core::units::BITS_PER_BYTE as usize);
+/// CRC-32 trailer length (ETSI TS 102 773 §5.1).
+const T2MI_CRC_LEN: usize = crate::crc::CRC_LEN;
+/// Worst-case T2-MI packet: header, maximum payload and CRC.
+const T2MI_MAX_PACKET_BYTES: usize = T2MI_HEADER_LEN + T2MI_MAX_PAYLOAD_BYTES + T2MI_CRC_LEN;
+
+/// Embedded: two maximum-size packets of unsynchronised data held while hunting. Provisional until measured on armv7/wasm32 (#4766).
+const RAW_HUNT_EMBEDDED: usize = 2 * T2MI_MAX_PACKET_BYTES;
+/// Device: four maximum-size packets of resynchronisation reach.
+const RAW_HUNT_DEVICE: usize = 4 * T2MI_MAX_PACKET_BYTES;
+/// Server: eight maximum-size packets across a live origin's inputs.
+const RAW_HUNT_SERVER: usize = 8 * T2MI_MAX_PACKET_BYTES;
+/// Headend: 32 maximum-size packets across a whole multiplex's damaged raw input.
+const RAW_HUNT_HEADEND: usize = 32 * T2MI_MAX_PACKET_BYTES;
 
 enum PumpMode {
     /// TS-encapsulated: filter packets to this PID.
@@ -985,8 +1028,38 @@ mod tests {
         );
     }
 
-    /// The hunt bound is four times the largest possible T2-MI packet
-    /// (`HEADER_LEN(6) + 8192 + CRC_LEN(4)` = 8202 bytes).
+    #[test]
+    fn embedded_preset_finds_a_worst_case_packet_after_corruption() {
+        let mut packet = vec![0x20, 0x01, 0x00, 0x00, 0xFF, 0xFF];
+        packet.extend_from_slice(&vec![0xAA; T2MI_MAX_PAYLOAD_BYTES]);
+        let crc = crc32_mpeg2::compute(&packet);
+        packet.extend_from_slice(&crc.to_be_bytes());
+        assert_eq!(packet.len(), T2MI_MAX_PACKET_BYTES);
+
+        let limits = RawLimits::for_profile(broadcast_core::Profile::Embedded);
+        let mut pump = T2miPump::raw(limits);
+        let _: Vec<_> = pump.feed_raw(&implausible_corrupt()).collect();
+        let _: Vec<_> = pump
+            .feed_raw(&vec![0xFFu8; limits.hunt_bytes + T2MI_MAX_PACKET_BYTES])
+            .collect();
+        assert!(
+            pump.stats().raw_hunt_bytes_discarded > 0,
+            "the hunt cap must trim"
+        );
+        assert_eq!(
+            pump.raw_hunt_buf.len(),
+            2 * T2MI_MAX_PACKET_BYTES,
+            "the embedded cap keeps two maximum-size packets"
+        );
+
+        let mut events = Vec::new();
+        for piece in packet.chunks(T2MI_HEADER_LEN + 1) {
+            events.extend(pump.feed_raw(piece));
+        }
+        assert_eq!(events.len(), 1, "the full packet must survive the hunt cap");
+        assert_eq!(&events[0].bytes()[..], &packet[..]);
+    }
+
     #[test]
     fn raw_hunt_cap_is_four_maximum_packets() {
         assert_eq!(RAW_HUNT_CAP, 8202 * 4);
@@ -1341,5 +1414,21 @@ mod tests {
             }
             other => panic!("expected Unknown, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn profile_presets_are_pinned() {
+        let server = RawLimits::for_profile(broadcast_core::Profile::Server);
+        assert_eq!(server.hunt_bytes, 8 * T2MI_MAX_PACKET_BYTES);
+        let headend = RawLimits::for_profile(broadcast_core::Profile::Headend);
+        assert_eq!(headend.hunt_bytes, 32 * T2MI_MAX_PACKET_BYTES);
+        let embedded = RawLimits::for_profile(broadcast_core::Profile::Embedded);
+        assert_eq!(embedded.hunt_bytes, 2 * T2MI_MAX_PACKET_BYTES);
+        let device = RawLimits::for_profile(broadcast_core::Profile::Device);
+        assert_eq!(device.hunt_bytes, 4 * T2MI_MAX_PACKET_BYTES);
+        assert!(embedded.hunt_bytes <= device.hunt_bytes);
+        assert!(device.hunt_bytes <= server.hunt_bytes);
+        assert!(server.hunt_bytes <= headend.hunt_bytes);
+        assert_eq!(headend.with_hunt_bytes(1).hunt_bytes, 1);
     }
 }

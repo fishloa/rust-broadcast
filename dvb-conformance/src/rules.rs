@@ -16,6 +16,7 @@
 use core::time::Duration;
 
 use broadcast_common::clock33::{PCR_HZ, WRAP_33BIT, pcr_signed_distance};
+use broadcast_core::units::NANOS_PER_SEC;
 
 /// The `sync_byte` every TS packet starts with (ISO/IEC 13818-1 §2.4.3.3).
 pub const SYNC_BYTE: u8 = 0x47;
@@ -415,13 +416,32 @@ broadcast_core::impl_spec_display!(PcrDiscontinuity);
 /// PCR wrap. `discontinuity` is the packet's own `discontinuity_indicator`.
 #[must_use]
 pub fn pcr_discontinuity(previous: u64, current: u64, discontinuity: bool) -> PcrDiscontinuity {
+    pcr_discontinuity_with_limit(previous, current, discontinuity, PCR_DISCONTINUITY_LIMIT)
+}
+
+/// The same 2.3b judgement with a caller-supplied limit.
+///
+/// A live monitor may let the operator widen the 100 ms window; the clause
+/// and its wrap-safe arithmetic still live only here.
+#[must_use]
+pub fn pcr_discontinuity_with_limit(
+    previous: u64,
+    current: u64,
+    discontinuity: bool,
+    limit: Duration,
+) -> PcrDiscontinuity {
     if discontinuity {
         return PcrDiscontinuity::WithinRange;
     }
     let signed = pcr_signed_distance(previous, current);
-    let limit = PCR_DISCONTINUITY_LIMIT.as_millis() as u64 * PCR_TICKS_PER_MILLISECOND;
+    let exact = limit
+        .as_nanos()
+        .saturating_mul(u128::from(PCR_HZ))
+        .checked_div(u128::from(NANOS_PER_SEC))
+        .unwrap_or_default();
+    let ticks = u64::try_from(exact).unwrap_or(u64::MAX);
     let magnitude = signed.unsigned_abs();
-    if magnitude <= limit {
+    if magnitude <= ticks {
         return PcrDiscontinuity::WithinRange;
     }
     if signed < 0 {
@@ -444,6 +464,38 @@ mod tests {
         assert!(!sync_byte_error(&[SYNC_BYTE, 0x00, 0x00, 0x00]));
         assert!(sync_byte_error(&[0x46]));
         assert!(sync_byte_error(&[]));
+    }
+
+    #[test]
+    fn pcr_discontinuity_with_limit_keeps_sub_millisecond_precision_and_never_wraps() {
+        let half_ms = PCR_TICKS_PER_MILLISECOND / 2;
+        let limit = Duration::from_micros(100_500);
+        assert_eq!(
+            pcr_discontinuity_with_limit(
+                0,
+                100 * PCR_TICKS_PER_MILLISECOND + half_ms,
+                false,
+                limit
+            ),
+            PcrDiscontinuity::WithinRange,
+            "100.5 ms includes the half-millisecond step"
+        );
+        assert_eq!(
+            pcr_discontinuity_with_limit(
+                0,
+                100 * PCR_TICKS_PER_MILLISECOND + half_ms + 1,
+                false,
+                limit,
+            ),
+            PcrDiscontinuity::Forward {
+                ticks: 100 * PCR_TICKS_PER_MILLISECOND + half_ms + 1
+            }
+        );
+        assert_eq!(
+            pcr_discontinuity_with_limit(0, PCR_TICKS_PER_MILLISECOND, false, Duration::MAX),
+            PcrDiscontinuity::WithinRange,
+            "a huge limit saturates instead of overflowing"
+        );
     }
 
     #[test]

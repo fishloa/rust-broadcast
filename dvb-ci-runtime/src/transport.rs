@@ -60,6 +60,32 @@ pub struct TransportBounds {
     pub max_outbound_queue: usize,
 }
 
+/// Poll interval of an EN 50221 host on a Linux DVB CA device.
+const HOST_POLL_INTERVAL: Duration = Duration::from_millis(100);
+/// Reply timeout of the §A.4 Figure 6/7 `Timeout` arc.
+const HOST_REPLY_TIMEOUT: Duration = Duration::from_millis(1000);
+/// `Create_T_C` attempts: the first plus four retries.
+const HOST_SETUP_ATTEMPTS: u8 = 5;
+/// Chained-fragment reassembly cap: 2 MiB of host memory.
+const HOST_REASSEMBLY_LEN: usize = 2 * 1024 * 1024;
+/// Outbound SPDU queue depth: 64 blocks.
+const HOST_OUTBOUND_QUEUE: usize = 64;
+
+impl TransportBounds {
+    /// Bounds of an EN 50221 host driving a DVB CA device. These are device
+    /// facts, not a deployment profile: EN 50221 §A.4 fixes none of them.
+    #[must_use]
+    pub const fn en50221_host() -> Self {
+        Self {
+            poll_interval: HOST_POLL_INTERVAL,
+            reply_timeout: HOST_REPLY_TIMEOUT,
+            max_setup_attempts: HOST_SETUP_ATTEMPTS,
+            max_reassembly_len: HOST_REASSEMBLY_LEN,
+            max_outbound_queue: HOST_OUTBOUND_QUEUE,
+        }
+    }
+}
+
 /// Transport connection state (EN 50221 §A.4, Figures 6/7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1083,5 +1109,15 @@ mod tests {
             out.writes
         );
         assert_eq!(t.outbound.len(), 1);
+    }
+
+    #[test]
+    fn en50221_host_constructor_pins_device_values() {
+        let bounds = TransportBounds::en50221_host();
+        assert_eq!(bounds.poll_interval, Duration::from_millis(100));
+        assert_eq!(bounds.reply_timeout, Duration::from_millis(1000));
+        assert_eq!(bounds.max_setup_attempts, 5);
+        assert_eq!(bounds.max_reassembly_len, 2 * 1024 * 1024);
+        assert_eq!(bounds.max_outbound_queue, 64);
     }
 }

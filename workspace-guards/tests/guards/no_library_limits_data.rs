@@ -63,6 +63,7 @@ const SENTINEL: &str =
 const OPTIONAL_ATTRIBUTE: &str = "optional filter or specification attribute whose absence is the document's own state, not a growth bound";
 const PROTOCOL_VALUE: &str = "protocol-derived value; the specification citation is in the crate or module docs rather than on the item";
 const OWNER_APPROVED_POLICY: &str = "implementation-defined timing policy of the controller, approved by the owner (docs/buffering-runtime/DESIGN.md); the numbers stay library defaults until the owner revisits them";
+const DEVICE_FACT: &str = "device fact named by a per-device constructor, not a deployment limit: EN 50221 §A.4 fixes no poll, grace, retry or settle value; the CXD2099 settle came from a manual live test, not from the driver measuring the bridge (#4766, #4560)";
 
 const fn library(name: &'static str) -> Crate {
     Crate {
@@ -312,16 +313,6 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/lib.rs",
-                "const DEFAULT_PCR_DISCONTINUITY_LIMIT_MS: u64 = 100;",
-                PROTOCOL_VALUE,
-            ),
-            (
-                "src/lib.rs",
-                "const DEFAULT_PTS_REPETITION_LIMIT_MS: u64 = 700;",
-                PROTOCOL_VALUE,
-            ),
-            (
-                "src/lib.rs",
                 "const DEFAULT_UNREFERENCED_PID_PERIOD_MS: u64 = 500;",
                 PROTOCOL_VALUE,
             ),
@@ -433,11 +424,38 @@ pub const TABLE: &[Crate] = &[
     Crate {
         name: "dvb-ci-runtime",
         app_paths: &[],
-        allow: &[(
-            "src/transport.rs",
-            "pub const MAX_SPDU_LEN: usize = 65_535 - 1;",
-            WIRE_FIELD,
-        )],
+        allow: &[
+            (
+                "src/transport.rs",
+                "pub const MAX_SPDU_LEN: usize = 65_535 - 1;",
+                WIRE_FIELD,
+            ),
+            (
+                "src/transport.rs",
+                "const HOST_POLL_INTERVAL: Duration = Duration::from_millis(100);",
+                DEVICE_FACT,
+            ),
+            (
+                "src/driver.rs",
+                "const HOST_SLOT_READY_GRACE: Duration = Duration::from_secs(12);",
+                DEVICE_FACT,
+            ),
+            (
+                "src/driver.rs",
+                "const HOST_SLOT_RETRY: Duration = Duration::from_millis(250);",
+                DEVICE_FACT,
+            ),
+            (
+                "src/linux.rs",
+                "pub const CXD2099_RESET_SETTLE: Duration = Duration::from_millis(3000);",
+                DEVICE_FACT,
+            ),
+            (
+                "src/linux.rs",
+                "const LINUX_TORN_PACKET_TIMEOUT: Duration = Duration::from_secs(2);",
+                DEVICE_FACT,
+            ),
+        ],
     },
     library("timed-metadata"),
     Crate {
@@ -1078,11 +1096,6 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "#4766 phase 2: caption conversion limits get a preset with ttml-subtitle",
     ),
     (
-        "compliance-probe",
-        "PcrLimits",
-        "#4766 phase 2: probe limits get a preset with dvb-conformance",
-    ),
-    (
         "dash-runtime",
         "DashTimings",
         "#4766 phase 2: DASH client bounds get a preset with broadcast-client",
@@ -1110,47 +1123,22 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
     (
         "dvb-ci-runtime",
         "DriverBounds",
-        "hardware facts, not sizes: #4766 gives it a named per-device constructor, never a Profile",
+        "device facts, not deployment sizes: named per-device constructors exempt it from Profile presets (#4766, #4560)",
     ),
     (
         "dvb-ci-runtime",
         "CiDataTimings",
-        "hardware facts, not sizes: #4766 gives it a named per-device constructor, never a Profile",
+        "device facts, not deployment sizes: named per-device constructors exempt it from Profile presets (#4766, #4560)",
     ),
     (
         "dvb-ci-runtime",
         "StackBounds",
-        "hardware facts, not sizes: #4766 gives it a named per-device constructor, never a Profile",
+        "device facts, not deployment sizes: named per-device constructors exempt it from Profile presets (#4766, #4560)",
     ),
     (
         "dvb-ci-runtime",
         "TransportBounds",
-        "hardware facts, not sizes: #4766 gives it a named per-device constructor, never a Profile",
-    ),
-    (
-        "dvb-si",
-        "ReassemblerLimits",
-        "#4766 phase 2: SI limits get a preset with the Headend EPG values",
-    ),
-    (
-        "dvb-si",
-        "EpgLimits",
-        "#4766 phase 2: SI limits get a preset with the Headend EPG values",
-    ),
-    (
-        "dvb-si",
-        "SiMuxLimits",
-        "#4766 phase 2: SI limits get a preset with the Headend EPG values",
-    ),
-    (
-        "dvb-si",
-        "ServiceListLimits",
-        "#4766 phase 2: SI limits get a preset with the Headend EPG values",
-    ),
-    (
-        "dvb-t2mi",
-        "RawLimits",
-        "#4766 phase 2: T2-MI limits get a preset with the SI crates",
+        "device facts, not deployment sizes: named per-device constructors exempt it from Profile presets (#4766, #4560)",
     ),
     (
         "dvr-runtime",
@@ -1171,11 +1159,6 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "media-doctor",
         "WatchLimits",
         "#4766 phase 2: diagnostics limits get a preset with the probe crates",
-    ),
-    (
-        "mpeg-ps",
-        "PsLimits",
-        "#4766 phase 2: the scanner bound gets a preset; PsDemuxLimits states it until then",
     ),
     (
         "rtmp-runtime",
@@ -1203,11 +1186,6 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "#4766 phase 2: RTSP session limits get a preset with the client crates",
     ),
     (
-        "scte35-splice",
-        "TrackerLimits",
-        "#4766 phase 2: cue tracker limits get a preset with the SSAI crates",
-    ),
-    (
         "srt-runtime",
         "ArqBounds",
         "#4766 phase 2: SRT bounds get a preset with the client crates",
@@ -1233,11 +1211,6 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "#4766 phase 2: SSAI session limits get a preset with the server crates",
     ),
     (
-        "ts-remux",
-        "RemuxLimits",
-        "#4766 phase 2: remux limits get a preset with the Headend values",
-    ),
-    (
         "ttml-subtitle",
         "FlattenLimits",
         "#4766 phase 2: timed-text limits get a preset with caption-convert",
@@ -1253,3 +1226,12 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "#4766 phase 2: WHIP/WHEP bounds get a preset with the server crates",
     ),
 ];
+
+#[cfg(test)]
+mod device_fact_reason_tests {
+    #[test]
+    fn cxd2099_settle_provenance_is_a_manual_live_test() {
+        assert!(super::DEVICE_FACT.contains("manual live test"));
+        assert!(!super::DEVICE_FACT.contains("driver measures"));
+    }
+}

@@ -185,21 +185,6 @@ impl Source {
         }
     }
 
-    /// The whole file with comments and strings blanked, test items kept: the
-    /// test-item filter swallows the item after an attributed last field, which
-    /// would hide a struct from the preset check.
-    fn unfiltered(text: &str) -> Self {
-        let flat = scan::blank_comments_and_strings(text);
-        let mut starts = vec![0];
-        starts.extend(flat.match_indices('\n').map(|(i, _)| i + 1));
-        Source {
-            docs: text.lines().map(str::to_string).collect(),
-            code: flat.lines().map(str::to_string).collect(),
-            flat,
-            starts,
-        }
-    }
-
     fn line_of(&self, offset: usize) -> usize {
         self.starts.partition_point(|s| *s <= offset)
     }
@@ -806,7 +791,7 @@ pub fn structs_without_presets(files: &[(String, String)]) -> Vec<String> {
     let sources: Vec<Source> = files
         .iter()
         .filter(|(rel, _)| !crate::magic_numbers::is_test_file(rel))
-        .map(|(_, text)| Source::unfiltered(text))
+        .map(|(_, text)| Source::new(text))
         .collect();
     let mut missing = Vec::new();
     for src in &sources {

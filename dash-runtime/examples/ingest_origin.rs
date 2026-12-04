@@ -54,7 +54,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
         &limits,
     );
-    println!("origin MPD: {} bytes", mpd.map_or(0, |m| m.len()));
+    println!(
+        "origin MPD: {} bytes",
+        mpd.expect("renderable").map_or(0, |m| m.len())
+    );
     dash.set_track_specs(Vec::new());
     Ok(())
 }
