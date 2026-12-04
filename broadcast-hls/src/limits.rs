@@ -35,7 +35,9 @@ impl Limits {
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         fn pick<T: Copy>(profile: broadcast_core::Profile, values: &[T]) -> T {
             match values {
-                [first, second, third, fourth, ..] => profile.select(*first, *second, *third, *fourth),
+                [first, second, third, fourth, ..] => {
+                    profile.select(*first, *second, *third, *fourth)
+                }
                 _ => *values.first().unwrap(),
             }
         }
@@ -79,7 +81,10 @@ mod preset_tests {
         assert_eq!(server.max_playlist_bytes, 4 << 20);
         assert_eq!(server.max_segments, 1_000_000);
         assert_eq!(server.max_segment_bytes, 64 << 20);
-        assert_eq!(Limits::for_profile(Profile::Headend).max_segments, 4_000_000);
+        assert_eq!(
+            Limits::for_profile(Profile::Headend).max_segments,
+            4_000_000
+        );
         let bytes = Profile::ALL.map(|p| Limits::for_profile(p).max_playlist_bytes);
         assert!(bytes.windows(2).all(|w| w[0] <= w[1]));
     }

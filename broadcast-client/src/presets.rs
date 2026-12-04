@@ -6,12 +6,12 @@
 use core::num::{NonZeroU32, NonZeroUsize};
 use core::time::Duration;
 
-use broadcast_core::Profile;
+use crate::Config;
 use crate::bounds::{
     EngineBounds, PlayoutLeads, RetryBounds, RtmpPlayBounds, SessionLimits, SessionTimings,
-    SrtTimings, SourceTuning, TsHttpBounds, TsHttpTimings, UdpReorderLimits,
+    SourceTuning, SrtTimings, TsHttpBounds, TsHttpTimings, UdpReorderLimits,
 };
-use crate::Config;
+use broadcast_core::Profile;
 use broadcast_net::backoff::{BackoffSteps, RetryLimit};
 use broadcast_net::timeouts::Timeouts;
 
@@ -54,80 +54,129 @@ const SESSION_MAX_SDP_TRACKS: [usize; 4] = [8, 16, 16, 64];
 const SESSION_MAX_PARKED_PREFIXES: [usize; 4] = [2, 4, 8, 16];
 const SESSION_PARKED_SEGMENTS: [usize; 4] = [1, 2, 2, 4];
 const SESSION_TRACKS_HOLD_MAX_INPUT_BYTES: [usize; 4] = [1 << 20, 2 << 20, 4 << 20, 16 << 20];
-const SESSION_TRACKS_HOLD_QUIET_INPUT_BYTES: [usize; 4] = [128 << 10, 256 << 10, 512 << 10, 1 << 20];
+const SESSION_TRACKS_HOLD_QUIET_INPUT_BYTES: [usize; 4] =
+    [128 << 10, 256 << 10, 512 << 10, 1 << 20];
 const SESSION_SI_GATE_CAPACITY: [usize; 4] = [4096, 16_384, 65_536, 65_536];
 
 const SESSION_REQUEST_TIMEOUT: [Duration; 4] = [
-    Duration::from_secs(10), Duration::from_secs(15), Duration::from_secs(20), Duration::from_secs(30),
+    Duration::from_secs(10),
+    Duration::from_secs(15),
+    Duration::from_secs(20),
+    Duration::from_secs(30),
 ];
 const SESSION_SEGMENT_TIMEOUT: [Duration; 4] = [
-    Duration::from_secs(30), Duration::from_secs(45), Duration::from_secs(60), Duration::from_secs(120),
+    Duration::from_secs(30),
+    Duration::from_secs(45),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
 ];
 const SESSION_SEGMENT_INACTIVITY_TIMEOUT: [Duration; 4] = [
-    Duration::from_secs(5), Duration::from_secs(8), Duration::from_secs(10), Duration::from_secs(20),
+    Duration::from_secs(5),
+    Duration::from_secs(8),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
 ];
 const SESSION_HLS_KEY_TIMEOUT: [Duration; 4] = [
-    Duration::from_secs(10), Duration::from_secs(15), Duration::from_secs(20), Duration::from_secs(30),
+    Duration::from_secs(10),
+    Duration::from_secs(15),
+    Duration::from_secs(20),
+    Duration::from_secs(30),
 ];
 const SESSION_WAKE_TICK: [Duration; 4] = [
-    Duration::from_secs(2), Duration::from_secs(1), Duration::from_secs(1), Duration::from_millis(500),
+    Duration::from_secs(2),
+    Duration::from_secs(1),
+    Duration::from_secs(1),
+    Duration::from_millis(500),
 ];
 const SESSION_TRACK_SILENCE_MARGIN: [Duration; 4] = [
-    Duration::from_millis(250), Duration::from_millis(400), Duration::from_millis(500), Duration::from_secs(1),
+    Duration::from_millis(250),
+    Duration::from_millis(400),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
 ];
 const SESSION_START_PENDING_TRACK_WAIT: [Duration; 4] = [
-    Duration::from_millis(500), Duration::from_millis(1000), Duration::from_millis(1500), Duration::from_millis(1500),
+    Duration::from_millis(500),
+    Duration::from_millis(1000),
+    Duration::from_millis(1500),
+    Duration::from_millis(1500),
 ];
 const SESSION_START_PENDING_TRACK_HARD_CAP: [Duration; 4] = [
-    Duration::from_secs(2), Duration::from_secs(3), Duration::from_secs(4), Duration::from_secs(4),
+    Duration::from_secs(2),
+    Duration::from_secs(3),
+    Duration::from_secs(4),
+    Duration::from_secs(4),
 ];
 const SESSION_TRACKS_HOLD_SETTLE: [Duration; 4] = [
-    Duration::from_millis(200), Duration::from_millis(400), Duration::from_millis(500), Duration::from_millis(500),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+    Duration::from_millis(500),
+    Duration::from_millis(500),
 ];
 const SESSION_TRACKS_HOLD_MAX_MEDIA: [Duration; 4] = [
-    Duration::from_millis(500), Duration::from_millis(800), Duration::from_secs(1), Duration::from_secs(2),
+    Duration::from_millis(500),
+    Duration::from_millis(800),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
 ];
 const SESSION_TRACKS_HOLD_MAX_WALL: [Duration; 4] = [
-    Duration::from_millis(500), Duration::from_millis(800), Duration::from_secs(1), Duration::from_secs(2),
+    Duration::from_millis(500),
+    Duration::from_millis(800),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
 ];
 
 const RETRY_HEALTHY_CONNECTION: [Duration; 4] = [
-    Duration::from_secs(15), Duration::from_secs(20), Duration::from_secs(30), Duration::from_secs(30),
+    Duration::from_secs(15),
+    Duration::from_secs(20),
+    Duration::from_secs(30),
+    Duration::from_secs(30),
 ];
 const RETRY_MAX_KEY_FAILURES: [u32; 4] = [4, 8, 8, 16];
 const RETRY_MAX_SEGMENT_FAILURES: [u32; 4] = [4, 8, 8, 16];
 const RETRY_MAX_UNAUTHENTICATED_REPLAYS: [u32; 4] = [1, 2, 2, 4];
 const RETRY_MAX_PASSES_PER_INSTANT: [u32; 4] = [4, 8, 8, 16];
-const RETRY_BACKOFF_STEPS: [&[Duration]; 4] = [
-    &[Duration::from_millis(500), Duration::from_secs(1)],
-    &[Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)],
-    &[Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8)],
-    &[Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8), Duration::from_secs(16)],
-];
-const RETRY_BACKOFF_CAP: [Duration; 4] = [
-    Duration::from_secs(5), Duration::from_secs(8), Duration::from_secs(10), Duration::from_secs(20),
-];
 
 const TS_HTTP_START_TIMEOUT: [Duration; 4] = [
-    Duration::from_secs(10), Duration::from_secs(12), Duration::from_millis(15_000), Duration::from_secs(30),
+    Duration::from_secs(10),
+    Duration::from_secs(12),
+    Duration::from_millis(15_000),
+    Duration::from_secs(30),
 ];
 const TS_HTTP_STALL_NOTICE: [Duration; 4] = [
-    Duration::from_secs(3), Duration::from_secs(4), Duration::from_secs(5), Duration::from_secs(10),
+    Duration::from_secs(3),
+    Duration::from_secs(4),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
 ];
 const TS_HTTP_STALL_RECONNECT: [Duration; 4] = [
-    Duration::from_secs(15), Duration::from_secs(20), Duration::from_secs(30), Duration::from_secs(60),
+    Duration::from_secs(15),
+    Duration::from_secs(20),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
 ];
 const TS_HTTP_MIN_RECONNECT_INTERVAL: [Duration; 4] = [
-    Duration::from_millis(500), Duration::from_millis(800), Duration::from_secs(1), Duration::from_secs(1),
+    Duration::from_millis(500),
+    Duration::from_millis(800),
+    Duration::from_secs(1),
+    Duration::from_secs(1),
 ];
 const TS_HTTP_MAX_RETRY_AFTER: [Duration; 4] = [
-    Duration::from_secs(30), Duration::from_secs(45), Duration::from_secs(60), Duration::from_secs(120),
+    Duration::from_secs(30),
+    Duration::from_secs(45),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
 ];
 const TS_HTTP_STALL_NOTICE_REPEAT: [Duration; 4] = [
-    Duration::from_secs(2), Duration::from_secs(1), Duration::from_secs(1), Duration::from_millis(500),
+    Duration::from_secs(2),
+    Duration::from_secs(1),
+    Duration::from_secs(1),
+    Duration::from_millis(500),
 ];
 const TS_HTTP_READ_AHEAD_SLICE: [Duration; 4] = [
-    Duration::from_millis(50), Duration::from_millis(80), Duration::from_millis(100), Duration::from_millis(100),
+    Duration::from_millis(50),
+    Duration::from_millis(80),
+    Duration::from_millis(100),
+    Duration::from_millis(100),
 ];
 const TS_HTTP_MIN_SPAN: Duration = Duration::from_millis(1);
 const TS_HTTP_MAX_READ_AHEAD_SLICES: [usize; 4] = [1024, 2048, 4096, 16_384];
@@ -139,48 +188,68 @@ const TS_HTTP_RTP_ALIGN_HELD_SAMPLES: [usize; 4] = [64, 128, 256, 1024];
 const RTMP_CHUNK_SIZE: [u32; 4] = [4096, 4096, 4096, 16_384];
 const RTMP_WINDOW_ACK_SIZE: [u32; 4] = [2_500_000, 2_500_000, 2_500_000, 2_500_000];
 const RTMP_PLAY_BUFFER: [Duration; 4] = [
-    Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(3),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(3),
 ];
 const RTMP_FLV_MAX_RESYNC_BYTES: [usize; 4] = [64 << 10, 256 << 10, 1 << 20, 4 << 20];
 
 const UDP_REORDER_PACKETS: [usize; 4] = [32, 64, 128, 256];
 const UDP_REORDER_BYTES: [usize; 4] = [1 << 20, 2 << 20, 4 << 20, 16 << 20];
 const UDP_REORDER_WAIT: [Duration; 4] = [
-    Duration::from_millis(50), Duration::from_millis(80), Duration::from_millis(100), Duration::from_millis(100),
+    Duration::from_millis(50),
+    Duration::from_millis(80),
+    Duration::from_millis(100),
+    Duration::from_millis(100),
 ];
 
 const SRT_LATENCY: [Duration; 4] = [
-    Duration::from_millis(80), Duration::from_millis(120), Duration::from_millis(120), Duration::from_millis(120),
+    Duration::from_millis(80),
+    Duration::from_millis(120),
+    Duration::from_millis(120),
+    Duration::from_millis(120),
 ];
 const SRT_CONNECT_TIMEOUT: [Duration; 4] = [
-    Duration::from_secs(5), Duration::from_secs(8), Duration::from_secs(10), Duration::from_secs(10),
+    Duration::from_secs(5),
+    Duration::from_secs(8),
+    Duration::from_secs(10),
+    Duration::from_secs(10),
 ];
 const SRT_HANDSHAKE_TIMEOUT: [Duration; 4] = [
-    Duration::from_secs(2), Duration::from_secs(3), Duration::from_secs(3), Duration::from_secs(5),
+    Duration::from_secs(2),
+    Duration::from_secs(3),
+    Duration::from_secs(3),
+    Duration::from_secs(5),
 ];
 const SRT_PEER_IDLE_TIMEOUT: [Duration; 4] = [
-    Duration::from_secs(5), Duration::from_secs(5), Duration::from_secs(5), Duration::from_secs(10),
+    Duration::from_secs(5),
+    Duration::from_secs(5),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
 ];
 const SRT_WRITE_TIMEOUT: [Duration; 4] = [
-    Duration::from_secs(5), Duration::from_secs(8), Duration::from_secs(10), Duration::from_secs(10),
+    Duration::from_secs(5),
+    Duration::from_secs(8),
+    Duration::from_secs(10),
+    Duration::from_secs(10),
 ];
 const SRT_MTU: [u32; 4] = [1280, 1500, 1500, 1500];
 const SRT_FLOW_WINDOW: [u32; 4] = [1024, 4096, 8192, 8192];
 const SRT_HANDSHAKE_RETRANSMIT_AFTER: [Duration; 4] = [
-    Duration::from_millis(250), Duration::from_micros(125_000), Duration::from_micros(83_333), Duration::from_micros(83_333),
+    Duration::from_millis(250),
+    Duration::from_micros(125_000),
+    Duration::from_micros(83_333),
+    Duration::from_micros(83_333),
 ];
 const SRT_HANDSHAKE_MAX_RETRIES: [u32; 4] = [6, 8, 12, 12];
 const SRT_DRIFT_SAMPLE_COUNT: [u32; 4] = [256, 512, 1000, 2000];
 
-const PLAYLIST_VOD_START_LEAD: [Duration; 4] = [
-    Duration::ZERO, Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(1),
-];
-const PLAYLIST_LIVE_START_LEAD: [Duration; 4] = [
-    Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(6), Duration::from_secs(6),
-];
-
 const READ_AHEAD_TIME: [Duration; 4] = [
-    Duration::from_secs(10), Duration::from_secs(30), Duration::from_secs(30), Duration::from_secs(60),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
 ];
 const READ_AHEAD_BYTES: [u64; 4] = [64 << 20, 512 << 20, 2 << 30, 8 << 30];
 
@@ -213,17 +282,8 @@ fn fallback_ts_http_config(profile: Profile) -> crate::TsHttpConfig {
 
 fn pick<T: Copy>(profile: Profile, values: &[T]) -> T {
     match values {
-                [first, second, third, fourth, ..] => {
-                    profile.select(*first, *second, *third, *fourth)
-                }
-                _ => *values.first().unwrap(),
-            }
-}
-
-fn backoff(profile: Profile) -> BackoffSteps {
-    BackoffSteps {
-        steps: pick(profile, &RETRY_BACKOFF_STEPS).to_vec(),
-        cap: pick(profile, &RETRY_BACKOFF_CAP),
+        [first, second, third, fourth, ..] => profile.select(*first, *second, *third, *fourth),
+        _ => *values.first().unwrap(),
     }
 }
 
@@ -476,8 +536,34 @@ impl RetryBounds {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
+        const STEPS_EMBEDDED: &[Duration] = &[Duration::from_millis(500), Duration::from_secs(1)];
+        const STEPS_DEVICE: &[Duration] = &[
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+        ];
+        const STEPS_SERVER: &[Duration] = &[
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+            Duration::from_secs(8),
+        ];
+        const STEPS_HEADEND: &[Duration] = &[
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+            Duration::from_secs(8),
+            Duration::from_secs(16),
+        ];
+        const CAP_EMBEDDED: Duration = Duration::from_secs(5);
+        const CAP_DEVICE: Duration = Duration::from_secs(8);
+        const CAP_SERVER: Duration = Duration::from_secs(10);
+        const CAP_HEADEND: Duration = Duration::from_secs(20);
         Self {
-            backoff: backoff(profile),
+            backoff: BackoffSteps {
+                steps: profile
+                    .select(STEPS_EMBEDDED, STEPS_DEVICE, STEPS_SERVER, STEPS_HEADEND)
+                    .to_vec(),
+                cap: profile.select(CAP_EMBEDDED, CAP_DEVICE, CAP_SERVER, CAP_HEADEND),
+            },
             healthy_connection: pick(profile, &RETRY_HEALTHY_CONNECTION),
             max_key_failures: pick(profile, &RETRY_MAX_KEY_FAILURES),
             max_segment_failures: pick(profile, &RETRY_MAX_SEGMENT_FAILURES),
@@ -606,8 +692,34 @@ impl TsHttpBounds {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
+        const STEPS_EMBEDDED: &[Duration] = &[Duration::from_millis(500), Duration::from_secs(1)];
+        const STEPS_DEVICE: &[Duration] = &[
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+        ];
+        const STEPS_SERVER: &[Duration] = &[
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+            Duration::from_secs(8),
+        ];
+        const STEPS_HEADEND: &[Duration] = &[
+            Duration::from_secs(2),
+            Duration::from_secs(4),
+            Duration::from_secs(8),
+            Duration::from_secs(16),
+        ];
+        const CAP_EMBEDDED: Duration = Duration::from_secs(5);
+        const CAP_DEVICE: Duration = Duration::from_secs(8);
+        const CAP_SERVER: Duration = Duration::from_secs(10);
+        const CAP_HEADEND: Duration = Duration::from_secs(20);
         Self {
-            backoff: backoff(profile),
+            backoff: BackoffSteps {
+                steps: profile
+                    .select(STEPS_EMBEDDED, STEPS_DEVICE, STEPS_SERVER, STEPS_HEADEND)
+                    .to_vec(),
+                cap: profile.select(CAP_EMBEDDED, CAP_DEVICE, CAP_SERVER, CAP_HEADEND),
+            },
             healthy_connection: pick(profile, &RETRY_HEALTHY_CONNECTION),
             ts_demux: transmux::TsDemuxLimits::for_profile(profile),
             rtp: transmux::RtpStreamLimits::for_profile(profile),
@@ -868,9 +980,17 @@ impl PlayoutLeads {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
+        const VOD_EMBEDDED: Duration = Duration::ZERO;
+        const VOD_DEVICE: Duration = Duration::from_millis(500);
+        const VOD_SERVER: Duration = Duration::from_secs(1);
+        const VOD_HEADEND: Duration = Duration::from_secs(1);
+        const LIVE_EMBEDDED: Duration = Duration::from_secs(2);
+        const LIVE_DEVICE: Duration = Duration::from_secs(4);
+        const LIVE_SERVER: Duration = Duration::from_secs(6);
+        const LIVE_HEADEND: Duration = Duration::from_secs(6);
         Self {
-            vod_start_lead: pick(profile, &PLAYLIST_VOD_START_LEAD),
-            live_start_lead: pick(profile, &PLAYLIST_LIVE_START_LEAD),
+            vod_start_lead: profile.select(VOD_EMBEDDED, VOD_DEVICE, VOD_SERVER, VOD_HEADEND),
+            live_start_lead: profile.select(LIVE_EMBEDDED, LIVE_DEVICE, LIVE_SERVER, LIVE_HEADEND),
             pause_lead: Duration::ZERO,
         }
     }
@@ -907,7 +1027,10 @@ const HLS_MAX_PENDING_ERRORS: [usize; 4] = [64, 128, 256, 1024];
 const HLS_MAX_INIT_SLOTS: [usize; 4] = [16, 32, 64, 256];
 const HLS_MAX_REPORTED_DIAGNOSTICS: [usize; 4] = [1024, 2048, 4096, 16_384];
 const HLS_MAX_RELOAD_WAIT: [Duration; 4] = [
-    Duration::from_secs(30), Duration::from_secs(45), Duration::from_secs(60), Duration::from_secs(120),
+    Duration::from_secs(30),
+    Duration::from_secs(45),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
 ];
 const HLS_DEMUX_FEED_BYTES: [usize; 4] = [16 << 10, 32 << 10, 64 << 10, 256 << 10];
 const HLS_MAX_OUTSTANDING_FETCHES: [usize; 4] = [8, 16, 32, 128];
@@ -958,9 +1081,10 @@ impl EngineBounds {
                 max_reload_wait: pick(profile, &HLS_MAX_RELOAD_WAIT),
                 reload_divisor: nonzero_u32(1),
                 demux_feed_bytes: nonzero_usize(pick(profile, &HLS_DEMUX_FEED_BYTES)),
-                max_outstanding_resource_fetches: nonzero_usize(
-                    pick(profile, &HLS_MAX_OUTSTANDING_FETCHES),
-                ),
+                max_outstanding_resource_fetches: nonzero_usize(pick(
+                    profile,
+                    &HLS_MAX_OUTSTANDING_FETCHES,
+                )),
                 max_segment_failures: pick(profile, &RETRY_MAX_SEGMENT_FAILURES),
                 max_playlist_failures: HLS_PLAYLIST_RETRIES,
             },
@@ -1100,10 +1224,7 @@ mod tests {
         assert_eq!(config.kind, SourceKind::Hls);
         assert_eq!(
             config.ts_http.read_ahead,
-            crate::events::ReadAhead::time_and_bytes(
-                Duration::from_secs(30),
-                512 << 20
-            )
+            crate::events::ReadAhead::time_and_bytes(Duration::from_secs(30), 512 << 20)
         );
     }
 
@@ -1132,11 +1253,14 @@ mod tests {
 
     #[test]
     fn capacity_fields_grow_with_the_profile() {
-        let bytes = Profile::ALL.map(|p| crate::bounds::SessionLimits::for_profile(p).max_segment_bytes);
+        let bytes =
+            Profile::ALL.map(|p| crate::bounds::SessionLimits::for_profile(p).max_segment_bytes);
         assert!(bytes.windows(2).all(|w| w[0] <= w[1]));
-        let events = Profile::ALL.map(|p| crate::bounds::SessionLimits::for_profile(p).max_queued_events);
+        let events =
+            Profile::ALL.map(|p| crate::bounds::SessionLimits::for_profile(p).max_queued_events);
         assert!(events.windows(2).all(|w| w[0] <= w[1]));
-        let reorder = Profile::ALL.map(|p| crate::bounds::UdpReorderLimits::for_profile(p).reorder_bytes);
+        let reorder =
+            Profile::ALL.map(|p| crate::bounds::UdpReorderLimits::for_profile(p).reorder_bytes);
         assert!(reorder.windows(2).all(|w| w[0] <= w[1]));
     }
 }

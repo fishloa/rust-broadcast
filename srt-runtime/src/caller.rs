@@ -390,7 +390,10 @@ mod tests {
 
     #[test]
     fn start_is_idempotent_guard() {
-        let mut c = CallerHandshake::new(1, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
+        let mut c = CallerHandshake::new(
+            1,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         assert!(c.start().is_ok());
         assert!(matches!(
             c.start(),
@@ -406,7 +409,10 @@ mod tests {
         const INDUCTION_LISTENER_ID: u32 = 0x1111_2222;
         const CONCLUSION_LISTENER_ID: u32 = 0x3333_4444;
 
-        let mut c = CallerHandshake::new(0xAAAA_BBBB, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
+        let mut c = CallerHandshake::new(
+            0xAAAA_BBBB,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         c.start().unwrap();
         c.feed(&induction_response(0xC0FF_EE00, INDUCTION_LISTENER_ID))
             .unwrap();
@@ -450,7 +456,10 @@ mod tests {
 
     #[test]
     fn induction_wire_values_match_draft_4_3_1_1() {
-        let mut c = CallerHandshake::new(0xAAAA_BBBB, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
+        let mut c = CallerHandshake::new(
+            0xAAAA_BBBB,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         let bytes = c.start().unwrap();
         let pkt = ControlPacket::parse(&bytes).unwrap();
         match pkt {
@@ -488,7 +497,10 @@ mod tests {
 
     #[test]
     fn conclusion_carries_the_captured_cookie_and_hsreq() {
-        let mut c = CallerHandshake::new(0xAAAA_BBBB, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
+        let mut c = CallerHandshake::new(
+            0xAAAA_BBBB,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         c.start().unwrap();
         let outputs = c
             .feed(&induction_response(0xC0FF_EE00, 0x1111_2222))
@@ -521,7 +533,10 @@ mod tests {
 
     #[test]
     fn induction_response_bad_magic_is_rejected() {
-        let mut c = CallerHandshake::new(1, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
+        let mut c = CallerHandshake::new(
+            1,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         c.start().unwrap();
         let mut bad = induction_response(1, 2);
         if let ControlPacket::Handshake(hp) = &mut bad {
@@ -537,7 +552,10 @@ mod tests {
 
     #[test]
     fn induction_response_bad_version_is_rejected() {
-        let mut c = CallerHandshake::new(1, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
+        let mut c = CallerHandshake::new(
+            1,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         c.start().unwrap();
         let mut bad = induction_response(1, 2);
         if let ControlPacket::Handshake(hp) = &mut bad {
@@ -553,7 +571,10 @@ mod tests {
 
     #[test]
     fn explicit_peer_rejection_is_surfaced() {
-        let mut c = CallerHandshake::new(1, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
+        let mut c = CallerHandshake::new(
+            1,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         c.start().unwrap();
         let mut rejected = induction_response(1, 2);
         if let ControlPacket::Handshake(hp) = &mut rejected {
@@ -569,7 +590,10 @@ mod tests {
 
     #[test]
     fn feed_before_start_is_out_of_sequence() {
-        let mut c = CallerHandshake::new(1, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
+        let mut c = CallerHandshake::new(
+            1,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         let resp = induction_response(1, 2);
         assert!(matches!(
             c.feed(&resp),
@@ -580,7 +604,10 @@ mod tests {
     #[test]
     fn feed_rejects_non_handshake_packets() {
         use crate::packet::misc::KeepAlivePacket;
-        let mut c = CallerHandshake::new(1, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
+        let mut c = CallerHandshake::new(
+            1,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         c.start().unwrap();
         let ka = ControlPacket::KeepAlive(KeepAlivePacket {
             timestamp: SrtTimestamp::ZERO,
@@ -637,7 +664,10 @@ mod tests {
     #[test]
     fn duplicate_induction_response_while_awaiting_conclusion_is_ignored() {
         use crate::packet::handshake::build_extension_block;
-        let mut c = CallerHandshake::new(0xAAAA_BBBB, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
+        let mut c = CallerHandshake::new(
+            0xAAAA_BBBB,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         c.start().unwrap();
         c.feed(&induction_response(0xC0FF_EE00, 0x1111_2222))
             .unwrap();
@@ -709,7 +739,10 @@ mod tests {
     }
 
     fn caller_awaiting_conclusion() -> CallerHandshake {
-        let mut c = CallerHandshake::new(0xAAAA_BBBB, HandshakeConfig::for_profile(broadcast_core::Profile::Server));
+        let mut c = CallerHandshake::new(
+            0xAAAA_BBBB,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         c.start().unwrap();
         c.feed(&induction_response(0xC0FF_EE00, 0x1111_2222))
             .unwrap();
@@ -789,8 +822,8 @@ mod tests {
             | HS_MSG_FLAG_PERIODICNAK
             | HS_MSG_FLAG_REXMITFLG;
         let peer = HS_MSG_FLAG_TSBPDSND | HS_MSG_FLAG_TSBPDRCV | HS_MSG_FLAG_REXMITFLG;
-        let config =
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server).with_flags(HandshakeExtensionMessageFlags::new(local));
+        let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server)
+            .with_flags(HandshakeExtensionMessageFlags::new(local));
         let mut c = CallerHandshake::new(0xAAAA_BBBB, config);
         c.start().unwrap();
         c.feed(&induction_response(0xC0FF_EE00, 0x1111_2222))

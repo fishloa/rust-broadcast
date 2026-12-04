@@ -209,7 +209,11 @@ fn render_mpd_at_with_flavour(
         context
             .as_ref()
             .map(|c| c as &dyn dash_runtime::server::DashServing),
-        &broadcast_client::Config::for_profile(broadcast_core::Profile::Server, broadcast_client::SourceKind::Auto).dash_limits,
+        &broadcast_client::Config::for_profile(
+            broadcast_core::Profile::Server,
+            broadcast_client::SourceKind::Auto,
+        )
+        .dash_limits,
     )
 }
 

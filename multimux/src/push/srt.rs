@@ -33,7 +33,9 @@ pub struct SrtTransportConfig {
 impl Default for SrtTransportConfig {
     fn default() -> Self {
         Self {
-            srt_config: srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            srt_config: srt_runtime::handshake_sm::HandshakeConfig::for_profile(
+                broadcast_core::Profile::Server,
+            ),
             udp: broadcast_net::net::UdpOptions::new(),
         }
     }
@@ -298,7 +300,9 @@ mod tests {
         let mut listener = SrtListener::bind(
             listener_addr,
             SrtSocketConfig::new(
-                srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+                srt_runtime::handshake_sm::HandshakeConfig::for_profile(
+                    broadcast_core::Profile::Server,
+                ),
                 crate::source::srt::io_config(),
                 broadcast_net::net::UdpOptions::new(),
             ),
@@ -370,8 +374,10 @@ mod tests {
     /// The builder keeps the handshake it is given, not the default.
     #[test]
     fn with_srt_config_keeps_the_supplied_handshake() {
-        let handshake =
-            srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server).with_latency(Duration::from_millis(250));
+        let handshake = srt_runtime::handshake_sm::HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        )
+        .with_latency(Duration::from_millis(250));
         let cfg = SrtTransportConfig::default().with_srt_config(handshake.clone());
         assert_eq!(cfg.srt_config.latency, Duration::from_millis(250));
         assert_eq!(cfg.srt_config, handshake);
@@ -451,7 +457,9 @@ mod tests {
                 .parse::<std::net::SocketAddr>()
                 .expect("loopback addr"),
             SrtSocketConfig::new(
-                srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+                srt_runtime::handshake_sm::HandshakeConfig::for_profile(
+                    broadcast_core::Profile::Server,
+                ),
                 crate::source::srt::io_config(),
                 broadcast_net::net::UdpOptions::new(),
             ),

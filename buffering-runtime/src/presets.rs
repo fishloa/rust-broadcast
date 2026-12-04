@@ -5,9 +5,8 @@
 
 use core::time::Duration;
 
-use broadcast_core::Profile;
 use crate::config::{ControllerConfig, JitterConfig, PolicyConfig};
-
+use broadcast_core::Profile;
 
 const JITTER_BUCKET: Duration = Duration::from_millis(10);
 const JITTER_BUCKETS: u16 = 400;
@@ -213,10 +212,11 @@ mod tests {
 
     #[test]
     fn capacities_grow_with_the_profile() {
-        let queues = Profile::ALL
-            .map(|p| crate::config::ControllerConfig::for_profile(p).event_queue_cap);
+        let queues =
+            Profile::ALL.map(|p| crate::config::ControllerConfig::for_profile(p).event_queue_cap);
         assert!(queues.windows(2).all(|w| w[0] <= w[1]));
-        let tracks = Profile::ALL.map(|p| crate::config::ControllerConfig::for_profile(p).max_tracks);
+        let tracks =
+            Profile::ALL.map(|p| crate::config::ControllerConfig::for_profile(p).max_tracks);
         assert!(tracks.windows(2).all(|w| w[0] <= w[1]));
     }
 }

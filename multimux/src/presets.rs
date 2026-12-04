@@ -14,18 +14,16 @@ pub const RTMP_WINDOW_ACK_SIZE: u32 = 2_500_000;
 /// Buffer length announced before `play` (§6.7 SetBufferLength).
 pub const RTMP_PLAY_BUFFER: Duration = Duration::from_secs(3);
 /// Most bytes the FLV demuxer scans behind a damaged tag header (1 MiB).
-pub const RTMP_FLV_MAX_RESYNC_BYTES: NonZeroUsize =
-    match NonZeroUsize::new(1 << 20) {
-        Some(value) => value,
-        None => NonZeroUsize::MIN,
-    };
+pub const RTMP_FLV_MAX_RESYNC_BYTES: NonZeroUsize = match NonZeroUsize::new(1 << 20) {
+    Some(value) => value,
+    None => NonZeroUsize::MIN,
+};
 
 /// The RTMP AMF0 decode bounds (§5.3.1), the Server preset.
-pub const RTMP_AMF0_LIMITS: rtmp_runtime::amf0::Amf0Limits =
-    rtmp_runtime::amf0::Amf0Limits {
-        max_depth: 32,
-        max_values: 4096,
-    };
+pub const RTMP_AMF0_LIMITS: rtmp_runtime::amf0::Amf0Limits = rtmp_runtime::amf0::Amf0Limits {
+    max_depth: 32,
+    max_values: 4096,
+};
 
 /// LiveCC `MAXBW` of an SRT connection, 1 Gbit/s.
 pub const SRT_MAX_BW_BYTES_PER_SEC: u64 = 125_000_000;
@@ -36,29 +34,28 @@ pub const SRT_DRIFT_SAMPLE_COUNT: u32 = 1000;
 /// Every bounded channel of an SRT connection and listener at the Server preset:
 /// 4096 inbound datagrams, 1024 unrouted, 1024 outbound, 4096 delivered, 64
 /// pending accepts.
-pub const SRT_CHANNELS: srt_runtime::io::ChannelCapacities =
-    srt_runtime::io::ChannelCapacities {
-        rx: match NonZeroUsize::new(4096) {
-            Some(value) => value,
-            None => NonZeroUsize::MIN,
-        },
-        unrouted: match NonZeroUsize::new(1024) {
-            Some(value) => value,
-            None => NonZeroUsize::MIN,
-        },
-        send: match NonZeroUsize::new(1024) {
-            Some(value) => value,
-            None => NonZeroUsize::MIN,
-        },
-        deliver: match NonZeroUsize::new(4096) {
-            Some(value) => value,
-            None => NonZeroUsize::MIN,
-        },
-        accept: match NonZeroUsize::new(64) {
-            Some(value) => value,
-            None => NonZeroUsize::MIN,
-        },
-    };
+pub const SRT_CHANNELS: srt_runtime::io::ChannelCapacities = srt_runtime::io::ChannelCapacities {
+    rx: match NonZeroUsize::new(4096) {
+        Some(value) => value,
+        None => NonZeroUsize::MIN,
+    },
+    unrouted: match NonZeroUsize::new(1024) {
+        Some(value) => value,
+        None => NonZeroUsize::MIN,
+    },
+    send: match NonZeroUsize::new(1024) {
+        Some(value) => value,
+        None => NonZeroUsize::MIN,
+    },
+    deliver: match NonZeroUsize::new(4096) {
+        Some(value) => value,
+        None => NonZeroUsize::MIN,
+    },
+    accept: match NonZeroUsize::new(64) {
+        Some(value) => value,
+        None => NonZeroUsize::MIN,
+    },
+};
 
 /// The SRT handshake this origin advertises, from the Server preset.
 #[must_use]

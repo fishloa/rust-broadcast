@@ -119,7 +119,6 @@ struct ReadmeDoctests;
 extern crate alloc;
 
 pub mod config;
-pub mod presets;
 pub mod controller;
 pub mod error;
 pub mod events;
@@ -127,6 +126,7 @@ pub mod histogram;
 pub mod input_log;
 pub mod jitter;
 pub mod policy;
+pub mod presets;
 pub mod stall_memory;
 pub mod time;
 pub mod tracks;

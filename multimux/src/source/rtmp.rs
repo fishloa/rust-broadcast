@@ -1592,8 +1592,7 @@ mod tests {
         // Find the fixture byte offset at which the FIRST track's
         // `DemuxEvent::TrackAdded` fires, and the offset for the SECOND.
         let (first_track_offset, _second_track_offset) = {
-            let mut session =
-                ServerSession::new(crate::presets::rtmp_server_session_config());
+            let mut session = ServerSession::new(crate::presets::rtmp_server_session_config());
             let mut demux = StreamingFlvDemux::new(crate::presets::flv_demux_limits());
             let mut offsets = Vec::new();
             for (i, byte) in fixture.iter().enumerate() {

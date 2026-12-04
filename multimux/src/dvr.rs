@@ -555,7 +555,11 @@ impl DvrConfig {
         broadcast_hls::limits::Limits {
             max_playlist_bytes: self.max_playlist_bytes,
             max_segments: DEFAULT_MAX_PLAYLIST_SEGMENTS,
-            max_segment_bytes: broadcast_client::Config::for_profile(broadcast_core::Profile::Server, broadcast_client::SourceKind::Auto).max_segment_bytes,
+            max_segment_bytes: broadcast_client::Config::for_profile(
+                broadcast_core::Profile::Server,
+                broadcast_client::SourceKind::Auto,
+            )
+            .max_segment_bytes,
         }
     }
 

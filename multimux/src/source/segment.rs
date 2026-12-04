@@ -49,7 +49,9 @@ impl RouteHandle {
                 part_target: self.part_target(),
                 window_segments_cap: self.window_segments_cap(),
                 ts_idr_fallback: self.ts_idr_fallback().for_segmenter(),
-                timeline_jump: Some(transmux::TimelineJumpConfig::for_profile(broadcast_core::Profile::Server)),
+                timeline_jump: Some(transmux::TimelineJumpConfig::for_profile(
+                    broadcast_core::Profile::Server,
+                )),
             },
         )
         .with_container(self.container())

@@ -220,7 +220,8 @@ impl RefJitterInt {
 }
 
 fn run_j(transits_us: &[i64]) -> (u64, f64) {
-    let mut dj = DeliveryJitter::new(JitterConfig::for_profile(broadcast_core::Profile::Server)).unwrap();
+    let mut dj =
+        DeliveryJitter::new(JitterConfig::for_profile(broadcast_core::Profile::Server)).unwrap();
     let (mut rf, mut ri) = (
         RefJitter {
             transit: None,
@@ -414,7 +415,8 @@ fn stall_memory_snapshot_ages_across_a_restore() {
 
 #[test]
 fn duplicate_and_non_monotonic_samples_are_ignored_not_fed() {
-    let mut dj = DeliveryJitter::new(JitterConfig::for_profile(broadcast_core::Profile::Server)).unwrap();
+    let mut dj =
+        DeliveryJitter::new(JitterConfig::for_profile(broadcast_core::Profile::Server)).unwrap();
     assert_eq!(dj.on_chunk(dur(1000), t(100), 0), SampleOutcome::Accepted);
     assert_eq!(dj.on_chunk(dur(1010), t(100), 0), SampleOutcome::Duplicate);
     assert_eq!(

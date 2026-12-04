@@ -67,7 +67,9 @@ impl Limits {
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         fn pick<T: Copy>(profile: broadcast_core::Profile, values: &[T]) -> T {
             match values {
-                [first, second, third, fourth, ..] => profile.select(*first, *second, *third, *fourth),
+                [first, second, third, fourth, ..] => {
+                    profile.select(*first, *second, *third, *fourth)
+                }
                 _ => *values.first().unwrap(),
             }
         }

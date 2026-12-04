@@ -1211,4 +1211,3 @@ fn allowlist_pin_and_stale_entry_are_enforced() {
     };
     assert!(problems_in(&app, &files).is_empty());
 }
-

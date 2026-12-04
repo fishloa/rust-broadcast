@@ -162,7 +162,8 @@ fn burst_freeze(initial: u64, after_q8: u16) -> (Duration, i64, i64) {
 #[test]
 fn after_rebuffer_default_is_1_25_and_trims_the_burst_freeze() {
     assert_eq!(
-        buffering_runtime::PolicyConfig::for_profile(broadcast_core::Profile::Server).after_rebuffer_q8,
+        buffering_runtime::PolicyConfig::for_profile(broadcast_core::Profile::Server)
+            .after_rebuffer_q8,
         320,
         "1.25 in Q8"
     );
@@ -171,7 +172,8 @@ fn after_rebuffer_default_is_1_25_and_trims_the_burst_freeze() {
         let old = burst_freeze(initial, 384);
         let default = burst_freeze(
             initial,
-            buffering_runtime::PolicyConfig::for_profile(broadcast_core::Profile::Server).after_rebuffer_q8,
+            buffering_runtime::PolicyConfig::for_profile(broadcast_core::Profile::Server)
+                .after_rebuffer_q8,
         );
         eprintln!(
             "initial {initial}: (freeze, 2nd-gap min lead, resume lead) 1.25={new:?} 1.5={old:?}"

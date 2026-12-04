@@ -24,7 +24,10 @@ fn answer_flood_unsent(core: &mut ListenerCore, sources: u32) {
 
 #[tokio::test]
 async fn induction_flood_leaves_no_per_source_queue_behind() {
-    let mut core = test_core(HandshakeConfig::for_profile(broadcast_core::Profile::Server)).await;
+    let mut core = test_core(HandshakeConfig::for_profile(
+        broadcast_core::Profile::Server,
+    ))
+    .await;
     answer_flood(&mut core, 2_000).await;
     assert_eq!(
         core.outbound_queue.len(),
@@ -37,7 +40,10 @@ async fn induction_flood_leaves_no_per_source_queue_behind() {
 
 #[tokio::test]
 async fn handshakes_complete_during_and_after_a_million_source_flood() {
-    let mut core = test_core(HandshakeConfig::for_profile(broadcast_core::Profile::Server)).await;
+    let mut core = test_core(HandshakeConfig::for_profile(
+        broadcast_core::Profile::Server,
+    ))
+    .await;
     let honest = std::net::SocketAddr::from(([203, 0, 113, 9], 4000));
     let conclusion = listener_conclusion(&mut core, honest, 7);
     answer_flood_unsent(&mut core, 500_000);

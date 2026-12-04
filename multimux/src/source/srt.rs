@@ -252,8 +252,10 @@ impl SrtRoute {
     }
 
     fn handshake_config(&self) -> HandshakeConfig {
-        let mut cfg =
-            srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server).with_stream_id(self.stream_id.clone());
+        let mut cfg = srt_runtime::handshake_sm::HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        )
+        .with_stream_id(self.stream_id.clone());
         if let Some(latency) = self.latency {
             cfg.latency = latency;
         }
@@ -510,7 +512,11 @@ pub async fn run_srt_caller(
         .ok_or_else(|| MultimuxError::Connect {
             reason: "srt: run_srt_caller on a listener-mode route".into(),
         })?;
-    let mut config = broadcast_client::Config::for_profile(broadcast_core::Profile::Server, broadcast_client::SourceKind::Auto).into_relay();
+    let mut config = broadcast_client::Config::for_profile(
+        broadcast_core::Profile::Server,
+        broadcast_client::SourceKind::Auto,
+    )
+    .into_relay();
     config.kind = broadcast_client::SourceKind::Srt;
     config.max_queued_bytes = route.live_event_queue_bytes;
     config.ts_http.ts_demux =
@@ -622,7 +628,9 @@ mod tests {
         let ts_bytes = build_ts_bytes(TrackId::new(1), 0xAA, 40);
 
         let client = tokio::spawn(async move {
-            let cfg = srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server);
+            let cfg = srt_runtime::handshake_sm::HandshakeConfig::for_profile(
+                broadcast_core::Profile::Server,
+            );
             let mut sock = None;
             for _ in 0..200 {
                 match SrtSocket::connect(
@@ -721,7 +729,9 @@ mod tests {
         ts_bytes.drain(victim..victim + packet);
 
         let client = tokio::spawn(async move {
-            let cfg = srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server);
+            let cfg = srt_runtime::handshake_sm::HandshakeConfig::for_profile(
+                broadcast_core::Profile::Server,
+            );
             let mut sock = None;
             for _ in 0..200 {
                 match SrtSocket::connect(
@@ -794,7 +804,9 @@ mod tests {
         let mut listener = SrtListener::bind(
             listener_addr,
             SrtSocketConfig::new(
-                srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+                srt_runtime::handshake_sm::HandshakeConfig::for_profile(
+                    broadcast_core::Profile::Server,
+                ),
                 io_config(),
                 UdpOptions::new(),
             ),
@@ -859,8 +871,10 @@ mod tests {
         let mut listener = SrtListener::bind(
             listener_addr,
             SrtSocketConfig::new(
-                srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server)
-                    .with_latency(Duration::from_millis(u64::from(LOW_LATENCY_MS))),
+                srt_runtime::handshake_sm::HandshakeConfig::for_profile(
+                    broadcast_core::Profile::Server,
+                )
+                .with_latency(Duration::from_millis(u64::from(LOW_LATENCY_MS))),
                 io_config(),
                 UdpOptions::new(),
             ),
@@ -933,7 +947,9 @@ mod tests {
         let mut listener = SrtListener::bind(
             listener_addr,
             SrtSocketConfig::new(
-                srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+                srt_runtime::handshake_sm::HandshakeConfig::for_profile(
+                    broadcast_core::Profile::Server,
+                ),
                 io_config(),
                 UdpOptions::new(),
             ),
@@ -1096,7 +1112,9 @@ mod tests {
         let mut listener = SrtListener::bind(
             "127.0.0.1:0",
             SrtSocketConfig::new(
-                srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+                srt_runtime::handshake_sm::HandshakeConfig::for_profile(
+                    broadcast_core::Profile::Server,
+                ),
                 io_config(),
                 UdpOptions::new(),
             ),
@@ -1108,7 +1126,9 @@ mod tests {
             SrtSocket::connect(
                 addr,
                 SrtSocketConfig::new(
-                    srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+                    srt_runtime::handshake_sm::HandshakeConfig::for_profile(
+                        broadcast_core::Profile::Server,
+                    ),
                     io_config(),
                     UdpOptions::new(),
                 ),
@@ -1181,7 +1201,9 @@ mod tests {
         let listener = SrtListener::bind(
             "127.0.0.1:0",
             SrtSocketConfig::new(
-                srt_runtime::handshake_sm::HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+                srt_runtime::handshake_sm::HandshakeConfig::for_profile(
+                    broadcast_core::Profile::Server,
+                ),
                 io_config(),
                 UdpOptions::new(),
             ),

@@ -163,13 +163,22 @@ fn kinds(ev: &[Event]) -> Vec<&'static str> {
 
 #[test]
 fn initial_target_default_is_the_owner_approved_1800_ms() {
-    assert_eq!(PolicyConfig::for_profile(broadcast_core::Profile::Server).initial, us(1_800_000));
+    assert_eq!(
+        PolicyConfig::for_profile(broadcast_core::Profile::Server).initial,
+        us(1_800_000)
+    );
     assert_eq!(
         crate::support::controller_config(),
         crate::support::controller_config()
     );
-    assert_eq!(PolicyConfig::for_profile(broadcast_core::Profile::Server), PolicyConfig::for_profile(broadcast_core::Profile::Server));
-    assert_eq!(JitterConfig::for_profile(broadcast_core::Profile::Server), JitterConfig::for_profile(broadcast_core::Profile::Server));
+    assert_eq!(
+        PolicyConfig::for_profile(broadcast_core::Profile::Server),
+        PolicyConfig::for_profile(broadcast_core::Profile::Server)
+    );
+    assert_eq!(
+        JitterConfig::for_profile(broadcast_core::Profile::Server),
+        JitterConfig::for_profile(broadcast_core::Profile::Server)
+    );
 }
 
 // ------------------------------------------------- transition table, every cell
@@ -1062,7 +1071,10 @@ fn reset_keeps_or_drops_the_stall_memory() {
         r.ctl.target().as_micros()
     );
     r.ctl.reset(false);
-    assert_eq!(r.ctl.target(), PolicyConfig::for_profile(broadcast_core::Profile::Server).min);
+    assert_eq!(
+        r.ctl.target(),
+        PolicyConfig::for_profile(broadcast_core::Profile::Server).min
+    );
     assert_eq!(r.ctl.snapshot_memory(), StallMemorySnapshot::default());
 }
 

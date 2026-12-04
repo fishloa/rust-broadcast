@@ -53,8 +53,7 @@ async fn rtmp_push_ships_flv_framed_media_a_real_rtmp_server_can_decode() {
     // every `Media` event's FLV.as_slice() tag bytes in arrival order.
     let server = tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.expect("accept");
-        let mut session =
-            ServerSession::new(multimux::presets::rtmp_server_session_config());
+        let mut session = ServerSession::new(multimux::presets::rtmp_server_session_config());
         let mut flv_bytes: Vec<u8> = Vec::new();
         let mut saw_publish = false;
         let mut published_app: Option<String> = None;

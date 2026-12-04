@@ -701,7 +701,7 @@ pub const TABLE: &[Crate] = &[
                 "const SERDE_GRANULARITY_DECAY: Duration = Duration::from_secs(30);",
                 SERIALISED_CONFIG_FALLBACK,
             ),
-                                                                                                                                                                                                ("src/events.rs", "pub const OVER_MAX: u32 = 5;", WIRE_FIELD),
+            ("src/events.rs", "pub const OVER_MAX: u32 = 5;", WIRE_FIELD),
             (
                 "src/time.rs",
                 "pub const MAX_DIFFERENCE_ERROR: Duration = Duration::from_nanos(NANOS_PER_MICRO - 1);",
@@ -775,50 +775,37 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/presets.rs",
-                "&[Duration::from_millis(500), Duration::from_secs(1)],",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "&[Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)],",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "&[Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8)],",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "&[Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8), Duration::from_secs(16)],",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "Duration::from_secs(5), Duration::from_secs(8), Duration::from_secs(10), Duration::from_secs(20),",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "Duration::ZERO, Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(1),",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(6), Duration::from_secs(6),",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
-                "Duration::from_secs(10), Duration::from_secs(30), Duration::from_secs(30), Duration::from_secs(60),",
-                PRESET_VALUE,
-            ),
-            (
-                "src/presets.rs",
                 "const HLS_PLAYLIST_RETRIES: u32 = u32::MAX;",
                 PRESET_VALUE,
             ),
-
+            ("src/presets.rs", "Duration::from_secs(10),", PRESET_VALUE),
+            ("src/presets.rs", "Duration::from_secs(30),", PRESET_VALUE),
+            ("src/presets.rs", "Duration::from_secs(60),", PRESET_VALUE),
+            (
+                "src/presets.rs",
+                "const VOD_DEVICE: Duration = Duration::from_millis(500);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const LIVE_EMBEDDED: Duration = Duration::from_secs(2);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const LIVE_DEVICE: Duration = Duration::from_secs(4);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const LIVE_SERVER: Duration = Duration::from_secs(6);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const LIVE_HEADEND: Duration = Duration::from_secs(6);",
+                PRESET_VALUE,
+            ),
             (
                 "src/buffer.rs",
                 "u64::try_from(v).unwrap_or(if v < 0 { 0 } else { u64::MAX })",

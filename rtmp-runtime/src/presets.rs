@@ -3,11 +3,11 @@
 //! any field through its typed `with_*` setter. Embedded values are provisional
 //! until measured on armv7/wasm32 (#4766).
 
-use broadcast_core::Profile;
 use crate::amf0::Amf0Limits;
 use crate::chunk::ChunkLimits;
 use crate::client::ClientLimits;
 use crate::server::ServerLimits;
+use broadcast_core::Profile;
 
 const CHUNK_MAX_CHUNK_SIZE_EMBEDDED: u32 = 1 << 16;
 const CHUNK_MAX_CHUNK_SIZE_DEVICE: u32 = 1 << 20;
@@ -239,10 +239,7 @@ mod tests {
         let amf0 = Amf0Limits::for_profile(Profile::Server);
         assert_eq!(amf0.max_depth, 32);
         assert_eq!(amf0.max_values, 4096);
-        assert_eq!(
-            Amf0Limits::for_profile(Profile::Headend).max_values,
-            16_384
-        );
+        assert_eq!(Amf0Limits::for_profile(Profile::Headend).max_values, 16_384);
         let server = crate::server::ServerLimits::for_profile(Profile::Server);
         assert_eq!(server.max_command_len, 64 * 1024);
         assert_eq!(server.max_failed_publish_attempts, 3);
@@ -260,8 +257,8 @@ mod tests {
         assert!(sizes.windows(2).all(|w| w[0] <= w[1]));
         let values = Profile::ALL.map(|p| Amf0Limits::for_profile(p).max_values);
         assert!(values.windows(2).all(|w| w[0] <= w[1]));
-        let bytes = Profile::ALL
-            .map(|p| crate::server::ServerLimits::for_profile(p).max_command_len);
+        let bytes =
+            Profile::ALL.map(|p| crate::server::ServerLimits::for_profile(p).max_command_len);
         assert!(bytes.windows(2).all(|w| w[0] <= w[1]));
     }
 }

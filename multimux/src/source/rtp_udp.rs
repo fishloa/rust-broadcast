@@ -115,7 +115,11 @@ impl Source for RtpUdpRoute {
 impl RtpUdpRoute {
     async fn session_config(&self) -> Result<Config, MultimuxError> {
         let sdp = load_sdp(&self.sdp).await?;
-        let mut config = broadcast_client::Config::for_profile(broadcast_core::Profile::Server, broadcast_client::SourceKind::Auto).into_relay();
+        let mut config = broadcast_client::Config::for_profile(
+            broadcast_core::Profile::Server,
+            broadcast_client::SourceKind::Auto,
+        )
+        .into_relay();
         config.kind = SourceKind::Rtp;
         config.max_queued_bytes = self.live_event_queue_bytes;
         config.udp.sdp = Some(

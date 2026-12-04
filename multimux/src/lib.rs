@@ -80,7 +80,6 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
-pub mod presets;
 pub(crate) mod clock;
 pub mod config;
 pub(crate) mod defaults;
@@ -92,6 +91,7 @@ mod http;
 pub mod ingest_golden;
 pub mod origin;
 pub mod output;
+pub mod presets;
 pub mod prometheus;
 pub mod push;
 pub mod redact;

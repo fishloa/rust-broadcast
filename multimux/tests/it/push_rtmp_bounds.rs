@@ -38,8 +38,7 @@ enum AfterPublish {
 fn spawn_peer(listener: TcpListener, after: AfterPublish) -> tokio::task::JoinHandle<Vec<u8>> {
     tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.expect("accept");
-        let mut session =
-            ServerSession::new(multimux::presets::rtmp_server_session_config());
+        let mut session = ServerSession::new(multimux::presets::rtmp_server_session_config());
         let mut raw = Vec::new();
         let mut buf = vec![0u8; 65536];
         loop {
@@ -70,13 +69,15 @@ fn captured_tc_url(raw: &[u8]) -> String {
     );
     // The client announces its own chunk size (SetChunkSize) before `connect`
     // and frames everything after it with that size.
-    let messages = ChunkAssembler::new(rtmp_runtime::chunk::ChunkLimits::for_profile(broadcast_core::Profile::Server))
-        .with_chunk_size(
-            rtmp_runtime::ChunkSize::new(multimux::presets::RTMP_CHUNK_SIZE)
-                .expect("the default client chunk size is valid"),
-        )
-        .push(&raw[HANDSHAKE_PREFIX..])
-        .expect("the client's chunk stream decodes");
+    let messages = ChunkAssembler::new(rtmp_runtime::chunk::ChunkLimits::for_profile(
+        broadcast_core::Profile::Server,
+    ))
+    .with_chunk_size(
+        rtmp_runtime::ChunkSize::new(multimux::presets::RTMP_CHUNK_SIZE)
+            .expect("the default client chunk size is valid"),
+    )
+    .push(&raw[HANDSHAKE_PREFIX..])
+    .expect("the client's chunk stream decodes");
     for m in messages
         .iter()
         .filter(|m| m.message_type_id == MSG_COMMAND_AMF0)

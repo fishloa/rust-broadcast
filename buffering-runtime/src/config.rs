@@ -355,9 +355,18 @@ mod tests {
     #[test]
     fn the_defaults_are_spans_and_validate() {
         super::test_config().validate().expect("defaults validate");
-        assert_eq!(JitterConfig::for_profile(broadcast_core::Profile::Server).min_window, Duration::from_secs(2));
-        assert_eq!(JitterConfig::for_profile(broadcast_core::Profile::Server).range(), Duration::from_secs(4));
-        assert_eq!(PolicyConfig::for_profile(broadcast_core::Profile::Server).max, Duration::from_secs(3));
+        assert_eq!(
+            JitterConfig::for_profile(broadcast_core::Profile::Server).min_window,
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            JitterConfig::for_profile(broadcast_core::Profile::Server).range(),
+            Duration::from_secs(4)
+        );
+        assert_eq!(
+            PolicyConfig::for_profile(broadcast_core::Profile::Server).max,
+            Duration::from_secs(3)
+        );
         assert_eq!(
             super::test_config().nodata_after,
             Duration::from_millis(200)

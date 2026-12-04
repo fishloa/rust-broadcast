@@ -5,11 +5,11 @@
 
 use core::time::Duration;
 
-use broadcast_core::Profile;
 use crate::arq::{ArqBounds, ReceiverBounds, SenderBounds};
 use crate::handshake_sm::HandshakeConfig;
 #[cfg(feature = "tokio")]
 use crate::io::ListenerLimits;
+use broadcast_core::Profile;
 
 const RECEIVER_MAX_TRACKED_WINDOW_EMBEDDED: u32 = 1 << 13;
 const RECEIVER_MAX_TRACKED_WINDOW_DEVICE: u32 = 1 << 15;
@@ -48,22 +48,21 @@ mod listener_values {
     pub(super) const LISTENER_MAX_PENDING_DEVICE: usize = 64;
     pub(super) const LISTENER_MAX_PENDING_SERVER: usize = 1024;
     pub(super) const LISTENER_MAX_PENDING_HEADEND: usize = 4096;
-    
+
     pub(super) const LISTENER_PENDING_TICK_EMBEDDED: Duration = Duration::from_millis(250);
     pub(super) const LISTENER_PENDING_TICK_DEVICE: Duration = Duration::from_millis(200);
     pub(super) const LISTENER_PENDING_TICK_SERVER: Duration = Duration::from_millis(100);
     pub(super) const LISTENER_PENDING_TICK_HEADEND: Duration = Duration::from_millis(100);
-    
+
     pub(super) const LISTENER_COOKIE_KEY_ROTATION_EMBEDDED: Duration = Duration::from_secs(120);
     pub(super) const LISTENER_COOKIE_KEY_ROTATION_DEVICE: Duration = Duration::from_secs(90);
     pub(super) const LISTENER_COOKIE_KEY_ROTATION_SERVER: Duration = Duration::from_secs(60);
     pub(super) const LISTENER_COOKIE_KEY_ROTATION_HEADEND: Duration = Duration::from_secs(60);
-    
+
     pub(super) const LISTENER_RECENT_ACCEPT_TTL_EMBEDDED: Duration = Duration::from_secs(20);
     pub(super) const LISTENER_RECENT_ACCEPT_TTL_DEVICE: Duration = Duration::from_secs(15);
     pub(super) const LISTENER_RECENT_ACCEPT_TTL_SERVER: Duration = Duration::from_secs(10);
     pub(super) const LISTENER_RECENT_ACCEPT_TTL_HEADEND: Duration = Duration::from_secs(10);
-    
 }
 #[cfg(feature = "tokio")]
 use listener_values::*;
@@ -327,7 +326,10 @@ mod tests {
         assert_eq!(arq.receiver.max_pending_skips, 1024);
         assert_eq!(arq.receiver.max_outstanding_acks, 1024);
         assert_eq!(arq.sender.max_nak_seqs_per_packet, 1 << 16);
-        assert_eq!(arq.sender.min_retransmit_interval, Duration::from_millis(20));
+        assert_eq!(
+            arq.sender.min_retransmit_interval,
+            Duration::from_millis(20)
+        );
         assert_eq!(arq.sender.pacing_burst_packets, 16);
         let headend = crate::arq::ArqBounds::for_profile(Profile::Headend);
         assert_eq!(headend.receiver.max_pending_skips, 4096);
