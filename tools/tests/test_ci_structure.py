@@ -13,6 +13,13 @@ JOBS = CI["jobs"]
 SKIP = "needs.changes.outputs.rust == 'true'"
 ALWAYS_ON = {"changes", "private-fixtures", "lint", "docs"}
 API_GATED = {"semver-checks"}
+# runs only where a self-hosted macOS runner is registered, never for a fork PR
+RUNNER_GATED = {
+    "mediastreamvalidator-oracle": SKIP
+    + " && vars.MACOS_MSV_RUNNER == 'true'"
+    + " && (github.event_name != 'pull_request'"
+    + " || github.event.pull_request.head.repo.full_name == github.repository)",
+}
 API = "needs.changes.outputs.api == 'true'"
 # Each sharded lane reports under its old required-check name through one
 # aggregate job, which must run even after a shard failed (`always()`).
@@ -42,6 +49,10 @@ def test_always_on_jobs_are_never_skipped():
 def test_every_other_job_skips_only_on_the_changes_gate():
     for job, spec in JOBS.items():
         if job in ALWAYS_ON or job in AGGREGATES or job in API_GATED:
+            continue
+        if job in RUNNER_GATED:
+            assert spec.get("if") == RUNNER_GATED[job], f"{job}: runner and fork-PR gate"
+            assert "changes" in _needs(job), f"{job}: reads the changes output"
             continue
         assert spec.get("if") == SKIP, f"{job}: must skip exactly on the changes gate"
         assert "changes" in _needs(job), f"{job}: reads the changes output"
