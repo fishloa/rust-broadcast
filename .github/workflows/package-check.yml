@@ -23,7 +23,7 @@ on:
       pairs:
         description: "Pair file listing the crates=versions to check"
         required: false
-        default: "docs/release-plan-2026-10.pairs"
+        default: "docs/history/release-plan-2026-10.pairs"
       verify:
         description: "Verify-build every tarball (slow). false = --package-no-verify"
         type: boolean

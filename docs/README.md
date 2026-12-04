@@ -33,7 +33,7 @@ the spec transcriptions in its `docs/` directory.
 | [RELEASE-AUDIT.md](RELEASE-AUDIT.md) | The checks run before every tag. |
 | [AUDIT-LEDGER.md](AUDIT-LEDGER.md) | Which spec-to-Markdown fidelity audits have been done. |
 | [release-notes/](release-notes/) | One note per crate release. |
-| [release-plan-2026-10.md](release-plan-2026-10.md), [release-audit-2026-10.md](release-audit-2026-10.md), [migration-notes-downstream.md](migration-notes-downstream.md) | Preparation documents for the 2026-10 release wave. |
+| [release-plan-2026-10.md](history/release-plan-2026-10.md), [release-audit-2026-10.md](history/release-audit-2026-10.md), [migration-notes-downstream.md](migration-notes-downstream.md) | Shipped 2026-10 wave: plan, gate evidence and downstream migration. |
 
 ## Planning and design history
 
