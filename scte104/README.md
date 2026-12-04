@@ -6,7 +6,9 @@
 
 Parser and builder for ANSI/SCTE 104 2023 (Automation System to Compression System
 Communications API): `single_operation_message` and `multiple_operation_message`
-with every operation in the opID allocation tables.
+with every operation in the opID allocation tables. The
+[crate-root guide](https://docs.rs/scte104) has the quickstart, the `How do I...`
+task index, the module map and feature flags.
 
 ```toml
 [dependencies]
@@ -87,8 +89,8 @@ let mom = MultipleOperationMessage::new(
 let bytes = mom.try_to_bytes().unwrap();
 ```
 
-Runnable examples: `cargo run -p scte104 --example build_splice` and
-`--example multi_op_round_trip`.
+Runnable examples: `cargo run -p scte104 --example build_splice`,
+`--example multi_op_round_trip` and `--example scheduled_cue`.
 
 ## What is implemented
 

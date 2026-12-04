@@ -7,6 +7,8 @@
 Spec-cited **ANSI/SCTE 35 2023r1** splice information (Digital Program Insertion
 cueing) parser **and builder**, with the rust-broadcast family's symmetric
 `Parse`/`Serialize` round-trip discipline: every wire type round-trips byte for byte.
+The [crate-root guide](https://docs.rs/scte35-splice) has the quickstart, the
+`How do I...` task index, the module map and feature flags.
 
 > Formerly `dvb-scte35` (last released as 7.9.0); the deprecated `dvb-scte35` crate re-exports this one.
 
@@ -117,8 +119,9 @@ assert!(matches!(parsed.clear.as_ref().unwrap().command, AnyCommand::TimeSignal(
 - **Segmentation tables** (§10.3.3.1): typed `DeviceRestrictions` (Table 21),
   `SegmentationUpidType` (Table 22) and `SegmentationTypeId` (Table 23), each with a
   `Reserved(u8)` catch-all so unrecognised values round-trip.
-- **Time accessors**: `SpliceTime` and `BreakDuration` expose `pts()` / `duration()`
-  as `core::time::Duration`; `time::ticks_to_duration` saturates rather than wraps.
+- **Time helpers**: `time::ticks_to_duration` / `duration_to_ticks` convert 90 kHz
+  ticks (saturating, never wrapping), `time::pts_add_wrapping` applies
+  `pts_adjustment`, and `splice_event` returns a cue's effective splice times.
 - **Robustness**: a clear section whose `splice_command_length` is the deprecated
   `0xFFF` sentinel (SCTE 35 §9.6.1) is parsed by deriving the command extent from its
   structure (never guessed; an underivable layout is an error);
@@ -154,7 +157,7 @@ Depends on `broadcast-common`, `broadcast-core` and `mpeg-ts` (traits, CRC-32, `
 Syntax and assignment tables are transcribed in the private repo (`private/specs-verified/scte/scte35-splice/`);
 every module doc cites the SCTE 35 section, table and tag. Examples
 (`cargo run -p scte35-splice --example <name>`): `parse_splice_insert`,
-`round_trip_and_descriptors`.
+`round_trip_and_descriptors`, `build_cues`, `track_cues`.
 
 ## MSRV and licence
 

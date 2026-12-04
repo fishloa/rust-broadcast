@@ -5,7 +5,8 @@
 
 SMPTE ST 377-1:2019 Material Exchange Format (MXF): KLV framing, Partition
 Pack, Primer Pack, the Header Metadata Sets of an OP1a file, and the Random
-Index Pack, `no_std` + `alloc`.
+Index Pack, `no_std` + `alloc`. The [crate-root guide](https://docs.rs/st377-1)
+has the quickstart, the `How do I...` task index and the module map.
 
 ## What it does / what it does not
 
@@ -95,7 +96,8 @@ let bytes = pack.try_to_bytes().unwrap();
 assert_eq!(PartitionPack::parse(&bytes).unwrap(), pack);
 ```
 
-More: `cargo run -p st377-1 --example parse_partition`, `--example build_preface`.
+More: `cargo run -p st377-1 --example parse_partition`, `--example build_preface`,
+`--example walk_mxf_file`.
 
 ## What is implemented
 

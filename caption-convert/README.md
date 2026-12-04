@@ -7,7 +7,8 @@ Convert CEA-608/708, EBU Teletext and TTML / IMSC 1.1 Text captions to WebVTT an
 SRT, CEA-608/708, Teletext, WebVTT and SRT to IMSC 1.1 Text, and WebVTT <-> SRT. Built on this workspace's already-shipped decoders (`cc-data`,
 `dvb-vbi`) rather than re-implementing them, and it owns the cue side: the
 608/708/Teletext cue extractors, the WebVTT writer and the shared
-WebVTT/SRT timestamp grammar.
+WebVTT/SRT timestamp grammar. The [crate-root guide](https://docs.rs/caption-convert)
+has the quickstart, the `How do I...` task index, the module map and feature flags.
 
 ```toml
 [dependencies]
@@ -154,4 +155,7 @@ Rust **1.95.0**. MIT OR Apache-2.0.
 cargo run -p caption-convert --example cc_to_webvtt
 cargo run -p caption-convert --example webvtt_to_srt
 cargo run -p caption-convert --example ttml_to_webvtt
+cargo run -p caption-convert --example teletext_to_webvtt
+cargo run -p caption-convert --example cea708_to_srt
+cargo run -p caption-convert --example captions_to_imsc
 ```

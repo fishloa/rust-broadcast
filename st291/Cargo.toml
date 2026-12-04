@@ -36,6 +36,10 @@ name = "parse_anc"
 required-features = ["ts"]
 
 [[example]]
+name = "validate_and_signal"
+required-features = ["ts"]
+
+[[example]]
 name = "build_anc_rtp"
 required-features = ["rtp"]
 

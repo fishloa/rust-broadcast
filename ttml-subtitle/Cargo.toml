@@ -37,6 +37,10 @@ required-features = ["std"]
 name = "validate_document"
 required-features = ["std"]
 
+[[example]]
+name = "flatten_document"
+required-features = ["std"]
+
 [features]
 default = ["std"]
 # `std` is REQUIRED for the XML document/validation paths (`quick-xml` is

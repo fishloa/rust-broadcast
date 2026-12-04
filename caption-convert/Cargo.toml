@@ -62,5 +62,17 @@ name = "webvtt_to_srt"
 name = "ttml_to_webvtt"
 required-features = ["ttml"]
 
+[[example]]
+name = "teletext_to_webvtt"
+required-features = ["teletext"]
+
+[[example]]
+name = "cea708_to_srt"
+required-features = ["cc-data"]
+
+[[example]]
+name = "captions_to_imsc"
+required-features = ["cc-data", "ttml"]
+
 [lints]
 workspace = true

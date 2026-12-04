@@ -6,7 +6,8 @@
 
 Closed-caption **`cc_data()` carriage** (CEA-608 / CEA-708) parser and builder, plus
 an optional CEA-608 / CEA-708 **caption decoder**. `no_std` + `alloc`, depends only
-on `broadcast-core`.
+on `broadcast-core`. The [crate-root guide](https://docs.rs/cc-data) has the
+quickstart, the `How do I...` task index, the module map and feature flags.
 
 > Formerly `dvb-cc` (through 0.2.0); a `dvb-cc` 0.2.1 shim re-exports this crate.
 
@@ -102,8 +103,8 @@ assert_eq!(dec.channel_text(Cea608Channel::Cc1), "HI");
 # fn main() {}
 ```
 
-Examples: `parse_cc_data`, `build_cc_data`, `decode_cea608`, `decode_cea708`
-(`cargo run -p cc-data --example <name>`).
+Examples: `parse_cc_data`, `build_cc_data`, `decode_cea608`, `decode_cea708`,
+`decode_cc_data` (`cargo run -p cc-data --example <name>`).
 
 ## What is implemented
 

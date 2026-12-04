@@ -44,5 +44,9 @@ required-features = ["decode"]
 name = "decode_cea708"
 required-features = ["decode"]
 
+[[example]]
+name = "decode_cc_data"
+required-features = ["decode"]
+
 [lints]
 workspace = true
