@@ -20,7 +20,6 @@
 //! a construct the model cannot represent is kept as a typed [`Unsupported`]
 //! rather than dropped silently.
 //!
-
 //! # Choosing limits
 //!
 //! No limit struct here has a `Default`. Each one offers
