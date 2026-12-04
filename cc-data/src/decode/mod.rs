@@ -39,4 +39,6 @@ pub use screen::{
     Color, EdgeType, FontStyle, Justify, Opacity, PenOffset, PenSize, PrintDirection,
     ScrollDirection,
 };
-pub use set_depth::{CaptionDisparityData, CommandType, DisparitySegment, ServiceLink, SetDepth};
+pub use set_depth::{
+    CaptionDisparityData, CommandType, DisparitySegment, ServiceLink, SetDepth, Temporal,
+};
