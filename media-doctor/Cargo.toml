@@ -46,7 +46,7 @@ transmux         = { path = "../transmux", version = "0.34.0", default-features 
 isobmff          = { path = "../isobmff", version = "0.1.0", default-features = false }
 # The typed ST 0601 packet and item values the plug-in maps onto its own
 # read-out (`src/st0601.rs`); reached through transmux's `Sample::misb`.
-motion-imagery-metadata = { version = "0.3.0", default-features = false, optional = true }
+motion-imagery-metadata = { version = "0.4", default-features = false, optional = true }
 # The opaque sample bytes a plug-in reports back (the same crate `transmux`
 # uses for them).
 bytes            = { version = "1", default-features = false }

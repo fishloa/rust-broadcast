@@ -232,7 +232,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 name = "atsc3-route"
 version = "0.8.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "rmt-flute",
  "serde",
@@ -362,7 +362,7 @@ dependencies = [
 name = "broadcast-auth"
 version = "0.10.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-net",
  "cookie",
@@ -407,7 +407,7 @@ version = "0.9.0"
 dependencies = [
  "broadcast-auth",
  "broadcast-bitstream",
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-dash",
  "broadcast-hls",
@@ -456,16 +456,6 @@ dependencies = [
 
 [[package]]
 name = "broadcast-common"
-version = "14.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31202a938d0d1a4980db26635ed37be7b452c62453069974bc03f27d048d36e2"
-dependencies = [
- "hex",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "broadcast-common"
 version = "15.0.0"
 dependencies = [
  "base64 0.23.1",
@@ -494,7 +484,7 @@ dependencies = [
 name = "broadcast-dash"
 version = "0.4.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "jiff",
  "quick-xml",
@@ -506,7 +496,7 @@ dependencies = [
 name = "broadcast-hls"
 version = "0.10.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "jiff",
  "serde",
@@ -531,7 +521,7 @@ dependencies = [
 name = "broadcast-matroska"
 version = "0.1.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "bytes",
  "serde",
@@ -558,7 +548,7 @@ dependencies = [
 name = "broadcast-smooth"
 version = "0.4.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "test-fixtures",
  "thiserror 2.0.21",
@@ -577,7 +567,7 @@ dependencies = [
 name = "buffering-runtime"
 version = "0.6.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "serde",
  "serde_json",
@@ -633,7 +623,7 @@ dependencies = [
 name = "caption-convert"
 version = "0.9.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "cc-data",
  "dvb-vbi",
@@ -678,7 +668,7 @@ dependencies = [
 name = "cc-data"
 version = "0.12.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "serde",
  "test-fixtures",
@@ -834,7 +824,7 @@ dependencies = [
 name = "compliance-probe"
 version = "0.12.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "bytes",
  "dvb-conformance",
@@ -1109,7 +1099,7 @@ dependencies = [
 name = "dash-runtime"
 version = "0.8.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-dash",
  "broadcast-net",
@@ -1218,7 +1208,7 @@ dependencies = [
 name = "dvb-bbframe"
 version = "17.0.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "criterion",
  "serde",
@@ -1232,7 +1222,7 @@ dependencies = [
 name = "dvb-ci"
 version = "0.15.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "dvb-si",
  "mpeg-ts",
@@ -1246,7 +1236,7 @@ dependencies = [
 name = "dvb-ci-runtime"
 version = "0.23.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "clap",
  "dvb-ci",
@@ -1263,7 +1253,7 @@ dependencies = [
 name = "dvb-conformance"
 version = "17.0.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "dvb-si",
  "mpeg-pes",
@@ -1288,7 +1278,7 @@ dependencies = [
 name = "dvb-mabr"
 version = "0.8.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "quick-xml",
  "test-fixtures",
@@ -1299,7 +1289,7 @@ dependencies = [
 name = "dvb-si"
 version = "17.0.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "bytes",
  "criterion",
@@ -1320,7 +1310,7 @@ dependencies = [
 name = "dvb-simulcrypt"
 version = "0.12.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "serde",
  "serde_json",
@@ -1332,7 +1322,7 @@ dependencies = [
 name = "dvb-stream"
 version = "0.12.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-net",
  "bytes",
  "dvb-si",
@@ -1362,7 +1352,7 @@ dependencies = [
 name = "dvb-t2mi"
 version = "17.0.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "bytes",
  "criterion",
@@ -1395,7 +1385,7 @@ dependencies = [
 name = "dvb-vbi"
 version = "0.10.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "serde",
  "serde_json",
@@ -1407,7 +1397,7 @@ dependencies = [
 name = "dvr-runtime"
 version = "0.2.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
  "broadcast-net",
@@ -1778,7 +1768,7 @@ name = "hls-runtime"
 version = "0.17.0"
 dependencies = [
  "broadcast-bitstream",
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
  "broadcast-net",
@@ -2109,7 +2099,7 @@ checksum = "ad7d3f647f560b2e5c7d7da6d9326223893247feb3e086a388a14654683aa2f2"
 name = "isobmff"
 version = "0.1.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "serde",
  "serde_json",
@@ -2390,7 +2380,7 @@ name = "media-doctor"
 version = "0.19.0"
 dependencies = [
  "broadcast-bitstream",
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-dash",
  "broadcast-hls",
@@ -2428,7 +2418,7 @@ name = "media-plane"
 version = "0.15.0"
 dependencies = [
  "broadcast-bitstream",
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
  "broadcast-matroska",
@@ -2553,11 +2543,11 @@ checksum = "d696c0de8f9fcdaa3545b02749fa617c2e756e8e812e2d57c0b68d334aaf6367"
 
 [[package]]
 name = "motion-imagery-metadata"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b70c57c79c6d94544242de73a8fcb947719492730d3fb1d0a76e8f98ad0f681"
+checksum = "2e9216344fdedc49b3dd618bd2cac69b2a414be47fe6bfca04139ff2509d10c3"
 dependencies = [
- "broadcast-common 14.0.0",
+ "broadcast-core",
  "jiff",
  "misb",
 ]
@@ -2570,7 +2560,7 @@ version = "0.10.0"
 name = "mpeg-pes"
 version = "0.11.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "serde",
  "test-fixtures",
@@ -2581,7 +2571,7 @@ dependencies = [
 name = "mpeg-ps"
 version = "0.11.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "mpeg-pes",
  "mpeg-ts",
@@ -2594,7 +2584,7 @@ dependencies = [
 name = "mpeg-ts"
 version = "0.11.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "bytes",
  "dvb-si",
@@ -2614,7 +2604,7 @@ dependencies = [
  "broadcast-auth",
  "broadcast-bitstream",
  "broadcast-client",
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-dash",
  "broadcast-hls",
@@ -2908,7 +2898,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 name = "playout-runtime"
 version = "0.9.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "isobmff",
  "scte35-splice",
@@ -3209,7 +3199,7 @@ dependencies = [
 name = "rdd29"
 version = "0.10.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "serde",
  "serde_json",
@@ -3323,7 +3313,7 @@ dependencies = [
 name = "rist-runtime"
 version = "0.10.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "rtp-packet",
  "test-fixtures",
@@ -3364,7 +3354,7 @@ dependencies = [
 name = "rmt-flute"
 version = "0.12.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "serde",
  "test-fixtures",
@@ -3521,7 +3511,7 @@ version = "0.7.0"
 name = "rtmp-runtime"
 version = "0.13.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-net",
  "bytes",
@@ -3542,7 +3532,7 @@ dependencies = [
 name = "rtp-packet"
 version = "0.10.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "mpeg-ts",
  "serde",
@@ -3556,7 +3546,7 @@ name = "rtsp-runtime"
 version = "0.15.0"
 dependencies = [
  "broadcast-auth",
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-net",
  "bytes",
@@ -3757,7 +3747,7 @@ dependencies = [
 name = "scte35-splice"
 version = "9.0.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "dvb-t2mi",
  "mpeg-ts",
@@ -3988,7 +3978,7 @@ name = "smooth-runtime"
 version = "0.5.0"
 dependencies = [
  "broadcast-bitstream",
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-net",
  "broadcast-smooth",
@@ -4022,7 +4012,7 @@ version = "0.13.0"
 dependencies = [
  "aes 0.9.4",
  "aes-kw",
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-net",
  "bytes",
@@ -4048,7 +4038,7 @@ dependencies = [
 name = "ssai-runtime"
 version = "0.9.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
  "isobmff",
@@ -4063,7 +4053,7 @@ dependencies = [
 name = "st12-1"
 version = "0.9.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "serde",
  "thiserror 2.0.21",
@@ -4073,7 +4063,7 @@ dependencies = [
 name = "st2022"
 version = "0.7.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "serde",
  "test-fixtures",
@@ -4084,7 +4074,7 @@ dependencies = [
 name = "st291"
 version = "0.10.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "mpeg-pes",
  "rtp-packet",
@@ -4097,7 +4087,7 @@ dependencies = [
 name = "st337"
 version = "0.9.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "serde",
  "test-fixtures",
@@ -4108,7 +4098,7 @@ dependencies = [
 name = "st377-1"
 version = "0.10.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "serde",
  "test-fixtures",
@@ -4220,7 +4210,7 @@ dependencies = [
  "broadcast-auth",
  "broadcast-bitstream",
  "broadcast-client",
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-dash",
  "broadcast-hls",
@@ -4332,7 +4322,7 @@ dependencies = [
 name = "timed-metadata"
 version = "0.13.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-hls",
  "isobmff",
@@ -4558,7 +4548,7 @@ dependencies = [
  "aes 0.9.4",
  "broadcast-bitstream",
  "broadcast-codec",
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-dash",
  "broadcast-hls",
@@ -4610,7 +4600,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 name = "ts-fix"
 version = "0.12.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "clap",
  "dvb-conformance",
@@ -4627,7 +4617,7 @@ dependencies = [
 name = "ts-remux"
 version = "0.1.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "clap",
  "dvb-conformance",
@@ -4647,7 +4637,7 @@ version = "0.3.0"
 name = "ttml-subtitle"
 version = "0.10.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "quick-xml",
  "test-fixtures",
@@ -4670,7 +4660,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 name = "ule"
 version = "0.10.0"
 dependencies = [
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "mpeg-ts",
  "serde",
@@ -4884,7 +4874,7 @@ dependencies = [
  "aes 0.9.4",
  "axum",
  "broadcast-auth",
- "broadcast-common 15.0.0",
+ "broadcast-common",
  "broadcast-core",
  "broadcast-net",
  "bytes",

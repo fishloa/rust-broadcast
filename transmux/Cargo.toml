@@ -77,7 +77,7 @@ container-probe = { path = "../container-probe", version = "0.7.0", default-feat
 # Typed MISB ST 0601 packets (`Sample::misb`): the framing, the checksum
 # verdict, the items in wire order and the telemetry getters live in that
 # crate; this one only hands it the bytes. `no_std` + alloc.
-motion-imagery-metadata = { version = "0.3.0", default-features = false, optional = true }
+motion-imagery-metadata = { version = "0.4", default-features = false, optional = true }
 # The codec seam (`codec` feature): the `Decoder`/`Encoder` traits and the raw
 # frame types a `TranscodeStage` maps `Sample`s to and back. It holds no codec,
 # and this crate gains no dependency on a codec implementation.
