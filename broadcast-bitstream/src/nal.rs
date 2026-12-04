@@ -1635,13 +1635,16 @@ pub fn parameter_set_is_valid(codec: NalCodec, nal: &[u8]) -> bool {
     let (Some(&first), Some(&last)) = (nal.first(), nal.last()) else {
         return false;
     };
-    let Some(kind) = parameter_set_kind(codec, nal) else {
-        return false;
-    };
-    if nal.len() > MAX_PARAMETER_SET_LEN || last == 0 || first & NAL_FORBIDDEN_BIT_MASK != 0 {
+    let kind = parameter_set_kind(codec, nal);
+    if kind.is_none()
+        || nal.len() > MAX_PARAMETER_SET_LEN
+        || last == 0
+        || first & NAL_FORBIDDEN_BIT_MASK != 0
+    {
         return false;
     }
-    let is_sps = kind == ParameterSetKind::Sps;
+    #[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
+    let is_sps = kind == Some(ParameterSetKind::Sps);
     match codec {
         #[cfg(feature = "h264")]
         NalCodec::Avc => {
