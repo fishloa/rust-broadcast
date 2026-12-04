@@ -415,13 +415,27 @@ broadcast_core::impl_spec_display!(PcrDiscontinuity);
 /// PCR wrap. `discontinuity` is the packet's own `discontinuity_indicator`.
 #[must_use]
 pub fn pcr_discontinuity(previous: u64, current: u64, discontinuity: bool) -> PcrDiscontinuity {
+    pcr_discontinuity_with_limit(previous, current, discontinuity, PCR_DISCONTINUITY_LIMIT)
+}
+
+/// The same 2.3b judgement with a caller-supplied limit.
+///
+/// A live monitor may let the operator widen the 100 ms window; the clause
+/// and its wrap-safe arithmetic still live only here.
+#[must_use]
+pub fn pcr_discontinuity_with_limit(
+    previous: u64,
+    current: u64,
+    discontinuity: bool,
+    limit: Duration,
+) -> PcrDiscontinuity {
     if discontinuity {
         return PcrDiscontinuity::WithinRange;
     }
     let signed = pcr_signed_distance(previous, current);
-    let limit = PCR_DISCONTINUITY_LIMIT.as_millis() as u64 * PCR_TICKS_PER_MILLISECOND;
+    let ticks = limit.as_millis() as u64 * PCR_TICKS_PER_MILLISECOND;
     let magnitude = signed.unsigned_abs();
-    if magnitude <= limit {
+    if magnitude <= ticks {
         return PcrDiscontinuity::WithinRange;
     }
     if signed < 0 {

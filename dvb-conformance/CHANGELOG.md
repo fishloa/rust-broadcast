@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+
+- `ConformanceMonitor` now judges continuity counters, PCR discontinuities and the sync byte through `dvb_conformance::rules`, the same functions the file analyser uses. An adaptation-only packet no longer replaces the last payload-bearing packet, so a legal duplicate followed by the same payload packet is judged identically by both callers (#4784).
 
 ## [17.0.0] - 2026-12-04
 ### Breaking
