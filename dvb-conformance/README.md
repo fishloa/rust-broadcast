@@ -71,10 +71,13 @@ let stats = monitor.stats();
 assert!(stats.packets > 0 && stats.in_sync);
 ```
 
-`ConformanceMonitor::with_config(Config { .. })` tunes every threshold: PAT/PMT
-intervals, `pid_error_period`, sync acquire/loss counts, PCR repetition and
-discontinuity limits, PTS repetition, SI repetition intervals, the 3.4
-unreferenced-PID period, the 25 ms minimum gap and the `_other` intervals.
+`ConformanceMonitor::with_config(config)` tunes every threshold: build
+`Config::new(caller_cap)` (the tracked-SI-key bound is required), set the fields
+you need, then pass it in: PAT/PMT intervals, `pid_error_period`, sync
+acquire/loss counts, PCR repetition and discontinuity limits, PTS repetition,
+SI repetition intervals, the 3.4 unreferenced-PID period, the 25 ms minimum gap
+and the `_other` intervals. `Config` is `#[non_exhaustive]`, so a struct literal
+from outside the crate does not compile.
 Examples: `cargo run -p dvb-conformance --example monitor_stream` and
 `--example priority_breakdown`.
 
@@ -83,7 +86,7 @@ Examples: `cargo run -p dvb-conformance --example monitor_stream` and
 | Item | Purpose |
 |---|---|
 | `ConformanceMonitor` (`new`, `with_config`, `feed(packet, t) -> &[ConformanceEvent]`, `stats`) | The monitor |
-| `Config` | Hysteresis/timeout parameters (defaults are the TR 101 290 values) |
+| `Config` | Hysteresis/timeout parameters (`Config::new(max_tracked_si_keys)`, then field assignment; remaining defaults are the TR 101 290 values) |
 | `ConformanceEvent { indicator, priority, pid: Option<Pid>, at, detail }` | One raised error |
 | `Indicator` (28 variants; `priority()`, `name()`, `clause()`), `Priority` (`First`, `Second`, `Third`) | What was raised |
 | `Stats { packets, events, in_sync }` | Diagnostic counters |
