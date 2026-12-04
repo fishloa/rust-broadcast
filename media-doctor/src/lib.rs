@@ -54,7 +54,7 @@
 //!   `examples/check_playlists.rs`.
 //! - Validate a DASH MPD: [`check_dash_mpd`], `examples/check_mpd.rs`.
 //! - Check an MP4's `avcC`/`hvcC` against its SPS: [`check_mp4_file`],
-//!   [`ContainerCodecChecker`], `examples/check_mp4.rs`.
+//!   `examples/check_mp4.rs`.
 //! - Monitor a live feed and render Prometheus text: [`WatchState`],
 //!   [`render_metrics`] (feature `metrics`), `examples/watch_offline.rs`.
 //! - Serve the metrics over HTTP from a UDP input: [`udp`] and

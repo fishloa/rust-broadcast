@@ -100,14 +100,14 @@
 //! - See why a period rolled: [`writer::WriterEvent::PeriodOpened`],
 //!   [`writer::RollReason`], `examples/plan_in_memory.rs`.
 //! - Read a period back: [`read::parse_period_playlist`],
-//!   [`read::PeriodPlaylist`], `examples/plan_in_memory.rs`.
+//!   `examples/plan_in_memory.rs`.
 //! - Plan catch-up over the archive and the live tail: [`read::merge`],
 //!   [`read::LiveSegment`], [`read::window`], `examples/plan_in_memory.rs`.
 //! - Record a live trunk to disk: [`fs::FsRecorder`] (feature `fs`),
 //!   `examples/record_ts_file.rs`.
 //! - Mark programme boundaries from the DVB EIT:
-//!   [`ArchiveConfig::with_programme_service`], [`RecorderFeed`],
-//!   `examples/list_programmes.rs`.
+//!   [`ArchiveConfig::with_programme_service`], [`ProgrammeService`],
+//!   [`fs::FsRecorder::feed`], `examples/list_programmes.rs`.
 //! - Serve segments out of an archive: [`fs::FsArchive`] (feature `fs`); no
 //!   example yet.
 //! - Hand an archive from one recorder run to the next: [`fs::RecorderSlot`],

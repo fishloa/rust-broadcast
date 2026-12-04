@@ -27,7 +27,10 @@ fn main() {
         session.on_response(conn, http::StatusCode::UNAUTHORIZED, &headers, now(0));
     }
     while let Some(e) = session.next_event() {
-        println!("event: {e:?}");
+        match e {
+            broadcast_client::Event::AuthRequired { .. } => println!("auth required: {e:?}"),
+            other => println!("event: {other:?}"),
+        }
     }
     session
         .set_credentials(Credentials::bearer("secret-token"), now(0))

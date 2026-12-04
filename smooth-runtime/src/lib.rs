@@ -115,12 +115,10 @@
 //! - Play a static presentation from files: [`SmoothClient`], [`Action`],
 //!   [`Output`], `examples/play_static.rs`.
 //! - Play a live presentation with manifest refreshes:
-//!   [`SmoothClient::next_deadline`], [`SmoothClient::is_live`],
-//!   `examples/play_live.rs`.
+//!   [`SmoothClient::next_deadline`], `examples/play_live.rs`.
 //! - Retry a failed fetch: [`SmoothClient::on_failure`], [`Output::Retry`],
 //!   [`SmoothClient::retry`], `examples/play_static.rs`.
-//! - Stop on a fatal error: [`Output::Fatal`], [`SmoothError`],
-//!   `examples/play_live.rs`.
+//! - Stop on a fatal error: [`Output::Fatal`], `examples/play_live.rs`.
 //! - Choose the video `QualityLevel`: [`QualitySelector`],
 //!   [`SmoothClient::select_video_quality`]; no example yet.
 //! - Serve a live manifest and its fragments from a trunk:

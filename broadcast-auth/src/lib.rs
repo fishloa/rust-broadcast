@@ -63,7 +63,7 @@
 //!   `examples/client_flow.rs`.
 //! - Take credentials out of a URL: [`credentials_from_url`],
 //!   [`strip_userinfo`], `examples/client_flow.rs`.
-//! - Read what a server offers: [`parse_challenges`], [`Challenge`],
+//! - Read what a server offers: [`parse_challenges`],
 //!   `examples/client_flow.rs`.
 //! - Challenge and verify on a server: [`Verifier`], [`AuthResult`],
 //!   `examples/server_verify.rs`.

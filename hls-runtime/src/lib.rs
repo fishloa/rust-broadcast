@@ -113,7 +113,7 @@
 //! - Play an on-demand fMP4 playlist: [`client::HlsClient`],
 //!   [`client::Output`], `examples/play_vod.rs`.
 //! - Follow a live LL-HLS playlist with blocking reloads and parts:
-//!   [`client::Action::FetchPlaylist`], [`client::BlockingReload`],
+//!   [`client::Action::FetchPlaylist`], [`client::HlsClient::on_playlist`],
 //!   `examples/client_stepping.rs`.
 //! - Retry or give up on a failed fetch: [`client::HlsClient::on_failure`],
 //!   [`client::FailureVerdict`], [`client::HlsClient::retry_resource`],
@@ -122,7 +122,7 @@
 //!   [`client::HlsClient::skip_resource_due_to`], [`client::SkipReason`],
 //!   `examples/fetch_failures.rs`.
 //! - Know when to poll again: [`client::Action::Wait`],
-//!   [`client::HlsClient::next_deadline`], `examples/client_stepping.rs`.
+//!   `examples/client_stepping.rs`.
 //! - Supply AES-128 keys: [`client::Action::FetchKey`],
 //!   [`client::HlsClient::on_key`]; no example yet.
 //! - Serve LL-HLS playlists and parts from a trunk: [`server::HlsOrigin`],

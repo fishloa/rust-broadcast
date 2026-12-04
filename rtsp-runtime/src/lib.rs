@@ -100,7 +100,7 @@
 //!   [`ClientSession::with_credentials`], [`ClientEvent::AuthRetry`],
 //!   `examples/client_auth.rs`.
 //! - Parse, offer and serialize a `Transport` header: [`Transport`],
-//!   [`TransportSpec`], `examples/transport_and_framing.rs`.
+//!   [`Transport::parse`], `examples/transport_and_framing.rs`.
 //! - Demultiplex interleaved RTP and RTCP from a TCP byte stream:
 //!   [`InterleavedFrame`], [`interleaved::parse_frames`],
 //!   `examples/transport_and_framing.rs`.
