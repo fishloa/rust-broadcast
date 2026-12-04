@@ -32,9 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- CEA-608 roll-up honours ANSI/CTA-608-E S-2019 Annex C.10/C.15/C.4: entering roll-up from pop-on or paint-on erases both caption memories, an RU command inside roll-up keeps the displayed base row, and a PAC whose base row is above the roll-up depth moves the base row down to the depth instead of clipping the window (R12-5, #4730).
 - CEA-708: `DefineWindow` on an existing window with another row count keeps the text on screen and leaves the pen writable; the grid grows with blank rows or shrinks keeping the rows the pen needs, and the pen is clamped into it (R12-4, #4730).
 - CEA-708: `BS` erases the one cell it backs over instead of truncating the rest of the row (R12-9, #4730).
 - CEA-708: an extended service block header carrying a number below 7, which §6.2.2 does not permit, is ignored instead of being routed to service 1-6 (R12-14, #4730).
+- CEA-708: `SetPenAttributes` with a non-zero text tag leaves the other pen attributes unchanged, as §8.10.5.9 (corrected by the May 2023 errata) requires; a zero text tag still applies them.
+- CEA-708: an identical repeated `DefineWindow` is ignored, so it no longer reapplies preset styles over attributes changed by `SetWindowAttributes` or `SetPenAttributes` (§8.10.5.2).
+- CEA-708: out-of-range `DefineWindow` row and column counts are clamped to the §8.10.5.2 maxima (12 rows, 42 columns) instead of being exposed as 16 and 64.
+- CEA-708: G2 box-drawing codes `0x7A`–`0x7F` decode to their Table 17 glyphs instead of the undefined-character underscore fallback.
 
 ## [0.11.0] - 2026-11-22
 ### Breaking

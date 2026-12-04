@@ -178,6 +178,8 @@ const P3_OFFSET: usize = 3;
 const P4_OFFSET: usize = 4;
 const P5_OFFSET: usize = 5;
 const P6_OFFSET: usize = 6;
+/// Number of parameter bytes in a DefineWindow command (§8.10.5.2).
+const DEFINE_WINDOW_PARAMS: usize = 6;
 
 /// Masks / shifts of the DefineWindow window fields (§8.10.5.2).
 const WINDOW_PRIORITY_MASK: u8 = 0x07;
@@ -213,6 +215,8 @@ const UNDERLINE_SHIFT: u32 = 6;
 const PEN_EDGE_TYPE_SHIFT: u32 = 3;
 const PEN_EDGE_TYPE_MASK: u8 = 0x07;
 const FONT_STYLE_MASK: u8 = 0x07;
+const TEXT_TAG_SHIFT: u32 = 4;
+const TEXT_TAG_MASK: u8 = 0x0F;
 const PEN_ROW_MASK: u8 = 0x0F;
 const PEN_COL_MASK: u8 = 0x3F;
 
@@ -314,6 +318,8 @@ pub struct Window {
     pub bg_opacity: Opacity,
     /// Text grid, `row_count` rows of `column_count` chars (rows are `String`s).
     rows: Vec<String>,
+    /// The six DefineWindow parameter bytes of the last applied definition.
+    definition: Option<[u8; DEFINE_WINDOW_PARAMS]>,
     /// Current pen row.
     pen_row: usize,
     /// Current pen column.
@@ -355,6 +361,7 @@ impl Window {
             bg_color: Color::BLACK,
             bg_opacity: Opacity::Solid,
             rows: Vec::new(),
+            definition: None,
             pen_row: 0,
             pen_col: 0,
         }
@@ -891,7 +898,8 @@ impl Cea708Decoder {
         WINDOW_MAP_CMD_LEN
     }
 
-    /// DefineWindow DF0–DF7 (§8.10.5.2): 6 parameter bytes.
+    /// DefineWindow DF0–DF7 (§8.10.5.2): 6 parameter bytes. A repeat of the
+    /// stored definition is ignored, including its style presets.
     fn define_window(service: &mut Service, data: &[u8]) -> usize {
         const TOTAL: usize = 7;
         if data.len() < TOTAL {
@@ -905,8 +913,14 @@ impl Cea708Decoder {
         let p5 = data[P5_OFFSET];
         let p6 = data[P6_OFFSET];
 
+        let params = [p1, p2, p3, p4, p5, p6];
         let creating = service.windows[id].is_none();
         let w = service.windows[id].get_or_insert_with(Window::new);
+        if !creating && w.definition == Some(params) {
+            service.current_window = Some(id);
+            return TOTAL;
+        }
+        w.definition = Some(params);
 
         w.priority = p1 & WINDOW_PRIORITY_MASK;
         w.column_lock = (p1 >> COLUMN_LOCK_SHIFT) & BIT_FLAG_MASK != 0;
@@ -920,8 +934,10 @@ impl Cea708Decoder {
         w.anchor_vertical = p2 & ANCHOR_VERTICAL_MASK;
         w.anchor_horizontal = p3;
         w.anchor_point = AnchorPoint::from_bits((p4 >> ANCHOR_POINT_SHIFT) & ANCHOR_POINT_MASK);
-        w.row_count = (p4 & ROW_COUNT_MASK) + 1;
-        w.column_count = (p5 & COLUMN_COUNT_MASK) + 1;
+        let rc = ((p4 & ROW_COUNT_MASK) as usize).min(MAX_WINDOW_ROWS - 1) as u8;
+        let cc = ((p5 & COLUMN_COUNT_MASK) as usize).min(MAX_WINDOW_COLS - 1) as u8;
+        w.row_count = rc + 1;
+        w.column_count = cc + 1;
         w.window_style = (p6 >> WINDOW_STYLE_SHIFT) & WINDOW_STYLE_MASK;
         w.pen_style = p6 & PEN_STYLE_MASK;
 
@@ -989,7 +1005,8 @@ impl Cea708Decoder {
         TOTAL
     }
 
-    /// SetPenAttributes SPA (§8.10.5.9): 2 parameter bytes.
+    /// SetPenAttributes SPA (§8.10.5.9): 2 parameter bytes. A non-zero text
+    /// tag takes priority, so the other attributes in the command are ignored.
     fn set_pen_attributes(service: &mut Service, data: &[u8]) -> usize {
         const TOTAL: usize = 3;
         if data.len() < TOTAL {
@@ -997,7 +1014,10 @@ impl Cea708Decoder {
         }
         let p1 = data[P1_OFFSET];
         let p2 = data[P2_OFFSET];
-        if let Some(w) = service.current() {
+        let text_tag = (p1 >> TEXT_TAG_SHIFT) & TEXT_TAG_MASK;
+        if let Some(w) = service.current()
+            && text_tag == 0
+        {
             w.pen_offset = PenOffset::from_bits((p1 >> PEN_OFFSET_SHIFT) & COLOR_COMPONENT_MASK);
             w.pen_size = PenSize::from_bits(p1 & COLOR_COMPONENT_MASK);
             w.italics = (p2 >> ITALICS_SHIFT) & BIT_FLAG_MASK != 0;
@@ -1091,7 +1111,13 @@ impl Cea708Decoder {
             0x77 => '\u{215C}', // ⅜
             0x78 => '\u{215D}', // ⅝
             0x79 => '\u{215E}', // ⅞
-            _ => '_',           // unsupported G2 ⇒ underscore (Table 28 floor)
+            0x7A => '\u{2502}',
+            0x7B => '\u{2510}',
+            0x7C => '\u{2514}',
+            0x7D => '\u{2014}',
+            0x7E => '\u{2518}',
+            0x7F => '\u{250C}',
+            _ => '_', // unsupported G2 ⇒ underscore (Table 28 floor)
         }
     }
 
@@ -1514,5 +1540,63 @@ mod tests {
         dec.push_packet(&packet);
         assert_eq!(dec.service_text(1), "");
         assert!(dec.windows(1)[0].is_none());
+    }
+
+    #[test]
+    fn spa_nonzero_text_tag_takes_priority() {
+        let mut dec = Cea708Decoder::new();
+        let mut cmds = DF0_3_ROWS.to_vec();
+        cmds.extend_from_slice(&[0x90, 0x4A, 0xCA]);
+        dec.push_packet(&ccp(1, &cmds));
+        let w = dec.windows(1)[0].as_ref().unwrap();
+        assert_eq!(w.pen_size, PenSize::Standard);
+        assert_eq!(w.font_style, FontStyle::Default);
+        assert!(!w.italics);
+        assert!(!w.underline);
+        assert_eq!(w.edge_type, EdgeType::None);
+    }
+
+    #[test]
+    fn spa_zero_text_tag_applies_pen_attributes() {
+        let mut dec = Cea708Decoder::new();
+        let mut cmds = DF0_3_ROWS.to_vec();
+        cmds.extend_from_slice(&[0x90, 0x0A, 0xCA]);
+        dec.push_packet(&ccp(1, &cmds));
+        let w = dec.windows(1)[0].as_ref().unwrap();
+        assert_eq!(w.pen_size, PenSize::Large);
+        assert_eq!(w.font_style, FontStyle::ProportionalSerif);
+        assert!(w.italics);
+        assert!(w.underline);
+        assert_eq!(w.edge_type, EdgeType::Raised);
+    }
+
+    #[test]
+    fn identical_define_window_does_not_reapply_styles() {
+        let mut dec = Cea708Decoder::new();
+        let df = [0x9A, 0x38, 0x4A, 0xD1, 0x8B, 0x0F, 0x11];
+        let mut cmds = df.to_vec();
+        cmds.extend_from_slice(&[0x97, 0x64, 0x53, 0x88, 0x22]);
+        cmds.extend_from_slice(&df);
+        dec.push_packet(&ccp(1, &cmds));
+        let w = dec.windows(1)[2].as_ref().unwrap();
+        assert_eq!(w.border_type, EdgeType::RightDropShadow);
+    }
+
+    #[test]
+    fn define_window_counts_stay_within_spec_ranges() {
+        let mut dec = Cea708Decoder::new();
+        dec.push_packet(&ccp(1, &[0x98, 0x20, 0x00, 0x00, 0x8F, 0x3F, 0x00]));
+        let w = dec.windows(1)[0].as_ref().unwrap();
+        assert_eq!(w.row_count, 12);
+        assert_eq!(w.column_count, 42);
+    }
+
+    #[test]
+    fn g2_box_drawing_characters_are_decoded() {
+        let mut dec = Cea708Decoder::new();
+        let mut cmds = DF0_3_ROWS.to_vec();
+        cmds.extend_from_slice(&[0x10, 0x7A, 0x10, 0x7D]);
+        dec.push_packet(&ccp(1, &cmds));
+        assert_eq!(dec.service_text(1), "│—");
     }
 }
