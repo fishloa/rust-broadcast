@@ -87,6 +87,7 @@ use broadcast_common::clock33::Clock33;
 use broadcast_common::crc32_mpeg2;
 use broadcast_core::Serialize;
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
+use broadcast_core::range::ByteRange;
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::{Rounding, Timescale, rescale_i64, rescale_u64};
 use mpeg_pes::{Dts, PesHeader, PesPacket, Pts, StreamId};
@@ -110,7 +111,7 @@ use broadcast_bitstream::nal::{AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, nal_unit_ty
 use broadcast_core::ids::TrackId;
 use isobmff::mp4esds::{EsdsBox, OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO};
 use isobmff::nalu_types::HEVC_SPS_NUT;
-use mpeg_ts::descriptor_loop::{DESCRIPTOR_HEADER_LEN, RawDescriptorLoop};
+use mpeg_ts::descriptor_loop::RawDescriptorLoop;
 
 // ── PID / PSI constants (ISO/IEC 13818-1 §2.4.4) ────────────────────────────
 
@@ -398,6 +399,24 @@ fn clamped_damage(track: TrackId, samples: u64) -> Damage {
         DamageLocation::new()
             .with_track(track)
             .with_ordinal(samples),
+    )
+}
+
+pub(crate) const ES_INFO_DAMAGE: &str =
+    "PMT ES_info inherited descriptor loop ended mid-descriptor, tail dropped";
+
+fn es_info_damage(track: TrackId, dropped: DroppedDescriptor) -> Damage {
+    let offset = u64::try_from(dropped.offset).unwrap_or_default();
+    let len = u64::try_from(dropped.len).unwrap_or_default();
+    Damage::new(
+        DamageKind::MetadataSkipped,
+        Severity::Informational,
+        ES_INFO_DAMAGE,
+    )
+    .with_location(
+        DamageLocation::new()
+            .with_byte_range(ByteRange::new(offset, len))
+            .with_track(track),
     )
 }
 
@@ -735,6 +754,10 @@ pub struct TsMuxStage {
     discontinuity_marks: Vec<Pid>,
     pcr_gap_breaks: u64,
     damage: Option<Damage>,
+    /// Tracks whose dropped `ES_info` tail is already reported (at most one
+    /// entry per announced track), and the reports not yet taken.
+    es_info_reported: Vec<TrackId>,
+    es_info_damage: VecDeque<Damage>,
     /// Samples stamped earlier than the stream origin and clamped to it, and
     /// the report of those not yet taken.
     clamped_samples: u64,
@@ -837,6 +860,8 @@ impl TsMuxStage {
             discontinuity_marks: Vec::new(),
             pcr_gap_breaks: 0,
             damage: None,
+            es_info_reported: Vec::new(),
+            es_info_damage: VecDeque::new(),
             clamped_samples: 0,
             clamp_damage: None,
             ids: IdAllocator::retaining(),
@@ -845,15 +870,21 @@ impl TsMuxStage {
         }
     }
 
-    /// The report of PCR gaps left unfilled since the last call (or, once
-    /// none is waiting, of samples stamped at the stream origin because they
-    /// decoded before it), or `None` when there is nothing to report.
+    /// The report of PCR gaps left unfilled since the last call, then (once
+    /// none is waiting) one `MetadataSkipped` report per track whose PMT
+    /// `ES_info` descriptor loop ended mid-descriptor and had its tail
+    /// dropped, then of samples stamped at the stream origin because they
+    /// decoded before it; `None` when there is nothing to report.
     ///
-    /// Reports coalesce: one report covers every break since the previous
-    /// call, names the track of the latest, and its ordinal is the running
-    /// count of breaks. A call returns one report; call again for the next.
+    /// PCR-gap and clamp reports coalesce: one report covers every event since
+    /// the previous call, names the track of the latest, and its ordinal is
+    /// the running count. A dropped-tail report is made once per track. A call
+    /// returns one report; call again for the next.
     pub fn take_damage(&mut self) -> Option<Damage> {
-        self.damage.take().or_else(|| self.clamp_damage.take())
+        self.damage
+            .take()
+            .or_else(|| self.es_info_damage.pop_front())
+            .or_else(|| self.clamp_damage.take())
     }
 
     /// The configured PAT/PMT repetition interval (`None` = written once).
@@ -938,7 +969,14 @@ impl TsMuxStage {
     /// plan; every other track keeps the PID and `stream_id` it was given.
     fn rebuild_plans(&mut self) -> Result<()> {
         let specs: Vec<TrackSpec> = self.tracks.iter().map(|t| t.spec.clone()).collect();
-        let (plans, planned_idx) = plan_plans_with(&specs, &mut self.ids)?;
+        let (plans, planned_idx, dropped) = plan_plans_with(&specs, &mut self.ids)?;
+        for (track, dropped) in dropped {
+            if !self.es_info_reported.contains(&track) {
+                self.es_info_reported.push(track);
+                self.es_info_damage
+                    .push_back(es_info_damage(track, dropped));
+            }
+        }
         for track in &mut self.tracks {
             track.plan = None;
         }
@@ -1426,8 +1464,8 @@ impl Iterator for PcrGap {
 /// Returns the plans in track order plus the parallel indices of the planned
 /// tracks within `specs` (so a caller can select the matching samples).
 pub(crate) fn plan_elementary_streams(specs: &[TrackSpec]) -> Result<(Vec<EsPlan>, Vec<usize>)> {
-    let planned = plan_plans(specs)?;
-    if planned.0.is_empty() {
+    let (plans, planned_idx, _) = plan_plans(specs)?;
+    if plans.is_empty() {
         if let Some((codec, reason)) = specs.iter().find_map(|s| refused_codec(&s.config)) {
             return Err(Error::UnsupportedTsCodec { codec, reason });
         }
@@ -1436,7 +1474,7 @@ pub(crate) fn plan_elementary_streams(specs: &[TrackSpec]) -> Result<(Vec<EsPlan
             "MPEG-audio/AC-3/E-AC-3/AC-4/DTS/MPEG-H/Data)"
         )));
     }
-    Ok(planned)
+    Ok((plans, planned_idx))
 }
 
 /// The reason a codec has no transport-stream carriage in this crate, for the
@@ -1463,19 +1501,19 @@ fn refused_codec(config: &CodecConfig) -> Option<(&'static str, &'static str)> {
 
 /// [`plan_elementary_streams`] without the "nothing carriable" rejection, for
 /// a caller that only announced tracks and has not fed a sample yet.
-fn plan_plans(specs: &[TrackSpec]) -> Result<(Vec<EsPlan>, Vec<usize>)> {
+type PlannedStreams = (Vec<EsPlan>, Vec<usize>, Vec<(TrackId, DroppedDescriptor)>);
+
+fn plan_plans(specs: &[TrackSpec]) -> Result<PlannedStreams> {
     plan_plans_with(specs, &mut IdAllocator::positional())
 }
 
 /// [`plan_plans`] assigning PIDs and `stream_id`s through `ids`: a positional
 /// allocator numbers the carriable tracks in order, a retaining one keeps each
 /// track's identifiers for as long as the track lives.
-fn plan_plans_with(
-    specs: &[TrackSpec],
-    ids: &mut IdAllocator,
-) -> Result<(Vec<EsPlan>, Vec<usize>)> {
+fn plan_plans_with(specs: &[TrackSpec], ids: &mut IdAllocator) -> Result<PlannedStreams> {
     let mut plans: Vec<EsPlan> = Vec::new();
     let mut planned_idx: Vec<usize> = Vec::new();
+    let mut dropped: Vec<(TrackId, DroppedDescriptor)> = Vec::new();
     for (idx, spec) in specs.iter().enumerate() {
         // A data track carries the identity of the container it came from;
         // the TS muxer places only a TS elementary-stream identity. The other
@@ -1548,7 +1586,10 @@ fn plan_plans_with(
             } if !descriptors.is_empty() => descriptors.as_slice(),
             _ => spec.es_info_descriptors.as_slice(),
         };
-        let descriptors = merge_es_info_descriptors(inherited, &synthesized)?;
+        let (descriptors, dropped_tail) = merge_es_info_descriptors(inherited, &synthesized)?;
+        if let Some(tail) = dropped_tail {
+            dropped.push((spec.track_id, tail));
+        }
         plans.push(EsPlan {
             pid,
             stream_id,
@@ -1561,7 +1602,7 @@ fn plan_plans_with(
         });
         planned_idx.push(idx);
     }
-    Ok((plans, planned_idx))
+    Ok((plans, planned_idx, dropped))
 }
 
 /// Which `stream_id` family (ISO/IEC 13818-1 Table 2-22) a track takes.
@@ -1727,14 +1768,29 @@ impl IdAllocator {
 /// - Every other inherited descriptor passes through, in source order.
 /// - `synthesized` is then appended.
 ///
-/// A malformed inherited loop (a truncated trailing `tag`/`length` pair) is
-/// walked only up to its last complete descriptor, mirroring the demux
+/// The malformed tail of an inherited `ES_info` descriptor loop, in offsets
+/// within that loop (not within the input): where the walk stopped and how
+/// many bytes it left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DroppedDescriptor {
+    offset: usize,
+    len: usize,
+}
+
+/// Merge the inherited loop with the synthesized descriptors and return the
+/// merged bytes plus the dropped tail, if the inherited loop ended with an
+/// incomplete descriptor.
+///
+/// A malformed inherited loop is walked only up to its last complete descriptor, mirroring the demux
 /// side's own defensive TLV walk (`ts_demux::Codec::refine_with_descriptors`).
 ///
 /// Returns [`Error::BufferCapExceeded`] — naming the 4095-byte `ES_info_length`
 /// cap (§2.4.4.9) — if the merged loop would overflow it, rather than
 /// silently truncating into a malformed PMT.
-fn merge_es_info_descriptors(inherited: &[u8], synthesized: &[Vec<u8>]) -> Result<Vec<u8>> {
+fn merge_es_info_descriptors(
+    inherited: &[u8],
+    synthesized: &[Vec<u8>],
+) -> Result<(Vec<u8>, Option<DroppedDescriptor>)> {
     let synthesized_keys: Vec<(u8, Option<u8>)> = synthesized
         .iter()
         .filter_map(|d| {
@@ -1744,19 +1800,27 @@ fn merge_es_info_descriptors(inherited: &[u8], synthesized: &[Vec<u8>]) -> Resul
         })
         .collect();
 
+    let mut dropped = None;
     let mut out = Vec::with_capacity(inherited.len() + total_param_len(synthesized));
     for item in RawDescriptorLoop::new(inherited).entries() {
-        let (tag, body, raw) = match item {
-            Ok(e) => (e.tag, e.body, e.raw),
-            Err(mpeg_ts::Error::DescriptorBodyTruncated { offset, tag, .. }) => {
-                let tail = &inherited[offset..];
-                (tag, &tail[DESCRIPTOR_HEADER_LEN..], tail)
+        let entry = match item {
+            Ok(entry) => entry,
+            Err(err) => {
+                let offset = match err {
+                    mpeg_ts::Error::DescriptorBodyTruncated { offset, .. }
+                    | mpeg_ts::Error::DescriptorHeaderTruncated { offset, .. } => offset,
+                    _ => inherited.len(),
+                };
+                dropped = Some(DroppedDescriptor {
+                    offset,
+                    len: inherited.len().saturating_sub(offset),
+                });
+                break;
             }
-            Err(_) => break,
         };
-        let key = descriptor_dedup_key(tag, body);
-        if tag != DESCRIPTOR_TAG_CA && !synthesized_keys.contains(&key) {
-            out.extend_from_slice(raw);
+        let key = descriptor_dedup_key(entry.tag, entry.body);
+        if entry.tag != DESCRIPTOR_TAG_CA && !synthesized_keys.contains(&key) {
+            out.extend_from_slice(entry.raw);
         }
     }
     for d in synthesized {
@@ -1769,7 +1833,7 @@ fn merge_es_info_descriptors(inherited: &[u8], synthesized: &[Vec<u8>]) -> Resul
             cap: MAX_ES_INFO_LENGTH,
         });
     }
-    Ok(out)
+    Ok((out, dropped))
 }
 
 /// The dedup key [`merge_es_info_descriptors`] compares an inherited
@@ -3299,6 +3363,55 @@ mod tests {
     // ── ES_info descriptor passthrough policy (issue #775) ──────────────────
 
     #[test]
+    fn merge_es_info_descriptors_drops_a_truncated_tail_before_appending() {
+        // A trailing ISO_639_language_descriptor declares nine body bytes but
+        // carries one. Keeping it would make its length swallow the
+        // synthesized registration descriptor appended after it (#4789).
+        let inherited = alloc::vec![
+            DESCRIPTOR_TAG_ISO_639_LANGUAGE_FOR_TEST,
+            0x04,
+            b'H',
+            b'E',
+            b'V',
+            b'C',
+            0x0A,
+            0x09,
+            0x01
+        ];
+        let synthesized = alloc::vec![alloc::vec![0x05, 0x04, b'D', b'O', b'V', b'I']];
+        let (merged, dropped) =
+            merge_es_info_descriptors(&inherited, &synthesized).expect("no overflow");
+        assert_eq!(
+            dropped,
+            Some(DroppedDescriptor { offset: 6, len: 3 }),
+            "the truncated tail is returned for a damage report"
+        );
+        let entries: alloc::vec::Vec<_> = RawDescriptorLoop::new(&merged).entries().collect();
+        assert!(
+            entries.iter().all(|e| e.is_ok()),
+            "every descriptor in the merged loop must be framed: {entries:?}"
+        );
+        assert_eq!(
+            merged,
+            alloc::vec![
+                DESCRIPTOR_TAG_ISO_639_LANGUAGE_FOR_TEST,
+                0x04,
+                b'H',
+                b'E',
+                b'V',
+                b'C',
+                0x05,
+                0x04,
+                b'D',
+                b'O',
+                b'V',
+                b'I'
+            ],
+            "the complete descriptor survives and only the truncated tail is dropped"
+        );
+    }
+
+    #[test]
     fn merge_es_info_descriptors_denies_ca_and_preserves_order() {
         // ISO_639_language_descriptor (tag 0x0A), then a CA_descriptor (tag
         // 0x09) sandwiched in the middle, then a private descriptor (tag
@@ -3319,7 +3432,9 @@ mod tests {
         inherited.extend_from_slice(&ca);
         inherited.extend_from_slice(&private);
 
-        let merged = merge_es_info_descriptors(&inherited, &[]).expect("no overflow");
+        let merged = merge_es_info_descriptors(&inherited, &[])
+            .expect("no overflow")
+            .0;
 
         let mut expected = lang;
         expected.extend_from_slice(&private);
@@ -3352,7 +3467,9 @@ mod tests {
         inherited.extend_from_slice(&after);
 
         let synthesized = alloc::vec![mpegh_3daudio_descriptor(0x0B, 0x01).unwrap()];
-        let merged = merge_es_info_descriptors(&inherited, &synthesized).expect("no overflow");
+        let merged = merge_es_info_descriptors(&inherited, &synthesized)
+            .expect("no overflow")
+            .0;
 
         // Exactly one occurrence of the extension tag, holding the
         // synthesized (grounded-in-CodecConfig) bytes, not the stale
@@ -3396,7 +3513,9 @@ mod tests {
         let inherited = other_extension.clone();
 
         let synthesized = alloc::vec![mpegh_3daudio_descriptor(0x0B, 0x01).unwrap()];
-        let merged = merge_es_info_descriptors(&inherited, &synthesized).expect("no overflow");
+        let merged = merge_es_info_descriptors(&inherited, &synthesized)
+            .expect("no overflow")
+            .0;
 
         let mut expected = other_extension;
         expected.extend_from_slice(&mpegh_3daudio_descriptor(0x0B, 0x01).unwrap());
@@ -3417,7 +3536,9 @@ mod tests {
             core::iter::repeat_n(descriptor, 1365).flatten().collect();
         assert_eq!(at_cap.len(), MAX_ES_INFO_LENGTH);
         assert_eq!(
-            merge_es_info_descriptors(&at_cap, &[]).expect("exactly at the cap is legal"),
+            merge_es_info_descriptors(&at_cap, &[])
+                .expect("exactly at the cap is legal")
+                .0,
             at_cap,
             "a loop of exactly the cap is neither truncated nor refused"
         );
@@ -3786,6 +3907,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A truncated inherited descriptor dropped from a PMT `ES_info` loop is
+    /// reported through the stage's damage channel, not silently discarded.
+    #[test]
+    fn a_truncated_es_info_descriptor_is_stage_damage() {
+        let mut stage = TsMuxStage::new(None, u64::MAX, Duration::ZERO);
+        let mut spec = TrackSpec::new(
+            TrackId::new(1),
+            Timescale::new(90_000).expect("valid timescale"),
+            CodecConfig::Data {
+                identity: DataIdentity::Ts {
+                    stream_type: 0x06,
+                    descriptors: Vec::new(),
+                    carriage: DataCarriage::Pes,
+                },
+            },
+        );
+        spec.es_info_descriptors = alloc::vec![0x0A, 0x09, 0x01];
+        stage
+            .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
+            .expect("a track with a malformed descriptor loop is carried");
+        assert!(
+            stage.take_damage().is_some_and(|damage| {
+                damage.kind() == DamageKind::MetadataSkipped
+                    && damage.location().track() == Some(TrackId::new(1))
+            }),
+            "the dropped descriptor tail must be reported"
+        );
     }
 
     #[test]

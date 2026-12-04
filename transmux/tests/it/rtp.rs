@@ -2781,14 +2781,81 @@ fn depacketising_h264_without_config_uses_a_four_byte_length_prefix() {
     }
 }
 
-// ── Issue #4154: a timeline break marks an audio talkspurt, not a video AU ──
+// ── Issue #4781: an AAC marker means end of access unit, never talkspurt ──
+
+/// An AAC access unit fragmented after a discontinuity has exactly one marker,
+/// on its last packet (RFC 3640 §3.1); RFC 3551's talkspurt marker belongs to
+/// generic audio, not to this payload format.
+#[test]
+fn a_fragmented_aac_access_unit_after_a_break_reassembles() {
+    use broadcast_core::stage::{Instant, Stage};
+    use rtp_packet::payload::aac;
+    use transmux::mux_stage::{MuxInput, MuxOutput};
+
+    let media = demux_fixture();
+    let audio = media
+        .tracks
+        .iter()
+        .find(|t| matches!(t.spec.config, CodecConfig::Aac { .. }))
+        .expect("fixture audio track");
+    let sample = audio
+        .samples
+        .iter()
+        .find(|s| s.data.len() > 60)
+        .expect("a sample larger than the payload budget");
+    let mut stage = RtpPacketiserStage::new(60).with_ssrc(SSRC);
+    stage
+        .feed(MuxInput::Track(Box::new(audio.spec.clone())), Instant::ZERO)
+        .expect("announce audio");
+    while let Some(MuxOutput::Bytes(_)) = stage.poll() {}
+    stage
+        .feed(
+            MuxInput::Discontinuity {
+                track: Some(audio.spec.track_id),
+            },
+            Instant::ZERO,
+        )
+        .expect("a break is expressible");
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: audio.spec.track_id,
+                sample: sample.clone(),
+            },
+            Instant::ZERO,
+        )
+        .expect("audio sample");
+    let mut packets = Vec::new();
+    while let Some(MuxOutput::Bytes(bytes)) = stage.poll() {
+        if let Some(packet) = RtpPacket::from_contiguous(bytes) {
+            packets.push(packet);
+        }
+    }
+    assert!(packets.len() > 1, "the access unit must be fragmented");
+    let markers: Vec<_> = packets.iter().map(|p| parse_hdr(p).2).collect();
+    assert_eq!(
+        markers,
+        [vec![false; packets.len() - 1], vec![true]].concat(),
+        "only the last fragment carries the marker"
+    );
+    let raw: Vec<Vec<u8>> = packets
+        .iter()
+        .map(|p| {
+            let mut bytes = p.header.to_vec();
+            bytes.extend_from_slice(&p.payload);
+            bytes
+        })
+        .collect();
+    let aus = aac::reassemble(&raw).expect("the fragmented AU reassembles");
+    assert_eq!(aus.len(), 1, "exactly one access unit");
+    assert_eq!(aus[0].data, &sample.data[..]);
+}
 
 /// A [`MuxInput::Discontinuity`] is expressed by the only per-format signal
-/// RTP has left: the marker bit means "first packet of a talkspurt" for audio
-/// (RFC 3551 §4.1), and "last packet of an access unit" for H.264
-/// (RFC 6184 §5.1). Sequence numbers and timestamps are untouched.
+/// RTP has left: for H.264 the marker bit means "last packet of the access
+/// unit" (RFC 6184 §5.1). Sequence numbers and timestamps are untouched.
 #[test]
-fn a_timeline_break_marks_the_next_audio_talkspurt_and_never_a_video_frame() {
+fn a_timeline_break_never_adds_an_h264_marker() {
     use broadcast_core::stage::{Instant, Stage};
     use transmux::mux_stage::{MuxInput, MuxOutput};
 
@@ -2803,67 +2870,14 @@ fn a_timeline_break_marks_the_next_audio_talkspurt_and_never_a_video_frame() {
     }
 
     let media = demux_fixture();
-    let audio = media
-        .tracks
-        .iter()
-        .find(|t| matches!(t.spec.config, CodecConfig::Aac { .. }))
-        .expect("fixture audio track");
     let video = media
         .tracks
         .iter()
         .find(|t| matches!(t.spec.config, CodecConfig::Avc { .. }))
         .expect("fixture video track");
     assert!(
-        audio.samples.len() > 4,
-        "the break needs samples on both sides"
-    );
-
-    // An MTU small enough to fragment one AAC access unit over several
-    // packets, so the *first* packet's marker is observable on its own.
-    let mut audio_stage = RtpPacketiserStage::new(60).with_ssrc(SSRC);
-    audio_stage
-        .feed(MuxInput::Track(Box::new(audio.spec.clone())), Instant::ZERO)
-        .expect("announce audio");
-    packets(&mut audio_stage);
-    let mut talkspurt = None;
-    for (i, sample) in audio.samples.iter().enumerate() {
-        if i == 3 {
-            audio_stage
-                .feed(
-                    MuxInput::Discontinuity {
-                        track: Some(audio.spec.track_id),
-                    },
-                    Instant::ZERO,
-                )
-                .expect("a break is expressible");
-        }
-        audio_stage
-            .feed(
-                MuxInput::Sample {
-                    track: audio.spec.track_id,
-                    sample: sample.clone(),
-                },
-                Instant::ZERO,
-            )
-            .expect("audio sample");
-        let got = packets(&mut audio_stage);
-        if i == 3 {
-            assert!(
-                got.len() > 1,
-                "the test's MTU must fragment the access unit, got {} packet(s)",
-                got.len()
-            );
-            talkspurt = Some(got);
-        }
-    }
-    let talkspurt = talkspurt.expect("a break at sample 3");
-    assert!(
-        parse_hdr(&talkspurt[0]).2,
-        "the first packet after the break opens a talkspurt"
-    );
-    assert!(
-        parse_hdr(&talkspurt[talkspurt.len() - 1]).2,
-        "the last packet keeps its access-unit marker"
+        !video.samples.is_empty(),
+        "the break needs a video access unit"
     );
 
     // H.264: the marker means "last packet of the access unit", so the break

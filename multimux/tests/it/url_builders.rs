@@ -21,6 +21,12 @@ fn an_ipv6_host_is_bracketed_in_the_connect_address_and_tc_url() {
     assert!(!control.contains("://2001:db8::1"));
 }
 
+#[test]
+fn the_first_segment_reaches_the_rtmp_tc_url() {
+    let tc = multimux::test_seam::tc_url_for_test("rtmp://h/app/inst/key").unwrap();
+    assert_eq!(tc, "rtmp://h/app");
+}
+
 /// CHARACTERISATION (passes on old code too — pins the behaviour across
 /// the url migration).
 #[test]

@@ -3,12 +3,15 @@
 
 use multimux::push::rtmp::RtmpTransportConfig;
 use multimux::push::rtsp::RtspTransportConfig;
+use rtmp_runtime::target::RtmpTarget;
 
 #[test]
 fn rtmp_push_config_debug_hides_the_stream_key() {
-    let cfg = RtmpTransportConfig::default()
-        .with_app("live".into())
-        .with_stream_key("sk-live-9d2f-top-secret".into());
+    let cfg = RtmpTransportConfig::new(
+        RtmpTarget::from_parts("rtmp://h/live/key", "live", "sk-live-9d2f-top-secret")
+            .expect("a valid test target"),
+        multimux::source::default_timeouts(),
+    );
     let text = format!("{cfg:?}");
     assert!(!text.contains("sk-live-9d2f"), "{text}");
     assert!(text.contains("live"), "{text}");
