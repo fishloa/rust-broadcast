@@ -241,13 +241,27 @@ const SESSION_TRACKS_HOLD_MAX_WALL_SERVER: Duration = Duration::from_secs(1);
 const SESSION_TRACKS_HOLD_MAX_WALL_HEADEND: Duration = Duration::from_secs(2);
 
 /// Embedded: retries at 0.5 s then 1 s recover a short drop quickly. Provisional until measured on armv7/wasm32 (#4766).
-const RETRY_BACKOFF_STEPS_EMBEDDED: &[Duration] = &[Duration::from_millis(500), Duration::from_secs(1)];
+const RETRY_BACKOFF_STEPS_EMBEDDED: &[Duration] =
+    &[Duration::from_millis(500), Duration::from_secs(1)];
 /// Device: retries at 1, 2 and 4 s.
-const RETRY_BACKOFF_STEPS_DEVICE: &[Duration] = &[Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
+const RETRY_BACKOFF_STEPS_DEVICE: &[Duration] = &[
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
 /// Server: retries at 2, 4 and 8 s, the schedule the origin always used.
-const RETRY_BACKOFF_STEPS_SERVER: &[Duration] = &[Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8)];
+const RETRY_BACKOFF_STEPS_SERVER: &[Duration] = &[
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
 /// Headend: retries at 2, 4, 8 and 16 s spare a failed contribution upstream.
-const RETRY_BACKOFF_STEPS_HEADEND: &[Duration] = &[Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8), Duration::from_secs(16)];
+const RETRY_BACKOFF_STEPS_HEADEND: &[Duration] = &[
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(16),
+];
 /// Embedded: 5 s between retries once the steps are used. Provisional until measured on armv7/wasm32 (#4766).
 const RETRY_BACKOFF_CAP_EMBEDDED: Duration = Duration::from_secs(5);
 /// Device: 8 s between retries once the steps are used.
@@ -357,13 +371,27 @@ const TS_HTTP_READ_AHEAD_SLICE_HEADEND: Duration = Duration::from_millis(100);
 const TS_HTTP_MIN_SPAN: Duration = Duration::from_millis(1);
 
 /// Embedded: reconnects at 0.5 s then 1 s. Provisional until measured on armv7/wasm32 (#4766).
-const TS_HTTP_BACKOFF_STEPS_EMBEDDED: &[Duration] = &[Duration::from_millis(500), Duration::from_secs(1)];
+const TS_HTTP_BACKOFF_STEPS_EMBEDDED: &[Duration] =
+    &[Duration::from_millis(500), Duration::from_secs(1)];
 /// Device: reconnects at 1, 2 and 4 s.
-const TS_HTTP_BACKOFF_STEPS_DEVICE: &[Duration] = &[Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
+const TS_HTTP_BACKOFF_STEPS_DEVICE: &[Duration] = &[
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
 /// Server: reconnects at 2, 4 and 8 s, the schedule the origin always used.
-const TS_HTTP_BACKOFF_STEPS_SERVER: &[Duration] = &[Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8)];
+const TS_HTTP_BACKOFF_STEPS_SERVER: &[Duration] = &[
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
 /// Headend: reconnects at 2, 4, 8 and 16 s.
-const TS_HTTP_BACKOFF_STEPS_HEADEND: &[Duration] = &[Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8), Duration::from_secs(16)];
+const TS_HTTP_BACKOFF_STEPS_HEADEND: &[Duration] = &[
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(16),
+];
 /// Embedded: 5 s between reconnects once the steps are used. Provisional until measured on armv7/wasm32 (#4766).
 const TS_HTTP_BACKOFF_CAP_EMBEDDED: Duration = Duration::from_secs(5);
 /// Device: 8 s between reconnects once the steps are used.
@@ -417,9 +445,11 @@ const TS_HTTP_MAX_REFUSED_REASON_BYTES_SERVER: usize = 256;
 /// Headend: 1024 bytes of a refusal reason.
 const TS_HTTP_MAX_REFUSED_REASON_BYTES_HEADEND: usize = 1024;
 /// Embedded: 10 s of media read ahead, under a 64 MiB cap. Provisional until measured on armv7/wasm32 (#4766).
-const TS_HTTP_READ_AHEAD_EMBEDDED: ReadAhead = ReadAhead::time_and_bytes(Duration::from_secs(10), 64 << 20);
+const TS_HTTP_READ_AHEAD_EMBEDDED: ReadAhead =
+    ReadAhead::time_and_bytes(Duration::from_secs(10), 64 << 20);
 /// Device: 30 s of media read ahead, under a 512 MiB cap, a player's buffer.
-const TS_HTTP_READ_AHEAD_DEVICE: ReadAhead = ReadAhead::time_and_bytes(Duration::from_secs(30), 512 << 20);
+const TS_HTTP_READ_AHEAD_DEVICE: ReadAhead =
+    ReadAhead::time_and_bytes(Duration::from_secs(30), 512 << 20);
 /// Server: no pacing: an origin relays as fast as its upstream delivers, as it always did.
 const TS_HTTP_READ_AHEAD_SERVER: ReadAhead = ReadAhead::Unlimited;
 /// Headend: no pacing: a headend relays as fast as its upstream delivers.
@@ -490,7 +520,6 @@ const SRT_DRIFT_WINDOW_DEVICE: NonZeroU32 = non_zero_u32(512);
 const SRT_DRIFT_WINDOW_SERVER: NonZeroU32 = non_zero_u32(1000);
 /// Headend: 2000 packets per drift-sampling window.
 const SRT_DRIFT_WINDOW_HEADEND: NonZeroU32 = non_zero_u32(2000);
-
 
 /// Embedded: start VOD with 500 ms buffered. Provisional until measured on armv7/wasm32 (#4766).
 const PLAYOUT_VOD_START_LEAD_EMBEDDED: Duration = Duration::from_millis(500);
@@ -1089,7 +1118,10 @@ impl SessionLimits {
 
     /// Replace [`Self::tracks_hold_quiet_input_bytes`].
     #[must_use]
-    pub fn with_tracks_hold_quiet_input_bytes(mut self, tracks_hold_quiet_input_bytes: usize) -> Self {
+    pub fn with_tracks_hold_quiet_input_bytes(
+        mut self,
+        tracks_hold_quiet_input_bytes: usize,
+    ) -> Self {
         self.tracks_hold_quiet_input_bytes = tracks_hold_quiet_input_bytes;
         self
     }
@@ -1214,7 +1246,10 @@ impl SessionTimings {
 
     /// Replace [`Self::start_pending_track_hard_cap`].
     #[must_use]
-    pub fn with_start_pending_track_hard_cap(mut self, start_pending_track_hard_cap: Duration) -> Self {
+    pub fn with_start_pending_track_hard_cap(
+        mut self,
+        start_pending_track_hard_cap: Duration,
+    ) -> Self {
         self.start_pending_track_hard_cap = start_pending_track_hard_cap;
         self
     }
@@ -1240,12 +1275,14 @@ impl RetryBounds {
     pub fn for_profile(profile: Profile) -> Self {
         Self {
             backoff: BackoffSteps {
-                steps: profile.select(
-                    RETRY_BACKOFF_STEPS_EMBEDDED,
-                    RETRY_BACKOFF_STEPS_DEVICE,
-                    RETRY_BACKOFF_STEPS_SERVER,
-                    RETRY_BACKOFF_STEPS_HEADEND,
-                ).to_vec(),
+                steps: profile
+                    .select(
+                        RETRY_BACKOFF_STEPS_EMBEDDED,
+                        RETRY_BACKOFF_STEPS_DEVICE,
+                        RETRY_BACKOFF_STEPS_SERVER,
+                        RETRY_BACKOFF_STEPS_HEADEND,
+                    )
+                    .to_vec(),
                 cap: profile.select(
                     RETRY_BACKOFF_CAP_EMBEDDED,
                     RETRY_BACKOFF_CAP_DEVICE,
@@ -1443,12 +1480,14 @@ impl TsHttpBounds {
     pub fn for_profile(profile: Profile) -> Self {
         Self {
             backoff: BackoffSteps {
-                steps: profile.select(
-                    TS_HTTP_BACKOFF_STEPS_EMBEDDED,
-                    TS_HTTP_BACKOFF_STEPS_DEVICE,
-                    TS_HTTP_BACKOFF_STEPS_SERVER,
-                    TS_HTTP_BACKOFF_STEPS_HEADEND,
-                ).to_vec(),
+                steps: profile
+                    .select(
+                        TS_HTTP_BACKOFF_STEPS_EMBEDDED,
+                        TS_HTTP_BACKOFF_STEPS_DEVICE,
+                        TS_HTTP_BACKOFF_STEPS_SERVER,
+                        TS_HTTP_BACKOFF_STEPS_HEADEND,
+                    )
+                    .to_vec(),
                 cap: profile.select(
                     TS_HTTP_BACKOFF_CAP_EMBEDDED,
                     TS_HTTP_BACKOFF_CAP_DEVICE,
@@ -2043,7 +2082,10 @@ impl EngineBounds {
 
     /// Replace [`Self::timeline_jump`].
     #[must_use]
-    pub fn with_timeline_jump(mut self, timeline_jump: Option<transmux::TimelineJumpConfig>) -> Self {
+    pub fn with_timeline_jump(
+        mut self,
+        timeline_jump: Option<transmux::TimelineJumpConfig>,
+    ) -> Self {
         self.timeline_jump = timeline_jump;
         self
     }
@@ -2135,41 +2177,41 @@ impl SourceTuning {
             ),
             smooth: smooth_runtime::SmoothTuning {
                 manifest: broadcast_smooth::SmoothLimits {
-                        xml: broadcast_common::xml_chars::XmlLimits {
-                            max_bytes: profile.select(
-                                SMOOTH_MAX_MANIFEST_BYTES_EMBEDDED,
-                                SMOOTH_MAX_MANIFEST_BYTES_DEVICE,
-                                SMOOTH_MAX_MANIFEST_BYTES_SERVER,
-                                SMOOTH_MAX_MANIFEST_BYTES_HEADEND,
-                            ),
-                            max_depth: profile.select(
-                                SMOOTH_MAX_DEPTH_EMBEDDED,
-                                SMOOTH_MAX_DEPTH_DEVICE,
-                                SMOOTH_MAX_DEPTH_SERVER,
-                                SMOOTH_MAX_DEPTH_HEADEND,
-                            ),
-                            max_elements: profile.select(
-                                SMOOTH_MAX_ELEMENTS_EMBEDDED,
-                                SMOOTH_MAX_ELEMENTS_DEVICE,
-                                SMOOTH_MAX_ELEMENTS_SERVER,
-                                SMOOTH_MAX_ELEMENTS_HEADEND,
-                            ),
-                            max_attribute_bytes: SMOOTH_MAX_ATTRIBUTE_BYTES,
-                            max_attributes: profile.select(
-                                SMOOTH_MAX_ATTRIBUTES_EMBEDDED,
-                                SMOOTH_MAX_ATTRIBUTES_DEVICE,
-                                SMOOTH_MAX_ATTRIBUTES_SERVER,
-                                SMOOTH_MAX_ATTRIBUTES_HEADEND,
-                            ),
-                        },
-                        max_chunk_run: profile.select(
-                            SMOOTH_MAX_CHUNK_RUN_EMBEDDED,
-                            SMOOTH_MAX_CHUNK_RUN_DEVICE,
-                            SMOOTH_MAX_CHUNK_RUN_SERVER,
-                            SMOOTH_MAX_CHUNK_RUN_HEADEND,
+                    xml: broadcast_common::xml_chars::XmlLimits {
+                        max_bytes: profile.select(
+                            SMOOTH_MAX_MANIFEST_BYTES_EMBEDDED,
+                            SMOOTH_MAX_MANIFEST_BYTES_DEVICE,
+                            SMOOTH_MAX_MANIFEST_BYTES_SERVER,
+                            SMOOTH_MAX_MANIFEST_BYTES_HEADEND,
                         ),
-                        max_codec_private_data_hex_len: SMOOTH_CODEC_PRIVATE_DATA_HEX_LEN,
+                        max_depth: profile.select(
+                            SMOOTH_MAX_DEPTH_EMBEDDED,
+                            SMOOTH_MAX_DEPTH_DEVICE,
+                            SMOOTH_MAX_DEPTH_SERVER,
+                            SMOOTH_MAX_DEPTH_HEADEND,
+                        ),
+                        max_elements: profile.select(
+                            SMOOTH_MAX_ELEMENTS_EMBEDDED,
+                            SMOOTH_MAX_ELEMENTS_DEVICE,
+                            SMOOTH_MAX_ELEMENTS_SERVER,
+                            SMOOTH_MAX_ELEMENTS_HEADEND,
+                        ),
+                        max_attribute_bytes: SMOOTH_MAX_ATTRIBUTE_BYTES,
+                        max_attributes: profile.select(
+                            SMOOTH_MAX_ATTRIBUTES_EMBEDDED,
+                            SMOOTH_MAX_ATTRIBUTES_DEVICE,
+                            SMOOTH_MAX_ATTRIBUTES_SERVER,
+                            SMOOTH_MAX_ATTRIBUTES_HEADEND,
+                        ),
                     },
+                    max_chunk_run: profile.select(
+                        SMOOTH_MAX_CHUNK_RUN_EMBEDDED,
+                        SMOOTH_MAX_CHUNK_RUN_DEVICE,
+                        SMOOTH_MAX_CHUNK_RUN_SERVER,
+                        SMOOTH_MAX_CHUNK_RUN_HEADEND,
+                    ),
+                    max_codec_private_data_hex_len: SMOOTH_CODEC_PRIVATE_DATA_HEX_LEN,
+                },
                 live_join_fragments: SMOOTH_LIVE_JOIN_FRAGMENTS,
                 max_fragment_failures: profile.select(
                     SMOOTH_MAX_FRAGMENT_FAILURES_EMBEDDED,
@@ -2338,7 +2380,10 @@ mod tests {
         assert_eq!(config.request_timeout, Duration::from_secs(15));
         assert_eq!(config.segment_timeout, Duration::from_secs(45));
         assert_eq!(config.segment_inactivity_timeout, Duration::from_secs(10));
-        assert_eq!(config.start_pending_track_wait, Duration::from_millis(1_500));
+        assert_eq!(
+            config.start_pending_track_wait,
+            Duration::from_millis(1_500)
+        );
         assert_eq!(config.start_pending_track_hard_cap, Duration::from_secs(4));
         assert_eq!(
             config.backoff.steps,
