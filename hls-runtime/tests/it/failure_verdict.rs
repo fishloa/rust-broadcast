@@ -285,7 +285,8 @@ fn a_vod_ends_after_a_middle_segment_is_skipped_past_its_retry_budget() {
             last: Failure::Status(500)
         }
     );
-    c.skip_resource_due_to(seg(1), SkipReason::Unusable).unwrap();
+    c.skip_resource_due_to(seg(1), SkipReason::Unusable)
+        .unwrap();
     let after_skip = outputs(&mut c);
     assert!(
         after_skip.iter().any(|o| matches!(o, Output::Damage(_))),
@@ -311,7 +312,8 @@ fn a_vod_ends_after_the_last_segment_is_skipped() {
     drain(&mut c);
     let verdict = fail(&mut c, seg(2), Failure::Status(404));
     assert!(matches!(verdict, FailureVerdict::GiveUp { .. }));
-    c.skip_resource_due_to(seg(2), SkipReason::NotFound).unwrap();
+    c.skip_resource_due_to(seg(2), SkipReason::NotFound)
+        .unwrap();
     let skip_outs = outputs(&mut c);
     assert!(
         skip_outs.iter().any(|o| matches!(o, Output::Damage(_))),

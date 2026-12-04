@@ -45,13 +45,17 @@ fn run(skipped: u64) -> Vec<Output> {
     client.on_playlist(PLAYLIST.as_bytes()).unwrap();
     while client.poll().is_some() {}
     let id = seg(skipped);
-    client.skip_resource_due_to(id, SkipReason::NotFound).unwrap();
+    client
+        .skip_resource_due_to(id, SkipReason::NotFound)
+        .unwrap();
     let skip_outs = outputs(&mut client);
     assert!(
         skip_outs.iter().any(|o| matches!(o, Output::Damage(_))),
         "{skip_outs:?}"
     );
-    client.on_resource(ResourceId::Init, &fixture("init.mp4")).unwrap();
+    client
+        .on_resource(ResourceId::Init, &fixture("init.mp4"))
+        .unwrap();
     for n in 0..3 {
         if n == skipped {
             continue;

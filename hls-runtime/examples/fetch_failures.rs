@@ -74,7 +74,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("{retries} retry, {damage} damage report(s), {samples} samples, ended: {ended}");
     if retries != 1 || damage == 0 || samples == 0 || !ended {
-        return Err("expected one retry, one skip report, the other segments' samples and end of stream".into());
+        return Err(
+            "expected one retry, one skip report, the other segments' samples and end of stream"
+                .into(),
+        );
     }
     Ok(())
 }
