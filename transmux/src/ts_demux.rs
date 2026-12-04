@@ -1954,9 +1954,14 @@ fn events_dropped_unit(
 /// a track's decode timestamps, which `docs/API-CONVENTIONS.md`'s
 /// best-effort-reading rule requires it to say, located at the track, the new
 /// time base and, when the reader knows it, the packet that began it.
+///
+/// The media time range runs from where the track's timeline stood to where it
+/// landed, so `end - start` is the signed step applied (negative for a step
+/// back).
 fn timeline_repair_damage(
     track_id: TrackId,
-    media_time: MediaTimeRange,
+    step: TimelineStep,
+    landed: i64,
     provenance: EventProvenance,
 ) -> Damage {
     let mut damage = Damage::new(
@@ -1965,11 +1970,20 @@ fn timeline_repair_damage(
         "decode timestamp",
     )
     .with_track(track_id)
-    .with_media_time(media_time);
+    .with_media_time(MediaTimeRange::new(
+        step.timescale(),
+        landed.saturating_sub(step.ticks()),
+        landed,
+    ));
     if let Some(index) = provenance.packet_index {
         damage = damage.with_byte_range(ByteRange::new(index.saturating_mul(TS_PACKET_BYTES), 0));
     }
     damage
+}
+
+/// The signed step from `from` to `to`, in [`VIDEO_TIMESCALE`] ticks.
+fn video_step(from: i128, to: i128) -> TimelineStep {
+    TimelineStep::new(to_ticks(to.saturating_sub(from)), VIDEO_TIMESCALE)
 }
 
 /// Report one track's timeline break (issue #4196): the per-track
@@ -1977,20 +1991,25 @@ fn timeline_repair_damage(
 /// decoder on, and beside it the [`DamageKind::TimelineRepaired`] report. The
 /// event's contract is per track — its `track` field names the one the break
 /// was observed on — so every track whose timeline stepped is reported, not
-/// only the audio one.
+/// only the audio one. Both carry the signed step from `from` to `to`.
 fn report_timeline_break(
     track_id: TrackId,
-    media_time: MediaTimeRange,
+    from: i128,
+    to: i128,
     provenance: EventProvenance,
     events: &mut VecDeque<DemuxEvent>,
 ) {
+    let step = video_step(from, to);
     events.push_back(DemuxEvent::Discontinuity {
         track: Some(track_id),
-        kind: DiscontinuityKind::TimelineReanchored,
+        kind: DiscontinuityKind::TimelineReanchored { step },
         provenance,
     });
     events.push_back(DemuxEvent::damage(timeline_repair_damage(
-        track_id, media_time, provenance,
+        track_id,
+        step,
+        to_ticks(to),
+        provenance,
     )));
 }
 
@@ -2238,8 +2257,8 @@ fn advance_one_behind(
     // other non-break: the track moved, the program clock did not, so the
     // client's own jump detector owns that decision.
     let last_wire_dts_uw = pending.as_ref().and_then(|prev| prev.last_wire_dts_uw);
-    let stepped_back = dts_source == DtsSource::Wire
-        && last_wire_dts_uw.is_some_and(|last_wire| dts_uw < last_wire);
+    let stepped_back_from =
+        last_wire_dts_uw.filter(|&last_wire| dts_source == DtsSource::Wire && dts_uw < last_wire);
     if let Some(prev) = pending.take() {
         let span = if duration_from_pts {
             pts_uw.saturating_sub(prev.pts_uw)
@@ -2289,13 +2308,8 @@ fn advance_one_behind(
             },
         });
     }
-    if stepped_back {
-        report_timeline_break(
-            track_id,
-            MediaTimeRange::at(VIDEO_TIMESCALE, to_ticks(dts_uw)),
-            provenance,
-            events,
-        );
+    if let Some(last_wire) = stepped_back_from {
+        report_timeline_break(track_id, last_wire, dts_uw, provenance, events);
     }
     *pending = Some(PendingOneBehind {
         data,
@@ -2741,14 +2755,16 @@ fn emit_audio_au(
             .sum()
     });
     let seed = anchor.seed;
+    let mut expected_dts_uw = None;
     let mut fresh_anchor = match &seed {
         None => true,
         Some(seed) => {
-            let expected_dts_uw = seed.anchor_dts_uw
+            let expected = seed.anchor_dts_uw
                 + ((seed.ticks_since_anchor + lead_ticks) as i128
                     * i128::from(VIDEO_TIMESCALE.get()))
                     / i128::from(sample_rate.get());
-            (dts_uw - expected_dts_uw).abs() > audio_discontinuity_threshold_90k(sample_rate)
+            expected_dts_uw = Some(expected);
+            (dts_uw - expected).abs() > audio_discontinuity_threshold_90k(sample_rate)
         }
     };
     // No frame commences in this payload (it only finishes the carried one):
@@ -2797,13 +2813,8 @@ fn emit_audio_au(
     // "discontinue" from anything). The re-anchor re-derives the track's
     // decode timestamps from the wire clock, so it is reported per track and
     // as a timeline repair (issue #4196).
-    if fresh_anchor && seed.is_some() {
-        report_timeline_break(
-            track_id,
-            MediaTimeRange::at(VIDEO_TIMESCALE, to_ticks(dts_uw)),
-            provenance,
-            events,
-        );
+    if fresh_anchor && let Some(expected) = expected_dts_uw {
+        report_timeline_break(track_id, expected, dts_uw, provenance, events);
     }
     let (dts0, pts0) = match (fresh_anchor, &seed) {
         (false, Some(seed)) => (seed.next_dts, seed.next_pts),
@@ -4886,15 +4897,21 @@ fn on_completed_pes(
         (0, 0)
     };
     let mut lifted = false;
+    let mut lift_applied = 0i128;
     if stream.pending_rebase {
         // The first stamp of the new time base lifts the whole timeline by
         // whatever the jump backwards would have been, so decode order stays
         // monotonic across the discontinuity (r04-W50). The indicator may
         // arrive while the *old* base's last unit is still completing, in which
         // case this call is a no-op and the wait continues.
+        let offset_before = stream.wrap.discontinuity_offset;
         let verdict = stream
             .wrap
             .rebase_at_discontinuity(dts, stream.last_frame_period, epoch);
+        lift_applied = stream
+            .wrap
+            .discontinuity_offset
+            .saturating_sub(offset_before);
         stream.pending_rebase = verdict == DiscontinuityVerdict::Forward;
         lifted = verdict == DiscontinuityVerdict::Lifted;
     }
@@ -4908,9 +4925,11 @@ fn on_completed_pes(
             packet_index: Some(stream.pes_start_offset / TS_PACKET_BYTES),
             program_number: None,
         };
-        let media_time = MediaTimeRange::at(VIDEO_TIMESCALE, to_ticks(dts_uw));
         events.push_back(DemuxEvent::damage(timeline_repair_damage(
-            track_id, media_time, provenance,
+            track_id,
+            TimelineStep::new(to_ticks(lift_applied), VIDEO_TIMESCALE),
+            to_ticks(dts_uw),
+            provenance,
         )));
     }
     let dts_source = if !stamped {
@@ -4948,7 +4967,7 @@ fn on_completed_section(
 /// resolving unchanged.
 pub use crate::ir::{
     AbandonReason, DegradationRecord, DemuxEvent, DiscontinuityKind, EventProvenance,
-    InputDegradation,
+    InputDegradation, TimelineStep,
 };
 
 /// `program_clock_reference`'s native clock rate (ISO/IEC 13818-1 §2.4.3.5) —
@@ -12613,7 +12632,7 @@ pub(crate) mod tests {
                 matches!(
                     e,
                     DemuxEvent::Discontinuity {
-                        kind: DiscontinuityKind::TimelineReanchored,
+                        kind: DiscontinuityKind::TimelineReanchored { .. },
                         ..
                     }
                 )
@@ -12669,7 +12688,7 @@ pub(crate) mod tests {
                 matches!(
                     e,
                     DemuxEvent::Discontinuity {
-                        kind: DiscontinuityKind::TimelineReanchored,
+                        kind: DiscontinuityKind::TimelineReanchored { .. },
                         ..
                     }
                 )
@@ -12680,6 +12699,21 @@ pub(crate) mod tests {
             "one genuine gap must produce exactly one TimelineReanchored — not \
              zero (the anchor silently absorbing a real splice) and not one \
              per following access unit"
+        );
+        let step = events
+            .iter()
+            .find_map(|e| match e {
+                DemuxEvent::Discontinuity {
+                    kind: DiscontinuityKind::TimelineReanchored { step },
+                    ..
+                } => Some(*step),
+                _ => None,
+            })
+            .expect("the gap is reported");
+        assert_eq!(step.timescale(), VIDEO_TIMESCALE);
+        assert!(
+            (step.ticks() - GAP_TICKS as i64).abs() <= PES_INCREMENT_TICKS as i64,
+            "a forward gap reports the signed distance it moved: {step}"
         );
     }
 
@@ -17878,7 +17912,7 @@ pub(crate) mod tests {
                 matches!(
                     e,
                     DemuxEvent::Discontinuity {
-                        kind: DiscontinuityKind::TimelineReanchored,
+                        kind: DiscontinuityKind::TimelineReanchored { .. },
                         ..
                     }
                 )
