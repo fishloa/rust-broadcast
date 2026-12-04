@@ -145,7 +145,7 @@ Depends on `broadcast-common`, `broadcast-core` and (with `ts`) on `mpeg-ts` and
 The full chain: T2-MI here, BBFrame extraction in `dvb-bbframe`, SI in `dvb-si`.
 Wrapped by the `dvb-tools t2mi` subcommand. Lockstep version with `dvb-si`,
 `dvb-bbframe`, `dvb-conformance` and `dvb-tools`.
-Spec transcriptions: ``docs/``.
+Spec transcriptions: `private/specs-verified/dvb/dvb-t2mi/`.
 
 MSRV 1.95.0. Licensed under [MIT](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-MIT) or
 [Apache-2.0](https://github.com/fishloa/rust-broadcast/blob/main/LICENSE-APACHE), at your option.
