@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         max_decision_text_bytes: 4096,
     });
     sessions.advance(Instant::from_millis(1_000));
-    sessions.begin_break("viewer-a", BreakState::new(uri_break, entered.clone()))?;
+    sessions.begin_break("viewer-a", BreakState::new(uri_break, entered))?;
     sessions.begin_break("viewer-b", BreakState::new(list_break, entered))?;
 
     for viewer in ["viewer-a", "viewer-b", "viewer-c"] {
