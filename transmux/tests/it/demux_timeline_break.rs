@@ -16,7 +16,7 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::range::ByteRange;
 use transmux::ir::SampleTiming;
 use transmux::pipeline::CodecConfig;
-use transmux::ts_demux::{DemuxEvent, DiscontinuityKind, StreamingTsDemux};
+use transmux::ts_demux::{DemuxEvent, DiscontinuityKind, StreamingTsDemux, TimelineStep};
 
 /// One MPEG-2 TS packet (ISO/IEC 13818-1 §2.4.3.2).
 const TS_PACKET_LEN: usize = 188;
@@ -51,6 +51,7 @@ struct Break<'a> {
     index: usize,
     track: TrackId,
     packet_index: Option<u64>,
+    step: TimelineStep,
     repair: &'a broadcast_core::damage::Damage,
 }
 
@@ -59,7 +60,7 @@ fn breaks(events: &[DemuxEvent]) -> Vec<Break<'_>> {
     for (index, event) in events.iter().enumerate() {
         let DemuxEvent::Discontinuity {
             track: Some(track),
-            kind: DiscontinuityKind::TimelineReanchored,
+            kind: DiscontinuityKind::TimelineReanchored { step },
             provenance,
             ..
         } = event
@@ -74,6 +75,7 @@ fn breaks(events: &[DemuxEvent]) -> Vec<Break<'_>> {
             index,
             track: *track,
             packet_index: provenance.packet_index,
+            step: *step,
             repair,
         });
     }
@@ -206,9 +208,20 @@ fn a_doubled_capture_reports_one_break_per_track_that_stepped() {
         assert_eq!(media.timescale().get(), 90_000);
         let expected = to_90k(after, track_timescale(&events, track));
         assert!(
-            (media.start() - expected).abs() <= 3,
+            (media.end() - expected).abs() <= 3,
             "track {track}'s reported time {} is the new base {expected}",
-            media.start()
+            media.end()
+        );
+        assert_eq!(found.step.timescale().get(), 90_000);
+        assert!(
+            found.step.ticks() < 0,
+            "track {track}'s backward step is reported negative: {}",
+            found.step
+        );
+        assert_eq!(
+            media.end() - media.start(),
+            found.step.ticks(),
+            "the damage report carries the same signed step as the event"
         );
     }
 }

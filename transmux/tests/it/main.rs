@@ -361,6 +361,7 @@ mod webm_timestamp_scale;
 mod xml;
 mod xml_escaping;
 
+mod annexb_config_matches_demux;
 mod bitstream_damage;
 mod cli_matrix;
 mod cli_stream;

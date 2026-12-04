@@ -53,6 +53,39 @@ pub struct EventProvenance {
     pub program_number: Option<u16>,
 }
 
+/// A signed distance on a media timeline: ticks of one timescale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimelineStep {
+    ticks: i64,
+    timescale: broadcast_core::timescale::Timescale,
+}
+
+impl TimelineStep {
+    /// A step of `ticks` (negative for a step back) at `timescale`.
+    #[must_use]
+    pub const fn new(ticks: i64, timescale: broadcast_core::timescale::Timescale) -> Self {
+        Self { ticks, timescale }
+    }
+
+    /// The signed tick count.
+    #[must_use]
+    pub const fn ticks(&self) -> i64 {
+        self.ticks
+    }
+
+    /// The time base of [`Self::ticks`].
+    #[must_use]
+    pub const fn timescale(&self) -> broadcast_core::timescale::Timescale {
+        self.timescale
+    }
+}
+
+impl core::fmt::Display for TimelineStep {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{:+} @ {} Hz", self.ticks, self.timescale)
+    }
+}
+
 /// Why a [`DemuxEvent::Discontinuity`] was raised. `#[non_exhaustive]`: a
 /// future discontinuity source (e.g. issue #778's continuity-counter gap)
 /// adds a variant, not a breaking change.
@@ -77,7 +110,10 @@ pub enum DiscontinuityKind {
     /// (issue #4196), and the reader also publishes the matching
     /// [`DamageKind::TimelineRepaired`](broadcast_core::damage::DamageKind::TimelineRepaired)
     /// report for the same track.
-    TimelineReanchored,
+    TimelineReanchored {
+        /// How far the track's timeline moved: negative for a step back.
+        step: TimelineStep,
+    },
     /// A per-PID buffer cap was exceeded and the in-flight payload was
     /// dropped to keep memory bounded (e.g. [`crate::ts_demux::StreamingTsDemux`]'s
     /// caller-supplied PES unit cap, for a stalled PES that never sees a fresh
@@ -93,7 +129,7 @@ impl DiscontinuityKind {
     pub fn name(&self) -> &'static str {
         match self {
             DiscontinuityKind::Signalled => "signalled",
-            DiscontinuityKind::TimelineReanchored => "timeline reanchored",
+            DiscontinuityKind::TimelineReanchored { .. } => "timeline reanchored",
             DiscontinuityKind::BudgetExceeded { .. } => "budget exceeded",
         }
     }

@@ -413,7 +413,7 @@ pub use transcode::{
 pub use trickplay::TrickPlayStage;
 pub use ts_demux::{
     AbandonReason, DegradationRecord, DemuxEvent, DiscontinuityKind, EventProvenance,
-    InputDegradation, StreamingTsDemux, TsDemuxLimits,
+    InputDegradation, StreamingTsDemux, TimelineStep, TsDemuxLimits,
 };
 #[cfg(feature = "hls")]
 pub use ts_hls::{StreamingTsHlsSegmenter, TsHlsTimings, UpdateTrackOutcome};

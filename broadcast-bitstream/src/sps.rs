@@ -24,7 +24,7 @@
 //! - **Emulation prevention**: H.264 §7.3 bullet 1 (leading zero_byte),
 //!   §7.4.1 NAL semantics (emulation_prevention_three_byte); H.265 §7.4.2.1.
 
-#[cfg(any(feature = "h264", feature = "hevc"))]
+#[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
 use crate::Error;
 #[cfg(any(feature = "h264", feature = "hevc", feature = "vvc"))]
 use crate::Result;

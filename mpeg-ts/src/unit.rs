@@ -170,6 +170,31 @@ impl Duplicates {
 }
 broadcast_core::impl_spec_display!(Duplicates);
 
+/// What a continuity gap (a `continuity_counter` that skips at least one value,
+/// ISO/IEC 13818-1 §2.4.3.3) does to the unit in
+/// progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OnGap {
+    /// Nothing: the packets are joined as if none was lost.
+    Ignore,
+    /// The unit in progress is discarded and the reassembler waits for the
+    /// next PUSI, because a unit spliced across the loss is never valid.
+    Discard,
+}
+
+impl OnGap {
+    /// The option's name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Ignore => "ignore",
+            Self::Discard => "discard",
+        }
+    }
+}
+broadcast_core::impl_spec_display!(OnGap);
+
 /// A packet's continuity information, for the duplicate discard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Continuity {
@@ -189,12 +214,18 @@ impl Continuity {
     }
 }
 
+/// The largest forward `continuity_counter` distance that is not a loss: `0` is
+/// a repeat and `1` the next packet, so `2` or more means a packet went missing
+/// (ISO/IEC 13818-1 §2.4.3.3).
+const LOST_PACKET_DISTANCE: u8 = 1;
+
 /// The reassembler's per-format settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnitOptions {
     after_continuation: AfterContinuation,
     pointer_check: PointerCheck,
     duplicates: Duplicates,
+    on_gap: OnGap,
     max_unit_size: NonZeroUsize,
 }
 
@@ -212,8 +243,17 @@ impl UnitOptions {
             after_continuation,
             pointer_check,
             duplicates,
+            on_gap: OnGap::Ignore,
             max_unit_size,
         }
+    }
+
+    /// These settings with a continuity gap handled as `on_gap` (the default
+    /// is [`OnGap::Ignore`]).
+    #[must_use]
+    pub const fn with_on_gap(mut self, on_gap: OnGap) -> Self {
+        self.on_gap = on_gap;
+        self
     }
 }
 
@@ -226,6 +266,7 @@ pub struct UnitReassembler<F> {
     ready: VecDeque<Bytes>,
     synced: bool,
     last: Option<(ContinuityCounter, Vec<u8>)>,
+    discarded_partials: u64,
 }
 
 impl<F: Framing> UnitReassembler<F> {
@@ -239,10 +280,13 @@ impl<F: Framing> UnitReassembler<F> {
             ready: VecDeque::new(),
             synced: false,
             last: None,
+            discarded_partials: 0,
         }
     }
 
-    /// Feed one packet's payload and its PUSI flag. With `continuity`, a legal
+    /// Feed one packet's payload and its PUSI flag. An empty continuation (a
+    /// packet with no payload) changes nothing, so the counter reference of the
+    /// last payload-bearing packet survives it. With `continuity`, a legal
     /// duplicate of the previous payload (same counter, identical bytes, no
     /// discontinuity) is discarded.
     pub fn feed(&mut self, payload: &[u8], pusi: bool, continuity: Option<Continuity>) -> Fed {
@@ -253,11 +297,23 @@ impl<F: Framing> UnitReassembler<F> {
                         .last
                         .as_ref()
                         .is_some_and(|(counter, bytes)| *counter == c.counter && bytes == payload);
+                let gap = !c.discontinuity
+                    && self.last.as_ref().is_some_and(|(counter, _)| {
+                        c.counter.forward_distance_from(*counter) > LOST_PACKET_DISTANCE
+                    });
                 self.last = Some((c.counter, payload.to_vec()));
+                if gap && self.options.on_gap == OnGap::Discard {
+                    if self.synced && !self.buf.is_empty() {
+                        self.discarded_partials = self.discarded_partials.saturating_add(1);
+                    }
+                    self.buf.clear();
+                    self.synced = false;
+                }
                 if duplicate && (!pusi || self.options.duplicates == Duplicates::Any) {
                     return Fed::Duplicate;
                 }
             }
+            None if payload.is_empty() && !pusi => return Fed::Accepted,
             None => self.last = None,
         }
         if pusi {
@@ -378,6 +434,13 @@ impl<F: Framing> UnitReassembler<F> {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
+    }
+
+    /// How many units in progress a continuity gap has discarded (always `0`
+    /// under [`OnGap::Ignore`]).
+    #[must_use]
+    pub const fn discarded_partials(&self) -> u64 {
+        self.discarded_partials
     }
 
     /// Whether a PUSI has been seen and framing is trusted.

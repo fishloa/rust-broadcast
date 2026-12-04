@@ -176,6 +176,10 @@ struct ReadmeDoctests;
 extern crate alloc;
 
 pub mod client;
+#[cfg(feature = "std")]
+mod instance;
+#[cfg(feature = "std")]
+pub use instance::process_unique_instance;
 #[cfg(feature = "server")]
 #[cfg_attr(docsrs, doc(cfg(feature = "server")))]
 pub mod server;

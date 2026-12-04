@@ -1639,7 +1639,8 @@ impl Default for SectionReassembler {
                     crate::unit::PointerCheck::Authoritative,
                     crate::unit::Duplicates::ContinuationOnly,
                     core::num::NonZeroUsize::MIN.saturating_add(MAX_SECTION_SIZE - 1),
-                ),
+                )
+                .with_on_gap(crate::unit::OnGap::Discard),
             )),
         }
     }
@@ -1691,6 +1692,18 @@ impl SectionReassembler {
     /// Pop one complete section. Returns `None` when the queue is empty.
     pub fn pop_section(&mut self) -> Option<bytes::Bytes> {
         self.inner.pop()
+    }
+
+    /// How many partial sections a continuity gap has discarded.
+    ///
+    /// A gap inside a section (a `continuity_counter` that skips a value, with no
+    /// `discontinuity_indicator`) drops the
+    /// section in progress and resynchronises at the next PUSI packet, so two
+    /// sections are never spliced into one. Only
+    /// [`feed_with_continuity`](Self::feed_with_continuity) sees a gap.
+    #[must_use]
+    pub fn discarded_partials(&self) -> u64 {
+        self.inner.discarded_partials()
     }
 
     /// Number of bytes currently buffered (incomplete section).

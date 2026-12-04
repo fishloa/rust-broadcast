@@ -201,6 +201,19 @@ pub struct SegmentSummary {
     /// The segment follows a timeline discontinuity.
     pub discontinuous: bool,
 }
+
+impl SegmentSummary {
+    /// The segment's duration, or `None` when [`Self::timescale`] is zero.
+    #[must_use]
+    pub fn duration(&self) -> Option<core::time::Duration> {
+        let timescale = broadcast_core::timescale::Timescale::new(self.timescale)?;
+        Some(broadcast_core::timescale::to_duration(
+            self.duration,
+            timescale,
+            broadcast_core::timescale::Rounding::Nearest,
+        ))
+    }
+}
 /// A transform plus the one rule every muxer downstream of it already assumes:
 /// the track set has settled before the first sample arrives.
 ///
@@ -429,5 +442,51 @@ where
         self.held_bytes = 0;
         self.ready.extend(self.held_tracks.drain(..));
         self.ready.extend(self.held.drain(..));
+    }
+}
+
+#[cfg(test)]
+mod summary_duration_tests {
+    use super::*;
+    use core::time::Duration;
+
+    fn summary(duration: u64, timescale: u32) -> SegmentSummary {
+        SegmentSummary {
+            track: TrackId::new(1),
+            sequence: 0,
+            start: 0,
+            duration,
+            timescale,
+            bytes: 0,
+            independent: true,
+            discontinuous: false,
+        }
+    }
+
+    #[test]
+    fn ninety_khz() {
+        assert_eq!(
+            summary(540_000, 90_000).duration(),
+            Some(Duration::from_secs(6))
+        );
+    }
+
+    #[test]
+    fn forty_eight_khz() {
+        assert_eq!(
+            summary(96_000, 48_000).duration(),
+            Some(Duration::from_secs(2))
+        );
+    }
+
+    #[test]
+    fn zero_timescale_is_none() {
+        assert_eq!(summary(1000, 0).duration(), None);
+    }
+
+    #[test]
+    fn large_tick_count_does_not_overflow() {
+        let d = summary(u64::MAX, 90_000).duration().unwrap();
+        assert!(d > Duration::from_secs(1_000_000_000));
     }
 }
