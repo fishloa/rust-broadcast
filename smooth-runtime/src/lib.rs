@@ -2,30 +2,146 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
-//! Sans-IO Smooth Streaming (MS-SSTR) client engine (issue #2370).
+//! Sans-IO Microsoft Smooth Streaming (MS-SSTR) engines: a pull client that
+//! plays a static or live client manifest to ordered, demuxed samples, and a
+//! live origin (feature `server`) that renders the manifest from a
+//! `media_plane::Trunk` and resolves fragment requests.
 //!
-//! One engine owns everything a Smooth pull client does between bytes: manifest
-//! fetch and live refresh, `<Protection>` refusal, `StreamIndex` identity across a
-//! refresh, stream/quality selection, chunk enumeration, fragment URL resolution,
-//! first-fragment track-id discovery, the synthetic init segment, the `tfxd`
-//! timestamp base, the encrypted-fragment probe, retry requests (the caller paces them), live join
-//! look-ahead and discontinuity. Manifest syntax is `broadcast-smooth`'s; codec
-//! glue and fMP4 demux are `transmux`'s.
+//! [`SmoothClient`] owns everything a Smooth pull does between bytes: manifest
+//! fetch and live refresh, `<Protection>` refusal, `StreamIndex` identity
+//! across a refresh, stream and quality selection, chunk enumeration, fragment
+//! URLs, first-fragment track-id discovery, the synthetic init segment, the
+//! `tfxd` timestamp base, the encrypted-fragment probe, retry requests, the
+//! live join look-ahead and discontinuities. Manifest syntax is
+//! `broadcast-smooth`'s; codec glue and fMP4 demux are `transmux`'s.
+//! `broadcast-client` and `multimux` are adapters over this crate. No I/O
+//! happens and no clock is read: the host answers each [`Action`], passes its
+//! monotonic `broadcast_core::stage::Instant`, paces the retries the client
+//! asks for, and supplies every bound ([`SmoothTuning`], the `isobmff`
+//! limits). A drop is reported as [`Output::Damage`] beside the
+//! [`Output::Dropped`] or [`Output::Discontinuity`] it caused; only
+//! `<Protection>` and a manifest with nothing playable are fatal.
 //!
-//! The pull side is [`SmoothClient`]; the **serving** side is
-//! [`server::SmoothOrigin`] (feature `server`, off by default), which renders a live Manifest from
-//! a `media_plane::Trunk` and resolves fragment requests — the same split
-//! `hls-runtime` makes between its client and its `server` module, with
-//! `multimux` an adapter over it.
+//! # Quickstart
 //!
-//! The shape follows `dash-runtime`'s `DashClient`: the host drives it with
-//! [`SmoothClient::poll`] (what to fetch next), [`SmoothClient::on_manifest`],
-//! [`SmoothClient::on_fragment`] and [`SmoothClient::on_failure`], and drains
-//! [`SmoothClient::next_output`]. Every instant is a `broadcast_core::stage::Instant`
-//! (nanosecond-based) argument; no
-//! I/O happens and no clock is read inside the crate.
+//! Play a committed static presentation, answering every request from its
+//! files:
 //!
-//! The wire syntax is MS-SSTR, transcribed in
+//! ```
+//! use broadcast_common::xml_chars::XmlLimits;
+//! use broadcast_core::stage::Instant;
+//! use smooth_runtime::{Action, Output, SmoothClient, SmoothClientConfig, SmoothTuning};
+//!
+//! let tuning = SmoothTuning {
+//!     manifest: broadcast_smooth::SmoothLimits {
+//!         xml: XmlLimits {
+//!             max_bytes: 4 << 20,
+//!             max_depth: 32,
+//!             max_elements: 100_000,
+//!             max_attribute_bytes: 128 * 1024,
+//!             max_attributes: 256,
+//!         },
+//!         max_chunk_run: 100_000,
+//!         max_codec_private_data_hex_len: 65_536,
+//!     },
+//!     live_join_fragments: 2,
+//!     max_fragment_failures: 5,
+//!     max_manifest_failures: 5,
+//!     max_refresh_misses: 5,
+//!     max_held_bytes: 32 << 20,
+//!     max_fragment_bytes: 16 << 20,
+//!     max_plan_len: 10_000,
+//!     refresh_min: std::time::Duration::from_millis(500),
+//!     refresh_max: std::time::Duration::from_secs(5),
+//! };
+//! let isobmff_limits = isobmff::Limits {
+//!     max_depth: 16,
+//!     max_moov_bytes: 1 << 20,
+//!     max_samples_per_track: 1 << 20,
+//!     max_sample_bytes: 1 << 20,
+//!     max_fragment_bytes: 1 << 20,
+//!     max_metadata_item_bytes: 1 << 20,
+//!     max_items: 1 << 12,
+//!     max_properties: 1 << 12,
+//!     max_references: 1 << 12,
+//!     max_fragment_samples: 1 << 20,
+//!     max_item_ranges: 1 << 12,
+//!     max_zero_width_trun_samples: 1 << 16,
+//!     max_remembered_indexes: 16,
+//!     max_carried_box_bytes: 0,
+//!     max_resync_scan_bytes: 1 << 20,
+//!     max_mdat_ranges_per_fragment: 1 << 10,
+//!     max_top_level_boxes: 1 << 16,
+//! };
+//! let config = SmoothClientConfig::new(
+//!     "http://origin.example/Manifest",
+//!     core::num::NonZeroUsize::MAX,
+//!     isobmff_limits,
+//!     tuning,
+//! );
+//! let mut client = SmoothClient::new(config);
+//!
+//! let now = Instant::from_micros(0);
+//! let (mut tracks, mut samples) = (0, 0);
+//! while !client.is_ended() {
+//!     while let Some(action) = client.poll(now) {
+//!         match action {
+//!             Action::FetchManifest { id, .. } => {
+//!                 client.on_manifest(id, &test_fixtures::read("smooth/av/Manifest"), now);
+//!             }
+//!             Action::FetchFragment { id, url, .. } => {
+//!                 let path = url.path().replace("%28", "(").replace("%29", ")");
+//!                 let body = test_fixtures::read(&format!("smooth/av{path}"));
+//!                 client.on_fragment(id, &body, now);
+//!             }
+//!             _ => {}
+//!         }
+//!     }
+//!     while let Some(output) = client.next_output() {
+//!         match output {
+//!             Output::Tracks(set) => tracks = set.len(),
+//!             Output::Sample { .. } => samples += 1,
+//!             Output::Fatal(error) => panic!("{error}"),
+//!             _ => {}
+//!         }
+//!     }
+//! }
+//! assert_eq!(tracks, 2);
+//! assert!(samples > 0);
+//! ```
+//!
+//! # How do I...
+//!
+//! - Play a static presentation from files: [`SmoothClient`], [`Action`],
+//!   [`Output`], `examples/play_static.rs`.
+//! - Play a live presentation with manifest refreshes:
+//!   [`SmoothClient::next_deadline`], [`SmoothClient::is_live`],
+//!   `examples/play_live.rs`.
+//! - Retry a failed fetch: [`SmoothClient::on_failure`], [`Output::Retry`],
+//!   [`SmoothClient::retry`], `examples/play_static.rs`.
+//! - Stop on a fatal error: [`Output::Fatal`], [`SmoothError`],
+//!   `examples/play_live.rs`.
+//! - Choose the video `QualityLevel`: [`QualitySelector`],
+//!   [`SmoothClient::select_video_quality`]; no example yet.
+//! - Serve a live manifest and its fragments from a trunk:
+//!   `server::SmoothOrigin` (feature `server`); no example yet.
+//!
+//! # Modules
+//!
+//! - [`client`]: the [`SmoothClient`] engine, its configuration, actions and
+//!   outputs.
+//! - [`error`]: [`SmoothError`], the fatal outcomes.
+//! - `server` (feature `server`): the live origin, `SmoothOrigin`.
+//!
+//! # Feature flags
+//!
+//! - `std` (default): the standard library, forwarded to the dependencies.
+//! - `server`: the live origin and the `media-plane` dependency; implies `std`.
+//!
+//! # Spec citations
+//!
+//! MS-SSTR (the client manifest, the fragment URL template and the `tfxd`
+//! box), transcribed in
 //! `private/specs-verified/mpeg/transmux/smooth/ms-sstr.md`.
 
 pub mod client;
