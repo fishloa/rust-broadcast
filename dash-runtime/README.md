@@ -136,7 +136,7 @@ let limits = dash_runtime::client::PullLimits {
 };
 
 
-// Every instant is the host's own monotonic clock (`Instant` counts nanoseconds).
+// Every instant is the host's own monotonic clock (`Instant` is nanosecond-based; this example builds one from microseconds).
 let at = |us: u64| Instant::from_micros(us);
 let mut client = DashClient::new(DashClientConfig::new(Url::parse("https://origin.example/vod/manifest.mpd").unwrap(), core::num::NonZeroUsize::MAX, dash, limits));
 let Some(Action::FetchMpd { url, .. }) = client.poll(at(0)) else { unreachable!() };
@@ -224,8 +224,8 @@ cargo run -p dash-runtime --example play_live -- --mpd fixtures/dash/live-timeli
 - Lazy segment plans for `SegmentTemplate`, `SegmentTimeline`, `SegmentList` and `SegmentBase` with `sidx`, including availability windows.
 - The UTC clock (`UTCTiming`, host clock, response `Date`) and live-edge arithmetic.
 - `DashClient`, playing static and dynamic MPDs to ordered `Mp4Demux` samples with typed failure classes.
-- `ingest`: the DASH-IF Live Media Ingest (Interface-1) sans-IO engine: request classification (`classify`), MPD manifest grouping, the §5.3 status mapping and the per-track header/segment state machine (`DashifIngestSession` with `DashifIngestConfig` limits).
-- `server`: the live-origin engine an HTTP origin serves a dynamic MPD from. `DashState` is one program's window of closed segments (drained from the caller's segment log), its track-spec log, its `PeriodCursor` and its rendered-MPD cache (`cached_mpd` renders once per `MpdStamp`); `period_plans`/`period_runs`/`PeriodAnchor` split that window into the MPD's Periods; `render_mpd_at` assembles the MPD over `broadcast-dash` (per-init-generation `initialization` URLs, `startNumber`, `@presentationTimeOffset`, the period-continuity/connectivity descriptors of a resumed program, an `AssetIdentifier` for a run of connected Periods, the SCTE-35 inband event declaration) and the low-latency flavour adds `availabilityTimeOffset`, `ServiceDescription`/`Latency` and a part-sized `minimumUpdatePeriod` to the same document. `select_representable_track` skips an opaque (data/subtitle) track ahead of the first one with a derivable RFC 6381 codec string. Nothing reads a clock: the presentation `origin` is an argument, and `format_iso8601`/`publish_time` render the wire strings through `broadcast-dash`'s `xs:dateTime` codec. `multimux`'s DASH routes are a thin HTTP adapter over it.
+- `ingest`: the DASH-IF Live Media Ingest (Interface-1) sans-IO engine: request classification (`classify`), MPD manifest grouping, the §5.3 status mapping and, behind the `server` feature, the per-track header/segment state machine (`DashifIngestSession` with `DashifIngestConfig` limits).
+- `server` (feature `server`, off by default): the live-origin engine an HTTP origin serves a dynamic MPD from. `DashState` is one program's window of closed segments (drained from the caller's segment log), its track-spec log, its `PeriodCursor` and its rendered-MPD cache (`cached_mpd` renders once per `MpdStamp`); `period_plans`/`period_runs`/`PeriodAnchor` split that window into the MPD's Periods; `render_mpd_at` assembles the MPD over `broadcast-dash` (per-init-generation `initialization` URLs, `startNumber`, `@presentationTimeOffset`, the period-continuity/connectivity descriptors of a resumed program, an `AssetIdentifier` for a run of connected Periods, the SCTE-35 inband event declaration) and the low-latency flavour adds `availabilityTimeOffset`, `ServiceDescription`/`Latency` and a part-sized `minimumUpdatePeriod` to the same document. `select_representable_track` skips an opaque (data/subtitle) track ahead of the first one with a derivable RFC 6381 codec string. Nothing reads a clock: the presentation `origin` is an argument, and `format_iso8601`/`publish_time` render the wire strings through `broadcast-dash`'s `xs:dateTime` codec. `multimux`'s DASH routes are a thin HTTP adapter over it.
 
 ## Static presentations: behaviour worth knowing
 
@@ -265,7 +265,7 @@ The decision log, including every point where the standard is silent or contradi
 
 ## Feature flags
 
-None. The crate is `std` (the XML reader, `quick-xml`, needs it).
+`server` (default off): the live-origin engine and `ingest::session`; implies `media-plane`. The core is `std` (the XML reader, `quick-xml`, needs it).
 
 ## Damage reports
 
