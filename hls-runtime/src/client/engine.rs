@@ -31,6 +31,7 @@ use super::url;
 use broadcast_core::stage::Instant;
 use broadcast_core::units::MILLIS_PER_SEC;
 use broadcast_net::abr;
+use broadcast_net::backoff::RetryLimit;
 use broadcast_net::failures::{Attempts, Failure, FailureCounter, Verdict, verdict};
 use broadcast_net::weighted_queue::WeightedQueue;
 
@@ -102,9 +103,10 @@ pub struct ClientBounds {
     /// retries forever.
     pub max_segment_failures: u32,
     /// Consecutive failures of the Media Playlist reload after which the
-    /// client gives up on the stream. `0` makes the first failure final;
-    /// `u32::MAX` retries forever.
-    pub max_playlist_failures: u32,
+    /// client gives up on the stream: [`RetryLimit::Forever`] keeps a live
+    /// pull retrying for as long as it runs, [`RetryLimit::AtMost`] gives up
+    /// once that many reloads in a row have failed.
+    pub max_playlist_failures: RetryLimit,
 }
 
 /// The fetch an [`HlsClient::on_failure`] report is about.
@@ -2459,7 +2461,7 @@ impl HlsClient {
             FailedFetch::Playlist => {
                 self.on_abandoned(None);
                 let attempt = self.playlist_failures.bump();
-                if verdict(attempt, self.bounds.max_playlist_failures) == Verdict::GiveUp {
+                if self.bounds.max_playlist_failures.exhausted(attempt) {
                     self.playlist_failures.reset();
                     return Ok(FailureVerdict::GiveUp { last: failure });
                 }
@@ -3999,7 +4001,7 @@ mod tests {
             demux_feed_bytes: NonZeroUsize::MIN.saturating_add(64 * 1024 - 1),
             max_outstanding_resource_fetches: NonZeroUsize::MAX,
             max_segment_failures: u32::MAX,
-            max_playlist_failures: u32::MAX,
+            max_playlist_failures: RetryLimit::Forever,
         }
     }
 

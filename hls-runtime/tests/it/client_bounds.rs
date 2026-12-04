@@ -31,6 +31,8 @@ pub fn bounds() -> ClientBounds {
         demux_feed_bytes: NonZeroUsize::new(FEED_BYTES).expect("non-zero"),
         max_outstanding_resource_fetches: NonZeroUsize::new(32).expect("non-zero"),
         max_segment_failures: 8,
-        max_playlist_failures: 8,
+        max_playlist_failures: broadcast_net::backoff::RetryLimit::AtMost(
+            core::num::NonZeroU32::new(8).unwrap(),
+        ),
     }
 }

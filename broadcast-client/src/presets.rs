@@ -670,13 +670,13 @@ const HLS_MAX_SEGMENT_FAILURES_SERVER: u32 = 8;
 /// Headend: 16 consecutive failures of one segment.
 const HLS_MAX_SEGMENT_FAILURES_HEADEND: u32 = 16;
 /// Embedded: 16 consecutive failed reloads end the session, about a minute at the 5 s cap. Provisional until measured on armv7/wasm32 (#4766).
-const HLS_MAX_PLAYLIST_FAILURES_EMBEDDED: u32 = 16;
+const HLS_MAX_PLAYLIST_FAILURES_EMBEDDED: RetryLimit = RetryLimit::AtMost(non_zero_u32(16));
 /// Device: 32 consecutive failed reloads end the session, about four minutes at the 8 s cap.
-const HLS_MAX_PLAYLIST_FAILURES_DEVICE: u32 = 32;
-/// Server: 8640 consecutive failed reloads, a day at the 10 s cap, before the session ends.
-const HLS_MAX_PLAYLIST_FAILURES_SERVER: u32 = 8640;
-/// Headend: 8640 consecutive failed reloads, over a day at the 20 s cap, before the session ends.
-const HLS_MAX_PLAYLIST_FAILURES_HEADEND: u32 = 8640;
+const HLS_MAX_PLAYLIST_FAILURES_DEVICE: RetryLimit = RetryLimit::AtMost(non_zero_u32(32));
+/// Server: a live origin pull retries its playlist for as long as the route runs, as it always did.
+const HLS_MAX_PLAYLIST_FAILURES_SERVER: RetryLimit = RetryLimit::Forever;
+/// Headend: a contribution pull retries its playlist for as long as the route runs.
+const HLS_MAX_PLAYLIST_FAILURES_HEADEND: RetryLimit = RetryLimit::Forever;
 
 /// Every profile: 2 s for a UTCTiming request.
 const DASH_UTC_TIMEOUT: Duration = Duration::from_secs(2);
@@ -2397,7 +2397,10 @@ mod tests {
         assert_eq!(config.max_segment_failures, 8);
         assert_eq!(config.max_key_failures, 8);
         assert_eq!(config.hls_bounds.reload_divisor.get(), 1);
-        assert_eq!(config.hls_bounds.max_playlist_failures, 32);
+        assert_eq!(
+            config.hls_bounds.max_playlist_failures,
+            RetryLimit::AtMost(NonZeroU32::new(32).unwrap())
+        );
         assert_eq!(config.hls_bounds.max_pending_demux_bytes, 64 << 20);
         assert_eq!(config.hls_limits.max_segment_bytes, 64 << 20);
         assert_eq!(config.auth_limits.max_cookie_bytes, 4096);
@@ -2431,7 +2434,7 @@ mod tests {
         assert_eq!(config.hls_bounds.reload_divisor.get(), 2);
         assert_eq!(config.hls_bounds.max_pending_keyed_bytes, 64 << 20);
         assert_eq!(config.hls_bounds.max_outstanding_resource_fetches.get(), 32);
-        assert_eq!(config.hls_bounds.max_playlist_failures, 8640);
+        assert_eq!(config.hls_bounds.max_playlist_failures, RetryLimit::Forever);
         assert_eq!(config.dash.max_remembered_done, 4096);
         assert_eq!(config.dash.address.max_timeline_segments, 1_000_000);
         assert_eq!(config.smooth.max_plan_len, 10_000);

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- `Config::hls_bounds.max_playlist_failures` is `hls-runtime`'s new `broadcast_net::backoff::RetryLimit`: pass `RetryLimit::Forever` where `u32::MAX` was passed to retry forever (#4775).
+
 ### Added
 
 - Every bound and timing group in `bounds` carries `for_profile(broadcast_core::Profile)`, every value a documented constant, with a typed `with_*` setter per field; `Config::for_profile(profile, source)` builds a complete configuration that passes `Config::validate` for every profile and source kind. The `Device` preset reads ahead 30 s of media under a 512 MiB cap and reloads an HLS playlist once per target duration; the `Server` preset carries the values `multimux` always ran with, including an unpaced TS-over-HTTP read-ahead (`ReadAhead::Unlimited`) and a reload every half target duration (#4766, #4775).
