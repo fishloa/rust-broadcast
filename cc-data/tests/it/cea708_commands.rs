@@ -830,7 +830,10 @@ fn set_depth_applies_to_the_linked_service_and_is_reported() {
     let mut dec = Cea708Decoder::new();
     dec.push_packet(&ccp(1, &cmds));
     assert_eq!(dec.windows(1)[0].as_ref().unwrap().set_depth, None);
-    assert!(dec.take_damage().is_empty());
+    assert_eq!(
+        dec.take_damage()[0].kind(),
+        broadcast_core::damage::DamageKind::MetadataUninterpreted
+    );
 
     let mut swc = define_window(3, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
     swc.extend_from_slice(&set_depth_bytes);
