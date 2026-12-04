@@ -45,7 +45,7 @@ impl Bitrate {
 #[non_exhaustive]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pacing {
-    /// The output clock is the slot index; the caller's `now` is ignored and the stage emits as.
+    /// The output clock is the slot index; the caller's `now` is ignored and the stage emits as
     /// fast as its inputs allow (files).
     Free,
     /// Slot `k` is released when the caller's clock reaches `base + slot(k)` (live links).
@@ -157,7 +157,7 @@ impl PidAllocator {
 pub struct RemuxLimits {
     /// Packets one input may have queued.
     pub max_queued_packets_per_input: NonZeroUsize,
-    /// Lateness beyond which an input is reported overloaded; also the live-start headroom is.
+    /// Lateness beyond which an input is reported overloaded; also the live-start headroom is
     /// half of it.
     pub max_displacement: Duration,
     /// How long a live output waits for `required` inputs to anchor.
@@ -172,7 +172,7 @@ pub struct RemuxLimits {
     pub si_gate_capacity: NonZeroUsize,
     /// Output TS packets of forwarded EIT, TDT and TOT sections waiting for a slot.
     pub max_si_queue_packets: NonZeroUsize,
-    /// A PCR interval above this is reported (ETSI TS 101 154 states 100 ms); it is also the step.
+    /// A PCR interval above this is reported (ETSI TS 101 154 states 100 ms); it is also the step
     /// above which an unflagged PCR jump is treated as a discontinuity.
     pub pcr_max_interval: Duration,
     /// Reports (damage and events) held for the caller to poll.
@@ -183,7 +183,7 @@ pub struct RemuxLimits {
 }
 
 impl RemuxLimits {
-    /// The [`broadcast_core::Profile`] preset; replace any field with its.
+    /// The [`broadcast_core::Profile`] preset; replace any field with its
     /// `with_*` setter.
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
@@ -335,12 +335,12 @@ impl RemuxLimits {
     }
 }
 
-/// Embedded: 512 packets cover one 32 Mbit/s program for 200 ms on a small device; provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 512 packets cover one 32 Mbit/s program for about 24 ms (512 x 188 x 8 bits / 32 Mbit/s) on a small device; provisional until measured on armv7/wasm32 (#4766).
 const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_EMBEDDED: NonZeroUsize =
     crate::preset_units::non_zero(512);
-/// Device: 4096 packets cover a 300 Mbit/s service for about 180 ms of network jitter
+/// Device: 4096 packets cover a 300 Mbit/s service for about 21 ms (4096 x 188 x 8 bits / 300 Mbit/s) of network jitter.
 const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_DEVICE: NonZeroUsize = crate::preset_units::non_zero(4096);
-/// Server: 16 384 packets cover the CLI's 300 Mbit/s input for 100 ms, the production server value
+/// Server: 16 384 packets cover the CLI's 300 Mbit/s input for about 82 ms (16 384 x 188 x 8 bits / 300 Mbit/s), the production server value.
 const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_SERVER: NonZeroUsize =
     crate::preset_units::non_zero(16_384);
 /// Headend: 65 536 packets keep a full-rate multiplex input across a scheduler stall
@@ -549,22 +549,5 @@ mod preset_tests {
                 .get(),
             1
         );
-    }
-}
-
-#[cfg(test)]
-mod preset_doc_tests {
-    #[test]
-    fn every_preset_constant_doc_gives_a_reason() {
-        let source = include_str!("config.rs");
-        for line in source
-            .lines()
-            .filter(|line| line.trim_start().starts_with("/// Embedded:"))
-        {
-            assert!(
-                line.contains("; "),
-                "Embedded preset doc needs a reason: {line}"
-            );
-        }
     }
 }

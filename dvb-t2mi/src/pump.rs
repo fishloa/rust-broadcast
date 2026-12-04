@@ -323,7 +323,8 @@ impl RawLimits {
 /// T2-MI packet header length (ETSI TS 102 773 §5.1).
 const T2MI_HEADER_LEN: usize = crate::packet::HEADER_LEN;
 /// Largest payload the 16-bit `payload_len_bits` can announce, rounded up to whole bytes.
-const T2MI_MAX_PAYLOAD_BYTES: usize = 8192;
+const T2MI_MAX_PAYLOAD_BYTES: usize =
+    (u16::MAX as usize).div_ceil(broadcast_core::units::BITS_PER_BYTE as usize);
 /// CRC-32 trailer length (ETSI TS 102 773 §5.1).
 const T2MI_CRC_LEN: usize = crate::crc::CRC_LEN;
 /// Worst-case T2-MI packet: header, maximum payload and CRC.
@@ -1029,14 +1030,31 @@ mod tests {
     #[test]
     fn embedded_preset_finds_a_worst_case_packet_after_corruption() {
         let mut packet = vec![0x20, 0x01, 0x00, 0x00, 0xFF, 0xFF];
-        packet.extend_from_slice(&[0xAA; 8192]);
+        packet.extend_from_slice(&vec![0xAA; T2MI_MAX_PAYLOAD_BYTES]);
         let crc = crc32_mpeg2::compute(&packet);
         packet.extend_from_slice(&crc.to_be_bytes());
         assert_eq!(packet.len(), T2MI_MAX_PACKET_BYTES);
 
-        let mut pump = T2miPump::raw(RawLimits::for_profile(broadcast_core::Profile::Embedded));
+        let limits = RawLimits::for_profile(broadcast_core::Profile::Embedded);
+        let mut pump = T2miPump::raw(limits);
         let _: Vec<_> = pump.feed_raw(&implausible_corrupt()).collect();
-        let events: Vec<_> = pump.feed_raw(&packet).collect();
+        let _: Vec<_> = pump
+            .feed_raw(&vec![0xFFu8; limits.hunt_bytes + T2MI_MAX_PACKET_BYTES])
+            .collect();
+        assert!(
+            pump.stats().raw_hunt_bytes_discarded > 0,
+            "the hunt cap must trim"
+        );
+        assert_eq!(
+            pump.raw_hunt_buf.len(),
+            2 * T2MI_MAX_PACKET_BYTES,
+            "the embedded cap keeps two maximum-size packets"
+        );
+
+        let mut events = Vec::new();
+        for piece in packet.chunks(T2MI_HEADER_LEN + 1) {
+            events.extend(pump.feed_raw(piece));
+        }
         assert_eq!(events.len(), 1, "the full packet must survive the hunt cap");
         assert_eq!(&events[0].bytes()[..], &packet[..]);
     }
