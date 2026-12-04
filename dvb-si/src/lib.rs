@@ -1,70 +1,29 @@
-//! DVB Service Information (ETSI EN 300 468 V1.20.1) and MPEG-2 PSI — a typed
-//! parser **and** builder for every table and descriptor a DVB transport stream
-//! carries.
+//! DVB Service Information (ETSI EN 300 468 V1.20.1) and MPEG-2 PSI (Rec.
+//! ITU-T H.222.0 | ISO/IEC 13818-1): a typed parser **and** builder for every
+//! table and descriptor a DVB transport stream carries.
 //!
-//! `dvb-si` turns the signalling inside an MPEG transport stream — PAT/PMT,
+//! `dvb-si` turns the signalling inside an MPEG transport stream (PAT/PMT,
 //! NIT/SDT/BAT, the EIT programme guide, the TDT/TOT clock, the HbbTV AIT, SSU
-//! and IP/MAC notification tables, DSM-CC data and object carousels — into typed
+//! and IP/MAC notification tables, DSM-CC data and object carousels) into typed
 //! Rust values whose text fields decode to UTF-8 and whose descriptor loops walk
 //! into typed descriptors, and turns those values back into byte-identical wire
-//! sections. Every layout is cited to its spec clause and round-trip tested
-//! against real broadcast captures.
+//! sections. On top of the wire types it offers the receiver-side pieces most
+//! users want: [`demux::SiDemux`] (sections out of TS packets),
+//! [`collect`] (tables that span sections), [`services::ServiceList`] (a
+//! channel list), [`epg::EpgStore`] (now/next and schedules) and
+//! [`carousel::ModuleReassembler`]; and the head-end side, [`mux::SiMux`]
+//! (repetition scheduling and packetisation).
 //!
-//! # At a glance
+//! It builds on `broadcast-core` (the `Parse`/`Serialize` contract),
+//! `broadcast-common` (CRC, BCD/MJD time) and `mpeg-ts` (TS packets and
+//! section reassembly); `dvb-ci`, `dvb-conformance`, `dvb-stream`,
+//! `dvb-tools`, `ts-remux` and `transmux` build on it. It is `no_std` +
+//! `alloc` with the default `std` feature off, does no I/O, and parses
+//! tolerantly: unknown tags and table_ids are kept as bytes, never a panic,
+//! and every bound on retained state (services, events, carousel modules,
+//! partial tables) is the caller's.
 //!
-//! The counts below are generated from the crate's own dispatch lists by
-//! `tools/gen-dvbsi-coverage.py` (CI fails when they go stale). The full
-//! per-code reference — standard, verified clause, Rust type and status for every
-//! table_id and descriptor tag, plus every allocated code that is **not**
-//! implemented — is
-//! `private/specs-verified/dvb/dvb-si/COVERAGE.md`.
-//!
-//! <!-- BEGIN GENERATED: dvb-si-at-a-glance (tools/gen-dvbsi-coverage.py) -->
-//!
-//! | | |
-//! |---|---|
-//! | Section types (table_id) | **31** typed `*Section` parsers covering **72** table_id values — every allocated EN 300 468 Table 2 id |
-//! | Descriptors (tag 0x00–0x7F) | **116** auto-dispatched: **52** MPEG-2 / DSM-CC (0x02–0x3F) + all **64** DVB tags (0x40–0x7F) |
-//! | DVB extension descriptors (0x7F) | **30** typed `descriptor_tag_extension` bodies — every one EN 300 468 V1.20.1 Table 109 allocates |
-//! | MPEG-2 extension descriptors (0x3F) | **24** typed `extension_descriptor_tag` bodies (7 MPEG-H 3D audio, plus HEVC/VVC/EVC/LCEVC/JPEG XS timing and structure, green, quality, OD update, timed metadata, media service kind) |
-//! | AIT descriptors (TS 102 809 / MHP) | **21** typed in the separate AIT descriptor namespace |
-//! | INT / UNT / RNT descriptors | **26** typed in their own scoped namespaces (`AnyIntDescriptor`, `AnyUntDescriptor`, `AnyRntDescriptor`) |
-//! | Private / regional descriptors | **11** PDS- or registration-scoped opt-ins (NorDig, EACEM/D-Book, China GY/T + T/AI AVS2/AVS3, T/UWA) |
-//! | Text (EN 300 468 Annex A) | **7** charset decoders covering every Table A.3 selector + Annex A.1 control codes |
-//! | DSM-CC carousel | **12** layers: section framing, DSI/DII/DDB, module reassembly, BIOP object carousel, carousel file tree |
-//! | Registries | **171** CA_system_id and **174** private_data_specifier names (TSDuck data, build-time) |
-//! | Standards | **19** standards / families — see the table below |
-//! | Known gaps | **7** allocated codes not yet typed — listed in `private/specs-verified/dvb/dvb-si/COVERAGE.md` (private repo) |
-//!
-//! ### Standards supported
-//!
-//! | Standard | Title | Edition implemented | Scope covered | Status |
-//! |---|---|---|---|---|
-//! | ETSI EN 300 468 | DVB Service Information (SI) | V1.20.1 (2026-09); RFU defaults audited back to V1.3.1 | all SI tables (NIT, BAT, SDT, EIT, TDT, TOT, RST, ST, SAT, DIT, SIT), Table 12 descriptors 0x40–0x7F, Table 109 extension descriptors, Annex A text, Annexes D/G/H/L audio descriptors | Full (98/98 allocated codes) |
-//! | Rec. ITU-T H.222.0 \| ISO/IEC 13818-1 | MPEG-2 Systems — PSI and descriptors | 08/2023 text (clause numbers in COVERAGE.md); MPEG-H 3D audio descriptors 06/2021 | PAT, CAT, PMT, TSDT; Table 2-45 descriptors; Table 2-110 extension descriptors | Partial (82/85 allocated codes) |
-//! | ISO/IEC 13818-6 | DSM-CC (data/object carousel) | as profiled by ETSI TR 101 202 V1.2.1 (13818-6 itself is not vendored) | DSM-CC sections, DSI/DII/DDB, module reassembly, BIOP object carousel, carousel_identifier + association_tag descriptors | Partial (3/5 allocated codes) |
-//! | ETSI EN 301 192 | DVB data broadcasting | V1.7.1 | MPE datagram, MPE-FEC, INT section; time_slice_fec_identifier + ECM_repetition_rate descriptors; DII carousel descriptors | Full (29/29 allocated codes) |
-//! | ETSI TS 102 006 | DVB System Software Update (SSU) | V1.4.1 | UNT section, compatibilityDescriptor, SSU data_broadcast_id selector | Full (16/16 allocated codes) |
-//! | ETSI TS 102 809 | Application signalling (HbbTV AIT) | V1.3.1 | AIT section, AIT descriptor namespace, application_signalling + service_identifier descriptors, protection message section + descriptor | Full (16/16 allocated codes) |
-//! | ETSI TS 102 727 | DVB-MHP 1.1.3 | V1.1.1 (descriptor subset) | DVB-J application + location AIT descriptors, XAIT_location, XAIT_PID | Partial (11/12 allocated codes) |
-//! | ETSI TS 102 323 | TV-Anytime carriage in DVB | V1.4.1 | container, RCT, CIT, RNT sections; default_authority, related_content, TVA_id, content_identifier descriptors | Full (11/11 allocated codes) |
-//! | ETSI TS 102 772 | MPE-IFEC | V1.1.1 | MPE-IFEC section | Full (1/1 allocated codes) |
-//! | ETSI EN 303 560 | DVB TTML subtitling | V1.1.1 | TTML_subtitling descriptor, downloadable font info section (DFIS) | Full (2/2 allocated codes) |
-//! | ETSI TS 102 825-9 | CPCM system adaptation | V1.2.1 | cpcm_delivery_signalling extension descriptor | Full (1/1 allocated codes) |
-//! | ETSI TS 101 154 | Audio/video coding in DVB | V2.10.1 | PMT `StreamType` values incl. AVS2/AVS3 (0xD2–0xD5); AVS private_data_specifier rules | Partial |
-//! | ETSI TS 101 162 | DVB identifiers | registry data from TSDuck (see registries/README.md) | CA_system_id and private_data_specifier value → name lookups | Partial |
-//! | NorDig Unified Requirements | Nordic IRD requirements | v3.2.2 (2025-11) | logical channel descriptor v1 (0x83) + v2 (0x87), PDS 0x00000029 | Full (scoped) |
-//! | EACEM / D-Book | Logical channel numbering | private (PDS 0x00000028); EACEM TR-030 is not vendored | logical_channel descriptor (0x83), 10-bit-LCN layout rests on real captures only; the vendored NorDig spec defines LCD v1 (0x83) and v2 (0x87) in §12.2.9 (both typed in `nordig.rs`) | Full (scoped) |
-//! | GY/T 270-2013 | China DTV closed captions | 2013 | caption_service_descriptor (0x86), `StreamType::ChinaClosedCaption` | Full (scoped) |
-//! | GY/T 420-2025, GY/T 422-2025 | China UHD encapsulation / multi-audio | 2025 | AVS2_video (0x40 under 'AVSV'), AVS3_video; GY/T 422 audio_preselection profile | Full (scoped) |
-//! | T/AI 109.6-2022, T/AI 109.7-2024 | AVS3 media format / audio transport | 2022 / 2024 | AVS3_video (0xD1), AVS3_audio (0xD2), AVS2_audio (0xD3) | Full (scoped) |
-//! | T/UWA 012.2-2023 | UWA UHD TS encapsulation | 2023 | older AVS3 video descriptor (tag 62) | Full (scoped) |
-//!
-//! Status: **Full** = every code the edition allocates is typed; **Partial** = some are (the tally counts allocated codes, so a single untyped one shows); **Full (scoped)** = typed, but only decoded inside the private_data_specifier / registration scope the standard requires (opt in via `DescriptorRegistry`); **Not implemented** = bytes are preserved but not typed. Every count above is generated by `tools/gen-dvbsi-coverage.py` from the crate's dispatch lists and CI fails if it goes stale.
-//!
-//! <!-- END GENERATED: dvb-si-at-a-glance -->
-//!
-//! # Quick start
+//! # Quickstart
 //!
 //! ## Parse one section, then serialize it back
 //!
@@ -186,6 +145,158 @@
 //! # Ok::<(), dvb_si::Error>(())
 //! ```
 //!
+//! # How do I...
+//!
+//! - Decode one complete section (PAT, PMT, SDT, EIT, NIT, ...):
+//!   [`tables::AnyTableSection::parse`], or the table's own type such as
+//!   [`tables::pat::PatSection`]; `examples/build_and_parse_pat.rs`.
+//! - Build a section and serialise it back to wire bytes:
+//!   [`tables::pat::PatSection::new`] then
+//!   [`Serialize::serialize_into`](broadcast_core::Serialize::serialize_into);
+//!   `examples/build_and_parse_pat.rs`, `examples/si_mux.rs` (a PMT too).
+//! - Follow the SI of a transport stream: [`demux::SiDemux`] and
+//!   [`demux::SectionEvent::table_section`]; `examples/list_services.rs`.
+//! - Walk a descriptor loop: [`descriptors::DescriptorLoop::iter`] yielding
+//!   [`descriptors::AnyDescriptor`]; `examples/list_services.rs`,
+//!   `examples/private_descriptor.rs`.
+//! - Decode DVB text (service names, event titles): [`text::DvbText::decode`];
+//!   `examples/list_services.rs`.
+//! - Collect a table that spans several sections:
+//!   [`collect::SectionSetCollector`] and its `sdt()`/`nit()` views;
+//!   `examples/service_list.rs`.
+//! - List the services of a multiplex with their logical channel numbers:
+//!   [`services::ServiceList`] with [`services::logical_channel_registry`];
+//!   `examples/service_list.rs`.
+//! - Build an EPG and ask for now/next: [`epg::EpgStore`] and
+//!   [`epg::EpgStore::now_and_next`]; `examples/epg_now_next.rs`.
+//! - Read the broadcast clock (TDT/TOT): [`tables::tdt::TdtSection::utc_time`];
+//!   `examples/epg_now_next.rs`.
+//! - Multiplex PSI/SI into TS packets at their repetition intervals:
+//!   [`mux::SiMux`]; `examples/si_mux.rs`.
+//! - Reassemble a DSM-CC carousel module: [`tables::dsmcc::DsmccSection`],
+//!   [`carousel::UnMessage`] and [`carousel::ModuleReassembler`];
+//!   `examples/carousel_module.rs`.
+//! - Decode a private or regional descriptor (NorDig LCN, your own type):
+//!   [`descriptors::DescriptorRegistry`] with
+//!   [`descriptors::DescriptorLoop::iter_with`];
+//!   `examples/private_descriptor.rs`.
+//! - Keep a parsed view past its input buffer: [`owned::Owned`] (feature
+//!   `yoke`); no example yet.
+//! - Export tables as JSON: the `serde` feature (serialize-only); no example
+//!   yet.
+//!
+//! # Modules
+//!
+//! Tables and descriptors: [`tables`] (one `*Section` type per table_id, the
+//! [`tables::AnyTableSection`] dispatch and [`tables::TableRegistry`]),
+//! [`descriptors`] (one module per descriptor tag, [`descriptors::AnyDescriptor`],
+//! [`descriptors::DescriptorLoop`] and the private-descriptor registries),
+//! [`table_id`] (the [`TableId`] enum), [`descriptor_tag`] (the
+//! [`DescriptorTag`] enum), [`traits`] (`TableDef`/`DescriptorDef`, the
+//! per-type constants the dispatch lists are generated from).
+//!
+//! Text: [`text`] ([`text::DvbText`] and [`text::LangCode`], EN 300 468
+//! Annex A decoding).
+//!
+//! Receiving: [`demux`] (the PID-filtered, CRC-checked, version-gated section
+//! pump; feature `ts`), [`collect`] (multi-section collection and complete
+//! NIT/BAT/SDT/EIT views), [`sub_table`] (sub_table identity beyond the
+//! long-form header), [`services`] (the service list), [`epg`] (the bounded
+//! EPG store; feature `jiff`), [`owned`] (`Owned<T>`; feature `yoke`).
+//!
+//! Sending: [`mux`] (section-repetition scheduling and packetisation).
+//!
+//! Data broadcasting: [`carousel`] (DSM-CC download protocol, module
+//! reassembly, BIOP object carousel, [`carousel::CarouselFs`]),
+//! [`compatibility`] (the DSM-CC / SSU `compatibilityDescriptor()`),
+//! [`quality_access_unit`] (the H.222.0 `Quality_Access_Unit()` body).
+//!
+//! Errors: [`error`] (the structured [`Error`] every parser and serializer
+//! returns).
+//!
+//! # Feature flags
+//!
+//! | Feature | Default | Enables |
+//! |---|---|---|
+//! | `std` | on | Links `std`. Off → `#![no_std]` + `alloc`; wall-clock time needs `std`. |
+//! | `legacy-charsets` | on | KS X 1001 / GB-2312 / Big5 text (Annex A selectors 0x12–0x14) via `encoding_rs` (implies `std`). Off → [`DvbText::try_decode`](crate::text::DvbText::try_decode) returns [`Error::CharsetNotEnabled`] for those three and `decode()` yields U+FFFD; every other Annex A charset, ISO 8859 included, still decodes. |
+//! | `jiff` | on | MJD + BCD time fields also decode to `jiff::Timestamp` (EIT `start_time_utc()`, TDT/TOT `utc_time()`), local time offsets to `jiff::SignedDuration`; the `epg` module. Off → `broadcast_common::time::MjdBcdDateTime` and raw bytes only. |
+//! | `ts` | on | [`demux::SiDemux`] over 188-byte TS packets (framing from the `mpeg-ts` crate). Off → bring your own complete section bytes. |
+//! | `serde` | off | **Serialize-only** — for display/export (JSON via serde_json); parsing FROM JSON is deliberately unsupported, re-parse from wire bytes. `Serialize` on every table/descriptor; [`text::DvbText`] serializes as its **decoded** UTF-8 string (camelCase JSON). |
+//! | `yoke` | off | `yoke::Yokeable` on every zero-copy view type + the `owned::Owned` wrapper — own a parsed view past the input buffer's borrow (store/cache/send across threads) without re-parsing or a mirror type. |
+//! | `flate2` | off | zlib decompression of `compressed_module_descriptor` modules in object carousels (implies `std`). |
+//!
+//! ```toml
+//! dvb-si = { version = "17", default-features = false }  # no_std + alloc
+//! ```
+//!
+//! # Spec citations
+//!
+//! ETSI EN 300 468 V1.20.1 (DVB SI, incl. Annex A text and Annexes D/G/H/L
+//! audio descriptors), Rec. ITU-T H.222.0 | ISO/IEC 13818-1 (PSI + descriptors,
+//! MPEG-H 3D audio), ISO/IEC 13818-6 as profiled by ETSI TR 101 202 (DSM-CC),
+//! ETSI EN 301 192 (data broadcasting: MPE, MPE-FEC, INT), ETSI TS 102 006
+//! (SSU/UNT), ETSI TS 102 809 (AIT, protection messages), ETSI TS 102 727 (MHP
+//! subset), ETSI TS 102 323 (TV-Anytime: container, RCT, CIT, RNT), ETSI TS
+//! 102 772 (MPE-IFEC), ETSI EN 303 560 (TTML subtitling, DFIS), ETSI TS
+//! 102 825-9 (CPCM), and the PDS-scoped regional extensions (NorDig, EACEM /
+//! D-Book, China GY/T 270 / 420 / 422, T/AI 109.6 / 109.7, T/UWA 012.2). The
+//! table above gives each one's edition and status; `private/specs-verified/dvb/dvb-si/COVERAGE.md` lists
+//! every code.
+//!
+//! ## Coverage
+//!
+//! The counts below are generated from the crate's own dispatch lists by
+//! `tools/gen-dvbsi-coverage.py` (CI fails when they go stale). The full
+//! per-code reference (standard, verified clause, Rust type and status for every
+//! table_id and descriptor tag, plus every allocated code that is **not**
+//! implemented) is `private/specs-verified/dvb/dvb-si/COVERAGE.md`.
+//!
+//! <!-- BEGIN GENERATED: dvb-si-at-a-glance (tools/gen-dvbsi-coverage.py) -->
+//!
+//! | | |
+//! |---|---|
+//! | Section types (table_id) | **31** typed `*Section` parsers covering **72** table_id values — every allocated EN 300 468 Table 2 id |
+//! | Descriptors (tag 0x00–0x7F) | **116** auto-dispatched: **52** MPEG-2 / DSM-CC (0x02–0x3F) + all **64** DVB tags (0x40–0x7F) |
+//! | DVB extension descriptors (0x7F) | **30** typed `descriptor_tag_extension` bodies — every one EN 300 468 V1.20.1 Table 109 allocates |
+//! | MPEG-2 extension descriptors (0x3F) | **24** typed `extension_descriptor_tag` bodies (7 MPEG-H 3D audio, plus HEVC/VVC/EVC/LCEVC/JPEG XS timing and structure, green, quality, OD update, timed metadata, media service kind) |
+//! | AIT descriptors (TS 102 809 / MHP) | **21** typed in the separate AIT descriptor namespace |
+//! | INT / UNT / RNT descriptors | **26** typed in their own scoped namespaces (`AnyIntDescriptor`, `AnyUntDescriptor`, `AnyRntDescriptor`) |
+//! | Private / regional descriptors | **11** PDS- or registration-scoped opt-ins (NorDig, EACEM/D-Book, China GY/T + T/AI AVS2/AVS3, T/UWA) |
+//! | Text (EN 300 468 Annex A) | **7** charset decoders covering every Table A.3 selector + Annex A.1 control codes |
+//! | DSM-CC carousel | **12** layers: section framing, DSI/DII/DDB, module reassembly, BIOP object carousel, carousel file tree |
+//! | Registries | **171** CA_system_id and **174** private_data_specifier names (TSDuck data, build-time) |
+//! | Standards | **19** standards / families — see the table below |
+//! | Known gaps | **7** allocated codes not yet typed — listed in `private/specs-verified/dvb/dvb-si/COVERAGE.md` (private repo) |
+//!
+//! ### Standards supported
+//!
+//! | Standard | Title | Edition implemented | Scope covered | Status |
+//! |---|---|---|---|---|
+//! | ETSI EN 300 468 | DVB Service Information (SI) | V1.20.1 (2026-09); RFU defaults audited back to V1.3.1 | all SI tables (NIT, BAT, SDT, EIT, TDT, TOT, RST, ST, SAT, DIT, SIT), Table 12 descriptors 0x40–0x7F, Table 109 extension descriptors, Annex A text, Annexes D/G/H/L audio descriptors | Full (98/98 allocated codes) |
+//! | Rec. ITU-T H.222.0 \| ISO/IEC 13818-1 | MPEG-2 Systems — PSI and descriptors | 08/2023 text (clause numbers in COVERAGE.md); MPEG-H 3D audio descriptors 06/2021 | PAT, CAT, PMT, TSDT; Table 2-45 descriptors; Table 2-110 extension descriptors | Partial (82/85 allocated codes) |
+//! | ISO/IEC 13818-6 | DSM-CC (data/object carousel) | as profiled by ETSI TR 101 202 V1.2.1 (13818-6 itself is not vendored) | DSM-CC sections, DSI/DII/DDB, module reassembly, BIOP object carousel, carousel_identifier + association_tag descriptors | Partial (3/5 allocated codes) |
+//! | ETSI EN 301 192 | DVB data broadcasting | V1.7.1 | MPE datagram, MPE-FEC, INT section; time_slice_fec_identifier + ECM_repetition_rate descriptors; DII carousel descriptors | Full (29/29 allocated codes) |
+//! | ETSI TS 102 006 | DVB System Software Update (SSU) | V1.4.1 | UNT section, compatibilityDescriptor, SSU data_broadcast_id selector | Full (16/16 allocated codes) |
+//! | ETSI TS 102 809 | Application signalling (HbbTV AIT) | V1.3.1 | AIT section, AIT descriptor namespace, application_signalling + service_identifier descriptors, protection message section + descriptor | Full (16/16 allocated codes) |
+//! | ETSI TS 102 727 | DVB-MHP 1.1.3 | V1.1.1 (descriptor subset) | DVB-J application + location AIT descriptors, XAIT_location, XAIT_PID | Partial (11/12 allocated codes) |
+//! | ETSI TS 102 323 | TV-Anytime carriage in DVB | V1.4.1 | container, RCT, CIT, RNT sections; default_authority, related_content, TVA_id, content_identifier descriptors | Full (11/11 allocated codes) |
+//! | ETSI TS 102 772 | MPE-IFEC | V1.1.1 | MPE-IFEC section | Full (1/1 allocated codes) |
+//! | ETSI EN 303 560 | DVB TTML subtitling | V1.1.1 | TTML_subtitling descriptor, downloadable font info section (DFIS) | Full (2/2 allocated codes) |
+//! | ETSI TS 102 825-9 | CPCM system adaptation | V1.2.1 | cpcm_delivery_signalling extension descriptor | Full (1/1 allocated codes) |
+//! | ETSI TS 101 154 | Audio/video coding in DVB | V2.10.1 | PMT `StreamType` values incl. AVS2/AVS3 (0xD2–0xD5); AVS private_data_specifier rules | Partial |
+//! | ETSI TS 101 162 | DVB identifiers | registry data from TSDuck (see registries/README.md) | CA_system_id and private_data_specifier value → name lookups | Partial |
+//! | NorDig Unified Requirements | Nordic IRD requirements | v3.2.2 (2025-11) | logical channel descriptor v1 (0x83) + v2 (0x87), PDS 0x00000029 | Full (scoped) |
+//! | EACEM / D-Book | Logical channel numbering | private (PDS 0x00000028); EACEM TR-030 is not vendored | logical_channel descriptor (0x83), 10-bit-LCN layout rests on real captures only; the vendored NorDig spec defines LCD v1 (0x83) and v2 (0x87) in §12.2.9 (both typed in `nordig.rs`) | Full (scoped) |
+//! | GY/T 270-2013 | China DTV closed captions | 2013 | caption_service_descriptor (0x86), `StreamType::ChinaClosedCaption` | Full (scoped) |
+//! | GY/T 420-2025, GY/T 422-2025 | China UHD encapsulation / multi-audio | 2025 | AVS2_video (0x40 under 'AVSV'), AVS3_video; GY/T 422 audio_preselection profile | Full (scoped) |
+//! | T/AI 109.6-2022, T/AI 109.7-2024 | AVS3 media format / audio transport | 2022 / 2024 | AVS3_video (0xD1), AVS3_audio (0xD2), AVS2_audio (0xD3) | Full (scoped) |
+//! | T/UWA 012.2-2023 | UWA UHD TS encapsulation | 2023 | older AVS3 video descriptor (tag 62) | Full (scoped) |
+//!
+//! Status: **Full** = every code the edition allocates is typed; **Partial** = some are (the tally counts allocated codes, so a single untyped one shows); **Full (scoped)** = typed, but only decoded inside the private_data_specifier / registration scope the standard requires (opt in via `DescriptorRegistry`); **Not implemented** = bytes are preserved but not typed. Every count above is generated by `tools/gen-dvbsi-coverage.py` from the crate's dispatch lists and CI fails if it goes stale.
+//!
+//! <!-- END GENERATED: dvb-si-at-a-glance -->
+//!
 //! # Architecture
 //!
 //! ```text
@@ -206,53 +317,6 @@
 //!                                                        ▼
 //!                                                  complete logical tables
 //! ```
-//!
-//! | Module | What it holds |
-//! |---|---|
-//! | [`tables`] | one `*Section` type per table_id (PSI, SI, AIT, UNT, INT, MPE, TV-Anytime, …) + [`tables::AnyTableSection`] dispatch + [`tables::TableRegistry`] |
-//! | [`descriptors`] | one module per descriptor tag; [`descriptors::AnyDescriptor`] / [`descriptors::DescriptorLoop`]; [`descriptors::extension`] (tag 0x7F bodies), [`descriptors::mpeg2_extension`] (tag 0x3F, MPEG-H), [`descriptors::ait`] (AIT namespace); [`descriptors::DescriptorRegistry`] / [`descriptors::ExtensionRegistry`] for private ones |
-//! | [`carousel`] | DSM-CC download protocol (DSI/DII/DDB), [`carousel::ModuleReassembler`], BIOP object carousel and [`carousel::CarouselFs`] |
-//! | [`compatibility`] | the DSM-CC / SSU `compatibilityDescriptor()` structure |
-//! | [`text`] | [`text::DvbText`] / [`text::LangCode`] — EN 300 468 Annex A decoding |
-//! | [`collect`] | multi-section collection: [`collect::SectionSetCollector`], [`collect::EitCollector`], complete NIT/BAT/SDT/EIT views |
-//! | `demux` | [`SiDemux`](crate::demux::SiDemux): PID-filtered, CRC-checked, version-gated section pump (feature `ts`) |
-//! | `epg` | `EpgStore`: bounded EPG with now/next and schedules (feature `jiff`) |
-//! | `owned` | `Owned<T>`: keep a zero-copy view past its buffer (feature `yoke`) |
-//! | [`table_id`] / [`descriptor_tag`] | the typed [`TableId`] / [`DescriptorTag`] enums |
-//! | [`traits`] | `TableDef` / `DescriptorDef` — the per-type consts the dispatch lists are generated from |
-//! | [`error`] | the structured [`Error`] every parser and serializer returns |
-//!
-//! # Standards
-//!
-//! ETSI EN 300 468 V1.20.1 (DVB SI, incl. Annex A text and Annexes D/G/H/L
-//! audio descriptors), Rec. ITU-T H.222.0 | ISO/IEC 13818-1 (PSI + descriptors,
-//! MPEG-H 3D audio), ISO/IEC 13818-6 as profiled by ETSI TR 101 202 (DSM-CC),
-//! ETSI EN 301 192 (data broadcasting: MPE, MPE-FEC, INT), ETSI TS 102 006
-//! (SSU/UNT), ETSI TS 102 809 (AIT, protection messages), ETSI TS 102 727 (MHP
-//! subset), ETSI TS 102 323 (TV-Anytime: container, RCT, CIT, RNT), ETSI TS
-//! 102 772 (MPE-IFEC), ETSI EN 303 560 (TTML subtitling, DFIS), ETSI TS
-//! 102 825-9 (CPCM), and the PDS-scoped regional extensions (NorDig, EACEM /
-//! D-Book, China GY/T 270 / 420 / 422, T/AI 109.6 / 109.7, T/UWA 012.2). The
-//! table above gives each one's edition and status; `private/specs-verified/dvb/dvb-si/COVERAGE.md` lists
-//! every code.
-//!
-//! # Which API do I use?
-//!
-//! - **A TS source** → [`demux::SiDemux`], then `SectionEvent::table_section()`.
-//! - **Complete section bytes** → [`tables::AnyTableSection::parse`] (or a
-//!   specific `tables::<t>::<T>Section::parse`; `parse_with` adds a
-//!   [`tables::TableRegistry`]).
-//! - **A table spanning sections** → [`collect`]; **an EPG** → `epg::EpgStore`.
-//! - **A descriptor loop** → [`descriptors::DescriptorLoop::iter`] (or
-//!   [`descriptors::parse_loop`] on a bare slice); unknown tags become
-//!   [`descriptors::AnyDescriptor::Unknown`], never a panic.
-//! - **Private / regional descriptors** →
-//!   [`descriptors::DescriptorLoop::iter_with`] a [`descriptors::DescriptorRegistry`].
-//! - **Emitting SI** → build the struct with `new(..)`, then
-//!   [`Serialize::serialize_into`](broadcast_core::Serialize::serialize_into);
-//!   packetise with `mpeg-ts`.
-//! - **JSON** → the `serde` feature (serialize-only; re-parse from wire bytes).
-//!
 //! # RFU policy
 //!
 //! One rule for every reserved region (owner decision, supersedes r03-W8/#1077
@@ -303,35 +367,10 @@
 //! - **`#[non_exhaustive]`** public types with `new(..)` constructors, so
 //!   additions are not breaking.
 //!
-//! # Features
-//!
-//! | Feature | Default | Enables |
-//! |---|---|---|
-//! | `std` | on | Links `std`. Off → `#![no_std]` + `alloc`; wall-clock time needs `std`. |
-//! | `legacy-charsets` | on | KS X 1001 / GB-2312 / Big5 text (Annex A selectors 0x12–0x14) via `encoding_rs` (implies `std`). Off → [`DvbText::try_decode`](crate::text::DvbText::try_decode) returns [`Error::CharsetNotEnabled`] for those three and `decode()` yields U+FFFD; every other Annex A charset, ISO 8859 included, still decodes. |
-//! | `jiff` | on | MJD + BCD time fields also decode to `jiff::Timestamp` (EIT `start_time_utc()`, TDT/TOT `utc_time()`), local time offsets to `jiff::SignedDuration`; the `epg` module. Off → `broadcast_common::time::MjdBcdDateTime` and raw bytes only. |
-//! | `ts` | on | [`demux::SiDemux`] over 188-byte TS packets (framing from the `mpeg-ts` crate). Off → bring your own complete section bytes. |
-//! | `serde` | off | **Serialize-only** — for display/export (JSON via serde_json); parsing FROM JSON is deliberately unsupported, re-parse from wire bytes. `Serialize` on every table/descriptor; [`text::DvbText`] serializes as its **decoded** UTF-8 string (camelCase JSON). |
-//! | `yoke` | off | `yoke::Yokeable` on every zero-copy view type + the `owned::Owned` wrapper — own a parsed view past the input buffer's borrow (store/cache/send across threads) without re-parsing or a mirror type. |
-//! | `flate2` | off | zlib decompression of `compressed_module_descriptor` modules in object carousels (implies `std`). |
-//!
-//! ```toml
-//! dvb-si = { version = "17", default-features = false }  # no_std + alloc
-//! ```
-//!
 //! MSRV 1.95.0. `MIGRATION-4.0.md` covers the 3.x → 4.0 API break.
 #![deny(missing_docs)]
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
-// Runnable examples, embedded so they render on docs.rs and stay in sync with
-// the actual `examples/*.rs` files (shown, not compiled).
-#![doc = "\n# Examples\n"]
-#![doc = "Two runnable examples ship with this crate (`cargo run -p dvb-si --example <name>`).\n"]
-#![doc = "\n## `build_and_parse_pat`\n\n```rust,ignore"]
-#![doc = include_str!("../examples/build_and_parse_pat.rs")]
-#![doc = "```\n\n## `list_services`\n\n```rust,ignore"]
-#![doc = include_str!("../examples/list_services.rs")]
-#![doc = "```"]
 // The README is the crates.io landing page; `cfg(doctest)` is set only while
 // rustdoc collects doctests, so every Rust snippet in it is compiled and run
 // by `cargo test --doc` without the README text appearing on docs.rs.

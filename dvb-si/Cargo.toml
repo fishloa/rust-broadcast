@@ -80,5 +80,17 @@ flate2   = ["dep:flate2", "std"]
 name              = "list_services"
 required-features = ["ts"]
 
+[[example]]
+name              = "service_list"
+required-features = ["ts"]
+
+[[example]]
+name              = "epg_now_next"
+required-features = ["ts", "jiff"]
+
+[[example]]
+name              = "si_mux"
+required-features = ["ts"]
+
 [lints]
 workspace = true
