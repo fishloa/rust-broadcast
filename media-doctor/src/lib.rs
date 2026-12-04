@@ -95,7 +95,7 @@
 //! §2.4.4 PSI); ETSI TR 101 290 through `dvb-conformance`; ANSI/SCTE 35;
 //! RFC 8216 and RFC 8216bis §4 for HLS
 //! (`private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`);
-//! ISO/IEC 23009-1 §5.3 for DASH; ISO/IEC 14496-15 for `avcC` and `hvcC`.
+//! ISO/IEC 23009-1 §5.3 for DASH; ISO/IEC 14496-15:2017 for `avcC` and `hvcC`.
 #![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
