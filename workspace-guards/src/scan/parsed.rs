@@ -184,6 +184,47 @@ fn stmt_attrs(stmt: &Stmt) -> &[Attribute] {
     }
 }
 
+/// `syn` attaches an expression-statement attribute to the leftmost operand,
+/// so the gated attributes can sit several expression layers below the
+/// statement. Returns the gated ones found down that left edge.
+fn gated_stmt_attrs<'a>(
+    src: &str,
+    matches: &impl Fn(&str) -> bool,
+    stmt: &'a Stmt,
+) -> &'a [Attribute] {
+    let gated = |attrs: &[Attribute]| {
+        attrs.iter().any(|attr| {
+            !attr.path().is_ident("doc")
+                && src
+                    .get(attr.span().byte_range())
+                    .is_some_and(|text| matches(text))
+        })
+    };
+    let mut expr = match stmt {
+        Stmt::Expr(expr, _) => expr,
+        _ => return &[],
+    };
+    loop {
+        let attrs = expr_attrs(expr);
+        if gated(attrs) {
+            return attrs;
+        }
+        expr = match expr {
+            Expr::Assign(node) => &node.left,
+            Expr::Binary(node) => &node.left,
+            Expr::Cast(node) => &node.expr,
+            Expr::Unary(node) => &node.expr,
+            Expr::Index(node) => &node.expr,
+            Expr::Field(node) => &node.base,
+            Expr::MethodCall(node) => &node.receiver,
+            Expr::Try(node) => &node.expr,
+            Expr::Group(node) => &node.expr,
+            Expr::Paren(node) => &node.expr,
+            _ => return &[],
+        };
+    }
+}
+
 impl<'ast, M: Fn(&str) -> bool> Visit<'ast> for Finder<'_, M> {
     fn visit_item(&mut self, node: &'ast Item) {
         if !self.take(item_attrs(node), node) {
@@ -231,7 +272,9 @@ impl<'ast, M: Fn(&str) -> bool> Visit<'ast> for Finder<'_, M> {
     }
 
     fn visit_stmt(&mut self, node: &'ast Stmt) {
-        if !self.take(stmt_attrs(node), node) {
+        if !self.take(gated_stmt_attrs(self.src, self.matches, node), node)
+            && !self.take(stmt_attrs(node), node)
+        {
             visit::visit_stmt(self, node);
         }
     }
