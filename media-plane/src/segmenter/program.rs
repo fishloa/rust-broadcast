@@ -3928,6 +3928,18 @@ mod segmenter_tests {
         );
     }
 
+    /// The timeline-jump detector's origin is the caller's instant, not a
+    /// clock read inside the segmenter.
+    #[test]
+    fn segmenter_uses_the_injected_clock_for_its_timeline_origin() {
+        let (trunk, _writer) = video_trunk();
+        let fixed = Instant::now();
+        let clock = Arc::new(move || fixed);
+        let (segmenter, _) = ProgramSegmenter::try_new(&trunk, fmp4_config(), clock);
+        let segmenter = segmenter.expect("a segmenter");
+        assert_eq!(segmenter.ingest_origin, fixed);
+    }
+
     #[test]
     fn ts_hls_idr_fallback_labels_and_policy() {
         let bound = |targets, floor_secs| IdrWaitBound {
