@@ -7,6 +7,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 - `PeriodDocument::new` is no longer `const` and returns `Result<Self, DurationError>`: it refuses a zero target duration or part target with `DurationError::ZeroDuration` instead of letting the MPD renderer panic in debug builds or emit `PT0S` in release. Its fields are private behind accessors, so no caller can reintroduce a zero after construction. `xs_duration_secs_checked` is deleted (#4786).
 - `render_mpd_at` and `render_period_document` return `Result<Option<String>, DurationError>`; a zero duration or one that rounds to zero ticks reaches the caller as a typed error (`DurationError::ZeroDuration` / `DurationError::ZeroTicks`) instead of `None` or a debug panic. Segment tick duration is rounded, not truncated (#4786).
+- `DurationError::Unrepresentable` is new. `render_mpd_at` and `render_period_document` return `Ok(None)` for a Period they cannot render (refused track, undatable origin, an MPD that does not parse back), on the single-Period and multi-Period paths alike; `Err` is only for zero or invalid durations (#4786).
 
 ## [0.8.0] - 2026-12-04
 ### Fixed
