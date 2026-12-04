@@ -1,7 +1,35 @@
+---
+status: DRAFT
+---
+
 # ts-remux 0.1.0
 
 _Released 2026-12-04._
 
+This is the first release of `ts-remux`; there is no earlier published version to migrate from, so this release is not breaking for any caller. It introduces a sans-IO MPEG-2 TS remultiplexer that takes N inputs, each an SPTS or an MPTS, and produces one constant-bitrate MPTS. The library emits packets, damage and events through the shared `Stage` contract, and the `ts-remux` binary is behind the `cli` feature. Every bound, including the SI gate and the section queue, and every input's overload policy is supplied by the caller.
+
+## Highlights
+
+- **Many inputs to one MPTS.** Programme selection per input, an injective output PID and programme-number map with caller overrides, and reserved SI PIDs that are never allocated. The scheduler places output slot `n` at an exact rational time and pads with null packets to the stated bitrate (#4541).
+- **Regenerated SI, forwarded where useful.** PAT, PMT, CAT and SDT are rebuilt with `dvb-si` builders; every PID-bearing descriptor is rewritten through its typed form. EIT actual is forwarded with its identity fields rewritten and the CRC resealed; TDT and TOT come from one nominated input; ECM and EMM PIDs are remapped with the payload untouched.
+- **PCRs follow output slots.** Each output PCR is `slot_pcr(s) + K` with a per-PID offset fixed at first emission, or re-fixed with a discontinuity after a flagged input seam or confirmed jump. Input times between PCRs are interpolated by input position, so output does not depend on how the caller chunked the data.
+- **Damage and policy are explicit.** No library sets a limit or chooses an overload policy: `RemuxLimits` is a caller-built literal, and each input chooses `Backpressure`, `DropNewest` or `DisconnectInput`. Every drop, limit hit and repair is typed damage. The scheduler's refused-section list is bounded by `SiMuxLimits`.
+
+```rust
+use ts_remux::Remux;
+
+let mut remux = Remux::new(config)?;
+```
+
+Consumers new to it should read the `RemuxLimits` fields and choose their own numbers; nothing in the crate supplies a default bound.
+
+## Fixed
+
+No fixes: this is the first published version.
+
+## Full changelog
+
+## [0.1.0] - 2026-12-04
 ### Changed
 
 - The output scheduler keeps one refused section (`SiMuxLimits`).
