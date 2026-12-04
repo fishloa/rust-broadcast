@@ -6,6 +6,8 @@
 SMPTE ST 291-1 ancillary (ANC) data packets, parsed and serialized as typed
 Rust structs for their two transports: MPEG-2 Transport Stream carriage
 (SMPTE ST 2038:2021) and RTP carriage (RFC 8331 / SMPTE ST 2110-40).
+The [crate-root guide](https://docs.rs/st291) has the quickstart, the
+`How do I...` task index and feature flags.
 
 > Formerly `smpte2038` (and `dvb-smpte2038` before it); both names are yanked.
 
@@ -114,7 +116,7 @@ assert_eq!(AncRtpPayload::parse(&bytes).unwrap(), payload);
 ```
 
 More runnable programs: `cargo run -p st291 --example build_anc`,
-`parse_anc`, and (with `--features rtp`) `build_anc_rtp`, `parse_anc_rtp`.
+`parse_anc`, `validate_and_signal`, and (with `--features rtp`) `build_anc_rtp`, `parse_anc_rtp`.
 
 ## What is implemented
 

@@ -108,6 +108,10 @@
 //! (segmentation); ETSI TS 103 752-1 V1.2.1 §5.3.5.16, §6.3.1 and §8.3.3;
 //! ISO/IEC 13818-1 for the section CRC-32. Transcriptions:
 //! `private/specs-verified/scte/scte35-splice/`.
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![cfg_attr(not(feature = "std"), no_std)]
 
 extern crate alloc;
 
