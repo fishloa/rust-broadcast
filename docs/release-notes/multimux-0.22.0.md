@@ -2,6 +2,40 @@
 
 _Released 2026-12-04._
 
+This release follows `multimux` 0.21.0 and is breaking for API users; existing JSON configuration keeps its behaviour because this application now owns the numbers its libraries no longer choose. It adds damage reporting and per-route damage policy, fixes DVR catch-up and restart behaviour, brings WHIP/WHEP offers in line with real clients, and streams every file input in bounded memory. Upgrade for the new route policy fields and check any code that used the removed re-exports or test seams.
+
+## Highlights
+
+- **Damage is visible.** Every report from a pulled input reaches the route log and `multimux_source_damage_total` (now with a `source` label); `Route::damage_policy` can fail only that input, which the supervisor restarts like any other failure. `Config::damaged_units` chooses `"drop"` or `"deliver-flagged"` for TS units.
+- **DVR catch-up repairs.** A restart over a damaged newest period serves live-tail segments from the trunk, logs the rebuilt sequence floor, and answers with `500` only for numbers the damaged period may hold; absent or evicted periods still answer `404`. Catch-up reads period by period instead of scanning the whole archive.
+- **WebRTC interop.** WHIP/WHEP offers with `m=audio` beside `m=video` get the audio section declined instead of a 400; `a=setup:passive` is answered with `active`; `201 Created` `Location` is a relative path, so mediamtx and ffmpeg can DELETE sessions.
+- **Bounded file inputs.** TS, FLV, MP4, PS and Matroska stream from disk; looping re-probes the file and reports a changed container instead of reading it whole.
+- **Explicit application defaults.** `client_defaults` and `defaults` hold the reconnect, RTMP, SRT, DVR, HLS and parse numbers that used to live in libraries, so an omitted config field behaves as before.
+
+```json
+{ "damaged_units": "deliver-flagged", "routes": [{ "damage_policy": { "degraded": "fail" } }] }
+```
+
+## Breaking changes and migration
+
+**Configuration and policy.** `Config::damaged_units` defaults to `"drop"` and `Route::damage_policy` is a `config::DamagePolicyConfig` mapped by `DamagePolicyConfig::policy`. `Config` gains `reconnect_first_wait`, `reconnect_max_wait` and `reconnect_growth`, `blocking_wait_timeout_secs`, `healthy_connection_secs` and the `dvr` fields `store_retries`, `index_cache_entries`, `index_cache_segments`, `lock_retry_first_ms`, `lock_retry_max_ms`, `final_poll_attempts`, `catchup_concurrent_scans` and `max_queued_inits`; each default matches the old fixed value (#4711, #4702, #4362). `client_defaults` holds the timeouts, SRT handshake/ARQ/channel values, RTMP session config, HLS/MPD limits and Smooth bounds. `DEFAULT_HLS_BOUNDS::max_playlist_failures` remains `HLS_PLAYLIST_RETRIES_FOREVER`.
+
+**Sockets and signed URLs.** `InputSpec::Srt` and `OutputKind::SrtPush` gain a flattened `socket: UdpSocketSpec`; a config omitting it keeps system defaults, but constructors and exhaustive patterns need the field. The SRT caller applies `UdpOptions` from `UdpConnect`, and the SRT origin supplies `SrtTimings::drift_window` through `client_defaults::SRT_DRIFT_SAMPLE_COUNT`. `output_auth` signed URLs now cover method, path and full query: re-mint tokens with every parameter the client sends (see `broadcast_auth::SignedUrlKeySet::sign`). The `tls` feature uses `rtsp_runtime::tls` instead of `tokio-rustls` (#4664, #4702, #4711).
+
+**Public API and test seams.** `multimux::broadcast_auth`, `config::ReconnectPolicy`, `TsHlsIdrStatus` and `route::DashWindowSegment` are no longer re-exported: import them from their owning crates. `ProgramEpoch` is deleted; `RouteHandle::epoch` returns `dash_runtime::server::PresentationEpoch`, and an epoch that cannot continue is logged and not published. `config::TsHlsIdrFallback` and `TsHlsIdrStatus` are again this crate's own types mapped to `media-plane`'s, with `TsHlsCutPolicy` kept. `FileReaderConfig::max_file_bytes`, `PushTransport::{encode_media, send_media}`, `PushTransportEgress::send` and `MultimuxError::ArchiveScan`'s `JoinError` cause are gone; `MultimuxError` now carries the file-route errors. `MediaMuxer::discontinuity` makes a cursor hand-off a typed break for each transport. `origin::limit`, its test app and `PreboundListeners` are behind `test-seams`; WHEP and WHIP test hooks are behind `test-hooks`. `ConnectionState` is the one reconnect state (#4243, #4441, #4439).
+
+**Shared contract.** `Parse`, `Serialize`, `stage::Instant` (nanoseconds), damage and error kinds follow `broadcast-core` 0.1; `DamagePolicyConfig`, NAL/Annex B helpers and `avc_access_unit_parameter_sets` come from their owning crates, and struct-like error variants need `..` in a pattern (#4485, #4513, #4245).
+
+## Fixed
+
+- **DVR and catch-up (#4711, #4637, #4638, #4622, #4626, #4442, #4443, #4455):** in-progress segments and SCTE-35 events use Trunk sequence; damaged periods and canonical segment names behave correctly; programme archives are selected by the same rule on read and write; backlog uses the init each segment closed under.
+- **WebRTC (#4610, #4444, #4447, #4345):** an unsupported DTLS curve is named and counted; offers use `webrtc_runtime::offer::ParsedOffer`; the DTLS role follows RFC 8842; the RTP input honours `Config::prebound`.
+- **File and HTTP (#4450, #4469, #4468, #4063, #4057, #4072):** ranged reads grow without zero-filling, replies slice shared `Bytes`, request-controlled names are not printed, half-closed DASH-IF uploads get their response, refused requests drain the body, and oracle tests use per-process scratch directories.
+- **Routing and metrics (#4440, #4445, #4446, #4469):** cache classes, subtitle rendition names and ring config come from one owner; damage counters and metric labels are bounded.
+
+## Full changelog
+
+
 - The DASH SCTE 35 scheme citation names ANSI/SCTE 214-1:2024 §7.7.3 (`private/specs-verified/scte/dash/scte-214-1-2024.md`).
 
 ### Added

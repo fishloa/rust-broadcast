@@ -2,6 +2,44 @@
 
 _Released 2026-12-04._
 
+This release follows `media-plane` 0.14.0 and is breaking. It moves file playout to bounded, demand-driven sessions for TS, FLV, MP4, Program Stream and Matroska, puts every ring size and segmenter bound in the caller's hands, and publishes loss in the workspace's one `Damage` vocabulary instead of logging and carrying on silently. `broadcast-core` 0.1 supplies the stage clock, error kinds and damage type. Upgrade with a constructor pass over `TrunkConfig`, `IngestConfig`, `SegmenterConfig` and `FileStreamLimits`; existing config files should keep their values because `multimux` owns the numbers.
+
+## Highlights
+
+- **No whole-file path.** `StreamingFileSession` reads the bytes it demands, handles rewind and ranged MP4 reads, loops with bounded state, and reports a changed container when a looping file is replaced. TS, FLV, MP4, PS and Matroska all stream; the old `ParsedFile` sample collection moved to test code.
+- **Loss in band.** `SessionEvent::Damage`, `SegmenterEvent::Damage`, `take_damage()` on cursors, followers, retention and ingest, and `IngestDriver::take_damage()` publish what a ring, an archive pin or a reader lost, with the media-time span and programme where known.
+- **Discontinuities users can see.** A source-clock break closes a segment and marks the next one discontinuous, so LL-HLS/TS-HLS playlists carry `EXT-X-DISCONTINUITY` and DASH opens a new Period; TS-HLS PCR gaps past the caller's bound are marked instead of filled.
+- **Deferred programme establishment.** `ProgramTracker::with_deferred_establishment` holds samples until `tracks_resolved` for sources with no programme declaration of their own (FLV, WebRTC); RTMP and WHIP drives use it.
+- **One part index.** `broadcast_hls::PartIndex` replaces the crate's own `PartIndex` and the type used by the playlist model and `hls-runtime`.
+
+```rust
+use media_plane::ingress::IngestDriver;
+
+for report in driver.take_damage() {
+    let _ = report;
+}
+```
+
+## Breaking changes and migration
+
+**Caller-owned rings, bounds and limits (#4380, #4379, #4377, #4378, #4334, #4339).** `TrunkConfig::new(TrunkLimits { .. })` takes six named capacities and has no `Default`; `IngestConfig::new(handshake, trunk, max_programs)` takes the per-programme trunk and bound. `SegmenterConfig::new(SegmenterLimits)` replaces `Default` and takes `SegmenterTargets { target_duration, part_target, window_segments_cap }`, IDR-hold bytes, the start-gate valve, caption scan window, pump batch and pending-publish bounds. `TsSessionLimits`, `HeldLimits`, `FileStreamLimits` and `PublishQueueLimits` are required literals; the `MAX_*`, `PENDING_*`, `DEFAULT_*` and `FILE_TIMED_RING` constants are gone. `SegmenterLimits` and `AudioFollowerLimits` carry `transmux::segmenter::PendingLimits`; `FileStreamLimits::new(mp4)` and its `flv`, `ps`, `matroska`, `ts` and `max_samples_per_drain` fields name every demux bound. `RetentionDriver::new` takes `max_cold_window`. `multimux` holds today's numbers.
+
+**File playout and source shapes (#4353, #4057, #4377, #4378).** `file_source::{ParsedFile, ParsedTrack, FileIngestSession, probe_and_demux, demux_identified}` and the whole-file `PublishItem` path are gone; use `file_stream::StreamingFileSession` with `FileInput`, `FileDemand::{BytesAt, Rewind, Eof}` and `FileStreamLimits`. `FileReaderError::FileTooLarge` and `FileReaderConfig::max_file_bytes` are deleted. `StreamContainer::{Mp4, MpegPs, Matroska}` stream through the matching `transmux` demux stages. `StreamingFileSession::new` takes `Looping::{Once, Passes(n), Forever}` instead of two loop fields. `probe_prefix` takes `max_prefix`, and `ts_session::test_support::mux_ts` is test-only.
+
+**Segmenter, ingest and trunk APIs.** `segmenter::subtitle::teletext_pages` returns `(pages, damage)`; `SegmenterLimits::ts_max_pcr_fill` and `ts_catch_up_hold` replace fixed PCR gaps, and `SegmenterTargets` carries `ts_idr_fallback` and an `Option<TimelineJumpConfig>`. `TsHlsIdrFallback::{After, Never}` replaces `Auto`/`Targets` and the fixed constants. `DialAttempt::Connected` carries `Box<IngestDriver<S>>`. `ids::PartIndex` is deleted: use `broadcast_hls::PartIndex` throughout. `ProgramId`, `SessionId` and `SourceId` build with `new(n)` and read with `get()`. `FileReaderError` no longer carries the file-route errors now on `MultimuxError`. `NalCodec`, `access_unit_is_idr` and `annexb_to_length_prefixed` come from `broadcast-bitstream`.
+
+**Shared contract and moved runtime types.** `Parse`, `Serialize`, `len`, `bits`, `error`, `wire`, damage and error kinds come from `broadcast-core`, not `broadcast-common` (#4403 for `broadcast-net` runtime modules). `broadcast_core::stage::Instant` (nanoseconds) replaces `broadcast_common::stage::Timestamp` in `ByteMerge`, `ByteTap::record`, ingest, retention, `Trunk::last_closed_segment_end` and `timeline_position`; constructors and arithmetic are the same (#4485, #4513). `Stage::on_deadline` returns `Result`; `IngestDriver::on_deadline` turns a session error into `HealthState::Failed` after draining queued events. `ReconnectPolicy` comes from `broadcast_net::backoff` and has no `Default`. Struct-like error variants need `..` in a pattern.
+
+## Fixed
+
+- **Subtitles (#4731):** an extreme leader DTS no longer panics; overflowing leader cuts, failed teletext PES parses, missing languages and over-slot pages become `Damage`; an audio follower with no leader boundary publishes no gap padding.
+- **Ring and pin accounting (#4729):** retention reports lost segments; `IngestDriver` reports a `TracksChanged` for an unadmitted programme and bounds the remembered pairs; `took_input` reads true; an `ArchiveOverrun::Terminate` pin ends only after eviction is committed.
+- **Segmenter (#4489, #4346, #4363):** leader duration history is pruned on the gap path, unparseable caption SEI is reported as `Damage`, and finished TS-HLS segments share `Bytes`.
+- **Protection (#4599):** the TS-HLS IDR gate reads clear NAL headers or the container flag, never ciphertext.
+
+## Full changelog
+
+
 ### Breaking
 
 - `segmenter::subtitle::teletext_pages` returns `(pages, damage)` instead of just `pages`: a page with no BCP 47 language and a page past the caller's slot count are now reported to the caller rather than only logged (#4731).

@@ -2,6 +2,46 @@
 
 _Released 2026-12-04._
 
+This release follows `broadcast-auth` 0.9.0 and is breaking. Signed URLs now cover the method, path and every query parameter, so old tokens stop verifying and must be minted with the request the client will send. Credentials pin their wire scheme, the verifier takes the host clock, and the cookie, challenge and nonce bounds are supplied by the caller. Upgrade when the application can state those values and re-mint any long-lived signed URLs.
+
+## Highlights
+
+- **Whole-request signed URLs.** The HMAC covers `METHOD\npath\ncanonical query`; every parameter except `sig` is form-decoded, sorted and re-encoded. Adding, removing or changing a parameter, method or path invalidates the token, and duplicate `sig`, `exp`, `kid` or `ip` is refused.
+- **Credentials cannot be downgraded.** `Credentials::Basic` answers only Basic, `Credentials::Digest` only Digest. `Credentials::Password` opts into either with Digest preferred, and a challenge offering nothing allowed returns `Error::SchemeNotOffered`.
+- **No hidden clock read.** `Verifier::digest` and `Verifier::signed_url` take the caller's clock; a no-clock guard pins it.
+- **Caller-owned caches.** `AuthState::new` takes `AuthLimits`, and `Verifier::digest` takes `DigestLimits` for nonce lifetime and nonce-counter capacity.
+
+```rust
+use broadcast_auth::SignedUrlKeySet;
+
+let query = keys.sign(
+    "key-1",
+    "GET",
+    "/cam1/catchup.m3u8",
+    &[("program", "7"), ("window_secs", "60")],
+    exp,
+    None,
+)?;
+```
+
+## Breaking changes and migration
+
+**Signed URLs (#4711, #4428).** `SignedUrlKeySet::sign(kid, method, path, params, exp, ip)` replaces the old path-and-expiry-only form and returns the whole query to append after `?`. Re-mint every outstanding token with the client's actual method and parameter set; reordering and percent-hex case do not matter, but an extra or missing parameter does. The verifier's clock is a required argument to `Verifier::signed_url` and `Verifier::digest`; `Verifier::with_clock` is gone. Expiry is decided from the passed clock, not a second system read.
+
+**Credentials and challenges (#4707, #4427).** Use `Credentials::Password` where a caller previously relied on Digest being chosen from a Basic fallback; an explicit `Basic` or `Digest` now refuses a challenge of the other scheme. `Authenticator::from_challenge_with_floor` takes a `DigestAlgorithm` floor. `AuthState::authorization(&RequestContext)` and `broadcast_auth::is_stale_challenge` replace local header and stale-challenge logic.
+
+**Caller-supplied bounds (#4392).** `AuthState::new(AuthLimits)` replaces the no-argument form; `parse_challenges` takes `max_challenges`; `Verifier::digest(username, password, realm, DigestLimits { nonce_lifetime, nc_capacity })` replaces the old constructor plus `with_digest_nc_capacity`. `DigestLimitsRequired` is returned when a Digest credential reaches `Verifier::new` without those bounds.
+
+**Moved types and shared contract (#4403, #4485, #4513).** Runtime modules come from `broadcast-net`, not `broadcast-common`. `AuthState::{request_headers, receive_cookies, cookies}` and `CookieWatch::cookies` take `broadcast_core::stage::Instant` (nanoseconds, with the same constructors and arithmetic as the old timestamp). The same-origin test is `broadcast_common::url_ref::same_origin`. `Parse`, `Serialize`, `Demand`, damage and error kinds follow the `broadcast-core` 0.1 contract; struct-like error variants need `..` in a pattern.
+
+## Fixed
+
+- **Redaction (#4434):** a percent-encoded `sig` key in a request target is redacted like a plain one.
+- **Expiry (#4428):** signed-URL expiry uses the clock passed to `Verifier::signed_url`.
+
+## Full changelog
+
+
 ### Breaking
 
 - The `Credentials` variant pins the wire scheme: `Basic` answers only a Basic challenge and `Digest` only a Digest one, so a Digest caller is never sent as cleartext Basic by whoever sends the 401. A challenge offering nothing the credentials allow is the new `Error::SchemeNotOffered`. `Credentials::Password` (what `Credentials::new` now builds) is the opt-in to either, Digest preferred. Among several Digest challenges the strongest algorithm wins, and `Authenticator::from_challenge_with_floor` refuses one below a `DigestAlgorithm` floor (R8-4, #4707).

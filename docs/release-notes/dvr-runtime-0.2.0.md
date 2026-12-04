@@ -2,6 +2,43 @@
 
 _Released 2026-12-04._
 
+This release follows `dvr-runtime` 0.1.0 and is breaking. Archive format version 2 records discontinuity counts explicitly, damage recovery is sans-IO and bounded, and every retention, cache, playlist and retry number is supplied by the caller. It also fixes sequence-floor repair after a damaged newest period and dates backlogged segments from when they closed. Upgrade with an archive-format migration plan; version 1 archives remain readable.
+
+## Highlights
+
+- **Exact discontinuity sequence.** Each period marker carries `DISCONTINUITIES`, the count of discontinuous segments in older periods including evicted ones, so live catch-up playlists can carry an exact, non-decreasing `EXT-X-DISCONTINUITY-SEQUENCE`. Missing counts in version 1 are rebuilt once and reported in `ArchiveScan::rebuilt_bases`.
+- **Bounded recovery.** `Fmp4Scan` reads box headers only and asks the caller for each next span; a period file is never held in memory. A `uuid` box no longer ends the scan.
+- **Repair instead of failure.** A rejected newest period's sequence floor is rebuilt from the longest playlist prefix that parses and the media file, never below the true last sequence, and reported as `FloorRepair`/`LifecycleEvent::FloorRepaired`. The damaged playlist is untouched.
+- **Recorder lifecycle as data.** `RecorderSlot`, `RecorderFeed`, `Handover` and `LifecycleEvent` model lock retries, handover, retirement and the host's logging decisions.
+- **Correct wall-clock dating.** `EXT-X-PROGRAM-DATE-TIME` is anchored from the newest closed Trunk segment at first poll, so a late-starting recorder dates backlog correctly.
+
+```rust
+use dvr_runtime::fs::FsArchive;
+
+let floor = archive.seq_floor()?;
+let _repair = floor.repair;
+```
+
+## Breaking changes and migration
+
+**Archive format (#4711, R11-a).** A restarted recorder passes `ArchiveConfig::discontinuity_base` / `with_discontinuity_base` to keep counts across restarts. `read::window` returns `Windowed { segments, dropped_discontinuities }`, `CatchupKind::Live` gains `discontinuity_sequence`, `ArchiveScan` gains `leading_discontinuities` and `rebuilt_bases`, and `PeriodPlaylist` gains `discontinuities_before`. The `p4.m3u8` golden changed on the marker line only.
+
+**Caller-owned policy.** `ArchiveConfig::new` takes `max_playlist_bytes`, `max_queued_inits` and `store_retries`; `fs::FsArchive::open` and `fs::family_seq_floors` take `fs::CacheLimits`; `FsRecorder::finish(attempts, ..)` states its final-poll attempts; `Fmp4Scan::new(file_len, max_fragments)` and `recover_spans(period, max_fragments)` take the fragment cap. `RetentionLimits::unset()` replaces `new()`/`Default`, and `RecorderFeed` has no `Default` (#4583, #4489, #4362). `ProgrammeService::new` takes the programme-change queue cap, and `ProgrammeLatch` is the one EIT tracker (#4560).
+
+**Types and renamed APIs.** `ByteRange` from `broadcast-core` replaces `broadcast_net::range::ByteSpan` in `read::ArchivedSegment::span`/`init`, `checked_range`, `FsArchive::read_init`, `RecoveredBox` and `RangeBeyondFile`; an empty range is `ReadError::EmptyRange` (#4672). `FsArchive::seq_floor` returns `fs::SeqFloor { floor, repair }`, not `Option<SegmentSeq>`. `LiveSegment` and `CatchupSegment` no longer carry `start`. `FsRecorder::poll(now, now_wall)` takes inits from `RecorderFeed`; `feed_si`, `on_programme`, `with_cursor`, `succeed` and `DvrConfig::media_ext` are gone. `fs::FsArchive` methods take `&self` and cache parsed playlists behind a short lock. `recover::scan_fmp4_data` is replaced by `Fmp4Scan` (#4057).
+
+**Shared contract.** `Parse`, `Serialize`, `stage::Instant` (nanoseconds), damage and error kinds follow `broadcast-core` 0.1; struct-like error variants need `..` in a pattern, and `UnsupportedVersion::found` is `u32` (#4485, #4513).
+
+## Fixed
+
+- **Sequence floors (#4681):** the TS repair counts one segment per 188-byte packet, not per byte, so a large unindexed tail no longer overflows; `find` caches a rebuilt floor and no longer reports an out-of-period number as a period error.
+- **Damaged periods (#4637, #4622, #4623):** an unreadable period is no longer treated as "segment not found", and the newest period's floor is no longer skipped for an older one.
+- **Writer and lifecycle (#4364, #4486, #4454, #4455):** retention works on the live ledger; a store-retry gap is carried to the next poll; a handover reports everything left unwritten; a successor starts with the retained init generations.
+- **Recovery (#4057):** `FsArchive::recover_spans` seeks over box headers instead of reading the period file into memory.
+- **Untimed segments (#4216):** a segment without `EXT-X-RUSTBROADCAST-TIMING` is read with `timed = false`, rather than refused.
+
+## Full changelog
+
 ### Breaking
 
 - Archive format version 2 (#4711, R11-a): each period's `EXT-X-RUSTBROADCAST-ARCHIVE` marker carries `DISCONTINUITIES`, the count of discontinuous segments in every older period (evicted ones included). Version 1 archives stay readable: a playlist with no count has it rebuilt once from the older periods and reported in `ArchiveScan::rebuilt_bases`. `ArchiveConfig::discontinuity_base` / `with_discontinuity_base` carry the count into a restarted recorder (`FsArchive::discontinuity_total`). `read::window` returns `Windowed { segments, dropped_discontinuities }`; `CatchupKind::Live` gains `discontinuity_sequence`; `ArchiveScan` gains `leading_discontinuities` and `rebuilt_bases`; `PeriodPlaylist` gains `discontinuities_before`. A live catch-up playlist that removes leading segments carries an exact, non-decreasing `EXT-X-DISCONTINUITY-SEQUENCE`. The `p4.m3u8` golden is re-pinned for the marker line only.

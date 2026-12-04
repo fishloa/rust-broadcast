@@ -2,6 +2,42 @@
 
 _Released 2026-12-04._
 
+This release follows `rtmp-runtime` 0.12.0 and is breaking. FLV tag syntax now lives here, chunk and AMF0 bounds are caller-supplied, and malformed but usable input is reported as damage instead of ending the session. RTMP timestamps wrap at 32 bits as the specification requires. Upgrade for the new damage path and FLV ownership; plan a constructor change for every session and assembler.
+
+## Highlights
+
+- **FLV syntax and publish planning.** `flv` now owns `VideoTagHeader`, `AudioTagHeader`, `OnMetadata` and the script body; `flv::publish_open` plans the messages a publisher sends between `publish` and its first frame, and `flv::PublishTarget::parse` splits an `rtmp://host/app/stream-key` URL.
+- **Damage instead of disconnects.** A mid-message header, over-length or over-budget message, malformed aggregate sub-message and discarded in-progress payload are reported rather than terminating a still-framable connection.
+- **Incremental FLV resync.** `flv::resync_decision(input, at_eof)` answers `Tag`, `Need(n)` or `Skip(n)` from the bytes at the front of a streaming buffer, so a demuxer holds at most one candidate tag.
+- **32-bit timestamps.** Chunk timestamps and deltas wrap at 32 bits, with `Timestamp::wrapping_add` and `ids::TIMESTAMP_SPACE` carrying the circle through `broadcast_common::modular::Unwrapper`.
+
+```rust
+use rtmp_runtime::chunk::{ChunkAssembler, ChunkLimits};
+
+let limits = ChunkLimits { max_chunk_size, max_message_len, max_csids, max_in_progress_bytes };
+let assembler = ChunkAssembler::new(limits);
+let _damage = assembler.take_damage();
+```
+
+## Breaking changes and migration
+
+**Caller-supplied bounds (#4386, audit 25).** `ChunkAssembler::new(ChunkLimits)` replaces `new()`/`with_limits`/`Default`, and `ChunkLimits` gains `max_chunk_size` adopted through `ChunkAssembler::adopt_peer_chunk_size`. `RtmpServerConfig::new(ServerLimits, chunk_size, window_ack_size, peer_bandwidth)` and `RtmpClientConfig::new(ClientLimits, chunk_size, window_ack_size, play_buffer)` replace `Default`; `ServerLimits` carries `max_command_len` and `max_failed_publish_attempts`. The tokio adapter's configs take the session config and `Timeouts`. Every `MAX_*`, `DEFAULT_*` and `with_max_in_progress_bytes` is gone, replaced by `limits` and `with_limits` (#4707).
+
+**ParseWith and metadata (#4707).** `Amf0Value` and `Command` implement `broadcast_core::ParseWith` over `&Amf0Limits`: call `Amf0Value::parse_with(bytes, &limits)` and `Command::parse_with(payload, &limits)`. `Parse for Amf0Value`, `Parse for OnMetadata` and `amf0_parse_values` are gone. `OnMetadata::new` and `OnMetadata::with_session` take `&[PublishTrack]`; `OnMetadataTrack` is deleted. `amf0_parse_values_with` and the `*_with_diagnostics` forms return `(values, Vec<Damage>)`, and an AMF0 Date with a non-zero time zone is kept as `Amf0Value::ZonedDate` and written back as read. `flv::ResyncWalk` gains `bad_previous_tag_sizes`, and `FlvTag::parse_tolerant` is the tolerant form. `AudioTagHeader::first_byte` returns `Result<u8, RtmpError>`.
+
+**Shared contract and errors.** `Parse`, `Serialize`, `stage::Instant` (nanoseconds), damage and error kinds follow `broadcast-core` 0.1. Serialisers use `wire::Writer`, so `OutputBufferTooSmall.what` names the field, and a field wider than its nibble or bits is `FieldOverflow` instead of being masked. `ServerEvent` derives only `Serialize`; its `Damage` cause is write-only. Runtime modules come from `broadcast-net`, `broadcast-common` is back for `modular` only, and struct-like error variants need `..` in a pattern.
+
+## Fixed
+
+- **Timestamps (#4707):** a Type 0 chunk at or above 2^31 followed by Type 3 no longer ends the session with `FieldOverflow`.
+- **Memory (#4707):** an aborted or discarded message returns its payload allocation; `ChunkAssembler::retained_payload_bytes` reports what is held, and an over-limit message is dropped as chunks arrive.
+- **FLV and AMF0 (#4707):** the tolerant walk keeps a tag with a wrong `PreviousTagSize` and reports it; an aggregate delivers only audio, video and data sub-messages; `resync_decision` consumes a damaged tail at end of input.
+- **Serialisation (#4624, #4463, #4464):** `VideoTagHeader::to_bytes` no longer skips serialisation in release builds, `CompositionTime` stays in signed 24-bit range, and `OnMetadata` re-serialises its retained body and writes `filesize` as a Number.
+- **Publisher metadata (#4477):** `@setDataFrame`/`onMetaData` properties are one ECMA array, matching `fixtures/rtmp/obs-publish.bin`.
+
+## Full changelog
+
+
 ### Breaking
 
 - `amf0_parse_values_with` returns `(Vec<Amf0Value>, Vec<Damage>)`: the defects a value carried that did not stop it being usable (an ECMA Array whose count disagrees with its entries, a Date with a time zone) are returned, not dropped; `Amf0Value::parse_with_diagnostics` and `OnMetadata::parse_body_with_diagnostics` are the single-value forms (R8-14, #4707).

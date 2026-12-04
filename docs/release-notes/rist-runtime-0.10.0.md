@@ -2,6 +2,36 @@
 
 _Released 2026-12-04._
 
+This release follows `rist-runtime` 0.9.0 and is breaking. The RTCP model now lives in `rtp-packet`: RIST compounds are checked layouts over its `RtcpPacket` values, and Generic NACK and the common header are no longer duplicated here. ARQ retransmission spacing and configuration are caller-supplied. Upgrade when the host can state the buffering and retransmission policy; the wire bytes of the compounds are unchanged.
+
+## Highlights
+
+- **One RTCP vocabulary.** `RistSenderCompound` and `RistReceiverCompound` are built from `rtp_packet::rtcp` values; unknown or malformed sub-packets stay in wire order as `RtcpPacket::Unknown` with their own padding.
+- **Range NACK and RTT Echo as APP views.** `to_app()` and `TryFrom<&rtp_packet::rtcp::App>` connect the RIST messages to the typed RTCP compound; the standalone parse and serialize stay byte-for-byte compatible.
+- **Padding kept.** A non-zero report padding fill, a padded SDES with its CNAME and a padded Generic NACK are read and written instead of refused or discarded.
+- **Explicit ARQ policy.** `ArqConfig` no longer has `Default`; `ArqConfig::appendix_b_defaults()` names the informative suggestions a caller may choose.
+
+```rust
+use rist_runtime::{ReportPart, RistSenderCompound};
+
+let compound = RistSenderCompound::new(report, "sender@example.test").with_nack(nack)?;
+```
+
+## Breaking changes and migration
+
+**RTCP compound API (#4435, #4245).** Replace public `report`, `report_padding`, `cname`, `nacks`, `range_nacks`, `rtt_echo` and `unknown` fields with `new(report, cname)`, `with_nack`, `with_range_nack`, `with_rtt_echo`, `with_packet`, and the readers `report()`, `cname()`, `nacks()`, `range_nacks()`, `rtt_echo()` and `packets()`. `into_compound()` and `from_compound()` hand the value to `rtp-packet`. `UnknownPacket`, `compound::RistPadding` and the local `GenericNack`/`NackFci`/`PT_RTPFB`/`FMT_GENERIC_NACK` are gone: use the `rtp_packet::rtcp` types. A truncated sub-packet now reports `BufferTooShort` naming `"RTCP compound sub-packet"`.
+
+**ARQ and headers (#4583).** `arq::Sender::new(max_buffered, min_retransmit_interval)` takes the shortest spacing between two retransmissions of one sequence number; the fixed 20 ms is gone. `ArqConfig::appendix_b_defaults()` or a literal value replaces `Default`. `RangeNack` and `RttEcho` are APP views, and `Error::from(rtp_packet::rtcp::Error)` maps a non-report first packet to `UnexpectedPacketType`.
+
+**Shared contract.** `Parse`, `Serialize`, `stage::Instant` (nanoseconds), `Demand`, damage and error kinds follow `broadcast-core` 0.1; `OutputBufferTooSmall` names the structure in `what`, `UnsupportedVersion::found` is `u32`, and struct-like error variants need `..` in a pattern. The 16-bit sequence steps run through `broadcast_common::modular`.
+
+## Fixed
+
+No separate fix entries are recorded; the RTCP padding behaviour above is listed under breaking changes.
+
+## Full changelog
+
+
 ### Breaking
 
 - Follows the broadcast-core 0.1 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
