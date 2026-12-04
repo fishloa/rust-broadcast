@@ -5,6 +5,10 @@ All notable changes to this crate are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `FsError::Shared(Arc<FsError>)` carries a failed slot's original error to its immediate caller without rebuilding an I/O error and losing `raw_os_error`; `Handover::error()` still exposes the original failure.
+
 ### Fixed
 
 - A failed `RecorderSlot` no longer reports a clean handover: the error that failed it and the backlog it dropped are carried into `Handover::error` and `Handover::lost`, including after a later `finish` attempt or a retarget. The backlog stays owned by the slot so segments published after the failure are counted at handover, not when it fails (#4780).

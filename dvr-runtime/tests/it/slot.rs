@@ -257,7 +257,14 @@ fn a_slot_failed_by_a_poll_is_not_clean_at_finish() {
     let writer = trunk.segment_writer().expect("writer");
     let mut slot = slot(&root, "broken", &trunk, false);
     writer.publish_segment(segment(1)).expect("publish");
-    assert!(matches!(slot.poll(at(0), None), Err(FsError::Io { .. })));
+    let error = slot.poll(at(0), None).expect_err("failed start");
+    let FsError::Shared(shared) = error else {
+        panic!("the immediate caller gets the shared failure: {error:?}");
+    };
+    let FsError::Io { source, .. } = shared.as_ref() else {
+        panic!("the shared failure keeps its original kind: {shared:?}");
+    };
+    assert!(source.raw_os_error().is_some(), "the OS error is kept");
     assert!(slot.is_failed());
     writer
         .publish_segment(segment(2))

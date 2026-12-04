@@ -102,23 +102,10 @@ pub enum FsError {
         /// The lock file that is held.
         path: PathBuf,
     },
-}
-
-impl Clone for FsError {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Archive(error) => Self::Archive(error.clone()),
-            Self::Io { op, path, source } => Self::Io {
-                op: *op,
-                path: path.clone(),
-                source: std::io::Error::new(source.kind(), source.to_string()),
-            },
-            Self::Programme { source } => Self::Programme {
-                source: Box::new(source.as_ref().clone()),
-            },
-            Self::Locked { path } => Self::Locked { path: path.clone() },
-        }
-    }
+    /// The same failure shared with an immediate caller, without rebuilding
+    /// an I/O error and losing its OS error code.
+    #[error("{0}")]
+    Shared(Arc<FsError>),
 }
 
 fn path_of(dir: &Path, op: &StoreOp, container: ArchiveContainer) -> PathBuf {
@@ -603,7 +590,7 @@ pub struct Handover {
     config: ArchiveConfig,
     recorder: Option<FsRecorder>,
     lost: u64,
-    error: Option<FsError>,
+    error: Option<Arc<FsError>>,
 }
 
 impl Handover {
@@ -623,11 +610,13 @@ impl Handover {
     /// The error that stopped the final flush, if one did.
     #[must_use]
     pub fn error(&self) -> Option<&FsError> {
-        self.error.as_ref()
+        self.error.as_deref()
     }
 
     pub(crate) fn take_error(&mut self) -> Option<FsError> {
-        self.error.take()
+        self.error
+            .take()
+            .map(|error| Arc::try_unwrap(error).unwrap_or_else(FsError::Shared))
     }
 
     /// Whether every segment was archived and the open period closed.
@@ -738,7 +727,7 @@ pub struct RecorderSlot {
     feed: RecorderFeed,
     retry: LockRetry,
     slot: Slot,
-    failure: Option<(FsError, Option<SegmentCursor>)>,
+    failure: Option<(Arc<FsError>, Option<SegmentCursor>)>,
 }
 
 impl RecorderSlot {
@@ -936,9 +925,12 @@ impl RecorderSlot {
         let (lost, error) = match (self.failure.take(), error) {
             (Some((error, backlog)), later) => {
                 let dropped = backlog.map_or(0, |mut cursor| count_unarchived(&mut cursor));
-                (lost.saturating_add(dropped), Some(later.unwrap_or(error)))
+                (
+                    lost.saturating_add(dropped),
+                    Some(later.map_or(error, Arc::new)),
+                )
             }
-            (None, error) => (lost, error),
+            (None, error) => (lost, error.map(Arc::new)),
         };
         Handover {
             root: self.root,
@@ -1051,8 +1043,8 @@ impl RecorderSlot {
                             )),
                             _ => None,
                         };
-                        self.fail(e.clone(), backlog);
-                        return Err(e);
+                        let shared = self.fail(e, backlog);
+                        return Err(FsError::Shared(shared));
                     }
                 };
                 let Slot::Waiting(waiting) = std::mem::take(&mut self.slot) else {
@@ -1074,16 +1066,18 @@ impl RecorderSlot {
                 Ok(())
             }
             Err((e, backlog)) => {
-                self.fail(e.clone(), backlog);
-                Err(e)
+                let shared = self.fail(e, backlog);
+                Err(FsError::Shared(shared))
             }
         }
     }
 
-    fn fail(&mut self, error: FsError, backlog: Option<SegmentCursor>) {
+    fn fail(&mut self, error: FsError, backlog: Option<SegmentCursor>) -> Arc<FsError> {
+        let shared = Arc::new(error);
         self.slot = Slot::Failed;
-        self.failure = Some((error, backlog));
+        self.failure = Some((Arc::clone(&shared), backlog));
         self.feed.close();
+        shared
     }
 }
 
