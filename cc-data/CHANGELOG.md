@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- CEA-608 roll-up honours ANSI/CTA-608-E S-2019 Annex C.10/C.15/C.4: entering roll-up from pop-on or paint-on erases both caption memories, an RU command inside roll-up keeps the displayed base row, and a PAC whose base row is above the roll-up depth moves the base row down to the depth instead of clipping the window (R12-5, #4730).
 - CEA-708: `DefineWindow` on an existing window with another row count keeps the text on screen and leaves the pen writable; the grid grows with blank rows or shrinks keeping the rows the pen needs, and the pen is clamped into it (R12-4, #4730).
 - CEA-708: `BS` erases the one cell it backs over instead of truncating the rest of the row (R12-9, #4730).
 - CEA-708: an extended service block header carrying a number below 7, which §6.2.2 does not permit, is ignored instead of being routed to service 1-6 (R12-14, #4730).
