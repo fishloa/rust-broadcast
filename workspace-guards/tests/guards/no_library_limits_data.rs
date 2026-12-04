@@ -10,7 +10,7 @@ use crate::no_library_limits::{Crate, Exemption};
 pub const EXEMPT: &[Exemption] = &[
     (
         "multimux",
-        "application crate (HTTP origin): holds the documented numbers the library crates take from it",
+        "application crate (HTTP origin): holds the documented numbers the library crates take from it, and deliberately sizes its trunks, segmenters and followers with Profile::Server",
     ),
     (
         "multimux-cli",
