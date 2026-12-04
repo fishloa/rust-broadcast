@@ -264,6 +264,7 @@ pub fn hevc_config_from_sps_pps_vps(
         ));
     }
     checked(HEVCConfigurationBox::new(HEVCDecoderConfigurationRecord {
+        reserved: isobmff::HvcCReserved::default(),
         configuration_version: HVCC_CONFIGURATION_VERSION,
         general_profile_space: info.general_profile_space(),
         general_tier_flag: info.general_tier_flag(),

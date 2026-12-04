@@ -63,6 +63,7 @@ fn hevc_vps_timing_fixture_nominal_rate() {
     let sps = extract_nal("mp4/hevc-vps-timing.mp4", 33);
     let vps = extract_nal("mp4/hevc-vps-timing.mp4", 32);
     let record = HEVCDecoderConfigurationRecord {
+        reserved: isobmff::HvcCReserved::default(),
         configuration_version: 1,
         general_profile_space: 0,
         general_tier_flag: false,
@@ -157,6 +158,7 @@ fn hevc_vps_timing_truncated_never_panics() {
 /// only in its arrays.
 fn cfg_record_with_vps(vps: &[u8]) -> HEVCDecoderConfigurationRecord {
     HEVCDecoderConfigurationRecord {
+        reserved: isobmff::HvcCReserved::default(),
         configuration_version: 1,
         general_profile_space: 0,
         general_tier_flag: false,
@@ -201,6 +203,7 @@ fn hevc_vps_fallback_is_selected_by_nal_unit_type_not_array_order() {
         "the truncated SPS must not yield VUI timing"
     );
     let record = HEVCDecoderConfigurationRecord {
+        reserved: isobmff::HvcCReserved::default(),
         configuration_version: 1,
         general_profile_space: 0,
         general_tier_flag: false,

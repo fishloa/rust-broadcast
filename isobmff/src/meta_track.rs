@@ -1398,7 +1398,7 @@ impl XmlMetaDataSampleEntry {
         })
     }
 
-    fn body_len(&self) -> usize {
+    fn strings_len(&self) -> usize {
         self.content_encoding.len()
             + self.namespace.len()
             + 1
@@ -1407,7 +1407,12 @@ impl XmlMetaDataSampleEntry {
                 .schema_location
                 .as_ref()
                 .map_or(0, |value| value.len() + 1)
-            + self.trailing.len()
+    }
+
+    /// Bytes of the fixed part before the children: the SampleEntry base and
+    /// the null-terminated strings.
+    pub(crate) fn fixed_len(&self) -> usize {
+        SAMPLE_ENTRY_FIXED_LEN + self.strings_len()
     }
 }
 
@@ -1424,7 +1429,7 @@ impl Serialize for XmlMetaDataSampleEntry {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(BOX_HEADER_MIN_SIZE + SAMPLE_ENTRY_FIXED_LEN + self.body_len())
+        box_len(BOX_HEADER_MIN_SIZE + self.fixed_len() + self.trailing.len())
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
@@ -1461,6 +1466,12 @@ pub struct TextMetaDataSampleEntry {
 }
 
 impl TextMetaDataSampleEntry {
+    /// Bytes of the fixed part before the children: the SampleEntry base and
+    /// the two null-terminated strings.
+    pub(crate) fn fixed_len(&self) -> usize {
+        SAMPLE_ENTRY_FIXED_LEN + self.content_encoding.len() + 1 + self.mime_format.len() + 1
+    }
+
     /// Build a `mett` entry from a content encoding and a MIME format.
     #[must_use]
     pub fn new(content_encoding: &str, mime_format: &str) -> Self {
@@ -1572,11 +1583,7 @@ impl Serialize for TextMetaDataSampleEntry {
     fn serialized_len(&self) -> usize {
         box_len(
             BOX_HEADER_MIN_SIZE
-                + SAMPLE_ENTRY_FIXED_LEN
-                + self.content_encoding.len()
-                + 1
-                + self.mime_format.len()
-                + 1
+                + self.fixed_len()
                 + self.text_config.as_ref().map_or(0, |b| b.serialized_len())
                 + opaque_boxes_len(&self.other_boxes),
         )

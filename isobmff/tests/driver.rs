@@ -9,8 +9,21 @@ use broadcast_core::ids::TrackId;
 use isobmff::driver::{DriverError, DriverStep, FileReader, ForwardReader};
 use isobmff::{Error, ReaderConfig, SampleOrder};
 
+/// Counts per thread, so a measured window sees only the allocations of the
+/// test that opened it, never those of tests running beside it.
+type Counter = test_alloc::ThreadCapped<{ usize::MAX }>;
+
 #[global_allocator]
-static PEAK: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();
+static ALLOC: Counter = Counter::new();
+
+/// The high-water mark of this thread's live bytes during `f`, over the live
+/// total at entry.
+fn peak_during<R>(f: impl FnOnce() -> R) -> (usize, R) {
+    let entry = Counter::live();
+    Counter::reset_peak();
+    let result = f();
+    (Counter::peak().saturating_sub(entry), result)
+}
 
 /// Peak live bytes allowed per byte of `moov`: the supplied `moov` buffer, the
 /// parsed box tree, the raw sample-entry bodies, and the driver's cloned track
@@ -77,9 +90,7 @@ fn a_multi_gigabyte_progressive_file_costs_only_its_headers() {
         let mut options = base.clone();
         options.moov_first = moov_first;
         let written = test_harness::big_media::write_big_mp4(&path, &options);
-        PEAK.reset();
-        let (peak, (counts, samples)) =
-            PEAK.peak_during(|| count_samples(&path, SampleOrder::File));
+        let (peak, (counts, samples)) = peak_during(|| count_samples(&path, SampleOrder::File));
         std::fs::remove_file(&path).expect("remove generated file");
         assert_eq!(samples, u64::from(base.sample_count) * 2);
         for (track, expected) in &written.samples_per_track {
@@ -105,8 +116,7 @@ fn a_multi_gigabyte_fragmented_file_holds_one_moof() {
     let path_scratch = test_fixtures::process::scratch_dir("isobmff-driver-big-frag");
     let path = path_scratch.join("file.mp4");
     let written = test_harness::big_media::write_big_fmp4(&path, &options);
-    PEAK.reset();
-    let (peak, (samples, fragments)) = PEAK.peak_during(|| {
+    let (peak, (samples, fragments)) = peak_during(|| {
         let mut reader = FileReader::new(
             open(&path),
             ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
@@ -497,8 +507,7 @@ fn a_pipe_that_declares_a_huge_moov_and_ends_costs_what_arrived() {
         std::io::Cursor::new(bytes),
         ReaderConfig::new(test_harness::isobmff_limits()),
     );
-    PEAK.reset();
-    let (peak, ()) = PEAK.peak_during(|| {
+    let (peak, ()) = peak_during(|| {
         for _ in 0..16 {
             match reader.step() {
                 Ok(DriverStep::Done) | Err(_) => break,

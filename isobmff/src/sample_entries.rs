@@ -911,6 +911,7 @@ mod tests {
 
     fn make_hevc_config() -> HEVCDecoderConfigurationRecord {
         HEVCDecoderConfigurationRecord {
+            reserved: crate::HvcCReserved::default(),
             configuration_version: 1,
             general_profile_space: 0,
             general_tier_flag: false,

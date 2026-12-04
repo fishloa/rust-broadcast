@@ -654,6 +654,7 @@ fn hevc_cfg_for_sps(sps: Vec<u8>) -> CodecConfig {
     CodecConfig::Hevc {
         config: isobmff::hevc_config::HEVCConfigurationBox::new(
             isobmff::hevc_config::HEVCDecoderConfigurationRecord {
+                reserved: isobmff::HvcCReserved::default(),
                 configuration_version: 1,
                 general_profile_space: 0,
                 general_tier_flag: false,
@@ -798,6 +799,7 @@ fn hevc_field_seq_one_ffip_zero_no_hrd_is_none() {
     let cfg = CodecConfig::Hevc {
         config: isobmff::hevc_config::HEVCConfigurationBox::new(
             isobmff::hevc_config::HEVCDecoderConfigurationRecord {
+                reserved: isobmff::HvcCReserved::default(),
                 configuration_version: 1,
                 general_profile_space: 0,
                 general_tier_flag: false,
