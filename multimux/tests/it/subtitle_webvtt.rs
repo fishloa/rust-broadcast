@@ -167,10 +167,14 @@ fn start_rig_on(
     writer.set_tracks(media.tracks.iter().map(|t| t.spec.clone()).collect());
     route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
     route.set_track_specs(ProgramId::new(0), trunk.tracks().to_vec());
-    let mut segmenter =
-        ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), route.as_ref())
-            .0
-            .expect("segmenter");
+    let mut segmenter = ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        route.as_ref(),
+        std::sync::Arc::new(std::time::Instant::now),
+    )
+    .0
+    .expect("segmenter");
     if reconnect {
         segmenter.continue_after_reconnect(
             route

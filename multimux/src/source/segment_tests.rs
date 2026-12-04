@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Instant, Stage};
@@ -1450,7 +1450,7 @@ fn program_segmenter_notes_each_segments_start_media_time() {
         &trunk,
         route.segmenter_config(),
         &route,
-        Arc::new(Instant::now),
+        Arc::new(std::time::Instant::now),
     );
     let mut segmenter = segmenter.expect("segmenter builds");
     // `pump_segmenter` drains the backlog cursor and publishes whatever
@@ -1663,7 +1663,7 @@ fn jump_source_starts(jump: i64) -> Vec<Option<u64>> {
         &trunk,
         route.segmenter_config(),
         &route,
-        Arc::new(Instant::now),
+        Arc::new(std::time::Instant::now),
     );
     let mut segmenter = segmenter.expect("segmenter");
     for i in 0..120u32 {
@@ -1769,6 +1769,7 @@ fn sibling_trunk_built_by_the_host_carries_the_routes_trunk_config() {
         &mapped,
         Duration::from_secs(1),
         Duration::from_millis(250),
+        Arc::new(std::time::Instant::now),
     );
     assert_eq!(followers.len(), 1, "one audio rendition, one follower");
     let servings = route.audio_servings(ProgramId::new(0));
@@ -1802,7 +1803,7 @@ fn route_segments_without_any_output_auth() {
         &trunk,
         route.segmenter_config(),
         &route,
-        Arc::new(Instant::now),
+        Arc::new(std::time::Instant::now),
     );
     assert!(events.is_empty(), "an empty trunk builds no segmenter");
     assert!(segmenter.is_none(), "an empty trunk builds no segmenter");

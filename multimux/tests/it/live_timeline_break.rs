@@ -111,7 +111,11 @@ fn rig_from(
     );
     route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
     route.set_track_specs(ProgramId::new(0), vec![spec.clone()]);
-    let (segmenter, _events) = ProgramSegmenter::try_new(&trunk, route.segmenter_config());
+    let (segmenter, _events) = ProgramSegmenter::try_new(
+        &trunk,
+        route.segmenter_config(),
+        std::sync::Arc::new(std::time::Instant::now),
+    );
     let segmenter = segmenter.expect("a segmentable track set");
     if let Some(init) = segmenter.init_segment() {
         route.set_init(ProgramId::new(0), init);

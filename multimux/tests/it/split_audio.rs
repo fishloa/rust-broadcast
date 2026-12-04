@@ -301,10 +301,14 @@ fn build_rig(
     );
     route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
     route.set_track_specs(ProgramId::new(0), trunk.tracks().to_vec());
-    let mut segmenter =
-        ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), route.as_ref())
-            .0
-            .expect("segmenter");
+    let mut segmenter = ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        route.as_ref(),
+        std::sync::Arc::new(std::time::Instant::now),
+    )
+    .0
+    .expect("segmenter");
     if let Some(init) = segmenter.init_segment() {
         route.set_init(ProgramId::new(0), init);
     }
@@ -940,10 +944,14 @@ async fn split_audio_track_appearing_mid_stream_starts_at_next_cut() {
         ]),
     );
     route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
-    let mut segmenter =
-        ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), route.as_ref())
-            .0
-            .expect("segmenter");
+    let mut segmenter = ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        route.as_ref(),
+        std::sync::Arc::new(std::time::Instant::now),
+    )
+    .0
+    .expect("segmenter");
     if let Some(init) = segmenter.init_segment() {
         route.set_init(ProgramId::new(0), init);
     }
@@ -2201,10 +2209,14 @@ async fn run_on(route: &Arc<RouteHandle>, trunk: &Arc<Trunk>, sources: &[Source]
     writer.set_tracks(sources.iter().map(|s| s.spec.clone()).collect());
     route.publish_program(ProgramId::new(0), Arc::clone(trunk));
     route.set_track_specs(ProgramId::new(0), trunk.tracks().to_vec());
-    let mut segmenter =
-        ProgramSegmenter::try_new_with_siblings(trunk, route.segmenter_config(), route.as_ref())
-            .0
-            .expect("segmenter");
+    let mut segmenter = ProgramSegmenter::try_new_with_siblings(
+        trunk,
+        route.segmenter_config(),
+        route.as_ref(),
+        std::sync::Arc::new(std::time::Instant::now),
+    )
+    .0
+    .expect("segmenter");
     segmenter.continue_after_reconnect(
         route
             .epoch(ProgramId::new(0))

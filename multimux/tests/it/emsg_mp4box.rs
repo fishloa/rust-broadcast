@@ -120,10 +120,14 @@ fn build_real_trunk(pts_origin: i64, frames: u32) -> (Arc<RouteHandle>, Arc<Trun
     // (chunked) path instead of the resource path that injects emsg.
     route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
 
-    let mut segmenter =
-        ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), route.as_ref())
-            .0
-            .expect("segmenter");
+    let mut segmenter = ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        route.as_ref(),
+        std::sync::Arc::new(std::time::Instant::now),
+    )
+    .0
+    .expect("segmenter");
 
     for i in 0..frames {
         let pts = pts_origin + i64::from(i) * i64::from(FRAME_DUR);

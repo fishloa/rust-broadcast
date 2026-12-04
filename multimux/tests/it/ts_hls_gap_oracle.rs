@@ -120,6 +120,7 @@ impl Rig {
             &trunk,
             route.segmenter_config(),
             route.as_ref(),
+            std::sync::Arc::new(std::time::Instant::now),
         )
         .0
         .expect("TS-HLS segmenter builds");

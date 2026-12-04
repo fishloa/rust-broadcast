@@ -11,13 +11,13 @@ pub const CLOCK_TABLE: &[ClockCrate] = &[
         allow: &[
             (
                 "src/bin/ci-probe.rs",
-                145,
+                146,
                 "Timestamp::now",
                 "a CLI owns its wall clock when passing one into the sans-IO driver",
             ),
             (
                 "src/bin/ci-probe.rs",
-                167,
+                171,
                 "Instant::now",
                 "CLI readiness timeout; application glue, not an engine deadline",
             ),
@@ -29,13 +29,13 @@ pub const CLOCK_TABLE: &[ClockCrate] = &[
             ),
             (
                 "src/bin/ci-probe.rs",
-                189,
+                191,
                 "Instant::now",
                 "CLI readiness timeout; application glue, not an engine deadline",
             ),
             (
                 "src/bin/ci-probe.rs",
-                192,
+                194,
                 "Instant::now",
                 "CLI readiness timeout; application glue, not an engine deadline",
             ),

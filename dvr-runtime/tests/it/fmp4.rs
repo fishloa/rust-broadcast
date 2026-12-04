@@ -142,7 +142,8 @@ pub fn record_into(root: test_fixtures::process::Scratch) -> Fmp4Recording {
     .with_container(Container::Fmp4)
     .with_route_name("cam")
     .with_trunk_config(trunk_config());
-    let (segmenter, _) = ProgramSegmenter::try_new(&trunk, config);
+    let (segmenter, _) =
+        ProgramSegmenter::try_new(&trunk, config, Arc::new(std::time::Instant::now));
     let mut segmenter = segmenter.expect("a segmenter");
     let archive_config = ArchiveConfig::new(
         ArchiveContainer::Fmp4,

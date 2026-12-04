@@ -62,10 +62,14 @@ async fn master_without_captions_is_unchanged() {
     );
     route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
     route.set_track_specs(ProgramId::new(0), trunk.tracks().to_vec());
-    let mut segmenter =
-        ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), route.as_ref())
-            .0
-            .expect("segmenter");
+    let mut segmenter = ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        route.as_ref(),
+        std::sync::Arc::new(std::time::Instant::now),
+    )
+    .0
+    .expect("segmenter");
     if let Some(init) = segmenter.init_segment() {
         route.set_init(ProgramId::new(0), init);
     }
