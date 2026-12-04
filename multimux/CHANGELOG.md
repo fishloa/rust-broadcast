@@ -5,42 +5,41 @@
 ### Added
 
 - `Config::damaged_units` (`"drop"` by default, `"deliver-flagged"`; `with_damaged_units`), and `with_damaged_units` on the TS UDP, SRT and pull routes: what every TS demuxer does with an access unit that lost packets or ended short of its declared length. A config without the key behaves as before (#4717).
+- `blocking_wait_timeout_secs` (`Config::blocking_wait`, `RouteConfig::with_blocking_wait`, default 5 s in `defaults`) replaces the fixed 5 s wait of every playlist, part, segment, DASH and Smooth wait; `request_timeout_secs` must exceed it (R11-k, #4711). The catch-up playlists carry the archive's persisted Discontinuity Sequence Number (R11-a).- A WHIP publisher or WHEP viewer whose DTLS certificate key is on a curve the DTLS library cannot verify (a GnuTLS-built ffmpeg offers P-224) is logged with the curve's name, its session ends, and `multimux_webrtc_dtls_refused_total{protocol,reason="unsupported_certificate_curve",curve}` counts it (#4610).
+- A WHIP publisher or WHEP viewer whose DTLS certificate key is on a curve the DTLS library cannot verify (a GnuTLS-built ffmpeg offers P-224) is logged with the curve's name, its session ends, and `multimux_webrtc_dtls_refused_total{protocol,reason="unsupported_certificate_curve",curve}` counts it (#4610).
+- Config fields `signalling_max_pending_requests` (256), `signalling_max_body_bytes` (64 KiB) and `signalling_read_timeout_secs` (10) bound every WHIP and WHEP signalling listener (`Config::signalling_limits`, `webrtc_session::SignallingLimits`, `WhipRoute::with_signalling_limits`, `WhepRoute::with_signalling_limits`); a config without them behaves as before (#4381).
+- Config fields `max_http_body_bytes` (64 MiB), `max_inflight_fetches` (8) and `live_event_queue_bytes` (32 MiB), with the documented defaults, bounding every pull input's response bodies, concurrent fetches and queued samples (`source::PullLimits`, `Config::pull_limits`); a config without them behaves as before. `source::{MAX_HTTP_BODY_BYTES, MAX_INFLIGHT_FETCHES}` are now `DEFAULT_*` (#4381).
+- `DvrConfig` takes the DVR recorder's policy numbers from configuration,
+  each defaulting to the value the library used to choose:
+  `store_retries` (3), `index_cache_entries` (4096), `index_cache_segments`
+  (65 536), `lock_retry_first_ms` (250) and `lock_retry_max_ms` (30 000),
+  `final_poll_attempts` (2) and `catchup_concurrent_scans` (4, at least 1;
+  formerly a fixed per-route pool). Their defaults are the new
+  `dvr::DEFAULT_*` constants; `validate` rejects a zero scan pool and a lock
+  retry maximum below its first wait. A config file without them behaves as
+  before.
+- `Route::damage_policy` (JSON, default-report): what each damage report from
+  that route's input means. `{"degraded": "fail"}` ends *that input's* run at
+  the report, and the supervisor restarts it exactly as it restarts any failed
+  input — the origin and its other routes are untouched. Carried today by the
+  pull-family inputs (`hls_pull`, `dash_pull`, `smooth_pull`).
+- `multimux_source_damage_total` gains a `source` label: the input kind token
+  the report came from (`hls_pull`, `rtmp`, ...), the admin API's fixed token
+  set, so cardinality stays bounded. A test drives every input kind through a
+  route and checks the label.
+- `RouteHandle::with_input_kind`/`input_kind`, and the supervisor's restart of
+  an input whose run ended at a refused report.
+- Every damage report an input publishes is forwarded to the route's log and
+  the Prometheus facade as the new `multimux_source_damage_total` counter
+  (labels `route`, `kind`, `severity`). No protocol knowledge is added: the
+  report's own kind and severity are the labels.
 
 ### Breaking
 
 - The SRT origin supplies its TSBPD drift-sampling window through `client_defaults::SRT_DRIFT_SAMPLE_COUNT` and `SrtTimings::drift_window`; the library no longer chooses one (#4702).
 - `output_auth` signed URLs cover the method, path and whole query (broadcast-auth, #4711): tokens minted before this release stop verifying and must be re-minted with every parameter the client sends (see `broadcast_auth::SignedUrlKeySet::sign`).
-
-### Fixed
-
-- An in-progress LL-DASH segment and a segment's SCTE-35 events are looked up by the Trunk sequence, not the public number, so they work after a reconnect or a DVR restart (R11-h); waits for a not-yet-produced part or segment run in the route's blocking pool and are shed with `503` past it (R11-b); WHEP output auth sees the real peer or none (R11-n); the `output_auth` doc says `/metrics` is gated (R11-j) (#4711).
-
-### Changed
-
-- WebRTC transports are built with a 1024-packet SRTP/SRTCP replay window and drop an association after 16 undecodable DTLS records in a row (`MediaTransportBounds::{replay_window, max_consecutive_bad_dtls_records}`, #4707).
-- TS inputs (live and file) pass the demuxer's new totals: 512 programmes, 2048 elementary PIDs and 64 MiB of in-progress PES buffers across all PIDs.
-- `client_defaults::SRT_CHANNELS` replaces `SRT_RX_CHANNEL_CAPACITY`, `SRT_UNROUTED_CHANNEL_CAPACITY` and `SRT_SEND_CHANNEL_CAPACITY`, and adds the delivery (4096) and accept (64) capacities the SRT adapter used to choose; the values behave as before (#4702).
-- `client_defaults::SRT_MAX_BW` (1 Gbit/s, the value the SRT adapter used to choose) is the LiveCC cap passed to every SRT connection (#4679).
-- An HTTP pull whose action names an empty byte range fails the request with a typed error instead of sending a `Range` header (#4672).
-- Push sessions and TS-HLS segments fill at most 10 s of PCR gap with PCR-only packets; a larger gap is marked discontinuous and reported as segmenter damage, where it used to ask for output in proportion to the jump (#4668).
-- The TS-HLS catch-up hold (1 s, the value the library used to choose) is the origin's own `TS_CATCH_UP_HOLD` and is passed through `SegmenterLimits::ts_catch_up_hold`.
-
-### Changed
-- README and test comments describe CMAF output as accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg, with constraints from DASH-IF IOP v4.3 and CTA-5001-E, and cite no ISO/IEC 23000-19 clause (#4649).
-### Added
-
-- `blocking_wait_timeout_secs` (`Config::blocking_wait`, `RouteConfig::with_blocking_wait`, default 5 s in `defaults`) replaces the fixed 5 s wait of every playlist, part, segment, DASH and Smooth wait; `request_timeout_secs` must exceed it (R11-k, #4711). The catch-up playlists carry the archive's persisted Discontinuity Sequence Number (R11-a).- A WHIP publisher or WHEP viewer whose DTLS certificate key is on a curve the DTLS library cannot verify (a GnuTLS-built ffmpeg offers P-224) is logged with the curve's name, its session ends, and `multimux_webrtc_dtls_refused_total{protocol,reason="unsupported_certificate_curve",curve}` counts it (#4610).
-### Fixed
-- After a restart over a damaged newest archive period, a catch-up request for a live-tail segment is served from the live trunk again (it answered `500` for every such request); a number the damaged period may hold answers `500`, logged and counted in the new `multimux_dvr_archive_read_errors_total` (#4637).
-- `GET /catchup/init-p{N}.mp4` and `GET /vod/p{N}.m3u8` answer `500` (logged, counted) when the period's playlist exists but cannot be read or is rejected; only an absent or evicted period is `404` (#4638).
-- A catch-up segment name has one spelling: `seg-+5.m4s` and `seg-005.m4s` are `404`, no longer aliases of `seg-5.m4s` (#4622).
-- A route restarts over an archive whose newest period playlist is damaged: the sequence floor is rebuilt by `dvr-runtime` and logged (`DVR archive's newest playlist is damaged`) instead of failing the route (#4626).
-- The catch-up live tail no longer passes `dvr-runtime` a segment start built from 90 kHz ticks read as nanoseconds; `LiveSegment` carries no start (see `dvr-runtime`'s changelog).
-### Breaking
-
 - `InputSpec::Srt` and `OutputKind::SrtPush` gain a `socket: UdpSocketSpec` field (flattened, so the JSON keys `recv_buffer_bytes`, `reuse_address` and `reuse_port` sit beside the others); a config that omits them leaves every socket option at the system's value, as before. `multicast_interface` is refused on an SRT socket. A constructor or exhaustive pattern for either variant needs the new field. `SrtRoute::with_udp_options` and `SrtTransportConfig::with_udp` carry it. `ConfigField::RoutesOutputsRecvBufferBytes` names the push key in an error. The listener and the push log the receive buffer requested and the one the kernel granted when they bind (#4664).
 - The SRT caller input now applies its socket options: the datagram socket a broadcast-client session asks for with `UdpConnect` is bound through `broadcast_net::udp_bind` with the session's `UdpOptions`, merged over the route's (before, `UdpConnect`'s options were ignored). `UdpSocketSpec` is `Serialize` (#4664).
-
 - The `tls` feature no longer depends on `tokio-rustls` directly: `rtsps://` sources use `rtsp_runtime::tls`.
 - `output::whep::{run_whep_with_tracker, run_whep_on_probed_with_limits}` are crate-private; `run_whep_on`, `run_whep_on_probed`, `WhepProbes`, `IceCounters`, `WhepLimits` and `source::whip::WhipRouteShared` exist only under the non-default `test-hooks` feature. `ingest_golden`, `test_seam` and every `*_for_test` function were already behind `test-seams`/`test-hooks`.
 - `multimux::broadcast_auth` is no longer re-exported: a crate that registers an `AuthFactory` depends on `broadcast-auth` itself.
@@ -82,38 +81,102 @@
   break instead of dropping it.
 - `MultimuxError` gains the file route's own failures: `FileRead`, `FileWriterUnavailable`, `FileNotRegular` (built directly, no constructor), `FileChangedContainer` and `FileReaderCancelled`, which `media_plane::file_source::FileReaderError` no longer carries; its probe, demux and playout failures stay `MultimuxError::FileRoute`. `FileReader::run` and `SpawnedReader::handle` return `MultimuxError`.
 
-### Added
+### Fixed
 
-- A WHIP publisher or WHEP viewer whose DTLS certificate key is on a curve the DTLS library cannot verify (a GnuTLS-built ffmpeg offers P-224) is logged with the curve's name, its session ends, and `multimux_webrtc_dtls_refused_total{protocol,reason="unsupported_certificate_curve",curve}` counts it (#4610).
-- Config fields `signalling_max_pending_requests` (256), `signalling_max_body_bytes` (64 KiB) and `signalling_read_timeout_secs` (10) bound every WHIP and WHEP signalling listener (`Config::signalling_limits`, `webrtc_session::SignallingLimits`, `WhipRoute::with_signalling_limits`, `WhepRoute::with_signalling_limits`); a config without them behaves as before (#4381).
-- Config fields `max_http_body_bytes` (64 MiB), `max_inflight_fetches` (8) and `live_event_queue_bytes` (32 MiB), with the documented defaults, bounding every pull input's response bodies, concurrent fetches and queued samples (`source::PullLimits`, `Config::pull_limits`); a config without them behaves as before. `source::{MAX_HTTP_BODY_BYTES, MAX_INFLIGHT_FETCHES}` are now `DEFAULT_*` (#4381).
-- `DvrConfig` takes the DVR recorder's policy numbers from configuration,
-  each defaulting to the value the library used to choose:
-  `store_retries` (3), `index_cache_entries` (4096), `index_cache_segments`
-  (65 536), `lock_retry_first_ms` (250) and `lock_retry_max_ms` (30 000),
-  `final_poll_attempts` (2) and `catchup_concurrent_scans` (4, at least 1;
-  formerly a fixed per-route pool). Their defaults are the new
-  `dvr::DEFAULT_*` constants; `validate` rejects a zero scan pool and a lock
-  retry maximum below its first wait. A config file without them behaves as
-  before.
-- `Route::damage_policy` (JSON, default-report): what each damage report from
-  that route's input means. `{"degraded": "fail"}` ends *that input's* run at
-  the report, and the supervisor restarts it exactly as it restarts any failed
-  input — the origin and its other routes are untouched. Carried today by the
-  pull-family inputs (`hls_pull`, `dash_pull`, `smooth_pull`).
-- `multimux_source_damage_total` gains a `source` label: the input kind token
-  the report came from (`hls_pull`, `rtmp`, ...), the admin API's fixed token
-  set, so cardinality stays bounded. A test drives every input kind through a
-  route and checks the label.
-- `RouteHandle::with_input_kind`/`input_kind`, and the supervisor's restart of
-  an input whose run ended at a refused report.
-- Every damage report an input publishes is forwarded to the route's log and
-  the Prometheus facade as the new `multimux_source_damage_total` counter
-  (labels `route`, `kind`, `severity`). No protocol knowledge is added: the
-  report's own kind and severity are the labels.
+- An in-progress LL-DASH segment and a segment's SCTE-35 events are looked up by the Trunk sequence, not the public number, so they work after a reconnect or a DVR restart (R11-h); waits for a not-yet-produced part or segment run in the route's blocking pool and are shed with `503` past it (R11-b); WHEP output auth sees the real peer or none (R11-n); the `output_auth` doc says `/metrics` is gated (R11-j) (#4711).
+- After a restart over a damaged newest archive period, a catch-up request for a live-tail segment is served from the live trunk again (it answered `500` for every such request); a number the damaged period may hold answers `500`, logged and counted in the new `multimux_dvr_archive_read_errors_total` (#4637).
+- `GET /catchup/init-p{N}.mp4` and `GET /vod/p{N}.m3u8` answer `500` (logged, counted) when the period's playlist exists but cannot be read or is rejected; only an absent or evicted period is `404` (#4638).
+- A catch-up segment name has one spelling: `seg-+5.m4s` and `seg-005.m4s` are `404`, no longer aliases of `seg-5.m4s` (#4622).
+- A route restarts over an archive whose newest period playlist is damaged: the sequence floor is rebuilt by `dvr-runtime` and logged (`DVR archive's newest playlist is damaged`) instead of failing the route (#4626).
+- The catch-up live tail no longer passes `dvr-runtime` a segment start built from 90 kHz ticks read as nanoseconds; `LiveSegment` carries no start (see `dvr-runtime`'s changelog).
+- The `whip_ffmpeg` publisher test requires an OpenSSL-built ffmpeg with the `whip` muxer: a GnuTLS build (Homebrew `ffmpeg-full`) publishes a P-224 DTLS certificate that rtc-dtls cannot verify (`ErrKeySignatureMismatch`), which showed as a 40 s "route never closed enough segments" timeout. Such a build is now a loud skip, and a hard failure under `REQUIRE_FFMPEG_WHIP` (set by `tools/run-oracles.sh local`), naming the cause.
+- The DASH availability citation names ISO/IEC 23009-1:2026.
+- The WHIP and WHEP `201 Created` `Location` is the path `/whip/session/{id}` (`/whep/session/{id}`), a relative reference (RFC 9110 section 10.2.2, RFC 9725 section 4.2), instead of an absolute URL on the unresolvable host `whip.invalid`; mediamtx's WHEP source PATCHed that host and dropped the session, and ffmpeg's `whip` muxer could not delete it. `fixtures/golden/webrtc/whip-response-headers.golden` is re-pinned for the `Location` line (reason in its PROVENANCE).
+- A WHIP or WHEP offer that carries an `m=audio` beside its `m=video` is answered with the audio section declined (port zero) instead of being refused with a 400, so mediamtx and browsers that offer both now connect and receive the video; the WHEP answer announces the sender's SSRC with `a=ssrc` so a receiver can attribute the stream across sections.
+- The WHIP input answers an offer that says `a=setup:passive` with `a=setup:active` and takes the DTLS client role, as RFC 8842 section 4.1 requires, instead of always answering `passive`; before, two passive ends never started DTLS and ffmpeg's `whip` muxer (which offers `passive`) timed out (found by the ffmpeg WHIP publisher test).
+- The `rtp` input now takes the UDP socket a `test-seams` caller registered in `Config::prebound` for its address, as `ts_udp` already did; before, it ignored the hand-in and tried to bind the address again (found by the ffmpeg RTP route test, which now covers the input against an outside sender).
+- The file source's ranged read grows its buffer as bytes arrive instead of zero-filling the demanded size first (#4450).
+- The cache class and metric kind of a media resource, and the token-less segment and current-init names the catch-up and Smooth paths build, come from `hls_runtime::server::ResourceFile`/`SegmentFile::legacy_name`/`InitFile`; the field-counting classifier and the hand-built names are gone (#4440).
+- WHIP and WHEP read their offers through `webrtc_runtime::offer::ParsedOffer::parse` and choose the DTLS role through `negotiate_setup`; the two near-identical parsers, the SDP helpers in `webrtc_session` and the doubled token-size constants are gone (#4444).
+- Subtitle rendition names, `AUTOSELECT` and playlist URIs come from `hls_runtime::server::SubtitleRenditionDecl::for_pages`/`playlist_uri`, and the route registry names the primary playlist through `DEFAULT_PLAYLIST_NAME` (#4445).
+- The segmenter, audio-follower and pending-publish bounds, and the container-probe prefix cap, are this crate's documented constants, as `media-plane` supplies none; behaviour is unchanged (#4380).
+- The TS pre-programme hold (65 536 samples, 64 MiB) and the silent-PID settle (1 s) are this crate's documented constants (`source::{held_limits, ts_session_limits}`), as `media-plane` supplies none (#4380).
+- The route registry and every driver-backed input size a program's `Trunk` rings through the one `source::live_trunk_config`; the four constant sets spelled in `route.rs` and `source/mod.rs` are one (#4446).
+- `config::TsHlsIdrFallback` and `TsHlsIdrStatus` are `media-plane`'s types (re-exported), so the default and the bound exist once; the copies and the hand conversions are gone. `TsHlsCutPolicy` stays: its default (`idr_only`) deliberately differs from `transmux::SegmentCutPolicy`'s (#4439).
+- A file route builds its `FileStreamLimits` from this crate's own documented constants (`file_stream_limits`), as `media-plane` supplies no default; the stale whole-file path documentation is gone (#4353, #4380).
+- The RTSP push uses `rtsp_runtime::RTSP_DEFAULT_PORT`, and the DASH-IF ingest reads `Content-Length` and `Transfer-Encoding` through `headers` (#4447).
+- Catch-up resolves `?program=N` to the archive the recorder writes through the same `dvr_runtime::layout::ProgramArchive::select`, with the route's multi-program flag, so a one-programme MPTS without a service id is read from the archive it was recorded into (#4442).
+- The archive init file name is parsed by `dvr_runtime::layout::parse_init_file_name` (#4443).
+- `dvr.max_queued_inits` (default 64) bounds the init generations a recorder's feed queues (#4362).
+- A range reply slices the source `Bytes` instead of copying the span (#4469).
+- The in-progress segment path no longer prints a request-controlled name to stderr, and a guard bans `eprintln!` in production code (#4468).
+- A program moved to its own archive archives its backlog against the init each segment was closed under (#4455).
+- A `Range` reply slices the shared body (`Bytes::slice_ref`) instead of copying the range (#4363).
+- `GET catchup.m3u8` without `window_secs` streamed no longer materialises the whole archive several times: it reads period by period (two passes, the second streaming the body), so a request holds one period plus the response chunk; reads still go through the route's `catchup_concurrent_scans` permits. A sequence number claimed by an out-of-order later period is dropped as a conflict (#4358).
+- The WHIP source drains the depacketiser's loss signals after every packet and logs the loss, and caps what it keeps (#4345).
+- Removing a recording route (and shutting multimux down) now finishes its DVR
+  recorders: each archives what it had closed but not archived and ends its
+  open period with `#EXT-X-ENDLIST`, so `/vod/pN.m3u8` serves it as closed. A
+  removal waits for an archive poll in flight rather than racing it.
+- Archives no recorder writes any more were never pruned: the default archive
+  after an MPTS move, a `<route>@<n>` archive of a service that left the mux,
+  and every archive of a removed route kept all their periods. Such an archive
+  is now pruned to the route's retention limits when it is left behind (a
+  move, a service gone after a replace, a route removed) and, for every
+  archive of a route that no recorder holds, when the route starts.
+- A DVR recorder that could not take its archive directory's lock (a second
+  multimux on the same `archive_root`, or a removed route's recorder still
+  alive) kept a pinned Trunk cursor, so under `overrun: "stall"` live segment
+  publication stalled until the media plane force-expired the pin. A waiting
+  recorder now pins nothing: once it holds the lock it archives what the live
+  ring still holds, and what the ring evicted meanwhile is counted in
+  `multimux_dvr_gap_segments_total`. A recorder finished before it ever started
+  counts every segment it saw there too.
+- An EIT programme change on an SRT, UDP or HTTP-pull TS ingest no longer
+  closes the DVR period (its `#EXT-X-ENDLIST` append and `fsync`) on the async
+  ingest task while the route's programs lock is held: the ingest path only
+  queues the bytes on the recorder's feed, and the roll runs in the next archive
+  poll on the blocking pool. A failed roll is counted in
+  `multimux_dvr_si_errors_total` per poll that retries it.
+- EIT bytes that arrived while an archive poll held the recorder were dropped,
+  so a programme roll and its `EXT-X-DATERANGE` started late; they are queued
+  now.
+- A recorder that started late (its archive lock still held by the previous
+  run, or a slow predecessor flush) dated every archived segment late by the
+  delay, the newest backlog segment in the future; segments are now dated from
+  the end of the newest closed segment at the recorder's first poll.
+- A catch-up period view (`/vod/pN.m3u8`) is closed (`VOD`, `#EXT-X-ENDLIST`)
+  when the period's playlist ends with `#EXT-X-ENDLIST`, the archive's own
+  notion of closed. A period the recorder closed on a duration or programme
+  roll was served as `EVENT` until the next period had a segment, and for ever
+  if the route stopped.
+- A catch-up playlist, period view, init or segment request reads only the
+  archive periods it answers from (one period for a period view and an init,
+  the newest ones covering the window for `/catchup.m3u8?window_secs=`), where
+  each ran a whole-archive scan; archive readers take no outer lock, so a
+  segment request does not queue behind a playlist request.
+- Every damage report a pulled input's session publishes (`Event::Damage`) now
+  reaches the route's log and the `multimux_source_damage_total` counter. The
+  session host consumed the event without feeding it to the driver, so the
+  pull-family inputs reported nothing. The run that a route's `damage_policy`
+  ends at a report also keeps that report: a failed step's events are handed to
+  the route before its publisher slot is released.
+- The oracle tests that write a playlist/segment tree and run `mediastreamvalidator` or `ffprobe` over it use a scratch directory unique to the process and to the call (`test_fixtures::process::scratch_dir`), instead of a fixed `target/<tag>` path. Two suites running at once in one checkout (two loops, or a local gate beside CI's) deleted and rewrote each other's tree mid-run, which the oracle then reported as a stale playlist or a missing media file (#4072).
+- Every optional feature builds on its own with `RUSTFLAGS="-D warnings"`. `--features whip` no longer imports the test-seam-only `RouteConfig`, the test-seam helper `register_session_for_test` is gated on `whip` as well as `test-seams` (it is only ever called from `whip`'s `from_spec`), and `test-hooks` declares `whip`, whose signalling seams it re-exports (#4083).
+- TS and FLV `file` inputs stream from disk in bounded memory instead of being read whole, so a large slate/filler/loop asset no longer makes the origin's memory grow with the file. Each loop pass re-opens and re-identifies the file: a longer file simply plays longer, while a file replaced by a different container fails with `FileReaderError::FileChangedContainer` (#4057).
+- A DASH-IF ingest client that half-closes its write side once its request is sent still receives the answer. The origin serves HTTP/1 with half-close enabled, where hyper otherwise read the peer's FIN before the response was written and dropped the pending answer as an unexpected EOF, so the publisher lost the status code of its upload (#4063).
+- A request the ingest route refuses before reading its body (a path outside the publishing point, an unsupported method, an oversized declared length, a refused `Begin` or chunk, an oversized or over-budget body) is answered before the connection closes: the remaining body is drained first, bounded in bytes and time, so the answer is followed by an orderly close instead of a reset that discarded it (#4063).
 
 ### Changed
 
+- WebRTC transports are built with a 1024-packet SRTP/SRTCP replay window and drop an association after 16 undecodable DTLS records in a row (`MediaTransportBounds::{replay_window, max_consecutive_bad_dtls_records}`, #4707).
+- TS inputs (live and file) pass the demuxer's new totals: 512 programmes, 2048 elementary PIDs and 64 MiB of in-progress PES buffers across all PIDs.
+- `client_defaults::SRT_CHANNELS` replaces `SRT_RX_CHANNEL_CAPACITY`, `SRT_UNROUTED_CHANNEL_CAPACITY` and `SRT_SEND_CHANNEL_CAPACITY`, and adds the delivery (4096) and accept (64) capacities the SRT adapter used to choose; the values behave as before (#4702).
+- `client_defaults::SRT_MAX_BW` (1 Gbit/s, the value the SRT adapter used to choose) is the LiveCC cap passed to every SRT connection (#4679).
+- An HTTP pull whose action names an empty byte range fails the request with a typed error instead of sending a `Range` header (#4672).
+- Push sessions and TS-HLS segments fill at most 10 s of PCR gap with PCR-only packets; a larger gap is marked discontinuous and reported as segmenter damage, where it used to ask for output in proportion to the jump (#4668).
+- The TS-HLS catch-up hold (1 s, the value the library used to choose) is the origin's own `TS_CATCH_UP_HOLD` and is passed through `SegmenterLimits::ts_catch_up_hold`.
+- README and test comments describe CMAF output as accepted by Apple's `mediastreamvalidator` and read back by GPAC, Bento4 and FFmpeg, with constraints from DASH-IF IOP v4.3 and CTA-5001-E, and cite no ISO/IEC 23000-19 clause (#4649).
 - A VP8 track is named `vp08.PP.LL.DD` (`vp08.00.00.08` for WebM input) in the DASH, LL-DASH and HLS manifests instead of the bare `vp8`, matching the `vp08` entry transmux now writes; the origin header golden's master playlist `content-length` is 84 to 94 for the same reason.
 - The file source's ranged read uses `isobmff_tokio::read_up_to` instead of its own copy (#4450).
 - The DVR recorder's fault handling (panic fail-closed, locked directory, programme-roll and creation failures, predecessor handover and archive release, orphan pruning) is decided by `dvr_runtime::lifecycle`; the route only drops a stopped slot and logs and counts the events it returns (#4277).
@@ -236,91 +299,6 @@
   one sample with `transmux::packetise_video_sample`, without building a
   `Track`.
 - Every file input streams from disk and is no longer capped or refused for its size: `FileReaderConfig::max_file_bytes` applies to nothing (#4057; Matroska joins in Phase 5 slice 4). MP4 playout reads the byte ranges `Mp4Demux::seekable` asks for (one bounded seek-and-read each), so an MP4 of any size plays, loops, and re-creates the stage per pass.
-
-### Fixed
-
-- After a restart over a damaged newest archive period, a catch-up request for a live-tail segment is served from the live trunk again (it answered `500` for every such request); a number the damaged period may hold answers `500`, logged and counted in the new `multimux_dvr_archive_read_errors_total` (#4637).
-- `GET /catchup/init-p{N}.mp4` and `GET /vod/p{N}.m3u8` answer `500` (logged, counted) when the period's playlist exists but cannot be read or is rejected; only an absent or evicted period is `404` (#4638).
-- A catch-up segment name has one spelling: `seg-+5.m4s` and `seg-005.m4s` are `404`, no longer aliases of `seg-5.m4s` (#4622).
-- A route restarts over an archive whose newest period playlist is damaged: the sequence floor is rebuilt by `dvr-runtime` and logged (`DVR archive's newest playlist is damaged`) instead of failing the route (#4626).
-- The catch-up live tail no longer passes `dvr-runtime` a segment start built from 90 kHz ticks read as nanoseconds; `LiveSegment` carries no start (see `dvr-runtime`'s changelog).
-- The `whip_ffmpeg` publisher test requires an OpenSSL-built ffmpeg with the `whip` muxer: a GnuTLS build (Homebrew `ffmpeg-full`) publishes a P-224 DTLS certificate that rtc-dtls cannot verify (`ErrKeySignatureMismatch`), which showed as a 40 s "route never closed enough segments" timeout. Such a build is now a loud skip, and a hard failure under `REQUIRE_FFMPEG_WHIP` (set by `tools/run-oracles.sh local`), naming the cause.
-- The DASH availability citation names ISO/IEC 23009-1:2026.
-- The WHIP and WHEP `201 Created` `Location` is the path `/whip/session/{id}` (`/whep/session/{id}`), a relative reference (RFC 9110 section 10.2.2, RFC 9725 section 4.2), instead of an absolute URL on the unresolvable host `whip.invalid`; mediamtx's WHEP source PATCHed that host and dropped the session, and ffmpeg's `whip` muxer could not delete it. `fixtures/golden/webrtc/whip-response-headers.golden` is re-pinned for the `Location` line (reason in its PROVENANCE).
-- A WHIP or WHEP offer that carries an `m=audio` beside its `m=video` is answered with the audio section declined (port zero) instead of being refused with a 400, so mediamtx and browsers that offer both now connect and receive the video; the WHEP answer announces the sender's SSRC with `a=ssrc` so a receiver can attribute the stream across sections.
-- The WHIP input answers an offer that says `a=setup:passive` with `a=setup:active` and takes the DTLS client role, as RFC 8842 section 4.1 requires, instead of always answering `passive`; before, two passive ends never started DTLS and ffmpeg's `whip` muxer (which offers `passive`) timed out (found by the ffmpeg WHIP publisher test).
-- The `rtp` input now takes the UDP socket a `test-seams` caller registered in `Config::prebound` for its address, as `ts_udp` already did; before, it ignored the hand-in and tried to bind the address again (found by the ffmpeg RTP route test, which now covers the input against an outside sender).
-- The file source's ranged read grows its buffer as bytes arrive instead of zero-filling the demanded size first (#4450).
-- The cache class and metric kind of a media resource, and the token-less segment and current-init names the catch-up and Smooth paths build, come from `hls_runtime::server::ResourceFile`/`SegmentFile::legacy_name`/`InitFile`; the field-counting classifier and the hand-built names are gone (#4440).
-- WHIP and WHEP read their offers through `webrtc_runtime::offer::ParsedOffer::parse` and choose the DTLS role through `negotiate_setup`; the two near-identical parsers, the SDP helpers in `webrtc_session` and the doubled token-size constants are gone (#4444).
-- Subtitle rendition names, `AUTOSELECT` and playlist URIs come from `hls_runtime::server::SubtitleRenditionDecl::for_pages`/`playlist_uri`, and the route registry names the primary playlist through `DEFAULT_PLAYLIST_NAME` (#4445).
-- The segmenter, audio-follower and pending-publish bounds, and the container-probe prefix cap, are this crate's documented constants, as `media-plane` supplies none; behaviour is unchanged (#4380).
-- The TS pre-programme hold (65 536 samples, 64 MiB) and the silent-PID settle (1 s) are this crate's documented constants (`source::{held_limits, ts_session_limits}`), as `media-plane` supplies none (#4380).
-- The route registry and every driver-backed input size a program's `Trunk` rings through the one `source::live_trunk_config`; the four constant sets spelled in `route.rs` and `source/mod.rs` are one (#4446).
-- `config::TsHlsIdrFallback` and `TsHlsIdrStatus` are `media-plane`'s types (re-exported), so the default and the bound exist once; the copies and the hand conversions are gone. `TsHlsCutPolicy` stays: its default (`idr_only`) deliberately differs from `transmux::SegmentCutPolicy`'s (#4439).
-- A file route builds its `FileStreamLimits` from this crate's own documented constants (`file_stream_limits`), as `media-plane` supplies no default; the stale whole-file path documentation is gone (#4353, #4380).
-- The RTSP push uses `rtsp_runtime::RTSP_DEFAULT_PORT`, and the DASH-IF ingest reads `Content-Length` and `Transfer-Encoding` through `headers` (#4447).
-- Catch-up resolves `?program=N` to the archive the recorder writes through the same `dvr_runtime::layout::ProgramArchive::select`, with the route's multi-program flag, so a one-programme MPTS without a service id is read from the archive it was recorded into (#4442).
-- The archive init file name is parsed by `dvr_runtime::layout::parse_init_file_name` (#4443).
-- `dvr.max_queued_inits` (default 64) bounds the init generations a recorder's feed queues (#4362).
-- A range reply slices the source `Bytes` instead of copying the span (#4469).
-- The in-progress segment path no longer prints a request-controlled name to stderr, and a guard bans `eprintln!` in production code (#4468).
-- A program moved to its own archive archives its backlog against the init each segment was closed under (#4455).
-- A `Range` reply slices the shared body (`Bytes::slice_ref`) instead of copying the range (#4363).
-- `GET catchup.m3u8` without `window_secs` streamed no longer materialises the whole archive several times: it reads period by period (two passes, the second streaming the body), so a request holds one period plus the response chunk; reads still go through the route's `catchup_concurrent_scans` permits. A sequence number claimed by an out-of-order later period is dropped as a conflict (#4358).
-- The WHIP source drains the depacketiser's loss signals after every packet and logs the loss, and caps what it keeps (#4345).
-- Removing a recording route (and shutting multimux down) now finishes its DVR
-  recorders: each archives what it had closed but not archived and ends its
-  open period with `#EXT-X-ENDLIST`, so `/vod/pN.m3u8` serves it as closed. A
-  removal waits for an archive poll in flight rather than racing it.
-- Archives no recorder writes any more were never pruned: the default archive
-  after an MPTS move, a `<route>@<n>` archive of a service that left the mux,
-  and every archive of a removed route kept all their periods. Such an archive
-  is now pruned to the route's retention limits when it is left behind (a
-  move, a service gone after a replace, a route removed) and, for every
-  archive of a route that no recorder holds, when the route starts.
-- A DVR recorder that could not take its archive directory's lock (a second
-  multimux on the same `archive_root`, or a removed route's recorder still
-  alive) kept a pinned Trunk cursor, so under `overrun: "stall"` live segment
-  publication stalled until the media plane force-expired the pin. A waiting
-  recorder now pins nothing: once it holds the lock it archives what the live
-  ring still holds, and what the ring evicted meanwhile is counted in
-  `multimux_dvr_gap_segments_total`. A recorder finished before it ever started
-  counts every segment it saw there too.
-- An EIT programme change on an SRT, UDP or HTTP-pull TS ingest no longer
-  closes the DVR period (its `#EXT-X-ENDLIST` append and `fsync`) on the async
-  ingest task while the route's programs lock is held: the ingest path only
-  queues the bytes on the recorder's feed, and the roll runs in the next archive
-  poll on the blocking pool. A failed roll is counted in
-  `multimux_dvr_si_errors_total` per poll that retries it.
-- EIT bytes that arrived while an archive poll held the recorder were dropped,
-  so a programme roll and its `EXT-X-DATERANGE` started late; they are queued
-  now.
-- A recorder that started late (its archive lock still held by the previous
-  run, or a slow predecessor flush) dated every archived segment late by the
-  delay, the newest backlog segment in the future; segments are now dated from
-  the end of the newest closed segment at the recorder's first poll.
-- A catch-up period view (`/vod/pN.m3u8`) is closed (`VOD`, `#EXT-X-ENDLIST`)
-  when the period's playlist ends with `#EXT-X-ENDLIST`, the archive's own
-  notion of closed. A period the recorder closed on a duration or programme
-  roll was served as `EVENT` until the next period had a segment, and for ever
-  if the route stopped.
-- A catch-up playlist, period view, init or segment request reads only the
-  archive periods it answers from (one period for a period view and an init,
-  the newest ones covering the window for `/catchup.m3u8?window_secs=`), where
-  each ran a whole-archive scan; archive readers take no outer lock, so a
-  segment request does not queue behind a playlist request.
-- Every damage report a pulled input's session publishes (`Event::Damage`) now
-  reaches the route's log and the `multimux_source_damage_total` counter. The
-  session host consumed the event without feeding it to the driver, so the
-  pull-family inputs reported nothing. The run that a route's `damage_policy`
-  ends at a report also keeps that report: a failed step's events are handed to
-  the route before its publisher slot is released.
-- The oracle tests that write a playlist/segment tree and run `mediastreamvalidator` or `ffprobe` over it use a scratch directory unique to the process and to the call (`test_fixtures::process::scratch_dir`), instead of a fixed `target/<tag>` path. Two suites running at once in one checkout (two loops, or a local gate beside CI's) deleted and rewrote each other's tree mid-run, which the oracle then reported as a stale playlist or a missing media file (#4072).
-- Every optional feature builds on its own with `RUSTFLAGS="-D warnings"`. `--features whip` no longer imports the test-seam-only `RouteConfig`, the test-seam helper `register_session_for_test` is gated on `whip` as well as `test-seams` (it is only ever called from `whip`'s `from_spec`), and `test-hooks` declares `whip`, whose signalling seams it re-exports (#4083).
-- TS and FLV `file` inputs stream from disk in bounded memory instead of being read whole, so a large slate/filler/loop asset no longer makes the origin's memory grow with the file. Each loop pass re-opens and re-identifies the file: a longer file simply plays longer, while a file replaced by a different container fails with `FileReaderError::FileChangedContainer` (#4057).
-- A DASH-IF ingest client that half-closes its write side once its request is sent still receives the answer. The origin serves HTTP/1 with half-close enabled, where hyper otherwise read the peer's FIN before the response was written and dropped the pending answer as an unexpected EOF, so the publisher lost the status code of its upload (#4063).
-- A request the ingest route refuses before reading its body (a path outside the publishing point, an unsupported method, an oversized declared length, a refused `Begin` or chunk, an oversized or over-budget body) is answered before the connection closes: the remaining body is drained first, bounded in bytes and time, so the answer is followed by an orderly close instead of a reset that discarded it (#4063).
 
 ## [0.21.0] - 2026-11-22
 ### Breaking

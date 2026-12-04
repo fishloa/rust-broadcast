@@ -20,7 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `Cea708Decoder::delay_commands_ignored(service)`: how many `DLY` and `DLC` commands a service has carried, which the decoder reads past without applying a delay (R12-16, #4730).
-
 - `CcData::consumed_len`: the byte length of one structure on the wire (header,
   `cc_count` triplets, marker byte), the same length `Serialize` writes, so a
   caller walking a buffer of concatenated `cc_data()` structures advances by

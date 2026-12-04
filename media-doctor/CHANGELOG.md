@@ -6,13 +6,31 @@
 
 - The CLI's TS demuxer delivers a damaged access unit flagged instead of dropping it: an analysis tool wants every unit (#4717).
 - The CLI's TS demuxer holds 512 programmes, 2048 elementary PIDs and 64 MiB of in-progress PES buffers across all PIDs.
+- `watch` bounds the conformance monitor's wire-keyed tables at 1024 keys (#4365).
+- the SI demux gate capacity is now this application's own constant (65 536, unchanged behaviour) since dvb-si no longer defaults it (#4384).
+- `payload::PayloadValue` is re-exported, so a plug-in author outside this
+  crate can name the value type a decoder returns.
+- Every MP4 read asks for `isobmff::Mode::Strict`: a validator must see the
+  fault, not carry past it. The readers are best effort by default now, so
+  without this the checks would quietly accept a file a player would repair.
+- The HLS validator classifies a playlist with `broadcast_hls::PlaylistSignature` and reads its `#EXTM3U`, `#EXT-X-TARGETDURATION` and `#EXTINF` lines through `broadcast_hls::PlaylistLines`; its own classifier and line re-parser are gone. Findings are unchanged (#4451).
 
 ### Added
 
 - Follows `scte35-splice`: `TrackerLimits::max_open_events` is a `NonZeroUsize` (#4702).
 - The `mediastreamvalidator` oracle runs against fMP4 HLS written by FFmpeg and Bento4 (`fixtures/mp4/cmaf-tools/`) and against this workspace's CMAF-HLS output from a B-frame MP4 (macOS only, skipped elsewhere) (#4548).
+- `media-doctor check --max-findings <N>` (default 10000, `cli::DEFAULT_MAX_FINDINGS`): the `Findings:` totals still count every finding, the list shows the first N and a summary line per rule.
+- `PmtStreamCollector`/`PmtStreamIndex`, `DiagnosticRunner` and the streaming `AccessUnitScanner`, so a transport-stream check reads one packet at a time: `media-doctor check` now runs its two passes (PMT discovery, then the diagnostics) in bounded memory instead of `fs::read`-ing the capture. TS findings on every committed fixture are unchanged (pinned by `tests/it/cli_routing.rs`).
+- `payload::TsPayloadDecoder`, the incremental half of `payload::decode_ts`.
+- `check --plugin <name>` decodes each data-track sample through a compiled-in payload plug-in and prints the decoded values per sample. An unknown name is a usage error listing the compiled-in plug-ins (none is compiled in at present), and with `--json` the decoded values go to stderr so the report on stdout stays a JSON document.
+- `payload::registry` and the `payload::{decode_ts, decode_mp4}` drivers, so the CLI's plug-in path is library code: TS is driven through `StreamingTsDemux` and MP4 through `Mp4Demux`'s byte-range demands, decoding one sample at a time.
+- `check_mp4_file(file, len, report)`, the streaming container check: it drives `transmux::mp4_demux::Mp4Demux::seekable` with bounded reads over an open file (never holding it whole) and feeds `ContainerCodecChecker`, the incremental form of `check_container_codec`. The `check` subcommand opens an MP4 and streams it this way, with no `fs::read` on that path, so a large file is checked in bounded memory. Findings on every committed MP4 fixture are unchanged (pinned by `tests/it/mp4_report_digest.rs`).
+
 ### Fixed
+
 - TS scrambled packets are no longer fed to the PES, SPS, key-frame and codec-signalling diagnostics, and the AVC/HEVC length-prefix check skips protected samples: neither reports a finding parsed from ciphertext (#4599).
+- The DASH validator's citations are ISO/IEC 23009-1:2026 (Tables 3, 10, 24), and an `S` that names a duration pattern (no `@d`) ends the running end time instead of being timed with a duration it does not have.
+
 ### Breaking
 
 - `media-doctor` no longer depends on `dvb-stream`: `udp::bind_udp` and `udp::recv_buffer_size` call `broadcast_net::udp_bind`, and the `net` feature enables `broadcast-net/socket2` (#4664).
@@ -34,31 +52,6 @@
 - `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `Diagnostic` now builds an incremental pass (`scan(&self, pmt: &PmtStreamIndex) -> Box<dyn DiagnosticScan>`) instead of requiring a whole-buffer `run`; `run(&self, ts: &[u8], report: &mut Report)` stays as a default method over that scan, so a caller holding a buffer is unchanged. A diagnostic whose scan reads the PMT-declared stream set overrides `needs_pmt_streams`.
 - `ContainerCodecChecker::sample_entries` takes the `&isobmff::Limits` the `moov` is read under.
-
-### Added
-
-- `media-doctor check --max-findings <N>` (default 10000, `cli::DEFAULT_MAX_FINDINGS`): the `Findings:` totals still count every finding, the list shows the first N and a summary line per rule.
-- `PmtStreamCollector`/`PmtStreamIndex`, `DiagnosticRunner` and the streaming `AccessUnitScanner`, so a transport-stream check reads one packet at a time: `media-doctor check` now runs its two passes (PMT discovery, then the diagnostics) in bounded memory instead of `fs::read`-ing the capture. TS findings on every committed fixture are unchanged (pinned by `tests/it/cli_routing.rs`).
-- `payload::TsPayloadDecoder`, the incremental half of `payload::decode_ts`.
-- `check --plugin <name>` decodes each data-track sample through a compiled-in payload plug-in and prints the decoded values per sample. An unknown name is a usage error listing the compiled-in plug-ins (none is compiled in at present), and with `--json` the decoded values go to stderr so the report on stdout stays a JSON document.
-- `payload::registry` and the `payload::{decode_ts, decode_mp4}` drivers, so the CLI's plug-in path is library code: TS is driven through `StreamingTsDemux` and MP4 through `Mp4Demux`'s byte-range demands, decoding one sample at a time.
-- `check_mp4_file(file, len, report)`, the streaming container check: it drives `transmux::mp4_demux::Mp4Demux::seekable` with bounded reads over an open file (never holding it whole) and feeds `ContainerCodecChecker`, the incremental form of `check_container_codec`. The `check` subcommand opens an MP4 and streams it this way, with no `fs::read` on that path, so a large file is checked in bounded memory. Findings on every committed MP4 fixture are unchanged (pinned by `tests/it/mp4_report_digest.rs`).
-
-### Changed
-
-- `watch` bounds the conformance monitor's wire-keyed tables at 1024 keys (#4365).
-- the SI demux gate capacity is now this application's own constant (65 536, unchanged behaviour) since dvb-si no longer defaults it (#4384).
-- `payload::PayloadValue` is re-exported, so a plug-in author outside this
-  crate can name the value type a decoder returns.
-- Every MP4 read asks for `isobmff::Mode::Strict`: a validator must see the
-  fault, not carry past it. The readers are best effort by default now, so
-  without this the checks would quietly accept a file a player would repair.
-- The HLS validator classifies a playlist with `broadcast_hls::PlaylistSignature` and reads its `#EXTM3U`, `#EXT-X-TARGETDURATION` and `#EXTINF` lines through `broadcast_hls::PlaylistLines`; its own classifier and line re-parser are gone. Findings are unchanged (#4451).
-
-### Fixed
-
-- TS scrambled packets are no longer fed to the PES, SPS, key-frame and codec-signalling diagnostics, and the AVC/HEVC length-prefix check skips protected samples: neither reports a finding parsed from ciphertext (#4599).
-- The DASH validator's citations are ISO/IEC 23009-1:2026 (Tables 3, 10, 24), and an `S` that names a duration pattern (no `@d`) ends the running end time instead of being timed with a duration it does not have.
 
 ## [0.18.0] - 2026-11-22
 ### Breaking

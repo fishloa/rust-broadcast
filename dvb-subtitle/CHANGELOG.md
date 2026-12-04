@@ -10,7 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - A byte-exact round trip needs fields these types dropped: `DisparityShiftUpdateSequence::trailing`, `ObjectDataSegment::reserved`, `ObjectDataPayload::Characters { trailing, .. }` (a pattern needs `..`), `ProgressivePixelBlock::trailing`, `RegionObjectEntry::reserved` and `DisplayDefinitionSegment::trailing` are new public fields, so a struct literal of any of them needs the new field (R12-6, R12-10, R12-12, #4730).
-
 - `traits::SegmentDef` is sealed: it is dispatch plumbing implemented by this crate's own segments only, so an associated item can be added later without breaking an implementor.
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
