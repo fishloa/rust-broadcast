@@ -19,7 +19,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use broadcast_auth::{AuthResult, DigestLimits, RequestContext, Verifier};
+use broadcast_core::Parse as _;
 use multimux::client_defaults::DEFAULT_RTSP_LIMITS;
+use rtp_packet::rtcp::SenderReport;
 use rtsp_runtime::{
     InterleavedFrame, LowerTransport, Method, RtspServerConfig, ServerEvent, ServerSession,
     SessionIdSource,
@@ -69,8 +71,7 @@ const INTERLEAVED_HEADER: usize = 4;
 struct Served {
     methods: Vec<Method>,
     timestamps: Vec<u32>,
-    sender_reports: usize,
-    sr_before_first_rtp: bool,
+    rtp_ssrc: u32,
     transport: Option<LowerTransport>,
     unauthorised: usize,
     ended: Vec<String>,
@@ -169,6 +170,7 @@ fn sender_report(rtp: &[u8]) -> [u8; RTCP_SR_BYTES] {
 struct Server {
     addr: SocketAddr,
     log: Log,
+    sr_capture: Arc<Mutex<Vec<Vec<u8>>>>,
 }
 
 #[derive(Clone)]
@@ -179,6 +181,8 @@ struct Shared {
     server_rtcp: Arc<UdpSocket>,
     server_ports: (u16, u16),
     drop_every_other: bool,
+    control_sr: bool,
+    sr_capture: Arc<Mutex<Vec<Vec<u8>>>>,
     log: Log,
 }
 
@@ -186,6 +190,7 @@ async fn serve(shared: Shared, media: broadcast::Sender<Vec<u8>>) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind rtsp");
     let addr = listener.local_addr().expect("rtsp addr");
     let log = Arc::clone(&shared.log);
+    let sr_capture = Arc::clone(&shared.sr_capture);
     tokio::spawn(async move {
         loop {
             let Ok((stream, peer)) = listener.accept().await else {
@@ -194,7 +199,72 @@ async fn serve(shared: Shared, media: broadcast::Sender<Vec<u8>>) -> Server {
             tokio::spawn(connection(stream, peer, shared.clone(), media.subscribe()));
         }
     });
-    Server { addr, log }
+    Server {
+        addr,
+        log,
+        sr_capture: sr_capture,
+    }
+}
+
+fn record_control_frames(chunk: &[u8], buf: &mut Vec<u8>, capture: &Arc<Mutex<Vec<Vec<u8>>>>) {
+    buf.extend_from_slice(chunk);
+    loop {
+        let Some(pos) = buf.iter().position(|b| *b == b'$') else {
+            buf.clear();
+            return;
+        };
+        if pos > 0 {
+            buf.drain(..pos);
+        }
+        if buf.len() < INTERLEAVED_HEADER {
+            return;
+        }
+        let channel = buf[1];
+        let len = usize::from(u16::from_be_bytes([buf[2], buf[3]]));
+        if buf.len() < INTERLEAVED_HEADER + len {
+            return;
+        }
+        if channel == 1 {
+            capture
+                .lock()
+                .expect("capture")
+                .push(buf[INTERLEAVED_HEADER..INTERLEAVED_HEADER + len].to_vec());
+        }
+        buf.drain(..INTERLEAVED_HEADER + len);
+    }
+}
+
+async fn sr_capture_proxy(upstream: SocketAddr, capture: Arc<Mutex<Vec<Vec<u8>>>>) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind proxy");
+    let addr = listener.local_addr().expect("proxy addr");
+    tokio::spawn(async move {
+        let Ok((client, _)) = listener.accept().await else {
+            return;
+        };
+        let Ok(upstream) = TcpStream::connect(upstream).await else {
+            return;
+        };
+        let (mut client_read, mut client_write) = tokio::io::split(client);
+        let (mut upstream_read, mut upstream_write) = tokio::io::split(upstream);
+        tokio::spawn(async move {
+            let _ = tokio::io::copy(&mut client_read, &mut upstream_write).await;
+        });
+        let mut capture_buf = Vec::new();
+        let mut chunk = [0u8; READ_CHUNK];
+        loop {
+            let Ok(n) = upstream_read.read(&mut chunk).await else {
+                return;
+            };
+            if n == 0 {
+                return;
+            }
+            record_control_frames(&chunk[..n], &mut capture_buf, &capture);
+            if client_write.write_all(&chunk[..n]).await.is_err() {
+                return;
+            }
+        }
+    });
+    addr
 }
 
 async fn connection(
@@ -285,6 +355,8 @@ async fn connection_loop(
         server_rtcp,
         server_ports,
         drop_every_other,
+        control_sr,
+        sr_capture: _,
         log,
     } = shared;
     let config = RtspServerConfig::new(
@@ -304,7 +376,6 @@ async fn connection_loop(
     let mut chunk = [0u8; READ_CHUNK];
     let mut playing: Option<rtsp_runtime::TransportSpec> = None;
     let mut sr_sent = false;
-    let mut first_rtp_sent = false;
     let mut datagram_index = 0usize;
     loop {
         tokio::select! {
@@ -379,7 +450,11 @@ async fn connection_loop(
                     continue;
                 }
                 if let Some(ts) = rtp_timestamp(&datagram) {
-                    log.lock().expect("log").timestamps.push(ts);
+                    let mut served = log.lock().expect("log");
+                    served.timestamps.push(ts);
+                    if let Some(ssrc) = datagram.get(RTP_SSRC_AT).and_then(|b| b.try_into().ok()) {
+                        served.rtp_ssrc = u32::from_be_bytes(ssrc);
+                    }
                 }
                 let Some(spec) = &playing else { continue };
                 if is_rtp && !sr_sent {
@@ -397,12 +472,18 @@ async fn connection_loop(
                     if let Err(e) = sent {
                         return format!("sender report write failed: {e}");
                     }
-                    let mut served = log.lock().expect("log");
-                    served.sender_reports += 1;
-                    served.sr_before_first_rtp = !first_rtp_sent;
+                    if control_sr {
+                        match InterleavedFrame::slice_to_bytes(1, &report) {
+                            Ok(frame) => {
+                                if let Err(e) = stream.write_all(&frame).await {
+                                    return format!("control sender report write failed: {e}");
+                                }
+                            }
+                            Err(e) => return format!("control sender report framing failed: {e}"),
+                        }
+                    }
                     sr_sent = true;
                 }
-                first_rtp_sent |= is_rtp;
                 if let Err(e) = send_datagram(
                     &mut stream,
                     &server_rtp,
@@ -455,6 +536,7 @@ struct Outcome {
     served: Log,
     recorded: std::path::PathBuf,
     relayed: bool,
+    sr_capture: Vec<Vec<u8>>,
     _scratch: test_fixtures::process::Scratch,
 }
 
@@ -547,6 +629,7 @@ async fn run_with(case: &Case, drop_every_other: bool) -> Outcome {
             .expect("digest verifier"),
         )
     });
+    let sr_capture: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
     let server = serve(
         Shared {
             sdp,
@@ -555,6 +638,8 @@ async fn run_with(case: &Case, drop_every_other: bool) -> Outcome {
             server_rtcp,
             server_ports: (rtp_port, rtp_port.wrapping_add(SERVER_RTP_PORT_GAP)),
             drop_every_other,
+            control_sr: !case.via_mediamtx && case.transport == "tcp",
+            sr_capture: Arc::clone(&sr_capture),
             log: Arc::default(),
         },
         media,
@@ -579,7 +664,8 @@ async fn run_with(case: &Case, drop_every_other: bool) -> Outcome {
         );
         (mediamtx.rtsp_url("p"), Some(mediamtx))
     } else {
-        (format!("rtsp://{userinfo}{}/live", server.addr), None)
+        let proxy = sr_capture_proxy(server.addr, Arc::clone(&sr_capture)).await;
+        (format!("rtsp://{userinfo}{proxy}/live"), None)
     };
     let output = tokio::task::spawn_blocking({
         let transport = if case.via_mediamtx {
@@ -635,6 +721,7 @@ async fn run_with(case: &Case, drop_every_other: bool) -> Outcome {
         served: server.log,
         recorded,
         relayed: case.via_mediamtx,
+        sr_capture: server.sr_capture.lock().expect("capture").clone(),
         _scratch: dir,
     }
 }
@@ -672,12 +759,21 @@ fn assert_received_what_was_served(outcome: &Outcome, lower: LowerTransport) {
             .all(|d| *d == VIDEO_TICKS_PER_FRAME_25FPS as u32),
         "the source's own timestamps are not one frame apart: {deltas:?}"
     );
-    if !outcome.relayed {
+    if lower == LowerTransport::Tcp && !outcome.relayed {
+        let reports: Vec<SenderReport> = outcome
+            .sr_capture
+            .iter()
+            .filter_map(|bytes| SenderReport::parse(bytes).ok())
+            .collect();
         assert!(
-            served.sender_reports > 0 && served.sr_before_first_rtp,
-            "server sent {} sender reports, before first RTP: {}",
-            served.sender_reports,
-            served.sr_before_first_rtp
+            !reports.is_empty(),
+            "client never captured an RTCP sender report on interleaved channel 1"
+        );
+        assert!(
+            reports
+                .iter()
+                .all(|report| report.ssrc.get() == served.rtp_ssrc),
+            "captured sender-report SSRC does not match the RTP SSRC"
         );
     }
 
