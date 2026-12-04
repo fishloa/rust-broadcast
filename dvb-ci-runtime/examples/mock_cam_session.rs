@@ -10,30 +10,10 @@
 use std::time::Duration;
 
 use dvb_ci::tpdu::tags;
-use dvb_ci_runtime::{
-    Driver, DriverBounds, MockCaDevice, Notification, StackBounds, TransportBounds,
-};
+use dvb_ci_runtime::{Driver, DriverBounds, MockCaDevice, Notification};
 
 fn driver_bounds() -> DriverBounds {
-    DriverBounds {
-        stack: stack_bounds(),
-        max_pending_notifications: 1024,
-        slot_ready_grace: Duration::from_secs(12),
-        slot_retry: Duration::from_millis(250),
-    }
-}
-
-fn stack_bounds() -> StackBounds {
-    StackBounds {
-        transport: TransportBounds {
-            poll_interval: Duration::from_millis(100),
-            reply_timeout: Duration::from_secs(1),
-            max_setup_attempts: 5,
-            max_reassembly_len: 2 * 1024 * 1024,
-            max_outbound_queue: 64,
-        },
-        max_sessions: 32,
-    }
+    DriverBounds::en50221_host()
 }
 
 fn main() -> std::io::Result<()> {

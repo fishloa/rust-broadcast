@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The origin clock anchor is left unset when a segment's timeline position does not fit in 90 kHz media-time ticks, instead of silently saturating to the tick sentinel (#4774).
+
 ### Added
 
 - `ClientBounds::for_profile` and `HlsOriginConfig::for_profile` size the client and origin limits for the four deployment profiles; a per-field `with_*` setter replaces any preset number. The frame-rate ceiling is 300 Hz in every profile and Headend uses 16 cached renders with 8 init generations (#4766).

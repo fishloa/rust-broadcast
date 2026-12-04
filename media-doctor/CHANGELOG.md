@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+
+- The HLS oracle test fails when `REQUIRE_MSV=1` and `mediastreamvalidator` is absent, so CI's macOS job cannot pass by skipping every case (#4793).
 
 ### Added
 

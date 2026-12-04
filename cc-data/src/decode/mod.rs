@@ -28,13 +28,17 @@
 mod cea608;
 mod cea708;
 mod screen;
+pub mod set_depth;
 
 pub use cea608::{
     Cea608Channel, Cea608Color, Cea608Decoder, Cea608Mode, Cea608Row, Cea608Screen,
     Cea608StyledChar, SCREEN_ROWS,
 };
-pub use cea708::{AnchorPoint, Cea708Decoder, NUM_WINDOWS, Window, WindowState};
+pub use cea708::{AnchorPoint, Cea708Decoder, NUM_WINDOWS, SkippedCounts, Window, WindowState};
 pub use screen::{
     Color, EdgeType, FontStyle, Justify, Opacity, PenOffset, PenSize, PrintDirection,
     ScrollDirection,
+};
+pub use set_depth::{
+    CaptionDisparityData, CommandType, DisparitySegment, ServiceLink, SetDepth, Temporal,
 };

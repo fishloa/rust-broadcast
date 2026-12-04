@@ -9,7 +9,7 @@
 
 use cc_data::decode::{
     AnchorPoint, Cea708Decoder, Color, EdgeType, FontStyle, Justify, Opacity, PenOffset, PenSize,
-    PrintDirection, ScrollDirection, WindowState,
+    PrintDirection, ScrollDirection, SkippedCounts, WindowState,
 };
 
 fn ccp_seq(seq: u8, svc: u8, cmds: &[u8]) -> Vec<u8> {
@@ -539,8 +539,8 @@ fn ext1_c3_block_lengths() {
     let cases: &[(&[u8], char)] = &[
         (&[0x10, 0x80, 0x00, 0x00, 0x00, 0x00, b'A'], 'A'),
         (&[0x10, 0x89, 0x00, 0x00, 0x00, 0x00, 0x00, b'B'], 'B'),
-        // Variable length: n = (0x02 & 0x3F) + 1 = 3 -> command + 3 data bytes.
-        (&[0x10, 0x90, 0x02, 0x00, 0x00, b'!', b'C'], 'C'),
+        // Variable length: L=3 -> command + three data bytes.
+        (&[0x10, 0x90, 0x03, 0x00, 0x00, b'!', b'C'], 'C'),
     ];
     for (cmds, expected) in cases {
         let mut dec = Cea708Decoder::new();
@@ -812,4 +812,122 @@ fn pen_size_small_from_zero_bits() {
     let w = dec.windows(1)[0].as_ref().expect("window 0");
     assert_eq!(w.pen_offset, PenOffset::Superscript);
     assert_eq!(w.pen_size, PenSize::Small);
+}
+
+#[test]
+fn set_depth_applies_to_the_linked_service_and_is_reported() {
+    use broadcast_core::Serialize;
+    use cc_data::decode::{CaptionDisparityData, CommandType, ServiceLink, SetDepth};
+
+    let command = SetDepth::new(
+        ServiceLink::Two,
+        CommandType::OneSegment,
+        CaptionDisparityData::fixed(false, 3, -7),
+    )
+    .unwrap();
+    let set_depth_bytes = command.try_to_bytes().unwrap();
+    let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    cmds.extend_from_slice(&set_depth_bytes);
+    let mut dec = Cea708Decoder::new();
+    dec.push_packet(&ccp(1, &cmds));
+    assert_eq!(dec.windows(1)[0].as_ref().unwrap().set_depth, None);
+    assert_eq!(dec.take_skipped_counts().uninterpreted(), 1);
+
+    let target = define_window(3, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    let mut swc = set_depth_bytes.clone();
+    swc.push(0x00);
+    let mut blocks = vec![(2 << 5) | target.len() as u8];
+    blocks.extend_from_slice(&target);
+    blocks.push((6 << 5) | swc.len() as u8);
+    blocks.extend_from_slice(&swc);
+    let size_code = (blocks.len().div_ceil(2) + 1) as u8 & 0x3F;
+    let mut packet = vec![size_code];
+    packet.extend_from_slice(&blocks);
+    let mut dec2 = Cea708Decoder::new();
+    dec2.push_packet(&packet);
+    let window = dec2.windows(2)[3].as_ref().unwrap();
+    assert_eq!(window.set_depth.as_ref().unwrap().starting_disparity, -7);
+    assert_eq!(window.set_depth.as_ref().unwrap().caption_window_id, 3);
+}
+
+#[test]
+fn unknown_c3_variable_command_is_counted_as_skipped() {
+    let mut dec = Cea708Decoder::new();
+    let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    // EXT1 + C3 code 0x9A + OSC header with L=2 + two data bytes.
+    cmds.extend_from_slice(&[0x10, 0x9A, 0xC2, 0x11, 0x22, b'Z']);
+    dec.push_packet(&ccp(1, &cmds));
+    let counts = dec.take_skipped_counts();
+    assert_eq!(counts.uninterpreted(), 1);
+    assert_eq!(counts.truncated(), 0);
+    assert_eq!(text(&dec, 1, 0), "Z");
+    assert_eq!(dec.take_skipped_counts(), SkippedCounts::default());
+}
+
+#[test]
+fn set_depth_with_non_osc_header_is_skipped_by_its_length() {
+    let mut dec = Cea708Decoder::new();
+    let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    // EXT1 + C3 0x91 + BOC header with L=2 + two body bytes + a G0 char.
+    cmds.extend_from_slice(&[0x10, 0x91, 0x02, b'A', b'B', b'Z']);
+    dec.push_packet(&ccp(6, &cmds));
+    assert_eq!(text(&dec, 6, 0), "Z");
+    assert_eq!(dec.take_skipped_counts().uninterpreted(), 1);
+}
+
+#[test]
+fn service_link_codes_outside_adjunct_service_are_skipped_generically() {
+    use broadcast_core::Serialize;
+    use cc_data::decode::{CaptionDisparityData, CommandType, ServiceLink, SetDepth};
+
+    let command = SetDepth::new(
+        ServiceLink::Two,
+        CommandType::OneSegment,
+        CaptionDisparityData::fixed(false, 3, -7),
+    )
+    .unwrap();
+    let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    cmds.extend_from_slice(&command.try_to_bytes().unwrap());
+    cmds.push(b'Z');
+    let mut cmds2 = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    cmds2.extend_from_slice(&command.try_to_bytes().unwrap());
+    let mut dec = Cea708Decoder::new();
+    let mut block = vec![(1 << 5) | cmds.len() as u8];
+    block.extend_from_slice(&cmds);
+    block.push((2 << 5) | cmds2.len() as u8);
+    block.extend_from_slice(&cmds2);
+    let size_code = (block.len().div_ceil(2) + 1) as u8 & 0x3F;
+    let mut packet = vec![size_code];
+    packet.extend_from_slice(&block);
+    dec.push_packet(&packet);
+    assert_eq!(text(&dec, 1, 0), "Z");
+    let window = dec.windows(2)[0].as_ref().unwrap();
+    assert_eq!(window.set_depth, None);
+    assert_eq!(dec.take_skipped_counts().uninterpreted(), 2);
+}
+
+#[test]
+fn skipped_counts_carry_the_count_not_a_position() {
+    let mut dec = Cea708Decoder::new();
+    for seq in 0..12 {
+        let mut cmds = Vec::new();
+        for _ in 0..5 {
+            cmds.extend_from_slice(&[0x10, 0x9A, 0xC0, b'A']);
+        }
+        dec.push_packet(&ccp_seq(seq, 6, &cmds));
+    }
+    let counts = dec.take_skipped_counts();
+    assert_eq!(counts.uninterpreted(), 60);
+    assert_eq!(counts.truncated(), 0);
+}
+
+#[test]
+fn truncated_non_osc_set_depth_header_is_counted_once_as_truncated() {
+    let mut dec = Cea708Decoder::new();
+    let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    cmds.extend_from_slice(&[0x10, 0x91, 0x05, b'A']);
+    dec.push_packet(&ccp(6, &cmds));
+    let counts = dec.take_skipped_counts();
+    assert_eq!(counts.truncated(), 1);
+    assert_eq!(counts.uninterpreted(), 0);
 }

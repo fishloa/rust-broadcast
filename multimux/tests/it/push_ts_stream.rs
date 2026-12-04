@@ -40,9 +40,8 @@ const TS_HZ: i128 = 90_000;
 /// (1.25 x latency), so a starved runtime cannot drop payload behind the
 /// continuity-count check.
 const LATENCY_MS: u64 = 3000;
-/// Receiver idle time that ends a capture (the sender is finished by then):
-/// longer than the latency, so the tail released after it is not cut off.
-const IDLE: Duration = Duration::from_secs(5);
+/// Deadline for the source's exact end-of-stream byte count. A timeout fails
+/// loudly with the bytes received instead of silently ending the capture.
 const GUARD: Duration = Duration::from_secs(60);
 /// The PSI interval the default muxer promises, plus one sample of slack.
 const PSI_BOUND_TICKS: u64 = 500 * 90;
@@ -181,7 +180,11 @@ fn es_packets(ts: &[u8]) -> BTreeMap<u16, Vec<Vec<u8>>> {
 
 /// Push `samples` through the real SRT push egress into a loopback listener
 /// and return every byte the listener received.
-async fn push_over_srt(media: &Media, samples: &[(usize, Sample)]) -> (Vec<u8>, SocketStats) {
+async fn push_over_srt(
+    media: &Media,
+    samples: &[(usize, Sample)],
+    expected_len: usize,
+) -> (Vec<u8>, SocketStats) {
     let mut listener = SrtListener::bind(
         "127.0.0.1:0".parse::<std::net::SocketAddr>().unwrap(),
         SrtSocketConfig::new(
@@ -199,12 +202,18 @@ async fn push_over_srt(media: &Media, samples: &[(usize, Sample)]) -> (Vec<u8>, 
             .await
             .expect("accept must not hang")
             .expect("accept");
+        let deadline = tokio::time::Instant::now() + GUARD;
         let mut got = Vec::new();
-        loop {
-            match tokio::time::timeout(IDLE, sock.recv()).await {
+        while got.len() < expected_len {
+            match tokio::time::timeout_at(deadline, sock.recv()).await {
                 Ok(Ok(Some(data))) => got.extend_from_slice(&data),
-                Ok(Ok(None)) | Err(_) => break,
+                Ok(Ok(None)) => panic!("sender closed after {} of {expected_len} bytes", got.len()),
                 Ok(Err(e)) => panic!("recv failed: {e}"),
+                Err(_) => panic!(
+                    "receiver never reached end of stream: {} of {expected_len} bytes ({} packets)",
+                    got.len(),
+                    got.len() / PKT
+                ),
             }
         }
         let stats = sock.stats();
@@ -272,13 +281,21 @@ async fn check_fixture(rel: &str) {
     let media = demux(rel);
     assert!(media.tracks.len() >= 2, "{rel}: want video+audio");
     let samples = interleaved(&media);
-    let (got, stats) = push_over_srt(&media, &samples).await;
+    let whole = mux_ts(&media);
+    let (got, stats) = push_over_srt(&media, &samples, whole.len()).await;
     assert!(!got.is_empty(), "{rel}: nothing received");
+    assert_eq!(
+        got.len(),
+        whole.len(),
+        "{rel}: SRT delivered a partial stream"
+    );
     // TSBPD silently skips packets that arrive past their play time by more
     // than the too-late threshold, which under a starved runtime is expected
     // live SRT behaviour, not push-path loss. The large negotiated latency
-    // above exists so that cannot happen here: a non-zero counter would make
-    // the continuity-count assertion below fail for the wrong reason.
+    // above exists so that cannot happen here: a non-zero counter is a real
+    // drop and would make the continuity-count check below fail for the
+    // wrong reason. The receiver now waits for the source's exact byte count,
+    // so an idle gap cannot truncate the tail.
     assert_eq!(
         stats,
         SocketStats::default(),
@@ -358,7 +375,6 @@ async fn check_fixture(rel: &str) {
     assert!(bad.is_empty(), "{rel}: TR 101 290: {bad:?}");
 
     // 5. Sample-by-sample == whole-Media, per PID, byte for byte.
-    let whole = mux_ts(&media);
     assert_eq!(
         es_packets(&got),
         es_packets(&whole),

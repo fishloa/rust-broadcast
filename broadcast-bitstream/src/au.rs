@@ -383,7 +383,7 @@ impl AccessUnitSplitter {
         let scan_start = p;
         while let Some(at) = find_start_code_prefix(buf, p) {
             starts.push(at);
-            p = at + 3;
+            p = at + START_CODE_PREFIX_LEN;
         }
         // No further prefix: every position up to `n - 2` was proven not to
         // begin one (the last two bytes may still start one on the next push).

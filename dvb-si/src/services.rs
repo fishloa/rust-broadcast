@@ -132,6 +132,38 @@ pub struct ServiceListLimits {
     pub max_services: NonZeroUsize,
 }
 
+impl ServiceListLimits {
+    /// The [`broadcast_core::Profile`] preset; replace the field with
+    /// [`with_max_services`](Self::with_max_services).
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_services: profile.select(
+                SERVICES_MAX_EMBEDDED,
+                SERVICES_MAX_DEVICE,
+                SERVICES_MAX_SERVER,
+                SERVICES_MAX_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace the service cap.
+    #[must_use]
+    pub fn with_max_services(mut self, value: NonZeroUsize) -> Self {
+        self.max_services = value;
+        self
+    }
+}
+
+/// Embedded: 64 services on one program. Provisional until measured on armv7/wasm32 (#4766).
+const SERVICES_MAX_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(64);
+/// Device: 256 services a player may see in one SDT.
+const SERVICES_MAX_DEVICE: NonZeroUsize = crate::preset_units::non_zero(256);
+/// Server: 1024 services across a live origin's programs.
+const SERVICES_MAX_SERVER: NonZeroUsize = crate::preset_units::non_zero(1024);
+/// Headend: 1024 services of a full multiplex, the production value.
+const SERVICES_MAX_HEADEND: NonZeroUsize = crate::preset_units::non_zero(1024);
+
 /// The services of every SDT folded in, with the LCNs of every NIT folded in.
 #[derive(Debug, Clone)]
 pub struct ServiceList {
@@ -339,5 +371,28 @@ impl ServiceList {
             },
         );
         rows
+    }
+}
+
+#[cfg(test)]
+mod preset_tests {
+    #[test]
+    fn profile_presets_are_pinned() {
+        let server = super::ServiceListLimits::for_profile(broadcast_core::Profile::Server);
+        assert_eq!(server.max_services.get(), 1024);
+        let headend = super::ServiceListLimits::for_profile(broadcast_core::Profile::Headend);
+        assert_eq!(headend.max_services.get(), 1024);
+        let embedded = super::ServiceListLimits::for_profile(broadcast_core::Profile::Embedded);
+        let device = super::ServiceListLimits::for_profile(broadcast_core::Profile::Device);
+        assert!(embedded.max_services <= device.max_services);
+        assert!(device.max_services <= server.max_services);
+        assert!(server.max_services <= headend.max_services);
+        assert_eq!(
+            headend
+                .with_max_services(crate::preset_units::non_zero(1))
+                .max_services
+                .get(),
+            1
+        );
     }
 }

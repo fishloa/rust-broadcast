@@ -33,7 +33,7 @@ const DEFAULT_QUEUE_PACKETS: usize = 16_384;
 /// Packets held while an input's PAT and PMTs arrive.
 const DEFAULT_PRE_RESOLVE_PACKETS: usize = 16_384;
 /// How late a packet may leave before the input is reported overloaded.
-const DEFAULT_MAX_DISPLACEMENT_MS: u64 = 200;
+const MAX_DISPLACEMENT_MS: u64 = 200;
 /// Packets in one output burst.
 const OUTPUT_BURST_PACKETS: usize = 512;
 /// Programmes the output may carry.
@@ -238,7 +238,7 @@ fn positive(n: usize, what: &str) -> Result<NonZeroUsize, String> {
 fn limits(queue: usize) -> Result<RemuxLimits, String> {
     Ok(RemuxLimits {
         max_queued_packets_per_input: positive(queue, "--queue-packets")?,
-        max_displacement: Duration::from_millis(DEFAULT_MAX_DISPLACEMENT_MS),
+        max_displacement: Duration::from_millis(MAX_DISPLACEMENT_MS),
         startup_wait: Duration::ZERO,
         pre_resolve_packets: DEFAULT_PRE_RESOLVE_PACKETS.min(queue),
         max_burst_packets: positive(OUTPUT_BURST_PACKETS, "burst")?,

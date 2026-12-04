@@ -3205,6 +3205,9 @@ impl HlsOrigin {
                         let mut origin = locked(&self.arrival_origin);
                         if origin.is_none()
                             && let Some(clock) = &self.arrival_clock
+                            && let Ok(ticks) = u64::try_from(
+                                u128::from(entry.timeline_position.as_nanos()) / NANOS_PER_PTS_TICK,
+                            )
                         {
                             let now_ms = clock();
                             let dur_nanos = entry.duration.as_nanos();
@@ -3212,13 +3215,7 @@ impl HlsOrigin {
                             let dur_ms = i64::try_from(dur_ms).unwrap_or(i64::MAX);
                             let epoch_ms = now_ms.saturating_sub(dur_ms);
                             *origin = Some((
-                                timed_metadata::MediaTime::from_90khz_ticks(
-                                    u64::try_from(
-                                        u128::from(entry.timeline_position.as_nanos())
-                                            / NANOS_PER_PTS_TICK,
-                                    )
-                                    .unwrap_or(u64::MAX),
-                                ),
+                                timed_metadata::MediaTime::from_90khz_ticks(ticks),
                                 epoch_ms,
                             ));
                         }

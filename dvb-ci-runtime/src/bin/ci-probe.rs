@@ -36,29 +36,10 @@ mod imp {
     use dvb_ci_runtime::event::{HotPlug, MmiEvent, MmiMenu};
     use dvb_ci_runtime::linux::LinuxCaDevice;
     use dvb_ci_runtime::{
-        CaDevice, Driver, DriverBounds, Notification, StackBounds, TransportBounds, trace,
+        CXD2099_RESET_SETTLE, CaDevice, Driver, DriverBounds, Notification, trace,
     };
 
-    /// Wait after `CA_RESET` before the module is used; 3 s was validated live against a DD
-    /// Octopus cxd2099 with an AlphaCrypt module (2 s intermittently raced the module's
-    /// resource-manager open).
-    const RESET_SETTLE: Duration = Duration::from_millis(3000);
-
-    const DRIVER_BOUNDS: DriverBounds = DriverBounds {
-        stack: StackBounds {
-            transport: TransportBounds {
-                poll_interval: Duration::from_millis(100),
-                reply_timeout: Duration::from_secs(1),
-                max_setup_attempts: 5,
-                max_reassembly_len: 2 * 1024 * 1024,
-                max_outbound_queue: 64,
-            },
-            max_sessions: 32,
-        },
-        max_pending_notifications: 1024,
-        slot_ready_grace: Duration::from_secs(12),
-        slot_retry: Duration::from_millis(250),
-    };
+    const DRIVER_BOUNDS: DriverBounds = DriverBounds::en50221_host();
 
     const PUMP: Duration = Duration::from_millis(100);
     const READY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -140,7 +121,7 @@ mod imp {
                     continue;
                 }
                 found = true;
-                match LinuxCaDevice::open(adapter, ca, RESET_SETTLE) {
+                match LinuxCaDevice::open(adapter, ca, CXD2099_RESET_SETTLE) {
                     Ok(mut dev) => match dev.slot_info() {
                         Ok(si) => println!(
                             "{path}  slot {}  module_present={}  module_ready={}",
@@ -160,7 +141,7 @@ mod imp {
 
     /// Open a recording driver for `adapter`/`ca`.
     fn open(adapter: u32, ca: u32) -> io::Result<Driver<Dev>> {
-        let dev = RecordingCaDevice::new(LinuxCaDevice::open(adapter, ca, RESET_SETTLE)?);
+        let dev = RecordingCaDevice::new(LinuxCaDevice::open(adapter, ca, CXD2099_RESET_SETTLE)?);
         Ok(Driver::new(dev, DRIVER_BOUNDS))
     }
 

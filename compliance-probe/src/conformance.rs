@@ -41,7 +41,48 @@ impl PcrLimits {
             ewma_alpha,
         }
     }
+
+    /// The [`broadcast_core::Profile`] preset; replace a field with its
+    /// `with_*` setter. The smoothing factor is the same engineering choice
+    /// in every profile; only the discontinuity guard is sized.
+    #[must_use]
+    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self::new(
+            profile.select(
+                PCR_GUARD_EMBEDDED,
+                PCR_GUARD_DEVICE,
+                PCR_GUARD_SERVER,
+                PCR_GUARD_HEADEND,
+            ),
+            PCR_ALPHA,
+        )
+    }
+
+    /// Replace the discontinuity guard.
+    #[must_use]
+    pub fn with_discontinuity_guard(mut self, value: Duration) -> Self {
+        self.discontinuity_guard = value;
+        self
+    }
+
+    /// Replace the smoothing factor.
+    #[must_use]
+    pub fn with_ewma_alpha(mut self, value: f64) -> Self {
+        self.ewma_alpha = value;
+        self
+    }
 }
+
+/// Embedded: 1 s before a PCR gap is called a discontinuity. Provisional until measured on armv7/wasm32 (#4766).
+const PCR_GUARD_EMBEDDED: Duration = Duration::from_secs(1);
+/// Device: 5 s, long enough for a player's seek.
+const PCR_GUARD_DEVICE: Duration = Duration::from_secs(5);
+/// Server: 10 s, the live probe's production guard.
+const PCR_GUARD_SERVER: Duration = Duration::from_secs(10);
+/// Headend: 10 s, the production guard.
+const PCR_GUARD_HEADEND: Duration = Duration::from_secs(10);
+/// All profiles: weight 0.1 on a new PCR interval against history.
+const PCR_ALPHA: f64 = 0.1;
 
 /// One PID's running PCR/arrival state.
 struct PidState {
@@ -586,5 +627,27 @@ mod tests {
         };
         assert!((run(1.0) - 10_000.0).abs() < 1.0, "{}", run(1.0));
         assert!((run(0.5) - 5_000.0).abs() < 1.0, "{}", run(0.5));
+    }
+
+    #[test]
+    fn profile_presets_are_pinned() {
+        let server = PcrLimits::for_profile(broadcast_core::Profile::Server);
+        assert_eq!(server.discontinuity_guard, Duration::from_secs(10));
+        assert_eq!(server.ewma_alpha, 0.1);
+        let headend = PcrLimits::for_profile(broadcast_core::Profile::Headend);
+        assert_eq!(headend.discontinuity_guard, Duration::from_secs(10));
+        assert_eq!(headend.ewma_alpha, 0.1);
+        let embedded = PcrLimits::for_profile(broadcast_core::Profile::Embedded);
+        let device = PcrLimits::for_profile(broadcast_core::Profile::Device);
+        assert!(embedded.discontinuity_guard <= device.discontinuity_guard);
+        assert!(device.discontinuity_guard <= server.discontinuity_guard);
+        assert!(server.discontinuity_guard <= headend.discontinuity_guard);
+        assert_eq!(
+            headend
+                .with_discontinuity_guard(Duration::from_secs(1))
+                .discontinuity_guard,
+            Duration::from_secs(1)
+        );
+        assert_eq!(headend.with_ewma_alpha(0.5).ewma_alpha, 0.5);
     }
 }

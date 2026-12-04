@@ -37,10 +37,13 @@
 use crate::push::PushTransport;
 use broadcast_auth::Credentials;
 use broadcast_common::sdp::{SdpMedia, SdpMediaType};
+use broadcast_core::Serialize as _;
 use rtsp_runtime::client::{ClientEvent, ClientSession};
 use rtsp_runtime::sdp::session_description;
 
+use rtp_packet::Ssrc;
 use rtp_packet::payload::mp2t::PAYLOAD_TYPE as MP2T_PT;
+use rtp_packet::rtcp::{Error as RtcpError, SenderReport};
 use std::time::Instant;
 use tokio::net::TcpStream;
 use transmux::ir::TrackSpec;
@@ -61,6 +64,18 @@ const RTSP_LIMITS: rtsp_runtime::RtspLimits = rtsp_runtime::RtspLimits {
     max_auth_retries: 3,
     max_auth_challenges: 16,
 };
+/// How often the push sends an RTCP sender report on interleaved channel 1
+/// (RFC 3550 §6.2; `private/specs-verified/rtp/rtcp-packet/rtcp.md`).
+pub const RTCP_SENDER_REPORT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// NTP seconds between the Unix and NTP epochs (RFC 3550 §6.4.1;
+/// `private/specs-verified/rtp/rtcp-packet/rtcp.md`).
+const NTP_UNIX_EPOCH_OFFSET_SECS: u64 = 2_208_988_800;
+
+/// Bits in the fractional word of an NTP timestamp (RFC 3550 §6.4.1;
+/// `private/specs-verified/rtp/rtcp-packet/rtcp.md`).
+const NTP_FRACTION_BITS: u32 = 32;
+
 /// The session name (`s=`) the push's SDP carries.
 const SESSION_NAME: &str = "multimux push";
 
@@ -147,6 +162,33 @@ impl RtspTransportConfig {
     }
 }
 
+/// The cumulative RTP counts an RTCP sender report carries.
+struct RtcpSenderState {
+    last_report: Option<Instant>,
+    packet_count: u32,
+    octet_count: u32,
+}
+
+impl RtcpSenderState {
+    fn new() -> Self {
+        Self {
+            last_report: None,
+            packet_count: 0,
+            octet_count: 0,
+        }
+    }
+
+    fn count_packet(&mut self) {
+        self.packet_count = self.packet_count.wrapping_add(1);
+    }
+
+    fn count_octets(&mut self, len: usize) {
+        self.octet_count = self
+            .octet_count
+            .wrapping_add(u32::try_from(len).unwrap_or(u32::MAX));
+    }
+}
+
 /// The RTSP push transport: the rtsp-runtime async client adapter over an
 /// owned TCP connection (SP6.1).
 pub struct RtspTransport {
@@ -165,6 +207,8 @@ pub struct RtspTransport {
     wire: RtpWireState,
     /// The 90 kHz timestamp stamped on the next `send` row's packets.
     timestamp: u32,
+    /// Cumulative RTP counts and the last sender-report time (RFC 3550 §6.4.1).
+    rtcp: RtcpSenderState,
     /// The connection's long-lived TS muxer (issue #1024).
     ts_mux: crate::push::TsPushMux,
     /// The bounded best-effort `TEARDOWN` task spawned by [`Self::close`],
@@ -259,6 +303,7 @@ impl PushTransport for RtspTransport {
             stream: rtp_packet::payload::mp2t::Packetiser::new(wire.ssrc, INITIAL_SEQ),
             wire,
             timestamp: 0,
+            rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
         })
@@ -267,17 +312,21 @@ impl PushTransport for RtspTransport {
     async fn setup(&mut self, _tracks: &[TrackSpec]) -> Result<(), Self::Error> {
         let sdp = build_sdp()?;
         let channel = self.channel;
-        let client = self
-            .client
-            .as_mut()
-            .ok_or_else(|| RtspPushError::Connect(RtspConnectError::NotConnected))?;
-        match client.start_record(&self.publish_url, &sdp, channel).await {
-            Ok(()) => {
-                self.timestamp = self.rtp_timestamp();
-                Ok(())
+        let started = {
+            let client = self
+                .client
+                .as_mut()
+                .ok_or_else(|| RtspPushError::Connect(RtspConnectError::NotConnected))?;
+            match client.start_record(&self.publish_url, &sdp, channel).await {
+                Ok(()) => true,
+                Err(e) => return Err(map_rtsp_error(e)),
             }
-            Err(e) => Err(map_rtsp_error(e)),
+        };
+        if started {
+            self.timestamp = self.rtp_timestamp();
+            self.send_sender_report().await?;
         }
+        Ok(())
     }
 
     fn media_muxer(&mut self) -> Option<&mut dyn crate::push::MediaMuxer> {
@@ -290,15 +339,26 @@ impl PushTransport for RtspTransport {
             return Err(RtspPushError::Protocol(RtspProtocolError::NotTsAligned));
         }
         let packets = self.packetise(data)?;
-        let client = self
-            .client
-            .as_mut()
-            .ok_or_else(|| RtspPushError::Connect(RtspConnectError::NotConnected))?;
-        for packet in packets {
-            client
-                .send_interleaved(channel, &packet)
-                .await
-                .map_err(map_rtsp_error)?;
+        {
+            let client = self
+                .client
+                .as_mut()
+                .ok_or_else(|| RtspPushError::Connect(RtspConnectError::NotConnected))?;
+            for packet in &packets {
+                client
+                    .send_interleaved(channel, packet)
+                    .await
+                    .map_err(map_rtsp_error)?;
+                self.rtcp.count_packet();
+            }
+        }
+        self.rtcp.count_octets(data.len());
+        let due = self
+            .rtcp
+            .last_report
+            .is_none_or(|at| at.elapsed() >= RTCP_SENDER_REPORT_INTERVAL);
+        if due {
+            self.send_sender_report().await?;
         }
         Ok(())
     }
@@ -361,6 +421,42 @@ fn map_rtsp_error(e: rtsp_runtime::Error) -> RtspPushError {
 }
 
 impl RtspTransport {
+    /// Send the RFC 3550 §6.4.1 sender report on the RTCP interleaved channel
+    /// before the first RTP packet and at [`RTCP_SENDER_REPORT_INTERVAL`].
+    async fn send_sender_report(&mut self) -> Result<(), RtspPushError> {
+        let wall = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let ntp_msw = wall.as_secs().wrapping_add(NTP_UNIX_EPOCH_OFFSET_SECS) as u32;
+        let ntp_lsw = ((wall.subsec_nanos() as u64) << NTP_FRACTION_BITS)
+            / broadcast_core::units::NANOS_PER_SEC;
+        let report = SenderReport::new(
+            Ssrc::new(self.wire.ssrc),
+            ntp_msw,
+            ntp_lsw as u32,
+            self.rtp_timestamp(),
+            self.rtcp.packet_count,
+            self.rtcp.octet_count,
+            Vec::new(),
+        );
+        let mut bytes = vec![0u8; report.serialized_len()];
+        let written = report
+            .serialize_into(&mut bytes)
+            .map_err(|e| RtspPushError::Protocol(RtspProtocolError::SenderReport(e)))?;
+        bytes.truncate(written);
+        let channel = self.channel + 1;
+        let client = self
+            .client
+            .as_mut()
+            .ok_or_else(|| RtspPushError::Connect(RtspConnectError::NotConnected))?;
+        client
+            .send_interleaved(channel, &bytes)
+            .await
+            .map_err(map_rtsp_error)?;
+        self.rtcp.last_report = Some(Instant::now());
+        Ok(())
+    }
+
     /// The RTP packets one `send` payload becomes: its TS packets in RFC 2250
     /// §2 rows of at most seven ([`rtp_packet::payload::mp2t::Packetiser::rows`]).
     fn packetise(&mut self, data: &[u8]) -> Result<Vec<Vec<u8>>, RtspPushError> {
@@ -494,6 +590,9 @@ pub enum RtspProtocolError {
     /// Packetising the TS payload into RTP failed.
     #[error(transparent)]
     Packetise(#[from] rtp_packet::Error),
+    /// An RTCP sender report could not be serialized.
+    #[error(transparent)]
+    SenderReport(#[from] RtcpError),
     /// The payload is not a whole number of 188-byte TS packets.
     #[error("RTSP push payload is not a whole number of 188-byte TS packets")]
     NotTsAligned,
@@ -503,6 +602,17 @@ pub enum RtspProtocolError {
 mod tests {
     use super::*;
     use rtp_packet::payload::mp2t::MAX_PAYLOAD as MP2T_MAX_PAYLOAD;
+
+    #[test]
+    fn rtcp_counters_wrap_at_the_32_bit_boundary() {
+        let mut state = RtcpSenderState::new();
+        state.packet_count = u32::MAX;
+        state.octet_count = u32::MAX - 1;
+        state.count_packet();
+        state.count_octets(3);
+        assert_eq!(state.packet_count, 0);
+        assert_eq!(state.octet_count, 1);
+    }
 
     /// A fixed SSRC and a fresh clock origin, so a test can assert the exact
     /// bytes (the timestamp itself is the one field a wall clock sets).
@@ -522,6 +632,7 @@ mod tests {
             stream: rtp_packet::payload::mp2t::Packetiser::new(1, INITIAL_SEQ),
             wire: RtpWireState { ssrc: 1, started },
             timestamp: 0,
+            rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
         }
@@ -596,6 +707,7 @@ mod tests {
             stream: rtp_packet::payload::mp2t::Packetiser::new(1, INITIAL_SEQ),
             wire: test_wire(),
             timestamp: 0,
+            rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
         };
@@ -668,6 +780,7 @@ mod tests {
             stream: rtp_packet::payload::mp2t::Packetiser::new(0xdead_beef, 0x1234),
             wire: test_wire(),
             timestamp: 7_500,
+            rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
         };
@@ -705,6 +818,7 @@ mod tests {
             stream: rtp_packet::payload::mp2t::Packetiser::new(1, INITIAL_SEQ),
             wire: test_wire(),
             timestamp: 0,
+            rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
         };
@@ -729,6 +843,7 @@ mod tests {
             stream: rtp_packet::payload::mp2t::Packetiser::new(1, INITIAL_SEQ),
             wire: test_wire(),
             timestamp: 0,
+            rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
         };
@@ -781,6 +896,7 @@ mod tests {
             stream: rtp_packet::payload::mp2t::Packetiser::new(1, INITIAL_SEQ),
             wire: test_wire(),
             timestamp: 0,
+            rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
         };

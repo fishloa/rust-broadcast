@@ -33,7 +33,25 @@ the spec transcriptions in its `docs/` directory.
 | [RELEASE-AUDIT.md](RELEASE-AUDIT.md) | The checks run before every tag. |
 | [AUDIT-LEDGER.md](AUDIT-LEDGER.md) | Which spec-to-Markdown fidelity audits have been done. |
 | [release-notes/](release-notes/) | One note per crate release. |
-| [release-plan-2026-10.md](release-plan-2026-10.md), [release-audit-2026-10.md](release-audit-2026-10.md), [migration-notes-downstream.md](migration-notes-downstream.md) | Preparation documents for the 2026-10 release wave. |
+| [release-plan-2026-10.md](history/release-plan-2026-10.md), [release-audit-2026-10.md](history/release-audit-2026-10.md), [migration-notes-downstream.md](migration-notes-downstream.md) | Shipped 2026-10 wave: plan, gate evidence and downstream migration. |
+
+## CI oracle runner
+
+`.github/workflows/ci.yml`'s `mediastreamvalidator-oracle` job needs a self-hosted
+macOS runner with Apple's `mediastreamvalidator` on `PATH`. Apple ships it only
+in Additional Tools for Xcode behind a Developer-account login, so it cannot be
+installed unattended on a GitHub-hosted runner.
+
+To enable the job: register a self-hosted runner on the macOS host with the
+labels `self-hosted` and `macos` (Actions -> repository settings -> Runners ->
+New self-hosted runner), install Additional Tools for Xcode there, put the
+`mediastreamvalidator` binary on the runner's `PATH`, then set the repository
+variable `MACOS_MSV_RUNNER` to `true`. With the variable unset or `false`, the
+job is skipped, so an unprovisioned repository never leaves PRs pending until
+the job times out. Fork PRs cannot reach the runner: the job's `if` permits only
+pushes and same-repository PRs. The job sets `REQUIRE_MSV=1`, so a missing tool
+fails instead of skipping, and restores private fixtures with
+`REQUIRE_PRIVATE_FIXTURES=1` so the `hls/spec` calibration case runs too.
 
 ## Planning and design history
 
