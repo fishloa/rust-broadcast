@@ -177,6 +177,16 @@ impl RtcpSenderState {
             octet_count: 0,
         }
     }
+
+    fn count_packet(&mut self) {
+        self.packet_count = self.packet_count.wrapping_add(1);
+    }
+
+    fn count_octets(&mut self, len: usize) {
+        self.octet_count = self
+            .octet_count
+            .wrapping_add(u32::try_from(len).unwrap_or(u32::MAX));
+    }
 }
 
 /// The RTSP push transport: the rtsp-runtime async client adapter over an
@@ -339,10 +349,10 @@ impl PushTransport for RtspTransport {
                     .send_interleaved(channel, packet)
                     .await
                     .map_err(map_rtsp_error)?;
-                self.rtcp.packet_count = self.rtcp.packet_count.saturating_add(1);
+                self.rtcp.count_packet();
             }
         }
-        self.rtcp.octet_count = self.rtcp.octet_count.saturating_add(data.len() as u32);
+        self.rtcp.count_octets(data.len());
         let due = self
             .rtcp
             .last_report
@@ -592,6 +602,17 @@ pub enum RtspProtocolError {
 mod tests {
     use super::*;
     use rtp_packet::payload::mp2t::MAX_PAYLOAD as MP2T_MAX_PAYLOAD;
+
+    #[test]
+    fn rtcp_counters_wrap_at_the_32_bit_boundary() {
+        let mut state = RtcpSenderState::new();
+        state.packet_count = u32::MAX;
+        state.octet_count = u32::MAX - 1;
+        state.count_packet();
+        state.count_octets(3);
+        assert_eq!(state.packet_count, 0);
+        assert_eq!(state.octet_count, 1);
+    }
 
     /// A fixed SSRC and a fresh clock origin, so a test can assert the exact
     /// bytes (the timestamp itself is the one field a wall clock sets).
