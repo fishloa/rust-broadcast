@@ -29,6 +29,9 @@ pub struct Crate {
     /// `(dependency, reason)`: a third-party crate this crate may name in its
     /// public API.
     pub allow: &'static [(&'static str, &'static str)],
+    /// `(dependency, type, reason)`: one third-party type this crate may name
+    /// in its public API, with every other type from that dependency refused.
+    pub type_allow: &'static [(&'static str, &'static str, &'static str)],
     /// `(sibling crate, reason)`: a workspace sibling this crate re-exports
     /// on purpose as its own facade.
     pub facade: &'static [(&'static str, &'static str)],
@@ -567,12 +570,22 @@ pub fn findings_in(src: &str, scan: &Scan) -> Vec<Finding> {
     out
 }
 
-pub fn scan_crate(c: &Crate) -> Vec<String> {
-    scan_crate_without(c, None)
+fn type_exception(c: &Crate, root: &str, token: &str, withheld: Option<&str>) -> bool {
+    c.type_allow.iter().any(|(dep, ty, _)| {
+        ident(dep) == root && token.starts_with(&format!("{root}::{ty}")) && withheld != Some(*ty)
+    })
 }
 
-/// [`scan_crate`] with one `allow` or `facade` entry (named by its dependency) withheld.
-fn scan_crate_without(c: &Crate, withheld: Option<&str>) -> Vec<String> {
+pub fn scan_crate(c: &Crate) -> Vec<String> {
+    scan_crate_without(c, None, None)
+}
+
+/// [`scan_crate`] with one `allow`/`type_allow`/`facade` entry withheld.
+fn scan_crate_without(
+    c: &Crate,
+    withheld: Option<&str>,
+    withheld_type: Option<&str>,
+) -> Vec<String> {
     let global = crate::foreign_types_data::GLOBAL_EXCEPTIONS;
     let siblings = members_as_idents();
     let foreign: BTreeSet<String> = dependency_idents(c.name)
@@ -598,10 +611,15 @@ fn scan_crate_without(c: &Crate, withheld: Option<&str>) -> Vec<String> {
         };
         for f in findings_in(text, &scan) {
             match f {
-                Finding::Foreign(root, token) => hits.push(format!(
-                    "{}: {rel}: a public item names `{token}` from the third-party crate `{root}`",
-                    c.name
-                )),
+                Finding::Foreign(root, token) => {
+                    if type_exception(c, &root, &token, withheld_type) {
+                        continue;
+                    }
+                    hits.push(format!(
+                        "{}: {rel}: a public item names `{token}` from the third-party crate `{root}`",
+                        c.name
+                    ));
+                }
                 Finding::Sibling(root, token) => {
                     if !c
                         .facade
@@ -649,6 +667,32 @@ fn table_covers_every_member() {
 }
 
 #[test]
+fn a_type_exception_does_not_cover_its_sibling_types() {
+    let c = Crate {
+        name: "transmux",
+        allow: &[],
+        type_allow: &[(
+            "motion-imagery-metadata",
+            "St0601Packet",
+            "the typed KLV read-out",
+        )],
+        facade: &[],
+    };
+    assert!(type_exception(
+        &c,
+        "motion_imagery_metadata",
+        "motion_imagery_metadata::St0601Packet` in `pub fn f()",
+        None
+    ));
+    assert!(!type_exception(
+        &c,
+        "motion_imagery_metadata",
+        "motion_imagery_metadata::St0601Value` in `pub fn f()",
+        None
+    ));
+}
+
+#[test]
 fn every_exception_is_used() {
     let mut problems = Vec::new();
     for c in crate::foreign_types_data::TABLE {
@@ -656,15 +700,31 @@ fn every_exception_is_used() {
         for (dep, _) in c.allow {
             if !deps.contains(&ident(dep)) {
                 problems.push(format!("{}: allow `{dep}` is not a dependency", c.name));
-            } else if !scan_crate_without(c, Some(dep))
+            } else if !scan_crate_without(c, Some(dep), None)
                 .iter()
                 .any(|hit| hit.contains(&format!("from the third-party crate `{}`", ident(dep))))
             {
                 problems.push(format!("{}: allow `{dep}` is not needed (stale)", c.name));
             }
         }
+        for (dep, ty, _) in c.type_allow {
+            if !deps.contains(&ident(dep)) {
+                problems.push(format!(
+                    "{}: allow `{dep}::{ty}` is not a dependency",
+                    c.name
+                ));
+            } else if !scan_crate_without(c, None, Some(ty))
+                .iter()
+                .any(|hit| hit.contains(&format!("{}::{ty}", ident(dep))))
+            {
+                problems.push(format!(
+                    "{}: allow `{dep}::{ty}` is not needed (stale)",
+                    c.name
+                ));
+            }
+        }
         for (sibling, _) in c.facade {
-            if !scan_crate_without(c, Some(sibling))
+            if !scan_crate_without(c, None, Some(sibling))
                 .iter()
                 .any(|hit| hit.contains(&format!("from the sibling crate `{}`", ident(sibling))))
             {
