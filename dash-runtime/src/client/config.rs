@@ -860,8 +860,8 @@ impl PullLimits {
             ),
             policy: broadcast_net::abr::Policy::default(),
             preferred_audio_language: None,
-            limits: PULL_MPD_LIMITS[profile_index(profile)].clone(),
-            isobmff_limits: PULL_ISOBMFF_LIMITS[profile_index(profile)].clone(),
+            limits: PULL_MPD_LIMITS[profile_index(profile)],
+            isobmff_limits: PULL_ISOBMFF_LIMITS[profile_index(profile)],
         }
     }
 

@@ -78,7 +78,7 @@
 //! | `Server` | a live origin or HLS server carrying several programs |
 //! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
 //!
-//! The presets: [`WatchLimits`] and [`metrics_server::MetricsServerConfig`]. A preset delivers a damaged unit flagged; dropping it
+//! The presets: `WatchLimits` and `metrics_server::MetricsServerConfig`. A preset delivers a damaged unit flagged; dropping it
 //! is the caller's opt-in.
 //!
 //! # Modules
