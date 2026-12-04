@@ -1,4 +1,4 @@
-"""Structural pins on the 58 release lanes, the lockstep lane, the pair list and the
+"""Structural pins on the 65 release lanes, the lockstep lane, the pair list and the
 plan document: the audit found every one of these unpinned, and a drift in any of
 them only shows up LIVE, mid-wave, on an immutable crates.io publish."""
 
@@ -15,10 +15,12 @@ import yaml
 REPO = pathlib.Path(__file__).parents[2]
 WF = REPO / ".github" / "workflows"
 PAIRS_FILE = REPO / "docs" / "release-plan-2026-10.pairs"
+TOMBSTONE_PAIRS_FILE = REPO / "docs" / "release-plan-2026-12-04b.pairs"
 LANES = sorted(WF.glob("release-*.yml"))
 LOCKSTEP = ("dvb-si", "dvb-t2mi", "dvb-bbframe", "dvb-conformance", "dvb-tools")
-# absorbed crate -> absorbing crate: the 2026-10 wave records still plan these, but the crate
-# directories are gone (merged into the absorbing crate), so they have no lane, tag or manifest today.
+# Absorbed crate -> absorbing crate. The 2026-10 wave records planned these while
+# their directories were gone; the 2026-12-04b tombstone plan gives each one a lane
+# again, so the old plan's entries must still be excluded here.
 ABSORBED: dict[str, str] = {
     "rtcp-packet": "rtp-packet",
     "tshttp-runtime": "broadcast-client",
@@ -27,6 +29,14 @@ ABSORBED: dict[str, str] = {
 # An absorbing crate that is itself new and has no release lane yet.
 UNLANED_ABSORBERS: set[str] = set()
 UNRELEASED: set[str] = set()  # lanes staged ahead of owner sign-off; leaves this set when a pairs file plans them
+
+
+def _crate_dir(name: str) -> pathlib.Path:
+    """Tombstones live under tombstones/, everything else at the workspace root."""
+    root = REPO / name
+    if root.is_dir():
+        return root
+    return REPO / "tombstones" / name
 
 
 def _pr():
@@ -132,7 +142,7 @@ def _planned():
 
 
 def test_lane_set_is_not_vacuous():
-    assert len(LANES) == 62, [p.name for p in LANES]
+    assert len(LANES) == 65, [p.name for p in LANES]
 
 
 REUSABLE = WF / "publish-crate.yml"
@@ -153,8 +163,8 @@ def test_lane_glob_and_caller_inputs_name_the_same_crate(path):
     glob = _glob(path)
     assert glob.endswith("-v*"), f"{path.name}: tag glob {glob!r} is not <crate>-v*"
     crate = glob[: -len("-v*")]
-    assert (REPO / crate / "Cargo.toml").is_file(), f"{path.name}: no crate dir {crate}/"
-    assert re.search(rf'^name\s*=\s*"{re.escape(crate)}"', (REPO / crate / "Cargo.toml").read_text(), re.M)
+    assert _crate_dir(crate).is_dir(), f"{path.name}: no crate dir {crate}/"
+    assert re.search(rf'^name\s*=\s*"{re.escape(crate)}"', (_crate_dir(crate) / "Cargo.toml").read_text(), re.M)
     doc = yaml.safe_load(path.read_text())
     assert list(doc["jobs"]) == ["publish"], f"{path.name}: a caller has exactly one job"
     job = doc["jobs"]["publish"]
@@ -203,9 +213,28 @@ def test_reusable_build_gate_values_each_select_one_step(gate, expected):
     assert len(selected) == 1 and expected in selected[0]["run"]
 
 
+def test_tombstone_pair_plan_gives_each_absorbed_crate_one_lane():
+    """Absorbed crates had their lanes removed in 2026-10; the final tombstone wave
+    restores one lane per crate and pins its manifest, note and code-free shape."""
+    pairs = dict(t.split("=", 1) for t in TOMBSTONE_PAIRS_FILE.read_text().split())
+    assert pairs == {
+        "mp4-emsg": "0.10.0",
+        "rtcp-packet": "0.6.0",
+        "tshttp-runtime": "0.2.0",
+    }
+    lane_crates = {_glob(p)[: -len("-v*")] for p in LANES}
+    for crate, version in pairs.items():
+        assert crate in ABSORBED and crate in lane_crates
+        manifest = _crate_dir(crate) / "Cargo.toml"
+        assert re.search(rf'^version\s*=\s*"{re.escape(version)}"', manifest.read_text(), re.M)
+        assert '[dependencies]' not in manifest.read_text()
+        assert (REPO / "docs" / "release-notes" / f"{crate}-{version}.md").is_file()
+        assert f'[package]\nname = "{crate}"' in manifest.read_text()
+
+
 def test_every_plan_crate_has_exactly_one_lane_and_the_lockstep_has_none_of_its_own():
     lane_crates = {_glob(p)[: -len("-v*")] for p in LANES}
-    planned = _planned() - set(ABSORBED)
+    planned = _planned()
     assert set(ABSORBED.values()) - UNLANED_ABSORBERS <= lane_crates, "an absorbing crate must keep its own lane"
     assert planned - set(LOCKSTEP) <= lane_crates, f"no lane for: {sorted(planned - set(LOCKSTEP) - lane_crates)}"
     assert not (lane_crates & set(LOCKSTEP)), "a lockstep crate has its own lane: it would publish twice"

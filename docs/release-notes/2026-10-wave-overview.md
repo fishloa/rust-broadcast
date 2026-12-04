@@ -119,7 +119,7 @@ One damaged unit no longer aborts a whole demux (`PsDemux`, `Fmp4Demux`, `WebmDe
 | [`rdd29`](rdd29-0.5.0.md) | 0.4.0 | 0.5.0 |
 | [`rist-runtime`](rist-runtime-0.4.0.md) | 0.3.0 | 0.4.0 |
 | [`rmt-flute`](rmt-flute-0.7.0.md) | 0.6.0 | 0.7.0 |
-| [`rtcp-packet`](rtcp-packet-0.6.0.md) | 0.5.0 | 0.6.0 |
+| [`rtcp-packet`](rtcp-packet-0.6.0-yanked.md) | 0.5.0 | 0.6.0 |
 | [`rtmp-runtime`](rtmp-runtime-0.8.0.md) | 0.7.2 | 0.8.0 |
 | [`rtp-packet`](rtp-packet-0.5.0.md) | 0.4.0 | 0.5.0 |
 | [`rtsp-runtime`](rtsp-runtime-0.8.0.md) | 0.7.1 | 0.8.0 |

@@ -23,6 +23,22 @@ def test_dev_dep_edges_only_when_versioned():
     assert rp.publish_edges(deps, members) == {"a", "c"}
 
 
+def test_load_workspace_keeps_nested_member_paths():
+    """Tombstones live under tombstones/, not at the workspace root; their
+    changelogs and source diffs are read from the relative manifest path."""
+    meta = {
+        "packages": [
+            {
+                "name": "mp4-emsg",
+                "version": "0.10.0",
+                "manifest_path": str(rp.ROOT / "tombstones" / "mp4-emsg" / "Cargo.toml"),
+                "dependencies": [],
+            }
+        ]
+    }
+    assert rp.load_workspace(meta)["mp4-emsg"].dir == "tombstones/mp4-emsg"
+
+
 def test_levels_layers_and_satisfied_deps():
     levels = rp.compute_levels({"root": set(), "x": {"root"}, "y": {"root"}, "z": {"x", "y"}, "w": {"already-live"}})
     assert levels == [["root", "w"], ["x", "y"], ["z"]]

@@ -1,0 +1,18 @@
+name: Release tshttp-runtime
+
+# Tombstone release: tshttp-runtime moved to broadcast_client::Session and this
+# crate carries migration documentation only. CI is the only source of published artifacts.
+
+on:
+  push:
+    tags: ["tshttp-runtime-v*"]
+
+jobs:
+  publish:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-crate.yml
+    secrets: inherit
+    with:
+      crate: tshttp-runtime
+      build-gate: bare-metal

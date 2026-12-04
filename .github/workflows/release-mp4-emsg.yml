@@ -1,0 +1,18 @@
+name: Release mp4-emsg
+
+# Tombstone release: mp4-emsg moved to isobmff::emsg and this crate carries
+# migration documentation only. CI is the only source of published artifacts.
+
+on:
+  push:
+    tags: ["mp4-emsg-v*"]
+
+jobs:
+  publish:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-crate.yml
+    secrets: inherit
+    with:
+      crate: mp4-emsg
+      build-gate: bare-metal
