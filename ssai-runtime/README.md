@@ -7,7 +7,9 @@
 Sans-IO SCTE-35 server-side ad insertion (SSAI) **session core**
 ([#929](https://github.com/fishloa/rust-broadcast/issues/929)): per-session
 ad-break state, a pluggable ad-decision trait, splice-point conditioning against
-real boundaries, and per-session HLS Interstitial playlist rendering.
+real boundaries, and per-session HLS Interstitial playlist rendering. The
+[crate-root guide](https://docs.rs/ssai-runtime) has the quickstart, the
+`How do I...` task index, the module map and feature flags.
 
 ## What it does / what it does not
 
@@ -148,6 +150,8 @@ about alignment that is not there.
   condition its splice point, track it in a `SessionStore`, and render one
   viewer's `EXT-X-DATERANGE` into their playlist while every other viewer's stays
   untouched (`cargo run -p ssai-runtime --example session_playlist`).
+- `many_viewers`: render the shared playlist once for many viewers, then resume,
+  end and expire their breaks on the caller's clock.
 
 ## Design notes
 
