@@ -111,6 +111,13 @@ def test_workspace_members_lists_directory_names():
     assert rd.workspace_members("[package]\nname = 'x'\n") == []
 
 
+def test_member_dir_resolves_a_nested_member_and_falls_back_to_the_name():
+    root = '[workspace]\nmembers = ["a", "tombstones/b/"]\n'
+    assert rd.member_dir(root, "b") == "tombstones/b"
+    assert rd.member_dir(root, "a") == "a"
+    assert rd.member_dir(root, "z") == "z"
+
+
 def test_cli_deps_failure_is_exit_3_with_err_prefix_and_members_flag():
     import subprocess
     import sys

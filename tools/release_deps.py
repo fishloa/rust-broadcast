@@ -5,6 +5,7 @@
     release_deps.py deps [--skip a,b] [--members a,b]
                                             < Cargo.toml   -> "<crate> <req>" lines
     release_deps.py members                 < root Cargo.toml -> workspace member names
+    release_deps.py member-dir <crate>      < root Cargo.toml -> that member's directory
     release_deps.py max                     < index body   -> max non-yanked semver
     release_deps.py satisfies <req>         < index body   -> "OK <ver>" | "NO <vers>"
     release_deps.py note-ok                 < release note -> exit 0 unless DRAFT/empty
@@ -107,6 +108,17 @@ def workspace_members(root_manifest_text: str) -> list[str]:
     return [m.rstrip("/").rsplit("/", 1)[-1] for m in (data.get("workspace") or {}).get("members", [])]
 
 
+def member_dir(root_manifest_text: str, crate: str) -> str:
+    """The directory of the workspace member named `crate` (a tombstone lives
+    under `tombstones/`); the crate name itself when no member matches."""
+    data = tomllib.loads(root_manifest_text)
+    for m in (data.get("workspace") or {}).get("members", []):
+        m = m.rstrip("/")
+        if m.rsplit("/", 1)[-1] == crate:
+            return m
+    return crate
+
+
 def workspace_deps(
     manifest_text: str, skip: set[str] | None = None, members: set[str] | None = None
 ) -> list[tuple[str, str]]:
@@ -172,6 +184,8 @@ def main(argv: list[str]) -> int:
         elif cmd == "members":
             for name in workspace_members(data):
                 print(name)
+        elif cmd == "member-dir":
+            print(member_dir(data, rest[0]))
         elif cmd == "max":
             print(max_version(data) or "UNPUBLISHED")
         elif cmd == "satisfies":
