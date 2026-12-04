@@ -9,9 +9,9 @@ use crate::handshake_sm::HandshakeConfig;
 #[cfg(feature = "tokio")]
 use crate::io::{ChannelCapacities, IoConfig, ListenerLimits};
 use crate::link::LinkCadence;
+use broadcast_core::Profile;
 #[cfg(feature = "tokio")]
 use core::num::NonZeroUsize;
-use broadcast_core::Profile;
 
 /// Embedded: 8192 packets, over 5 s of a 15 Mbit/s stream in the loss window. Provisional until measured on armv7/wasm32 (#4766).
 const RECEIVER_MAX_TRACKED_WINDOW_EMBEDDED: u32 = 1 << 13;
@@ -209,7 +209,8 @@ mod io_values {
     /// Headend: 2000 packets per drift-sampling window.
     pub(super) const IO_DRIFT_SAMPLE_COUNT_HEADEND: u32 = 2000;
     /// Every profile: pace DATA to 1 Gbit/s, libsrt's default `MAXBW`.
-    pub(super) const IO_MAX_BW: crate::livecc::MaxBwConfig = crate::livecc::MaxBwConfig::Set(125_000_000);
+    pub(super) const IO_MAX_BW: crate::livecc::MaxBwConfig =
+        crate::livecc::MaxBwConfig::Set(125_000_000);
     /// Embedded: 512 inbound datagrams queued per connection. Provisional until measured on armv7/wasm32 (#4766).
     pub(super) const CHANNEL_RX_EMBEDDED: NonZeroUsize = non_zero(512);
     /// Device: 1024 inbound datagrams queued per connection.
