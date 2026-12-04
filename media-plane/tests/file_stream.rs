@@ -261,12 +261,10 @@ fn eof_when_exhausted(
     offset: usize,
     len: usize,
     sent: bool,
-    _now: stage::Instant,
+    now: stage::Instant,
 ) -> bool {
     if offset >= len && !sent {
-        session
-            .feed(FileInput::Eof, stage::Instant::ZERO)
-            .expect("end of input");
+        session.feed(FileInput::Eof, now).expect("end of input");
         return true;
     }
     sent
@@ -1180,9 +1178,7 @@ fn paced_sample_is_not_released_before_it_is_due() {
         "polling before the deadline releases nothing"
     );
     now = due;
-    session
-        .feed(FileInput::Eof, now)
-        .expect("clock advance feed");
+    session.on_stage_now(now);
     assert!(
         (0..64).any(|_| matches!(session.poll(), Some(SessionEvent::Sample { .. }))),
         "advancing the injected stage clock to the deadline releases the next sample"
