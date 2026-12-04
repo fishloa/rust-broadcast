@@ -88,6 +88,8 @@ const NUM_SERVICES: usize = 6;
 /// Caption disparity data is carried on Adjunct Service 6 (CTA-708.1 §3.1).
 const ADJUNCT_SERVICE_NUMBER: usize = 6;
 const SERVICE_NUMBER_BIAS: usize = 1;
+const SET_DEPTH_CODE_LOWER: u8 = 0x91;
+const SET_DEPTH_CODE_UPPER: u8 = 0x96;
 const MIN_SERVICE_NUMBER: u8 = 1;
 const MAX_SERVICE_NUMBER: u8 = 63;
 /// Windows per service (DF0–DF7), CEA-708 §8.
@@ -882,7 +884,9 @@ impl Cea708Decoder {
             // C3 (0x80–0x9F): fixed/variable length (Tables 22/23).
             0x80..=0x87 => 6,
             0x88..=0x8F => 7,
-            0x91..=0x96 if index + SERVICE_NUMBER_BIAS == ADJUNCT_SERVICE_NUMBER => {
+            SET_DEPTH_CODE_LOWER..=SET_DEPTH_CODE_UPPER
+                if index + SERVICE_NUMBER_BIAS == ADJUNCT_SERVICE_NUMBER =>
+            {
                 Self::handle_set_depth(services, data, damage)
             }
             0x90..=0x9F => {
