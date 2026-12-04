@@ -49,7 +49,7 @@ const AUTH_MAX_HEADER_BYTES_SERVER: usize = 64 << 10;
 /// Headend: the largest header a proxy admits.
 const AUTH_MAX_HEADER_BYTES_HEADEND: usize = 256 << 10;
 
-/// Embedded: one challenge. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: four challenges, room for Basic and Digest variants. Provisional until measured on armv7/wasm32 (#4766).
 const AUTH_MAX_CHALLENGES_EMBEDDED: usize = 4;
 /// Device: Basic plus Digest.
 const AUTH_MAX_CHALLENGES_DEVICE: usize = 8;
@@ -712,15 +712,25 @@ mod tests {
     }
 
     #[test]
-    fn auth_presets_pin_the_server_and_headend_values() {
+    fn auth_presets_pin_every_server_field_as_a_literal() {
         use broadcast_core::Profile;
-        let server = AuthLimits::for_profile(Profile::Server);
-        assert_eq!(server.max_cookie_bytes, 16 << 10);
-        assert_eq!(server.max_cookies, 256);
-        assert_eq!(server.max_challenges, 16);
-        let headend = AuthLimits::for_profile(Profile::Headend);
-        assert_eq!(headend.max_cookie_bytes, 32 << 10);
-        assert_eq!(headend.max_cookies, 1024);
+        let l = AuthLimits::for_profile(Profile::Server);
+        assert_eq!(l.max_cookie_bytes, 16 * 1024);
+        assert_eq!(l.max_cookies, 256);
+        assert_eq!(l.max_path_bytes, 4 * 1024);
+        assert_eq!(l.max_header_bytes, 64 * 1024);
+        assert_eq!(l.max_challenges, 16);
+    }
+
+    #[test]
+    fn auth_presets_pin_every_headend_field_as_a_literal() {
+        use broadcast_core::Profile;
+        let l = AuthLimits::for_profile(Profile::Headend);
+        assert_eq!(l.max_cookie_bytes, 32 * 1024);
+        assert_eq!(l.max_cookies, 1024);
+        assert_eq!(l.max_path_bytes, 8 * 1024);
+        assert_eq!(l.max_header_bytes, 256 * 1024);
+        assert_eq!(l.max_challenges, 32);
     }
 
     #[test]

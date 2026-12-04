@@ -203,7 +203,7 @@ type Clock = Box<dyn Fn() -> jiff::Timestamp + Send + Sync>;
 const DIGEST_NONCE_LIFETIME_EMBEDDED: Duration = Duration::from_secs(60);
 /// Device: one service's login window.
 const DIGEST_NONCE_LIFETIME_DEVICE: Duration = Duration::from_secs(300);
-/// Server: RFC 7616's usual ten-minute replay window.
+/// Server: ten minutes, long enough for a stale nonce to be refreshed once without holding replay state all day.
 const DIGEST_NONCE_LIFETIME_SERVER: Duration = Duration::from_secs(600);
 /// Headend: a proxied caller's long replay window.
 const DIGEST_NONCE_LIFETIME_HEADEND: Duration = Duration::from_secs(900);
@@ -2403,14 +2403,19 @@ mod tests {
     }
 
     #[test]
-    fn digest_presets_pin_the_server_and_headend_values() {
+    fn digest_presets_pin_every_server_field_as_a_literal() {
         use broadcast_core::Profile;
-        let server = DigestLimits::for_profile(Profile::Server);
-        assert_eq!(server.nonce_lifetime, Duration::from_secs(600));
-        assert_eq!(server.nc_capacity, 4096);
-        let headend = DigestLimits::for_profile(Profile::Headend);
-        assert_eq!(headend.nonce_lifetime, Duration::from_secs(900));
-        assert_eq!(headend.nc_capacity, 16 << 10);
+        let l = DigestLimits::for_profile(Profile::Server);
+        assert_eq!(l.nonce_lifetime, Duration::from_secs(600));
+        assert_eq!(l.nc_capacity, 4096);
+    }
+
+    #[test]
+    fn digest_presets_pin_every_headend_field_as_a_literal() {
+        use broadcast_core::Profile;
+        let l = DigestLimits::for_profile(Profile::Headend);
+        assert_eq!(l.nonce_lifetime, Duration::from_secs(900));
+        assert_eq!(l.nc_capacity, 16 * 1024);
     }
 
     #[test]
