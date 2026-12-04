@@ -72,10 +72,7 @@ impl TrackerLimits {
 
     /// Replace the open-event cap.
     #[must_use]
-    pub fn with_max_open_events(
-        mut self,
-        value: core::num::NonZeroUsize,
-    ) -> Self {
+    pub fn with_max_open_events(mut self, value: core::num::NonZeroUsize) -> Self {
         self.max_open_events = value;
         self
     }

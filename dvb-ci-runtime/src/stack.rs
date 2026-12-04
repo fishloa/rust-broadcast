@@ -1069,7 +1069,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn en50221_host_constructor_pins_device_values() {
         let bounds = StackBounds::en50221_host();

@@ -36,7 +36,7 @@ mod imp {
     use dvb_ci_runtime::event::{HotPlug, MmiEvent, MmiMenu};
     use dvb_ci_runtime::linux::LinuxCaDevice;
     use dvb_ci_runtime::{
-        CaDevice, CXD2099_RESET_SETTLE, Driver, DriverBounds, Notification, trace,
+        CXD2099_RESET_SETTLE, CaDevice, Driver, DriverBounds, Notification, trace,
     };
 
     const DRIVER_BOUNDS: DriverBounds = DriverBounds::en50221_host();

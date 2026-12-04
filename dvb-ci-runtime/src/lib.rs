@@ -150,7 +150,7 @@ pub use device::{
 pub use driver::{Driver, DriverBounds};
 pub use event::{Action, Event, HostRequest, HotPlug, Notification};
 #[cfg(all(feature = "linux", target_os = "linux"))]
-pub use linux::{CiDataTimings, LinuxCaDevice, LinuxCiDataDevice, CXD2099_RESET_SETTLE};
+pub use linux::{CXD2099_RESET_SETTLE, CiDataTimings, LinuxCaDevice, LinuxCiDataDevice};
 pub use managed::{CaError, ManagedCa, ManagedService, REQUERY_DEFAULT};
 pub use stack::{CiStack, StackBounds};
 #[cfg(test)]

@@ -4416,7 +4416,6 @@ pub(crate) mod tests {
         );
     }
 
-
     #[test]
     fn en50221_host_constructor_pins_device_values() {
         let bounds = DriverBounds::en50221_host();

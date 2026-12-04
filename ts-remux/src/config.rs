@@ -333,17 +333,19 @@ impl RemuxLimits {
         self.max_report_keys = value;
         self
     }
-
 }
 
 /// Embedded: Packets one input may queue. Provisional until measured on armv7/wasm32 (#4766).
-const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(512);
+const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_EMBEDDED: NonZeroUsize =
+    crate::preset_units::non_zero(512);
 /// Device: Packets one input may queue.
 const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_DEVICE: NonZeroUsize = crate::preset_units::non_zero(4096);
 /// Server: Packets one input may queue.
-const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_SERVER: NonZeroUsize = crate::preset_units::non_zero(16_384);
+const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_SERVER: NonZeroUsize =
+    crate::preset_units::non_zero(16_384);
 /// Headend: Packets one input may queue.
-const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_HEADEND: NonZeroUsize = crate::preset_units::non_zero(65_536);
+const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_HEADEND: NonZeroUsize =
+    crate::preset_units::non_zero(65_536);
 /// Embedded: Lateness before overload. Provisional until measured on armv7/wasm32 (#4766).
 const REMUX_MAX_DISPLACEMENT_EMBEDDED: Duration = Duration::from_millis(100);
 /// Device: Lateness before overload.
@@ -531,15 +533,9 @@ mod preset_tests {
 
         let embedded = RemuxLimits::for_profile(broadcast_core::Profile::Embedded);
         let device = RemuxLimits::for_profile(broadcast_core::Profile::Device);
-        assert!(
-            embedded.max_queued_packets_per_input <= device.max_queued_packets_per_input
-        );
-        assert!(
-            device.max_queued_packets_per_input <= server.max_queued_packets_per_input
-        );
-        assert!(
-            server.max_queued_packets_per_input <= headend.max_queued_packets_per_input
-        );
+        assert!(embedded.max_queued_packets_per_input <= device.max_queued_packets_per_input);
+        assert!(device.max_queued_packets_per_input <= server.max_queued_packets_per_input);
+        assert!(server.max_queued_packets_per_input <= headend.max_queued_packets_per_input);
         assert!(embedded.si_gate_capacity <= device.si_gate_capacity);
         assert!(device.si_gate_capacity <= server.si_gate_capacity);
         assert!(server.si_gate_capacity <= headend.si_gate_capacity);

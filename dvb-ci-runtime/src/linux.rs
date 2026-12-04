@@ -662,14 +662,8 @@ mod tests {
 
     #[test]
     fn device_constructor_pins_linux_values() {
-        assert_eq!(
-            TEST_TIMINGS.write_stall_timeout,
-            Duration::from_millis(50)
-        );
-        assert_eq!(
-            TEST_TIMINGS.torn_packet_timeout,
-            Duration::from_secs(2)
-        );
+        assert_eq!(TEST_TIMINGS.write_stall_timeout, Duration::from_millis(50));
+        assert_eq!(TEST_TIMINGS.torn_packet_timeout, Duration::from_secs(2));
         assert_eq!(TEST_RESET_SETTLE, Duration::from_millis(3000));
     }
 

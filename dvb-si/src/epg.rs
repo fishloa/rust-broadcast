@@ -2949,11 +2949,14 @@ mod tests {
         assert_eq!(server.collector_max_logical_keys, 512 * 17);
 
         let headend = EpgLimits::for_profile(broadcast_core::Profile::Headend);
-        assert_eq!(headend, EpgLimits {
-            max_services: 1024,
-            max_events_per_service: 8192,
-            collector_max_logical_keys: 1024 * 17,
-        });
+        assert_eq!(
+            headend,
+            EpgLimits {
+                max_services: 1024,
+                max_events_per_service: 8192,
+                collector_max_logical_keys: 1024 * 17,
+            }
+        );
         let embedded = EpgLimits::for_profile(broadcast_core::Profile::Embedded);
         let device = EpgLimits::for_profile(broadcast_core::Profile::Device);
         assert!(embedded.max_services <= device.max_services);

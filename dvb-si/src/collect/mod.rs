@@ -927,8 +927,7 @@ mod tests {
                 .max_partial_keys,
             256
         );
-        let embedded =
-            super::SectionSetCollector::for_profile(broadcast_core::Profile::Embedded);
+        let embedded = super::SectionSetCollector::for_profile(broadcast_core::Profile::Embedded);
         let device = super::SectionSetCollector::for_profile(broadcast_core::Profile::Device);
         assert!(embedded.max_partial_keys <= device.max_partial_keys);
         assert!(device.max_partial_keys <= 256);
