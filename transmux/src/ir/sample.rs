@@ -260,14 +260,6 @@ const MISB_LOCAL_SET_VALUE_PREFIX: [u8; 2] = [0x02, 0x08];
 #[cfg(feature = "motion-imagery-metadata")]
 const MISB_TIMESTAMP_ITEM_LEN: usize = 10;
 
-/// The BER length form's flag and its long-form byte-count mask.
-#[cfg(feature = "motion-imagery-metadata")]
-const BER_LONG_FORM: u8 = 0x80;
-#[cfg(feature = "motion-imagery-metadata")]
-const BER_LENGTH_MASK: u8 = 0x7F;
-#[cfg(feature = "motion-imagery-metadata")]
-const BER_MAX_LENGTH_BYTES: usize = 4;
-
 /// The structure named in a KLV framing report.
 #[cfg(feature = "motion-imagery-metadata")]
 const MISB_DAMAGE_WHAT: &str = "MISB ST 0601 Local Set";
@@ -535,7 +527,8 @@ impl Sample {
         &self,
     ) -> Option<Result<motion_imagery_metadata::St0601Packet<'_>, broadcast_core::damage::Damage>>
     {
-        use broadcast_common::klv::UNIVERSAL_LABEL_LEN;
+        use broadcast_common::klv::{KlvItem, UNIVERSAL_LABEL_LEN};
+        use broadcast_core::ParsePrefix;
         use motion_imagery_metadata::{St0601Packet, St0601PacketError};
 
         let bytes = self.readable_prefix();
@@ -544,7 +537,7 @@ impl Sample {
         }
         let mut offset = 0usize;
         while offset < bytes.len() {
-            let Some((_, _, end)) = next_klv_unit(bytes, offset) else {
+            let Ok((_, consumed)) = KlvItem::parse_prefix(&bytes[offset..]) else {
                 return match St0601Packet::parse(&bytes[offset..]) {
                     Err(St0601PacketError::WrongKey) => None,
                     Err(_) if bytes.len() - offset >= UNIVERSAL_LABEL_LEN => {
@@ -553,6 +546,7 @@ impl Sample {
                     _ => None,
                 };
             };
+            let end = offset + consumed;
             match St0601Packet::parse(&bytes[offset..end]) {
                 Err(St0601PacketError::WrongKey) => offset = end,
                 other => {
@@ -963,33 +957,6 @@ fn value_only_misb(bytes: &[u8]) -> Option<motion_imagery_metadata::St0601Packet
     .then_some(packet)
 }
 
-#[cfg(feature = "motion-imagery-metadata")]
-fn next_klv_unit(bytes: &[u8], offset: usize) -> Option<(&[u8], &[u8], usize)> {
-    let key_end = offset.checked_add(broadcast_common::klv::UNIVERSAL_LABEL_LEN)?;
-    let key = bytes.get(offset..key_end)?;
-    let first = *bytes.get(key_end)?;
-    let (len, value_start) = if first & BER_LONG_FORM == 0 {
-        (usize::from(first & BER_LENGTH_MASK), key_end + 1)
-    } else {
-        let count = usize::from(first & BER_LENGTH_MASK);
-        if count == 0 || count > BER_MAX_LENGTH_BYTES {
-            return None;
-        }
-        let start = key_end.checked_add(1)?;
-        let end = start.checked_add(count)?;
-        let len = bytes
-            .get(start..end)?
-            .iter()
-            .try_fold(0usize, |len, byte| {
-                len.checked_shl(u8::BITS)?.checked_add(usize::from(*byte))
-            })?;
-        (len, end)
-    };
-    let value_end = value_start.checked_add(len)?;
-    let value = bytes.get(value_start..value_end)?;
-    Some((key, value, value_end))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1115,6 +1082,14 @@ mod misb_tests {
         let mut key = MISB_0601_KEY;
         key[KEY_REGISTRY_INDEX] = 0x02;
         assert!(timed(klv(&key, &local_set_value())).misb().is_none());
+    }
+
+    #[test]
+    fn a_preceding_unit_with_a_wide_length_form_is_skipped() {
+        let mut stream = OTHER_KEY.to_vec();
+        stream.extend_from_slice(&[0x85, 0, 0, 0, 0, 0x02, 0xAA, 0xBB]);
+        stream.extend_from_slice(&klv(&MISB_0601_KEY, &local_set_value()));
+        assert!(matches!(timed(stream).misb(), Some(Ok(_))));
     }
 
     #[test]
