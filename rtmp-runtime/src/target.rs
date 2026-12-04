@@ -120,13 +120,15 @@ pub enum RtmpUrlError {
 }
 
 impl RtmpTarget {
-    /// Parses `rtmp[s]://host[:port]/app[/instance]/stream-key[?query]`.
-    ///
-    /// The app is every path segment except the last, joined with `/` (the
-    /// `app/instance` form nginx-rtmp and SRS carry on `tcUrl`); the stream key
-    /// is the last path segment plus the query, kept as written. Empty
-    /// segments are ignored. Every segment is percent-decoded (RFC 3986 §2.1:
-    /// `a%20b` names `a b`); a path of one segment names only an app.
+    /// Parses `rtmp[s]://host[:port]/app/stream-key[?query]` by the
+    /// nginx-rtmp convention, shared by publish and play: the **first** path
+    /// segment is the app, and every later segment is part of the stream key.
+    /// Non-empty segments are percent-decoded individually (RFC 3986 §2.1:
+    /// `b%20c` names `b c`), joined with `/`, and the query is appended as
+    /// written. Empty segments and a trailing slash are ignored, so
+    /// `rtmp://h/app/inst/key` names app `app` and key `inst/key`, and
+    /// `rtmp://h/live/a/b%20c?token=x` names app `live` and key
+    /// `a/b c?token=x`. A path of one segment names only an app.
     pub fn parse(url: &str) -> Result<Self, RtmpUrlError> {
         let base = parse_base(url)?;
         let (app, key) = split_path(&base)?;
@@ -219,20 +221,19 @@ fn parse_base(url: &str) -> Result<Url, RtmpUrlError> {
 /// on [`RtmpTarget::parse`].
 fn split_path(base: &Url) -> Result<(String, Option<String>), RtmpUrlError> {
     let mut raw = base.path_segments().ok_or(RtmpUrlError::NoApp)?;
-    let first = raw
-        .next()
-        .filter(|s| !s.is_empty())
-        .ok_or(RtmpUrlError::NoApp)?;
-    let mut segments = vec![decode(first)?];
+    let app = decode(
+        raw.next()
+            .filter(|s| !s.is_empty())
+            .ok_or(RtmpUrlError::NoApp)?,
+    )?;
+    let mut parts = Vec::new();
     for segment in raw.filter(|s| !s.is_empty()) {
-        segments.push(decode(segment)?);
+        parts.push(decode(segment)?);
     }
-    if segments.len() == 1 {
-        let app = segments.remove(0);
+    if parts.is_empty() {
         return Ok((app, None));
     }
-    let mut key = segments.pop().unwrap_or_default();
-    let app = segments.join("/");
+    let mut key = parts.join("/");
     if let Some(query) = base.query() {
         key.push('?');
         key.push_str(query);
@@ -289,35 +290,31 @@ mod tests {
     }
 
     #[test]
-    fn an_instance_segment_is_part_of_the_app() {
+    fn every_segment_after_the_app_is_the_stream_key() {
         let t = RtmpTarget::parse("rtmp://h/live/a/b/c").unwrap();
-        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("live/a/b", "c"));
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("live", "a/b/c"));
         let t = RtmpTarget::parse("rtmp://h/app/inst/key").unwrap();
-        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("app/inst", "key"));
-        assert_eq!(t.tc_url(), "rtmp://h/app/inst");
-    }
-
-    #[test]
-    fn app_is_every_segment_but_the_last() {
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("app", "inst/key"));
+        assert_eq!(t.tc_url(), "rtmp://h/app");
         let t = RtmpTarget::parse("rtmp://h/a/b/c/d").unwrap();
-        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("a/b/c", "d"));
-        assert_eq!(t.tc_url(), "rtmp://h/a/b/c");
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("a", "b/c/d"));
+        assert_eq!(t.tc_url(), "rtmp://h/a");
     }
 
     #[test]
-    fn empty_segments_are_ignored_for_app_and_key_alike() {
+    fn empty_segments_and_a_trailing_slash_are_ignored() {
         let t = RtmpTarget::parse("rtmp://h/app/inst/key/").unwrap();
-        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("app/inst", "key"));
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("app", "inst/key"));
         let t = RtmpTarget::parse("rtmp://h/app/inst//key").unwrap();
-        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("app/inst", "key"));
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("app", "inst/key"));
     }
 
     #[test]
-    fn instance_segments_are_percent_decoded() {
+    fn key_segments_are_percent_decoded_and_the_query_is_kept_raw() {
         let t = RtmpTarget::parse("rtmp://h/app/my%20inst/key").unwrap();
         assert_eq!(
             (t.app.as_str(), t.stream_key.as_str()),
-            ("app/my inst", "key")
+            ("app", "my inst/key")
         );
         assert!(matches!(
             RtmpTarget::parse("rtmp://h/app/in%FFst/key"),
@@ -348,7 +345,7 @@ mod tests {
         );
         assert_eq!(
             RtmpTarget::parse_app("rtmp://h/app/inst/key").expect("an app is named"),
-            "app/inst"
+            "app"
         );
         assert!(matches!(
             RtmpTarget::parse_app("rtmp://h/"),
@@ -418,8 +415,8 @@ mod tests {
     #[test]
     fn path_text_is_percent_decoded_and_the_query_is_kept_raw() {
         let t = RtmpTarget::parse("rtmp://h/li%20ve/a/b%20c?token=a%26b").unwrap();
-        assert_eq!(t.app, "li ve/a");
-        assert_eq!(t.stream_key, "b c?token=a%26b");
+        assert_eq!(t.app, "li ve");
+        assert_eq!(t.stream_key, "a/b c?token=a%26b");
         assert!(matches!(
             RtmpTarget::parse("rtmp://h/live/?token=x"),
             Err(RtmpUrlError::NoStreamKey)

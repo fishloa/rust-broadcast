@@ -206,8 +206,8 @@ async fn an_rtmp_push_with_only_an_app_keeps_that_app() {
 }
 
 #[tokio::test]
-async fn an_rtmp_push_uses_a_multi_segment_instance_app() {
-    assert_publish_key("app/inst/key", "app/inst", "key").await;
+async fn an_rtmp_push_uses_the_first_segment_as_the_app() {
+    assert_publish_key("app/inst/key", "app", "inst/key").await;
 }
 
 #[tokio::test]
