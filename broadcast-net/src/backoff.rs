@@ -468,7 +468,10 @@ impl RetrySchedule {
         if let Kind::Exponential { min, .. } = self.kind
             && max < min
         {
-            return Err(InvalidBackoff::CapBelowFloor { floor: min, cap: max });
+            return Err(InvalidBackoff::CapBelowFloor {
+                floor: min,
+                cap: max,
+            });
         }
         self.max = max;
         Ok(self)

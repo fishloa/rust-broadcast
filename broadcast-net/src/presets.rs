@@ -155,14 +155,23 @@ mod tests {
         assert_eq!(Timeouts::for_profile(Profile::Headend), timeouts);
         let policy = ReconnectPolicy::for_profile(Profile::Server);
         assert_eq!(policy.backoff.cap, Duration::from_secs(30));
-        assert_eq!(policy.backoff.steps.first(), Some(&Duration::from_millis(100)));
-        assert_eq!(policy.backoff.steps.last(), Some(&Duration::from_millis(25_600)));
+        assert_eq!(
+            policy.backoff.steps.first(),
+            Some(&Duration::from_millis(100))
+        );
+        assert_eq!(
+            policy.backoff.steps.last(),
+            Some(&Duration::from_millis(25_600))
+        );
         assert_eq!(policy.limit, RetryLimit::Forever);
         assert_eq!(ReconnectPolicy::for_profile(Profile::Headend), policy);
         let schedule = RetrySchedule::for_profile(Profile::Server);
         assert_eq!(schedule.min(), Duration::from_millis(100));
         assert_eq!(schedule.max(), Duration::from_secs(30));
-        assert_eq!(schedule.raw_delay_for_attempt(1), Duration::from_millis(200));
+        assert_eq!(
+            schedule.raw_delay_for_attempt(1),
+            Duration::from_millis(200)
+        );
     }
 
     #[test]
