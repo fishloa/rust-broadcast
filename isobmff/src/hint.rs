@@ -27,6 +27,7 @@
 //! the format, §9.1.3); the reader reports samples as opaque bytes and never
 //! interprets them.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use broadcast_core::len::{fit_mask, fit_u16, fit_u32, need_in, need_out};

@@ -43,6 +43,7 @@ use crate::box_types::{
     BOX_HEADER_MIN_SIZE, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_OFFSET, FULLBOX_VERSION_OFFSET,
 };
 use crate::error::{Error, Result};
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use broadcast_core::error::BufferTooShort;
 use broadcast_core::len::{fit_mask, need_in, need_out};
