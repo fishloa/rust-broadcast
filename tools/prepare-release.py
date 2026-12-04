@@ -330,7 +330,7 @@ def tag_needs(pairs: list[tuple[str, str]]) -> dict[str, list[str]]:
 
 
 def tag_needs_markdown(pairs: list[tuple[str, str]]) -> str:
-    """The numbered list of docs/release-plan-2026-10.md section 6 (generated:
+    """The numbered list of docs/history/release-plan-2026-10.md section 6 (generated:
     `--tag-order` is the single source of truth; a test pins the doc to it)."""
     needs = tag_needs(pairs)
     lines: list[str] = []
@@ -834,7 +834,7 @@ def main(argv: list[str]) -> int:
         print(f"  {i}. {t}")
 
     print(
-        "\nNext steps (all manual, and needing explicit sign-off; see docs/RELEASE-RUNBOOK-2026-10.md):\n"
+        "\nNext steps (all manual, and needing explicit sign-off; see docs/history/RELEASE-RUNBOOK-2026-10.md):\n"
         "  1. Review the diff and every release note (a scaffolded note is the CHANGELOG body,\n"
         "     not a written note).\n"
         "  2. python3 tools/finalize-release-check.py <pairs-file>   # read-only PASS/FAIL table\n"

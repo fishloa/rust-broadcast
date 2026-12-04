@@ -367,6 +367,25 @@
 //! - **`#[non_exhaustive]`** public types with `new(..)` constructors, so
 //!   additions are not breaking.
 //!
+//! # Choosing limits
+//!
+//! No limit struct here has a `Default`. Each one offers
+//! `for_profile(broadcast_core::Profile)`, a complete preset whose every
+//! number is a documented constant, and a typed `with_*` setter per field:
+//!
+//! | Profile | Sized for |
+//! |---|---|
+//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values provisional until measured, #4766) |
+//! | `Device` | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
+//! | `Server` | a live origin or HLS server carrying several programs |
+//! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
+//!
+//! The presets cover `carousel::ReassemblerLimits`, `epg::EpgLimits`,
+//! `mux::SiMuxLimits`, `services::ServiceListLimits`, plus the constructor
+//! bounds `collect::SectionSetCollector`, `collect::EitCollector`,
+//! `epg::EpgStore` and `demux::SiDemuxConfig`. Every preset has a finite
+//! capacity; the caller replaces any field with its `with_*` setter.
+//!
 //! MSRV 1.95.0. `MIGRATION-4.0.md` covers the 3.x → 4.0 API break.
 #![deny(missing_docs)]
 #![cfg_attr(not(feature = "std"), no_std)]
@@ -387,6 +406,7 @@ pub mod descriptors;
 #[cfg(feature = "jiff")]
 pub mod epg;
 pub mod error;
+pub(crate) mod preset_units;
 pub mod quality_access_unit;
 mod registry_names;
 pub mod services;

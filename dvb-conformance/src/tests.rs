@@ -4601,3 +4601,23 @@ fn other_repetition_details_name_the_table_and_clause() {
         );
     }
 }
+
+#[test]
+fn profile_presets_are_pinned() {
+    let server = crate::Config::for_profile(broadcast_core::Profile::Server);
+    assert_eq!(server.max_tracked_si_keys.get(), 1024);
+    let headend = crate::Config::for_profile(broadcast_core::Profile::Headend);
+    assert_eq!(headend.max_tracked_si_keys.get(), 1024);
+    let embedded = crate::Config::for_profile(broadcast_core::Profile::Embedded);
+    let device = crate::Config::for_profile(broadcast_core::Profile::Device);
+    assert!(embedded.max_tracked_si_keys <= device.max_tracked_si_keys);
+    assert!(device.max_tracked_si_keys <= server.max_tracked_si_keys);
+    assert!(server.max_tracked_si_keys <= headend.max_tracked_si_keys);
+    assert_eq!(
+        headend
+            .with_max_tracked_si_keys(crate::preset_units::non_zero(1))
+            .max_tracked_si_keys
+            .get(),
+        1
+    );
+}

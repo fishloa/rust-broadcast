@@ -68,6 +68,8 @@
 //! the binary is absent, so `cargo test` stays green on Linux/CI. Run with
 //! `--nocapture` to see the skip line (and, on `spec_fixtures_calibrate`, the
 //! full per-fixture finding dump) without a failure forcing it out.
+//! `REQUIRE_MSV=1` turns that skip into a hard failure, for the macOS job
+//! that owns the tool.
 
 #![cfg(feature = "serde")]
 

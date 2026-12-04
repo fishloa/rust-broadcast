@@ -4,9 +4,9 @@ Status: **PREPARATION ONLY.** Nothing in this document has been executed: no ver
 remote), nothing is published. The owner says "release" later; this is the plan that step executes.
 Prepared 2026-10-16 against `main` @ `9fe7a022` (CI green: run 38931894510). Companion documents:
 [`release-audit-2026-10.md`](release-audit-2026-10.md) (gate evidence + must-fix list),
-[`release-notes/2026-10-wave-overview.md`](release-notes/2026-10-wave-overview.md) (human summary), the 55 draft release
-notes under [`release-notes/`](release-notes/) (`status: DRAFT` front matter), and
-[`migration-notes-downstream.md`](migration-notes-downstream.md).
+[`release-notes/2026-10-wave-overview.md`](../release-notes/2026-10-wave-overview.md) (human summary), the 55 draft release
+notes under [`release-notes/`](../release-notes/) (`status: DRAFT` front matter), and
+[`migration-notes-downstream.md`](../migration-notes-downstream.md).
 
 ## 1. Summary
 
@@ -118,7 +118,7 @@ Second-order effects the script handles but a human should know about (from the 
 
 ## 6. Topological tag order
 
-> This list is GENERATED: `python3 tools/prepare-release.py --tag-needs $(cat docs/release-plan-2026-10.pairs)` prints it, and `tools/tests/test_release_lanes.py` fails if it drifts from `--tag-order`.
+> This list is GENERATED: `python3 tools/prepare-release.py --tag-needs $(cat docs/history/release-plan-2026-10.pairs)` prints it, and `tools/tests/test_release_lanes.py` fails if it drifts from `--tag-order`.
 
 Computed from `cargo metadata` over normal + build edges **and versioned dev-dependency edges** (a versioned dev-dependency must resolve on the index at `cargo publish` time; path-only ones are ignored), with the lockstep five collapsed into one slot. No cycle exists. Every crate lists what must already be live on crates.io. **One tag at a time** (trap a): a push of more than three tags fires no workflows (#933), and each lane stops at the `crates-io` environment approval gate, so the loop is push -> approve -> wait for the index -> next.
 
@@ -251,7 +251,7 @@ Not edited by the script (a human must): `Cargo.lock` (refresh with `cargo updat
 Exact command the release step runs (after the owner's "release"):
 
 ```bash
-python3 tools/prepare-release.py $(cat docs/release-plan-2026-10.pairs)   # apply; then refresh Cargo.lock, finalise notes, review the diff
+python3 tools/prepare-release.py $(cat docs/history/release-plan-2026-10.pairs)   # apply; then refresh Cargo.lock, finalise notes, review the diff
 python3 tools/prepare-release.py --restamp-check <same pairs>             # all dated headings agree
 ```
 
