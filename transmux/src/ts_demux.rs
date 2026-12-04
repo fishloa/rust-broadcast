@@ -19261,29 +19261,29 @@ pub(crate) mod tests {
     }
 }
 
-/// Embedded: 2 MiB holds one HD access unit on a device with a few hundred MB. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 8 MiB holds one 4K intra access unit, so a real frame is never dropped. Provisional until measured on armv7/wasm32 (#4766).
 const TS_DEMUX_MAX_PES_UNIT_BYTES_EMBEDDED: core::num::NonZeroUsize =
-    crate::units::non_zero(2 * crate::units::BYTES_PER_MIB);
-/// Device: 4 MiB holds one UHD access unit.
+    crate::units::non_zero(8 * crate::units::BYTES_PER_MIB);
+/// Device: 16 MiB holds one high-bitrate 4K or 8K access unit.
 const TS_DEMUX_MAX_PES_UNIT_BYTES_DEVICE: core::num::NonZeroUsize =
-    crate::units::non_zero(4 * crate::units::BYTES_PER_MIB);
-/// Server: 4 MiB, the production ceiling on one access unit.
+    crate::units::non_zero(16 * crate::units::BYTES_PER_MIB);
+/// Server: 64 MiB holds one contribution-rate intra access unit, the ceiling the CLI is tested at.
 const TS_DEMUX_MAX_PES_UNIT_BYTES_SERVER: core::num::NonZeroUsize =
-    crate::units::non_zero(4 * crate::units::BYTES_PER_MIB);
-/// Headend: 4 MiB, the production headend ceiling on one access unit.
+    crate::units::non_zero(64 * crate::units::BYTES_PER_MIB);
+/// Headend: 64 MiB holds one contribution-rate intra access unit, the ceiling the CLI is tested at.
 const TS_DEMUX_MAX_PES_UNIT_BYTES_HEADEND: core::num::NonZeroUsize =
-    crate::units::non_zero(4 * crate::units::BYTES_PER_MIB);
-/// Embedded: 1 MiB covers the first few access units of a low-rate stream. Provisional until measured on armv7/wasm32 (#4766).
-const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_EMBEDDED: usize = crate::units::BYTES_PER_MIB;
-/// Device: 4 MiB, the backlog the demuxer held before it became the caller's.
-const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_DEVICE: usize = 4 * crate::units::BYTES_PER_MIB;
-/// Server: 4 MiB, the backlog the demuxer held before it became the caller's.
-const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_SERVER: usize = 4 * crate::units::BYTES_PER_MIB;
-/// Headend: 4 MiB per PID, the production headend backlog.
-const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_HEADEND: usize = 4 * crate::units::BYTES_PER_MIB;
-/// Embedded: 4 MiB, a few PIDs' backlog within a small memory budget. Provisional until measured on armv7/wasm32 (#4766).
-const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_EMBEDDED: usize = 4 * crate::units::BYTES_PER_MIB;
-/// Device: 16 MiB, one service's PIDs at the per-PID backlog.
+    crate::units::non_zero(64 * crate::units::BYTES_PER_MIB);
+/// Embedded: 8 MiB, one largest access unit held while its codec config resolves. Provisional until measured on armv7/wasm32 (#4766).
+const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_EMBEDDED: usize = 8 * crate::units::BYTES_PER_MIB;
+/// Device: 16 MiB, one largest access unit held while its codec config resolves.
+const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_DEVICE: usize = 16 * crate::units::BYTES_PER_MIB;
+/// Server: 64 MiB, one largest access unit held while its codec config resolves.
+const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_SERVER: usize = 64 * crate::units::BYTES_PER_MIB;
+/// Headend: 64 MiB per PID, one largest access unit held while its codec config resolves.
+const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES_HEADEND: usize = 64 * crate::units::BYTES_PER_MIB;
+/// Embedded: 8 MiB across its few PIDs, room for one largest access unit. Provisional until measured on armv7/wasm32 (#4766).
+const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_EMBEDDED: usize = 8 * crate::units::BYTES_PER_MIB;
+/// Device: 16 MiB, one service's PIDs, room for one largest access unit.
 const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_DEVICE: usize = 16 * crate::units::BYTES_PER_MIB;
 /// Server: 64 MiB, so a PMT naming many PIDs cannot multiply the per-PID bound.
 const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES_SERVER: usize = 64 * crate::units::BYTES_PER_MIB;
