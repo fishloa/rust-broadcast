@@ -12,23 +12,11 @@ use crate::server::ServerLimits;
 use broadcast_core::Profile;
 use core::time::Duration;
 
-/// Embedded: 16 MiB, so no peer's Set Chunk Size is refused (a refused size mis-frames the session); memory is bounded by the in-progress cap. Provisional until measured on armv7/wasm32 (#4766).
-const CHUNK_MAX_CHUNK_SIZE_EMBEDDED: u32 = 16 * 1024 * 1024;
-/// Device: 16 MiB, so no server's Set Chunk Size is refused; memory is bounded by the in-progress cap.
-const CHUNK_MAX_CHUNK_SIZE_DEVICE: u32 = 16 * 1024 * 1024;
-/// Server: 16 MiB, so no encoder's Set Chunk Size is refused.
-const CHUNK_MAX_CHUNK_SIZE_SERVER: u32 = 16 * 1024 * 1024;
-/// Headend: 16 MiB, so no encoder's Set Chunk Size is refused.
-const CHUNK_MAX_CHUNK_SIZE_HEADEND: u32 = 16 * 1024 * 1024;
+/// Every profile: 16 MiB, so no peer's Set Chunk Size is refused (a refused size mis-frames the session); memory is bounded by the in-progress cap.
+const CHUNK_MAX_CHUNK_SIZE: u32 = 16 * 1024 * 1024;
 
-/// Embedded: 8 MiB holds a 4K keyframe message, so real video is never dropped. Provisional until measured on armv7/wasm32 (#4766).
-const CHUNK_MAX_MESSAGE_LEN_EMBEDDED: u32 = 8 * 1024 * 1024;
-/// Device: 8 MiB holds a 4K keyframe message.
-const CHUNK_MAX_MESSAGE_LEN_DEVICE: u32 = 8 * 1024 * 1024;
-/// Server: 8 MiB holds a 4K keyframe message.
-const CHUNK_MAX_MESSAGE_LEN_SERVER: u32 = 8 * 1024 * 1024;
-/// Headend: 16 MiB, above the 24-bit `message_length` field's largest value.
-const CHUNK_MAX_MESSAGE_LEN_HEADEND: u32 = 16 * 1024 * 1024;
+/// Every profile: 16 MiB, above the 24-bit `message_length` field's largest value, a ceiling not an allocation, so no real 4K keyframe is dropped.
+const CHUNK_MAX_MESSAGE_LEN: u32 = 16 * 1024 * 1024;
 
 /// Embedded: 16 chunk streams, several times the handful a real peer opens. Provisional until measured on armv7/wasm32 (#4766).
 const CHUNK_MAX_CSID_EMBEDDED: usize = 16;
@@ -39,11 +27,11 @@ const CHUNK_MAX_CSID_SERVER: usize = 64;
 /// Headend: 256 chunk streams across a contribution encoder's many streams.
 const CHUNK_MAX_CSID_HEADEND: usize = 256;
 
-/// Embedded: 8 MiB, one largest message in progress. Provisional until measured on armv7/wasm32 (#4766).
-const CHUNK_MAX_IN_PROGRESS_BYTES_EMBEDDED: usize = 8 * 1024 * 1024;
-/// Device: 16 MiB, a largest video message beside interleaved audio.
+/// Embedded: 16 MiB, one largest message in progress. Provisional until measured on armv7/wasm32 (#4766).
+const CHUNK_MAX_IN_PROGRESS_BYTES_EMBEDDED: usize = 16 * 1024 * 1024;
+/// Device: 16 MiB, one largest message in progress.
 const CHUNK_MAX_IN_PROGRESS_BYTES_DEVICE: usize = 16 * 1024 * 1024;
-/// Server: 16 MiB, a largest video message beside interleaved audio.
+/// Server: 16 MiB, one largest message in progress.
 const CHUNK_MAX_IN_PROGRESS_BYTES_SERVER: usize = 16 * 1024 * 1024;
 /// Headend: 64 MiB across every in-progress message of a busy contribution link.
 const CHUNK_MAX_IN_PROGRESS_BYTES_HEADEND: usize = 64 * 1024 * 1024;
@@ -66,14 +54,8 @@ const AMF0_MAX_VALUES_SERVER: usize = 4096;
 /// Headend: 16 384 values, room for an `onMetaData` with a keyframe index.
 const AMF0_MAX_VALUES_HEADEND: usize = 16_384;
 
-/// Embedded: 16 KiB of command body, several times a real `connect`. Provisional until measured on armv7/wasm32 (#4766).
-const SERVER_MAX_COMMAND_LEN_EMBEDDED: usize = 16 * 1024;
-/// Device: 32 KiB of command body, several times a real `connect`.
-const SERVER_MAX_COMMAND_LEN_DEVICE: usize = 32 * 1024;
-/// Server: 64 KiB of command body, several times a real `connect`.
-const SERVER_MAX_COMMAND_LEN_SERVER: usize = 64 * 1024;
-/// Headend: 64 KiB of command body, several times a real `connect`.
-const SERVER_MAX_COMMAND_LEN_HEADEND: usize = 64 * 1024;
+/// Every profile: 64 KiB of command body, several times a real `connect`.
+const SERVER_MAX_COMMAND_LEN: usize = 64 * 1024;
 
 /// Embedded: 2 wrong stream keys, a mistyped key and its retry. Provisional until measured on armv7/wasm32 (#4766).
 const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_EMBEDDED: u32 = 2;
@@ -104,18 +86,8 @@ impl ChunkLimits {
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
         Self {
-            max_chunk_size: profile.select(
-                CHUNK_MAX_CHUNK_SIZE_EMBEDDED,
-                CHUNK_MAX_CHUNK_SIZE_DEVICE,
-                CHUNK_MAX_CHUNK_SIZE_SERVER,
-                CHUNK_MAX_CHUNK_SIZE_HEADEND,
-            ),
-            max_message_len: profile.select(
-                CHUNK_MAX_MESSAGE_LEN_EMBEDDED,
-                CHUNK_MAX_MESSAGE_LEN_DEVICE,
-                CHUNK_MAX_MESSAGE_LEN_SERVER,
-                CHUNK_MAX_MESSAGE_LEN_HEADEND,
-            ),
+            max_chunk_size: CHUNK_MAX_CHUNK_SIZE,
+            max_message_len: CHUNK_MAX_MESSAGE_LEN,
             max_csids: profile.select(
                 CHUNK_MAX_CSID_EMBEDDED,
                 CHUNK_MAX_CSID_DEVICE,
@@ -227,12 +199,7 @@ impl ServerLimits {
         Self {
             chunk: ChunkLimits::for_profile(profile),
             amf0: Amf0Limits::for_profile(profile),
-            max_command_len: profile.select(
-                SERVER_MAX_COMMAND_LEN_EMBEDDED,
-                SERVER_MAX_COMMAND_LEN_DEVICE,
-                SERVER_MAX_COMMAND_LEN_SERVER,
-                SERVER_MAX_COMMAND_LEN_HEADEND,
-            ),
+            max_command_len: SERVER_MAX_COMMAND_LEN,
             max_failed_publish_attempts: profile.select(
                 SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_EMBEDDED,
                 SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_DEVICE,
@@ -314,7 +281,7 @@ mod tests {
     fn server_and_headend_literals_are_pinned() {
         let chunk = ChunkLimits::for_profile(Profile::Server);
         assert_eq!(chunk.max_chunk_size, 16 * 1024 * 1024);
-        assert_eq!(chunk.max_message_len, 8 * 1024 * 1024);
+        assert_eq!(chunk.max_message_len, 16 * 1024 * 1024);
         assert_eq!(chunk.max_csids, 64);
         assert_eq!(chunk.max_in_progress_bytes, 16 * 1024 * 1024);
         assert_eq!(
@@ -353,10 +320,15 @@ mod tests {
     }
 
     #[test]
-    fn every_preset_holds_a_4k_keyframe_message() {
+    fn per_unit_caps_are_equal_on_every_profile() {
         for profile in Profile::ALL {
             let chunk = ChunkLimits::for_profile(profile);
-            assert!(chunk.max_message_len >= 8 * 1024 * 1024, "{profile:?}");
+            assert_eq!(chunk.max_message_len, 16 * 1024 * 1024, "{profile:?}");
+            assert_eq!(
+                crate::server::ServerLimits::for_profile(profile).max_command_len,
+                64 * 1024,
+                "{profile:?}"
+            );
             assert!(
                 chunk.max_in_progress_bytes >= chunk.max_message_len as usize,
                 "{profile:?}"
@@ -367,12 +339,9 @@ mod tests {
 
     #[test]
     fn capacities_grow_with_the_profile() {
-        let sizes = Profile::ALL.map(|p| ChunkLimits::for_profile(p).max_chunk_size);
-        assert!(sizes.windows(2).all(|w| w[0] <= w[1]));
+        let in_progress = Profile::ALL.map(|p| ChunkLimits::for_profile(p).max_in_progress_bytes);
+        assert!(in_progress.windows(2).all(|w| w[0] <= w[1]));
         let values = Profile::ALL.map(|p| Amf0Limits::for_profile(p).max_values);
         assert!(values.windows(2).all(|w| w[0] <= w[1]));
-        let bytes =
-            Profile::ALL.map(|p| crate::server::ServerLimits::for_profile(p).max_command_len);
-        assert!(bytes.windows(2).all(|w| w[0] <= w[1]));
     }
 }
