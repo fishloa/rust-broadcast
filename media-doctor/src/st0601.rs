@@ -92,7 +92,7 @@ fn scalar_of(value: St0601Value<'_>) -> PayloadScalar {
         St0601Value::Unsigned(v) => PayloadScalar::Unsigned(v),
         St0601Value::Signed(v) => PayloadScalar::Integer(v),
         St0601Value::Text(text) => PayloadScalar::Text(text.to_string()),
-        St0601Value::Time(ts) => PayloadScalar::Timestamp(ts.as_microsecond().max(0) as u64),
+        St0601Value::Time(ts) => timestamp_scalar(ts.as_microsecond()),
         St0601Value::Nested(set) => PayloadScalar::Bytes(Bytes::copy_from_slice(set.raw())),
         St0601Value::Pack(pack) => PayloadScalar::Bytes(Bytes::copy_from_slice(pack.raw())),
         St0601Value::Bytes(bytes) => PayloadScalar::Bytes(Bytes::copy_from_slice(bytes)),
@@ -100,6 +100,14 @@ fn scalar_of(value: St0601Value<'_>) -> PayloadScalar {
         St0601Value::Invalid => PayloadScalar::Text(INVALID.to_string()),
         _ => PayloadScalar::Text(INVALID.to_string()),
     }
+}
+
+/// A timestamp the read-out cannot state as microseconds since the epoch is
+/// `INVALID`, never a clamped zero.
+fn timestamp_scalar(micros: i64) -> PayloadScalar {
+    u64::try_from(micros)
+        .map(PayloadScalar::Timestamp)
+        .unwrap_or_else(|_| PayloadScalar::Text(INVALID.to_string()))
 }
 
 #[cfg(test)]
@@ -339,5 +347,15 @@ mod tests {
             value(&values, "checksum_valid"),
             &PayloadScalar::Boolean(true)
         );
+    }
+
+    /// A negative Precision Time Stamp is never clamped to the epoch.
+    #[test]
+    fn a_negative_timestamp_is_invalid_not_clamped() {
+        assert_eq!(
+            timestamp_scalar(-1),
+            PayloadScalar::Text(INVALID.to_string())
+        );
+        assert_eq!(timestamp_scalar(42), PayloadScalar::Timestamp(42));
     }
 }
