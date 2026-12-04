@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The FLV demuxer reports a truncated AVC or AAC tag body as `DamageKind::MediaUnitDropped` at that tag's offset instead of skipping it silently; non-AVC/non-AAC tags stay out of scope (#4792).
 - PMT `ES_info` merging stops at the first malformed inherited descriptor and drops its incomplete tail before appending synthesized descriptors, so the emitted loop is framed correctly and codec-identifying descriptors are no longer swallowed by a declared-but-missing body (#4789).
 - The RTP packetiser sets the marker bit only on the last packet of an AAC access unit, including after a discontinuity: RFC 3640 §3.1's marker is the end of the AU, not RFC 3551 §4.1's generic start-of-talkspurt. A fragmented first AU after a break is no longer discarded by reassemblers (#4781).
 - The `transmux` binary sizes its limits with `Profile::Headend` in place of its own constants. Its values are unchanged except the MP4/HEIF caps that were unlimited, which are now the preset's finite numbers (2^24 items, properties and references, 2^30 fragment samples, 2^24 item ranges, a 1 GiB resync scan); the 64 MiB TS PES unit ceiling stays the binary's own (#4766). The binary now keeps up to 16 MiB of top-level `free`, `skip`, `uuid` and file-level `meta` boxes it read (`max_carried_box_bytes` was 0) so a rewrite reproduces them byte-exact instead of dropping them (#4766).
