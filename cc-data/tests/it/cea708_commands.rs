@@ -823,7 +823,8 @@ fn set_depth_applies_to_the_linked_service_and_is_reported() {
         ServiceLink::Two,
         CommandType::OneSegment,
         CaptionDisparityData::fixed(false, 3, -7),
-    );
+    )
+    .unwrap();
     let set_depth_bytes = command.try_to_bytes().unwrap();
     let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
     cmds.extend_from_slice(&set_depth_bytes);
@@ -894,7 +895,8 @@ fn service_link_codes_outside_adjunct_service_are_skipped_generically() {
         ServiceLink::Two,
         CommandType::OneSegment,
         CaptionDisparityData::fixed(false, 3, -7),
-    );
+    )
+    .unwrap();
     let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
     cmds.extend_from_slice(&command.try_to_bytes().unwrap());
     cmds.push(b'Z');

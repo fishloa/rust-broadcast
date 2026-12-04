@@ -425,18 +425,23 @@ fn parse_body(body: &[u8]) -> Result<CaptionDisparityData, crate::Error> {
 }
 
 impl SetDepth {
-    /// Build a SetDepth command for the linked standard service.
-    #[must_use]
-    pub const fn new(
+    /// Build a one-segment SetDepth command for the linked standard service.
+    /// Multi-segment commands cannot be parsed or serialized as one body.
+    pub fn new(
         service_link: ServiceLink,
         command_type: CommandType,
         data: CaptionDisparityData,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, crate::Error> {
+        if !matches!(command_type, CommandType::OneSegment) {
+            return Err(crate::Error::InvalidSetDepth {
+                reason: "SetDepth requires a one-segment command",
+            });
+        }
+        Ok(Self {
             service_link,
             command_type,
             data,
-        }
+        })
     }
 }
 
@@ -448,6 +453,11 @@ impl Serialize for SetDepth {
     }
 
     fn serialize_into(&self, out: &mut [u8]) -> Result<usize, crate::Error> {
+        if !matches!(self.command_type, CommandType::OneSegment) {
+            return Err(crate::Error::InvalidSetDepth {
+                reason: "SetDepth requires a one-segment command",
+            });
+        }
         let len = self.serialized_len();
         if out.len() < len {
             return Err(crate::Error::BufferTooShort(
@@ -691,5 +701,23 @@ mod consistency_tests {
         assert!(data.temporal.is_none());
         let temporal = data.with_temporal(-3, alloc::vec![DisparitySegment::new(1, 1).unwrap()]);
         assert_eq!(temporal.temporal.as_ref().unwrap().alternate, -3);
+    }
+}
+
+#[cfg(test)]
+mod command_type_tests {
+    use super::*;
+
+    #[test]
+    fn multi_segment_command_cannot_be_built_or_written() {
+        let command = SetDepth::new(
+            ServiceLink::One,
+            CommandType::Beginning,
+            CaptionDisparityData::fixed(true, 0, 0),
+        );
+        match command {
+            Ok(command) => assert!(command.try_to_bytes().is_err()),
+            Err(_) => {}
+        }
     }
 }
