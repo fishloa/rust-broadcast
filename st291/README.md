@@ -124,7 +124,8 @@ More runnable programs: `cargo run -p st291 --example build_anc`,
   §6.5/§6.7), so `AncPacket` stores neither: they are recomputed on serialize
   and a parsed packet whose stored words disagree is rejected
   (`Error::DataCountMismatch` / `Error::ChecksumMismatch`). Helpers:
-  `with_parity`, `compute_checksum`, `verify_checksum`, `build`.
+  `with_parity`, `compute_checksum`, `verify_checksum`, `build`, and
+  `build_words` (raw 10-bit UDW values, which have no parity rule).
 - **`ts` transport**: the PES header is parsed and written by the shared
   `mpeg-pes` codec (`mpeg_pes::PesPacket`), then ST 2038's pinned fields are
   validated. `AncDataDescriptor` (PMT ES-loop descriptor, tag
