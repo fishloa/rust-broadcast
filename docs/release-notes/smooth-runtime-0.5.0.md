@@ -2,6 +2,66 @@
 
 _Released 2026-12-04._
 
+This release moves Smooth retry decisions and damage reporting to callers, and shares the manifest name and URL grammar with the writer. It follows smooth-runtime 0.4.0 and joins the broadcast-core 0.1 contract. It is a breaking release: constructors take new required bounds, retry pacing is emitted rather than scheduled internally, and output backpressure and clock types changed.
+
+## Highlights
+
+- A failed fetch produces `Output::Retry(Retry)` with its one-based attempt; the caller waits as long as its own backoff and `Retry-After` require and passes the value to `SmoothClient::retry`. `next_deadline` now covers only the live manifest refresh (#4641).
+- A drop reports why it happened: a manifest that failed to fetch or parse, a fragment skipped after retries, an unresolvable URL, a stream that vanished and a stream skipped as neither video nor audio. One report also covers a timeline that cannot be enumerated on refresh, and every reader-damaged fragment produces `Output::Damage` (#4246).
+- Each fragment is demuxed on the stream's own long-lived `Mp4Demux` stage, fed the synthetic init once; a damaged fragment costs only itself and the next fragment demuxes normally. The origin uses one stage per stream too (issue #4244).
+- The origin takes stream names and `StreamIndex@Url` patterns from `broadcast_smooth::{stream_name, FragmentUrlPattern}` and fetches a level with custom attributes by its expanded path, never a literal `{CustomAttributes}` (R4-1, #4697).
+- A 64-bit `moof` on an encrypted fragment is now classified as encrypted instead of failing the fetch, and the protection, track-id and `tfxd` probes come from `isobmff::smooth` (#4418).
+- Smooth request paths read only canonical decimal spellings, so `QualityLevels(+2500000)` and `Fragments(video=00)` are no request (#4622).
+
+```rust
+use broadcast_core::stage::Instant;
+use smooth_runtime::client::{Output, Retry};
+
+match client.next_output() {
+    Some(Output::Retry(retry)) => {
+        let _: Retry = retry;
+        client.retry(retry);
+    }
+    Some(Output::Damage(damage)) => {
+        let _ = damage;
+    }
+    None => {}
+}
+let deadline: Option<Instant> = client.next_deadline();
+```
+
+## Breaking changes and migration
+
+### Time and engine verbs
+
+- `SmoothClient::on_manifest`, `on_fragment` and `on_failure` take the clock last (`on_manifest(id, bytes, now)`), and `next_deadline` returns `Option<Instant>` instead of `Option<u64>` microseconds. `RequestId` and `StreamId` keep their numbers private: `new(n)` and `get()`.
+- `Instant` is `broadcast_core::stage::Instant` (#4485, #4513). Wire-contract items come from `broadcast_core`, not `broadcast_common`.
+
+### Limits and construction
+
+- `SmoothClientConfig::new` takes a `SmoothTuning`, which supplies manifest bounds, live join distance, give-up counts and held/fragment/plan caps; `DEFAULT_*` constants are deleted (#4489, #4243).
+- `SmoothClientConfig::manifest_xml`/`with_manifest_xml` and `SmoothTuning::manifest_xml` become `manifest`/`with_manifest` over `broadcast_smooth::SmoothLimits` (#4560).
+- `SmoothClientConfig::new(manifest_url, max_queued_output_bytes, isobmff_limits)` and `SmoothOriginConfig::new(trunk, segments, tracks, isobmff_limits)` take the reader bounds from the caller (#4377, #4489). `max_queued_output_bytes: NonZeroUsize` stops fetches until `next_output` drains; `SmoothClientConfig::default` is removed (#4367).
+- `server::SmoothOriginConfig::new` takes a `BitrateEstimate`: advertised floors, ceilings, bits per pixel and assumed geometry and audio format are caller-owned (#4489).
+- `server` and its re-exports are behind the new `server` feature; `std` alone no longer links `media-plane` (#4438).
+
+### Failure handling
+
+- The client no longer owns retry pacing. Removed: `SmoothClientConfig::backoff`/`jitter_seed`, `FetchFailure::retry_after`, `SmoothError::InvalidBackoff`, `DEFAULT_BACKOFF_STEPS`, `DEFAULT_BACKOFF_CAP` and `DEFAULT_JITTER_SEED`. Handle `Output::Retry` and report the chosen wait through `SmoothClient::retry`.
+- Manifest and fragment failure counts use `broadcast_net::failures::Attempts` and `verdict`; runtime modules come from `broadcast_net`, not `broadcast_common` (#4403, #4243).
+
+### Contract
+
+- Follows the broadcast-core 0.1 contract: shared error kinds are `#[non_exhaustive]` with `Kind::new(..)`, bit writes past the end are `OutputBufferTooSmall`, `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns `Result`, `Demand` is an enum and damage reports carry `broadcast_core::ids::TrackId` with `with_*` builders. Struct-like error variants are `#[non_exhaustive]`: use `..` in patterns and constructors from other crates.
+
+## Fixed
+
+- **Damage:** a damaged fragment is reported once, with the streaming reader's kind, box and byte offset, instead of adding a second `MediaUnitDropped` report; a track that cannot be set up is reported before the session ends with `TrackSetup`; manifest and timeline failures are reported as drops (#4246).
+- **Requests and protection:** canonical decimal request spellings only (#4622); expanded custom-attribute paths are fetched (#4697); 64-bit `moof` encrypted fragments are classified correctly (#4418).
+- **Test ownership:** engine tests no longer assert Retry-After gaps computed by the test harness; pacing is tested through the public `broadcast-client` `Session` (#4641).
+
+## Full changelog
+
 ### Breaking
 
 - `SmoothClient::on_manifest`, `on_fragment` and `on_failure` take the clock last (`on_manifest(id, bytes, now)`); `next_deadline` returns `Option<Instant>` (was `Option<u64>` microseconds). `RequestId` and `StreamId` keep their numbers private: `new(n)` and `get()`.

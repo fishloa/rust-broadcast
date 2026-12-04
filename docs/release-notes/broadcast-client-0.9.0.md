@@ -2,6 +2,57 @@
 
 _Released 2026-12-04._
 
+This release makes a configuration refuse mistakes instead of repairing them, and gives hosts one damage policy and one retry decision across every source. It follows broadcast-client 0.8.0 and adopts the broadcast-core 0.1 and broadcast-net runtime contracts. It is a breaking release: library defaults are gone, configuration structs are built from explicit bounds, and most input methods now take the clock last.
+
+## Highlights
+
+- One `Config::damage_policy` controls every source. HLS, DASH, Smooth, RTSP, SRT, RTP and UDP publish what their readers skipped as `Event::Damage`; with `Fail`, the session ends after the report with `ErrorKind::DamageRefused` (#4243).
+- Read-ahead backpressure is available for every pull source. `ReadAhead` bounds how far delivered media runs ahead in media time or accepted bytes; TS-HTTP and interleaved RTSP emit `Action::PauseRead`/`ResumeRead`, while HLS, DASH and Smooth stop scheduling fetches (#4085, #4086). The library chooses no numbers and `Unlimited` never paces.
+- A TS-over-HTTP source refuses an invalid configuration at `Session::open`: zero `min_span`, too-small timers, a bad `stall_reconnect` or an unrunnable backoff. `TsHttpConfig::new` now returns `Result`, and `clamped` is deleted (#4702, R6-2, R6-7).
+- An SDP-described RTP source demultiplexes by media-section port and then payload type, so two sections sharing a payload type no longer overwrite one another; lost sequence runs are reported once each as damage (R6-4, #4702).
+- `mp4_range::RangeReader` is a sans-IO HTTP range driver over the `isobmff` reader: it widens short demands to the caller's `min_fetch`, reports `200` and `416` as typed errors, and now passes `DriverStep::Damage` through to a player.
+- The SRT source drives `srt_runtime::CallerLink` instead of its own handshake and ARQ copy, sends Keep-Alives on an idle connection, and reports unparseable datagrams and undecryptable packets once per cause (#4232).
+
+```rust
+use broadcast_client::ConnId;
+
+let id = ConnId::new(7);
+let n = id.get();
+```
+
+## Breaking changes and migration
+
+### Configuration and bounds
+
+- `Config`, `TsHttpConfig`, `UdpConfig`, `PlayoutConfig`, `SrtCallerConfig` and `DashConfig` have no `Default`. Build the plain `bounds` structs (`SessionLimits`, `SessionTimings`, `TsHttpBounds`, `TsHttpTimings`, `UdpReorderLimits`, `SrtTimings`, `DashBounds`, `DashTimings`, `PlayoutLeads`) and pass them; the `DEFAULT_*` constants are no longer library API (#4509). `multimux::client_defaults` holds the numbers that application uses.
+- `TsHttpConfig::new` returns `Result<TsHttpConfig, TsHttpConfigError>` and `Config::validate` covers `ts_http`; `max_inflight_segments = 0` and `max_key_failures = 0` are refused (#4702). `TsHttpBounds::max_refused_reason_bytes`, `TsHttpTimings::min_span`, `SessionTimings::tracks_hold_settle` and `SessionLimits::si_gate_capacity` are caller-owned (#4583, #4560).
+- `Config::tracks_hold_max_media`/`tracks_hold_max_wall` become `Config::tracks_hold: TracksHold`: `Off` announces as streams resolve, `Bounded { max_media, max_wall }` requires both bounds.
+- `bounds::SrtTimings` and `srt::SrtCallerConfig` carry required `drift_window`, `mtu`, `max_flow_window_size`, `handshake_retransmit_after`, `handshake_max_retries` and ARQ bounds (#4702). `SrtCallerConfig::new(timings, udp)` takes `broadcast_net::net::UdpOptions` explicitly (#4664).
+- `Config::hls_bounds` carries `hls_runtime::client::ClientBounds` with required `max_segment_failures` and `max_playlist_failures`; a caller that wants retry-forever passes `u32::MAX` (#4243). `Config::smooth` carries `SmoothTuning` (#4489), and `bounds::RtmpPlayBounds` gains `flv_max_resync_bytes` (#4648).
+- `Timeouts` and `ReconnectPolicy` have no `Default`, and the failure counter is `broadcast_net::failures` (#4243). `Config::auth_limits`, `healthy_connection`, `max_reorder_ahead`, `max_reported_notices`, `rtsp_limits`, `max_sdp_tracks`, `wake_tick`, `isobmff_limits` and `rtp` bounds are caller-supplied (#4391, #4392, #4390, #4372, #4378).
+
+### Time, verbs and IDs
+
+- Inputs take the clock last: `set_wall_clock(unix, now)`, `select_variant(index, now)`, `on_playback_position(position, now)`, `set_rendered_tracks(tracks, now)`, `hint(hint, now)`, `set_credentials(creds, now)`, `select_audio_rendition(index, now)`. `ConnId` keeps its number private: `new(n)` and `get()`.
+- `Action::HttpRequest::byte_range` carries `Option<broadcast_core::range::ByteRange>`; render it with `broadcast_net::range::range_header`. A response to an empty range is refused regardless of status (#4672).
+- Wire-contract items come from `broadcast_core`, not `broadcast_common`; runtime modules come from `broadcast_net` (#4403). `WallClock` is `broadcast_net::mono_utc::MonoUtc`.
+- Re-exports of other crates' types are deleted: import `Credentials` from `broadcast_auth`, DASH config types from `dash_runtime::client::config`, `ClockSource` from `dash_runtime::timing::clock`, media IR types from `transmux` and buffering types from `buffering_runtime`.
+- `ErrorKind::RequestRefused::method` is a `RequestPhase` with `name()`. `TSHTTP` damage policy no longer deserializes. Struct-like error variants are `#[non_exhaustive]`: use `..` in patterns and constructors from other crates.
+
+### Contract
+
+- Follows the broadcast-core 0.1 contract: shared error kinds are `#[non_exhaustive]` with `Kind::new(..)`, bit writes past the end are `OutputBufferTooSmall`, `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns `Result`, `Demand` is an enum and damage reports carry `broadcast_core::ids::TrackId` with `with_*` builders.
+
+## Fixed
+
+- **Configuration:** invalid TS-HTTP timings and zero segment/key counts are refused at open (#4702); Smooth `Retry-After` is covered through the public `Session` for seconds and HTTP-date forms, clamped to `max_retry_after` (#4641); a zero-wait Smooth retry is issued in the same pump (#4462).
+- **Requests:** an in-flight request table takes a typed `http::Method`, so an invalid value can no longer be sent as one (#4622); the Smooth source follows redirects and 401 challenges through the shared route helper; one redirect-status table is shared by the HTTP pulls and RTSP source.
+- **Damage:** RTP losses are reported with their sequence runs and dropped access units; an MP4 read over ranges reports truncation and `DriverStep::Damage` instead of ending quietly early.
+- **Timers:** source microsecond timers round deadlines up to the whole microsecond, so a retry never fires early; with one shared stall-notice schedule, RTSP no longer reports every second for ever (#4433).
+- **Tests:** the handshake test that passed with a broken origin was removed; `control_timestamps_count_from_the_start_of_a_slow_handshake` fails without the fix (#4689).
+
+## Full changelog
+
 ### Breaking
 
 - `bounds::SrtTimings` and `srt::SrtCallerConfig` carry a required `drift_window` (`NonZeroU32`), the TSBPD drift-sampling window the SRT draft leaves to the caller (#4702).

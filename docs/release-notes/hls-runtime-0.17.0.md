@@ -2,6 +2,60 @@
 
 _Released 2026-12-04._
 
+This release moves HLS playback and origin work onto the shared core contract and makes memory, failure and damage behaviour explicit at the caller's discretion. It follows hls-runtime 0.16.0 and brings in the broadcast-core 0.1 contract. It is a breaking release: client and origin constructors take new caller bounds, engine verbs were renamed, and several runtime types moved to `broadcast-net` and `media-plane`.
+
+## Highlights
+
+- The playback client keeps one streaming ISO BMFF demuxer per Media Initialization Section. Each segment body is fed in bounded pieces instead of being copied and demuxed as `init ++ segment`, so a damaged segment costs only itself; `ClientBounds::demux_feed_bytes` supplies the piece size (#4368).
+- Failure counting is now the client's, shared with DASH and Smooth: `HlsClient::on_failure(FailedFetch, Failure)` answers `Retry`, `GiveUp` or `Skipped`, and `ClientBounds` supplies the segment and playlist limits (#4243).
+- The client hands out at most `max_outstanding_resource_fetches` Part/Segment requests at a time and works a long playlist in order as answers arrive. A VOD or EVENT playlist no longer issues every segment fetch at once (#4368).
+- One damage report reaches the player per fault: the streaming reader's own `DemuxEvent::Damage`, forwarded verbatim. A master playlist with no usable variant returns `Error::NoSuchVariant` again instead of panicking on an empty list.
+- Origin resources have one filename grammar in `server::resource`: `ResourceFile::parse` and the `InitFile`/`SegmentFile`/`PartFile` name pairs, so an adapter no longer spells the grammar itself (#4440). An origin can also start from a predecessor's media and discontinuity sequence with `server::HlsContinuation` (#4441).
+- SCTE 35 `emsg` boxes are written as version 1 with a PeriodStart-relative `presentation_time`, and an unknown duration round-trips as `0xFFFFFFFF`. The I-frame playlist now rejects an `_HLS_msn` more than two segments past its last one (214-1 2024 §7.7.1(2), §7.7.3(4); RFC 8216bis §6.2.5.2, R8-16, #4707).
+
+```rust
+use broadcast_core::stage::Instant;
+use broadcast_net::failures::Failure;
+use hls_runtime::client::{FailedFetch, FailureVerdict};
+
+let verdict: FailureVerdict = client.on_failure(FailedFetch::Playlist, Failure::Timeout)?;
+let deadline: Option<Instant> = client.next_deadline(now);
+```
+
+## Breaking changes and migration
+
+### Caller bounds and construction
+
+- `HlsClientConfig::new` takes `max_queued_output_bytes: NonZeroUsize`, the parser `Limits`, `ClientBounds`, `isobmff_limits` and TS demux bounds; none has a default and the old `MAX_PENDING_*`, `MAX_INIT_SLOTS`, `MAX_RELOAD_WAIT_MS`, `RELOAD_WAIT_DIVISOR`, `DEMUX_FEED_BYTES`, `DEFAULT_ISOBMFF_LIMITS` and `max_pes_unit_bytes` are gone (#4367, #4368, #4377, #4387).
+- `ClientBounds` gains `max_outstanding_resource_fetches`, `max_segment_failures` and `max_playlist_failures`, plus the init, error, diagnostic, reload and demux bounds (#4710, #4387). `Error::InitSlotsFull` and `Error::FurtherErrors` are new.
+- `server::HlsOriginConfig::new` takes `max_frame_rate_millihertz`, `isobmff_limits`, `init_history`, `instance` and `max_cached_renders`; wall-clock token generation, `MAX_CACHED_RENDERS` and `server::BLOCKING_RELOAD_TIMEOUT` are deleted (#4583, #4387, #4431). The origin reads no clock.
+- `server::event::SplicedSegments::new` takes a `NonZeroUsize` capacity.
+
+### Engine verbs and types
+
+- `HlsClient::poll_timeout(now)` is `next_deadline(now)`; `on_error(id)` is `on_abandoned(id)`; `on_key_error(id)` is `on_key_failure(id)`. `skip_resource` now returns `Result<()>`, and a `DamagePolicy::Fail` report stops the client.
+- `Action::FetchResource::byte_range` is `Option<broadcast_core::range::ByteRange>` (was `broadcast_net::range::ByteSpan`); the serialised form is unchanged. `broadcast_hls::ByteRange` is now `SubRange` (#4672).
+- `media_plane::ids::PartIndex` is gone: use `broadcast_hls::PartIndex`. `client::VariantPolicy`, `client::choose_variant` and `server::{Generation, PartIndex, SegmentSeq}` are no longer re-exported; use `broadcast_net::abr::{Policy, choose_variant}` and `media_plane::ids` (#4560).
+- A `timed_metadata::MediaTime` argument or field is built with `MediaTime::from_90khz_ticks` and read with `ticks_90khz()`.
+- `VariantInfo` carries its declaration as `abr::Variant` in `variant` instead of `bandwidth`, `average_bandwidth`, `resolution` and `codecs` fields; `MasterSelection` adds `variant`. `VariantPolicy` is deleted in favour of `broadcast_common::abr::Policy` (issue #4244).
+- Runtime modules come from `broadcast_net`, not `broadcast_common` (#4403). Wire-contract items come from `broadcast_core` (#4485, #4513).
+- `server`/its origin engine is behind the new `server` feature; `std` alone no longer links `media-plane` (#4438). The `origin_playlist` and `client_stepping` examples require `server`.
+- Struct-like error variants are `#[non_exhaustive]`: use `..` in patterns and constructors from other crates.
+
+### Contract
+
+- Follows the broadcast-core 0.1 contract: shared error kinds are `#[non_exhaustive]` with `Kind::new(..)`, bit writes past the end are `OutputBufferTooSmall`, `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns `Result`, `Demand` is an enum and damage reports carry `broadcast_core::ids::TrackId` with `with_*` builders.
+
+## Fixed
+
+- **Origin and resource names:** in-progress segment numbers no longer add the Media Sequence offset twice (R11-h, #4711); signed or leading-zero indices no longer alias canonical names (#4622); `_HLS_part` is sent only for playlists with parts; an `EXT-X-MAP` on TS segments supplies PAT and PMT (R10-6, R10-8, R10-9, R10-10).
+- **Segment and part handling:** an unusable key URI or overflowing range skips only that segment; skipped segments no longer advance the cursor, a failed decrypt leaves no stale draining MSN, and a byte range of length zero fetches the whole resource (R10-1, R10-2, R10-11 to R10-14, #4672).
+- **Pacing:** a blocking reload names `_HLS_part` only when parts exist, and an unchanged reply is paced by `Wait`; a merged `EXT-X-SKIP` view is trimmed to `max_segments` and an unmergeable delta triggers a full reload (R10-3, R10-7, #4710).
+- **Damage and memory:** one report per damaged segment (#4368); playlist diagnostics hold an eight-byte digest, cleared at the bound (#4370); a master playlist with no usable URI returns `Error::NoSuchVariant` instead of panicking, found by `hls_client_feed`.
+- **Duration checks:** the opt-in segment-duration check measures the stating track (`transmux::segmenter::stating_track`) rather than the longest one, so audio running past video is no finding.
+
+## Full changelog
+
 ### Fixed
 
 - Spliced SCTE 35 `emsg` boxes are version 1 with `presentation_time` relative to PeriodStart, and an unknown duration is written as `0xFFFFFFFF` and read back as unknown (214-1 2024 §7.7.1(2), §7.7.3(4)); the event-box citation names that part.
