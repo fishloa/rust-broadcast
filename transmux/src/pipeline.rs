@@ -379,6 +379,7 @@ pub enum FrameRateBasis {
 }
 
 impl FrameRateBasis {
+    /// The human-readable name of the rate-derivation basis.
     pub fn name(&self) -> &'static str {
         match self {
             FrameRateBasis::Normative => "normative",

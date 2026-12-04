@@ -264,12 +264,16 @@ impl DisplayGeometry {
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UserDataCarriage {
+    /// AVC SEI `afd_data()`/`bar_data()` (ISO/IEC 14496-10).
     AvcSei,
+    /// HEVC prefix SEI `afd_data()`/`bar_data()` (ISO/IEC 14496-10).
     HevcPrefixSei,
+    /// MPEG-2 picture user data (ISO/IEC 13818-1 §2.4.3.6).
     Mpeg2PictureUserData,
 }
 
 impl UserDataCarriage {
+    /// The human-readable name of the carrying wrapper.
     pub fn name(&self) -> &'static str {
         match self {
             Self::AvcSei => "AVC SEI",
@@ -287,7 +291,9 @@ pub struct ActiveFormat {
     /// `None` when the last afd_data() had active_format_flag == 0, or no AFD
     /// has been seen.
     pub afd: Option<ActiveFormatDescription>,
+    /// The safe-area bars, when present in the same wrapper as the AFD.
     pub bar_data: Option<BarData>,
+    /// Which wrapper carried the AFD and bars into the IR.
     pub carriage: UserDataCarriage,
 }
 
@@ -320,6 +326,7 @@ pub enum AfdPersistence {
 }
 
 impl AfdPersistence {
+    /// The human-readable name of the persistence policy.
     pub fn name(&self) -> &'static str {
         match self {
             Self::UntilReplaced => "until replaced",
@@ -456,7 +463,9 @@ pub struct DisplayChangeSet {
     pub video_signal: bool,
     /// [`DisplayGeometry::overscan_appropriate`] changed.
     pub overscan: bool,
+    /// The active format description or its absence changed.
     pub afd: bool,
+    /// The picture-level bar data changed.
     pub bar_data: bool,
 }
 

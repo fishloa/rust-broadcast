@@ -20,7 +20,10 @@ pub enum Error {
     /// SCTE-35 carriage scheme.
     #[error("emsg scheme {scheme:?} is not a SCTE-35 carriage scheme")]
     #[non_exhaustive]
-    UnsupportedScheme { scheme: String },
+    UnsupportedScheme {
+        /// The `emsg` `scheme_id_uri` that was rejected, verbatim.
+        scheme: String,
+    },
     /// SCTE-35 parse failure.
     #[error("SCTE-35: {0}")]
     Scte35(#[from] scte35_splice::Error),
@@ -39,7 +42,12 @@ pub enum Error {
     /// emsg ↔ SegmentTiming `timescale` mismatch.
     #[error("emsg timescale ({emsg}) does not match SegmentTiming timescale ({timing})")]
     #[non_exhaustive]
-    EmsgTimescaleMismatch { emsg: Timescale, timing: Timescale },
+    EmsgTimescaleMismatch {
+        /// The `timescale` declared by the `emsg` box.
+        emsg: Timescale,
+        /// The `timescale` declared by the DASH `SegmentTiming`.
+        timing: Timescale,
+    },
     /// The emsg states a `timescale` of 0, which no time can be read in.
     #[error("emsg timescale is 0")]
     EmsgZeroTimescale,
