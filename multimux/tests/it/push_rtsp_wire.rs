@@ -46,7 +46,8 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
     use rtp_packet::rtcp::SenderReport;
 
     const MARGIN: Duration = Duration::from_millis(300);
-    const NTP_RTP_TOLERANCE_TICKS: u32 = 90_000;
+    const RTP_CLOCK_HZ: i128 = 90_000;
+    const NTP_RTP_TOLERANCE_TICKS: i128 = RTP_CLOCK_HZ / 10;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -133,12 +134,13 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
 
     let first = &reports[0];
     let last = reports.last().expect("at least one report");
-    let ntp_delta = i128::from(last.ntp_msw) - i128::from(first.ntp_msw)
-        + (i128::from(last.ntp_lsw) - i128::from(first.ntp_lsw)) / (1i128 << 32);
+    let ntp_fixed =
+        |report: &SenderReport| (i128::from(report.ntp_msw) << 32) | i128::from(report.ntp_lsw);
+    let ntp_delta = ntp_fixed(last) - ntp_fixed(first);
     let rtp_delta = i128::from(last.rtp_timestamp) - i128::from(first.rtp_timestamp);
-    let ntp_ticks = ntp_delta * 90_000;
+    let ntp_ticks = (ntp_delta * RTP_CLOCK_HZ) >> 32;
     assert!(
-        (ntp_ticks - rtp_delta).abs() <= i128::from(NTP_RTP_TOLERANCE_TICKS),
+        (ntp_ticks - rtp_delta).abs() <= NTP_RTP_TOLERANCE_TICKS,
         "NTP/RTP pair drifted: {ntp_ticks} vs {rtp_delta}"
     );
 }
