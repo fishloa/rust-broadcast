@@ -28,9 +28,10 @@ fn main() {
     for rate in [FrameRate::Fps30, FrameRate::Fps25, FrameRate::Fps24] {
         let bgf = frame.binary_group_flags(rate);
         println!(
-            "{rate}: polarity_correction={} binary_group_usage={}",
+            "{rate}: polarity_correction={} binary_group_usage={} frame in range={}",
             frame.polarity_correction(rate),
-            bgf.usage()
+            bgf.usage(),
+            frame.validate_for_rate(rate).is_ok()
         );
     }
 

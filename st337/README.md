@@ -6,7 +6,8 @@
 SMPTE ST 337:2015 burst-preamble framing for non-PCM audio and data carried in
 an AES3 serial digital audio interface: typed parse/serialize of the
 `Pa`/`Pb`/`Pc`/`Pd` (and extended `Pe`/`Pf`) preamble plus the opaque payload,
-`no_std` + `alloc`.
+`no_std` + `alloc`. The [crate-root guide](https://docs.rs/st337) has the
+quickstart and the `How do I...` task index.
 
 ## What it does / what it does not
 
@@ -61,7 +62,8 @@ burst.serialize_into(&mut bytes).unwrap();
 assert_eq!(Burst::parse(&bytes).unwrap(), burst);
 ```
 
-More: `cargo run -p st337 --example build_burst`, `--example parse_burst`.
+More: `cargo run -p st337 --example build_burst`, `--example parse_burst`,
+`--example extended_burst`.
 
 ## What is implemented
 

@@ -5,7 +5,8 @@
 
 SMPTE ST 12-1:2014 Linear Time Code (LTC): parse and build the 80-bit logical
 codeword (BCD time address, drop/color flags, binary groups, sync word),
-`no_std`.
+`no_std`. The [crate-root guide](https://docs.rs/st12-1) has the quickstart and
+the `How do I...` task index.
 
 ## What it does / what it does not
 

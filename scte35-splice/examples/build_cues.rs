@@ -93,7 +93,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "splice_insert      : {} at PTS {:?} ({:?} on the 90 kHz clock)",
         event.kind(),
         event.times,
-        event.times.iter().map(|&t| ticks_to_duration(t)).collect::<Vec<_>>(),
+        event
+            .times
+            .iter()
+            .map(|&t| ticks_to_duration(t))
+            .collect::<Vec<_>>(),
     );
     assert_eq!(event.times, vec![945_000]);
     Ok(())

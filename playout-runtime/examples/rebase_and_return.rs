@@ -49,12 +49,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("ad PTS {AD_CLOCK_START} -> channel {first}");
     println!("ad PTS {wrapped_raw} (wrapped) -> channel {after_wrap}");
     assert_eq!(first, BREAK_START);
-    assert_eq!(after_wrap, BREAK_START + TICKS_PER_SECOND + TICKS_PER_SECOND / 2);
+    assert_eq!(
+        after_wrap,
+        BREAK_START + TICKS_PER_SECOND + TICKS_PER_SECOND / 2
+    );
 
     let on_air = schedule
         .active_at(BREAK_START + 10 * TICKS_PER_SECOND)
         .ok_or("nothing on air")?;
-    println!("on air ten seconds into the break: {} ({})", on_air.id, on_air.kind);
+    println!(
+        "on air ten seconds into the break: {} ({})",
+        on_air.id, on_air.kind
+    );
 
     let (point, insert) = build_splice_insert(
         BreakEdge::Return,

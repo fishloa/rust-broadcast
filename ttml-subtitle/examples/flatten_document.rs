@@ -45,7 +45,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         begin.to_nanoseconds(&ctx)?
     );
 
-    let flat: Flattened = flatten(&doc, FlattenLimits { max_style_depth: 16 })?;
+    let flat: Flattened = flatten(
+        &doc,
+        FlattenLimits {
+            max_style_depth: 16,
+        },
+    )?;
     for p in &flat.paragraphs {
         let lines: Vec<String> = p
             .lines

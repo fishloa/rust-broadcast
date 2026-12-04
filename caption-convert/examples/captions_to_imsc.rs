@@ -10,8 +10,8 @@
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
 use caption_convert::{
-    Cea608ToWebVtt, ConversionReport, Converted, ReportItem, SourceFormat, TargetFormat, check, imsc_text_from_srt,
-    imsc_text_from_webvtt,
+    Cea608ToWebVtt, ConversionReport, Converted, ReportItem, SourceFormat, TargetFormat, check,
+    imsc_text_from_srt, imsc_text_from_webvtt,
 };
 use cc_data::decode::Cea608Channel;
 
@@ -25,7 +25,10 @@ fn read(rel: &str) -> Result<String, Box<dyn std::error::Error>> {
 }
 
 fn show(label: &str, converted: &Converted) {
-    println!("--- {label}: {} bytes of IMSC 1.1 Text ---", converted.text.len());
+    println!(
+        "--- {label}: {} bytes of IMSC 1.1 Text ---",
+        converted.text.len()
+    );
     let report: &ConversionReport = &converted.report;
     if report.is_lossless() {
         println!("nothing dropped");
@@ -43,7 +46,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let mut cea608 = Cea608ToWebVtt::new(Cea608Channel::Cc1);
-    for line in read("captions/cea608-cc1-synthetic.txt")?.lines().map(str::trim) {
+    for line in read("captions/cea608-cc1-synthetic.txt")?
+        .lines()
+        .map(str::trim)
+    {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }

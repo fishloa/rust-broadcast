@@ -16,8 +16,10 @@ use scte35_splice::{
 };
 
 fn section(insert: SpliceInsert) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let section =
-        SpliceInfoSection::new_clear(AnyCommand::SpliceInsert(insert), SpliceDescriptorLoop::new(&[]));
+    let section = SpliceInfoSection::new_clear(
+        AnyCommand::SpliceInsert(insert),
+        SpliceDescriptorLoop::new(&[]),
+    );
     Ok(section.try_to_bytes()?)
 }
 
@@ -25,9 +27,7 @@ fn at(event_id: u32, out: bool, pts: u64) -> Result<SpliceInsert, Box<dyn std::e
     Ok(SpliceInsert {
         splice_event_id: event_id,
         out_of_network_indicator: out,
-        mode: SpliceMode::Program(ProgramSplice::At(SpliceTime::at(
-            Clock33::try_new(pts)?,
-        ))),
+        mode: SpliceMode::Program(ProgramSplice::At(SpliceTime::at(Clock33::try_new(pts)?))),
         ..Default::default()
     })
 }
@@ -59,7 +59,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Err(no_cue) => println!("not observed: {no_cue:?}"),
         }
-        println!("  open events: {:?}", tracker.open_events().collect::<Vec<_>>());
+        println!(
+            "  open events: {:?}",
+            tracker.open_events().collect::<Vec<_>>()
+        );
     }
     assert_eq!(tracker.open_count(), 0);
     Ok(())
