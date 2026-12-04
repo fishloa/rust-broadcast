@@ -31,7 +31,7 @@ Use it to build a DASH player or repackager without taking a dependency on an HT
 
 ## Standards supported
 
-The verified standard/edition/scope table is in [`docs/COVERAGE.md`](dash-runtime/docs/COVERAGE.md).
+The verified standard/edition/scope table is in [`docs/COVERAGE.md`](docs/COVERAGE.md).
 
 ## Quick start
 
