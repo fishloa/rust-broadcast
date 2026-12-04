@@ -2,6 +2,50 @@
 
 _Released 2026-12-04._
 
+This release makes HLS playlist parsing and rendering preserve the producer's text more faithfully, and it moves the bounds on playlist reads to the caller. It follows broadcast-hls 0.9.0 and brings the crate onto the broadcast-core 0.1 contract. It is a breaking release: parse calls now take explicit limits, several names and re-exports changed, and error variants are non-exhaustive.
+
+## Highlights
+
+- Playlist models now preserve what a producer wrote, even when the tag is malformed or unmodelled. Duplicate unmodelled attributes are replaced by name, dangling `EXTINF` lines stay in their wire position, and an `EXT-X-PROGRAM-DATE-TIME` line that does not parse is kept verbatim so `parse(render(parse(x)))` equals `parse(x)` again (#4706, #4712, #4713).
+- `#EXT-X-KEY` is written once, from the segment's own `pre_tags` line. A key whose wire spelling differs from the typed rendering (an uppercase `IV`, for instance) no longer produces two key tags on re-parse, including at a key change and after `METHOD=NONE` (#4215).
+- `DateRange` is the workspace's single `EXT-X-DATERANGE` model. `DateRange::from_parts` builds the base attributes in canonical order, `DateRange::scte35` decodes the SCTE 35 payload, and the `X-` setters accept quoted values, identifier lists and decimals while refusing `"`, CR or LF in ad-server text (#4227).
+- Reading a key in effect at an `#EXT-X-MAP` line is now a playlist-syntax question answered by `MediaPlaylist::keys_at_maps`. Clients no longer have to infer it from segment order, and a map restating the current map is handled (#4233).
+- A caller can identify a playlist without parsing it: `PlaylistKind::of` and `PlaylistSignature::of` work from the signature tags of a text, and `PlaylistLines::daterange` gives the `EXT-X-DATERANGE` lines with their line numbers (#4233, #4451).
+- `SessionKey::to_tag_line` and `SessionKey::parse` are the one renderer and parser for a key tag; `MediaPlaylist::to_m3u8` and `segment_keys` use them, so a key has the same line whether parsed or built in code.
+
+```rust
+use broadcast_hls::MediaPlaylist;
+
+let keys_at_maps = MediaPlaylist::keys_at_maps(text);
+```
+
+## Breaking changes and migration
+
+### Type names and imports
+
+- `ByteRange` is renamed `SubRange`; fields, `Display` and the `<n>[@<o>]` wire form are unchanged. Import the resolved range type from `broadcast_core::range` instead.
+- `CencScheme` is no longer re-exported: use `broadcast_core::cenc::CencScheme` (#4560).
+- Wire-contract items (`Parse`, `Serialize`, `len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) come from `broadcast_core`, not `broadcast_common`. Use `broadcast_core::{Parse, Serialize}`.
+- The conversions to and from the resolved byte range and `ZeroLengthRange` are deleted; use `broadcast_net::range_conv` (feature `hls`) over `broadcast_core::range::ByteRange` (#4403, #4672).
+
+### Limits and parsing
+
+- `MediaPlaylist::parse` and `MasterPlaylist::parse` take `&limits::Limits`. The limit-less `parse` and `parse_with` are gone, `Limits` has no `Default` and is no longer `#[non_exhaustive]`, and the `MAX_*` constants are deleted (#4489). Change `MediaPlaylist::parse(text)` to `MediaPlaylist::parse(text, &limits)`.
+- Struct-like error variants are `#[non_exhaustive]`: add `..` to patterns and build them through their constructors.
+
+### Contract and values
+
+- Follows the broadcast-core 0.1 contract: shared error kinds are `#[non_exhaustive]` with `Kind::new(..)`, bit writes past the end are `OutputBufferTooSmall`, `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns `Result`, `Demand` is an enum and damage reports carry `broadcast_core::ids::TrackId` with `with_*` builders.
+- An `X-` client attribute may now be lowercase hexadecimal as well as uppercase and both decode identically; `SCTE35-*` still requires uppercase, and `set_scte35` writes the canonical spelling.
+- `DateRange::set_scte35`/`with_scte35` write an uppercase `0x`-prefixed value, so a render cannot produce a hexadecimal sequence the parser refuses.
+
+## Fixed
+
+- **Round trips:** overflowing `BYTERANGE` and preload-hint ranges (#4710); duplicate unmodelled attribute names found by `dvr_playlist` (#4713); dangling `EXTINF`/`BYTERANGE` (#4712); malformed `EXT-X-PROGRAM-DATE-TIME` (#4706); duplicated key and `PROGRAM-DATE-TIME` lines, with a pin that a hand-built segment needs no timing tag (#4215, #4216).
+- **Attribute lists:** file order is preserved for unmodelled attributes and a parsed `EXT-X-PART-INF` without `PART-TARGET` keeps its extras; `PART-HOLD-BACK` is never fabricated (#4215).
+
+## Full changelog
+
 ### Fixed
 
 - An overflowing `BYTERANGE` or preload-hint range parses and keeps its values; the consumer that resolves it refuses only that segment (#4710).

@@ -2,6 +2,75 @@
 
 _Released 2026-12-04._
 
+This release completes the move to stage-based, streaming media handling and splits out the codec bitstream, ISO BMFF box and runtime modules that used to live here. It follows transmux 0.33.0 and is the largest recent upgrade: every whole-buffer demux, mux and package path has a streaming stage counterpart, and almost every memory bound is now supplied by the caller. It is a breaking release; read the migration notes and plan a coordinated upgrade with the sibling crates named below.
+
+## Highlights
+
+- **Every input and output streams.** `Mp4Demux`, `StreamingTsDemux`, `StreamingFlvDemux`, `StreamingPsDemux`, `MatroskaDemux` and the new mux/segmenter/transform stages speak one `Stage` vocabulary. `MuxInput::{Track, Sample, Discontinuity, Flush, TrackRemoved}` goes in and `MuxOutput::{Bytes, BytesAt, Init, Segment, Discontinuity, Text}` comes out; no stage holds the samples it converts. CLI outputs now include Matroska, FLV, Smooth and LL-HLS.
+- **One interleave point.** `InterleaveStage` merges tracks into exact cross-timescale decode order with caller-supplied `InterleaveLimits`; FLV and RTMP no longer reorder. A limit reaches the caller as `Damage` and the earliest held sample is released out of order rather than failing the run (#4423).
+- **Damage is a first-class output.** `DemuxEvent::Damage` and `Output::Damage` carry the workspace's one report; a `DamagePolicy` decides whether to report or stop. TS, FLV, PS and Matroska demuxers now report units they used to drop silently, including lost PES units and resynchronised packs.
+- **Caller-owned bounds everywhere.** TS, PS, FLV, RTP, Matroska, segmenter and interleave limits are required literals with no defaults or `#[non_exhaustive]`; damaged-unit policy, init windows, pending bytes, PCR fill, track holds and demux feeds are all explicit (#4334 to #4387, #4708).
+- **Protection at sample level.** CENC and CBCS protection rides on `Sample::protection` and `TrackSpec::protection`; key rotation and multi-key `seig` groups pass through a CMAF/fMP4 repackage, and `CencDecryptStage` decrypts them from a caller-supplied `KeyMap`. `cens` and `cbc1` are supported, and AVC/HEVC slice headers stay clear under `cenc`, `cens` and `cbcs` (#4318, #4529, #4688).
+- **Codec seam.** The optional `codec` feature adds `TranscodeStage`, which runs one track through a caller's `broadcast_codec::Decoder`/`Encoder` and announces it from the encoder's parameters. The crate names no codec implementation (#4424).
+- **Codec bitstream parsing moved out.** SPS, NAL, Annex B, access-unit splitting, slice headers, HDR, codec-config glue and audio parsers now live in `broadcast-bitstream`; the box layer and writer live in `isobmff`. Import moved items from those crates rather than through this crate's root.
+
+```rust
+use transmux::UnitLossPolicy;
+
+let policy = UnitLossPolicy::DeliverFlagged;
+```
+
+## Breaking changes and migration
+
+### Stage pipeline and removed whole-buffer APIs
+
+- `Media`, `Track`, `Fmp4Demux`, `ProgressiveDemux`, `TsDemux`, `FlvDemux`, `RtmpDemux`, `RtpDepacketiser`, `WebmDemux`, `PsDemux`, `ProgressiveMux`, `TsMux`, `CmafMux` and their `Package` impls are deleted. Drive the streaming stages instead: `Mp4Demux`, `StreamingTsDemux`, `StreamingFlvDemux`, `MatroskaDemux`, `StreamingPsDemux`, `CmafMuxStage`, `ProgressiveMuxStage`, `TsMuxStage`, `MkvMuxStage`, `FlvMuxStage`, `RtmpMuxStage`, `RtpPacketiserStage` and the segmenters. Tests collect through `test_harness::collect`.
+- The whole-input CLI helpers (`run_bytes`, `run_bytes_with`, `Output`) and repackaging helpers (`Repackage::run_media`, `select_tracks*`, `trim`, `for_media`) are deleted. Use `cli::run_seekable`, `run_forward`, `run_seekable_with` and `test_harness::cli_run`.
+- `cli::Emit` gains a required `rename_side(from, to)`; the TS-HLS, Smooth and manifest outputs place files with it (R4-1, #4697). `cli::Opts::data_identity` and `Args --data-identity` map an opaque data track's identity to another container family.
+- `Repackage::trim`, the `Package` impls and inherent `push`/`take_ready*`/`flush` methods are replaced by `MuxInput` feeding and `feed`/`poll`/`finish`. `MuxInput::TrackRemoved` is the mux-side removal; a fixed-track-set muxer refuses it.
+- `SmoothOrigin::from_tracks` takes `(Timescale, &[Sample])` items, and `SmoothPackager::package_track_fragment` takes `&TrackSpec` and `&[Sample]`. `flv::on_metadata_body` takes `&[TrackSpec]`, and the FLV tag-body syntax lives in `rtmp_runtime::flv`.
+
+### Caller-supplied limits and policies
+
+- Change limit-less constructors to literals: `TsDemuxLimits::new` now takes `max_degraded_events`, `max_programs`, `max_es_pids` and `max_pes_total_bytes` (#4708); `PsDemuxLimits::new` takes `max_total_held_bytes`, `max_streams` and `fallback_frame_duration` (#4583); `StreamingFlvDemux::new` takes `FlvDemuxLimits` with `max_resync_bytes` (#4648); `RtpStreamLimits::new` takes `max_track_wall_skew`; `MatroskaDemuxConfig::new` takes `max_held_bytes`.
+- `segmenter::PendingLimits { max_samples, max_bytes }` is a required last argument of every segmenter constructor (#4379). `InterleaveStage::new(InterleaveLimits, InterleaveOrder)` takes the caller's caps (#4423). `RtpPacketiserStage::new(mtu)`, `TrackAligner::new(tracks, max_held_samples)`, `TimelineJumpConfig::new(backward, forward_slack)` and `DashPackager::new(min_buffer_time)` replace defaults and `with_*` setters (#4560).
+- `UnitLossPolicy` chooses what a damaged TS unit becomes: `Drop` (the `new` default) drops and reports; `DeliverFlagged` delivers it with `SampleFlags::damaged` (#4717). `SampleFlags` gains `damaged`; its `Debug` names the field only when set.
+- `TsMuxStage::new` takes `max_pcr_fill`, and the TS-HLS segmenter takes `TsHlsTimings { max_pcr_fill, catch_up_hold }`; a gap past the caller's bound becomes a discontinuity and a report (#4668).
+- `validate_media_segment`, `validate_cmaf_track` and `cenc_segment::protect_init_segment` take `&isobmff::Limits`.
+
+### Error, identity and damage types
+
+- Typed errors replace strings and generic variants: `InvalidConfig`, `FedAfterFinish`, `InputModeMismatch`, `TrackSetFixed`, `TrackRemovalNotCarried`, `DuplicateTrack`, `NoTracks`, `PidSpaceExhausted`, `UnannouncedTrack`, `TrackAlreadyStarted`, `UnsupportedTsCodec`, `UnsupportedSmoothCodec`, `SampleTimeOutOfRange` and `CencKeyNotFound` (#4700, #4701, #4729). Match the variant rather than `Display` text.
+- `TrackId` is deleted from this crate: use `broadcast_core::ids::TrackId`. A demuxer that runs out of ids reports `FieldOverflow` or `TrackDropped` instead of wrapping.
+- CENC/CBCS protection now rides on each sample; `Track::encryption`, `TrackEncryption`, `CencEncryptor`, `CencDecryptor`, `KEY_LEN`, `ExtXKey` and `HlsEncryptionMethod` are gone. Use `CencEncryptStage`, `CencDecryptStage`, `SampleAesStage`, `broadcast_hls::SessionKey` and `isobmff::cenc::KEY_LEN`.
+- `CodecConfig::Data` is a struct variant over `DataIdentity`; `CodecConfig::Vp8` gains `config`, and `SampleProtection` gains `key_group` and `keyed_entry`, so literals and exhaustive patterns need the new fields.
+- `Severity` gains `Info`; several CMAF checks are downgraded and three brand checks are removed. No check cites ISO/IEC 23000-19; the model cites the editions actually held (#4548, #4649).
+- Struct-like error variants are `#[non_exhaustive]`: use `..` in patterns and constructors from other crates.
+### Moved modules and imports
+
+- Bitstream parsing moved to `broadcast-bitstream`: `sps`, `bitreader`, `rbsp`, `nal`, `annexb`, `au`, `slice_header`, `interlace`, `hdr`, `hdr10plus`, `user_data`, `mpeg2`/`h262`, `mpeg-audio`, `aac_asc`, `ac3_syncframe`, `dts_core`, `mhas`, `nalu_ext`, `codec_config_ext` and `rfc6381`. Field access becomes accessor methods and struct literals become constructors; `DisplayFacts` is now `SpsDisplayFacts`. `DisplayGeometry`, `ActiveFormat` and the display trackers stay here.
+- The ISO BMFF box layer moved to `isobmff`: box headers and iterators, codec configuration boxes, sample entries, `moov` tree, `emsg`, `cenc`, `smooth` and `dovi`. Import them from `isobmff`; sample-entry protection policy and `dovi_config` conversions stay here.
+- Runtime modules moved to `broadcast-net`: `abr`, `backoff`, `timeouts`, `net`, `range`, `range_request`, `content_range`, `http_date`, `url_ref`, `weighted_queue`, `MonoUtc`. The failure counter is `broadcast_net::failures` (#4403).
+- `rtp_packet::payload` now owns the RTP payload formats; `broadcast_smooth::FourCc` and `broadcast_smooth::SmoothManifest::protection` replace string constants and a second XML walk (#4245, #4246).
+- Each container spoke is a default-on feature: `flv`, `rtp`, `ps`, `matroska`, `hls` and `captions`. `default-features = false` keeps the IR and MP4/TS paths. `dvb-si` stays unconditional.
+- Wire-contract items (`Parse`, `Serialize`, `len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) come from `broadcast_core`, not `broadcast_common`. Re-exports of `CencScheme`, `KlvItem`, `rtcp`, `SMOOTH_TIMESCALE`, `FOURCC_*` and `live_join::RapKind` are deleted; use the owning crate.
+
+### Contract
+
+- Follows the broadcast-core 0.1 contract: shared error kinds are `#[non_exhaustive]` with `Kind::new(..)`, bit writes past the end are `OutputBufferTooSmall`, `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns `Result`, `Demand` is an enum and damage reports carry `broadcast_core::ids::TrackId` with `with_*` builders.
+
+## Fixed
+
+- **TS demux and resourcing:** a PES header split across TS packets now keeps its declared length; a continuity-gap section and scrambled packets are no longer welded into data; a programme removed from the PAT releases its tracks and PIDs; a programme's PCR lift reaches a PID first stamped after a discontinuity (#4708). Packets held before the PMT now use the same scrambling and loss logic as live packets.
+- **TS memory and speed:** promotion runs only when a waiting PID receives a packet or a stepped-over head times out, instead of after every null packet; probe backlog entries charge their slot; the pre-PMT queue no longer keeps an entry per replayed payload (#4708).
+- **Mux timing:** `TsMuxStage` keeps each track's original PID and `stream_id`, writes a changed PAT/PMT at the point of the change, and reports a decode time clamped to the stream origin (#4729). An AC-4 frame over 16 KiB across two PES packets is carried with a per-codec bound and a damage report (#4708).
+- **Segmenters:** LL-HLS closes the open segment only for a track with samples and no pending break; no sample, part or `EXTINF` measures a span across a break of its own track (#4732, #4743). DASH keeps a track whose first segment opens at a recorded break, so the MPD names every Represented track (#4732).
+- **Other containers:** Matroska refuses an out-of-range sample time instead of writing a wrapped value; Program Stream caps a 32-bit duration overflow and reports it; a TS-HLS `tsanalyze` oracle now parses the dot-padded `Unexpect:` count instead of always seeing zero (#4729, #4731).
+- **MP4 and protection:** an unrepresentable edit shift is reported and the track plays unshifted; a multi-key sample with a guessed key-index width is refused; `cens`/`cbc1` and multi-key pass-through have tool-backed and conformance-file checks (#4529, #4559).
+- **CMAF brands:** the fragmented `ftyp` is `iso6` with `iso6` compatible, matching the `default-base-is-moof`, `tfdt` and version 1 `trun` features the fragments use (#4704).
+
+## Full changelog
+
 - SCTE 35 `emsg` examples and tests use version 1 with a PeriodStart-relative `presentation_time` (ANSI/SCTE 214-1:2024 §7.7.1(2), §7.7.3, `private/specs-verified/scte/dash/scte-214-1-2024.md`).
 
 ### Breaking
@@ -286,7 +355,7 @@ _Released 2026-12-04._
 - `Fmp4Demux`, `ProgressiveDemux` (its `Unpackage` and `Stage` impls too),
   `demux_progressive` and `samples_from_stbl` are deleted, together with the
   `transmux_progressive_demux` fuzz target. The replacement is
-  [`mp4_demux::Mp4Demux`](src/mp4_demux.rs): `Mp4Demux::seekable` for a source
+  [`mp4_demux::Mp4Demux`](../../transmux/src/mp4_demux.rs): `Mp4Demux::seekable` for a source
   that answers byte ranges, `Mp4Demux::sequential` for forward-only input. No
   whole-input MP4 demux entry point remains. Tests use
   `test_harness::collect`; the CLI and the repackager collect through a

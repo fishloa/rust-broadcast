@@ -2,6 +2,61 @@
 
 _Released 2026-12-04._
 
+This release puts DASH duration-pattern planning and the live-origin engine in the sans-IO crate, and makes damage, limits and failure classes visible to callers. It follows dash-runtime 0.7.0 and matches the published ISO/IEC 23009-1:2026 text. It is a breaking release: every input takes the clock last, several configuration types have no default, and many re-exports moved to `broadcast-dash` and `broadcast-net`.
+
+## Highlights
+
+- `SegmentTimeline` duration patterns are planned from `S@p`/`S@pE`, with wrapping as the standard's example G.27 requires, negative `@r` and a caller-bounded segment count. New errors name an unknown pattern or an out-of-range entry (ISO/IEC 23009-1:2026 §5.3.9.6.5).
+- The live-origin MPD engine moved out of `multimux` into `server`: `DashState`, Period splitting, `render_mpd_at`, `PresentationEpoch` and a rendered-MPD cache. Output is byte-identical to the renderer it replaces, so existing golden tests pass unchanged (issue #4229).
+- One long-lived streaming MP4 stage per Representation is fed the Initialization Segment once and each media segment afterwards, rather than allocating `init ++ segment` per segment. A damaged segment costs only itself and following segments remain playable (issue #4244).
+- `Output::Damage` reports what the reader skipped, altered or truncated in order with the outputs around it. `DashClientConfig::damage_policy` decides whether to report everything or fail at the report, and failed refreshes and skipped segments have their own reports.
+- `PullLimits::validate` refuses `max_inflight_segments == 0` instead of reading it as one (#4702, R6-7).
+- Scheme downgrades are refused by default: an `https` MPD no longer leads to an `http` fetch for a BaseURL, segment, `Location`, `UTCTiming` or redirect final URL; `DashConfig::allow_scheme_downgrade` opts back in (#4430).
+
+```rust
+use broadcast_core::stage::Instant;
+use broadcast_net::failures::Failure;
+use dash_runtime::client::FailureClass;
+
+let class: FailureClass = client.on_failure(id, Failure::Timeout, now)?;
+let deadline: Option<Instant> = client.next_deadline();
+```
+
+## Breaking changes and migration
+
+### Time and engine verbs
+
+- Every input takes the clock last as `Stage::feed` does: `on_mpd(bytes, now)`, `on_mpd_failure(failure, now)`, `on_init`/`on_index`/`on_segment(id, bytes, now)`, `on_failure(id, failure, now)`, `retry(id, now)`, `skip(id, now)`, `set_wall_clock(unix, now)`. `DashClient::next_wake` is `next_deadline`.
+- `Instant` is `broadcast_core::stage::Instant`, counting nanoseconds; constructors, `ZERO` and arithmetic are unchanged (#4485, #4513). `client::Failure` is deleted; import `broadcast_net::failures::Failure` (#4243).
+- Inputs and fields that carried `received`, `sent` or `mono` now carry `Instant`. `ResponseMeta` and `UtcResponse` carry `date: Option<jiff::Timestamp>` and string `etag`/`last_modified`; no `headers` type is public. Read a `Date` with `broadcast_net::http_date::parse_http_date`.
+
+### Limits and configuration
+
+- `DashConfig` and `PullLimits` have no `Default` and are no longer `#[non_exhaustive]`: build literals. `DashClientConfig::new(mpd_url, max_queued_output_bytes, dash, limits)` takes both; `max_queued_output_bytes: NonZeroUsize` stops fetches when the queue fills (#4367).
+- `DashConfig` gains `early_retry_cap`, `missing_tail_max`, `rotate_after_failures`, `max_remembered_done`, `forced_resync_min_gap`, `http_ntp_resolution` and `allow_scheme_downgrade`; the old `DEFAULT_*`, `DEFAULT_ISOBMFF_LIMITS` and `UTC_BODY_MAX_BYTES` are deleted (#4388, #4430, #4489, #4583).
+- `limits::AddressBounds` (a plain value) is `PlanOptions::new`'s argument and a `DashBounds` field; `PlanOptions` has no `Default`. `DashifIngestLimits`/`DashifIngestConfig` gain `max_buffered_samples` and `max_read_bytes`; both take `broadcast_dash::limits::Limits` (#4489).
+- `server::render_mpd_at` and `PeriodDocument::new` take `min_buffer_time`; no library-chosen `MPD@minBufferTime` is written (#4560). `server` and `ingest::session` are behind the new `server` feature, off by default (#4438).
+
+### Types, renames and imports
+
+- `Action`'s ranged fetches carry `Option<broadcast_core::range::ByteRange>`; `broadcast_dash::ByteRange` is `ByteRangeSpec` (#4672). `PresentationEpoch::from_epoch` is removed.
+- Re-exports of `broadcast-dash` and `broadcast-net` items are gone: import MPD types and `xs_datetime` from `broadcast_dash`, `http_date` from `broadcast_net`, and `UtcScheme` from `broadcast_dash::utc_timing` (#4560). Runtime modules come from `broadcast_net` (#4403).
+- `selection::Policy` is deleted: `select` takes `broadcast_net::abr::Policy` plus `preferred_audio_language` (#4397). Video selection admits a Representation with no `@codecs` and requires every codec entry to match a supported prefix.
+- Wire-contract items come from `broadcast_core` (#4485, #4513). Struct-like error variants are `#[non_exhaustive]`: use `..` in patterns and constructors from other crates.
+
+### Contract
+
+- Follows the broadcast-core 0.1 contract: shared error kinds are `#[non_exhaustive]` with `Kind::new(..)`, bit writes past the end are `OutputBufferTooSmall`, `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns `Result`, `Demand` is an enum and damage reports carry `broadcast_core::ids::TrackId` with `with_*` builders.
+
+## Fixed
+
+- **Addressing:** `sidx` with `timescale` 0 is refused through `AddressError::SidxZeroTimescale` (#4318); a zero inflight window is refused (#4702); cross-origin pinning uses RFC 6454 origin equality (#4437).
+- **Damage:** one report per damaged segment (#4368); timeline gaps are reported once per bridging and forgotten when a representation's plan no longer carries them (#4373); a failed MPD refresh reports once per run of failures, never for a first MPD that never started; a segment the client gives up on is reported with its number.
+- **Ingest:** a track id past the largest id is reported as `TrackDropped` instead of wrapping; a UTC sample's mid-point is exact to the nanosecond; `abort_segment` returns `Result`, so a `Fail` disposition can stop a request.
+- **Citations:** the manifest model and `@type="list"` refusal cite ISO/IEC 23009-1:2026 and `private/specs-verified/dash/23009-1-2026/`.
+
+## Full changelog
+
 ### Fixed
 
 - A `SegmentTimeline` run whose last segment start does not fit in `@timescale` ticks is a typed `AddressError::Overflow`; it is no longer counted by `len()` while every `get()` past the representable prefix returns `None` (fuzz `dash_address`).
