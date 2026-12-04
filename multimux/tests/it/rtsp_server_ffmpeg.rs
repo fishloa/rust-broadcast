@@ -61,6 +61,9 @@ const MAX_GUESSED_FRAMES: usize = 0;
 const MIN_RECEIVED_FRAMES: usize = 40;
 const UDP_LOSS_SLACK_FRAMES: usize = 5;
 const UDP_LOSS_LIMIT_FRAMES: usize = SOURCE_FRAME_RATE + UDP_LOSS_SLACK_FRAMES;
+const UDP_SETTLED_GAP_LIMIT_FRAMES: usize = 2;
+const DROP_EVERY_OTHER: usize = 2;
+const DROP_ONE_IN_TEN: usize = 10;
 const NONCE_LIFETIME: Duration = Duration::from_secs(60);
 const NONCE_CAPACITY: usize = 64;
 const SERVER_RTP_PORT_GAP: u16 = 1;
@@ -193,7 +196,7 @@ struct Shared {
     server_rtp: Arc<UdpSocket>,
     server_rtcp: Arc<UdpSocket>,
     server_ports: (u16, u16),
-    drop_every_other: bool,
+    drop_one_in: Option<usize>,
     control_sr: bool,
     sr_capture: Arc<Mutex<Vec<Vec<u8>>>>,
     media_tx: broadcast::Sender<Vec<u8>>,
@@ -358,7 +361,7 @@ async fn connection_loop(mut stream: TcpStream, peer: SocketAddr, shared: Shared
         server_rtp,
         server_rtcp,
         server_ports,
-        drop_every_other,
+        drop_one_in,
         control_sr,
         sr_capture: _,
         media_tx,
@@ -459,17 +462,17 @@ async fn connection_loop(mut stream: TcpStream, peer: SocketAddr, shared: Shared
             }, if session.state() == rtsp_runtime::SessionState::Playing => {
                 let Ok(datagram) = datagram else { continue };
                 let is_rtp = rtp_timestamp(&datagram).is_some();
-                let dropped = drop_every_other && is_rtp && datagram_index % 2 == 1;
-                datagram_index += 1;
-                if dropped {
-                    continue;
-                }
                 if let Some(ts) = rtp_timestamp(&datagram) {
                     let mut served = log.lock().expect("log");
                     served.timestamps.push(ts);
                     if let Some(ssrc) = datagram.get(RTP_SSRC_AT).and_then(|b| b.try_into().ok()) {
                         served.rtp_ssrc = u32::from_be_bytes(ssrc);
                     }
+                }
+                let dropped = is_rtp && drop_one_in.is_some_and(|n| datagram_index % n == n - 1);
+                datagram_index += 1;
+                if dropped {
+                    continue;
                 }
                 let Some(spec) = &playing else { continue };
                 let ts = rtp_timestamp(&datagram);
@@ -561,10 +564,10 @@ struct Outcome {
 }
 
 async fn run(case: &Case) -> Outcome {
-    run_with(case, false).await
+    run_with(case, None).await
 }
 
-async fn run_with(case: &Case, drop_every_other: bool) -> Outcome {
+async fn run_with(case: &Case, drop_one_in: Option<usize>) -> Outcome {
     let dir = scratch_dir("rtsp-server-ffmpeg");
     let source = UdpSocket::bind("127.0.0.1:0").await.expect("bind source");
     let source_port = source.local_addr().expect("source addr").port();
@@ -656,7 +659,7 @@ async fn run_with(case: &Case, drop_every_other: bool) -> Outcome {
         server_rtp,
         server_rtcp,
         server_ports: (rtp_port, rtp_port.wrapping_add(SERVER_RTP_PORT_GAP)),
-        drop_every_other,
+        drop_one_in,
         control_sr: !case.via_mediamtx && case.transport == "tcp",
         sr_capture: Arc::clone(&sr_capture),
         media_tx: media.clone(),
@@ -894,8 +897,8 @@ fn assert_paced_after_udp_startup(deltas: &[i64]) {
         .map(|d| (*d / ticks - 1) * ticks)
         .sum();
     assert!(
-        excess_ticks <= UDP_LOSS_LIMIT_FRAMES as i64 * ticks,
-        "UDP gap {excess_ticks} ticks exceeds {UDP_LOSS_LIMIT_FRAMES} missing frames: {deltas:?}"
+        excess_ticks <= UDP_SETTLED_GAP_LIMIT_FRAMES as i64 * ticks,
+        "UDP gap {excess_ticks} ticks exceeds {UDP_SETTLED_GAP_LIMIT_FRAMES} missing frames: {deltas:?}"
     );
 }
 
@@ -931,11 +934,10 @@ async fn ffmpeg_plays_over_udp() {
     assert_received_what_was_served(&outcome, LowerTransport::Udp);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn dropping_every_other_frame_fails_the_udp_pacing_gate() {
+async fn failure_of_dropping(drop_one_in: usize) -> Option<String> {
     if !tools_present() {
         eprintln!("SKIP rtsp_server_ffmpeg: ffmpeg and ffprobe are required");
-        return;
+        return None;
     }
     let outcome = run_with(
         &Case {
@@ -944,22 +946,34 @@ async fn dropping_every_other_frame_fails_the_udp_pacing_gate() {
             password: PASSWORD,
             via_mediamtx: false,
         },
-        true,
+        Some(drop_one_in),
     )
     .await;
     let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         assert_decodable_and_paced(&outcome, LowerTransport::Udp)
     }))
-    .expect_err("a server dropping every other frame must fail the UDP pacing gate");
-    let message = err
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| err.downcast_ref::<&str>().copied())
-        .unwrap_or("");
-    assert!(
-        message.contains("UDP loss") || message.contains("UDP gap"),
-        "wrong failure: {message}"
-    );
+    .expect_err("a server dropping frames must fail the UDP pacing gate");
+    Some(
+        err.downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| err.downcast_ref::<&str>().copied())
+            .unwrap_or("")
+            .to_string(),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dropping_every_other_frame_fails_the_udp_loss_bound() {
+    if let Some(message) = failure_of_dropping(DROP_EVERY_OTHER).await {
+        assert!(message.contains("UDP loss"), "wrong failure: {message}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dropping_one_frame_in_ten_fails_the_udp_gap_bound() {
+    if let Some(message) = failure_of_dropping(DROP_ONE_IN_TEN).await {
+        assert!(message.contains("UDP gap"), "wrong failure: {message}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
