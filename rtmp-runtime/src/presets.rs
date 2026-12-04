@@ -7,7 +7,10 @@ use crate::amf0::Amf0Limits;
 use crate::chunk::ChunkLimits;
 use crate::client::ClientLimits;
 use crate::server::ServerLimits;
+use crate::client::RtmpClientConfig;
+use crate::server::RtmpServerConfig;
 use broadcast_core::Profile;
+use core::time::Duration;
 
 /// Embedded: 16 MiB, so no peer's Set Chunk Size is refused (a refused size mis-frames the session); memory is bounded by the in-progress cap. Provisional until measured on armv7/wasm32 (#4766).
 const CHUNK_MAX_CHUNK_SIZE_EMBEDDED: u32 = 16 * 1024 * 1024;
@@ -80,6 +83,21 @@ const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_DEVICE: u32 = 2;
 const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_SERVER: u32 = 3;
 /// Headend: 8 wrong stream keys, for an encoder cycling its configured keys.
 const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_HEADEND: u32 = 8;
+
+/// Every profile: announce a 4096-byte chunk size (Set Chunk Size), as encoders do.
+const SESSION_CHUNK_SIZE: u32 = 4096;
+/// Every profile: announce a 2 500 000-byte Window Acknowledgement Size, as encoders do.
+const SESSION_WINDOW_ACK_SIZE: u32 = 2_500_000;
+/// Every profile: an ingest announces a 2 500 000-byte Set Peer Bandwidth, matching its window.
+const SESSION_PEER_BANDWIDTH: u32 = 2_500_000;
+/// Embedded: announce a 500 ms buffer before `play`. Provisional until measured on armv7/wasm32 (#4766).
+const SESSION_PLAY_BUFFER_EMBEDDED: Duration = Duration::from_millis(500);
+/// Device: announce a 1 s buffer before `play`.
+const SESSION_PLAY_BUFFER_DEVICE: Duration = Duration::from_secs(1);
+/// Server: announce a 3 s buffer before `play`, the value the origin always used.
+const SESSION_PLAY_BUFFER_SERVER: Duration = Duration::from_secs(3);
+/// Headend: announce a 3 s buffer before `play`.
+const SESSION_PLAY_BUFFER_HEADEND: Duration = Duration::from_secs(3);
 
 impl ChunkLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
@@ -253,6 +271,41 @@ impl ServerLimits {
     }
 }
 
+impl RtmpServerConfig {
+    /// The [`Profile`] preset: an ingest admitting any publisher under
+    /// [`ServerLimits::for_profile`], replaceable through its `with_*` setters
+    /// and public fields.
+    #[must_use]
+    pub fn for_profile(profile: Profile) -> Self {
+        Self::new(
+            ServerLimits::for_profile(profile),
+            SESSION_CHUNK_SIZE,
+            SESSION_WINDOW_ACK_SIZE,
+            SESSION_PEER_BANDWIDTH,
+        )
+    }
+}
+
+impl RtmpClientConfig {
+    /// The [`Profile`] preset: a publishing client under
+    /// [`ClientLimits::for_profile`]; `app`, `stream_key` and `tc_url` start
+    /// empty, as with [`Self::new`].
+    #[must_use]
+    pub fn for_profile(profile: Profile) -> Self {
+        Self::new(
+            ClientLimits::for_profile(profile),
+            SESSION_CHUNK_SIZE,
+            SESSION_WINDOW_ACK_SIZE,
+            profile.select(
+                SESSION_PLAY_BUFFER_EMBEDDED,
+                SESSION_PLAY_BUFFER_DEVICE,
+                SESSION_PLAY_BUFFER_SERVER,
+                SESSION_PLAY_BUFFER_HEADEND,
+            ),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,6 +333,22 @@ mod tests {
         assert_eq!(
             crate::server::ServerLimits::for_profile(Profile::Headend).max_failed_publish_attempts,
             8
+        );
+    }
+
+    #[test]
+    fn session_presets_are_the_values_the_origin_always_used() {
+        let server = RtmpServerConfig::for_profile(Profile::Server);
+        assert_eq!(server.chunk_size, 4096);
+        assert_eq!(server.window_ack_size, 2_500_000);
+        assert_eq!(server.peer_bandwidth, 2_500_000);
+        assert_eq!(server.limits, ServerLimits::for_profile(Profile::Server));
+        let client = RtmpClientConfig::for_profile(Profile::Server);
+        assert_eq!(client.play_buffer, Duration::from_secs(3));
+        assert_eq!(client.chunk_size, 4096);
+        assert_eq!(
+            RtmpClientConfig::for_profile(Profile::Device).play_buffer,
+            Duration::from_secs(1)
         );
     }
 
