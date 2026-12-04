@@ -4,11 +4,7 @@
 
 ### Added
 
-- `backoff::RetrySchedule`, `backoff::ReconnectPolicy` and `timeouts::Timeouts` carry `for_profile(broadcast_core::Profile)` presets (#4766, #4775).
-
-### Changed
-
-- `RetryLimit` serialises as an explicit `Forever`/`AtMost` variant: an absent `max_attempts` key or `null` no longer means unlimited (#4560, #4775).
+- `backoff::RetrySchedule`, `backoff::ReconnectPolicy` and `timeouts::Timeouts` carry `for_profile(broadcast_core::Profile)` presets (#4766, #4775). `ReconnectPolicy::with_backoff`, `RetrySchedule::with_seed` and the checked `RetrySchedule::with_max` replace one part of a preset; the `serde` spelling of `ReconnectPolicy` is unchanged (`max_attempts`, with `null` or an absent key meaning forever).
 
 ## [0.1.0] - 2026-12-04
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.

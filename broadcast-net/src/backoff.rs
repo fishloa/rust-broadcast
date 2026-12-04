@@ -432,6 +432,48 @@ impl RetrySchedule {
         })
     }
 
+    /// An exponential schedule whose bounds the caller already holds valid
+    /// (the presets, pinned by their tests), so nothing is checked here.
+    pub(crate) fn exponential_valid(min: Duration, max: Duration, factor: f64, seed: u64) -> Self {
+        Self {
+            kind: Kind::Exponential { min, factor },
+            max,
+            terms: jitter_terms(seed),
+            cursor: Cell::new(FIRST_TERM + 1),
+        }
+    }
+
+    /// The same series drawing its jitter from `seed` instead.
+    #[must_use]
+    pub fn with_seed(mut self, seed: u64) -> Self {
+        self.terms = jitter_terms(seed);
+        self.cursor = Cell::new(FIRST_TERM + 1);
+        self
+    }
+
+    /// The same series saturating at `max` instead.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidBackoff::FloorAboveCeiling`] for a `max` above [`MAX_FLOOR`]
+    /// and [`InvalidBackoff::CapBelowFloor`] for one under an exponential
+    /// series' first delay; the schedule is never repaired.
+    pub fn with_max(mut self, max: Duration) -> Result<Self, InvalidBackoff> {
+        if max > MAX_FLOOR {
+            return Err(InvalidBackoff::FloorAboveCeiling {
+                floor: max,
+                ceiling: MAX_FLOOR,
+            });
+        }
+        if let Kind::Exponential { min, .. } = self.kind
+            && max < min
+        {
+            return Err(InvalidBackoff::CapBelowFloor { floor: min, cap: max });
+        }
+        self.max = max;
+        Ok(self)
+    }
+
     /// The same schedule with the retry that has been cancelled starting at
     /// `offset` of its jitter sequence instead of at the top.
     ///
@@ -559,13 +601,32 @@ impl BackoffSteps {
 /// With `serde` the limit is spelled as the config files always spelled it: `null` for
 /// [`Forever`](Self::Forever), a non-zero number for [`AtMost`](Self::AtMost).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(from = "Option<NonZeroU32>", into = "Option<NonZeroU32>")
+)]
 #[non_exhaustive]
 pub enum RetryLimit {
     /// Retry without end; the backoff bounds the rate, never the number of attempts.
     Forever,
     /// Give up once this many consecutive attempts have failed.
     AtMost(NonZeroU32),
+}
+
+impl From<Option<NonZeroU32>> for RetryLimit {
+    fn from(value: Option<NonZeroU32>) -> Self {
+        value.map_or(Self::Forever, Self::AtMost)
+    }
+}
+
+impl From<RetryLimit> for Option<NonZeroU32> {
+    fn from(value: RetryLimit) -> Self {
+        match value {
+            RetryLimit::Forever => None,
+            RetryLimit::AtMost(max) => Some(max),
+        }
+    }
 }
 
 impl RetryLimit {
@@ -576,6 +637,11 @@ impl RetryLimit {
             Self::Forever => false,
             Self::AtMost(max) => attempts >= max.get(),
         }
+    }
+
+    #[cfg(feature = "serde")]
+    fn forever_for_files() -> Self {
+        Self::Forever
     }
 
     /// Stable label for this limit.
@@ -603,9 +669,12 @@ pub struct ReconnectPolicy {
     /// [`RetrySchedule`] carries a cursor and reseeds on clone, so it is not a
     /// `Clone`-faithful config value).
     pub backoff: BackoffSteps,
-    /// Whether and when the policy gives up. The explicit
-    /// [`RetryLimit::Forever`] variant is the only unlimited choice; no absent
-    /// key and no `null` implies it.
+    /// Whether and when the policy gives up. In a config file the key is `max_attempts`, and an
+    /// absent key means [`RetryLimit::Forever`] there.
+    #[cfg_attr(
+        feature = "serde",
+        serde(rename = "max_attempts", default = "RetryLimit::forever_for_files")
+    )]
     pub limit: RetryLimit,
 }
 
@@ -614,6 +683,13 @@ impl ReconnectPolicy {
     #[must_use]
     pub fn new(backoff: BackoffSteps, limit: RetryLimit) -> Self {
         Self { backoff, limit }
+    }
+
+    /// The same policy with `backoff`.
+    #[must_use]
+    pub fn with_backoff(mut self, backoff: BackoffSteps) -> Self {
+        self.backoff = backoff;
+        self
     }
 
     /// The same policy with `limit`.
