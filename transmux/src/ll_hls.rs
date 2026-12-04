@@ -922,7 +922,7 @@ impl LlHlsSegmenter {
             self.inc_next_part = 0;
             self.inc_part_count = 0;
             self.current_segment = u32::try_from(segment_seq.value()).map_err(|_| {
-                Error::InvalidInput("follow_part: segment_seq exceeds the u32 segment range")
+                Error::invalid_config("segment_seq", "exceeds the u32 segment range")
             })?;
             self.current_plan = Some(CutPlan::new(
                 self.current_segment,
