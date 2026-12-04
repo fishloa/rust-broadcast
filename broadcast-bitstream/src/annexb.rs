@@ -56,6 +56,69 @@ pub fn iter_annexb_nals(annexb: &[u8]) -> AnnexBNalIter<'_> {
     }
 }
 
+/// The VPS, SPS and PPS NAL units of one Annex B access unit, borrowed from it
+/// in stream order.
+///
+/// A set that cannot be the base of a decoder configuration (damaged, empty,
+/// too long for a configuration record's length field; see
+/// [`parameter_set_is_valid`](crate::nal::parameter_set_is_valid)) is left out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ParameterSets<'a> {
+    vps: Vec<&'a [u8]>,
+    sps: Vec<&'a [u8]>,
+    pps: Vec<&'a [u8]>,
+}
+
+impl<'a> ParameterSets<'a> {
+    /// The video parameter sets (HEVC and VVC; always empty for AVC).
+    #[must_use]
+    pub fn vps(&self) -> &[&'a [u8]] {
+        &self.vps
+    }
+
+    /// The sequence parameter sets.
+    #[must_use]
+    pub fn sps(&self) -> &[&'a [u8]] {
+        &self.sps
+    }
+
+    /// The picture parameter sets.
+    #[must_use]
+    pub fn pps(&self) -> &[&'a [u8]] {
+        &self.pps
+    }
+
+    /// Whether the access unit carried no parameter set.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.vps.is_empty() && self.sps.is_empty() && self.pps.is_empty()
+    }
+}
+
+/// The parameter sets of one Annex B access unit for `codec`: empty when it
+/// carries none.
+///
+/// Best effort: a NAL unit that is not a valid parameter set is skipped, never
+/// an error, so a damaged set costs only itself.
+pub fn parameter_sets(codec: crate::nal::NalCodec, au: &[u8]) -> ParameterSets<'_> {
+    let mut found = ParameterSets::default();
+    for nal in iter_annexb_nals(au) {
+        let Some(kind) = crate::nal::parameter_set_kind(codec, nal) else {
+            continue;
+        };
+        if !crate::nal::parameter_set_is_valid(codec, nal) {
+            continue;
+        }
+        match kind {
+            crate::nal::ParameterSetKind::Vps => found.vps.push(nal),
+            crate::nal::ParameterSetKind::Sps => found.sps.push(nal),
+            crate::nal::ParameterSetKind::Pps => found.pps.push(nal),
+        }
+    }
+    found
+}
+
 /// Offset of the first `00 00 01` start-code prefix at or after `from`, or
 /// `None`. The single scan primitive for the crate: `start_code_positions`,
 /// `au::first_nal_start`, the streaming splitter's resumable scan,

@@ -127,6 +127,74 @@ pub fn avc_config_from_sps_pps(sps: Vec<AvcSps>, pps: Vec<AvcPps>) -> Result<AVC
     checked(AVCConfigurationBox::new(record))
 }
 
+/// The configuration box [`config_from_annexb_au`] builds.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum AnnexBConfig {
+    /// An `avcC` box.
+    Avc(AVCConfigurationBox),
+    /// An `hvcC` box.
+    #[cfg(feature = "hevc")]
+    Hevc(HEVCConfigurationBox),
+    /// A `vvcC` box.
+    #[cfg(feature = "vvc")]
+    Vvc(VvcConfigurationBox),
+}
+
+/// Build the `avcC`/`hvcC`/`vvcC` box of `codec` from the parameter sets one
+/// Annex B access unit carries ([`parameter_sets`](crate::annexb::parameter_sets)),
+/// through the same builders a caller holding the sets would use
+/// ([`avc_config_from_sps_pps`], [`hevc_config_from_sps_pps_vps`],
+/// `vvc_config_from_parameter_sets`).
+///
+/// `None` when the access unit lacks what the codec's record needs (an SPS and
+/// a PPS for AVC, an SPS for HEVC and VVC; a VPS and PPS join the record when
+/// present, the first set of each kind for HEVC and VVC) or the builder
+/// refuses the sets.
+#[must_use]
+pub fn config_from_annexb_au(codec: crate::nal::NalCodec, au: &[u8]) -> Option<AnnexBConfig> {
+    let sets = crate::annexb::parameter_sets(codec, au);
+    match codec {
+        crate::nal::NalCodec::Avc => {
+            if sets.sps().is_empty() || sets.pps().is_empty() {
+                return None;
+            }
+            let sps = sets.sps().iter().map(|nal| AvcSps::new(nal.to_vec()));
+            let pps = sets.pps().iter().map(|nal| AvcPps::new(nal.to_vec()));
+            avc_config_from_sps_pps(sps.collect(), pps.collect())
+                .ok()
+                .map(AnnexBConfig::Avc)
+        }
+        #[cfg(feature = "hevc")]
+        crate::nal::NalCodec::Hevc => {
+            let sps = sets.sps().first()?.to_vec();
+            hevc_config_from_sps_pps_vps(
+                sets.vps().first().map(|nal| nal.to_vec()),
+                sps,
+                sets.pps().first().map(|nal| nal.to_vec()),
+                Vec::new(),
+            )
+            .ok()
+            .map(AnnexBConfig::Hevc)
+        }
+        #[cfg(feature = "vvc")]
+        crate::nal::NalCodec::Vvc => {
+            let sps = sets.sps().first()?.to_vec();
+            vvc_config_from_parameter_sets(
+                sets.vps().first().map(|nal| nal.to_vec()),
+                sps,
+                sets.pps().first().map(|nal| nal.to_vec()),
+            )
+            .ok()
+            .map(AnnexBConfig::Vvc)
+        }
+        #[cfg(not(feature = "hevc"))]
+        crate::nal::NalCodec::Hevc => None,
+        #[cfg(not(feature = "vvc"))]
+        crate::nal::NalCodec::Vvc => None,
+    }
+}
+
 /// `configurationVersion` of an `hvcC` record (ISO/IEC 14496-15:2017 §8.3.3.1.2).
 #[cfg(feature = "hevc")]
 const HVCC_CONFIGURATION_VERSION: u8 = 1;

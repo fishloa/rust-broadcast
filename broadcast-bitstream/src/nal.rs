@@ -128,13 +128,13 @@ const VVC_NAL_IDR_N_LP: u8 = 8;
 const VVC_NAL_CRA: u8 = 9;
 /// VVC `VPS_NUT` `nal_unit_type` — Table 5.
 #[cfg(feature = "vvc")]
-const VVC_NAL_VPS: u8 = 14;
+pub(crate) const VVC_NAL_VPS: u8 = 14;
 /// VVC `SPS_NUT` `nal_unit_type` — Table 5.
 #[cfg(feature = "vvc")]
-const VVC_NAL_SPS: u8 = 15;
+pub(crate) const VVC_NAL_SPS: u8 = 15;
 /// VVC `PPS_NUT` `nal_unit_type` — Table 5.
 #[cfg(feature = "vvc")]
-const VVC_NAL_PPS: u8 = 16;
+pub(crate) const VVC_NAL_PPS: u8 = 16;
 /// Shortest parameter-set NAL unit worth parsing: the 2-byte header and one
 /// RBSP byte.
 #[cfg(feature = "vvc")]
@@ -1574,6 +1574,42 @@ const AVC_NAL_MIN_LEN: usize = AVC_NAL_HEADER_LEN + 1;
 /// plus at least one body byte.
 #[cfg(feature = "hevc")]
 const HEVC_NAL_MIN_LEN: usize = HEVC_NAL_HEADER_LEN + 1;
+
+/// Which parameter set a NAL unit is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParameterSetKind {
+    Vps,
+    Sps,
+    Pps,
+}
+
+/// The parameter-set kind of `nal`'s own `nal_unit_type` for `codec`, `None`
+/// for any other NAL unit (AVC has no VPS).
+pub(crate) fn parameter_set_kind(codec: NalCodec, nal: &[u8]) -> Option<ParameterSetKind> {
+    let nal_type = nal_unit_type(codec, nal)?;
+    match codec {
+        NalCodec::Avc => match nal_type {
+            AVC_NAL_SPS => Some(ParameterSetKind::Sps),
+            AVC_NAL_PPS => Some(ParameterSetKind::Pps),
+            _ => None,
+        },
+        NalCodec::Hevc => match nal_type {
+            HEVC_VPS_NUT => Some(ParameterSetKind::Vps),
+            HEVC_SPS_NUT => Some(ParameterSetKind::Sps),
+            HEVC_PPS_NUT => Some(ParameterSetKind::Pps),
+            _ => None,
+        },
+        #[cfg(feature = "vvc")]
+        NalCodec::Vvc => match nal_type {
+            VVC_NAL_VPS => Some(ParameterSetKind::Vps),
+            VVC_NAL_SPS => Some(ParameterSetKind::Sps),
+            VVC_NAL_PPS => Some(ParameterSetKind::Pps),
+            _ => None,
+        },
+        #[cfg(not(feature = "vvc"))]
+        NalCodec::Vvc => None,
+    }
+}
 
 /// Whether `nal` (a whole NAL unit including its header, as yielded by
 /// `iter_annexb_nals`) is a parameter set (AVC SPS/PPS; HEVC VPS/SPS/PPS, by
