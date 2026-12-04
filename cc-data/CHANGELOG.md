@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CEA-708: `SetPenAttributes` with a non-zero text tag leaves the other pen attributes unchanged, as §8.10.5.9 (corrected by the May 2023 errata) requires; a zero text tag still applies them.
 - CEA-708: an identical repeated `DefineWindow` is ignored, so it no longer reapplies preset styles over attributes changed by `SetWindowAttributes` or `SetPenAttributes` (§8.10.5.2).
 - CEA-708: out-of-range `DefineWindow` row and column counts are clamped to the §8.10.5.2 maxima (12 rows, 42 columns) instead of being exposed as 16 and 64.
+- CEA-708: G2 box-drawing codes `0x7A`–`0x7F` decode to their Table 17 glyphs instead of the undefined-character underscore fallback.
 
 ## [0.11.0] - 2026-11-22
 ### Breaking

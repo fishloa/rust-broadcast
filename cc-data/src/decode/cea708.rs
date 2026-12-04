@@ -1109,7 +1109,13 @@ impl Cea708Decoder {
             0x77 => '\u{215C}', // ⅜
             0x78 => '\u{215D}', // ⅝
             0x79 => '\u{215E}', // ⅞
-            _ => '_',           // unsupported G2 ⇒ underscore (Table 28 floor)
+            0x7A => '\u{2502}',
+            0x7B => '\u{2510}',
+            0x7C => '\u{2514}',
+            0x7D => '\u{2014}',
+            0x7E => '\u{2518}',
+            0x7F => '\u{250C}',
+            _ => '_', // unsupported G2 ⇒ underscore (Table 28 floor)
         }
     }
 
