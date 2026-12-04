@@ -313,16 +313,6 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/lib.rs",
-                "const DEFAULT_PCR_DISCONTINUITY_LIMIT_MS: u64 = 100;",
-                PROTOCOL_VALUE,
-            ),
-            (
-                "src/lib.rs",
-                "const DEFAULT_PTS_REPETITION_LIMIT_MS: u64 = 700;",
-                PROTOCOL_VALUE,
-            ),
-            (
-                "src/lib.rs",
                 "const DEFAULT_UNREFERENCED_PID_PERIOD_MS: u64 = 500;",
                 PROTOCOL_VALUE,
             ),

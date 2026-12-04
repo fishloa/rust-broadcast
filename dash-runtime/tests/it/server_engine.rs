@@ -20,7 +20,7 @@ use dash_runtime::server::{
     DashFlavour, DashServing, DashState, DashWindowSegment, FIRST_SEGMENT_NUMBER, MpdStamp,
     PeriodAnchor, PeriodDocument, PresentationEpoch, assemble_mpd, first_period, format_iso8601,
     period_plans, period_runs, publish_time, render_mpd_at, render_period_document,
-    select_representable_track, start_number, xs_duration_secs, xs_duration_secs_checked,
+    select_representable_track, start_number, xs_duration_secs,
 };
 use jiff::Timestamp;
 use media_plane::ids::{Generation, SegmentSeq};
@@ -129,6 +129,7 @@ fn render(state: &DashState, flavour: DashFlavour) -> Option<String> {
         None,
         &test_harness::limits::dash(),
     )
+    .expect("renderable")
 }
 
 fn publish_time_of(mpd: &str) -> String {
@@ -243,16 +244,9 @@ fn the_increment_wire_spellings_are_pinned() {
     let max =
         jiff::fmt::temporal::SpanPrinter::new().duration_to_string(&jiff::SignedDuration::MAX);
     assert_eq!(xs_duration_secs(1.0e19).expect("valid"), max);
-    // A value the caller's validation should have rejected renders `PT0S`
-    // (and trips a `debug_assert!` in a debug build).
-    assert_eq!(
-        xs_duration_secs_checked("minimum_update_period", 4.0),
-        "PT4S"
-    );
-    assert_eq!(
-        xs_duration_secs_checked("time_shift_buffer_depth", 60.0),
-        "PT1M"
-    );
+    // The valid spellings the MPD renderer relies on.
+    assert_eq!(xs_duration_secs(4.0).expect("valid"), "PT4S");
+    assert_eq!(xs_duration_secs(60.0).expect("valid"), "PT1M");
 }
 
 #[test]
@@ -273,19 +267,116 @@ fn xs_duration_secs_refuses_every_value_that_is_not_a_positive_finite_duration()
     }
 }
 
+/// A zero target duration is refused where it enters the library, rather
+/// than panicking in a debug build or rendering `PT0S` in a release one.
 #[test]
-#[cfg(debug_assertions)]
-#[should_panic(expected = "invalid minimum_update_period")]
-fn xs_duration_secs_checked_debug_asserts_on_an_invalid_value() {
-    let _ = xs_duration_secs_checked("minimum_update_period", f64::NAN);
+fn a_zero_target_duration_is_refused_with_a_typed_error() {
+    let error = PeriodDocument::new(
+        1,
+        true,
+        1,
+        Generation::new(1),
+        origin(),
+        Duration::ZERO,
+        PART,
+        Duration::from_secs(2),
+        DashFlavour::Standard,
+    )
+    .expect_err("zero target duration");
+    assert!(
+        matches!(
+            error,
+            dash_runtime::server::DurationError::ZeroDuration {
+                field: "target_duration",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
 }
 
+/// A duration shorter than half a tick rounds to zero and is refused, not
+/// clamped to one tick.
 #[test]
-#[cfg(not(debug_assertions))]
-fn xs_duration_secs_checked_renders_pt0s_in_a_release_build() {
-    assert_eq!(
-        xs_duration_secs_checked("minimum_update_period", f64::NAN),
-        "PT0S"
+fn a_target_duration_below_one_tick_is_refused() {
+    let state = state(1);
+    let error = render_period_document(
+        &state.window_segments(),
+        &[video_spec(1)],
+        PeriodDocument::new(
+            1,
+            true,
+            1,
+            Generation::new(1),
+            origin(),
+            Duration::from_nanos(5),
+            PART,
+            Duration::from_secs(2),
+            DashFlavour::Standard,
+        )
+        .expect("nonzero duration"),
+        &test_harness::limits::dash(),
+    )
+    .expect_err("zero ticks");
+    assert!(
+        matches!(error, dash_runtime::server::DurationError::ZeroTicks { .. }),
+        "{error:?}"
+    );
+}
+
+/// The typed duration error reaches a caller that renders through `render_mpd_at`.
+#[test]
+fn render_mpd_at_reports_a_zero_target_duration_to_the_caller() {
+    let state = state(1);
+    let error = render_mpd_at(
+        "zero",
+        &state,
+        &state.window_segments(),
+        origin(),
+        Duration::ZERO,
+        PART,
+        Duration::from_secs(2),
+        DashFlavour::Standard,
+        None,
+        &test_harness::limits::dash(),
+    )
+    .expect_err("zero target duration");
+    assert!(
+        matches!(
+            error,
+            dash_runtime::server::DurationError::ZeroDuration {
+                field: "target_duration",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+/// A zero part target is refused for the same reason.
+#[test]
+fn a_zero_part_target_is_refused_with_a_typed_error() {
+    let error = PeriodDocument::new(
+        1,
+        true,
+        1,
+        Generation::new(1),
+        origin(),
+        TARGET,
+        Duration::ZERO,
+        Duration::from_secs(2),
+        DashFlavour::LowLatency,
+    )
+    .expect_err("zero part target");
+    assert!(
+        matches!(
+            error,
+            dash_runtime::server::DurationError::ZeroDuration {
+                field: "part_target",
+                ..
+            }
+        ),
+        "{error:?}"
     );
 }
 
@@ -472,7 +563,8 @@ fn a_retained_program_keeps_its_period_listed() {
         Some(&Retained),
         &test_harness::limits::dash(),
     )
-    .expect("renders");
+    .expect("renders")
+    .expect("MPD");
     assert!(mpd.contains("init-$RepresentationID$-9-1.mp4"), "{mpd}");
     assert!(
         !mpd.contains("init-$RepresentationID$-2-1.mp4"),
@@ -616,14 +708,8 @@ fn xs_duration_secs_rejects_invalid_inputs_and_renders_valid_ones() {
         );
     }
     assert_eq!(xs_duration_secs(4.0).expect("valid"), "PT4S");
-    assert_eq!(
-        xs_duration_secs_checked("minimum_update_period", 4.0),
-        "PT4S"
-    );
-    assert_eq!(
-        xs_duration_secs_checked("time_shift_buffer_depth", 60.0),
-        "PT1M"
-    );
+    assert_eq!(xs_duration_secs(4.0).expect("valid"), "PT4S");
+    assert_eq!(xs_duration_secs(60.0).expect("valid"), "PT1M");
 }
 
 #[test]
@@ -644,10 +730,12 @@ fn assembled_periods_keep_the_presentation_level_attributes() {
             PART,
             core::time::Duration::from_secs(2),
             DashFlavour::Standard,
-        ),
+        )
+        .expect("valid period"),
         &test_harness::limits::dash(),
     )
-    .expect("renders");
+    .expect("renderable")
+    .expect("MPD");
     let template = broadcast_dash::Mpd::parse_with(xml.as_bytes(), &test_harness::limits::dash())
         .expect("parses");
     let min_buffer_time = template.min_buffer_time;
@@ -682,7 +770,8 @@ fn the_route_serves_the_presentation_origin_after_construction_not_at_it() {
         None,
         &test_harness::limits::dash(),
     )
-    .expect("renders");
+    .expect("renders")
+    .expect("MPD");
     assert!(
         mpd.contains("availabilityStartTime=\"2023-11-14T22:14:20Z\""),
         "the origin the caller passes is the one rendered: {mpd}"
@@ -769,6 +858,7 @@ fn availability_start_time_is_the_presentation_origin() {
             &test_harness::limits::dash(),
         )
         .expect("renders")
+        .expect("MPD")
     };
     let first = at(whole_second(1_700_000_000));
     assert!(
@@ -780,4 +870,90 @@ fn availability_start_time_is_the_presentation_origin() {
         later.contains("availabilityStartTime=\"2023-11-14T22:30:00Z\""),
         "{later}"
     );
+}
+
+fn render_with_origin(
+    state: &DashState,
+    specs_origin: Timestamp,
+) -> Result<Option<String>, dash_runtime::server::DurationError> {
+    render_mpd_at(
+        "late",
+        state,
+        &state.window_segments(),
+        specs_origin,
+        TARGET,
+        PART,
+        Duration::from_secs(2),
+        DashFlavour::Standard,
+        None,
+        &test_harness::limits::dash(),
+    )
+}
+
+#[test]
+fn a_period_document_for_an_opaque_track_is_none_not_an_error() {
+    let state = state(1);
+    let document = render_period_document(
+        &state.window_segments(),
+        &[teletext_spec(1)],
+        PeriodDocument::new(
+            1,
+            true,
+            1,
+            Generation::new(1),
+            origin(),
+            TARGET,
+            PART,
+            Duration::from_secs(2),
+            DashFlavour::Standard,
+        )
+        .expect("nonzero durations"),
+        &test_harness::limits::dash(),
+    );
+    assert_eq!(document, Ok(None));
+}
+
+#[test]
+fn a_period_document_that_cannot_be_dated_is_none_not_an_error() {
+    let state = state(4);
+    drain(&state, vec![media(1), media(2)]);
+    let document = render_period_document(
+        &state.window_segments(),
+        &[video_spec(1)],
+        PeriodDocument::new(
+            1,
+            true,
+            1,
+            Generation::new(1),
+            Timestamp::MAX,
+            TARGET,
+            PART,
+            Duration::from_secs(2),
+            DashFlavour::Standard,
+        )
+        .expect("nonzero durations"),
+        &test_harness::limits::dash(),
+    );
+    assert_eq!(document, Ok(None));
+}
+
+#[test]
+fn an_unrepresentable_origin_is_a_missing_mpd_on_the_single_period_path() {
+    let state = state(4);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1), media(2)]);
+    assert_eq!(render_with_origin(&state, Timestamp::MAX), Ok(None));
+}
+
+#[test]
+fn an_unrepresentable_origin_is_a_missing_mpd_on_the_multi_period_path() {
+    let state = state(8);
+    state.set_track_specs(vec![video_spec(1)]);
+    drain(&state, vec![media(1), media(2), gap(3), media(4)]);
+    assert!(
+        render_with_origin(&state, origin())
+            .expect("renders")
+            .is_some()
+    );
+    assert_eq!(render_with_origin(&state, Timestamp::MAX), Ok(None));
 }

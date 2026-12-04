@@ -211,6 +211,10 @@ fn render_mpd_at_with_flavour(
             .map(|c| c as &dyn dash_runtime::server::DashServing),
         &crate::client_defaults::DEFAULT_MPD_LIMITS,
     )
+    .unwrap_or_else(|error| {
+        tracing::warn!(route = route.name(), %error, "DASH MPD refused");
+        None
+    })
 }
 
 /// This route's answer to `dash_runtime::server::DashServing`: the retained
