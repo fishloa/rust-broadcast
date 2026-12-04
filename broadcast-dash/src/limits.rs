@@ -50,8 +50,8 @@ impl Limits {
     }
 }
 
-/// Embedded: 2 MiB, a multi-hour VOD MPD with tokenised URLs. Provisional until measured on armv7/wasm32 (#4766).
-const DASH_MAX_BYTES_EMBEDDED: usize = 2 << 20;
+/// Embedded: 4 MiB, the largest real VOD MPD, so no real document is refused. Provisional until measured on armv7/wasm32 (#4766).
+const DASH_MAX_BYTES_EMBEDDED: usize = 4 << 20;
 /// Device: 4 MiB, the largest real VOD MPD a player meets.
 const DASH_MAX_BYTES_DEVICE: usize = 4 << 20;
 /// Server: 4 MiB, the value the origin always used.
@@ -74,8 +74,8 @@ const DASH_MAX_ELEMENTS_DEVICE: usize = 50_000;
 const DASH_MAX_ELEMENTS_SERVER: usize = 100_000;
 /// Headend: 400 000 elements across many programmes.
 const DASH_MAX_ELEMENTS_HEADEND: usize = 400_000;
-/// Embedded: 4 KiB, room for a PSSH or license URL attribute. Provisional until measured on armv7/wasm32 (#4766).
-const DASH_MAX_ATTRIBUTE_BYTES_EMBEDDED: usize = 4096;
+/// Embedded: 8 KiB, room for a long PSSH attribute, so no real MPD is refused. Provisional until measured on armv7/wasm32 (#4766).
+const DASH_MAX_ATTRIBUTE_BYTES_EMBEDDED: usize = 8192;
 /// Device: 8 KiB, room for a long PSSH attribute.
 const DASH_MAX_ATTRIBUTE_BYTES_DEVICE: usize = 8192;
 /// Server: 8 KiB, the value the origin always used.
@@ -320,6 +320,15 @@ mod preset_tests {
         assert_eq!(headend.max_bytes, 16 << 20);
         assert_eq!(headend.max_timeline_entries, 400_000);
         assert_eq!(headend.max_periods, 4096);
+    }
+
+    #[test]
+    fn every_profile_reads_a_real_document() {
+        for profile in Profile::ALL {
+            let limits = Limits::for_profile(profile);
+            assert!(limits.max_bytes >= 4 << 20, "{profile:?}");
+            assert!(limits.max_attribute_bytes >= 8192, "{profile:?}");
+        }
     }
 
     #[test]
