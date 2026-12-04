@@ -83,11 +83,18 @@ def test_prepare_job_is_the_only_private_clone_and_needs_nothing():
 def test_every_consumer_job_needs_the_prepare_job():
     doc = _ci()
     consumers = [job for job, mode, _ in _consumers(doc) if mode == "use"]
-    assert sorted(consumers) == ["dvb-stream", "oracles", "test", "test-doc", "test-no-default"], consumers
+    assert sorted(consumers) == ["dvb-stream", "mediastreamvalidator-oracle", "oracles", "test", "test-doc", "test-no-default"], consumers
     for job in consumers:
         needs = doc["jobs"][job].get("needs")
         needs = [needs] if isinstance(needs, str) else list(needs or [])
         assert PREP_JOB in needs, f"{job}: mode `use` restores from the prep job, so it must need it"
+        if job == "mediastreamvalidator-oracle":
+            gate = doc["jobs"][job].get("if")
+            assert gate.startswith(MARKDOWN_ONLY_SKIP + " && vars.MACOS_MSV_RUNNER == 'true'"), (
+                f"{job}: skips only on the markdown gate or when no macOS runner is registered"
+            )
+            assert "changes" in needs, f"{job}: its `if` reads the `changes` job's output"
+            continue
         assert doc["jobs"][job].get("if") == MARKDOWN_ONLY_SKIP, (
             f"{job}: the only permitted skip is the markdown-only `changes` gate; any other "
             "condition would silently skip the private tests"

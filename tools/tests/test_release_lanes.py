@@ -14,7 +14,7 @@ import yaml
 
 REPO = pathlib.Path(__file__).parents[2]
 WF = REPO / ".github" / "workflows"
-PAIRS_FILE = REPO / "docs" / "release-plan-2026-10.pairs"
+PAIRS_FILE = REPO / "docs" / "history" / "release-plan-2026-10.pairs"
 TOMBSTONE_PAIRS_FILE = REPO / "docs" / "release-plan-2026-12-04b.pairs"
 LANES = sorted(WF.glob("release-*.yml"))
 LOCKSTEP = ("dvb-si", "dvb-t2mi", "dvb-bbframe", "dvb-conformance", "dvb-tools")
@@ -305,7 +305,7 @@ def test_plan_section_6_is_the_generated_tag_order():
         [sys.executable, str(REPO / "tools" / "prepare-release.py"), "--tag-order", *pairs],
         capture_output=True, text=True, check=True,
     ).stdout.split()
-    doc = (REPO / "docs" / "release-plan-2026-10.md").read_text()
+    doc = (REPO / "docs" / "history" / "release-plan-2026-10.md").read_text()
     sec = doc[doc.index("## 6. Topological tag order") : doc.index("## 7. Release lanes")]
     listed = re.findall(r"^(\d+)\. `([^`]+)`", sec, re.M)
     absorbed_tags = {f"{c}-v{v}" for c, v in _all_pairs() if c in ABSORBED}
@@ -338,11 +338,11 @@ def test_plan_section_6_is_the_generated_tag_order():
     ],
 )
 def test_runbook_carries_the_round_3_procedures(needle):
-    assert needle in (REPO / "docs" / "RELEASE-RUNBOOK-2026-10.md").read_text()
+    assert needle in (REPO / "docs" / "history" / "RELEASE-RUNBOOK-2026-10.md").read_text()
 
 
 def test_runbook_no_longer_counts_every_tag_in_the_repo():
-    assert "git tag -l | wc -l" not in (REPO / "docs" / "RELEASE-RUNBOOK-2026-10.md").read_text()
+    assert "git tag -l | wc -l" not in (REPO / "docs" / "history" / "RELEASE-RUNBOOK-2026-10.md").read_text()
 
 
 def test_runbook_does_not_misplace_the_lockstep_slot():
@@ -353,9 +353,9 @@ def test_runbook_does_not_misplace_the_lockstep_slot():
         capture_output=True, text=True, check=True,
     ).stdout.split()
     assert order.index("v12.0.0") > order.index("mpeg-ts-v0.6.0") + 1  # the premise of the old claim is false
-    runbook = (REPO / "docs" / "RELEASE-RUNBOOK-2026-10.md").read_text()
+    runbook = (REPO / "docs" / "history" / "RELEASE-RUNBOOK-2026-10.md").read_text()
     assert "right after `mpeg-ts-v0.6.0`" not in runbook
-    doc = (REPO / "docs" / "release-plan-2026-10.md").read_text()
+    doc = (REPO / "docs" / "history" / "release-plan-2026-10.md").read_text()
     sec = doc[doc.index("## 6. Topological tag order") : doc.index("## 7. Release lanes")]
     recorded = [t for _, t in re.findall(r"^(\d+)\. `([^`]+)`", sec, re.M)]
     assert f"position {recorded.index('v12.0.0') + 1}" in runbook

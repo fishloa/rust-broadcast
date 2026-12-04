@@ -12,7 +12,7 @@ line and its exit status read (`echo "exit=$?"`), never chained with `&&` or loo
 a wrapper that returns 101 on success once turned an `&&` chain into a silent green.
 
 ```bash
-PAIRS=docs/release-plan-2026-10.pairs
+PAIRS=docs/history/release-plan-2026-10.pairs
 ```
 
 ## 0. Before you start
@@ -414,9 +414,9 @@ Then:
 
 * notify the downstream consumers: **zenith**, **zenith-tv** and **axis-origin**
   (`fishloa/axis-origin`, the extracted multimux ACAP packager). Point each at
-  [`migration-notes-downstream.md`](migration-notes-downstream.md) (per-crate migration
+  [`migration-notes-downstream.md`](../migration-notes-downstream.md) (per-crate migration
   steps for the breaking epochs) and
-  [`release-notes/2026-10-wave-overview.md`](release-notes/2026-10-wave-overview.md);
+  [`release-notes/2026-10-wave-overview.md`](../release-notes/2026-10-wave-overview.md);
 * update the CLAUDE.md "Unpublished" markers the audit flagged (owner edit), and the
   hand-edited README coverage items;
 * run `python3 tools/finalize-release-check.py $PAIRS` once more on `main` (the bindings row

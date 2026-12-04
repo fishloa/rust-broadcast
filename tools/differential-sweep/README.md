@@ -8,7 +8,7 @@ explained (intended, spec-driven) or fixed *before* a release. Built after the
 framing failed) that the in-repo tests did not.
 
 Not a workspace member (own `[workspace]`, own `Cargo.lock`, `publish = false`).
-Triage of the 2026-10 runs (runs 1-3): [`docs/DIFFERENTIAL-SWEEP-2026-10.md`](../../docs/DIFFERENTIAL-SWEEP-2026-10.md).
+Triage of the 2026-10 runs (runs 1-3): [`docs/history/DIFFERENTIAL-SWEEP-2026-10.md`](../../docs/history/DIFFERENTIAL-SWEEP-2026-10.md).
 
 ## How it works
 
