@@ -2614,15 +2614,50 @@ pub fn clear_sample_entry(entry: &[u8]) -> Option<Vec<u8>> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct ProtectionSchemeInfoBox {
-    /// The `frma`: mandatory in a protected sample entry, absent from the
-    /// entries of an `ipro` (§13.4.2).
+    /// The first `frma` child, when present.
     pub original_format: Option<OriginalFormatBox>,
-    /// The `schm` box naming the protection scheme applied to this sample entry. (ISO/IEC 14496-12:2026 §13.4.2.)
+    /// The first `schm` child, when present.
     pub scheme_type: Option<SchemeTypeBox>,
-    /// The `schi` box carrying the scheme-specific protection boxes. (ISO/IEC 14496-12:2026 §13.4.2.)
+    /// The first `schi` child, when present.
     pub scheme_info: Option<SchemeInformationBox>,
-    /// Unmodelled `sinf` children in wire order, preserved for a byte-exact rewrite. (ISO/IEC 14496-12:2026 §13.4.2.)
+    /// Unmodelled `sinf` children, kept for a byte-exact rewrite.
     pub extra_boxes: Vec<crate::box_support::OpaqueBox>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    children: Vec<Vec<u8>>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    trailing: Box<[u8]>,
+}
+
+impl ProtectionSchemeInfoBox {
+    /// Build an `sinf` from its known children, in wire order.
+    #[must_use]
+    pub fn new(
+        original_format: Option<OriginalFormatBox>,
+        scheme_type: Option<SchemeTypeBox>,
+        scheme_info: Option<SchemeInformationBox>,
+        extra_boxes: Vec<crate::box_support::OpaqueBox>,
+    ) -> Self {
+        Self {
+            original_format,
+            scheme_type,
+            scheme_info,
+            extra_boxes,
+            children: Vec::new(),
+            trailing: Box::default(),
+        }
+    }
+
+    /// The children in wire order, each including its own box header.
+    #[must_use]
+    pub fn children(&self) -> &[Vec<u8>] {
+        &self.children
+    }
+
+    /// The bytes after the last child the walk could frame.
+    #[must_use]
+    pub fn trailing(&self) -> &[u8] {
+        &self.trailing
+    }
 }
 
 impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
@@ -2636,6 +2671,7 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
         let mut scheme_type = None;
         let mut scheme_info = None;
         let mut extra_boxes = Vec::new();
+        let mut children = Vec::new();
 
         while off + crate::box_types::BOX_HEADER_MIN_SIZE <= body.len() {
             let sz = Reader::at(body, off).u32("sz")? as usize;
@@ -2647,22 +2683,18 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
             let Some(box_end) = off.checked_add(sz) else {
                 break;
             };
-            let end = box_end.min(body.len());
+            if box_end > body.len() {
+                break;
+            }
+            let end = box_end;
             let boxtype = Reader::at(body, off + crate::box_types::BOX_TYPE_SIZE)
                 .u32("boxtype")?
                 .to_be_bytes();
             match &boxtype {
                 b"frma" if original_format.is_none() => {
-                    // The declared frma size is wire-controlled; bound it
-                    // before slicing (r05-C2).
-                    let frma_bytes = body.get(off..box_end).ok_or(Error::BufferTooShort(
-                        BufferTooShort::new(box_end, body.len(), "sinf (frma)"),
-                    ))?;
-                    original_format = Some(OriginalFormatBox::parse(frma_bytes)?);
+                    original_format = Some(OriginalFormatBox::parse(&body[off..end])?);
                 }
                 b"schm" => {
-                    // A schm needs its FullBox version/flags present before
-                    // they are read (r05-C2).
                     let full_end = off + BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE;
                     if sz < BOX_HEADER_MIN_SIZE + FULLBOX_EXTRA_SIZE || end < full_end {
                         return Err(Error::BufferTooShort(BufferTooShort::new(
@@ -2672,14 +2704,18 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
                         )));
                     }
                     let full = &body[off + BOX_HEADER_MIN_SIZE..full_end];
-                    scheme_type = Some(SchemeTypeBox::parse_body(
-                        &body[full_end..end],
-                        full[0],
-                        fullbox_flags(full),
-                    )?);
+                    if scheme_type.is_none() {
+                        scheme_type = Some(SchemeTypeBox::parse_body(
+                            &body[full_end..end],
+                            full[0],
+                            fullbox_flags(full),
+                        )?);
+                    }
                 }
                 b"schi" => {
-                    scheme_info = Some(SchemeInformationBox::parse(&body[off..end])?);
+                    if scheme_info.is_none() {
+                        scheme_info = Some(SchemeInformationBox::parse(&body[off..end])?);
+                    }
                 }
                 _ => {
                     extra_boxes.push(crate::box_support::OpaqueBox {
@@ -2690,13 +2726,16 @@ impl<'a> Parse<'a> for ProtectionSchemeInfoBox {
                     });
                 }
             }
-            off = box_end;
+            children.push(body[off..end].to_vec());
+            off = end;
         }
         Ok(Self {
             original_format,
             scheme_type,
             scheme_info,
             extra_boxes,
+            children,
+            trailing: body[off..].into(),
         })
     }
 }
@@ -2705,37 +2744,52 @@ impl Serialize for ProtectionSchemeInfoBox {
     type Error = Error;
     fn serialized_len(&self) -> usize {
         let mut n = BOX_HEADER_MIN_SIZE;
-        if let Some(ref frma) = self.original_format {
-            n += frma.serialized_len();
+        if self.children.is_empty() {
+            if let Some(ref frma) = self.original_format {
+                n += frma.serialized_len();
+            }
+            if let Some(ref st) = self.scheme_type {
+                n += st.serialized_len();
+            }
+            if let Some(ref si) = self.scheme_info {
+                n += si.serialized_len();
+            }
+            for b in &self.extra_boxes {
+                n += b.serialized_len();
+            }
+        } else {
+            for child in &self.children {
+                n += child.len();
+            }
         }
-        if let Some(ref st) = self.scheme_type {
-            n += st.serialized_len();
-        }
-        if let Some(ref si) = self.scheme_info {
-            n += si.serialized_len();
-        }
-        for b in &self.extra_boxes {
-            n += b.serialized_len();
-        }
-        crate::box_types::box_len(n)
+        crate::box_types::box_len(n + self.trailing.len())
     }
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         let need = self.serialized_len();
         need_out(buf, need, "ProtectionSchemeInfoBox")?;
         let mut c = 0usize;
         c += crate::box_types::write_box_header(buf, b"sinf", need)?;
-        if let Some(ref frma) = self.original_format {
-            c += frma.serialize_into(&mut buf[c..])?;
+        if self.children.is_empty() {
+            if let Some(ref frma) = self.original_format {
+                c += frma.serialize_into(&mut buf[c..])?;
+            }
+            if let Some(ref st) = self.scheme_type {
+                c += st.serialize_into(&mut buf[c..])?;
+            }
+            if let Some(ref si) = self.scheme_info {
+                c += si.serialize_into(&mut buf[c..])?;
+            }
+            for b in &self.extra_boxes {
+                c += b.serialize_into(&mut buf[c..])?;
+            }
+        } else {
+            for child in &self.children {
+                buf[c..c + child.len()].copy_from_slice(child);
+                c += child.len();
+            }
         }
-        if let Some(ref st) = self.scheme_type {
-            c += st.serialize_into(&mut buf[c..])?;
-        }
-        if let Some(ref si) = self.scheme_info {
-            c += si.serialize_into(&mut buf[c..])?;
-        }
-        for b in &self.extra_boxes {
-            c += b.serialize_into(&mut buf[c..])?;
-        }
+        buf[c..c + self.trailing.len()].copy_from_slice(&self.trailing);
+        c += self.trailing.len();
         Ok(c)
     }
 }
@@ -3530,9 +3584,9 @@ mod tests {
     }
 
     // r05-C2: a `frma` child claiming size 0x1000 inside a 40-byte `sinf` used
-    // to slice `&body[0..0x1000]`; must be Err, not panic.
+    // to slice `&body[0..0x1000]`; the unframeable bytes must be kept verbatim.
     #[test]
-    fn rejects_hostile_frma_size() {
+    fn keeps_hostile_frma_size_as_trailing() {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&40u32.to_be_bytes());
         bytes.extend_from_slice(b"sinf");
@@ -3541,12 +3595,11 @@ mod tests {
         while bytes.len() < 40 {
             bytes.push(0);
         }
-        let err = ProtectionSchemeInfoBox::parse(&bytes)
-            .expect_err("a frma size beyond the sinf body must be rejected");
-        assert!(
-            matches!(err, Error::BufferTooShort(..)),
-            "expected BufferTooShort, got {err:?}"
-        );
+        let parsed = ProtectionSchemeInfoBox::parse(&bytes).expect("sinf parses");
+        assert_eq!(parsed.trailing(), &bytes[8..]);
+        let mut out = alloc::vec![0u8; parsed.serialized_len()];
+        assert_eq!(parsed.serialize_into(&mut out).unwrap(), bytes.len());
+        assert_eq!(out, bytes);
     }
 
     // r05-C2: a header-only (8-byte) `schm` at the end of `sinf` has no
@@ -4004,30 +4057,30 @@ mod tests {
         assert_eq!(out, bytes);
     }
 
-    /// A `frma` declaring 12 bytes inside a `sinf` body of 8 reports the exact
-    /// shortfall: what the `frma` declares, what the body holds.
+    /// A `frma` declaring 12 bytes inside a `sinf` body of 8 is kept as
+    /// trailing bytes, with no invented payload.
     #[test]
-    fn sinf_with_a_short_body_reports_the_exact_shortfall() {
+    fn sinf_with_a_short_body_keeps_the_bytes() {
         let mut body = 12u32.to_be_bytes().to_vec();
         body.extend_from_slice(b"frma");
         let bytes = container_box(b"sinf", &body);
         assert_eq!(bytes.len(), 16);
-        let b = buffer_too_short(ProtectionSchemeInfoBox::parse(&bytes).unwrap_err());
-        assert_eq!((b.need, b.have, b.what), (12, 8, "sinf (frma)"));
+        let parsed = ProtectionSchemeInfoBox::parse(&bytes).unwrap();
+        assert!(parsed.children().is_empty());
+        assert_eq!(parsed.trailing(), &bytes[8..]);
     }
 
-    /// A `schm` declaring 20 bytes but ending after 10 must be rejected, not
-    /// sliced past the end.
+    /// A `schm` declaring 20 bytes but ending after 10 is kept as trailing
+    /// bytes, not sliced past the end.
     #[test]
-    fn sinf_with_a_truncated_schm_is_rejected() {
+    fn sinf_with_a_truncated_schm_is_kept() {
         let mut body = container_box(b"frma", b"avc1");
         body.extend_from_slice(&20u32.to_be_bytes());
         body.extend_from_slice(b"schm");
         body.extend_from_slice(&[0, 0]);
         let bytes = container_box(b"sinf", &body);
-        let err =
-            ProtectionSchemeInfoBox::parse(&bytes).expect_err("a truncated schm must be rejected");
-        assert!(matches!(err, Error::BufferTooShort(_)), "{err:?}");
+        let parsed = ProtectionSchemeInfoBox::parse(&bytes).expect("sinf parses");
+        assert_eq!(parsed.trailing(), &bytes[8 + 12..]);
     }
 
     /// A `schm` of exactly 12 bytes carries its FullBox fields but no
@@ -4201,5 +4254,65 @@ mod tests {
         assert_eq!(&bytes[9..12], [0, 0, 2]);
         assert_eq!(&bytes[12..16], 1u32.to_be_bytes());
         assert_eq!(&bytes[16..], [0, 1, 0, 1, 9, 9, 9, 9, 0, 0, 0, 0]);
+    }
+}
+
+#[cfg(test)]
+mod sinf_tests {
+    use super::*;
+    use alloc::vec;
+    use broadcast_core::{Parse, Serialize};
+
+    fn child(box_type: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = ((body.len() + BOX_HEADER_MIN_SIZE) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(box_type);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn sinf(children: &[Vec<u8>], trailing: &[u8]) -> Vec<u8> {
+        let mut body = Vec::new();
+        for item in children {
+            body.extend_from_slice(item);
+        }
+        body.extend_from_slice(trailing);
+        child(b"sinf", &body)
+    }
+
+    fn round_trip(bytes: &[u8]) -> Vec<u8> {
+        let parsed = ProtectionSchemeInfoBox::parse(bytes).unwrap();
+        let mut out = vec![0u8; parsed.serialized_len()];
+        let n = parsed.serialize_into(&mut out).unwrap();
+        out.truncate(n);
+        out
+    }
+
+    fn frma() -> Vec<u8> {
+        child(b"frma", b"cenc")
+    }
+
+    fn schm() -> Vec<u8> {
+        let mut body = vec![0, 0, 0, 0];
+        body.extend_from_slice(b"cenc");
+        body.extend_from_slice(&1u32.to_be_bytes());
+        child(b"schm", &body)
+    }
+
+    #[test]
+    fn sinf_keeps_the_wire_order_of_its_typed_children() {
+        let bytes = sinf(&[schm(), frma(), child(b"schi", &[])], &[]);
+        assert_eq!(round_trip(&bytes), bytes);
+    }
+
+    #[test]
+    fn sinf_keeps_a_repeated_schm() {
+        let bytes = sinf(&[frma(), schm(), schm()], &[]);
+        assert_eq!(round_trip(&bytes), bytes);
+    }
+
+    #[test]
+    fn sinf_keeps_bytes_after_its_last_child() {
+        let bytes = sinf(&[frma()], &[0, 0, 0, 0]);
+        assert_eq!(round_trip(&bytes), bytes);
     }
 }

@@ -7024,11 +7024,11 @@ pub fn protect_sample_entry(
     let mut scheme_type = [0u8; BOX_TYPE_SIZE];
     scheme_type.copy_from_slice(&scheme_name[..4]);
 
-    let sinf = crate::cenc::ProtectionSchemeInfoBox {
-        original_format: Some(crate::cenc::OriginalFormatBox {
+    let sinf = crate::cenc::ProtectionSchemeInfoBox::new(
+        Some(crate::cenc::OriginalFormatBox {
             data_format: original_format,
         }),
-        scheme_type: Some(crate::cenc::SchemeTypeBox {
+        Some(crate::cenc::SchemeTypeBox {
             version: 0,
             flags: 0,
             scheme_type,
@@ -7036,14 +7036,14 @@ pub fn protect_sample_entry(
             scheme_uri: None,
             trailing: Vec::new(),
         }),
-        scheme_info: Some(crate::cenc::SchemeInformationBox {
+        Some(crate::cenc::SchemeInformationBox {
             tenc: Some(tenc.clone()),
             stvi: None,
             spki: None,
             extra_boxes: Vec::new(),
         }),
-        extra_boxes: Vec::new(),
-    };
+        Vec::new(),
+    );
     let mut sinf_bytes = alloc::vec![0u8; sinf.serialized_len()];
     let n = sinf.serialize_into(&mut sinf_bytes)?;
     sinf_bytes.truncate(n);

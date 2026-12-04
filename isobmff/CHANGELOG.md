@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `sinf` rewrite keeps its children in wire order, keeps repeated `schm`/`schi` children, and carries bytes its box walk cannot frame as trailing bytes instead of reordering or dropping them (#4787).
 - Hint statistics boxes (`trpy`, `nump`, `tpyl`, `totl`, `maxr`, `dmed`, `dimm`, `drep`, `pmax`, `tmin`, `tmax`, `dmax`) and `payt` carry the bytes after their fields on rewrite instead of shrinking the box (#4790).
 - `HEVCDecoderConfigurationRecord` carries the five `hvcC` reserved runs it parsed, so a record with zero reserved bits round-trips byte for byte; `HEVCConfigurationBox` uses the record's runs instead of a second copy (#4788).
 - `smooth::fragment_state` reports `Undetermined` for a byte run with no `moof` and for any box-header error, instead of classifying an HTTP error body, a bare `mdat` or a fragment truncated before its first `moof` as clear (#4791).
