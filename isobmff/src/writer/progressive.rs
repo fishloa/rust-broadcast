@@ -115,7 +115,7 @@ pub struct Layout {
     pub leading_mdats: u64,
     /// Source `mdat` boxes to reproduce, in source order. A built plan carries
     /// none; a plan read from a file supplies them through its
-    /// [`MovieShell`](crate::plan::MovieShell).
+    /// [`MovieShell`].
     pub mdats: Vec<MdatSpan>,
 }
 
