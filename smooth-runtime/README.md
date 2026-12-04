@@ -1,10 +1,10 @@
 # smooth-runtime
 
-Sans-IO Microsoft Smooth Streaming (MS-SSTR) engine, both ends: a pull client and a live origin.
+Sans-IO Microsoft Smooth Streaming (MS-SSTR) engine, both ends: a pull client and a live origin behind the optional `server` feature.
 
-`SmoothClient` pulls; `server::SmoothOrigin` serves. Both are sans-IO: the host performs the GETs the client asks for, and maps the origin's answers onto HTTP.
+`SmoothClient` pulls; `server::SmoothOrigin` (feature `server`, off by default) serves. Both are sans-IO: the host performs the GETs the client asks for, and maps the origin's answers onto HTTP.
 
-## The live origin (`server`, feature `std`)
+## The live origin (`server`, feature `server`)
 
 `SmoothOrigin` is the server-side counterpart of `SmoothClient`: given a `media_plane::Trunk`, the program's published segments and track set, and its init segment, it
 
@@ -35,7 +35,7 @@ Use it to build a Smooth player or ingest without taking a dependency on an HTTP
 
 **Does not.**
 - Perform I/O, read a clock or sleep: every instant is a `broadcast_core::stage::Instant` argument (nanoseconds) and `next_deadline` says when to call back.
-- Decrypt, or play `text` streams.
+- Decrypt, or play `text` streams. The origin renders text streams; the client does not play them.
 
 ## Example
 

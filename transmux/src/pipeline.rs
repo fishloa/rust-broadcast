@@ -667,12 +667,12 @@ pub fn build_media_segment(
 ///
 /// # Box order
 ///
-/// Per **ISO/IEC 14496-12:2026 §8.8** (movie fragments) and the DASH-IF Interoperability
-/// Point Part 10 §6.1 (Events and Timed Metadata in MPEG-DASH / CMAF), each
-/// [`EmsgBox`] must appear **at the start of the segment**, after the `styp`
-/// segment-type box but *before* the `moof`.  The boxes in `emsgs` are emitted
-/// in the order given.  A common consumer is SCTE 35 in-band ad-insertion
-/// signalling (`scheme_id_uri = "urn:scte:scte35:2013:bin"`,
+/// This writer places each [`EmsgBox`] at the start of the segment, after the
+/// `styp` segment-type box but *before* the `moof`; the boxes in `emsgs` are
+/// emitted in the order given. DASH-IF Interoperability Point Part 10 §6.1
+/// (`private/specs-verified/dash/dashif-iop-part10-v5.0.0/part10-events-and-timed-metadata.md`)
+/// governs the event semantics, not this box order. A common consumer is SCTE 35
+/// in-band ad-insertion signalling (`scheme_id_uri = "urn:scte:scte35:2013:bin"`,
 /// ANSI/SCTE 214-1:2024 §7.7.3 (`private/specs-verified/scte/dash/scte-214-1-2024.md`) —
 /// DASH-IF Part 10 §7.3).
 ///

@@ -74,7 +74,7 @@ const ALL_32_TAGS: &[&str] = &[
     "EXT-X-CONTENT-STEERING", // issue #872
 ];
 
-/// The 3 of the 32 tags with **no typed struct field**: recognized (they
+/// The 2 of the 32 tags with **no typed struct field**: recognized (they
 /// don't error and aren't dropped) but carried opaquely in `extra_tags`.
 /// See the module doc's "Known, documented gaps" list in `src/lib.rs` and
 /// `README.md`'s "Round-trip fidelity" section.

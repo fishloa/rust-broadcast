@@ -20,7 +20,7 @@ Editions: where a spec is vendored in `private/specs/` the edition is verified a
 | Standard | Edition | Scope here | Status | Notes |
 |---|---|---|---|---|
 | ISO/IEC 14496-12:2026 ISO base media file format | 2026 (`private/specs-verified/mpeg/isobmff/iso-iec-14496-12-2026.md`) | Box framing (incl. 64-bit `largesize`, `uuid`), `moov`/`trak`/`stbl`, fragments (`moof`/`traf`/`trun`/`sidx`/`mfra`), `emsg`, `prft`, sample groups, `srat` | Full for the listed boxes | Every box has `Parse` and `Serialize` with byte-identical round trip |
-| ISO/IEC 14496-1 / -14 / -15 / -30 | As cited (not vendored) | `esds`, AVC/HEVC/VVC config boxes, WebVTT and TTML sample entries | Full for the listed codecs | |
+| ISO/IEC 14496-1 / -14 / -15 / -30 | 2003 (-14), 2017 (-15), and as cited (-1, -30); private transcriptions | `esds`, AVC/HEVC/VVC config boxes, WebVTT and TTML sample entries | Full for the listed codecs | |
 | ISO/IEC 13818-1 / ITU-T H.222.0 | 08/2023 (vendored) | PAT/PMT, PES, PCR, 33-bit timestamp unroll, stream types, ES_info passthrough (CA descriptors deliberately dropped on re-mux) | Full for demux and mux of the carriable codecs | |
 | ISO/IEC 23009-1 MPEG-DASH | 2026, sixth edition (vendored; the packagers' table and clause citations follow it) | Static and dynamic MPD, `SegmentTemplate` (`$Number$`, `$Time$`), `SegmentTimeline`, `UTCTiming`, `InbandEventStream`, MPD parse | Partial | MPD syntax is read and written by `broadcast-dash`; the packagers here render it from the segment summary log |
 | ETSI TS 103 285 DVB-DASH, DASH-IF IOP | TS 103 285 v1.4.1 (vendored); IOP v4.3 as cited | Subtitle `AdaptationSet`, timeline resolution | Partial | |
@@ -96,7 +96,7 @@ Header parse and the container box only; no encode or decode.
 
 | Feature | Default | Description |
 |---|---|---|
-| `std` | yes | `std::error::Error` impls and every XML path (DASH and LL-DASH MPD generate and parse, Smooth, PlayReady WRMHEADER on `quick-xml`), SDP generation (`sdp-types`), `base_url` (`url`), `jiff` durations. Without it the crate is `no_std` + `alloc`. |
+| `std` | yes | `std::error::Error` impls and every XML path (DASH and LL-DASH MPD generate and parse, Smooth, PlayReady WRMHEADER on `quick-xml`), `jiff` durations. Without it the crate is `no_std` + `alloc`. |
 | `serde` | no | `Serialize` on box types and IR types. |
 | `cenc` | yes | CENC and CBCS crypto (`aes`, `ctr`, `cbc`, with `zeroize` and constant-time key compare). DRM signalling does not need it. |
 | `flv` | yes | The FLV container spoke: `FlvMuxStage`, `StreamingFlvDemux`, and the RTMP signalling that carries FLV, over `rtmp-runtime`'s wire layer. |
@@ -170,8 +170,9 @@ use transmux::{
 
 /// Drain the one streaming demuxer into its event vocabulary.
 fn demux(bytes: &[u8]) -> Vec<DemuxEvent> {
-    // The caller's bounds: an unreachable PES ceiling, 4 MiB of probe backlog per PID,
-    // 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed.
+    // The caller's bounds: no PES ceiling, 4 MiB of probe backlog per PID,
+    // 64 MiB across PIDs, 4 MiB for PIDs no PMT has claimed, 1 MiB of degraded
+    // events, 512 programmes, 2048 elementary PIDs and 64 MiB of PES bytes held.
     let limits = transmux::TsDemuxLimits::new(core::num::NonZeroUsize::MAX, 4 << 20, 64 << 20, 4 << 20, 1 << 20, 512, 2048, 64 << 20);
     let mut demux = StreamingTsDemux::new(limits).with_strict_pmt_order();
     demux.feed(bytes).unwrap();
@@ -314,15 +315,18 @@ Usage: transmux [OPTIONS] --output <PATH> [IN]
 
   -i, --input <PATH>          Input media file (alternative to the positional <IN>; `-` reads stdin)
   -o, --output <PATH>         Output path (file, or the playlist/manifest path for HLS/DASH)
-  -f, --format <FORMAT>       cmaf | hls | ts-hls | dash | ts | progressive
-                              (inferred from the extension: .m3u8 hls, .mpd dash, .ts ts, .cmaf cmaf, .mp4 progressive)
+  -f, --format <FORMAT>       cmaf | hls | ts-hls | ll-hls | dash | ts | progressive | mkv | flv | smooth
+                              (inferred from the extension: .m3u8 hls, .mpd dash, .ts ts,
+                              .cmaf cmaf, .mp4 progressive, .mkv mkv, .flv flv, .ismc smooth;
+                              ll-hls only with -f)
       --segment-duration <SECS>  Target segment duration in seconds [default: 6]
       --ll                    Low-latency variant where supported (LL-DASH)
       --utc-timing-url <URL>  DASH only: advertise MPD/UTCTiming with this URL
       --tracks <IDS>          Restrict to these track IDs (comma-separated)
       --data-identity <TRACK=SPEC>  Map a data track's identity (ts:<type>[:<desc-hex>], mp4:<handler>:<entry-hex>, matroska:<id>[:<private-hex>]); repeatable
       --decrypt               Decrypt CENC input (requires the cenc feature)
-      --key <KID:KEY>         Content key, repeatable, only with --decrypt
+      --key <KID>:<KEY>       16-byte KID and key as 32 hex digits each, repeatable, only with --decrypt
+      --damaged-units <POLICY>  TS units that lost packets or ended short: drop (default) or deliver-flagged
 ```
 
 Every input is streamed: the CLI drives the container's streaming demux stage and writes each muxer output unit as it is produced, so neither the source nor the output has to fit in memory. `--format cmaf` cuts a fragment at the first anchor keyframe at or after `--segment-duration`, so a large file converts in bounded memory; an input shorter than one segment is one fragment, as before. `-` reads standard input and `-o -` writes the single binary formats to standard output; progressive MP4 needs a seekable input and output.

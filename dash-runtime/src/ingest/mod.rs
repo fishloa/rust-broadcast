@@ -5,7 +5,7 @@
 //! and the per-track header/segment state machine ([`IngestState`]).
 //!
 //! No sockets, no tokio, no axum: inputs are plain Rust values. Cited against
-//! `private/specs/dashif_live_media_ingest_v1.3.html` §5.2, §5.3, §6.2
+//! `private/specs-md/dashif_live_media_ingest_v1.3.md` §5.2, §5.3, §6.2
 //! (items 1, 11, 18, 16 a-h, 17 a-e, 19) and ISO/IEC 23009-1 §5.3.9.4.4
 //! (template grammar) as implemented by [`broadcast_dash::template`].
 

@@ -3,8 +3,8 @@
 //!
 //! See `private/specs-verified/mpeg/transmux/smooth/ms-sstr.md` for the spec
 //! transcription this module cites throughout (client Manifest §2.2.2.x, live
-//! attributes §2.2.2.1, `c` timeline §2.2.2.6, URL token substitution
-//! §2.2.4.1).
+//! attributes §2.2.2.1, `c` timeline §2.2.2.6; the `StreamIndex@Url` grammar is
+//! §2.2.2.4 and its request expansion is §2.2.3).
 //!
 //! # Structure ([MS-SSTR])
 //!
