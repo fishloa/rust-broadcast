@@ -1,28 +1,135 @@
-//! The frozen wire-format contract shared by every rust-broadcast crate.
+//! The wire-format contract the rust-broadcast crates build on: the
+//! symmetric [`Parse`] / [`ParsePrefix`] / [`ParseWith`] / [`Serialize`]
+//! traits every wire type implements, and the small, settled pieces those
+//! implementations share: checked field-width helpers, MSB-first bit I/O,
+//! big-endian wire cursors, the shared error kinds, typed reserved bits, media
+//! timescales, the CENC scheme identity, the track and byte-range identities,
+//! the damage report a best-effort reader emits, and the streaming
+//! [`Stage`](stage::Stage) contract every muxer, segmenter and demuxer stage
+//! implements. Every format crate in the workspace (`broadcast-common`,
+//! `broadcast-bitstream`, `mpeg-ts`, `dvb-si`, `isobmff`, `transmux`, ...)
+//! depends on it; it depends on nothing but an optional `serde` derive.
 //!
-//! This crate holds only settled, low-level pieces that do not change as the
-//! DVB/MPEG format crates grow: the symmetric [`Parse`] / [`ParsePrefix`] /
-//! [`ParseWith`] / [`Serialize`] traits (the four root re-exports), checked field-width helpers ([`len`]), MSB-first bit
-//! I/O ([`bits`]), the shared error kinds ([`error`]), typed reserved-bit
-//! fields ([`reserved`]), the media [`timescale`](mod@timescale) codec, the
-//! container-independent CENC scheme identity ([`cenc`]), the checked wire
-//! field cursors ([`wire`]), the track identity ([`ids`]) and byte range
-//! ([`range`]) that cross crates, the damage report ([`damage`]), the
-//! streaming-stage contract ([`stage`]: [`Stage`](stage::Stage),
-//! [`Demand`](stage::Demand) and the nanosecond monotonic
-//! [`Instant`](stage::Instant) it is driven on) and the decimal time-unit
-//! ratios ([`units`]). Everything here is `no_std` + `alloc` and depends on
-//! nothing but an optional `serde` derive (`std` adds only
-//! `Instant::from_instant`). The root re-exports the four traits and nothing
-//! else.
+//! The crate is `#![no_std]` + `alloc` on every target (`std` adds only
+//! [`Instant::from_instant`](stage::Instant::from_instant)), forbids `unsafe`,
+//! and implements no format of its own. Its API is **the contract the wire
+//! crates build on and is not yet frozen**: this is `0.1`, and it is meant to
+//! freeze at `1.0`. Until then the `core_api_pin` workspace guard records
+//! every item's signature, derives, `impl` headers and exported macro
+//! expansions, so any change is a reviewed edit of the pin rather than an
+//! accident. `Display` text is diagnostic and outside that promise.
 //!
-//! The API of this crate is **meant to be frozen** at `1.0`: it is the stable
-//! floor that the wire-format crates build on, so they can add formats
-//! without a breaking change here rippling up through all of them. The
-//! `core_api_pin` workspace guard records every item's signature, trait
-//! items, derives, `impl` headers and the exported macros' expansions, and
-//! fails on any un-reviewed change. `Display` text is diagnostic and not part
-//! of that promise.
+//! # Quickstart
+//!
+//! Implement the contract for a small wire type with the checked
+//! [`wire`] cursors and [`WireError`](error::WireError), then round-trip it:
+//!
+//! ```
+//! use broadcast_core::error::WireError;
+//! use broadcast_core::wire::{Reader, Writer};
+//! use broadcast_core::{Parse, Serialize};
+//!
+//! #[derive(Debug, PartialEq)]
+//! struct Header {
+//!     tag: u8,
+//!     length: u16,
+//! }
+//!
+//! const HEADER_LEN: usize = 3;
+//!
+//! impl<'a> Parse<'a> for Header {
+//!     type Error = WireError;
+//!     fn parse(bytes: &'a [u8]) -> Result<Self, WireError> {
+//!         let mut r = Reader::new(bytes);
+//!         Ok(Header { tag: r.u8("tag")?, length: r.u16("length")? })
+//!     }
+//! }
+//!
+//! impl Serialize for Header {
+//!     type Error = WireError;
+//!     fn serialized_len(&self) -> usize {
+//!         HEADER_LEN
+//!     }
+//!     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize, WireError> {
+//!         let mut w = Writer::new(buf);
+//!         w.u8(self.tag, "tag")?;
+//!         w.u16(self.length, "length")?;
+//!         Ok(w.position())
+//!     }
+//! }
+//!
+//! let wire = [0x48, 0x01, 0x2C];
+//! let header = Header::parse(&wire)?;
+//! assert_eq!(header, Header { tag: 0x48, length: 300 });
+//! assert_eq!(header.try_to_bytes()?, wire);
+//! assert!(matches!(Header::parse(&wire[..2]), Err(WireError::BufferTooShort(_))));
+//! # Ok::<(), WireError>(())
+//! ```
+//!
+//! # How do I...
+//!
+//! - Implement parse and serialize for my own wire type: [`Parse`],
+//!   [`Serialize`] and [`Serialize::try_to_bytes`],
+//!   `examples/implement_parse_serialize.rs` (and the Quickstart above).
+//! - Walk a run of length-delimited items (descriptors, boxes, TLVs):
+//!   [`ParsePrefix`]; no example yet.
+//! - Parse something whose work the caller must bound: [`ParseWith`] with
+//!   the type's own `Limits` struct; no example yet.
+//! - Read and write packed sub-byte fields: [`bits::BitReader`],
+//!   [`bits::BitWriter`], [`bits::BitBuf`], `examples/bits_round_trip.rs`.
+//! - Read and write big-endian fields with bounds checks: [`wire::Reader`],
+//!   [`wire::Writer`], the Quickstart above.
+//! - Narrow a length or count into its wire field without wrapping:
+//!   [`len::fit_u8`], [`len::fit_u16`], [`len::fit_bits`], [`len::fit_mask`];
+//!   no example yet.
+//! - Keep reserved bits byte-exact through a round trip:
+//!   [`reserved::Reserved`]; no example yet.
+//! - Convert ticks between timescales without overflow:
+//!   [`timescale::Timescale`], [`timescale!`], [`timescale::rescale`],
+//!   [`timescale::to_duration`]; no example yet.
+//! - Report content a reader skipped and let the caller decide:
+//!   [`damage::Damage`], [`damage::DamagePolicy::admit`]; no example yet.
+//! - Write a streaming stage: [`stage::Stage`], [`stage::Demand`],
+//!   [`stage::Instant`]; the [`Stage`](stage::Stage) documentation carries a
+//!   runnable stage.
+//! - Give a spec enum its `Display`: [`impl_spec_display!`]; see its
+//!   documentation.
+//!
+//! # Modules
+//!
+//! The contract: [`traits`] (`Parse`, `ParsePrefix`, `ParseWith`,
+//! `Serialize`, re-exported at the root), [`error`] (the shared failure kinds
+//! and [`WireError`](error::WireError) joining them).
+//!
+//! Field I/O: [`wire`] (checked big- and little-endian byte cursors), [`bits`]
+//! (MSB-first bit reader, writer and growable buffer), [`len`] (checked
+//! narrowing of lengths and counts, and caller-limit checks), [`reserved`]
+//! (typed reserved-bit runs).
+//!
+//! Media vocabulary: [`timescale`](mod@timescale) (non-zero timescale and
+//! rescaling), [`units`] (decimal time-unit ratios), [`cenc`] (the CENC
+//! scheme identity), [`ids`] (track identity), [`range`] (absolute byte
+//! range).
+//!
+//! Streaming: [`stage`] (the `Stage` contract, `Demand` and `Instant`),
+//! [`damage`] (skipped-content reports and the caller's policy).
+//!
+//! # Feature flags
+//!
+//! - `std` (default): forwards to `serde/std` and adds
+//!   [`Instant::from_instant`](stage::Instant::from_instant); the crate is
+//!   `no_std` + `alloc` either way.
+//! - `serde`: `serde::Serialize` on the shared spec types
+//!   ([`cenc::CencScheme`], [`reserved::Reserved`],
+//!   [`timescale::Timescale`], the damage report).
+//!
+//! # Spec citations
+//!
+//! This crate implements no format. [`cenc`] names the `schm.scheme_type`
+//! four-CC of ISO/IEC 14496-12:2026 §13.4.6 (`cenc`, `cens`, `cbc1`, `cbcs`;
+//! the cipher rules are de facto, verified against conformance files and
+//! independent tools as the module records); every other module is
+//! format-independent.
 
 #![no_std]
 #![forbid(unsafe_code)]

@@ -1,6 +1,6 @@
 # broadcast-core
 
-**The frozen wire-format contract of the rust-broadcast workspace: the
+**The wire-format contract of the rust-broadcast workspace: the
 symmetric `Parse`/`ParsePrefix`/`ParseWith`/`Serialize` traits, checked field-width helpers, MSB-first
 bit I/O, typed reserved-bit fields, the big-endian wire field readers, media
 timescales, the shared error kinds and the container-independent CENC scheme
@@ -8,7 +8,11 @@ identity.**
 
 ## What it does / what it does not
 
-This is the low-level floor that the DVB/MPEG format crates build on. It holds
+This is the low-level floor that the DVB/MPEG format crates build on: every
+wire type in the workspace implements its `Parse`/`Serialize` pair, and the
+streaming `Stage` contract every muxer and demuxer stage follows lives here
+too. It is published as `0.1`: the API is the contract the wire crates build
+on and is **not yet frozen**; it is meant to freeze at `1.0`. It holds
 only settled pieces that do not change as new formats are added, so they can
 grow without a breaking change here rippling up through every consumer. The
 crate is `#![no_std]` + `alloc` on every target and depends on nothing but an
@@ -55,8 +59,9 @@ broadcast-core = "0.1"
 
 ## Stability
 
-The API is **meant to be frozen** at `1.0`: it is the stable floor the
-wire-format crates build on. What `1.0` promises:
+This is `0.1`: the API is **not yet frozen**. It is meant to freeze at
+`1.0`, as the stable floor the wire-format crates build on. What `1.0` will
+promise:
 
 - every item's name, signature, trait items, derives and `impl` set, and the
   expansion of the two exported macros, `timescale!` and `impl_spec_display!` (the `core_api_pin` workspace guard
