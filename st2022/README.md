@@ -4,6 +4,8 @@
 [![docs.rs](https://docs.rs/st2022/badge.svg)](https://docs.rs/st2022)
 
 SMPTE ST 2022-6 HBRMT (SDI-over-IP) RTP payload header parser and serializer.
+The [crate-root guide](https://docs.rs/st2022) has the quickstart and the
+`How do I...` task index.
 
 ## What it does / what it does not
 

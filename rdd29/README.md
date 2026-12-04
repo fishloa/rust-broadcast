@@ -4,7 +4,9 @@
 [![docs.rs](https://img.shields.io/docsrs/rdd29)](https://docs.rs/rdd29)
 
 SMPTE RDD 29:2019 Dolby Atmos bitstream: frame and element framing plus
-bed/object rendering metadata, `no_std` + `alloc`.
+bed/object rendering metadata, `no_std` + `alloc`. The
+[crate-root guide](https://docs.rs/rdd29) has the quickstart and the
+`How do I...` task index.
 
 ## What it does / what it does not
 
