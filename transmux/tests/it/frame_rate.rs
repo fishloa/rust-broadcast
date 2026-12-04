@@ -53,6 +53,7 @@ fn extract_hevc_sps(path: &str) -> Vec<u8> {
 
 fn hevc_config(sps: Vec<u8>) -> CodecConfig {
     let record = HEVCDecoderConfigurationRecord {
+        reserved: isobmff::HvcCReserved::default(),
         configuration_version: 1,
         general_profile_space: 0,
         general_tier_flag: false,

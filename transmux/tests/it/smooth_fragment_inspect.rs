@@ -106,7 +106,7 @@ fn a_four_byte_run_in_mdat_does_not_trip_the_encryption_scan() {
 }
 
 #[test]
-fn malformed_structures_fail_closed_after_a_moof_and_open_before_one() {
+fn malformed_structures_fail_closed_before_and_after_a_moof() {
     let good = moof_with_traf_child(b"tfhd");
     let mut bad_size = good.clone();
     let moof_len = u32::from_be_bytes(good[..4].try_into().unwrap());
@@ -122,8 +122,11 @@ fn malformed_structures_fail_closed_after_a_moof_and_open_before_one() {
     assert_eq!(fragment_state(truncated_moof), FragmentState::Undetermined);
 
     let before_any_moof = [0, 0, 0, 3, b'f', b'r', b'e', b'e'];
-    assert_eq!(fragment_state(&before_any_moof), FragmentState::Clear);
-    assert_eq!(fragment_state(&[]), FragmentState::Clear);
+    assert_eq!(
+        fragment_state(&before_any_moof),
+        FragmentState::Undetermined
+    );
+    assert_eq!(fragment_state(&[]), FragmentState::Undetermined);
 
     let broken_child = bx(b"moof", &bx(b"traf", &[0, 0, 0, 1, b's', b'e', b'n', b'c']));
     assert_eq!(fragment_state(&broken_child), FragmentState::Undetermined);

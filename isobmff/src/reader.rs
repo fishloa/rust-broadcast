@@ -904,13 +904,9 @@ impl SampleEntryInfo {
 
     /// One child box of the entry, by four-CC, from the entry's own bytes.
     ///
-    /// The children start after the SampleEntry fixed part, whose length
-    /// depends on the entry's class (§8.5.2.2, §12.1.3, §12.2.3): a visual
-    /// entry's 78 bytes, an audio entry's 28, and 8 for the metadata, text and
-    /// subtitle classes. A restricted (`resv`/`resa`/...) or incomplete
-    /// (`icpv`/`icpa`) entry keeps its replaced class's fixed part
-    /// (§13.5.2 Table 14, §13.6.2), so the four-CC decides when no typed form
-    /// names the class.
+    /// The children start after the entry's fixed part (§8.5.2.2, §12.1.3,
+    /// §12.2.3), which the typed entry reports; an entry no typed form parsed
+    /// falls back to its four-CC's class.
     fn entry_child(&self, fourcc: &[u8; BOX_TYPE_SIZE]) -> Option<&[u8]> {
         let body = parse_box(&self.body).ok()?.0.body;
         let fixed = self.entry_fixed_len();
@@ -923,28 +919,10 @@ impl SampleEntryInfo {
 
     /// The SampleEntry fixed-part length this entry uses, in bytes.
     fn entry_fixed_len(&self) -> usize {
-        use crate::init_segment::SampleEntryVariant as V;
-        const SAMPLE_ENTRY_BASE: usize = 8;
-        const AUDIO_FIXED: usize = 28;
-        const VISUAL_FIXED: usize = 78;
-        match self.typed.as_ref() {
-            Some(V::Avc1(_) | V::Hevc1(_) | V::Vvc(_) | V::Mp4v(_) | V::Av01(_) | V::Vp09(_)) => {
-                VISUAL_FIXED
-            }
-            Some(V::Mp4a(_) | V::Ac3(_) | V::Ec3(_) | V::Ac4(_) | V::Opus(_) | V::Flac(_))
-            | Some(V::Mha(_) | V::Dts(_) | V::RestrictedAudio(_) | V::IncompleteAudio(_)) => {
-                AUDIO_FIXED
-            }
-            Some(V::RestrictedVideo(_) | V::Vp08(_) | V::Ffv1(_) | V::Vc1(_)) => VISUAL_FIXED,
-            Some(V::Iamf(_) | V::DtsUhd(_) | V::Mlp(_) | V::Pcm(_)) => AUDIO_FIXED,
-            Some(V::Transform(entry)) => entry.base().fixed_len(),
-            Some(_) => SAMPLE_ENTRY_BASE,
-            None => match &self.fourcc {
-                b"resv" | b"icpv" => VISUAL_FIXED,
-                b"resa" | b"icpa" => AUDIO_FIXED,
-                _ => SAMPLE_ENTRY_BASE,
-            },
-        }
+        self.typed.as_ref().map_or_else(
+            || crate::init_segment::SampleEntryVariant::untyped_fixed_len(&self.fourcc),
+            crate::init_segment::SampleEntryVariant::fixed_len,
+        )
     }
 
     /// The channel layout (`chnl`, §12.2.4) this audio entry carries, when

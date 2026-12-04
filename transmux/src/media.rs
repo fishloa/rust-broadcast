@@ -2124,6 +2124,7 @@ mod tests {
         const TIMESCALE: Timescale = broadcast_core::timescale!(90_000);
 
         let record = HEVCDecoderConfigurationRecord {
+            reserved: isobmff::HvcCReserved::default(),
             configuration_version: 1,
             general_profile_space: 0,
             general_tier_flag: false,

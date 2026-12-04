@@ -577,6 +577,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: Swatinem/rust-cache@v2
+      # README claims must match the manifests and crate roots: feature names,
+      # no_std statements, crate counts and the statements corrected in #4797.
+      - name: README claims are consistent
+        run: python3 tools/check-readme-claims.py
       # Docs are warning-clean: bit-range notation is backticked (`[7:4]`)
       # so it can't be mistaken for intra-doc links. Keep it that way.
       - name: cargo doc

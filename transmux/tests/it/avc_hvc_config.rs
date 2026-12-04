@@ -336,6 +336,7 @@ fn hvcc_high_tier_profile_space_and_constraint_bytes_round_trip() {
     // the committed hvcC fixtures carry profile space 0, main tier and only
     // the top constraint byte, so none of these bits is otherwise observed.
     let record = HEVCDecoderConfigurationRecord {
+        reserved: isobmff::HvcCReserved::default(),
         configuration_version: 1,
         general_profile_space: 2,
         general_tier_flag: true,

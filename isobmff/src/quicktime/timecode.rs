@@ -93,6 +93,12 @@ pub struct TimecodeEntry {
 }
 
 impl TimecodeEntry {
+    /// Bytes of the fixed part before the children, the reserved tail
+    /// included.
+    pub(crate) fn fixed_len(&self) -> usize {
+        TMCD_FIXED_BODY_LEN + self.reserved_tail.len()
+    }
+
     /// Whether the samples are 32-bit frame counters.
     #[must_use]
     pub const fn counter(&self) -> bool {
@@ -159,7 +165,7 @@ impl Serialize for TimecodeEntry {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        let mut n = BOX_HEADER_MIN_SIZE + TMCD_FIXED_BODY_LEN + self.reserved_tail.len();
+        let mut n = BOX_HEADER_MIN_SIZE + self.fixed_len();
         if let Some(name) = &self.name {
             n += BOX_HEADER_MIN_SIZE + LENGTH_PREFIX_LEN + name.len();
         }

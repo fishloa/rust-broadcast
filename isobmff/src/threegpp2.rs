@@ -679,6 +679,12 @@ pub struct SpeechSampleEntry {
 }
 
 impl SpeechSampleEntry {
+    /// Bytes of the fixed part before the children: the ISO audio fields
+    /// plus any QuickTime version 1/2 extension.
+    pub(crate) fn fixed_len(&self) -> usize {
+        crate::quicktime::sound::fixed_len(&self.quicktime)
+    }
+
     /// An entry for `specific`'s codec with the table's reserved values,
     /// `data_reference_index` 1 and `TimeScale` `time_scale`, holding
     /// `specific` as its one child.
@@ -818,11 +824,7 @@ impl Serialize for SpeechSampleEntry {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + crate::quicktime::sound::fixed_len(&self.quicktime)
-                + self.region_len(),
-        )
+        box_len(BOX_HEADER_MIN_SIZE + self.fixed_len() + self.region_len())
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {

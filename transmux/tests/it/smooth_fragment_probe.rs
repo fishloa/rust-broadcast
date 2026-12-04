@@ -62,10 +62,13 @@ fn fragment_looks_encrypted_walks_the_moof_tree() {
         "payload bytes that spell senc/saiz/saio are not encryption boxes"
     );
 
-    // A bare `senc` with no enclosing `moof`/`traf` is not a fragment's
-    // encryption signalling.
-    assert!(!fragment_looks_encrypted(b"....senc...."));
-    assert!(!fragment_looks_encrypted(&PIFF_SAMPLE_ENCRYPTION_UUID));
+    // A bare `senc` with no enclosing `moof`/`traf` is not encryption, but it
+    // is not a fragment either: the walk ends without seeing a `moof`.
+    assert_eq!(fragment_state(b"....senc...."), FragmentState::Undetermined);
+    assert_eq!(
+        fragment_state(&PIFF_SAMPLE_ENCRYPTION_UUID),
+        FragmentState::Undetermined
+    );
     // Raw bytes that are not a valid box sequence must fail closed (they
     // read as a malformed top-level box, not a clear fragment).
     assert_eq!(
@@ -125,10 +128,10 @@ fn truncated_moof_fails_closed() {
         "a truncated moof must be undetermined, not clear"
     );
 
-    // A non-fragment (no moof at all) is clear.
+    // A non-fragment (no moof at all) cannot be proven clear.
     assert_eq!(
         fragment_state(&box_bytes(*b"styp", b"msdh")),
-        FragmentState::Clear
+        FragmentState::Undetermined
     );
 
     // A `moof` whose own header is truncated so badly its size can no
@@ -199,7 +202,7 @@ fn a_header_only_free_box_is_a_legal_predecessor_of_a_moof() {
 #[test]
 fn a_size_four_box_takes_the_malformed_path() {
     let four = [0, 0, 0, 4, b'f', b'r', b'e', b'e'];
-    assert_eq!(fragment_state(&four), FragmentState::Clear);
+    assert_eq!(fragment_state(&four), FragmentState::Undetermined);
 
     let mut after = fragment_with_traf_child(box_bytes(*b"tfhd", &[0u8; 8]));
     after.extend_from_slice(&four);
