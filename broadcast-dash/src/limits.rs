@@ -65,8 +65,11 @@ impl Limits {
     /// (#4766).
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
-        fn pick(profile: broadcast_core::Profile, values: &[usize; 4]) -> usize {
-            profile.select(values[0], values[1], values[2], values[3])
+        fn pick<T: Copy>(profile: broadcast_core::Profile, values: &[T]) -> T {
+            match values {
+                [first, second, third, fourth, ..] => profile.select(*first, *second, *third, *fourth),
+                _ => *values.first().unwrap(),
+            }
         }
         Self {
             max_bytes: pick(profile, &DASH_BYTES),

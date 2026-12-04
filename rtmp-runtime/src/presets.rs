@@ -4,6 +4,10 @@
 //! until measured on armv7/wasm32 (#4766).
 
 use broadcast_core::Profile;
+use crate::amf0::Amf0Limits;
+use crate::chunk::ChunkLimits;
+use crate::client::ClientLimits;
+use crate::server::ServerLimits;
 
 const CHUNK_MAX_CHUNK_SIZE_EMBEDDED: u32 = 1 << 16;
 const CHUNK_MAX_CHUNK_SIZE_DEVICE: u32 = 1 << 20;
@@ -45,7 +49,7 @@ const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_DEVICE: u32 = 2;
 const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_SERVER: u32 = 3;
 const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_HEADEND: u32 = 8;
 
-impl crate::chunk::ChunkLimits {
+impl ChunkLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -106,7 +110,7 @@ impl crate::chunk::ChunkLimits {
     }
 }
 
-impl crate::amf0::Amf0Limits {
+impl Amf0Limits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -141,13 +145,13 @@ impl crate::amf0::Amf0Limits {
     }
 }
 
-impl crate::client::ClientLimits {
+impl ClientLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
         Self {
-            chunk: crate::chunk::ChunkLimits::for_profile(profile),
-            amf0: crate::amf0::Amf0Limits::for_profile(profile),
+            chunk: ChunkLimits::for_profile(profile),
+            amf0: Amf0Limits::for_profile(profile),
         }
     }
 
@@ -166,13 +170,13 @@ impl crate::client::ClientLimits {
     }
 }
 
-impl crate::server::ServerLimits {
+impl ServerLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
         Self {
-            chunk: crate::chunk::ChunkLimits::for_profile(profile),
-            amf0: crate::amf0::Amf0Limits::for_profile(profile),
+            chunk: ChunkLimits::for_profile(profile),
+            amf0: Amf0Limits::for_profile(profile),
             max_command_len: profile.select(
                 SERVER_MAX_COMMAND_LEN_EMBEDDED,
                 SERVER_MAX_COMMAND_LEN_DEVICE,
@@ -223,20 +227,20 @@ mod tests {
 
     #[test]
     fn server_and_headend_literals_are_pinned() {
-        let chunk = crate::chunk::ChunkLimits::for_profile(Profile::Server);
+        let chunk = ChunkLimits::for_profile(Profile::Server);
         assert_eq!(chunk.max_chunk_size, 16 * 1024 * 1024);
         assert_eq!(chunk.max_message_len, 8 * 1024 * 1024);
         assert_eq!(chunk.max_csids, 64);
         assert_eq!(chunk.max_in_progress_bytes, 16 * 1024 * 1024);
         assert_eq!(
-            crate::chunk::ChunkLimits::for_profile(Profile::Headend).max_in_progress_bytes,
+            ChunkLimits::for_profile(Profile::Headend).max_in_progress_bytes,
             64 * 1024 * 1024
         );
-        let amf0 = crate::amf0::Amf0Limits::for_profile(Profile::Server);
+        let amf0 = Amf0Limits::for_profile(Profile::Server);
         assert_eq!(amf0.max_depth, 32);
         assert_eq!(amf0.max_values, 4096);
         assert_eq!(
-            crate::amf0::Amf0Limits::for_profile(Profile::Headend).max_values,
+            Amf0Limits::for_profile(Profile::Headend).max_values,
             16_384
         );
         let server = crate::server::ServerLimits::for_profile(Profile::Server);
@@ -252,9 +256,9 @@ mod tests {
 
     #[test]
     fn capacities_grow_with_the_profile() {
-        let sizes = Profile::ALL.map(|p| crate::chunk::ChunkLimits::for_profile(p).max_chunk_size);
+        let sizes = Profile::ALL.map(|p| ChunkLimits::for_profile(p).max_chunk_size);
         assert!(sizes.windows(2).all(|w| w[0] <= w[1]));
-        let values = Profile::ALL.map(|p| crate::amf0::Amf0Limits::for_profile(p).max_values);
+        let values = Profile::ALL.map(|p| Amf0Limits::for_profile(p).max_values);
         assert!(values.windows(2).all(|w| w[0] <= w[1]));
         let bytes = Profile::ALL
             .map(|p| crate::server::ServerLimits::for_profile(p).max_command_len);

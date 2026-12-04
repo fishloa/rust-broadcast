@@ -6,6 +6,10 @@
 use core::time::Duration;
 
 use broadcast_core::Profile;
+use crate::arq::{ArqBounds, ReceiverBounds, SenderBounds};
+use crate::handshake_sm::HandshakeConfig;
+#[cfg(feature = "tokio")]
+use crate::io::ListenerLimits;
 
 const RECEIVER_MAX_TRACKED_WINDOW_EMBEDDED: u32 = 1 << 13;
 const RECEIVER_MAX_TRACKED_WINDOW_DEVICE: u32 = 1 << 15;
@@ -89,7 +93,7 @@ const HANDSHAKE_MAX_RETRIES_DEVICE: u32 = 8;
 const HANDSHAKE_MAX_RETRIES_SERVER: u32 = 12;
 const HANDSHAKE_MAX_RETRIES_HEADEND: u32 = 12;
 
-impl crate::arq::ReceiverBounds {
+impl ReceiverBounds {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -137,7 +141,7 @@ impl crate::arq::ReceiverBounds {
     }
 }
 
-impl crate::arq::SenderBounds {
+impl SenderBounds {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -185,13 +189,13 @@ impl crate::arq::SenderBounds {
     }
 }
 
-impl crate::arq::ArqBounds {
+impl ArqBounds {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
         Self {
-            receiver: crate::arq::ReceiverBounds::for_profile(profile),
-            sender: crate::arq::SenderBounds::for_profile(profile),
+            receiver: ReceiverBounds::for_profile(profile),
+            sender: SenderBounds::for_profile(profile),
         }
     }
 
@@ -211,7 +215,7 @@ impl crate::arq::ArqBounds {
 }
 
 #[cfg(feature = "tokio")]
-impl crate::io::ListenerLimits {
+impl ListenerLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -272,7 +276,7 @@ impl crate::io::ListenerLimits {
     }
 }
 
-impl crate::handshake_sm::HandshakeConfig {
+impl HandshakeConfig {
     /// The [`Profile`] preset, built from this crate's feature set with no
     /// stream id, group or encryption, replaceable through its `with_*` setters.
     #[must_use]
@@ -355,9 +359,9 @@ mod tests {
 
     #[test]
     fn capacities_grow_with_the_profile() {
-        let windows = Profile::ALL.map(|p| crate::arq::ReceiverBounds::for_profile(p).max_tracked_window);
+        let windows = Profile::ALL.map(|p| ReceiverBounds::for_profile(p).max_tracked_window);
         assert!(windows.windows(2).all(|w| w[0] <= w[1]));
-        let skips = Profile::ALL.map(|p| crate::arq::ReceiverBounds::for_profile(p).max_pending_skips);
+        let skips = Profile::ALL.map(|p| ReceiverBounds::for_profile(p).max_pending_skips);
         assert!(skips.windows(2).all(|w| w[0] <= w[1]));
         #[cfg(feature = "tokio")]
         {

@@ -6,60 +6,26 @@
 use core::time::Duration;
 
 use broadcast_core::Profile;
+use crate::backoff::{ReconnectPolicy, RetrySchedule};
+use crate::timeouts::Timeouts;
 
-const SCHEDULE_MIN_EMBEDDED: Duration = Duration::from_millis(500);
-const SCHEDULE_MIN_DEVICE: Duration = Duration::from_millis(250);
-const SCHEDULE_MIN_SERVER: Duration = Duration::from_millis(100);
-const SCHEDULE_MIN_HEADEND: Duration = Duration::from_millis(100);
 
-const SCHEDULE_MAX_EMBEDDED: Duration = Duration::from_secs(10);
-const SCHEDULE_MAX_DEVICE: Duration = Duration::from_secs(20);
-const SCHEDULE_MAX_SERVER: Duration = Duration::from_secs(30);
-const SCHEDULE_MAX_HEADEND: Duration = Duration::from_secs(30);
-
-const CONNECT_EMBEDDED: Duration = Duration::from_secs(5);
-const CONNECT_DEVICE: Duration = Duration::from_secs(10);
-const CONNECT_SERVER: Duration = Duration::from_secs(10);
-const CONNECT_HEADEND: Duration = Duration::from_secs(10);
-
-const HANDSHAKE_EMBEDDED: Duration = Duration::from_secs(2);
-const HANDSHAKE_DEVICE: Duration = Duration::from_secs(3);
-const HANDSHAKE_SERVER: Duration = Duration::from_secs(5);
-const HANDSHAKE_HEADEND: Duration = Duration::from_secs(5);
-
-const READ_IDLE_EMBEDDED: Duration = Duration::from_secs(5);
-const READ_IDLE_DEVICE: Duration = Duration::from_secs(5);
-const READ_IDLE_SERVER: Duration = Duration::from_secs(10);
-const READ_IDLE_HEADEND: Duration = Duration::from_secs(10);
-
-const WRITE_EMBEDDED: Duration = Duration::from_secs(5);
-const WRITE_DEVICE: Duration = Duration::from_secs(5);
-const WRITE_SERVER: Duration = Duration::from_secs(10);
-const WRITE_HEADEND: Duration = Duration::from_secs(10);
-
-impl crate::backoff::RetrySchedule {
-    /// The [`Profile`] preset: a doubling schedule seeded with a fixed value so
-    /// the preset is deterministic. Call [`Self::seeded`] with the host's own
-    /// entropy when the jitter sequence must differ between processes.
-    ///
-    /// # Panics
-    ///
-    /// None: every preset bound is a valid, non-zero schedule.
+impl RetrySchedule {
+    /// The [`Profile`] preset: a deterministic doubling schedule. Call
+    /// [`Self::seeded`] with the host's entropy when jitter must differ.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
+        const MIN_EMBEDDED: Duration = Duration::from_millis(500);
+        const MIN_DEVICE: Duration = Duration::from_millis(250);
+        const MIN_SERVER: Duration = Duration::from_millis(100);
+        const MIN_HEADEND: Duration = Duration::from_millis(100);
+        const MAX_EMBEDDED: Duration = Duration::from_secs(10);
+        const MAX_DEVICE: Duration = Duration::from_secs(20);
+        const MAX_SERVER: Duration = Duration::from_secs(30);
+        const MAX_HEADEND: Duration = Duration::from_secs(30);
         Self::new(
-            profile.select(
-                SCHEDULE_MIN_EMBEDDED,
-                SCHEDULE_MIN_DEVICE,
-                SCHEDULE_MIN_SERVER,
-                SCHEDULE_MIN_HEADEND,
-            ),
-            profile.select(
-                SCHEDULE_MAX_EMBEDDED,
-                SCHEDULE_MAX_DEVICE,
-                SCHEDULE_MAX_SERVER,
-                SCHEDULE_MAX_HEADEND,
-            ),
+            profile.select(MIN_EMBEDDED, MIN_DEVICE, MIN_SERVER, MIN_HEADEND),
+            profile.select(MAX_EMBEDDED, MAX_DEVICE, MAX_SERVER, MAX_HEADEND),
             DOUBLING_FACTOR,
             0,
         )
@@ -67,61 +33,52 @@ impl crate::backoff::RetrySchedule {
     }
 }
 
-impl crate::timeouts::Timeouts {
+impl Timeouts {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
+        const CONNECT_EMBEDDED: Duration = Duration::from_secs(5);
+        const CONNECT_DEVICE: Duration = Duration::from_secs(10);
+        const CONNECT_SERVER: Duration = Duration::from_secs(10);
+        const CONNECT_HEADEND: Duration = Duration::from_secs(10);
+        const HANDSHAKE_EMBEDDED: Duration = Duration::from_secs(2);
+        const HANDSHAKE_DEVICE: Duration = Duration::from_secs(3);
+        const HANDSHAKE_SERVER: Duration = Duration::from_secs(5);
+        const HANDSHAKE_HEADEND: Duration = Duration::from_secs(5);
+        const READ_IDLE_EMBEDDED: Duration = Duration::from_secs(5);
+        const READ_IDLE_DEVICE: Duration = Duration::from_secs(5);
+        const READ_IDLE_SERVER: Duration = Duration::from_secs(10);
+        const READ_IDLE_HEADEND: Duration = Duration::from_secs(10);
+        const WRITE_EMBEDDED: Duration = Duration::from_secs(5);
+        const WRITE_DEVICE: Duration = Duration::from_secs(5);
+        const WRITE_SERVER: Duration = Duration::from_secs(10);
+        const WRITE_HEADEND: Duration = Duration::from_secs(10);
         Self::new(
-            profile.select(
-                CONNECT_EMBEDDED,
-                CONNECT_DEVICE,
-                CONNECT_SERVER,
-                CONNECT_HEADEND,
-            ),
-            profile.select(
-                HANDSHAKE_EMBEDDED,
-                HANDSHAKE_DEVICE,
-                HANDSHAKE_SERVER,
-                HANDSHAKE_HEADEND,
-            ),
-            profile.select(
-                READ_IDLE_EMBEDDED,
-                READ_IDLE_DEVICE,
-                READ_IDLE_SERVER,
-                READ_IDLE_HEADEND,
-            ),
-            profile.select(
-                WRITE_EMBEDDED,
-                WRITE_DEVICE,
-                WRITE_SERVER,
-                WRITE_HEADEND,
-            ),
+            profile.select(CONNECT_EMBEDDED, CONNECT_DEVICE, CONNECT_SERVER, CONNECT_HEADEND),
+            profile.select(HANDSHAKE_EMBEDDED, HANDSHAKE_DEVICE, HANDSHAKE_SERVER, HANDSHAKE_HEADEND),
+            profile.select(READ_IDLE_EMBEDDED, READ_IDLE_DEVICE, READ_IDLE_SERVER, READ_IDLE_HEADEND),
+            profile.select(WRITE_EMBEDDED, WRITE_DEVICE, WRITE_SERVER, WRITE_HEADEND),
         )
     }
 }
 
-impl crate::backoff::ReconnectPolicy {
-    /// The [`Profile`] preset: the matching doubling schedule with an explicit
-    /// unlimited retry choice (the backoff bounds the rate, not the count).
-    /// Call [`Self::with_limit`] for a finite attempt count.
+impl ReconnectPolicy {
+    /// The [`Profile`] preset: a doubling schedule with an explicit unlimited
+    /// retry choice; [`Self::with_limit`] sets a finite attempt count.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
+        const MIN_EMBEDDED: Duration = Duration::from_millis(500);
+        const MIN_DEVICE: Duration = Duration::from_millis(250);
+        const MIN_SERVER: Duration = Duration::from_millis(100);
+        const MIN_HEADEND: Duration = Duration::from_millis(100);
+        const MAX_EMBEDDED: Duration = Duration::from_secs(10);
+        const MAX_DEVICE: Duration = Duration::from_secs(20);
+        const MAX_SERVER: Duration = Duration::from_secs(30);
+        const MAX_HEADEND: Duration = Duration::from_secs(30);
         Self::new(
             crate::backoff::BackoffSteps {
-                steps: alloc::vec![
-                    profile.select(
-                        SCHEDULE_MIN_EMBEDDED,
-                        SCHEDULE_MIN_DEVICE,
-                        SCHEDULE_MIN_SERVER,
-                        SCHEDULE_MIN_HEADEND
-                    )
-                ],
-                cap: profile.select(
-                    SCHEDULE_MAX_EMBEDDED,
-                    SCHEDULE_MAX_DEVICE,
-                    SCHEDULE_MAX_SERVER,
-                    SCHEDULE_MAX_HEADEND,
-                ),
+                steps: alloc::vec![            profile.select(MIN_EMBEDDED, MIN_DEVICE, MIN_SERVER, MIN_HEADEND)],
+                cap:             profile.select(MAX_EMBEDDED, MAX_DEVICE, MAX_SERVER, MAX_HEADEND),
             },
             crate::backoff::RetryLimit::Forever,
         )

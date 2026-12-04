@@ -9,6 +9,16 @@ use broadcast_core::Profile;
 
 /// The RTMP chunk size announced by an ingest or push session (§5.4.1).
 pub const RTMP_CHUNK_SIZE: u32 = 4096;
+/// Window Acknowledgement Size announced by an RTMP session (§5.4.4).
+pub const RTMP_WINDOW_ACK_SIZE: u32 = 2_500_000;
+/// Buffer length announced before `play` (§6.7 SetBufferLength).
+pub const RTMP_PLAY_BUFFER: Duration = Duration::from_secs(3);
+/// Most bytes the FLV demuxer scans behind a damaged tag header (1 MiB).
+pub const RTMP_FLV_MAX_RESYNC_BYTES: NonZeroUsize =
+    match NonZeroUsize::new(1 << 20) {
+        Some(value) => value,
+        None => NonZeroUsize::MIN,
+    };
 
 /// The RTMP AMF0 decode bounds (§5.3.1), the Server preset.
 pub const RTMP_AMF0_LIMITS: rtmp_runtime::amf0::Amf0Limits =
@@ -16,6 +26,9 @@ pub const RTMP_AMF0_LIMITS: rtmp_runtime::amf0::Amf0Limits =
         max_depth: 32,
         max_values: 4096,
     };
+
+/// LiveCC `MAXBW` of an SRT connection, 1 Gbit/s.
+pub const SRT_MAX_BW_BYTES_PER_SEC: u64 = 125_000_000;
 
 /// Fresh in-sequence packets per TSBPD drift-sampling window, the Server preset.
 pub const SRT_DRIFT_SAMPLE_COUNT: u32 = 1000;
@@ -59,8 +72,8 @@ pub fn rtmp_server_session_config() -> rtmp_runtime::server::RtmpServerConfig {
     rtmp_runtime::server::RtmpServerConfig::new(
         rtmp_runtime::server::ServerLimits::for_profile(Profile::Server),
         RTMP_CHUNK_SIZE,
-        2_500_000,
-        2_500_000,
+        RTMP_WINDOW_ACK_SIZE,
+        RTMP_WINDOW_ACK_SIZE,
     )
 }
 
@@ -70,7 +83,19 @@ pub fn rtmp_client_session_config() -> rtmp_runtime::client::RtmpClientConfig {
     rtmp_runtime::client::RtmpClientConfig::new(
         rtmp_runtime::client::ClientLimits::for_profile(Profile::Server),
         RTMP_CHUNK_SIZE,
-        2_500_000,
-        Duration::from_secs(3),
+        RTMP_WINDOW_ACK_SIZE,
+        RTMP_PLAY_BUFFER,
     )
+}
+
+/// The controller configuration this origin's client sessions use.
+#[must_use]
+pub fn controller_config() -> buffering_runtime::ControllerConfig {
+    buffering_runtime::ControllerConfig::for_profile(Profile::Server)
+}
+
+/// The FLV demux bounds this origin uses for RTMP sources.
+#[must_use]
+pub fn flv_demux_limits() -> transmux::FlvDemuxLimits {
+    transmux::FlvDemuxLimits::new(RTMP_AMF0_LIMITS, RTMP_FLV_MAX_RESYNC_BYTES)
 }

@@ -617,7 +617,7 @@ fn file_stream_limits(total_len: u64) -> FileStreamLimits {
         max_samples_per_drain: crate::source::const_nz(FILE_MAX_SAMPLES_PER_DRAIN),
         mp4: mp4_config(total_len),
         matroska: matroska_config(total_len),
-        flv: transmux::FlvDemuxLimits::new(rtmp_runtime::amf0::Amf0Limits::for_profile(broadcast_core::Profile::Server), core::num::NonZeroUsize::new(1 << 20).expect("a non-zero resync bound")),
+        flv: crate::presets::flv_demux_limits(),
         ts: transmux::TsDemuxLimits::new(
             FILE_TS_MAX_PES_UNIT_BYTES,
             FILE_TS_PROBE_BYTES,

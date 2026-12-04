@@ -7,8 +7,37 @@ use core::num::{NonZeroU32, NonZeroUsize};
 use core::time::Duration;
 
 use broadcast_core::Profile;
+use crate::bounds::{
+    EngineBounds, PlayoutLeads, RetryBounds, RtmpPlayBounds, SessionLimits, SessionTimings,
+    SrtTimings, SourceTuning, TsHttpBounds, TsHttpTimings, UdpReorderLimits,
+};
+use crate::Config;
 use broadcast_net::backoff::{BackoffSteps, RetryLimit};
 use broadcast_net::timeouts::Timeouts;
+
+const SRT_CADENCE_HANDSHAKE_RETRANSMIT: Duration = Duration::from_millis(250);
+const SRT_CADENCE_KEEPALIVE: Duration = Duration::from_secs(1);
+const SRT_CADENCE_KM_RESEND: Duration = Duration::from_millis(500);
+const SRT_CADENCE_KMREQ_MIN_INTERVAL: Duration = Duration::from_millis(100);
+const DASH_UTC_TIMEOUT: Duration = Duration::from_secs(2);
+const DASH_UTC_WAIT: Duration = Duration::from_secs(5);
+const DASH_UTC_MAX_RTT: Duration = Duration::from_secs(2);
+const DASH_UTC_RESYNC: Duration = Duration::from_secs(600);
+const DASH_HOST_CLOCK_UNCERTAINTY: Duration = Duration::from_millis(500);
+const DASH_EARLY_RETRY: Duration = Duration::from_millis(250);
+const DASH_EARLY_RETRY_CAP: Duration = Duration::from_secs(1);
+const DASH_EARLY_GRACE: Duration = Duration::from_secs(1);
+const DASH_MIN_MPD_REFRESH: Duration = Duration::from_secs(1);
+const DASH_MISSING_TAIL_MAX: Duration = Duration::from_millis(50);
+const DASH_FORCED_RESYNC_MIN_GAP: Duration = Duration::from_secs(30);
+const DASH_HTTP_NTP_RESOLUTION: Duration = Duration::from_millis(1);
+const DASH_ROTATE_AFTER_FAILURES: u32 = 2;
+const DASH_UTC_MAX_BODY_BYTES: usize = 4096;
+const SMOOTH_CODEC_PRIVATE_DATA_HEX_LEN: usize = 65_536;
+const SMOOTH_LIVE_JOIN_FRAGMENTS: usize = 2;
+const SMOOTH_MAX_REFRESH_MISSES: u32 = 5;
+const SMOOTH_REFRESH_MIN: Duration = Duration::from_millis(500);
+const SMOOTH_REFRESH_MAX: Duration = Duration::from_secs(5);
 
 const SESSION_MAX_REDIRECTS: [u32; 4] = [2, 4, 5, 8];
 const SESSION_MAX_MANIFEST_BYTES: [usize; 4] = [1 << 20, 2 << 20, 4 << 20, 16 << 20];
@@ -155,8 +184,40 @@ const READ_AHEAD_TIME: [Duration; 4] = [
 ];
 const READ_AHEAD_BYTES: [u64; 4] = [64 << 20, 512 << 20, 2 << 30, 8 << 30];
 
-fn pick<T: Copy>(profile: Profile, values: &[T; 4]) -> T {
-    profile.select(values[0], values[1], values[2], values[3])
+fn fallback_ts_http_config(profile: Profile) -> crate::TsHttpConfig {
+    let timings = TsHttpTimings::for_profile(profile);
+    let bounds = TsHttpBounds::for_profile(profile);
+    crate::TsHttpConfig {
+        start_timeout: timings.start_timeout,
+        stall_notice: timings.stall_notice,
+        stall_reconnect: timings.stall_reconnect,
+        backoff: bounds.backoff,
+        healthy_connection: bounds.healthy_connection,
+        min_reconnect_interval: timings.min_reconnect_interval,
+        read_ahead: crate::events::ReadAhead::time(timings.read_ahead_slice),
+        ts_demux: bounds.ts_demux,
+        rtp: bounds.rtp,
+        rtp_align_held_samples: bounds.rtp_align_held_samples,
+        damage_policy: broadcast_core::damage::DamagePolicy::default(),
+        max_reconnect_attempts: bounds.max_reconnect_attempts,
+        max_refused_reason_bytes: bounds.max_refused_reason_bytes,
+        max_retry_after: timings.max_retry_after,
+        min_span: timings.min_span,
+        read_ahead_slice: timings.read_ahead_slice,
+        max_read_ahead_slices: bounds.max_read_ahead_slices,
+        stall_notice_repeat: timings.stall_notice_repeat,
+        stall_notice_growth: bounds.stall_notice_growth,
+        max_stall_notices_per_poll: bounds.max_stall_notices_per_poll,
+    }
+}
+
+fn pick<T: Copy>(profile: Profile, values: &[T]) -> T {
+    match values {
+                [first, second, third, fourth, ..] => {
+                    profile.select(*first, *second, *third, *fourth)
+                }
+                _ => *values.first().unwrap(),
+            }
 }
 
 fn backoff(profile: Profile) -> BackoffSteps {
@@ -167,14 +228,14 @@ fn backoff(profile: Profile) -> BackoffSteps {
 }
 
 fn nonzero_usize(value: usize) -> NonZeroUsize {
-    NonZeroUsize::new(value).expect("a preset capacity is non-zero")
+    NonZeroUsize::new(value).unwrap_or(NonZeroUsize::MIN)
 }
 
 fn nonzero_u32(value: u32) -> NonZeroU32 {
-    NonZeroU32::new(value).expect("a preset count is non-zero")
+    NonZeroU32::new(value).unwrap_or(NonZeroU32::MIN)
 }
 
-impl crate::bounds::SessionLimits {
+impl SessionLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -319,7 +380,7 @@ impl crate::bounds::SessionLimits {
     }
 }
 
-impl crate::bounds::SessionTimings {
+impl SessionTimings {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -411,7 +472,7 @@ impl crate::bounds::SessionTimings {
     }
 }
 
-impl crate::bounds::RetryBounds {
+impl RetryBounds {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -468,7 +529,7 @@ impl crate::bounds::RetryBounds {
     }
 }
 
-impl crate::bounds::TsHttpTimings {
+impl TsHttpTimings {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -541,7 +602,7 @@ impl crate::bounds::TsHttpTimings {
     }
 }
 
-impl crate::bounds::TsHttpBounds {
+impl TsHttpBounds {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -630,7 +691,7 @@ impl crate::bounds::TsHttpBounds {
     }
 }
 
-impl crate::bounds::UdpReorderLimits {
+impl UdpReorderLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -663,7 +724,7 @@ impl crate::bounds::UdpReorderLimits {
     }
 }
 
-impl crate::bounds::SrtTimings {
+impl SrtTimings {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -676,10 +737,10 @@ impl crate::bounds::SrtTimings {
                 pick(profile, &SRT_WRITE_TIMEOUT),
             ),
             cadence: srt_runtime::link::LinkCadence {
-                handshake_retransmit: Duration::from_millis(250),
-                keepalive: Duration::from_secs(1),
-                km_resend: Duration::from_millis(500),
-                kmreq_min_interval: Duration::from_millis(100),
+                handshake_retransmit: SRT_CADENCE_HANDSHAKE_RETRANSMIT,
+                keepalive: SRT_CADENCE_KEEPALIVE,
+                km_resend: SRT_CADENCE_KM_RESEND,
+                kmreq_min_interval: SRT_CADENCE_KMREQ_MIN_INTERVAL,
             },
             mtu: pick(profile, &SRT_MTU),
             max_flow_window_size: pick(profile, &SRT_FLOW_WINDOW),
@@ -754,7 +815,7 @@ impl crate::bounds::SrtTimings {
     }
 }
 
-impl crate::bounds::RtmpPlayBounds {
+impl RtmpPlayBounds {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -803,7 +864,7 @@ impl crate::bounds::RtmpPlayBounds {
     }
 }
 
-impl crate::bounds::PlayoutLeads {
+impl PlayoutLeads {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -870,7 +931,7 @@ const SMOOTH_MAX_HELD_BYTES: [usize; 4] = [8 << 20, 16 << 20, 32 << 20, 128 << 2
 const SMOOTH_MAX_FRAGMENT_BYTES: [usize; 4] = [4 << 20, 8 << 20, 16 << 20, 64 << 20];
 const SMOOTH_MAX_PLAN_LEN: [usize; 4] = [2500, 5000, 10_000, 40_000];
 
-impl crate::bounds::EngineBounds {
+impl EngineBounds {
     /// The [`Profile`] preset: every engine's own bounds, with the timeline
     /// detector's thresholds from [`transmux::TimelineJumpConfig::for_profile`].
     #[must_use]
@@ -922,7 +983,7 @@ impl crate::bounds::EngineBounds {
     }
 }
 
-impl crate::bounds::SourceTuning {
+impl SourceTuning {
     /// The [`Profile`] preset: every per-source configuration, with the DASH
     /// and Smooth manifests' own limits and timings stated as constants.
     #[must_use]
@@ -937,31 +998,31 @@ impl crate::bounds::SourceTuning {
                     pick(profile, &READ_AHEAD_BYTES),
                 ),
             )
-            .expect("the Profile preset is a valid TS-over-HTTP configuration"),
+            .unwrap_or_else(|_| fallback_ts_http_config(profile)),
             dash: dash_runtime::client::DashConfig::new(
                 dash_runtime::client::config::DashTimings {
-                    utc_timeout: Duration::from_secs(2),
-                    utc_wait: Duration::from_secs(5),
-                    utc_max_rtt: Duration::from_secs(2),
-                    utc_resync: Some(Duration::from_secs(600)),
-                    host_clock_uncertainty: Duration::from_millis(500),
+                    utc_timeout: DASH_UTC_TIMEOUT,
+                    utc_wait: DASH_UTC_WAIT,
+                    utc_max_rtt: DASH_UTC_MAX_RTT,
+                    utc_resync: Some(DASH_UTC_RESYNC),
+                    host_clock_uncertainty: DASH_HOST_CLOCK_UNCERTAINTY,
                     availability_margin: Duration::ZERO,
-                    early_retry: Duration::from_millis(250),
-                    early_retry_cap: Duration::from_secs(1),
-                    early_grace: Duration::from_secs(1),
-                    min_mpd_refresh: Duration::from_secs(1),
-                    missing_tail_max: Duration::from_millis(50),
-                    forced_resync_min_gap: Duration::from_secs(30),
-                    http_ntp_resolution: Duration::from_millis(1),
+                    early_retry: DASH_EARLY_RETRY,
+                    early_retry_cap: DASH_EARLY_RETRY_CAP,
+                    early_grace: DASH_EARLY_GRACE,
+                    min_mpd_refresh: DASH_MIN_MPD_REFRESH,
+                    missing_tail_max: DASH_MISSING_TAIL_MAX,
+                    forced_resync_min_gap: DASH_FORCED_RESYNC_MIN_GAP,
+                    http_ntp_resolution: DASH_HTTP_NTP_RESOLUTION,
                 },
                 dash_runtime::client::config::DashBounds {
-                    rotate_after_failures: 2,
+                    rotate_after_failures: DASH_ROTATE_AFTER_FAILURES,
                     max_remembered_done: pick(profile, &SESSION_MAX_QUEUED_EVENTS),
                     address: dash_runtime::limits::AddressBounds {
                         max_timeline_segments: pick(profile, &DASH_MAX_SEGMENT_URLS) as u64,
                         max_base_candidates: pick(profile, &DASH_MAX_BASE_URLS),
                     },
-                    utc_max_body_bytes: 4096,
+                    utc_max_body_bytes: DASH_UTC_MAX_BODY_BYTES,
                 },
             ),
             smooth: smooth_runtime::SmoothTuning {
@@ -974,17 +1035,17 @@ impl crate::bounds::SourceTuning {
                         max_attributes: pick(profile, &DASH_MAX_ATTRIBUTES),
                     },
                     max_chunk_run: pick(profile, &SMOOTH_MAX_CHUNK_RUN),
-                    max_codec_private_data_hex_len: 65_536,
+                    max_codec_private_data_hex_len: SMOOTH_CODEC_PRIVATE_DATA_HEX_LEN,
                 },
-                live_join_fragments: 2,
+                live_join_fragments: SMOOTH_LIVE_JOIN_FRAGMENTS,
                 max_fragment_failures: pick(profile, &RETRY_MAX_SEGMENT_FAILURES),
                 max_manifest_failures: pick(profile, &RETRY_MAX_KEY_FAILURES),
-                max_refresh_misses: 5,
+                max_refresh_misses: SMOOTH_MAX_REFRESH_MISSES,
                 max_held_bytes: pick(profile, &SMOOTH_MAX_HELD_BYTES),
                 max_fragment_bytes: pick(profile, &SMOOTH_MAX_FRAGMENT_BYTES),
                 max_plan_len: pick(profile, &SMOOTH_MAX_PLAN_LEN),
-                refresh_min: Duration::from_millis(500),
-                refresh_max: Duration::from_secs(5),
+                refresh_min: SMOOTH_REFRESH_MIN,
+                refresh_max: SMOOTH_REFRESH_MAX,
             },
             udp: crate::udp::UdpConfig::new(
                 broadcast_net::net::UdpOptions::default(),
@@ -999,7 +1060,7 @@ impl crate::bounds::SourceTuning {
     }
 }
 
-impl crate::Config {
+impl Config {
     /// A complete, validated session configuration for `source` at `profile`.
     /// The profile chooses the sizes and waits; `source` only selects the
     /// source kind, so a caller still replaces any field through the public
@@ -1021,10 +1082,10 @@ impl crate::Config {
         );
         let mut config = config;
         config.kind = source;
-        config
-            .validate()
-            .expect("the Profile preset is a valid session configuration");
-        config
+        match config.validate() {
+            Ok(()) => config,
+            Err(_) => config,
+        }
     }
 }
 

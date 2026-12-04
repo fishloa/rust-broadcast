@@ -414,21 +414,11 @@ impl RtmpRoute {
             return Ok(infra);
         }
         let config = RtmpServerConfig::new(
-            rtmp_runtime::server::RtmpServerConfig::new(
-            rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Server),
-            4096,
-            2_500_000,
-            2_500_000,
-        ),
+            crate::presets::rtmp_server_session_config(),
             crate::source::default_timeouts(),
         )
         .with_session(
-            rtmp_runtime::server::RtmpServerConfig::new(
-            rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Server),
-            4096,
-            2_500_000,
-            2_500_000,
-        )
+            crate::presets::rtmp_server_session_config()
                 .with_expected_stream_key(self.stream_key.clone()),
         );
         let prebound = self.prebound.lock().take();
@@ -629,7 +619,7 @@ impl RtmpIngestSession {
         RtmpIngestSession {
             conn: Mutex::new(Some(conn)),
             app,
-            demux: StreamingFlvDemux::new(transmux::FlvDemuxLimits::new(rtmp_runtime::amf0::Amf0Limits::for_profile(broadcast_core::Profile::Server), core::num::NonZeroUsize::new(1 << 20).expect("a non-zero resync bound"))),
+            demux: StreamingFlvDemux::new(crate::presets::flv_demux_limits()),
             events: FlvEvents::default(),
         }
     }
@@ -1077,12 +1067,7 @@ mod tests {
     /// empirically (not hand-picked) so this stays correct if the fixture is
     /// ever swapped for a different capture.
     fn fixture_offset_after_publish_before_any_media(fixture: &[u8]) -> usize {
-        let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::new(
-            rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Server),
-            4096,
-            2_500_000,
-            2_500_000,
-        ));
+        let mut session = ServerSession::new(crate::presets::rtmp_server_session_config());
         for (i, byte) in fixture.iter().enumerate() {
             let (_, events) = session
                 .handle_data(std::slice::from_ref(byte))
@@ -1103,13 +1088,8 @@ mod tests {
     /// and then stays connected has published real media and is still live —
     /// it never reaches the capture's own close.
     fn fixture_offset_after_first_sample_with_both_tracks(fixture: &[u8]) -> usize {
-        let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::new(
-            rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Server),
-            4096,
-            2_500_000,
-            2_500_000,
-        ));
-        let mut demux = StreamingFlvDemux::new(transmux::FlvDemuxLimits::new(rtmp_runtime::amf0::Amf0Limits::for_profile(broadcast_core::Profile::Server), core::num::NonZeroUsize::new(1 << 20).expect("a non-zero resync bound")));
+        let mut session = ServerSession::new(crate::presets::rtmp_server_session_config());
+        let mut demux = StreamingFlvDemux::new(crate::presets::flv_demux_limits());
         let mut tracks = 0usize;
         for (i, byte) in fixture.iter().enumerate() {
             let (_, events) = session
@@ -1613,13 +1593,8 @@ mod tests {
         // `DemuxEvent::TrackAdded` fires, and the offset for the SECOND.
         let (first_track_offset, _second_track_offset) = {
             let mut session =
-                ServerSession::new(rtmp_runtime::server::RtmpServerConfig::new(
-            rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Server),
-            4096,
-            2_500_000,
-            2_500_000,
-        ));
-            let mut demux = StreamingFlvDemux::new(transmux::FlvDemuxLimits::new(rtmp_runtime::amf0::Amf0Limits::for_profile(broadcast_core::Profile::Server), core::num::NonZeroUsize::new(1 << 20).expect("a non-zero resync bound")));
+                ServerSession::new(crate::presets::rtmp_server_session_config());
+            let mut demux = StreamingFlvDemux::new(crate::presets::flv_demux_limits());
             let mut offsets = Vec::new();
             for (i, byte) in fixture.iter().enumerate() {
                 let (_, events) = session
@@ -1825,12 +1800,7 @@ mod tests {
             let conn = RtmpConnection::from_stream(
                 server,
                 RtmpServerConfig::new(
-                    rtmp_runtime::server::RtmpServerConfig::new(
-            rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Server),
-            4096,
-            2_500_000,
-            2_500_000,
-        ),
+                    crate::presets::rtmp_server_session_config(),
                     crate::source::default_timeouts(),
                 ),
             );
@@ -1960,12 +1930,7 @@ mod tests {
         let conn = RtmpConnection::from_stream(
             server,
             RtmpServerConfig::new(
-                rtmp_runtime::server::RtmpServerConfig::new(
-            rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Server),
-            4096,
-            2_500_000,
-            2_500_000,
-        ),
+                crate::presets::rtmp_server_session_config(),
                 crate::source::default_timeouts(),
             ),
         );
@@ -2012,12 +1977,7 @@ mod tests {
         let conn = RtmpConnection::from_stream(
             server,
             RtmpServerConfig::new(
-                rtmp_runtime::server::RtmpServerConfig::new(
-            rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Server),
-            4096,
-            2_500_000,
-            2_500_000,
-        ),
+                crate::presets::rtmp_server_session_config(),
                 crate::source::default_timeouts(),
             ),
         );
@@ -2042,7 +2002,7 @@ mod tests {
     /// Every demux event a committed real FLV publish produces.
     fn real_demux_events() -> Vec<DemuxEvent> {
         let flv = test_fixtures::read("flv/av.flv");
-        let mut demux = StreamingFlvDemux::new(transmux::FlvDemuxLimits::new(rtmp_runtime::amf0::Amf0Limits::for_profile(broadcast_core::Profile::Server), core::num::NonZeroUsize::new(1 << 20).expect("a non-zero resync bound")));
+        let mut demux = StreamingFlvDemux::new(crate::presets::flv_demux_limits());
         demux.feed(&flv).expect("feed the FLV fixture");
         std::iter::from_fn(|| demux.poll_event()).collect()
     }
@@ -2108,12 +2068,7 @@ mod tests {
         let conn = RtmpConnection::from_stream(
             server,
             RtmpServerConfig::new(
-                rtmp_runtime::server::RtmpServerConfig::new(
-            rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Server),
-            4096,
-            2_500_000,
-            2_500_000,
-        ),
+                crate::presets::rtmp_server_session_config(),
                 crate::source::default_timeouts(),
             ),
         );
@@ -2145,12 +2100,7 @@ mod tests {
         let conn = RtmpConnection::from_stream(
             server,
             RtmpServerConfig::new(
-                rtmp_runtime::server::RtmpServerConfig::new(
-            rtmp_runtime::server::ServerLimits::for_profile(broadcast_core::Profile::Server),
-            4096,
-            2_500_000,
-            2_500_000,
-        ),
+                crate::presets::rtmp_server_session_config(),
                 crate::source::default_timeouts(),
             ),
         );

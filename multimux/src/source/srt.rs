@@ -108,9 +108,9 @@ pub(crate) fn io_config() -> IoConfig {
         SRT_CADENCE,
         SRT_LISTENER,
         srt_runtime::arq::ArqBounds::for_profile(broadcast_core::Profile::Server),
-        1000,
+        crate::presets::SRT_DRIFT_SAMPLE_COUNT,
         crate::presets::SRT_CHANNELS,
-        srt_runtime::livecc::MaxBwConfig::Set(125_000_000),
+        srt_runtime::livecc::MaxBwConfig::Set(crate::presets::SRT_MAX_BW_BYTES_PER_SEC),
     )
     .expect("the origin's SRT constants are valid")
 }

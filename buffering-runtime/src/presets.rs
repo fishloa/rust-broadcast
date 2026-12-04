@@ -6,7 +6,22 @@
 use core::time::Duration;
 
 use broadcast_core::Profile;
+use crate::config::{ControllerConfig, JitterConfig, PolicyConfig};
 
+
+const JITTER_BUCKET: Duration = Duration::from_millis(10);
+const JITTER_BUCKETS: u16 = 400;
+const JITTER_FORGET_Q15: u16 = 32113;
+const JITTER_QUANTILE_PERMILLE: u16 = 990;
+const JITTER_HOLD: Duration = Duration::from_secs(60);
+const JITTER_DECAY: Duration = Duration::from_secs(60);
+const JITTER_DISCONTINUITY: Duration = Duration::from_secs(1);
+const POLICY_K1_Q8: u16 = 512;
+const POLICY_MARGIN: Duration = Duration::from_millis(100);
+const POLICY_K2_Q8: u16 = 307;
+const POLICY_AFTER_REBUFFER_Q8: u16 = 320;
+const POLICY_MAX_STEP_DOWN: Duration = Duration::from_millis(100);
+const POLICY_REPRIME_HOLD: Duration = Duration::from_secs(2);
 const JITTER_MIN_WINDOW_EMBEDDED: Duration = Duration::from_secs(2);
 const JITTER_MIN_WINDOW_DEVICE: Duration = Duration::from_secs(2);
 const JITTER_MIN_WINDOW_SERVER: Duration = Duration::from_secs(2);
@@ -57,7 +72,7 @@ const CONTROLLER_MAX_TRACKS_DEVICE: usize = 8;
 const CONTROLLER_MAX_TRACKS_SERVER: usize = 16;
 const CONTROLLER_MAX_TRACKS_HEADEND: usize = 64;
 
-impl crate::config::JitterConfig {
+impl JitterConfig {
     /// The [`Profile`] preset; `with_*` setters live on the struct.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -80,24 +95,24 @@ impl crate::config::JitterConfig {
                 JITTER_INTERVAL_SERVER,
                 JITTER_INTERVAL_HEADEND,
             ),
-            bucket: Duration::from_millis(10),
-            buckets: 400,
-            forget_q15: 32113,
-            quantile_permille: 990,
-            hold: Duration::from_secs(60),
-            decay: Duration::from_secs(60),
+            bucket: JITTER_BUCKET,
+            buckets: JITTER_BUCKETS,
+            forget_q15: JITTER_FORGET_Q15,
+            quantile_permille: JITTER_QUANTILE_PERMILLE,
+            hold: JITTER_HOLD,
+            decay: JITTER_DECAY,
             max_samples: profile.select(
                 JITTER_MAX_SAMPLES_EMBEDDED,
                 JITTER_MAX_SAMPLES_DEVICE,
                 JITTER_MAX_SAMPLES_SERVER,
                 JITTER_MAX_SAMPLES_HEADEND,
             ),
-            discontinuity: Duration::from_secs(1),
+            discontinuity: JITTER_DISCONTINUITY,
         }
     }
 }
 
-impl crate::config::PolicyConfig {
+impl PolicyConfig {
     /// The [`Profile`] preset; `with_*` setters live on the struct.
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
@@ -120,18 +135,18 @@ impl crate::config::PolicyConfig {
                 POLICY_MAX_SERVER,
                 POLICY_MAX_HEADEND,
             ),
-            k1_q8: 512,
-            margin: Duration::from_millis(100),
-            k2_q8: 307,
-            after_rebuffer_q8: 320,
-            max_step_down_per_s: Duration::from_millis(100),
+            k1_q8: POLICY_K1_Q8,
+            margin: POLICY_MARGIN,
+            k2_q8: POLICY_K2_Q8,
+            after_rebuffer_q8: POLICY_AFTER_REBUFFER_Q8,
+            max_step_down_per_s: POLICY_MAX_STEP_DOWN,
             reprime_floor: Duration::ZERO,
-            reprime_hold: Duration::from_secs(2),
+            reprime_hold: POLICY_REPRIME_HOLD,
         }
     }
 }
 
-impl crate::config::ControllerConfig {
+impl ControllerConfig {
     /// The [`Profile`] preset, built and validated with every field stated.
     ///
     /// # Panics
@@ -140,8 +155,8 @@ impl crate::config::ControllerConfig {
     #[must_use]
     pub fn for_profile(profile: Profile) -> Self {
         Self::new(
-            crate::config::JitterConfig::for_profile(profile),
-            crate::config::PolicyConfig::for_profile(profile),
+            JitterConfig::for_profile(profile),
+            PolicyConfig::for_profile(profile),
             profile.select(
                 CONTROLLER_STARVE_EMBEDDED,
                 CONTROLLER_STARVE_DEVICE,
@@ -177,11 +192,11 @@ mod tests {
 
     #[test]
     fn server_and_headend_literals_are_pinned() {
-        let jitter = crate::config::JitterConfig::for_profile(Profile::Server);
+        let jitter = JitterConfig::for_profile(Profile::Server);
         assert_eq!(jitter.min_window, Duration::from_secs(2));
         assert_eq!(jitter.max_samples, 4096);
         assert_eq!(jitter.buckets, 400);
-        let policy = crate::config::PolicyConfig::for_profile(Profile::Server);
+        let policy = PolicyConfig::for_profile(Profile::Server);
         assert_eq!(policy.min, Duration::from_millis(300));
         assert_eq!(policy.initial, Duration::from_millis(1800));
         assert_eq!(policy.max, Duration::from_secs(3));

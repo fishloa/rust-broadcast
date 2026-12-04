@@ -34,6 +34,13 @@ pub const TABLE: &[Crate] = &[
     plain("st291"),
     plain("st377-1"),
     plain("timed-metadata"),
-    plain("broadcast-client"),
+    Crate {
+        name: "broadcast-client",
+        allow: &[(
+            "src/presets.rs",
+            "_ => *values.first().unwrap(),",
+            "preset helper receives a static, non-empty four-value table",
+        )],
+    },
     plain("dvr-runtime"),
 ];

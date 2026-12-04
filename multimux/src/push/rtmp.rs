@@ -111,7 +111,7 @@ impl std::fmt::Debug for RtmpTransport {
 /// ones this transport's muxer writes through [`write_message`], so the muxer
 /// must frame at exactly the same size.
 fn publish_chunk_size() -> usize {
-    usize::try_from(4096).unwrap_or(usize::MAX)
+    usize::try_from(crate::presets::RTMP_CHUNK_SIZE).unwrap_or(usize::MAX)
 }
 
 /// One opening message, chunk-stream-framed by the connection's own writer.
@@ -215,12 +215,7 @@ impl PushTransport for RtmpTransport {
         let mut client =
             rtmp_runtime::io::AsyncRtmpClient::connect(rtmp_runtime::io::RtmpClientConfig::new(
                 target,
-                rtmp_runtime::client::RtmpClientConfig::new(
-            rtmp_runtime::client::ClientLimits::for_profile(broadcast_core::Profile::Server),
-            4096,
-            2_500_000,
-            core::time::Duration::from_secs(3),
-        ),
+                crate::presets::rtmp_client_session_config(),
                 config.timeouts,
             ))
             .await

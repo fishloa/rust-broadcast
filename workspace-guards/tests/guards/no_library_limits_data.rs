@@ -62,7 +62,10 @@ const SENTINEL: &str =
     "sentinel or width clamp: names an unknown or saturated value and bounds nothing";
 const OPTIONAL_ATTRIBUTE: &str = "optional filter or specification attribute whose absence is the document's own state, not a growth bound";
 const PROTOCOL_VALUE: &str = "protocol-derived value; the specification citation is in the crate or module docs rather than on the item";
-const OWNER_APPROVED_POLICY: &str = "implementation-defined timing policy of the controller, approved by the owner (docs/buffering-runtime/DESIGN.md); the numbers stay library defaults until the owner revisits them";
+const PRESET_VALUE: &str =
+    "documented value of a `broadcast_core::Profile` preset, chosen by the caller (#4766)";
+const SERIALISED_CONFIG_FALLBACK: &str =
+    "value used only when a serialised config omits a field (#4560); every preset states it";
 
 const fn library(name: &'static str) -> Crate {
     Crate {
@@ -685,80 +688,20 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/config.rs",
-                "min_window: Duration::from_secs(2),",
-                OWNER_APPROVED_POLICY,
+                "const SERDE_TRACK_SILENCE_TIMEOUT: Duration = Duration::from_secs(3);",
+                SERIALISED_CONFIG_FALLBACK,
             ),
             (
                 "src/config.rs",
-                "interval: Duration::from_millis(500),",
-                OWNER_APPROVED_POLICY,
+                "const SERDE_GRANULARITY_HOLD: Duration = Duration::from_secs(30);",
+                SERIALISED_CONFIG_FALLBACK,
             ),
             (
                 "src/config.rs",
-                "outlier: Duration::from_millis(500),",
-                OWNER_APPROVED_POLICY,
+                "const SERDE_GRANULARITY_DECAY: Duration = Duration::from_secs(30);",
+                SERIALISED_CONFIG_FALLBACK,
             ),
-            (
-                "src/config.rs",
-                "bucket: Duration::from_millis(10),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "hold: Duration::from_secs(60),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "decay: Duration::from_secs(60),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "min: Duration::from_millis(300),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "initial: Duration::from_millis(1_800),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "max: Duration::from_secs(3),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "margin: Duration::from_millis(100),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "max_step_down_per_s: Duration::from_millis(100),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "reprime_hold: Duration::from_secs(2),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "pub const DEFAULT_TRACK_SILENCE_TIMEOUT: Duration = Duration::from_secs(3);",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "pub const DEFAULT_GRANULARITY_HOLD: Duration = Duration::from_secs(30);",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "pub const DEFAULT_GRANULARITY_DECAY: Duration = Duration::from_secs(30);",
-                OWNER_APPROVED_POLICY,
-            ),
-            ("src/events.rs", "pub const OVER_MAX: u32 = 5;", WIRE_FIELD),
+                                                                                                                                                                                                ("src/events.rs", "pub const OVER_MAX: u32 = 5;", WIRE_FIELD),
             (
                 "src/time.rs",
                 "pub const MAX_DIFFERENCE_ERROR: Duration = Duration::from_nanos(NANOS_PER_MICRO - 1);",
@@ -775,6 +718,107 @@ pub const TABLE: &[Crate] = &[
                 "const PENDING_TRACK_KEY: u32 = u32::MAX;",
                 SENTINEL,
             ),
+            (
+                "src/presets.rs",
+                "const DASH_UTC_TIMEOUT: Duration = Duration::from_secs(2);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const DASH_UTC_WAIT: Duration = Duration::from_secs(5);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const DASH_UTC_MAX_RTT: Duration = Duration::from_secs(2);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const DASH_UTC_RESYNC: Duration = Duration::from_secs(600);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const DASH_HOST_CLOCK_UNCERTAINTY: Duration = Duration::from_millis(500);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const DASH_EARLY_RETRY: Duration = Duration::from_millis(250);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const DASH_EARLY_RETRY_CAP: Duration = Duration::from_secs(1);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const DASH_MISSING_TAIL_MAX: Duration = Duration::from_millis(50);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const DASH_FORCED_RESYNC_MIN_GAP: Duration = Duration::from_secs(30);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const SMOOTH_REFRESH_MIN: Duration = Duration::from_millis(500);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const SMOOTH_REFRESH_MAX: Duration = Duration::from_secs(5);",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "&[Duration::from_millis(500), Duration::from_secs(1)],",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "&[Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)],",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "&[Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8)],",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "&[Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8), Duration::from_secs(16)],",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "Duration::from_secs(5), Duration::from_secs(8), Duration::from_secs(10), Duration::from_secs(20),",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "Duration::ZERO, Duration::from_millis(500), Duration::from_secs(1), Duration::from_secs(1),",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(6), Duration::from_secs(6),",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "Duration::from_secs(10), Duration::from_secs(30), Duration::from_secs(30), Duration::from_secs(60),",
+                PRESET_VALUE,
+            ),
+            (
+                "src/presets.rs",
+                "const HLS_PLAYLIST_RETRIES: u32 = u32::MAX;",
+                PRESET_VALUE,
+            ),
+
             (
                 "src/buffer.rs",
                 "u64::try_from(v).unwrap_or(if v < 0 { 0 } else { u64::MAX })",
