@@ -64,7 +64,6 @@ const OPTIONAL_ATTRIBUTE: &str = "optional filter or specification attribute who
 const PROTOCOL_VALUE: &str = "protocol-derived value; the specification citation is in the crate or module docs rather than on the item";
 const SERIALISED_CONFIG_FALLBACK: &str =
     "value used only when a serialised config omits a field (#4560); every preset states it";
-const OWNER_APPROVED_POLICY: &str = "implementation-defined timing policy of the controller, approved by the owner (docs/buffering-runtime/DESIGN.md); the numbers stay library defaults until the owner revisits them";
 const DEVICE_FACT: &str = "device fact named by a per-device constructor, not a deployment limit: EN 50221 §A.4 fixes no poll, grace, retry or settle value; the CXD2099 settle came from a manual live test, not from the driver measuring the bridge (#4766, #4560)";
 
 const fn library(name: &'static str) -> Crate {
