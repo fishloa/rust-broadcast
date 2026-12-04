@@ -219,8 +219,8 @@ def test_tombstone_pair_plan_gives_each_absorbed_crate_one_lane():
     pairs = dict(t.split("=", 1) for t in TOMBSTONE_PAIRS_FILE.read_text().split())
     assert pairs == {
         "mp4-emsg": "0.10.0",
-        "rtcp-packet": "0.6.0",
-        "tshttp-runtime": "0.2.0",
+        "rtcp-packet": "0.7.0",
+        "tshttp-runtime": "0.3.0",
     }
     lane_crates = {_glob(p)[: -len("-v*")] for p in LANES}
     for crate, version in pairs.items():

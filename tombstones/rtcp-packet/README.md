@@ -14,4 +14,4 @@ use rtp_packet::rtcp::{CommonHeader, RtcpPacket};
 let packet = RtcpPacket::parse(bytes)?;
 ```
 
-See the [rtp-packet documentation](https://docs.rs/rtp-packet/latest/rtp_packet/) and the [version 0.6.0 release note](https://github.com/fishloa/rust-broadcast/blob/main/docs/release-notes/rtcp-packet-0.6.0.md). The earlier changelog is in [CHANGELOG.md](CHANGELOG.md).
+See the [rtp-packet documentation](https://docs.rs/rtp-packet/latest/rtp_packet/) and the [version 0.7.0 release note](https://github.com/fishloa/rust-broadcast/blob/main/docs/release-notes/rtcp-packet-0.7.0.md). The earlier changelog is in [CHANGELOG.md](CHANGELOG.md).

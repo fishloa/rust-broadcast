@@ -1,6 +1,6 @@
 [package]
 name = "tshttp-runtime"
-version = "0.2.0"
+version = "0.3.0"
 description = "Deprecated: moved to broadcast-client (broadcast_client::session::Session). This crate now carries migration documentation only."
 authors.workspace = true
 edition.workspace = true

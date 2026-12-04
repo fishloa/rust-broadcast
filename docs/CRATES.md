@@ -155,9 +155,9 @@ builds (see the table above against the in-tree versions below).
 | [`ule`](#ule) | IP and multicast delivery over broadcast | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/ule.svg)](https://crates.io/crates/ule) | yes | 3 | on crates.io |
 | [`broadcast-loudness`](#broadcast-loudness) | Measurement | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/broadcast-loudness.svg)](https://crates.io/crates/broadcast-loudness) | yes | 1 | on crates.io |
 | [`mp4-emsg`](#mp4-emsg) | Internal test helpers (never published) | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/mp4-emsg.svg)](https://crates.io/crates/mp4-emsg) | no | 0 | archived, on crates.io |
-| [`rtcp-packet`](#rtcp-packet) | Internal test helpers (never published) | 0.6.0 | [![crates.io](https://img.shields.io/crates/v/rtcp-packet.svg)](https://crates.io/crates/rtcp-packet) | no | 0 | archived, on crates.io |
+| [`rtcp-packet`](#rtcp-packet) | Internal test helpers (never published) | 0.7.0 | [![crates.io](https://img.shields.io/crates/v/rtcp-packet.svg)](https://crates.io/crates/rtcp-packet) | no | 0 | archived, on crates.io |
 | [`test-alloc`](#test-alloc) | Internal test helpers (never published) | 0.1.0 | — | no | 0 | internal, `publish = false` |
-| [`tshttp-runtime`](#tshttp-runtime) | Internal test helpers (never published) | 0.2.0 | [![crates.io](https://img.shields.io/crates/v/tshttp-runtime.svg)](https://crates.io/crates/tshttp-runtime) | no | 0 | archived, on crates.io |
+| [`tshttp-runtime`](#tshttp-runtime) | Internal test helpers (never published) | 0.3.0 | [![crates.io](https://img.shields.io/crates/v/tshttp-runtime.svg)](https://crates.io/crates/tshttp-runtime) | no | 0 | archived, on crates.io |
 | [`workspace-guards`](#workspace-guards) | Internal test helpers (never published) | 0.1.0 | — | no | 0 | internal, `publish = false` |
 | [`test-fixtures`](#test-fixtures) | Internal test helpers (never published) | 0.1.0 | — | no | 1 | internal, `publish = false` |
 | [`test-harness`](#test-harness) | Internal test helpers (never published) | 0.1.0 | — | no | 9 | internal, `publish = false` |
@@ -979,7 +979,7 @@ No code and no dependencies. This crate exists only to give the crates.io page a
 
 - **Standards:** n/a
 - **Cargo description:** Deprecated: moved to rtp-packet (rtp_packet::rtcp). This crate now carries migration documentation only.
-- **Version (in-tree):** 0.6.0 · **Status:** archived, on crates.io · **`no_std` proven in CI:** no · **Layer:** 0
+- **Version (in-tree):** 0.7.0 · **Status:** archived, on crates.io · **`no_std` proven in CI:** no · **Layer:** 0
 - **Depends on (workspace):** none
 - **Used by (workspace):** none
 - **Links:** [README](../tombstones/rtcp-packet/README.md) · [CHANGELOG](../tombstones/rtcp-packet/CHANGELOG.md) · [crates.io](https://crates.io/crates/rtcp-packet) · [docs.rs](https://docs.rs/rtcp-packet)
@@ -1000,7 +1000,7 @@ No code and no dependencies. This crate exists only to give the crates.io page a
 
 - **Standards:** n/a
 - **Cargo description:** Deprecated: moved to broadcast-client (broadcast_client::session::Session). This crate now carries migration documentation only.
-- **Version (in-tree):** 0.2.0 · **Status:** archived, on crates.io · **`no_std` proven in CI:** no · **Layer:** 0
+- **Version (in-tree):** 0.3.0 · **Status:** archived, on crates.io · **`no_std` proven in CI:** no · **Layer:** 0
 - **Depends on (workspace):** none
 - **Used by (workspace):** none
 - **Links:** [README](../tombstones/tshttp-runtime/README.md) · [CHANGELOG](../tombstones/tshttp-runtime/CHANGELOG.md) · [crates.io](https://crates.io/crates/tshttp-runtime) · [docs.rs](https://docs.rs/tshttp-runtime)

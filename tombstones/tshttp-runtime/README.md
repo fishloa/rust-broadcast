@@ -15,4 +15,4 @@ let mut config = Config::new(SourceKind::TsHttp, now);
 config.ts_http = TsHttpConfig::new(/* caller-owned bounds */);
 ```
 
-See the [broadcast-client documentation](https://docs.rs/broadcast-client/latest/broadcast_client/) and the [version 0.2.0 release note](https://github.com/fishloa/rust-broadcast/blob/main/docs/release-notes/tshttp-runtime-0.2.0.md). The earlier changelog is in [CHANGELOG.md](CHANGELOG.md).
+See the [broadcast-client documentation](https://docs.rs/broadcast-client/latest/broadcast_client/) and the [version 0.3.0 release note](https://github.com/fishloa/rust-broadcast/blob/main/docs/release-notes/tshttp-runtime-0.3.0.md). The earlier changelog is in [CHANGELOG.md](CHANGELOG.md).

@@ -3487,7 +3487,7 @@ dependencies = [
 
 [[package]]
 name = "rtcp-packet"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "rtmp-runtime"
@@ -4612,7 +4612,7 @@ dependencies = [
 
 [[package]]
 name = "tshttp-runtime"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "ttml-subtitle"
