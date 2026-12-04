@@ -8,8 +8,8 @@
 //! Run with `cargo run -p broadcast-hls --example low_latency`.
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
-use broadcast_hls::MediaPlaylist;
 use broadcast_hls::limits::Limits;
+use broadcast_hls::{LowLatencyConfig, MediaPlaylist, OpenSegment, PartSpec, RenditionReport};
 
 const PLAYLIST_LIMIT: Limit = Limit::new("HLS media playlist", 1 << 20);
 
@@ -24,7 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let text = read_file_bounded_string(&path, PLAYLIST_LIMIT)?;
     let playlist = MediaPlaylist::parse(&text, &LIMITS)?;
 
-    let low_latency = playlist
+    let low_latency: &LowLatencyConfig = playlist
         .low_latency
         .as_ref()
         .ok_or("the playlist declares no Low-Latency settings")?;
@@ -46,25 +46,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     if let Some(open) = &playlist.open_segment {
-        for part in &open.parts {
-            println!(
-                "open segment part {} ({}s, independent {})",
-                part.uri, part.duration, part.independent
-            );
-        }
+        print_open_segment(open);
     }
     println!(
         "preload hint {:?} ({})",
         low_latency.preload_hint_part, low_latency.preload_hint_type
     );
-    for report in &playlist.rendition_reports {
-        println!(
-            "rendition report {} last msn {} last part {:?}",
-            report.uri, report.last_msn, report.last_part
-        );
-    }
+    playlist.rendition_reports.iter().for_each(print_report);
 
     let rendered = playlist.to_m3u8()?;
     assert_eq!(MediaPlaylist::parse(&rendered, &LIMITS)?, playlist);
     Ok(())
+}
+
+fn print_open_segment(open: &OpenSegment) {
+    open.parts.iter().for_each(print_part);
+}
+
+fn print_part(part: &PartSpec) {
+    println!(
+        "open segment part {} ({}s, independent {})",
+        part.uri, part.duration, part.independent
+    );
+}
+
+fn print_report(report: &RenditionReport) {
+    println!(
+        "rendition report {} last msn {} last part {:?}",
+        report.uri, report.last_msn, report.last_part
+    );
 }

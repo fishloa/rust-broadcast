@@ -6,7 +6,7 @@
 
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
 use broadcast_hls::limits::Limits;
-use broadcast_hls::{MasterPlaylist, PlaylistSignature};
+use broadcast_hls::{IFrameVariant, MasterPlaylist, MediaRendition, PlaylistSignature, Variant};
 
 const PLAYLIST_LIMIT: Limit = Limit::new("HLS multivariant playlist", 1 << 20);
 
@@ -25,25 +25,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let master = MasterPlaylist::parse(&text, &LIMITS)?;
-    for variant in &master.variants {
-        println!(
-            "variant {:>8} bit/s {:?} codecs {:?} audio group {:?} -> {}",
-            variant.bandwidth, variant.resolution, variant.codecs, variant.audio, variant.uri
-        );
-    }
-    for iframe in &master.iframe_variants {
-        println!("i-frame {:>8} bit/s -> {}", iframe.bandwidth, iframe.uri);
-    }
-    for rendition in &master.media {
-        println!(
-            "{} rendition {:?} in group {:?} language {:?} default {}",
-            rendition.media_type,
-            rendition.name,
-            rendition.group_id,
-            rendition.language,
-            rendition.default
-        );
-    }
+    master.variants.iter().for_each(print_variant);
+    master.iframe_variants.iter().for_each(print_iframe_variant);
+    master.media.iter().for_each(print_rendition);
     let dangling = master.dangling_group_references();
     println!("group references with no rendition: {dangling:?}");
 
@@ -55,4 +39,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         master.computed_version()
     );
     Ok(())
+}
+
+fn print_variant(variant: &Variant) {
+    println!(
+        "variant {:>8} bit/s {:?} codecs {:?} audio group {:?} -> {}",
+        variant.bandwidth, variant.resolution, variant.codecs, variant.audio, variant.uri
+    );
+}
+
+fn print_iframe_variant(iframe: &IFrameVariant) {
+    println!("i-frame {:>8} bit/s -> {}", iframe.bandwidth, iframe.uri);
+}
+
+fn print_rendition(rendition: &MediaRendition) {
+    println!(
+        "{} rendition {:?} in group {:?} language {:?} default {}",
+        rendition.media_type,
+        rendition.name,
+        rendition.group_id,
+        rendition.language,
+        rendition.default
+    );
 }

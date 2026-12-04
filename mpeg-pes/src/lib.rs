@@ -50,7 +50,7 @@
 //!   [`StreamId`], `examples/parse_pes_packet.rs`.
 //! - Reassemble PES packets from one PID's transport payloads:
 //!   [`PesAssembler`], `examples/extract_pts.rs`.
-//! - Read the PTS timeline of a capture: [`PesHeader`] `pts` ([`Pts`]),
+//! - Read the PTS timeline of a capture: [`PesPacket`] `header.pts`,
 //!   `examples/extract_pts.rs`.
 //! - Build a PES packet with PTS/DTS, ESCR and a trick mode and round-trip
 //!   it: [`PesPacket::serialize_into`], [`Escr`], [`TrickMode`],

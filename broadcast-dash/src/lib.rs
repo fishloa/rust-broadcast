@@ -85,8 +85,10 @@
 //!   [`Mpd`] `availability_start_time` and `time_shift_buffer_depth`,
 //!   [`PresentationType::Dynamic`],
 //!   [`xs_datetime::format_xs_datetime`], `examples/live_mpd.rs`.
-//! - Read or write an `xs:duration`: [`duration::parse_iso8601_duration`],
-//!   [`duration::xs_duration`], `examples/live_mpd.rs`.
+//! - Write an `xs:duration`: [`duration::xs_duration`],
+//!   `examples/live_mpd.rs`.
+//! - Read an `xs:duration`: [`duration::parse_iso8601_duration`]; no example
+//!   yet.
 //! - Merge the attributes a Representation inherits from its
 //!   AdaptationSet: [`inherit::effective_common`]; no example yet.
 //! - Identify a `UTCTiming` scheme and whether it needs a request:

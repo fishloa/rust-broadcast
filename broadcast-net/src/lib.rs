@@ -41,14 +41,14 @@
 //! # How do I...
 //!
 //! - Answer a `Range` request as an origin: [`range_request::select`],
-//!   [`range_request::Selection`], `examples/byte_range.rs`.
+//!   `examples/byte_range.rs`.
 //! - Read a `Content-Range` reply: [`content_range::ContentRange`],
 //!   `examples/byte_range.rs`.
 //! - Write the `Range: bytes=` header for a pull: [`range::range_header`];
 //!   no example yet.
 //! - Schedule jittered reconnect delays and decide when to give up:
-//!   [`backoff::ReconnectPolicy`], [`backoff::RetrySchedule`],
-//!   [`backoff::RetryLimit`], `examples/retry_schedule.rs`.
+//!   [`backoff::ReconnectPolicy`], [`backoff::RetryLimit`],
+//!   `examples/retry_schedule.rs`.
 //! - Track a connection's retries across connects and drops:
 //!   [`backoff::ConnectionState`]; no example yet.
 //! - Count consecutive failures per resource: [`failures::FailureCounter`],

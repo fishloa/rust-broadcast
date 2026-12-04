@@ -41,12 +41,15 @@
 //!
 //! # How do I...
 //!
-//! - Compute, check or seal a CRC-32/MPEG-2: [`crc32_mpeg2::compute`],
-//!   [`crc32_mpeg2::verify_trailer`], [`crc32_mpeg2::seal`],
+//! - Compute a CRC-32/MPEG-2: [`crc32_mpeg2::compute`],
 //!   `examples/crc_and_bcd.rs`.
-//! - Decode or encode BCD fields: [`bcd::from_bcd_byte`],
-//!   [`bcd::to_bcd_byte`], [`bcd::bcd_to_decimal`],
-//!   `examples/crc_and_bcd.rs`.
+//! - Check a section's trailing CRC or write one in place:
+//!   [`crc32_mpeg2::verify_trailer`], [`crc32_mpeg2::seal`]; the Quickstart
+//!   above checks one.
+//! - Decode or encode a BCD byte: [`bcd::from_bcd_byte`],
+//!   [`bcd::to_bcd_byte`], `examples/crc_and_bcd.rs`.
+//! - Decode or encode a wider BCD field: [`bcd::bcd_to_decimal`],
+//!   [`bcd::decimal_to_bcd`]; no example yet.
 //! - Decode a DVB UTC time (MJD + BCD) or BCD duration:
 //!   [`time::decode_mjd_bcd`], [`time::encode_mjd_bcd`],
 //!   [`time::decode_bcd_duration`], `examples/dvb_time.rs`.
@@ -54,16 +57,17 @@
 //!   [`clock33::unpack_marked`], [`clock33::pack_marked`],
 //!   `examples/timestamps.rs`.
 //! - Compare or step PTS/DTS values across the 33-bit wrap:
-//!   [`clock33::Clock33`], [`clock33::signed_distance`],
-//!   `examples/timestamps.rs`.
+//!   [`clock33::Clock33`], `examples/timestamps.rs`.
+//! - Do the same on raw `u64` ticks: [`clock33::signed_distance`],
+//!   [`clock33::add`]; the Quickstart above.
 //! - Build or split a 27 MHz PCR: [`clock33::Clock27`],
-//!   [`clock33::pcr_from_parts`], [`clock33::pcr_split`],
-//!   `examples/timestamps.rs`.
+//!   [`clock33::pcr_split`], `examples/timestamps.rs`.
 //! - Unwrap a 16-bit RTP or 31-bit SRT counter onto a timeline:
 //!   [`modular::Modulus`], [`modular::Unwrapper`], `examples/timestamps.rs`.
-//! - Walk or build KLV triplets with BER lengths: [`klv::KlvItem`],
-//!   [`klv::walk_klv_items`], [`ber::decode_ber_length`],
+//! - Walk or build KLV triplets: [`klv::KlvItem`], [`klv::walk_klv_items`],
 //!   `examples/klv_items.rs`.
+//! - Decode or encode a BER length on its own: [`ber::decode_ber_length`],
+//!   [`ber::encode_ber_length`]; no example yet.
 //! - Check or set odd parity on teletext and CEA-608 bytes:
 //!   [`parity::has_odd_parity`], [`parity::strip_parity`]; no example yet.
 //! - Hex-encode or decode an opaque field: [`hex::hex_encode`],

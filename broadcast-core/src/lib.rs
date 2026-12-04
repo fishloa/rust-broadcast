@@ -76,7 +76,9 @@
 //! - Parse something whose work the caller must bound: [`ParseWith`] with
 //!   the type's own `Limits` struct; no example yet.
 //! - Read and write packed sub-byte fields: [`bits::BitReader`],
-//!   [`bits::BitWriter`], [`bits::BitBuf`], `examples/bits_round_trip.rs`.
+//!   [`bits::BitWriter`], `examples/bits_round_trip.rs`.
+//! - Write bits without knowing the final size: [`bits::BitBuf`]; no
+//!   example yet.
 //! - Read and write big-endian fields with bounds checks: [`wire::Reader`],
 //!   [`wire::Writer`], the Quickstart above.
 //! - Narrow a length or count into its wire field without wrapping:

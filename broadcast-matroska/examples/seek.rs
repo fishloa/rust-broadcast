@@ -13,7 +13,7 @@ use std::fs::File;
 use std::process::ExitCode;
 
 use broadcast_matroska::driver::{DriverStep, FileReader};
-use broadcast_matroska::reader::Mode;
+use broadcast_matroska::reader::{Mode, SeekOutcome};
 use broadcast_matroska::{LimitValues, Limits};
 
 /// The caps this example reads under: its own choice, not a library default.
@@ -66,7 +66,7 @@ fn run(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let track = track.ok_or("the file has no tracks")?;
     let target = last_timestamp / 2;
 
-    let outcome = driver.seek_to(track, target)?;
+    let outcome: SeekOutcome = driver.seek_to(track, target)?;
     println!(
         "seek track {track} to tick {target}: cluster at byte {} (tick {}) found by {}",
         outcome.offset, outcome.timestamp, outcome.method

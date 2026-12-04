@@ -8,7 +8,7 @@
 //!
 //! Run with: `cargo run -p broadcast-bitstream --example aac_config`
 
-use broadcast_bitstream::aac_asc::{AudioSpecificConfig, parse_adts_header};
+use broadcast_bitstream::aac_asc::{AudioSpecificConfig, HeAacSignaling, parse_adts_header};
 use broadcast_core::{Parse, Serialize};
 
 const AAC_LC_48K_STEREO: [u8; 2] = [0x11, 0x90];
@@ -25,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             config.effective_sampling_frequency(),
             config.channel_configuration()
         );
-        let signaling = config.heaac_signaling();
+        let signaling: HeAacSignaling = config.heaac_signaling();
         println!(
             "  SBR {}, PS {}, effective object type {}, {:?} samples per frame",
             signaling.sbr_present(),

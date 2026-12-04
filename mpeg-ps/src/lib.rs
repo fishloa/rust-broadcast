@@ -56,7 +56,7 @@
 //! # How do I...
 //!
 //! - Parse one pack header and read its SCR and mux rate: [`PackHeader`],
-//!   [`Scr`], `examples/parse_pack_header.rs`.
+//!   `examples/parse_pack_header.rs`.
 //! - Stream a large `.mpg` file in bounded memory: [`PsScanner`],
 //!   [`PsEvent`], [`PsLimits`], `examples/walk_ps.rs`.
 //! - Walk a whole buffer into packs, keeping what parsed past damage:

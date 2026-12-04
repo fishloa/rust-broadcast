@@ -48,12 +48,12 @@
 //! # How do I...
 //!
 //! - Identify a file's container from its first bytes: [`probe`],
-//!   [`Probe`], [`Format`], `examples/identify.rs`.
+//!   [`Probe`], `examples/identify.rs`.
 //! - Read what the winning prober learned (TS stride and phase, ISOBMFF
-//!   brand and layout, EBML `DocType`): [`Detail`], [`IsobmffLayout`],
-//!   [`DocType`], `examples/identify.rs`.
-//! - Handle a near-tie: [`Probe::Ambiguous`], [`Candidate`],
-//!   [`Confidence`], `examples/identify.rs`.
+//!   brand and layout, EBML `DocType`): [`Detail`], `examples/identify.rs`.
+//! - Handle a near-tie: [`Probe::Ambiguous`], `examples/identify.rs`.
+//! - Compare the strength of the evidence: [`Confidence`], [`Candidate`],
+//!   [`Probe::best_confidence`]; no example yet.
 //! - Read more until the probe can answer: [`probe_with_budget`],
 //!   [`Probe::Insufficient`], `examples/streaming_probe.rs`; cap the loop with
 //!   [`probe_within`] (see [Reading until the probe can
@@ -62,7 +62,7 @@
 //!   page: [`segment::ts_structure`], [`segment::media_fragment`],
 //!   [`segment::progressive_movie`]; no example yet.
 //! - Tell an MXF header, body or footer partition apart:
-//!   [`Detail::Mxf`] with [`PartitionKind`]; no example yet.
+//!   [`Detail::Mxf`], `examples/identify.rs`.
 //!
 //! # Modules
 //!

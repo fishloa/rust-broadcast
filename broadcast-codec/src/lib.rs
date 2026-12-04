@@ -124,15 +124,16 @@
 //!   [`CodecProvider`] with [`CodecDescriptor`] and [`ProviderInfo`],
 //!   `examples/registry.rs`.
 //! - Choose between providers and prefer one: [`Registry::with`],
-//!   [`Registry::prefer`], [`Preference`], [`parse_preferences`],
-//!   `examples/registry.rs`.
+//!   [`Registry::prefer`], [`parse_preferences`], `examples/registry.rs`.
+//! - Build one preference in code: [`Preference`]; no example yet.
 //! - Fall back to the next candidate when one fails to open:
 //!   [`Registry::fallback`], [`Fallback`]; no example yet.
 //! - Ask for a decoder or encoder: [`Registry::decoder`],
 //!   [`Registry::encoder`] with [`EncoderConfig`], `examples/registry.rs`.
 //! - List what is available: [`Registry::inventory`], [`render_inventory`],
-//!   `examples/registry.rs`; a provider reports whether an implementation
-//!   opens here through [`CodecProvider::probe`] and [`Probe`].
+//!   `examples/registry.rs`.
+//! - Report whether an implementation opens on this machine:
+//!   [`CodecProvider::probe`], [`Probe`]; no example yet.
 //! - Restrict an implementation to codec profiles: [`CodecProfile`],
 //!   [`CodecDescriptor`] profiles, [`CodecParameters::with_profile`]; no
 //!   example yet.

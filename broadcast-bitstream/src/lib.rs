@@ -67,13 +67,16 @@
 //!
 //! - Split an Annex B stream into NAL units and classify them:
 //!   [`iter_annexb_nals`], [`nal_unit_type`], [`AvcNalUnitType`],
-//!   [`HevcNalUnitType`], `examples/split_annexb.rs`.
+//!   `examples/split_annexb.rs`.
+//! - Classify H.265 NAL units: [`nal_unit_type`], [`HevcNalUnitType`],
+//!   `examples/decode_hevc_sps.rs`.
 //! - Convert Annex B to length-prefixed and back:
 //!   [`annexb_to_length_prefixed`], [`length_prefixed_to_annexb`],
 //!   [`iter_length_prefixed_nals`], `examples/annexb_to_avcc.rs`.
 //! - Split a byte stream into access units incrementally:
-//!   [`AccessUnitSplitter`] (or [`split_access_units`] for a whole buffer),
-//!   `examples/print_capture_slices.rs`.
+//!   [`AccessUnitSplitter`], `examples/print_capture_slices.rs`.
+//! - Split a whole buffer into access units at once:
+//!   [`split_access_units`]; no example yet.
 //! - Tell whether an access unit is a key frame or random-access point:
 //!   [`access_unit_is_keyframe`], [`access_unit_is_rap`],
 //!   [`rap_kind_of_access_unit`]; the Quickstart above.
@@ -86,9 +89,11 @@
 //! - Read display facts (sample aspect ratio, cropping, colour):
 //!   [`decode_avc_display_facts`], [`decode_hevc_display_facts`],
 //!   [`SpsDisplayFacts`], [`facts`]; no example yet.
-//! - Read an H.264 slice header and pair coded fields:
-//!   [`AvcParamSets`], [`parse_avc_slice_header`], [`AvcFieldInfo`],
+//! - Read an H.264 slice header (slice type, frame or field):
+//!   [`AvcParamSets`], [`AvcParamSets::parse_slice`],
 //!   `examples/print_capture_slices.rs`.
+//! - Pair the coded fields of one access unit: [`AvcFieldInfo`],
+//!   [`parse_avc_slice_header`]; no example yet.
 //! - Read interlace facts (`pic_struct`, scan type): [`avc_facts`],
 //!   [`hevc_facts`], [`PictureFacts`]; no example yet.
 //! - Read HDR10+ dynamic metadata from an HEVC SEI:
@@ -99,15 +104,22 @@
 //! - Extract ATSC A/53 captions from SEI: [`caption_cc_data`]; no example yet.
 //! - Read AFD and bar data: [`afd_from_t35_payload`],
 //!   [`bar_data_from_t35_payload`], [`user_data`]; no example yet.
-//! - Build an RFC 6381 codec string: [`rfc6381::rfc6381_avc1`],
-//!   [`rfc6381::rfc6381_hvc1`], [`rfc6381::rfc6381_mp4a`],
-//!   `examples/decode_capture_sps.rs`, `examples/decode_hevc_sps.rs`,
+//! - Build an H.264 RFC 6381 codec string: [`rfc6381::rfc6381_avc1`],
+//!   `examples/decode_capture_sps.rs`.
+//! - Build an H.265 RFC 6381 codec string: [`rfc6381::rfc6381_hvc1`],
+//!   `examples/decode_hevc_sps.rs`.
+//! - Build an AAC RFC 6381 codec string: [`AudioSpecificConfig::rfc6381`],
 //!   `examples/aac_config.rs`.
+//! - Build an `mp4a` codec string from an object type alone:
+//!   [`rfc6381::rfc6381_mp4a`]; no example yet.
 //! - Parse and round-trip an AAC `AudioSpecificConfig`:
 //!   [`AudioSpecificConfig`], [`HeAacSignaling`], `examples/aac_config.rs`.
-//! - Parse or build an ADTS header: [`parse_adts_header`],
-//!   [`build_adts_header`], [`AudioSpecificConfig::to_adts_header`],
-//!   `examples/print_adts_headers.rs`, `examples/aac_config.rs`.
+//! - Walk ADTS frame headers: [`parse_adts_header`], [`adts_header_len`],
+//!   `examples/print_adts_headers.rs`.
+//! - Derive the ADTS header a configuration implies:
+//!   [`AudioSpecificConfig::to_adts_header`], `examples/aac_config.rs`.
+//! - Build an ADTS header from its fields: [`build_adts_header`]; no example
+//!   yet.
 //! - Split ADTS or AC-3 frames with the shared sync walk:
 //!   [`split_frames_with_tail`], [`FrameSync`], `examples/split_audio_frames.rs`.
 //! - Split AC-3 or E-AC-3 syncframes: [`split_ac3_syncframes`],

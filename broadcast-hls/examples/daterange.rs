@@ -11,7 +11,7 @@ use broadcast_common::bounded::{Limit, read_file_bounded_string};
 use broadcast_hls::limits::Limits;
 use broadcast_hls::{
     DateRange, DecimalSeconds, INTERSTITIAL_ASSET_URI, INTERSTITIAL_CLASS, MediaPlaylist,
-    ProgramDateTime,
+    ProgramDateTime, Scte35Kind,
 };
 
 const PLAYLIST_LIMIT: Limit = Limit::new("HLS media playlist", 1 << 20);
@@ -36,7 +36,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .filter(|t| t.starts_with(DATERANGE_PREFIX))
         {
             let range = DateRange::parse_tag_line(line)?;
-            let (kind, message) = range.scte35().ok_or("a date range without SCTE-35")?;
+            let (kind, message): (Scte35Kind, Vec<u8>) =
+                range.scte35().ok_or("a date range without SCTE-35")?;
             println!(
                 "before {}: {} {} ({} bytes of splice_info_section), start {:?}, planned {:?}",
                 segment.uri,

@@ -75,8 +75,8 @@
 //! # How do I...
 //!
 //! - Parse a client manifest and list its streams and quality levels:
-//!   [`SmoothManifest::parse`], [`SmoothLimits`], [`StreamIndex`],
-//!   [`QualityLevel`], `examples/parse_manifest.rs`.
+//!   [`SmoothManifest::parse`], [`SmoothLimits`],
+//!   `examples/parse_manifest.rs`.
 //! - Expand a stream's `c` timeline into fragment start times and
 //!   durations: [`StreamIndex::enumerate_chunks`],
 //!   `examples/parse_manifest.rs`.

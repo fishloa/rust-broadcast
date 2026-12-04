@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io::{self, Read};
 
 use broadcast_bitstream::rfc6381::rfc6381_hvc1;
-use broadcast_bitstream::sps::decode_hevc_sps;
+use broadcast_bitstream::sps::{HevcSpsInfo, decode_hevc_sps};
 use broadcast_bitstream::{HevcNalUnitType, NalCodec, iter_annexb_nals, nal_unit_type};
 use mpeg_pes::PesAssembler;
 use mpeg_ts::ts::TsPacket;
@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok_or("usage: decode_hevc_sps <capture.ts>")?;
     let mut input = File::open(&path)?;
     let sps = first_hevc_sps(&mut input)?.ok_or("no H.265 SPS in the capture")?;
-    let info = decode_hevc_sps(&sps)?;
+    let info: HevcSpsInfo = decode_hevc_sps(&sps)?;
 
     println!("resolution: {}x{}", info.width(), info.height());
     println!(
