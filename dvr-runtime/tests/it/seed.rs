@@ -542,6 +542,7 @@ fn a_restart_counts_each_seeded_periods_real_size() {
             ))
             .expect("publish");
         recorder.poll(Instant::ZERO, None).expect("record");
+        drop(recorder);
     }
     let dir = root.join("sized");
     assert!(
