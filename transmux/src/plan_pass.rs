@@ -159,9 +159,9 @@ impl PlanPass {
                 .find(|t| t.spec.track_id == spec.track_id)
             {
                 Some(existing) if existing.spec.timescale == spec.timescale => Ok(()),
-                _ => Err(Error::UnsupportedFeature(
-                    "progressive: the track set is fixed at the first sample",
-                )),
+                _ => Err(Error::TrackSetFixed {
+                    stage: "progressive",
+                }),
             };
         }
         match self
@@ -303,7 +303,7 @@ impl PlanPass {
     /// Finish every track's last sample and build the plan.
     fn finalize(&mut self) -> Result<()> {
         if self.tracks.is_empty() {
-            return Err(Error::InvalidInput("cannot package media with no tracks"));
+            return Err(Error::NoTracks);
         }
         self.ensure_builder()?;
         for index in 0..self.tracks.len() {
@@ -389,9 +389,9 @@ impl Stage for PlanPass {
                 }
                 Ok(())
             }
-            MuxInput::TrackRemoved { .. } => Err(Error::UnsupportedFeature(
-                "progressive: the plan names every track the file header describes",
-            )),
+            MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried {
+                stage: "progressive",
+            }),
             MuxInput::Flush => Ok(()),
         }
     }

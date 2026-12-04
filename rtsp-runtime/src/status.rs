@@ -409,6 +409,23 @@ mod tests {
     }
 
     #[test]
+    fn extension_codes_are_three_digits_at_both_ends() {
+        for code in [101, 999] {
+            assert_eq!(
+                StatusCode::from_code(code),
+                Ok(StatusCode::Extension(ExtensionStatus(code)))
+            );
+        }
+        for code in [99, 1000] {
+            assert_eq!(StatusCode::from_code(code), Err(InvalidStatusCode(code)));
+            assert_eq!(
+                StatusCode::from_wire(rtsp_types::StatusCode::from(code)),
+                None
+            );
+        }
+    }
+
+    #[test]
     fn the_rfc_2326_codes_that_were_missing_are_named() {
         for (code, name) in [
             (201, "Created"),

@@ -118,7 +118,7 @@ impl ProgressiveMuxStage {
             .take()
             .ok_or(Error::InvalidInput("progressive: the plan is gone"))?;
         if plan.tracks().is_empty() {
-            return Err(Error::InvalidInput("cannot package media with no tracks"));
+            return Err(Error::NoTracks);
         }
         self.counts = vec![0; plan.tracks().len()];
         let mut writer = Writer::progressive(
@@ -250,9 +250,9 @@ impl Stage for ProgressiveMuxStage {
             // backward break by rebasing its positions, ISO/IEC 14496-12:2026
             // §8.6.1.1), so there is nothing left to write in-band.
             MuxInput::Discontinuity { .. } => Ok(()),
-            MuxInput::TrackRemoved { .. } => Err(Error::UnsupportedFeature(
-                "progressive: a single-file MP4 header is written before its samples",
-            )),
+            MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried {
+                stage: "progressive",
+            }),
             MuxInput::Flush => Ok(()),
         }
     }

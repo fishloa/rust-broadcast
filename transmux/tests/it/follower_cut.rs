@@ -552,13 +552,7 @@ fn pending_buffer_cap_is_a_typed_error_at_the_exact_limit() {
             frame(MAX_PENDING_SAMPLES_PER_TRACK as i64),
         )
         .unwrap_err();
-    assert_eq!(
-        err,
-        Error::InvalidInput(
-            "follower segmenter pending buffer full: no boundary received within \
-             the caller's pending limit"
-        )
-    );
+    assert!(matches!(err, Error::LimitExceeded(_)), "got {err:?}");
 }
 
 #[test]
@@ -579,13 +573,14 @@ fn follow_rejects_invalid_plans_with_typed_errors() {
     // error, not flattened to 1 Hz.
     assert_eq!(
         CutPlan::new(1, 0, 0, Vec::new()).unwrap_err(),
-        Error::InvalidInput("cut plan timescale must be > 0")
+        Error::invalid_config("timescale", "must be greater than zero")
     );
 
     let mut f = new();
     f.follow(plan(5, 800)).unwrap();
-    let expected = Error::InvalidInput(
-        "follow: plan must advance the previous plan's sequence number and start",
+    let expected = Error::invalid_config(
+        "plan",
+        "must advance the previous sequence number and start",
     );
     assert_eq!(f.follow(plan(5, 1600)).unwrap_err(), expected);
     assert_eq!(f.follow(plan(6, 400)).unwrap_err(), expected);
@@ -598,7 +593,7 @@ fn follow_rejects_invalid_plans_with_typed_errors() {
         new()
             .follow(CutPlan::new(1, 0, LEADER_TS, backwards).expect("plan"))
             .unwrap_err(),
-        Error::InvalidInput("follow: part starts must be non-decreasing")
+        Error::invalid_config("part starts", "must be non-decreasing")
     );
 
     let mut own = new();
@@ -921,7 +916,11 @@ fn follow_part_rejects_invalid_boundaries_with_typed_errors() {
             leader_ticks(16 * 1024),
             LEADER_SCALE
         ),
-        Err(Error::InvalidInput(_))
+        Err(Error::InvalidConfig {
+            field: "segment_seq",
+            rule: "must not go backwards",
+            ..
+        })
     ));
     assert!(matches!(
         f.follow_part(
@@ -930,7 +929,11 @@ fn follow_part_rejects_invalid_boundaries_with_typed_errors() {
             leader_ticks(4 * 1024),
             LEADER_SCALE
         ),
-        Err(Error::InvalidInput(_))
+        Err(Error::InvalidConfig {
+            field: "part starts",
+            rule: "must be non-decreasing",
+            ..
+        })
     ));
 }
 
@@ -959,7 +962,10 @@ fn follow_part_buffer_overflow_is_a_typed_error() {
             break;
         }
     }
-    assert!(matches!(result, Err(Error::InvalidInput(_))));
+    assert!(
+        matches!(result, Err(Error::LimitExceeded(_))),
+        "got {result:?}"
+    );
 }
 
 fn traf_count(bytes: &[u8]) -> usize {

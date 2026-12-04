@@ -907,9 +907,7 @@ impl TsMuxStage {
             return Ok(());
         }
         if self.tracks.is_empty() {
-            return Err(Error::UnsupportedFeature(
-                "ts: the last track was removed, so there is no program left to signal",
-            ));
+            return Err(Error::TrackRemovalNotCarried { stage: "ts" });
         }
         self.ids.retire(track);
         if let Some(pid) = retired {
@@ -1320,7 +1318,7 @@ impl Stage for TsMuxStage {
 
     fn finish(&mut self) -> Result<()> {
         if self.tracks.is_empty() {
-            return Err(Error::InvalidInput("cannot package media with no tracks"));
+            return Err(Error::NoTracks);
         }
         if self.tracks.iter().all(|t| t.plan.is_none()) {
             let specs: Vec<TrackSpec> = self.tracks.iter().map(|t| t.spec.clone()).collect();
@@ -1660,8 +1658,7 @@ impl IdAllocator {
             self.retire(track);
         }
         let stream_id = self.stream_id(family)?;
-        let pid = Pid::try_new(self.next_pid)
-            .map_err(|_| Error::InvalidInput("too many tracks: elementary PID exceeds 0x1FFF"))?;
+        let pid = Pid::try_new(self.next_pid).map_err(|_| Error::PidSpaceExhausted)?;
         self.next_pid += 1;
         self.entries.push(IdEntry {
             track: Some(track),
@@ -3789,5 +3786,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn pid_space_exhaustion_is_a_typed_error() {
+        let mut stage = TsMuxStage::new(None, u64::MAX, Duration::ZERO);
+        stage.ids.next_pid = 0x2000;
+        let spec = TrackSpec::new(
+            TrackId::new(1),
+            Timescale::new(90_000).expect("valid timescale"),
+            CodecConfig::Data {
+                identity: DataIdentity::Ts {
+                    stream_type: 0x06,
+                    descriptors: Vec::new(),
+                    carriage: DataCarriage::Pes,
+                },
+            },
+        );
+        let err = stage
+            .feed(
+                MuxInput::Track(Box::new(spec)),
+                Instant::after_epoch(Duration::ZERO),
+            )
+            .expect_err("no elementary PID left");
+        assert_eq!(format!("{err:?}"), "PidSpaceExhausted");
     }
 }

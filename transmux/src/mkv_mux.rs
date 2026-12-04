@@ -351,7 +351,7 @@ impl MkvMuxStage {
             return Ok(());
         }
         if self.tracks.is_empty() {
-            return Err(Error::InvalidInput("cannot mux a stream with no tracks"));
+            return Err(Error::NoTracks);
         }
         let specs: Vec<TrackSpec<'_>> = self
             .tracks
@@ -384,16 +384,16 @@ impl MkvMuxStage {
 
     fn announce(&mut self, spec: IrTrackSpec) -> Result<()> {
         if self.started {
-            return Err(Error::InvalidInput(
-                "mkv: a track was announced after the Tracks element was written",
-            ));
+            return Err(Error::TrackSetFixed { stage: "matroska" });
         }
         if self
             .tracks
             .iter()
             .any(|track| track.track_id == spec.track_id)
         {
-            return Err(Error::InvalidInput("mkv: duplicate track id"));
+            return Err(Error::DuplicateTrack {
+                track: spec.track_id,
+            });
         }
         let number = u64::try_from(self.tracks.len())
             .unwrap_or(u64::MAX)
@@ -512,9 +512,9 @@ impl Stage for MkvMuxStage {
                 }
                 Ok(())
             }
-            MuxInput::TrackRemoved { .. } => Err(Error::UnsupportedFeature(
-                "matroska: a track removed mid-stream is not in the segment's Tracks",
-            )),
+            MuxInput::TrackRemoved { .. } => {
+                Err(Error::TrackRemovalNotCarried { stage: "matroska" })
+            }
             MuxInput::Flush => Ok(()),
         }
     }
@@ -1079,7 +1079,7 @@ mod tests {
         let mut stage = MkvMuxStage::new(core::time::Duration::from_millis(TEST_CLUSTER_SPAN_MS));
         assert!(matches!(
             crate::collect::drive(&mut stage, &media, Instant::ZERO),
-            Err(Error::InvalidInput(..))
+            Err(Error::NoTracks)
         ));
     }
 

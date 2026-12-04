@@ -200,7 +200,7 @@ fn every_isobmff_error_maps_to_its_transmux_variant() {
         ),
         (
             I::reorder_buffer_full(4096),
-            |e| matches!(e, T::InvalidInput("reorder buffer full")),
+            |e| matches!(e, T::LimitExceeded(_)),
             "reorder buffer would exceed the caller's 4096-byte cap",
         ),
         (

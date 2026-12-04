@@ -249,6 +249,98 @@ fn single_segment_is_byte_identical_to_batch_builder() {
 }
 
 #[test]
+fn empty_track_set_is_a_typed_no_tracks_error() {
+    let err = Segmenter::new(
+        vec![],
+        timescale(1000),
+        Duration::from_secs(2),
+        test_harness::pending_limits(),
+    )
+    .err()
+    .expect("no tracks");
+    assert_eq!(format!("{err:?}"), "NoTracks");
+}
+
+#[test]
+fn duplicate_track_id_is_a_typed_error() {
+    let err = Segmenter::new(
+        vec![video_track(), video_track()],
+        timescale(1000),
+        Duration::from_secs(2),
+        test_harness::pending_limits(),
+    )
+    .err()
+    .expect("duplicate track");
+    assert!(
+        matches!(
+            err,
+            transmux::Error::DuplicateTrack { track, .. } if track == video_track().track_id
+        ),
+        "got {err:?}"
+    );
+}
+
+#[test]
+fn invalid_target_duration_is_a_typed_config_error() {
+    let err = Segmenter::new(
+        vec![video_track()],
+        timescale(1000),
+        Duration::ZERO,
+        test_harness::pending_limits(),
+    )
+    .err()
+    .expect("zero duration");
+    assert!(
+        matches!(
+            err,
+            transmux::Error::InvalidConfig { field, rule, .. }
+                if field == "target_duration" && rule == "must be positive"
+        ),
+        "got {err:?}"
+    );
+}
+
+#[test]
+fn changing_a_fixed_track_set_is_a_typed_error() {
+    let mut stage = Segmenter::new(
+        vec![video_track()],
+        timescale(1000),
+        Duration::from_secs(2),
+        test_harness::pending_limits(),
+    )
+    .expect("stage");
+    let err = broadcast_core::stage::Stage::feed(
+        &mut stage,
+        transmux::mux_stage::MuxInput::Track(Box::new(video_track())),
+        broadcast_core::stage::Instant::ZERO,
+    )
+    .expect_err("a new track");
+    assert!(matches!(err, transmux::Error::TrackSetFixed { stage, .. } if stage == "segmenter"));
+}
+
+#[test]
+fn removing_a_track_from_a_fixed_set_is_a_typed_error() {
+    let mut stage = Segmenter::new(
+        vec![video_track()],
+        timescale(1000),
+        Duration::from_secs(2),
+        test_harness::pending_limits(),
+    )
+    .expect("stage");
+    let err = broadcast_core::stage::Stage::feed(
+        &mut stage,
+        transmux::mux_stage::MuxInput::TrackRemoved {
+            track: video_track().track_id,
+        },
+        broadcast_core::stage::Instant::ZERO,
+    )
+    .expect_err("a removed track");
+    assert!(
+        matches!(err, transmux::Error::TrackRemovalNotCarried { stage, .. } if stage == "cmaf")
+    );
+}
+
+#[test]
 fn rejects_bad_construction() {
     assert!(
         Segmenter::new(

@@ -1436,38 +1436,40 @@ impl Stage for Mp4Demux {
             }
             Mp4Input::At { offset, bytes } => {
                 if self.finished {
-                    return Err(Error::InvalidInput("Mp4Demux was fed after finish"));
+                    return Err(Error::FedAfterFinish);
                 }
                 if self.eof {
-                    return Err(Error::InvalidInput("Mp4Demux was fed after Eof"));
+                    return Err(Error::FedAfterFinish);
                 }
                 if self.source != SourceMode::Seekable {
-                    return Err(Error::InvalidInput(
-                        "Mp4Input::At was fed to a sequential Mp4Demux",
-                    ));
+                    return Err(Error::InputModeMismatch {
+                        stage: "Mp4Demux",
+                        input: "seekable byte range",
+                    });
                 }
                 self.feed_at(offset, bytes)
             }
             Mp4Input::Next(data) => {
                 if self.finished {
-                    return Err(Error::InvalidInput("Mp4Demux was fed after finish"));
+                    return Err(Error::FedAfterFinish);
                 }
                 if self.eof {
-                    return Err(Error::InvalidInput("Mp4Demux was fed after Eof"));
+                    return Err(Error::FedAfterFinish);
                 }
                 if self.source != SourceMode::Sequential {
-                    return Err(Error::InvalidInput(
-                        "Mp4Input::Next was fed to a seekable Mp4Demux",
-                    ));
+                    return Err(Error::InputModeMismatch {
+                        stage: "Mp4Demux",
+                        input: "sequential bytes",
+                    });
                 }
                 self.feed_next(data)
             }
             Mp4Input::SegmentEnd => {
                 if self.finished {
-                    return Err(Error::InvalidInput("Mp4Demux was fed after finish"));
+                    return Err(Error::FedAfterFinish);
                 }
                 if self.eof {
-                    return Err(Error::InvalidInput("Mp4Demux was fed after Eof"));
+                    return Err(Error::FedAfterFinish);
                 }
                 if self.source != SourceMode::Sequential {
                     return Err(Error::InvalidInput(

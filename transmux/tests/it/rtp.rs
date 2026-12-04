@@ -959,7 +959,7 @@ fn aac_hbr_fragments_fill_the_mtu_without_exceeding_it() {
     let err = crate::rtp_run::packetise_result(&ir_with(1), RtpPacketiserStage::new(16))
         .expect_err("no room for an AAC-hbr header");
     assert!(
-        matches!(err, transmux::Error::InvalidInput(m) if m.contains("MTU too small")),
+        matches!(err, transmux::Error::InvalidConfig { field, .. } if field == "mtu"),
         "{err:?}"
     );
 }

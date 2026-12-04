@@ -221,8 +221,9 @@ impl Stage for TrickPlayStage {
         }
         self.finished = true;
         if !self.seen_any || (!self.announced && self.pending.is_none()) {
-            return Err(Error::InvalidInput(
-                "source track has no sync samples; cannot derive an I-frame-only track",
+            return Err(Error::invalid_config(
+                "tracks",
+                "the source track has no sync samples for an I-frame-only track",
             ));
         }
         self.emit_pending();

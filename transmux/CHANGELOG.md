@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - `ProgressiveStage` clones its `isobmff::writer::Layout` when starting its writer, which now carries the source `mdat` spans; no caller-visible behaviour changes (#4704).
+- Caller configuration mistakes, stage-misuse conditions, caller caps and a missing CENC key are typed: `Error::InvalidConfig { field, rule }`, `Error::FedAfterFinish`, `Error::InputModeMismatch`, `Error::TrackSetFixed`, `Error::TrackRemovalNotCarried`, the shared `Error::LimitExceeded` and `Error::CencKeyNotFound { track, kid }`. They replace `InvalidInput`/`UnsupportedFeature` strings for target durations, part targets, windows, MTUs, plan bounds, post-finish feeds, input modes, fixed track sets, reorder/pending/PT caps and a missing `default_KID` key. Match the variant, not the text (#4700 R5-2, #4701 item 8).
+
+- The stage conditions formerly returned as `Error::InvalidInput("duplicate track_id")` / `"... no tracks"` / `"too many tracks: elementary PID exceeds 0x1FFF"` are typed: `Error::DuplicateTrack { track }`, `Error::NoTracks` and `Error::PidSpaceExhausted`. Match the variant; the strings are deleted (#4700, #4701 item 8).
 
 - `TsDemuxLimits` has a last field, `damaged_units: UnitLossPolicy`; `TsDemuxLimits::new` keeps its arguments and sets `Drop`, `with_damaged_units` states it. A packet buffered before the PMT and a live packet follow the one policy: under the default `Drop` a unit that lost packets (a continuity gap inside it) or is short of its declared length is dropped and reported for both, so a capture whose units are all damaged (the public `m6-single.ts` E-AC-3 PIDs) announces no track for them; `DeliverFlagged` delivers them (#4717).
 - `SampleFlags` has a `damaged` field; its `Debug` text names it only when set, so every existing golden of an undamaged sample is unchanged (#4717).

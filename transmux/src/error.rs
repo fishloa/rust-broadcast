@@ -111,6 +111,57 @@ pub enum Error {
     #[error("invalid input: {0}")]
     InvalidInput(&'static str),
 
+    /// A caller-supplied configuration value breaks a rule the operation
+    /// states. The field name and the rule are fixed strings so a caller can
+    /// branch on them and change its settings; the value is never guessed or
+    /// repaired by the library.
+    #[error("invalid {field}: {rule}")]
+    #[non_exhaustive]
+    InvalidConfig {
+        /// The configuration field the caller supplied.
+        field: &'static str,
+        /// The rule that field breaks.
+        rule: &'static str,
+    },
+
+    /// A stage was fed an input form its mode does not accept (an absolute
+    /// range to a forward-only reader, or a sequential chunk to a seekable
+    /// one). The caller must construct the stage for the source it has.
+    #[error("{stage} does not accept {input} in this mode")]
+    #[non_exhaustive]
+    InputModeMismatch {
+        /// The stage that refused the input.
+        stage: &'static str,
+        /// The input form it was fed.
+        input: &'static str,
+    },
+
+    /// A stage was fed after `finish`, or after it reported end of input.
+    /// The caller must stop feeding it; the bytes are refused, not silently
+    /// dropped.
+    #[error("stage was fed after finish or end of input")]
+    #[non_exhaustive]
+    FedAfterFinish,
+
+    /// A segmenter or muxer declares its track set at construction and cannot
+    /// accept a new announcement or a removal mid-stream. The caller must
+    /// start a new stage for the new set.
+    #[error("{stage} cannot change its track set mid-stream")]
+    #[non_exhaustive]
+    TrackSetFixed {
+        /// The stage that refused the change.
+        stage: &'static str,
+    },
+
+    /// A caller removed a track that the output format cannot withdraw (its
+    /// header, playlist or program already names it).
+    #[error("{stage} cannot carry a track removed mid-stream")]
+    #[non_exhaustive]
+    TrackRemovalNotCarried {
+        /// The stage that refused the removal.
+        stage: &'static str,
+    },
+
     /// A test-harness `Repackage::run` window
     /// held more bytes than the caller's cap before its lower edge reached a
     /// random-access point. Raise the cap with
@@ -123,6 +174,27 @@ pub enum Error {
         /// The caller's cap, in bytes.
         limit: u64,
     },
+
+    /// A stage or segmenter was given two tracks with the same `track_id`.
+    /// The ID must name one track in every mux or segment, so the caller must
+    /// renumber one of them.
+    #[error("duplicate track id {track}")]
+    #[non_exhaustive]
+    DuplicateTrack {
+        /// The duplicated track ID.
+        track: TrackId,
+    },
+
+    /// A muxer, segmenter or manifest renderer was asked to work with no
+    /// tracks at all: there is nothing to describe or carry.
+    #[error("no tracks to package")]
+    #[non_exhaustive]
+    NoTracks,
+
+    /// The TS muxer ran out of elementary PIDs below the 13-bit limit.
+    #[error("elementary PID space exhausted")]
+    #[non_exhaustive]
+    PidSpaceExhausted,
 
     /// A [`RebaseStage`](crate::rebase::RebaseStage) built with an exact
     /// origin was fed a sample of a track the origin does not name.
@@ -759,6 +831,12 @@ impl Error {
         }
     }
 
+    /// Builds [`Self::InvalidConfig`].
+    #[must_use]
+    pub const fn invalid_config(field: &'static str, rule: &'static str) -> Self {
+        Self::InvalidConfig { field, rule }
+    }
+
     /// Builds [`Self::UnexpectedBox`].
     #[must_use]
     pub fn unexpected_box(expected: &'static str) -> Self {
@@ -835,7 +913,9 @@ impl From<isobmff::Error> for Error {
                 "a recorded fragment layout disagrees with the samples it describes",
             ),
             I::PlanMismatch { .. } => Error::InvalidInput("planned sample size mismatch"),
-            I::ReorderBufferFull { .. } => Error::InvalidInput("reorder buffer full"),
+            I::ReorderBufferFull { cap, .. } => Error::LimitExceeded(
+                broadcast_core::error::LimitExceeded::new("reordered bytes", cap, cap),
+            ),
             I::PlanIncomplete { .. } => Error::InvalidInput("planned sample missing"),
             I::NoPlan { .. } => Error::InvalidInput("no plan entry"),
             I::PropertyIndexOutOfRange { .. } => {

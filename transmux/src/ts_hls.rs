@@ -496,7 +496,7 @@ impl StreamingTsHlsSegmenter {
     /// layout is the one a whole-input drive produces.
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] if `tracks` is empty, has duplicate
+    /// [`Error::NoTracks`] if `tracks` is empty, [`Error::DuplicateTrack`] if it has duplicate
     /// `track_id`s, `window` is `0`, or no track is anchor-capable (e.g.
     /// every track is a section-carried `CodecConfig::Data` track, whose
     /// samples are always `duration: None`).
@@ -508,16 +508,14 @@ impl StreamingTsHlsSegmenter {
         timings: TsHlsTimings,
     ) -> Result<Self> {
         if tracks.is_empty() {
-            return Err(Error::InvalidInput(
-                "streaming ts-hls segmenter needs at least one track",
-            ));
+            return Err(Error::NoTracks);
         }
         if window == 0 {
-            return Err(Error::InvalidInput("window must be >= 1"));
+            return Err(Error::invalid_config("window", "must be at least one"));
         }
         for (i, a) in tracks.iter().enumerate() {
             if tracks[i + 1..].iter().any(|b| b.track_id == a.track_id) {
-                return Err(Error::InvalidInput("duplicate track_id"));
+                return Err(Error::DuplicateTrack { track: a.track_id });
             }
         }
 
@@ -749,7 +747,11 @@ impl StreamingTsHlsSegmenter {
             .pending
             .would_overflow(&self.pending_limits, &sample)
         {
-            return Err(no_sync_sample_error());
+            return Err(no_sync_sample_error(
+                &self.pending_limits,
+                self.tracks[idx].pending.len_bytes(),
+                sample.data.len(),
+            ));
         }
 
         if idx == self.anchor {
@@ -920,11 +922,13 @@ impl StreamingTsHlsSegmenter {
     /// change.
     ///
     /// # Errors
-    /// [`Error::InvalidInput`] if `spec.track_id` collides with an existing
+    /// [`Error::DuplicateTrack`] if `spec.track_id` collides with an existing
     /// track.
     pub fn add_track(&mut self, spec: TrackSpec) -> Result<()> {
         if self.tracks.iter().any(|t| t.spec.track_id == spec.track_id) {
-            return Err(Error::InvalidInput("add_track: duplicate track_id"));
+            return Err(Error::DuplicateTrack {
+                track: spec.track_id,
+            });
         }
 
         let nothing_cut_or_buffered =
@@ -1251,9 +1255,7 @@ impl Stage for StreamingTsHlsSegmenter {
                     self.add_track(spec)
                 }
             }
-            MuxInput::TrackRemoved { .. } => Err(Error::UnsupportedFeature(
-                "ts-hls: a track removed mid-stream is not in the muxer's program",
-            )),
+            MuxInput::TrackRemoved { .. } => Err(Error::TrackRemovalNotCarried { stage: "ts-hls" }),
             MuxInput::Sample { track, sample } => self.push_inner(track, sample),
             MuxInput::Discontinuity { .. } => {
                 self.mark_discontinuity();
@@ -1508,8 +1510,8 @@ mod tests {
             test_timings(),
         );
         match result {
-            Err(Error::InvalidInput(_)) => {}
-            Err(other) => panic!("expected InvalidInput, got a different error: {other:?}"),
+            Err(Error::InvalidConfig { .. }) => {}
+            Err(other) => panic!("expected an InvalidConfig for tracks, got {other:?}"),
             Ok(_) => panic!("a track set of only section-carried tracks must not construct"),
         }
     }

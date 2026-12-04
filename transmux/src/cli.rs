@@ -1871,10 +1871,9 @@ impl DashStream {
                 self.finish_tracks()
             }
             MuxInput::Track(_) => Ok(()),
-            MuxInput::TrackRemoved { .. } => Err(crate::Error::UnsupportedFeature(
-                "a DASH MPD names a fixed set of Representations for the session",
-            )
-            .into()),
+            MuxInput::TrackRemoved { .. } => {
+                Err(crate::Error::TrackRemovalNotCarried { stage: "dash" }.into())
+            }
         }
     }
 
@@ -3289,7 +3288,10 @@ fn render_cmaf_hls_playlist(segments: &[MeasuredSegment]) -> CliResult<String> {
             Ok(MediaSegment {
                 uri: format!("seg{i}.m4s"),
                 duration: DecimalSeconds::new(segment.secs).map_err(|_| {
-                    crate::Error::InvalidInput("segment duration must be finite and non-negative")
+                    crate::Error::invalid_config(
+                        "segment duration",
+                        "must be finite and non-negative",
+                    )
                 })?,
                 discontinuous: segment.discontinuous,
                 map: Some(broadcast_hls::MapTag {

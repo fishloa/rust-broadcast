@@ -269,8 +269,8 @@ fn no_sync_samples_returns_error() {
 
     let err = derive_iframe_track(&src).expect_err("must fail when no sync samples");
     assert!(
-        matches!(err, Error::InvalidInput(_)),
-        "expected Error::InvalidInput, got {err:?}"
+        matches!(err, Error::InvalidConfig { field, .. } if field == "tracks"),
+        "expected a typed config error, got {err:?}"
     );
 }
 
