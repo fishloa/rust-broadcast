@@ -4,6 +4,11 @@
 
 ### Breaking
 
+- `Config::for_profile` now takes RTSP limits from `rtsp_runtime::RtspLimits::for_profile`: Server changes `max_head_bytes` 64 KiB to 128 KiB, `max_message_bytes` 2 MiB to 4 MiB, `max_inbound_bytes` 1 MiB to 4 MiB, `max_session_warnings` 16 to 128, `max_pending_media_frames` 1024 to 128, `max_drain_items` 64 to 256 and `max_auth_retries` 3 to 4. `max_pending_requests` (64), `min_keepalive_interval` (1 s) and `max_auth_challenges` (16) are unchanged (#4775).
+
+
+### Breaking
+
 - The public `client_defaults` module is deleted with every constant and builder in it. Every client session, SRT socket, RTMP session, FLV demuxer, WHIP depacketiser, WHIP/WHEP signalling listener and MP4/HEIF reader takes the `Profile::Server` preset of its owning crate instead (`broadcast_client::Config::for_profile`, `srt_runtime::io::IoConfig::for_profile`, `rtmp_runtime::server::RtmpServerConfig::for_profile`, `rtmp_runtime::client::RtmpClientConfig::for_profile`, `transmux::FlvDemuxLimits::for_profile`, `transmux::RtpStreamLimits::for_profile`, `isobmff::Limits::for_profile`), and `config::DEFAULT_SIGNALLING_LIMITS` is `config::SignallingLimits::for_profile(Profile::Server)` (#4775, #4766).
 - Values that change, every other value being the one multimux always used (#4775, #4766):
   - TS-over-HTTP demuxing: one PES unit is capped at 64 MiB (was unlimited), the probe backlog of one PID at 64 MiB (was 4 MiB) and the probe backlog across all PIDs at 64 MiB (was unlimited); a larger unit is dropped and reported as a discontinuity.

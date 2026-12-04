@@ -808,81 +808,6 @@ const SMOOTH_REFRESH_MIN: Duration = Duration::from_millis(500);
 /// Every profile: a live manifest refresh waits at most 5 s.
 const SMOOTH_REFRESH_MAX: Duration = Duration::from_secs(5);
 
-/// Embedded: 16 KiB RTSP head. Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MAX_HEAD_BYTES_EMBEDDED: usize = 16 << 10;
-/// Device: 32 KiB RTSP head.
-const RTSP_MAX_HEAD_BYTES_DEVICE: usize = 32 << 10;
-/// Server: 64 KiB, the value the origin always used.
-const RTSP_MAX_HEAD_BYTES_SERVER: usize = 64 << 10;
-/// Headend: 256 KiB RTSP head.
-const RTSP_MAX_HEAD_BYTES_HEADEND: usize = 256 << 10;
-/// Embedded: 512 KiB RTSP message. Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MAX_MESSAGE_BYTES_EMBEDDED: usize = 512 << 10;
-/// Device: 1 MiB RTSP message.
-const RTSP_MAX_MESSAGE_BYTES_DEVICE: usize = 1 << 20;
-/// Server: 2 MiB, the value the origin always used.
-const RTSP_MAX_MESSAGE_BYTES_SERVER: usize = 2 << 20;
-/// Headend: 8 MiB RTSP message.
-const RTSP_MAX_MESSAGE_BYTES_HEADEND: usize = 8 << 20;
-/// Embedded: 256 KiB unparsed inbound. Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MAX_INBOUND_BYTES_EMBEDDED: usize = 256 << 10;
-/// Device: 512 KiB unparsed inbound.
-const RTSP_MAX_INBOUND_BYTES_DEVICE: usize = 512 << 10;
-/// Server: 1 MiB, the value the origin always used.
-const RTSP_MAX_INBOUND_BYTES_SERVER: usize = 1 << 20;
-/// Headend: 4 MiB unparsed inbound.
-const RTSP_MAX_INBOUND_BYTES_HEADEND: usize = 4 << 20;
-/// Embedded: 16 pending requests. Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MAX_PENDING_REQUESTS_EMBEDDED: usize = 16;
-/// Device: 32 pending requests.
-const RTSP_MAX_PENDING_REQUESTS_DEVICE: usize = 32;
-/// Server: 64, the value the origin always used.
-const RTSP_MAX_PENDING_REQUESTS_SERVER: usize = 64;
-/// Headend: 256 pending requests.
-const RTSP_MAX_PENDING_REQUESTS_HEADEND: usize = 256;
-/// Embedded: 8 session warnings. Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MAX_SESSION_WARNINGS_EMBEDDED: usize = 8;
-/// Device: 16 session warnings.
-const RTSP_MAX_SESSION_WARNINGS_DEVICE: usize = 16;
-/// Server: 16, the value the origin always used.
-const RTSP_MAX_SESSION_WARNINGS_SERVER: usize = 16;
-/// Headend: 64 session warnings.
-const RTSP_MAX_SESSION_WARNINGS_HEADEND: usize = 64;
-/// Every profile: keep-alives at least 1 s apart.
-const RTSP_MIN_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(1);
-/// Embedded: 256 pending media frames. Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MAX_PENDING_MEDIA_FRAMES_EMBEDDED: usize = 256;
-/// Device: 512 pending media frames.
-const RTSP_MAX_PENDING_MEDIA_FRAMES_DEVICE: usize = 512;
-/// Server: 1024, the value the origin always used.
-const RTSP_MAX_PENDING_MEDIA_FRAMES_SERVER: usize = 1024;
-/// Headend: 4096 pending media frames.
-const RTSP_MAX_PENDING_MEDIA_FRAMES_HEADEND: usize = 4096;
-/// Embedded: 16 items per drain. Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MAX_DRAIN_ITEMS_EMBEDDED: usize = 16;
-/// Device: 32 items per drain.
-const RTSP_MAX_DRAIN_ITEMS_DEVICE: usize = 32;
-/// Server: 64, the value the origin always used.
-const RTSP_MAX_DRAIN_ITEMS_SERVER: usize = 64;
-/// Headend: 256 items per drain.
-const RTSP_MAX_DRAIN_ITEMS_HEADEND: usize = 256;
-/// Embedded: 2 authentication retries. Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MAX_AUTH_RETRIES_EMBEDDED: u8 = 2;
-/// Device: 2 authentication retries.
-const RTSP_MAX_AUTH_RETRIES_DEVICE: u8 = 2;
-/// Server: 2, the value the origin always used.
-const RTSP_MAX_AUTH_RETRIES_SERVER: u8 = 2;
-/// Headend: 4 authentication retries.
-const RTSP_MAX_AUTH_RETRIES_HEADEND: u8 = 4;
-/// Embedded: 8 challenges per response. Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MAX_AUTH_CHALLENGES_EMBEDDED: usize = 8;
-/// Device: 16 challenges per response.
-const RTSP_MAX_AUTH_CHALLENGES_DEVICE: usize = 16;
-/// Server: 16, the value the origin always used.
-const RTSP_MAX_AUTH_CHALLENGES_SERVER: usize = 16;
-/// Headend: 64 challenges per response.
-const RTSP_MAX_AUTH_CHALLENGES_HEADEND: usize = 64;
-
 impl SessionLimits {
     /// The [`Profile`] preset, replaceable through its `with_*` setters.
     #[must_use]
@@ -1948,63 +1873,7 @@ impl EngineBounds {
                 ),
             },
             isobmff_limits: isobmff::Limits::for_profile(profile),
-            rtsp_limits: rtsp_runtime::RtspLimits {
-                max_head_bytes: profile.select(
-                    RTSP_MAX_HEAD_BYTES_EMBEDDED,
-                    RTSP_MAX_HEAD_BYTES_DEVICE,
-                    RTSP_MAX_HEAD_BYTES_SERVER,
-                    RTSP_MAX_HEAD_BYTES_HEADEND,
-                ),
-                max_message_bytes: profile.select(
-                    RTSP_MAX_MESSAGE_BYTES_EMBEDDED,
-                    RTSP_MAX_MESSAGE_BYTES_DEVICE,
-                    RTSP_MAX_MESSAGE_BYTES_SERVER,
-                    RTSP_MAX_MESSAGE_BYTES_HEADEND,
-                ),
-                max_inbound_bytes: profile.select(
-                    RTSP_MAX_INBOUND_BYTES_EMBEDDED,
-                    RTSP_MAX_INBOUND_BYTES_DEVICE,
-                    RTSP_MAX_INBOUND_BYTES_SERVER,
-                    RTSP_MAX_INBOUND_BYTES_HEADEND,
-                ),
-                max_pending_requests: profile.select(
-                    RTSP_MAX_PENDING_REQUESTS_EMBEDDED,
-                    RTSP_MAX_PENDING_REQUESTS_DEVICE,
-                    RTSP_MAX_PENDING_REQUESTS_SERVER,
-                    RTSP_MAX_PENDING_REQUESTS_HEADEND,
-                ),
-                max_session_warnings: profile.select(
-                    RTSP_MAX_SESSION_WARNINGS_EMBEDDED,
-                    RTSP_MAX_SESSION_WARNINGS_DEVICE,
-                    RTSP_MAX_SESSION_WARNINGS_SERVER,
-                    RTSP_MAX_SESSION_WARNINGS_HEADEND,
-                ),
-                min_keepalive_interval: RTSP_MIN_KEEPALIVE_INTERVAL,
-                max_pending_media_frames: profile.select(
-                    RTSP_MAX_PENDING_MEDIA_FRAMES_EMBEDDED,
-                    RTSP_MAX_PENDING_MEDIA_FRAMES_DEVICE,
-                    RTSP_MAX_PENDING_MEDIA_FRAMES_SERVER,
-                    RTSP_MAX_PENDING_MEDIA_FRAMES_HEADEND,
-                ),
-                max_drain_items: profile.select(
-                    RTSP_MAX_DRAIN_ITEMS_EMBEDDED,
-                    RTSP_MAX_DRAIN_ITEMS_DEVICE,
-                    RTSP_MAX_DRAIN_ITEMS_SERVER,
-                    RTSP_MAX_DRAIN_ITEMS_HEADEND,
-                ),
-                max_auth_retries: profile.select(
-                    RTSP_MAX_AUTH_RETRIES_EMBEDDED,
-                    RTSP_MAX_AUTH_RETRIES_DEVICE,
-                    RTSP_MAX_AUTH_RETRIES_SERVER,
-                    RTSP_MAX_AUTH_RETRIES_HEADEND,
-                ),
-                max_auth_challenges: profile.select(
-                    RTSP_MAX_AUTH_CHALLENGES_EMBEDDED,
-                    RTSP_MAX_AUTH_CHALLENGES_DEVICE,
-                    RTSP_MAX_AUTH_CHALLENGES_SERVER,
-                    RTSP_MAX_AUTH_CHALLENGES_HEADEND,
-                ),
-            },
+            rtsp_limits: rtsp_runtime::RtspLimits::for_profile(profile),
             timeline_jump: Some(transmux::TimelineJumpConfig::for_profile(profile)),
             rtmp_play: RtmpPlayBounds::for_profile(profile),
         }
