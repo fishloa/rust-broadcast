@@ -2460,3 +2460,19 @@ fn the_tfdt_of_a_traf_with_no_sample_survives_the_rewrite() {
     assert_eq!(times, vec![0, FAR_FUTURE_TFDT]);
     assert_bytes_rewrite_keeps_every_sample("empty-traf-tfdt", &source);
 }
+
+/// `isobmff_whole_file` input: a hybrid fragment whose recorded `trun`
+/// declares 25 samples while the walk delivered none. The rewrite must not
+/// panic on the layout mismatch.
+#[test]
+fn an_empty_recorded_run_is_skipped_instead_of_mismatching() {
+    let source = fuzz_regression("regress-4704-empty-trun-layout");
+    let run = drive(&source);
+    let written = rebuild(&source, &run);
+    let read_back = drive(&written);
+    assert_eq!(
+        sample_map(&written, &read_back).len(),
+        sample_map(&source, &run).len(),
+        "the rewrite keeps every delivered sample"
+    );
+}

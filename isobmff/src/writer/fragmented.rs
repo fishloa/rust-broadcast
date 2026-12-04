@@ -416,7 +416,20 @@ impl FragmentedWriter {
                         .as_ref()
                         .is_some_and(|layout| layout.track(self.tracks[i].setup.track_id).is_some())
             })
+            .filter(|&i| {
+                !self.tracks[i].samples.is_empty()
+                    || !self
+                        .layout
+                        .as_ref()
+                        .and_then(|layout| layout.track(self.tracks[i].setup.track_id))
+                        .is_some_and(|track| track.runs.iter().any(|run| run.sample_count > 0))
+            })
             .collect();
+        if active.is_empty() {
+            self.layout = None;
+            self.compact = false;
+            return Ok(None);
+        }
         let mut sample_sets: Vec<Vec<SampleData<'_>>> = Vec::with_capacity(active.len());
         let mut anchors: Vec<(TrackId, u64, TrexDefaults)> = Vec::with_capacity(active.len());
         for &i in &active {
@@ -448,7 +461,10 @@ impl FragmentedWriter {
                 },
             )
             .collect();
-        let declared: Vec<TrackId> = self.tracks.iter().map(|t| t.setup.track_id).collect();
+        let declared: Vec<TrackId> = active
+            .iter()
+            .map(|&i| self.tracks[i].setup.track_id)
+            .collect();
         let pending = self
             .layout
             .take()

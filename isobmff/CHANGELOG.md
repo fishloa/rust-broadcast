@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The fragmented writer skips a recorded track whose `trun` declares samples the walk never delivered instead of failing the whole rewrite with `LayoutMismatch` (#4704).
 - A whole-file rewrite carries a source `styp` and the boxes around its segment index, one `sidx` per segment, and a recorded `sidx`'s reference count, duration, size, SAP fields and first offset when those agree with the fragments written, so those files rewrite byte for byte (#4704).
 - A `trun.data_offset` that leaves the signed 32-bit field is now a typed `Error::FragmentTooLarge` instead of `InvalidValue`, so a rewrite whose source fragment cannot be placed in the output refuses with the size-limit class the callers already handle (#4704).
 - The fragmented writer carries the bytes past a recorded `trun` sample table instead of dropping them, so a fragment whose run has a tail rewrites byte for byte (#4704).
