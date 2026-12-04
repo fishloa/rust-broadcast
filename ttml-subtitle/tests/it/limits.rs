@@ -61,3 +61,17 @@ fn metadata_nesting_is_bounded_by_the_callers_xml_depth() {
         other => panic!("expected the depth bound, got {other:?}"),
     }
 }
+
+#[test]
+fn committed_ttml_fixture_round_trips_under_the_embedded_preset() {
+    use broadcast_common::xml_chars::XmlLimits;
+    use broadcast_core::Profile;
+    use ttml_subtitle::flatten::{FlattenLimits, flatten};
+
+    let xml = test_fixtures::read_to_string("subtitles/subs.ttml");
+    let doc = Document::parse_str(&xml, XmlLimits::for_profile(Profile::Embedded))
+        .expect("a real TTML fixture parses under the Embedded preset");
+    let flat = flatten(&doc, FlattenLimits::for_profile(Profile::Embedded))
+        .expect("a real TTML fixture flattens under the Embedded preset");
+    assert!(!flat.paragraphs.is_empty());
+}
