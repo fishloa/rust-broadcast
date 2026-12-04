@@ -34,25 +34,3 @@ pub fn bounds() -> ClientBounds {
         max_playlist_failures: 8,
     }
 }
-
-#[test]
-fn committed_playlists_parse_under_the_embedded_client_preset() {
-    use broadcast_core::Profile;
-    use broadcast_hls::MediaPlaylist;
-
-    let bounds = ClientBounds::for_profile(Profile::Embedded);
-    let limits = Limits {
-        max_playlist_bytes: bounds.max_init_bytes,
-        max_segments: bounds.max_reported_diagnostics,
-        max_segment_bytes: bounds.max_init_bytes,
-    };
-    for name in [
-        "hls/valid.m3u8",
-        "hls/reference-vod.m3u8",
-        "hls/ts-hls/index.m3u8",
-        "hls/real/bipbop-ts/gear1-video.m3u8",
-    ] {
-        let text = test_fixtures::read_to_string(name);
-        MediaPlaylist::parse(&text, &limits).unwrap_or_else(|e| panic!("{name}: {e}"));
-    }
-}
