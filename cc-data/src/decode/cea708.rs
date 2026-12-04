@@ -893,7 +893,18 @@ impl Cea708Decoder {
                 Severity::Informational,
                 "C3 command with SetDepth service-link code",
             ));
-            return EXT1_ELEMENT_LEN;
+            let len = usize::from(header & C3_LENGTH_MASK);
+            let consumed = C3_VARIABLE_HEADER_LEN + len;
+            return if consumed <= data.len() {
+                consumed
+            } else {
+                damage.push(Damage::new(
+                    DamageKind::InputTruncated,
+                    Severity::Degraded,
+                    "C3 variable-length command",
+                ));
+                data.len().max(1)
+            };
         }
         let len = usize::from(header & C3_LENGTH_MASK);
         let consumed = C3_VARIABLE_HEADER_LEN + len;

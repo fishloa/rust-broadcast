@@ -856,3 +856,16 @@ fn unknown_c3_variable_command_is_reported_as_damage() {
     assert_eq!(text(&dec, 1, 0), "Z");
     assert!(dec.take_damage().is_empty());
 }
+
+#[test]
+fn set_depth_with_non_osc_header_is_skipped_by_its_length() {
+    use broadcast_core::damage::DamageKind;
+
+    let mut dec = Cea708Decoder::new();
+    let mut cmds = define_window(0, 0x20, 0x00, 0x00, 0x00, 0x0A, 0x00);
+    // EXT1 + C3 0x91 + BOC header with L=2 + two body bytes + a G0 char.
+    cmds.extend_from_slice(&[0x10, 0x91, 0x02, b'A', b'B', b'Z']);
+    dec.push_packet(&ccp(6, &cmds));
+    assert_eq!(text(&dec, 6, 0), "Z");
+    assert_eq!(dec.take_damage()[0].kind(), DamageKind::MetadataUninterpreted);
+}
