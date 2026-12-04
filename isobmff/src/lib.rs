@@ -163,6 +163,22 @@
 //! **QuickTime compatibility**.
 //! - [`quicktime`] — QuickTime atoms, sound descriptions and brand choices.
 //!
+//! # Choosing limits
+//!
+//! No limit struct here has a `Default`. Each one offers
+//! `for_profile(broadcast_core::Profile)`, a complete preset whose every
+//! number is a documented constant, and a typed `with_*` setter per field:
+//!
+//! | Profile | Sized for |
+//! |---|---|
+//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values provisional until measured, #4766) |
+//! | `Device` | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
+//! | `Server` | a live origin or HLS server carrying several programs |
+//! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
+//!
+//! The presets: [`Limits`] and [`gpmf::GpmfLimits`]. Every preset is finite:
+//! a cap that was unlimited in an application is a large number here.
+//!
 //! # Feature flags
 //!
 //! | Feature | Default | Description |
