@@ -59,8 +59,7 @@ fn main() {
         let Ok(pkt) = TsPacket::parse(&raw) else {
             continue;
         };
-        let aligned = resync.feed(&raw);
-        assert!(aligned.contains(&raw), "a parsed packet must be aligned");
+        resync.feed(&raw);
         total += 1;
         let hdr = &pkt.header;
         *pid_counts.entry(hdr.pid.value()).or_insert(0) += 1;

@@ -115,7 +115,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .is_some()
     );
 
-    let mut rebase = transmux::RebaseStage::with_origin(transmux::RebaseOrigin::new());
+    let mut rebase =
+        transmux::RebaseStage::with_origin(transmux::RebaseOrigin::new().with(TRACK, 0));
     rebase.feed(
         MuxInput::Sample {
             track: TRACK,
