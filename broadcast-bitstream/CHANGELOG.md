@@ -21,39 +21,6 @@ This crate has never been published: there is no earlier release to migrate from
 - `Error::Unsupported`: syntax the parser does not implement; `BitReader::bit_position`; `rbsp::escaped_len_of_rbsp_prefix`.
 - Fuzz targets `broadcast_bitstream_avc_slice_header_len` and `broadcast_bitstream_hevc_slice_header_len`.
 - `nal::is_vcl_nal(codec, nal)`: whether a NAL unit carries coded slice data (AVC types 1 to 5 and 19, HEVC 0 to 31, VVC 0 to 11).
-
-### Fixed
-
-- `avc_config_from_sps_pps`, `hevc_config_from_sps_pps_vps` and `vvc_config_from_parameter_sets` return an error instead of a configuration box their own serializer cannot write (an SPS bit depth beyond the 0 to 4 an `avcC` trailer holds, though H.264 allows 6; a parameter set longer than its 16-bit length). The TS demuxer built such a record from in-band parameter sets and announced a track whose `avcC` failed to serialize; it now leaves the track unconfigured until a usable set arrives. Found by the `transmux_ts_demux_packets` fuzz target (#4713).
-- Reading a slice header allocated per NAL unit (a PPS id peek, the unescaped copy per probe round, two vectors per H.265 `pred_weight_table` list); none remains, and the parameter-set caches keep their few entries in a small id table instead of a tree node sized for eleven. `iter_length_prefixed_nals` sizes its list from a first walk of the length fields instead of growing it (R4-5, #4696).
-- `AvcParamSets::observe_nal` and `HevcParamSets::observe_nal` keep the previous entry for an id when a re-sent SPS or PPS fails to decode; they now remove it (the id is read from the unusable NAL unit when it can be), so the slices that follow are not measured against a set the stream replaced and are counted as unlocated instead (R4-7, #4697).
-- `vvc_config_from_parameter_sets` writes `num_bytes_constraint_info` 1 with a zero `general_constraint_info` byte (the form FFmpeg and MPEG's conformance files carry; GPAC writes 12), where it wrote 0 that no evidence writer produces. The GPAC comparison test now compares `general_constraint_info` and a tool-free test pins the length against the muxer's own record (`private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`).
-- `vvc_config_from_parameter_sets` writes `ptl_present_flag` 1 with the PTL record, chroma format, bit depth, maximum picture size and sublayer count read from the SPS, as GPAC and FFmpeg do; the old record (parameter sets only) left GPAC without profile, chroma or bit depth. An SPS with subpicture information before its bit depth keeps the old form (#4548).
-- `AudioSpecificConfig::serialize_into` refuses an object type, sampling-frequency index, channel configuration, explicit rate or trailing bits wider than their fields with `FieldOverflow` instead of masking them (#4624).
-- `AccessUnitSplitter::push` compacts the retained open NAL in place; a push that completes nothing no longer copies it, so a large NAL fed in small pieces is copied a bounded number of times (#4348).
-- `frame` compiles under every feature combination: each framing's `FrameSync`
-  implementation, helper and import is gated on its own codec feature, so a
-  build with only `aac` and `mpeg-audio` (as `container-probe` takes) no longer
-  fails on the AC-3 and DTS modules.
-- `Ec3SyncframeInfo::parse_at` rejects a buffer that ends one byte short of the
-  syncword with `BufferTooShort` instead of panicking on the byte past its end.
-  Found by the new `broadcast_bitstream_rap` fuzz smoke run.
-- The frame walk no longer extends an E-AC-3 access unit past the buffer when a
-  dependent substream it folds in runs short: the unit is reported as the
-  unfinished tail instead. Found by the new `broadcast_bitstream_frame` fuzz
-  smoke run, whose inputs are pinned in `tests/frame_fuzz_regression.rs`.
-- `nal::hevc_sps_id`/`hevc_pps_ids` return `None` for an empty input instead of
-  panicking. Found by the new `broadcast_bitstream_rap` fuzz smoke run.
-- An MPEG-2 video `sequence_header()` carrying a zero `horizontal_size_value`
-  or `vertical_size_value` is rejected with `Error::InvalidValue` instead of
-  yielding a zero geometry no decoder can use. H.262 §6.3.3 forbids either
-  value being zero (a zero would emulate a start-code prefix).
-  `Mpeg2SeqHeader::find` and `h262::parse_sequence_at` share the check, and
-  `broadcast-bitstream/tests/mpeg2_sequence_size_zero.rs` pins it with the
-  bytes that failed the fuzz smoke run.
-
-### Added
-
 - `VvcSpsInfo::{max_sublayers_minus1, ptl_frame_only_constraint_flag, ptl_multilayer_enabled_flag, bit_depth_minus8}`; `decode_vvc_sps` now reads through `sps_bitdepth_minus8` (an SPS that ends earlier still decodes, with no bit depth).
 - `sps::decode_hevc_reorder_depth` and `HevcReorderDepth`: the H.265 `sps_max_num_reorder_pics` per sub-layer, with `depth()` for `HighestTid` (the mandatory counterpart of `decode_avc_reorder_depth`); lower sub-layers take the highest one's value when the SPS states no per-sub-layer ordering (#4584).
 - `ac4_syncframe` (feature `ac4`, default): the AC-4 sync frame of ETSI TS 103 190-1 Annex G (`Ac4SyncHeader`, `Ac4SyncFrame`, `parse_syncframe`, `split_syncframes`, `build_syncframe`, CRC check) and `Ac4FrameTiming::from_dsi` (Table E.1 media time scale and `sample_delta`); `frame::Ac4Sync` plugs it into the frame walker.
@@ -210,6 +177,36 @@ This crate has never been published: there is no earlier release to migrate from
   that read every coded picture's slice type and frame/field flag out of
   `fixtures/ts/h264-aac.ts`; `broadcast_bitstream_slice_header` and
   `broadcast_bitstream_hdr10plus` fuzz targets.
+
+### Fixed
+
+- `avc_config_from_sps_pps`, `hevc_config_from_sps_pps_vps` and `vvc_config_from_parameter_sets` return an error instead of a configuration box their own serializer cannot write (an SPS bit depth beyond the 0 to 4 an `avcC` trailer holds, though H.264 allows 6; a parameter set longer than its 16-bit length). The TS demuxer built such a record from in-band parameter sets and announced a track whose `avcC` failed to serialize; it now leaves the track unconfigured until a usable set arrives. Found by the `transmux_ts_demux_packets` fuzz target (#4713).
+- Reading a slice header allocated per NAL unit (a PPS id peek, the unescaped copy per probe round, two vectors per H.265 `pred_weight_table` list); none remains, and the parameter-set caches keep their few entries in a small id table instead of a tree node sized for eleven. `iter_length_prefixed_nals` sizes its list from a first walk of the length fields instead of growing it (R4-5, #4696).
+- `AvcParamSets::observe_nal` and `HevcParamSets::observe_nal` keep the previous entry for an id when a re-sent SPS or PPS fails to decode; they now remove it (the id is read from the unusable NAL unit when it can be), so the slices that follow are not measured against a set the stream replaced and are counted as unlocated instead (R4-7, #4697).
+- `vvc_config_from_parameter_sets` writes `num_bytes_constraint_info` 1 with a zero `general_constraint_info` byte (the form FFmpeg and MPEG's conformance files carry; GPAC writes 12), where it wrote 0 that no evidence writer produces. The GPAC comparison test now compares `general_constraint_info` and a tool-free test pins the length against the muxer's own record (`private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`).
+- `vvc_config_from_parameter_sets` writes `ptl_present_flag` 1 with the PTL record, chroma format, bit depth, maximum picture size and sublayer count read from the SPS, as GPAC and FFmpeg do; the old record (parameter sets only) left GPAC without profile, chroma or bit depth. An SPS with subpicture information before its bit depth keeps the old form (#4548).
+- `AudioSpecificConfig::serialize_into` refuses an object type, sampling-frequency index, channel configuration, explicit rate or trailing bits wider than their fields with `FieldOverflow` instead of masking them (#4624).
+- `AccessUnitSplitter::push` compacts the retained open NAL in place; a push that completes nothing no longer copies it, so a large NAL fed in small pieces is copied a bounded number of times (#4348).
+- `frame` compiles under every feature combination: each framing's `FrameSync`
+  implementation, helper and import is gated on its own codec feature, so a
+  build with only `aac` and `mpeg-audio` (as `container-probe` takes) no longer
+  fails on the AC-3 and DTS modules.
+- `Ec3SyncframeInfo::parse_at` rejects a buffer that ends one byte short of the
+  syncword with `BufferTooShort` instead of panicking on the byte past its end.
+  Found by the new `broadcast_bitstream_rap` fuzz smoke run.
+- The frame walk no longer extends an E-AC-3 access unit past the buffer when a
+  dependent substream it folds in runs short: the unit is reported as the
+  unfinished tail instead. Found by the new `broadcast_bitstream_frame` fuzz
+  smoke run, whose inputs are pinned in `tests/frame_fuzz_regression.rs`.
+- `nal::hevc_sps_id`/`hevc_pps_ids` return `None` for an empty input instead of
+  panicking. Found by the new `broadcast_bitstream_rap` fuzz smoke run.
+- An MPEG-2 video `sequence_header()` carrying a zero `horizontal_size_value`
+  or `vertical_size_value` is rejected with `Error::InvalidValue` instead of
+  yielding a zero geometry no decoder can use. H.262 §6.3.3 forbids either
+  value being zero (a zero would emulate a start-code prefix).
+  `Mpeg2SeqHeader::find` and `h262::parse_sequence_at` share the check, and
+  `broadcast-bitstream/tests/mpeg2_sequence_size_zero.rs` pins it with the
+  bytes that failed the fuzz smoke run.
 
 ### Changed
 

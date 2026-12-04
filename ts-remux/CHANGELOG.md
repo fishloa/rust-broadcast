@@ -8,12 +8,10 @@
 
 This crate has never been published: there is no earlier release to migrate from, so nothing here is a breaking change for a caller, and the entries record how the first release came to be what it is.
 
-### Added
-
-- First version (#4541): a sans-IO MPEG-2 TS remultiplexer. N inputs (SPTS or MPTS) to one constant-bitrate MPTS: programme selection, an injective PID and programme-number map with caller overrides, PAT/PMT/CAT/SDT regenerated through `dvb-si`, every PID-bearing descriptor rewritten through its typed form, EIT actual forwarded with its identity fields rewritten and the CRC resealed, TDT/TOT from one nominated input, ECM/EMM PIDs remapped, null padding to the stated rate and every PCR recomputed from the output slot. `Remux` implements `broadcast_core::stage::Stage`; every limit (including `RemuxLimits::max_report_keys`) and the per-input overload policy are the caller's. The `ts-remux` binary is behind `cli`.
-
-### Changed
-
 - Follows the broadcast-core 1.0 contract: the shared error kinds are `#[non_exhaustive]` and built with `Kind::new(..)` (a pattern on one needs `..`), `BitError` carries the shared kinds (a bit write past the end is `OutputBufferTooSmall`), `stage::Instant` counts nanoseconds, `Stage::on_deadline` returns a `Result`, `Demand` is an enum, and a damage report's track is a `broadcast_core::ids::TrackId` with `with_*` builders; any public item here that takes or returns those types follows them.
 - `Stage::on_deadline` returns a `Result`.
 - Struct-like variants of the public error enums are `#[non_exhaustive]`, so a field can be added to one later without a breaking change: match them with `..`, and build one from another crate through the constructor on the error type.
+
+### Added
+
+- First version (#4541): a sans-IO MPEG-2 TS remultiplexer. N inputs (SPTS or MPTS) to one constant-bitrate MPTS: programme selection, an injective PID and programme-number map with caller overrides, PAT/PMT/CAT/SDT regenerated through `dvb-si`, every PID-bearing descriptor rewritten through its typed form, EIT actual forwarded with its identity fields rewritten and the CRC resealed, TDT/TOT from one nominated input, ECM/EMM PIDs remapped, null padding to the stated rate and every PCR recomputed from the output slot. `Remux` implements `broadcast_core::stage::Stage`; every limit (including `RemuxLimits::max_report_keys`) and the per-input overload policy are the caller's. The `ts-remux` binary is behind `cli`.
