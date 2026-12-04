@@ -34,7 +34,7 @@ CEA-608/708 and Teletext cue extractors and the WebVTT/SRT writers, over
 |---|---|---|---|---|
 | ANSI/SCTE 35 | 2023r1 (via `scte35-splice`) | `splice_info_section` carried verbatim and parsed for id/time/duration | Full | |
 | IETF RFC 8216 / draft-pantos-hls-rfc8216bis | draft -22 (1 May 2026, `private/specs-verified/ietf/specs/ietf_draft_pantos_hls_rfc8216bis.txt`) | §4.4.5.1 `EXT-X-DATERANGE` attributes incl. `SCTE35-CMD/OUT/IN` | Partial | SCTE-35 to DATERANGE and DATERANGE tag-line parse/render; no DATERANGE to SCTE-35 event conversion. |
-| ANSI/SCTE 214-3 | unverified (not vendored) | §8.3.3 inband `emsg`, scheme `urn:scte:scte35:2013:bin` | Full for the binary scheme | Part number settled from DASH-IF IOP v4.3 §5.4.3 (see `convert/emsg.rs`). The MPD `EventStream` XML form (SCTE 214-1) is not implemented. |
+| ANSI/SCTE 214-1 | 2024, `private/specs-verified/scte/dash/scte-214-1-2024.md` | §7.7.1 inband events, §7.7.3 SCTE 35 inband `emsg` | Full for the binary scheme | The 214-3 2015 transcription only held the scheme identity; the rules moved into 214-1 2024. MPD `EventStream` (§7.7.2.1) is not implemented. |
 | ISO/IEC 23009-1 (via `isobmff`) | unverified | §5.10.3.3 Event Message Box, v0 <-> v1 re-timing | Full | `emsg_to_v0` / `emsg_to_v1` |
 
 ### Conversion matrix
@@ -86,8 +86,8 @@ assert!(line.contains("SCTE35-"));
 // Edge 2: SCTE-35 -> DASH emsg, and Edge 3: back to the verbatim section.
 let cfg = EmsgConfig::new(
     Timescale::try_new(90_000).expect("a non-zero timescale"),
-    PresentationTime::Delta(0),
-    2_160_000, // 24 s * 90000
+    PresentationTime::Absolute(90_000),
+    Some(2_160_000), // 24 s * 90000
     "34".to_string(),
     event.id.unwrap_or(0),
 );
@@ -98,7 +98,9 @@ assert_eq!(emsg_to_scte35(&emsg).unwrap(), raw);
 ## What is implemented
 
 - **`convert`**: pure functions `scte35_to_daterange`, `scte35_to_emsg`,
-  `emsg_to_scte35`, `emsg_to_v0`, `emsg_to_v1`; `EmsgConfig`, `SegmentTiming`.
+  `emsg_to_scte35`, `scte35_event_duration`, `emsg_to_v0`, `emsg_to_v1`;
+  `EmsgConfig`, `SegmentTiming`. SCTE 35 `emsg` emission is version 1 and an
+  unknown duration is `None` / `0xFFFFFFFF` (214-1 2024 §7.7.1, §7.7.3).
 - **`Timeline` / `TimeAnchor`**: stateful session, PTS to UTC mapping, 33-bit PTS
   wrap-unroll via `broadcast_common::clock33`; RFC 3339 output through `jiff`
   (out-of-range instants clamp rather than print odd years).

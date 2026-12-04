@@ -473,7 +473,7 @@ Parser and builder for the SCTE 35 cueing message (table_id 0xFC): all splice co
 
 Lossless conversion of SCTE 35 cues between in-band TS, DASH `emsg` (both directions) and HLS `EXT-X-DATERANGE` (SCTE 35 to DATERANGE only), keeping the original section bytes, with a `Timeline` that unrolls 33-bit PTS wraps (its `PtsUnroller` is shared with `caption-convert`). Caption conversion lives in `caption-convert`.
 
-- **Standards:** ANSI/SCTE 214-3 §8.3.3 (emsg carriage); RFC 8216 / rfc8216bis §4.4.5.1 (DATERANGE)
+- **Standards:** ANSI/SCTE 214-1:2024 §7.7.3 (inband emsg carriage; `private/specs-verified/scte/dash/scte-214-1-2024.md`); RFC 8216 / rfc8216bis §4.4.5.1 (DATERANGE)
 - **Cargo description:** Convert DPI / timed-metadata signalling between SCTE-35, HLS EXT-X-DATERANGE and DASH emsg. no_std.
 - **Version (in-tree):** 0.12.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-hls`](#broadcast-hls), [`isobmff`](#isobmff), [`scte35-splice`](#scte35-splice)

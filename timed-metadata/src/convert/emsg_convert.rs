@@ -63,9 +63,15 @@ pub fn emsg_to_v1<'a>(emsg: &EmsgBox<'a>, timing: &SegmentTiming) -> Result<Emsg
 /// Convert an emsg to **version 0** (segment-relative
 /// `presentation_time_delta`).
 ///
-/// Returns the emsg unchanged if it is already version 0.
+/// Returns the emsg unchanged if it is already version 0. SCTE 35 `emsg`
+/// boxes cannot be version 0 (ANSI/SCTE 214-1:2024 §7.7.1(2),
+/// `private/specs-verified/scte/dash/scte-214-1-2024.md`); this general
+/// conversion remains available for other schemes.
 pub fn emsg_to_v0<'a>(emsg: &EmsgBox<'a>, timing: &SegmentTiming) -> Result<EmsgBox<'a>> {
     validate_timescale(emsg.timescale, timing.timescale)?;
+    if emsg.is_scte35() {
+        return Err(Error::Scte35EmsgVersionZeroConversion);
+    }
 
     let t = movie_timeline_t(emsg, timing)?;
 
@@ -124,7 +130,7 @@ mod tests {
     fn v0_to_v1_ept_plus_delta_overflow_is_error_not_wrap() {
         let emsg = EmsgBox {
             flags: isobmff::emsg::EMSG_FLAGS,
-            scheme_id_uri: "urn:scte:scte35:2013:bin",
+            scheme_id_uri: "urn:example:event",
             value: "1",
             timescale: Some(timescale(90_000)),
             presentation_time: PresentationTime::Delta(1),
@@ -151,7 +157,7 @@ mod tests {
     fn v0_to_v1_to_v0_round_trips() {
         let emsg = EmsgBox {
             flags: isobmff::emsg::EMSG_FLAGS,
-            scheme_id_uri: "urn:scte:scte35:2013:bin",
+            scheme_id_uri: "urn:example:event",
             value: "1",
             timescale: Some(timescale(90_000)),
             presentation_time: PresentationTime::Delta(0),
@@ -174,7 +180,7 @@ mod tests {
     fn v1_to_v0_to_v1_round_trips() {
         let emsg = EmsgBox {
             flags: isobmff::emsg::EMSG_FLAGS,
-            scheme_id_uri: "urn:scte:scte35:2013:bin",
+            scheme_id_uri: "urn:example:event",
             value: "2",
             timescale: Some(timescale(90_000)),
             presentation_time: PresentationTime::Absolute(1_000_000),
@@ -194,10 +200,33 @@ mod tests {
     }
 
     #[test]
-    fn timescale_mismatch_returns_error() {
+    fn scte35_emsg_cannot_be_written_as_version_zero() {
         let emsg = EmsgBox {
             flags: isobmff::emsg::EMSG_FLAGS,
             scheme_id_uri: "urn:scte:scte35:2013:bin",
+            value: "",
+            timescale: Some(timescale(90_000)),
+            presentation_time: PresentationTime::Absolute(1_000_000),
+            event_duration: 2_160_000,
+            id: 1,
+            message_data: &[],
+        };
+        let timing = SegmentTiming {
+            earliest_presentation_time: 900_000,
+            presentation_time_offset: 0,
+            timescale: timescale(90_000),
+        };
+        assert_eq!(
+            emsg_to_v0(&emsg, &timing),
+            Err(Error::Scte35EmsgVersionZeroConversion)
+        );
+    }
+
+    #[test]
+    fn timescale_mismatch_returns_error() {
+        let emsg = EmsgBox {
+            flags: isobmff::emsg::EMSG_FLAGS,
+            scheme_id_uri: "urn:example:event",
             value: "",
             timescale: Some(timescale(90_000)),
             presentation_time: PresentationTime::Delta(0),
@@ -224,7 +253,7 @@ mod tests {
     fn v0_event_before_ept_errors() {
         let emsg = EmsgBox {
             flags: isobmff::emsg::EMSG_FLAGS,
-            scheme_id_uri: "urn:scte:scte35:2013:bin",
+            scheme_id_uri: "urn:example:event",
             value: "",
             timescale: Some(timescale(90_000)),
             presentation_time: PresentationTime::Delta(10),

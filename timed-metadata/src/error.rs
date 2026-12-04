@@ -9,6 +9,13 @@ pub enum Error {
     /// A wall-clock conversion was attempted without a [`crate::TimeAnchor`].
     #[error("wall-clock conversion requires a TimeAnchor, but none was set")]
     MissingAnchor,
+    /// SCTE 35 `emsg` cannot be version 0: ANSI/SCTE 214-1:2024 §7.7.1(2),
+    /// `private/specs-verified/scte/dash/scte-214-1-2024.md`.
+    #[error("SCTE 35 emsg version 0 is not allowed; supply a version 1 presentation_time")]
+    Scte35EmsgVersionZero,
+    /// `emsg_to_v0` was asked to write a SCTE 35 `emsg`, which 214-1 2024 §7.7.1(2) forbids.
+    #[error("SCTE 35 emsg cannot be converted to version 0 (ANSI/SCTE 214-1:2024 §7.7.1(2))")]
+    Scte35EmsgVersionZeroConversion,
     /// An emsg presented to [`crate::convert::emsg_to_scte35`] is not a
     /// SCTE-35 carriage scheme.
     #[error("emsg scheme {scheme:?} is not a SCTE-35 carriage scheme")]

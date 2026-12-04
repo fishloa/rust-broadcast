@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- SCTE 35 `emsg` examples and tests use version 1 with a PeriodStart-relative `presentation_time` (ANSI/SCTE 214-1:2024 §7.7.1(2), §7.7.3, `private/specs-verified/scte/dash/scte-214-1-2024.md`).
+
 ### Breaking
 
 - Caller configuration mistakes, stage-misuse conditions, caller caps and a missing CENC key are typed: `Error::InvalidConfig { field, rule }`, `Error::FedAfterFinish`, `Error::InputModeMismatch`, `Error::TrackSetFixed`, `Error::TrackRemovalNotCarried`, the shared `Error::LimitExceeded` and `Error::CencKeyNotFound { track, kid }`. They replace `InvalidInput`/`UnsupportedFeature` strings for target durations, part targets, windows, MTUs, plan bounds, post-finish feeds, input modes, fixed track sets, reorder/pending/PT caps and a missing `default_KID` key. Match the variant, not the text (#4700 R5-2, #4701 item 8).

@@ -1,5 +1,6 @@
 //! The inband `emsg` set a fMP4 segment carries for a run of timed events
-//! (ANSI/SCTE 214-3 §8.3.3; ISO/IEC 23009-1 §5.10.3.3).
+//! (ANSI/SCTE 214-1:2024 §7.7.3, `private/specs-verified/scte/dash/scte-214-1-2024.md`;
+//! ISO/IEC 23009-1 §5.10.3.3).
 //!
 //! A live segment's events are stamped on the trunk's 90 kHz event clock,
 //! already wrap-unrolled. Turning them into boxes is three steps, all here
@@ -62,9 +63,9 @@ pub fn unique_id(declared: Option<u32>, media_time_90k: u64, used: &mut Vec<u32>
 /// raw payload is `raw` and whose declared id is `declared`.
 ///
 /// `duration` is the event's declared length on the same clock, if any; an
-/// over-long one saturates at `u32::MAX` rather than wrapping, because a
-/// client reading the box must learn the break spans the whole segment. The
-/// `value` field is empty, as a SCTE-35 splice payload names its own type.
+/// over-long one saturates below `u32::MAX` (the "not known" value, 214-1
+/// 2024 §7.7.3(4)) rather than wrapping. The `value` field is empty, as a
+/// SCTE-35 splice payload names its own type.
 pub fn event_emsg(
     raw: &[u8],
     declared: Option<u32>,
@@ -75,7 +76,9 @@ pub fn event_emsg(
     let config = EmsgConfig::new(
         event_timescale(),
         PresentationTime::Absolute(presentation_time.ticks_90khz()),
-        duration.map_or(0, |d| u32::try_from(d.ticks_90khz()).unwrap_or(u32::MAX)),
+        duration.map(|d| {
+            u32::try_from(d.ticks_90khz()).unwrap_or(crate::convert::MAX_KNOWN_EVENT_DURATION)
+        }),
         alloc::string::String::new(),
         unique_id(declared, presentation_time.ticks_90khz(), used_ids),
     );
@@ -176,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn an_over_long_duration_saturates_and_an_absent_one_is_zero() {
+    fn an_over_long_duration_saturates_below_unknown_and_an_absent_one_is_unknown() {
         let raw = test_fixtures::read("scte35/splice-insert-2002.bin");
         let mut used = Vec::new();
         let long = event_emsg(
@@ -191,15 +194,13 @@ mod tests {
             isobmff::emsg::EmsgBox::parse(&long)
                 .expect("parses back")
                 .event_duration,
-            u32::MAX
+            crate::convert::MAX_KNOWN_EVENT_DURATION
         );
         let none = event_emsg(&raw, None, MediaTime::from_90khz_ticks(0), None, &mut used)
             .expect("emsg serialized");
         assert_eq!(
-            isobmff::emsg::EmsgBox::parse(&none)
-                .expect("parses back")
-                .event_duration,
-            0
+            crate::convert::scte35_event_duration(&none).expect("parses back"),
+            None
         );
     }
 }

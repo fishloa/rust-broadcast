@@ -1052,7 +1052,7 @@ mod tests {
     fn render_mpd_declares_scte35_inband_event_stream() {
         // issue #969: the MPD must advertise SCTE-35 as an inband event
         // stream so DASH clients know segments may carry `emsg` boxes with
-        // this scheme (ANSI/SCTE 214-3 §8.3.3).
+        // this scheme (ANSI/SCTE 214-1:2024 §7.7.3, `private/specs-verified/scte/dash/scte-214-1-2024.md`).
         let route = RouteHandle::new(
             RouteConfig::default()
                 .with_target_duration(std::time::Duration::from_secs(4))
