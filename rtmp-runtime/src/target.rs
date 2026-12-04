@@ -122,11 +122,11 @@ pub enum RtmpUrlError {
 impl RtmpTarget {
     /// Parses `rtmp[s]://host[:port]/app[/instance]/stream-key[?query]`.
     ///
-    /// The app is the first path segment, or, when the URL names an instance,
-    /// the app and that instance together (the `app/instance` form nginx-rtmp
-    /// and SRS carry on `tcUrl`); the stream key is the last path segment and
-    /// the query, kept as written. Path text is percent-decoded (RFC 3986
-    /// §2.1: `a%20b` names `a b`); a key that is only a query is no key.
+    /// The app is every path segment except the last, joined with `/` (the
+    /// `app/instance` form nginx-rtmp and SRS carry on `tcUrl`); the stream key
+    /// is the last path segment plus the query, kept as written. Empty
+    /// segments are ignored. Every segment is percent-decoded (RFC 3986 §2.1:
+    /// `a%20b` names `a b`); a path of one segment names only an app.
     pub fn parse(url: &str) -> Result<Self, RtmpUrlError> {
         let base = parse_base(url)?;
         let (app, key) = split_path(&base)?;
@@ -218,31 +218,21 @@ fn parse_base(url: &str) -> Result<Url, RtmpUrlError> {
 /// The app and optional stream key a URL's path names, by the rule documented
 /// on [`RtmpTarget::parse`].
 fn split_path(base: &Url) -> Result<(String, Option<String>), RtmpUrlError> {
-    let mut segments = base.path_segments().ok_or(RtmpUrlError::NoApp)?;
-    let first = decode(
-        segments
-            .next()
-            .filter(|s| !s.is_empty())
-            .ok_or(RtmpUrlError::NoApp)?,
-    )?;
-    let rest: Vec<&str> = segments.collect();
-    let significant: Vec<&str> = rest.iter().copied().filter(|s| !s.is_empty()).collect();
-    let app = if significant.len() > 1 {
-        let instance = rest[..rest.len() - 1].join("/");
-        format!("{first}/{instance}")
-    } else {
-        first
-    };
-    let joined = rest.join("/");
-    let key_raw = if significant.len() > 1 {
-        significant.last().copied().unwrap_or("")
-    } else {
-        joined.as_str()
-    };
-    let mut key = decode(key_raw)?;
-    if key.is_empty() {
+    let mut raw = base.path_segments().ok_or(RtmpUrlError::NoApp)?;
+    let first = raw
+        .next()
+        .filter(|s| !s.is_empty())
+        .ok_or(RtmpUrlError::NoApp)?;
+    let mut segments = vec![decode(first)?];
+    for segment in raw.filter(|s| !s.is_empty()) {
+        segments.push(decode(segment)?);
+    }
+    if segments.len() == 1 {
+        let app = segments.remove(0);
         return Ok((app, None));
     }
+    let mut key = segments.pop().unwrap_or_default();
+    let app = segments.join("/");
     if let Some(query) = base.query() {
         key.push('?');
         key.push_str(query);
@@ -305,10 +295,34 @@ mod tests {
         let t = RtmpTarget::parse("rtmp://h/app/inst/key").unwrap();
         assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("app/inst", "key"));
         assert_eq!(t.tc_url(), "rtmp://h/app/inst");
+    }
+
+    #[test]
+    fn app_is_every_segment_but_the_last() {
+        let t = RtmpTarget::parse("rtmp://h/a/b/c/d").unwrap();
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("a/b/c", "d"));
+        assert_eq!(t.tc_url(), "rtmp://h/a/b/c");
+    }
+
+    #[test]
+    fn empty_segments_are_ignored_for_app_and_key_alike() {
+        let t = RtmpTarget::parse("rtmp://h/app/inst/key/").unwrap();
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("app/inst", "key"));
+        let t = RtmpTarget::parse("rtmp://h/app/inst//key").unwrap();
+        assert_eq!((t.app.as_str(), t.stream_key.as_str()), ("app/inst", "key"));
+    }
+
+    #[test]
+    fn instance_segments_are_percent_decoded() {
+        let t = RtmpTarget::parse("rtmp://h/app/my%20inst/key").unwrap();
         assert_eq!(
-            RtmpTarget::parse("rtmp://h/live/key/").unwrap().stream_key,
-            "key/"
+            (t.app.as_str(), t.stream_key.as_str()),
+            ("app/my inst", "key")
         );
+        assert!(matches!(
+            RtmpTarget::parse("rtmp://h/app/in%FFst/key"),
+            Err(RtmpUrlError::PathNotUtf8)
+        ));
     }
 
     #[test]

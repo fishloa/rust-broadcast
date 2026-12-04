@@ -5,7 +5,7 @@
 ### Changed
 
 - RTMP push transports receive a parsed `RtmpTarget` through `RtmpTransportConfig::new`; the transport no longer splits the configured URL a second time. `RtmpTransportConfig::default`, `with_app` and `with_stream_key` are removed, and the `test-seams` `tc_url_for_test` uses the shared parser (#4783).
-- RTMP push outputs take `app` and stream key from `RtmpTarget::parse`: the URL's query stays on the key (`key?token=abc`) and percent-encoded path text is decoded (`a%20b` becomes `a b`). A URL with only an app (`rtmp://h/myapp`) keeps that app with the configured default key; a URL with an instance (`rtmp://h/app/inst/key`) publishes to app `app/inst` with key `key`, matching nginx-rtmp and SRS. The defaults apply only when the URL names no app (#4783).
+- RTMP push outputs take `app` and stream key from `RtmpTarget::parse`: the URL's query stays on the key (`key?token=abc`) and percent-encoded path text is decoded (`a%20b` becomes `a b`). A URL with only an app (`rtmp://h/myapp`) keeps that app with the configured default key; the app is every path segment except the last, joined with `/`, and the stream key is the last segment (`rtmp://h/app/inst/key` publishes to app `app/inst` with key `key`, matching nginx-rtmp and SRS). The defaults apply only when the URL names no app (#4783).
 - The trunk, ingest, segmenter, pending, publish-queue, audio-follower, pre-programme hold and push-interleave bounds come from the `Profile::Server` presets of `media-plane` and `transmux`; the private `BASE_TRUNK_LIMITS`, `PENDING_LIMITS`, `SEGMENTER_LIMITS` and `PUBLISH_QUEUE_LIMITS` constants are deleted. The values are unchanged (#4766).
 
 ## [0.22.0] - 2026-12-04
