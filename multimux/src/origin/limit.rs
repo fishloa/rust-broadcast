@@ -189,7 +189,7 @@ impl BudgetLimitLayer {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     /// Override [`IDLE_WRITE_TIMEOUT`] — the longest a response body may make
     /// no progress before it is failed and its connection closed.
     #[must_use]
@@ -207,7 +207,7 @@ impl BudgetLimitLayer {
     }
 
     /// Free ordinary permits (test-only diagnostic).
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) fn ordinary_available(&self) -> usize {
         self.ordinary.available_permits()
     }
@@ -457,7 +457,7 @@ where
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};

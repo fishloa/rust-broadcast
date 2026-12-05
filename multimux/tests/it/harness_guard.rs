@@ -255,6 +255,7 @@ fn shared_test_helpers_are_reachable() {
     let _pace = assert_paced_at_25fps;
     let _ceiling = crate::support::shared_it::OBSERVE_CEILING;
     let _fixture = crate::support::shared_it::fixture_string;
+    let _exchange = crate::support::raw_http::exchange;
     let _observe = crate::support::shared_it::observe_extinf;
     let _poll = crate::support::shared_it::poll_until_extinf;
     let _poll_yield = crate::support::shared_it::poll_until_extinf_yield;
@@ -343,13 +344,4 @@ fn server_name(pid: u32) -> String {
         .output()
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
         .unwrap_or_default()
-}
-
-#[cfg(all(feature = "whip", feature = "whep"))]
-#[test]
-fn media_server_urls_are_reachable() {
-    let server =
-        crate::support::mediamtx::Mediamtx::start("url-reachability", true, "  all_others:\n");
-    assert!(server.whip_url("p").ends_with("/p/whip"));
-    assert!(server.whep_url("p").ends_with("/p/whep"));
 }

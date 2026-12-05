@@ -34,7 +34,7 @@ pub struct WhepProbes {
 
 impl WhepProbes {
     /// Live session resources (`/whep/session/<id>`); 0 before the route runs.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) fn live_resources(&self) -> usize {
         self.resources.get().map_or(0, |r| r.len())
     }

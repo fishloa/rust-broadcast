@@ -177,7 +177,7 @@ async fn no_ceiling_passes_the_same_input_whole() {
 /// The loopback harness is `crate::support::udp_origin::spawn_udp_ts_origin`
 /// (a real UDP route fed the committed `ts/h264-aac.ts` capture) and the route
 /// config `dispatch_ingest`'s own end-to-end tests use.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 #[tokio::test]
 async fn the_config_ceiling_reaches_the_ts_udp_route() {
     use crate::support::shared_it::{fixture_path, nz, poll_until_extinf};

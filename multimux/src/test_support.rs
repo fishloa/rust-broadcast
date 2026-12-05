@@ -34,6 +34,7 @@ pub mod shared_it;
 #[path = "../tests/support/trunk_drain.rs"]
 #[doc = "Test-only module."]
 pub mod trunk_drain;
+#[cfg(all(feature = "whip", feature = "whep"))]
 #[path = "../tests/support/udp_origin.rs"]
 #[doc = "Test-only module."]
 pub mod udp_origin;

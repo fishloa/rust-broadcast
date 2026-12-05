@@ -45,6 +45,7 @@
 //! missing -- green on a fresh clone before `bun install`
 //! (`multimux/tests/assets/`) has been run, or in a CI image without Node.
 
+use crate::test_support::http;
 use std::net::SocketAddr;
 use std::process::Command;
 use std::time::Duration;
@@ -54,11 +55,7 @@ use crate::dvr::DvrConfig;
 use crate::output::OutputKind;
 use crate::registry::SchemeRegistry;
 
-#[path = "../../tests/support/http.rs"]
-mod http;
-#[path = "../../tests/support/listener.rs"]
-mod listener;
-use listener::bind_tcp;
+use crate::test_support::listener::bind_tcp;
 
 /// How long the harness waits for `RTCPeerConnection.connectionState` to
 /// reach `"connected"` (ICE connectivity checks + the DTLS handshake against

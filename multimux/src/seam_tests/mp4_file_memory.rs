@@ -7,6 +7,8 @@
 //! process-wide peak allocator is the hard bound; a looping pass must not grow
 //! the peak.
 
+use crate::test_support::http;
+use crate::test_support::{listener, trunk_drain};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -20,14 +22,6 @@ use crate::registry::SchemeRegistry;
 use crate::source::file_reader::{FileReader, FileReaderConfig};
 use media_plane::trunk::Trunk;
 use test_harness::big_media::{BigFmp4Options, BigMp4Options, write_big_fmp4, write_big_mp4};
-
-#[path = "../../tests/support/http.rs"]
-mod http;
-#[path = "../../tests/support/listener.rs"]
-mod listener;
-#[path = "../../tests/support/trunk_drain.rs"]
-#[doc = "Test-only item."]
-pub mod trunk_drain;
 
 #[global_allocator]
 static A: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();

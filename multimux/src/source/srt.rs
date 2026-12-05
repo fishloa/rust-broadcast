@@ -64,7 +64,7 @@
 //!
 //! [`draft-sharabayko-srt-01`]: https://datatracker.ietf.org/doc/html/draft-sharabayko-srt-01
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use broadcast_core::ids::TrackId;
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -268,7 +268,7 @@ impl SrtRoute {
     /// The address the listener is actually bound to, binding it first if
     /// needed — a test hands this to its Caller instead of reserving a port
     /// and racing to re-bind it.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) async fn bound_addr(&self) -> Result<std::net::SocketAddr> {
         let listener = self.ensure_listener().await?;
         let guard = listener.lock().await;
@@ -560,7 +560,7 @@ pub async fn run_srt_listener_once(
     .await
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use crate::route::RouteConfig;

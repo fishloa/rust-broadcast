@@ -77,7 +77,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 extern crate self as multimux;
 
 pub(crate) mod clock;
@@ -86,7 +86,7 @@ pub(crate) mod defaults;
 pub mod dvr;
 pub mod error;
 mod http;
-#[cfg(all(test, feature = "whip", test))]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod ingest_golden;
 pub mod origin;
 pub mod output;
@@ -97,7 +97,7 @@ pub mod registry;
 pub mod route;
 mod secure_random;
 pub mod source;
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) mod testutil;
 #[cfg(any(feature = "whip", feature = "whep"))]
 mod webrtc_session;
@@ -124,11 +124,11 @@ pub use registry::{
 pub use route::{AddSegmentError, HealthState, RouteConfig, RouteHandle};
 pub use source::Source;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 #[doc = "Seam tests."]
 pub mod seam_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 #[doc = "Test support."]
 pub mod test_support;
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub use test_support as support;

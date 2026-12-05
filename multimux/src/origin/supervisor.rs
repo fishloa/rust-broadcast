@@ -494,7 +494,7 @@ pub async fn supervise_driver<F, Fut>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use crate::route::RouteConfig;

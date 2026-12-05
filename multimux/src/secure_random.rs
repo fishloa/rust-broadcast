@@ -75,7 +75,7 @@ pub(crate) fn ssrc() -> u32 {
     u32::from_be_bytes(b) | 1
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
 

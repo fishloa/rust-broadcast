@@ -54,7 +54,7 @@
 use jiff::Timestamp;
 use std::sync::Arc;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use broadcast_core::ids::TrackId;
 
 use axum::Router;
@@ -169,14 +169,14 @@ fn render_mpd_cached(route: &RouteHandle, flavour: DashFlavour) -> Option<String
 /// Render `route`'s current window as the low-latency flavour of the MPD with
 /// an explicit presentation `origin` for `availabilityStartTime`, so a test can
 /// freeze the wall-clock value.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn render_ll_dash_mpd_at(route: &RouteHandle, origin: Timestamp) -> Option<String> {
     render_mpd_at_with_flavour(route, origin, DashFlavour::LowLatency)
 }
 
 /// Render the MPD with an explicit presentation `origin` for
 /// `availabilityStartTime`, so a golden can freeze the wall-clock value.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn render_mpd_at(route: &RouteHandle, origin: Timestamp) -> Option<String> {
     render_mpd_at_with_flavour(route, origin, DashFlavour::Standard)
 }
@@ -247,7 +247,7 @@ impl dash_runtime::server::DashServing for RouteDash<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use broadcast_core::ParseWith;

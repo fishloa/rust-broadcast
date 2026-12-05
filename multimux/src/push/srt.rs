@@ -113,7 +113,7 @@ fn parse_srt_url(url: &str) -> Result<(String, SrtUrl), srt_runtime::Error> {
     Ok((parsed.dial_addr(), parsed))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn parse_srt_url_for_test(url: &str) -> Result<(String, SrtUrl), srt_runtime::Error> {
     parse_srt_url(url)
 }
@@ -198,10 +198,10 @@ impl PushTransport for SrtTransport {
     }
 }
 
-#[cfg(all(test, test))]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod seam_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
 

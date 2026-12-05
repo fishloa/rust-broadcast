@@ -43,9 +43,9 @@
 //! leaves every output route open, unchanged from pre-#663 behaviour.
 
 pub mod admin;
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod limit;
-#[cfg(not(test))]
+#[cfg(not(all(test, feature = "whip", feature = "whep")))]
 mod limit;
 pub(crate) mod resource;
 pub mod supervisor;
@@ -56,7 +56,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use broadcast_core::ids::TrackId;
 
 use axum::Router;
@@ -95,16 +95,16 @@ const SPLIT_ONCE: usize = 2;
 
 /// Target duration, part target, window and init length of the
 /// `limit_budget_test_app` harness route.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_TARGET_DURATION: Duration = Duration::from_secs(4);
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_PART_TARGET: Duration = Duration::from_millis(500);
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_WINDOW_SEGMENTS: usize = 4;
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_INIT_LEN: usize = 4;
 /// Byte the harness init is filled with: any non-empty init will do.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_INIT_BYTE: u8 = 0xAA;
 
 /// HTTP-layer resource limits applied process-wide by [`router`] (issue #663
@@ -150,7 +150,7 @@ pub struct HttpLimits {
     /// Maximum accepted request body size, in bytes.
     pub max_request_body_bytes: usize,
     /// How long a request may wait for a concurrency permit before it is shed
-    /// with `503` (issue #1083, B) — see [`limit::BudgetLimitLayer::new`].
+    /// with `503` (issue #1083, B) — see `limit::BudgetLimitLayer::new`.
     /// Config-surfaced so an operator can tighten or loosen it.
     pub queue_timeout: Duration,
 }
@@ -172,7 +172,7 @@ pub const DEFAULT_MAX_BLOCKING_RELOADS_PER_ROUTE: usize =
 /// slow-loris-style oversized POST would need to pressure memory.
 pub const DEFAULT_MAX_REQUEST_BODY_BYTES: usize = 16 * 1024;
 
-/// Default concurrency-queue wait — re-exported from [`limit`] so a config
+/// Default concurrency-queue wait — re-exported from `limit` so a config
 /// reader and the limit itself cannot drift.
 pub const DEFAULT_QUEUE_TIMEOUT: Duration = limit::DEFAULT_QUEUE_TIMEOUT;
 
@@ -310,7 +310,7 @@ impl AppState {
 /// audit-concurrency #3).
 ///
 /// [`HttpLimits::max_concurrent_requests`] is applied here, via
-/// [`limit::BudgetLimitLayer`], whose semaphores live behind `Arc`s and are
+/// `limit::BudgetLimitLayer`, whose semaphores live behind `Arc`s and are
 /// therefore shared by every per-endpoint clone (`Router::layer` clones a
 /// layer once per route) — that is exactly why it can be a `Router::layer`
 /// where [`tower::limit::ConcurrencyLimitLayer`] could not (it owns its
@@ -328,7 +328,7 @@ pub fn router(state: Arc<AppState>) -> Router {
 }
 
 /// [`router`] over a caller-owned concurrency budget. The admin registry
-/// keeps one [`limit::BudgetLimitLayer`] for the process and passes a clone on
+/// keeps one `limit::BudgetLimitLayer` for the process and passes a clone on
 /// every rebuild, so the ordinary pool (and its in-flight permits) survives a
 /// route add/remove; only the per-route blocking-reload pools are rebuilt.
 /// Building a fresh layer per rebuild would give each router its own pool and
@@ -397,7 +397,7 @@ pub(crate) fn router_with_budget(state: Arc<AppState>, budget: limit::BudgetLimi
 /// concurrent ordinary-request permits and a `queue` wait — the harness
 /// `multimux/tests/it/limit_budgets.rs` drives to hold a permit in an unread response
 /// body and prove the shared pool sheds a cross-route request.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub fn limit_budget_test_app(ordinary: usize, queue: Duration) -> Router {
     let store = Arc::new(RouteHandle::new(
         RouteConfig::default()
@@ -514,7 +514,7 @@ pub(crate) async fn serve_hyper_util(
 }
 
 /// `serve_hyper_util` with explicit header-read + drain timeouts (test-only).
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) async fn serve_hyper_util_with_timeout(
     listener: tokio::net::TcpListener,
     app: axum::Router,
@@ -528,7 +528,7 @@ pub(crate) async fn serve_hyper_util_with_timeout(
 /// `serve_hyper_util` with explicit header-read + drain timeouts AND a
 /// connection cap (test-only): the cap is what the connection-cap test dials
 /// low so it can observe over-cap sockets being closed at `accept`.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) async fn serve_hyper_util_with_limits(
     listener: tokio::net::TcpListener,
     app: axum::Router,
@@ -554,7 +554,7 @@ pub(crate) async fn serve_hyper_util_with_limits(
 /// connection cap AND a per-IP cap (test-only): the per-IP cap is what the
 /// per-peer connection-cap test dials low to observe the second connection
 /// from one address being closed at `accept`.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) async fn serve_hyper_util_with_per_ip_limit(
     listener: tokio::net::TcpListener,
     app: axum::Router,
@@ -581,7 +581,7 @@ pub(crate) async fn serve_hyper_util_with_per_ip_limit(
 /// is called for every connection and must return the next connection's
 /// `(stream, remote_addr)`, allowing a test to inject a transient `accept()`
 /// error (EMFILE) and prove the listener survives it.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) async fn serve_hyper_util_with_accept_source<A, Fut>(
     listener: tokio::net::TcpListener,
     app: axum::Router,
@@ -613,7 +613,7 @@ where
 /// tracks the number of connection tasks currently spawned but not yet
 /// reaped, so a test can assert the finished-task set stays bounded across
 /// many sequential connections (finding N1).
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) async fn serve_hyper_util_with_task_gauge(
     listener: tokio::net::TcpListener,
     app: axum::Router,
@@ -1189,18 +1189,18 @@ fn media_name_kind(path: &str) -> MediaName {
 /// `Cache-Control` for manifests (`master.m3u8`/`media.m3u8`/`manifest.mpd`):
 /// they must always be re-fetched for liveness, never served stale from a
 /// cache.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const CACHE_CONTROL_MANIFEST: &str = "no-cache";
 
 /// `Cache-Control` for instance-named init/segment/part byte ranges: the name
 /// carries the origin's instance token, so it maps to one origin's bytes for
 /// ever (see [`cache_control_for`]).
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const CACHE_CONTROL_IMMUTABLE: &str = "immutable, max-age=31536000";
 
 /// `Cache-Control` for media whose name cannot be proven unique to its bytes
 /// (see [`cache_control_for`]'s table): a short, finite `max-age`.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const CACHE_CONTROL_SHORT: &str = "max-age=10";
 
 /// `GET /metrics` — the process's current Prometheus text-exposition
@@ -2454,7 +2454,7 @@ async fn shutdown_signal() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
 

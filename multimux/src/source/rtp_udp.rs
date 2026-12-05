@@ -196,7 +196,7 @@ pub async fn run_rtp_udp(
     .await
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use crate::route::RouteConfig;

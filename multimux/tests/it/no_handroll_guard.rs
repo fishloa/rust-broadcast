@@ -186,7 +186,7 @@ fn production_files(dir: &Path) -> Vec<(String, String)> {
         .lines()
         .collect::<Vec<_>>()
         .windows(2)
-        .filter(|w| w[0].trim() == "#[cfg(test)]")
+        .filter(|w| w[0].trim().starts_with("#[cfg(") && w[0].contains("test"))
         .filter_map(|w| {
             w[1].trim()
                 .strip_prefix("mod ")?

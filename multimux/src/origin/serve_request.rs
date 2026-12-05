@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use crate::registry::SchemeRegistry;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use super::PreboundListeners;
 use super::serve_with_registry_impl;
 
@@ -23,7 +23,7 @@ pub struct ServeRequest {
     config: crate::config::Config,
     registry: SchemeRegistry,
     config_path: Option<PathBuf>,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     prebound: Option<PreboundListeners>,
 }
 
@@ -70,7 +70,7 @@ impl ServeRequest {
     /// in (test-only, SP7.1): a test binds `127.0.0.1:0`, reads the
     /// live address and passes the listener in, so no test reserves a port and
     /// then races to re-bind it.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[must_use]
     pub(crate) fn with_prebound_listeners(
         mut self,
@@ -87,7 +87,7 @@ impl ServeRequest {
     /// Serve over a `media` listener the caller bound and passed in
     /// (test-only, SP7.1); the admin path needs
     /// [`Self::with_prebound_listeners`].
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[must_use]
     pub(crate) fn with_prebound_media(mut self, media: tokio::net::TcpListener) -> Self {
         self.prebound = Some(PreboundListeners { media, admin: None });
@@ -100,7 +100,7 @@ impl ServeRequest {
     /// that serves a *file-defined* route and still wants to hand a pre-bound
     /// listener/socket in uses this setter: the binds are spliced into the
     /// config before it is served.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[must_use]
     pub(crate) fn with_prebound_binds(mut self, prebound: crate::config::PreboundBinds) -> Self {
         self.config.prebound = prebound;
@@ -109,11 +109,11 @@ impl ServeRequest {
 
     pub(crate) async fn serve(self) -> crate::Result<()> {
         serve_with_registry_impl(self.config, self.registry, self.config_path, {
-            #[cfg(test)]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             {
                 self.prebound
             }
-            #[cfg(not(test))]
+            #[cfg(not(all(test, feature = "whip", feature = "whep")))]
             {
                 None
             }

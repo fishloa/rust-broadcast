@@ -112,16 +112,4 @@ impl Mediamtx {
     pub fn rtsp_url(&self, path: &str) -> String {
         format!("rtsp://127.0.0.1:{}/{path}", self.rtsp_port)
     }
-
-    #[cfg(all(feature = "whip", test))]
-    #[doc = "Test-only item."]
-    pub fn whip_url(&self, path: &str) -> String {
-        format!("http://127.0.0.1:{}/{path}/whip", self.webrtc_port)
-    }
-
-    #[cfg(all(feature = "whip", test))]
-    #[doc = "Test-only item."]
-    pub fn whep_url(&self, path: &str) -> String {
-        format!("http://127.0.0.1:{}/{path}/whep", self.webrtc_port)
-    }
 }

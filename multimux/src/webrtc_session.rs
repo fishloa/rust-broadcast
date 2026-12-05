@@ -343,7 +343,7 @@ impl<M> ResourceTable<M> {
 
     /// Number of live resources (observable through the `#[doc(hidden)]`
     /// test handles).
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) fn len(&self) -> usize {
         self.map.lock().len()
     }
@@ -589,7 +589,7 @@ pub(crate) fn register_session<M>(
 /// session with its resource registered exactly as the signalling handlers do
 /// (test-only, and only `whip`'s `from_spec` seam calls it). The
 /// returned guard unregisters on drop.
-#[cfg(all(test, feature = "whip"))]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn register_session_for_test<M>(
     resource_id: &str,
     machine: M,
@@ -788,7 +788,7 @@ fn relativise_location(headers: &mut axum::http::HeaderMap) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;

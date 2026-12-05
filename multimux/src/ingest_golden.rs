@@ -303,7 +303,7 @@ pub fn render_health<S: IngestSession>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
 

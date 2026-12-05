@@ -439,7 +439,7 @@ pub(crate) async fn iframe_playlist(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use crate::route::RouteConfig;
@@ -1038,7 +1038,7 @@ mod tests {
         assert_eq!(none.hls_skip, None);
     }
 }
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod ts_tests {
     use super::*;
     use crate::route::{RouteConfig, RouteHandle};

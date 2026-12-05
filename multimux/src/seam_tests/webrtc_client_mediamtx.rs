@@ -337,7 +337,11 @@ async fn our_whip_client_publishes_into_mediamtx() {
         .expect("spawn the RTP source");
 
     let local = Local::new();
-    let endpoint = url::Url::parse(&mediamtx.whip_url("pub")).expect("whip url");
+    let endpoint = url::Url::parse(&format!(
+        "http://127.0.0.1:{}/pub/whip",
+        mediamtx.webrtc_port
+    ))
+    .expect("whip url");
     let mut client = WhipClient::new(WebRtcClientConfig::new(endpoint, AUTH_BOUNDS));
     let request = client
         .offer(local.offer("sendonly").into_bytes())
@@ -418,7 +422,11 @@ async fn our_whep_player_plays_from_mediamtx() {
     tokio::time::sleep(RECEIVER_START_GRACE * 4).await;
 
     let local = Local::new();
-    let endpoint = url::Url::parse(&mediamtx.whep_url("live")).expect("whep url");
+    let endpoint = url::Url::parse(&format!(
+        "http://127.0.0.1:{}/live/whep",
+        mediamtx.webrtc_port
+    ))
+    .expect("whep url");
     let mut player = WhepPlayer::new(WebRtcClientConfig::new(endpoint, AUTH_BOUNDS));
     let offer = local.offer("recvonly").into_bytes();
     let mut answer = None;

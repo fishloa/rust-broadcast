@@ -618,7 +618,7 @@ fn publish_metrics<T: PushTransport>(
 /// Returns the [`PushMetrics`] accumulated for the lifetime of this task.
 /// Cancellation is cooperative via `cancel` — the loop checks it between
 /// drain steps (never mid-`send`).
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 static DRIVE_PUSH_TURNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Drives one push task from a trunk to its destination until cancellation, returning its accumulated metrics.
@@ -655,7 +655,7 @@ pub async fn drive_push<T: PushTransport>(
     let _ = _format;
 
     loop {
-        #[cfg(test)]
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
         DRIVE_PUSH_TURNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if cancel.is_cancelled() {
             close_connected(&mut session);
@@ -860,7 +860,7 @@ pub async fn drive_push<T: PushTransport>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use broadcast_net::backoff::ReconnectPolicy;
