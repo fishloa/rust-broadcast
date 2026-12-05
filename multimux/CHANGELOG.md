@@ -4,7 +4,7 @@
 
 ### Changed
 
-- Inherited 4K-safe preset changes: `media-plane` IDR hold on Server is 64 MiB (was 32 MiB), RTSP head/message/inbound sizes are 512 KiB/16 MiB/16 MiB (was 128 KiB/4 MiB/4 MiB), and the isobmff `moov` ceiling is 256 MiB (was 256 MiB on Server, now equal on every profile) (#4809).
+- Inherited 4K-safe preset changes: `media-plane` IDR hold on Server is 64 MiB (was 32 MiB), pending un-cut bytes are 512 MiB on every profile (was 32/128/512/512 MiB), RTSP head/message/inbound sizes are 512 KiB/16 MiB/16 MiB (was 128 KiB/4 MiB/4 MiB), and the isobmff `moov` ceiling is 256 MiB (was 256 MiB on Server, now equal on every profile) (#4809).
 
 ### Changed
 

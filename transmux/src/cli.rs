@@ -3758,7 +3758,7 @@ mod headend_preset_pins {
             pending_limits(),
             PendingLimits {
                 max_samples: nz(7200),
-                max_bytes: nz(64 * MIB),
+                max_bytes: nz(512 * MIB),
             }
         );
         let timings = ts_hls_timings();

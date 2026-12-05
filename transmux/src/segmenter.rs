@@ -849,7 +849,7 @@ const PENDING_MAX_SAMPLES_SERVER: core::num::NonZeroUsize = crate::units::non_ze
 const PENDING_MAX_SAMPLES_HEADEND: core::num::NonZeroUsize = crate::units::non_zero(7200);
 /// Every profile: the shared 4K unit ceiling, so one un-cut 4K segment fits (#4809).
 const PENDING_MAX_BYTES: core::num::NonZeroUsize =
-    crate::units::non_zero(64 * crate::units::BYTES_PER_MIB);
+    crate::units::non_zero(512 * crate::units::BYTES_PER_MIB);
 
 impl PendingLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
