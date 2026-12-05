@@ -17,6 +17,23 @@
 //! `broadcast-core`, `broadcast-common` and `broadcast-net`; `broadcast-client`
 //! (the SRT caller source) and `multimux` (SRT input and push) build on it.
 //!
+//! # Choosing limits
+//!
+//! No limit struct here has a `Default`. Each one offers
+//! `for_profile(broadcast_core::Profile)`, a complete preset whose every
+//! number is a documented constant, and a typed `with_*` setter per field:
+//!
+//! | Profile | Sized for |
+//! |---|---|
+//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values provisional until measured, #4766) |
+//! | `Device` | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
+//! | `Server` | a live origin or HLS server carrying several programs |
+//! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
+//!
+//! The presets: [`arq::ArqBounds`], [`arq::ReceiverBounds`], [`arq::SenderBounds`],
+//! [`io::ListenerLimits`], [`handshake_sm::HandshakeConfig`]. A preset delivers
+//! a damaged unit flagged; dropping it is the caller's opt-in.
+//!
 //! # Quickstart
 //!
 //! Run a Caller/Listener handshake in memory: the bytes one side emits are
@@ -179,6 +196,7 @@ pub mod link;
 pub mod listener;
 pub mod livecc;
 pub mod packet;
+pub mod presets;
 pub mod rendezvous;
 #[cfg(all(test, feature = "link"))]
 mod test_support;

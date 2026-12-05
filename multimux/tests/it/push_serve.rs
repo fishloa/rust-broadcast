@@ -82,8 +82,9 @@ async fn an_rtmp_push_output_publishes_with_the_urls_app_and_key() {
     let rtmp_addr = listener.local_addr().expect("rtmp addr");
     let ingest = tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.expect("accept");
-        let mut session =
-            ServerSession::new(multimux::client_defaults::rtmp_server_session_config());
+        let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ));
         let mut seen = Seen::default();
         let mut buf = vec![0u8; 65536];
         while seen.media_events == 0 {
@@ -142,8 +143,9 @@ async fn assert_publish_key(url_path: &str, expected_app: &str, expected_key: &s
     let rtmp_addr = listener.local_addr().expect("rtmp addr");
     let ingest = tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.expect("accept");
-        let mut session =
-            ServerSession::new(multimux::client_defaults::rtmp_server_session_config());
+        let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ));
         let mut seen = Seen::default();
         let mut buf = vec![0u8; 65536];
         while seen.publish.is_none() {

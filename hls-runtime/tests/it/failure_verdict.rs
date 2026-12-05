@@ -7,6 +7,7 @@
 
 use core::num::NonZeroUsize;
 
+use broadcast_net::backoff::RetryLimit;
 use broadcast_net::failures::Failure;
 use hls_runtime::client::{
     ClientBounds, FailedFetch, FailureVerdict, HlsClient, HlsClientConfig, Output, ResourceId,
@@ -37,7 +38,7 @@ fn live() -> &'static str {
      #EXTINF:2.0,\nindex0.ts\n#EXTINF:1.0,\nindex1.ts\n"
 }
 
-fn client(max_segment_failures: u32, max_playlist_failures: u32) -> HlsClient {
+fn client(max_segment_failures: u32, max_playlist_failures: RetryLimit) -> HlsClient {
     let mut client = HlsClient::new(HlsClientConfig::new(
         Url::parse(URL).expect("URL"),
         NonZeroUsize::MAX,
@@ -52,6 +53,10 @@ fn client(max_segment_failures: u32, max_playlist_failures: u32) -> HlsClient {
     ));
     while client.poll().is_some() {}
     client
+}
+
+fn at_most(n: u32) -> RetryLimit {
+    RetryLimit::AtMost(core::num::NonZeroU32::new(n).unwrap())
 }
 
 fn drain(client: &mut HlsClient) {
@@ -70,7 +75,7 @@ fn fail(client: &mut HlsClient, id: ResourceId, failure: Failure) -> FailureVerd
 
 #[test]
 fn a_live_segment_is_retried_then_skipped_at_the_callers_limit() {
-    let mut c = client(LIMIT, u32::MAX);
+    let mut c = client(LIMIT, RetryLimit::Forever);
     c.on_playlist(live().as_bytes()).unwrap();
     drain(&mut c);
     c.on_resource(SEG0, &ts("index0.ts")).unwrap();
@@ -111,7 +116,7 @@ fn a_live_segment_is_retried_then_skipped_at_the_callers_limit() {
 
 #[test]
 fn a_vod_segment_gives_up_at_the_callers_limit_without_skipping() {
-    let mut c = client(LIMIT, u32::MAX);
+    let mut c = client(LIMIT, RetryLimit::Forever);
     c.on_playlist(vod().as_bytes()).unwrap();
     drain(&mut c);
     for attempt in 1..LIMIT {
@@ -137,7 +142,7 @@ fn a_vod_segment_gives_up_at_the_callers_limit_without_skipping() {
 
 #[test]
 fn a_failing_playlist_reload_gives_up_at_the_callers_limit() {
-    let mut c = client(u32::MAX, 2);
+    let mut c = client(u32::MAX, at_most(2));
     assert_eq!(
         c.on_failure(FailedFetch::Playlist, Failure::Timeout)
             .unwrap(),
@@ -154,7 +159,7 @@ fn a_failing_playlist_reload_gives_up_at_the_callers_limit() {
 
 #[test]
 fn an_accepted_playlist_restarts_the_playlist_count() {
-    let mut c = client(u32::MAX, 2);
+    let mut c = client(u32::MAX, at_most(2));
     assert_eq!(
         c.on_failure(FailedFetch::Playlist, Failure::Transport)
             .unwrap(),
@@ -171,7 +176,7 @@ fn an_accepted_playlist_restarts_the_playlist_count() {
 
 #[test]
 fn two_segments_count_their_failures_independently() {
-    let mut c = client(LIMIT, u32::MAX);
+    let mut c = client(LIMIT, RetryLimit::Forever);
     c.on_playlist(live().as_bytes()).unwrap();
     drain(&mut c);
     assert_eq!(
@@ -194,8 +199,8 @@ fn two_segments_count_their_failures_independently() {
 
 #[test]
 fn two_renditions_count_their_failures_independently() {
-    let mut video = client(LIMIT, 2);
-    let mut audio = client(LIMIT, 2);
+    let mut video = client(LIMIT, at_most(2));
+    let mut audio = client(LIMIT, at_most(2));
     for c in [&mut video, &mut audio] {
         c.on_playlist(live().as_bytes()).unwrap();
         drain(c);
@@ -229,7 +234,7 @@ fn two_renditions_count_their_failures_independently() {
 
 #[test]
 fn a_delivered_segment_restarts_its_count() {
-    let mut c = client(LIMIT, u32::MAX);
+    let mut c = client(LIMIT, RetryLimit::Forever);
     c.on_playlist(vod().as_bytes()).unwrap();
     drain(&mut c);
     assert_eq!(
@@ -252,7 +257,7 @@ fn a_delivered_segment_restarts_its_count() {
 
 #[test]
 fn a_limit_of_zero_makes_the_first_failure_final() {
-    let mut c = client(0, 0);
+    let mut c = client(0, at_most(1));
     assert_eq!(
         c.on_failure(FailedFetch::Playlist, Failure::Timeout)
             .unwrap(),
@@ -275,7 +280,7 @@ fn vod_three() -> &'static str {
 
 #[test]
 fn a_vod_ends_after_a_middle_segment_is_skipped_past_its_retry_budget() {
-    let mut c = client(1, u32::MAX);
+    let mut c = client(1, RetryLimit::Forever);
     c.on_playlist(vod_three().as_bytes()).unwrap();
     drain(&mut c);
     let verdict = fail(&mut c, seg(1), Failure::Status(500));
@@ -307,7 +312,7 @@ fn a_vod_ends_after_a_middle_segment_is_skipped_past_its_retry_budget() {
 
 #[test]
 fn a_vod_ends_after_the_last_segment_is_skipped() {
-    let mut c = client(1, u32::MAX);
+    let mut c = client(1, RetryLimit::Forever);
     c.on_playlist(vod_three().as_bytes()).unwrap();
     drain(&mut c);
     let verdict = fail(&mut c, seg(2), Failure::Status(404));

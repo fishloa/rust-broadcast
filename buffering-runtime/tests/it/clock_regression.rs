@@ -26,7 +26,7 @@ const TICKS_PER_US: u64 = 27;
 
 fn run(with_b: bool, regress_b_us: Duration) -> bool {
     let d = crate::support::controller_config();
-    let mut p = PolicyConfig::DEFAULT;
+    let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = FILL_US;
     let cfg =
         ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap();

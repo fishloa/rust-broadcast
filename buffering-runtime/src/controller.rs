@@ -736,13 +736,13 @@ mod tests {
 
     fn sample_config() -> ControllerConfig {
         ControllerConfig {
-            jitter: JitterConfig::DEFAULT,
+            jitter: JitterConfig::for_profile(broadcast_core::Profile::Server),
             policy: PolicyConfig {
                 min: ms(20),
                 initial: ms(20),
                 max: ms(100),
                 margin: ms(75),
-                ..PolicyConfig::DEFAULT
+                ..PolicyConfig::for_profile(broadcast_core::Profile::Server)
             },
             starve_threshold: ms(1),
             ..crate::config::test_config()
@@ -751,13 +751,13 @@ mod tests {
 
     fn plain_config() -> ControllerConfig {
         ControllerConfig {
-            jitter: JitterConfig::DEFAULT,
+            jitter: JitterConfig::for_profile(broadcast_core::Profile::Server),
             policy: PolicyConfig {
                 min: ms(20),
                 initial: ms(20),
                 max: ms(100),
                 margin: Duration::ZERO,
-                ..PolicyConfig::DEFAULT
+                ..PolicyConfig::for_profile(broadcast_core::Profile::Server)
             },
             starve_threshold: ms(1),
             ..crate::config::test_config()
@@ -766,7 +766,7 @@ mod tests {
 
     fn reprime_config() -> ControllerConfig {
         ControllerConfig {
-            jitter: JitterConfig::DEFAULT,
+            jitter: JitterConfig::for_profile(broadcast_core::Profile::Server),
             policy: PolicyConfig {
                 min: ms(20),
                 initial: ms(20),
@@ -774,7 +774,7 @@ mod tests {
                 margin: Duration::ZERO,
                 reprime_floor: ms(200),
                 reprime_hold: ms(1_000),
-                ..PolicyConfig::DEFAULT
+                ..PolicyConfig::for_profile(broadcast_core::Profile::Server)
             },
             starve_threshold: ms(1),
             track_granularity: false,
@@ -845,13 +845,13 @@ mod tests {
     #[test]
     fn a_need_exactly_at_the_cap_does_not_report_over_max() {
         let cfg = ControllerConfig {
-            jitter: JitterConfig::DEFAULT,
+            jitter: JitterConfig::for_profile(broadcast_core::Profile::Server),
             policy: PolicyConfig {
                 min: ms(20),
                 initial: ms(20),
                 max: ms(100),
                 margin: ms(100),
-                ..PolicyConfig::DEFAULT
+                ..PolicyConfig::for_profile(broadcast_core::Profile::Server)
             },
             starve_threshold: ms(1),
             ..crate::config::test_config()
@@ -894,13 +894,13 @@ mod tests {
 
     fn granularity_rig() -> BufferController {
         let cfg = ControllerConfig {
-            jitter: JitterConfig::DEFAULT,
+            jitter: JitterConfig::for_profile(broadcast_core::Profile::Server),
             policy: PolicyConfig {
                 min: ms(20),
                 initial: ms(20),
                 max: ms(200),
                 margin: Duration::ZERO,
-                ..PolicyConfig::DEFAULT
+                ..PolicyConfig::for_profile(broadcast_core::Profile::Server)
             },
             starve_threshold: ms(1),
             ..crate::config::test_config()

@@ -619,7 +619,7 @@ impl ProgramServing {
             window_segments,
             next_instance_token(),
             HLS_CACHED_RENDERS,
-            crate::source::file_reader::ISOBMFF_LIMITS,
+            isobmff::Limits::for_profile(broadcast_core::Profile::Server),
             HLS_INIT_HISTORY,
             HLS_MAX_FRAME_RATE_MILLIHERTZ,
         )
@@ -664,7 +664,7 @@ impl ProgramServing {
                 window_segments,
                 next_instance_token(),
                 HLS_CACHED_RENDERS,
-                crate::source::file_reader::ISOBMFF_LIMITS,
+                isobmff::Limits::for_profile(broadcast_core::Profile::Server),
                 HLS_INIT_HISTORY,
                 HLS_MAX_FRAME_RATE_MILLIHERTZ,
             )
@@ -1059,7 +1059,7 @@ impl ProgramServing {
                 params.window_segments,
                 next_instance_token(),
                 HLS_CACHED_RENDERS,
-                crate::source::file_reader::ISOBMFF_LIMITS,
+                isobmff::Limits::for_profile(broadcast_core::Profile::Server),
                 HLS_INIT_HISTORY,
                 HLS_MAX_FRAME_RATE_MILLIHERTZ,
             )

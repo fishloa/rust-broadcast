@@ -19,7 +19,7 @@ fn driver_bounds() -> DriverBounds {
 fn main() -> std::io::Result<()> {
     // Script a module that accepts the transport connection (C_T_C_Reply).
     let dev = MockCaDevice::new([vec![tags::C_T_C_REPLY, 0x01, 0x01]]);
-    let mut driver = Driver::new(dev, driver_bounds());
+    let mut driver = Driver::new(dev, driver_bounds(), std::sync::Arc::new(|| None));
 
     // Bring the interface up: reset + open the transport connection.
     driver.init()?;

@@ -112,10 +112,50 @@ pub(super) fn skip_raw_string(b: &[u8], i: usize) -> usize {
     j + close.len()
 }
 
+const BYTE_ORDER_MARK: &str = "\u{feff}";
+
+/// End of a leading `#![cfg(test)]` stack, when it gates the whole file.
+fn inner_test_attribute_end(src: &str, matches: &impl Fn(&str) -> bool) -> Option<usize> {
+    let b = src.as_bytes();
+    let mut i = src
+        .strip_prefix(BYTE_ORDER_MARK)
+        .map_or(0, |_| BYTE_ORDER_MARK.len());
+    let mut gated = false;
+    loop {
+        let rest = src.get(i..)?;
+        let trimmed = rest.trim_start_matches(|c: char| c.is_whitespace());
+        i += rest.len() - trimmed.len();
+        if !b[i..].starts_with(b"#![") {
+            break;
+        }
+        let start = i;
+        let mut depth = 0i32;
+        while i < b.len() {
+            match b[i] {
+                b'[' => depth += 1,
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        i += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        gated |= matches(&src[start..i]);
+    }
+    gated.then_some(src.len())
+}
+
 /// Source with every item carrying an attribute `matches` accepts removed and
 /// its line breaks kept, found with a string/comment-aware lexer: a `mod`
 /// block, an out-of-line `mod …;`, a `fn`, a field, a variant or a match arm.
 pub(super) fn filter(src: &str, matches: impl Fn(&str) -> bool) -> String {
+    if inner_test_attribute_end(src, &matches).is_some() {
+        return src.chars().filter(|c| *c == '\n').collect();
+    }
     let b = src.as_bytes();
     let mut out = String::new();
     let mut i = 0;
@@ -212,11 +252,33 @@ fn attributed_item_end(
     }
     match head_kind(b, j) {
         Head::Item => item_end(b, j),
-        kind => arm_end(b, j).or_else(|| match kind {
-            Head::Field => field_end(b, j),
-            _ => item_end(b, j),
-        }),
+        Head::Field => arm_end(b, j).or_else(|| field_end(b, j)),
+        Head::Other => arm_end(b, j).or_else(|| element_or_statement_end(b, j)),
     }
+}
+
+/// Index just past one array element, call argument or statement whose head
+/// starts at `start`: the first top-level `,`, `;`, `)` or `]`. A `}` ends the
+/// enclosing body and is left in place.
+fn element_or_statement_end(b: &[u8], start: usize) -> Option<usize> {
+    let mut j = start;
+    let mut depth = 0i32;
+    while j < b.len() {
+        if let Some(end) = skip_literal(b, j) {
+            j = end;
+            continue;
+        }
+        match b[j] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' if depth == 0 => return Some(j),
+            b'}' if depth == 0 => return None,
+            b')' | b']' | b'}' => depth -= 1,
+            b',' | b';' if depth == 0 => return Some(j + 1),
+            _ => {}
+        }
+        j += 1;
+    }
+    None
 }
 
 /// What an attributed head is, judged from its first word.

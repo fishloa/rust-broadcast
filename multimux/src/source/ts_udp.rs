@@ -147,7 +147,11 @@ impl TsUdpRoute {
     }
 
     fn session_config(&self) -> Result<Config, MultimuxError> {
-        let mut config = crate::client_defaults::config().into_relay();
+        let mut config = broadcast_client::Config::for_profile(
+            broadcast_core::Profile::Server,
+            broadcast_client::SourceKind::Auto,
+        )
+        .into_relay();
         config.kind = SourceKind::Udp;
         config.max_queued_bytes = self.live_event_queue_bytes;
         config.ts_http.ts_demux =

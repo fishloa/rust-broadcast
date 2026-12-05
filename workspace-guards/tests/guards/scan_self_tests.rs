@@ -46,7 +46,7 @@ fn test_only_attributes_are_recognised() {
 fn a_condition_that_also_builds_outside_test_is_not_test_only() {
     assert!(!test_only_attribute("#[cfg(any(test, feature = \"x\"))]"));
     assert!(!test_only_attribute("#[cfg(not(test))]"));
-    assert!(!test_only_attribute("#[cfg(not(not(test)))]"));
+    assert!(test_only_attribute("#[cfg(not(not(test)))]"));
     assert!(!test_only_attribute("#[cfg(any())]"));
     assert!(!test_only_attribute("#[cfg(feature = \"x\")]"));
     assert!(!test_only_attribute("#[cfg(unix)]"));
@@ -303,6 +303,76 @@ fn test_code_in_a_macro_rules_transcriber_is_left_to_the_lexer() {
         &["kept_body", "fn prod"],
         &["dropped_drift"],
     );
+}
+
+#[test]
+fn an_attributed_expression_statement_is_dropped_whole() {
+    for statement in [
+        "x = 1;",
+        "x += 1;",
+        "a.b = 1;",
+        "v[0] = 1;",
+        "*p = 3;",
+        "a + b;",
+        "a == b;",
+        "a && b;",
+        "a as u8;",
+    ] {
+        let src = format!(
+            "fn f() {{\n    #[cfg(test)]\n    {statement}\n    kept();\n}}\nfn prod() {{ marker_prod(); }}\n"
+        );
+        let tail = statement.trim_end_matches(';').trim();
+        let out = check(&src, &["kept()", "marker_prod"], &[tail]);
+        assert!(
+            out.lines()
+                .nth(1)
+                .is_some_and(|line| line.trim().is_empty()),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn a_test_only_double_negated_cfg_drops_the_whole_statement() {
+    check(
+        "fn f() {\n    #[cfg(not(not(test)))]\n    let dropped = 1;\n    kept();\n}\nfn prod() { marker_prod(); }\n",
+        &["kept()", "marker_prod"],
+        &["dropped"],
+    );
+}
+
+#[test]
+fn lexer_fallback_keeps_production_after_an_attributed_array_element_or_statement() {
+    let in_transcriber = |body: &str| {
+        format!(
+            "macro_rules! m {{ () => {{ fn f() {{ {body} }} }}; }}\nfn prod() {{ marker_prod(); }}\nfn broken() {{\n"
+        )
+    };
+    let array = in_transcriber("let a = [1, #[cfg(test)] 2, 3];");
+    let filtered = filter(&array, test_only_attribute);
+    assert!(filtered.fallback.is_some(), "{array:?}");
+    assert!(filtered.text.contains("marker_prod"), "{:?}", filtered.text);
+    assert!(filtered.text.contains("3]"), "{:?}", filtered.text);
+    assert!(!filtered.text.contains("2,"), "{:?}", filtered.text);
+    assert_eq!(filtered.text.lines().count(), array.lines().count());
+
+    for (body, tail) in [
+        ("#[cfg(test)] let dropped = 2; kept();", "dropped"),
+        ("#[cfg(test)] a(); b();", "a()"),
+        ("#[cfg(test)] x.b();", ".b()"),
+    ] {
+        let src = in_transcriber(body);
+        let filtered = filter(&src, test_only_attribute);
+        assert!(filtered.fallback.is_some(), "{src:?}");
+        assert!(filtered.text.contains("marker_prod"), "{:?}", filtered.text);
+        assert!(!filtered.text.contains(tail), "{:?}", filtered.text);
+    }
+
+    let src = "#![cfg(test)]\nfn in_test() {}\nfn prod() { marker_prod(); }\nfn broken() {\n";
+    let filtered = filter(src, test_only_attribute);
+    assert!(filtered.fallback.is_some(), "{src:?}");
+    assert!(filtered.text.trim().is_empty(), "{:?}", filtered.text);
+    assert_eq!(filtered.text.lines().count(), src.lines().count());
 }
 
 #[test]

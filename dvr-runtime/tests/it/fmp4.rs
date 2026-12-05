@@ -75,6 +75,7 @@ fn poll(
         trunk,
         &mut events,
         &(),
+        now,
     );
     if let Some(init) = segmenter.init_segment() {
         let init = Bytes::from(init);
@@ -142,7 +143,7 @@ pub fn record_into(root: test_fixtures::process::Scratch) -> Fmp4Recording {
     .with_container(Container::Fmp4)
     .with_route_name("cam")
     .with_trunk_config(trunk_config());
-    let (segmenter, _) = ProgramSegmenter::try_new(&trunk, config);
+    let (segmenter, _) = ProgramSegmenter::try_new(&trunk, config, Instant::ZERO);
     let mut segmenter = segmenter.expect("a segmenter");
     let archive_config = ArchiveConfig::new(
         ArchiveContainer::Fmp4,
@@ -188,7 +189,7 @@ pub fn record_into(root: test_fixtures::process::Scratch) -> Fmp4Recording {
     }
     now = now.saturating_add(Duration::from_secs(4));
     poll(&mut recorder, &mut segmenter, &trunk, now, &mut last_init);
-    segmenter.flush();
+    segmenter.flush(now);
     now = now.saturating_add(Duration::from_secs(4));
     poll(&mut recorder, &mut segmenter, &trunk, now, &mut last_init);
 

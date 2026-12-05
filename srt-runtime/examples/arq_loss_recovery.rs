@@ -30,7 +30,7 @@ const MTU: u32 = 1500;
 
 const SENDER_ID: u32 = 0x1111_1111;
 const RECEIVER_ID: u32 = 0x2222_2222;
-/// `HandshakeConfig::default().max_flow_window_size`; supplied by hand because
+/// `HandshakeConfig::for_profile(broadcast_core::Profile::Server).max_flow_window_size`; supplied by hand because
 /// this example wires the receiver directly, without a handshake.
 const MAX_FLOW_WINDOW: u32 = 8192;
 const TOTAL: u32 = 10;

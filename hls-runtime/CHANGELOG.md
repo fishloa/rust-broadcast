@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `ClientBounds::max_playlist_failures` is a `broadcast_net::backoff::RetryLimit` instead of a `u32`: `RetryLimit::Forever` replaces the `u32::MAX` that meant retry forever, and `RetryLimit::AtMost(n)` replaces a count `n` (a count of `0` becomes `AtMost(1)`, which gives up on the same first failure) (#4775).
+
 ### Changed
 
 - `ClientBounds::for_profile` sets `max_pending_keyed_bytes` and `max_pending_demux_bytes` (a body over either is refused) to 64 MiB, and `max_init_bytes` to 16 MiB, on every profile, so a 4K segment is accepted on Embedded too. Counts, capacities and retention still scale with the profile (#4766).

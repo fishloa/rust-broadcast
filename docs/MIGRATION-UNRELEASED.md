@@ -139,7 +139,7 @@ bounds)` takes the parser `Limits` and a `ClientBounds`;
 `DashConfig` and `PullLimits` built as literals; `media-plane`'s
 `TrunkConfig::new(TrunkLimits { .. })` takes six named ring capacities. Each
 crate's changelog names the new fields and the number the old constant held,
-which is what `multimux::client_defaults` now passes.
+which is what each crate's `for_profile(Profile::Server)` preset now carries.
 
 ### SRT and UDP socket options
 

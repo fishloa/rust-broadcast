@@ -32,6 +32,11 @@ pub struct TimelineJumpConfig {
     pub forward_slack: Duration,
 }
 
+/// Every profile: a step back over 1 s is a new timeline; B-frame reordering stays well under it.
+const TIMELINE_JUMP_BACKWARD: Duration = Duration::from_secs(1);
+/// Every profile: a step forward over the elapsed delivery time plus 5 s is a new timeline, so a stalled live feed resuming is not one.
+const TIMELINE_JUMP_FORWARD_SLACK: Duration = Duration::from_secs(5);
+
 impl TimelineJumpConfig {
     /// Thresholds from the caller: a backward step larger than `backward`, or a
     /// forward step larger than the elapsed delivery time plus `forward_slack`,
@@ -42,6 +47,29 @@ impl TimelineJumpConfig {
             backward,
             forward_slack,
         }
+    }
+
+    /// The [`broadcast_core::Profile`] preset, replaceable through its `with_*`
+    /// setters. Every profile keeps the thresholds `transmux` always applied,
+    /// so B-frame reordering and a delivery stall are never mistaken for a new
+    /// timeline.
+    #[must_use]
+    pub fn for_profile(_profile: broadcast_core::Profile) -> Self {
+        Self::new(TIMELINE_JUMP_BACKWARD, TIMELINE_JUMP_FORWARD_SLACK)
+    }
+
+    /// Replace [`Self::backward`].
+    #[must_use]
+    pub const fn with_backward(mut self, backward: Duration) -> Self {
+        self.backward = backward;
+        self
+    }
+
+    /// Replace [`Self::forward_slack`].
+    #[must_use]
+    pub const fn with_forward_slack(mut self, forward_slack: Duration) -> Self {
+        self.forward_slack = forward_slack;
+        self
     }
 }
 
@@ -298,6 +326,17 @@ impl JumpDetector {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn timeline_jump_preset_literals_are_pinned() {
+        use broadcast_core::Profile;
+        let server = TimelineJumpConfig::for_profile(Profile::Server);
+        assert_eq!(server.backward, Duration::from_secs(1));
+        assert_eq!(server.forward_slack, Duration::from_secs(5));
+        for profile in Profile::ALL {
+            assert_eq!(TimelineJumpConfig::for_profile(profile), server);
+        }
+    }
+
     fn test_jump() -> TimelineJumpConfig {
         TimelineJumpConfig::new(
             core::time::Duration::from_secs(1),

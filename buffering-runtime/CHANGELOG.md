@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- `JitterConfig::DEFAULT` and `PolicyConfig::DEFAULT` are deleted: `JitterConfig::for_profile(Profile::Server)` and `PolicyConfig::for_profile(Profile::Server)` carry the same values (#4560, #4775).
+- The public constants `DEFAULT_TRACK_SILENCE_TIMEOUT` (3 s), `DEFAULT_TRACK_GRANULARITY` (`true`), `DEFAULT_GRANULARITY_HOLD` (30 s) and `DEFAULT_GRANULARITY_DECAY` (30 s) are deleted. `ControllerConfig::new` and a configuration file that omits those keys keep the same values, and `ControllerConfig::for_profile` states them on every profile (#4560, #4775).
+
+### Added
+
+- `JitterConfig`, `PolicyConfig` and `ControllerConfig` carry `for_profile(broadcast_core::Profile)` presets, with a typed `with_*` setter for every field of `JitterConfig` and `PolicyConfig` and for `ControllerConfig::{jitter, policy, starve_threshold, nodata_after, event_queue_cap, max_tracks}` (#4766, #4775).
+
 ## [0.6.0] - 2026-12-04
 ### Breaking
 

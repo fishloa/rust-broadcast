@@ -86,8 +86,9 @@ async fn drive_push_negotiates_and_carries_only_flv_compatible_tracks() {
     let addr = listener.local_addr().expect("local addr");
     let server = tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.expect("accept");
-        let mut session =
-            ServerSession::new(multimux::client_defaults::rtmp_server_session_config());
+        let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ));
         let mut flv_bytes: Vec<u8> = Vec::new();
         let mut saw_publish = false;
         let mut buf = vec![0u8; 65536];

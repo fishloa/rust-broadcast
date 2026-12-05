@@ -38,7 +38,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use broadcast_common::bcp47_language;
 use broadcast_common::clock33;
@@ -497,8 +497,9 @@ pub struct SubtitleFollower {
     timescale: Timescale,
     core: Core<TeletextToWebVtt>,
     writer: SegmentWriter,
+    now: stage::Instant,
     pending: VecDeque<PendingPublish>,
-    pending_since: Option<Instant>,
+    pending_since: Option<stage::Instant>,
     next_timeline_ns: u64,
     first_discontinuous: bool,
     publish: PublishQueueLimits,
@@ -506,12 +507,17 @@ pub struct SubtitleFollower {
 }
 
 impl SubtitleFollower {
+    pub(crate) fn set_now(&mut self, now: stage::Instant) {
+        self.now = now;
+    }
+
     /// Build a follower for `page` that publishes into the sibling `trunk`; `None` when its segment writer is already claimed.
     pub fn try_new(
         page: &TeletextPage,
         timescale: Timescale,
         trunk: &Arc<Trunk>,
         publish: PublishQueueLimits,
+        now: stage::Instant,
     ) -> Option<Self> {
         let writer = trunk.segment_writer()?;
         Some(SubtitleFollower {
@@ -519,6 +525,7 @@ impl SubtitleFollower {
             timescale,
             core: Core::new(TeletextToWebVtt::new(page.magazine, page.page)),
             writer,
+            now,
             pending: VecDeque::new(),
             pending_since: None,
             next_timeline_ns: 0,
@@ -614,6 +621,7 @@ impl SubtitleFollower {
             &mut self.pending,
             &mut self.pending_since,
             self.publish,
+            self.now,
         );
     }
 }
@@ -1180,6 +1188,7 @@ mod tests {
             Timescale::try_new(90_000).expect("non-zero timescale"),
             &trunk,
             crate::publish_queue::test_publish_limits(),
+            stage::Instant::ZERO,
         );
         assert!(follower.is_some());
         assert!(
@@ -1188,6 +1197,7 @@ mod tests {
                 Timescale::try_new(90_000).expect("non-zero timescale"),
                 &trunk,
                 crate::publish_queue::test_publish_limits(),
+                stage::Instant::ZERO,
             )
             .is_none(),
             "a second follower cannot share the trunk's segment writer"
@@ -1210,6 +1220,7 @@ mod tests {
             Timescale::try_new(90_000).expect("non-zero timescale"),
             &trunk,
             crate::publish_queue::test_publish_limits(),
+            stage::Instant::ZERO,
         )
         .expect("follower");
         let mut cursor = trunk.subscribe_segments();
