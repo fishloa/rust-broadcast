@@ -578,9 +578,19 @@ async fn close_connected<T: PushTransport>(session: &mut PushSession<PushTranspo
     }
 }
 
-async fn retire_egress<T: PushTransport>(mut egress: PushTransportEgress<T>, written: &mut u64) {
+async fn retire_egress<T: PushTransport>(
+    mut egress: PushTransportEgress<T>,
+    written: &mut u64,
+    graceful: bool,
+) {
     *written = written.saturating_add(egress.bytes_sent());
-    if let Err(error) = egress.transport_mut().close_gracefully().await {
+    let result = if graceful {
+        egress.transport_mut().close_gracefully().await
+    } else {
+        egress.transport_mut().close();
+        Ok(())
+    };
+    if let Err(error) = result {
         tracing::warn!(%error, "push close failed");
     }
 }
@@ -731,7 +741,7 @@ pub async fn drive_push<T: PushTransport>(
                         }
                         _ => {}
                     }
-                    retire_egress(egress, &mut written_bytes).await;
+                    retire_egress(egress, &mut written_bytes, false).await;
                     engine.on_disconnect();
                 }
                 _ => {}
@@ -743,7 +753,7 @@ pub async fn drive_push<T: PushTransport>(
             if let PushDecision::Stop { egress } = session.on_give_up()
                 && let Some(egress) = egress
             {
-                retire_egress(egress, &mut written_bytes).await;
+                retire_egress(egress, &mut written_bytes, true).await;
             }
             return publish_metrics(metrics, &mut session, written_bytes);
         }
@@ -792,7 +802,7 @@ pub async fn drive_push<T: PushTransport>(
                                     if let PushDecision::Reconnect { egress, .. } =
                                         session.on_setup(false)
                                     {
-                                        retire_egress(egress, &mut written_bytes).await;
+                                        retire_egress(egress, &mut written_bytes, false).await;
                                         engine.on_disconnect();
                                     }
                                 }
@@ -803,11 +813,11 @@ pub async fn drive_push<T: PushTransport>(
                             if let Some(err) = cause {
                                 tracing::warn!(url = %log_url, error = %scrub(&err), "push negotiate failed; backing off");
                             }
-                            retire_egress(egress, &mut written_bytes).await;
+                            retire_egress(egress, &mut written_bytes, false).await;
                             engine.on_disconnect();
                         }
                         PushDecision::Redundant { egress } => {
-                            retire_egress(egress, &mut written_bytes).await;
+                            retire_egress(egress, &mut written_bytes, false).await;
                         }
                         _ => {}
                     }
@@ -843,12 +853,12 @@ pub async fn drive_push<T: PushTransport>(
             }
             match session.on_flush(flush_result(&outcome)) {
                 PushDecision::Reconnect { egress, .. } => {
-                    retire_egress(egress, &mut written_bytes).await;
+                    retire_egress(egress, &mut written_bytes, false).await;
                     engine.on_disconnect();
                 }
                 PushDecision::Stop { egress } => {
                     if let Some(egress) = egress {
-                        retire_egress(egress, &mut written_bytes).await;
+                        retire_egress(egress, &mut written_bytes, true).await;
                     }
                     return publish_metrics(metrics, &mut session, written_bytes);
                 }
@@ -875,6 +885,7 @@ pub async fn drive_push<T: PushTransport>(
 mod tests {
     use super::*;
     use broadcast_net::backoff::ReconnectPolicy;
+    use std::sync::atomic::AtomicBool;
 
     fn policy(max_attempts: Option<std::num::NonZeroU32>) -> ReconnectPolicy {
         let mut policy = crate::config::default_push_reconnect();
@@ -882,6 +893,47 @@ mod tests {
             policy = policy.with_limit(broadcast_net::backoff::RetryLimit::AtMost(max));
         }
         policy
+    }
+
+    struct CloseKindTransport {
+        immediate: Arc<AtomicBool>,
+    }
+
+    #[async_trait::async_trait]
+    impl PushTransport for CloseKindTransport {
+        type Config = ();
+        type Error = AlwaysFailsError;
+
+        async fn connect(_url: &str, _config: &Self::Config) -> Result<Self, Self::Error> {
+            Err(AlwaysFailsError)
+        }
+
+        async fn send(&mut self, _data: &[u8]) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn close(&mut self) {
+            self.immediate.store(true, Ordering::Relaxed);
+        }
+
+        async fn close_gracefully(&mut self) -> Result<(), Self::Error> {
+            self.immediate.store(false, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn failure_driven_retirement_uses_immediate_close() {
+        let immediate = Arc::new(AtomicBool::new(false));
+        let egress = PushTransportEgress::new(CloseKindTransport {
+            immediate: Arc::clone(&immediate),
+        });
+        let mut written = 0;
+        retire_egress(egress, &mut written, false).await;
+        assert!(
+            immediate.load(Ordering::Relaxed),
+            "a failed push must not wait out the linger against a dead peer"
+        );
     }
 
     /// A [`PushTransport`] whose `connect` always fails immediately (no real
