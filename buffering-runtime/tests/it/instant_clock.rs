@@ -26,6 +26,15 @@ fn clock_conversions_have_one_home() {
 }
 
 #[test]
+fn the_breaking_changelog_states_the_clock_conversion_limits() {
+    let changelog = include_str!("../../CHANGELOG.md");
+    assert!(changelog.contains("u64 microseconds"));
+    assert!(changelog.contains("secs,nanos"));
+    assert!(changelog.contains("1.8e16"));
+    assert!(changelog.contains("Input::now()"));
+}
+
+#[test]
 fn a_microsecond_log_reading_becomes_an_instant() {
     let input = Input::parse_row("chunk,1500000,188,").expect("a valid row");
     assert_eq!(input.now(), Instant::from_micros(1_500_000));
