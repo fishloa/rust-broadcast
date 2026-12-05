@@ -217,9 +217,14 @@ fn external_servers_use_kill_on_drop() {
         root.join("tests/it/push_rtsp.rs"),
     ] {
         let source = std::fs::read_to_string(&file).expect("read test source");
-        assert!(source.contains("KillOnDrop"), "{} must own its server with KillOnDrop", file.display());
         assert!(
-            !source.contains("impl Drop for Mediamtx") && !source.contains("impl Drop for MediaMtx"),
+            source.contains("KillOnDrop"),
+            "{} must own its server with KillOnDrop",
+            file.display()
+        );
+        assert!(
+            !source.contains("impl Drop for Mediamtx")
+                && !source.contains("impl Drop for MediaMtx"),
             "{} must not replace KillOnDrop with a local Drop impl",
             file.display()
         );
@@ -248,4 +253,29 @@ fn process_alive(pid: u32) -> bool {
         .stderr(std::process::Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
+}
+
+#[test]
+fn shared_test_helpers_are_reachable() {
+    use crate::support::oracle_media::{
+        VIDEO_TIMEBASE_HZ, assert_paced_at_25fps, fetch_segments, span, wait_for_segments,
+    };
+    assert_eq!(VIDEO_TIMEBASE_HZ, 90_000);
+    assert_eq!(span(&[(1, 10), (2, 25)]), 15);
+    let _fetch = fetch_segments;
+    let _wait = wait_for_segments;
+    let _pace = assert_paced_at_25fps;
+    let resp = crate::support::raw_http::Resp {
+        status: 201,
+        headers: Vec::new(),
+        body: "ok".to_owned(),
+    };
+    assert_eq!((resp.status, resp.body.as_str()), (201, "ok"));
+}
+
+#[cfg(all(any(feature = "whip", feature = "whep"), feature = "test-hooks"))]
+#[test]
+fn raw_http_client_helpers_are_reachable() {
+    let _exchange = crate::support::raw_http::EXCHANGE_DEADLINE;
+    let _http = crate::support::raw_http::http;
 }

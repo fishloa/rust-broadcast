@@ -44,7 +44,7 @@ const SRT_URL_CASES: &[&str] = &[
 fn srt_push_url_table_matches_the_recorded_golden() {
     let mut record = String::new();
     for case in SRT_URL_CASES {
-        let outcome = match crate::test_seam::parse_srt_url_for_test(case) {
+        let outcome = match crate::push::srt::parse_srt_url_for_test(case) {
             Ok((addr, parsed)) => format!(
                 "ok addr={addr} stream_id={:?} latency_ms={:?}",
                 parsed.stream_id,

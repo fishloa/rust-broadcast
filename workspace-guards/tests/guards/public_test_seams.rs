@@ -48,7 +48,11 @@ fn multimux_has_no_public_test_seams() {
             hits.push(format!("{}: {}", display_path(&file), hit));
         }
     }
-    assert!(hits.is_empty(), "public test seams in multimux/src: {}", hits.join("\n"));
+    assert!(
+        hits.is_empty(),
+        "public test seams in multimux/src: {}",
+        hits.join("\n")
+    );
 }
 
 fn display_path(path: &Path) -> String {

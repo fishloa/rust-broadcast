@@ -15,6 +15,7 @@ pub mod limit_budgets;
 #[doc = "Test-only module."]
 pub mod rtmp_read_failure;
 #[path = "seam_tests/sdp_session.rs"]
+#[cfg(feature = "test-seams")]
 #[doc = "Test-only module."]
 pub mod sdp_session;
 #[cfg(all(feature = "whep", feature = "test-hooks"))]
@@ -49,13 +50,14 @@ pub mod whip_http;
 #[path = "seam_tests/whip_session_resource.rs"]
 #[doc = "Test-only module."]
 pub mod whip_session_resource;
-#[path = "seam_tests/whip_whep_sdp_documents.rs"]
-#[doc = "Test-only module."]
-pub mod whip_whep_sdp_documents;
 #[cfg(all(feature = "whip", feature = "test-hooks"))]
 #[path = "seam_tests/whip_whep_sdp.rs"]
 #[doc = "Test-only module."]
 pub mod whip_whep_sdp;
+#[path = "seam_tests/whip_whep_sdp_documents.rs"]
+#[cfg(all(feature = "whip", feature = "whep", feature = "test-hooks"))]
+#[doc = "Test-only module."]
+pub mod whip_whep_sdp_documents;
 #[cfg(all(feature = "whip", feature = "test-hooks"))]
 #[path = "seam_tests/whip_whep_timers.rs"]
 #[doc = "Test-only module."]

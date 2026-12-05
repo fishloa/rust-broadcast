@@ -4,9 +4,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use test_fixtures::process::{
-    KillOnDrop, free_tcp_port, free_udp_port, scratch_dir,
-};
+use test_fixtures::process::{KillOnDrop, free_tcp_port, free_udp_port, scratch_dir};
 
 const READY_WAIT: Duration = Duration::from_secs(60);
 const READY_POLL: Duration = Duration::from_millis(50);

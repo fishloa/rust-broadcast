@@ -20,7 +20,7 @@ async fn wait_for_rebind(addr: std::net::SocketAddr, what: &str) {
 #[tokio::test]
 async fn dropping_a_whip_listener_releases_its_port() {
     for _ in 0..20 {
-        let (addr, handle, token) = crate::test_seam::serve_whip_for_test().await;
+        let (addr, handle, token) = crate::source::whip::serve_for_test().await;
         drop(handle);
         token.cancel();
         wait_for_rebind(addr, "whip").await;
@@ -29,7 +29,7 @@ async fn dropping_a_whip_listener_releases_its_port() {
 
 #[tokio::test]
 async fn cancelling_a_saturated_whep_accept_returns_and_releases_the_port() {
-    let (addr, token) = crate::test_seam::whep::serve_whep_for_test_saturated_accept().await;
+    let (addr, token) = crate::output::whep::serve_whep_for_test_saturated_accept().await;
     token.cancel();
     wait_for_rebind(addr, "whep").await;
 }
@@ -40,8 +40,7 @@ async fn an_rtmp_accept_is_admitted_while_a_read_is_continuously_ready() {
     // steady read load starves. Publisher A connects and we keep its
     // connection continuously readable (byte-at-a-time); publisher B must
     // still be admitted well inside the 20 ms × N window the old code needs.
-    let (server_addr, handle, token) =
-        crate::test_seam::serve_rtmp_for_test_with_read_load().await;
+    let (server_addr, handle, token) = crate::source::rtmp::serve_for_test_with_read_load().await;
 
     // Publisher A: hold a connection whose read side is always ready.
     use tokio::io::AsyncWriteExt as _;

@@ -407,7 +407,7 @@ pub(crate) fn plan_restart(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn restart_fragment_for_test(
     fragment: &[u8],
     current_remote_ufrag: &str,

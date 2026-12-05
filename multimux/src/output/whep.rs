@@ -139,23 +139,23 @@ use axum::response::IntoResponse as _;
 pub const DEFAULT_WHEP_MAX_SESSIONS: usize = 64;
 
 /// Ring slots of the harness `Trunk` a test-hooks WHEP state owns.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 const HARNESS_RING_SLOTS: usize = 4;
 
 /// Queue depth of the harness admission channel.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 const HARNESS_CHANNEL_SLOTS: usize = 4;
 
 /// Sessions the harness route admits.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 const HARNESS_MAX_SESSIONS: usize = DEFAULT_WHEP_MAX_SESSIONS;
 
 /// Values of the harness AVC decoder configuration record.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 const AVC_PROFILE_INDICATION: u8 = 0x42;
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 const AVC_LEVEL_INDICATION: u8 = 0x1f;
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 const AVC_LENGTH_PREFIX_CODE: u8 = 3;
 
 /// Bound on the accept-pump's admission channel — see
@@ -515,7 +515,7 @@ struct WhepServeState {
 
 impl WhepServeState {
     /// A state with no live `Trunk`: the 401/204/413 paths never reach it.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "test-hooks"))]
     fn without_trunk(tx: mpsc::Sender<AdmittedWhep>, max_sessions: usize) -> Self {
         WhepServeState {
             trunk: Trunk::new(
@@ -588,7 +588,7 @@ fn whep_router_with_cap(
 /// (test-only): see `source::whip::whip_router_for_test` — a shared-pool test
 /// must drive the production routers, not hand-build its own (N2b).
 /// `max_pending` overrides [`whep_router_with_cap`]'s concurrency cap.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 pub(crate) fn whep_router_for_test(
     output_auth: Option<Arc<Verifier>>,
     max_pending: usize,
@@ -602,8 +602,11 @@ pub(crate) fn whep_router_for_test(
 /// (offer, local address, ICE credentials, setup role, codec config,
 /// fingerprint and candidate lines all caller-supplied), so the goldens can
 /// pin the document without the random cert/candidate values.
-#[cfg(test)]
-pub(crate) fn render_whep_answer_for_test(offer: &str, params: WhepAnswerParams<'_>) -> Option<String> {
+#[cfg(all(test, feature = "test-hooks"))]
+pub(crate) fn render_whep_answer_for_test(
+    offer: &str,
+    params: WhepAnswerParams<'_>,
+) -> Option<String> {
     let parsed = parse_whep_offer(offer).ok()?;
     render_whep_answer(&parsed, &params).ok()
 }
@@ -841,7 +844,7 @@ fn loopback_ip_for(peer: std::net::SocketAddr) -> std::net::IpAddr {
 
 /// Test harness: build the WHEP router over a trunk-less state (the
 /// 401/204/413 paths never reach it) and return it with a cancel token.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 pub(crate) async fn serve_whep_for_test(
     verifier: Option<Arc<Verifier>>,
 ) -> (axum::Router, CancellationToken) {
@@ -858,8 +861,9 @@ pub(crate) async fn serve_whep_for_test(
 /// shared connection semaphore per server and already races its `accept`
 /// against `cancel`, so the biting property — cancel makes a blocked accept
 /// return and the port rebind — is exercised directly.
-#[cfg(test)]
-pub(crate) async fn serve_whep_for_test_saturated_accept() -> (std::net::SocketAddr, CancellationToken) {
+#[cfg(all(test, feature = "test-hooks"))]
+pub(crate) async fn serve_whep_for_test_saturated_accept()
+-> (std::net::SocketAddr, CancellationToken) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     let (tx, _rx) = mpsc::channel::<AdmittedWhep>(HARNESS_CHANNEL_SLOTS);
@@ -875,7 +879,7 @@ pub(crate) async fn serve_whep_for_test_saturated_accept() -> (std::net::SocketA
 
 /// Test harness: build the WHEP router over a trunk that already carries a
 /// real AVC track, so a `POST` negotiates an answer and returns `201`.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 pub(crate) async fn serve_whep_for_test_with_trunk(
     verifier: Option<Arc<Verifier>>,
 ) -> (axum::Router, CancellationToken) {
@@ -897,13 +901,13 @@ pub(crate) async fn serve_whep_for_test_with_trunk(
     (whep_router(state, verifier), CancellationToken::new())
 }
 
-/// Test harness for defect 3 / SP1.4: run the REAL [`run_whep_with_tracker`]
+/// Test harness for defect 3 / SP1.4: run the REAL `run_whep_with_tracker`
 /// over an AVC track on an ephemeral port, returning the bound address, the
 /// session [`TaskTracker`](tokio_util::task::TaskTracker), the `run_whep` join
 /// handle, and the cancel token. Cancelling the token must make `run_whep`
 /// return (its tracked signalling + session tasks all drain) and release the
 /// port.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 pub(crate) async fn serve_whep_run_for_test() -> (
     std::net::SocketAddr,
     tokio_util::task::TaskTracker,
@@ -928,7 +932,7 @@ pub(crate) async fn serve_whep_run_for_test() -> (
     (addr, sessions, handle, cancel)
 }
 
-/// Handle over a running WHEP route built by [`serve_whep_run_probed_for_test`].
+/// Handle over a running WHEP route built by `serve_whep_run_probed_for_test`.
 #[cfg(feature = "test-hooks")]
 pub struct WhepRunHarness {
     /// The signalling listener's address.
@@ -947,7 +951,7 @@ pub struct WhepRunHarness {
 
 /// Test harness: run the REAL WHEP route over an AVC trunk with
 /// `max_sessions`, exposing its live counters.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 pub(crate) async fn serve_whep_run_probed_for_test(max_sessions: usize) -> WhepRunHarness {
     serve_whep_run_probed_with_sockets_for_test(
         max_sessions,
@@ -956,8 +960,8 @@ pub(crate) async fn serve_whep_run_probed_for_test(max_sessions: usize) -> WhepR
     .await
 }
 
-/// [`serve_whep_run_probed_for_test`] with an explicit number of media sockets per IP.
-#[cfg(test)]
+/// `serve_whep_run_probed_for_test` with an explicit number of media sockets per IP.
+#[cfg(all(test, feature = "test-hooks"))]
 pub(crate) async fn serve_whep_run_probed_with_sockets_for_test(
     max_sessions: usize,
     media_sockets_per_ip: usize,
@@ -999,7 +1003,7 @@ pub(crate) async fn serve_whep_run_probed_with_sockets_for_test(
 
 /// A minimal, valid WHEP video-only SDP offer (the same shape the in-crate
 /// tests use) — so an integration test can drive a real session.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 pub(crate) const WHEP_TEST_OFFER: &str = "v=0\r\n\
 o=- 0 0 IN IP4 127.0.0.1\r\n\
 s=-\r\n\
@@ -1019,7 +1023,7 @@ a=candidate:1 1 udp 2130706431 10.0.0.5 54321 typ host\r\n";
 
 /// A minimal AVC `TrackSpec` (no real SPS/PPS) — the shape the WHEP test
 /// harness announces so a `POST` negotiates an answer.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 fn whep_avc_track_spec() -> TrackSpec {
     TrackSpec::new(
         TrackId::new(1),
@@ -1046,7 +1050,7 @@ fn whep_avc_track_spec() -> TrackSpec {
 
 /// A `Trunk` with one announced AVC track — the shape `whep_egress` builds
 /// for its real sessions.
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 fn trunk_with_avc_track() -> Arc<Trunk> {
     let trunk = Trunk::new(
         crate::source::base_trunk_config()
@@ -1095,7 +1099,7 @@ struct CachedSample {
 #[derive(Default)]
 struct PacketCache {
     entries: parking_lot::Mutex<VecDeque<CachedSample>>,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "test-hooks"))]
     packetisations: AtomicUsize,
 }
 
@@ -1118,7 +1122,7 @@ impl PacketCache {
         }) {
             return Ok(Arc::clone(&hit.packets));
         }
-        #[cfg(test)]
+        #[cfg(all(test, feature = "test-hooks"))]
         self.packetisations
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let packets = Arc::new(transmux::packetise_video_sample(
@@ -1470,7 +1474,7 @@ pub(crate) async fn run_whep_with_tracker(
     .await;
 }
 
-/// [`run_whep_with_tracker`] over a caller-supplied, already-bound listener —
+/// `run_whep_with_tracker` over a caller-supplied, already-bound listener —
 /// the SP7 seam: a test binds `127.0.0.1:0` (the OS picks a free port and the
 /// test owns that exact socket), passes it here, and never has to
 /// probe-bind/close/re-bind a port a racing test could steal.
@@ -1597,7 +1601,7 @@ pub(crate) async fn run_whep_on_probed_with_limits(
     let _ = serve_task.await;
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-hooks"))]
 mod tests {
     use super::*;
     use webrtc_runtime::media::MediaEvent;

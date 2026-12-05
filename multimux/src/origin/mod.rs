@@ -513,7 +513,7 @@ pub(crate) async fn serve_hyper_util(
     .await
 }
 
-/// [`serve_hyper_util`] with explicit header-read + drain timeouts (test-only).
+/// `serve_hyper_util` with explicit header-read + drain timeouts (test-only).
 #[cfg(feature = "test-seams")]
 pub async fn serve_hyper_util_with_timeout(
     listener: tokio::net::TcpListener,
@@ -525,7 +525,7 @@ pub async fn serve_hyper_util_with_timeout(
     serve_hyper_util_with_limits(listener, app, token, header_read, drain, MAX_CONNECTIONS).await
 }
 
-/// [`serve_hyper_util`] with explicit header-read + drain timeouts AND a
+/// `serve_hyper_util` with explicit header-read + drain timeouts AND a
 /// connection cap (test-only): the cap is what the connection-cap test dials
 /// low so it can observe over-cap sockets being closed at `accept`.
 #[cfg(feature = "test-seams")]
@@ -550,7 +550,7 @@ pub async fn serve_hyper_util_with_limits(
     .await
 }
 
-/// [`serve_hyper_util`] with explicit header-read + drain timeouts, a
+/// `serve_hyper_util` with explicit header-read + drain timeouts, a
 /// connection cap AND a per-IP cap (test-only): the per-IP cap is what the
 /// per-peer connection-cap test dials low to observe the second connection
 /// from one address being closed at `accept`.
@@ -647,7 +647,7 @@ fn retain_connected_peers(
     table.retain(|_, sem| sem.available_permits() < max_connections_per_ip);
 }
 
-/// The core accept/drain loop shared by [`serve_hyper_util`] (a `Router`) and
+/// The core accept/drain loop shared by `serve_hyper_util` (a `Router`) and
 /// [`serve_hyper_util_service`] (a per-connection service factory): every
 /// connection is wrapped in `hyper_util::server::graceful::GracefulShutdown`
 /// so shutdown drains in-flight responses up to `drain` before force-closing.
@@ -841,13 +841,13 @@ where
     Ok(())
 }
 
-/// [`serve_hyper_util`] for a caller-supplied per-connection service factory —
+/// `serve_hyper_util` for a caller-supplied per-connection service factory —
 /// the admin media listener's `DynamicMediaService` shape. `build` receives
 /// only the PEER address: the service it builds is a per-request dispatcher
 /// over shared state (`DynamicMediaService` holds an `Arc<RouteRegistry>`, not
 /// the stream), so the stream is never moved into the closure and stays owned
 /// by the connection task for the `TokioIo` wrap below. All timeouts/bounds
-/// are identical to [`serve_hyper_util`].
+/// are identical to `serve_hyper_util`.
 pub(crate) async fn serve_hyper_util_service<S, F, Fut>(
     listener: tokio::net::TcpListener,
     build: F,

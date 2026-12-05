@@ -44,7 +44,7 @@ fn config() -> isobmff::AVCDecoderConfigurationRecord {
 
 #[test]
 fn whep_answer_matches_golden() {
-    let answer = crate::test_seam::whep::render_whep_answer_for_test(
+    let answer = crate::output::whep::render_whep_answer_for_test(
         OFFER,
         crate::output::whep::WhepAnswerParams::new(
             "127.0.0.1:54321".parse().unwrap(),

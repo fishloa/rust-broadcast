@@ -642,8 +642,10 @@ impl RtmpIngestSession {
     /// Read the next batch of events off the connection — the read `run_rtmp`
     /// drives per session — `test-seams` only, so a golden can step a real
     /// session one protocol read at a time.
-    #[cfg(any(test, test))]
-    pub(crate) async fn next_events_for_test(&mut self) -> std::io::Result<Option<Vec<ServerEvent>>> {
+    #[cfg(test)]
+    pub(crate) async fn next_events_for_test(
+        &mut self,
+    ) -> std::io::Result<Option<Vec<ServerEvent>>> {
         match self.conn.get_mut().as_mut() {
             Some(conn) => conn.next_events().await,
             None => Ok(None),

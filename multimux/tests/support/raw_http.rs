@@ -16,7 +16,6 @@ pub async fn exchange(addr: SocketAddr, request: &str, deadline: Duration) -> St
 #[doc = "Test-only item."]
 pub const EXCHANGE_DEADLINE: Duration = Duration::from_secs(5);
 
-#[cfg(all(any(feature = "whip", feature = "whep"), feature = "test-hooks"))]
 #[doc = "Test-only item."]
 pub struct Resp {
     #[doc = "Test-only item."]

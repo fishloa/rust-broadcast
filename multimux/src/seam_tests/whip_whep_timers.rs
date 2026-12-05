@@ -45,7 +45,7 @@ async fn post_offer_with_body(addr: std::net::SocketAddr, body: &str) -> String 
 /// holds its slot and exposes the timer-fires counter.
 #[tokio::test]
 async fn a_quiet_session_still_holds_its_slot_and_exposes_the_timer_counter() {
-    let (addr, shared, token) = crate::test_seam::serve_whip_for_test().await;
+    let (addr, shared, token) = crate::source::whip::serve_for_test().await;
 
     let resp = post_offer(addr).await;
     assert!(
@@ -68,7 +68,7 @@ async fn a_quiet_session_still_holds_its_slot_and_exposes_the_timer_counter() {
 #[tokio::test]
 async fn a_second_whip_publisher_is_admitted_while_a_first_reads_continuously() {
     use std::net::UdpSocket as StdUdp;
-    let (addr, shared, token) = crate::test_seam::serve_whip_for_test_with_read_load().await;
+    let (addr, shared, token) = crate::source::whip::serve_for_test_with_read_load().await;
 
     // Publisher A.
     let resp = post_offer(addr).await;
@@ -243,7 +243,7 @@ async fn a_reaped_session_drops_its_idle_clock_entry() {
     };
 
     let (addr, shared, token) =
-        crate::test_seam::serve_for_test_with_read_load_timeout_and_policy(
+        crate::source::whip::serve_for_test_with_read_load_timeout_and_policy(
             // A long read timeout: this session must be reaped by the
             // handshake deadline via the Events path, NOT the idle timeout.
             Duration::from_secs(60),
@@ -385,7 +385,7 @@ async fn a_fatal_transport_timer_error_ends_the_whip_session() {
     // reap nor the handshake deadline may end this session, only the staged
     // timer error.
     let (addr, shared, token) =
-        crate::test_seam::serve_for_test_with_read_load_timeout_and_policy(
+        crate::source::whip::serve_for_test_with_read_load_timeout_and_policy(
             Duration::from_secs(60),
             Duration::from_secs(10_000),
         )

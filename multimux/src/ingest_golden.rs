@@ -225,7 +225,6 @@ impl Recorder {
         let log = self.log.lock();
         log.iter().map(|r| r.event.clone()).collect()
     }
-
 }
 
 /// Build a [`ListenDriver`] over the sessions in `pending`, recording into a
