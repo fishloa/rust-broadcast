@@ -10,6 +10,8 @@ mod damage_report;
 mod damage_report_data;
 mod deadlines;
 mod deadlines_data;
+mod dead_public;
+mod dead_public_data;
 mod deleted_names;
 mod deleted_names_data;
 mod dep_policy;
