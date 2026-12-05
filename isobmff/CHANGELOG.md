@@ -1412,3 +1412,7 @@ This crate has never been published: there is no earlier release to migrate from
 ### Changed
 
 - Top-level carried-box bytes are a rewrite behaviour switch again: Embedded/Device 0, Server 1 MiB, Headend 16 MiB (the 4K sweep had briefly raised all four to 64 MiB) (#4809).
+
+### Changed
+
+- Metadata item bytes are a non-media cap again: 16 MiB on every profile (was 4/16/16/16 MiB, briefly raised to 64 MiB) (#4809).

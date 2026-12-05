@@ -3740,7 +3740,7 @@ mod headend_preset_pins {
                 max_samples_per_track: 50_000_000,
                 max_sample_bytes: 64 << 20,
                 max_fragment_bytes: 64 * MIB_U64,
-                max_metadata_item_bytes: 64 * MIB_U64,
+                max_metadata_item_bytes: 16 * MIB_U64,
                 max_items: 1 << 24,
                 max_properties: 1 << 24,
                 max_references: 1 << 24,

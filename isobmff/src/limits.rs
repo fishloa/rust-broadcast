@@ -144,7 +144,7 @@ const PRESET_MAX_SAMPLE_BYTES: u32 = broadcast_core::units::UNIT_BYTES_4K as u32
 /// Every profile: the shared 4K-safe per-unit fragment ceiling (#4809).
 const PRESET_MAX_FRAGMENT_BYTES: u64 = broadcast_core::units::UNIT_BYTES_4K as u64;
 /// Every profile: the shared 4K-safe per-unit metadata item ceiling (#4809).
-const PRESET_MAX_METADATA_ITEM_BYTES: u64 = broadcast_core::units::UNIT_BYTES_4K as u64;
+const PRESET_MAX_METADATA_ITEM_BYTES: u64 = 16 * BYTES_PER_MIB;
 /// Embedded: 1024 items, a gridded still image. Provisional until measured on armv7/wasm32 (#4766).
 const PRESET_MAX_ITEMS_EMBEDDED: u32 = 1024;
 /// Device: 65 536 items, a large HEIF burst or tiled image.
