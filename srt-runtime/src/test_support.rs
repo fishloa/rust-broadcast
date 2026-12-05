@@ -44,7 +44,6 @@ pub(crate) fn io_config() -> crate::io::IoConfig {
     crate::io::IoConfig {
         max_datagram: 1500,
         timeouts: SRT_TIMEOUTS,
-        #[cfg(feature = "crypto")]
         km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
         cadence: DEFAULT_CADENCE,
         listener: DEFAULT_LISTENER_LIMITS,

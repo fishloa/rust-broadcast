@@ -646,7 +646,6 @@ impl IoConfig {
                     IO_WRITE_TIMEOUT_HEADEND,
                 ),
             ),
-            #[cfg(feature = "crypto")]
             km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
             cadence: LinkCadence::for_profile(profile),
             listener: ListenerLimits::for_profile(profile),
