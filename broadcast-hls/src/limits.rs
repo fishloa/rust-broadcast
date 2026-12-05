@@ -25,7 +25,7 @@ pub struct Limits {
 
 /// Every profile: the old Headend playlist ceiling, 16 MiB, a hostile-input bound (#4809).
 const HLS_MAX_PLAYLIST_BYTES: usize = 16 << 20;
-/// Embedded: 100 000 segments, the backstop under the playlist byte cap. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 100 000 segments, the backstop under the playlist byte cap. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const HLS_MAX_SEGMENTS_EMBEDDED: usize = 100_000;
 /// Device: 500 000 segments, the backstop under the playlist byte cap.
 const HLS_MAX_SEGMENTS_DEVICE: usize = 500_000;

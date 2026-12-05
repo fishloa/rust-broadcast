@@ -224,7 +224,7 @@ pub fn read_attributes_checked<E>(
 /// hostile-input bound (#4809).
 const XML_MAX_BYTES: usize = 128 << 20;
 
-/// Embedded: a shallow document. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a shallow document. Provisional until measured (#4834): an XML document path would exercise it.
 const XML_MAX_DEPTH_EMBEDDED: usize = 16;
 /// Device: the depth a DASH MPD reaches.
 const XML_MAX_DEPTH_DEVICE: usize = 32;
@@ -233,7 +233,7 @@ const XML_MAX_DEPTH_SERVER: usize = 64;
 /// Headend: the deepest catalogue document.
 const XML_MAX_DEPTH_HEADEND: usize = 128;
 
-/// Embedded: few elements in a small document. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: few elements in a small document. Provisional until measured (#4834): an XML document path would exercise it.
 const XML_MAX_ELEMENTS_EMBEDDED: usize = 1 << 12;
 /// Device: the elements one manifest carries.
 const XML_MAX_ELEMENTS_DEVICE: usize = 1 << 16;
@@ -245,7 +245,7 @@ const XML_MAX_ELEMENTS_HEADEND: usize = 4 << 20;
 /// Every profile: the old Headend attribute ceiling, 4 MiB, a hostile-input bound (#4809).
 const XML_MAX_ATTRIBUTE_BYTES: usize = 4 << 20;
 
-/// Embedded: a small attribute set. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a small attribute set. Provisional until measured (#4834): an XML document path would exercise it.
 const XML_MAX_ATTRIBUTES_EMBEDDED: usize = 16;
 /// Device: the attributes one element carries.
 const XML_MAX_ATTRIBUTES_DEVICE: usize = 64;

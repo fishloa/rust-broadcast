@@ -19,6 +19,7 @@ All notable changes to this crate are documented here. The format follows
 - The duplicate `MEDIA_UNIT_MAX_BYTES` is deleted; segment caps name `broadcast_core::units::UNIT_BYTES_4K` (#4809).
 - `CacheLimits::for_profile` playlist cap is 64 MiB on every profile (was 1/4/16/64 MiB) (#4809).
 - `CacheLimits::for_profile` sets the segment byte ceiling to 64 MiB on every profile (Embedded was 4 MiB, Headend 256 MiB), so a 4K segment fits everywhere (#4766).
+- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 
 ### Fixed
 

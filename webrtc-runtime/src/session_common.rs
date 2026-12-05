@@ -44,7 +44,7 @@ struct InFlight {
     authed: bool,
 }
 
-/// Embedded: one silent re-authentication. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: one silent re-authentication. Provisional until measured (#4834): a WHIP/WHEP session would exercise it.
 const AUTH_MAX_REPLAYS_EMBEDDED: u32 = 1;
 /// Device: one challenge and one stale refresh.
 const AUTH_MAX_REPLAYS_DEVICE: u32 = 2;

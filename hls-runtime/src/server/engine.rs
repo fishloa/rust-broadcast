@@ -1548,7 +1548,7 @@ pub struct HlsOriginConfig {
     hold_cold_playlist: bool,
 }
 
-/// Embedded: a small render cache. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a small render cache. Provisional until measured (#4834): an LL-HLS origin run would exercise it.
 const ORIGIN_MAX_CACHED_RENDERS_EMBEDDED: usize = 2;
 /// Device: one service's rendered variants.
 const ORIGIN_MAX_CACHED_RENDERS_DEVICE: usize = 4;
@@ -1557,7 +1557,7 @@ const ORIGIN_MAX_CACHED_RENDERS_SERVER: usize = 16;
 /// Headend: the same cache; more renders do not help a whole multiplex.
 const ORIGIN_MAX_CACHED_RENDERS_HEADEND: usize = 16;
 
-/// Embedded: a short init history. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a short init history. Provisional until measured (#4834): an LL-HLS origin run would exercise it.
 const ORIGIN_INIT_HISTORY_EMBEDDED: usize = 2;
 /// Device: one service's init generations.
 const ORIGIN_INIT_HISTORY_DEVICE: usize = 4;
@@ -1566,7 +1566,7 @@ const ORIGIN_INIT_HISTORY_SERVER: usize = 8;
 /// Headend: the same history players still hold.
 const ORIGIN_INIT_HISTORY_HEADEND: usize = 8;
 
-/// Embedded: 300 000 millihertz (300 Hz), a timing-sanity ceiling with no memory cost. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 300 000 millihertz (300 Hz), a timing-sanity ceiling with no memory cost. No run-time cost: a timing or retry count.
 const ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_EMBEDDED: u32 = 300_000;
 /// Device: the same ceiling; 100 and 120 Hz streams stay valid.
 const ORIGIN_MAX_FRAME_RATE_MILLIHERTZ_DEVICE: u32 = 300_000;

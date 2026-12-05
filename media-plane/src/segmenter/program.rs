@@ -6810,7 +6810,7 @@ mod transform_property_tests {
 }
 /// Every profile: the shared 4K-safe per-unit IDR hold ceiling (#4809).
 const SEGMENTER_IDR_HOLD_MAX_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
-/// Embedded: 600 video samples, 10 s at 60 fps, before the gate opens anyway. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 600 video samples, 10 s at 60 fps, before the gate opens anyway. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_EMBEDDED: u64 = 600;
 /// Device: 1800 video samples, 30 s at 60 fps.
 const SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_DEVICE: u64 = 1800;
@@ -6820,7 +6820,7 @@ const SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_SERVER: u64 = 1800;
 const SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_HEADEND: u64 = 3600;
 /// Every profile scans 10 s of video for captions, the origin's value.
 const SEGMENTER_CAPTION_SCAN_WINDOW: core::time::Duration = core::time::Duration::from_secs(10);
-/// Embedded: 64 cursor items per pump, short slices on a small core. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 64 cursor items per pump, short slices on a small core. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const SEGMENTER_PUMP_BATCH_ITEMS_EMBEDDED: core::num::NonZeroUsize =
     crate::preset_units::non_zero(64);
 /// Device: 256 cursor items per pump.
@@ -6832,7 +6832,7 @@ const SEGMENTER_PUMP_BATCH_ITEMS_SERVER: core::num::NonZeroUsize =
 /// Headend: 1024 cursor items per pump.
 const SEGMENTER_PUMP_BATCH_ITEMS_HEADEND: core::num::NonZeroUsize =
     crate::preset_units::non_zero(1024);
-/// Embedded: 64 leader durations remembered. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 64 leader durations remembered. No run-time cost: a timing or retry count.
 const SEGMENTER_LEADER_DURATION_HISTORY_EMBEDDED: usize = 64;
 /// Device: 256 leader durations remembered.
 const SEGMENTER_LEADER_DURATION_HISTORY_DEVICE: usize = 256;

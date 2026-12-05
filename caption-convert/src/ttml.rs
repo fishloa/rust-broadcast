@@ -90,7 +90,7 @@ fn ticks(ns: u128) -> Option<u64> {
     u64::try_from(quotient + u128::from(rest >= NANOS_PER_SECOND - rest)).ok()
 }
 
-/// Embedded: a short style chain on a small device. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a short style chain on a small device. Provisional until measured (#4834): a TTML conversion would exercise it.
 const TTML_MAX_STYLE_DEPTH_EMBEDDED: usize = 8;
 /// Device: one service's style graph.
 const TTML_MAX_STYLE_DEPTH_DEVICE: usize = 16;

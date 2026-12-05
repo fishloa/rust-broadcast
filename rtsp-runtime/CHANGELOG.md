@@ -17,6 +17,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - `RtspLimits::for_profile` framing caps are their old Headend values on every profile: head 512 KiB, message and inbound frame 16 MiB (was 8/32/128/512 KiB, 64 KiB/1/4/16 MiB and 128 KiB/1/4/16 MiB) (#4809). Queue depths still scale.
+- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 
 ## [0.15.0] - 2026-12-04
 ### Breaking

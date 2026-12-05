@@ -285,7 +285,7 @@ struct Config {
     gate_capacity: usize,
 }
 
-/// Embedded: 4096 gate keys for one program's SI. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 4096 gate keys for one program's SI. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const DEMUX_GATE_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(4096);
 /// Device: 8192 gate keys for one service's tables.
 const DEMUX_GATE_DEVICE: NonZeroUsize = crate::preset_units::non_zero(8192);

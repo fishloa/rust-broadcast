@@ -7,6 +7,7 @@ All notable changes to this crate will be documented in this file.
 ### Changed
 
 - Copied `nz` and `timescale` test helpers now use `test_harness::values`; the `one_test_helper_home` guard pins the one home (#4794).
+- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 
 ### Added
 

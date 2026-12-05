@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
+
+
 ### Breaking
 
 - `input_log::Input::now` serialises as u64 microseconds under `serde` (it was a `Duration` `{secs,nanos}` map), and its accessor is `Input::now()`; no other public helper was added for the conversion.

@@ -18,7 +18,7 @@ const CHUNK_MAX_CHUNK_SIZE: u32 = 16 * 1024 * 1024;
 /// Every profile: 16 MiB, above the 24-bit `message_length` field's largest value, a ceiling not an allocation, so no real 4K keyframe is dropped.
 const CHUNK_MAX_MESSAGE_LEN: u32 = 16 * 1024 * 1024;
 
-/// Embedded: 16 chunk streams, several times the handful a real peer opens. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 16 chunk streams, several times the handful a real peer opens. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const CHUNK_MAX_CSID_EMBEDDED: usize = 16;
 /// Device: 32 chunk streams, several times the handful a real server opens.
 const CHUNK_MAX_CSID_DEVICE: usize = 32;
@@ -27,7 +27,7 @@ const CHUNK_MAX_CSID_SERVER: usize = 64;
 /// Headend: 256 chunk streams across a contribution encoder's many streams.
 const CHUNK_MAX_CSID_HEADEND: usize = 256;
 
-/// Embedded: 16 MiB, one largest message in progress. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 16 MiB, one largest message in progress. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const CHUNK_MAX_IN_PROGRESS_BYTES_EMBEDDED: usize = 16 * 1024 * 1024;
 /// Device: 16 MiB, one largest message in progress.
 const CHUNK_MAX_IN_PROGRESS_BYTES_DEVICE: usize = 16 * 1024 * 1024;
@@ -36,7 +36,7 @@ const CHUNK_MAX_IN_PROGRESS_BYTES_SERVER: usize = 16 * 1024 * 1024;
 /// Headend: 64 MiB across every in-progress message of a busy contribution link.
 const CHUNK_MAX_IN_PROGRESS_BYTES_HEADEND: usize = 64 * 1024 * 1024;
 
-/// Embedded: 16 levels, far deeper than any command or metadata object nests. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 16 levels, far deeper than any command or metadata object nests. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const AMF0_MAX_DEPTH_EMBEDDED: usize = 16;
 /// Device: 32 levels, far deeper than any command or metadata object nests.
 const AMF0_MAX_DEPTH_DEVICE: usize = 32;
@@ -45,7 +45,7 @@ const AMF0_MAX_DEPTH_SERVER: usize = 32;
 /// Headend: 32 levels, far deeper than any command or metadata object nests.
 const AMF0_MAX_DEPTH_HEADEND: usize = 32;
 
-/// Embedded: 1024 values, many times a live `connect` or `onMetaData` body. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 1024 values, many times a live `connect` or `onMetaData` body. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const AMF0_MAX_VALUES_EMBEDDED: usize = 1024;
 /// Device: 4096 values, many times a live `onMetaData` body.
 const AMF0_MAX_VALUES_DEVICE: usize = 4096;
@@ -57,7 +57,7 @@ const AMF0_MAX_VALUES_HEADEND: usize = 16_384;
 /// Every profile: 64 KiB of command body, several times a real `connect`.
 const SERVER_MAX_COMMAND_LEN: usize = 64 * 1024;
 
-/// Embedded: 2 wrong stream keys, a mistyped key and its retry. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 2 wrong stream keys, a mistyped key and its retry. No run-time cost: a timing or retry count.
 const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_EMBEDDED: u32 = 2;
 /// Device: 2 wrong stream keys, a mistyped key and its retry.
 const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_DEVICE: u32 = 2;
@@ -72,7 +72,7 @@ const SESSION_CHUNK_SIZE: u32 = 4096;
 const SESSION_WINDOW_ACK_SIZE: u32 = 2_500_000;
 /// Every profile: an ingest announces a 2 500 000-byte Set Peer Bandwidth, matching its window.
 const SESSION_PEER_BANDWIDTH: u32 = 2_500_000;
-/// Embedded: announce a 500 ms buffer before `play`. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: announce a 500 ms buffer before `play`. No run-time cost: a timing or retry count.
 const SESSION_PLAY_BUFFER_EMBEDDED: Duration = Duration::from_millis(500);
 /// Device: announce a 1 s buffer before `play`.
 const SESSION_PLAY_BUFFER_DEVICE: Duration = Duration::from_secs(1);

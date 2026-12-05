@@ -280,7 +280,7 @@ impl PartialSectionSet {
     }
 }
 
-/// Embedded: 32 partial table keys on one program. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 32 partial table keys on one program. Provisional until measured (#4834): an EPG collection through EitCollector::for_profile would exercise it.
 const COLLECT_PARTIAL_KEYS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(32);
 /// Device: 128 partial keys for one service's tables.
 const COLLECT_PARTIAL_KEYS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(128);

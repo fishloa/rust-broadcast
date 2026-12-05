@@ -1405,7 +1405,7 @@ impl GpmfEntry {
     }
 }
 
-/// Embedded: 8 levels, deeper than a GoPro telemetry stream nests. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 8 levels, deeper than a GoPro telemetry stream nests. Provisional until measured (#4834): a GPMF metadata read would exercise it.
 const GPMF_MAX_DEPTH_EMBEDDED: u32 = 8;
 /// Device: 16 levels.
 const GPMF_MAX_DEPTH_DEVICE: u32 = 16;
@@ -1413,7 +1413,7 @@ const GPMF_MAX_DEPTH_DEVICE: u32 = 16;
 const GPMF_MAX_DEPTH_SERVER: u32 = 16;
 /// Headend: 16 levels.
 const GPMF_MAX_DEPTH_HEADEND: u32 = 16;
-/// Embedded: 4096 entries over one stream. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 4096 entries over one stream. Provisional until measured (#4834): a GPMF metadata read would exercise it.
 const GPMF_MAX_ENTRIES_EMBEDDED: usize = 4096;
 /// Device: 65 536 entries over one stream.
 const GPMF_MAX_ENTRIES_DEVICE: usize = 65_536;
@@ -1421,7 +1421,7 @@ const GPMF_MAX_ENTRIES_DEVICE: usize = 65_536;
 const GPMF_MAX_ENTRIES_SERVER: usize = 1 << 20;
 /// Headend: 1 048 576 entries over one stream.
 const GPMF_MAX_ENTRIES_HEADEND: usize = 1 << 20;
-/// Embedded: 65 536 values over one stream. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 65 536 values over one stream. Provisional until measured (#4834): a GPMF metadata read would exercise it.
 const GPMF_MAX_VALUES_EMBEDDED: usize = 65_536;
 /// Device: 1 048 576 values over one stream.
 const GPMF_MAX_VALUES_DEVICE: usize = 1 << 20;

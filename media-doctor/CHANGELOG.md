@@ -7,6 +7,7 @@
 - `payload::PLUGINS` and `st0601::St0601Decoder` are crate-private, and the duplicated TS-PES test packet helper has one home. Every limit and config preset keeps its typed `with_*` setter (#4795).
 
 - The HLS oracle test fails when `REQUIRE_MSV=1` and `mediastreamvalidator` is absent, so CI's macOS job cannot pass by skipping every case (#4793).
+- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 
 ### Added
 

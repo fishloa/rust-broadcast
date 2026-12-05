@@ -199,7 +199,7 @@ pub struct Verifier {
 /// The time source a [`Verifier`] reads nonce ages from.
 type Clock = Box<dyn Fn() -> jiff::Timestamp + Send + Sync>;
 
-/// Embedded: a short nonce life on a small device. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a short nonce life on a small device. No run-time cost: a timing or retry count.
 const DIGEST_NONCE_LIFETIME_EMBEDDED: Duration = Duration::from_secs(60);
 /// Device: one service's login window.
 const DIGEST_NONCE_LIFETIME_DEVICE: Duration = Duration::from_secs(300);
@@ -208,7 +208,7 @@ const DIGEST_NONCE_LIFETIME_SERVER: Duration = Duration::from_secs(600);
 /// Headend: a proxied caller's long replay window.
 const DIGEST_NONCE_LIFETIME_HEADEND: Duration = Duration::from_secs(900);
 
-/// Embedded: the smallest replay table. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the smallest replay table. Provisional until measured (#4834): an authenticated request with cookies and challenges would exercise it.
 const DIGEST_NC_CAPACITY_EMBEDDED: usize = 256;
 /// Device: one playback client's challenges.
 const DIGEST_NC_CAPACITY_DEVICE: usize = 1024;

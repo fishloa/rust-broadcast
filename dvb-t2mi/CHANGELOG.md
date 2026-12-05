@@ -6,6 +6,10 @@
 
 - `pump::RawLimits::for_profile` sizes the raw resynchronisation buffer by `broadcast_core::Profile` (Embedded now spans a corrupt prefix plus a worst-case 8202-byte packet); every field has a typed `with_*` setter (#4766).
 
+### Changed
+
+- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
+
 ## [17.0.0] - 2026-12-04
 ### Breaking
 

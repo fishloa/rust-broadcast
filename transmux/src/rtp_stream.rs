@@ -2597,7 +2597,7 @@ mod tests {
 }
 /// Every profile: the shared 4K-safe per-unit access unit ceiling (#4809).
 const RTP_STREAM_MAX_AU_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
-/// Embedded: 64 access units awaiting presentation order. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 64 access units awaiting presentation order. Provisional until measured (#4834): an RTP stream would exercise it.
 const RTP_STREAM_MAX_REORDER_WINDOW_EMBEDDED: usize = 64;
 /// Device: 256 access units, the depacketiser's former value.
 const RTP_STREAM_MAX_REORDER_WINDOW_DEVICE: usize = 256;
@@ -2605,7 +2605,7 @@ const RTP_STREAM_MAX_REORDER_WINDOW_DEVICE: usize = 256;
 const RTP_STREAM_MAX_REORDER_WINDOW_SERVER: usize = 256;
 /// Headend: 256 access units.
 const RTP_STREAM_MAX_REORDER_WINDOW_HEADEND: usize = 256;
-/// Embedded: 8 packets of sequence reorder. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 8 packets of sequence reorder. Provisional until measured (#4834): an RTP stream would exercise it.
 const RTP_STREAM_REORDER_DEPTH_EMBEDDED: usize = 8;
 /// Device: 16 packets, the depacketiser's former value.
 const RTP_STREAM_REORDER_DEPTH_DEVICE: usize = 16;
@@ -2613,7 +2613,7 @@ const RTP_STREAM_REORDER_DEPTH_DEVICE: usize = 16;
 const RTP_STREAM_REORDER_DEPTH_SERVER: usize = 16;
 /// Headend: 16 packets.
 const RTP_STREAM_REORDER_DEPTH_HEADEND: usize = 16;
-/// Embedded: 16 pending loss signals between drains. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 16 pending loss signals between drains. Provisional until measured (#4834): an RTP stream would exercise it.
 const RTP_STREAM_MAX_LOSS_EVENTS_EMBEDDED: core::num::NonZeroUsize = crate::units::non_zero(16);
 /// Device: 64 pending loss signals between drains.
 const RTP_STREAM_MAX_LOSS_EVENTS_DEVICE: core::num::NonZeroUsize = crate::units::non_zero(64);

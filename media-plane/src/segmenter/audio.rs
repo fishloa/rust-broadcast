@@ -980,7 +980,7 @@ mod follower_tests {
     }
 }
 
-/// Embedded: 8 leader cuts held for lagging audio. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 8 leader cuts held for lagging audio. Provisional until measured (#4834): an audio rendition follower would exercise it.
 const AUDIO_FOLLOWER_MAX_QUEUED_CUTS_EMBEDDED: usize = 8;
 /// Device: 16 leader cuts, the origin's value.
 const AUDIO_FOLLOWER_MAX_QUEUED_CUTS_DEVICE: usize = 16;
@@ -988,7 +988,7 @@ const AUDIO_FOLLOWER_MAX_QUEUED_CUTS_DEVICE: usize = 16;
 const AUDIO_FOLLOWER_MAX_QUEUED_CUTS_SERVER: usize = 16;
 /// Headend: 32 leader cuts.
 const AUDIO_FOLLOWER_MAX_QUEUED_CUTS_HEADEND: usize = 32;
-/// Embedded: 1024 audio samples before the first leader cut. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 1024 audio samples before the first leader cut. Provisional until measured (#4834): an audio rendition follower would exercise it.
 const AUDIO_FOLLOWER_MAX_HELD_SAMPLES_EMBEDDED: usize = 1024;
 /// Device: 4096 audio samples.
 const AUDIO_FOLLOWER_MAX_HELD_SAMPLES_DEVICE: usize = 4096;

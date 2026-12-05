@@ -132,7 +132,7 @@ pub struct DashifIngestConfig {
 /// Every profile: the old Headend buffered-object ceiling, 256 MiB (#4809).
 const INGEST_MAX_BUFFERED_OBJECT_BYTES: usize = 256 << 20;
 
-/// Embedded: the total buffered object bytes for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the total buffered object bytes for this deployment class. Provisional until measured (#4834): a DASH ingest session would exercise it.
 const INGEST_BUFFERED_BUDGET_BYTES_EMBEDDED: usize = 16 << 20;
 /// Device: the total buffered object bytes for this deployment class.
 const INGEST_BUFFERED_BUDGET_BYTES_DEVICE: usize = 64 << 20;
@@ -141,7 +141,7 @@ const INGEST_BUFFERED_BUDGET_BYTES_SERVER: usize = 256 << 20;
 /// Headend: the total buffered object bytes for this deployment class.
 const INGEST_BUFFERED_BUDGET_BYTES_HEADEND: usize = 512 << 20;
 
-/// Embedded: the buffered samples per object for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the buffered samples per object for this deployment class. Provisional until measured (#4834): a DASH ingest session would exercise it.
 const INGEST_MAX_BUFFERED_SAMPLES_EMBEDDED: usize = 256;
 /// Device: the buffered samples per object for this deployment class.
 const INGEST_MAX_BUFFERED_SAMPLES_DEVICE: usize = 1024;
@@ -150,7 +150,7 @@ const INGEST_MAX_BUFFERED_SAMPLES_SERVER: usize = 4096;
 /// Headend: the buffered samples per object for this deployment class.
 const INGEST_MAX_BUFFERED_SAMPLES_HEADEND: usize = 16 << 10;
 
-/// Embedded: the one read chunk for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the one read chunk for this deployment class. Provisional until measured (#4834): a DASH ingest session would exercise it.
 const INGEST_MAX_READ_BYTES_EMBEDDED: usize = 1 << 20;
 /// Device: the one read chunk for this deployment class.
 const INGEST_MAX_READ_BYTES_DEVICE: usize = 4 << 20;

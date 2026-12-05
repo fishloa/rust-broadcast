@@ -286,7 +286,7 @@ mod tests {
     }
 }
 
-/// Embedded: 2 segments queued behind a stalled pin. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 2 segments queued behind a stalled pin. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_EMBEDDED: usize = 2;
 /// Device: 4 segments queued behind a stalled pin.
 const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_DEVICE: usize = 4;
@@ -294,7 +294,7 @@ const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_DEVICE: usize = 4;
 const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_SERVER: usize = 8;
 /// Headend: 16 segments for a longer window.
 const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_HEADEND: usize = 16;
-/// Embedded: 5 s before a stalled pin is force-expired. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 5 s before a stalled pin is force-expired. No run-time cost: a timing or retry count.
 const PUBLISH_QUEUE_MAX_WAIT_EMBEDDED: core::time::Duration = core::time::Duration::from_secs(5);
 /// Device: 10 s before a stalled pin is force-expired.
 const PUBLISH_QUEUE_MAX_WAIT_DEVICE: core::time::Duration = core::time::Duration::from_secs(10);

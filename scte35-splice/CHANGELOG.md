@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
+
+
 ### Added
 
 - `tracker::TrackerLimits::for_profile` sizes the open-event cap by `broadcast_core::Profile` (Headend: 1024 cues); `with_max_open_events` replaces it (#4766).

@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Limits::for_profile` per-unit media ceilings are equal on every profile and never below their old maximum: `max_moov_bytes` 256 MiB (was 16/64/256/256 MiB), `max_sample_bytes` 64 MiB (was 16/64/64/64 MiB) and `max_fragment_bytes` 64 MiB (was 16/64/64/64 MiB); the sample and fragment ceilings name `broadcast_core::units::UNIT_BYTES_4K` (#4809).
 - `Limits::for_profile` `max_metadata_item_bytes` is 16 MiB on every profile (was 4/16/16/16 MiB), its old maximum (#4809).
+- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 
 ### Fixed
 

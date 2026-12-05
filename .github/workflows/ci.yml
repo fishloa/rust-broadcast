@@ -570,6 +570,10 @@ jobs:
         run: cargo build --manifest-path tools/differential-sweep/Cargo.toml --features head --locked
       - name: differential-sweep clippy
         run: cargo clippy --manifest-path tools/differential-sweep/Cargo.toml --features head --all-targets --locked -- -D warnings
+      # The WASM peak harness is its own workspace, so neither the workspace
+      # build nor its clippy lane compiles it (#4834).
+      - name: embedded-wasm-harness builds
+        run: cargo check --manifest-path tools/embedded-wasm-harness/Cargo.toml --locked
 
   docs:
     name: doc build

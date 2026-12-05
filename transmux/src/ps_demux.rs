@@ -2760,7 +2760,7 @@ mod unit_limit_tests {
     }
 }
 
-/// Embedded: 256 KiB examined to decide a stream's codec. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 256 KiB examined to decide a stream's codec. No run-time cost: a timing or retry count.
 const PS_DEMUX_MAX_PROBE_BYTES_EMBEDDED: usize = 256 * 1024;
 /// Device: 1 MiB, the probe the demuxer used before it became the caller's.
 const PS_DEMUX_MAX_PROBE_BYTES_DEVICE: usize = crate::units::BYTES_PER_MIB;
@@ -2768,7 +2768,7 @@ const PS_DEMUX_MAX_PROBE_BYTES_DEVICE: usize = crate::units::BYTES_PER_MIB;
 const PS_DEMUX_MAX_PROBE_BYTES_SERVER: usize = crate::units::BYTES_PER_MIB;
 /// Headend: 1 MiB, the packager's probe.
 const PS_DEMUX_MAX_PROBE_BYTES_HEADEND: usize = crate::units::BYTES_PER_MIB;
-/// Embedded: 512 samples held per stream before its track is announced. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 512 samples held per stream before its track is announced. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const PS_DEMUX_MAX_HELD_SAMPLES_EMBEDDED: usize = 512;
 /// Device: 4096 samples, the value the demuxer used before it became the caller's.
 const PS_DEMUX_MAX_HELD_SAMPLES_DEVICE: usize = 4096;
@@ -2786,7 +2786,7 @@ const PS_DEMUX_MAX_HELD_BYTES_SERVER: usize = 256 * crate::units::BYTES_PER_MIB;
 const PS_DEMUX_MAX_HELD_BYTES_HEADEND: usize = 256 * crate::units::BYTES_PER_MIB;
 /// Every profile: the old maximum aggregate PES hold, 512 MiB (#4809).
 const PS_DEMUX_MAX_TOTAL_HELD_BYTES: usize = 512 * crate::units::BYTES_PER_MIB;
-/// Embedded: 16 elementary streams. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 16 elementary streams. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const PS_DEMUX_MAX_STREAMS_EMBEDDED: usize = 16;
 /// Device: 64 elementary streams.
 const PS_DEMUX_MAX_STREAMS_DEVICE: usize = 64;

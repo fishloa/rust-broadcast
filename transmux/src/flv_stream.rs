@@ -2603,7 +2603,7 @@ mod tests {
     }
 }
 
-/// Embedded: 16 levels and 1024 values, a small encoder's onMetaData. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 16 levels and 1024 values, a small encoder's onMetaData. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const FLV_DEMUX_AMF0_EMBEDDED: Amf0Limits = Amf0Limits {
     max_depth: 16,
     max_values: 1024,
@@ -2623,7 +2623,7 @@ const FLV_DEMUX_AMF0_HEADEND: Amf0Limits = Amf0Limits {
     max_depth: 32,
     max_values: 4096,
 };
-/// Embedded: 256 KiB scanned per feed behind a damaged header. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 256 KiB scanned per feed behind a damaged header. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const FLV_DEMUX_MAX_RESYNC_BYTES_EMBEDDED: core::num::NonZeroUsize =
     crate::units::non_zero(256 * 1024);
 /// Device: 1 MiB scanned per feed behind a damaged header.

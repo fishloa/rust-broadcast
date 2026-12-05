@@ -839,7 +839,7 @@ mod last_dts_tests {
     }
 }
 
-/// Embedded: 1800 samples, 30 s of a 60 fps anchor. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 1800 samples, 30 s of a 60 fps anchor. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const PENDING_MAX_SAMPLES_EMBEDDED: core::num::NonZeroUsize = crate::units::non_zero(1800);
 /// Device: 7200 samples, 60 s of an anchor at 120 frames a second.
 const PENDING_MAX_SAMPLES_DEVICE: core::num::NonZeroUsize = crate::units::non_zero(7200);

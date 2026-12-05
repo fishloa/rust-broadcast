@@ -532,7 +532,11 @@ def refresh_lock(apply: bool) -> int:
     return 0
 
 
-SIDE_WORKSPACES = (("demo", False), ("tools/differential-sweep", True))
+SIDE_WORKSPACES = (
+    ("demo", False),
+    ("tools/differential-sweep", True),
+    ("tools/embedded-wasm-harness", True),
+)
 
 
 def refresh_side_lock(manifest_dir: str, apply: bool, fatal_offline: bool) -> int:

@@ -135,7 +135,7 @@ impl ReassemblerLimits {
 }
 /// Every profile: the old Headend carousel module ceiling, 64 MiB (#4809).
 const REASSEMBLER_MODULE: u32 = 64 << 20;
-/// Embedded: 2 MiB held across carousels. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 2 MiB held across carousels. Provisional until measured (#4834): a DSM-CC carousel assembly would exercise it.
 const REASSEMBLER_BYTES_EMBEDDED: usize = 2 << 20;
 /// Device: 8 MiB held across carousels.
 const REASSEMBLER_BYTES_DEVICE: usize = 8 << 20;
@@ -143,7 +143,7 @@ const REASSEMBLER_BYTES_DEVICE: usize = 8 << 20;
 const REASSEMBLER_BYTES_SERVER: usize = 32 << 20;
 /// Headend: 128 MiB held across a whole multiplex's carousels.
 const REASSEMBLER_BYTES_HEADEND: usize = 128 << 20;
-/// Embedded: 4 in-progress modules. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 4 in-progress modules. Provisional until measured (#4834): a DSM-CC carousel assembly would exercise it.
 const REASSEMBLER_SLOTS_EMBEDDED: usize = 4;
 /// Device: 16 in-progress modules.
 const REASSEMBLER_SLOTS_DEVICE: usize = 16;
@@ -151,7 +151,7 @@ const REASSEMBLER_SLOTS_DEVICE: usize = 16;
 const REASSEMBLER_SLOTS_SERVER: usize = 64;
 /// Headend: 256 in-progress modules across the multiplex.
 const REASSEMBLER_SLOTS_HEADEND: usize = 256;
-/// Embedded: 256 feed calls without a block before eviction. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 256 feed calls without a block before eviction. Provisional until measured (#4834): a DSM-CC carousel assembly would exercise it.
 const REASSEMBLER_IDLE_EMBEDDED: u64 = 256;
 /// Device: 512 feed calls without a block before eviction.
 const REASSEMBLER_IDLE_DEVICE: u64 = 512;
