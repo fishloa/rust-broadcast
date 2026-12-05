@@ -2,7 +2,7 @@
 
 use core::time::Duration;
 
-use crate::time::{instant_micros, micros_as_duration, micros_at};
+use crate::time::{instant_micros, micros_as_duration};
 use broadcast_core::stage::Instant;
 
 /// Plain-data snapshot of the stall memory, for session persistence.
@@ -59,7 +59,7 @@ pub(crate) fn decayed(peak: u64, age: u64, hold: u64, decay: u64) -> u64 {
 }
 
 fn age_at(now: Instant, at: Instant) -> u64 {
-    micros_at(now).saturating_sub(micros_at(at))
+    now.as_micros().saturating_sub(at.as_micros())
 }
 
 #[derive(Clone, Debug)]
@@ -86,12 +86,15 @@ impl MaxHold {
 
     /// Anchor a restored-but-unplaced snapshot at the clock reading `now`.
     pub(crate) fn anchor(&mut self, now: Instant) {
-        if let Some(age) = self.pending_age.take() {
-            if micros_at(now) >= age {
+        if self.pending_age.is_some() {
+            let age = self.pending_age_at(now);
+            if now.as_micros() >= age {
                 self.at = Some(now.saturating_sub(crate::time::micros_as_duration(age)));
+                self.pending_age = None;
+                self.pending_at = None;
             } else {
                 self.pending_age = Some(age);
-                self.pending_at.get_or_insert(now);
+                self.pending_at = Some(now);
             }
         }
     }
@@ -99,7 +102,7 @@ impl MaxHold {
     fn pending_age_at(&self, now: Instant) -> u64 {
         let age = self.pending_age.unwrap_or(0);
         age.saturating_add(self.pending_at.map_or(0, |at| {
-            crate::time::micros_at(now).saturating_sub(crate::time::micros_at(at))
+            now.as_micros().saturating_sub(at.as_micros())
         }))
     }
 
@@ -157,6 +160,22 @@ mod tests {
     use super::{MaxHold, StallMemorySnapshot};
     use broadcast_core::stage::Instant;
     use core::time::Duration;
+
+    #[test]
+    fn a_restored_peak_keeps_aging_when_the_clock_passes_the_recorded_age() {
+        let mut hold = MaxHold::new(60_000_000, 120_000_000);
+        hold.restore(StallMemorySnapshot::new(
+            Duration::from_millis(1_000),
+            Duration::from_secs(60),
+        ));
+        hold.anchor(Instant::ZERO);
+        hold.anchor(Instant::from_millis(61_000));
+        assert_eq!(
+            hold.snapshot(Instant::from_millis(61_000)).age,
+            Duration::from_secs(121)
+        );
+        assert_eq!(hold.value(Instant::from_millis(61_000)), 491_666);
+    }
 
     #[test]
     fn a_restored_peak_ages_from_the_first_clock_reading() {
