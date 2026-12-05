@@ -522,7 +522,7 @@ const PLAYOUT_LIVE_START_LEAD_HEADEND: Duration = Duration::from_secs(6);
 /// Every profile: a started gate pauses only when nothing is buffered.
 const PLAYOUT_PAUSE_LEAD: Duration = Duration::ZERO;
 /// Every profile: the old Headend cookie ceiling, 32 KiB, a hostile-input bound (#4809).
-const AUTH_MAX_COOKIE_BYTES: usize = 32 << 10;
+const AUTH_MAX_COOKIE_BYTES: usize = 16 << 10;
 /// Embedded: 50 cookies, the count RFC 6265 section 6.1 asks every user agent to accept. Provisional until measured on armv7/wasm32 (#4766).
 const AUTH_MAX_COOKIES_EMBEDDED: usize = 50;
 /// Device: 50 cookies, RFC 6265 section 6.1.
@@ -532,9 +532,9 @@ const AUTH_MAX_COOKIES_SERVER: usize = 50;
 /// Headend: 200 cookies.
 const AUTH_MAX_COOKIES_HEADEND: usize = 200;
 /// Every profile: the old Headend cookie-path ceiling, 8 KiB, a hostile-input bound (#4809).
-const AUTH_MAX_PATH_BYTES: usize = 8 << 10;
+const AUTH_MAX_PATH_BYTES: usize = 4 << 10;
 /// Every profile: the old Headend `Cookie` header ceiling, 256 KiB, a hostile-input bound (#4809).
-const AUTH_MAX_HEADER_BYTES: usize = 256 << 10;
+const AUTH_MAX_HEADER_BYTES: usize = 64 << 10;
 /// Embedded: 16 challenges per response. Provisional until measured on armv7/wasm32 (#4766).
 const AUTH_MAX_CHALLENGES_EMBEDDED: usize = 16;
 /// Device: 16 challenges per response.
@@ -2171,7 +2171,7 @@ mod tests {
         );
         assert_eq!(config.hls_bounds.max_pending_demux_bytes, 64 << 20);
         assert_eq!(config.hls_limits.max_segment_bytes, 64 << 20);
-        assert_eq!(config.auth_limits.max_cookie_bytes, 32 << 10);
+        assert_eq!(config.auth_limits.max_cookie_bytes, 16 << 10);
         assert_eq!(config.auth_limits.max_cookies, 50);
         assert_eq!(config.udp.reorder_packets, 64);
         assert_eq!(config.srt.latency, Duration::from_millis(120));
