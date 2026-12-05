@@ -5869,3 +5869,7 @@ _Unreleased — `transmux` has not yet been published to crates.io._
 ### Changed
 
 - The 4K gate now drives synthetic 20 MiB units through TS mux/demux and fMP4 writer/reader plus a 5 MiB RTP access unit, all under `Profile::Embedded`; each assertion fails with the former cap (#4809).
+
+### Changed
+
+- `PsDemuxLimits::max_total_held_bytes` is 512 MiB on every profile (was 16/128/512/512 MiB), never below the per-stream hold (#4809).

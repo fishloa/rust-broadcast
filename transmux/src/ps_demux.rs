@@ -2784,14 +2784,8 @@ const PS_DEMUX_MAX_HELD_BYTES_DEVICE: usize = 64 * crate::units::BYTES_PER_MIB;
 const PS_DEMUX_MAX_HELD_BYTES_SERVER: usize = 256 * crate::units::BYTES_PER_MIB;
 /// Headend: 256 MiB, the packager's value.
 const PS_DEMUX_MAX_HELD_BYTES_HEADEND: usize = 256 * crate::units::BYTES_PER_MIB;
-/// Embedded: 16 MiB held across every stream. Provisional until measured on armv7/wasm32 (#4766).
-const PS_DEMUX_MAX_TOTAL_HELD_BYTES_EMBEDDED: usize = 16 * crate::units::BYTES_PER_MIB;
-/// Device: 128 MiB held across every stream.
-const PS_DEMUX_MAX_TOTAL_HELD_BYTES_DEVICE: usize = 128 * crate::units::BYTES_PER_MIB;
-/// Server: 512 MiB, the origin's file value.
-const PS_DEMUX_MAX_TOTAL_HELD_BYTES_SERVER: usize = 512 * crate::units::BYTES_PER_MIB;
-/// Headend: 512 MiB, the packager's value.
-const PS_DEMUX_MAX_TOTAL_HELD_BYTES_HEADEND: usize = 512 * crate::units::BYTES_PER_MIB;
+/// Every profile: the old maximum aggregate PES hold, 512 MiB (#4809).
+const PS_DEMUX_MAX_TOTAL_HELD_BYTES: usize = 512 * crate::units::BYTES_PER_MIB;
 /// Embedded: 16 elementary streams. Provisional until measured on armv7/wasm32 (#4766).
 const PS_DEMUX_MAX_STREAMS_EMBEDDED: usize = 16;
 /// Device: 64 elementary streams.
@@ -2833,12 +2827,7 @@ impl PsDemuxLimits {
                 PS_DEMUX_MAX_HELD_BYTES_SERVER,
                 PS_DEMUX_MAX_HELD_BYTES_HEADEND,
             ),
-            max_total_held_bytes: profile.select(
-                PS_DEMUX_MAX_TOTAL_HELD_BYTES_EMBEDDED,
-                PS_DEMUX_MAX_TOTAL_HELD_BYTES_DEVICE,
-                PS_DEMUX_MAX_TOTAL_HELD_BYTES_SERVER,
-                PS_DEMUX_MAX_TOTAL_HELD_BYTES_HEADEND,
-            ),
+            max_total_held_bytes: PS_DEMUX_MAX_TOTAL_HELD_BYTES,
             max_streams: profile.select(
                 PS_DEMUX_MAX_STREAMS_EMBEDDED,
                 PS_DEMUX_MAX_STREAMS_DEVICE,
@@ -2930,7 +2919,7 @@ mod ps_demux_limits_presets {
                 "max_held_bytes"
             );
             assert_eq!(
-                limits.max_total_held_bytes, PS_DEMUX_MAX_TOTAL_HELD_BYTES_EMBEDDED,
+                limits.max_total_held_bytes, PS_DEMUX_MAX_TOTAL_HELD_BYTES,
                 "max_total_held_bytes"
             );
             assert_eq!(
@@ -2962,7 +2951,7 @@ mod ps_demux_limits_presets {
                 "max_held_bytes"
             );
             assert_eq!(
-                limits.max_total_held_bytes, PS_DEMUX_MAX_TOTAL_HELD_BYTES_DEVICE,
+                limits.max_total_held_bytes, PS_DEMUX_MAX_TOTAL_HELD_BYTES,
                 "max_total_held_bytes"
             );
             assert_eq!(
@@ -2994,7 +2983,7 @@ mod ps_demux_limits_presets {
                 "max_held_bytes"
             );
             assert_eq!(
-                limits.max_total_held_bytes, PS_DEMUX_MAX_TOTAL_HELD_BYTES_SERVER,
+                limits.max_total_held_bytes, PS_DEMUX_MAX_TOTAL_HELD_BYTES,
                 "max_total_held_bytes"
             );
             assert_eq!(
@@ -3026,7 +3015,7 @@ mod ps_demux_limits_presets {
                 "max_held_bytes"
             );
             assert_eq!(
-                limits.max_total_held_bytes, PS_DEMUX_MAX_TOTAL_HELD_BYTES_HEADEND,
+                limits.max_total_held_bytes, PS_DEMUX_MAX_TOTAL_HELD_BYTES,
                 "max_total_held_bytes"
             );
             assert_eq!(
