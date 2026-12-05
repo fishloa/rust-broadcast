@@ -1058,14 +1058,8 @@ const FILE_STREAM_READ_AHEAD_HEADEND: core::time::Duration = core::time::Duratio
 const FILE_STREAM_INTERLEAVE_SKEW: core::time::Duration = core::time::Duration::from_secs(1);
 /// Every profile waits 10 s of media for every track to appear, the origin's file value.
 const FILE_STREAM_START_WINDOW: core::time::Duration = core::time::Duration::from_secs(10);
-/// Embedded: 4 MiB fed before the start window closes. Provisional until measured on armv7/wasm32 (#4766).
-const FILE_STREAM_START_WINDOW_BYTES_EMBEDDED: usize = 4 * crate::preset_units::BYTES_PER_MIB;
-/// Device: 16 MiB fed before the start window closes.
-const FILE_STREAM_START_WINDOW_BYTES_DEVICE: usize = 16 * crate::preset_units::BYTES_PER_MIB;
-/// Server: 16 MiB, the origin's file value.
-const FILE_STREAM_START_WINDOW_BYTES_SERVER: usize = 16 * crate::preset_units::BYTES_PER_MIB;
-/// Headend: 16 MiB fed before the start window closes.
-const FILE_STREAM_START_WINDOW_BYTES_HEADEND: usize = 16 * crate::preset_units::BYTES_PER_MIB;
+/// Every profile: the shared 4K-safe per-unit file start window ceiling (#4809).
+const FILE_STREAM_START_WINDOW_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
 /// Every profile keeps 64 presentation times, above the deepest decoder reorder (16 frames).
 const FILE_STREAM_PTS_WINDOW: usize = 64;
 /// Embedded: 64 samples per drain, short slices on a small core. Provisional until measured on armv7/wasm32 (#4766).
@@ -1104,12 +1098,7 @@ impl FileStreamLimits {
             ),
             interleave_skew: FILE_STREAM_INTERLEAVE_SKEW,
             start_window: FILE_STREAM_START_WINDOW,
-            start_window_bytes: profile.select(
-                FILE_STREAM_START_WINDOW_BYTES_EMBEDDED,
-                FILE_STREAM_START_WINDOW_BYTES_DEVICE,
-                FILE_STREAM_START_WINDOW_BYTES_SERVER,
-                FILE_STREAM_START_WINDOW_BYTES_HEADEND,
-            ),
+            start_window_bytes: FILE_STREAM_START_WINDOW_BYTES,
             pts_window: FILE_STREAM_PTS_WINDOW,
             max_samples_per_drain: profile.select(
                 FILE_STREAM_MAX_SAMPLES_PER_DRAIN_EMBEDDED,
@@ -1243,7 +1232,7 @@ mod file_stream_limits_presets {
                 "start_window"
             );
             assert_eq!(
-                limits.start_window_bytes, FILE_STREAM_START_WINDOW_BYTES_EMBEDDED,
+                limits.start_window_bytes, FILE_STREAM_START_WINDOW_BYTES,
                 "start_window_bytes"
             );
             assert_eq!(limits.pts_window, FILE_STREAM_PTS_WINDOW, "pts_window");
@@ -1291,7 +1280,7 @@ mod file_stream_limits_presets {
                 "start_window"
             );
             assert_eq!(
-                limits.start_window_bytes, FILE_STREAM_START_WINDOW_BYTES_DEVICE,
+                limits.start_window_bytes, FILE_STREAM_START_WINDOW_BYTES,
                 "start_window_bytes"
             );
             assert_eq!(limits.pts_window, FILE_STREAM_PTS_WINDOW, "pts_window");
@@ -1331,7 +1320,7 @@ mod file_stream_limits_presets {
                 "start_window"
             );
             assert_eq!(
-                limits.start_window_bytes, FILE_STREAM_START_WINDOW_BYTES_SERVER,
+                limits.start_window_bytes, FILE_STREAM_START_WINDOW_BYTES,
                 "start_window_bytes"
             );
             assert_eq!(limits.pts_window, FILE_STREAM_PTS_WINDOW, "pts_window");
@@ -1371,7 +1360,7 @@ mod file_stream_limits_presets {
                 "start_window"
             );
             assert_eq!(
-                limits.start_window_bytes, FILE_STREAM_START_WINDOW_BYTES_HEADEND,
+                limits.start_window_bytes, FILE_STREAM_START_WINDOW_BYTES,
                 "start_window_bytes"
             );
             assert_eq!(limits.pts_window, FILE_STREAM_PTS_WINDOW, "pts_window");

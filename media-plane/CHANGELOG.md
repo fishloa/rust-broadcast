@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SegmenterLimits::for_profile` IDR hold is 64 MiB on every profile (was 4/16/32/64 MiB) and `FileStreamLimits::for_profile` start window is 64 MiB (was 4/16/16/16 MiB), so a 4K file stream never stalls on a small profile (#4809).
+
 ### Breaking
 
 - Pacing, publish-queue and segmenter-timeline clocks come from the caller's `broadcast_core::stage::Instant`: `StreamingFileSession` uses the `Stage::feed` now, `IngestDriver::now` carries it to segmenters, and `next_due` returns a stage instant. `WallClock` is deleted. A new `deadlines` guard rejects unreviewed host-clock reads in this crate and `dvb-ci-runtime`; the one blocking `SegmentWriter::publish_segment` wait is documented and allowlisted (#4801).

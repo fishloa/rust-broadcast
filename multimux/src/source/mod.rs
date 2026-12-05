@@ -1214,7 +1214,7 @@ mod server_preset_pins {
 
         let segmenter =
             media_plane::segmenter::program::SegmenterLimits::for_profile(Profile::Server);
-        assert_eq!(segmenter.idr_hold_max_bytes, 32 * MIB);
+        assert_eq!(segmenter.idr_hold_max_bytes, 64 * MIB);
         assert_eq!(segmenter.start_gate_max_video_dropped, 1800);
         assert_eq!(segmenter.caption_scan_window, Duration::from_secs(10));
         assert_eq!(segmenter.pump_batch_items, nz(512));

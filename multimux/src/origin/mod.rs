@@ -4105,7 +4105,7 @@ mod tests {
                 "admin",
                 "hunter2",
                 OUTPUT_AUTH_REALM,
-                crate::config::DEFAULT_DIGEST_LIMITS,
+                broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Server),
                 jiff::Timestamp::now,
             )
             .expect("OS random source"),
@@ -4132,7 +4132,7 @@ mod tests {
             "admin",
             "hunter2",
             OUTPUT_AUTH_REALM,
-            crate::config::DEFAULT_DIGEST_LIMITS,
+            broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Server),
             jiff::Timestamp::now,
         )
         .expect("OS random source");
@@ -4160,7 +4160,7 @@ mod tests {
             "admin",
             "hunter2",
             OUTPUT_AUTH_REALM,
-            crate::config::DEFAULT_DIGEST_LIMITS,
+            broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Server),
             jiff::Timestamp::now,
         )
         .expect("OS random source");
@@ -4208,7 +4208,7 @@ mod tests {
             "admin",
             "hunter2",
             OUTPUT_AUTH_REALM,
-            crate::config::DEFAULT_DIGEST_LIMITS,
+            broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Server),
             move || {
                 jiff::Timestamp::from_second(
                     i64::try_from(clock_now.load(Ordering::SeqCst)).unwrap(),
@@ -4229,7 +4229,7 @@ mod tests {
         // Advance the clock past the nonce lifetime before the client's
         // (otherwise-correct) answer ever reaches the server.
         now.fetch_add(
-            crate::config::DEFAULT_DIGEST_LIMITS
+            broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Server)
                 .nonce_lifetime
                 .as_secs()
                 + 1,

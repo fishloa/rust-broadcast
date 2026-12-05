@@ -680,7 +680,7 @@ async fn run_config_digest_auth_success() {
         "camuser",
         "camsecret",
         "IP Camera",
-        multimux::config::DEFAULT_DIGEST_LIMITS,
+        broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Server),
         jiff::Timestamp::now,
     )
     .expect("OS random source");
@@ -728,7 +728,7 @@ async fn run_config_digest_auth_wrong_password() {
         "camuser",
         "camsecret",
         "IP Camera",
-        multimux::config::DEFAULT_DIGEST_LIMITS,
+        broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Server),
         jiff::Timestamp::now,
     )
     .expect("OS random source");

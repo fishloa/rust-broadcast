@@ -83,12 +83,7 @@ impl ReassemblerLimits {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_module_size: profile.select(
-                REASSEMBLER_MODULE_EMBEDDED,
-                REASSEMBLER_MODULE_DEVICE,
-                REASSEMBLER_MODULE_SERVER,
-                REASSEMBLER_MODULE_HEADEND,
-            ),
+            max_module_size: REASSEMBLER_MODULE,
             max_total_bytes: profile.select(
                 REASSEMBLER_BYTES_EMBEDDED,
                 REASSEMBLER_BYTES_DEVICE,
@@ -138,15 +133,8 @@ impl ReassemblerLimits {
         self
     }
 }
-
-/// Embedded: 1 MiB modules on one small program. Provisional until measured on armv7/wasm32 (#4766).
-const REASSEMBLER_MODULE_EMBEDDED: u32 = 1 << 20;
-/// Device: 4 MiB modules a player may fetch.
-const REASSEMBLER_MODULE_DEVICE: u32 = 4 << 20;
-/// Server: 16 MiB modules a live origin receives.
-const REASSEMBLER_MODULE_SERVER: u32 = 16 << 20;
-/// Headend: 64 MiB modules, the largest whole-carousel file.
-const REASSEMBLER_MODULE_HEADEND: u32 = 64 << 20;
+/// Every profile: the shared 4K-safe per-unit carousel module ceiling (#4809).
+const REASSEMBLER_MODULE: u32 = broadcast_common::unit_caps::UNIT_BYTES_4K as u32;
 /// Embedded: 2 MiB held across carousels. Provisional until measured on armv7/wasm32 (#4766).
 const REASSEMBLER_BYTES_EMBEDDED: usize = 2 << 20;
 /// Device: 8 MiB held across carousels.
@@ -942,7 +930,7 @@ mod tests {
         assert_eq!(
             server,
             ReassemblerLimits {
-                max_module_size: 16 << 20,
+                max_module_size: 64 << 20,
                 max_total_bytes: 32 << 20,
                 max_slots: 64,
                 max_idle: 1024,

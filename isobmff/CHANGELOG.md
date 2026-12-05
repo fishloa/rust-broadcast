@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `Limits::for_profile` per-unit ceilings are 64 MiB on every profile: moov 16/64/256/256 MiB, sample 16/64/64/64 MiB, fragment 16/64/64/64 MiB, metadata item 4/16/16/16 MiB and top-level carried boxes 0/0/1/16 MiB before (#4809). Counts and scan budgets still scale.
+
 ### Breaking
 
 - `ProtectionSchemeInfoBox` is `#[non_exhaustive]` and carries the wire order of its children privately; build one with `ProtectionSchemeInfoBox::new` (#4787).

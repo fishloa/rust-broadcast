@@ -3,6 +3,10 @@
 All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
+
+### Changed
+
+- `DashBounds::for_profile` UTC response cap is 64 MiB on every profile (was 1/4/4/16 KiB); `PullLimits::for_profile` reads an MPD of 64 MiB with 64 MiB attributes on every profile (was 1/4/16/64 MiB and 16/64/256/1024 KiB) (#4809).
 ### Changed
 
 - Every profile, Embedded included, accepts a 4K media segment: `PullLimits::max_segment_bytes` and `DashifIngestLimits::max_object_bytes` are 64 MiB on all four profiles (Server was 128 MiB, Headend 256 MiB and 512 MiB, Embedded 32 MiB). A per-unit byte cap is a ceiling, not an allocation, so profiles differ in counts and concurrency only (#4766).

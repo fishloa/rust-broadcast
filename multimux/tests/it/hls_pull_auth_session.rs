@@ -186,7 +186,7 @@ async fn serve() -> Origin {
             DIGEST_USER,
             DIGEST_PASSWORD,
             DIGEST_REALM,
-            multimux::config::DEFAULT_DIGEST_LIMITS,
+            broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Server),
             jiff::Timestamp::now,
         )
         .expect("OS random source"),

@@ -2595,15 +2595,8 @@ mod tests {
         assert!(hold <= MAX_REORDER_DEPTH + 1, "held {hold}");
     }
 }
-
-/// Embedded: 1 MiB, one HD access unit of a camera stream. Provisional until measured on armv7/wasm32 (#4766).
-const RTP_STREAM_MAX_AU_BYTES_EMBEDDED: usize = crate::units::BYTES_PER_MIB;
-/// Device: 4 MiB, the value the depacketiser used before it became the caller's.
-const RTP_STREAM_MAX_AU_BYTES_DEVICE: usize = 4 * crate::units::BYTES_PER_MIB;
-/// Server: 4 MiB, the origin's value.
-const RTP_STREAM_MAX_AU_BYTES_SERVER: usize = 4 * crate::units::BYTES_PER_MIB;
-/// Headend: 4 MiB, one UHD access unit.
-const RTP_STREAM_MAX_AU_BYTES_HEADEND: usize = 4 * crate::units::BYTES_PER_MIB;
+/// Every profile: the shared 4K-safe per-unit access unit ceiling (#4809).
+const RTP_STREAM_MAX_AU_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
 /// Embedded: 64 access units awaiting presentation order. Provisional until measured on armv7/wasm32 (#4766).
 const RTP_STREAM_MAX_REORDER_WINDOW_EMBEDDED: usize = 64;
 /// Device: 256 access units, the depacketiser's former value.
@@ -2637,12 +2630,7 @@ impl RtpStreamLimits {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_au_bytes: profile.select(
-                RTP_STREAM_MAX_AU_BYTES_EMBEDDED,
-                RTP_STREAM_MAX_AU_BYTES_DEVICE,
-                RTP_STREAM_MAX_AU_BYTES_SERVER,
-                RTP_STREAM_MAX_AU_BYTES_HEADEND,
-            ),
+            max_au_bytes: RTP_STREAM_MAX_AU_BYTES,
             max_reorder_window: profile.select(
                 RTP_STREAM_MAX_REORDER_WINDOW_EMBEDDED,
                 RTP_STREAM_MAX_REORDER_WINDOW_DEVICE,
@@ -2711,7 +2699,7 @@ mod rtp_stream_limits_presets {
         {
             let limits = RtpStreamLimits::for_profile(Profile::Embedded);
             assert_eq!(
-                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES_EMBEDDED,
+                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES,
                 "max_au_bytes"
             );
             assert_eq!(
@@ -2734,7 +2722,7 @@ mod rtp_stream_limits_presets {
         {
             let limits = RtpStreamLimits::for_profile(Profile::Device);
             assert_eq!(
-                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES_DEVICE,
+                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES,
                 "max_au_bytes"
             );
             assert_eq!(
@@ -2757,7 +2745,7 @@ mod rtp_stream_limits_presets {
         {
             let limits = RtpStreamLimits::for_profile(Profile::Server);
             assert_eq!(
-                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES_SERVER,
+                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES,
                 "max_au_bytes"
             );
             assert_eq!(
@@ -2780,7 +2768,7 @@ mod rtp_stream_limits_presets {
         {
             let limits = RtpStreamLimits::for_profile(Profile::Headend);
             assert_eq!(
-                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES_HEADEND,
+                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES,
                 "max_au_bytes"
             );
             assert_eq!(

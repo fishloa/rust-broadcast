@@ -6802,15 +6802,8 @@ mod transform_property_tests {
         );
     }
 }
-
-/// Embedded: 4 MiB held for the IDR fallback. Provisional until measured on armv7/wasm32 (#4766).
-const SEGMENTER_IDR_HOLD_MAX_BYTES_EMBEDDED: usize = 4 * crate::preset_units::BYTES_PER_MIB;
-/// Device: 16 MiB held for the IDR fallback.
-const SEGMENTER_IDR_HOLD_MAX_BYTES_DEVICE: usize = 16 * crate::preset_units::BYTES_PER_MIB;
-/// Server: 32 MiB, the origin's value.
-const SEGMENTER_IDR_HOLD_MAX_BYTES_SERVER: usize = 32 * crate::preset_units::BYTES_PER_MIB;
-/// Headend: 64 MiB for high-bitrate contribution feeds.
-const SEGMENTER_IDR_HOLD_MAX_BYTES_HEADEND: usize = 64 * crate::preset_units::BYTES_PER_MIB;
+/// Every profile: the shared 4K-safe per-unit IDR hold ceiling (#4809).
+const SEGMENTER_IDR_HOLD_MAX_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
 /// Embedded: 600 video samples, 10 s at 60 fps, before the gate opens anyway. Provisional until measured on armv7/wasm32 (#4766).
 const SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_EMBEDDED: u64 = 600;
 /// Device: 1800 video samples, 30 s at 60 fps.
@@ -6848,12 +6841,7 @@ impl SegmenterLimits {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            idr_hold_max_bytes: profile.select(
-                SEGMENTER_IDR_HOLD_MAX_BYTES_EMBEDDED,
-                SEGMENTER_IDR_HOLD_MAX_BYTES_DEVICE,
-                SEGMENTER_IDR_HOLD_MAX_BYTES_SERVER,
-                SEGMENTER_IDR_HOLD_MAX_BYTES_HEADEND,
-            ),
+            idr_hold_max_bytes: SEGMENTER_IDR_HOLD_MAX_BYTES,
             start_gate_max_video_dropped: profile.select(
                 SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_EMBEDDED,
                 SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_DEVICE,
@@ -6962,7 +6950,7 @@ mod segmenter_limits_presets {
         {
             let limits = SegmenterLimits::for_profile(Profile::Embedded);
             assert_eq!(
-                limits.idr_hold_max_bytes, SEGMENTER_IDR_HOLD_MAX_BYTES_EMBEDDED,
+                limits.idr_hold_max_bytes, SEGMENTER_IDR_HOLD_MAX_BYTES,
                 "idr_hold_max_bytes"
             );
             assert_eq!(
@@ -7011,7 +6999,7 @@ mod segmenter_limits_presets {
         {
             let limits = SegmenterLimits::for_profile(Profile::Device);
             assert_eq!(
-                limits.idr_hold_max_bytes, SEGMENTER_IDR_HOLD_MAX_BYTES_DEVICE,
+                limits.idr_hold_max_bytes, SEGMENTER_IDR_HOLD_MAX_BYTES,
                 "idr_hold_max_bytes"
             );
             assert_eq!(
@@ -7059,7 +7047,7 @@ mod segmenter_limits_presets {
         {
             let limits = SegmenterLimits::for_profile(Profile::Server);
             assert_eq!(
-                limits.idr_hold_max_bytes, SEGMENTER_IDR_HOLD_MAX_BYTES_SERVER,
+                limits.idr_hold_max_bytes, SEGMENTER_IDR_HOLD_MAX_BYTES,
                 "idr_hold_max_bytes"
             );
             assert_eq!(
@@ -7107,7 +7095,7 @@ mod segmenter_limits_presets {
         {
             let limits = SegmenterLimits::for_profile(Profile::Headend);
             assert_eq!(
-                limits.idr_hold_max_bytes, SEGMENTER_IDR_HOLD_MAX_BYTES_HEADEND,
+                limits.idr_hold_max_bytes, SEGMENTER_IDR_HOLD_MAX_BYTES,
                 "idr_hold_max_bytes"
             );
             assert_eq!(

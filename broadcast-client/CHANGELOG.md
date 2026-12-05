@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `Config::for_profile` manifest and Smooth manifest caps are 64 MiB on every profile (was 4/4/4/16 MiB); HLS init bytes 64 MiB (was 4/16/64/64 MiB); auth header caps 64 MiB (was 4/4/4/16 KiB cookie, 1/1/1/4 KiB path, 16/16/16/64 KiB header) (#4809). Counts, timings and held capacities still scale.
+
 ### Breaking
 
 - `Config::for_profile` now takes RTSP limits from `rtsp_runtime::RtspLimits::for_profile`: Server changes `max_head_bytes` 64 KiB to 128 KiB, `max_message_bytes` 2 MiB to 4 MiB, `max_inbound_bytes` 1 MiB to 4 MiB, `max_session_warnings` 16 to 128, `max_pending_media_frames` 1024 to 128, `max_drain_items` 64 to 256 and `max_auth_retries` 3 to 4. `max_pending_requests` (64), `min_keepalive_interval` (1 s) and `max_auth_challenges` (16) are unchanged (#4775).

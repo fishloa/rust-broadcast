@@ -5099,11 +5099,28 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 name = "workspace-guards"
 version = "0.1.0"
 dependencies = [
+ "broadcast-auth",
+ "broadcast-client",
+ "broadcast-common",
  "broadcast-core",
+ "broadcast-dash",
+ "broadcast-hls",
+ "broadcast-matroska",
+ "broadcast-smooth",
+ "dash-runtime",
+ "dvb-si",
+ "dvr-runtime",
+ "isobmff",
+ "media-plane",
+ "mpeg-ps",
  "proc-macro2",
+ "rtsp-runtime",
  "serde_json",
+ "ssai-runtime",
  "syn 3.0.10",
  "test-fixtures",
+ "test-harness",
+ "transmux",
 ]
 
 [[package]]

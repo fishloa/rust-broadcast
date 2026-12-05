@@ -206,6 +206,7 @@ pub mod modular;
 pub mod parity;
 pub mod sdp;
 pub mod time;
+pub mod unit_caps;
 mod wire_enum;
 #[cfg(feature = "xml")]
 pub mod xml;

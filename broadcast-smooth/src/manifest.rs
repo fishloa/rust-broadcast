@@ -344,15 +344,8 @@ const SMOOTH_MAX_CHUNK_RUN_DEVICE: usize = 8192;
 const SMOOTH_MAX_CHUNK_RUN_SERVER: usize = 65_536;
 /// Headend: many programs' manifests.
 const SMOOTH_MAX_CHUNK_RUN_HEADEND: usize = 1 << 20;
-
-/// Embedded: a short codec private data value. Provisional until measured on armv7/wasm32 (#4766).
-const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_EMBEDDED: usize = 4 << 10;
-/// Device: an AAC or AVC configuration.
-const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_DEVICE: usize = 16 << 10;
-/// Server: a configuration with many tracks.
-const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_SERVER: usize = 64 << 10;
-/// Headend: the widest configuration carried.
-const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_HEADEND: usize = 256 << 10;
+/// Every profile: the shared 4K-safe per-unit codec private data attribute ceiling (#4809).
+const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
 
 /// The caller's bounds on a Manifest's hostile input: the document bounds
 /// ([`XmlLimits`]) and the two this crate adds. The crate chooses no number.
@@ -382,12 +375,7 @@ impl SmoothLimits {
                 SMOOTH_MAX_CHUNK_RUN_SERVER,
                 SMOOTH_MAX_CHUNK_RUN_HEADEND,
             ),
-            max_codec_private_data_hex_len: profile.select(
-                SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_EMBEDDED,
-                SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_DEVICE,
-                SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_SERVER,
-                SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN_HEADEND,
-            ),
+            max_codec_private_data_hex_len: SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN,
         }
     }
 
@@ -2060,10 +2048,10 @@ mod tests {
         use broadcast_core::Profile;
         let server = SmoothLimits::for_profile(Profile::Server);
         assert_eq!(server.max_chunk_run, 65_536);
-        assert_eq!(server.max_codec_private_data_hex_len, 64 << 10);
+        assert_eq!(server.max_codec_private_data_hex_len, 64 << 20);
         let headend = SmoothLimits::for_profile(Profile::Headend);
         assert_eq!(headend.max_chunk_run, 1 << 20);
-        assert_eq!(headend.max_codec_private_data_hex_len, 256 << 10);
+        assert_eq!(headend.max_codec_private_data_hex_len, 64 << 20);
     }
 
     #[test]

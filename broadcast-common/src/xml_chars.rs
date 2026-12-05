@@ -220,14 +220,8 @@ pub fn read_attributes_checked<E>(
     Ok(out)
 }
 
-/// Embedded: one small manifest on a 32-bit or wasm32 device. Provisional until measured on armv7/wasm32 (#4766).
-const XML_MAX_BYTES_EMBEDDED: usize = 256 << 10;
-/// Device: one service's playlist or manifest.
-const XML_MAX_BYTES_DEVICE: usize = 4 << 20;
-/// Server: an untrusted publisher's document.
-const XML_MAX_BYTES_SERVER: usize = 32 << 20;
-/// Headend: a full SI/EPG document set.
-const XML_MAX_BYTES_HEADEND: usize = 128 << 20;
+/// Every profile: the shared 4K-safe per-unit document ceiling (#4809).
+const XML_MAX_BYTES: usize = crate::unit_caps::UNIT_BYTES_4K;
 
 /// Embedded: a shallow document. Provisional until measured on armv7/wasm32 (#4766).
 const XML_MAX_DEPTH_EMBEDDED: usize = 16;
@@ -247,14 +241,8 @@ const XML_MAX_ELEMENTS_SERVER: usize = 1 << 20;
 /// Headend: a whole multiplex's EPG.
 const XML_MAX_ELEMENTS_HEADEND: usize = 4 << 20;
 
-/// Embedded: a short attribute value. Provisional until measured on armv7/wasm32 (#4766).
-const XML_MAX_ATTRIBUTE_BYTES_EMBEDDED: usize = 4 << 10;
-/// Device: a codec private data attribute.
-const XML_MAX_ATTRIBUTE_BYTES_DEVICE: usize = 64 << 10;
-/// Server: a long PlayReady header.
-const XML_MAX_ATTRIBUTE_BYTES_SERVER: usize = 1 << 20;
-/// Headend: the longest attribute the catalogue carries.
-const XML_MAX_ATTRIBUTE_BYTES_HEADEND: usize = 4 << 20;
+/// Every profile: the shared 4K-safe per-unit attribute ceiling (#4809).
+const XML_MAX_ATTRIBUTE_BYTES: usize = crate::unit_caps::UNIT_BYTES_4K;
 
 /// Embedded: a small attribute set. Provisional until measured on armv7/wasm32 (#4766).
 const XML_MAX_ATTRIBUTES_EMBEDDED: usize = 16;
@@ -287,12 +275,7 @@ impl XmlLimits {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_bytes: profile.select(
-                XML_MAX_BYTES_EMBEDDED,
-                XML_MAX_BYTES_DEVICE,
-                XML_MAX_BYTES_SERVER,
-                XML_MAX_BYTES_HEADEND,
-            ),
+            max_bytes: XML_MAX_BYTES,
             max_depth: profile.select(
                 XML_MAX_DEPTH_EMBEDDED,
                 XML_MAX_DEPTH_DEVICE,
@@ -305,12 +288,7 @@ impl XmlLimits {
                 XML_MAX_ELEMENTS_SERVER,
                 XML_MAX_ELEMENTS_HEADEND,
             ),
-            max_attribute_bytes: profile.select(
-                XML_MAX_ATTRIBUTE_BYTES_EMBEDDED,
-                XML_MAX_ATTRIBUTE_BYTES_DEVICE,
-                XML_MAX_ATTRIBUTE_BYTES_SERVER,
-                XML_MAX_ATTRIBUTE_BYTES_HEADEND,
-            ),
+            max_attribute_bytes: XML_MAX_ATTRIBUTE_BYTES,
             max_attributes: profile.select(
                 XML_MAX_ATTRIBUTES_EMBEDDED,
                 XML_MAX_ATTRIBUTES_DEVICE,

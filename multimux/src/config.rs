@@ -14,13 +14,6 @@ use std::num::NonZeroU32;
 use std::path::Path;
 use std::time::Duration;
 
-/// The Digest nonce lifetime (one hour) and replay-table size (65 536 pairs, about 8 MiB) every
-/// multimux Digest output and ingest verifier is built with.
-pub const DEFAULT_DIGEST_LIMITS: broadcast_auth::DigestLimits = broadcast_auth::DigestLimits {
-    nonce_lifetime: Duration::from_secs(3600),
-    nc_capacity: 65_536,
-};
-
 /// Default [`Route::outputs`] when a route's config omits the field: LL-HLS
 /// only, preserving pre-#663-P4 behaviour for every existing config.
 fn default_outputs() -> Vec<OutputKind> {
@@ -924,7 +917,7 @@ impl OutputAuthSpec {
                 username.clone(),
                 password.clone(),
                 realm,
-                crate::config::DEFAULT_DIGEST_LIMITS,
+                broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Server),
                 jiff::Timestamp::now,
             )
             .map_err(auth_error)?,

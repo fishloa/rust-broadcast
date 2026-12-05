@@ -19268,14 +19268,8 @@ const TS_DEMUX_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
 const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES: usize = 64 * crate::units::BYTES_PER_MIB;
 /// Every profile: 64 MiB across all PIDs, room for one largest access unit while a PMT naming many PIDs cannot multiply the per-PID bound.
 const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES: usize = 64 * crate::units::BYTES_PER_MIB;
-/// Embedded: 1 MiB of payload ahead of the first PAT/PMT of a single program. Provisional until measured on armv7/wasm32 (#4766).
-const TS_DEMUX_MAX_UNATTRIBUTED_BYTES_EMBEDDED: usize = crate::units::BYTES_PER_MIB;
-/// Device: 4 MiB, the value the demuxer used before it became the caller's.
-const TS_DEMUX_MAX_UNATTRIBUTED_BYTES_DEVICE: usize = 4 * crate::units::BYTES_PER_MIB;
-/// Server: 4 MiB, the value the demuxer used before it became the caller's.
-const TS_DEMUX_MAX_UNATTRIBUTED_BYTES_SERVER: usize = 4 * crate::units::BYTES_PER_MIB;
-/// Headend: 4 MiB, the production headend value.
-const TS_DEMUX_MAX_UNATTRIBUTED_BYTES_HEADEND: usize = 4 * crate::units::BYTES_PER_MIB;
+/// Every profile: the shared 4K-safe per-unit unattributed PES unit ceiling (#4809).
+const TS_DEMUX_MAX_UNATTRIBUTED_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
 /// Embedded: 1024 queued degradation events between drains. Provisional until measured on armv7/wasm32 (#4766).
 const TS_DEMUX_MAX_DEGRADED_EVENTS_EMBEDDED: usize = 1024;
 /// Device: 65 536 queued degradation events between drains.
@@ -19320,12 +19314,7 @@ impl TsDemuxLimits {
             max_pes_unit_bytes: TS_DEMUX_MAX_PES_UNIT_BYTES,
             max_probe_backlog_bytes: TS_DEMUX_MAX_PROBE_BACKLOG_BYTES,
             max_probe_backlog_total_bytes: TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES,
-            max_unattributed_bytes: profile.select(
-                TS_DEMUX_MAX_UNATTRIBUTED_BYTES_EMBEDDED,
-                TS_DEMUX_MAX_UNATTRIBUTED_BYTES_DEVICE,
-                TS_DEMUX_MAX_UNATTRIBUTED_BYTES_SERVER,
-                TS_DEMUX_MAX_UNATTRIBUTED_BYTES_HEADEND,
-            ),
+            max_unattributed_bytes: TS_DEMUX_MAX_UNATTRIBUTED_BYTES,
             max_degraded_events: profile.select(
                 TS_DEMUX_MAX_DEGRADED_EVENTS_EMBEDDED,
                 TS_DEMUX_MAX_DEGRADED_EVENTS_DEVICE,
@@ -19436,7 +19425,7 @@ mod ts_demux_limits_presets {
                 "max_probe_backlog_total_bytes"
             );
             assert_eq!(
-                limits.max_unattributed_bytes, TS_DEMUX_MAX_UNATTRIBUTED_BYTES_EMBEDDED,
+                limits.max_unattributed_bytes, TS_DEMUX_MAX_UNATTRIBUTED_BYTES,
                 "max_unattributed_bytes"
             );
             assert_eq!(
@@ -19475,7 +19464,7 @@ mod ts_demux_limits_presets {
                 "max_probe_backlog_total_bytes"
             );
             assert_eq!(
-                limits.max_unattributed_bytes, TS_DEMUX_MAX_UNATTRIBUTED_BYTES_DEVICE,
+                limits.max_unattributed_bytes, TS_DEMUX_MAX_UNATTRIBUTED_BYTES,
                 "max_unattributed_bytes"
             );
             assert_eq!(
@@ -19514,7 +19503,7 @@ mod ts_demux_limits_presets {
                 "max_probe_backlog_total_bytes"
             );
             assert_eq!(
-                limits.max_unattributed_bytes, TS_DEMUX_MAX_UNATTRIBUTED_BYTES_SERVER,
+                limits.max_unattributed_bytes, TS_DEMUX_MAX_UNATTRIBUTED_BYTES,
                 "max_unattributed_bytes"
             );
             assert_eq!(
@@ -19553,7 +19542,7 @@ mod ts_demux_limits_presets {
                 "max_probe_backlog_total_bytes"
             );
             assert_eq!(
-                limits.max_unattributed_bytes, TS_DEMUX_MAX_UNATTRIBUTED_BYTES_HEADEND,
+                limits.max_unattributed_bytes, TS_DEMUX_MAX_UNATTRIBUTED_BYTES,
                 "max_unattributed_bytes"
             );
             assert_eq!(

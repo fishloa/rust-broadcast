@@ -57,15 +57,8 @@ const CACHE_SEGMENTS_DEVICE: usize = 16 << 10;
 const CACHE_SEGMENTS_SERVER: usize = 64 << 10;
 /// Headend: a whole multiplex's segments.
 const CACHE_SEGMENTS_HEADEND: usize = 1 << 20;
-
-/// Embedded: a small playlist. Provisional until measured on armv7/wasm32 (#4766).
-const CACHE_PLAYLIST_BYTES_EMBEDDED: usize = 1 << 20;
-/// Device: one service's playlist.
-const CACHE_PLAYLIST_BYTES_DEVICE: usize = 4 << 20;
-/// Server: a long DVR playlist.
-const CACHE_PLAYLIST_BYTES_SERVER: usize = 16 << 20;
-/// Headend: the longest playlist carried.
-const CACHE_PLAYLIST_BYTES_HEADEND: usize = 64 << 20;
+/// Every profile: the shared 4K-safe per-unit playlist ceiling (#4809).
+const CACHE_PLAYLIST_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
 
 /// Embedded: few segments in a small playlist. Provisional until measured on armv7/wasm32 (#4766).
 const CACHE_PLAYLIST_SEGMENTS_EMBEDDED: usize = 4096;
@@ -108,12 +101,7 @@ impl CacheLimits {
                 CACHE_SEGMENTS_HEADEND,
             ),
             playlist: broadcast_hls::limits::Limits {
-                max_playlist_bytes: profile.select(
-                    CACHE_PLAYLIST_BYTES_EMBEDDED,
-                    CACHE_PLAYLIST_BYTES_DEVICE,
-                    CACHE_PLAYLIST_BYTES_SERVER,
-                    CACHE_PLAYLIST_BYTES_HEADEND,
-                ),
+                max_playlist_bytes: CACHE_PLAYLIST_BYTES,
                 max_segments: profile.select(
                     CACHE_PLAYLIST_SEGMENTS_EMBEDDED,
                     CACHE_PLAYLIST_SEGMENTS_DEVICE,
@@ -2497,7 +2485,7 @@ mod tests {
         let server = CacheLimits::for_profile(Profile::Server);
         assert_eq!(server.entries, 256);
         assert_eq!(server.segments, 64 << 10);
-        assert_eq!(server.playlist.max_playlist_bytes, 16 << 20);
+        assert_eq!(server.playlist.max_playlist_bytes, 64 << 20);
         let headend = CacheLimits::for_profile(Profile::Headend);
         assert_eq!(headend.entries, 1024);
         assert_eq!(headend.playlist.max_segment_bytes, 64 << 20);

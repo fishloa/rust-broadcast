@@ -132,14 +132,8 @@ pub(crate) const TEST_LIMITS: Limits = Limits {
 
 /// Every profile walks 16 levels, deeper than any real box tree.
 const PRESET_MAX_DEPTH: u32 = 16;
-/// Embedded: 16 MiB, the moov of a short camera recording. Provisional until measured on armv7/wasm32 (#4766).
-const PRESET_MAX_MOOV_BYTES_EMBEDDED: u64 = 16 * BYTES_PER_MIB;
-/// Device: 64 MiB, the moov of a feature-length progressive file.
-const PRESET_MAX_MOOV_BYTES_DEVICE: u64 = 64 * BYTES_PER_MIB;
-/// Server: 256 MiB, the origin's file and fMP4 value.
-const PRESET_MAX_MOOV_BYTES_SERVER: u64 = 256 * BYTES_PER_MIB;
-/// Headend: 256 MiB, the packager's value.
-const PRESET_MAX_MOOV_BYTES_HEADEND: u64 = 256 * BYTES_PER_MIB;
+/// Every profile: the shared 4K-safe per-unit moov ceiling (#4809).
+const PRESET_MAX_MOOV_BYTES: u64 = 64 * broadcast_core::units::MIB;
 /// Embedded: one million samples, hours of one track. Provisional until measured on armv7/wasm32 (#4766).
 const PRESET_MAX_SAMPLES_PER_TRACK_EMBEDDED: u32 = 1_000_000;
 /// Device: ten million samples, a day of 60 fps video.
@@ -148,30 +142,12 @@ const PRESET_MAX_SAMPLES_PER_TRACK_DEVICE: u32 = 10_000_000;
 const PRESET_MAX_SAMPLES_PER_TRACK_SERVER: u32 = 50_000_000;
 /// Headend: fifty million samples, the packager's value.
 const PRESET_MAX_SAMPLES_PER_TRACK_HEADEND: u32 = 50_000_000;
-/// Embedded: 16 MiB, one high-bitrate HD picture. Provisional until measured on armv7/wasm32 (#4766).
-const PRESET_MAX_SAMPLE_BYTES_EMBEDDED: u32 = 16 * BYTES_PER_MIB_U32;
-/// Device: 64 MiB, one intra-only UHD picture.
-const PRESET_MAX_SAMPLE_BYTES_DEVICE: u32 = 64 * BYTES_PER_MIB_U32;
-/// Server: 64 MiB, the origin's value.
-const PRESET_MAX_SAMPLE_BYTES_SERVER: u32 = 64 * BYTES_PER_MIB_U32;
-/// Headend: 64 MiB, the packager's value.
-const PRESET_MAX_SAMPLE_BYTES_HEADEND: u32 = 64 * BYTES_PER_MIB_U32;
-/// Embedded: 16 MiB, a few seconds of HD. Provisional until measured on armv7/wasm32 (#4766).
-const PRESET_MAX_FRAGMENT_BYTES_EMBEDDED: u64 = 16 * BYTES_PER_MIB;
-/// Device: 64 MiB, a long UHD fragment.
-const PRESET_MAX_FRAGMENT_BYTES_DEVICE: u64 = 64 * BYTES_PER_MIB;
-/// Server: 64 MiB, the origin's value.
-const PRESET_MAX_FRAGMENT_BYTES_SERVER: u64 = 64 * BYTES_PER_MIB;
-/// Headend: 64 MiB, the packager's value.
-const PRESET_MAX_FRAGMENT_BYTES_HEADEND: u64 = 64 * BYTES_PER_MIB;
-/// Embedded: 4 MiB, an embedded thumbnail or Exif block. Provisional until measured on armv7/wasm32 (#4766).
-const PRESET_MAX_METADATA_ITEM_BYTES_EMBEDDED: u64 = 4 * BYTES_PER_MIB;
-/// Device: 16 MiB, a full-size cover image.
-const PRESET_MAX_METADATA_ITEM_BYTES_DEVICE: u64 = 16 * BYTES_PER_MIB;
-/// Server: 16 MiB, the origin's value.
-const PRESET_MAX_METADATA_ITEM_BYTES_SERVER: u64 = 16 * BYTES_PER_MIB;
-/// Headend: 16 MiB, the packager's value.
-const PRESET_MAX_METADATA_ITEM_BYTES_HEADEND: u64 = 16 * BYTES_PER_MIB;
+/// Every profile: the shared 4K-safe per-unit sample ceiling (#4809).
+const PRESET_MAX_SAMPLE_BYTES: u32 = 64 * BYTES_PER_MIB_U32;
+/// Every profile: the shared 4K-safe per-unit fragment ceiling (#4809).
+const PRESET_MAX_FRAGMENT_BYTES: u64 = 64 * broadcast_core::units::MIB;
+/// Every profile: the shared 4K-safe per-unit metadata item ceiling (#4809).
+const PRESET_MAX_METADATA_ITEM_BYTES: u64 = 64 * broadcast_core::units::MIB;
 /// Embedded: 1024 items, a gridded still image. Provisional until measured on armv7/wasm32 (#4766).
 const PRESET_MAX_ITEMS_EMBEDDED: u32 = 1024;
 /// Device: 65 536 items, a large HEIF burst or tiled image.
@@ -228,17 +204,8 @@ const PRESET_MAX_REMEMBERED_INDEXES_DEVICE: usize = 16;
 const PRESET_MAX_REMEMBERED_INDEXES_SERVER: usize = 16;
 /// Headend: 16 remembered sidx indexes, the packager's value.
 const PRESET_MAX_REMEMBERED_INDEXES_HEADEND: usize = 16;
-/// Embedded: 0, a player does not repackage, so it reads only the headers of
-/// the boxes a rewrite would carry. Provisional until measured on armv7/wasm32 (#4766).
-const PRESET_MAX_CARRIED_BOX_BYTES_EMBEDDED: u64 = 0;
-/// Device: 0, a player does not repackage, so it reads only those headers.
-const PRESET_MAX_CARRIED_BOX_BYTES_DEVICE: u64 = 0;
-/// Server: 1 MiB of `free`/`uuid`/`meta` boxes kept, so a repackaging origin
-/// reproduces them byte-exact rather than dropping them.
-const PRESET_MAX_CARRIED_BOX_BYTES_SERVER: u64 = BYTES_PER_MIB;
-/// Headend: 16 MiB of carried boxes kept, so a packager keeps large `meta` and
-/// `uuid` payloads byte-exact (best effort over dropping).
-const PRESET_MAX_CARRIED_BOX_BYTES_HEADEND: u64 = 16 * BYTES_PER_MIB;
+/// Every profile: the shared 4K-safe per-unit carried box ceiling (#4809).
+const PRESET_MAX_CARRIED_BOX_BYTES: u64 = 64 * broadcast_core::units::MIB;
 /// Embedded: 1 MiB scanned for the next box after an impossible size. Provisional until measured on armv7/wasm32 (#4766).
 const PRESET_MAX_RESYNC_SCAN_BYTES_EMBEDDED: u64 = BYTES_PER_MIB;
 /// Device: 64 MiB scanned for the next box.
@@ -271,36 +238,16 @@ impl Limits {
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             max_depth: PRESET_MAX_DEPTH,
-            max_moov_bytes: profile.select(
-                PRESET_MAX_MOOV_BYTES_EMBEDDED,
-                PRESET_MAX_MOOV_BYTES_DEVICE,
-                PRESET_MAX_MOOV_BYTES_SERVER,
-                PRESET_MAX_MOOV_BYTES_HEADEND,
-            ),
+            max_moov_bytes: PRESET_MAX_MOOV_BYTES,
             max_samples_per_track: profile.select(
                 PRESET_MAX_SAMPLES_PER_TRACK_EMBEDDED,
                 PRESET_MAX_SAMPLES_PER_TRACK_DEVICE,
                 PRESET_MAX_SAMPLES_PER_TRACK_SERVER,
                 PRESET_MAX_SAMPLES_PER_TRACK_HEADEND,
             ),
-            max_sample_bytes: profile.select(
-                PRESET_MAX_SAMPLE_BYTES_EMBEDDED,
-                PRESET_MAX_SAMPLE_BYTES_DEVICE,
-                PRESET_MAX_SAMPLE_BYTES_SERVER,
-                PRESET_MAX_SAMPLE_BYTES_HEADEND,
-            ),
-            max_fragment_bytes: profile.select(
-                PRESET_MAX_FRAGMENT_BYTES_EMBEDDED,
-                PRESET_MAX_FRAGMENT_BYTES_DEVICE,
-                PRESET_MAX_FRAGMENT_BYTES_SERVER,
-                PRESET_MAX_FRAGMENT_BYTES_HEADEND,
-            ),
-            max_metadata_item_bytes: profile.select(
-                PRESET_MAX_METADATA_ITEM_BYTES_EMBEDDED,
-                PRESET_MAX_METADATA_ITEM_BYTES_DEVICE,
-                PRESET_MAX_METADATA_ITEM_BYTES_SERVER,
-                PRESET_MAX_METADATA_ITEM_BYTES_HEADEND,
-            ),
+            max_sample_bytes: PRESET_MAX_SAMPLE_BYTES,
+            max_fragment_bytes: PRESET_MAX_FRAGMENT_BYTES,
+            max_metadata_item_bytes: PRESET_MAX_METADATA_ITEM_BYTES,
             max_items: profile.select(
                 PRESET_MAX_ITEMS_EMBEDDED,
                 PRESET_MAX_ITEMS_DEVICE,
@@ -343,12 +290,7 @@ impl Limits {
                 PRESET_MAX_REMEMBERED_INDEXES_SERVER,
                 PRESET_MAX_REMEMBERED_INDEXES_HEADEND,
             ),
-            max_carried_box_bytes: profile.select(
-                PRESET_MAX_CARRIED_BOX_BYTES_EMBEDDED,
-                PRESET_MAX_CARRIED_BOX_BYTES_DEVICE,
-                PRESET_MAX_CARRIED_BOX_BYTES_SERVER,
-                PRESET_MAX_CARRIED_BOX_BYTES_HEADEND,
-            ),
+            max_carried_box_bytes: PRESET_MAX_CARRIED_BOX_BYTES,
             max_resync_scan_bytes: profile.select(
                 PRESET_MAX_RESYNC_SCAN_BYTES_EMBEDDED,
                 PRESET_MAX_RESYNC_SCAN_BYTES_DEVICE,
@@ -501,7 +443,7 @@ mod limits_presets {
             let limits = Limits::for_profile(Profile::Embedded);
             assert_eq!(limits.max_depth, PRESET_MAX_DEPTH, "max_depth");
             assert_eq!(
-                limits.max_moov_bytes, PRESET_MAX_MOOV_BYTES_EMBEDDED,
+                limits.max_moov_bytes, PRESET_MAX_MOOV_BYTES,
                 "max_moov_bytes"
             );
             assert_eq!(
@@ -509,15 +451,15 @@ mod limits_presets {
                 "max_samples_per_track"
             );
             assert_eq!(
-                limits.max_sample_bytes, PRESET_MAX_SAMPLE_BYTES_EMBEDDED,
+                limits.max_sample_bytes, PRESET_MAX_SAMPLE_BYTES,
                 "max_sample_bytes"
             );
             assert_eq!(
-                limits.max_fragment_bytes, PRESET_MAX_FRAGMENT_BYTES_EMBEDDED,
+                limits.max_fragment_bytes, PRESET_MAX_FRAGMENT_BYTES,
                 "max_fragment_bytes"
             );
             assert_eq!(
-                limits.max_metadata_item_bytes, PRESET_MAX_METADATA_ITEM_BYTES_EMBEDDED,
+                limits.max_metadata_item_bytes, PRESET_MAX_METADATA_ITEM_BYTES,
                 "max_metadata_item_bytes"
             );
             assert_eq!(limits.max_items, PRESET_MAX_ITEMS_EMBEDDED, "max_items");
@@ -546,7 +488,7 @@ mod limits_presets {
                 "max_remembered_indexes"
             );
             assert_eq!(
-                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES_EMBEDDED,
+                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES,
                 "max_carried_box_bytes"
             );
             assert_eq!(
@@ -566,7 +508,7 @@ mod limits_presets {
             let limits = Limits::for_profile(Profile::Device);
             assert_eq!(limits.max_depth, PRESET_MAX_DEPTH, "max_depth");
             assert_eq!(
-                limits.max_moov_bytes, PRESET_MAX_MOOV_BYTES_DEVICE,
+                limits.max_moov_bytes, PRESET_MAX_MOOV_BYTES,
                 "max_moov_bytes"
             );
             assert_eq!(
@@ -574,15 +516,15 @@ mod limits_presets {
                 "max_samples_per_track"
             );
             assert_eq!(
-                limits.max_sample_bytes, PRESET_MAX_SAMPLE_BYTES_DEVICE,
+                limits.max_sample_bytes, PRESET_MAX_SAMPLE_BYTES,
                 "max_sample_bytes"
             );
             assert_eq!(
-                limits.max_fragment_bytes, PRESET_MAX_FRAGMENT_BYTES_DEVICE,
+                limits.max_fragment_bytes, PRESET_MAX_FRAGMENT_BYTES,
                 "max_fragment_bytes"
             );
             assert_eq!(
-                limits.max_metadata_item_bytes, PRESET_MAX_METADATA_ITEM_BYTES_DEVICE,
+                limits.max_metadata_item_bytes, PRESET_MAX_METADATA_ITEM_BYTES,
                 "max_metadata_item_bytes"
             );
             assert_eq!(limits.max_items, PRESET_MAX_ITEMS_DEVICE, "max_items");
@@ -611,7 +553,7 @@ mod limits_presets {
                 "max_remembered_indexes"
             );
             assert_eq!(
-                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES_DEVICE,
+                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES,
                 "max_carried_box_bytes"
             );
             assert_eq!(
@@ -631,7 +573,7 @@ mod limits_presets {
             let limits = Limits::for_profile(Profile::Server);
             assert_eq!(limits.max_depth, PRESET_MAX_DEPTH, "max_depth");
             assert_eq!(
-                limits.max_moov_bytes, PRESET_MAX_MOOV_BYTES_SERVER,
+                limits.max_moov_bytes, PRESET_MAX_MOOV_BYTES,
                 "max_moov_bytes"
             );
             assert_eq!(
@@ -639,15 +581,15 @@ mod limits_presets {
                 "max_samples_per_track"
             );
             assert_eq!(
-                limits.max_sample_bytes, PRESET_MAX_SAMPLE_BYTES_SERVER,
+                limits.max_sample_bytes, PRESET_MAX_SAMPLE_BYTES,
                 "max_sample_bytes"
             );
             assert_eq!(
-                limits.max_fragment_bytes, PRESET_MAX_FRAGMENT_BYTES_SERVER,
+                limits.max_fragment_bytes, PRESET_MAX_FRAGMENT_BYTES,
                 "max_fragment_bytes"
             );
             assert_eq!(
-                limits.max_metadata_item_bytes, PRESET_MAX_METADATA_ITEM_BYTES_SERVER,
+                limits.max_metadata_item_bytes, PRESET_MAX_METADATA_ITEM_BYTES,
                 "max_metadata_item_bytes"
             );
             assert_eq!(limits.max_items, PRESET_MAX_ITEMS_SERVER, "max_items");
@@ -676,7 +618,7 @@ mod limits_presets {
                 "max_remembered_indexes"
             );
             assert_eq!(
-                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES_SERVER,
+                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES,
                 "max_carried_box_bytes"
             );
             assert_eq!(
@@ -696,7 +638,7 @@ mod limits_presets {
             let limits = Limits::for_profile(Profile::Headend);
             assert_eq!(limits.max_depth, PRESET_MAX_DEPTH, "max_depth");
             assert_eq!(
-                limits.max_moov_bytes, PRESET_MAX_MOOV_BYTES_HEADEND,
+                limits.max_moov_bytes, PRESET_MAX_MOOV_BYTES,
                 "max_moov_bytes"
             );
             assert_eq!(
@@ -704,15 +646,15 @@ mod limits_presets {
                 "max_samples_per_track"
             );
             assert_eq!(
-                limits.max_sample_bytes, PRESET_MAX_SAMPLE_BYTES_HEADEND,
+                limits.max_sample_bytes, PRESET_MAX_SAMPLE_BYTES,
                 "max_sample_bytes"
             );
             assert_eq!(
-                limits.max_fragment_bytes, PRESET_MAX_FRAGMENT_BYTES_HEADEND,
+                limits.max_fragment_bytes, PRESET_MAX_FRAGMENT_BYTES,
                 "max_fragment_bytes"
             );
             assert_eq!(
-                limits.max_metadata_item_bytes, PRESET_MAX_METADATA_ITEM_BYTES_HEADEND,
+                limits.max_metadata_item_bytes, PRESET_MAX_METADATA_ITEM_BYTES,
                 "max_metadata_item_bytes"
             );
             assert_eq!(limits.max_items, PRESET_MAX_ITEMS_HEADEND, "max_items");
@@ -741,7 +683,7 @@ mod limits_presets {
                 "max_remembered_indexes"
             );
             assert_eq!(
-                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES_HEADEND,
+                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES,
                 "max_carried_box_bytes"
             );
             assert_eq!(

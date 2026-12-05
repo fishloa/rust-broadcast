@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `RtspLimits::for_profile` framing caps are 64 MiB on every profile: head 8/32/128/512 KiB, message 64 KiB/1/4/16 MiB and inbound frame 128 KiB/1/4/16 MiB before (#4809). Queue depths still scale.
+
 ### Added
 
 - `RtspLimits::for_profile` sizes the framing caps and queue depths for the four deployment profiles; every profile keeps the established 1 s keepalive floor, and the Embedded inbound cap is 128 KiB so the largest valid interleaved frame is not refused (#4766).

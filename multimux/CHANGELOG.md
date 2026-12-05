@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `config::DEFAULT_DIGEST_LIMITS` is deleted; Digest outputs and ingest verifiers use `broadcast_auth::DigestLimits::for_profile(Profile::Server)` (600 s nonce lifetime, 4096 replay pairs, was 3600 s and 65 536 pairs) (#4809, #4816).
+
 ### Breaking
 
 - `Config::for_profile` now takes RTSP limits from `rtsp_runtime::RtspLimits::for_profile`: Server changes `max_head_bytes` 64 KiB to 128 KiB, `max_message_bytes` 2 MiB to 4 MiB, `max_inbound_bytes` 1 MiB to 4 MiB, `max_session_warnings` 16 to 128, `max_pending_media_frames` 1024 to 128, `max_drain_items` 64 to 256 and `max_auth_retries` 3 to 4. `max_pending_requests` (64), `min_keepalive_interval` (1 s) and `max_auth_challenges` (16) are unchanged (#4775).

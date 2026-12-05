@@ -4,33 +4,12 @@
 use core::time::Duration;
 
 use crate::error::Error;
-
-/// Embedded: short RTSP headers on a small device. Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MAX_HEAD_BYTES_EMBEDDED: usize = 8 << 10;
-/// Device: a normal SDP DESCRIBE response head.
-const RTSP_MAX_HEAD_BYTES_DEVICE: usize = 32 << 10;
-/// Server: a head with long session headers.
-const RTSP_MAX_HEAD_BYTES_SERVER: usize = 128 << 10;
-/// Headend: the widest head a proxy forwards.
-const RTSP_MAX_HEAD_BYTES_HEADEND: usize = 512 << 10;
-
-/// Embedded: a small SDP body. Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MAX_MESSAGE_BYTES_EMBEDDED: usize = 64 << 10;
-/// Device: one service's SDP.
-const RTSP_MAX_MESSAGE_BYTES_DEVICE: usize = 1 << 20;
-/// Server: a multi-track SDP.
-const RTSP_MAX_MESSAGE_BYTES_SERVER: usize = 4 << 20;
-/// Headend: the largest SDP carried.
-const RTSP_MAX_MESSAGE_BYTES_HEADEND: usize = 16 << 20;
-
-/// Embedded: one maximum-size interleaved frame (4-byte header plus a 65 535-byte payload). Provisional until measured on armv7/wasm32 (#4766).
-const RTSP_MAX_INBOUND_BYTES_EMBEDDED: usize = 128 << 10;
-/// Device: one interleaved frame.
-const RTSP_MAX_INBOUND_BYTES_DEVICE: usize = 1 << 20;
-/// Server: several frames in flight.
-const RTSP_MAX_INBOUND_BYTES_SERVER: usize = 4 << 20;
-/// Headend: the largest inbound buffer carried.
-const RTSP_MAX_INBOUND_BYTES_HEADEND: usize = 16 << 20;
+/// Every profile: the shared 4K-safe per-unit header ceiling (#4809).
+const RTSP_MAX_HEAD_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the shared 4K-safe per-unit message ceiling (#4809).
+const RTSP_MAX_MESSAGE_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the shared 4K-safe per-unit inbound frame ceiling (#4809).
+const RTSP_MAX_INBOUND_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
 
 /// Embedded: one request at a time. Provisional until measured on armv7/wasm32 (#4766).
 const RTSP_MAX_PENDING_REQUESTS_EMBEDDED: usize = 4;
@@ -132,24 +111,9 @@ impl RtspLimits {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_head_bytes: profile.select(
-                RTSP_MAX_HEAD_BYTES_EMBEDDED,
-                RTSP_MAX_HEAD_BYTES_DEVICE,
-                RTSP_MAX_HEAD_BYTES_SERVER,
-                RTSP_MAX_HEAD_BYTES_HEADEND,
-            ),
-            max_message_bytes: profile.select(
-                RTSP_MAX_MESSAGE_BYTES_EMBEDDED,
-                RTSP_MAX_MESSAGE_BYTES_DEVICE,
-                RTSP_MAX_MESSAGE_BYTES_SERVER,
-                RTSP_MAX_MESSAGE_BYTES_HEADEND,
-            ),
-            max_inbound_bytes: profile.select(
-                RTSP_MAX_INBOUND_BYTES_EMBEDDED,
-                RTSP_MAX_INBOUND_BYTES_DEVICE,
-                RTSP_MAX_INBOUND_BYTES_SERVER,
-                RTSP_MAX_INBOUND_BYTES_HEADEND,
-            ),
+            max_head_bytes: RTSP_MAX_HEAD_BYTES,
+            max_message_bytes: RTSP_MAX_MESSAGE_BYTES,
+            max_inbound_bytes: RTSP_MAX_INBOUND_BYTES,
             max_pending_requests: profile.select(
                 RTSP_MAX_PENDING_REQUESTS_EMBEDDED,
                 RTSP_MAX_PENDING_REQUESTS_DEVICE,

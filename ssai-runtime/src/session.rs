@@ -63,15 +63,8 @@ const SSAI_MAX_DECISION_ITEMS_DEVICE: usize = 32;
 const SSAI_MAX_DECISION_ITEMS_SERVER: usize = 128;
 /// Headend: the widest decision carried.
 const SSAI_MAX_DECISION_ITEMS_HEADEND: usize = 512;
-
-/// Embedded: short identifiers on a small device. Provisional until measured on armv7/wasm32 (#4766).
-const SSAI_MAX_DECISION_TEXT_BYTES_EMBEDDED: usize = 4 << 10;
-/// Device: one decision's URIs.
-const SSAI_MAX_DECISION_TEXT_BYTES_DEVICE: usize = 16 << 10;
-/// Server: several providers' URIs.
-const SSAI_MAX_DECISION_TEXT_BYTES_SERVER: usize = 64 << 10;
-/// Headend: the widest decision text carried.
-const SSAI_MAX_DECISION_TEXT_BYTES_HEADEND: usize = 256 << 10;
+/// Every profile: the shared 4K-safe per-unit decision document ceiling (#4809).
+const SSAI_MAX_DECISION_TEXT_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
 
 /// The bounds a [`SessionStore`] holds, all chosen by the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,12 +95,7 @@ impl SessionLimits {
                 SSAI_MAX_DECISION_ITEMS_SERVER,
                 SSAI_MAX_DECISION_ITEMS_HEADEND,
             ),
-            max_decision_text_bytes: profile.select(
-                SSAI_MAX_DECISION_TEXT_BYTES_EMBEDDED,
-                SSAI_MAX_DECISION_TEXT_BYTES_DEVICE,
-                SSAI_MAX_DECISION_TEXT_BYTES_SERVER,
-                SSAI_MAX_DECISION_TEXT_BYTES_HEADEND,
-            ),
+            max_decision_text_bytes: SSAI_MAX_DECISION_TEXT_BYTES,
         }
     }
 
