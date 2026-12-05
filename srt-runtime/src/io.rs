@@ -199,9 +199,9 @@ pub struct IoConfig {
     /// connection is torn down) and `write` (longest a single `send_to` may
     /// take).
     pub timeouts: Timeouts,
-    /// KM Refresh thresholds (crypto feature / key rotation); [`IoConfig::new`]
-    /// starts from the spec-recommended `2^25` / `4000` values.
-    #[cfg(feature = "crypto")]
+    /// KM Refresh thresholds (key rotation); [`IoConfig::new`] starts from the
+    /// spec-recommended `2^25` / `4000` values. The type carries no crypto
+    /// dependency; the value is held in every feature configuration.
     pub km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds,
     /// The link's protocol cadence (handshake retransmit, Keep-Alive, KM resend, KMREQ floor).
     pub cadence: LinkCadence,
@@ -282,7 +282,6 @@ impl IoConfig {
         let config = IoConfig {
             max_datagram,
             timeouts,
-            #[cfg(feature = "crypto")]
             km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
             cadence,
             listener,
@@ -353,7 +352,6 @@ impl IoConfig {
     }
 
     /// Set the KM Refresh thresholds (key rotation packet counts).
-    #[cfg(feature = "crypto")]
     #[must_use]
     pub fn with_km_refresh_thresholds(mut self, t: crate::km_refresh::KmRefreshThresholds) -> Self {
         self.km_refresh_thresholds = t;

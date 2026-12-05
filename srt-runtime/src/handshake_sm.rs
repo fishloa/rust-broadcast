@@ -29,7 +29,6 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
 use crate::error::{Error, Result};
-#[cfg(feature = "crypto")]
 use crate::packet::KeyMaterial;
 use crate::packet::handshake::{HS_EXT_FLAG_CONFIG, HS_EXT_FLAG_HSREQ};
 #[cfg(feature = "crypto")]
@@ -845,12 +844,7 @@ pub(crate) struct ParsedPeerExtensions<'a> {
     /// [`KeyMaterial`] has no crypto dependency); only *acted on*
     /// (KEK derive/unwrap/wrap) when `crypto` is enabled, see
     /// [`crate::caller::CallerHandshake`]/[`crate::listener::ListenerHandshake`].
-    #[cfg(feature = "crypto")]
-    pub km: Option<KeyMaterial<'a>>,
-    /// Keeps the `'a` lifetime parameter meaningful when the `crypto`
-    /// feature (and with it, [`Self::km`]) is compiled out.
-    #[cfg(not(feature = "crypto"))]
-    _phantom: core::marker::PhantomData<&'a ()>,
+    pub(crate) km: Option<KeyMaterial<'a>>,
 }
 
 /// Walks a handshake packet's extension blocks, decoding the ones this crate
@@ -892,7 +886,6 @@ pub(crate) fn parse_peer_extensions<'a>(
                 })?;
                 out.group = Some(g);
             }
-            #[cfg(feature = "crypto")]
             ExtensionType::KmReq | ExtensionType::KmRsp => {
                 let km = block.as_key_material().map_err(|_| {
                     Error::InvalidField(InvalidField::new(
