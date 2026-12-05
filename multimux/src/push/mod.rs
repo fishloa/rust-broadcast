@@ -965,7 +965,11 @@ mod tests {
             start.elapsed() < Duration::from_secs(2),
             "a failed push must not wait out the linger against a dead peer"
         );
-        assert_eq!(closes.load(Ordering::Relaxed), 2, "both attempts retire their egress");
+        assert_eq!(
+            closes.load(Ordering::Relaxed),
+            2,
+            "both attempts retire their egress"
+        );
         assert!(
             immediate.load(Ordering::Relaxed),
             "both the failed reconnect and exhausted reconnects must close immediately"
