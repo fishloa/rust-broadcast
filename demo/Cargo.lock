@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-bitstream"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "broadcast-core",
  "isobmff",
@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-common"
-version = "15.0.0"
+version = "15.1.0"
 dependencies = [
  "base64 0.23.1",
  "broadcast-core",
@@ -71,14 +71,14 @@ dependencies = [
 
 [[package]]
 name = "broadcast-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "broadcast-dash"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-hls"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-net"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "broadcast-core",
  "thiserror",
@@ -118,7 +118,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-smooth"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "cc-data"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "broadcast-core",
  "serde",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-conformance"
-version = "17.0.0"
+version = "17.1.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-si"
-version = "17.0.0"
+version = "17.1.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -412,7 +412,7 @@ checksum = "ad7d3f647f560b2e5c7d7da6d9326223893247feb3e086a388a14654683aa2f2"
 
 [[package]]
 name = "isobmff"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "broadcast-core",
  "serde",
@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ps"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ts"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "rtmp-runtime"
-version = "0.13.0"
+version = "0.13.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -618,7 +618,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "scte35-splice"
-version = "9.0.0"
+version = "9.1.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -763,7 +763,7 @@ dependencies = [
 
 [[package]]
 name = "transmux"
-version = "0.34.0"
+version = "0.34.1"
 dependencies = [
  "aes",
  "broadcast-bitstream",
