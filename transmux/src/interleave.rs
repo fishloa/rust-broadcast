@@ -451,18 +451,9 @@ const INTERLEAVE_MAX_HELD_SAMPLES_SERVER: core::num::NonZeroUsize = crate::units
 /// Headend: 65 536 samples, the packager's interleave depth.
 const INTERLEAVE_MAX_HELD_SAMPLES_HEADEND: core::num::NonZeroUsize =
     crate::units::non_zero(1 << 16);
-/// Embedded: 4 MiB of held samples. Provisional until measured on armv7/wasm32 (#4766).
-const INTERLEAVE_MAX_HELD_BYTES_EMBEDDED: core::num::NonZeroUsize =
-    crate::units::non_zero(4 * crate::units::BYTES_PER_MIB);
-/// Device: 16 MiB; a real source interleaves within a few frames.
-const INTERLEAVE_MAX_HELD_BYTES_DEVICE: core::num::NonZeroUsize =
-    crate::units::non_zero(16 * crate::units::BYTES_PER_MIB);
-/// Server: 16 MiB, the origin's push interleave bound.
-const INTERLEAVE_MAX_HELD_BYTES_SERVER: core::num::NonZeroUsize =
-    crate::units::non_zero(16 * crate::units::BYTES_PER_MIB);
-/// Headend: 16 MiB, the packager's interleave bound.
-const INTERLEAVE_MAX_HELD_BYTES_HEADEND: core::num::NonZeroUsize =
-    crate::units::non_zero(16 * crate::units::BYTES_PER_MIB);
+/// Every profile: the shared 4K unit ceiling, so one 4K access unit can be held (#4809).
+const INTERLEAVE_MAX_HELD_BYTES: core::num::NonZeroUsize =
+    crate::units::non_zero(64 * crate::units::BYTES_PER_MIB);
 
 impl InterleaveLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
@@ -476,12 +467,7 @@ impl InterleaveLimits {
                 INTERLEAVE_MAX_HELD_SAMPLES_SERVER,
                 INTERLEAVE_MAX_HELD_SAMPLES_HEADEND,
             ),
-            max_held_bytes: profile.select(
-                INTERLEAVE_MAX_HELD_BYTES_EMBEDDED,
-                INTERLEAVE_MAX_HELD_BYTES_DEVICE,
-                INTERLEAVE_MAX_HELD_BYTES_SERVER,
-                INTERLEAVE_MAX_HELD_BYTES_HEADEND,
-            ),
+            max_held_bytes: INTERLEAVE_MAX_HELD_BYTES,
         }
     }
 
@@ -514,7 +500,7 @@ mod interleave_limits_presets {
                 "max_held_samples"
             );
             assert_eq!(
-                limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES_EMBEDDED,
+                limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES,
                 "max_held_bytes"
             );
         }
@@ -525,7 +511,7 @@ mod interleave_limits_presets {
                 "max_held_samples"
             );
             assert_eq!(
-                limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES_DEVICE,
+                limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES,
                 "max_held_bytes"
             );
         }
@@ -536,7 +522,7 @@ mod interleave_limits_presets {
                 "max_held_samples"
             );
             assert_eq!(
-                limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES_SERVER,
+                limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES,
                 "max_held_bytes"
             );
         }
@@ -547,7 +533,7 @@ mod interleave_limits_presets {
                 "max_held_samples"
             );
             assert_eq!(
-                limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES_HEADEND,
+                limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES,
                 "max_held_bytes"
             );
         }

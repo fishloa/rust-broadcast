@@ -5856,3 +5856,8 @@ folded in here for a complete record, newest first).
   box framing.
 
 _Unreleased — `transmux` has not yet been published to crates.io._
+
+### Changed
+
+- `PendingLimits::max_bytes` is 64 MiB on every profile (was 32/128/512/512 MiB) and `InterleaveLimits::max_held_bytes` is 64 MiB (was 4/16/16/16 MiB), so one 4K access unit and one un-cut segment fit on Embedded (#4809).
+- `PsDemuxLimits::max_held_bytes` on Embedded is 64 MiB (was 8 MiB), enough to hold one 4K access unit while a track is announced (#4809).

@@ -2777,7 +2777,7 @@ const PS_DEMUX_MAX_HELD_SAMPLES_SERVER: usize = 4096;
 /// Headend: 4096 samples, the packager's value.
 const PS_DEMUX_MAX_HELD_SAMPLES_HEADEND: usize = 4096;
 /// Embedded: 8 MiB held per stream before its track is announced. Provisional until measured on armv7/wasm32 (#4766).
-const PS_DEMUX_MAX_HELD_BYTES_EMBEDDED: usize = 8 * crate::units::BYTES_PER_MIB;
+const PS_DEMUX_MAX_HELD_BYTES_EMBEDDED: usize = 64 * crate::units::BYTES_PER_MIB;
 /// Device: 64 MiB held per stream.
 const PS_DEMUX_MAX_HELD_BYTES_DEVICE: usize = 64 * crate::units::BYTES_PER_MIB;
 /// Server: 256 MiB, the origin's file value.

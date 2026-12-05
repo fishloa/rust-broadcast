@@ -3758,7 +3758,7 @@ mod headend_preset_pins {
             pending_limits(),
             PendingLimits {
                 max_samples: nz(7200),
-                max_bytes: nz(512 * MIB),
+                max_bytes: nz(64 * MIB),
             }
         );
         let timings = ts_hls_timings();
@@ -3770,7 +3770,7 @@ mod headend_preset_pins {
             interleave_limits(),
             InterleaveLimits {
                 max_held_samples: nz(1 << 16),
-                max_held_bytes: nz(16 * MIB),
+                max_held_bytes: nz(64 * MIB),
             }
         );
         assert_eq!(

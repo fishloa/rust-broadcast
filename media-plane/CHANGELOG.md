@@ -1059,3 +1059,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `Trunk::writer()`/`.publish()`/`.publish_event()` directly) needs to
     take a second handle via the new `Trunk::segment_writer()` for
     `publish_segment`/`publish_part`/`note_segment_start`/`set_time_anchor`.
+
+### Changed
+
+- `HeldLimits::bytes` on Embedded and Device is 64 MiB (was 8 and 32 MiB), enough to hold one 4K access unit before the programme is announced (#4809).

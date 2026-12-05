@@ -127,6 +127,20 @@ fn document_and_media_unit_caps_are_equal_and_4k_safe() {
     caps("dash ingest object", |p| {
         dash_runtime::ingest::DashifIngestLimits::for_profile(p).max_buffered_object_bytes
     });
+    caps("pending un-cut segment", |p| {
+        transmux::segmenter::PendingLimits::for_profile(p).max_bytes.get()
+    });
+    caps("interleave held media", |p| {
+        transmux::mux_stage::InterleaveLimits::for_profile(p).max_held_bytes.get()
+    });
+    assert!(
+        transmux::PsDemuxLimits::for_profile(Profile::Embedded).max_held_bytes
+            >= broadcast_core::units::MIB as usize * 64
+    );
+    assert!(
+        media_plane::ts_session::HeldLimits::for_profile(Profile::Embedded).bytes
+            >= broadcast_core::units::MIB as usize * 64
+    );
     caps("carousel module", |p| {
         dvb_si::carousel::ReassemblerLimits::for_profile(p).max_module_size as usize
     });
