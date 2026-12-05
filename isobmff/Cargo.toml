@@ -1,6 +1,6 @@
 [package]
 name    = "isobmff"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "ISO/IEC 14496-12:2026 (ISO BMFF) box syntax — box/FullBox headers, sample tables, movie fragments, CENC, DASH emsg, still-image items, plus a sans-IO reader and writers. no_std."
 license      = "MIT OR Apache-2.0"
@@ -17,7 +17,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 thiserror = { version = "2", default-features = false }
 serde     = { version = "1", optional = true, default-features = false, features = ["derive", "alloc"] }
 
@@ -31,7 +31,7 @@ test-fixtures = { path = "../test-fixtures" }
 test-harness  = { path = "../test-harness" }
 # Tests and two examples read a whole small document under a named limit
 # (`bounded`) and name the stage `Timestamp`; neither is part of the box layer.
-broadcast-common = { path = "../broadcast-common", version = "15.0.0" }
+broadcast-common = { path = "../broadcast-common", version = "15.1.0" }
 # Counting/capping test allocator (path-only, publish = false; never published).
 test-alloc    = { path = "../test-alloc" }
 # The outside-construction guard shares the workspace source scanner.

@@ -4,13 +4,15 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
-### Changed
-- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
-
+## [0.9.1] - 2026-12-05
 
 ### Added
 
 - `TtmlLimits::for_profile` sizes the XML bounds and style-chain depth for the four deployment profiles (#4766).
+
+### Changed
+
+- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 
 ## [0.9.0] - 2026-12-04
 ### Breaking

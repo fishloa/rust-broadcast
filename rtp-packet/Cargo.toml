@@ -17,9 +17,9 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.0.0", default-features = false }
-broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
-mpeg-ts    = { path = "../mpeg-ts", version = "0.11.0", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.1.0", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
+mpeg-ts    = { path = "../mpeg-ts", version = "0.11.1", default-features = false }
 thiserror  = { version = "2", default-features = false }
 serde      = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }
 

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [17.1.0] - 2026-12-05
+
 ### Added
 
 - `pump::RawLimits::for_profile` sizes the raw resynchronisation buffer by `broadcast_core::Profile` (Embedded now spans a corrupt prefix plus a worst-case 8202-byte packet); every field has a typed `with_*` setter (#4766).

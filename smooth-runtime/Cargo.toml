@@ -17,24 +17,24 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-net = { path = "../broadcast-net", version = "0.1.0", default-features = false, features = ["url", "std"] }
-broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", default-features = false, features = ["aac"] }
-broadcast-smooth   = { path = "../broadcast-smooth", version = "0.4.0" }
-transmux          = { path = "../transmux", version = "0.34.0", default-features = false, features = ["std"] }
-isobmff           = { path = "../isobmff", version = "0.1.0", default-features = false }
+broadcast-net = { path = "../broadcast-net", version = "0.1.1", default-features = false, features = ["url", "std"] }
+broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.1", default-features = false, features = ["aac"] }
+broadcast-smooth   = { path = "../broadcast-smooth", version = "0.4.1" }
+transmux          = { path = "../transmux", version = "0.34.1", default-features = false, features = ["std"] }
+isobmff           = { path = "../isobmff", version = "0.1.1", default-features = false }
 # Only pulled in by the `std` feature: `server::SmoothOrigin` (issue #2453)
 # renders the live Manifest from a `media_plane::Trunk`'s own segment ring —
 # `Trunk` is `std`-only (see its module doc), the same gate `hls-runtime`'s
 # `server` module inherits.
-media-plane       = { path = "../media-plane", version = "0.15.0", optional = true, default-features = false }
+media-plane       = { path = "../media-plane", version = "0.15.1", optional = true, default-features = false }
 bytes             = { version = "1", optional = true }
 url               = "2"
 http              = "1"
 thiserror         = "2"
 
 [dev-dependencies]
-broadcast-common  = { path = "../broadcast-common", version = "15.0.0", default-features = false, features = ["std", "xml"] }
+broadcast-common  = { path = "../broadcast-common", version = "15.1.0", default-features = false, features = ["std", "xml"] }
 test-fixtures     = { path = "../test-fixtures" }
 test-harness      = { path = "../test-harness" }
 test-alloc        = { path = "../test-alloc" }

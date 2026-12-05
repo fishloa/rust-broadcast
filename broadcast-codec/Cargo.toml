@@ -1,6 +1,6 @@
 [package]
 name         = "broadcast-codec"
-version      = "0.1.0"
+version      = "0.1.1"
 edition      = "2024"
 description  = "Codec seam for rust-broadcast: raw audio/video frame types, the sans-IO Decoder/Encoder traits an outside codec plugs into, and the registry that chooses among providers. Holds no codec itself. no_std + alloc."
 license      = "MIT OR Apache-2.0"
@@ -16,7 +16,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 
 [dev-dependencies]
 test-harness = { path = "../test-harness" }
