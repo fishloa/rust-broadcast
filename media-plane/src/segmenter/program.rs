@@ -442,12 +442,10 @@ impl TsHlsIdrStatus {
 broadcast_core::impl_spec_display!(TsHlsIdrStatus);
 
 /// Why a classic MPEG-TS HLS output could not be produced: the codec a track
-/// carries that Apple HLS Authoring Spec 1.5 (AVC-only video in TS) forbids.
+/// carries that RFC 8216bis' TS segment format and TS muxing cannot carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TsHlsRejection {
-    /// The track is HEVC.
-    Hevc,
     /// The track is AV1.
     Av1,
 }
@@ -456,7 +454,6 @@ impl TsHlsRejection {
     /// The admin-status and metric-label token for the codec.
     pub fn name(&self) -> &'static str {
         match self {
-            TsHlsRejection::Hevc => "HEVC",
             TsHlsRejection::Av1 => "AV1",
         }
     }
@@ -465,7 +462,6 @@ impl TsHlsRejection {
     /// user-facing message adds the `ts_hls output cannot carry <codec>:` prefix.
     pub fn reason(&self) -> &'static str {
         match self {
-            TsHlsRejection::Hevc => "HEVC is not allowed in MPEG-TS HLS segments",
             TsHlsRejection::Av1 => "AV1 is not allowed in MPEG-TS HLS segments",
         }
     }
@@ -1022,9 +1018,11 @@ fn ts_segmenter_window(config: &SegmenterConfig) -> usize {
     config.window_segments_cap.get()
 }
 
-/// Refuse a track a classic MPEG-TS HLS segment may not carry: Apple HLS
-/// Authoring Spec 1.5 allows only AVC video in TS, so HEVC and AV1 fail the
-/// output rather than producing an invalid stream.
+/// Refuse a track a classic MPEG-TS HLS segment may not carry: AV1 has no
+/// MPEG-2 TS carriage in RFC 8216bis §3.1 (`private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md`)
+/// and no TS mux path here. HEVC is allowed in TS (§3.1); its RFC 6381 codec
+/// string is built by `transmux::rfc6381_codec_string` and its random-access
+/// points are the IRAP pictures `Sample::opens_idr` already detects.
 ///
 /// Fail `route_handle`'s output on the first track [`ts_hls_track_check`]
 /// refuses, logging once. `true` when every track is acceptable.
@@ -1035,7 +1033,6 @@ fn ts_hls_tracks_acceptable<'a>(
 ) -> bool {
     for cfg in configs {
         let rejection = match cfg {
-            transmux::pipeline::CodecConfig::Hevc { .. } => TsHlsRejection::Hevc,
             transmux::pipeline::CodecConfig::Av1 { .. } => TsHlsRejection::Av1,
             _ => continue,
         };
@@ -4106,19 +4103,10 @@ mod segmenter_tests {
 
     #[test]
     fn ts_hls_rejection_labels_name_the_forbidden_codec() {
-        assert_eq!(TsHlsRejection::Hevc.name(), "HEVC");
         assert_eq!(TsHlsRejection::Av1.name(), "AV1");
-        assert_eq!(
-            TsHlsRejection::Hevc.reason(),
-            "HEVC is not allowed in MPEG-TS HLS segments"
-        );
         assert_eq!(
             TsHlsRejection::Av1.reason(),
             "AV1 is not allowed in MPEG-TS HLS segments"
-        );
-        assert_eq!(
-            TsHlsRejection::Hevc.message(),
-            "ts_hls output cannot carry HEVC: HEVC is not allowed in MPEG-TS HLS segments"
         );
         assert_eq!(
             TsHlsRejection::Av1.message(),
@@ -4482,13 +4470,10 @@ mod segmenter_tests {
 
         let mut events = Vec::new();
         assert!(
-            !ts_hls_tracks_acceptable(&config, &mut events, [&hevc_config()]),
-            "HEVC is not allowed in classic TS"
+            ts_hls_tracks_acceptable(&config, &mut events, [&hevc_config()]),
+            "HEVC is allowed in classic TS"
         );
-        assert!(matches!(
-            events.as_slice(),
-            [SegmenterEvent::OutputFailed(TsHlsRejection::Hevc)]
-        ));
+        assert!(events.is_empty());
 
         let mut events = Vec::new();
         assert!(
@@ -4503,7 +4488,7 @@ mod segmenter_tests {
         let mut events = Vec::new();
         assert!(
             ts_hls_tracks_acceptable(&config, &mut events, [&vvc_config()]),
-            "the codec gate has no VVC rejection (it only names HEVC and AV1)"
+            "the codec gate only rejects AV1"
         );
         assert!(events.is_empty());
     }
@@ -4721,11 +4706,8 @@ mod segmenter_tests {
         )]);
         let (segmenter, events) =
             ProgramSegmenter::try_new(&hevc_trunk, ts_config(), stage::Instant::ZERO);
-        assert!(segmenter.is_none(), "HEVC cannot be muxed into classic TS");
-        assert!(matches!(
-            events.as_slice(),
-            [SegmenterEvent::OutputFailed(TsHlsRejection::Hevc)]
-        ));
+        assert!(segmenter.is_some(), "HEVC can be muxed into classic TS");
+        assert!(events.is_empty());
     }
 
     #[test]

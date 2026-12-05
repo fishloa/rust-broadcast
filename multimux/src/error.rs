@@ -202,15 +202,15 @@ pub enum MultimuxError {
     FileReaderCancelled,
 
     /// An output cannot carry a codec the ingested program delivered, so the
-    /// output was failed instead of emitting an invalid stream (Apple HLS
-    /// Authoring Spec 1.5: HEVC and AV1 are not allowed in MPEG-TS HLS
-    /// segments). Known only once the program's tracks arrive.
+    /// output was failed instead of emitting an invalid stream (AV1 has no
+    /// MPEG-2 TS carriage in RFC 8216bis §3.1). Known only once the program's
+    /// tracks arrive.
     #[error("{output} output cannot carry {codec}: {reason}")]
     #[non_exhaustive]
     UnsupportedCodec {
         /// The output kind that rejected the program (`"ts_hls"`).
         output: &'static str,
-        /// The offending codec (`"HEVC"`, `"AV1"`).
+        /// The offending codec (`"AV1"`).
         codec: &'static str,
         /// Why the output cannot carry it.
         reason: &'static str,

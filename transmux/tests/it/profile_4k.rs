@@ -6,14 +6,47 @@
 
 use broadcast_core::Profile;
 use broadcast_core::stage::{Demand, Instant, Stage};
-use test_harness::collect::{Collected, CollectedTrack, media_from_events};
+use test_harness::collect::{Collected, CollectedTrack, media_from_events, media_from_ts};
 use transmux::ir::CodecConfig;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
-use transmux::{StreamingTsDemux, TsDemuxLimits};
+use transmux::mux_stage::MuxOutput;
+use transmux::segmenter::PendingLimits;
+use transmux::{StreamingTsDemux, StreamingTsHlsSegmenter, TsDemuxLimits, TsHlsTimings};
 
 const TS: &str = "video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.ts";
 const MP4: &str = "video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.mp4";
 const MIN_SAMPLES: usize = 200;
+const TS_HLS_TARGET_SECS: u32 = 1;
+const TS_HLS_WINDOW: usize = 16;
+
+fn segment_ts_hls_embedded(media: &Collected) -> crate::ts_hls_stage::HlsOutput {
+    let specs: Vec<_> = media
+        .tracks
+        .iter()
+        .map(|track| track.spec.clone())
+        .collect();
+    let mut seg = StreamingTsHlsSegmenter::new(
+        specs,
+        TS_HLS_TARGET_SECS,
+        TS_HLS_WINDOW,
+        PendingLimits::for_profile(Profile::Embedded),
+        TsHlsTimings::for_profile(Profile::Embedded),
+    )
+    .expect("embedded TS-HLS segmenter");
+    let outputs =
+        test_harness::collect::drive(&mut seg, media, Instant::ZERO).expect("segment media");
+    let segments = outputs
+        .into_iter()
+        .filter_map(|output| match output {
+            MuxOutput::Segment(segment) => Some(segment.bytes.to_vec()),
+            _ => None,
+        })
+        .collect();
+    crate::ts_hls_stage::HlsOutput {
+        segments,
+        playlist: seg.playlist().expect("playlist"),
+    }
+}
 
 fn video(media: &Collected) -> &CollectedTrack {
     media
@@ -244,4 +277,78 @@ fn embedded_rtp_depacketiser_accepts_an_access_unit_over_4_mib() {
     depacketiser
         .push(id, &packet)
         .expect("a 5 MiB AU is accepted");
+}
+
+#[test]
+fn embedded_4k_dv_ts_segments_into_ts_hls_and_redemuxes_every_sample() {
+    let Some(bytes) = test_fixtures::require_bytes(TS, "profile-4k") else {
+        return;
+    };
+    let media = collect_ts(&bytes);
+    let want = video(&media).samples.len();
+    let output = segment_ts_hls_embedded(&media);
+    assert!(
+        output.segments.len() > 1,
+        "one 7 s capture yields many segments"
+    );
+    assert!(output.playlist.contains("#EXT-X-ENDLIST"));
+
+    let mut got = 0;
+    for segment in &output.segments {
+        let redemuxed = media_from_ts(segment).expect("TS-HLS segment re-demuxes");
+        got += redemuxed
+            .tracks
+            .iter()
+            .find(|track| matches!(track.spec.config, CodecConfig::Hevc { .. }))
+            .expect("a HEVC track in every TS-HLS segment")
+            .samples
+            .len();
+    }
+    assert_eq!(got, want, "segmenting must carry every HEVC sample");
+
+    let codec =
+        transmux::rfc6381_codec_string(&video(&media).spec.config).expect("HEVC codec string");
+    let CodecConfig::Hevc { config, .. } = &video(&media).spec.config else {
+        panic!("a HEVC track");
+    };
+    let sps = config
+        .config
+        .arrays
+        .iter()
+        .find(|array| array.nal_unit_type == broadcast_bitstream::nal::HEVC_SPS_NUT)
+        .and_then(|array| array.nalus.first())
+        .expect("an SPS in hvcC")
+        .get();
+    let info = broadcast_bitstream::sps::decode_hevc_sps(sps).expect("decode SPS");
+    assert_eq!(codec, broadcast_bitstream::rfc6381::rfc6381_hvc1(&info));
+    assert!(
+        codec.starts_with("hvc1."),
+        "TS HLS CODECS uses hvc1: {codec}"
+    );
+}
+
+#[test]
+fn embedded_4k_dv_ts_hls_passes_mediastreamvalidator() {
+    if !test_fixtures::process::msv::available() {
+        eprintln!(
+            "SKIP embedded_4k_dv_ts_hls_passes_mediastreamvalidator: mediastreamvalidator is not installed"
+        );
+        return;
+    }
+    let Some(bytes) = test_fixtures::require_bytes(TS, "profile-4k") else {
+        return;
+    };
+    let media = collect_ts(&bytes);
+    let output = segment_ts_hls_embedded(&media);
+    let dir = test_fixtures::process::scratch_dir("profile-4k-ts-hls-msv");
+    std::fs::write(dir.join("out.m3u8"), &output.playlist).expect("write playlist");
+    for (index, segment) in output.segments.iter().enumerate() {
+        std::fs::write(dir.join(format!("seg{index}.ts")), segment).expect("write segment");
+    }
+    let report = test_fixtures::process::msv::MsvRun::new(&dir, "out.m3u8")
+        .timeout(std::time::Duration::from_secs(60))
+        .deadline(std::time::Duration::from_secs(120))
+        .run();
+    let findings = test_fixtures::process::msv::findings(&report);
+    assert!(findings.is_empty(), "mediastreamvalidator: {findings:?}");
 }

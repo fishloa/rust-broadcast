@@ -1,6 +1,6 @@
 //! Apple HLS authoring conformance for the `ts_hls` output (issue #1425):
-//! segments start on an IDR (spec 7.4) and HEVC/AV1 are refused (spec 1.5).
-//!
+//! segments start on an IDR (spec 7.4) and AV1 is refused (no TS carriage in
+//! RFC 8216bis §3.1); HEVC segments start on an IRAP.
 //! The ingest is real: the committed `fixtures/ts/france2.ts` capture (real
 //! H.264 whose GOPs open with an IDR at samples 0 and 48 and with non-IDR
 //! sync samples at 20 and 65) is demuxed, looped with rebased timestamps,
@@ -8,7 +8,7 @@
 //! `ServeRequest::with_prebound_media`; every segment is fetched back over a real HTTP
 //! `GET` and demuxed to check which picture it starts on.
 
-use crate::config::{AdminSpec, Config, InputSpec, OutputAuthSpec, Route, TsHlsCutPolicy};
+use crate::config::{Config, InputSpec, Route, TsHlsCutPolicy};
 use crate::dvr::DvrConfig;
 use crate::output::OutputKind;
 use crate::registry::SchemeRegistry;
@@ -39,7 +39,6 @@ fn mux_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
     bytes
 }
 
-const ADMIN_TOKEN: &str = "ts-hls-idr-admin";
 const FIRST_NON_IDR_SYNC: usize = 20;
 const LOOP_REPS: usize = 4;
 const MIN_CLOSED_SEGMENTS: usize = 3;
@@ -146,6 +145,7 @@ async fn playlist_with_segments(
     client: &reqwest::Client,
     base: &str,
     suffix: &str,
+    min_segments: usize,
 ) -> (String, Vec<String>) {
     let deadline = tokio::time::Instant::now() + HANG_GUARD;
     let mut tick = tokio::time::interval(POLL_INTERVAL);
@@ -157,13 +157,13 @@ async fn playlist_with_segments(
                 .filter(|l| !l.starts_with('#') && l.ends_with(suffix))
                 .map(str::to_owned)
                 .collect();
-            if uris.len() >= MIN_CLOSED_SEGMENTS {
+            if uris.len() >= min_segments {
                 return (body, uris);
             }
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "fewer than {MIN_CLOSED_SEGMENTS} closed {suffix} segments within the hang guard"
+            "fewer than {min_segments} closed {suffix} segments within the hang guard"
         );
     }
 }
@@ -191,7 +191,7 @@ async fn served_ts_segment_starts(cut: TsHlsCutPolicy, tag: &str) -> Vec<bool> {
     );
     let client = crate::support::http::client();
     let base = format!("http://{bind}/cam");
-    let (_, uris) = playlist_with_segments(&client, &base, ".ts").await;
+    let (_, uris) = playlist_with_segments(&client, &base, ".ts", MIN_CLOSED_SEGMENTS).await;
     let mut starts = Vec::new();
     for uri in &uris {
         starts.push(ts_segment_starts_on_idr(
@@ -224,61 +224,63 @@ async fn ts_hls_option_any_rap_restores_old_behaviour() {
 }
 
 #[tokio::test]
-async fn hevc_program_on_ts_hls_fails_with_typed_error() {
-    let hevc = test_fixtures::path("ts/hevc/main.ts");
+async fn hevc_program_on_ts_hls_segments_and_starts_on_irap() {
+    const FOUR_K_DV: &str = "video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.ts";
+    let Some(hevc) = test_fixtures::require(FOUR_K_DV, "ts_hls_idr") else {
+        eprintln!("SKIP hevc_program_on_ts_hls_segments_and_starts_on_irap: fixture absent");
+        return;
+    };
     let (media, media_listener) = bind_tcp();
-    let (admin, admin_listener) = bind_tcp();
-    let mut cfg = config(
+    let cfg = config(
         media,
         route(&hevc, vec![OutputKind::TsHls], TsHlsCutPolicy::default()),
     );
-    cfg.admin = Some(AdminSpec::new(
-        admin.to_string(),
-        OutputAuthSpec::Bearer {
-            token: ADMIN_TOKEN.to_string(),
-        },
-    ));
     let server = tokio::spawn(
         crate::Server::new(
             crate::ServeRequest::new(cfg)
                 .with_registry(SchemeRegistry::new())
-                .with_prebound_listeners(media_listener, admin_listener),
+                .with_prebound_media(media_listener),
         )
         .serve(),
     );
 
     let client = crate::support::http::client();
-    let deadline = tokio::time::Instant::now() + HANG_GUARD;
-    let mut tick = tokio::time::interval(POLL_INTERVAL);
-    let error = loop {
-        tick.tick().await;
-        if let Ok(resp) = client
-            .get(format!("http://{admin}/admin/routes/cam"))
-            .bearer_auth(ADMIN_TOKEN)
-            .send()
-            .await
-            && resp.status().is_success()
-            && let Ok(status) = resp.json::<serde_json::Value>().await
-            && let Some(text) = status["output_error"].as_str()
-        {
-            break text.to_owned();
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "no output_error reported for an HEVC program on ts_hls"
-        );
-    };
-    assert_eq!(
-        error,
-        "ts_hls output cannot carry HEVC: HEVC is not allowed in MPEG-TS HLS segments"
-    );
-
-    let playlist = get_text(&client, &format!("http://{media}/cam/media.m3u8"))
-        .await
-        .unwrap_or_default();
+    let base = format!("http://{media}/cam");
+    let (playlist, uris) = playlist_with_segments(&client, &base, ".ts", 1).await;
     assert!(
-        !playlist.contains("#EXTINF:"),
-        "a failed ts_hls output must not publish segments: {playlist}"
+        playlist.contains("#EXT-X-TARGETDURATION"),
+        "HEVC route published a playlist"
+    );
+    let master = get_text(&client, &format!("{base}/master.m3u8"))
+        .await
+        .expect("HEVC route published a master playlist");
+    assert!(
+        master.contains("CODECS=\"hvc1.2.4.L150.B0,"),
+        "base HEVC codec, not a dvh1 codec: {master}"
+    );
+    assert!(
+        master.contains("SUPPLEMENTAL-CODECS=\"dvh1.08.07/db4h\""),
+        "Dolby Vision 8.4 is only a supplemental codec: {master}"
+    );
+    assert!(
+        master.contains("VIDEO-RANGE=HLG"),
+        "HLG base range: {master}"
+    );
+    let mut starts = Vec::new();
+    for uri in &uris {
+        let bytes = get_bytes(&client, &format!("{base}/{uri}")).await;
+        let ir = test_harness::collect::media_from_ts(&bytes).expect("demux HEVC TS-HLS segment");
+        let video = ir
+            .tracks
+            .iter()
+            .find(|t| matches!(t.spec.config, CodecConfig::Hevc { .. }))
+            .expect("served segment carries HEVC video");
+        assert!(!video.samples.is_empty(), "served segment carries samples");
+        starts.push(access_unit_is_idr(NalCodec::Hevc, &video.samples[0].data));
+    }
+    assert!(
+        starts.iter().all(|irap| *irap),
+        "every HEVC ts_hls segment must start on an IRAP, got {starts:?}"
     );
     server.abort();
 }
@@ -333,7 +335,7 @@ async fn fmp4_first_segment(cut: TsHlsCutPolicy, tag: &str) -> (Vec<u8>, Vec<u8>
     );
     let client = crate::support::http::client();
     let base = format!("http://{bind}/cam");
-    let (body, uris) = playlist_with_segments(&client, &base, ".m4s").await;
+    let (body, uris) = playlist_with_segments(&client, &base, ".m4s", MIN_CLOSED_SEGMENTS).await;
     let init_uri = body
         .lines()
         .find_map(|l| l.strip_prefix("#EXT-X-MAP:URI=\""))

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Classic TS-HLS outputs accept HEVC: MPEG-2 TS is a supported HLS media-segment format (`private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md` §3.1), so `ProgramSegmenter` no longer emits `OutputFailed(Hevc)`. `TsHlsRejection::Hevc` is deleted; AV1 stays a typed refusal because TS has no segment format for it. The 4K Dolby Vision HEVC TS capture now segments and re-demuxes with every sample (#4837).
+
 ### Breaking
 
 - Pacing, publish-queue and segmenter-timeline clocks come from the caller's `broadcast_core::stage::Instant`: `StreamingFileSession` uses the `Stage::feed` now, `IngestDriver::now` carries it to segmenters, and `next_due` returns a stage instant. `WallClock` is deleted. A new `deadlines` guard rejects unreviewed host-clock reads in this crate and `dvb-ci-runtime`; the one blocking `SegmentWriter::publish_segment` wait is documented and allowlisted (#4801).
