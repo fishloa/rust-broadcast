@@ -1625,11 +1625,11 @@ impl Driver {
                 }
                 break;
             }
-            if let Some(deadline) = close_deadline {
-                if self.link.buffered_count() == 0 || Instant::now() >= deadline {
-                    self.report_close_damage();
-                    break;
-                }
+            if close_deadline.is_some_and(|deadline| {
+                self.link.buffered_count() == 0 || Instant::now() >= deadline
+            }) {
+                self.report_close_damage();
+                break;
             }
             if self.link.is_ended() || self.stopped {
                 if close_deadline.is_some() {
@@ -5500,10 +5500,10 @@ mod adapter_tests {
     fn data_seqs(sink: &UdpSocket, buf: &mut [u8]) -> Vec<u32> {
         let mut seqs = Vec::new();
         while let Ok(n) = sink.try_recv(buf) {
-            if let Ok(SrtPacket::Data(data)) = SrtPacket::parse(&buf[..n]) {
-                if !data.retransmitted {
-                    seqs.push(data.seq_number);
-                }
+            if let Ok(SrtPacket::Data(data)) = SrtPacket::parse(&buf[..n])
+                && !data.retransmitted
+            {
+                seqs.push(data.seq_number);
             }
         }
         seqs
