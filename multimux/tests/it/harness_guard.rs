@@ -231,9 +231,6 @@ fn external_servers_use_parent_death_watchdog() {
     }
 }
 
-#[test]
-fn ignored_placeholder() {}
-
 fn process_alive(pid: u32) -> bool {
     std::process::Command::new("kill")
         .args(["-0", &pid.to_string()])
@@ -344,4 +341,28 @@ fn server_name(pid: u32) -> String {
         .output()
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
         .unwrap_or_default()
+}
+
+#[test]
+fn a_normally_dropped_mediamtx_is_gone() {
+    if !crate::support::mediamtx::available() {
+        eprintln!("SKIP a_normally_dropped_mediamtx_is_gone: mediamtx not on PATH");
+        return;
+    }
+    let pid = {
+        let server =
+            crate::support::mediamtx::Mediamtx::start("normal-drop", false, "  all_others:\n");
+        let pid = server.pid();
+        assert_eq!(server_name(pid), "mediamtx", "PID {pid} is not mediamtx");
+        pid
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while process_alive(pid) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "mediamtx {pid} survived a normal drop"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_ne!(server_name(pid), "mediamtx", "PID {pid} was reused");
 }

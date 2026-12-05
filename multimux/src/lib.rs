@@ -77,7 +77,7 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
-#[cfg(all(test, feature = "whip", feature = "whep"))]
+#[cfg(test)]
 extern crate self as multimux;
 
 pub(crate) mod clock;
@@ -124,11 +124,11 @@ pub use registry::{
 pub use route::{AddSegmentError, HealthState, RouteConfig, RouteHandle};
 pub use source::Source;
 
-#[cfg(all(test, feature = "whip", feature = "whep"))]
+#[cfg(test)]
 #[doc = "Seam tests."]
 pub mod seam_tests;
-#[cfg(all(test, feature = "whip", feature = "whep"))]
+#[cfg(test)]
 #[doc = "Test support."]
 pub mod test_support;
-#[cfg(all(test, feature = "whip", feature = "whep"))]
+#[cfg(test)]
 pub use test_support as support;

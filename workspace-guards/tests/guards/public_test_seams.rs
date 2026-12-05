@@ -72,8 +72,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
 ];
 
 fn is_test_feature_cfg(line: &str) -> bool {
-    line.contains("#[cfg(")
-        && (line.contains("feature = \"test-") || line.contains("feature=\"test-"))
+    line.contains("feature = \"test-") || line.contains("feature=\"test-")
 }
 
 fn display_path(path: &Path) -> String {
@@ -89,30 +88,67 @@ fn allowed(relative: &str, item: &str) -> bool {
         .any(|(file, needle, _)| relative.ends_with(file) && item.contains(needle))
 }
 
+fn find_in_source(source: &str, relative: &str) -> Vec<String> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut hits = Vec::new();
+    let mut cfg = String::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index].trim();
+        if line.starts_with("#[cfg(") {
+            cfg = line.to_owned();
+            while !cfg.contains(")]") && index + 1 < lines.len() {
+                index += 1;
+                cfg.push(' ');
+                cfg.push_str(lines[index].trim());
+            }
+            index += 1;
+            continue;
+        }
+        if line.is_empty() || line.starts_with("///") || line.starts_with('#') {
+            index += 1;
+            continue;
+        }
+        if is_test_feature_cfg(&cfg)
+            && line.starts_with("pub ")
+            && !line.starts_with("pub(crate)")
+            && !allowed(relative, line)
+        {
+            hits.push(format!("{}:{}: {}", relative, index + 1, line));
+        }
+        if is_test_feature_cfg(&cfg) && (line.starts_with("impl ") || line.starts_with("mod ")) {
+            let mut depth = 0usize;
+            let mut started = false;
+            for (offset, body) in lines.iter().enumerate().skip(index) {
+                let body = body.trim();
+                if body.starts_with("pub ")
+                    && !body.starts_with("pub(crate)")
+                    && !allowed(relative, body)
+                {
+                    hits.push(format!("{}:{}: {}", relative, offset + 1, body));
+                }
+                depth += body.matches('{').count();
+                depth = depth.saturating_sub(body.matches('}').count());
+                if body.contains('{') {
+                    started = true;
+                }
+                if started && depth == 0 {
+                    break;
+                }
+            }
+        }
+        cfg.clear();
+        index += 1;
+    }
+    hits
+}
+
 fn find_violations(root: &Path) -> Vec<String> {
     let mut hits = Vec::new();
     for file in rs_files(root) {
         let relative = display_path(&file);
         let source = std::fs::read_to_string(&file).expect("read source");
-        let lines: Vec<&str> = source.lines().collect();
-        for (index, line) in lines.iter().enumerate() {
-            if !is_test_feature_cfg(line) {
-                continue;
-            }
-            for next in lines.iter().skip(index + 1).take(4) {
-                let item = next.trim();
-                if item.is_empty() || item.starts_with('#') {
-                    continue;
-                }
-                if item.starts_with("pub ")
-                    && !item.starts_with("pub(crate)")
-                    && !allowed(&relative, item)
-                {
-                    hits.push(format!("{relative}:{}: {item}", index + 2));
-                }
-                break;
-            }
-        }
+        hits.extend(find_in_source(&source, &relative));
     }
     hits
 }
@@ -146,4 +182,30 @@ fn allowlist_entries_still_name_real_items() {
         "stale allowlist entries: {}",
         hits.join("\n")
     );
+}
+
+#[test]
+fn the_scanner_sees_doc_lines_bodies_and_multiline_cfg() {
+    let source = "#[cfg(any(
+    feature = \"whip\",
+    feature = \"test-hooks\"
+))]
+/// A documented seam.
+pub fn documented() {}
+#[cfg(feature = \"test-seams\")]
+mod nested {
+    /// Inside.
+    pub fn inside() {}
+}
+#[cfg(all(test, feature = \"test-hooks\"))]
+impl Thing {
+    pub fn method(&self) {}
+    pub(crate) fn private_method(&self) {}
+}
+";
+    let hits = find_in_source(source, "example/src/seams.rs");
+    assert_eq!(hits.len(), 3, "unexpected hits: {hits:?}");
+    assert!(hits.iter().any(|hit| hit.contains("documented")));
+    assert!(hits.iter().any(|hit| hit.contains("inside")));
+    assert!(hits.iter().any(|hit| hit.contains("method")));
 }

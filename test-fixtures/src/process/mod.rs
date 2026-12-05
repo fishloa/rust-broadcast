@@ -100,8 +100,29 @@ pub struct ParentTied {
 
 impl Drop for ParentTied {
     fn drop(&mut self) {
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &self.pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
         self.stdin.take();
+        let deadline = std::time::Instant::now() + PROBE_DEADLINE;
+        loop {
+            if process_exited(self.pid) || std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
+}
+
+fn process_exited(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| !status.success())
 }
 
 /// Spawn `cmd`'s program under the one stdin-EOF watchdog. `stdout` and
@@ -121,6 +142,9 @@ pub fn spawn_tied_to_parent(cmd: &Command, stdout: Stdio, stderr: Stdio) -> io::
         .arg("sh")
         .arg(cmd.get_program())
         .args(cmd.get_args());
+    if let Some(dir) = cmd.get_current_dir() {
+        shell.current_dir(dir);
+    }
     for (key, value) in cmd.get_envs() {
         match value {
             Some(value) => {
@@ -524,6 +548,38 @@ mod tests {
     };
 
     const WHIP: &str = " E  whip            WHIP(WebRTC-HTTP ingestion protocol) muxer";
+
+    #[test]
+    fn a_normally_dropped_watchdog_kills_its_server() {
+        let mut command = std::process::Command::new("sleep");
+        command.arg("300");
+        let child = super::spawn_tied_to_parent(
+            &command,
+            std::process::Stdio::null(),
+            std::process::Stdio::null(),
+        )
+        .expect("spawn watched process");
+        let pid = child.pid;
+        assert!(
+            super::process_exited(pid) == false,
+            "server {pid} exited at once"
+        );
+        drop(child);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !super::process_exited(pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "server {pid} survived a normal drop"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let comm = std::process::Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "comm="])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .unwrap_or_default();
+        assert_ne!(comm, "sleep", "PID {pid} was reused");
+    }
 
     #[test]
     fn a_tool_variable_is_the_prefix_and_the_upper_cased_name() {
