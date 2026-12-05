@@ -560,10 +560,7 @@ mod tests {
         )
         .expect("spawn watched process");
         let pid = child.pid;
-        assert!(
-            super::process_exited(pid) == false,
-            "server {pid} exited at once"
-        );
+        assert!(!super::process_exited(pid), "server {pid} exited at once");
         drop(child);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !super::process_exited(pid) {
