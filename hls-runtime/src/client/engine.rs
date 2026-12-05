@@ -59,7 +59,7 @@ const LIVE_EDGE_TARGET_DURATIONS: f64 = 3.0;
 /// One init segment's byte ceiling on every profile: init boxes stay far under it, and a ceiling allocates nothing (#4766).
 const INIT_MAX_BYTES: usize = 16 << 20;
 
-/// Embedded: a few error reports. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a few error reports. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const CLIENT_MAX_PENDING_ERRORS_EMBEDDED: usize = 32;
 /// Device: one session's error reports.
 const CLIENT_MAX_PENDING_ERRORS_DEVICE: usize = 64;
@@ -68,7 +68,7 @@ const CLIENT_MAX_PENDING_ERRORS_SERVER: usize = 256;
 /// Headend: the full error history.
 const CLIENT_MAX_PENDING_ERRORS_HEADEND: usize = 1024;
 
-/// Embedded: a few init generations. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a few init generations. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const CLIENT_MAX_INIT_SLOTS_EMBEDDED: usize = 8;
 /// Device: one service's init generations.
 const CLIENT_MAX_INIT_SLOTS_DEVICE: usize = 16;
@@ -77,7 +77,7 @@ const CLIENT_MAX_INIT_SLOTS_SERVER: usize = 64;
 /// Headend: the full init history.
 const CLIENT_MAX_INIT_SLOTS_HEADEND: usize = 256;
 
-/// Embedded: a few remembered diagnostics. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a few remembered diagnostics. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const CLIENT_MAX_REPORTED_DIAGNOSTICS_EMBEDDED: usize = 256;
 /// Device: one session's diagnostics.
 const CLIENT_MAX_REPORTED_DIAGNOSTICS_DEVICE: usize = 1024;
@@ -86,7 +86,7 @@ const CLIENT_MAX_REPORTED_DIAGNOSTICS_SERVER: usize = 4096;
 /// Headend: the full diagnostic history.
 const CLIENT_MAX_REPORTED_DIAGNOSTICS_HEADEND: usize = 16 << 10;
 
-/// Embedded: a short reload cap. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a short reload cap. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const CLIENT_MAX_RELOAD_WAIT_EMBEDDED: Duration = Duration::from_secs(10);
 /// Device: the usual player reload cap.
 const CLIENT_MAX_RELOAD_WAIT_DEVICE: Duration = Duration::from_secs(30);
@@ -95,7 +95,7 @@ const CLIENT_MAX_RELOAD_WAIT_SERVER: Duration = Duration::from_secs(60);
 /// Headend: the production reload cap.
 const CLIENT_MAX_RELOAD_WAIT_HEADEND: Duration = Duration::from_secs(60);
 
-/// Embedded: the RFC 8216bis minimum reload cadence. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the RFC 8216bis minimum reload cadence. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const CLIENT_RELOAD_DIVISOR_EMBEDDED: core::num::NonZeroU32 = match core::num::NonZeroU32::new(2) {
     Some(n) => n,
     None => core::num::NonZeroU32::MIN,
@@ -116,7 +116,7 @@ const CLIENT_RELOAD_DIVISOR_HEADEND: core::num::NonZeroU32 = match core::num::No
     None => core::num::NonZeroU32::MIN,
 };
 
-/// Embedded: a small feed unit. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a small feed unit. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const CLIENT_DEMUX_FEED_BYTES_EMBEDDED: NonZeroUsize = match NonZeroUsize::new(16 << 10) {
     Some(n) => n,
     None => NonZeroUsize::MIN,
@@ -137,7 +137,7 @@ const CLIENT_DEMUX_FEED_BYTES_HEADEND: NonZeroUsize = match NonZeroUsize::new(25
     None => NonZeroUsize::MIN,
 };
 
-/// Embedded: a few outstanding fetches. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a few outstanding fetches. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const CLIENT_MAX_OUTSTANDING_RESOURCE_FETCHES_EMBEDDED: NonZeroUsize = match NonZeroUsize::new(4) {
     Some(n) => n,
     None => NonZeroUsize::MIN,
@@ -158,7 +158,7 @@ const CLIENT_MAX_OUTSTANDING_RESOURCE_FETCHES_HEADEND: NonZeroUsize = match NonZ
     None => NonZeroUsize::MIN,
 };
 
-/// Embedded: a short segment retry budget. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a short segment retry budget. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const CLIENT_MAX_SEGMENT_FAILURES_EMBEDDED: u32 = 2;
 /// Device: one service's segment retry budget.
 const CLIENT_MAX_SEGMENT_FAILURES_DEVICE: u32 = 4;
@@ -167,7 +167,7 @@ const CLIENT_MAX_SEGMENT_FAILURES_SERVER: u32 = 8;
 /// Headend: the production segment retry budget.
 const CLIENT_MAX_SEGMENT_FAILURES_HEADEND: u32 = 16;
 
-/// Embedded: a short playlist retry budget. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a short playlist retry budget. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const CLIENT_MAX_PLAYLIST_FAILURES_EMBEDDED: RetryLimit =
     RetryLimit::AtMost(match NonZeroU32::new(2) {
         Some(value) => value,

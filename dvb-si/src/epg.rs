@@ -406,7 +406,7 @@ impl EpgLimits {
     }
 }
 
-/// Embedded: 16 services on one program. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 16 services on one program. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const EPG_SERVICES_EMBEDDED: usize = 16;
 /// Device: 128 services a single tuner can present.
 const EPG_SERVICES_DEVICE: usize = 128;
@@ -414,7 +414,7 @@ const EPG_SERVICES_DEVICE: usize = 128;
 const EPG_SERVICES_SERVER: usize = 512;
 /// Headend: 1024 services of a full multiplex, the production value.
 const EPG_SERVICES_HEADEND: usize = 1024;
-/// Embedded: 128 events per service, an afternoon of now/next. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 128 events per service, an afternoon of now/next. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const EPG_EVENTS_EMBEDDED: usize = 128;
 /// Device: 1024 events per service, about a day of schedule.
 const EPG_EVENTS_DEVICE: usize = 1024;

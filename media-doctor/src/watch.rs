@@ -90,7 +90,7 @@ use mpeg_ts::resync::TsResync;
 use mpeg_ts::ts::{ScramblingControl, TS_PACKET_SIZE, TsPacket};
 use scte35_splice::SpliceTracker;
 
-/// Embedded: a few SI versions on a small device. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a few SI versions on a small device. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const WATCH_SI_GATE_CAPACITY_EMBEDDED: core::num::NonZeroUsize =
     match core::num::NonZeroUsize::new(256) {
         Some(n) => n,
@@ -115,7 +115,7 @@ const WATCH_SI_GATE_CAPACITY_HEADEND: core::num::NonZeroUsize =
         None => core::num::NonZeroUsize::MIN,
     };
 
-/// Embedded: few conformance keys on a small device. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: few conformance keys on a small device. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const WATCH_CONFORMANCE_KEYS_EMBEDDED: core::num::NonZeroUsize =
     match core::num::NonZeroUsize::new(64) {
         Some(n) => n,
@@ -140,7 +140,7 @@ const WATCH_CONFORMANCE_KEYS_HEADEND: core::num::NonZeroUsize =
         None => core::num::NonZeroUsize::MIN,
     };
 
-/// Embedded: a small splice tracker. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a small splice tracker. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const WATCH_SCTE35_OPEN_EVENTS_EMBEDDED: core::num::NonZeroUsize =
     match core::num::NonZeroUsize::new(64) {
         Some(n) => n,

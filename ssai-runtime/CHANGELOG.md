@@ -11,6 +11,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 ### Changed
 
 - `SessionLimits::for_profile` decision document cap is 256 KiB on every profile (was 4/16/64/256 KiB) (#4809). Session counts still scale.
+- Embedded preset values are measured against the 256 MiB budget; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 
 ## [0.9.0] - 2026-12-04
 ### Breaking

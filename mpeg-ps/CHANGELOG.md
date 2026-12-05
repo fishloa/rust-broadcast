@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `PsLimits::for_profile` uses the one named `PES_CAP` value, `MAX_PES_BYTES`, instead of four identical per-profile constants (behaviour unchanged) (#4809).
+- Embedded preset values are measured against the 256 MiB budget; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 
 ## [0.11.0] - 2026-12-04
 ### Breaking

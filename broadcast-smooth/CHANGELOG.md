@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `SmoothLimits::for_profile` codec-private-data cap is 256 KiB on every profile (was 4/16/64/256 KiB) (#4809).
+- Embedded preset values are measured against the 256 MiB budget; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 
 ## [0.4.0] - 2026-12-04
 ### Breaking

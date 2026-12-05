@@ -2900,7 +2900,7 @@ pub struct SignallingLimits {
     pub read_timeout: std::time::Duration,
 }
 
-/// Embedded: 16 concurrent signalling requests, a few publishers at once. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 16 concurrent signalling requests, a few publishers at once. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const SIGNALLING_MAX_PENDING_REQUESTS_EMBEDDED: usize = 16;
 /// Device: 64 concurrent signalling requests.
 const SIGNALLING_MAX_PENDING_REQUESTS_DEVICE: usize = 64;

@@ -51,7 +51,7 @@ pub struct EitCollector {
 /// §5.1.3 Table 2). A caller sizing `EpgLimits` multiplies its service cap by
 /// this factor so the two bounds agree.
 pub const EIT_LOGICAL_KEYS_PER_SERVICE: usize = 17;
-/// Embedded: 16 times the EIT logical keys per service. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 16 times the EIT logical keys per service. Measured over the Embedded paths against the 256 MiB budget (#4834).
 pub(crate) const EIT_KEYS_EMBEDDED: usize = 16 * EIT_LOGICAL_KEYS_PER_SERVICE;
 /// Device: 128 services' worth of EIT logical keys.
 pub(crate) const EIT_KEYS_DEVICE: usize = 128 * EIT_LOGICAL_KEYS_PER_SERVICE;

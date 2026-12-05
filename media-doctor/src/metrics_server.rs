@@ -32,7 +32,7 @@ use crate::WatchState;
 /// Prometheus text exposition content type (format 0.0.4), as the old server sent.
 const EXPOSITION_CONTENT_TYPE: &str = "text/plain; version=0.0.4";
 
-/// Embedded: a few scrapers on a small device. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a few scrapers on a small device. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const METRICS_MAX_CONNS_EMBEDDED: usize = 4;
 /// Device: one local scraper.
 const METRICS_MAX_CONNS_DEVICE: usize = 8;
@@ -41,7 +41,7 @@ const METRICS_MAX_CONNS_SERVER: usize = 32;
 /// Headend: many monitors scraping one endpoint.
 const METRICS_MAX_CONNS_HEADEND: usize = 128;
 
-/// Embedded: a short deadline on a small device. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a short deadline on a small device. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const METRICS_IO_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(2);
 /// Device: a local scrape.
 const METRICS_IO_TIMEOUT_DEVICE: Duration = Duration::from_secs(3);
@@ -50,7 +50,7 @@ const METRICS_IO_TIMEOUT_SERVER: Duration = Duration::from_secs(5);
 /// Headend: the production scrape deadline.
 const METRICS_IO_TIMEOUT_HEADEND: Duration = Duration::from_secs(10);
 
-/// Embedded: a short accept pause. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a short accept pause. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const METRICS_ACCEPT_BACKOFF_EMBEDDED: Duration = Duration::from_millis(10);
 /// Device: a local accept pause.
 const METRICS_ACCEPT_BACKOFF_DEVICE: Duration = Duration::from_millis(20);

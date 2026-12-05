@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `limits::Limits::for_profile` accepts a 16 MiB MPD on every profile (was 4/4/4/16 MiB) with a 32 KiB attribute cap (was 8/8/8/32 KiB) (#4809).
+- Embedded preset values are measured against the 256 MiB budget; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 
 ## [0.4.0] - 2026-12-04
 ### Breaking

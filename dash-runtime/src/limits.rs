@@ -4,7 +4,7 @@
 //! ([`broadcast_dash::limits::Limits`]); this module owns the ones that limit
 //! segment addressing and the BaseURL alternates a plan combines.
 
-/// Embedded: a small timeline. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a small timeline. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const ADDRESS_MAX_TIMELINE_SEGMENTS_EMBEDDED: u64 = 100_000;
 /// Device: one service's timeline.
 const ADDRESS_MAX_TIMELINE_SEGMENTS_DEVICE: u64 = 500_000;
@@ -13,7 +13,7 @@ const ADDRESS_MAX_TIMELINE_SEGMENTS_SERVER: u64 = 1_000_000;
 /// Headend: a full multiplex timeline.
 const ADDRESS_MAX_TIMELINE_SEGMENTS_HEADEND: u64 = 4_000_000;
 
-/// Embedded: a few base locations. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a few base locations. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const ADDRESS_MAX_BASE_CANDIDATES_EMBEDDED: usize = 8;
 /// Device: one service's alternates.
 const ADDRESS_MAX_BASE_CANDIDATES_DEVICE: usize = 16;

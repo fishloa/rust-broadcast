@@ -442,7 +442,7 @@ impl Stage for InterleaveStage {
     }
 }
 
-/// Embedded: 256 samples, a few seconds of one programme's tracks. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 256 samples, a few seconds of one programme's tracks. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const INTERLEAVE_MAX_HELD_SAMPLES_EMBEDDED: core::num::NonZeroUsize = crate::units::non_zero(256);
 /// Device: 512 samples, the origin's push interleave depth.
 const INTERLEAVE_MAX_HELD_SAMPLES_DEVICE: core::num::NonZeroUsize = crate::units::non_zero(512);

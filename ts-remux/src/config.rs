@@ -348,7 +348,7 @@ impl RemuxLimits {
     }
 }
 
-/// Embedded: 512 packets cover one 32 Mbit/s program for about 24 ms (512 x 188 x 8 bits / 32 Mbit/s) on a small device; provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 512 packets cover one 32 Mbit/s program for about 24 ms (512 x 188 x 8 bits / 32 Mbit/s) on a small device; measured over the Embedded paths against the 256 MiB budget (#4834).
 const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_EMBEDDED: NonZeroUsize =
     crate::preset_units::non_zero(512);
 /// Device: 4096 packets cover a 300 Mbit/s service for about 21 ms (4096 x 188 x 8 bits / 300 Mbit/s) of network jitter.
@@ -359,7 +359,7 @@ const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_SERVER: NonZeroUsize =
 /// Headend: 65 536 packets keep a full-rate multiplex input across a scheduler stall
 const REMUX_MAX_QUEUED_PACKETS_PER_INPUT_HEADEND: NonZeroUsize =
     crate::preset_units::non_zero(65_536);
-/// Embedded: 100 ms bounds a small device's input queue and halves to 50 ms of live-start headroom; provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 100 ms bounds a small device's input queue and halves to 50 ms of live-start headroom; measured over the Embedded paths against the 256 MiB budget (#4834).
 const REMUX_MAX_DISPLACEMENT_EMBEDDED: Duration = Duration::from_millis(100);
 /// Device: 150 ms tolerates a home gateway's burst while keeping live join responsive
 const REMUX_MAX_DISPLACEMENT_DEVICE: Duration = Duration::from_millis(150);
@@ -367,7 +367,7 @@ const REMUX_MAX_DISPLACEMENT_DEVICE: Duration = Duration::from_millis(150);
 const REMUX_MAX_DISPLACEMENT_SERVER: Duration = Duration::from_millis(200);
 /// Headend: 200 ms stays the production threshold when several inputs compete for the same slots
 const REMUX_MAX_DISPLACEMENT_HEADEND: Duration = Duration::from_millis(200);
-/// Embedded: 1 s lets one local input anchor before a small player starts; provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 1 s lets one local input anchor before a small player starts; measured over the Embedded paths against the 256 MiB budget (#4834).
 const REMUX_STARTUP_WAIT_EMBEDDED: Duration = Duration::from_secs(1);
 /// Device: 5 s covers a usual tuner lock on a handheld
 const REMUX_STARTUP_WAIT_DEVICE: Duration = Duration::from_secs(5);
@@ -375,7 +375,7 @@ const REMUX_STARTUP_WAIT_DEVICE: Duration = Duration::from_secs(5);
 const REMUX_STARTUP_WAIT_SERVER: Duration = Duration::from_secs(10);
 /// Headend: 10 s matches the production live-start window across all inputs
 const REMUX_STARTUP_WAIT_HEADEND: Duration = Duration::from_secs(10);
-/// Embedded: 512 packets are a few PAT/PMT cycles for one program; provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 512 packets are a few PAT/PMT cycles for one program; measured over the Embedded paths against the 256 MiB budget (#4834).
 const REMUX_PRE_RESOLVE_PACKETS_EMBEDDED: usize = 512;
 /// Device: 4096 packets survive a tuner's first programme-map burst
 const REMUX_PRE_RESOLVE_PACKETS_DEVICE: usize = 4096;
@@ -383,7 +383,7 @@ const REMUX_PRE_RESOLVE_PACKETS_DEVICE: usize = 4096;
 const REMUX_PRE_RESOLVE_PACKETS_SERVER: usize = 16_384;
 /// Headend: 65 536 packets keep a whole multiplex resolvable before the first output slot
 const REMUX_PRE_RESOLVE_PACKETS_HEADEND: usize = 65_536;
-/// Embedded: 64 packets are one poll's output for a low-rate device; provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 64 packets are one poll's output for a low-rate device; measured over the Embedded paths against the 256 MiB budget (#4834).
 const REMUX_MAX_BURST_PACKETS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(64);
 /// Device: 256 packets amortise a player's downstream write without a long hold
 const REMUX_MAX_BURST_PACKETS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(256);
@@ -391,7 +391,7 @@ const REMUX_MAX_BURST_PACKETS_DEVICE: NonZeroUsize = crate::preset_units::non_ze
 const REMUX_MAX_BURST_PACKETS_SERVER: NonZeroUsize = crate::preset_units::non_zero(512);
 /// Headend: 1024 packets let a full-rate multiplex hand off a scheduler window at once
 const REMUX_MAX_BURST_PACKETS_HEADEND: NonZeroUsize = crate::preset_units::non_zero(1024);
-/// Embedded: one programme is the embedded role; provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: one programme is the embedded role; measured over the Embedded paths against the 256 MiB budget (#4834).
 const REMUX_MAX_PROGRAMMES_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(1);
 /// Device: 8 programmes cover a handheld's favourite channel set
 const REMUX_MAX_PROGRAMMES_DEVICE: NonZeroUsize = crate::preset_units::non_zero(8);
@@ -399,7 +399,7 @@ const REMUX_MAX_PROGRAMMES_DEVICE: NonZeroUsize = crate::preset_units::non_zero(
 const REMUX_MAX_PROGRAMMES_SERVER: NonZeroUsize = crate::preset_units::non_zero(64);
 /// Headend: 512 programmes leave room for a whole multiplex plus its data services
 const REMUX_MAX_PROGRAMMES_HEADEND: NonZeroUsize = crate::preset_units::non_zero(512);
-/// Embedded: 256 keys hold one programme's PSI/SI tables; provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 256 keys hold one programme's PSI/SI tables; measured over the Embedded paths against the 256 MiB budget (#4834).
 const REMUX_SI_GATE_CAPACITY_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(256);
 /// Device: 1024 keys cover one service plus its EIT schedule tables
 const REMUX_SI_GATE_CAPACITY_DEVICE: NonZeroUsize = crate::preset_units::non_zero(1024);
@@ -407,7 +407,7 @@ const REMUX_SI_GATE_CAPACITY_DEVICE: NonZeroUsize = crate::preset_units::non_zer
 const REMUX_SI_GATE_CAPACITY_SERVER: NonZeroUsize = crate::preset_units::non_zero(4096);
 /// Headend: 65 536 keys hold the production whole-multiplex gate
 const REMUX_SI_GATE_CAPACITY_HEADEND: NonZeroUsize = crate::preset_units::non_zero(65_536);
-/// Embedded: 256 packets are a few SI sections ahead of one programme's slots; provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 256 packets are a few SI sections ahead of one programme's slots; measured over the Embedded paths against the 256 MiB budget (#4834).
 const REMUX_MAX_SI_QUEUE_PACKETS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(256);
 /// Device: 1024 packets survive one SI carousel on a handheld
 const REMUX_MAX_SI_QUEUE_PACKETS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(1024);
@@ -415,7 +415,7 @@ const REMUX_MAX_SI_QUEUE_PACKETS_DEVICE: NonZeroUsize = crate::preset_units::non
 const REMUX_MAX_SI_QUEUE_PACKETS_SERVER: NonZeroUsize = crate::preset_units::non_zero(8192);
 /// Headend: 16 384 packets hold a multiplex's EIT and TDT burst between slots
 const REMUX_MAX_SI_QUEUE_PACKETS_HEADEND: NonZeroUsize = crate::preset_units::non_zero(16_384);
-/// Embedded: TS 101 154 §4.1.5 fixes 100 ms for every role; provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: TS 101 154 §4.1.5 fixes 100 ms for every role; measured over the Embedded paths against the 256 MiB budget (#4834).
 const REMUX_PCR_MAX_INTERVAL_EMBEDDED: Duration = Duration::from_millis(100);
 /// Device: TS 101 154 §4.1.5 fixes 100 ms, independent of playback buffering
 const REMUX_PCR_MAX_INTERVAL_DEVICE: Duration = Duration::from_millis(100);
@@ -423,7 +423,7 @@ const REMUX_PCR_MAX_INTERVAL_DEVICE: Duration = Duration::from_millis(100);
 const REMUX_PCR_MAX_INTERVAL_SERVER: Duration = Duration::from_millis(100);
 /// Headend: TS 101 154 §4.1.5 fixes 100 ms, also the step threshold for unflagged PCR jumps
 const REMUX_PCR_MAX_INTERVAL_HEADEND: Duration = Duration::from_millis(100);
-/// Embedded: 256 reports fit one programme's damage stream between polls; provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 256 reports fit one programme's damage stream between polls; measured over the Embedded paths against the 256 MiB budget (#4834).
 const REMUX_MAX_PENDING_REPORTS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(256);
 /// Device: 1024 reports cover a short host stall on a handheld
 const REMUX_MAX_PENDING_REPORTS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(1024);
@@ -431,7 +431,7 @@ const REMUX_MAX_PENDING_REPORTS_DEVICE: NonZeroUsize = crate::preset_units::non_
 const REMUX_MAX_PENDING_REPORTS_SERVER: NonZeroUsize = crate::preset_units::non_zero(4096);
 /// Headend: 65 536 reports hold a whole multiplex's findings during a slow poll
 const REMUX_MAX_PENDING_REPORTS_HEADEND: NonZeroUsize = crate::preset_units::non_zero(65_536);
-/// Embedded: 32 keys remember one programme's once-only findings; provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 32 keys remember one programme's once-only findings; measured over the Embedded paths against the 256 MiB budget (#4834).
 const REMUX_MAX_REPORT_KEYS_EMBEDDED: usize = 32;
 /// Device: 128 keys cover one service and its sibling PIDs
 const REMUX_MAX_REPORT_KEYS_DEVICE: usize = 128;

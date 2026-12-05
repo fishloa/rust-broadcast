@@ -336,7 +336,7 @@ impl From<XmlError> for SmoothParseError {
 // Unbounded-input caps (remote alloc-DoS defense)
 // ---------------------------------------------------------------------------
 
-/// Embedded: a short repeat run on a small device. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a short repeat run on a small device. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const SMOOTH_MAX_CHUNK_RUN_EMBEDDED: usize = 1024;
 /// Device: one service's live window.
 const SMOOTH_MAX_CHUNK_RUN_DEVICE: usize = 8192;

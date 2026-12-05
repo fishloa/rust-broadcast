@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 ### Added
+### Changed
+- Embedded preset values are measured against the 256 MiB budget; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
+
+
 
 - `Config::for_profile` and `ConformanceMonitor::for_profile` size the tracked-SI-key cap by `broadcast_core::Profile` (Headend: the production 1024 keys); every TR 101 290 timing keeps the specification's value, and a typed `with_*` setter replaces any field (#4766).
 - `rules::pcr_discontinuity_with_limit` judges TR 101 290 indicator 2.3b against a caller-supplied limit, keeping sub-millisecond precision and saturating instead of overflowing on a huge one.

@@ -124,7 +124,7 @@
 //!
 //! | Profile | Sized for |
 //! |---|---|
-//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values provisional until measured, #4766) |
+//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values measured against the 256 MiB budget, #4834) |
 //! | `Device` | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
 //! | `Server` | a live origin or HLS server carrying several programs |
 //! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
@@ -363,7 +363,7 @@ impl std::fmt::Display for PeriodNum {
     }
 }
 
-/// Embedded: a few closed periods on a small device. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a few closed periods on a small device. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const RETENTION_PERIODS_EMBEDDED: NonZeroUsize = match NonZeroUsize::new(8) {
     Some(n) => n,
     None => NonZeroUsize::MIN,
@@ -384,7 +384,7 @@ const RETENTION_PERIODS_HEADEND: NonZeroUsize = match NonZeroUsize::new(256) {
     None => NonZeroUsize::MIN,
 };
 
-/// Embedded: a small archive on a 32-bit device. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: a small archive on a 32-bit device. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const RETENTION_BYTES_EMBEDDED: NonZeroU64 = match NonZeroU64::new(512 << 20) {
     Some(n) => n,
     None => NonZeroU64::MIN,

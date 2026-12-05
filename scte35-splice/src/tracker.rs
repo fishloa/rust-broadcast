@@ -78,7 +78,7 @@ impl TrackerLimits {
     }
 }
 
-/// Embedded: 32 open cues on one program. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 32 open cues on one program. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const TRACKER_EVENTS_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(32);
 /// Device: 128 open cues a player may see.
 const TRACKER_EVENTS_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(128);

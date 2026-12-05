@@ -331,7 +331,7 @@ const T2MI_CRC_LEN: usize = crate::crc::CRC_LEN;
 /// Worst-case T2-MI packet: header, maximum payload and CRC.
 const T2MI_MAX_PACKET_BYTES: usize = T2MI_HEADER_LEN + T2MI_MAX_PAYLOAD_BYTES + T2MI_CRC_LEN;
 
-/// Embedded: two maximum-size packets of unsynchronised data held while hunting. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: two maximum-size packets of unsynchronised data held while hunting. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const RAW_HUNT_EMBEDDED: usize = 2 * T2MI_MAX_PACKET_BYTES;
 /// Device: four maximum-size packets of resynchronisation reach.
 const RAW_HUNT_DEVICE: usize = 4 * T2MI_MAX_PACKET_BYTES;

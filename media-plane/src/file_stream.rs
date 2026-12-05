@@ -1038,7 +1038,7 @@ impl Stage for StreamingFileSession {
     }
 }
 
-/// Embedded: 8 MiB of samples ahead of the pacing clock. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 8 MiB of samples ahead of the pacing clock. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const FILE_STREAM_MAX_QUEUED_BYTES_EMBEDDED: usize = 8 * crate::preset_units::BYTES_PER_MIB;
 /// Device: 64 MiB, the byte cap on about 30 s of read-ahead.
 const FILE_STREAM_MAX_QUEUED_BYTES_DEVICE: usize = 64 * crate::preset_units::BYTES_PER_MIB;
@@ -1046,7 +1046,7 @@ const FILE_STREAM_MAX_QUEUED_BYTES_DEVICE: usize = 64 * crate::preset_units::BYT
 const FILE_STREAM_MAX_QUEUED_BYTES_SERVER: usize = 64 * crate::preset_units::BYTES_PER_MIB;
 /// Headend: 64 MiB of samples ahead of the pacing clock per playout.
 const FILE_STREAM_MAX_QUEUED_BYTES_HEADEND: usize = 64 * crate::preset_units::BYTES_PER_MIB;
-/// Embedded: 5 s of media held ahead of the pacing clock. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 5 s of media held ahead of the pacing clock. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const FILE_STREAM_READ_AHEAD_EMBEDDED: core::time::Duration = core::time::Duration::from_secs(5);
 /// Device: 30 s of read-ahead, a player's buffer.
 const FILE_STREAM_READ_AHEAD_DEVICE: core::time::Duration = core::time::Duration::from_secs(30);
@@ -1062,7 +1062,7 @@ const FILE_STREAM_START_WINDOW: core::time::Duration = core::time::Duration::fro
 const FILE_STREAM_START_WINDOW_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Every profile keeps 64 presentation times, above the deepest decoder reorder (16 frames).
 const FILE_STREAM_PTS_WINDOW: usize = 64;
-/// Embedded: 64 samples per drain, short slices on a small core. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 64 samples per drain, short slices on a small core. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const FILE_STREAM_MAX_SAMPLES_PER_DRAIN_EMBEDDED: core::num::NonZeroUsize =
     crate::preset_units::non_zero(64);
 /// Device: 256 samples per drain.

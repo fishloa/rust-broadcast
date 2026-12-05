@@ -15,7 +15,7 @@ use crate::cookies::CookieJar;
 /// Every profile: the old Headend cookie ceiling, 32 KiB, a hostile-input bound (#4809).
 const AUTH_MAX_COOKIE_BYTES: usize = 32 << 10;
 
-/// Embedded: the RFC 6265 §6.1 minimum 50 cookies. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: the RFC 6265 §6.1 minimum 50 cookies. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const AUTH_MAX_COOKIES_EMBEDDED: usize = 50;
 /// Device: a playback site's cookies.
 const AUTH_MAX_COOKIES_DEVICE: usize = 100;
@@ -28,7 +28,7 @@ const AUTH_MAX_PATH_BYTES: usize = 8 << 10;
 /// Every profile: the old Headend `Cookie` header ceiling, 256 KiB, a hostile-input bound (#4809).
 const AUTH_MAX_HEADER_BYTES: usize = 256 << 10;
 
-/// Embedded: four challenges, room for Basic and Digest variants. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: four challenges, room for Basic and Digest variants. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const AUTH_MAX_CHALLENGES_EMBEDDED: usize = 4;
 /// Device: Basic plus Digest.
 const AUTH_MAX_CHALLENGES_DEVICE: usize = 8;

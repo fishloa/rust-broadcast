@@ -8692,7 +8692,7 @@ mod tests {
     }
 }
 
-/// Embedded: 32 timed samples of headroom for one sample-level consumer. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 32 timed samples of headroom for one sample-level consumer. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const TRUNK_TIMED_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(32);
 /// Device: 64 timed samples, the origin's live ring.
 const TRUNK_TIMED_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
@@ -8700,7 +8700,7 @@ const TRUNK_TIMED_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units
 const TRUNK_TIMED_CAPACITY_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
 /// Headend: 2048 timed samples, a whole fetched segment of 60 fps video plus audio.
 const TRUNK_TIMED_CAPACITY_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(2048);
-/// Embedded: 8 sparse samples. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 8 sparse samples. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const TRUNK_SPARSE_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(8);
 /// Device: 16 sparse samples, the origin's value.
 const TRUNK_SPARSE_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(16);
@@ -8708,7 +8708,7 @@ const TRUNK_SPARSE_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_unit
 const TRUNK_SPARSE_CAPACITY_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(16);
 /// Headend: 64 sparse samples for a multiplex's subtitle and data PIDs.
 const TRUNK_SPARSE_CAPACITY_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
-/// Embedded: 4 segments, the shortest window a live playlist advertises. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 4 segments, the shortest window a live playlist advertises. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const TRUNK_SEGMENT_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(4);
 /// Device: 8 segments, the origin's base window.
 const TRUNK_SEGMENT_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(8);
@@ -8716,7 +8716,7 @@ const TRUNK_SEGMENT_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_uni
 const TRUNK_SEGMENT_CAPACITY_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(8);
 /// Headend: 16 segments for a longer advertised window.
 const TRUNK_SEGMENT_CAPACITY_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(16);
-/// Embedded: 16 events. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 16 events. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const TRUNK_EVENT_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(16);
 /// Device: 64 events, the origin's value.
 const TRUNK_EVENT_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
@@ -8724,7 +8724,7 @@ const TRUNK_EVENT_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units
 const TRUNK_EVENT_CAPACITY_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
 /// Headend: 256 events for a multiplex's cue traffic.
 const TRUNK_EVENT_CAPACITY_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(256);
-/// Embedded: 16 live parts. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 16 live parts. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const TRUNK_PART_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(16);
 /// Device: 64 live parts, the origin's value.
 const TRUNK_PART_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
@@ -8732,7 +8732,7 @@ const TRUNK_PART_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units:
 const TRUNK_PART_CAPACITY_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
 /// Headend: 256 live parts for a longer window.
 const TRUNK_PART_CAPACITY_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(256);
-/// Embedded: 16 concurrent listeners on one device. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 16 concurrent listeners on one device. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const TRUNK_WAITER_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(16);
 /// Device: 64 concurrent listeners within one player.
 const TRUNK_WAITER_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
@@ -8741,7 +8741,7 @@ const TRUNK_WAITER_CAPACITY_SERVER: core::num::NonZeroUsize = crate::preset_unit
 /// Headend: 65 536 concurrent listeners, the production headend backstop.
 const TRUNK_WAITER_CAPACITY_HEADEND: core::num::NonZeroUsize =
     crate::preset_units::non_zero(65_536);
-/// Embedded: 8 source reconnects a cursor may fall behind. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 8 source reconnects a cursor may fall behind. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const TRUNK_HANDOVER_LOG_CAPACITY_EMBEDDED: core::num::NonZeroUsize =
     crate::preset_units::non_zero(8);
 /// Device: 32 source reconnects a cursor may fall behind.
@@ -8753,7 +8753,7 @@ const TRUNK_HANDOVER_LOG_CAPACITY_SERVER: core::num::NonZeroUsize =
 /// Headend: 32 source reconnects, the production headend value.
 const TRUNK_HANDOVER_LOG_CAPACITY_HEADEND: core::num::NonZeroUsize =
     crate::preset_units::non_zero(32);
-/// Embedded: 64 track-change markers. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 64 track-change markers. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const TRUNK_TRACK_CHANGE_LOG_CAPACITY_EMBEDDED: core::num::NonZeroUsize =
     crate::preset_units::non_zero(64);
 /// Device: 256 track-change markers.
@@ -8765,7 +8765,7 @@ const TRUNK_TRACK_CHANGE_LOG_CAPACITY_SERVER: core::num::NonZeroUsize =
 /// Headend: 1024 track-change markers, the production headend value.
 const TRUNK_TRACK_CHANGE_LOG_CAPACITY_HEADEND: core::num::NonZeroUsize =
     crate::preset_units::non_zero(1024);
-/// Embedded: 5 s, so a stalled archive pin cannot hold a small device's ingest long. Provisional until measured on armv7/wasm32 (#4766).
+/// Embedded: 5 s, so a stalled archive pin cannot hold a small device's ingest long. Measured over the Embedded paths against the 256 MiB budget (#4834).
 const TRUNK_STALL_INGEST_MAX_WAIT_EMBEDDED: core::time::Duration =
     core::time::Duration::from_secs(5);
 /// Device: 10 s of a stalled archive pin before ingest evicts anyway.
