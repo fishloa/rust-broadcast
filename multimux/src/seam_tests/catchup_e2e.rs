@@ -2,14 +2,14 @@ use std::time::Duration;
 
 const WINDOW_SECS: f64 = 1.0;
 
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
 use crate::support::listener::bind_tcp;
 use crate::support::shared_it::{fixture_string, poll_until_extinf};
 use axum::http::StatusCode;
 use broadcast_hls::MediaPlaylist;
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
 use transmux::validate::{SegmentOrigin, Severity, validate_media_segment};
 
 fn dvr_config(tmp: &std::path::Path) -> DvrConfig {
@@ -54,8 +54,8 @@ async fn catchup_output_end_to_end() {
     let (bind_addr, bind_listener) = bind_tcp();
     let config = file_config(bind_addr, fixture_string("ts/h264-aac.ts"), &tmp);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )

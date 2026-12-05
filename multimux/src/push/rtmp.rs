@@ -392,7 +392,7 @@ pub enum RtmpProtocolError {
     Encode(#[from] std::io::Error),
 }
 
-/// `test-seams` hook: the `tcUrl` the shared URL parser gives the transport.
+/// test hook: the `tcUrl` the shared URL parser gives the transport.
 #[cfg(test)]
 pub(crate) fn tc_url_for_test(url: &str) -> Result<String, String> {
     RtmpTarget::parse(url)

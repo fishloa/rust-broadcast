@@ -8,11 +8,11 @@
 //! wiring itself is exercised by `multimux`'s own `origin` module tests and
 //! by the mutation checks in the issue.
 
+use crate::route::RouteConfig;
 use crate::support::origin::{body_bytes, body_string, get};
 use crate::support::segmenter_feed::{
     PART_TARGET_MS, TARGET_DURATION, feed_via_segmenter, video_batches_n, video_track_spec,
 };
-use multimux::route::RouteConfig;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,16 +20,16 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use tower::ServiceExt;
 
+use crate::config::ProgramDateTimeSource;
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::origin::{AppState, router};
+use crate::output::Output;
+use crate::output::OutputKind;
+use crate::output::hls::HlsOutput;
+use crate::registry::SchemeRegistry;
+use crate::route::RouteHandle;
 use broadcast_core::ids::TrackId;
-use multimux::config::ProgramDateTimeSource;
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::origin::{AppState, router};
-use multimux::output::Output;
-use multimux::output::OutputKind;
-use multimux::output::hls::HlsOutput;
-use multimux::registry::SchemeRegistry;
-use multimux::route::RouteHandle;
 use transmux::Container;
 
 use crate::support::listener;
@@ -182,7 +182,7 @@ async fn ts_hls_route_carries_pdt() {
         (
             store.clone(),
             vec![Arc::new(HlsOutput::segmented(
-                multimux::output::hls::DEFAULT_PLAYLIST_NAME,
+                crate::output::hls::DEFAULT_PLAYLIST_NAME,
             )) as Arc<dyn Output>],
         ),
     );
@@ -331,7 +331,7 @@ async fn pdt_validator_clean() {
 
 fn file_config(
     bind: std::net::SocketAddr,
-    program_date_time: Option<multimux::config::ProgramDateTimeSource>,
+    program_date_time: Option<crate::config::ProgramDateTimeSource>,
 ) -> Config {
     let mut cfg = Config::default()
         .with_bind(bind.to_string())
@@ -370,8 +370,8 @@ async fn config_default_arrival_emits_pdt() {
     // program_date_time omitted => Config default = arrival.
     let config = file_config(bind_addr, None);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )
@@ -403,13 +403,10 @@ async fn config_default_arrival_emits_pdt() {
 #[tokio::test]
 async fn config_off_emits_no_pdt() {
     let (bind_addr, bind_listener) = bind_tcp();
-    let config = file_config(
-        bind_addr,
-        Some(multimux::config::ProgramDateTimeSource::Off),
-    );
+    let config = file_config(bind_addr, Some(crate::config::ProgramDateTimeSource::Off));
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )

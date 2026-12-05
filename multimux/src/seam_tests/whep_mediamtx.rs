@@ -5,15 +5,14 @@
 //!
 //! Skips loudly without mediamtx, ffmpeg or ffprobe; a hard failure under
 //! `REQUIRE_EXTERNAL_TOOLS` (set by `tools/run-oracles.sh`).
-#![cfg(all(feature = "whep", feature = "test-hooks"))]
 
 use std::process::Command;
 use std::time::Duration;
 
-use multimux::config::{Config, InputSpec, PreboundBinds, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
+use crate::config::{Config, InputSpec, PreboundBinds, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
 use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, output_bounded, require_tool, scratch_dir};
 
 use crate::support::listener::bind_tcp;
@@ -116,8 +115,8 @@ async fn mediamtx_plays_the_route_over_whep() {
         }]);
     config.prebound = prebound;
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )

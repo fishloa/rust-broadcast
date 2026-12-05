@@ -45,20 +45,18 @@
 //! missing -- green on a fresh clone before `bun install`
 //! (`multimux/tests/assets/`) has been run, or in a CI image without Node.
 
-#![cfg(all(feature = "whip", feature = "test-hooks"))]
-
 use std::net::SocketAddr;
 use std::process::Command;
 use std::time::Duration;
 
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
 
-#[path = "support/http.rs"]
+#[path = "../../tests/support/http.rs"]
 mod http;
-#[path = "support/listener.rs"]
+#[path = "../../tests/support/listener.rs"]
 mod listener;
 use listener::bind_tcp;
 
@@ -189,7 +187,7 @@ async fn real_browser_whip_publish_produces_llhls_segments() {
 
     let (bind_addr, bind_listener) = bind_tcp();
     let (whip_addr, whip_listener) = bind_tcp_addr();
-    let mut prebound = multimux::config::PreboundBinds::default();
+    let mut prebound = crate::config::PreboundBinds::default();
     prebound.with_tcp(whip_addr.to_string(), whip_listener);
     let mut config = Config::default()
         .with_bind(bind_addr.to_string())
@@ -216,8 +214,8 @@ async fn real_browser_whip_publish_produces_llhls_segments() {
     config.prebound = prebound;
 
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )
@@ -237,7 +235,7 @@ async fn real_browser_whip_publish_produces_llhls_segments() {
         result.ok, result.connection_state, result.bytes_sent, result.error
     );
 
-    let client = crate::http::client();
+    let client = http::client();
     let playlist_url = format!("http://{bind_addr}/cam/media.m3u8");
     let playlist = poll_until_extinf(&client, &playlist_url).await;
     server.abort();
@@ -278,7 +276,7 @@ async fn real_browser_whip_publish_after_the_connect_budget_still_produces_segme
 
     let (bind_addr, bind_listener) = bind_tcp();
     let (whip_addr, whip_listener) = bind_tcp_addr();
-    let mut prebound = multimux::config::PreboundBinds::default();
+    let mut prebound = crate::config::PreboundBinds::default();
     prebound.with_tcp(whip_addr.to_string(), whip_listener);
     let mut config = Config::default()
         .with_bind(bind_addr.to_string())
@@ -306,8 +304,8 @@ async fn real_browser_whip_publish_after_the_connect_budget_still_produces_segme
     config.prebound = prebound;
 
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )
@@ -329,7 +327,7 @@ async fn real_browser_whip_publish_after_the_connect_budget_still_produces_segme
         result.ok, result.connection_state, result.bytes_sent, result.error
     );
 
-    let client = crate::http::client();
+    let client = http::client();
     let playlist_url = format!("http://{bind_addr}/cam/media.m3u8");
     let playlist = poll_until_extinf(&client, &playlist_url).await;
     server.abort();

@@ -12,7 +12,7 @@ pub async fn exchange(addr: SocketAddr, request: &str, deadline: Duration) -> St
     String::from_utf8_lossy(&buf).into_owned()
 }
 
-#[cfg(all(any(feature = "whip", feature = "whep"), feature = "test-hooks"))]
+#[cfg(all(any(feature = "whip", feature = "whep"), test))]
 #[doc = "Test-only item."]
 pub const EXCHANGE_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -38,7 +38,7 @@ impl Resp {
     }
 }
 
-#[cfg(all(any(feature = "whip", feature = "whep"), feature = "test-hooks"))]
+#[cfg(all(any(feature = "whip", feature = "whep"), test))]
 #[doc = "Test-only item."]
 pub async fn http(
     addr: SocketAddr,

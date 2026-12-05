@@ -9,7 +9,6 @@
 //!
 //! Skips loudly without mediamtx, ffmpeg or ffprobe; a hard failure under
 //! `REQUIRE_EXTERNAL_TOOLS` (set by `tools/run-oracles.sh`).
-#![cfg(all(feature = "whip", feature = "test-hooks"))]
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -20,7 +19,8 @@ use broadcast_core::Parse as _;
 use rtc_dtls::crypto::Certificate;
 use rtc_dtls::crypto_provider::default_provider;
 use test_fixtures::process::{
-    KillOnDrop, REQUIRE_EXTERNAL_TOOLS, free_udp_port, output_bounded, require_tool, scratch_dir,
+    REQUIRE_EXTERNAL_TOOLS, free_udp_port, output_bounded, require_tool, scratch_dir,
+    spawn_tied_to_parent,
 };
 use tokio::net::UdpSocket;
 use webrtc_runtime::media::{
@@ -327,18 +327,14 @@ async fn our_whip_client_publishes_into_mediamtx() {
 
     let source_socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind source");
     let source_port = source_socket.local_addr().expect("source addr").port();
-    let _source = KillOnDrop(
-        x264_source(
-            Command::new(test_fixtures::process::tool("ffmpeg")).args(["-v", "error", "-re"]),
-        )
+    let mut source_cmd = Command::new(test_fixtures::process::tool("ffmpeg"));
+    source_cmd.args(["-v", "error", "-re"]);
+    x264_source(&mut source_cmd);
+    source_cmd
         .args(["-f", "rtp"])
-        .arg(format!("rtp://127.0.0.1:{source_port}"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn the RTP source"),
-    );
+        .arg(format!("rtp://127.0.0.1:{source_port}"));
+    let _source = spawn_tied_to_parent(&source_cmd, Stdio::null(), Stdio::null())
+        .expect("spawn the RTP source");
 
     let local = Local::new();
     let endpoint = url::Url::parse(&mediamtx.whip_url("pub")).expect("whip url");
@@ -411,18 +407,14 @@ async fn our_whep_player_plays_from_mediamtx() {
     let mediamtx = Mediamtx::start("whep-server", true, "  all_others:\n");
     let http = crate::support::http::client();
 
-    let _publisher = KillOnDrop(
-        x264_source(
-            Command::new(test_fixtures::process::tool("ffmpeg")).args(["-v", "error", "-re"]),
-        )
+    let mut publisher_cmd = Command::new(test_fixtures::process::tool("ffmpeg"));
+    publisher_cmd.args(["-v", "error", "-re"]);
+    x264_source(&mut publisher_cmd);
+    publisher_cmd
         .args(["-rtsp_transport", "tcp", "-f", "rtsp"])
-        .arg(mediamtx.rtsp_url("live"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn the ffmpeg RTSP publisher"),
-    );
+        .arg(mediamtx.rtsp_url("live"));
+    let _publisher = spawn_tied_to_parent(&publisher_cmd, Stdio::null(), Stdio::null())
+        .expect("spawn the ffmpeg RTSP publisher");
     tokio::time::sleep(RECEIVER_START_GRACE * 4).await;
 
     let local = Local::new();

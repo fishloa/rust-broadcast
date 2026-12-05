@@ -42,7 +42,7 @@ Support: `error`, `registry`, `prometheus`, `redact`.
 
 ## Features
 
-`tls` (default) for `rtsps://`; `whip` for WHIP ingest; `test-seams` for pre-bound listeners; `test-hooks` for WHIP fault injection.
+`tls` (default) for `rtsps://`; `whip` for WHIP ingest.
 
 ## Spec citations
 

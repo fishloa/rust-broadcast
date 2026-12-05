@@ -1,15 +1,15 @@
 //! `serve` wiring of push outputs (#3679): a route started through
-//! `multimux::Server` with an `rtmp_push` / `rtsp_push` output dials its
+//! `crate::Server` with an `rtmp_push` / `rtsp_push` output dials its
 //! destination with the URL's app and stream key, and its HTTP outputs stay
 //! served beside it.
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
 use rtmp_runtime::server::{ServerEvent, ServerSession};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -51,8 +51,8 @@ fn config(bind: SocketAddr, outputs: Vec<OutputKind>) -> Config {
 
 fn serve(config: Config, bind_listener: TcpListener) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let _ = multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        let _ = crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )

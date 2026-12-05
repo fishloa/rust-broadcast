@@ -198,7 +198,7 @@ impl PushTransport for SrtTransport {
     }
 }
 
-#[cfg(all(test, feature = "test-seams"))]
+#[cfg(all(test, test))]
 mod seam_tests;
 
 #[cfg(test)]

@@ -343,7 +343,7 @@ impl<M> ResourceTable<M> {
 
     /// Number of live resources (observable through the `#[doc(hidden)]`
     /// test handles).
-    #[cfg(any(test, feature = "test-hooks"))]
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.map.lock().len()
     }
@@ -587,9 +587,9 @@ pub(crate) fn register_session<M>(
 
 /// [`register_session`] against a fresh private table, so a test can build a
 /// session with its resource registered exactly as the signalling handlers do
-/// (`test-seams` only, and only `whip`'s `from_spec` seam calls it). The
+/// (test-only, and only `whip`'s `from_spec` seam calls it). The
 /// returned guard unregisters on drop.
-#[cfg(all(feature = "test-seams", feature = "whip"))]
+#[cfg(all(test, feature = "whip"))]
 pub(crate) fn register_session_for_test<M>(
     resource_id: &str,
     machine: M,

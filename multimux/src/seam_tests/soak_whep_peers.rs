@@ -1,4 +1,3 @@
-#![cfg(all(feature = "whep", feature = "test-hooks"))]
 //! Load soak with real WHEP peers (#2565): `PEERS` viewers, each a genuine ICE + DTLS-SRTP peer
 //! built on `webrtc_runtime::media::MediaTransport`, negotiate with one WHEP route over its
 //! signalling endpoint and then receive `SOAK_SECONDS` of H.264 samples over SRTP through the
@@ -34,9 +33,9 @@ fn transport_now(media: &MediaTransport) -> broadcast_core::stage::Instant {
     media.stamp_of(Instant::now())
 }
 
+use crate::output::whep::{WhepProbes, run_whep_on_probed};
 use broadcast_core::ids::TrackId;
 use media_plane::{RetentionClass, Trunk};
-use multimux::output::whep::{WhepProbes, run_whep_on_probed};
 use rtc_dtls::crypto::Certificate;
 use rtc_dtls::crypto_provider::default_provider;
 use tokio::net::UdpSocket;

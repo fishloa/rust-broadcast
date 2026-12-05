@@ -6,12 +6,12 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use crate::config::{Config, DamagePolicyConfig, DispositionConfig, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
 use axum::Router;
 use axum::routing::get;
-use multimux::config::{Config, DamagePolicyConfig, DispositionConfig, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
 
 use crate::support::listener;
 use listener::bind_tcp;
@@ -83,11 +83,11 @@ fn damage_total(rendered: &str) -> Option<f64> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_refused_report_restarts_the_input_and_the_origin_stays_up() {
     let (url, playlist_origin) = damaged_playlist_origin().await;
-    let metrics = multimux::prometheus::install();
+    let metrics = crate::prometheus::install();
     let (bind, media_listener) = bind_tcp();
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config(bind, url))
+        crate::Server::new(
+            crate::ServeRequest::new(config(bind, url))
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(media_listener),
         )

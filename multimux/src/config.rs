@@ -2740,7 +2740,7 @@ pub struct Config {
     #[serde(default)]
     pub allow_open_ingest: bool,
     /// Caller-bound sockets for a config-driven route's own listen address
-    /// (`test-seams` only, never serialized): an integration test binds
+    /// (test-only, never serialized): an integration test binds
     /// `127.0.0.1:0`, reads the live port, writes it into the route's own
     /// `listen`/`addr` string, and hands the still-bound socket in here.
     /// `spawn_ingest`/`spawn_whep_outputs` consume the matching entry instead
@@ -2756,9 +2756,9 @@ pub struct Config {
     /// it out of a graph that opted in. Use `Config::default()` + the `with_*`
     /// builders (or field assignment) at construction sites that must survive
     /// the feature being toggled.
-    #[cfg(any(test, feature = "test-seams"))]
+    #[cfg(test)]
     #[serde(skip)]
-    pub prebound: PreboundBinds,
+    pub(crate) prebound: PreboundBinds,
 }
 
 /// Caller-bound sockets a `test-seams`-enabled test hands to a config-driven
@@ -2767,9 +2767,9 @@ pub struct Config {
 /// exist without `test-seams`, nor outside this crate's own unit tests). The
 /// inner maps are behind an `Arc<Mutex<…>>` so a `Config` clone still observes
 /// the same slots and a route can `take` its socket from a shared `&Config`.
-#[cfg(any(test, feature = "test-seams"))]
+#[cfg(test)]
 #[derive(Debug, Clone, Default)]
-pub struct PreboundBinds {
+pub(crate) struct PreboundBinds {
     /// TCP listeners keyed by the route's `listen` string
     /// (`Whip`/`Whep`/`Rtmp`/`DashifIngest`).
     pub tcp: std::sync::Arc<
@@ -2781,7 +2781,7 @@ pub struct PreboundBinds {
     >,
 }
 
-#[cfg(any(test, feature = "test-seams"))]
+#[cfg(test)]
 impl PreboundBinds {
     /// Insert a pre-bound TCP listener under the route `listen` string that
     /// would otherwise be re-bound; returns `&mut Self` so calls chain.
@@ -3032,7 +3032,7 @@ impl Default for Config {
             output_auth: None,
             admin: None,
             allow_open_ingest: false,
-            #[cfg(any(test, feature = "test-seams"))]
+            #[cfg(test)]
             prebound: PreboundBinds::default(),
         }
     }
@@ -3291,27 +3291,27 @@ impl Config {
     /// Take the pre-bound TCP listener a `test-seams` test registered for
     /// `listen`, if any — always `None` without `test-seams` (see
     /// [`Config::prebound`]).
-    #[cfg(any(test, feature = "test-seams"))]
-    pub fn prebound_tcp(&self, listen: &str) -> Option<tokio::net::TcpListener> {
+    #[cfg(test)]
+    pub(crate) fn prebound_tcp(&self, listen: &str) -> Option<tokio::net::TcpListener> {
         self.prebound.take_tcp(listen)
     }
 
     /// The `test-seams`-off shape: no pre-bound socket ever exists.
-    #[cfg(not(any(test, feature = "test-seams")))]
-    pub fn prebound_tcp(&self, _listen: &str) -> Option<tokio::net::TcpListener> {
+    #[cfg(not(test))]
+    pub(crate) fn prebound_tcp(&self, _listen: &str) -> Option<tokio::net::TcpListener> {
         None
     }
 
     /// Take the pre-bound UDP socket a `test-seams` test registered for
     /// `addr`, if any — always `None` without `test-seams`.
-    #[cfg(any(test, feature = "test-seams"))]
-    pub fn prebound_udp(&self, addr: &str) -> Option<tokio::net::UdpSocket> {
+    #[cfg(test)]
+    pub(crate) fn prebound_udp(&self, addr: &str) -> Option<tokio::net::UdpSocket> {
         self.prebound.take_udp(addr)
     }
 
     /// The `test-seams`-off shape: no pre-bound socket ever exists.
-    #[cfg(not(any(test, feature = "test-seams")))]
-    pub fn prebound_udp(&self, _addr: &str) -> Option<tokio::net::UdpSocket> {
+    #[cfg(not(test))]
+    pub(crate) fn prebound_udp(&self, _addr: &str) -> Option<tokio::net::UdpSocket> {
         None
     }
 
@@ -7560,7 +7560,7 @@ mod pinned_limits {
 
     /// #3670: `PreboundBinds::with_udp` registers the socket under its key and
     /// a take consumes it.
-    #[cfg(feature = "test-seams")]
+    #[cfg(test)]
     #[tokio::test]
     async fn prebound_with_udp_registers_one_takeable_socket() {
         let sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();

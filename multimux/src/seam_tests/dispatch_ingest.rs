@@ -1,5 +1,5 @@
 //! Issue #805 task 3: end-to-end coverage of the *route-dispatch* path
-//! itself -- `multimux::Server` / `spawn_ingest` -- rather than
+//! itself -- `crate::Server` / `spawn_ingest` -- rather than
 //! any one source driven directly.
 //!
 //! # The blind spot this file closes
@@ -49,7 +49,7 @@
 //! it, or egress hangs`) before this file existed. Task 5 deleted
 //! `run_pipeline`/`SampleSource`/`MockSource` outright (the `Custom` path was
 //! their last caller once RTMP left at task 4): a `Custom` factory now spawns
-//! `multimux::supervise_driver` over its own `media_plane::ingress::Dialer`/
+//! `crate::supervise_driver` over its own `media_plane::ingress::Dialer`/
 //! `IngestSession`, exactly like every built-in source (see
 //! `examples/custom_scheme.rs`).
 //! `custom_dispatch_drives_a_driver_backed_source_and_serves_real_media`
@@ -62,7 +62,6 @@
 //! `crate::source::segment::drive_program_segmenters`'s segmenting) is
 //! caught here too for the `Custom` dispatch path specifically, not just by
 //! every built-in source's own loopback tests.
-#![cfg(feature = "test-seams")]
 
 use broadcast_core::ids::TrackId;
 use std::net::SocketAddr;
@@ -71,10 +70,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use multimux::config::{Config, DEFAULT_HEALTHY_CONNECTION, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
+use crate::config::{Config, DEFAULT_HEALTHY_CONNECTION, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
 
 use crate::support::listener;
 use crate::support::shared_it::{fixture_path, poll_until_extinf};
@@ -186,8 +185,8 @@ async fn ts_udp_dispatch_serves_real_media_end_to_end() {
     config.prebound.with_udp(udp_addr.to_string(), udp_socket);
 
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )
@@ -291,8 +290,8 @@ async fn ts_http_dispatch_serves_real_media_end_to_end() {
         },
     );
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )
@@ -361,8 +360,8 @@ async fn rtmp_dispatch_serves_real_media_end_to_end() {
         .prebound
         .with_tcp(rtmp_addr.to_string(), rtmp_listener);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )
@@ -415,15 +414,15 @@ mod custom_dispatch_driver_backed {
 
     use test_harness::values::timescale;
 
+    use crate::registry::{InputCtx, InputFactory};
+    use crate::route::RouteHandle;
+    use crate::source::{DriverProgress, advance_route};
+    use crate::{Backoff, supervise_driver};
     use broadcast_core::stage::{self, Demand, Stage};
     use media_plane::ingress::{
         Dialer, HandshakePolicy, IngestDriver, IngestSession, ProgramId, SessionEvent,
     };
     use media_plane::trunk::RetentionClass;
-    use multimux::registry::{InputCtx, InputFactory};
-    use multimux::route::RouteHandle;
-    use multimux::source::{DriverProgress, advance_route};
-    use multimux::{Backoff, supervise_driver};
     use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 
     use test_harness::values::nz;
@@ -540,7 +539,7 @@ mod custom_dispatch_driver_backed {
         route_handle: Arc<RouteHandle>,
         spec: TrackSpec,
         samples: Vec<Sample>,
-    ) -> multimux::Result<()> {
+    ) -> crate::Result<()> {
         let mut dialer = RealTsDialer { spec, samples };
         let session = dialer
             .dial()
@@ -578,7 +577,7 @@ mod custom_dispatch_driver_backed {
     /// dispatch path a real `InputSpec::Custom` route uses:
     /// `Server` resolves `Custom`'s `type_tag` through a
     /// `SchemeRegistry`, builds an `InputCtx`, and calls the registered
-    /// factory -- this factory spawns `multimux::supervise_driver` over its
+    /// factory -- this factory spawns `crate::supervise_driver` over its
     /// own small `Dialer`/`IngestSession` fed the real `h264-aac.ts`
     /// fixture, exactly as a real embedding application's factory would
     /// spawn its own transport-fed driver loop (see
@@ -637,8 +636,8 @@ mod custom_dispatch_driver_backed {
             },
         );
         let server = tokio::spawn(
-            multimux::Server::new(
-                multimux::ServeRequest::new(config)
+            crate::Server::new(
+                crate::ServeRequest::new(config)
                     .with_registry(registry)
                     .with_prebound_media(bind_listener),
             )
@@ -772,7 +771,7 @@ mod custom_dispatch_driver_backed {
             }
         }
 
-        async fn run_two_prog(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
+        async fn run_two_prog(route_handle: Arc<RouteHandle>) -> crate::Result<()> {
             let mut dialer = TwoProgDialer;
             let session = dialer
                 .dial()
@@ -832,8 +831,8 @@ mod custom_dispatch_driver_backed {
         // DASH output so we can also GET manifest.mpd for the SPTS-program check.
         config.routes[0].outputs = vec![OutputKind::Dash];
         let server = tokio::spawn(
-            multimux::Server::new(
-                multimux::ServeRequest::new(config)
+            crate::Server::new(
+                crate::ServeRequest::new(config)
                     .with_registry(registry)
                     .with_prebound_media(bind_listener),
             )
@@ -1114,8 +1113,8 @@ async fn ts_udp_dash_manifest_returns_503_before_tracks_are_known() {
     config.routes[0].outputs = vec![OutputKind::Dash];
 
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )

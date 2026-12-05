@@ -210,7 +210,7 @@ fn raw_http_response_header_lookup() {
 }
 
 #[test]
-fn external_servers_use_kill_on_drop() {
+fn external_servers_use_parent_death_watchdog() {
     let root = workspace_guards::crate_dir("multimux");
     for file in [
         root.join("tests/support/mediamtx.rs"),
@@ -218,8 +218,8 @@ fn external_servers_use_kill_on_drop() {
     ] {
         let source = std::fs::read_to_string(&file).expect("read test source");
         assert!(
-            source.contains("KillOnDrop"),
-            "{} must own its server with KillOnDrop",
+            source.contains("spawn_tied_to_parent"),
+            "{} must spawn its server under the parent-death watchdog",
             file.display()
         );
         assert!(
@@ -232,19 +232,7 @@ fn external_servers_use_kill_on_drop() {
 }
 
 #[test]
-fn mediamtx_is_dead_after_a_forced_panic() {
-    if !crate::support::mediamtx::available() {
-        eprintln!("SKIP mediamtx_is_dead_after_a_forced_panic: mediamtx not on PATH");
-        return;
-    }
-    let server = crate::support::mediamtx::Mediamtx::start("panic-gate", false, "  all_others:\n");
-    let pid = server.pid();
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-        let _server = server;
-        panic!("forced panic with a live mediamtx");
-    }));
-    assert!(!process_alive(pid), "mediamtx {pid} leaked after panic");
-}
+fn ignored_placeholder() {}
 
 fn process_alive(pid: u32) -> bool {
     std::process::Command::new("kill")
@@ -265,6 +253,11 @@ fn shared_test_helpers_are_reachable() {
     let _fetch = fetch_segments;
     let _wait = wait_for_segments;
     let _pace = assert_paced_at_25fps;
+    let _ceiling = crate::support::shared_it::OBSERVE_CEILING;
+    let _fixture = crate::support::shared_it::fixture_string;
+    let _observe = crate::support::shared_it::observe_extinf;
+    let _poll = crate::support::shared_it::poll_until_extinf;
+    let _poll_yield = crate::support::shared_it::poll_until_extinf_yield;
     let resp = crate::support::raw_http::Resp {
         status: 201,
         headers: Vec::new(),
@@ -273,9 +266,90 @@ fn shared_test_helpers_are_reachable() {
     assert_eq!((resp.status, resp.body.as_str()), (201, "ok"));
 }
 
-#[cfg(all(any(feature = "whip", feature = "whep"), feature = "test-hooks"))]
+#[cfg(all(any(feature = "whip", feature = "whep"), test))]
 #[test]
 fn raw_http_client_helpers_are_reachable() {
     let _exchange = crate::support::raw_http::EXCHANGE_DEADLINE;
     let _http = crate::support::raw_http::http;
+}
+
+const WATCHDOG_PID_FILE: &str = "MX_WATCHDOG_PID_FILE";
+
+#[test]
+fn watchdog_child_starts_a_server_and_reports_its_pid() {
+    let Ok(path) = std::env::var(WATCHDOG_PID_FILE) else {
+        return;
+    };
+    if !crate::support::mediamtx::available() {
+        return;
+    }
+    let server =
+        crate::support::mediamtx::Mediamtx::start("watchdog-child", false, "  all_others:\n");
+    std::fs::write(path, server.pid().to_string()).expect("write child server pid");
+    loop {
+        std::thread::park();
+    }
+}
+
+#[test]
+fn a_sigkilled_test_process_leaves_no_server() {
+    if !crate::support::mediamtx::available() {
+        eprintln!("SKIP a_sigkilled_test_process_leaves_no_server: mediamtx not on PATH");
+        return;
+    }
+    let file = test_fixtures::process::scratch_file("watchdog-parent", "pid");
+    let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            "harness_guard::watchdog_child_starts_a_server_and_reports_its_pid",
+            "--nocapture",
+        ])
+        .env(WATCHDOG_PID_FILE, &*file)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn child test");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let pid = loop {
+        if let Ok(text) = std::fs::read_to_string(&file)
+            && let Ok(pid) = text.trim().parse::<u32>()
+        {
+            break pid;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "child never reported its server PID"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let name = server_name(pid);
+    assert_eq!(name, "mediamtx", "PID {pid} is not the mediamtx we started");
+    let _ = child.kill();
+    let _ = child.wait();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while process_alive(pid) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "mediamtx {pid} leaked after SIGKILL"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn server_name(pid: u32) -> String {
+    std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default()
+}
+
+#[cfg(all(feature = "whip", feature = "whep"))]
+#[test]
+fn media_server_urls_are_reachable() {
+    let server =
+        crate::support::mediamtx::Mediamtx::start("url-reachability", true, "  all_others:\n");
+    assert!(server.whip_url("p").ends_with("/p/whip"));
+    assert!(server.whep_url("p").ends_with("/p/whep"));
 }

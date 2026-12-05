@@ -9,18 +9,17 @@
 //! with the `whip` muxer (FFmpeg 7.1) built with OpenSSL alone. With none the
 //! test skips loudly, a hard failure under `REQUIRE_FFMPEG_WHIP` or
 //! `REQUIRE_EXTERNAL_TOOLS`.
-#![cfg(all(feature = "whip", feature = "test-hooks"))]
 
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use multimux::config::{Config, InputSpec, PreboundBinds, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
+use crate::config::{Config, InputSpec, PreboundBinds, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
 use test_fixtures::process::{
-    KillOnDrop, REQUIRE_EXTERNAL_TOOLS, REQUIRE_FFMPEG_WHIP, ffmpeg_whip, require_capability,
-    require_tool, scratch_dir,
+    REQUIRE_EXTERNAL_TOOLS, REQUIRE_FFMPEG_WHIP, ffmpeg_whip, require_capability, require_tool,
+    scratch_dir, spawn_tied_to_parent,
 };
 
 use crate::support::listener::bind_tcp;
@@ -70,8 +69,8 @@ async fn an_ffmpeg_whip_publisher_is_served_as_decodable_ts_hls() {
         }]);
     config.prebound = prebound;
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )
@@ -80,38 +79,33 @@ async fn an_ffmpeg_whip_publisher_is_served_as_decodable_ts_hls() {
 
     let log = dir.join("ffmpeg.log");
     let log_file = std::fs::File::create(&log).expect("ffmpeg log");
-    let _publisher = KillOnDrop(
-        Command::new(&ffmpeg)
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "info",
-                "-re",
-                "-f",
-                "lavfi",
-                "-i",
-            ])
-            .arg("testsrc=size=320x240:rate=25")
-            .args([
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-profile:v",
-                "baseline",
-                "-bf",
-                "0",
-                "-g",
-                "25",
-            ])
-            .args(["-preset", "ultrafast", "-tune", "zerolatency", "-f", "whip"])
-            .arg(format!("http://{whip_addr}/whip"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::from(log_file))
-            .spawn()
-            .expect("spawn ffmpeg whip publisher"),
-    );
+    let mut publisher = Command::new(&ffmpeg);
+    publisher.args([
+        "-hide_banner",
+        "-loglevel",
+        "info",
+        "-re",
+        "-f",
+        "lavfi",
+        "-i",
+    ]);
+    publisher.arg("testsrc=size=320x240:rate=25");
+    publisher.args([
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-profile:v",
+        "baseline",
+        "-bf",
+        "0",
+        "-g",
+        "25",
+    ]);
+    publisher.args(["-preset", "ultrafast", "-tune", "zerolatency", "-f", "whip"]);
+    publisher.arg(format!("http://{whip_addr}/whip"));
+    let _publisher = spawn_tied_to_parent(&publisher, Stdio::null(), Stdio::from(log_file))
+        .expect("spawn ffmpeg whip publisher");
 
     let client = crate::support::http::client();
     let base = format!("http://{bind_addr}/cam");

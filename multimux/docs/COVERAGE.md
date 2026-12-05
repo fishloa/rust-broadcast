@@ -105,8 +105,6 @@ Ready-made configs are under `examples/` on GitHub: a 40-camera fleet, a reverse
 | `tls` | yes | `rtsps://` sources (rustls through `rtsp-runtime`). |
 | `whip` | no | WHIP ingest over HTTP plus ICE and DTLS-SRTP through `webrtc-runtime`'s `media` feature (pulls the ICE/DTLS dependency tree). |
 | `whep` | no | WHEP viewer egress (implies `webrtc-runtime/media`, `rtp-packet`). Independent of `whip`. |
-| `test-seams` | no | Pre-bound listener hand-in for tests (`Config::prebound`). Not public API. |
-| `test-hooks` | no | WebRTC fault injection for tests; implies `test-seams`. Not public API. |
 
 The crate is `std` only.
 

@@ -640,7 +640,7 @@ impl RtmpIngestSession {
     }
 
     /// Read the next batch of events off the connection — the read `run_rtmp`
-    /// drives per session — `test-seams` only, so a golden can step a real
+    /// drives per session — test-only, so a golden can step a real
     /// session one protocol read at a time.
     #[cfg(test)]
     pub(crate) async fn next_events_for_test(
@@ -653,8 +653,8 @@ impl RtmpIngestSession {
     }
 }
 
-/// A session over an already-established connection — `test-seams` only.
-#[cfg(any(test, feature = "test-seams"))]
+/// A session over an already-established connection — test-only.
+#[cfg(test)]
 impl RtmpIngestSession {
     /// Build the session a just-accepted connection produces.
     pub fn from_connection(conn: RtmpConnection) -> Self {
@@ -817,13 +817,13 @@ async fn advance(
 
 /// Test harness handle over a running `RtmpRoute`: the monotonic admission
 /// count and the accept-pump notify, for a bounded condition wait.
-#[cfg(any(test, feature = "test-seams"))]
+#[cfg(test)]
 pub struct RtmpRouteShared {
     admitted_total: Arc<AtomicUsize>,
     admit_count_notify: Arc<tokio::sync::Notify>,
 }
 
-#[cfg(any(test, feature = "test-seams"))]
+#[cfg(test)]
 impl RtmpRouteShared {
     /// The total number of sessions ever admitted (monotonic — a session
     /// reaped for an invalid early handshake is still "accepted").
@@ -2205,7 +2205,7 @@ mod tests {
     }
 
     /// The test trunk configuration is the small one, not `Default`.
-    #[cfg(feature = "test-seams")]
+    #[cfg(test)]
     #[test]
     fn the_test_trunk_config_is_the_small_one() {
         let cfg = trunk_config_for_test();
@@ -2219,7 +2219,7 @@ mod tests {
     /// `session_count` is the live admission count and `wait_for_sessions`
     /// returns it once the requested number is reached (and times out when
     /// it is not).
-    #[cfg(feature = "test-seams")]
+    #[cfg(test)]
     #[tokio::test]
     async fn session_count_and_wait_for_sessions_report_admissions() {
         let (addr, shared, cancel) = serve_for_test_with_read_load().await;

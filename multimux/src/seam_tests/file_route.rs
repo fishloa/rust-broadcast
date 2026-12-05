@@ -1,6 +1,6 @@
 //! End-to-end coverage of the `InputSpec::File` route (issue #748 WP5): a
 //! file route actually streams — real media bytes in through
-//! `multimux::Server`/`spawn_ingest`, real servable segments out
+//! `crate::Server`/`spawn_ingest`, real servable segments out
 //! over a real HTTP `GET` of the resulting LL-HLS media playlist.
 //!
 //! This exists to prove the point of the whole work package: that a `File`
@@ -12,10 +12,10 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
 
 use crate::support::listener;
 use crate::support::shared_it::{fixture_string, poll_until_extinf};
@@ -77,8 +77,8 @@ async fn file_route_serves_real_media_segments() {
     let config = file_config(bind_addr, "cam", fixture_string("ts/h264-aac.ts"), false);
 
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )
@@ -111,7 +111,7 @@ async fn a_damaged_file_reaches_the_route_damage_metric() {
     const KIND: &str = "file";
     const DAMAGE_WAIT: Duration = Duration::from_secs(60);
     const POLL: Duration = Duration::from_millis(50);
-    let metrics = multimux::prometheus::install();
+    let metrics = crate::prometheus::install();
     let mut ts = test_fixtures::read("ts/h264-aac.ts");
     // A whole packet missing leaves the stream aligned and skips one
     // continuity counter, the loss a played file still tolerates.
@@ -129,8 +129,8 @@ async fn a_damaged_file_reaches_the_route_damage_metric() {
         false,
     );
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(listener),
         )
@@ -214,8 +214,8 @@ async fn file_route_loop_false_stops() {
     let (bind, bind_listener) = bind_tcp();
     let config = file_config(bind, "cam", fixture_string("ts/h264-aac.ts"), false);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )
@@ -314,8 +314,8 @@ async fn file_route_loop_true_keeps_serving_and_paces_across_the_loop_point() {
     let (bind, bind_listener) = bind_tcp();
     let config = file_config(bind, "cam", fixture_string("ts/h264-aac.ts"), true);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )

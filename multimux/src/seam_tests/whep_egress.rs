@@ -53,20 +53,18 @@
 //! install` (`multimux/tests/assets/`) has been run, or in a CI image
 //! without Node.
 
-#![cfg(all(feature = "whip", feature = "whep", feature = "test-hooks"))]
-
 use std::net::SocketAddr;
 use std::process::Command;
 use std::time::Duration;
 
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
 
-#[path = "support/http.rs"]
+#[path = "../../tests/support/http.rs"]
 mod http;
-#[path = "support/listener.rs"]
+#[path = "../../tests/support/listener.rs"]
 mod listener;
 use listener::bind_tcp;
 
@@ -180,7 +178,7 @@ async fn real_browser_whep_playback_decodes_real_video() {
     // strings via `Config::prebound` — no reserve-then-rebind race.
     let (whip_addr, whip_listener) = bind_tcp_addr();
     let (whep_addr, whep_listener) = bind_tcp_addr();
-    let mut prebound = multimux::config::PreboundBinds::default();
+    let mut prebound = crate::config::PreboundBinds::default();
     prebound
         .with_tcp(whip_addr.to_string(), whip_listener)
         .with_tcp(whep_addr.to_string(), whep_listener);
@@ -211,8 +209,8 @@ async fn real_browser_whep_playback_decodes_real_video() {
     config.prebound = prebound;
 
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )
@@ -288,7 +286,7 @@ async fn real_browser_whep_playback_decodes_real_video() {
 /// admin add, and (as the counter-check) that it does NOT before.
 #[tokio::test]
 async fn admin_added_route_starts_its_whep_listener() {
-    use multimux::config::{AdminSpec, OutputAuthSpec};
+    use crate::config::{AdminSpec, OutputAuthSpec};
 
     let (media_addr, media_listener) = bind_tcp();
     let (admin_addr, admin_listener) = bind_tcp();
@@ -298,7 +296,7 @@ async fn admin_added_route_starts_its_whep_listener() {
     // address. "Before the add" is then observable as "the pre-bound entry is
     // still in the map" (nothing consumed it), and "after" as "it was taken".
     let (whep_addr, whep_listener) = bind_tcp();
-    let mut prebound = multimux::config::PreboundBinds::default();
+    let mut prebound = crate::config::PreboundBinds::default();
     prebound.with_tcp(whep_addr.to_string(), whep_listener);
     let prebound_observer = prebound.clone();
 
@@ -335,8 +333,8 @@ async fn admin_added_route_starts_its_whep_listener() {
     .expect("write config");
 
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::from_json_file(cfg_path)
+        crate::Server::new(
+            crate::ServeRequest::from_json_file(cfg_path)
                 .unwrap()
                 .with_registry(instant_registry())
                 .with_prebound_binds(prebound)
@@ -368,7 +366,7 @@ async fn admin_added_route_starts_its_whep_listener() {
         "nothing may have consumed the WHEP listener before the route is added"
     );
 
-    let client = crate::http::client();
+    let client = http::client();
     let resp = client
         .post(format!("http://{admin_addr}/admin/routes"))
         .bearer_auth("admin-test-token")
@@ -426,12 +424,13 @@ mod instant {
     };
     use media_plane::trunk::RetentionClass;
 
-    use multimux::config::DEFAULT_HEALTHY_CONNECTION;
-    use multimux::route::RouteHandle;
-    use multimux::source::{DriverProgress, advance_route};
-    use multimux::{Backoff, InputCtx, InputFactory, SchemeRegistry};
+    use crate::config::DEFAULT_HEALTHY_CONNECTION;
+    use crate::route::RouteHandle;
+    use crate::source::{DriverProgress, advance_route};
+    use crate::{Backoff, InputCtx, InputFactory, SchemeRegistry};
     use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 
+    #[doc = "Test-only item."]
     pub const SPROP: &str = "Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==";
     const VIDEO_TIMESCALE: broadcast_core::timescale::Timescale =
         broadcast_core::timescale!(90_000);
@@ -520,7 +519,7 @@ mod instant {
         }
     }
 
-    async fn run(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
+    async fn run(route_handle: Arc<RouteHandle>) -> crate::Result<()> {
         let mut dialer = Dial;
         let session = dialer.dial().unwrap_or_else(|never| match never {});
         let trunk_config = test_harness::plane::trunk_config()
@@ -542,12 +541,13 @@ mod instant {
         Ok(())
     }
 
+    #[doc = "Test-only item."]
     pub fn registry() -> SchemeRegistry {
         let mut registry = SchemeRegistry::new();
         registry.register_input(
             "instant",
             Arc::new(|ctx: InputCtx| {
-                Ok(tokio::spawn(multimux::supervise_driver(
+                Ok(tokio::spawn(crate::supervise_driver(
                     run,
                     ctx.store,
                     Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),

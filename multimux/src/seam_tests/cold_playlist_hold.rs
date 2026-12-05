@@ -4,7 +4,7 @@
 //! 6.2.5.2 bounds the hold: a Server that cannot provide the Playlist after
 //! blocking more than three Target Durations SHOULD answer 503.
 
-use multimux::route::RouteConfig;
+use crate::route::RouteConfig;
 use std::collections::HashMap;
 use std::process::Command;
 use std::sync::Arc;
@@ -14,13 +14,13 @@ use axum::http::{StatusCode, header};
 use tokio::time::Instant;
 use tower::ServiceExt;
 
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::origin::{AppState, router};
-use multimux::output::hls::HlsOutput;
-use multimux::output::{Output, OutputKind};
-use multimux::registry::SchemeRegistry;
-use multimux::route::RouteHandle;
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::origin::{AppState, router};
+use crate::output::hls::HlsOutput;
+use crate::output::{Output, OutputKind};
+use crate::registry::SchemeRegistry;
+use crate::route::RouteHandle;
 use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, output_bounded, require_tool};
 
 use crate::support::listener::bind_tcp;
@@ -343,8 +343,8 @@ async fn wait_for_init(client: &reqwest::Client, url: &str) {
 async fn cold_file_route_first_answer_carries_a_segment() {
     let (bind, listener) = bind_tcp();
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(fixture_config(bind, false))
+        crate::Server::new(
+            crate::ServeRequest::new(fixture_config(bind, false))
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(listener),
         )
@@ -375,8 +375,8 @@ async fn ffmpeg_opens_a_cold_stream() {
     }
     let (bind, listener) = bind_tcp();
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(fixture_config(bind, true))
+        crate::Server::new(
+            crate::ServeRequest::new(fixture_config(bind, true))
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(listener),
         )

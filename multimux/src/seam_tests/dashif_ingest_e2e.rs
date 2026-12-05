@@ -1,7 +1,7 @@
+use crate::config::{Config, InputSpec, OutputAuthSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
 use bytes::Bytes;
-use multimux::config::{Config, InputSpec, OutputAuthSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
 use std::net::SocketAddr;
 use std::time::Duration;
 use transmux::FragmentTrackData;
@@ -94,7 +94,7 @@ fn presentation() -> Presentation {
 fn config_with(
     bind: SocketAddr,
     ingest: SocketAddr,
-    prebound: multimux::config::PreboundBinds,
+    prebound: crate::config::PreboundBinds,
     publishing_point: &str,
 ) -> Config {
     let mut cfg = Config::default()
@@ -133,20 +133,20 @@ struct Rig {
     ingest: String,
     origin: String,
     client: reqwest::Client,
-    server: tokio::task::JoinHandle<multimux::Result<()>>,
+    server: tokio::task::JoinHandle<crate::Result<()>>,
 }
 
 impl Rig {
     async fn start(publishing_point: &str) -> Rig {
         let (bind_addr, bind_listener) = bind_tcp();
         let (ingest_addr, ingest_listener) = bind_tcp();
-        let mut prebound = multimux::config::PreboundBinds::default();
+        let mut prebound = crate::config::PreboundBinds::default();
         prebound.with_tcp(ingest_addr.to_string(), ingest_listener);
         let config = config_with(bind_addr, ingest_addr, prebound, publishing_point);
         let server = tokio::spawn(
-            multimux::Server::new(
-                multimux::ServeRequest::new(config)
-                    .with_registry(multimux::registry::SchemeRegistry::new())
+            crate::Server::new(
+                crate::ServeRequest::new(config)
+                    .with_registry(crate::registry::SchemeRegistry::new())
                     .with_prebound_media(bind_listener),
             )
             .serve(),
@@ -162,14 +162,14 @@ impl Rig {
     async fn start_with(publishing_point: &str, tweak: impl FnOnce(&mut Config)) -> Rig {
         let (bind_addr, bind_listener) = bind_tcp();
         let (ingest_addr, ingest_listener) = bind_tcp();
-        let mut prebound = multimux::config::PreboundBinds::default();
+        let mut prebound = crate::config::PreboundBinds::default();
         prebound.with_tcp(ingest_addr.to_string(), ingest_listener);
         let mut config = config_with(bind_addr, ingest_addr, prebound, publishing_point);
         tweak(&mut config);
         let server = tokio::spawn(
-            multimux::Server::new(
-                multimux::ServeRequest::new(config)
-                    .with_registry(multimux::registry::SchemeRegistry::new())
+            crate::Server::new(
+                crate::ServeRequest::new(config)
+                    .with_registry(crate::registry::SchemeRegistry::new())
                     .with_prebound_media(bind_listener),
             )
             .serve(),

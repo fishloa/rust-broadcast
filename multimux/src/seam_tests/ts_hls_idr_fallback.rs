@@ -4,15 +4,14 @@
 //! captures (private) and the public `gulli-opengop.ts`; `france2.ts` is the
 //! IDR-carrying control. Segments are fetched back over real HTTP and
 //! demuxed; status and metrics come from the admin API and `/metrics`.
-#![cfg(feature = "test-seams")]
 
-use broadcast_bitstream::{NalCodec, access_unit_is_idr};
-use multimux::config::{
+use crate::config::{
     AdminSpec, Config, InputSpec, OutputAuthSpec, Route, TsHlsCutPolicy, TsHlsIdrFallback,
 };
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
+use broadcast_bitstream::{NalCodec, access_unit_is_idr};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
@@ -148,8 +147,8 @@ fn start(route: Route) -> Server {
             },
         ));
     let handle = tokio::spawn(async move {
-        let _ = multimux::Server::new(
-            multimux::ServeRequest::new(cfg)
+        let _ = crate::Server::new(
+            crate::ServeRequest::new(cfg)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_listeners(media_listener, admin_listener),
         )

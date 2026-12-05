@@ -7,27 +7,26 @@
 //! process-wide peak allocator is the hard bound; a looping pass must not grow
 //! the peak.
 
-#![cfg(target_pointer_width = "64")]
-
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
+use crate::source::file_reader::{FileReader, FileReaderConfig};
 use media_plane::trunk::Trunk;
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
-use multimux::source::file_reader::{FileReader, FileReaderConfig};
 use test_harness::big_media::{BigFmp4Options, BigMp4Options, write_big_fmp4, write_big_mp4};
 
-#[path = "support/http.rs"]
+#[path = "../../tests/support/http.rs"]
 mod http;
-#[path = "support/listener.rs"]
+#[path = "../../tests/support/listener.rs"]
 mod listener;
-#[path = "support/trunk_drain.rs"]
+#[path = "../../tests/support/trunk_drain.rs"]
+#[doc = "Test-only item."]
 pub mod trunk_drain;
 
 #[global_allocator]
@@ -210,7 +209,34 @@ async fn poll_until_extinf(client: &reqwest::Client, playlist_url: &str) -> Stri
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn mp4_file_playout_holds_less_than_the_budget() {
+async fn mp4_file_playout_holds_less_than_the_budget_in_child() {
+    if std::env::var_os("MP4_BUDGET_CHILD").is_none() {
+        return;
+    }
+    mp4_file_playout_holds_less_than_the_budget_impl().await;
+}
+
+#[test]
+fn mp4_file_playout_holds_less_than_the_budget() {
+    let out = test_fixtures::process::output_bounded(
+        std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "seam_tests::mp4_file_memory::mp4_file_playout_holds_less_than_the_budget_in_child",
+                "--nocapture",
+            ])
+            .env("MP4_BUDGET_CHILD", "1"),
+        std::time::Duration::from_secs(300),
+    )
+    .expect("run isolated memory budget check");
+    assert!(
+        out.status.success(),
+        "isolated memory budget check failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+async fn mp4_file_playout_holds_less_than_the_budget_impl() {
     let dir = scratch();
 
     let progressive = dir.join("progressive.mp4");
@@ -326,8 +352,8 @@ async fn mp4_file_playout_holds_less_than_the_budget() {
     A.reset();
     let baseline = A.live();
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(listener),
         )

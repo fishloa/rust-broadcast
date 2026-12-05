@@ -10,15 +10,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
 use axum::Router;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::get;
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
 
 use crate::support::listener;
 use listener::bind_tcp;
@@ -125,8 +125,8 @@ async fn a_route_that_allows_cross_origin_urls_pulls_the_media_from_the_other_or
     let (mpd, media) = two_origins().await;
     let (bind, listener) = bind_tcp();
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(route_config(bind, mpd, true))
+        crate::Server::new(
+            crate::ServeRequest::new(route_config(bind, mpd, true))
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(listener),
         )
@@ -149,8 +149,8 @@ async fn a_route_refuses_the_other_origin_unless_it_opts_in() {
     let (mpd, media) = two_origins().await;
     let (bind, listener) = bind_tcp();
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(route_config(bind, mpd, false))
+        crate::Server::new(
+            crate::ServeRequest::new(route_config(bind, mpd, false))
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(listener),
         )

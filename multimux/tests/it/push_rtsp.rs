@@ -32,7 +32,7 @@
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use test_fixtures::process::{KillOnDrop, free_tcp_port, output_bounded};
+use test_fixtures::process::{ParentTied, free_tcp_port, output_bounded, spawn_tied_to_parent};
 
 /// Hard deadline for a `--version`/`-version` availability probe.
 const PROBE_DEADLINE: Duration = Duration::from_secs(10);
@@ -100,7 +100,7 @@ macro_rules! skip_unless_tools_available {
 /// disabled so it never contends for a well-known port with anything else
 /// on the host).
 struct MediaMtx {
-    _child: KillOnDrop,
+    _server: ParentTied,
     rtsp_port: u16,
     /// The control API (`/v3/paths/get/{path}`), used to learn when a reader
     /// is attached instead of sleeping and hoping.
@@ -152,14 +152,10 @@ impl MediaMtx {
         );
         std::fs::write(&config_path, config).expect("write mediamtx config");
 
-        let child = KillOnDrop(
-            Command::new(test_fixtures::process::tool("mediamtx"))
-                .arg(&config_path)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("spawn mediamtx"),
-        );
+        let mut command = Command::new(test_fixtures::process::tool("mediamtx"));
+        command.arg(&config_path);
+        let server =
+            spawn_tied_to_parent(&command, Stdio::null(), Stdio::null()).expect("spawn mediamtx");
 
         // Wait for the RTSP listener to actually accept connections — a
         // just-spawned process needs to parse its config and bind before
@@ -178,7 +174,7 @@ impl MediaMtx {
         }
 
         Self {
-            _child: child,
+            _server: server,
             rtsp_port,
             api_port,
             _dir: config_dir,

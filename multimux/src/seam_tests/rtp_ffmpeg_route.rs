@@ -7,17 +7,16 @@
 //!
 //! Skips loudly without ffmpeg/ffprobe; a hard failure under
 //! `REQUIRE_EXTERNAL_TOOLS` (set by `tools/run-oracles.sh`).
-#![cfg(feature = "test-seams")]
 
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
-use test_fixtures::process::{KillOnDrop, REQUIRE_EXTERNAL_TOOLS, require_tool};
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
+use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, require_tool, spawn_tied_to_parent};
 
 use crate::support::listener::bind_tcp;
 use crate::support::oracle_media::{
@@ -105,30 +104,26 @@ async fn an_ffmpeg_rtp_sender_is_served_as_decodable_ts_hls() {
 
     let video_sdp = dir.join("video.sdp");
     let audio_sdp = dir.join("audio.sdp");
-    let _video = KillOnDrop(
-        sender_command(
-            &fixture,
-            "0:v",
-            &["-c:v", "copy"],
-            VIDEO_PAYLOAD_TYPE,
-            port,
-            &video_sdp,
-        )
-        .spawn()
-        .expect("spawn ffmpeg video sender"),
+    let video = sender_command(
+        &fixture,
+        "0:v",
+        &["-c:v", "copy"],
+        VIDEO_PAYLOAD_TYPE,
+        port,
+        &video_sdp,
     );
-    let _audio = KillOnDrop(
-        sender_command(
-            &fixture,
-            "0:a",
-            &["-c:a", "aac"],
-            AUDIO_PAYLOAD_TYPE,
-            port,
-            &audio_sdp,
-        )
-        .spawn()
-        .expect("spawn ffmpeg audio sender"),
+    let _video = spawn_tied_to_parent(&video, Stdio::null(), Stdio::null())
+        .expect("spawn ffmpeg video sender");
+    let audio = sender_command(
+        &fixture,
+        "0:a",
+        &["-c:a", "aac"],
+        AUDIO_PAYLOAD_TYPE,
+        port,
+        &audio_sdp,
     );
+    let _audio = spawn_tied_to_parent(&audio, Stdio::null(), Stdio::null())
+        .expect("spawn ffmpeg audio sender");
     let sdp = merged_sdp(&wait_for(&video_sdp).await, &wait_for(&audio_sdp).await);
 
     let (bind_addr, bind_listener) = bind_tcp();
@@ -159,8 +154,8 @@ async fn an_ffmpeg_rtp_sender_is_served_as_decodable_ts_hls() {
         }]);
     config.prebound.with_udp(udp_addr.to_string(), udp_socket);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )

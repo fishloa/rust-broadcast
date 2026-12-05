@@ -17,13 +17,13 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::route::{RouteConfig, RouteHandle};
+use crate::source::ts_udp::{TsUdpRoute, run_ts_udp};
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage;
 use broadcast_core::stage::Stage;
 use media_plane::trunk::SampleCursorItem;
 use media_plane::ts_session::test_support::{handshake, track_spec, trunk_config};
-use multimux::route::{RouteConfig, RouteHandle};
-use multimux::source::ts_udp::{TsUdpRoute, run_ts_udp};
 use tokio_util::sync::CancellationToken;
 use transmux::TsMuxStage;
 use transmux::mux_stage::MuxInput;
@@ -177,7 +177,7 @@ async fn no_ceiling_passes_the_same_input_whole() {
 /// The loopback harness is `crate::support::udp_origin::spawn_udp_ts_origin`
 /// (a real UDP route fed the committed `ts/h264-aac.ts` capture) and the route
 /// config `dispatch_ingest`'s own end-to-end tests use.
-#[cfg(feature = "test-seams")]
+#[cfg(test)]
 #[tokio::test]
 async fn the_config_ceiling_reaches_the_ts_udp_route() {
     use crate::support::shared_it::{fixture_path, nz, poll_until_extinf};
@@ -190,7 +190,7 @@ async fn the_config_ceiling_reaches_the_ts_udp_route() {
     async fn origin_with(ceiling: Option<NonZeroUsize>) -> (UdpTsOrigin, String) {
         let origin = spawn_udp_ts_origin(
             |bind, input| {
-                crate::dispatch_ingest::base_config(bind, input)
+                crate::seam_tests::dispatch_ingest::base_config(bind, input)
                     .with_max_ingest_pes_unit_bytes(ceiling)
                     .with_hold_cold_playlist(false)
             },

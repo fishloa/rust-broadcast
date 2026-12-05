@@ -174,6 +174,8 @@ const CLOCK_READS: &[&str] = &[
 fn production_files(dir: &Path) -> Vec<(String, String)> {
     let all: Vec<(String, String)> = workspace_guards::rs_files(dir)
         .into_iter()
+        .filter(|p| !p.to_string_lossy().contains("/seam_tests/"))
+        .filter(|p| !p.to_string_lossy().ends_with("/test_support.rs"))
         .map(|p| {
             let text = fs::read_to_string(&p).expect("read source");
             (p.display().to_string(), text)
@@ -257,6 +259,11 @@ fn production_code_never_prints_to_stderr() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut hits = Vec::new();
     for path in workspace_guards::rs_files(&src) {
+        if path.to_string_lossy().contains("/seam_tests/")
+            || path.to_string_lossy().ends_with("/test_support.rs")
+        {
+            continue;
+        }
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         if stem == "tests" || stem == "testutil" || stem.ends_with("_tests") {
             continue;

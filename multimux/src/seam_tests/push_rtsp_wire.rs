@@ -29,9 +29,9 @@
 
 use std::time::{Duration, Instant};
 
+use crate::push::rtsp::RtpWireState;
+use crate::push::{PushTransport, RtspTransport, RtspTransportConfig};
 use crate::support::shared_it::fixture_path;
-use multimux::push::rtsp::RtpWireState;
-use multimux::push::{PushTransport, RtspTransport, RtspTransportConfig};
 use rtsp_runtime::{RtspServerConfig, ServerSession, SessionIdSource};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -40,8 +40,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 /// Mux a whole `Media` through one TS muxer stage.
 #[tokio::test]
 async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
+    use crate::push::rtsp::RTCP_SENDER_REPORT_INTERVAL;
     use broadcast_core::Parse as _;
-    use multimux::push::rtsp::RTCP_SENDER_REPORT_INTERVAL;
     use rtp_packet::RtpPacket;
     use rtp_packet::rtcp::SenderReport;
 

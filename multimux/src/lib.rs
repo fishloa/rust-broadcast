@@ -66,8 +66,6 @@
 //!
 //! - `tls` (default): TLS for `rtsps://` sources through `rtsp-runtime`.
 //! - `whip`: WHIP ingest via `webrtc-runtime`'s ICE/DTLS-SRTP media stack.
-//! - `test-seams`: pre-bound listeners and route inspection for integration tests.
-//! - `test-hooks`: WHIP fault injection for integration tests; implies `test-seams` and `whip`.
 //!
 //! # Spec citations
 //!
@@ -79,13 +77,16 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
+#[cfg(test)]
+extern crate self as multimux;
+
 pub(crate) mod clock;
 pub mod config;
 pub(crate) mod defaults;
 pub mod dvr;
 pub mod error;
 mod http;
-#[cfg(all(test, feature = "whip", feature = "test-hooks"))]
+#[cfg(all(test, feature = "whip", test))]
 mod ingest_golden;
 pub mod origin;
 pub mod output;
@@ -129,3 +130,5 @@ pub mod seam_tests;
 #[cfg(test)]
 #[doc = "Test support."]
 pub mod test_support;
+#[cfg(test)]
+pub use test_support as support;

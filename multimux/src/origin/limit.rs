@@ -189,7 +189,7 @@ impl BudgetLimitLayer {
         }
     }
 
-    #[cfg(any(test, feature = "test-seams"))]
+    #[cfg(test)]
     /// Override [`IDLE_WRITE_TIMEOUT`] — the longest a response body may make
     /// no progress before it is failed and its connection closed.
     #[must_use]

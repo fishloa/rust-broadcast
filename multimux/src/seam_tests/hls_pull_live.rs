@@ -13,15 +13,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
 use axum::Router;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
 
 use crate::support::listener;
 use crate::support::shared_it::observe_extinf;
@@ -159,8 +159,8 @@ async fn a_sliding_window_live_playlist_closes_segments_on_the_output() {
     let (upstream, _origin) = serve_origin(Mode::Live).await;
     let (bind, listener) = bind_tcp();
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(route_config(bind, upstream))
+        crate::Server::new(
+            crate::ServeRequest::new(route_config(bind, upstream))
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(listener),
         )
@@ -182,8 +182,8 @@ async fn a_finite_playlist_is_fetched_once_and_served() {
     let segment_count = origin.cmaf.segments.len();
     let (bind, listener) = bind_tcp();
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(route_config(bind, upstream))
+        crate::Server::new(
+            crate::ServeRequest::new(route_config(bind, upstream))
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(listener),
         )

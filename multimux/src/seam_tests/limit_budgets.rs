@@ -6,7 +6,6 @@
 
 // Drives the production routers through the `whip_router_for_test`/
 // `whep_router_for_test` seams, which are behind `test-hooks`.
-#![cfg(all(feature = "whip", feature = "whep", feature = "test-hooks"))]
 
 use std::time::Duration;
 

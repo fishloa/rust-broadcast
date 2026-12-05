@@ -15,14 +15,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use multimux::origin::{AppState, HttpLimits};
+use crate::origin::{AppState, HttpLimits};
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
 fn origin_app() -> axum::Router {
     let state = Arc::new(AppState::new(Default::default()).with_limits(HttpLimits::default()));
-    multimux::origin::router(state)
+    crate::origin::router(state)
 }
 
 /// A router whose `/slow` route streams one chunk, waits, then another, and a
@@ -65,7 +65,7 @@ async fn a_slow_header_client_is_dropped_at_the_header_read_timeout() {
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
     let app = origin_app();
-    let serve = tokio::spawn(multimux::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
         listener,
         app,
         token.clone(),
@@ -101,7 +101,7 @@ async fn finished_connection_tasks_are_reaped_not_accumulated() {
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
     let live = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let serve = tokio::spawn(multimux::origin::serve_hyper_util_with_task_gauge(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_task_gauge(
         listener,
         streaming_app(),
         token.clone(),
@@ -157,7 +157,7 @@ async fn the_listener_still_serves_a_good_request_after_a_slow_client() {
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
     let app = origin_app();
-    let serve = tokio::spawn(multimux::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
         listener,
         app,
         token.clone(),
@@ -200,7 +200,7 @@ async fn a_response_longer_than_any_total_deadline_is_not_cut() {
     let token = tokio_util::sync::CancellationToken::new();
     // `drain` here is a tiny 10 ms: if it were wrongly applied as a
     // per-connection total deadline, the second chunk would be cut.
-    let serve = tokio::spawn(multimux::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
         listener,
         streaming_app(),
         token.clone(),
@@ -275,7 +275,7 @@ async fn a_response_longer_than_thirty_seconds_is_not_cut() {
 
     // `header_read`/`drain` are irrelevant here; `drain` is only the shutdown
     // drain, never a per-connection total deadline.
-    let serve = tokio::spawn(multimux::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
         listener,
         app,
         token.clone(),
@@ -374,7 +374,7 @@ async fn an_in_flight_response_completes_on_shutdown() {
         }),
     );
 
-    let serve = tokio::spawn(multimux::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
         listener,
         app,
         token.clone(),
@@ -427,7 +427,7 @@ async fn connect_info_reaches_the_handler() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
-    let serve = tokio::spawn(multimux::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
         listener,
         streaming_app(),
         token.clone(),
@@ -461,7 +461,7 @@ async fn the_connection_cap_closes_over_cap_sockets_at_accept() {
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
     let app = streaming_app();
-    let serve = tokio::spawn(multimux::origin::serve_hyper_util_with_limits(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_limits(
         listener,
         app,
         token.clone(),
@@ -500,7 +500,7 @@ async fn the_per_ip_connection_cap_closes_one_hosts_extra_sockets() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
-    let serve = tokio::spawn(multimux::origin::serve_hyper_util_with_per_ip_limit(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_per_ip_limit(
         listener,
         streaming_app(),
         token.clone(),
@@ -543,7 +543,7 @@ async fn an_accept_error_does_not_kill_the_listener() {
     // Fail the first `n` accepts with EMFILE, then delegate to the real
     // listener's `accept`.
     let fail_first = Arc::new(std::sync::atomic::AtomicUsize::new(3));
-    let serve = tokio::spawn(multimux::origin::serve_hyper_util_with_accept_source(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_accept_source(
         listener,
         app,
         token.clone(),

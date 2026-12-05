@@ -26,7 +26,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::path::PathBuf;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -86,6 +86,83 @@ impl Drop for KillOnDrop {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+/// A long-lived external process tied to its test's lifetime by stdin EOF.
+/// The test process holds the shell's stdin pipe; when the test exits, panics,
+/// or nextest SIGKILLs it, the pipe closes and the shell kills the server.
+pub struct ParentTied {
+    pub shell: KillOnDrop,
+    pub pid: u32,
+    stdin: Option<ChildStdin>,
+    _pid_file: ScratchFile,
+}
+
+impl Drop for ParentTied {
+    fn drop(&mut self) {
+        self.stdin.take();
+    }
+}
+
+/// Spawn `cmd`'s program under the one stdin-EOF watchdog. `stdout` and
+/// `stderr` are inherited by the server, so a caller can send its log to a
+/// file. The reported `pid` is the server's, not the shell's.
+pub fn spawn_tied_to_parent(cmd: &Command, stdout: Stdio, stderr: Stdio) -> io::Result<ParentTied> {
+    let pid_file = scratch_file("parent-tied", "pid");
+    let quoted = shell_quote(&pid_file.to_string_lossy());
+    let script = format!(
+        "\"$@\" & child=$!; printf '%s\\n' \"$child\" > {quoted}; \
+         read _ || :; kill \"$child\" 2>/dev/null || :; wait \"$child\" 2>/dev/null || :"
+    );
+    let mut shell = Command::new("sh");
+    shell
+        .arg("-c")
+        .arg(script)
+        .arg("sh")
+        .arg(cmd.get_program())
+        .args(cmd.get_args());
+    for (key, value) in cmd.get_envs() {
+        match value {
+            Some(value) => {
+                shell.env(key, value);
+            }
+            None => {
+                shell.env_remove(key);
+            }
+        }
+    }
+    let mut child = shell
+        .stdin(Stdio::piped())
+        .stdout(stdout)
+        .stderr(stderr)
+        .spawn()?;
+    let stdin = child.stdin.take();
+    let deadline = std::time::Instant::now() + PROBE_DEADLINE;
+    loop {
+        if let Ok(text) = fs::read_to_string(&pid_file)
+            && let Ok(pid) = text.trim().parse::<u32>()
+        {
+            return Ok(ParentTied {
+                shell: KillOnDrop(child),
+                pid,
+                stdin,
+                _pid_file: pid_file,
+            });
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("{:?} never reported its PID", cmd.get_program()),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// Prefix of the per-tool environment variable [`tool`] reads.

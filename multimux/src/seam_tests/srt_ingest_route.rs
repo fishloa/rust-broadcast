@@ -1,4 +1,4 @@
-//! A listener-mode `InputSpec::Srt` route served through `multimux::Server`
+//! A listener-mode `InputSpec::Srt` route served through `crate::Server`
 //! (#3680): the route is not ready before a publisher arrives, a real SRT
 //! caller publishing TS reaches a served media playlist, and `/readyz` turns
 //! 200.
@@ -6,10 +6,10 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
 use srt_runtime::io::{SrtSocket, SrtSocketConfig};
 
 use crate::support::listener::bind_tcp;
@@ -29,7 +29,7 @@ fn config(bind: SocketAddr, srt_listen: SocketAddr) -> Config {
             damage_policy: Default::default(),
             name: "cam".to_string(),
             input: InputSpec::Srt {
-                socket: multimux::config::UdpSocketSpec::default(),
+                socket: crate::config::UdpSocketSpec::default(),
                 listen: Some(srt_listen.to_string()),
                 remote: None,
                 stream_id: None,
@@ -57,8 +57,8 @@ async fn an_srt_listener_route_serves_a_published_stream() {
     let (bind_addr, bind_listener) = bind_tcp();
     let srt_addr: SocketAddr = ([127, 0, 0, 1], test_fixtures::process::free_udp_port()).into();
     let server = tokio::spawn(async move {
-        let _ = multimux::Server::new(
-            multimux::ServeRequest::new(config(bind_addr, srt_addr))
+        let _ = crate::Server::new(
+            crate::ServeRequest::new(config(bind_addr, srt_addr))
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(bind_listener),
         )

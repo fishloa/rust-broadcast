@@ -1,13 +1,13 @@
-use multimux::route::RouteConfig;
+use crate::route::RouteConfig;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use test_fixtures::process::wait_for_port;
 
-use multimux::origin::{AppState, router};
-use multimux::output::Output;
-use multimux::output::hls::HlsOutput;
-use multimux::route::RouteHandle;
+use crate::origin::{AppState, router};
+use crate::output::Output;
+use crate::output::hls::HlsOutput;
+use crate::route::RouteHandle;
 use tokio::net::TcpListener;
 
 fn make_state() -> Arc<AppState> {
@@ -53,7 +53,7 @@ async fn h2c_fetches_playlist_and_blocking_reload_over_one_connection() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
-    let serve = tokio::spawn(multimux::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
         listener,
         app,
         token.clone(),
@@ -92,7 +92,7 @@ async fn http1_client_still_works() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
-    let serve = tokio::spawn(multimux::origin::serve_hyper_util_with_timeout(
+    let serve = tokio::spawn(crate::origin::serve_hyper_util_with_timeout(
         listener,
         app,
         token.clone(),

@@ -20,7 +20,6 @@
 //! HTTP `GET`. Both oracles skip **loudly** (with a `--nocapture`-visible
 //! line) when their binary is absent, so this file stays green on Linux/CI;
 //! run it on macOS for the genuine check.
-#![cfg(feature = "test-seams")]
 
 use std::process::Command;
 use std::sync::Arc;
@@ -38,9 +37,9 @@ const FFPROBE_DEADLINE: Duration = Duration::from_secs(60);
 /// deadline.
 const VALIDATOR_MARGIN: Duration = Duration::from_secs(30);
 
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
 
 use crate::support::shared_it::{fixture_path, poll_until_extinf};
 use crate::support::udp_origin::{UdpTsOrigin, spawn_udp_ts_origin};
@@ -108,7 +107,7 @@ fn first_segment_uri(playlist: &str) -> String {
 /// UDP flood running.
 struct Served {
     bind_addr: std::net::SocketAddr,
-    server: tokio::task::JoinHandle<Result<(), multimux::MultimuxError>>,
+    server: tokio::task::JoinHandle<Result<(), crate::MultimuxError>>,
     stop: Arc<AtomicBool>,
     sender: tokio::task::JoinHandle<()>,
     playlist: String,

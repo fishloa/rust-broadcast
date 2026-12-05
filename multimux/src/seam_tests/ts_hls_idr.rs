@@ -7,13 +7,12 @@
 //! re-muxed to a TS file and played through `InputSpec::File` into
 //! `ServeRequest::with_prebound_media`; every segment is fetched back over a real HTTP
 //! `GET` and demuxed to check which picture it starts on.
-#![cfg(feature = "test-seams")]
 
+use crate::config::{AdminSpec, Config, InputSpec, OutputAuthSpec, Route, TsHlsCutPolicy};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::SchemeRegistry;
 use broadcast_bitstream::{NalCodec, access_unit_is_idr};
-use multimux::config::{AdminSpec, Config, InputSpec, OutputAuthSpec, Route, TsHlsCutPolicy};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::SchemeRegistry;
 use std::net::SocketAddr;
 use std::time::Duration;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
@@ -183,8 +182,8 @@ async fn served_ts_segment_starts(cut: TsHlsCutPolicy, tag: &str) -> Vec<bool> {
     let path = write_ts(tag);
     let (bind, listener) = bind_tcp();
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config(bind, route(&path, vec![OutputKind::TsHls], cut)))
+        crate::Server::new(
+            crate::ServeRequest::new(config(bind, route(&path, vec![OutputKind::TsHls], cut)))
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(listener),
         )
@@ -240,8 +239,8 @@ async fn hevc_program_on_ts_hls_fails_with_typed_error() {
         },
     ));
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(cfg)
+        crate::Server::new(
+            crate::ServeRequest::new(cfg)
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -325,8 +324,8 @@ async fn fmp4_first_segment(cut: TsHlsCutPolicy, tag: &str) -> (Vec<u8>, Vec<u8>
     let path = write_ts(tag);
     let (bind, listener) = bind_tcp();
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config(bind, route(&path, vec![OutputKind::LlHls], cut)))
+        crate::Server::new(
+            crate::ServeRequest::new(config(bind, route(&path, vec![OutputKind::LlHls], cut)))
                 .with_registry(SchemeRegistry::new())
                 .with_prebound_media(listener),
         )

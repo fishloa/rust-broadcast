@@ -3,7 +3,6 @@
 //! push/rtsp.rs:94-96, source/rtsp.rs connect_addr); defect 8 was rtmp-runtime-only
 //! and was fixed in W1-R-low-a. Redaction must ALSO keep working on a
 //! URL the `url` parser rejects — redact.rs's documented contract.
-#![cfg(feature = "test-seams")]
 
 use crate::push::srt::parse_srt_url_for_test;
 use crate::redact::{redact_destination, redact_url};

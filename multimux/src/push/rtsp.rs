@@ -82,7 +82,7 @@ pub struct RtspTransportConfig {
     pub timeouts: broadcast_net::timeouts::Timeouts,
     /// A fixed SSRC and RTP clock origin, so a test can record byte-exact
     /// wire output. `None` (production) draws both per connection.
-    #[cfg(feature = "test-hooks")]
+    #[cfg(test)]
     pub test_wire: Option<RtpWireState>,
 }
 
@@ -102,7 +102,7 @@ impl Default for RtspTransportConfig {
         Self {
             credentials: None,
             timeouts: crate::source::default_timeouts(),
-            #[cfg(feature = "test-hooks")]
+            #[cfg(test)]
             test_wire: None,
         }
     }
@@ -139,7 +139,7 @@ impl RtspTransportConfig {
     }
 
     /// Set a fixed SSRC and RTP clock origin (test hooks only).
-    #[cfg(feature = "test-hooks")]
+    #[cfg(test)]
     #[must_use]
     pub fn with_test_wire(mut self, test_wire: RtpWireState) -> Self {
         self.test_wire = Some(test_wire);
@@ -278,9 +278,9 @@ impl PushTransport for RtspTransport {
             Err(e) => return Err(RtspPushError::Protocol(e.into())),
         }
 
-        #[cfg(feature = "test-hooks")]
+        #[cfg(test)]
         let wire = config.test_wire.unwrap_or_else(per_connection_wire);
-        #[cfg(not(feature = "test-hooks"))]
+        #[cfg(not(test))]
         let wire = per_connection_wire();
         Ok(Self {
             client: Some(client),
@@ -462,7 +462,7 @@ impl RtspTransport {
     }
 }
 
-/// `test-seams` hook: parse `url` and return [`control_url`], so the
+/// test hook: parse `url` and return [`control_url`], so the
 /// URL-construction test exercises the real path. The failure is the typed one
 /// each step already returns (an invalid URL, or a cannot-be-a-base `rtsp:cam`).
 #[cfg(test)]
@@ -500,14 +500,14 @@ fn push_media() -> SdpMedia {
     media
 }
 
-/// `test-seams` hook: the SDP the push announces, so the golden recorded in
+/// test hook: the SDP the push announces, so the golden recorded in
 /// `rtsp-runtime`'s tests can reach the private builder.
 #[cfg(test)]
 pub(crate) fn push_sdp_for_test() -> Result<String, RtspPushError> {
     build_sdp()
 }
 
-/// `test-seams` hook: the media sections whose `m=` block the push announces
+/// test hook: the media sections whose `m=` block the push announces
 /// (see [`push_sdp_for_test`]).
 #[cfg(test)]
 pub(crate) fn push_media_for_test() -> Vec<SdpMedia> {
@@ -647,7 +647,7 @@ mod tests {
 
     /// The `test-hooks` builder actually pins the wire state a recording
     /// relies on.
-    #[cfg(feature = "test-hooks")]
+    #[cfg(test)]
     #[test]
     fn with_test_wire_sets_the_ssrc_and_clock_origin() {
         let started = Instant::now();

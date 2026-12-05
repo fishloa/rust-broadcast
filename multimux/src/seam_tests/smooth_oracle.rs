@@ -20,16 +20,15 @@
 //!
 //! `MP4Box`/`ffprobe` skip **loudly** when absent, so this file stays green
 //! on Linux/CI.
-#![cfg(feature = "test-seams")]
 
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use multimux::config::{Config, InputSpec, Route};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
+use crate::config::{Config, InputSpec, Route};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
 
 use crate::support::shared_it::fixture_path;
 use crate::support::udp_origin::{UdpTsOrigin, spawn_udp_ts_origin};
@@ -81,7 +80,7 @@ async fn poll_manifest(client: &reqwest::Client, url: &str, min_chunks: usize) -
 
 struct Served {
     bind_addr: std::net::SocketAddr,
-    server: tokio::task::JoinHandle<Result<(), multimux::MultimuxError>>,
+    server: tokio::task::JoinHandle<Result<(), crate::MultimuxError>>,
     stop: Arc<AtomicBool>,
     sender: tokio::task::JoinHandle<()>,
     manifest: String,

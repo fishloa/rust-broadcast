@@ -9,7 +9,7 @@
 //! trait, exactly where the two loops diverge today and where the shared
 //! driver will sit — rather than at the transport, which is already shared.
 //!
-//! `test-seams` only: it exists for tests, never for a served route.
+//! test-only: it exists for tests, never for a served route.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

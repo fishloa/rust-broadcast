@@ -27,20 +27,20 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::config::{
+    AdminSpec, Config, DEFAULT_HEALTHY_CONNECTION, InputSpec, OutputAuthSpec, Route,
+};
+use crate::dvr::DvrConfig;
+use crate::output::OutputKind;
+use crate::registry::{InputCtx, InputFactory};
+use crate::route::RouteHandle;
+use crate::source::{DriverProgress, advance_route};
+use crate::{Backoff, SchemeRegistry};
 use broadcast_core::stage::{self, Demand, Stage};
 use media_plane::ingress::{
     Dialer, HandshakePolicy, IngestDriver, IngestSession, ProgramId, SessionEvent,
 };
 use media_plane::trunk::RetentionClass;
-use multimux::config::{
-    AdminSpec, Config, DEFAULT_HEALTHY_CONNECTION, InputSpec, OutputAuthSpec, Route,
-};
-use multimux::dvr::DvrConfig;
-use multimux::output::OutputKind;
-use multimux::registry::{InputCtx, InputFactory};
-use multimux::route::RouteHandle;
-use multimux::source::{DriverProgress, advance_route};
-use multimux::{Backoff, SchemeRegistry};
 use transmux::pipeline::{CodecConfig, Sample, TrackSpec};
 
 use crate::support::listener;
@@ -188,7 +188,7 @@ impl Dialer for InstantDialer {
     }
 }
 
-async fn run_instant(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
+async fn run_instant(route_handle: Arc<RouteHandle>) -> crate::Result<()> {
     let mut dialer = InstantDialer;
     let session = dialer.dial().unwrap_or_else(|never| match never {});
     let trunk_config = test_harness::plane::trunk_config()
@@ -212,7 +212,7 @@ async fn run_instant(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
 
 /// Like [`run_instant`] but the session never ends: the route reaches `Live`
 /// and stays there until the supervisor is told to stop.
-async fn run_hold(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
+async fn run_hold(route_handle: Arc<RouteHandle>) -> crate::Result<()> {
     let mut dialer = InstantDialer;
     let session = dialer.dial().unwrap_or_else(|never| match never {});
     let trunk_config = test_harness::plane::trunk_config()
@@ -292,13 +292,13 @@ impl IngestSession for TickerSession {
 
 /// Feeds a [`TickerSession`] through the real driver, segmenter and publisher
 /// (`advance_route`) at 30 frames per second until the supervisor stops it.
-async fn run_ticker(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
+async fn run_ticker(route_handle: Arc<RouteHandle>) -> crate::Result<()> {
     run_ticker_variant(route_handle, 0).await
 }
 
 /// [`run_ticker`] with the `variant`-th [`ticker_track_spec`]: a second ticker source that
 /// publishes a DIFFERENT init segment, for the reload tests (issue #2611).
-async fn run_ticker_variant(route_handle: Arc<RouteHandle>, variant: u8) -> multimux::Result<()> {
+async fn run_ticker_variant(route_handle: Arc<RouteHandle>, variant: u8) -> crate::Result<()> {
     let session = TickerSession {
         pending: VecDeque::from([SessionEvent::Established]),
         frame: 0,
@@ -333,7 +333,7 @@ fn instant_registry() -> SchemeRegistry {
     registry.register_input(
         "instant",
         Arc::new(|ctx: InputCtx| {
-            Ok(tokio::spawn(multimux::supervise_driver(
+            Ok(tokio::spawn(crate::supervise_driver(
                 run_instant,
                 ctx.store,
                 Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
@@ -345,7 +345,7 @@ fn instant_registry() -> SchemeRegistry {
     registry.register_input(
         TAG_TICKER,
         Arc::new(|ctx: InputCtx| {
-            Ok(tokio::spawn(multimux::supervise_driver(
+            Ok(tokio::spawn(crate::supervise_driver(
                 run_ticker,
                 ctx.store,
                 Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
@@ -357,7 +357,7 @@ fn instant_registry() -> SchemeRegistry {
     registry.register_input(
         TAG_TICKER_HI,
         Arc::new(|ctx: InputCtx| {
-            Ok(tokio::spawn(multimux::supervise_driver(
+            Ok(tokio::spawn(crate::supervise_driver(
                 |route_handle| run_ticker_variant(route_handle, 1),
                 ctx.store,
                 Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
@@ -369,7 +369,7 @@ fn instant_registry() -> SchemeRegistry {
     registry.register_input(
         "hold",
         Arc::new(|ctx: InputCtx| {
-            Ok(tokio::spawn(multimux::supervise_driver(
+            Ok(tokio::spawn(crate::supervise_driver(
                 run_hold,
                 ctx.store,
                 Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
@@ -544,8 +544,8 @@ async fn add_route_at_runtime_serves_media_without_restart() {
         vec![unreachable_rtsp_route("seed", "seed")],
     );
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -585,8 +585,8 @@ async fn delete_drains_route_without_disturbing_others() {
         vec![instant_route("cam1"), instant_route("cam2")],
     );
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -678,8 +678,8 @@ async fn deleted_route_is_no_longer_reported_up() {
         vec![hold_route("o5-gone"), hold_route("o5-stays")],
     );
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -725,8 +725,8 @@ async fn post_duplicate_name_is_conflict_and_original_stays_live() {
     let (admin_addr, admin_listener) = bind_tcp();
     let config = admin_config(media_addr, admin_addr, vec![instant_route("cam1")]);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -781,8 +781,8 @@ async fn delete_unknown_route_is_not_found() {
     let (admin_addr, admin_listener) = bind_tcp();
     let config = admin_config(media_addr, admin_addr, vec![instant_route("cam1")]);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -815,8 +815,8 @@ async fn malformed_route_body_is_bad_request_and_state_unchanged() {
     let (admin_addr, admin_listener) = bind_tcp();
     let config = admin_config(media_addr, admin_addr, vec![instant_route("cam1")]);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -906,8 +906,8 @@ async fn admin_api_unreachable_on_media_port() {
     let (admin_addr, admin_listener) = bind_tcp();
     let config = admin_config(media_addr, admin_addr, vec![instant_route("cam1")]);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -948,8 +948,8 @@ async fn unauthenticated_admin_request_is_unauthorized_and_no_mutation() {
     let (admin_addr, admin_listener) = bind_tcp();
     let config = admin_config(media_addr, admin_addr, vec![instant_route("cam1")]);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -1021,8 +1021,8 @@ async fn malformed_basic_authorization_is_bad_request() {
         },
     ));
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -1055,8 +1055,8 @@ async fn adding_a_case_variant_route_name_is_conflict() {
     let (admin_addr, admin_listener) = bind_tcp();
     let config = admin_config(media_addr, admin_addr, vec![instant_route("cam")]);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -1111,8 +1111,8 @@ async fn reload_leaves_unchanged_route_running_restarts_changed_route() {
     .expect("write initial config");
 
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::from_json_file(config_path.clone())
+        crate::Server::new(
+            crate::ServeRequest::from_json_file(config_path.clone())
                 .unwrap()
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
@@ -1269,8 +1269,8 @@ async fn a_failed_reload_restarts_the_routes_it_stopped() {
     )
     .expect("write initial config");
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::from_json_file(config_path.clone())
+        crate::Server::new(
+            crate::ServeRequest::from_json_file(config_path.clone())
                 .unwrap()
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
@@ -1359,7 +1359,7 @@ fn republishing_the_same_trunk_is_not_a_rival_publisher() {
 
     let _guard = tracing_lock();
     install_tracing_capture();
-    let route = RouteHandle::new(multimux::route::RouteConfig::default());
+    let route = RouteHandle::new(crate::route::RouteConfig::default());
     let trunk = Arc::new(Trunk::new(test_harness::plane::trunk_config()));
     route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
     clear_captured_events();
@@ -1399,8 +1399,8 @@ async fn a_reload_of_a_changed_route_never_answers_a_viewer_with_an_error() {
     )
     .expect("write config");
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::from_json_file(config_path.clone())
+        crate::Server::new(
+            crate::ServeRequest::from_json_file(config_path.clone())
                 .unwrap()
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
@@ -1557,8 +1557,8 @@ async fn removing_a_route_answers_a_parked_blocking_reload_with_404() {
     )
     .expect("write config");
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::from_json_file(config_path.clone())
+        crate::Server::new(
+            crate::ServeRequest::from_json_file(config_path.clone())
                 .unwrap()
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
@@ -1644,8 +1644,8 @@ async fn a_changed_routes_replacement_continues_numbering_with_a_discontinuity()
     )
     .expect("write config");
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::from_json_file(config_path.clone())
+        crate::Server::new(
+            crate::ServeRequest::from_json_file(config_path.clone())
                 .unwrap()
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
@@ -1801,7 +1801,7 @@ const RELOAD_DEADLINE: Duration = Duration::from_secs(60);
 /// What a client sees on route `"reload"` just before and just after `/admin/reload` replaces it.
 struct ReloadObservation {
     /// The server, still running: dropping the observation stops it.
-    server: tokio::task::JoinHandle<multimux::Result<()>>,
+    server: tokio::task::JoinHandle<crate::Result<()>>,
     config_path: std::path::PathBuf,
     client: reqwest::Client,
     media_addr: SocketAddr,
@@ -1940,8 +1940,8 @@ async fn observe_reload(who: &'static str, first_tag: &str, second_tag: &str) ->
     )
     .expect("write config");
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::from_json_file(config_path.clone())
+        crate::Server::new(
+            crate::ServeRequest::from_json_file(config_path.clone())
                 .unwrap()
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
@@ -2553,8 +2553,8 @@ async fn admin_add_rejects_a_traversal_route_name() {
         vec![unreachable_rtsp_route("seed", "seed")],
     );
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -2608,8 +2608,8 @@ async fn raw_traversal_requests_never_read_outside_the_root() {
     let (admin_addr, admin_listener) = bind_tcp();
     let config = admin_config(media_addr, admin_addr, vec![instant_route("cam1")]);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -2665,7 +2665,7 @@ async fn raw_get(addr: SocketAddr, path: &str) -> String {
 /// reachable through the public registry with no test-only hook.
 struct PanickingManifestOutput;
 
-impl multimux::output::Output for PanickingManifestOutput {
+impl crate::output::Output for PanickingManifestOutput {
     fn kind(&self) -> OutputKind {
         OutputKind::Custom {
             type_tag: "boom".to_string(),
@@ -2679,12 +2679,12 @@ impl multimux::output::Output for PanickingManifestOutput {
 }
 
 fn panicking_router_registry() -> SchemeRegistry {
-    use multimux::registry::OutputFactory;
+    use crate::registry::OutputFactory;
     let mut registry = instant_registry();
     registry.register_output(
         "boom",
-        Arc::new(|_ctx: &multimux::registry::OutputCtx| {
-            Ok(Arc::new(PanickingManifestOutput) as Arc<dyn multimux::output::Output>)
+        Arc::new(|_ctx: &crate::registry::OutputCtx| {
+            Ok(Arc::new(PanickingManifestOutput) as Arc<dyn crate::output::Output>)
         }) as OutputFactory,
     );
     registry
@@ -2712,8 +2712,8 @@ async fn a_router_build_panic_does_not_register_the_route() {
         .prebound
         .with_tcp(whep_addr.to_string(), whep_listener);
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(panicking_router_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -2806,7 +2806,7 @@ async fn a_router_build_panic_does_not_register_the_route() {
 /// a route that was never installed.
 #[tokio::test]
 async fn a_failed_route_does_not_leak_its_push_or_whep_tasks() {
-    use multimux::registry::InputFactory;
+    use crate::registry::InputFactory;
 
     let (media_addr, media_listener) = bind_tcp();
     let (admin_addr, admin_listener) = bind_tcp();
@@ -2835,14 +2835,14 @@ async fn a_failed_route_does_not_leak_its_push_or_whep_tasks() {
     registry.register_input(
         "spawn-then-fail",
         Arc::new(|ctx: InputCtx| {
-            tokio::spawn(multimux::supervise_driver(
+            tokio::spawn(crate::supervise_driver(
                 run_instant,
                 ctx.store,
                 Backoff::production_default(DEFAULT_HEALTHY_CONNECTION),
                 ctx.name,
                 ctx.cancel,
             ));
-            Err(multimux::MultimuxError::unknown_scheme(
+            Err(crate::MultimuxError::unknown_scheme(
                 "input",
                 "spawn-then-fail".to_string(),
             ))
@@ -2850,8 +2850,8 @@ async fn a_failed_route_does_not_leak_its_push_or_whep_tasks() {
     );
 
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(registry)
                 .with_prebound_listeners(media_listener, admin_listener),
         )
@@ -2904,7 +2904,7 @@ async fn a_failed_reload_rolls_back_and_leaves_no_bound_port() {
     // hand it in via `Config::prebound` (spliced into the file-loaded config by
     // the `_prebound` entry point) — never a probe address the route re-binds.
     let (whep_addr, whep_listener) = bind_tcp();
-    let mut prebound = multimux::config::PreboundBinds::default();
+    let mut prebound = crate::config::PreboundBinds::default();
     prebound.with_tcp(whep_addr.to_string(), whep_listener);
 
     let config_path_scratch = test_fixtures::process::scratch_dir(&format!(
@@ -2927,7 +2927,7 @@ async fn a_failed_reload_rolls_back_and_leaves_no_bound_port() {
     registry.register_input(
         "fails-at-build",
         Arc::new(|_ctx: InputCtx| {
-            Err(multimux::MultimuxError::unknown_scheme(
+            Err(crate::MultimuxError::unknown_scheme(
                 "input",
                 "fails-at-build".to_string(),
             ))
@@ -2935,8 +2935,8 @@ async fn a_failed_reload_rolls_back_and_leaves_no_bound_port() {
     );
 
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::from_json_file(config_path.clone())
+        crate::Server::new(
+            crate::ServeRequest::from_json_file(config_path.clone())
                 .unwrap()
                 .with_registry(registry)
                 .with_prebound_binds(prebound)
@@ -3031,7 +3031,7 @@ async fn reloading_a_route_drains_the_displaced_runtime() {
     // to re-bind.
     let (old_whep, old_listener) = bind_tcp();
     let (new_whep, new_listener) = bind_tcp();
-    let mut prebound = multimux::config::PreboundBinds::default();
+    let mut prebound = crate::config::PreboundBinds::default();
     prebound.with_tcp(old_whep.to_string(), old_listener);
     prebound.with_tcp(new_whep.to_string(), new_listener);
 
@@ -3057,8 +3057,8 @@ async fn reloading_a_route_drains_the_displaced_runtime() {
     .expect("write config");
 
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::from_json_file(config_path.clone())
+        crate::Server::new(
+            crate::ServeRequest::from_json_file(config_path.clone())
                 .unwrap()
                 .with_registry(instant_registry())
                 .with_prebound_binds(prebound)
@@ -3132,8 +3132,8 @@ async fn admin_added_route_emits_pdt_by_default() {
         vec![unreachable_rtsp_route("seed", "seed")],
     );
     let server = tokio::spawn(
-        multimux::Server::new(
-            multimux::ServeRequest::new(config)
+        crate::Server::new(
+            crate::ServeRequest::new(config)
                 .with_registry(instant_registry())
                 .with_prebound_listeners(media_listener, admin_listener),
         )

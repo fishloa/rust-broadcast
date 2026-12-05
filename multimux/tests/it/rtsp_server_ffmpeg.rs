@@ -28,7 +28,7 @@ use rtsp_runtime::{
     SessionIdSource,
 };
 use test_fixtures::process::{
-    KillOnDrop, REQUIRE_EXTERNAL_TOOLS, output_bounded, require_tool, scratch_dir,
+    REQUIRE_EXTERNAL_TOOLS, output_bounded, require_tool, scratch_dir, spawn_tied_to_parent,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -646,37 +646,32 @@ async fn run_with(case: &Case, drop_one_in: Option<usize>) -> Outcome {
     let source = UdpSocket::bind("127.0.0.1:0").await.expect("bind source");
     let source_port = source.local_addr().expect("source addr").port();
     let sdp_file = dir.join("source.sdp");
-    let _source = KillOnDrop(
-        Command::new(test_fixtures::process::tool("ffmpeg"))
-            .args(["-v", "error", "-re", "-f", "lavfi", "-i"])
-            .arg(format!("testsrc=size=320x240:rate={SOURCE_FRAME_RATE}"))
-            .args([
-                "-pix_fmt",
-                "yuv420p",
-                "-c:v",
-                "libx264",
-                "-profile:v",
-                "baseline",
-            ])
-            .args([
-                "-bf",
-                "0",
-                "-g",
-                "25",
-                "-preset",
-                "ultrafast",
-                "-tune",
-                "zerolatency",
-            ])
-            .args(["-f", "rtp", "-sdp_file"])
-            .arg(&sdp_file)
-            .arg(format!("rtp://127.0.0.1:{source_port}"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn the RTP source"),
-    );
+    let mut source_cmd = Command::new(test_fixtures::process::tool("ffmpeg"));
+    source_cmd.args(["-v", "error", "-re", "-f", "lavfi", "-i"]);
+    source_cmd.arg(format!("testsrc=size=320x240:rate={SOURCE_FRAME_RATE}"));
+    source_cmd.args([
+        "-pix_fmt",
+        "yuv420p",
+        "-c:v",
+        "libx264",
+        "-profile:v",
+        "baseline",
+    ]);
+    source_cmd.args([
+        "-bf",
+        "0",
+        "-g",
+        "25",
+        "-preset",
+        "ultrafast",
+        "-tune",
+        "zerolatency",
+    ]);
+    source_cmd.args(["-f", "rtp", "-sdp_file"]);
+    source_cmd.arg(&sdp_file);
+    source_cmd.arg(format!("rtp://127.0.0.1:{source_port}"));
+    let _source = spawn_tied_to_parent(&source_cmd, Stdio::null(), Stdio::null())
+        .expect("spawn the RTP source");
     let sdp = wait_for_sdp(&sdp_file)
         .await
         .replace(

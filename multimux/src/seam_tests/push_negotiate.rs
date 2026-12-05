@@ -15,11 +15,11 @@ use broadcast_core::ids::TrackId;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::config::PushFormat;
+use crate::push::{RtmpTransport, RtmpTransportConfig, drive_push};
 use crate::support::shared_it::nz;
 use broadcast_net::backoff::ReconnectPolicy;
 use media_plane::trunk::{RetentionClass, Trunk};
-use multimux::config::PushFormat;
-use multimux::push::{RtmpTransport, RtmpTransportConfig, drive_push};
 use rtmp_runtime::server::{ServerEvent, ServerSession};
 use rtmp_runtime::target::RtmpTarget;
 use test_harness::values::timescale;
@@ -143,7 +143,7 @@ async fn drive_push_negotiates_and_carries_only_flv_compatible_tracks() {
     let url = format!("rtmp://{addr}/live/test");
     let cfg = RtmpTransportConfig::new(
         RtmpTarget::parse(&url).expect("a valid test target"),
-        multimux::source::default_timeouts(),
+        crate::source::default_timeouts(),
     );
     let cancel = CancellationToken::new();
     let push_cancel = cancel.clone();
