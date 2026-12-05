@@ -10,12 +10,17 @@
 //! apart (media advances 300 ms per delivery: average real time, jittered
 //! like rai-3's 0.3-0.4 s bursts).
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 use broadcast_common::clock33::{PCR_EXT_MODULUS, PCR_HZ};
+use broadcast_core::stage::Instant;
 use buffering_runtime::{BufferController, ControllerConfig, Event, PolicyConfig};
 use core::time::Duration;
 
@@ -70,9 +75,9 @@ fn run(initial_us: Duration, gaps: &[Duration], register: bool, secs: u64) -> Ou
         pauses: Vec::new(),
     };
     // first reports (zero-length) at the join point
-    c.on_chunk(T0, 1000, Some(at(0)));
-    c.on_track_media(T0, AUDIO, at(0));
-    c.on_track_media(T0, VIDEO, at(0));
+    c.on_chunk(as_instant(T0), 1000, Some(at(0)));
+    c.on_track_media(as_instant(T0), AUDIO, at(0));
+    c.on_track_media(as_instant(T0), VIDEO, at(0));
     let (mut clock, mut t_set, mut running) = (at(0), T0, false);
     let mut now_us = T0.as_micros() as u64;
     let (mut audio, mut next_audio, mut gi): (u64, u64, usize) =
@@ -83,13 +88,17 @@ fn run(initial_us: Duration, gaps: &[Duration], register: bool, secs: u64) -> Ou
         now_us += TICK_US.as_micros() as u64;
         if now_us >= next_chunk {
             let i = (next_chunk - t0_us) / 100_000;
-            c.on_chunk(dur(next_chunk), 1000, Some(at(i * 100_000)));
-            c.on_track_media(dur(next_chunk), VIDEO, at(i * 100_000 + 900_000));
+            c.on_chunk(as_instant(dur(next_chunk)), 1000, Some(at(i * 100_000)));
+            c.on_track_media(
+                as_instant(dur(next_chunk)),
+                VIDEO,
+                at(i * 100_000 + 900_000),
+            );
             next_chunk += 100_000;
         }
         if now_us >= next_audio {
             audio += 300_000;
-            c.on_track_media(dur(next_audio), AUDIO, at(audio));
+            c.on_track_media(as_instant(dur(next_audio)), AUDIO, at(audio));
             gi += 1;
             next_audio += gaps[gi % gaps.len()].as_micros() as u64;
         }
@@ -99,7 +108,7 @@ fn run(initial_us: Duration, gaps: &[Duration], register: bool, secs: u64) -> Ou
         } else {
             clock
         };
-        c.on_tick(t, Some(pos));
+        c.on_tick(as_instant(t), Some(pos));
         while let Some(e) = c.poll_event() {
             match e {
                 Event::StartPlaying { media_27mhz, .. } | Event::Resume { media_27mhz, .. } => {

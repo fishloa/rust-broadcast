@@ -7,12 +7,17 @@
 //! video end = t + `VIDEO_AHEAD`, audio end = t. Positions start near the
 //! 27 MHz wrap so every comparison also crosses it.
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 use broadcast_common::clock33::{PCR_EXT_MODULUS, PCR_HZ};
+use broadcast_core::stage::Instant;
 use buffering_runtime::{
     BufferController, ControllerConfig, DEFAULT_TRACK, Event, EventRecord, State,
 };
@@ -92,7 +97,7 @@ impl Sim {
     }
     fn tick(&mut self) {
         let p = Some(self.pos());
-        self.c.on_tick(self.now, p);
+        self.c.on_tick(as_instant(self.now), p);
         self.drain();
     }
     fn first(&self) -> Vec<(u32, Clock27)> {
@@ -127,11 +132,15 @@ impl Sim {
         self.now += Duration::from_micros(STEP_US);
         self.t_us += STEP_US;
         if audio {
-            self.c.on_track_media(self.now, AUDIO, at(BASE, self.t_us));
+            self.c
+                .on_track_media(as_instant(self.now), AUDIO, at(BASE, self.t_us));
         }
         if video {
-            self.c
-                .on_track_media(self.now, VIDEO, at(BASE, self.t_us + VIDEO_AHEAD_US));
+            self.c.on_track_media(
+                as_instant(self.now),
+                VIDEO,
+                at(BASE, self.t_us + VIDEO_AHEAD_US),
+            );
         }
         self.tick();
     }
@@ -144,7 +153,7 @@ fn cfg() -> ControllerConfig {
 fn started_sim() -> Sim {
     let mut s = Sim::new(cfg());
     for (t, e) in s.first() {
-        s.c.on_track_media(s.now, t, e);
+        s.c.on_track_media(as_instant(s.now), t, e);
     }
     while s.starts().is_empty() {
         s.step(true, true);
@@ -161,18 +170,19 @@ fn video_only_lead_starts_early_min_over_tracks_waits_for_audio() {
 
     // Video-only (the old behaviour): `on_media` fed the video end.
     let mut video_only = Sim::new(cfg());
-    video_only.c.on_media(video_only.now, BASE);
+    video_only.c.on_media(as_instant(video_only.now), BASE);
     // Per-track.
     let mut both = Sim::new(cfg());
     for (t, e) in both.first() {
-        both.c.on_track_media(both.now, t, e);
+        both.c.on_track_media(as_instant(both.now), t, e);
     }
     while video_only.starts().is_empty() {
         video_only.now += Duration::from_micros(STEP_US);
         video_only.t_us += STEP_US;
-        video_only
-            .c
-            .on_media(video_only.now, at(BASE, video_only.t_us + VIDEO_AHEAD_US));
+        video_only.c.on_media(
+            as_instant(video_only.now),
+            at(BASE, video_only.t_us + VIDEO_AHEAD_US),
+        );
         video_only.tick();
         assert!(video_only.t_us < 10_000_000);
     }
@@ -266,7 +276,7 @@ fn silent_track_is_excluded_after_the_timeout() {
     assert!(resumed_after < timeout + 2 * Duration::from_micros(STEP_US));
     // Audio coming back is part of the minimum again.
     assert_eq!(s.c.stats().limiting_track, Some(VIDEO));
-    s.c.on_track_media(s.now, AUDIO, at(BASE, s.t_us));
+    s.c.on_track_media(as_instant(s.now), AUDIO, at(BASE, s.t_us));
     assert_eq!(s.c.stats().limiting_track, Some(AUDIO));
 }
 
@@ -275,14 +285,14 @@ fn silent_track_is_excluded_after_the_timeout() {
 #[test]
 fn registered_but_silent_track_blocks_then_times_out() {
     let mut s = Sim::new(cfg());
-    s.c.on_tick(s.now, None); // the arrival clock is read before the registration
+    s.c.on_tick(as_instant(s.now), None); // the arrival clock is read before the registration
     let registered_at = s.now;
     s.c.register_track(AUDIO);
-    s.c.on_track_media(s.now, VIDEO, BASE);
+    s.c.on_track_media(as_instant(s.now), VIDEO, BASE);
     while s.starts().is_empty() {
         s.now += Duration::from_micros(STEP_US);
         s.t_us += STEP_US;
-        s.c.on_track_media(s.now, VIDEO, at(BASE, s.t_us + 2_500_000));
+        s.c.on_track_media(as_instant(s.now), VIDEO, at(BASE, s.t_us + 2_500_000));
         s.tick();
         assert!(s.now - registered_at < us(10_000_000), "never started");
     }
@@ -302,11 +312,11 @@ fn registered_but_silent_track_blocks_then_times_out() {
 #[test]
 fn global_gap_keeps_the_minimum_of_the_last_ends() {
     let mut s = Sim::new(cfg());
-    s.c.on_track_media(s.now, AUDIO, BASE);
-    s.c.on_track_media(s.now, VIDEO, BASE);
+    s.c.on_track_media(as_instant(s.now), AUDIO, BASE);
+    s.c.on_track_media(as_instant(s.now), VIDEO, BASE);
     s.now += Duration::from_micros(STEP_US);
-    s.c.on_track_media(s.now, AUDIO, at(BASE, 1_000_000));
-    s.c.on_track_media(s.now, VIDEO, at(BASE, 4_000_000));
+    s.c.on_track_media(as_instant(s.now), AUDIO, at(BASE, 1_000_000));
+    s.c.on_track_media(as_instant(s.now), VIDEO, at(BASE, 4_000_000));
     s.tick();
     // min = audio at 1.0 s: below the 1.8 s start threshold.
     assert!(s.starts().is_empty());
@@ -319,7 +329,7 @@ fn global_gap_keeps_the_minimum_of_the_last_ends() {
     assert!(s.starts().is_empty(), "started on stale video end in a gap");
     assert_eq!(s.c.stats().limiting_track, Some(AUDIO));
     // Audio returns: the start lead is the audio (minimum) end.
-    s.c.on_track_media(s.now, AUDIO, at(BASE, 3_000_000));
+    s.c.on_track_media(as_instant(s.now), AUDIO, at(BASE, 3_000_000));
     s.tick();
     let starts = s.starts();
     assert_eq!(starts.len(), 1);
@@ -364,12 +374,12 @@ fn global_gap_after_pause_does_not_resume_on_stale_data() {
 #[test]
 fn never_delivered_track_is_excluded_only_while_others_deliver() {
     let mut s = Sim::new(cfg());
-    s.c.on_tick(s.now, None);
+    s.c.on_tick(as_instant(s.now), None);
     s.c.register_track(AUDIO);
     // One big video delivery (enough lead to start), then nothing at all.
-    s.c.on_track_media(s.now, VIDEO, BASE);
+    s.c.on_track_media(as_instant(s.now), VIDEO, BASE);
     s.now += Duration::from_micros(STEP_US);
-    s.c.on_track_media(s.now, VIDEO, at(BASE, 2_500_000));
+    s.c.on_track_media(as_instant(s.now), VIDEO, at(BASE, 2_500_000));
     let end = s.now + 3 * cfg().track_silence_timeout;
     while s.now < end {
         s.now += Duration::from_micros(STEP_US);
@@ -377,7 +387,7 @@ fn never_delivered_track_is_excluded_only_while_others_deliver() {
         assert!(s.starts().is_empty(), "started in a global gap");
     }
     // Video delivers again: AUDIO is now silent relative to it and excluded.
-    s.c.on_track_media(s.now, VIDEO, at(BASE, 2_600_000));
+    s.c.on_track_media(as_instant(s.now), VIDEO, at(BASE, 2_600_000));
     s.tick();
     assert_eq!(s.starts().len(), 1);
 }
@@ -387,19 +397,19 @@ fn never_delivered_track_is_excluded_only_while_others_deliver() {
 fn on_media_is_track_zero_shorthand_and_mixes_with_tracks() {
     let mut a = Sim::new(cfg());
     let mut b = Sim::new(cfg());
-    a.c.on_media(a.now, BASE);
-    b.c.on_track_media(b.now, DEFAULT_TRACK, BASE);
-    a.c.on_track_media(a.now, VIDEO, BASE);
-    b.c.on_track_media(b.now, VIDEO, BASE);
+    a.c.on_media(as_instant(a.now), BASE);
+    b.c.on_track_media(as_instant(b.now), DEFAULT_TRACK, BASE);
+    a.c.on_track_media(as_instant(a.now), VIDEO, BASE);
+    b.c.on_track_media(as_instant(b.now), VIDEO, BASE);
     for _ in 0..200 {
         for s in [&mut a, &mut b] {
             s.now += Duration::from_micros(STEP_US);
             s.t_us += STEP_US;
         }
-        a.c.on_media(a.now, at(BASE, a.t_us));
-        b.c.on_track_media(b.now, DEFAULT_TRACK, at(BASE, b.t_us));
-        a.c.on_track_media(a.now, VIDEO, at(BASE, a.t_us + VIDEO_AHEAD_US));
-        b.c.on_track_media(b.now, VIDEO, at(BASE, b.t_us + VIDEO_AHEAD_US));
+        a.c.on_media(as_instant(a.now), at(BASE, a.t_us));
+        b.c.on_track_media(as_instant(b.now), DEFAULT_TRACK, at(BASE, b.t_us));
+        a.c.on_track_media(as_instant(a.now), VIDEO, at(BASE, a.t_us + VIDEO_AHEAD_US));
+        b.c.on_track_media(as_instant(b.now), VIDEO, at(BASE, b.t_us + VIDEO_AHEAD_US));
         a.tick();
         b.tick();
     }
@@ -412,11 +422,11 @@ fn on_media_is_track_zero_shorthand_and_mixes_with_tracks() {
 #[test]
 fn single_track_never_names_a_track() {
     let mut s = Sim::new(cfg());
-    s.c.on_media(s.now, BASE);
+    s.c.on_media(as_instant(s.now), BASE);
     while s.starts().is_empty() {
         s.now += Duration::from_micros(STEP_US);
         s.t_us += STEP_US;
-        s.c.on_media(s.now, at(BASE, s.t_us));
+        s.c.on_media(as_instant(s.now), at(BASE, s.t_us));
         s.tick();
     }
     assert_eq!(s.c.stats().limiting_track, None);
@@ -441,7 +451,7 @@ fn single_track_never_names_a_track() {
 fn rebaseline_forgets_ends_but_keeps_registrations() {
     let mut s = started_sim();
     s.c.register_track(7);
-    s.c.on_hint(s.now, buffering_runtime::Hint::SyncLoss);
+    s.c.on_hint(as_instant(s.now), buffering_runtime::Hint::SyncLoss);
     s.drain();
     assert_eq!(s.c.state(), State::Buffering);
     let before = s.log.len();
@@ -451,8 +461,8 @@ fn rebaseline_forgets_ends_but_keeps_registrations() {
     while s.now - t0 < us(2_500_000) {
         s.t_us += STEP_US;
         s.now += Duration::from_micros(STEP_US);
-        s.c.on_track_media(s.now, AUDIO, at(BASE, s.t_us + 5_000_000));
-        s.c.on_track_media(s.now, VIDEO, at(BASE, s.t_us + 5_000_000));
+        s.c.on_track_media(as_instant(s.now), AUDIO, at(BASE, s.t_us + 5_000_000));
+        s.c.on_track_media(as_instant(s.now), VIDEO, at(BASE, s.t_us + 5_000_000));
         s.tick();
     }
     assert_eq!(
@@ -467,12 +477,12 @@ fn rebaseline_forgets_ends_but_keeps_registrations() {
 fn track_cap_is_enforced_without_panicking() {
     let mut c = BufferController::new(cfg(), None).unwrap();
     for t in 0..16_u32 {
-        c.on_track_media(us(1_000_000), t, at(BASE, 10_000_000));
+        c.on_track_media(as_instant(us(1_000_000)), t, at(BASE, 10_000_000));
     }
     const OVERFLOW: u32 = 1_000;
     c.register_track(OVERFLOW);
-    c.on_track_media(us(1_000_000), OVERFLOW, at(BASE, 0));
-    c.on_tick(us(1_100_000), None);
+    c.on_track_media(as_instant(us(1_000_000)), OVERFLOW, at(BASE, 0));
+    c.on_tick(as_instant(us(1_100_000)), None);
     let limiting = c.stats().limiting_track;
     assert!(
         matches!(limiting, Some(t) if (t as usize) < 16),
@@ -522,13 +532,13 @@ fn event_record_layout_is_abi_v2() {
 #[test]
 fn unregister_replaced_track_ungates_start() {
     let mut s = Sim::new(cfg());
-    s.c.on_tick(s.now, None);
+    s.c.on_tick(as_instant(s.now), None);
     s.c.register_track(AUDIO);
-    s.c.on_track_media(s.now, VIDEO, BASE);
+    s.c.on_track_media(as_instant(s.now), VIDEO, BASE);
     for _ in 0..30 {
         s.now += Duration::from_micros(STEP_US);
         s.t_us += STEP_US;
-        s.c.on_track_media(s.now, VIDEO, at(BASE, s.t_us + 2_500_000));
+        s.c.on_track_media(as_instant(s.now), VIDEO, at(BASE, s.t_us + 2_500_000));
         s.tick();
     }
     assert!(s.starts().is_empty(), "registered silent track must block");
@@ -563,16 +573,16 @@ fn unregister_replaced_track_ungates_resume() {
 #[test]
 fn unregister_last_track_is_inert() {
     let mut s = Sim::new(cfg());
-    s.c.on_track_media(s.now, AUDIO, BASE);
+    s.c.on_track_media(as_instant(s.now), AUDIO, BASE);
     s.c.unregister_track(AUDIO);
     s.tick();
     assert!(s.starts().is_empty());
     assert_eq!(s.c.stats().limiting_track, None);
-    s.c.on_track_media(s.now, VIDEO, BASE);
+    s.c.on_track_media(as_instant(s.now), VIDEO, BASE);
     while s.starts().is_empty() {
         s.now += Duration::from_micros(STEP_US);
         s.t_us += STEP_US;
-        s.c.on_track_media(s.now, VIDEO, at(BASE, s.t_us + 2_500_000));
+        s.c.on_track_media(as_instant(s.now), VIDEO, at(BASE, s.t_us + 2_500_000));
         s.tick();
         assert!(s.t_us < 10_000_000, "never started");
     }
@@ -584,7 +594,7 @@ fn unregister_last_track_is_inert() {
 #[test]
 fn discontinuity_while_playing_resumes_not_restarts() {
     let mut s = started_sim();
-    s.c.on_hint(s.now, buffering_runtime::Hint::PcrDiscontinuity);
+    s.c.on_hint(as_instant(s.now), buffering_runtime::Hint::PcrDiscontinuity);
     s.drain();
     while s.resumes().is_empty() {
         s.step(true, true);
@@ -606,8 +616,8 @@ fn audio_before_the_join_point_anchors_start_early() {
     // differ only in the first audio report.
     let run = |audio_first: Clock27| {
         let mut s = Sim::new(cfg());
-        s.c.on_track_media(s.now, AUDIO, audio_first);
-        s.c.on_track_media(s.now, VIDEO, BASE);
+        s.c.on_track_media(as_instant(s.now), AUDIO, audio_first);
+        s.c.on_track_media(as_instant(s.now), VIDEO, BASE);
         while s.starts().is_empty() {
             s.step(true, true);
             assert!(s.t_us < 10_000_000, "never started");
@@ -631,7 +641,7 @@ fn audio_before_the_join_point_anchors_start_early() {
 mod chunked {
     use buffering_runtime::{BufferController, Event};
 
-    use super::{Clock27, Duration, clock27, dur};
+    use super::{Clock27, Duration, as_instant, clock27, dur};
     use broadcast_common::clock33::{PCR_HZ, PCR_WRAP_27MHZ};
 
     const fn us(v: u64) -> Duration {
@@ -682,7 +692,7 @@ mod chunked {
 
         fn tick(&mut self) {
             let p = self.running.then(|| self.pos());
-            self.c.on_tick(self.now, p.or(Some(self.clock)));
+            self.c.on_tick(as_instant(self.now), p.or(Some(self.clock)));
             while let Some(e) = self.c.poll_event() {
                 match e {
                     Event::StartPlaying { media_27mhz, .. } | Event::Resume { media_27mhz, .. } => {
@@ -732,11 +742,11 @@ mod chunked {
         let media_ahead = 500_000;
         while s.now < us(4_000_000) {
             s.c.on_chunk(
-                s.now,
+                as_instant(s.now),
                 1316,
                 Some(t27(s.now.as_micros() as u64 + media_ahead)),
             );
-            s.c.on_track_media(s.now, VIDEO, t27(s.now.as_micros() as u64));
+            s.c.on_track_media(as_instant(s.now), VIDEO, t27(s.now.as_micros() as u64));
             s.tick();
             s.now += Duration::from_micros(STEP_US);
         }
@@ -770,10 +780,14 @@ mod chunked {
         let video_ahead = 1_200_000;
         let audio_from = 400_000u64;
         while s.now < us(6_000_000) {
-            s.c.on_chunk(s.now, 1316, None);
-            s.c.on_track_media(s.now, VIDEO, t27(s.now.as_micros() as u64 + video_ahead));
+            s.c.on_chunk(as_instant(s.now), 1316, None);
+            s.c.on_track_media(
+                as_instant(s.now),
+                VIDEO,
+                t27(s.now.as_micros() as u64 + video_ahead),
+            );
             if s.now.as_micros() as u64 >= audio_from {
-                s.c.on_track_media(s.now, AUDIO, t27(s.now.as_micros() as u64));
+                s.c.on_track_media(as_instant(s.now), AUDIO, t27(s.now.as_micros() as u64));
             }
             s.tick();
             s.now += Duration::from_micros(STEP_US);
@@ -796,17 +810,21 @@ mod chunked {
         let mut s = Sim::new();
         let video_ahead = 1_200_000;
         while s.now < us(4_000_000) {
-            s.c.on_chunk(s.now, 1316, None);
-            s.c.on_track_media(s.now, VIDEO, t27(s.now.as_micros() as u64 + video_ahead));
-            s.c.on_track_media(s.now, AUDIO, t27(s.now.as_micros() as u64));
+            s.c.on_chunk(as_instant(s.now), 1316, None);
+            s.c.on_track_media(
+                as_instant(s.now),
+                VIDEO,
+                t27(s.now.as_micros() as u64 + video_ahead),
+            );
+            s.c.on_track_media(as_instant(s.now), AUDIO, t27(s.now.as_micros() as u64));
             s.tick();
             s.now += Duration::from_micros(STEP_US);
         }
         assert_eq!(s.starts(), 1, "precondition: playing");
         s.c.unregister_track(VIDEO);
         while s.now < us(8_000_000) {
-            s.c.on_chunk(s.now, 1316, None);
-            s.c.on_track_media(s.now, AUDIO, t27(s.now.as_micros() as u64));
+            s.c.on_chunk(as_instant(s.now), 1316, None);
+            s.c.on_track_media(as_instant(s.now), AUDIO, t27(s.now.as_micros() as u64));
             s.tick();
             s.now += Duration::from_micros(STEP_US);
         }
@@ -820,11 +838,11 @@ fn the_track_limit_is_the_callers() {
     let mut cfg = cfg();
     cfg.max_tracks = 2;
     let mut c = BufferController::new(cfg, None).unwrap();
-    c.on_track_media(us(1_000_000), 0, at(BASE, 10_000_000));
-    c.on_track_media(us(1_000_000), 1, at(BASE, 10_000_000));
+    c.on_track_media(as_instant(us(1_000_000)), 0, at(BASE, 10_000_000));
+    c.on_track_media(as_instant(us(1_000_000)), 1, at(BASE, 10_000_000));
     c.register_track(7);
-    c.on_track_media(us(1_000_000), 7, at(BASE, 0));
-    c.on_tick(us(1_100_000), None);
+    c.on_track_media(as_instant(us(1_000_000)), 7, at(BASE, 0));
+    c.on_tick(as_instant(us(1_100_000)), None);
     let limiting = c.stats().limiting_track;
     assert!(
         matches!(limiting, Some(t) if t < 2),

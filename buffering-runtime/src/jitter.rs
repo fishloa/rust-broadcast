@@ -8,8 +8,8 @@
 //! Everything else (per-interval maxima, forgetting histogram, stall
 //! max-hold) is implementation-defined; see the crate docs.
 //!
-//! Arrival instants and spans are [`Duration`], media positions are
-//! [`Clock27`] ([`crate::time`]); the estimator carries them as whole
+//! Arrival instants are [`Instant`] and spans are [`Duration`], media positions
+//! are [`Clock27`] ([`crate::time`]); the estimator carries durations as whole
 //! microseconds internally.
 
 use core::time::Duration;
@@ -20,9 +20,10 @@ use crate::config::{JitterConfig, TICKS_PER_US};
 use crate::error::Error;
 use crate::histogram::ForgettingHistogram;
 use crate::stall_memory::{MaxHold, StallMemorySnapshot};
-use crate::time::{instant_micros, micros_as_duration, window_micros};
+use crate::time::{instant_micros, micros_as_duration, micros_at, window_micros};
 use crate::window::MinWindow;
 use broadcast_common::clock33::pcr_signed_distance;
+use broadcast_core::stage::Instant;
 
 /// What happened to one fed sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +75,7 @@ pub struct JitterEstimate {
 
 #[derive(Clone, Copy, Debug)]
 struct Origin {
-    arrival_us: u64,
+    arrival: Instant,
     media_us: i128,
 }
 
@@ -91,7 +92,7 @@ pub struct DeliveryJitter {
     origin: Option<Origin>,
     prev_raw: Option<u64>,
     unrolled_ticks: i128,
-    last_arrival: Option<u64>,
+    last_arrival: Option<Instant>,
     istart: Option<u64>,
     imax: Option<u64>,
     recovering: bool,
@@ -149,20 +150,20 @@ impl DeliveryJitter {
     /// 27 MHz media time (the PCR; or the media end in PCR-less mode), unrolled
     /// here with `clock33::pcr_signed_distance`. `_bytes` is reserved (the
     /// estimator is time-based; the C-ABI mirror carries it).
-    pub fn on_chunk(&mut self, arrival: Duration, media: Clock27, _bytes: u32) -> SampleOutcome {
-        let arrival_us = instant_micros(arrival);
-        if self.last_arrival.is_some_and(|l| arrival_us < l) {
+    pub fn on_chunk(&mut self, arrival: Instant, media: Clock27, _bytes: u32) -> SampleOutcome {
+        let arrival_us = micros_at(arrival);
+        if self.last_arrival.is_some_and(|l| arrival < l) {
             return SampleOutcome::NonMonotonicArrival;
         }
         if self.prev_raw == Some(media.ticks()) {
             return SampleOutcome::Duplicate;
         }
-        self.hold.anchor(arrival_us);
+        self.hold.anchor(arrival);
         let mut outcome = SampleOutcome::Accepted;
         if let (Some(prev), Some(last)) = (self.prev_raw, self.last_arrival) {
             let media_delta =
                 i128::from(pcr_signed_distance(prev, media.ticks())) / i128::from(TICKS_PER_US);
-            let arrival_delta = i128::from(arrival_us - last);
+            let arrival_delta = i128::from(arrival_us.saturating_sub(micros_at(last)));
             let disc = i128::from(self.discontinuity_us);
             if media_delta < -disc || media_delta - arrival_delta > disc {
                 self.reset_baseline();
@@ -176,14 +177,11 @@ impl DeliveryJitter {
             None => self.unrolled_ticks = 0,
         }
         let media_us = self.unrolled_ticks.div_euclid(i128::from(TICKS_PER_US));
-        let origin = *self.origin.get_or_insert(Origin {
-            arrival_us,
-            media_us,
-        });
+        let origin = *self.origin.get_or_insert(Origin { arrival, media_us });
         self.prev_raw = Some(media.ticks());
-        self.last_arrival = Some(arrival_us);
+        self.last_arrival = Some(arrival);
 
-        let rel_arrival = arrival_us - origin.arrival_us;
+        let rel_arrival = arrival_us - micros_at(origin.arrival);
         let d = sat_i64(i128::from(rel_arrival) - (media_us - origin.media_us));
         let dmin = self.window.push(rel_arrival, d);
         let pdv = u64::try_from(i128::from(d) - i128::from(dmin)).unwrap_or(0);
@@ -197,7 +195,7 @@ impl DeliveryJitter {
         }
         self.prev_d = Some(d);
 
-        self.hold.observe(arrival_us, pdv);
+        self.hold.observe(arrival, pdv);
         self.fold_interval(arrival_us, pdv);
         self.pdv_last = pdv;
         self.samples = self.samples.saturating_add(1);
@@ -235,7 +233,7 @@ impl DeliveryJitter {
         JitterEstimate {
             pdv_last: micros_as_duration(self.pdv_last),
             baseline: micros_as_duration(self.base),
-            stall_peak: self.stall_peak_at(micros_as_duration(self.latest_arrival())),
+            stall_peak: self.stall_peak_at(self.latest_arrival()),
             rfc3550_jitter: micros_as_duration(u64::try_from(self.j16 >> J_SHIFT).unwrap_or(0)),
             samples: self.samples,
         }
@@ -248,28 +246,27 @@ impl DeliveryJitter {
     }
 
     /// The latest arrival instant this estimator was anchored at.
-    fn latest_arrival(&self) -> u64 {
-        self.last_arrival.unwrap_or(0)
+    fn latest_arrival(&self) -> Instant {
+        self.last_arrival.unwrap_or(Instant::ZERO)
     }
 
     /// Decayed stall-memory value at `now`.
     #[must_use]
-    pub fn stall_peak_at(&self, now: Duration) -> Duration {
-        micros_as_duration(self.hold.value(instant_micros(now)))
+    pub fn stall_peak_at(&self, now: Instant) -> Duration {
+        micros_as_duration(self.hold.value(now))
     }
 
     /// A starvation with data still arriving proves the buffer was too small
     /// by an unknown amount: remember `depth` (the target that failed) in
     /// the stall memory, so a repeat ratchets the target even when the PDV is
     /// low.
-    pub(crate) fn note_starvation(&mut self, now: Duration, depth: Duration) {
-        self.hold
-            .observe(instant_micros(now), instant_micros(depth));
+    pub(crate) fn note_starvation(&mut self, now: Instant, depth: Duration) {
+        self.hold.observe(now, instant_micros(depth));
     }
 
     /// Anchor a restored snapshot at the clock reading `now`.
-    pub(crate) fn anchor(&mut self, now: Duration) {
-        self.hold.anchor(instant_micros(now));
+    pub(crate) fn anchor(&mut self, now: Instant) {
+        self.hold.anchor(now);
     }
 
     /// Entries dropped by the minimum-window cap.
@@ -309,8 +306,8 @@ impl DeliveryJitter {
 
     /// Snapshot aged to an explicit clock reading.
     #[must_use]
-    pub(crate) fn snapshot_at(&self, now: Duration) -> StallMemorySnapshot {
-        self.hold.snapshot(instant_micros(now))
+    pub(crate) fn snapshot_at(&self, now: Instant) -> StallMemorySnapshot {
+        self.hold.snapshot(now)
     }
 
     /// Install a stall memory (see [`StallMemorySnapshot`] for aging).
@@ -326,10 +323,15 @@ mod tests {
     use crate::stall_memory::StallMemorySnapshot;
     use broadcast_common::clock33::Clock27;
     use broadcast_common::clock33::PCR_WRAP_27MHZ;
+    use broadcast_core::stage::Instant;
     use core::time::Duration;
 
     fn us(n: u64) -> Duration {
         Duration::from_micros(n)
+    }
+
+    fn at(n: u64) -> Instant {
+        Instant::from_micros(n)
     }
 
     fn ticks(n: u64) -> Clock27 {
@@ -352,7 +354,7 @@ mod tests {
         let pdv = [0u64, 0, 0, 5_000, 0];
         for i in 0..arrivals.len() {
             assert_eq!(
-                j.on_chunk(us(arrivals[i]), milli(media[i] / 1_000), 0),
+                j.on_chunk(at(arrivals[i]), milli(media[i] / 1_000), 0),
                 SampleOutcome::Accepted,
                 "sample {i}"
             );
@@ -371,13 +373,13 @@ mod tests {
     fn a_media_step_back_exactly_the_discontinuity_is_still_a_sample() {
         let mut j = jitter(JitterConfig::for_profile(broadcast_core::Profile::Server));
         assert_eq!(
-            j.on_chunk(Duration::ZERO, ticks(0), 0),
+            j.on_chunk(Instant::ZERO, ticks(0), 0),
             SampleOutcome::Accepted
         );
         let back =
             Clock27::from_27mhz(PCR_WRAP_27MHZ - 27_000_000).expect("one second before the wrap");
         assert_eq!(
-            j.on_chunk(Duration::from_secs(1), back, 0),
+            j.on_chunk(Instant::from_micros(1_000_000), back, 0),
             SampleOutcome::Accepted
         );
     }
@@ -386,15 +388,15 @@ mod tests {
     fn an_interval_maximum_exactly_at_the_outlier_still_feeds_the_baseline() {
         let mut j = jitter(JitterConfig::for_profile(broadcast_core::Profile::Server));
         assert_eq!(
-            j.on_chunk(Duration::ZERO, ticks(0), 0),
+            j.on_chunk(Instant::ZERO, ticks(0), 0),
             SampleOutcome::Accepted
         );
         assert_eq!(
-            j.on_chunk(Duration::from_millis(500), ticks(1), 0),
+            j.on_chunk(Instant::from_millis(500), ticks(1), 0),
             SampleOutcome::Accepted
         );
         assert_eq!(
-            j.on_chunk(Duration::from_millis(1_000), ticks(2), 0),
+            j.on_chunk(Instant::from_millis(1_000), ticks(2), 0),
             SampleOutcome::Accepted
         );
         assert_eq!(j.baseline(), us(510_000));
@@ -408,7 +410,7 @@ mod tests {
         });
         for i in 0..10u64 {
             assert_eq!(
-                j.on_chunk(us(i * 10), ticks(i), 0),
+                j.on_chunk(at(i * 10), ticks(i), 0),
                 SampleOutcome::Accepted,
                 "{i}"
             );
@@ -423,8 +425,8 @@ mod tests {
             Duration::from_millis(500),
             Duration::ZERO,
         ));
-        j.anchor(Duration::ZERO);
-        assert_eq!(j.stall_peak_at(Duration::from_secs(90)), us(250_000));
+        j.anchor(Instant::ZERO);
+        assert_eq!(j.stall_peak_at(Instant::from_millis(90_000)), us(250_000));
     }
 
     #[test]

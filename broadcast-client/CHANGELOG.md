@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- The buffered-input replay path passes `broadcast_core::stage::Instant` to `buffering-runtime` instead of a `Duration` since the host origin; the session's own clock inputs are unchanged (#4802).
 - `Config::for_profile` now takes RTSP limits from `rtsp_runtime::RtspLimits::for_profile`: Server changes `max_head_bytes` 64 KiB to 128 KiB, `max_message_bytes` 2 MiB to 4 MiB, `max_inbound_bytes` 1 MiB to 4 MiB, `max_session_warnings` 16 to 128, `max_pending_media_frames` 1024 to 128, `max_drain_items` 64 to 256 and `max_auth_retries` 3 to 4. `max_pending_requests` (64), `min_keepalive_interval` (1 s) and `max_auth_challenges` (16) are unchanged (#4775).
 - `Config::hls_bounds.max_playlist_failures` is `hls-runtime`'s new `broadcast_net::backoff::RetryLimit`: pass `RetryLimit::Forever` where `u32::MAX` was passed to retry forever (#4775).
 ### Added

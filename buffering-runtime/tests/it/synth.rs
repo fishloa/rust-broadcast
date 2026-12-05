@@ -6,6 +6,10 @@
 //! undetermined cause, the controller must survive them from any cause.
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 /// A 27 MHz tick count as a validated clock position.
 fn clock27(ticks: u64) -> Clock27 {
     Clock27::from_27mhz(ticks % PCR_WRAP_27MHZ).expect("a reduced count is on the clock")
@@ -16,6 +20,7 @@ const fn dur(us: u64) -> Duration {
 }
 use crate::support::*;
 use broadcast_common::clock33::Clock27;
+use broadcast_core::stage::Instant;
 use buffering_runtime::{BufferController, Event, Hint, Reason, State};
 use core::time::Duration;
 
@@ -317,7 +322,7 @@ fn model_a_free_running_clock_starves_forever_model_b_obeys_and_recovers() {
             let pos = clock.map(|(p0, t0)| {
                 clock27((p0.ticks() + (next_tick - t0) * TICKS_PER_US) % PCR_WRAP_27MHZ)
             });
-            c.on_tick(dur(next_tick), pos);
+            c.on_tick(as_instant(dur(next_tick)), pos);
             while let Some(e) = c.poll_event() {
                 match e {
                     Event::StartPlaying { media_27mhz, .. } => {
@@ -330,8 +335,8 @@ fn model_a_free_running_clock_starves_forever_model_b_obeys_and_recovers() {
             next_tick += 5_000;
         }
         let pcr = ch.pcr.unwrap();
-        c.on_chunk(dur(ch.arrival_us), ch.bytes, Some(clock27(pcr)));
-        c.on_media(dur(ch.arrival_us), clock27(pcr));
+        c.on_chunk(as_instant(dur(ch.arrival_us)), ch.bytes, Some(clock27(pcr)));
+        c.on_media(as_instant(dur(ch.arrival_us)), clock27(pcr));
         if let Some((p0, t0)) = clock
             && ch.arrival_us > 12 * SEC
         {
@@ -423,18 +428,21 @@ fn non_monotonic_clocks_and_u64_extremes_never_panic() {
     let mut c = BufferController::new(crate::support::controller_config(), None).unwrap();
     for k in 0..200u64 {
         c.on_chunk(
-            dur(1_000_000 + k * 35_000),
+            as_instant(dur(1_000_000 + k * 35_000)),
             1316,
             Some(clock27(27_000 + k * 945_000)),
         );
-        c.on_media(dur(1_000_000 + k * 35_000), clock27(27_000 + k * 945_000));
-        c.on_tick(dur(1_000_000 + k * 35_000), None);
+        c.on_media(
+            as_instant(dur(1_000_000 + k * 35_000)),
+            clock27(27_000 + k * 945_000),
+        );
+        c.on_tick(as_instant(dur(1_000_000 + k * 35_000)), None);
     }
     let before = c.stats();
     // arrival clock regresses
-    c.on_chunk(dur(5), 1316, Some(clock27(1)));
-    c.on_chunk(dur(1), 1316, Some(clock27(2)));
-    c.on_tick(dur(3), Some(clock27(4)));
+    c.on_chunk(as_instant(dur(5)), 1316, Some(clock27(1)));
+    c.on_chunk(as_instant(dur(1)), 1316, Some(clock27(2)));
+    c.on_tick(as_instant(dur(3)), Some(clock27(4)));
     assert!(
         c.stats().clock_regressions >= 3,
         "{}",
@@ -443,20 +451,20 @@ fn non_monotonic_clocks_and_u64_extremes_never_panic() {
     assert_eq!(c.stats().est.samples, before.est.samples);
     // extremes everywhere
     for v in [u64::MAX, u64::MAX - 1, 0, 1 << 63] {
-        c.on_chunk(dur(v), u32::MAX, Some(clock27(v)));
-        c.on_media(dur(v), clock27(v));
-        c.on_tick(dur(v), Some(clock27(v)));
-        c.on_hint(dur(v), Hint::Reconnected);
-        c.on_hint(dur(v), Hint::SyncLoss);
+        c.on_chunk(as_instant(dur(v)), u32::MAX, Some(clock27(v)));
+        c.on_media(as_instant(dur(v)), clock27(v));
+        c.on_tick(as_instant(dur(v)), Some(clock27(v)));
+        c.on_hint(as_instant(dur(v)), Hint::Reconnected);
+        c.on_hint(as_instant(dur(v)), Hint::SyncLoss);
         while c.poll_event().is_some() {}
         assert!((MIN..=MAX).contains(&c.target()));
         let _ = c.stats();
     }
     let mut fresh = BufferController::new(crate::support::controller_config(), None).unwrap();
-    fresh.on_chunk(dur(u64::MAX), 0, Some(clock27(u64::MAX)));
-    fresh.on_media(dur(u64::MAX), clock27(u64::MAX));
-    fresh.on_tick(dur(u64::MAX), Some(clock27(0)));
-    fresh.on_tick(dur(0), Some(clock27(u64::MAX)));
+    fresh.on_chunk(as_instant(dur(u64::MAX)), 0, Some(clock27(u64::MAX)));
+    fresh.on_media(as_instant(dur(u64::MAX)), clock27(u64::MAX));
+    fresh.on_tick(as_instant(dur(u64::MAX)), Some(clock27(0)));
+    fresh.on_tick(as_instant(dur(0)), Some(clock27(u64::MAX)));
     assert!((MIN..=MAX).contains(&fresh.target()));
 }
 
@@ -473,12 +481,12 @@ fn pcr_less_mode_estimates_from_media_end_and_matches_pcr_mode() {
     for ch in &chunks {
         let pcr = ch.pcr.unwrap();
         let end = shift27(pcr, -(777 * 27_000));
-        a.on_chunk(dur(ch.arrival_us), ch.bytes, Some(clock27(pcr)));
-        a.on_media(dur(ch.arrival_us), clock27(end));
-        b.on_chunk(dur(ch.arrival_us), ch.bytes, None);
-        b.on_media(dur(ch.arrival_us), clock27(end));
-        a.on_tick(dur(ch.arrival_us), None);
-        b.on_tick(dur(ch.arrival_us), None);
+        a.on_chunk(as_instant(dur(ch.arrival_us)), ch.bytes, Some(clock27(pcr)));
+        a.on_media(as_instant(dur(ch.arrival_us)), clock27(end));
+        b.on_chunk(as_instant(dur(ch.arrival_us)), ch.bytes, None);
+        b.on_media(as_instant(dur(ch.arrival_us)), clock27(end));
+        a.on_tick(as_instant(dur(ch.arrival_us)), None);
+        b.on_tick(as_instant(dur(ch.arrival_us)), None);
     }
     let (ea, eb) = (a.stats().est, b.stats().est);
     assert_eq!(ea.baseline, eb.baseline);
@@ -498,11 +506,14 @@ fn with_a_pcr_present_media_end_never_feeds_the_estimator() {
     let mut rng = Rng(3);
     for ch in &chunks {
         let pcr = ch.pcr.unwrap();
-        a.on_chunk(dur(ch.arrival_us), ch.bytes, Some(clock27(pcr)));
-        a.on_media(dur(ch.arrival_us), clock27(shift27(pcr, -1)));
-        b.on_chunk(dur(ch.arrival_us), ch.bytes, Some(clock27(pcr)));
+        a.on_chunk(as_instant(dur(ch.arrival_us)), ch.bytes, Some(clock27(pcr)));
+        a.on_media(as_instant(dur(ch.arrival_us)), clock27(shift27(pcr, -1)));
+        b.on_chunk(as_instant(dur(ch.arrival_us)), ch.bytes, Some(clock27(pcr)));
         // wildly wrong media ends: only the lead may change, never the estimate
-        b.on_media(dur(ch.arrival_us), clock27(rng.below(PCR_WRAP_27MHZ)));
+        b.on_media(
+            as_instant(dur(ch.arrival_us)),
+            clock27(rng.below(PCR_WRAP_27MHZ)),
+        );
     }
     assert_eq!(a.stats().est, b.stats().est);
     assert_eq!(a.target(), b.target());
@@ -518,11 +529,11 @@ fn first_pcr_after_pcr_less_samples_rebaselines_the_estimator_once() {
         // the PTS domain is offset by a huge constant so a mixed feed would read a giant PDV
         let end = shift27(pcr, -5_000_000_000);
         c.on_chunk(
-            dur(ch.arrival_us),
+            as_instant(dur(ch.arrival_us)),
             ch.bytes,
             if i < 100 { None } else { Some(clock27(pcr)) },
         );
-        c.on_media(dur(ch.arrival_us), clock27(end));
+        c.on_media(as_instant(dur(ch.arrival_us)), clock27(end));
     }
     assert!(c.stats().est.stall_peak < dur(100_000));
     assert_eq!(c.stats().discontinuities, 0);

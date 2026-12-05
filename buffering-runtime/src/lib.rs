@@ -39,6 +39,7 @@
 //! Feed chunks and media positions until the controller says to start:
 //!
 //! ```rust
+//! use broadcast_core::stage::Instant;
 //! use core::time::Duration;
 //!
 //! use broadcast_common::clock33::Clock27;
@@ -55,7 +56,7 @@
 //! )
 //! .unwrap();
 //! let mut c = BufferController::new(config, None).unwrap();
-//! let mut now = Duration::ZERO; // your monotonic clock
+//! let mut now = Duration::ZERO; // your monotonic clock, as a span since its origin
 //! let mut pcr = Clock27::from_27mhz(1_000_000).unwrap(); // 27 MHz tick count, from the TS
 //! let mut pts = 90_000u64; // 90 kHz, from the demuxed video
 //! let mut started = false;
@@ -63,9 +64,9 @@
 //!     now += Duration::from_millis(35);
 //!     pcr = Clock27::from_27mhz((pcr.ticks() + 35_000 * 27) % broadcast_common::clock33::PCR_WRAP_27MHZ).unwrap();
 //!     pts += 35 * 90;
-//!     c.on_chunk(now, 1316, Some(pcr));
-//!     c.on_media(now, pts90k_to_clock27(pts).unwrap());
-//!     c.on_tick(now, None); // renderer not running yet
+//!     c.on_chunk(Instant::after_epoch(now), 1316, Some(pcr));
+//!     c.on_media(Instant::after_epoch(now), pts90k_to_clock27(pts).unwrap());
+//!     c.on_tick(Instant::after_epoch(now), None); // renderer not running yet
 //!     while let Some(ev) = c.poll_event() {
 //!         if let Event::StartPlaying { media_27mhz, .. } = ev {
 //!             // set the renderer clock to media_27mhz and rate 1
@@ -156,8 +157,8 @@ pub use events::{Event, EventRecord, Hint, Reason, State, Stats, kind};
 pub use jitter::{DeliveryJitter, JitterEstimate, SampleOutcome};
 pub use stall_memory::StallMemorySnapshot;
 pub use time::{
-    MAX_DIFFERENCE_ERROR, duration_add, duration_between, instant_micros, micros_as_duration,
-    window_micros,
+    MAX_DIFFERENCE_ERROR, duration_add, duration_between, duration_between_points, instant_micros,
+    micros_as_duration, micros_at, window_micros,
 };
 pub use tracks::{COALESCE, DEFAULT_TRACK};
 

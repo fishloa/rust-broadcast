@@ -36,8 +36,9 @@ use crate::controller::BufferController;
 use crate::error::Error;
 use crate::events::{Event, Hint};
 use crate::stall_memory::StallMemorySnapshot;
-use crate::time::{duration_between, instant_micros, micros_as_duration};
+use crate::time::{instant_micros, micros_as_duration, micros_at};
 use broadcast_common::clock33::Clock27;
+use broadcast_core::stage::Instant;
 
 const KIND_CHUNK: &str = "chunk";
 const KIND_MEDIA: &str = "media";
@@ -54,7 +55,7 @@ const CONFIG_NOW: &str = "0";
 
 /// One call a host made into a [`BufferController`].
 ///
-/// Times are the host's monotonic microseconds; positions and media ends are 27 MHz ticks.
+/// Times are the host's monotonic instants; positions and media ends are 27 MHz ticks.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -62,7 +63,8 @@ pub enum Input {
     /// [`BufferController::on_chunk`]: bytes arrived.
     Chunk {
         /// Arrival time.
-        now_us: Duration,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "serialize_instant"))]
+        now: Instant,
         /// Chunk length.
         bytes: u32,
         /// Last PCR of the chunk, 27 MHz.
@@ -71,7 +73,8 @@ pub enum Input {
     /// [`BufferController::on_track_media`]: a track's buffered media now ends at `end`.
     TrackMedia {
         /// Report time.
-        now_us: Duration,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "serialize_instant"))]
+        now: Instant,
         /// Track key.
         track: u32,
         /// Media end, 27 MHz.
@@ -80,31 +83,43 @@ pub enum Input {
     /// [`BufferController::on_tick`]: the renderer's playback position.
     Tick {
         /// Tick time.
-        now_us: Duration,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "serialize_instant"))]
+        now: Instant,
         /// Playback position, 27 MHz.
         pts: Option<Clock27>,
     },
     /// [`BufferController::register_track`].
     Register {
         /// Time of the call.
-        now_us: Duration,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "serialize_instant"))]
+        now: Instant,
         /// Track key.
         track: u32,
     },
     /// [`BufferController::unregister_track`].
     Unregister {
         /// Time of the call.
-        now_us: Duration,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "serialize_instant"))]
+        now: Instant,
         /// Track key.
         track: u32,
     },
     /// [`BufferController::on_hint`].
     Hint {
         /// Hint time.
-        now_us: Duration,
+        #[cfg_attr(feature = "serde", serde(serialize_with = "serialize_instant"))]
+        now: Instant,
         /// The hint.
         hint: Hint,
     },
+}
+
+#[cfg(feature = "serde")]
+fn serialize_instant<S: serde::Serializer>(
+    now: &Instant,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_u64(micros_at(*now))
 }
 
 impl Input {
@@ -126,42 +141,42 @@ impl Input {
 
     /// The time of the call.
     #[must_use]
-    pub fn now_us(&self) -> Duration {
+    pub fn now(&self) -> Instant {
         match self {
-            Self::Chunk { now_us, .. }
-            | Self::TrackMedia { now_us, .. }
-            | Self::Tick { now_us, .. }
-            | Self::Register { now_us, .. }
-            | Self::Unregister { now_us, .. }
-            | Self::Hint { now_us, .. } => *now_us,
+            Self::Chunk { now, .. }
+            | Self::TrackMedia { now, .. }
+            | Self::Tick { now, .. }
+            | Self::Register { now, .. }
+            | Self::Unregister { now, .. }
+            | Self::Hint { now, .. } => *now,
         }
     }
 
     /// The same input with its time moved `origin` earlier (saturating).
     #[must_use]
-    pub fn rebased(self, origin_us: Duration) -> Self {
+    pub fn rebased(self, origin: Instant) -> Self {
         let mut out = self;
-        let (Self::Chunk { now_us, .. }
-        | Self::TrackMedia { now_us, .. }
-        | Self::Tick { now_us, .. }
-        | Self::Register { now_us, .. }
-        | Self::Unregister { now_us, .. }
-        | Self::Hint { now_us, .. }) = &mut out;
-        *now_us = duration_between(origin_us, *now_us);
+        let (Self::Chunk { now, .. }
+        | Self::TrackMedia { now, .. }
+        | Self::Tick { now, .. }
+        | Self::Register { now, .. }
+        | Self::Unregister { now, .. }
+        | Self::Hint { now, .. }) = &mut out;
+        *now = Instant::from_micros(micros_at(*now).saturating_sub(micros_at(origin)));
         out
     }
 
     /// Makes the call this input records on `controller`. Replay is a loop over this.
     pub fn apply(&self, controller: &mut BufferController) {
         match *self {
-            Self::Chunk { now_us, bytes, pcr } => controller.on_chunk(now_us, bytes, pcr),
-            Self::TrackMedia { now_us, track, end } => {
-                controller.on_track_media(now_us, track, end);
+            Self::Chunk { now, bytes, pcr } => controller.on_chunk(now, bytes, pcr),
+            Self::TrackMedia { now, track, end } => {
+                controller.on_track_media(now, track, end);
             }
-            Self::Tick { now_us, pts } => controller.on_tick(now_us, pts),
+            Self::Tick { now, pts } => controller.on_tick(now, pts),
             Self::Register { track, .. } => controller.register_track(track),
             Self::Unregister { track, .. } => controller.unregister_track(track),
-            Self::Hint { now_us, hint } => controller.on_hint(now_us, hint),
+            Self::Hint { now, hint } => controller.on_hint(now, hint),
         }
     }
 
@@ -171,44 +186,35 @@ impl Input {
     /// Whatever `out` reports.
     pub fn write_row(&self, out: &mut impl Write) -> core::fmt::Result {
         match self {
-            Self::Chunk { now_us, bytes, pcr } => {
-                write!(out, "{KIND_CHUNK},{},{bytes},", instant_micros(*now_us))?;
+            Self::Chunk { now, bytes, pcr } => {
+                write!(out, "{KIND_CHUNK},{},{bytes},", micros_at(*now))?;
                 write_opt(out, pcr.map(|p| p.ticks()))
             }
-            Self::TrackMedia { now_us, track, end } => {
+            Self::TrackMedia { now, track, end } => {
                 write!(
                     out,
                     "{KIND_MEDIA},{},{track},{}",
-                    instant_micros(*now_us),
+                    micros_at(*now),
                     end.ticks()
                 )
             }
-            Self::Tick { now_us, pts } => {
+            Self::Tick { now, pts } => {
                 let has = if pts.is_some() {
                     HAS_POSITION
                 } else {
                     NO_POSITION
                 };
-                write!(out, "{KIND_TICK},{},{has},", instant_micros(*now_us))?;
+                write!(out, "{KIND_TICK},{},{has},", micros_at(*now))?;
                 write_opt(out, pts.map(|p| p.ticks()))
             }
-            Self::Register { now_us, track } => {
-                write!(out, "{KIND_REGISTER},{},{track},", instant_micros(*now_us))
+            Self::Register { now, track } => {
+                write!(out, "{KIND_REGISTER},{},{track},", micros_at(*now))
             }
-            Self::Unregister { now_us, track } => {
-                write!(
-                    out,
-                    "{KIND_UNREGISTER},{},{track},",
-                    instant_micros(*now_us)
-                )
+            Self::Unregister { now, track } => {
+                write!(out, "{KIND_UNREGISTER},{},{track},", micros_at(*now))
             }
-            Self::Hint { now_us, hint } => {
-                write!(
-                    out,
-                    "{KIND_HINT},{},{},",
-                    instant_micros(*now_us),
-                    hint.name()
-                )
+            Self::Hint { now, hint } => {
+                write!(out, "{KIND_HINT},{},{},", micros_at(*now), hint.name())
             }
         }
     }
@@ -221,15 +227,15 @@ impl Input {
     /// inputs.
     pub fn parse_row(line: &str) -> Result<Self, InputLogError> {
         let row = Row::split(line)?;
-        let now_us = micros_as_duration(row.micros("now_us", row.now)?);
+        let now = Instant::from_micros(row.micros("now_us", row.now)?);
         match row.kind {
             KIND_CHUNK => Ok(Self::Chunk {
-                now_us,
+                now,
                 bytes: row.number("bytes", row.a)?,
                 pcr: row.optional_position("pcr", row.b)?,
             }),
             KIND_MEDIA => Ok(Self::TrackMedia {
-                now_us,
+                now,
                 track: row.number("track", row.a)?,
                 end: row.position("end", row.b)?,
             }),
@@ -243,14 +249,14 @@ impl Input {
                         field: "has_position",
                     }));
                 };
-                Ok(Self::Tick { now_us, pts })
+                Ok(Self::Tick { now, pts })
             }
             KIND_REGISTER => Ok(Self::Register {
-                now_us,
+                now,
                 track: row.number("track", row.a)?,
             }),
             KIND_UNREGISTER => Ok(Self::Unregister {
-                now_us,
+                now,
                 track: row.number("track", row.a)?,
             }),
             KIND_HINT => {
@@ -258,7 +264,7 @@ impl Input {
                     .map_while(Hint::from_code)
                     .find(|h| h.name() == row.a)
                     .ok_or_else(|| row.fail(Reason::UnknownHint))?;
-                Ok(Self::Hint { now_us, hint })
+                Ok(Self::Hint { now, hint })
             }
             _ => Err(row.fail(Reason::UnknownKind)),
         }
@@ -668,7 +674,7 @@ impl InputLog {
 
     /// Moves every input's time so the first input is at 0.
     pub fn rebase(&mut self) {
-        let Some(origin) = self.inputs.first().map(Input::now_us) else {
+        let Some(origin) = self.inputs.first().map(Input::now) else {
             return;
         };
         for input in &mut self.inputs {
@@ -695,7 +701,7 @@ impl InputLog {
         for input in &self.inputs {
             input.apply(&mut controller);
             while let Some(e) = controller.poll_event() {
-                events.push((input.now_us(), e));
+                events.push((input.now().since_epoch(), e));
             }
         }
         Ok(events)
@@ -710,7 +716,7 @@ mod tests {
     use alloc::format;
     use alloc::string::String;
     use broadcast_common::clock33::Clock27;
-    use core::time::Duration;
+    use broadcast_core::stage::Instant;
 
     fn zero() -> Clock27 {
         Clock27::from_27mhz(0).expect("zero is on the clock")
@@ -720,7 +726,7 @@ mod tests {
     fn every_input_kind_has_its_row_label() {
         assert_eq!(
             Input::Chunk {
-                now_us: Duration::ZERO,
+                now: Instant::ZERO,
                 bytes: 1,
                 pcr: None
             }
@@ -729,7 +735,7 @@ mod tests {
         );
         assert_eq!(
             Input::TrackMedia {
-                now_us: Duration::ZERO,
+                now: Instant::ZERO,
                 track: 1,
                 end: zero()
             }
@@ -738,7 +744,7 @@ mod tests {
         );
         assert_eq!(
             Input::Tick {
-                now_us: Duration::ZERO,
+                now: Instant::ZERO,
                 pts: None
             }
             .name(),
@@ -746,7 +752,7 @@ mod tests {
         );
         assert_eq!(
             Input::Register {
-                now_us: Duration::ZERO,
+                now: Instant::ZERO,
                 track: 1
             }
             .name(),
@@ -754,7 +760,7 @@ mod tests {
         );
         assert_eq!(
             Input::Unregister {
-                now_us: Duration::ZERO,
+                now: Instant::ZERO,
                 track: 1
             }
             .name(),
@@ -762,7 +768,7 @@ mod tests {
         );
         assert_eq!(
             Input::Hint {
-                now_us: Duration::ZERO,
+                now: Instant::ZERO,
                 hint: Hint::SyncLoss
             }
             .name(),

@@ -4,6 +4,7 @@ mod clock_regression;
 mod granularity;
 mod granularity_coalesce;
 mod input_log;
+mod instant_clock;
 mod multi_track;
 mod no_float_guard;
 mod oracles;

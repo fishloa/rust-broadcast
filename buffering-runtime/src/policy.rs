@@ -8,7 +8,8 @@
 use core::time::Duration;
 
 use crate::config::{PolicyConfig, Q8_SHIFT, mul_q};
-use crate::time::{instant_micros, micros_as_duration, window_micros};
+use crate::time::{instant_micros, micros_as_duration, micros_at, window_micros};
+use broadcast_core::stage::Instant;
 use broadcast_core::units::MICROS_PER_SEC;
 
 /// Target follower and threshold calculator.
@@ -23,7 +24,7 @@ pub struct Policy {
     reprime_floor_us: u64,
     reprime_hold_us: u64,
     target: u64,
-    last_t: Option<u64>,
+    last_t: Option<Instant>,
 }
 
 impl Policy {
@@ -86,14 +87,17 @@ impl Policy {
 
     /// Asymmetric follower: rise instantly, fall at most
     /// `max_step_down_per_s`. Returns the new target.
-    pub fn follow(&mut self, need_us: u64, now_us: u64) -> u64 {
+    pub fn follow(&mut self, need_us: u64, now: Instant) -> u64 {
         let raw = self.clamp(need_us);
-        let dt = self.last_t.map_or(0, |t| now_us.saturating_sub(t));
+        let now_micros = micros_at(now);
+        let dt = self
+            .last_t
+            .map_or(0, |t| now_micros.saturating_sub(micros_at(t)));
         let fall =
             u128::from(self.step_down_us_per_s) * u128::from(dt) / u128::from(MICROS_PER_SEC);
         let fall = u64::try_from(fall).unwrap_or(u64::MAX);
         self.target = raw.max(self.target.saturating_sub(fall));
-        self.last_t = Some(now_us);
+        self.last_t = Some(now);
         self.target
     }
 

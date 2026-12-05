@@ -2,7 +2,8 @@
 
 use core::time::Duration;
 
-use crate::time::{duration_add, instant_micros, micros_as_duration};
+use crate::time::{instant_micros, micros_as_duration, micros_at};
+use broadcast_core::stage::Instant;
 
 /// Plain-data snapshot of the stall memory, for session persistence.
 ///
@@ -39,7 +40,7 @@ impl StallMemorySnapshot {
     pub fn aged(self, elapsed: Duration) -> Self {
         Self {
             peak: self.peak,
-            age: duration_add(self.age, elapsed),
+            age: crate::time::duration_add(self.age, elapsed),
         }
     }
 }
@@ -57,15 +58,16 @@ pub(crate) fn decayed(peak: u64, age: u64, hold: u64, decay: u64) -> u64 {
     u64::try_from(v).unwrap_or(u64::MAX)
 }
 
-fn age_at(now: u64, at: i128) -> u64 {
-    u64::try_from((i128::from(now) - at).max(0)).unwrap_or(u64::MAX)
+fn age_at(now: Instant, at: Instant) -> u64 {
+    micros_at(now).saturating_sub(micros_at(at))
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct MaxHold {
     peak: u64,
-    at: Option<i128>,
+    at: Option<Instant>,
     pending_age: Option<u64>,
+    pending_at: Option<Instant>,
     hold: u64,
     decay: u64,
 }
@@ -76,45 +78,61 @@ impl MaxHold {
             peak: 0,
             at: None,
             pending_age: None,
+            pending_at: None,
             hold,
             decay,
         }
     }
 
     /// Anchor a restored-but-unplaced snapshot at the clock reading `now`.
-    pub(crate) fn anchor(&mut self, now: u64) {
+    pub(crate) fn anchor(&mut self, now: Instant) {
         if let Some(age) = self.pending_age.take() {
-            self.at = Some(i128::from(now) - i128::from(age));
+            if micros_at(now) >= age {
+                self.at = Some(now.saturating_sub(crate::time::micros_as_duration(age)));
+            } else {
+                self.pending_age = Some(age);
+                self.pending_at.get_or_insert(now);
+            }
         }
     }
 
-    pub(crate) fn value(&self, now: u64) -> u64 {
+    fn pending_age_at(&self, now: Instant) -> u64 {
+        let age = self.pending_age.unwrap_or(0);
+        age.saturating_add(self.pending_at.map_or(0, |at| {
+            crate::time::micros_at(now).saturating_sub(crate::time::micros_at(at))
+        }))
+    }
+
+    pub(crate) fn value(&self, now: Instant) -> u64 {
         match (self.at, self.pending_age) {
             (Some(at), _) => decayed(self.peak, age_at(now, at), self.hold, self.decay),
-            (None, Some(age)) => decayed(self.peak, age, self.hold, self.decay),
+            (None, Some(_)) => decayed(self.peak, self.pending_age_at(now), self.hold, self.decay),
             (None, None) => 0,
         }
     }
 
     /// Sample-driven: a sample at least as large as the current decayed
     /// value replaces the peak (so the memory rises immediately).
-    pub(crate) fn observe(&mut self, now: u64, v: u64) {
+    pub(crate) fn observe(&mut self, now: Instant, v: u64) {
         self.anchor(now);
-        if self.at.is_none() || v >= self.value(now) {
+        if (self.at.is_none() && self.pending_age.is_none()) || v >= self.value(now) {
             self.peak = v;
-            self.at = Some(i128::from(now));
+            self.at = Some(now);
+            self.pending_age = None;
+            self.pending_at = None;
         }
     }
 
-    pub(crate) fn snapshot(&self, now: u64) -> StallMemorySnapshot {
+    pub(crate) fn snapshot(&self, now: Instant) -> StallMemorySnapshot {
         match (self.at, self.pending_age) {
             (Some(at), _) => StallMemorySnapshot::new(
                 micros_as_duration(self.peak),
                 micros_as_duration(age_at(now, at)),
             ),
-            (None, Some(age)) => {
-                StallMemorySnapshot::new(micros_as_duration(self.peak), micros_as_duration(age))
-            }
+            (None, Some(_)) => StallMemorySnapshot::new(
+                micros_as_duration(self.peak),
+                micros_as_duration(self.pending_age_at(now)),
+            ),
             (None, None) => StallMemorySnapshot::default(),
         }
     }
@@ -123,11 +141,34 @@ impl MaxHold {
         self.peak = instant_micros(s.peak);
         self.at = None;
         self.pending_age = Some(instant_micros(s.age));
+        self.pending_at = None;
     }
 
     pub(crate) fn clear(&mut self) {
         self.peak = 0;
         self.at = None;
         self.pending_age = None;
+        self.pending_at = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MaxHold, StallMemorySnapshot};
+    use broadcast_core::stage::Instant;
+    use core::time::Duration;
+
+    #[test]
+    fn a_restored_peak_ages_from_the_first_clock_reading() {
+        let mut hold = MaxHold::new(60_000_000, 60_000_000);
+        hold.restore(StallMemorySnapshot::new(
+            Duration::from_millis(1_000),
+            Duration::from_secs(60),
+        ));
+        hold.anchor(Instant::from_millis(1_000));
+        assert_eq!(hold.value(Instant::from_millis(1_000)), 1_000_000);
+        hold.observe(Instant::from_millis(1_000), 0);
+        hold.anchor(Instant::from_millis(31_000));
+        assert_eq!(hold.value(Instant::from_millis(31_000)), 500_000);
     }
 }
