@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ## [17.1.0] - 2026-12-05
+
 ### Changed
 
 - The historical differential-sweep citation points at `docs/history/`; no runtime change (#4796).

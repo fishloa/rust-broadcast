@@ -5,6 +5,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 ## [Unreleased]
 
 ## [0.9.1] - 2026-12-05
+
 ### Added
 
 - `SessionLimits::for_profile` sizes the session and decision caps for the four deployment profiles (#4766).

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ## [0.1.1] - 2026-12-05
+
 ### Added
 
 - `units::UNIT_BYTES_4K` is the one 64 MiB media-unit ceiling shared by the profile presets; a ceiling, not an allocation, so every profile accepts real 4K media (#4809).

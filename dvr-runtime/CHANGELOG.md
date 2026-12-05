@@ -7,9 +7,6 @@ All notable changes to this crate are documented here. The format follows
 ## [Unreleased]
 
 ## [0.2.1] - 2026-12-05
-### Breaking
-
-- `RetentionLimits::unset()` is replaced by `RetentionLimits::unlimited()`: the two `Option` fields become `RetentionCap::{Limited, Unlimited}`, so an unlimited axis is an explicit variant rather than an absent value. `RetentionLimits` and `fs::CacheLimits` gain `for_profile` and typed `with_*` setters (#4766).
 
 ### Added
 
@@ -21,6 +18,7 @@ All notable changes to this crate are documented here. The format follows
 - `CacheLimits::for_profile` playlist cap is 64 MiB on every profile (was 1/4/16/64 MiB) (#4809).
 - `CacheLimits::for_profile` sets the segment byte ceiling to 64 MiB on every profile (Embedded was 4 MiB, Headend 256 MiB), so a 4K segment fits everywhere (#4766).
 - Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
+- Technically breaking: `RetentionLimits::unset()` is replaced by `RetentionLimits::unlimited()`: the two `Option` fields become `RetentionCap::{Limited, Unlimited}`, so an unlimited axis is an explicit variant rather than an absent value. `RetentionLimits` and `fs::CacheLimits` gain `for_profile` and typed `with_*` setters (#4766).
 
 ### Fixed
 
