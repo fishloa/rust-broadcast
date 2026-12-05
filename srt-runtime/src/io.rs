@@ -5625,7 +5625,10 @@ mod adapter_tests {
                 _ => {}
             }
         }
-        assert!(recovered, "the dropped tail must be retransmitted during the drain");
+        assert!(
+            recovered,
+            "the dropped tail must be retransmitted during the drain"
+        );
         assert!(!shutdown, "SHUTDOWN must wait for the recovered tail's ACK");
 
         datagrams
@@ -5730,10 +5733,7 @@ mod adapter_tests {
             report.kind(),
             broadcast_core::damage::DamageKind::MediaUnitDropped
         );
-        assert!(
-            report.what().contains("unacknowledged"),
-            "{report:?}"
-        );
+        assert!(report.what().contains("unacknowledged"), "{report:?}");
     }
 
     // -----------------------------------------------------------------------
