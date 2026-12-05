@@ -447,6 +447,7 @@ pub struct Delivered {
 }
 
 impl Delivered {
+    #[cfg(any(test, feature = "tokio"))]
     pub(crate) fn from_items(items: Vec<DeliveredItem>) -> Self {
         Self { items }
     }
