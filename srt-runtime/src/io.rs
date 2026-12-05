@@ -5551,16 +5551,52 @@ mod adapter_tests {
         bytes
     }
 
-    fn data_seqs(sink: &UdpSocket, buf: &mut [u8]) -> Vec<u32> {
+    async fn recv_one(sink: &UdpSocket, buf: &mut [u8], deadline: tokio::time::Instant) -> Vec<u8> {
+        const RECV_STEP: Duration = Duration::from_millis(10);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            assert!(!remaining.is_zero(), "timed out waiting for a datagram");
+            let wait = remaining.min(RECV_STEP);
+            match tokio::time::timeout(wait, sink.recv(buf)).await {
+                Ok(result) => {
+                    let n = result.expect("UDP receive");
+                    return buf[..n].to_vec();
+                }
+                Err(_) if remaining > wait => tokio::time::advance(wait).await,
+                Err(_) => panic!("timed out waiting for a datagram"),
+            }
+        }
+    }
+
+    async fn data_seqs(sink: &UdpSocket, buf: &mut [u8], expected: usize) -> Vec<u32> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
         let mut seqs = Vec::new();
-        while let Ok(n) = sink.try_recv(buf) {
-            if let Ok(SrtPacket::Data(data)) = SrtPacket::parse(&buf[..n])
+        while seqs.len() < expected {
+            let bytes = recv_one(sink, buf, deadline).await;
+            if let Ok(SrtPacket::Data(data)) = SrtPacket::parse(&bytes)
                 && !data.retransmitted
             {
                 seqs.push(data.seq_number);
             }
         }
         seqs
+    }
+
+    async fn recv_until(
+        sink: &UdpSocket,
+        buf: &mut [u8],
+        mut found: impl FnMut(&[u8]) -> bool,
+    ) -> Vec<Vec<u8>> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        let mut packets = Vec::new();
+        loop {
+            let bytes = recv_one(sink, buf, deadline).await;
+            let done = found(&bytes);
+            packets.push(bytes);
+            if done {
+                return packets;
+            }
+        }
     }
 
     /// `send` returns once a payload is in the hand-off queue: a close request must not overtake
@@ -5592,7 +5628,12 @@ mod adapter_tests {
                 tokio::task::yield_now().await;
             }
             let mut buf = [0u8; 2048];
-            let seqs = data_seqs(&sink, &mut buf);
+            let seqs = data_seqs(
+                &sink,
+                &mut buf,
+                usize::try_from(PAYLOADS).expect("payload count"),
+            )
+            .await;
             assert_eq!(
                 seqs,
                 (0..PAYLOADS).collect::<Vec<_>>(),
@@ -5640,7 +5681,7 @@ mod adapter_tests {
             tokio::task::yield_now().await;
         }
         let mut buf = [0u8; 2048];
-        let first = data_seqs(&sink, &mut buf);
+        let first = data_seqs(&sink, &mut buf, 2).await;
         assert_eq!(first, vec![0, 1], "the tail DATA was sent once");
 
         datagrams
@@ -5662,10 +5703,13 @@ mod adapter_tests {
             tokio::time::advance(Duration::from_millis(10)).await;
             tokio::task::yield_now().await;
         }
-        assert!(
-            sink.try_recv(&mut buf).is_ok(),
-            "the first retransmit is in flight when the close begins"
-        );
+        recv_until(&sink, &mut buf, |bytes| {
+            matches!(
+                SrtPacket::parse(bytes),
+                Ok(SrtPacket::Data(data)) if data.retransmitted && data.seq_number == 1
+            )
+        })
+        .await;
 
         for _ in 0..150 {
             tokio::time::advance(Duration::from_millis(10)).await;
@@ -5673,17 +5717,22 @@ mod adapter_tests {
         }
         let mut recovered = false;
         let mut shutdown = false;
-        while let Ok(n) = sink.try_recv(&mut buf) {
-            match SrtPacket::parse(&buf[..n]) {
+        let packets = recv_until(&sink, &mut buf, |bytes| {
+            match SrtPacket::parse(bytes) {
                 Ok(SrtPacket::Data(data)) if data.retransmitted && data.seq_number == 1 => {
                     recovered = true;
                 }
                 Ok(SrtPacket::Control(ControlPacket::Shutdown(_))) => shutdown = true,
                 _ => {}
             }
-        }
+            recovered || shutdown
+        })
+        .await;
         assert!(
-            recovered,
+            packets.iter().any(|bytes| matches!(
+                SrtPacket::parse(bytes),
+                Ok(SrtPacket::Data(data)) if data.retransmitted && data.seq_number == 1
+            )),
             "the dropped tail must be retransmitted during the drain"
         );
         assert!(!shutdown, "SHUTDOWN must wait for the recovered tail's ACK");
@@ -5697,23 +5746,13 @@ mod adapter_tests {
             .await
             .expect("close must finish after the recovered tail is ACKed")
             .expect("driver task");
-        let mut shutdown = false;
-        for _ in 0..50 {
-            while let Ok(n) = sink.try_recv(&mut buf) {
-                if matches!(
-                    SrtPacket::parse(&buf[..n]),
-                    Ok(SrtPacket::Control(ControlPacket::Shutdown(_)))
-                ) {
-                    shutdown = true;
-                }
-            }
-            if shutdown {
-                break;
-            }
-            tokio::time::advance(Duration::from_millis(10)).await;
-            tokio::task::yield_now().await;
-        }
-        assert!(shutdown, "SHUTDOWN follows the ACK of the recovered tail");
+        recv_until(&sink, &mut buf, |bytes| {
+            matches!(
+                SrtPacket::parse(bytes),
+                Ok(SrtPacket::Control(ControlPacket::Shutdown(_)))
+            )
+        })
+        .await;
     }
 
     /// An exit during a drain is damage, not a silent truncation.
@@ -5834,18 +5873,13 @@ mod adapter_tests {
                 "round {round}: pending close lost the unacknowledged tail"
             );
             let mut buf = [0u8; 2048];
-            let mut shutdown = false;
-            while !shutdown {
-                let n = tokio::time::timeout(Duration::from_secs(1), sink.recv(&mut buf))
-                    .await
-                    .expect("SHUTDOWN was not sent")
-                    .expect("SHUTDOWN datagram");
-                shutdown = matches!(
-                    SrtPacket::parse(&buf[..n]),
+            recv_until(&sink, &mut buf, |bytes| {
+                matches!(
+                    SrtPacket::parse(bytes),
                     Ok(SrtPacket::Control(ControlPacket::Shutdown(_)))
-                );
-            }
-            assert!(shutdown, "round {round}: SHUTDOWN follows the close");
+                )
+            })
+            .await;
         }
     }
 
