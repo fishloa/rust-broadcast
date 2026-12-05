@@ -4,9 +4,9 @@
 
 #![cfg(feature = "std")]
 
-use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::Profile;
-use test_harness::collect::{media_from_events, Collected, CollectedTrack};
+use broadcast_core::stage::{Demand, Instant, Stage};
+use test_harness::collect::{Collected, CollectedTrack, media_from_events};
 use transmux::ir::CodecConfig;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 use transmux::{StreamingTsDemux, TsDemuxLimits};
@@ -46,7 +46,9 @@ fn collect_mp4(bytes: &[u8]) -> Collected {
         let want = match demux.demand() {
             Demand::Next { hint } => hint.max(1),
             Demand::At { offset: at, len } => {
-                let end = usize::try_from(at).unwrap_or(usize::MAX).saturating_add(len);
+                let end = usize::try_from(at)
+                    .unwrap_or(usize::MAX)
+                    .saturating_add(len);
                 end.saturating_sub(offset).max(1)
             }
             _ => 1,

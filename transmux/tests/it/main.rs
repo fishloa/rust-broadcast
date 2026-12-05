@@ -180,11 +180,11 @@ mod paff_pairing;
 mod pcr_off_clock_extension;
 mod pipeline;
 mod pmt_version_diff;
-mod profile_4k;
 mod pps_real_capture;
 mod presentation_size;
 #[cfg(feature = "hls")]
 mod presentation_span_overflow;
+mod profile_4k;
 mod progressive;
 mod progressive_demux;
 mod progressive_plan;

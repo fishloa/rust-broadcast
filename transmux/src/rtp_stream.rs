@@ -2698,10 +2698,7 @@ mod rtp_stream_limits_presets {
     fn every_field_is_its_named_constant() {
         {
             let limits = RtpStreamLimits::for_profile(Profile::Embedded);
-            assert_eq!(
-                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES,
-                "max_au_bytes"
-            );
+            assert_eq!(limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES, "max_au_bytes");
             assert_eq!(
                 limits.max_reorder_window, RTP_STREAM_MAX_REORDER_WINDOW_EMBEDDED,
                 "max_reorder_window"
@@ -2721,10 +2718,7 @@ mod rtp_stream_limits_presets {
         }
         {
             let limits = RtpStreamLimits::for_profile(Profile::Device);
-            assert_eq!(
-                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES,
-                "max_au_bytes"
-            );
+            assert_eq!(limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES, "max_au_bytes");
             assert_eq!(
                 limits.max_reorder_window, RTP_STREAM_MAX_REORDER_WINDOW_DEVICE,
                 "max_reorder_window"
@@ -2744,10 +2738,7 @@ mod rtp_stream_limits_presets {
         }
         {
             let limits = RtpStreamLimits::for_profile(Profile::Server);
-            assert_eq!(
-                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES,
-                "max_au_bytes"
-            );
+            assert_eq!(limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES, "max_au_bytes");
             assert_eq!(
                 limits.max_reorder_window, RTP_STREAM_MAX_REORDER_WINDOW_SERVER,
                 "max_reorder_window"
@@ -2767,10 +2758,7 @@ mod rtp_stream_limits_presets {
         }
         {
             let limits = RtpStreamLimits::for_profile(Profile::Headend);
-            assert_eq!(
-                limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES,
-                "max_au_bytes"
-            );
+            assert_eq!(limits.max_au_bytes, RTP_STREAM_MAX_AU_BYTES, "max_au_bytes");
             assert_eq!(
                 limits.max_reorder_window, RTP_STREAM_MAX_REORDER_WINDOW_HEADEND,
                 "max_reorder_window"
