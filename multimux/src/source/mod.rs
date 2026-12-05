@@ -1203,7 +1203,7 @@ mod server_preset_pins {
         let pending = transmux::segmenter::PendingLimits::for_profile(Profile::Server);
         assert_eq!(
             (pending.max_samples, pending.max_bytes),
-            (nz(7200), nz(512 * MIB))
+            (nz(7200), nz(64 * MIB))
         );
 
         let publish = media_plane::publish_queue::PublishQueueLimits::for_profile(Profile::Server);
@@ -1233,7 +1233,7 @@ mod server_preset_pins {
         let interleave = transmux::mux_stage::InterleaveLimits::for_profile(Profile::Server);
         assert_eq!(
             (interleave.max_held_samples, interleave.max_held_bytes),
-            (nz(512), nz(16 * MIB))
+            (nz(512), nz(64 * MIB))
         );
     }
 }

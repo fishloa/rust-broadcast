@@ -14,6 +14,15 @@ use std::num::NonZeroU32;
 use std::path::Path;
 use std::time::Duration;
 
+/// The Digest limits every output and ingest verifier uses: the Server
+/// preset with the origin's long nonce lifetime and replay table restored.
+#[must_use]
+pub fn digest_limits() -> broadcast_auth::DigestLimits {
+    broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Server)
+        .with_nonce_lifetime(Duration::from_secs(3600))
+        .with_nc_capacity(65_536)
+}
+
 /// Default [`Route::outputs`] when a route's config omits the field: LL-HLS
 /// only, preserving pre-#663-P4 behaviour for every existing config.
 fn default_outputs() -> Vec<OutputKind> {
@@ -917,7 +926,7 @@ impl OutputAuthSpec {
                 username.clone(),
                 password.clone(),
                 realm,
-                broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Server),
+                crate::config::digest_limits(),
                 jiff::Timestamp::now,
             )
             .map_err(auth_error)?,
@@ -7635,4 +7644,14 @@ mod pinned_limits {
             r#"SignedUrlKeySpec { kid: "kid-7", secret: "***" }"#
         );
     }
+#[cfg(test)]
+mod digest_limits_tests {
+    #[test]
+    fn the_origin_digest_behaviour_is_unchanged() {
+        let limits = super::digest_limits();
+        assert_eq!(limits.nonce_lifetime, std::time::Duration::from_secs(3600));
+        assert_eq!(limits.nc_capacity, 65_536);
+    }
+}
+
 }

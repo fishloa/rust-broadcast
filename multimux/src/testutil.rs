@@ -72,7 +72,7 @@ impl MockAuthScheme {
                 username,
                 password,
                 realm,
-                broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Server),
+                crate::config::digest_limits(),
                 jiff::Timestamp::now,
             )
             .expect("OS random source"),

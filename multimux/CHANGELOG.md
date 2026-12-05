@@ -4,7 +4,11 @@
 
 ### Changed
 
-- `config::DEFAULT_DIGEST_LIMITS` is deleted; Digest outputs and ingest verifiers use `broadcast_auth::DigestLimits::for_profile(Profile::Server)` (600 s nonce lifetime, 4096 replay pairs, was 3600 s and 65 536 pairs) (#4809, #4816).
+- Inherited 4K-safe preset changes: `media-plane` IDR hold on Server is 64 MiB (was 32 MiB), RTSP head/message/inbound sizes are 512 KiB/16 MiB/16 MiB (was 128 KiB/4 MiB/4 MiB), and the isobmff `moov` ceiling is 256 MiB (was 256 MiB on Server, now equal on every profile) (#4809).
+
+### Changed
+
+- `config::DEFAULT_DIGEST_LIMITS` is deleted; `config::digest_limits()` builds the Server preset and restores the origin's 3600 s nonce lifetime and 65 536 replay pairs through typed setters, so Digest behaviour is unchanged (#4809, #4816).
 
 ### Breaking
 
