@@ -70,7 +70,7 @@ const DASH_MAX_ELEMENTS_SERVER: usize = 100_000;
 const DASH_MAX_ELEMENTS_HEADEND: usize = 400_000;
 /// Every profile: the old Headend MPD attribute ceiling, 32 KiB, a hostile-input bound (#4809).
 const DASH_MAX_ATTRIBUTE_BYTES: usize = 32 << 10;
-/// Embedded: 64 attributes on one element, several times the schema's widest. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 attributes on one element, several times the schema's widest. No run-time cost: a timing or retry count.
 const DASH_MAX_ATTRIBUTES_EMBEDDED: usize = 64;
 /// Device: 128 attributes on one element.
 const DASH_MAX_ATTRIBUTES_DEVICE: usize = 128;
@@ -102,7 +102,7 @@ const DASH_MAX_REPRESENTATIONS_DEVICE: usize = 256;
 const DASH_MAX_REPRESENTATIONS_SERVER: usize = 1000;
 /// Headend: 4096 representations in an adaptation set.
 const DASH_MAX_REPRESENTATIONS_HEADEND: usize = 4096;
-/// Embedded: 25 000 `S` entries, over 13 hours of irregular 2 s segments. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 25 000 `S` entries, over 13 hours of irregular 2 s segments. No run-time cost: a timing or retry count.
 const DASH_MAX_TIMELINE_ENTRIES_EMBEDDED: usize = 25_000;
 /// Device: 50 000 `S` entries, over a day of irregular 2 s segments.
 const DASH_MAX_TIMELINE_ENTRIES_DEVICE: usize = 50_000;
@@ -118,7 +118,7 @@ const DASH_MAX_BASE_URLS_DEVICE: usize = 32;
 const DASH_MAX_BASE_URLS_SERVER: usize = 64;
 /// Headend: 256 BaseURL alternates.
 const DASH_MAX_BASE_URLS_HEADEND: usize = 256;
-/// Embedded: 25 000 SegmentURLs, over 13 hours of 2 s segments. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 25 000 SegmentURLs, over 13 hours of 2 s segments. No run-time cost: a timing or retry count.
 const DASH_MAX_SEGMENT_URLS_EMBEDDED: usize = 25_000;
 /// Device: 50 000 SegmentURLs, over a day of 2 s segments.
 const DASH_MAX_SEGMENT_URLS_DEVICE: usize = 50_000;

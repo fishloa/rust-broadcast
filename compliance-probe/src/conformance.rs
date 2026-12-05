@@ -73,7 +73,7 @@ impl PcrLimits {
     }
 }
 
-/// Embedded: 1 s before a PCR gap is called a discontinuity. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1 s before a PCR gap is called a discontinuity. No run-time cost: a timing or retry count.
 const PCR_GUARD_EMBEDDED: Duration = Duration::from_secs(1);
 /// Device: 5 s, long enough for a player's seek.
 const PCR_GUARD_DEVICE: Duration = Duration::from_secs(5);

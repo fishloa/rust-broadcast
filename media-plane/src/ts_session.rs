@@ -2267,7 +2267,7 @@ mod tests {
     }
 }
 
-/// Embedded: 2048 samples held before the programme is announced. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 2048 samples held before the programme is announced. Provisional until measured (#4834): a TS ingest session would exercise it.
 const HELD_SAMPLES_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(2048);
 /// Device: 16 384 samples held before the programme is announced.
 const HELD_SAMPLES_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(16_384);

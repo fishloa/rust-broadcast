@@ -29,7 +29,7 @@ const JITTER_HOLD: Duration = Duration::from_secs(60);
 const JITTER_DECAY: Duration = Duration::from_secs(60);
 /// Every profile: a PCR jump over 1 s is a discontinuity, not jitter (DESIGN section 4).
 const JITTER_DISCONTINUITY: Duration = Duration::from_secs(1);
-/// Embedded: 1024 minimum-window samples hold 2 s of a low-rate PCR stream. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1024 minimum-window samples hold 2 s of a low-rate PCR stream. No run-time cost: a timing or retry count.
 const JITTER_MAX_SAMPLES_EMBEDDED: u16 = 1024;
 /// Device: 2048 minimum-window samples hold 2 s of one service's PCR chunks.
 const JITTER_MAX_SAMPLES_DEVICE: u16 = 2048;
@@ -71,7 +71,7 @@ const CONTROLLER_TRACK_GRANULARITY: bool = true;
 const CONTROLLER_GRANULARITY_HOLD: Duration = Duration::from_secs(30);
 /// Every profile: a held delivery step decays to zero over 30 s (DESIGN section 0.7).
 const CONTROLLER_GRANULARITY_DECAY: Duration = Duration::from_secs(30);
-/// Embedded: 16 undrained events, a host that drains every tick. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 undrained events, a host that drains every tick. No run-time cost: a timing or retry count.
 const CONTROLLER_EVENT_QUEUE_EMBEDDED: usize = 16;
 /// Device: 16 undrained events, a player that drains every tick.
 const CONTROLLER_EVENT_QUEUE_DEVICE: usize = 16;

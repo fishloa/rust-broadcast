@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `HeldLimits::bytes` on Embedded and Device is 64 MiB (was 8 and 32 MiB), enough to hold one 4K access unit before the programme is announced (#4809).
 - The held-media preset is one `UNIT_BYTES_4K` value, not a select over four equal values (#4809).
 - `SegmenterLimits::for_profile` IDR hold is 64 MiB on every profile (was 4/16/32/64 MiB) and `FileStreamLimits::for_profile` start window is 64 MiB (was 4/16/16/16 MiB), so a 4K file stream never stalls on a small profile (#4809).
-- Embedded preset values are measured against the 256 MiB budget; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
+- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 
 ## [0.15.0] - 2026-12-04
 ### Breaking

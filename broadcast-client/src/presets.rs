@@ -32,7 +32,7 @@ const fn non_zero_u32(n: u32) -> NonZeroU32 {
     }
 }
 
-/// Embedded: 4 redirects, a CDN hop, a token redirect and a regional edge. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 4 redirects, a CDN hop, a token redirect and a regional edge. No run-time cost: a timing or retry count.
 const SESSION_MAX_REDIRECTS_EMBEDDED: u32 = 4;
 /// Device: 5 redirects, as many as a real CDN chain takes.
 const SESSION_MAX_REDIRECTS_DEVICE: u32 = 5;
@@ -70,7 +70,7 @@ const SESSION_MAX_QUEUED_BYTES_DEVICE: usize = 64 << 20;
 const SESSION_MAX_QUEUED_BYTES_SERVER: usize = 256 << 20;
 /// Headend: 512 MiB of queued sample bytes across a multiplex.
 const SESSION_MAX_QUEUED_BYTES_HEADEND: usize = 512 << 20;
-/// Embedded: 65 536 recorded buffering inputs, minutes of a debug trace. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 65 536 recorded buffering inputs, minutes of a debug trace. No run-time cost: a timing or retry count.
 const SESSION_MAX_RECORDED_BUFFER_INPUTS_EMBEDDED: usize = 65_536;
 /// Device: 262 144 recorded buffering inputs.
 const SESSION_MAX_RECORDED_BUFFER_INPUTS_DEVICE: usize = 262_144;
@@ -94,7 +94,7 @@ const SESSION_MAX_REORDER_AHEAD_DEVICE: usize = 512;
 const SESSION_MAX_REORDER_AHEAD_SERVER: usize = 1024;
 /// Headend: 2048 samples held for reordering.
 const SESSION_MAX_REORDER_AHEAD_HEADEND: usize = 2048;
-/// Embedded: 256 notices reported per kind. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 256 notices reported per kind. No run-time cost: a timing or retry count.
 const SESSION_MAX_REPORTED_NOTICES_EMBEDDED: usize = 256;
 /// Device: 512 notices reported per kind.
 const SESSION_MAX_REPORTED_NOTICES_DEVICE: usize = 512;
@@ -151,7 +151,7 @@ const SESSION_SI_GATE_CAPACITY_SERVER: NonZeroUsize = non_zero_usize(65_536);
 /// Headend: 65 536 SI gate entries.
 const SESSION_SI_GATE_CAPACITY_HEADEND: NonZeroUsize = non_zero_usize(65_536);
 
-/// Embedded: 10 s for a manifest request on a nearby network. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 10 s for a manifest request on a nearby network. No run-time cost: a timing or retry count.
 const SESSION_REQUEST_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(10);
 /// Device: 15 s for a manifest request on a mobile network.
 const SESSION_REQUEST_TIMEOUT_DEVICE: Duration = Duration::from_secs(15);
@@ -159,7 +159,7 @@ const SESSION_REQUEST_TIMEOUT_DEVICE: Duration = Duration::from_secs(15);
 const SESSION_REQUEST_TIMEOUT_SERVER: Duration = Duration::from_secs(20);
 /// Headend: 30 s for a manifest across a long-haul link.
 const SESSION_REQUEST_TIMEOUT_HEADEND: Duration = Duration::from_secs(30);
-/// Embedded: 30 s for a whole media request. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 30 s for a whole media request. No run-time cost: a timing or retry count.
 const SESSION_SEGMENT_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(30);
 /// Device: 45 s for a whole media request on a slow link.
 const SESSION_SEGMENT_TIMEOUT_DEVICE: Duration = Duration::from_secs(45);
@@ -167,7 +167,7 @@ const SESSION_SEGMENT_TIMEOUT_DEVICE: Duration = Duration::from_secs(45);
 const SESSION_SEGMENT_TIMEOUT_SERVER: Duration = Duration::from_secs(60);
 /// Headend: 120 s for a mezzanine-rate segment.
 const SESSION_SEGMENT_TIMEOUT_HEADEND: Duration = Duration::from_secs(120);
-/// Embedded: 10 s without a byte: a 6 s target duration plus a just-in-time origin's first-byte wait. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 10 s without a byte: a 6 s target duration plus a just-in-time origin's first-byte wait. No run-time cost: a timing or retry count.
 const SESSION_SEGMENT_INACTIVITY_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(10);
 /// Device: 10 s without a byte: a 6 s target duration plus a just-in-time origin's first-byte wait.
 const SESSION_SEGMENT_INACTIVITY_TIMEOUT_DEVICE: Duration = Duration::from_secs(10);
@@ -175,7 +175,7 @@ const SESSION_SEGMENT_INACTIVITY_TIMEOUT_DEVICE: Duration = Duration::from_secs(
 const SESSION_SEGMENT_INACTIVITY_TIMEOUT_SERVER: Duration = Duration::from_secs(10);
 /// Headend: 20 s without a byte on a long-haul contribution pull.
 const SESSION_SEGMENT_INACTIVITY_TIMEOUT_HEADEND: Duration = Duration::from_secs(20);
-/// Embedded: 10 s for a key request. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 10 s for a key request. No run-time cost: a timing or retry count.
 const SESSION_HLS_KEY_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(10);
 /// Device: 15 s for a key request.
 const SESSION_HLS_KEY_TIMEOUT_DEVICE: Duration = Duration::from_secs(15);
@@ -183,7 +183,7 @@ const SESSION_HLS_KEY_TIMEOUT_DEVICE: Duration = Duration::from_secs(15);
 const SESSION_HLS_KEY_TIMEOUT_SERVER: Duration = Duration::from_secs(20);
 /// Headend: 30 s for a key request.
 const SESSION_HLS_KEY_TIMEOUT_HEADEND: Duration = Duration::from_secs(30);
-/// Embedded: a 2 s wake tick spares a small device's CPU. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a 2 s wake tick spares a small device's CPU. No run-time cost: a timing or retry count.
 const SESSION_WAKE_TICK_EMBEDDED: Duration = Duration::from_secs(2);
 /// Device: a 1 s wake tick.
 const SESSION_WAKE_TICK_DEVICE: Duration = Duration::from_secs(1);
@@ -191,7 +191,7 @@ const SESSION_WAKE_TICK_DEVICE: Duration = Duration::from_secs(1);
 const SESSION_WAKE_TICK_SERVER: Duration = Duration::from_secs(1);
 /// Headend: a 500 ms wake tick for a multiplex's many timers.
 const SESSION_WAKE_TICK_HEADEND: Duration = Duration::from_millis(500);
-/// Embedded: 500 ms held after a leader track goes silent. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 500 ms held after a leader track goes silent. No run-time cost: a timing or retry count.
 const SESSION_TRACK_SILENCE_MARGIN_EMBEDDED: Duration = Duration::from_millis(500);
 /// Device: 500 ms held after a leader track goes silent.
 const SESSION_TRACK_SILENCE_MARGIN_DEVICE: Duration = Duration::from_millis(500);
@@ -205,7 +205,7 @@ const SESSION_START_PENDING_TRACK_WAIT: Duration = Duration::from_millis(1_500);
 const SESSION_START_PENDING_TRACK_HARD_CAP: Duration = Duration::from_secs(4);
 /// Every profile: 500 ms for the first track set to settle before it is announced.
 const SESSION_TRACKS_HOLD_SETTLE: Duration = Duration::from_millis(500);
-/// Embedded: 1 s of media held while the first track set resolves. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1 s of media held while the first track set resolves. No run-time cost: a timing or retry count.
 const SESSION_TRACKS_HOLD_MAX_MEDIA_EMBEDDED: Duration = Duration::from_secs(1);
 /// Device: 1 s of media held while the first track set resolves.
 const SESSION_TRACKS_HOLD_MAX_MEDIA_DEVICE: Duration = Duration::from_secs(1);
@@ -213,7 +213,7 @@ const SESSION_TRACKS_HOLD_MAX_MEDIA_DEVICE: Duration = Duration::from_secs(1);
 const SESSION_TRACKS_HOLD_MAX_MEDIA_SERVER: Duration = Duration::from_secs(1);
 /// Headend: 2 s of media held while a multiplex's track set resolves.
 const SESSION_TRACKS_HOLD_MAX_MEDIA_HEADEND: Duration = Duration::from_secs(2);
-/// Embedded: 1 s of session time held while the first track set resolves. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1 s of session time held while the first track set resolves. No run-time cost: a timing or retry count.
 const SESSION_TRACKS_HOLD_MAX_WALL_EMBEDDED: Duration = Duration::from_secs(1);
 /// Device: 1 s of session time held while the first track set resolves.
 const SESSION_TRACKS_HOLD_MAX_WALL_DEVICE: Duration = Duration::from_secs(1);
@@ -222,7 +222,7 @@ const SESSION_TRACKS_HOLD_MAX_WALL_SERVER: Duration = Duration::from_secs(1);
 /// Headend: 2 s of session time held while a multiplex's track set resolves.
 const SESSION_TRACKS_HOLD_MAX_WALL_HEADEND: Duration = Duration::from_secs(2);
 
-/// Embedded: retries at 0.5 s then 1 s recover a short drop quickly. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: retries at 0.5 s then 1 s recover a short drop quickly. No run-time cost: a timing or retry count.
 const RETRY_BACKOFF_STEPS_EMBEDDED: &[Duration] =
     &[Duration::from_millis(500), Duration::from_secs(1)];
 /// Device: retries at 1, 2 and 4 s.
@@ -244,7 +244,7 @@ const RETRY_BACKOFF_STEPS_HEADEND: &[Duration] = &[
     Duration::from_secs(8),
     Duration::from_secs(16),
 ];
-/// Embedded: 5 s between retries once the steps are used. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 5 s between retries once the steps are used. No run-time cost: a timing or retry count.
 const RETRY_BACKOFF_CAP_EMBEDDED: Duration = Duration::from_secs(5);
 /// Device: 8 s between retries once the steps are used.
 const RETRY_BACKOFF_CAP_DEVICE: Duration = Duration::from_secs(8);
@@ -252,7 +252,7 @@ const RETRY_BACKOFF_CAP_DEVICE: Duration = Duration::from_secs(8);
 const RETRY_BACKOFF_CAP_SERVER: Duration = Duration::from_secs(10);
 /// Headend: 20 s between retries once the steps are used.
 const RETRY_BACKOFF_CAP_HEADEND: Duration = Duration::from_secs(20);
-/// Embedded: 15 s connected resets the retry series. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 15 s connected resets the retry series. No run-time cost: a timing or retry count.
 const RETRY_HEALTHY_CONNECTION_EMBEDDED: Duration = Duration::from_secs(15);
 /// Device: 20 s connected resets the retry series.
 const RETRY_HEALTHY_CONNECTION_DEVICE: Duration = Duration::from_secs(20);
@@ -260,7 +260,7 @@ const RETRY_HEALTHY_CONNECTION_DEVICE: Duration = Duration::from_secs(20);
 const RETRY_HEALTHY_CONNECTION_SERVER: Duration = Duration::from_secs(30);
 /// Headend: 30 s connected resets the retry series.
 const RETRY_HEALTHY_CONNECTION_HEADEND: Duration = Duration::from_secs(30);
-/// Embedded: 4 consecutive key failures end the session. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 4 consecutive key failures end the session. No run-time cost: a timing or retry count.
 const RETRY_MAX_KEY_FAILURES_EMBEDDED: u32 = 4;
 /// Device: 8 consecutive key failures end the session.
 const RETRY_MAX_KEY_FAILURES_DEVICE: u32 = 8;
@@ -268,7 +268,7 @@ const RETRY_MAX_KEY_FAILURES_DEVICE: u32 = 8;
 const RETRY_MAX_KEY_FAILURES_SERVER: u32 = 8;
 /// Headend: 16 consecutive key failures end the session.
 const RETRY_MAX_KEY_FAILURES_HEADEND: u32 = 16;
-/// Embedded: 4 consecutive failures of one segment skip or end it. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 4 consecutive failures of one segment skip or end it. No run-time cost: a timing or retry count.
 const RETRY_MAX_SEGMENT_FAILURES_EMBEDDED: u32 = 4;
 /// Device: 8 consecutive failures of one segment skip or end it.
 const RETRY_MAX_SEGMENT_FAILURES_DEVICE: u32 = 8;
@@ -276,7 +276,7 @@ const RETRY_MAX_SEGMENT_FAILURES_DEVICE: u32 = 8;
 const RETRY_MAX_SEGMENT_FAILURES_SERVER: u32 = 8;
 /// Headend: 16 consecutive failures of one segment skip or end it.
 const RETRY_MAX_SEGMENT_FAILURES_HEADEND: u32 = 16;
-/// Embedded: 1 unauthenticated replay per request. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1 unauthenticated replay per request. No run-time cost: a timing or retry count.
 const RETRY_MAX_UNAUTHENTICATED_REPLAYS_EMBEDDED: u32 = 1;
 /// Device: 2 unauthenticated replays per request.
 const RETRY_MAX_UNAUTHENTICATED_REPLAYS_DEVICE: u32 = 2;
@@ -284,7 +284,7 @@ const RETRY_MAX_UNAUTHENTICATED_REPLAYS_DEVICE: u32 = 2;
 const RETRY_MAX_UNAUTHENTICATED_REPLAYS_SERVER: u32 = 2;
 /// Headend: 4 unauthenticated replays per request.
 const RETRY_MAX_UNAUTHENTICATED_REPLAYS_HEADEND: u32 = 4;
-/// Embedded: 4 engine passes per instant. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 4 engine passes per instant. No run-time cost: a timing or retry count.
 const RETRY_MAX_PASSES_PER_INSTANT_EMBEDDED: u32 = 4;
 /// Device: 8 engine passes per instant.
 const RETRY_MAX_PASSES_PER_INSTANT_DEVICE: u32 = 8;
@@ -293,7 +293,7 @@ const RETRY_MAX_PASSES_PER_INSTANT_SERVER: u32 = 8;
 /// Headend: 16 engine passes per instant.
 const RETRY_MAX_PASSES_PER_INSTANT_HEADEND: u32 = 16;
 
-/// Embedded: 10 s for the first media of a pull. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 10 s for the first media of a pull. No run-time cost: a timing or retry count.
 const TS_HTTP_START_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(10);
 /// Device: 12 s for the first media of a pull on a mobile network.
 const TS_HTTP_START_TIMEOUT_DEVICE: Duration = Duration::from_secs(12);
@@ -301,7 +301,7 @@ const TS_HTTP_START_TIMEOUT_DEVICE: Duration = Duration::from_secs(12);
 const TS_HTTP_START_TIMEOUT_SERVER: Duration = Duration::from_secs(15);
 /// Headend: 30 s for the first media across a long-haul link.
 const TS_HTTP_START_TIMEOUT_HEADEND: Duration = Duration::from_secs(30);
-/// Embedded: 3 s without progress reports a stall. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 3 s without progress reports a stall. No run-time cost: a timing or retry count.
 const TS_HTTP_STALL_NOTICE_EMBEDDED: Duration = Duration::from_secs(3);
 /// Device: 4 s without progress reports a stall.
 const TS_HTTP_STALL_NOTICE_DEVICE: Duration = Duration::from_secs(4);
@@ -309,7 +309,7 @@ const TS_HTTP_STALL_NOTICE_DEVICE: Duration = Duration::from_secs(4);
 const TS_HTTP_STALL_NOTICE_SERVER: Duration = Duration::from_secs(5);
 /// Headend: 10 s without progress reports a stall on a sparse feed.
 const TS_HTTP_STALL_NOTICE_HEADEND: Duration = Duration::from_secs(10);
-/// Embedded: 15 s stalled reconnects. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 15 s stalled reconnects. No run-time cost: a timing or retry count.
 const TS_HTTP_STALL_RECONNECT_EMBEDDED: Duration = Duration::from_secs(15);
 /// Device: 20 s stalled reconnects.
 const TS_HTTP_STALL_RECONNECT_DEVICE: Duration = Duration::from_secs(20);
@@ -317,7 +317,7 @@ const TS_HTTP_STALL_RECONNECT_DEVICE: Duration = Duration::from_secs(20);
 const TS_HTTP_STALL_RECONNECT_SERVER: Duration = Duration::from_secs(30);
 /// Headend: 60 s stalled reconnects on a sparse feed.
 const TS_HTTP_STALL_RECONNECT_HEADEND: Duration = Duration::from_secs(60);
-/// Embedded: 500 ms between reconnect attempts. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 500 ms between reconnect attempts. No run-time cost: a timing or retry count.
 const TS_HTTP_MIN_RECONNECT_INTERVAL_EMBEDDED: Duration = Duration::from_millis(500);
 /// Device: 800 ms between reconnect attempts.
 const TS_HTTP_MIN_RECONNECT_INTERVAL_DEVICE: Duration = Duration::from_millis(800);
@@ -325,7 +325,7 @@ const TS_HTTP_MIN_RECONNECT_INTERVAL_DEVICE: Duration = Duration::from_millis(80
 const TS_HTTP_MIN_RECONNECT_INTERVAL_SERVER: Duration = Duration::from_secs(1);
 /// Headend: 1 s between reconnect attempts.
 const TS_HTTP_MIN_RECONNECT_INTERVAL_HEADEND: Duration = Duration::from_secs(1);
-/// Embedded: a server's Retry-After is honoured up to 30 s. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a server's Retry-After is honoured up to 30 s. No run-time cost: a timing or retry count.
 const TS_HTTP_MAX_RETRY_AFTER_EMBEDDED: Duration = Duration::from_secs(30);
 /// Device: a server's Retry-After is honoured up to 45 s.
 const TS_HTTP_MAX_RETRY_AFTER_DEVICE: Duration = Duration::from_secs(45);
@@ -333,7 +333,7 @@ const TS_HTTP_MAX_RETRY_AFTER_DEVICE: Duration = Duration::from_secs(45);
 const TS_HTTP_MAX_RETRY_AFTER_SERVER: Duration = Duration::from_secs(60);
 /// Headend: a server's Retry-After is honoured up to 120 s.
 const TS_HTTP_MAX_RETRY_AFTER_HEADEND: Duration = Duration::from_secs(120);
-/// Embedded: a stalled stream reports every 2 s, then backs off. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a stalled stream reports every 2 s, then backs off. No run-time cost: a timing or retry count.
 const TS_HTTP_STALL_NOTICE_REPEAT_EMBEDDED: Duration = Duration::from_secs(2);
 /// Device: a stalled stream reports every second, then backs off.
 const TS_HTTP_STALL_NOTICE_REPEAT_DEVICE: Duration = Duration::from_secs(1);
@@ -341,7 +341,7 @@ const TS_HTTP_STALL_NOTICE_REPEAT_DEVICE: Duration = Duration::from_secs(1);
 const TS_HTTP_STALL_NOTICE_REPEAT_SERVER: Duration = Duration::from_secs(1);
 /// Headend: a stalled stream reports every 500 ms, then backs off.
 const TS_HTTP_STALL_NOTICE_REPEAT_HEADEND: Duration = Duration::from_millis(500);
-/// Embedded: 50 ms read-ahead slices. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 50 ms read-ahead slices. No run-time cost: a timing or retry count.
 const TS_HTTP_READ_AHEAD_SLICE_EMBEDDED: Duration = Duration::from_millis(50);
 /// Device: 80 ms read-ahead slices.
 const TS_HTTP_READ_AHEAD_SLICE_DEVICE: Duration = Duration::from_millis(80);
@@ -352,7 +352,7 @@ const TS_HTTP_READ_AHEAD_SLICE_HEADEND: Duration = Duration::from_millis(100);
 /// Every profile: 1 ms, the floor under every timer and backoff step.
 const TS_HTTP_MIN_SPAN: Duration = Duration::from_millis(1);
 
-/// Embedded: reconnects at 0.5 s then 1 s. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: reconnects at 0.5 s then 1 s. No run-time cost: a timing or retry count.
 const TS_HTTP_BACKOFF_STEPS_EMBEDDED: &[Duration] =
     &[Duration::from_millis(500), Duration::from_secs(1)];
 /// Device: reconnects at 1, 2 and 4 s.
@@ -374,7 +374,7 @@ const TS_HTTP_BACKOFF_STEPS_HEADEND: &[Duration] = &[
     Duration::from_secs(8),
     Duration::from_secs(16),
 ];
-/// Embedded: 5 s between reconnects once the steps are used. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 5 s between reconnects once the steps are used. No run-time cost: a timing or retry count.
 const TS_HTTP_BACKOFF_CAP_EMBEDDED: Duration = Duration::from_secs(5);
 /// Device: 8 s between reconnects once the steps are used.
 const TS_HTTP_BACKOFF_CAP_DEVICE: Duration = Duration::from_secs(8);
@@ -382,7 +382,7 @@ const TS_HTTP_BACKOFF_CAP_DEVICE: Duration = Duration::from_secs(8);
 const TS_HTTP_BACKOFF_CAP_SERVER: Duration = Duration::from_secs(10);
 /// Headend: 20 s between reconnects once the steps are used.
 const TS_HTTP_BACKOFF_CAP_HEADEND: Duration = Duration::from_secs(20);
-/// Embedded: 15 s connected resets the reconnect series. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 15 s connected resets the reconnect series. No run-time cost: a timing or retry count.
 const TS_HTTP_HEALTHY_CONNECTION_EMBEDDED: Duration = Duration::from_secs(15);
 /// Device: 20 s connected resets the reconnect series.
 const TS_HTTP_HEALTHY_CONNECTION_DEVICE: Duration = Duration::from_secs(20);
@@ -398,7 +398,7 @@ const TS_HTTP_RTP_ALIGN_HELD_SAMPLES_DEVICE: usize = 128;
 const TS_HTTP_RTP_ALIGN_HELD_SAMPLES_SERVER: usize = 256;
 /// Headend: 1024 samples held for RTCP A/V alignment.
 const TS_HTTP_RTP_ALIGN_HELD_SAMPLES_HEADEND: usize = 1024;
-/// Embedded: 1024 slices, over 50 s of 50 ms slices. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1024 slices, over 50 s of 50 ms slices. No run-time cost: a timing or retry count.
 const TS_HTTP_MAX_READ_AHEAD_SLICES_EMBEDDED: usize = 1024;
 /// Device: 2048 slices, over 160 s of 80 ms slices.
 const TS_HTTP_MAX_READ_AHEAD_SLICES_DEVICE: usize = 2048;
@@ -408,7 +408,7 @@ const TS_HTTP_MAX_READ_AHEAD_SLICES_SERVER: usize = 4096;
 const TS_HTTP_MAX_READ_AHEAD_SLICES_HEADEND: usize = 16_384;
 /// Every profile: each stall notice repeat waits twice as long as the last.
 const TS_HTTP_STALL_NOTICE_GROWTH: u32 = 2;
-/// Embedded: 16 stall notices per poll. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 stall notices per poll. No run-time cost: a timing or retry count.
 const TS_HTTP_MAX_STALL_NOTICES_PER_POLL_EMBEDDED: u32 = 16;
 /// Device: 32 stall notices per poll.
 const TS_HTTP_MAX_STALL_NOTICES_PER_POLL_DEVICE: u32 = 32;
@@ -418,7 +418,7 @@ const TS_HTTP_MAX_STALL_NOTICES_PER_POLL_SERVER: u32 = 64;
 const TS_HTTP_MAX_STALL_NOTICES_PER_POLL_HEADEND: u32 = 256;
 /// Every profile: a pulled stream reconnects for as long as the source runs.
 const TS_HTTP_MAX_RECONNECT_ATTEMPTS: RetryLimit = RetryLimit::Forever;
-/// Embedded: 128 bytes of a refusal reason. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 128 bytes of a refusal reason. No run-time cost: a timing or retry count.
 const TS_HTTP_MAX_REFUSED_REASON_BYTES_EMBEDDED: usize = 128;
 /// Device: 256 bytes of a refusal reason.
 const TS_HTTP_MAX_REFUSED_REASON_BYTES_DEVICE: usize = 256;
@@ -426,7 +426,7 @@ const TS_HTTP_MAX_REFUSED_REASON_BYTES_DEVICE: usize = 256;
 const TS_HTTP_MAX_REFUSED_REASON_BYTES_SERVER: usize = 256;
 /// Headend: 1024 bytes of a refusal reason.
 const TS_HTTP_MAX_REFUSED_REASON_BYTES_HEADEND: usize = 1024;
-/// Embedded: 10 s of media read ahead, under a 64 MiB cap. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 10 s of media read ahead, under a 64 MiB cap. No run-time cost: a timing or retry count.
 const TS_HTTP_READ_AHEAD_EMBEDDED: ReadAhead =
     ReadAhead::time_and_bytes(Duration::from_secs(10), 64 << 20);
 /// Device: 30 s of media read ahead, under a 512 MiB cap, a player's buffer.
@@ -453,7 +453,7 @@ const UDP_REORDER_BYTES_DEVICE: usize = 2 << 20;
 const UDP_REORDER_BYTES_SERVER: usize = 4 << 20;
 /// Headend: 16 MiB held for reordering.
 const UDP_REORDER_BYTES_HEADEND: usize = 16 << 20;
-/// Embedded: 50 ms for a missing packet. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 50 ms for a missing packet. No run-time cost: a timing or retry count.
 const UDP_REORDER_WAIT_EMBEDDED: Duration = Duration::from_millis(50);
 /// Device: 80 ms for a missing packet.
 const UDP_REORDER_WAIT_DEVICE: Duration = Duration::from_millis(80);
@@ -462,7 +462,7 @@ const UDP_REORDER_WAIT_SERVER: Duration = Duration::from_millis(100);
 /// Headend: 100 ms for a missing packet.
 const UDP_REORDER_WAIT_HEADEND: Duration = Duration::from_millis(100);
 
-/// Embedded: 5 s to reach an SRT listener. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 5 s to reach an SRT listener. No run-time cost: a timing or retry count.
 const SRT_CONNECT_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(5);
 /// Device: 8 s to reach an SRT listener.
 const SRT_CONNECT_TIMEOUT_DEVICE: Duration = Duration::from_secs(8);
@@ -470,7 +470,7 @@ const SRT_CONNECT_TIMEOUT_DEVICE: Duration = Duration::from_secs(8);
 const SRT_CONNECT_TIMEOUT_SERVER: Duration = Duration::from_secs(10);
 /// Headend: 10 s to reach an SRT listener.
 const SRT_CONNECT_TIMEOUT_HEADEND: Duration = Duration::from_secs(10);
-/// Embedded: 2 s for the handshake. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 2 s for the handshake. No run-time cost: a timing or retry count.
 const SRT_HANDSHAKE_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(2);
 /// Device: 3 s, libsrt's connect timeout.
 const SRT_HANDSHAKE_TIMEOUT_DEVICE: Duration = Duration::from_secs(3);
@@ -478,7 +478,7 @@ const SRT_HANDSHAKE_TIMEOUT_DEVICE: Duration = Duration::from_secs(3);
 const SRT_HANDSHAKE_TIMEOUT_SERVER: Duration = Duration::from_secs(3);
 /// Headend: 5 s for a long-haul handshake.
 const SRT_HANDSHAKE_TIMEOUT_HEADEND: Duration = Duration::from_secs(5);
-/// Embedded: 5 s, libsrt's peer idle timeout. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 5 s, libsrt's peer idle timeout. No run-time cost: a timing or retry count.
 const SRT_PEER_IDLE_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(5);
 /// Device: 5 s, libsrt's peer idle timeout.
 const SRT_PEER_IDLE_TIMEOUT_DEVICE: Duration = Duration::from_secs(5);
@@ -486,7 +486,7 @@ const SRT_PEER_IDLE_TIMEOUT_DEVICE: Duration = Duration::from_secs(5);
 const SRT_PEER_IDLE_TIMEOUT_SERVER: Duration = Duration::from_secs(5);
 /// Headend: 10 s idle on a sparse contribution link.
 const SRT_PEER_IDLE_TIMEOUT_HEADEND: Duration = Duration::from_secs(10);
-/// Embedded: 5 s for a send. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 5 s for a send. No run-time cost: a timing or retry count.
 const SRT_WRITE_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(5);
 /// Device: 8 s for a send.
 const SRT_WRITE_TIMEOUT_DEVICE: Duration = Duration::from_secs(8);
@@ -503,7 +503,7 @@ const SRT_DRIFT_WINDOW_SERVER: NonZeroU32 = non_zero_u32(1000);
 /// Headend: 2000 packets per drift-sampling window.
 const SRT_DRIFT_WINDOW_HEADEND: NonZeroU32 = non_zero_u32(2000);
 
-/// Embedded: start VOD with 500 ms buffered. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: start VOD with 500 ms buffered. No run-time cost: a timing or retry count.
 const PLAYOUT_VOD_START_LEAD_EMBEDDED: Duration = Duration::from_millis(500);
 /// Device: start VOD with 500 ms buffered.
 const PLAYOUT_VOD_START_LEAD_DEVICE: Duration = Duration::from_millis(500);
@@ -511,7 +511,7 @@ const PLAYOUT_VOD_START_LEAD_DEVICE: Duration = Duration::from_millis(500);
 const PLAYOUT_VOD_START_LEAD_SERVER: Duration = Duration::from_secs(1);
 /// Headend: start VOD with 1 s buffered.
 const PLAYOUT_VOD_START_LEAD_HEADEND: Duration = Duration::from_secs(1);
-/// Embedded: start live with 2 s buffered. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: start live with 2 s buffered. No run-time cost: a timing or retry count.
 const PLAYOUT_LIVE_START_LEAD_EMBEDDED: Duration = Duration::from_secs(2);
 /// Device: start live with 4 s buffered.
 const PLAYOUT_LIVE_START_LEAD_DEVICE: Duration = Duration::from_secs(4);
@@ -523,7 +523,7 @@ const PLAYOUT_LIVE_START_LEAD_HEADEND: Duration = Duration::from_secs(6);
 const PLAYOUT_PAUSE_LEAD: Duration = Duration::ZERO;
 /// Every profile: the old Headend cookie ceiling, 16 KiB, a hostile-input bound (#4809).
 const AUTH_MAX_COOKIE_BYTES: usize = 16 << 10;
-/// Embedded: 50 cookies, the count RFC 6265 section 6.1 asks every user agent to accept. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 50 cookies, the count RFC 6265 section 6.1 asks every user agent to accept. No run-time cost: a timing or retry count.
 const AUTH_MAX_COOKIES_EMBEDDED: usize = 50;
 /// Device: 50 cookies, RFC 6265 section 6.1.
 const AUTH_MAX_COOKIES_DEVICE: usize = 50;
@@ -586,7 +586,7 @@ const HLS_MAX_REPORTED_DIAGNOSTICS_DEVICE: usize = 2048;
 const HLS_MAX_REPORTED_DIAGNOSTICS_SERVER: usize = 4096;
 /// Headend: 16 384 diagnostics reported.
 const HLS_MAX_REPORTED_DIAGNOSTICS_HEADEND: usize = 16_384;
-/// Embedded: a reload waits at most 30 s. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a reload waits at most 30 s. No run-time cost: a timing or retry count.
 const HLS_MAX_RELOAD_WAIT_EMBEDDED: Duration = Duration::from_secs(30);
 /// Device: a reload waits at most 45 s.
 const HLS_MAX_RELOAD_WAIT_DEVICE: Duration = Duration::from_secs(45);
@@ -594,7 +594,7 @@ const HLS_MAX_RELOAD_WAIT_DEVICE: Duration = Duration::from_secs(45);
 const HLS_MAX_RELOAD_WAIT_SERVER: Duration = Duration::from_secs(60);
 /// Headend: a reload waits at most 120 s.
 const HLS_MAX_RELOAD_WAIT_HEADEND: Duration = Duration::from_secs(120);
-/// Embedded: a player reloads once per target duration (RFC 8216 section 6.3.4). Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a player reloads once per target duration (RFC 8216 section 6.3.4). No run-time cost: a timing or retry count.
 const HLS_RELOAD_DIVISOR_EMBEDDED: NonZeroU32 = non_zero_u32(1);
 /// Device: a player reloads once per target duration (RFC 8216 section 6.3.4).
 const HLS_RELOAD_DIVISOR_DEVICE: NonZeroU32 = non_zero_u32(1);
@@ -618,7 +618,7 @@ const HLS_MAX_OUTSTANDING_FETCHES_DEVICE: NonZeroUsize = non_zero_usize(16);
 const HLS_MAX_OUTSTANDING_FETCHES_SERVER: NonZeroUsize = non_zero_usize(32);
 /// Headend: 128 outstanding part or segment fetches.
 const HLS_MAX_OUTSTANDING_FETCHES_HEADEND: NonZeroUsize = non_zero_usize(128);
-/// Embedded: 4 consecutive failures of one segment (`Config::max_segment_failures` replaces it). Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 4 consecutive failures of one segment (`Config::max_segment_failures` replaces it). No run-time cost: a timing or retry count.
 const HLS_MAX_SEGMENT_FAILURES_EMBEDDED: u32 = 4;
 /// Device: 8 consecutive failures of one segment (`Config::max_segment_failures` replaces it).
 const HLS_MAX_SEGMENT_FAILURES_DEVICE: u32 = 8;
@@ -626,7 +626,7 @@ const HLS_MAX_SEGMENT_FAILURES_DEVICE: u32 = 8;
 const HLS_MAX_SEGMENT_FAILURES_SERVER: u32 = 8;
 /// Headend: 16 consecutive failures of one segment.
 const HLS_MAX_SEGMENT_FAILURES_HEADEND: u32 = 16;
-/// Embedded: 16 consecutive failed reloads end the session, about a minute at the 5 s cap. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 consecutive failed reloads end the session, about a minute at the 5 s cap. No run-time cost: a timing or retry count.
 const HLS_MAX_PLAYLIST_FAILURES_EMBEDDED: RetryLimit = RetryLimit::AtMost(non_zero_u32(16));
 /// Device: 32 consecutive failed reloads end the session, about four minutes at the 8 s cap.
 const HLS_MAX_PLAYLIST_FAILURES_DEVICE: RetryLimit = RetryLimit::AtMost(non_zero_u32(32));
@@ -673,7 +673,7 @@ const DASH_MAX_REMEMBERED_DONE_DEVICE: usize = 4096;
 const DASH_MAX_REMEMBERED_DONE_SERVER: usize = 4096;
 /// Headend: 16 384 completed segments remembered.
 const DASH_MAX_REMEMBERED_DONE_HEADEND: usize = 16_384;
-/// Embedded: 100 000 addressed segments, over two days of 2 s segments. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 100 000 addressed segments, over two days of 2 s segments. No run-time cost: a timing or retry count.
 const DASH_MAX_TIMELINE_SEGMENTS_EMBEDDED: u64 = 100_000;
 /// Device: 250 000 addressed segments, over five days of 2 s segments.
 const DASH_MAX_TIMELINE_SEGMENTS_DEVICE: u64 = 250_000;
@@ -691,7 +691,7 @@ const DASH_MAX_BASE_CANDIDATES_SERVER: usize = 64;
 const DASH_MAX_BASE_CANDIDATES_HEADEND: usize = 256;
 /// Every profile: the old Headend Smooth manifest ceiling, 16 MiB, a hostile-input bound (#4809).
 const SMOOTH_MAX_MANIFEST_BYTES: usize = 16 << 20;
-/// Embedded: 16 levels, several times a Smooth manifest's nesting. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 levels, several times a Smooth manifest's nesting. No run-time cost: a timing or retry count.
 const SMOOTH_MAX_DEPTH_EMBEDDED: usize = 16;
 /// Device: 32 levels.
 const SMOOTH_MAX_DEPTH_DEVICE: usize = 32;
@@ -729,7 +729,7 @@ const SMOOTH_MAX_CHUNK_RUN_HEADEND: usize = 400_000;
 const SMOOTH_CODEC_PRIVATE_DATA_HEX_LEN: usize = 65_536;
 /// Every profile: a live join starts 2 fragments before the edge.
 const SMOOTH_LIVE_JOIN_FRAGMENTS: usize = 2;
-/// Embedded: 4 consecutive failures of one fragment. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 4 consecutive failures of one fragment. No run-time cost: a timing or retry count.
 const SMOOTH_MAX_FRAGMENT_FAILURES_EMBEDDED: u32 = 4;
 /// Device: 8 consecutive failures of one fragment.
 const SMOOTH_MAX_FRAGMENT_FAILURES_DEVICE: u32 = 8;
@@ -737,7 +737,7 @@ const SMOOTH_MAX_FRAGMENT_FAILURES_DEVICE: u32 = 8;
 const SMOOTH_MAX_FRAGMENT_FAILURES_SERVER: u32 = 8;
 /// Headend: 16 consecutive failures of one fragment.
 const SMOOTH_MAX_FRAGMENT_FAILURES_HEADEND: u32 = 16;
-/// Embedded: 4 consecutive manifest failures. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 4 consecutive manifest failures. No run-time cost: a timing or retry count.
 const SMOOTH_MAX_MANIFEST_FAILURES_EMBEDDED: u32 = 4;
 /// Device: 8 consecutive manifest failures.
 const SMOOTH_MAX_MANIFEST_FAILURES_DEVICE: u32 = 8;
@@ -747,7 +747,7 @@ const SMOOTH_MAX_MANIFEST_FAILURES_SERVER: u32 = 8;
 const SMOOTH_MAX_MANIFEST_FAILURES_HEADEND: u32 = 16;
 /// Every profile: a stream missing from 5 refreshes in a row is abandoned.
 const SMOOTH_MAX_REFRESH_MISSES: u32 = 5;
-/// Embedded: 64 MiB held until every stream has its track id, room for one largest fragment. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 MiB held until every stream has its track id, room for one largest fragment. No run-time cost: a timing or retry count.
 const SMOOTH_MAX_HELD_BYTES_EMBEDDED: usize = 64 << 20;
 /// Device: 64 MiB held until every stream has its track id, room for one largest fragment.
 const SMOOTH_MAX_HELD_BYTES_DEVICE: usize = 64 << 20;

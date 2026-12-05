@@ -839,7 +839,7 @@ mod last_dts_tests {
     }
 }
 
-/// Embedded: 1800 samples, 30 s of a 60 fps anchor. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1800 samples, 30 s of a 60 fps anchor. No run-time cost: a timing or retry count.
 const PENDING_MAX_SAMPLES_EMBEDDED: core::num::NonZeroUsize = crate::units::non_zero(1800);
 /// Device: 7200 samples, 60 s of an anchor at 120 frames a second.
 const PENDING_MAX_SAMPLES_DEVICE: core::num::NonZeroUsize = crate::units::non_zero(7200);

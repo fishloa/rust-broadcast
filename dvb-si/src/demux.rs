@@ -285,7 +285,7 @@ struct Config {
     gate_capacity: usize,
 }
 
-/// Embedded: 4096 gate keys for one program's SI. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 4096 gate keys for one program's SI. No run-time cost: a timing or retry count.
 const DEMUX_GATE_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(4096);
 /// Device: 8192 gate keys for one service's tables.
 const DEMUX_GATE_DEVICE: NonZeroUsize = crate::preset_units::non_zero(8192);

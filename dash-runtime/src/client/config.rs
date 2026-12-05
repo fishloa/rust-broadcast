@@ -176,7 +176,7 @@ const PULL_MPD_LIMITS_HEADEND: broadcast_dash::limits::Limits = broadcast_dash::
     max_base_urls: 4096,
     max_segment_urls: 4 << 20,
 };
-/// Embedded: the UTC fetch timeout for this deployment class. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: the UTC fetch timeout for this deployment class. No run-time cost: a timing or retry count.
 const DASH_TIMINGS_UTC_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(1);
 /// Device: the UTC fetch timeout for this deployment class.
 const DASH_TIMINGS_UTC_TIMEOUT_DEVICE: Duration = Duration::from_secs(2);
@@ -185,7 +185,7 @@ const DASH_TIMINGS_UTC_TIMEOUT_SERVER: Duration = Duration::from_secs(2);
 /// Headend: the UTC fetch timeout for this deployment class.
 const DASH_TIMINGS_UTC_TIMEOUT_HEADEND: Duration = Duration::from_secs(2);
 
-/// Embedded: the UTC response wait for this deployment class. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: the UTC response wait for this deployment class. No run-time cost: a timing or retry count.
 const DASH_TIMINGS_UTC_WAIT_EMBEDDED: Duration = Duration::from_secs(2);
 /// Device: the UTC response wait for this deployment class.
 const DASH_TIMINGS_UTC_WAIT_DEVICE: Duration = Duration::from_secs(5);
@@ -203,7 +203,7 @@ const DASH_TIMINGS_UTC_MAX_RTT_SERVER: Duration = Duration::from_secs(2);
 /// Headend: the UTC round-trip allowance for this deployment class.
 const DASH_TIMINGS_UTC_MAX_RTT_HEADEND: Duration = Duration::from_secs(2);
 
-/// Embedded: the UTC resync interval for this deployment class. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: the UTC resync interval for this deployment class. No run-time cost: a timing or retry count.
 const DASH_TIMINGS_UTC_RESYNC_EMBEDDED: Option<Duration> = Some(Duration::from_secs(300));
 /// Device: the UTC resync interval for this deployment class.
 const DASH_TIMINGS_UTC_RESYNC_DEVICE: Option<Duration> = Some(Duration::from_secs(600));
@@ -230,7 +230,7 @@ const DASH_TIMINGS_AVAILABILITY_MARGIN_SERVER: Duration = Duration::ZERO;
 /// Headend: the availability margin for this deployment class.
 const DASH_TIMINGS_AVAILABILITY_MARGIN_HEADEND: Duration = Duration::ZERO;
 
-/// Embedded: the early-request retry delay for this deployment class. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: the early-request retry delay for this deployment class. No run-time cost: a timing or retry count.
 const DASH_TIMINGS_EARLY_RETRY_EMBEDDED: Duration = Duration::from_millis(100);
 /// Device: the early-request retry delay for this deployment class.
 const DASH_TIMINGS_EARLY_RETRY_DEVICE: Duration = Duration::from_millis(250);
@@ -239,7 +239,7 @@ const DASH_TIMINGS_EARLY_RETRY_SERVER: Duration = Duration::from_millis(250);
 /// Headend: the early-request retry delay for this deployment class.
 const DASH_TIMINGS_EARLY_RETRY_HEADEND: Duration = Duration::from_millis(250);
 
-/// Embedded: the early-request retry ceiling for this deployment class. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: the early-request retry ceiling for this deployment class. No run-time cost: a timing or retry count.
 const DASH_TIMINGS_EARLY_RETRY_CAP_EMBEDDED: Duration = Duration::from_millis(500);
 /// Device: the early-request retry ceiling for this deployment class.
 const DASH_TIMINGS_EARLY_RETRY_CAP_DEVICE: Duration = Duration::from_secs(1);
@@ -257,7 +257,7 @@ const DASH_TIMINGS_EARLY_GRACE_SERVER: Duration = Duration::from_secs(1);
 /// Headend: the early-request grace period for this deployment class.
 const DASH_TIMINGS_EARLY_GRACE_HEADEND: Duration = Duration::from_secs(1);
 
-/// Embedded: the minimum MPD refresh interval for this deployment class. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: the minimum MPD refresh interval for this deployment class. No run-time cost: a timing or retry count.
 const DASH_TIMINGS_MIN_MPD_REFRESH_EMBEDDED: Duration = Duration::from_secs(1);
 /// Device: the minimum MPD refresh interval for this deployment class.
 const DASH_TIMINGS_MIN_MPD_REFRESH_DEVICE: Duration = Duration::from_secs(1);
@@ -293,7 +293,7 @@ const DASH_TIMINGS_HTTP_NTP_RESOLUTION_SERVER: Duration = Duration::from_millis(
 /// Headend: the HTTP Date resolution for this deployment class.
 const DASH_TIMINGS_HTTP_NTP_RESOLUTION_HEADEND: Duration = Duration::from_millis(1);
 
-/// Embedded: the failures before a base-URL rotation for this deployment class. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: the failures before a base-URL rotation for this deployment class. No run-time cost: a timing or retry count.
 const DASH_BOUNDS_ROTATE_AFTER_FAILURES_EMBEDDED: u32 = 2;
 /// Device: the failures before a base-URL rotation for this deployment class.
 const DASH_BOUNDS_ROTATE_AFTER_FAILURES_DEVICE: u32 = 2;
@@ -322,7 +322,7 @@ const PULL_MAX_INFLIGHT_SEGMENTS_SERVER: usize = 4;
 /// Headend: the outstanding segment fetches for this deployment class.
 const PULL_MAX_INFLIGHT_SEGMENTS_HEADEND: usize = 16;
 
-/// Embedded: the consecutive segment failures before giving up for this deployment class. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: the consecutive segment failures before giving up for this deployment class. No run-time cost: a timing or retry count.
 const PULL_MAX_SEGMENT_FAILURES_EMBEDDED: u32 = 2;
 /// Device: the consecutive segment failures before giving up for this deployment class.
 const PULL_MAX_SEGMENT_FAILURES_DEVICE: u32 = 4;
@@ -331,7 +331,7 @@ const PULL_MAX_SEGMENT_FAILURES_SERVER: u32 = 8;
 /// Headend: the consecutive segment failures before giving up for this deployment class.
 const PULL_MAX_SEGMENT_FAILURES_HEADEND: u32 = 16;
 
-/// Embedded: the consecutive init and index failures before giving up for this deployment class. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: the consecutive init and index failures before giving up for this deployment class. No run-time cost: a timing or retry count.
 const PULL_MAX_INIT_FAILURES_EMBEDDED: u32 = 2;
 /// Device: the consecutive init and index failures before giving up for this deployment class.
 const PULL_MAX_INIT_FAILURES_DEVICE: u32 = 4;

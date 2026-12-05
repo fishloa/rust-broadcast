@@ -14,7 +14,7 @@ use broadcast_core::Profile;
 #[cfg(feature = "tokio")]
 use core::num::NonZeroUsize;
 
-/// Embedded: 8192 packets, over 5 s of a 15 Mbit/s stream in the loss window. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 8192 packets, over 5 s of a 15 Mbit/s stream in the loss window. No run-time cost: a timing or retry count.
 const RECEIVER_MAX_TRACKED_WINDOW_EMBEDDED: u32 = 1 << 13;
 /// Device: 32 768 packets, over 5 s of a 60 Mbit/s 4K stream.
 const RECEIVER_MAX_TRACKED_WINDOW_DEVICE: u32 = 1 << 15;
@@ -32,7 +32,7 @@ const RECEIVER_MAX_PENDING_SKIPS_SERVER: usize = 1024;
 /// Headend: 4096 queued too-late skips on a lossy contribution link.
 const RECEIVER_MAX_PENDING_SKIPS_HEADEND: usize = 4096;
 
-/// Embedded: 64 unanswered full ACKs, many RTTs of 10 ms ACKs. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 unanswered full ACKs, many RTTs of 10 ms ACKs. No run-time cost: a timing or retry count.
 const RECEIVER_MAX_OUTSTANDING_ACKS_EMBEDDED: usize = 64;
 /// Device: 256 unanswered full ACKs.
 const RECEIVER_MAX_OUTSTANDING_ACKS_DEVICE: usize = 256;
@@ -50,7 +50,7 @@ const SENDER_MAX_NAK_SEQS_PER_PACKET_SERVER: usize = 1 << 16;
 /// Headend: 65 536 sequence numbers expanded from one NAK.
 const SENDER_MAX_NAK_SEQS_PER_PACKET_HEADEND: usize = 1 << 16;
 
-/// Embedded: 40 ms between resends of one packet spares a slow uplink. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 40 ms between resends of one packet spares a slow uplink. No run-time cost: a timing or retry count.
 const SENDER_MIN_RETRANSMIT_INTERVAL_EMBEDDED: Duration = Duration::from_millis(40);
 /// Device: 30 ms between resends of one packet.
 const SENDER_MIN_RETRANSMIT_INTERVAL_DEVICE: Duration = Duration::from_millis(30);
@@ -59,7 +59,7 @@ const SENDER_MIN_RETRANSMIT_INTERVAL_SERVER: Duration = Duration::from_millis(20
 /// Headend: 20 ms between resends of one packet.
 const SENDER_MIN_RETRANSMIT_INTERVAL_HEADEND: Duration = Duration::from_millis(20);
 
-/// Embedded: 4 packets per pacing burst keep a small device's socket buffer short. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 4 packets per pacing burst keep a small device's socket buffer short. No run-time cost: a timing or retry count.
 const SENDER_PACING_BURST_PACKETS_EMBEDDED: usize = 4;
 /// Device: 8 packets per pacing burst.
 const SENDER_PACING_BURST_PACKETS_DEVICE: usize = 8;
@@ -71,7 +71,7 @@ const SENDER_PACING_BURST_PACKETS_HEADEND: usize = 32;
 #[cfg(feature = "tokio")]
 mod listener_values {
     use super::*;
-    /// Embedded: 16 handshakes in progress, a few callers at once. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: 16 handshakes in progress, a few callers at once. No run-time cost: a timing or retry count.
     pub(super) const LISTENER_MAX_PENDING_EMBEDDED: usize = 16;
     /// Device: 64 handshakes in progress.
     pub(super) const LISTENER_MAX_PENDING_DEVICE: usize = 64;
@@ -80,7 +80,7 @@ mod listener_values {
     /// Headend: 4096 handshakes in progress across many contribution feeds.
     pub(super) const LISTENER_MAX_PENDING_HEADEND: usize = 4096;
 
-    /// Embedded: expire and resend pending handshakes every 250 ms. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: expire and resend pending handshakes every 250 ms. No run-time cost: a timing or retry count.
     pub(super) const LISTENER_PENDING_TICK_EMBEDDED: Duration = Duration::from_millis(250);
     /// Device: expire and resend pending handshakes every 200 ms.
     pub(super) const LISTENER_PENDING_TICK_DEVICE: Duration = Duration::from_millis(200);
@@ -89,7 +89,7 @@ mod listener_values {
     /// Headend: expire and resend pending handshakes every 100 ms.
     pub(super) const LISTENER_PENDING_TICK_HEADEND: Duration = Duration::from_millis(100);
 
-    /// Embedded: replace the SYN-cookie key every 120 s. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: replace the SYN-cookie key every 120 s. No run-time cost: a timing or retry count.
     pub(super) const LISTENER_COOKIE_KEY_ROTATION_EMBEDDED: Duration = Duration::from_secs(120);
     /// Device: replace the SYN-cookie key every 90 s.
     pub(super) const LISTENER_COOKIE_KEY_ROTATION_DEVICE: Duration = Duration::from_secs(90);
@@ -98,7 +98,7 @@ mod listener_values {
     /// Headend: replace the SYN-cookie key every 60 s, the cookie's one-minute time bucket.
     pub(super) const LISTENER_COOKIE_KEY_ROTATION_HEADEND: Duration = Duration::from_secs(60);
 
-    /// Embedded: answer a repeated CONCLUSION for 20 s. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: answer a repeated CONCLUSION for 20 s. No run-time cost: a timing or retry count.
     pub(super) const LISTENER_RECENT_ACCEPT_TTL_EMBEDDED: Duration = Duration::from_secs(20);
     /// Device: answer a repeated CONCLUSION for 15 s.
     pub(super) const LISTENER_RECENT_ACCEPT_TTL_DEVICE: Duration = Duration::from_secs(15);
@@ -110,7 +110,7 @@ mod listener_values {
 #[cfg(feature = "tokio")]
 use listener_values::*;
 
-/// Embedded: 80 ms latency on a nearby LAN sender; the peer's larger value wins. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 80 ms latency on a nearby LAN sender; the peer's larger value wins. No run-time cost: a timing or retry count.
 const HANDSHAKE_LATENCY_EMBEDDED: Duration = Duration::from_millis(80);
 /// Device: 120 ms latency, libsrt's default; the peer's larger value wins.
 const HANDSHAKE_LATENCY_DEVICE: Duration = Duration::from_millis(120);
@@ -119,7 +119,7 @@ const HANDSHAKE_LATENCY_SERVER: Duration = Duration::from_millis(120);
 /// Headend: 120 ms latency, libsrt's default; the peer's larger value wins.
 const HANDSHAKE_LATENCY_HEADEND: Duration = Duration::from_millis(120);
 
-/// Embedded: a 1500-byte MTU carries the usual 1316-byte live payload. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a 1500-byte MTU carries the usual 1316-byte live payload. No run-time cost: a timing or retry count.
 const HANDSHAKE_MTU_EMBEDDED: u32 = 1500;
 /// Device: a 1500-byte Ethernet MTU, libsrt's default.
 const HANDSHAKE_MTU_DEVICE: u32 = 1500;
@@ -137,7 +137,7 @@ const HANDSHAKE_FLOW_WINDOW_SERVER: u32 = 8192;
 /// Headend: 8192 packets in flight, libsrt's default flow window.
 const HANDSHAKE_FLOW_WINDOW_HEADEND: u32 = 8192;
 
-/// Embedded: resend an unanswered handshake packet every 250 ms. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: resend an unanswered handshake packet every 250 ms. No run-time cost: a timing or retry count.
 const HANDSHAKE_RETRANSMIT_AFTER_EMBEDDED: Duration = Duration::from_micros(250_000);
 /// Device: resend an unanswered handshake packet every 125 ms.
 const HANDSHAKE_RETRANSMIT_AFTER_DEVICE: Duration = Duration::from_micros(125_000);
@@ -146,7 +146,7 @@ const HANDSHAKE_RETRANSMIT_AFTER_SERVER: Duration = Duration::from_micros(83_333
 /// Headend: resend an unanswered handshake packet every 83.333 ms, 12 in about 1 s.
 const HANDSHAKE_RETRANSMIT_AFTER_HEADEND: Duration = Duration::from_micros(83_333);
 
-/// Embedded: 6 retransmissions, about a 1.5 s connect budget. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 6 retransmissions, about a 1.5 s connect budget. No run-time cost: a timing or retry count.
 const HANDSHAKE_MAX_RETRIES_EMBEDDED: u32 = 6;
 /// Device: 8 retransmissions, about a 1 s connect budget.
 const HANDSHAKE_MAX_RETRIES_DEVICE: u32 = 8;
@@ -173,7 +173,7 @@ mod io_values {
     use super::*;
     /// Every profile: a 1500-byte datagram, the largest a 1500-byte MTU link carries.
     pub(super) const IO_MAX_DATAGRAM: usize = 1500;
-    /// Embedded: 5 s to resolve and bind. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: 5 s to resolve and bind. No run-time cost: a timing or retry count.
     pub(super) const IO_CONNECT_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(5);
     /// Device: 8 s to resolve and bind on a mobile network.
     pub(super) const IO_CONNECT_TIMEOUT_DEVICE: Duration = Duration::from_secs(8);
@@ -181,7 +181,7 @@ mod io_values {
     pub(super) const IO_CONNECT_TIMEOUT_SERVER: Duration = Duration::from_secs(10);
     /// Headend: 10 s to resolve and bind.
     pub(super) const IO_CONNECT_TIMEOUT_HEADEND: Duration = Duration::from_secs(10);
-    /// Embedded: 3 s for the caller handshake, libsrt's connect timeout. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: 3 s for the caller handshake, libsrt's connect timeout. No run-time cost: a timing or retry count.
     pub(super) const IO_HANDSHAKE_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(3);
     /// Device: 3 s for the caller handshake, libsrt's connect timeout.
     pub(super) const IO_HANDSHAKE_TIMEOUT_DEVICE: Duration = Duration::from_secs(3);
@@ -189,7 +189,7 @@ mod io_values {
     pub(super) const IO_HANDSHAKE_TIMEOUT_SERVER: Duration = Duration::from_secs(5);
     /// Headend: 5 s for a long-haul handshake.
     pub(super) const IO_HANDSHAKE_TIMEOUT_HEADEND: Duration = Duration::from_secs(5);
-    /// Embedded: 5 s of peer silence, libsrt's peer idle timeout. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: 5 s of peer silence, libsrt's peer idle timeout. No run-time cost: a timing or retry count.
     pub(super) const IO_READ_IDLE_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(5);
     /// Device: 5 s of peer silence, libsrt's peer idle timeout.
     pub(super) const IO_READ_IDLE_TIMEOUT_DEVICE: Duration = Duration::from_secs(5);
@@ -197,7 +197,7 @@ mod io_values {
     pub(super) const IO_READ_IDLE_TIMEOUT_SERVER: Duration = Duration::from_secs(5);
     /// Headend: 10 s of peer silence on a sparse contribution link.
     pub(super) const IO_READ_IDLE_TIMEOUT_HEADEND: Duration = Duration::from_secs(10);
-    /// Embedded: 5 s for one send. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: 5 s for one send. No run-time cost: a timing or retry count.
     pub(super) const IO_WRITE_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(5);
     /// Device: 5 s for one send.
     pub(super) const IO_WRITE_TIMEOUT_DEVICE: Duration = Duration::from_secs(5);
@@ -205,7 +205,7 @@ mod io_values {
     pub(super) const IO_WRITE_TIMEOUT_SERVER: Duration = Duration::from_secs(5);
     /// Headend: 10 s for one send on a congested egress.
     pub(super) const IO_WRITE_TIMEOUT_HEADEND: Duration = Duration::from_secs(10);
-    /// Embedded: 256 packets per drift-sampling window. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: 256 packets per drift-sampling window. No run-time cost: a timing or retry count.
     pub(super) const IO_DRIFT_SAMPLE_COUNT_EMBEDDED: u32 = 256;
     /// Device: 512 packets per drift-sampling window.
     pub(super) const IO_DRIFT_SAMPLE_COUNT_DEVICE: u32 = 512;

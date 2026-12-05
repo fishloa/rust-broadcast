@@ -353,7 +353,7 @@ pub struct MediaTransportConfig {
     pub stun_server: Option<SocketAddr>,
 }
 
-/// Embedded: a small ICE candidate set. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a small ICE candidate set. Provisional until measured (#4834): a WHIP/WHEP session would exercise it.
 const TRANSPORT_MAX_REMOTE_CANDIDATES_EMBEDDED: usize = 32;
 /// Device: a single peer's candidates.
 const TRANSPORT_MAX_REMOTE_CANDIDATES_DEVICE: usize = 64;
@@ -362,7 +362,7 @@ const TRANSPORT_MAX_REMOTE_CANDIDATES_SERVER: usize = MAX_REMOTE_CANDIDATES;
 /// Headend: the widest set admitted.
 const TRANSPORT_MAX_REMOTE_CANDIDATES_HEADEND: usize = 256;
 
-/// Embedded: a short timer floor. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a short timer floor. No run-time cost: a timing or retry count.
 const TRANSPORT_TIMER_FLOOR_EMBEDDED: Duration = Duration::from_millis(5);
 /// Device: a normal event-loop floor.
 const TRANSPORT_TIMER_FLOOR_DEVICE: Duration = Duration::from_millis(5);
@@ -371,7 +371,7 @@ const TRANSPORT_TIMER_FLOOR_SERVER: Duration = Duration::from_millis(10);
 /// Headend: the production floor.
 const TRANSPORT_TIMER_FLOOR_HEADEND: Duration = Duration::from_millis(10);
 
-/// Embedded: the RFC 3711 §3.3.2 replay window. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: the RFC 3711 §3.3.2 replay window. Provisional until measured (#4834): a WHIP/WHEP session would exercise it.
 const TRANSPORT_REPLAY_WINDOW_EMBEDDED: usize = MIN_REPLAY_WINDOW;
 /// Device: one service's packet window.
 const TRANSPORT_REPLAY_WINDOW_DEVICE: usize = 128;
@@ -380,7 +380,7 @@ const TRANSPORT_REPLAY_WINDOW_SERVER: usize = 256;
 /// Headend: the widest packet window.
 const TRANSPORT_REPLAY_WINDOW_HEADEND: usize = 512;
 
-/// Embedded: a few bad DTLS records before giving up. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a few bad DTLS records before giving up. Provisional until measured (#4834): a WHIP/WHEP session would exercise it.
 const TRANSPORT_MAX_BAD_DTLS_RECORDS_EMBEDDED: usize = 4;
 /// Device: the usual spoof tolerance.
 const TRANSPORT_MAX_BAD_DTLS_RECORDS_DEVICE: usize = 8;

@@ -86,7 +86,7 @@ const CLIENT_MAX_REPORTED_DIAGNOSTICS_SERVER: usize = 4096;
 /// Headend: the full diagnostic history.
 const CLIENT_MAX_REPORTED_DIAGNOSTICS_HEADEND: usize = 16 << 10;
 
-/// Embedded: a short reload cap. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a short reload cap. No run-time cost: a timing or retry count.
 const CLIENT_MAX_RELOAD_WAIT_EMBEDDED: Duration = Duration::from_secs(10);
 /// Device: the usual player reload cap.
 const CLIENT_MAX_RELOAD_WAIT_DEVICE: Duration = Duration::from_secs(30);
@@ -95,7 +95,7 @@ const CLIENT_MAX_RELOAD_WAIT_SERVER: Duration = Duration::from_secs(60);
 /// Headend: the production reload cap.
 const CLIENT_MAX_RELOAD_WAIT_HEADEND: Duration = Duration::from_secs(60);
 
-/// Embedded: the RFC 8216bis minimum reload cadence. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: the RFC 8216bis minimum reload cadence. No run-time cost: a timing or retry count.
 const CLIENT_RELOAD_DIVISOR_EMBEDDED: core::num::NonZeroU32 = match core::num::NonZeroU32::new(2) {
     Some(n) => n,
     None => core::num::NonZeroU32::MIN,
@@ -158,7 +158,7 @@ const CLIENT_MAX_OUTSTANDING_RESOURCE_FETCHES_HEADEND: NonZeroUsize = match NonZ
     None => NonZeroUsize::MIN,
 };
 
-/// Embedded: a short segment retry budget. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a short segment retry budget. No run-time cost: a timing or retry count.
 const CLIENT_MAX_SEGMENT_FAILURES_EMBEDDED: u32 = 2;
 /// Device: one service's segment retry budget.
 const CLIENT_MAX_SEGMENT_FAILURES_DEVICE: u32 = 4;
@@ -167,7 +167,7 @@ const CLIENT_MAX_SEGMENT_FAILURES_SERVER: u32 = 8;
 /// Headend: the production segment retry budget.
 const CLIENT_MAX_SEGMENT_FAILURES_HEADEND: u32 = 16;
 
-/// Embedded: a short playlist retry budget. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a short playlist retry budget. No run-time cost: a timing or retry count.
 const CLIENT_MAX_PLAYLIST_FAILURES_EMBEDDED: RetryLimit =
     RetryLimit::AtMost(match NonZeroU32::new(2) {
         Some(value) => value,

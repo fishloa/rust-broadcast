@@ -2900,7 +2900,7 @@ pub struct SignallingLimits {
     pub read_timeout: std::time::Duration,
 }
 
-/// Embedded: 16 concurrent signalling requests, a few publishers at once. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 concurrent signalling requests, a few publishers at once. No run-time cost: a timing or retry count.
 const SIGNALLING_MAX_PENDING_REQUESTS_EMBEDDED: usize = 16;
 /// Device: 64 concurrent signalling requests.
 const SIGNALLING_MAX_PENDING_REQUESTS_DEVICE: usize = 64;

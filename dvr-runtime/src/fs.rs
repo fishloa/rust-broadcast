@@ -37,7 +37,7 @@ use crate::{
     ArchiveConfig, ArchiveContainer, ArchiveError, ArchiveName, ConfigError, PeriodNum, WriterEvent,
 };
 
-/// Embedded: a few playlists on a small device. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a few playlists on a small device. Provisional until measured (#4834): an archive write would exercise it.
 const CACHE_ENTRIES_EMBEDDED: usize = 8;
 /// Device: one service's recent periods.
 const CACHE_ENTRIES_DEVICE: usize = 32;
@@ -46,7 +46,7 @@ const CACHE_ENTRIES_SERVER: usize = 256;
 /// Headend: a whole multiplex's periods.
 const CACHE_ENTRIES_HEADEND: usize = 1024;
 
-/// Embedded: a small segment index. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a small segment index. Provisional until measured (#4834): an archive write would exercise it.
 const CACHE_SEGMENTS_EMBEDDED: usize = 4096;
 /// Device: one service's segments.
 const CACHE_SEGMENTS_DEVICE: usize = 16 << 10;
@@ -57,7 +57,7 @@ const CACHE_SEGMENTS_HEADEND: usize = 1 << 20;
 /// Every profile: the old Headend playlist ceiling, 64 MiB, a non-media hostile-input bound (#4809).
 const CACHE_PLAYLIST_BYTES: usize = 64 << 20;
 
-/// Embedded: few segments in a small playlist. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: few segments in a small playlist. Provisional until measured (#4834): an archive write would exercise it.
 const CACHE_PLAYLIST_SEGMENTS_EMBEDDED: usize = 4096;
 /// Device: one service's playlist.
 const CACHE_PLAYLIST_SEGMENTS_DEVICE: usize = 64 << 10;

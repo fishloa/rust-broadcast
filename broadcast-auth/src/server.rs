@@ -199,7 +199,7 @@ pub struct Verifier {
 /// The time source a [`Verifier`] reads nonce ages from.
 type Clock = Box<dyn Fn() -> jiff::Timestamp + Send + Sync>;
 
-/// Embedded: a short nonce life on a small device. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a short nonce life on a small device. No run-time cost: a timing or retry count.
 const DIGEST_NONCE_LIFETIME_EMBEDDED: Duration = Duration::from_secs(60);
 /// Device: one service's login window.
 const DIGEST_NONCE_LIFETIME_DEVICE: Duration = Duration::from_secs(300);

@@ -294,7 +294,7 @@ const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_DEVICE: usize = 4;
 const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_SERVER: usize = 8;
 /// Headend: 16 segments for a longer window.
 const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_HEADEND: usize = 16;
-/// Embedded: 5 s before a stalled pin is force-expired. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 5 s before a stalled pin is force-expired. No run-time cost: a timing or retry count.
 const PUBLISH_QUEUE_MAX_WAIT_EMBEDDED: core::time::Duration = core::time::Duration::from_secs(5);
 /// Device: 10 s before a stalled pin is force-expired.
 const PUBLISH_QUEUE_MAX_WAIT_DEVICE: core::time::Duration = core::time::Duration::from_secs(10);

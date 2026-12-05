@@ -5,7 +5,7 @@ All notable changes to this crate will be documented in this file.
 ## [Unreleased]
 
 ### Changed
-- Embedded preset values are measured against the 256 MiB budget; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
+- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 
 
 ### Added

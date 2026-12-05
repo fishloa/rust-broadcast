@@ -8692,7 +8692,7 @@ mod tests {
     }
 }
 
-/// Embedded: 32 timed samples of headroom for one sample-level consumer. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 32 timed samples of headroom for one sample-level consumer. No run-time cost: a timing or retry count.
 const TRUNK_TIMED_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(32);
 /// Device: 64 timed samples, the origin's live ring.
 const TRUNK_TIMED_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
@@ -8732,7 +8732,7 @@ const TRUNK_PART_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units:
 const TRUNK_PART_CAPACITY_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
 /// Headend: 256 live parts for a longer window.
 const TRUNK_PART_CAPACITY_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(256);
-/// Embedded: 16 concurrent listeners on one device. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 concurrent listeners on one device. No run-time cost: a timing or retry count.
 const TRUNK_WAITER_CAPACITY_EMBEDDED: core::num::NonZeroUsize = crate::preset_units::non_zero(16);
 /// Device: 64 concurrent listeners within one player.
 const TRUNK_WAITER_CAPACITY_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_zero(64);
@@ -8765,7 +8765,7 @@ const TRUNK_TRACK_CHANGE_LOG_CAPACITY_SERVER: core::num::NonZeroUsize =
 /// Headend: 1024 track-change markers, the production headend value.
 const TRUNK_TRACK_CHANGE_LOG_CAPACITY_HEADEND: core::num::NonZeroUsize =
     crate::preset_units::non_zero(1024);
-/// Embedded: 5 s, so a stalled archive pin cannot hold a small device's ingest long. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 5 s, so a stalled archive pin cannot hold a small device's ingest long. No run-time cost: a timing or retry count.
 const TRUNK_STALL_INGEST_MAX_WAIT_EMBEDDED: core::time::Duration =
     core::time::Duration::from_secs(5);
 /// Device: 10 s of a stalled archive pin before ingest evicts anyway.

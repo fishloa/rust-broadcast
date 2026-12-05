@@ -776,7 +776,7 @@ impl HandshakePolicy {
 }
 
 /// Embedded: one program, the single source a small device ingests.
-/// Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Provisional until measured (#4834): an ingest session would exercise it.
 const INGEST_MAX_PROGRAMS_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(1);
 /// Device: 8 programs, so a player handed an MPTS still sees the one it selects.
 const INGEST_MAX_PROGRAMS_DEVICE: NonZeroUsize = crate::preset_units::non_zero(8);

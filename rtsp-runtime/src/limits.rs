@@ -11,7 +11,7 @@ const RTSP_MAX_MESSAGE_BYTES: usize = 16 << 20;
 /// Every profile: the old Headend interleaved-frame ceiling, 16 MiB, a hostile-input bound (#4809).
 const RTSP_MAX_INBOUND_BYTES: usize = 16 << 20;
 
-/// Embedded: one request at a time. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: one request at a time. Provisional until measured (#4834): an RTSP session would exercise it.
 const RTSP_MAX_PENDING_REQUESTS_EMBEDDED: usize = 4;
 /// Device: a client's SETUP sequence.
 const RTSP_MAX_PENDING_REQUESTS_DEVICE: usize = 16;
@@ -20,7 +20,7 @@ const RTSP_MAX_PENDING_REQUESTS_SERVER: usize = 64;
 /// Headend: a whole multiplex's requests.
 const RTSP_MAX_PENDING_REQUESTS_HEADEND: usize = 256;
 
-/// Embedded: a few warnings. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a few warnings. Provisional until measured (#4834): an RTSP session would exercise it.
 const RTSP_MAX_SESSION_WARNINGS_EMBEDDED: usize = 8;
 /// Device: one session's warnings.
 const RTSP_MAX_SESSION_WARNINGS_DEVICE: usize = 32;
@@ -29,7 +29,7 @@ const RTSP_MAX_SESSION_WARNINGS_SERVER: usize = 128;
 /// Headend: the full warning history.
 const RTSP_MAX_SESSION_WARNINGS_HEADEND: usize = 512;
 
-/// Embedded: the established one-second keepalive floor, below any usable server `timeout=`. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: the established one-second keepalive floor, below any usable server `timeout=`. No run-time cost: a timing or retry count.
 const RTSP_MIN_KEEPALIVE_INTERVAL_EMBEDDED: Duration = Duration::from_secs(1);
 /// Device: the same floor; a longer one would outlive a short session timeout.
 const RTSP_MIN_KEEPALIVE_INTERVAL_DEVICE: Duration = Duration::from_secs(1);
@@ -38,7 +38,7 @@ const RTSP_MIN_KEEPALIVE_INTERVAL_SERVER: Duration = Duration::from_secs(1);
 /// Headend: the same floor.
 const RTSP_MIN_KEEPALIVE_INTERVAL_HEADEND: Duration = Duration::from_secs(1);
 
-/// Embedded: a few interleaved frames. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a few interleaved frames. Provisional until measured (#4834): an RTSP session would exercise it.
 const RTSP_MAX_PENDING_MEDIA_FRAMES_EMBEDDED: usize = 8;
 /// Device: one service's frames.
 const RTSP_MAX_PENDING_MEDIA_FRAMES_DEVICE: usize = 32;
@@ -47,7 +47,7 @@ const RTSP_MAX_PENDING_MEDIA_FRAMES_SERVER: usize = 128;
 /// Headend: a whole multiplex's frames.
 const RTSP_MAX_PENDING_MEDIA_FRAMES_HEADEND: usize = 512;
 
-/// Embedded: a small socket read batch. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a small socket read batch. Provisional until measured (#4834): an RTSP session would exercise it.
 const RTSP_MAX_DRAIN_ITEMS_EMBEDDED: usize = 16;
 /// Device: a normal socket read batch.
 const RTSP_MAX_DRAIN_ITEMS_DEVICE: usize = 64;
@@ -56,7 +56,7 @@ const RTSP_MAX_DRAIN_ITEMS_SERVER: usize = 256;
 /// Headend: the largest read batch.
 const RTSP_MAX_DRAIN_ITEMS_HEADEND: usize = 1024;
 
-/// Embedded: one stale nonce retry. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: one stale nonce retry. No run-time cost: a timing or retry count.
 const RTSP_MAX_AUTH_RETRIES_EMBEDDED: u8 = 1;
 /// Device: a challenge and its refresh.
 const RTSP_MAX_AUTH_RETRIES_DEVICE: u8 = 2;
@@ -65,7 +65,7 @@ const RTSP_MAX_AUTH_RETRIES_SERVER: u8 = 4;
 /// Headend: the full stale refresh budget.
 const RTSP_MAX_AUTH_RETRIES_HEADEND: u8 = 8;
 
-/// Embedded: a few challenges. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a few challenges. Provisional until measured (#4834): an RTSP session would exercise it.
 const RTSP_MAX_AUTH_CHALLENGES_EMBEDDED: usize = 4;
 /// Device: Basic plus Digest.
 const RTSP_MAX_AUTH_CHALLENGES_DEVICE: usize = 8;

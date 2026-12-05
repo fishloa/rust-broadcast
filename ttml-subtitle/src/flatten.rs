@@ -1205,7 +1205,7 @@ impl Flow {
     }
 }
 
-/// Embedded: a short style chain on a small device. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a short style chain on a small device. Provisional until measured (#4834): a TTML parse would exercise it.
 const FLATTEN_MAX_STYLE_DEPTH_EMBEDDED: usize = 8;
 /// Device: one service's style graph.
 const FLATTEN_MAX_STYLE_DEPTH_DEVICE: usize = 16;

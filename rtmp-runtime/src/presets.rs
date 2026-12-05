@@ -57,7 +57,7 @@ const AMF0_MAX_VALUES_HEADEND: usize = 16_384;
 /// Every profile: 64 KiB of command body, several times a real `connect`.
 const SERVER_MAX_COMMAND_LEN: usize = 64 * 1024;
 
-/// Embedded: 2 wrong stream keys, a mistyped key and its retry. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 2 wrong stream keys, a mistyped key and its retry. No run-time cost: a timing or retry count.
 const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_EMBEDDED: u32 = 2;
 /// Device: 2 wrong stream keys, a mistyped key and its retry.
 const SERVER_MAX_FAILED_PUBLISH_ATTEMPTS_DEVICE: u32 = 2;
@@ -72,7 +72,7 @@ const SESSION_CHUNK_SIZE: u32 = 4096;
 const SESSION_WINDOW_ACK_SIZE: u32 = 2_500_000;
 /// Every profile: an ingest announces a 2 500 000-byte Set Peer Bandwidth, matching its window.
 const SESSION_PEER_BANDWIDTH: u32 = 2_500_000;
-/// Embedded: announce a 500 ms buffer before `play`. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: announce a 500 ms buffer before `play`. No run-time cost: a timing or retry count.
 const SESSION_PLAY_BUFFER_EMBEDDED: Duration = Duration::from_millis(500);
 /// Device: announce a 1 s buffer before `play`.
 const SESSION_PLAY_BUFFER_DEVICE: Duration = Duration::from_secs(1);

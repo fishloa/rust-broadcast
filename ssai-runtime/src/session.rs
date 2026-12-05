@@ -46,7 +46,7 @@ impl BreakState {
     }
 }
 
-/// Embedded: one channel's ad breaks on a small device. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: one channel's ad breaks on a small device. No run-time cost: a timing or retry count.
 const SSAI_MAX_SESSIONS_EMBEDDED: usize = 16;
 /// Device: one playback session plus a few followers.
 const SSAI_MAX_SESSIONS_DEVICE: usize = 64;
@@ -55,7 +55,7 @@ const SSAI_MAX_SESSIONS_SERVER: usize = 512;
 /// Headend: a whole multiplex's breaks.
 const SSAI_MAX_SESSIONS_HEADEND: usize = 2048;
 
-/// Embedded: a short decision on a small device. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a short decision on a small device. Provisional until measured (#4834): an SSAI session would exercise it.
 const SSAI_MAX_DECISION_ITEMS_EMBEDDED: usize = 8;
 /// Device: the identifiers one ad decision carries.
 const SSAI_MAX_DECISION_ITEMS_DEVICE: usize = 32;

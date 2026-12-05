@@ -209,7 +209,7 @@ const PRESET_MAX_CARRIED_BOX_BYTES_DEVICE: u64 = 0;
 const PRESET_MAX_CARRIED_BOX_BYTES_SERVER: u64 = BYTES_PER_MIB;
 /// Headend: carry 16 MiB of top-level box bodies, the packager's byte-exact rewrite bound.
 const PRESET_MAX_CARRIED_BOX_BYTES_HEADEND: u64 = 16 * BYTES_PER_MIB;
-/// Embedded: 1 MiB scanned for the next box after an impossible size. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1 MiB scanned for the next box after an impossible size. No run-time cost: a timing or retry count.
 const PRESET_MAX_RESYNC_SCAN_BYTES_EMBEDDED: u64 = BYTES_PER_MIB;
 /// Device: 64 MiB scanned for the next box.
 const PRESET_MAX_RESYNC_SCAN_BYTES_DEVICE: u64 = 64 * BYTES_PER_MIB;

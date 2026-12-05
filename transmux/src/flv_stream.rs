@@ -2603,7 +2603,7 @@ mod tests {
     }
 }
 
-/// Embedded: 16 levels and 1024 values, a small encoder's onMetaData. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 levels and 1024 values, a small encoder's onMetaData. No run-time cost: a timing or retry count.
 const FLV_DEMUX_AMF0_EMBEDDED: Amf0Limits = Amf0Limits {
     max_depth: 16,
     max_values: 1024,

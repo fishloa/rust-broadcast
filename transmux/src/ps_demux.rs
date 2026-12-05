@@ -2760,7 +2760,7 @@ mod unit_limit_tests {
     }
 }
 
-/// Embedded: 256 KiB examined to decide a stream's codec. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 256 KiB examined to decide a stream's codec. No run-time cost: a timing or retry count.
 const PS_DEMUX_MAX_PROBE_BYTES_EMBEDDED: usize = 256 * 1024;
 /// Device: 1 MiB, the probe the demuxer used before it became the caller's.
 const PS_DEMUX_MAX_PROBE_BYTES_DEVICE: usize = crate::units::BYTES_PER_MIB;
