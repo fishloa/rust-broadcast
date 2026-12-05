@@ -205,7 +205,14 @@ const PRESET_MAX_REMEMBERED_INDEXES_SERVER: usize = 16;
 /// Headend: 16 remembered sidx indexes, the packager's value.
 const PRESET_MAX_REMEMBERED_INDEXES_HEADEND: usize = 16;
 /// Every profile: the shared 4K-safe per-unit carried box ceiling (#4809).
-const PRESET_MAX_CARRIED_BOX_BYTES: u64 = 64 * broadcast_core::units::MIB;
+/// Embedded: carry no top-level box body for a rewrite. Provisional until measured on armv7/wasm32 (#4766).
+const PRESET_MAX_CARRIED_BOX_BYTES_EMBEDDED: u64 = 0;
+/// Device: carry no top-level box body for a rewrite.
+const PRESET_MAX_CARRIED_BOX_BYTES_DEVICE: u64 = 0;
+/// Server: carry 1 MiB of top-level box bodies, the origin's byte-exact rewrite bound.
+const PRESET_MAX_CARRIED_BOX_BYTES_SERVER: u64 = BYTES_PER_MIB;
+/// Headend: carry 16 MiB of top-level box bodies, the packager's byte-exact rewrite bound.
+const PRESET_MAX_CARRIED_BOX_BYTES_HEADEND: u64 = 16 * BYTES_PER_MIB;
 /// Embedded: 1 MiB scanned for the next box after an impossible size. Provisional until measured on armv7/wasm32 (#4766).
 const PRESET_MAX_RESYNC_SCAN_BYTES_EMBEDDED: u64 = BYTES_PER_MIB;
 /// Device: 64 MiB scanned for the next box.
@@ -290,7 +297,12 @@ impl Limits {
                 PRESET_MAX_REMEMBERED_INDEXES_SERVER,
                 PRESET_MAX_REMEMBERED_INDEXES_HEADEND,
             ),
-            max_carried_box_bytes: PRESET_MAX_CARRIED_BOX_BYTES,
+            max_carried_box_bytes: profile.select(
+                PRESET_MAX_CARRIED_BOX_BYTES_EMBEDDED,
+                PRESET_MAX_CARRIED_BOX_BYTES_DEVICE,
+                PRESET_MAX_CARRIED_BOX_BYTES_SERVER,
+                PRESET_MAX_CARRIED_BOX_BYTES_HEADEND,
+            ),
             max_resync_scan_bytes: profile.select(
                 PRESET_MAX_RESYNC_SCAN_BYTES_EMBEDDED,
                 PRESET_MAX_RESYNC_SCAN_BYTES_DEVICE,
@@ -488,7 +500,7 @@ mod limits_presets {
                 "max_remembered_indexes"
             );
             assert_eq!(
-                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES,
+                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES_EMBEDDED,
                 "max_carried_box_bytes"
             );
             assert_eq!(
@@ -553,7 +565,7 @@ mod limits_presets {
                 "max_remembered_indexes"
             );
             assert_eq!(
-                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES,
+                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES_DEVICE,
                 "max_carried_box_bytes"
             );
             assert_eq!(
@@ -618,7 +630,7 @@ mod limits_presets {
                 "max_remembered_indexes"
             );
             assert_eq!(
-                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES,
+                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES_SERVER,
                 "max_carried_box_bytes"
             );
             assert_eq!(
@@ -683,7 +695,7 @@ mod limits_presets {
                 "max_remembered_indexes"
             );
             assert_eq!(
-                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES,
+                limits.max_carried_box_bytes, PRESET_MAX_CARRIED_BOX_BYTES_HEADEND,
                 "max_carried_box_bytes"
             );
             assert_eq!(

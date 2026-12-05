@@ -3748,7 +3748,7 @@ mod headend_preset_pins {
                 max_item_ranges: 1 << 24,
                 max_zero_width_trun_samples: 1 << 20,
                 max_remembered_indexes: 16,
-                max_carried_box_bytes: 64 * MIB_U64,
+                max_carried_box_bytes: 16 * MIB_U64,
                 max_resync_scan_bytes: 1024 * MIB_U64,
                 max_mdat_ranges_per_fragment: 1 << 16,
                 max_top_level_boxes: 1 << 20,

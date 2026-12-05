@@ -1404,3 +1404,7 @@ This crate has never been published: there is no earlier release to migrate from
   form.
 - `Parse`, `Serialize` and the rest of the wire-format contract (`len`, `bits`, `error`, `reserved`, `timescale`, `wire`, `impl_spec_display!`) are imported from `broadcast_core`, not `broadcast_common`; name `broadcast_core::{Parse, Serialize}` to use this crate's types through the traits.
 - `cenc::CencScheme` is no longer re-exported; import `broadcast_core::cenc::CencScheme` (#4560).
+
+### Changed
+
+- Top-level carried-box bytes are a rewrite behaviour switch again: Embedded/Device 0, Server 1 MiB, Headend 16 MiB (the 4K sweep had briefly raised all four to 64 MiB) (#4809).

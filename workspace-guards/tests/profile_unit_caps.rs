@@ -95,9 +95,6 @@ fn document_and_media_unit_caps_are_equal_and_4k_safe() {
     caps("metadata item", |p| {
         isobmff::Limits::for_profile(p).max_metadata_item_bytes as usize
     });
-    caps("carried box", |p| {
-        isobmff::Limits::for_profile(p).max_carried_box_bytes as usize
-    });
     caps("ts pes unit", |p| {
         transmux::TsDemuxLimits::for_profile(p)
             .max_pes_unit_bytes
@@ -151,5 +148,9 @@ fn document_and_media_unit_caps_are_equal_and_4k_safe() {
     assert_eq!(
         broadcast_common::xml_chars::XmlLimits::for_profile(Profile::Embedded).max_bytes,
         128 << 20
+    );
+    assert_eq!(
+        isobmff::Limits::for_profile(Profile::Embedded).max_carried_box_bytes,
+        0
     );
 }
