@@ -2,14 +2,14 @@
 
 _Released 2026-12-05._
 
-### Changed
+## Upgrading
 
-- Copied `nz` and `timescale` test helpers now use `test_harness::values`; the `one_test_helper_home` guard pins the one home (#4794).
+These changes can stop code that uses the named items from compiling. They ship in a patch release; adjust the call sites listed:
 
-### Fixed
+- `TsDemuxLimits::for_profile` accepts real 4K and contribution media on every profile: a per-unit cap is a ceiling, not an allocation, so it is the same on all four. `max_pes_unit_bytes` is 64 MiB everywhere (was Embedded 2 MiB, Device 4 MiB, Server 4 MiB, Headend 4 MiB); `max_probe_backlog_bytes` is 64 MiB everywhere (was 1, 4, 4 and 4 MiB); `max_probe_backlog_total_bytes` is 64 MiB everywhere (was 4, 16, 64 and 64 MiB); `max_pes_total_bytes` holds one unit, Embedded 8 MiB to 64 MiB and Device 32 MiB to 64 MiB. The `transmux` binary's own 64 MiB PES unit ceiling is deleted, since the preset now carries it; its per-PID probe backlog rises from 4 MiB to 64 MiB (#4775).
+- `DiscontinuityKind::TimelineReanchored` is a struct variant `TimelineReanchored { step }`; match it with `{ .. }` (#4771).
 
-- `ts_hls` docs now state that HEVC in MPEG-2 TS segments is outside Apple's authoring spec (`private/specs-verified/hls/apple/hls-authoring-spec.md`, section 1.5) and that `StreamingTsHlsSegmenter` still segments it best-effort, leaving the refusal to the caller (#4837).
-- Smooth fragment probes treat a byte run with no `moof` as undetermined rather than clear (#4791).
+## Changes
 
 ### Added
 
@@ -21,6 +21,7 @@ _Released 2026-12-05._
 
 ### Changed
 
+- Copied `nz` and `timescale` test helpers now use `test_harness::values`; the `one_test_helper_home` guard pins the one home (#4794).
 - Every media-unit cap accepts real 4K media on every profile, at no profile below its old value: `RtpStreamLimits::max_au_bytes` 64 MiB (was 1/4/4/4 MiB), `PsDemuxLimits::max_unit_bytes` 64 MiB (was 4/16/64/64 MiB), `TsDemuxLimits::max_unattributed_bytes` 64 MiB (was 1/4/4/4 MiB) and `InterleaveLimits::max_held_bytes` 64 MiB (was 4/16/16/16 MiB). Each names `broadcast_core::units::UNIT_BYTES_4K` (#4809).
 - `PendingLimits::max_bytes` is 512 MiB on every profile (was 32/128/512/512 MiB) and `PsDemuxLimits::max_total_held_bytes` is 512 MiB (was 16/128/512/512 MiB), the old maxima (#4809).
 - `PsDemuxLimits::max_held_bytes` is 64 MiB on Embedded (was 8 MiB), enough to hold one 4K access unit while a track is announced; Device 64 MiB, Server and Headend 256 MiB are unchanged (#4809).
@@ -30,12 +31,10 @@ _Released 2026-12-05._
 - The RTP packetiser sets the marker bit only on the last packet of an AAC access unit, including after a discontinuity: RFC 3640 §3.1's marker is the end of the AU, not RFC 3551 §4.1's generic start-of-talkspurt. A fragmented first AU after a break is no longer discarded by reassemblers (#4781).
 - The `transmux` binary sizes its limits with `Profile::Headend` in place of its own constants. Its values are unchanged except the MP4/HEIF caps that were unlimited, which are now the preset's finite numbers (2^24 items, properties and references, 2^30 fragment samples, 2^24 item ranges, a 1 GiB resync scan); the 64 MiB TS PES unit ceiling stays the binary's own (#4766). The binary now keeps up to 16 MiB of top-level `free`, `skip`, `uuid` and file-level `meta` boxes it read (`max_carried_box_bytes` was 0) so a rewrite reproduces them byte-exact instead of dropping them (#4766).
 - Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
+- Technically breaking: `TsDemuxLimits::for_profile` accepts real 4K and contribution media on every profile: a per-unit cap is a ceiling, not an allocation, so it is the same on all four. `max_pes_unit_bytes` is 64 MiB everywhere (was Embedded 2 MiB, Device 4 MiB, Server 4 MiB, Headend 4 MiB); `max_probe_backlog_bytes` is 64 MiB everywhere (was 1, 4, 4 and 4 MiB); `max_probe_backlog_total_bytes` is 64 MiB everywhere (was 4, 16, 64 and 64 MiB); `max_pes_total_bytes` holds one unit, Embedded 8 MiB to 64 MiB and Device 32 MiB to 64 MiB. The `transmux` binary's own 64 MiB PES unit ceiling is deleted, since the preset now carries it; its per-PID probe backlog rises from 4 MiB to 64 MiB (#4775).
+- Technically breaking: `DiscontinuityKind::TimelineReanchored` is a struct variant `TimelineReanchored { step }`; match it with `{ .. }` (#4771).
 
-### Breaking
+### Fixed
 
-- `TsDemuxLimits::for_profile` accepts real 4K and contribution media on every profile: a per-unit cap is a ceiling, not an allocation, so it is the same on all four. `max_pes_unit_bytes` is 64 MiB everywhere (was Embedded 2 MiB, Device 4 MiB, Server 4 MiB, Headend 4 MiB); `max_probe_backlog_bytes` is 64 MiB everywhere (was 1, 4, 4 and 4 MiB); `max_probe_backlog_total_bytes` is 64 MiB everywhere (was 4, 16, 64 and 64 MiB); `max_pes_total_bytes` holds one unit, Embedded 8 MiB to 64 MiB and Device 32 MiB to 64 MiB. The `transmux` binary's own 64 MiB PES unit ceiling is deleted, since the preset now carries it; its per-PID probe backlog rises from 4 MiB to 64 MiB (#4775).
-- `DiscontinuityKind::TimelineReanchored` is a struct variant `TimelineReanchored { step }`; match it with `{ .. }` (#4771).
-
----
-
-Published from tag `transmux-v0.34.1`.
+- `ts_hls` docs now state that HEVC in MPEG-2 TS segments is outside Apple's authoring spec (`private/specs-verified/hls/apple/hls-authoring-spec.md`, section 1.5) and that `StreamingTsHlsSegmenter` still segments it best-effort, leaving the refusal to the caller (#4837).
+- Smooth fragment probes treat a byte run with no `moof` as undetermined rather than clear (#4791).
