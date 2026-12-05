@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Copied `nz` and `timescale` test helpers now use `test_harness::values`; the `one_test_helper_home` guard pins the one home (#4794).
+
 ### Added
 
 - `SmoothLimits::for_profile` sizes the chunk-run and codec-private-data caps for the four deployment profiles (#4766).

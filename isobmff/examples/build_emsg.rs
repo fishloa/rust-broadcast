@@ -6,12 +6,7 @@
 /// ```sh
 /// cargo run -p isobmff --example build_emsg
 /// ```
-use broadcast_core::timescale::Timescale;
 use isobmff::emsg::{EmsgBox, PresentationTime};
-
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
 
 fn dump(label: &str, b: &EmsgBox) {
     let bytes = b.to_vec().unwrap();
@@ -35,7 +30,7 @@ fn main() {
         flags: isobmff::emsg::EMSG_FLAGS,
         scheme_id_uri: "urn:scte:scte35:2013:bin",
         value: "",
-        timescale: Some(timescale(90_000)),
+        timescale: Some(test_harness::values::timescale(90_000)),
         presentation_time: PresentationTime::Delta(0),
         event_duration: 0xFFFF_FFFF,
         id: 1,
@@ -50,7 +45,7 @@ fn main() {
         flags: isobmff::emsg::EMSG_FLAGS,
         scheme_id_uri: "https://aomedia.org/emsg/ID3",
         value: "0",
-        timescale: Some(timescale(1000)),
+        timescale: Some(test_harness::values::timescale(1000)),
         presentation_time: PresentationTime::Absolute(123_456_789),
         event_duration: 0,
         id: 42,

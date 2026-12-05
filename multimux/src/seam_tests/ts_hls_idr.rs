@@ -223,14 +223,12 @@ async fn ts_hls_option_any_rap_restores_old_behaviour() {
     );
 }
 
-#[tokio::test]
-async fn hevc_program_on_ts_hls_fails_with_typed_error() {
-    let hevc = test_fixtures::path("ts/hevc/main.ts");
+async fn assert_ts_hls_output_refusal(fixture: &std::path::Path, expected: &str) {
     let (media, media_listener) = bind_tcp();
     let (admin, admin_listener) = bind_tcp();
     let mut cfg = config(
         media,
-        route(&hevc, vec![OutputKind::TsHls], TsHlsCutPolicy::default()),
+        route(fixture, vec![OutputKind::TsHls], TsHlsCutPolicy::default()),
     );
     cfg.admin = Some(AdminSpec::new(
         admin.to_string(),
@@ -265,13 +263,10 @@ async fn hevc_program_on_ts_hls_fails_with_typed_error() {
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "no output_error reported for an HEVC program on ts_hls"
+            "no output_error reported for a refused program on ts_hls"
         );
     };
-    assert_eq!(
-        error,
-        "ts_hls output cannot carry HEVC: HEVC is not allowed in MPEG-TS HLS segments"
-    );
+    assert_eq!(error, expected);
 
     let playlist = get_text(&client, &format!("http://{media}/cam/media.m3u8"))
         .await
@@ -281,6 +276,24 @@ async fn hevc_program_on_ts_hls_fails_with_typed_error() {
         "a failed ts_hls output must not publish segments: {playlist}"
     );
     server.abort();
+}
+
+#[tokio::test]
+async fn hevc_program_on_ts_hls_fails_with_typed_error() {
+    assert_ts_hls_output_refusal(
+        &test_fixtures::path("ts/hevc/main.ts"),
+        "ts_hls output cannot carry HEVC: HEVC needs an fMP4 route (LL-HLS or CMAF HLS): HEVC is not allowed in MPEG-TS HLS segments (Apple HLS Authoring Spec 1.5, private/specs-verified/hls/apple/hls-authoring-spec.md)",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn av1_program_on_ts_hls_fails_with_typed_error() {
+    assert_ts_hls_output_refusal(
+        &test_fixtures::path("mp4/av1.mp4"),
+        "ts_hls output cannot carry AV1: AV1 is not allowed in MPEG-TS HLS segments",
+    )
+    .await;
 }
 
 #[test]

@@ -7,6 +7,7 @@ private workspace helper and is never published.
 
 ### Added
 
+- The `one_test_helper_home` guard pins `nz`, `nz32` and `timescale` constructors to `test_harness::values` (#4794).
 - The test-module guard checks that duplicated small test helpers have one home (#4795).
 ### Changed
 - `public_fields` checks every published crate for public tuple fields, with a reasoned allowlist for wire newtypes (#4800).

@@ -10,10 +10,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+use test_harness::values::timescale;
 
 use crate::support::shared_it::{HANG_GUARD, nz};
 use broadcast_core::ids::TrackId;
-use broadcast_core::timescale::Timescale;
 use broadcast_net::backoff::ReconnectPolicy;
 use bytes::Bytes;
 use media_plane::trunk::{RetentionClass, Trunk};
@@ -127,14 +127,10 @@ impl PushTransport for ScriptedTransport {
     fn close(&mut self) {}
 }
 
-fn timescale() -> Timescale {
-    Timescale::try_new(90_000).expect("a non-zero timescale")
-}
-
 fn data_spec() -> TrackSpec {
     TrackSpec::new(
         TrackId::new(TRACK),
-        timescale(),
+        timescale(90_000),
         CodecConfig::Data {
             identity: DataIdentity::Ts {
                 stream_type: 0x06,

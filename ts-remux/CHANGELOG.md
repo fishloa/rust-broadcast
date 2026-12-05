@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Copied `nz` and `timescale` test helpers now use `test_harness::values`; the `one_test_helper_home` guard pins the one home (#4794).
+
 ### Breaking
 
 - `config::InputId` keeps its number private: build it with `new` and read it with `get` (#4800).

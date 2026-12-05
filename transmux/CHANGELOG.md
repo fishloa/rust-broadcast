@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Copied `nz` and `timescale` test helpers now use `test_harness::values`; the `one_test_helper_home` guard pins the one home (#4794).
+
 ### Fixed
 
+- `ts_hls` docs now state that HEVC in MPEG-2 TS segments is outside Apple's authoring spec (`private/specs-verified/hls/apple/hls-authoring-spec.md`, section 1.5) and that `StreamingTsHlsSegmenter` still segments it best-effort, leaving the refusal to the caller (#4837).
 - Smooth fragment probes treat a byte run with no `moof` as undetermined rather than clear (#4791).
 
 ### Added

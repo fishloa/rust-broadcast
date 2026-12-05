@@ -30,6 +30,7 @@ serde         = { version = "1", default-features = false, features = ["derive",
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
+test-harness = { path = "../test-harness" }
 [features]
 default = ["std"]
 std     = ["jiff/std", "scte35-splice/std", "isobmff/std", "serde?/std", "broadcast-hls/std"]

@@ -8,6 +8,14 @@
 //! so it is independently decodable — there is no init/`#EXT-X-MAP` segment, as
 //! that is a CMAF-only concept (RFC 8216 §4.3.2.5 applies only to fMP4 media).
 //!
+//! HEVC in MPEG-2 TS segments is outside Apple's HLS Authoring Spec 1.5,
+//! which requires fMP4 for HEVC
+//! (`private/specs-verified/hls/apple/hls-authoring-spec.md`, section 1.5).
+//! This low-level segmenter does not refuse it: it segments any codec the
+//! caller announces, on a best-effort basis. An origin that must stay inside
+//! the authoring spec refuses HEVC on this output and sends it to an fMP4
+//! route (LL-HLS or CMAF HLS); that decision belongs to the caller.
+//!
 //! # Behaviour
 //!
 //! [`StreamingTsHlsSegmenter`] segments at keyframe boundaries on the **anchor

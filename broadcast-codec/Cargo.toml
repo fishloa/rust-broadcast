@@ -18,6 +18,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
 
+[dev-dependencies]
+test-harness = { path = "../test-harness" }
+
 [features]
 default = ["std"]
 std = ["broadcast-core/std"]

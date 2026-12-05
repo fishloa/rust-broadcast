@@ -1783,6 +1783,7 @@ mod tests {
     use super::*;
     use broadcast_core::ids::TrackId;
     use broadcast_core::stage::Instant;
+    use test_harness::values::timescale;
     use transmux::TrackSpec;
     use transmux::ir::{CodecConfig, DataCarriage, DataIdentity, SampleFlags};
     use transmux::mux_stage::{MuxInput, MuxOutput};
@@ -1821,10 +1822,6 @@ mod tests {
             self.finished = true;
             Ok(())
         }
-    }
-
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("non-zero")
     }
 
     fn data_spec(id: u32, scale: u32) -> TrackSpec {
@@ -1934,19 +1931,15 @@ mod tests {
 mod equality_tests {
     use super::*;
     use broadcast_core::ids::TrackId;
-    use broadcast_core::timescale::Timescale;
     use mpeg_ts::pid::Pid;
     use mpeg_ts::ts::Pcr;
     use std::sync::Arc;
+    use test_harness::values::timescale;
     use transmux::ir::{
         CodecConfig, DataCarriage, DataIdentity, DegradationRecord, DisplayInfo, EventProvenance,
         InputDegradation, Provenance, SampleFlags, SampleProtection, SampleTiming,
     };
     use transmux::{PcrSample, SkippedTrack, TrackSpec};
-
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("non-zero")
-    }
 
     fn spec(id: u32) -> TrackSpec {
         TrackSpec::new(
