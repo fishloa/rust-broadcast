@@ -14,7 +14,7 @@ use broadcast_core::Profile;
 #[cfg(feature = "tokio")]
 use core::num::NonZeroUsize;
 
-/// Embedded: 8192 packets, over 5 s of a 15 Mbit/s stream in the loss window. No run-time cost: a timing or retry count.
+/// Embedded: 8192 packets, over 5 s of a 15 Mbit/s stream in the loss window. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const RECEIVER_MAX_TRACKED_WINDOW_EMBEDDED: u32 = 1 << 13;
 /// Device: 32 768 packets, over 5 s of a 60 Mbit/s 4K stream.
 const RECEIVER_MAX_TRACKED_WINDOW_DEVICE: u32 = 1 << 15;
@@ -23,7 +23,7 @@ const RECEIVER_MAX_TRACKED_WINDOW_SERVER: u32 = 1 << 18;
 /// Headend: 262 144 packets, a contribution link's high-latency window.
 const RECEIVER_MAX_TRACKED_WINDOW_HEADEND: u32 = 1 << 18;
 
-/// Embedded: 64 queued too-late skips between drains. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 queued too-late skips between drains. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const RECEIVER_MAX_PENDING_SKIPS_EMBEDDED: usize = 64;
 /// Device: 256 queued too-late skips between drains.
 const RECEIVER_MAX_PENDING_SKIPS_DEVICE: usize = 256;
@@ -41,7 +41,7 @@ const RECEIVER_MAX_OUTSTANDING_ACKS_SERVER: usize = 1024;
 /// Headend: 4096 unanswered full ACKs on a long-haul link.
 const RECEIVER_MAX_OUTSTANDING_ACKS_HEADEND: usize = 4096;
 
-/// Embedded: 4096 sequence numbers expanded from one NAK. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 4096 sequence numbers expanded from one NAK. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const SENDER_MAX_NAK_SEQS_PER_PACKET_EMBEDDED: usize = 1 << 12;
 /// Device: 16 384 sequence numbers expanded from one NAK.
 const SENDER_MAX_NAK_SEQS_PER_PACKET_DEVICE: usize = 1 << 14;
@@ -59,7 +59,7 @@ const SENDER_MIN_RETRANSMIT_INTERVAL_SERVER: Duration = Duration::from_millis(20
 /// Headend: 20 ms between resends of one packet.
 const SENDER_MIN_RETRANSMIT_INTERVAL_HEADEND: Duration = Duration::from_millis(20);
 
-/// Embedded: 4 packets per pacing burst keep a small device's socket buffer short. No run-time cost: a timing or retry count.
+/// Embedded: 4 packets per pacing burst keep a small device's socket buffer short. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const SENDER_PACING_BURST_PACKETS_EMBEDDED: usize = 4;
 /// Device: 8 packets per pacing burst.
 const SENDER_PACING_BURST_PACKETS_DEVICE: usize = 8;
@@ -128,7 +128,7 @@ const HANDSHAKE_MTU_SERVER: u32 = 1500;
 /// Headend: a 1500-byte Ethernet MTU, libsrt's default.
 const HANDSHAKE_MTU_HEADEND: u32 = 1500;
 
-/// Embedded: 1024 packets in flight, a LAN round trip at tens of megabits. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1024 packets in flight, a LAN round trip at tens of megabits. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const HANDSHAKE_FLOW_WINDOW_EMBEDDED: u32 = 1024;
 /// Device: 4096 packets in flight.
 const HANDSHAKE_FLOW_WINDOW_DEVICE: u32 = 4096;
@@ -205,7 +205,7 @@ mod io_values {
     pub(super) const IO_WRITE_TIMEOUT_SERVER: Duration = Duration::from_secs(5);
     /// Headend: 10 s for one send on a congested egress.
     pub(super) const IO_WRITE_TIMEOUT_HEADEND: Duration = Duration::from_secs(10);
-    /// Embedded: 256 packets per drift-sampling window. No run-time cost: a timing or retry count.
+    /// Embedded: 256 packets per drift-sampling window. Measured (#4834): exercised on a real fixture by the Embedded harness.
     pub(super) const IO_DRIFT_SAMPLE_COUNT_EMBEDDED: u32 = 256;
     /// Device: 512 packets per drift-sampling window.
     pub(super) const IO_DRIFT_SAMPLE_COUNT_DEVICE: u32 = 512;
@@ -216,7 +216,7 @@ mod io_values {
     /// Every profile: pace DATA to 1 Gbit/s, libsrt's default `MAXBW`.
     pub(super) const IO_MAX_BW: crate::livecc::MaxBwConfig =
         crate::livecc::MaxBwConfig::Set(125_000_000);
-    /// Embedded: 512 inbound datagrams queued per connection. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: 512 inbound datagrams queued per connection. Measured (#4834): exercised on a real fixture by the Embedded harness.
     pub(super) const CHANNEL_RX_EMBEDDED: NonZeroUsize = non_zero(512);
     /// Device: 1024 inbound datagrams queued per connection.
     pub(super) const CHANNEL_RX_DEVICE: NonZeroUsize = non_zero(1024);
@@ -224,7 +224,7 @@ mod io_values {
     pub(super) const CHANNEL_RX_SERVER: NonZeroUsize = non_zero(4096);
     /// Headend: 16 384 inbound datagrams queued per connection.
     pub(super) const CHANNEL_RX_HEADEND: NonZeroUsize = non_zero(16_384);
-    /// Embedded: 128 unrouted datagrams queued. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: 128 unrouted datagrams queued. Measured (#4834): exercised on a real fixture by the Embedded harness.
     pub(super) const CHANNEL_UNROUTED_EMBEDDED: NonZeroUsize = non_zero(128);
     /// Device: 256 unrouted datagrams queued.
     pub(super) const CHANNEL_UNROUTED_DEVICE: NonZeroUsize = non_zero(256);
@@ -232,7 +232,7 @@ mod io_values {
     pub(super) const CHANNEL_UNROUTED_SERVER: NonZeroUsize = non_zero(1024);
     /// Headend: 4096 unrouted datagrams queued.
     pub(super) const CHANNEL_UNROUTED_HEADEND: NonZeroUsize = non_zero(4096);
-    /// Embedded: 128 payloads queued to send. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: 128 payloads queued to send. Measured (#4834): exercised on a real fixture by the Embedded harness.
     pub(super) const CHANNEL_SEND_EMBEDDED: NonZeroUsize = non_zero(128);
     /// Device: 256 payloads queued to send.
     pub(super) const CHANNEL_SEND_DEVICE: NonZeroUsize = non_zero(256);
@@ -240,7 +240,7 @@ mod io_values {
     pub(super) const CHANNEL_SEND_SERVER: NonZeroUsize = non_zero(1024);
     /// Headend: 4096 payloads queued to send.
     pub(super) const CHANNEL_SEND_HEADEND: NonZeroUsize = non_zero(4096);
-    /// Embedded: 512 delivered items awaiting the application. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: 512 delivered items awaiting the application. Measured (#4834): exercised on a real fixture by the Embedded harness.
     pub(super) const CHANNEL_DELIVER_EMBEDDED: NonZeroUsize = non_zero(512);
     /// Device: 1024 delivered items awaiting the application.
     pub(super) const CHANNEL_DELIVER_DEVICE: NonZeroUsize = non_zero(1024);
@@ -248,7 +248,7 @@ mod io_values {
     pub(super) const CHANNEL_DELIVER_SERVER: NonZeroUsize = non_zero(4096);
     /// Headend: 16 384 delivered items awaiting the application.
     pub(super) const CHANNEL_DELIVER_HEADEND: NonZeroUsize = non_zero(16_384);
-    /// Embedded: 8 finished handshakes awaiting `accept`. Measured over the Embedded paths against the 256 MiB budget (#4834).
+    /// Embedded: 8 finished handshakes awaiting `accept`. Measured (#4834): exercised on a real fixture by the Embedded harness.
     pub(super) const CHANNEL_ACCEPT_EMBEDDED: NonZeroUsize = non_zero(8);
     /// Device: 16 finished handshakes awaiting `accept`.
     pub(super) const CHANNEL_ACCEPT_DEVICE: NonZeroUsize = non_zero(16);

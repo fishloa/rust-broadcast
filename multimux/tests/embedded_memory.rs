@@ -35,15 +35,25 @@ const FEED_BYTES: usize = 64 * 1024;
 const PLAYLIST_URL: &str = "http://fixture.invalid/index.m3u8";
 /// Steps a host loop may take before the client is declared stuck.
 const MAX_STEPS: usize = 4096;
+/// SRT payload size inside one SRT packet.
+const SRT_PAYLOAD_BYTES: usize = 1024;
+/// SRT packets sent over loopback from the 1080p capture.
+const SRT_PACKETS: usize = 512;
+/// Seconds allowed for the SRT rendezvous and payload delivery.
+const SRT_WAIT_SECS: u64 = 30;
 
-fn measure(name: &str, f: impl FnOnce()) -> usize {
-    let (peak, ()) = ALLOC.peak_during(f);
+fn report(name: &str, peak: usize) -> usize {
     eprintln!("EMBEDDED_PEAK {name} {peak} bytes");
     assert!(
         peak < BUDGET,
         "{name} held {peak} live bytes, over {BUDGET}"
     );
     peak
+}
+
+fn measure(name: &str, f: impl FnOnce()) -> usize {
+    let (peak, ()) = ALLOC.peak_during(f);
+    report(name, peak)
 }
 
 fn ts_samples(bytes: &[u8]) -> usize {
@@ -217,38 +227,64 @@ fn si_epg(bytes: &[u8]) -> usize {
 }
 
 fn dash_pull() -> usize {
-    let _config = dash_runtime::client::DashConfig::new(
+    let config = dash_runtime::client::DashConfig::new(
         dash_runtime::client::DashTimings::for_profile(Profile::Embedded),
         dash_runtime::client::DashBounds::for_profile(Profile::Embedded),
     );
-    let run = test_harness::dash::loopback::play(
-        "manifest.mpd",
+    let mut opts = test_harness::dash::loopback::Drive::default();
+    opts.dash = config;
+    let run = test_harness::dash::loopback::drive(
+        &format!("http://{}/manifest.mpd", test_harness::dash::loopback::HOST),
         dash_runtime::client::PullLimits::for_profile(Profile::Embedded),
+        &mut test_harness::dash::loopback::Origin::new(),
+        &mut opts,
     );
     run.samples().values().map(Vec::len).sum()
 }
 
-fn srt_receive(bytes: &[u8]) -> usize {
+async fn srt_receive(bytes: &[u8]) -> usize {
+    use srt_runtime::io::{SrtSocket, SrtSocketConfig};
+    use tokio::net::UdpSocket;
+
     let handshake = srt_runtime::HandshakeConfig::for_profile(Profile::Embedded);
-    let _arq = srt_runtime::arq::ArqBounds::for_profile(Profile::Embedded);
-    let _io = srt_runtime::io::IoConfig::for_profile(Profile::Embedded);
-    let _channels = srt_runtime::io::ChannelCapacities::for_profile(Profile::Embedded);
-    let mut receiver = srt_runtime::arq::Receiver::new(
-        1,
-        1,
-        handshake.max_flow_window_size,
-        handshake.mtu,
-        srt_runtime::arq::ReceiverBounds::for_profile(Profile::Embedded),
+    let io = srt_runtime::io::IoConfig::for_profile(Profile::Embedded);
+    let config = SrtSocketConfig::new(handshake, io, broadcast_net::net::UdpOptions::new());
+    let first = UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("bind the first loopback socket");
+    let second = UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("bind the second loopback socket");
+    let first_addr = first.local_addr().expect("first peer address");
+    let second_addr = second.local_addr().expect("second peer address");
+    let (sender, receiver) =
+        tokio::time::timeout(std::time::Duration::from_secs(SRT_WAIT_SECS), async {
+            tokio::join!(
+                SrtSocket::rendezvous_from_socket(first, second_addr, config.clone()),
+                SrtSocket::rendezvous_from_socket(second, first_addr, config),
+            )
+        })
+        .await
+        .expect("SRT rendezvous timed out");
+    let (mut sender, mut receiver) = (
+        sender.expect("sender rendezvous"),
+        receiver.expect("receiver rendezvous"),
     );
-    let mut fed = 0usize;
-    for piece in bytes.chunks(FEED_BYTES) {
-        for (offset, _) in piece.iter().enumerate() {
-            let sequence = u32::try_from(offset).expect("a feed offset fits a sequence number");
-            receiver.feed_data(sequence, Instant::ZERO);
-            fed += 1;
+    let packets: Vec<_> = bytes.chunks(SRT_PAYLOAD_BYTES).take(SRT_PACKETS).collect();
+    tokio::time::timeout(std::time::Duration::from_secs(SRT_WAIT_SECS), async {
+        for packet in &packets {
+            sender.send(packet).await.expect("send SRT payload");
         }
-    }
-    fed + usize::try_from(receiver.ack_point()).expect("an ack point fits")
+        let mut delivered = 0usize;
+        for _ in 0..packets.len() {
+            let got = receiver.recv().await.expect("receive SRT payload");
+            assert!(got.is_some(), "SRT stream ended early");
+            delivered += 1;
+        }
+        delivered
+    })
+    .await
+    .expect("SRT payload delivery timed out")
 }
 
 fn rtmp_ingest(bytes: &[u8]) -> usize {
@@ -270,12 +306,18 @@ fn rtmp_ingest(bytes: &[u8]) -> usize {
     }
     assert!(client.is_publishing(), "the RTMP client never published");
     let timestamp = rtmp_runtime::ids::Timestamp::ZERO;
+    let mut media = 0usize;
     for piece in bytes.chunks(FEED_BYTES) {
-        let _ = server
+        let (_, events) = server
             .handle_data(&client.send_video(timestamp, piece).expect("video message"))
             .expect("server ingest");
+        media += events
+            .iter()
+            .filter(|event| matches!(event, rtmp_runtime::server::ServerEvent::Media { .. }))
+            .count();
     }
-    bytes.len()
+    assert!(media > 0, "the RTMP server emitted no media event");
+    media
 }
 
 fn flv_demux(bytes: &[u8]) -> usize {
@@ -376,8 +418,8 @@ fn broadcast_client(config: Config, playlist: &[u8]) -> usize {
     events
 }
 
-#[test]
-fn embedded_paths_stay_under_the_256_mib_budget() {
+#[tokio::test(flavor = "current_thread")]
+async fn embedded_paths_stay_under_the_256_mib_budget() {
     let ts_1080 = test_fixtures::read(TS_1080P);
     let ts_4k = test_fixtures::require_bytes(TS_4K, "embedded_memory");
     let mp4_4k = test_fixtures::require_bytes(MP4_4K, "embedded_memory");
@@ -430,9 +472,11 @@ fn embedded_paths_stay_under_the_256_mib_budget() {
         assert!(dash_pull() > 0, "the DASH client delivered no sample");
     });
 
-    measure("srt-receive-loopback", || {
-        assert!(srt_receive(&ts_1080) > 0, "the SRT receiver fed no packet");
-    });
+    ALLOC.reset();
+    let base = ALLOC.live();
+    let delivered = srt_receive(&ts_1080).await;
+    assert_eq!(delivered, SRT_PACKETS, "SRT loopback lost payload packets");
+    report("srt-receive-loopback", ALLOC.peak().saturating_sub(base));
 
     measure("rtmp-ingest-sans-io", || {
         let bytes = test_fixtures::read("flv/av.flv");

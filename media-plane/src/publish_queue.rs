@@ -286,7 +286,7 @@ mod tests {
     }
 }
 
-/// Embedded: 2 segments queued behind a stalled pin. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 2 segments queued behind a stalled pin. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_EMBEDDED: usize = 2;
 /// Device: 4 segments queued behind a stalled pin.
 const PUBLISH_QUEUE_MAX_QUEUED_SEGMENTS_DEVICE: usize = 4;

@@ -59,7 +59,7 @@ const LIVE_EDGE_TARGET_DURATIONS: f64 = 3.0;
 /// One init segment's byte ceiling on every profile: init boxes stay far under it, and a ceiling allocates nothing (#4766).
 const INIT_MAX_BYTES: usize = 16 << 20;
 
-/// Embedded: a few error reports. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a few error reports. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const CLIENT_MAX_PENDING_ERRORS_EMBEDDED: usize = 32;
 /// Device: one session's error reports.
 const CLIENT_MAX_PENDING_ERRORS_DEVICE: usize = 64;
@@ -68,7 +68,7 @@ const CLIENT_MAX_PENDING_ERRORS_SERVER: usize = 256;
 /// Headend: the full error history.
 const CLIENT_MAX_PENDING_ERRORS_HEADEND: usize = 1024;
 
-/// Embedded: a few init generations. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a few init generations. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const CLIENT_MAX_INIT_SLOTS_EMBEDDED: usize = 8;
 /// Device: one service's init generations.
 const CLIENT_MAX_INIT_SLOTS_DEVICE: usize = 16;
@@ -77,7 +77,7 @@ const CLIENT_MAX_INIT_SLOTS_SERVER: usize = 64;
 /// Headend: the full init history.
 const CLIENT_MAX_INIT_SLOTS_HEADEND: usize = 256;
 
-/// Embedded: a few remembered diagnostics. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a few remembered diagnostics. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const CLIENT_MAX_REPORTED_DIAGNOSTICS_EMBEDDED: usize = 256;
 /// Device: one session's diagnostics.
 const CLIENT_MAX_REPORTED_DIAGNOSTICS_DEVICE: usize = 1024;
@@ -116,7 +116,7 @@ const CLIENT_RELOAD_DIVISOR_HEADEND: core::num::NonZeroU32 = match core::num::No
     None => core::num::NonZeroU32::MIN,
 };
 
-/// Embedded: a small feed unit. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a small feed unit. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const CLIENT_DEMUX_FEED_BYTES_EMBEDDED: NonZeroUsize = match NonZeroUsize::new(16 << 10) {
     Some(n) => n,
     None => NonZeroUsize::MIN,
@@ -137,7 +137,7 @@ const CLIENT_DEMUX_FEED_BYTES_HEADEND: NonZeroUsize = match NonZeroUsize::new(25
     None => NonZeroUsize::MIN,
 };
 
-/// Embedded: a few outstanding fetches. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: a few outstanding fetches. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const CLIENT_MAX_OUTSTANDING_RESOURCE_FETCHES_EMBEDDED: NonZeroUsize = match NonZeroUsize::new(4) {
     Some(n) => n,
     None => NonZeroUsize::MIN,

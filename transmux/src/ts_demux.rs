@@ -19270,7 +19270,7 @@ const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES: usize = broadcast_core::units::UNIT_BYTE
 const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Every profile: the shared 4K-safe per-unit unattributed PES unit ceiling (#4809).
 const TS_DEMUX_MAX_UNATTRIBUTED_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
-/// Embedded: 1024 queued degradation events between drains. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1024 queued degradation events between drains. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const TS_DEMUX_MAX_DEGRADED_EVENTS_EMBEDDED: usize = 1024;
 /// Device: 65 536 queued degradation events between drains.
 const TS_DEMUX_MAX_DEGRADED_EVENTS_DEVICE: usize = 65_536;
@@ -19278,7 +19278,7 @@ const TS_DEMUX_MAX_DEGRADED_EVENTS_DEVICE: usize = 65_536;
 const TS_DEMUX_MAX_DEGRADED_EVENTS_SERVER: usize = 1 << 20;
 /// Headend: 1 048 576 queued degradation events across a multiplex.
 const TS_DEMUX_MAX_DEGRADED_EVENTS_HEADEND: usize = 1 << 20;
-/// Embedded: 8 programmes, room for a small MPTS around the one played. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 8 programmes, room for a small MPTS around the one played. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const TS_DEMUX_MAX_PROGRAMS_EMBEDDED: usize = 8;
 /// Device: 64 programmes, above any terrestrial or satellite multiplex a player tunes.
 const TS_DEMUX_MAX_PROGRAMS_DEVICE: usize = 64;
@@ -19286,7 +19286,7 @@ const TS_DEMUX_MAX_PROGRAMS_DEVICE: usize = 64;
 const TS_DEMUX_MAX_PROGRAMS_SERVER: usize = 512;
 /// Headend: 512 programmes, far above a real multiplex.
 const TS_DEMUX_MAX_PROGRAMS_HEADEND: usize = 512;
-/// Embedded: 32 elementary PIDs, a few per programme. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 32 elementary PIDs, a few per programme. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const TS_DEMUX_MAX_ES_PIDS_EMBEDDED: usize = 32;
 /// Device: 256 elementary PIDs across the programmes it follows.
 const TS_DEMUX_MAX_ES_PIDS_DEVICE: usize = 256;
@@ -19294,7 +19294,7 @@ const TS_DEMUX_MAX_ES_PIDS_DEVICE: usize = 256;
 const TS_DEMUX_MAX_ES_PIDS_SERVER: usize = 2048;
 /// Headend: 2048 elementary PIDs, a whole multiplex.
 const TS_DEMUX_MAX_ES_PIDS_HEADEND: usize = 2048;
-/// Embedded: 64 MiB of in-progress PES across its few PIDs, room for one largest access unit. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 MiB of in-progress PES across its few PIDs, room for one largest access unit. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const TS_DEMUX_MAX_PES_TOTAL_BYTES_EMBEDDED: usize = 64 * crate::units::BYTES_PER_MIB;
 /// Device: 64 MiB of in-progress PES across one service's PIDs, room for one largest access unit.
 const TS_DEMUX_MAX_PES_TOTAL_BYTES_DEVICE: usize = 64 * crate::units::BYTES_PER_MIB;

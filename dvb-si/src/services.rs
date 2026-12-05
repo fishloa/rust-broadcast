@@ -155,7 +155,7 @@ impl ServiceListLimits {
     }
 }
 
-/// Embedded: 64 services on one program. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 services on one program. Provisional until measured (#4834): a service-list collection would exercise it.
 const SERVICES_MAX_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(64);
 /// Device: 256 services a player may see in one SDT.
 const SERVICES_MAX_DEVICE: NonZeroUsize = crate::preset_units::non_zero(256);

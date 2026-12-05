@@ -442,7 +442,7 @@ impl Stage for InterleaveStage {
     }
 }
 
-/// Embedded: 256 samples, a few seconds of one programme's tracks. No run-time cost: a timing or retry count.
+/// Embedded: 256 samples, a few seconds of one programme's tracks. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const INTERLEAVE_MAX_HELD_SAMPLES_EMBEDDED: core::num::NonZeroUsize = crate::units::non_zero(256);
 /// Device: 512 samples, the origin's push interleave depth.
 const INTERLEAVE_MAX_HELD_SAMPLES_DEVICE: core::num::NonZeroUsize = crate::units::non_zero(512);

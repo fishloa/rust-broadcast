@@ -363,7 +363,7 @@ impl SiMuxLimits {
     }
 }
 
-/// Embedded: 16 rejected sections on one program. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 rejected sections on one program. Provisional until measured (#4834): an SI mux run would exercise it.
 const MUX_REJECTED_EMBEDDED: NonZeroUsize = crate::preset_units::non_zero(16);
 /// Device: 64 rejected sections a player may log.
 const MUX_REJECTED_DEVICE: NonZeroUsize = crate::preset_units::non_zero(64);

@@ -6,6 +6,10 @@
 
 - `pump::RawLimits::for_profile` sizes the raw resynchronisation buffer by `broadcast_core::Profile` (Embedded now spans a corrupt prefix plus a worst-case 8202-byte packet); every field has a typed `with_*` setter (#4766).
 
+### Changed
+
+- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
+
 ## [17.0.0] - 2026-12-04
 ### Breaking
 
@@ -21,7 +25,6 @@
 - Version-only lockstep patch with `dvb-bbframe` 16.0.1; no change in this crate.
 
 - `ts::PacketReassembler` is built on `mpeg_ts::unit::UnitReassembler` (back-to-back packets, authoritative pointer); an empty PUSI payload now drops sync and a continuation with no packet in progress is ignored only for formats that forbid it (#4402).
-- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 
 ### Fixed
 

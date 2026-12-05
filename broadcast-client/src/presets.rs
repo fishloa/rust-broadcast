@@ -46,7 +46,7 @@ const SESSION_MAX_MANIFEST_BYTES: usize = 16 << 20;
 const SESSION_MAX_SEGMENT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Every profile: 4 KiB, far above a 16-byte AES-128 key response.
 const SESSION_MAX_KEY_BYTES: usize = 4096;
-/// Embedded: 2 segment or part requests in flight, one ahead of playback. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 2 segment or part requests in flight, one ahead of playback. Provisional until measured (#4834): a playout session processing media and events would exercise it.
 const SESSION_MAX_INFLIGHT_SEGMENTS_EMBEDDED: usize = 2;
 /// Device: 4 segment or part requests in flight, enough for LL-HLS part prefetch.
 const SESSION_MAX_INFLIGHT_SEGMENTS_DEVICE: usize = 4;
@@ -54,7 +54,7 @@ const SESSION_MAX_INFLIGHT_SEGMENTS_DEVICE: usize = 4;
 const SESSION_MAX_INFLIGHT_SEGMENTS_SERVER: usize = 4;
 /// Headend: 8 in flight for many renditions at once.
 const SESSION_MAX_INFLIGHT_SEGMENTS_HEADEND: usize = 8;
-/// Embedded: 4096 events between host polls. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 4096 events between host polls. Provisional until measured (#4834): a playout session processing media and events would exercise it.
 const SESSION_MAX_QUEUED_EVENTS_EMBEDDED: usize = 4096;
 /// Device: 16 384 events between host polls.
 const SESSION_MAX_QUEUED_EVENTS_DEVICE: usize = 16_384;
@@ -62,7 +62,7 @@ const SESSION_MAX_QUEUED_EVENTS_DEVICE: usize = 16_384;
 const SESSION_MAX_QUEUED_EVENTS_SERVER: usize = 100_000;
 /// Headend: 100 000 events between host polls.
 const SESSION_MAX_QUEUED_EVENTS_HEADEND: usize = 100_000;
-/// Embedded: 64 MiB of queued sample bytes, room for one largest unit. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 MiB of queued sample bytes, room for one largest unit. Provisional until measured (#4834): a playout session processing media and events would exercise it.
 const SESSION_MAX_QUEUED_BYTES_EMBEDDED: usize = 64 << 20;
 /// Device: 64 MiB of queued sample bytes, room for one largest unit.
 const SESSION_MAX_QUEUED_BYTES_DEVICE: usize = 64 << 20;
@@ -78,7 +78,7 @@ const SESSION_MAX_RECORDED_BUFFER_INPUTS_DEVICE: usize = 262_144;
 const SESSION_MAX_RECORDED_BUFFER_INPUTS_SERVER: usize = 1_000_000;
 /// Headend: 1 000 000 recorded buffering inputs.
 const SESSION_MAX_RECORDED_BUFFER_INPUTS_HEADEND: usize = 1_000_000;
-/// Embedded: 256 samples per keep lane. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 256 samples per keep lane. Provisional until measured (#4834): a playout session processing media and events would exercise it.
 const SESSION_KEEP_LANE_CEILING_EMBEDDED: usize = 256;
 /// Device: 512 samples per keep lane.
 const SESSION_KEEP_LANE_CEILING_DEVICE: usize = 512;
@@ -86,7 +86,7 @@ const SESSION_KEEP_LANE_CEILING_DEVICE: usize = 512;
 const SESSION_KEEP_LANE_CEILING_SERVER: usize = 1024;
 /// Headend: 2048 samples per keep lane.
 const SESSION_KEEP_LANE_CEILING_HEADEND: usize = 2048;
-/// Embedded: 256 samples held for reordering. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 256 samples held for reordering. Provisional until measured (#4834): a playout session processing media and events would exercise it.
 const SESSION_MAX_REORDER_AHEAD_EMBEDDED: usize = 256;
 /// Device: 512 samples held for reordering.
 const SESSION_MAX_REORDER_AHEAD_DEVICE: usize = 512;
@@ -94,7 +94,7 @@ const SESSION_MAX_REORDER_AHEAD_DEVICE: usize = 512;
 const SESSION_MAX_REORDER_AHEAD_SERVER: usize = 1024;
 /// Headend: 2048 samples held for reordering.
 const SESSION_MAX_REORDER_AHEAD_HEADEND: usize = 2048;
-/// Embedded: 256 notices reported per kind. No run-time cost: a timing or retry count.
+/// Embedded: 256 notices reported per kind. Provisional until measured (#4834): a playout session processing media and events would exercise it.
 const SESSION_MAX_REPORTED_NOTICES_EMBEDDED: usize = 256;
 /// Device: 512 notices reported per kind.
 const SESSION_MAX_REPORTED_NOTICES_DEVICE: usize = 512;
@@ -102,7 +102,7 @@ const SESSION_MAX_REPORTED_NOTICES_DEVICE: usize = 512;
 const SESSION_MAX_REPORTED_NOTICES_SERVER: usize = 1024;
 /// Headend: 4096 notices reported per kind.
 const SESSION_MAX_REPORTED_NOTICES_HEADEND: usize = 4096;
-/// Embedded: 8 SDP media sections, video, audio and metadata. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 8 SDP media sections, video, audio and metadata. Provisional until measured (#4834): a playout session processing media and events would exercise it.
 const SESSION_MAX_SDP_TRACKS_EMBEDDED: usize = 8;
 /// Device: 16 SDP media sections.
 const SESSION_MAX_SDP_TRACKS_DEVICE: usize = 16;
@@ -110,7 +110,7 @@ const SESSION_MAX_SDP_TRACKS_DEVICE: usize = 16;
 const SESSION_MAX_SDP_TRACKS_SERVER: usize = 16;
 /// Headend: 64 SDP media sections from a multi-camera encoder.
 const SESSION_MAX_SDP_TRACKS_HEADEND: usize = 64;
-/// Embedded: 2 parked prefix buffers. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 2 parked prefix buffers. Provisional until measured (#4834): a playout session processing media and events would exercise it.
 const SESSION_MAX_PARKED_PREFIXES_EMBEDDED: usize = 2;
 /// Device: 4 parked prefix buffers.
 const SESSION_MAX_PARKED_PREFIXES_DEVICE: usize = 4;
@@ -118,7 +118,7 @@ const SESSION_MAX_PARKED_PREFIXES_DEVICE: usize = 4;
 const SESSION_MAX_PARKED_PREFIXES_SERVER: usize = 8;
 /// Headend: 16 parked prefix buffers.
 const SESSION_MAX_PARKED_PREFIXES_HEADEND: usize = 16;
-/// Embedded: 1 parked segment. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1 parked segment. Provisional until measured (#4834): a playout session processing media and events would exercise it.
 const SESSION_PARKED_SEGMENTS_EMBEDDED: usize = 1;
 /// Device: 2 parked segments.
 const SESSION_PARKED_SEGMENTS_DEVICE: usize = 2;
@@ -126,7 +126,7 @@ const SESSION_PARKED_SEGMENTS_DEVICE: usize = 2;
 const SESSION_PARKED_SEGMENTS_SERVER: usize = 2;
 /// Headend: 4 parked segments.
 const SESSION_PARKED_SEGMENTS_HEADEND: usize = 4;
-/// Embedded: 1 MiB of input held while the first track set resolves. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1 MiB of input held while the first track set resolves. Provisional until measured (#4834): a playout session processing media and events would exercise it.
 const SESSION_TRACKS_HOLD_MAX_INPUT_BYTES_EMBEDDED: usize = 1 << 20;
 /// Device: 2 MiB of input held while the first track set resolves.
 const SESSION_TRACKS_HOLD_MAX_INPUT_BYTES_DEVICE: usize = 2 << 20;
@@ -134,7 +134,7 @@ const SESSION_TRACKS_HOLD_MAX_INPUT_BYTES_DEVICE: usize = 2 << 20;
 const SESSION_TRACKS_HOLD_MAX_INPUT_BYTES_SERVER: usize = 4 << 20;
 /// Headend: 16 MiB, a multiplex's many PIDs resolving.
 const SESSION_TRACKS_HOLD_MAX_INPUT_BYTES_HEADEND: usize = 16 << 20;
-/// Embedded: 128 KiB without a stream resolving ends the hold. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 128 KiB without a stream resolving ends the hold. Provisional until measured (#4834): a playout session processing media and events would exercise it.
 const SESSION_TRACKS_HOLD_QUIET_INPUT_BYTES_EMBEDDED: usize = 128 << 10;
 /// Device: 256 KiB without a stream resolving ends the hold.
 const SESSION_TRACKS_HOLD_QUIET_INPUT_BYTES_DEVICE: usize = 256 << 10;
@@ -142,7 +142,7 @@ const SESSION_TRACKS_HOLD_QUIET_INPUT_BYTES_DEVICE: usize = 256 << 10;
 const SESSION_TRACKS_HOLD_QUIET_INPUT_BYTES_SERVER: usize = 512 << 10;
 /// Headend: 1 MiB without a stream resolving ends the hold.
 const SESSION_TRACKS_HOLD_QUIET_INPUT_BYTES_HEADEND: usize = 1 << 20;
-/// Embedded: 4096 SI gate entries. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 4096 SI gate entries. Provisional until measured (#4834): a playout session processing media and events would exercise it.
 const SESSION_SI_GATE_CAPACITY_EMBEDDED: NonZeroUsize = non_zero_usize(4096);
 /// Device: 16 384 SI gate entries.
 const SESSION_SI_GATE_CAPACITY_DEVICE: NonZeroUsize = non_zero_usize(16_384);
@@ -390,7 +390,7 @@ const TS_HTTP_HEALTHY_CONNECTION_DEVICE: Duration = Duration::from_secs(20);
 const TS_HTTP_HEALTHY_CONNECTION_SERVER: Duration = Duration::from_secs(30);
 /// Headend: 30 s connected resets the reconnect series.
 const TS_HTTP_HEALTHY_CONNECTION_HEADEND: Duration = Duration::from_secs(30);
-/// Embedded: 64 samples held for RTCP A/V alignment. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 samples held for RTCP A/V alignment. Provisional until measured (#4834): an RTP-over-TS session with RTCP alignment would exercise it.
 const TS_HTTP_RTP_ALIGN_HELD_SAMPLES_EMBEDDED: usize = 64;
 /// Device: 128 samples held for RTCP A/V alignment.
 const TS_HTTP_RTP_ALIGN_HELD_SAMPLES_DEVICE: usize = 128;
@@ -408,7 +408,7 @@ const TS_HTTP_MAX_READ_AHEAD_SLICES_SERVER: usize = 4096;
 const TS_HTTP_MAX_READ_AHEAD_SLICES_HEADEND: usize = 16_384;
 /// Every profile: each stall notice repeat waits twice as long as the last.
 const TS_HTTP_STALL_NOTICE_GROWTH: u32 = 2;
-/// Embedded: 16 stall notices per poll. No run-time cost: a timing or retry count.
+/// Embedded: 16 stall notices per poll. Provisional until measured (#4834): a TS-over-HTTP session would exercise it.
 const TS_HTTP_MAX_STALL_NOTICES_PER_POLL_EMBEDDED: u32 = 16;
 /// Device: 32 stall notices per poll.
 const TS_HTTP_MAX_STALL_NOTICES_PER_POLL_DEVICE: u32 = 32;
@@ -418,7 +418,7 @@ const TS_HTTP_MAX_STALL_NOTICES_PER_POLL_SERVER: u32 = 64;
 const TS_HTTP_MAX_STALL_NOTICES_PER_POLL_HEADEND: u32 = 256;
 /// Every profile: a pulled stream reconnects for as long as the source runs.
 const TS_HTTP_MAX_RECONNECT_ATTEMPTS: RetryLimit = RetryLimit::Forever;
-/// Embedded: 128 bytes of a refusal reason. No run-time cost: a timing or retry count.
+/// Embedded: 128 bytes of a refusal reason. Provisional until measured (#4834): a TS-over-HTTP session would exercise it.
 const TS_HTTP_MAX_REFUSED_REASON_BYTES_EMBEDDED: usize = 128;
 /// Device: 256 bytes of a refusal reason.
 const TS_HTTP_MAX_REFUSED_REASON_BYTES_DEVICE: usize = 256;
@@ -437,7 +437,7 @@ const TS_HTTP_READ_AHEAD_SERVER: ReadAhead = ReadAhead::Unlimited;
 /// Headend: no pacing: a headend relays as fast as its upstream delivers.
 const TS_HTTP_READ_AHEAD_HEADEND: ReadAhead = ReadAhead::Unlimited;
 
-/// Embedded: 32 packets held for reordering on a LAN. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 32 packets held for reordering on a LAN. Provisional until measured (#4834): a UDP/RTP reorder session would exercise it.
 const UDP_REORDER_PACKETS_EMBEDDED: usize = 32;
 /// Device: 64 packets held for reordering.
 const UDP_REORDER_PACKETS_DEVICE: usize = 64;
@@ -445,7 +445,7 @@ const UDP_REORDER_PACKETS_DEVICE: usize = 64;
 const UDP_REORDER_PACKETS_SERVER: usize = 128;
 /// Headend: 256 packets held for reordering.
 const UDP_REORDER_PACKETS_HEADEND: usize = 256;
-/// Embedded: 1 MiB held for reordering. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1 MiB held for reordering. Provisional until measured (#4834): a UDP/RTP reorder session would exercise it.
 const UDP_REORDER_BYTES_EMBEDDED: usize = 1 << 20;
 /// Device: 2 MiB held for reordering.
 const UDP_REORDER_BYTES_DEVICE: usize = 2 << 20;
@@ -494,7 +494,7 @@ const SRT_WRITE_TIMEOUT_DEVICE: Duration = Duration::from_secs(8);
 const SRT_WRITE_TIMEOUT_SERVER: Duration = Duration::from_secs(10);
 /// Headend: 10 s for a send.
 const SRT_WRITE_TIMEOUT_HEADEND: Duration = Duration::from_secs(10);
-/// Embedded: 256 packets per drift-sampling window. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 256 packets per drift-sampling window. Provisional until measured (#4834): an SRT caller with drift sampling would exercise it.
 const SRT_DRIFT_WINDOW_EMBEDDED: NonZeroU32 = non_zero_u32(256);
 /// Device: 512 packets per drift-sampling window.
 const SRT_DRIFT_WINDOW_DEVICE: NonZeroU32 = non_zero_u32(512);
@@ -535,7 +535,7 @@ const AUTH_MAX_COOKIES_HEADEND: usize = 200;
 const AUTH_MAX_PATH_BYTES: usize = 4 << 10;
 /// Every profile: the old Headend `Cookie` header ceiling, 64 KiB, a hostile-input bound (#4809).
 const AUTH_MAX_HEADER_BYTES: usize = 64 << 10;
-/// Embedded: 16 challenges per response. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 challenges per response. Provisional until measured (#4834): an authenticated HTTP request would exercise it.
 const AUTH_MAX_CHALLENGES_EMBEDDED: usize = 16;
 /// Device: 16 challenges per response.
 const AUTH_MAX_CHALLENGES_DEVICE: usize = 16;
@@ -544,7 +544,7 @@ const AUTH_MAX_CHALLENGES_SERVER: usize = 16;
 /// Headend: 64 challenges per response.
 const AUTH_MAX_CHALLENGES_HEADEND: usize = 64;
 
-/// Embedded: 64 MiB awaiting a key, room for one largest segment. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 MiB awaiting a key, room for one largest segment. Provisional until measured (#4834): an HLS session processing keyed segments would exercise it.
 const HLS_MAX_PENDING_KEYED_BYTES_EMBEDDED: usize = 64 << 20;
 /// Device: 64 MiB awaiting a key, room for one largest segment.
 const HLS_MAX_PENDING_KEYED_BYTES_DEVICE: usize = 64 << 20;
@@ -552,7 +552,7 @@ const HLS_MAX_PENDING_KEYED_BYTES_DEVICE: usize = 64 << 20;
 const HLS_MAX_PENDING_KEYED_BYTES_SERVER: usize = 64 << 20;
 /// Headend: 256 MiB awaiting a key.
 const HLS_MAX_PENDING_KEYED_BYTES_HEADEND: usize = 256 << 20;
-/// Embedded: 64 MiB awaiting the demuxer, room for one largest segment. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 MiB awaiting the demuxer, room for one largest segment. Provisional until measured (#4834): an HLS session processing keyed segments would exercise it.
 const HLS_MAX_PENDING_DEMUX_BYTES_EMBEDDED: usize = 64 << 20;
 /// Device: 64 MiB awaiting the demuxer, room for one largest segment.
 const HLS_MAX_PENDING_DEMUX_BYTES_DEVICE: usize = 64 << 20;
@@ -560,7 +560,7 @@ const HLS_MAX_PENDING_DEMUX_BYTES_DEVICE: usize = 64 << 20;
 const HLS_MAX_PENDING_DEMUX_BYTES_SERVER: usize = 64 << 20;
 /// Headend: 256 MiB awaiting the demuxer.
 const HLS_MAX_PENDING_DEMUX_BYTES_HEADEND: usize = 256 << 20;
-/// Embedded: 64 pending errors. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 pending errors. Provisional until measured (#4834): an HLS session processing keyed segments would exercise it.
 const HLS_MAX_PENDING_ERRORS_EMBEDDED: usize = 64;
 /// Device: 128 pending errors.
 const HLS_MAX_PENDING_ERRORS_DEVICE: usize = 128;
@@ -568,7 +568,7 @@ const HLS_MAX_PENDING_ERRORS_DEVICE: usize = 128;
 const HLS_MAX_PENDING_ERRORS_SERVER: usize = 256;
 /// Headend: 1024 pending errors.
 const HLS_MAX_PENDING_ERRORS_HEADEND: usize = 1024;
-/// Embedded: 16 init segments kept. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 init segments kept. Provisional until measured (#4834): an HLS session processing keyed segments would exercise it.
 const HLS_MAX_INIT_SLOTS_EMBEDDED: usize = 16;
 /// Device: 32 init segments kept.
 const HLS_MAX_INIT_SLOTS_DEVICE: usize = 32;
@@ -578,7 +578,7 @@ const HLS_MAX_INIT_SLOTS_SERVER: usize = 64;
 const HLS_MAX_INIT_SLOTS_HEADEND: usize = 256;
 /// Every profile: the shared 4K unit ceiling for one init segment, 64 MiB (#4809).
 const HLS_MAX_INIT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
-/// Embedded: 1024 diagnostics reported. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1024 diagnostics reported. Provisional until measured (#4834): an HLS session processing keyed segments would exercise it.
 const HLS_MAX_REPORTED_DIAGNOSTICS_EMBEDDED: usize = 1024;
 /// Device: 2048 diagnostics reported.
 const HLS_MAX_REPORTED_DIAGNOSTICS_DEVICE: usize = 2048;
@@ -602,7 +602,7 @@ const HLS_RELOAD_DIVISOR_DEVICE: NonZeroU32 = non_zero_u32(1);
 const HLS_RELOAD_DIVISOR_SERVER: NonZeroU32 = non_zero_u32(2);
 /// Headend: a headend reloads every half target duration to relay fresh segments.
 const HLS_RELOAD_DIVISOR_HEADEND: NonZeroU32 = non_zero_u32(2);
-/// Embedded: 16 KiB per demux feed. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 KiB per demux feed. Provisional until measured (#4834): an HLS session processing keyed segments would exercise it.
 const HLS_DEMUX_FEED_BYTES_EMBEDDED: NonZeroUsize = non_zero_usize(16 << 10);
 /// Device: 32 KiB per demux feed.
 const HLS_DEMUX_FEED_BYTES_DEVICE: NonZeroUsize = non_zero_usize(32 << 10);
@@ -610,7 +610,7 @@ const HLS_DEMUX_FEED_BYTES_DEVICE: NonZeroUsize = non_zero_usize(32 << 10);
 const HLS_DEMUX_FEED_BYTES_SERVER: NonZeroUsize = non_zero_usize(64 << 10);
 /// Headend: 256 KiB per demux feed.
 const HLS_DEMUX_FEED_BYTES_HEADEND: NonZeroUsize = non_zero_usize(256 << 10);
-/// Embedded: 8 outstanding part or segment fetches. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 8 outstanding part or segment fetches. Provisional until measured (#4834): an HLS session processing keyed segments would exercise it.
 const HLS_MAX_OUTSTANDING_FETCHES_EMBEDDED: NonZeroUsize = non_zero_usize(8);
 /// Device: 16 outstanding part or segment fetches.
 const HLS_MAX_OUTSTANDING_FETCHES_DEVICE: NonZeroUsize = non_zero_usize(16);
@@ -665,7 +665,7 @@ const DASH_HTTP_NTP_RESOLUTION: Duration = Duration::from_millis(1);
 const DASH_ROTATE_AFTER_FAILURES: u32 = 2;
 /// Every profile: a UTCTiming body is at most 4 KiB.
 const DASH_UTC_MAX_BODY_BYTES: usize = 4096;
-/// Embedded: 1024 completed segments remembered. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 1024 completed segments remembered. Provisional until measured (#4834): a DASH session with MPD refreshes would exercise it.
 const DASH_MAX_REMEMBERED_DONE_EMBEDDED: usize = 1024;
 /// Device: 4096 completed segments remembered.
 const DASH_MAX_REMEMBERED_DONE_DEVICE: usize = 4096;
@@ -673,7 +673,7 @@ const DASH_MAX_REMEMBERED_DONE_DEVICE: usize = 4096;
 const DASH_MAX_REMEMBERED_DONE_SERVER: usize = 4096;
 /// Headend: 16 384 completed segments remembered.
 const DASH_MAX_REMEMBERED_DONE_HEADEND: usize = 16_384;
-/// Embedded: 100 000 addressed segments, over two days of 2 s segments. No run-time cost: a timing or retry count.
+/// Embedded: 100 000 addressed segments, over two days of 2 s segments. Provisional until measured (#4834): a DASH session with MPD refreshes would exercise it.
 const DASH_MAX_TIMELINE_SEGMENTS_EMBEDDED: u64 = 100_000;
 /// Device: 250 000 addressed segments, over five days of 2 s segments.
 const DASH_MAX_TIMELINE_SEGMENTS_DEVICE: u64 = 250_000;
@@ -681,7 +681,7 @@ const DASH_MAX_TIMELINE_SEGMENTS_DEVICE: u64 = 250_000;
 const DASH_MAX_TIMELINE_SEGMENTS_SERVER: u64 = 1_000_000;
 /// Headend: 4 000 000 addressed segments for week-long DVR windows.
 const DASH_MAX_TIMELINE_SEGMENTS_HEADEND: u64 = 4_000_000;
-/// Embedded: 16 BaseURL candidates. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 BaseURL candidates. Provisional until measured (#4834): a DASH session with MPD refreshes would exercise it.
 const DASH_MAX_BASE_CANDIDATES_EMBEDDED: usize = 16;
 /// Device: 32 BaseURL candidates.
 const DASH_MAX_BASE_CANDIDATES_DEVICE: usize = 32;
@@ -699,7 +699,7 @@ const SMOOTH_MAX_DEPTH_DEVICE: usize = 32;
 const SMOOTH_MAX_DEPTH_SERVER: usize = 32;
 /// Headend: 64 levels.
 const SMOOTH_MAX_DEPTH_HEADEND: usize = 64;
-/// Embedded: 25 000 manifest elements. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 25 000 manifest elements. Provisional until measured (#4834): a Smooth manifest pull would exercise it.
 const SMOOTH_MAX_ELEMENTS_EMBEDDED: usize = 25_000;
 /// Device: 50 000 manifest elements.
 const SMOOTH_MAX_ELEMENTS_DEVICE: usize = 50_000;
@@ -709,7 +709,7 @@ const SMOOTH_MAX_ELEMENTS_SERVER: usize = 100_000;
 const SMOOTH_MAX_ELEMENTS_HEADEND: usize = 400_000;
 /// Every profile: 128 KiB, twice the longest `CodecPrivateData`, so no real manifest is refused.
 const SMOOTH_MAX_ATTRIBUTE_BYTES: usize = 128 << 10;
-/// Embedded: 64 attributes on one element. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 attributes on one element. Provisional until measured (#4834): a Smooth manifest pull would exercise it.
 const SMOOTH_MAX_ATTRIBUTES_EMBEDDED: usize = 64;
 /// Device: 128 attributes on one element.
 const SMOOTH_MAX_ATTRIBUTES_DEVICE: usize = 128;
@@ -717,7 +717,7 @@ const SMOOTH_MAX_ATTRIBUTES_DEVICE: usize = 128;
 const SMOOTH_MAX_ATTRIBUTES_SERVER: usize = 256;
 /// Headend: 1024 attributes on one element.
 const SMOOTH_MAX_ATTRIBUTES_HEADEND: usize = 1024;
-/// Embedded: 25 000 chunks from one `c@r` run. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 25 000 chunks from one `c@r` run. Provisional until measured (#4834): a Smooth manifest pull would exercise it.
 const SMOOTH_MAX_CHUNK_RUN_EMBEDDED: usize = 25_000;
 /// Device: 50 000 chunks from one `c@r` run.
 const SMOOTH_MAX_CHUNK_RUN_DEVICE: usize = 50_000;
@@ -747,7 +747,7 @@ const SMOOTH_MAX_MANIFEST_FAILURES_SERVER: u32 = 8;
 const SMOOTH_MAX_MANIFEST_FAILURES_HEADEND: u32 = 16;
 /// Every profile: a stream missing from 5 refreshes in a row is abandoned.
 const SMOOTH_MAX_REFRESH_MISSES: u32 = 5;
-/// Embedded: 64 MiB held until every stream has its track id, room for one largest fragment. No run-time cost: a timing or retry count.
+/// Embedded: 64 MiB held until every stream has its track id, room for one largest fragment. Provisional until measured (#4834): a Smooth manifest pull would exercise it.
 const SMOOTH_MAX_HELD_BYTES_EMBEDDED: usize = 64 << 20;
 /// Device: 64 MiB held until every stream has its track id, room for one largest fragment.
 const SMOOTH_MAX_HELD_BYTES_DEVICE: usize = 64 << 20;
@@ -757,7 +757,7 @@ const SMOOTH_MAX_HELD_BYTES_SERVER: usize = 64 << 20;
 const SMOOTH_MAX_HELD_BYTES_HEADEND: usize = 128 << 20;
 /// Every profile: 64 MiB, a ceiling not an allocation, so a 4K or contribution-rate fragment is never refused.
 const SMOOTH_MAX_FRAGMENT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
-/// Embedded: 2500 chunks per stream plan. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 2500 chunks per stream plan. Provisional until measured (#4834): a Smooth manifest pull would exercise it.
 const SMOOTH_MAX_PLAN_LEN_EMBEDDED: usize = 2500;
 /// Device: 5000 chunks per stream plan.
 const SMOOTH_MAX_PLAN_LEN_DEVICE: usize = 5000;

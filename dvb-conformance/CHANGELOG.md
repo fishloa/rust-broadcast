@@ -16,10 +16,6 @@
 - `ConformanceMonitor` now judges continuity counters, PCR discontinuities and the sync byte through `dvb_conformance::rules`, the same functions the file analyser uses. An adaptation-only packet no longer replaces the last payload-bearing packet, so a legal duplicate followed by the same payload packet is judged identically by both callers (#4784).
 
 ## [17.0.0] - 2026-12-04
-### Changed
-
-- Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
-
 ### Breaking
 
 - `Config::new(max_tracked_si_keys)` and `ConformanceMonitor::new(max_tracked_si_keys)` take the caller's bound (a `NonZeroUsize`); `Config::default()`, `ConformanceMonitor::default()` and the unlimited default are gone (#4365).

@@ -52,7 +52,7 @@ impl Limits {
 
 /// Every profile: the old Headend MPD ceiling, 16 MiB, a hostile-input bound (#4809).
 const DASH_MAX_BYTES: usize = 16 << 20;
-/// Embedded: 16 levels, twice the deepest MPD schema path. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 levels, twice the deepest MPD schema path. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const DASH_MAX_DEPTH_EMBEDDED: usize = 16;
 /// Device: 32 levels, four times the deepest MPD schema path.
 const DASH_MAX_DEPTH_DEVICE: usize = 32;
@@ -60,7 +60,7 @@ const DASH_MAX_DEPTH_DEVICE: usize = 32;
 const DASH_MAX_DEPTH_SERVER: usize = 32;
 /// Headend: 64 levels for vendor extensions nested under the schema.
 const DASH_MAX_DEPTH_HEADEND: usize = 64;
-/// Embedded: 25 000 elements, a long DVR timeline. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 25 000 elements, a long DVR timeline. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const DASH_MAX_ELEMENTS_EMBEDDED: usize = 25_000;
 /// Device: 50 000 elements, a multi-hour DVR timeline.
 const DASH_MAX_ELEMENTS_DEVICE: usize = 50_000;
@@ -78,7 +78,7 @@ const DASH_MAX_ATTRIBUTES_DEVICE: usize = 128;
 const DASH_MAX_ATTRIBUTES_SERVER: usize = 256;
 /// Headend: 1024 attributes for vendor-extended elements.
 const DASH_MAX_ATTRIBUTES_HEADEND: usize = 1024;
-/// Embedded: 128 periods, a day of ad-inserted programme breaks. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 128 periods, a day of ad-inserted programme breaks. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const DASH_MAX_PERIODS_EMBEDDED: usize = 128;
 /// Device: 512 periods, several days of ad-inserted breaks.
 const DASH_MAX_PERIODS_DEVICE: usize = 512;
@@ -86,7 +86,7 @@ const DASH_MAX_PERIODS_DEVICE: usize = 512;
 const DASH_MAX_PERIODS_SERVER: usize = 1000;
 /// Headend: 4096 periods across a long multi-programme DVR window.
 const DASH_MAX_PERIODS_HEADEND: usize = 4096;
-/// Embedded: 64 adaptation sets in a period, video plus many languages. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 adaptation sets in a period, video plus many languages. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const DASH_MAX_ADAPTATION_SETS_EMBEDDED: usize = 64;
 /// Device: 256 adaptation sets in a period.
 const DASH_MAX_ADAPTATION_SETS_DEVICE: usize = 256;
@@ -94,7 +94,7 @@ const DASH_MAX_ADAPTATION_SETS_DEVICE: usize = 256;
 const DASH_MAX_ADAPTATION_SETS_SERVER: usize = 1000;
 /// Headend: 4096 adaptation sets in a period.
 const DASH_MAX_ADAPTATION_SETS_HEADEND: usize = 4096;
-/// Embedded: 64 representations in an adaptation set, far above an ABR ladder. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 64 representations in an adaptation set, far above an ABR ladder. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const DASH_MAX_REPRESENTATIONS_EMBEDDED: usize = 64;
 /// Device: 256 representations in an adaptation set.
 const DASH_MAX_REPRESENTATIONS_DEVICE: usize = 256;
@@ -102,7 +102,7 @@ const DASH_MAX_REPRESENTATIONS_DEVICE: usize = 256;
 const DASH_MAX_REPRESENTATIONS_SERVER: usize = 1000;
 /// Headend: 4096 representations in an adaptation set.
 const DASH_MAX_REPRESENTATIONS_HEADEND: usize = 4096;
-/// Embedded: 25 000 `S` entries, over 13 hours of irregular 2 s segments. No run-time cost: a timing or retry count.
+/// Embedded: 25 000 `S` entries, over 13 hours of irregular 2 s segments. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const DASH_MAX_TIMELINE_ENTRIES_EMBEDDED: usize = 25_000;
 /// Device: 50 000 `S` entries, over a day of irregular 2 s segments.
 const DASH_MAX_TIMELINE_ENTRIES_DEVICE: usize = 50_000;
@@ -110,7 +110,7 @@ const DASH_MAX_TIMELINE_ENTRIES_DEVICE: usize = 50_000;
 const DASH_MAX_TIMELINE_ENTRIES_SERVER: usize = 100_000;
 /// Headend: 400 000 `S` entries for week-long DVR timelines.
 const DASH_MAX_TIMELINE_ENTRIES_HEADEND: usize = 400_000;
-/// Embedded: 16 BaseURL alternates, several CDNs. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 16 BaseURL alternates, several CDNs. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const DASH_MAX_BASE_URLS_EMBEDDED: usize = 16;
 /// Device: 32 BaseURL alternates.
 const DASH_MAX_BASE_URLS_DEVICE: usize = 32;
@@ -118,7 +118,7 @@ const DASH_MAX_BASE_URLS_DEVICE: usize = 32;
 const DASH_MAX_BASE_URLS_SERVER: usize = 64;
 /// Headend: 256 BaseURL alternates.
 const DASH_MAX_BASE_URLS_HEADEND: usize = 256;
-/// Embedded: 25 000 SegmentURLs, over 13 hours of 2 s segments. No run-time cost: a timing or retry count.
+/// Embedded: 25 000 SegmentURLs, over 13 hours of 2 s segments. Measured (#4834): exercised on a real fixture by the Embedded harness.
 const DASH_MAX_SEGMENT_URLS_EMBEDDED: usize = 25_000;
 /// Device: 50 000 SegmentURLs, over a day of 2 s segments.
 const DASH_MAX_SEGMENT_URLS_DEVICE: usize = 50_000;

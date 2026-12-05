@@ -29,7 +29,7 @@ const JITTER_HOLD: Duration = Duration::from_secs(60);
 const JITTER_DECAY: Duration = Duration::from_secs(60);
 /// Every profile: a PCR jump over 1 s is a discontinuity, not jitter (DESIGN section 4).
 const JITTER_DISCONTINUITY: Duration = Duration::from_secs(1);
-/// Embedded: 1024 minimum-window samples hold 2 s of a low-rate PCR stream. No run-time cost: a timing or retry count.
+/// Embedded: 1024 minimum-window samples hold 2 s of a low-rate PCR stream. Provisional until measured (#4834): a buffering playout session would exercise it.
 const JITTER_MAX_SAMPLES_EMBEDDED: u16 = 1024;
 /// Device: 2048 minimum-window samples hold 2 s of one service's PCR chunks.
 const JITTER_MAX_SAMPLES_DEVICE: u16 = 2048;
@@ -79,7 +79,7 @@ const CONTROLLER_EVENT_QUEUE_DEVICE: usize = 16;
 const CONTROLLER_EVENT_QUEUE_SERVER: usize = 16;
 /// Headend: 64 undrained events across a multiplex's many tracks.
 const CONTROLLER_EVENT_QUEUE_HEADEND: usize = 64;
-/// Embedded: 4 tracks, video plus a few audio and subtitle tracks. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: 4 tracks, video plus a few audio and subtitle tracks. Provisional until measured (#4834): a buffering playout session would exercise it.
 const CONTROLLER_MAX_TRACKS_EMBEDDED: usize = 4;
 /// Device: 8 tracks, one service's video, audio languages and subtitles.
 const CONTROLLER_MAX_TRACKS_DEVICE: usize = 8;

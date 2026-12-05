@@ -208,7 +208,7 @@ const DIGEST_NONCE_LIFETIME_SERVER: Duration = Duration::from_secs(600);
 /// Headend: a proxied caller's long replay window.
 const DIGEST_NONCE_LIFETIME_HEADEND: Duration = Duration::from_secs(900);
 
-/// Embedded: the smallest replay table. Measured over the Embedded paths against the 256 MiB budget (#4834).
+/// Embedded: the smallest replay table. Provisional until measured (#4834): an authenticated request with cookies and challenges would exercise it.
 const DIGEST_NC_CAPACITY_EMBEDDED: usize = 256;
 /// Device: one playback client's challenges.
 const DIGEST_NC_CAPACITY_DEVICE: usize = 1024;
