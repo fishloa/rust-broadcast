@@ -883,13 +883,6 @@ impl Link {
         self.ended
     }
 
-    /// Packets sent but not yet acknowledged by the peer. A closing sender drains these before
-    /// sending SHUTDOWN so the tail of a stream is not lost to an unheard retransmission.
-    #[must_use]
-    pub fn unacknowledged_count(&self) -> usize {
-        self.sender.buffered_count()
-    }
-
     /// Room in the send window: fewer than a full flow window of packets are buffered
     /// unacknowledged (§3.2.1), so the host may hand another payload over.
     #[must_use]
