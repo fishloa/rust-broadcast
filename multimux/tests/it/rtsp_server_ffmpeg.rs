@@ -51,6 +51,7 @@ const SOURCE_FRAME_RATE: usize = 25;
 const SOURCE_WARMUP: Duration = Duration::from_secs(20);
 const RTP_PAYLOAD_TYPE_AT: usize = 1;
 const RTCP_PACKET_TYPES: std::ops::RangeInclusive<u8> = 192..=223;
+const RTCP_PACKET_TYPE_AT: usize = 1;
 const RTP_TIMESTAMP_AT: std::ops::Range<usize> = 4..8;
 const RTP_SSRC_AT: std::ops::Range<usize> = 8..12;
 const RTCP_SR_INTERVAL: Duration = Duration::from_secs(5);
@@ -68,12 +69,21 @@ const NONCE_CAPACITY: usize = 64;
 const SERVER_RTP_PORT_GAP: u16 = 1;
 const READ_CHUNK: usize = 4096;
 const INTERLEAVED_HEADER: usize = 4;
+const INTERLEAVED_RTCP_CHANNEL: u8 = 1;
+const INTERLEAVED_RTCP_GAP: u8 = 1;
+
+struct CapturedPacket {
+    bytes: Vec<u8>,
+    source: SocketAddr,
+    destination_port: u16,
+}
 
 #[derive(Default)]
 struct Served {
     methods: Vec<Method>,
     timestamps: Vec<u32>,
     rtp_ssrc: u32,
+    rtp_ssrcs: Vec<(u16, u32)>,
     sr_rtp_timestamps: Vec<u32>,
     transport: Option<LowerTransport>,
     unauthorised: usize,
@@ -182,10 +192,17 @@ fn sender_report(rtp: &[u8], wall: std::time::SystemTime) -> Vec<u8> {
     bytes
 }
 
+#[derive(Default)]
+struct CaptureState {
+    packets: Vec<CapturedPacket>,
+    negotiated: Vec<(u16, u16)>,
+    rtp_senders: Vec<SocketAddr>,
+}
+
 struct Server {
     addr: SocketAddr,
     log: Log,
-    sr_capture: Arc<Mutex<Vec<Vec<u8>>>>,
+    sr_capture: Arc<Mutex<CaptureState>>,
 }
 
 #[derive(Clone)]
@@ -196,7 +213,7 @@ struct Shared {
     server_rtcp: Arc<UdpSocket>,
     server_ports: (u16, u16),
     drop_one_in: Option<usize>,
-    sr_capture: Arc<Mutex<Vec<Vec<u8>>>>,
+    sr_capture: Arc<Mutex<CaptureState>>,
     media_tx: broadcast::Sender<Vec<u8>>,
     log: Log,
 }
@@ -221,7 +238,7 @@ async fn serve(shared: Shared) -> Server {
     }
 }
 
-fn record_control_frames(chunk: &[u8], buf: &mut Vec<u8>, capture: &Arc<Mutex<Vec<Vec<u8>>>>) {
+fn record_control_frames(chunk: &[u8], buf: &mut Vec<u8>, capture: &Arc<Mutex<CaptureState>>) {
     buf.extend_from_slice(chunk);
     loop {
         let Some(pos) = buf.iter().position(|b| *b == b'$') else {
@@ -239,11 +256,20 @@ fn record_control_frames(chunk: &[u8], buf: &mut Vec<u8>, capture: &Arc<Mutex<Ve
         if buf.len() < INTERLEAVED_HEADER + len {
             return;
         }
-        if channel == 1 {
-            capture
-                .lock()
-                .expect("capture")
-                .push(buf[INTERLEAVED_HEADER..INTERLEAVED_HEADER + len].to_vec());
+        if channel == INTERLEAVED_RTCP_CHANNEL {
+            let mut state = capture.lock().expect("capture");
+            let track = (
+                u16::from(channel.wrapping_sub(INTERLEAVED_RTCP_GAP)),
+                u16::from(channel),
+            );
+            if !state.negotiated.contains(&track) {
+                state.negotiated.push(track);
+            }
+            state.packets.push(CapturedPacket {
+                bytes: buf[INTERLEAVED_HEADER..INTERLEAVED_HEADER + len].to_vec(),
+                source: SocketAddr::from(([127, 0, 0, 1], 0)),
+                destination_port: channel.into(),
+            });
         }
         buf.drain(..INTERLEAVED_HEADER + len);
     }
@@ -287,20 +313,29 @@ async fn bind_relay_pair() -> (UdpSocket, UdpSocket) {
     }
 }
 
-fn spawn_udp_relay(socket: UdpSocket, client_port: u16, capture: Option<Arc<Mutex<Vec<Vec<u8>>>>>) {
+fn spawn_udp_relay(socket: UdpSocket, client_port: u16, capture: Option<Arc<Mutex<CaptureState>>>) {
     tokio::spawn(async move {
         let client = SocketAddr::from(([127, 0, 0, 1], client_port));
+        let destination_port = socket.local_addr().expect("relay addr").port();
         let mut buf = [0u8; READ_CHUNK];
-        while let Ok((n, _)) = socket.recv_from(&mut buf).await {
+        while let Ok((n, source)) = socket.recv_from(&mut buf).await {
             if let Some(capture) = &capture {
-                capture.lock().expect("capture").push(buf[..n].to_vec());
+                capture
+                    .lock()
+                    .expect("capture")
+                    .packets
+                    .push(CapturedPacket {
+                        bytes: buf[..n].to_vec(),
+                        source,
+                        destination_port,
+                    });
             }
             let _ = socket.send_to(&buf[..n], client).await;
         }
     });
 }
 
-async fn sr_capture_proxy(upstream: SocketAddr, capture: Arc<Mutex<Vec<Vec<u8>>>>) -> SocketAddr {
+async fn sr_capture_proxy(upstream: SocketAddr, capture: Arc<Mutex<CaptureState>>) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind proxy");
     let addr = listener.local_addr().expect("proxy addr");
     tokio::spawn(async move {
@@ -330,6 +365,11 @@ async fn sr_capture_proxy(upstream: SocketAddr, capture: Arc<Mutex<Vec<Vec<u8>>>
                         rtp_relay.local_addr().expect("relay rtp").port(),
                         rtcp_relay.local_addr().expect("relay rtcp").port(),
                     );
+                    udp_capture
+                        .lock()
+                        .expect("capture")
+                        .negotiated
+                        .push(relay_ports);
                     request = rewrite_client_ports(&request, ports, relay_ports);
                     spawn_udp_relay(rtp_relay, ports.0, None);
                     spawn_udp_relay(rtcp_relay, ports.1, Some(Arc::clone(&udp_capture)));
@@ -551,6 +591,15 @@ async fn connection_loop(mut stream: TcpStream, peer: SocketAddr, shared: Shared
                     served.timestamps.push(ts);
                     if let Some(ssrc) = datagram.get(RTP_SSRC_AT).and_then(|b| b.try_into().ok()) {
                         served.rtp_ssrc = u32::from_be_bytes(ssrc);
+                        if let Some(spec) = &playing
+                            && let Some(track) = spec
+                                .client_port
+                                .map(|ports| ports.0)
+                                .or_else(|| spec.interleaved.map(|(rtp, _)| rtp.into()))
+                        {
+                            let ssrc = served.rtp_ssrc;
+                            served.rtp_ssrcs.push((track, ssrc));
+                        }
                     }
                 }
                 let dropped = is_rtp && drop_one_in.is_some_and(|n| datagram_index % n == n - 1);
@@ -633,7 +682,8 @@ struct Outcome {
     served: Log,
     recorded: std::path::PathBuf,
     relayed: bool,
-    sr_capture: Vec<Vec<u8>>,
+    server_rtcp_port: u16,
+    sr_capture: Arc<Mutex<CaptureState>>,
     _scratch: test_fixtures::process::Scratch,
 }
 
@@ -685,11 +735,14 @@ async fn run_with(case: &Case, drop_one_in: Option<usize>) -> Outcome {
         )
         .replace("a=framerate:25\n", "a=framerate:25\na=control:streamid=0\n");
 
+    let sr_capture: Arc<Mutex<CaptureState>> = Arc::default();
     let (media, _) = broadcast::channel(1024);
     let feeder = media.clone();
+    let senders = Arc::clone(&sr_capture);
     let feed = tokio::spawn(async move {
         let mut buf = [0u8; 2048];
-        while let Ok((n, _)) = source.recv_from(&mut buf).await {
+        while let Ok((n, sender)) = source.recv_from(&mut buf).await {
+            senders.lock().expect("capture").rtp_senders.push(sender);
             let _ = feeder.send(buf[..n].to_vec());
         }
     });
@@ -711,6 +764,7 @@ async fn run_with(case: &Case, drop_one_in: Option<usize>) -> Outcome {
         }
     };
     let rtp_port = server_rtp.local_addr().expect("server rtp addr").port();
+    let server_rtcp_port = server_rtcp.local_addr().expect("server rtcp addr").port();
     let verifier = case.digest.then(|| {
         Arc::new(
             Verifier::digest(
@@ -726,7 +780,6 @@ async fn run_with(case: &Case, drop_one_in: Option<usize>) -> Outcome {
             .expect("digest verifier"),
         )
     });
-    let sr_capture: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
     let server = serve(Shared {
         sdp,
         verifier,
@@ -815,7 +868,8 @@ async fn run_with(case: &Case, drop_one_in: Option<usize>) -> Outcome {
         served: server.log,
         recorded,
         relayed: case.via_mediamtx,
-        sr_capture: server.sr_capture.lock().expect("capture").clone(),
+        server_rtcp_port,
+        sr_capture: Arc::clone(&server.sr_capture),
         _scratch: dir,
     }
 }
@@ -854,32 +908,92 @@ fn assert_received_what_was_served(outcome: &Outcome, lower: LowerTransport) {
         "the source's own timestamps are not one frame apart: {deltas:?}"
     );
     if !outcome.relayed {
-        let reports: Vec<SenderReport> = outcome
-            .sr_capture
+        let capture = outcome.sr_capture.lock().expect("capture");
+        let mut rtp_ssrcs: Vec<(u16, u32)> = Vec::new();
+        for (port, ssrc) in &served.rtp_ssrcs {
+            let track = (*port, *ssrc);
+            if !rtp_ssrcs.contains(&track) {
+                rtp_ssrcs.push(track);
+            }
+        }
+        let mut rtp_senders: Vec<SocketAddr> = Vec::new();
+        for sender in &capture.rtp_senders {
+            if !rtp_senders.contains(sender) {
+                rtp_senders.push(*sender);
+            }
+        }
+        eprintln!(
+            "rtsp_server_ffmpeg: RTP SSRCs {rtp_ssrcs:?}, senders {rtp_senders:?}, negotiated {:?}, server RTCP port {}",
+            capture.negotiated, outcome.server_rtcp_port
+        );
+        for packet in &capture.packets {
+            let kind = packet
+                .bytes
+                .get(RTCP_PACKET_TYPE_AT)
+                .copied()
+                .unwrap_or_default();
+            let ssrc = packet
+                .bytes
+                .get(4..8)
+                .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
+                .map(u32::from_be_bytes)
+                .unwrap_or_default();
+            let track = capture
+                .negotiated
+                .iter()
+                .find(|(_, rtcp)| *rtcp == packet.destination_port)
+                .map(|(rtp, _)| *rtp);
+            eprintln!(
+                "rtsp_server_ffmpeg: captured RTCP type={kind} ssrc={ssrc} from={source} to={destination} track_rtp_port={track:?}",
+                source = packet.source,
+                destination = packet.destination_port
+            );
+        }
+        let reports: Vec<(SenderReport, u16)> = capture
+            .packets
             .iter()
-            .filter_map(|bytes| SenderReport::parse(bytes).ok())
+            .filter(|packet| {
+                lower == LowerTransport::Tcp || packet.source.port() == outcome.server_rtcp_port
+            })
+            .filter_map(|packet| {
+                let report = SenderReport::parse(&packet.bytes).ok()?;
+                let (rtp_port, _) = capture
+                    .negotiated
+                    .iter()
+                    .find(|(_, rtcp)| *rtcp == packet.destination_port)?;
+                Some((report, *rtp_port))
+            })
             .collect();
         assert!(
             !reports.is_empty(),
             "client never captured an RTCP sender report on the negotiated transport"
         );
-        assert!(
-            reports
+        for (report, rtp_port) in &reports {
+            let track_ssrcs: Vec<u32> = rtp_ssrcs
                 .iter()
-                .all(|report| report.ssrc.get() == served.rtp_ssrc),
-            "captured sender-report SSRC does not match the RTP SSRC"
-        );
-        assert!(
-            reports
-                .iter()
-                .all(|report| served.sr_rtp_timestamps.contains(&report.rtp_timestamp)),
-            "captured sender-report RTP timestamp is not a packet sent at that time"
-        );
+                .filter(|(port, _)| port == rtp_port)
+                .map(|(_, ssrc)| *ssrc)
+                .collect();
+            assert!(
+                !track_ssrcs.is_empty(),
+                "no RTP SSRC for negotiated track rtp port {rtp_port}"
+            );
+            assert!(
+                track_ssrcs.iter().all(|ssrc| *ssrc == report.ssrc.get()),
+                "captured sender-report SSRC {} does not match track {rtp_port} RTP SSRCs {track_ssrcs:?}",
+                report.ssrc.get()
+            );
+            assert!(
+                served.sr_rtp_timestamps.contains(&report.rtp_timestamp),
+                "captured sender-report RTP timestamp is not a packet sent at that time"
+            );
+        }
         let now_ntp = ntp_seconds_now();
         assert!(
             reports
                 .iter()
-                .all(|report| report.ntp_msw.abs_diff(now_ntp) <= RTCP_SR_INTERVAL.as_secs() as u32),
+                .all(|(report, _)| report.ntp_msw.abs_diff(now_ntp)
+                    <= RTCP_SR_INTERVAL.as_secs() as u32),
             "captured sender-report NTP time is not the time the report was sent"
         );
     }
