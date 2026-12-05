@@ -5514,46 +5514,49 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn a_close_sends_every_payload_already_queued() {
         const PAYLOADS: u32 = 6;
-        let (mut driver, _rx, datagrams) = test_driver_with_ingress(8192).await;
-        let sink = UdpSocket::bind("127.0.0.1:0").await.expect("sink bind");
-        driver.peer_addr = sink.local_addr().expect("sink addr");
-        let (close_tx, close_rx) = mpsc::channel(1);
-        driver.close_rx = close_rx;
-        let (app_tx, app_rx) =
-            mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY.get());
-        for _ in 0..PAYLOADS {
-            app_tx
-                .try_send(Outgoing {
-                    payload: Bytes::from_static(b"tail"),
-                    handed_over_at: Instant::now(),
-                })
-                .expect("queue payload");
+        const ROUNDS: u32 = 50;
+        for round in 0..ROUNDS {
+            let (mut driver, _rx, datagrams) = test_driver_with_ingress(8192).await;
+            let sink = UdpSocket::bind("127.0.0.1:0").await.expect("sink bind");
+            driver.peer_addr = sink.local_addr().expect("sink addr");
+            let (close_tx, close_rx) = mpsc::channel(1);
+            driver.close_rx = close_rx;
+            let (app_tx, app_rx) =
+                mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY.get());
+            for _ in 0..PAYLOADS {
+                app_tx
+                    .try_send(Outgoing {
+                        payload: Bytes::from_static(b"tail"),
+                        handed_over_at: Instant::now(),
+                    })
+                    .expect("queue payload");
+            }
+            close_tx.send(()).await.expect("close request");
+            let handle = tokio::spawn(driver.run(app_rx));
+            for _ in 0..20 {
+                tokio::time::advance(Duration::from_millis(10)).await;
+                tokio::task::yield_now().await;
+            }
+            let mut buf = [0u8; 2048];
+            let seqs = data_seqs(&sink, &mut buf);
+            assert_eq!(
+                seqs,
+                (0..PAYLOADS).collect::<Vec<_>>(),
+                "round {round}: every payload handed to `send` before the close must reach the link"
+            );
+            datagrams
+                .send(Bytes::copy_from_slice(&light_ack(PAYLOADS)))
+                .await
+                .expect("ACK for every queued payload");
+            for _ in 0..5 {
+                tokio::time::advance(Duration::from_millis(10)).await;
+                tokio::task::yield_now().await;
+            }
+            tokio::time::timeout(Duration::from_secs(1), handle)
+                .await
+                .expect("close must finish")
+                .expect("driver task");
         }
-        close_tx.send(()).await.expect("close request");
-        let handle = tokio::spawn(driver.run(app_rx));
-        for _ in 0..20 {
-            tokio::time::advance(Duration::from_millis(10)).await;
-            tokio::task::yield_now().await;
-        }
-        let mut buf = [0u8; 2048];
-        let seqs = data_seqs(&sink, &mut buf);
-        assert_eq!(
-            seqs,
-            (0..PAYLOADS).collect::<Vec<_>>(),
-            "every payload handed to `send` before the close must reach the link"
-        );
-        datagrams
-            .send(Bytes::copy_from_slice(&light_ack(PAYLOADS)))
-            .await
-            .expect("ACK for every queued payload");
-        for _ in 0..5 {
-            tokio::time::advance(Duration::from_millis(10)).await;
-            tokio::task::yield_now().await;
-        }
-        tokio::time::timeout(Duration::from_secs(1), handle)
-            .await
-            .expect("close must finish")
-            .expect("driver task");
     }
 
     /// A tail DATA packet is dropped, then NAKed twice inside the retransmit rate-limit window.
