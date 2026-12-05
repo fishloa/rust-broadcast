@@ -1561,9 +1561,8 @@ impl Driver {
 
         loop {
             let now = Instant::now();
-            let wake_at = close_deadline
-                .or_else(|| self.poll_timeout())
-                .unwrap_or(now + self.keepalive);
+            let engine_at = self.poll_timeout().unwrap_or(now + self.keepalive);
+            let wake_at = close_deadline.map_or(engine_at, |deadline| deadline.min(engine_at));
             let accept_app_data =
                 app_open && close_deadline.is_none() && self.link.send_window_open();
 
@@ -5577,9 +5576,14 @@ mod adapter_tests {
                 .expect("queue payload");
         }
         let handle = tokio::spawn(driver.run(app_rx));
-        for _ in 0..5 {
+        for _ in 0..20 {
+            tokio::time::advance(Duration::from_millis(10)).await;
             tokio::task::yield_now().await;
         }
+        let mut buf = [0u8; 2048];
+        let first = data_seqs(&sink, &mut buf);
+        assert_eq!(first, vec![0, 1], "the tail DATA was sent once");
+
         datagrams
             .send(Bytes::copy_from_slice(&light_ack(1)))
             .await
