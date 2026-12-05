@@ -20,7 +20,7 @@ use crate::config::{JitterConfig, TICKS_PER_US};
 use crate::error::Error;
 use crate::histogram::ForgettingHistogram;
 use crate::stall_memory::{MaxHold, StallMemorySnapshot};
-use crate::time::{instant_micros, micros_as_duration, micros_at, window_micros};
+use crate::time::{instant_micros, micros_as_duration, window_micros};
 use crate::window::MinWindow;
 use broadcast_common::clock33::pcr_signed_distance;
 use broadcast_core::stage::Instant;
@@ -151,7 +151,7 @@ impl DeliveryJitter {
     /// here with `clock33::pcr_signed_distance`. `_bytes` is reserved (the
     /// estimator is time-based; the C-ABI mirror carries it).
     pub fn on_chunk(&mut self, arrival: Instant, media: Clock27, _bytes: u32) -> SampleOutcome {
-        let arrival_us = micros_at(arrival);
+        let arrival_us = arrival.as_micros();
         if self.last_arrival.is_some_and(|l| arrival < l) {
             return SampleOutcome::NonMonotonicArrival;
         }
@@ -163,7 +163,7 @@ impl DeliveryJitter {
         if let (Some(prev), Some(last)) = (self.prev_raw, self.last_arrival) {
             let media_delta =
                 i128::from(pcr_signed_distance(prev, media.ticks())) / i128::from(TICKS_PER_US);
-            let arrival_delta = i128::from(arrival_us.saturating_sub(micros_at(last)));
+            let arrival_delta = i128::from(arrival_us.saturating_sub(last.as_micros()));
             let disc = i128::from(self.discontinuity_us);
             if media_delta < -disc || media_delta - arrival_delta > disc {
                 self.reset_baseline();
@@ -181,7 +181,7 @@ impl DeliveryJitter {
         self.prev_raw = Some(media.ticks());
         self.last_arrival = Some(arrival);
 
-        let rel_arrival = arrival_us - micros_at(origin.arrival);
+        let rel_arrival = arrival_us - origin.arrival.as_micros();
         let d = sat_i64(i128::from(rel_arrival) - (media_us - origin.media_us));
         let dmin = self.window.push(rel_arrival, d);
         let pdv = u64::try_from(i128::from(d) - i128::from(dmin)).unwrap_or(0);

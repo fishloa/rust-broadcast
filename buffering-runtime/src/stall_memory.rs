@@ -101,9 +101,10 @@ impl MaxHold {
 
     fn pending_age_at(&self, now: Instant) -> u64 {
         let age = self.pending_age.unwrap_or(0);
-        age.saturating_add(self.pending_at.map_or(0, |at| {
-            now.as_micros().saturating_sub(at.as_micros())
-        }))
+        age.saturating_add(
+            self.pending_at
+                .map_or(0, |at| now.as_micros().saturating_sub(at.as_micros())),
+        )
     }
 
     pub(crate) fn value(&self, now: Instant) -> u64 {

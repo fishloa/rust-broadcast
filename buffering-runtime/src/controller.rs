@@ -33,7 +33,7 @@ use crate::events::{Event, EventQueue, Hint, Reason, State, Stats};
 use crate::jitter::{DeliveryJitter, SampleOutcome};
 use crate::policy::Policy;
 use crate::stall_memory::StallMemorySnapshot;
-use crate::time::{duration_between_points, instant_micros, micros_as_duration, window_micros};
+use crate::time::{instant_micros, micros_as_duration, window_micros};
 use crate::tracks::{DEFAULT_TRACK, Effective, StepRules, TrackSet};
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
@@ -176,7 +176,7 @@ impl BufferController {
         self.chunks = self.chunks.wrapping_add(1).max(1);
         if self
             .last_chunk_at
-            .is_some_and(|t| duration_between_points(t, arrival) >= self.cfg.nodata_after)
+            .is_some_and(|t| arrival.saturating_duration_since(t) >= self.cfg.nodata_after)
         {
             self.gap_end_at = Some(arrival);
         }
@@ -518,7 +518,7 @@ impl BufferController {
         let hold_at = if lead < 0 { media_end } else { playback };
         let silent = self
             .last_chunk_at
-            .is_none_or(|t| duration_between_points(t, now) >= self.cfg.nodata_after);
+            .is_none_or(|t| now.saturating_duration_since(t) >= self.cfg.nodata_after);
         let reason = if self.source_down || silent {
             Reason::NoData
         } else {
@@ -548,7 +548,7 @@ impl BufferController {
         }
         if lead < i64::try_from(instant_micros(floor)).unwrap_or(i64::MAX) {
             let since = *self.below_since.get_or_insert(now);
-            if duration_between_points(since, now) >= self.cfg.policy.reprime_hold {
+            if now.saturating_duration_since(since) >= self.cfg.policy.reprime_hold {
                 let hold_at = if lead < 0 { media_end } else { playback };
                 self.reprimes = self.reprimes.saturating_add(1);
                 let track = self.limiting();
@@ -732,10 +732,6 @@ mod tests {
         Duration::from_micros(n)
     }
 
-    fn at(span: Duration) -> Instant {
-        Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
-    }
-
     fn ticks(n: u64) -> Clock27 {
         Clock27::from_27mhz(n).expect("on the clock")
     }
@@ -873,7 +869,7 @@ mod tests {
         c.policy.follow(0, Instant::ZERO);
         c.policy.raise(29_999);
         c.reported_target = 29_999;
-        c.after_sample(at(us(100_000)));
+        c.after_sample(Instant::after_epoch(us(100_000)));
         let changed: Vec<(Duration, Duration)> = drain(&mut c)
             .into_iter()
             .filter_map(|e| match e {
@@ -887,7 +883,7 @@ mod tests {
         c.policy.follow(0, Instant::ZERO);
         c.reported_target = 30_000;
         c.jitter.note_starvation(Instant::ZERO, ms(42));
-        c.after_sample(at(us(100_000)));
+        c.after_sample(Instant::after_epoch(us(100_000)));
         let changed: Vec<(Duration, Duration)> = drain(&mut c)
             .into_iter()
             .filter_map(|e| match e {
@@ -914,8 +910,12 @@ mod tests {
         let mut c = BufferController::new(cfg, None).expect("config validates");
         c.on_chunk(Instant::ZERO, 1, None);
         c.on_track_media(Instant::ZERO, DEFAULT_TRACK, ticks(0));
-        c.on_chunk(at(ms(60)), 1, None);
-        c.on_track_media(at(ms(60)), DEFAULT_TRACK, ticks(1_620_000));
+        c.on_chunk(Instant::after_epoch(ms(60)), 1, None);
+        c.on_track_media(
+            Instant::after_epoch(ms(60)),
+            DEFAULT_TRACK,
+            ticks(1_620_000),
+        );
         c.pcr_seen = true;
         c
     }
@@ -924,9 +924,10 @@ mod tests {
     fn a_chunk_at_the_granularity_floor_does_not_raise_the_target() {
         let mut c = granularity_rig();
         c.policy.raise(60_000);
-        c.jitter.note_starvation(at(ms(80)), ms(100));
+        c.jitter
+            .note_starvation(Instant::after_epoch(ms(80)), ms(100));
         drain(&mut c);
-        c.on_chunk(at(ms(80)), 1, None);
+        c.on_chunk(Instant::after_epoch(ms(80)), 1, None);
         assert_eq!(c.target(), ms(60));
         assert!(
             !drain(&mut c)
@@ -939,11 +940,16 @@ mod tests {
     #[test]
     fn a_track_report_at_the_granularity_floor_does_not_raise_the_target() {
         let mut c = granularity_rig();
-        c.on_chunk(at(ms(80)), 1, None);
+        c.on_chunk(Instant::after_epoch(ms(80)), 1, None);
         assert_eq!(c.target(), ms(60));
-        c.jitter.note_starvation(at(ms(80)), ms(100));
+        c.jitter
+            .note_starvation(Instant::after_epoch(ms(80)), ms(100));
         drain(&mut c);
-        c.on_track_media(at(ms(90)), DEFAULT_TRACK, ticks(2_160_000));
+        c.on_track_media(
+            Instant::after_epoch(ms(90)),
+            DEFAULT_TRACK,
+            ticks(2_160_000),
+        );
         assert_eq!(c.target(), ms(60));
         assert!(
             !drain(&mut c)
@@ -958,9 +964,9 @@ mod tests {
         let mut c = BufferController::new(plain_config(), None).expect("config validates");
         c.on_chunk(Instant::ZERO, 1, None);
         c.on_track_media(Instant::ZERO, 0, ticks(1_000));
-        c.on_track_media(at(ms(1)), 1, ticks(900));
+        c.on_track_media(Instant::after_epoch(ms(1)), 1, ticks(900));
         assert_eq!(c.queue_start.map(|q| q.ticks()), Some(900));
-        c.on_track_media(at(ms(2)), 0, ticks(800));
+        c.on_track_media(Instant::after_epoch(ms(2)), 0, ticks(800));
         assert_eq!(
             c.queue_start.map(|q| q.ticks()),
             Some(900),
@@ -971,8 +977,8 @@ mod tests {
     #[test]
     fn a_repeated_tick_instant_is_not_a_clock_regression() {
         let mut c = BufferController::new(plain_config(), None).expect("config validates");
-        c.on_tick(at(ms(5)), None);
-        c.on_tick(at(ms(5)), None);
+        c.on_tick(Instant::after_epoch(ms(5)), None);
+        c.on_tick(Instant::after_epoch(ms(5)), None);
         assert_eq!(c.stats().clock_regressions, 0);
     }
 
@@ -980,8 +986,12 @@ mod tests {
         let mut c = BufferController::new(cfg, None).expect("config validates");
         c.on_chunk(Instant::ZERO, 1, None);
         c.on_track_media(Instant::ZERO, DEFAULT_TRACK, ticks(0));
-        c.on_track_media(at(ms(1)), DEFAULT_TRACK, ticks(27_000_000));
-        c.on_tick(at(ms(2)), Some(ticks(0)));
+        c.on_track_media(
+            Instant::after_epoch(ms(1)),
+            DEFAULT_TRACK,
+            ticks(27_000_000),
+        );
+        c.on_tick(Instant::after_epoch(ms(2)), Some(ticks(0)));
         assert_eq!(c.state(), State::Playing);
         drain(&mut c);
         c
@@ -991,7 +1001,7 @@ mod tests {
     fn a_zero_lead_holds_at_the_playback_position() {
         let mut c = playing(reprime_config());
         let playback = 27_000_000 - 1;
-        c.on_tick(at(ms(3)), Some(ticks(playback)));
+        c.on_tick(Instant::after_epoch(ms(3)), Some(ticks(playback)));
         assert_eq!(pauses(&mut c), [(playback, Reason::DataArriving)]);
     }
 
@@ -1002,16 +1012,28 @@ mod tests {
         assert_eq!(c.stats().last_stall_depth, Duration::ZERO);
         c.on_chunk(Instant::ZERO, 1, None);
         c.on_track_media(Instant::ZERO, DEFAULT_TRACK, ticks(0));
-        c.on_track_media(at(ms(1)), DEFAULT_TRACK, ticks(27_000_000));
-        c.on_tick(at(ms(2)), Some(ticks(0)));
+        c.on_track_media(
+            Instant::after_epoch(ms(1)),
+            DEFAULT_TRACK,
+            ticks(27_000_000),
+        );
+        c.on_tick(Instant::after_epoch(ms(2)), Some(ticks(0)));
         assert_eq!(c.state(), State::Playing);
-        c.on_hint(at(ms(3)), Hint::SyncLoss);
+        c.on_hint(Instant::after_epoch(ms(3)), Hint::SyncLoss);
         assert_eq!(c.state(), State::Buffering);
         drain(&mut c);
-        c.on_chunk(at(ms(4)), 1, None);
-        c.on_track_media(at(ms(4)), DEFAULT_TRACK, ticks(54_000_000));
-        c.on_track_media(at(ms(5)), DEFAULT_TRACK, ticks(81_000_000));
-        c.on_tick(at(ms(6)), Some(ticks(54_000_000)));
+        c.on_chunk(Instant::after_epoch(ms(4)), 1, None);
+        c.on_track_media(
+            Instant::after_epoch(ms(4)),
+            DEFAULT_TRACK,
+            ticks(54_000_000),
+        );
+        c.on_track_media(
+            Instant::after_epoch(ms(5)),
+            DEFAULT_TRACK,
+            ticks(81_000_000),
+        );
+        c.on_tick(Instant::after_epoch(ms(6)), Some(ticks(54_000_000)));
         assert_eq!(c.state(), State::Playing);
         assert_eq!(c.stats().last_stall_depth, Duration::ZERO);
     }
@@ -1020,9 +1042,9 @@ mod tests {
     fn a_lead_above_the_reprime_floor_never_starts_the_hold() {
         let mut c = playing(reprime_config());
         let playback = 27_000_000 - 6_750_000;
-        c.on_tick(at(ms(10)), Some(ticks(playback)));
-        c.on_tick(at(ms(1_010)), Some(ticks(playback)));
-        c.on_tick(at(ms(2_010)), Some(ticks(playback)));
+        c.on_tick(Instant::after_epoch(ms(10)), Some(ticks(playback)));
+        c.on_tick(Instant::after_epoch(ms(1_010)), Some(ticks(playback)));
+        c.on_tick(Instant::after_epoch(ms(2_010)), Some(ticks(playback)));
         assert!(pauses(&mut c).is_empty());
     }
 
@@ -1030,8 +1052,8 @@ mod tests {
     fn a_lead_exactly_at_the_reprime_floor_is_not_below_it() {
         let mut c = playing(reprime_config());
         let playback = 27_000_000 - 5_400_000;
-        c.on_tick(at(ms(10)), Some(ticks(playback)));
-        c.on_tick(at(ms(1_010)), Some(ticks(playback)));
+        c.on_tick(Instant::after_epoch(ms(10)), Some(ticks(playback)));
+        c.on_tick(Instant::after_epoch(ms(1_010)), Some(ticks(playback)));
         assert!(pauses(&mut c).is_empty());
     }
 
@@ -1039,9 +1061,9 @@ mod tests {
     fn a_lead_held_below_the_floor_for_exactly_the_hold_reprimes_at_the_playback() {
         let mut c = playing(reprime_config());
         let playback = 27_000_000 - 5_373_000;
-        c.on_tick(at(ms(10)), Some(ticks(playback)));
+        c.on_tick(Instant::after_epoch(ms(10)), Some(ticks(playback)));
         assert!(pauses(&mut c).is_empty(), "the hold has not elapsed yet");
-        c.on_tick(at(ms(1_010)), Some(ticks(playback)));
+        c.on_tick(Instant::after_epoch(ms(1_010)), Some(ticks(playback)));
         assert_eq!(pauses(&mut c), [(playback, Reason::Reprime)]);
     }
 
@@ -1049,13 +1071,21 @@ mod tests {
     fn a_reprime_resume_does_not_charge_the_stall_memory() {
         let mut c = playing(reprime_config());
         let playback = 27_000_000 - 5_373_000;
-        c.on_tick(at(ms(10)), Some(ticks(playback)));
-        c.on_tick(at(ms(1_010)), Some(ticks(playback)));
+        c.on_tick(Instant::after_epoch(ms(10)), Some(ticks(playback)));
+        c.on_tick(Instant::after_epoch(ms(1_010)), Some(ticks(playback)));
         assert_eq!(pauses(&mut c), [(playback, Reason::Reprime)]);
-        c.on_chunk(at(ms(1_020)), 1, None);
-        c.on_track_media(at(ms(1_020)), DEFAULT_TRACK, ticks(54_000_000));
-        c.on_track_media(at(ms(1_030)), DEFAULT_TRACK, ticks(81_000_000));
-        c.on_tick(at(ms(1_040)), Some(ticks(54_000_000)));
+        c.on_chunk(Instant::after_epoch(ms(1_020)), 1, None);
+        c.on_track_media(
+            Instant::after_epoch(ms(1_020)),
+            DEFAULT_TRACK,
+            ticks(54_000_000),
+        );
+        c.on_track_media(
+            Instant::after_epoch(ms(1_030)),
+            DEFAULT_TRACK,
+            ticks(81_000_000),
+        );
+        c.on_tick(Instant::after_epoch(ms(1_040)), Some(ticks(54_000_000)));
         assert_eq!(c.state(), State::Playing);
         assert_eq!(c.stats().last_stall_depth, Duration::ZERO);
     }

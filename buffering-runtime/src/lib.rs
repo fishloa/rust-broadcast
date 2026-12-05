@@ -157,8 +157,8 @@ pub use events::{Event, EventRecord, Hint, Reason, State, Stats, kind};
 pub use jitter::{DeliveryJitter, JitterEstimate, SampleOutcome};
 pub use stall_memory::StallMemorySnapshot;
 pub use time::{
-    MAX_DIFFERENCE_ERROR, duration_add, duration_between, duration_between_points, instant_micros,
-    micros_as_duration, micros_at, window_micros,
+    MAX_DIFFERENCE_ERROR, duration_add, duration_between, instant_micros, micros_as_duration,
+    window_micros,
 };
 pub use tracks::{COALESCE, DEFAULT_TRACK};
 

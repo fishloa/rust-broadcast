@@ -67,7 +67,7 @@ use core::time::Duration;
 
 use crate::config::TICKS_PER_US;
 use crate::stall_memory::MaxHold;
-use crate::time::{duration_between_points, instant_micros, micros_as_duration, window_micros};
+use crate::time::{instant_micros, micros_as_duration, window_micros};
 use alloc::vec::Vec;
 use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::pcr_signed_distance;
@@ -159,7 +159,7 @@ impl Track {
         s.prev_end = cur_end;
         s.prev_at = cur_at;
         let advance = pcr_signed_distance(prev_end.ticks(), cur_end.ticks());
-        let interval = duration_between_points(prev_at, cur_at);
+        let interval = cur_at.saturating_duration_since(prev_at);
         if advance <= 0 || interval.is_zero() || interval >= rules.max_interval {
             return;
         }
@@ -178,7 +178,7 @@ impl Track {
     fn observe_step(&mut self, now: Instant, end: Clock27, rules: StepRules) {
         let same_window = self.step.as_ref().is_some_and(|s| {
             s.cur_epoch == rules.epoch
-                && (rules.epoch > 0 || duration_between_points(s.cur_at, now) < COALESCE)
+                && (rules.epoch > 0 || now.saturating_duration_since(s.cur_at) < COALESCE)
         });
         if !same_window {
             self.commit_window(rules);
@@ -333,7 +333,7 @@ impl TrackSet {
             (None, Some(f)) => t.seen_at.max(f),
             _ => t.seen_at,
         };
-        clock.is_some_and(|l| duration_between_points(since, l) >= *silence)
+        clock.is_some_and(|l| l.saturating_duration_since(since) >= *silence)
     }
 
     /// Is `id` known and not excluded by the relative-silence rule at `now`?
@@ -370,7 +370,7 @@ impl TrackSet {
             .iter()
             .filter(|t| t.end.is_some() && !self.is_silent(t, &silence, clock))
             .all(|t| {
-                t.windows > LEARN_STEPS || duration_between_points(t.first_at, now) >= max_wait
+                t.windows > LEARN_STEPS || now.saturating_duration_since(t.first_at) >= max_wait
             })
     }
 
@@ -442,13 +442,9 @@ mod tests {
         StepRules {
             max_interval,
             max_excess,
-            gap_end_at: gap.map(at),
+            gap_end_at: gap.map(Instant::after_epoch),
             epoch,
         }
-    }
-
-    fn at(span: Duration) -> Instant {
-        Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
     }
 
     fn short(epoch: u64, gap: Option<Duration>) -> StepRules {
@@ -501,10 +497,18 @@ mod tests {
         let r = short(1, None);
         s.deliver(0, Instant::ZERO, ticks(0), r);
         s.close_windows(r);
-        s.deliver(0, at(Duration::from_secs(3)), ticks(540_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_secs(3)),
+            ticks(540_000),
+            r,
+        );
         s.close_windows(r);
         assert_eq!(
-            s.granularity(at(Duration::from_secs(3)), Duration::from_secs(3)),
+            s.granularity(
+                Instant::after_epoch(Duration::from_secs(3)),
+                Duration::from_secs(3)
+            ),
             Duration::ZERO
         );
     }
@@ -515,10 +519,18 @@ mod tests {
         let r = short(1, Some(Duration::from_secs(1)));
         s.deliver(0, Instant::ZERO, ticks(0), r);
         s.close_windows(r);
-        s.deliver(0, at(Duration::from_secs(1)), ticks(540_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_secs(1)),
+            ticks(540_000),
+            r,
+        );
         s.close_windows(r);
         assert_eq!(
-            s.granularity(at(Duration::from_secs(1)), Duration::from_secs(3)),
+            s.granularity(
+                Instant::after_epoch(Duration::from_secs(1)),
+                Duration::from_secs(3)
+            ),
             Duration::ZERO
         );
     }
@@ -529,10 +541,18 @@ mod tests {
         let r = short(1, Some(Duration::ZERO));
         s.deliver(0, Instant::ZERO, ticks(0), r);
         s.close_windows(r);
-        s.deliver(0, at(Duration::from_secs(1)), ticks(540_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_secs(1)),
+            ticks(540_000),
+            r,
+        );
         s.close_windows(r);
         assert_eq!(
-            s.granularity(at(Duration::from_secs(1)), Duration::from_secs(3)),
+            s.granularity(
+                Instant::after_epoch(Duration::from_secs(1)),
+                Duration::from_secs(3)
+            ),
             Duration::from_millis(20)
         );
     }
@@ -543,10 +563,18 @@ mod tests {
         let r = short(1, None);
         s.deliver(0, Instant::ZERO, ticks(0), r);
         s.close_windows(r);
-        s.deliver(0, at(Duration::from_secs(1)), ticks(32_400_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_secs(1)),
+            ticks(32_400_000),
+            r,
+        );
         s.close_windows(r);
         assert_eq!(
-            s.granularity(at(Duration::from_secs(1)), Duration::from_secs(3)),
+            s.granularity(
+                Instant::after_epoch(Duration::from_secs(1)),
+                Duration::from_secs(3)
+            ),
             Duration::from_millis(1_200)
         );
     }
@@ -556,11 +584,26 @@ mod tests {
         let mut s = set();
         let r = short(1, None);
         s.deliver(0, Instant::ZERO, ticks(0), r);
-        s.deliver(0, at(Duration::from_millis(2)), ticks(540_000), r);
-        s.deliver(0, at(Duration::from_millis(4)), ticks(1_080_000), r);
-        s.deliver(0, at(Duration::from_millis(6)), ticks(1_620_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(2)),
+            ticks(540_000),
+            r,
+        );
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(4)),
+            ticks(1_080_000),
+            r,
+        );
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(6)),
+            ticks(1_620_000),
+            r,
+        );
         assert!(!s.granularity_known(
-            at(Duration::from_millis(6)),
+            Instant::after_epoch(Duration::from_millis(6)),
             Duration::from_secs(3),
             Duration::MAX
         ));
@@ -571,11 +614,26 @@ mod tests {
         let mut s = set();
         let r = short(0, None);
         s.deliver(0, Instant::ZERO, ticks(0), r);
-        s.deliver(0, at(Duration::from_millis(1)), ticks(540_000), r);
-        s.deliver(0, at(Duration::from_millis(3)), ticks(1_080_000), r);
-        s.deliver(0, at(Duration::from_millis(5)), ticks(1_620_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(1)),
+            ticks(540_000),
+            r,
+        );
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(3)),
+            ticks(1_080_000),
+            r,
+        );
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(5)),
+            ticks(1_620_000),
+            r,
+        );
         assert!(s.granularity_known(
-            at(Duration::from_millis(5)),
+            Instant::after_epoch(Duration::from_millis(5)),
             Duration::from_secs(3),
             Duration::MAX
         ));
@@ -610,10 +668,20 @@ mod tests {
         assert!(s.is_live(1, Instant::ZERO, silence));
         assert!(!s.is_live(9, Instant::ZERO, silence));
         s.deliver(2, Instant::ZERO, clock(0), r);
-        s.deliver(2, at(Duration::from_secs(20)), clock(20), r);
-        assert!(!s.is_live(1, at(Duration::from_secs(20)), silence));
-        s.deliver(1, at(Duration::from_secs(20)), clock(20), r);
-        assert!(s.is_live(1, at(Duration::from_secs(20)), silence));
+        s.deliver(
+            2,
+            Instant::after_epoch(Duration::from_secs(20)),
+            clock(20),
+            r,
+        );
+        assert!(!s.is_live(1, Instant::after_epoch(Duration::from_secs(20)), silence));
+        s.deliver(
+            1,
+            Instant::after_epoch(Duration::from_secs(20)),
+            clock(20),
+            r,
+        );
+        assert!(s.is_live(1, Instant::after_epoch(Duration::from_secs(20)), silence));
     }
 
     #[test]
@@ -623,14 +691,29 @@ mod tests {
         s.register(1, Instant::ZERO);
         s.deliver(0, Instant::ZERO, ticks(0), r);
         s.close_windows(r);
-        s.deliver(0, at(Duration::from_millis(1)), ticks(540_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(1)),
+            ticks(540_000),
+            r,
+        );
         s.close_windows(r);
-        s.deliver(0, at(Duration::from_millis(2)), ticks(1_080_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(2)),
+            ticks(1_080_000),
+            r,
+        );
         s.close_windows(r);
-        s.deliver(0, at(Duration::from_millis(3)), ticks(1_620_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(3)),
+            ticks(1_620_000),
+            r,
+        );
         s.close_windows(r);
         assert!(s.granularity_known(
-            at(Duration::from_millis(3)),
+            Instant::after_epoch(Duration::from_millis(3)),
             Duration::from_secs(3),
             Duration::MAX
         ));

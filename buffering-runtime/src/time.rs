@@ -9,13 +9,14 @@
 //! [`broadcast_common::clock33::Clock27`], the validated 27 MHz clock value
 //! that cannot hold a PCR extension or a wrap outside the clock. The
 //! controller itself computes host spans in whole microseconds, so it converts
-//! readings with [`micros_at`] (or [`window_micros`] for a configured window)
-//! and back with [`micros_as_duration`].
+//! readings with [`Instant::as_micros`] (or [`window_micros`] for a configured
+//! window) and back with [`micros_as_duration`].
 //!
 //! # Rounding
 //!
 //! A *reading* (a clock instant) or a *difference* of two is truncated to the
-//! microsecond it is in ([`micros_at`]): rounding a reading up makes a logged "now" replay a microsecond in the future, and
+//! microsecond it is in ([`Instant::as_micros`]): rounding a reading up makes
+//! a logged "now" replay a microsecond in the future, and
 //! makes `ceil(a) - ceil(b)` disagree with `ceil(a - b)` by
 //! [`MAX_DIFFERENCE_ERROR`]. A *configured* window that must not become zero
 //! (a jitter window, a hold, a bucket) rounds up ([`window_micros`]), so a
@@ -25,22 +26,7 @@
 
 use core::time::Duration;
 
-use broadcast_core::stage::Instant;
 use broadcast_core::units::NANOS_PER_MICRO;
-
-/// The microsecond a clock reading names, truncated: the whole microsecond it
-/// falls in. A reading too long for the microsecond range clamps to [`u64::MAX`].
-#[must_use]
-pub fn micros_at(now: Instant) -> u64 {
-    instant_micros(now.since_epoch())
-}
-
-/// The whole-microsecond span from `earlier` to `later`, zero when `later` is
-/// not after it (a span never goes backwards).
-#[must_use]
-pub fn duration_between_points(earlier: Instant, later: Instant) -> Duration {
-    micros_as_duration(micros_at(later).saturating_sub(micros_at(earlier)))
-}
 
 /// The microsecond a span covers, truncated. A span too long for the
 /// microsecond range clamps to [`u64::MAX`].
@@ -90,10 +76,8 @@ pub fn duration_between(earlier: Duration, later: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_DIFFERENCE_ERROR, duration_between, duration_between_points, instant_micros,
-        micros_as_duration, micros_at, window_micros,
+        MAX_DIFFERENCE_ERROR, duration_between, instant_micros, micros_as_duration, window_micros,
     };
-    use broadcast_core::stage::Instant;
     use core::time::Duration;
 
     #[test]
@@ -106,19 +90,6 @@ mod tests {
         assert_eq!(instant_micros(Duration::from_secs(2)), 2_000_000);
         assert_eq!(instant_micros(Duration::MAX), u64::MAX);
         assert_eq!(micros_as_duration(1_800_000), Duration::from_millis(1_800));
-    }
-
-    #[test]
-    fn a_clock_reading_is_the_microsecond_it_is_in() {
-        assert_eq!(micros_at(Instant::from_nanos(1_999)), 1);
-        assert_eq!(
-            duration_between_points(Instant::from_micros(2), Instant::from_micros(5)),
-            Duration::from_micros(3)
-        );
-        assert_eq!(
-            duration_between_points(Instant::from_micros(5), Instant::from_micros(2)),
-            Duration::ZERO
-        );
     }
 
     #[test]

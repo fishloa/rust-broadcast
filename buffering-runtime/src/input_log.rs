@@ -36,7 +36,7 @@ use crate::controller::BufferController;
 use crate::error::Error;
 use crate::events::{Event, Hint};
 use crate::stall_memory::StallMemorySnapshot;
-use crate::time::{instant_micros, micros_as_duration, micros_at};
+use crate::time::{instant_micros, micros_as_duration};
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
 
@@ -119,7 +119,7 @@ fn serialize_instant<S: serde::Serializer>(
     now: &Instant,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    serializer.serialize_u64(micros_at(*now))
+    serializer.serialize_u64(now.as_micros())
 }
 
 impl Input {
@@ -162,7 +162,7 @@ impl Input {
         | Self::Register { now, .. }
         | Self::Unregister { now, .. }
         | Self::Hint { now, .. }) = &mut out;
-        *now = Instant::from_micros(micros_at(*now).saturating_sub(micros_at(origin)));
+        *now = Instant::from_micros(now.as_micros().saturating_sub(origin.as_micros()));
         out
     }
 
@@ -187,14 +187,14 @@ impl Input {
     pub fn write_row(&self, out: &mut impl Write) -> core::fmt::Result {
         match self {
             Self::Chunk { now, bytes, pcr } => {
-                write!(out, "{KIND_CHUNK},{},{bytes},", micros_at(*now))?;
+                write!(out, "{KIND_CHUNK},{},{bytes},", now.as_micros())?;
                 write_opt(out, pcr.map(|p| p.ticks()))
             }
             Self::TrackMedia { now, track, end } => {
                 write!(
                     out,
                     "{KIND_MEDIA},{},{track},{}",
-                    micros_at(*now),
+                    now.as_micros(),
                     end.ticks()
                 )
             }
@@ -204,17 +204,17 @@ impl Input {
                 } else {
                     NO_POSITION
                 };
-                write!(out, "{KIND_TICK},{},{has},", micros_at(*now))?;
+                write!(out, "{KIND_TICK},{},{has},", now.as_micros())?;
                 write_opt(out, pts.map(|p| p.ticks()))
             }
             Self::Register { now, track } => {
-                write!(out, "{KIND_REGISTER},{},{track},", micros_at(*now))
+                write!(out, "{KIND_REGISTER},{},{track},", now.as_micros())
             }
             Self::Unregister { now, track } => {
-                write!(out, "{KIND_UNREGISTER},{},{track},", micros_at(*now))
+                write!(out, "{KIND_UNREGISTER},{},{track},", now.as_micros())
             }
             Self::Hint { now, hint } => {
-                write!(out, "{KIND_HINT},{},{},", micros_at(*now), hint.name())
+                write!(out, "{KIND_HINT},{},{},", now.as_micros(), hint.name())
             }
         }
     }

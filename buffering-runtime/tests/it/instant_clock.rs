@@ -16,6 +16,16 @@ fn clock_inputs_are_instants() {
 }
 
 #[test]
+fn clock_conversions_have_one_home() {
+    let time = include_str!("../../src/time.rs");
+    let root = include_str!("../../src/lib.rs");
+    assert!(!time.contains("pub fn micros_at"));
+    assert!(!time.contains("pub fn duration_between_points"));
+    assert!(!root.contains("micros_at,"));
+    assert!(!root.contains("duration_between_points,"));
+}
+
+#[test]
 fn a_microsecond_log_reading_becomes_an_instant() {
     let input = Input::parse_row("chunk,1500000,188,").expect("a valid row");
     assert_eq!(input.now(), Instant::from_micros(1_500_000));
