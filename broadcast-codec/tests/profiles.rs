@@ -1,13 +1,12 @@
 //! The typed profile key: its text form, the codec it belongs to, and the
 //! registry queries built on it.
 
-use std::num::NonZeroU32;
+use test_harness::values::timescale;
 
 use broadcast_codec::{
     CodecDescriptor, CodecError, CodecId, CodecParameters, CodecProfile, CodecProvider, Decoder,
     Direction, Encoder, EncoderConfig, Preference, ProfileError, ProviderInfo, Registry,
 };
-use broadcast_core::timescale::Timescale;
 
 /// Sample rate the fake requests use.
 const SAMPLE_RATE: u32 = 48_000;
@@ -220,10 +219,6 @@ fn registry() -> Registry {
         .expect("beta registers")
 }
 
-fn timescale() -> Timescale {
-    Timescale::from_nonzero(NonZeroU32::new(SAMPLE_RATE).expect("non-zero sample rate"))
-}
-
 #[test]
 fn every_named_profile_round_trips_its_token() {
     assert_eq!(EVERY_NAMED.len(), 31, "a variant was added or removed");
@@ -316,13 +311,13 @@ fn every_builder_refuses_another_codecs_profile() {
         expected
     );
     assert_eq!(
-        CodecParameters::new(CodecId::Aac, timescale())
+        CodecParameters::new(CodecId::Aac, timescale(SAMPLE_RATE))
             .with_profile(CodecProfile::H264High)
             .map(|_| ()),
         expected
     );
     assert_eq!(
-        EncoderConfig::new(CodecId::Aac, timescale())
+        EncoderConfig::new(CodecId::Aac, timescale(SAMPLE_RATE))
             .with_profile(CodecProfile::H264High)
             .map(|_| ()),
         expected
@@ -337,7 +332,7 @@ fn every_builder_refuses_another_codecs_profile() {
 
 #[test]
 fn the_profile_error_names_the_profile_and_the_codec() {
-    let error = CodecParameters::new(CodecId::Aac, timescale())
+    let error = CodecParameters::new(CodecId::Aac, timescale(SAMPLE_RATE))
         .with_profile(CodecProfile::H264High)
         .expect_err("an H.264 profile is not an AAC one");
     assert_eq!(
@@ -356,14 +351,14 @@ fn stated_profiles_read_back_in_order_and_default_to_unstated() {
         [CodecProfile::H264Main, CodecProfile::H264High]
     );
 
-    let parameters = CodecParameters::new(CodecId::H264, timescale());
+    let parameters = CodecParameters::new(CodecId::H264, timescale(SAMPLE_RATE));
     assert_eq!(parameters.profile(), None);
     let parameters = parameters
         .with_profile(CodecProfile::H264Main)
         .expect("an H.264 profile");
     assert_eq!(parameters.profile(), Some(CodecProfile::H264Main));
 
-    let config = EncoderConfig::new(CodecId::H264, timescale());
+    let config = EncoderConfig::new(CodecId::H264, timescale(SAMPLE_RATE));
     assert_eq!(config.profile(), None);
     let config = config
         .with_profile(CodecProfile::H264High)

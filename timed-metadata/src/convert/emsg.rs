@@ -106,10 +106,7 @@ pub fn emsg_to_scte35(emsg_bytes: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
+    use test_harness::values::timescale;
     use super::*;
     use alloc::string::ToString;
 

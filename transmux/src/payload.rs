@@ -135,6 +135,7 @@ impl PayloadRegistry {
 
 #[cfg(test)]
 mod tests {
+    use test_harness::values::timescale;
     use super::*;
     use crate::ir::{CodecConfig, DataIdentity};
     use bytes::Bytes;
@@ -171,14 +172,10 @@ mod tests {
         }
     }
 
-    fn timescale() -> broadcast_core::timescale::Timescale {
-        broadcast_core::timescale::Timescale::try_new(90_000).expect("90 kHz")
-    }
-
     fn data_track() -> TrackSpec {
         TrackSpec::new(
             broadcast_core::ids::TrackId::new(1),
-            timescale(),
+            timescale(90_000),
             CodecConfig::Data {
                 identity: DataIdentity::Mp4 {
                     handler: *b"meta",

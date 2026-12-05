@@ -120,10 +120,7 @@ fn validate_timescale(emsg: Option<Timescale>, timing: Timescale) -> Result<()> 
 
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
+    use test_harness::values::timescale;
     use super::*;
 
     #[test]

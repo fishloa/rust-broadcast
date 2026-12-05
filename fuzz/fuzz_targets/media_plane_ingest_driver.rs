@@ -1,13 +1,8 @@
 #![no_main]
 
-use broadcast_core::timescale::Timescale;
-
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
 use std::collections::VecDeque;
 use std::convert::Infallible;
-use std::num::NonZeroUsize;
+use test_harness::values::{nz, timescale};
 
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Instant, Stage};
@@ -97,10 +92,6 @@ impl Stage for FuzzSession {
 /// Takes the default `poll_transmit` (nothing to send).
 impl IngestSession for FuzzSession {
     type Request = Bytes;
-}
-
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).unwrap()
 }
 
 // `IngestDriver` (media-plane step 3f acceptance): must never panic under an

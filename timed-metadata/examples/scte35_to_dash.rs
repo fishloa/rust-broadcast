@@ -9,13 +9,8 @@
 //! cargo run -p timed-metadata --example scte35_to_dash
 //! ```
 
-use broadcast_core::timescale::Timescale;
 use isobmff::emsg::PresentationTime;
 use timed_metadata::{TimeAnchor, Timeline, convert::EmsgConfig};
-
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
 
 fn main() {
     // Real Unified Streaming splice: ID 2002, out-of-network, break_duration 24 s.
@@ -31,7 +26,7 @@ fn main() {
 
     // Build emsg config: 90 kHz timescale, segment-relative delta 0, 24 s duration.
     let cfg = EmsgConfig::new(
-        timescale(90_000),
+        test_harness::values::timescale(90_000),
         PresentationTime::Absolute(90_000),
         Some(2_160_000),  // 24s * 90000
         "34".to_string(), // segmentation_type_id for Provider Ad Start
@@ -61,7 +56,7 @@ fn main() {
     let timing = SegmentTiming {
         earliest_presentation_time: 90_000,
         presentation_time_offset: 0,
-        timescale: timescale(90_000),
+        timescale: test_harness::values::timescale(90_000),
     };
     let emsg = isobmff::emsg::EmsgBox::parse(&emsg_bytes).expect("emsg parses");
     let v1 = emsg_to_v1(&emsg, &timing).expect("v1 conversion");

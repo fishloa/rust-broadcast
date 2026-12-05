@@ -5,7 +5,6 @@
 
 use std::path::PathBuf;
 
-use broadcast_core::timescale::Timescale;
 
 use broadcast_core::ids::TrackId;
 use isobmff::box_support::OpaqueBox;
@@ -52,10 +51,6 @@ const VIDEO_SAMPLES_IN_FIRST_FRAGMENT: usize = 8;
 const TELEMETRY_TRACK: u32 = 9;
 const SERIAL: u32 = 0x1234_5678;
 const SAMPLE_FILL: u8 = 0x5a;
-
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
 
 fn video_fixture() -> Vec<u8> {
     let path: PathBuf = [
@@ -211,7 +206,7 @@ fn actm_setup() -> TrackSetup {
         TrackId::new(TELEMETRY_TRACK),
         TELEMETRY_HANDLER,
         b"acme telemetry".to_vec(),
-        timescale(TIMESCALE),
+        test_harness::values::timescale(TIMESCALE),
         actm_entry(),
     )
 }
@@ -275,7 +270,7 @@ fn build_progressive(source: &[u8], run: &Run) -> Vec<u8> {
         plan,
         layout,
         FileType::fragmented(),
-        MovieHeader::new(timescale(TIMESCALE)),
+        MovieHeader::new(test_harness::values::timescale(TIMESCALE)),
         limits(),
     )
     .expect("progressive writer");

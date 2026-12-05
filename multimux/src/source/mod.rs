@@ -1164,14 +1164,10 @@ mod trunk_sizing_tests {
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod server_preset_pins {
     use broadcast_core::Profile;
-    use std::num::NonZeroUsize;
     use std::time::Duration;
+    use test_harness::values::nz;
 
     const MIB: usize = 1 << 20;
-
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("non-zero pin")
-    }
 
     #[test]
     fn the_server_presets_keep_this_origins_former_constants() {

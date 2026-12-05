@@ -154,21 +154,17 @@ pub fn apply_overrides(
 
 #[cfg(test)]
 mod tests {
+    use test_harness::values::timescale;
     use super::*;
     use crate::ir::{CodecConfig, DataCarriage, DataIdentity};
     use broadcast_bitstream::MpegAudioLayer;
     use broadcast_bitstream::codec_config_ext::EsdsBoxCodecInfo;
-    use broadcast_core::timescale::Timescale;
     use isobmff::{
         DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox, SLConfigDescriptor,
     };
 
     fn ids(ids: &[u32]) -> impl Iterator<Item = TrackId> + '_ {
         ids.iter().map(|&i| TrackId::new(i))
-    }
-
-    fn timescale() -> Timescale {
-        Timescale::try_new(44_100).expect("a non-zero timescale")
     }
 
     fn esds_with_asc(object_type_indication: u8, asc: &[u8]) -> EsdsBox {
@@ -191,7 +187,7 @@ mod tests {
     fn aac_lc(track_id: u32) -> TrackSpec {
         TrackSpec::new(
             TrackId::new(track_id),
-            timescale(),
+            timescale(44_100),
             CodecConfig::Aac {
                 esds: esds_with_asc(0x40, &[0x12, 0x10]),
                 channel_count: 2,
@@ -260,7 +256,7 @@ mod tests {
     fn video() -> TrackSpec {
         TrackSpec::new(
             TrackId::new(256),
-            timescale(),
+            timescale(44_100),
             CodecConfig::Vp8 {
                 config: crate::matroska_demux::webm_vpcc(),
                 width: 1920,
@@ -272,7 +268,7 @@ mod tests {
     fn opaque_data() -> TrackSpec {
         TrackSpec::new(
             TrackId::new(259),
-            timescale(),
+            timescale(44_100),
             CodecConfig::Data {
                 identity: DataIdentity::Ts {
                     stream_type: 0x06,
@@ -328,7 +324,7 @@ mod tests {
     fn an_override_on_a_non_aac_audio_track_is_refused() {
         let mpeg = TrackSpec::new(
             TrackId::new(260),
-            timescale(),
+            timescale(44_100),
             CodecConfig::MpegAudio {
                 esds: esds_with_asc(0x69, &[]),
                 layer: MpegAudioLayer::LayerII,

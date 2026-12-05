@@ -6,16 +6,11 @@
 //! conversion runs on a same-length general scheme; the SCTE 35 scheme is
 //! asserted to be refused.
 
-use broadcast_core::timescale::Timescale;
 use isobmff::emsg::{EmsgBox, EmsgVersion, PresentationTime};
 use timed_metadata::Error;
 use timed_metadata::convert::{SegmentTiming, emsg_to_v0, emsg_to_v1};
 
 const GENERAL_SCHEME: &str = "urn:example:event:000:00";
-
-fn timescale(value: u32) -> Timescale {
-    Timescale::try_new(value).expect("a non-zero timescale")
-}
 
 fn read_fixture(name: &str) -> Vec<u8> {
     test_fixtures::read(&format!("scte35/{name}"))
@@ -35,7 +30,7 @@ fn v1_fixture_round_trips_through_v0_and_back_byte_identical() {
 
     // timescale 90_000, presentation_time Absolute(160_391_675_700_000),
     // event_duration 900_000, id 1_782_129_730
-    assert_eq!(v1.timescale, Some(timescale(90_000)));
+    assert_eq!(v1.timescale, Some(test_harness::values::timescale(90_000)));
     assert_eq!(
         v1.presentation_time,
         PresentationTime::Absolute(160_391_675_700_000)
@@ -80,7 +75,7 @@ fn v1_fixture_round_trips_through_v0_and_back_byte_identical() {
 fn v0_fixture_round_trips_through_v1_and_back_byte_identical() {
     let raw = read_fixture("scte35-emsg-v0.bin");
     let v0 = EmsgBox::parse(&raw).unwrap();
-    assert_eq!(v0.timescale, Some(timescale(90_000)));
+    assert_eq!(v0.timescale, Some(test_harness::values::timescale(90_000)));
     assert_eq!(v0.presentation_time, PresentationTime::Delta(0));
 
     let general = general_scheme(&v0);
@@ -105,7 +100,7 @@ fn timing(ept: u64) -> SegmentTiming {
     SegmentTiming {
         earliest_presentation_time: ept,
         presentation_time_offset: 0,
-        timescale: timescale(90_000),
+        timescale: test_harness::values::timescale(90_000),
     }
 }
 
@@ -116,7 +111,7 @@ fn timescale_mismatch_errors() {
     let timing = SegmentTiming {
         earliest_presentation_time: 0,
         presentation_time_offset: 0,
-        timescale: timescale(48_000),
+        timescale: test_harness::values::timescale(48_000),
     };
     assert!(matches!(
         &(emsg_to_v1(&v1, &timing)),

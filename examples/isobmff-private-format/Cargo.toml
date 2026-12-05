@@ -13,5 +13,8 @@ description = "A worked example: one private ISO BMFF box and one private sample
 isobmff = { path = "../../isobmff" }
 broadcast-core = { path = "../../broadcast-core", default-features = false }
 
+[dev-dependencies]
+test-harness = { path = "../../test-harness" }
+
 [lints]
 workspace = true

@@ -1781,6 +1781,7 @@ pub fn isobmff_limits() -> isobmff::Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_harness::values::timescale;
     use broadcast_core::ids::TrackId;
     use broadcast_core::stage::Instant;
     use transmux::TrackSpec;
@@ -1821,10 +1822,6 @@ mod tests {
             self.finished = true;
             Ok(())
         }
-    }
-
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("non-zero")
     }
 
     fn data_spec(id: u32, scale: u32) -> TrackSpec {
@@ -1933,8 +1930,8 @@ mod tests {
 #[cfg(test)]
 mod equality_tests {
     use super::*;
+    use test_harness::values::timescale;
     use broadcast_core::ids::TrackId;
-    use broadcast_core::timescale::Timescale;
     use mpeg_ts::pid::Pid;
     use mpeg_ts::ts::Pcr;
     use std::sync::Arc;
@@ -1943,10 +1940,6 @@ mod equality_tests {
         InputDegradation, Provenance, SampleFlags, SampleProtection, SampleTiming,
     };
     use transmux::{PcrSample, SkippedTrack, TrackSpec};
-
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("non-zero")
-    }
 
     fn spec(id: u32) -> TrackSpec {
         TrackSpec::new(

@@ -12,7 +12,6 @@ use std::time::Duration;
 
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
-use broadcast_core::timescale::Timescale;
 use media_doctor::payload::decode_ts;
 use test_harness::collect::drive;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
@@ -24,15 +23,11 @@ use transmux::payload::{PayloadDecoder, PayloadRegistry, PayloadScalar, PayloadV
 const RUN_DEADLINE: Duration = Duration::from_secs(60);
 const MEDIA_TIMESCALE: u32 = 90_000;
 
-fn timescale() -> Timescale {
-    Timescale::try_new(MEDIA_TIMESCALE).expect("a non-zero timescale")
-}
-
 /// A one-track TS carrying `packets` as a PES-private-data elementary stream.
 fn build_ts(packets: &[Vec<u8>]) -> Vec<u8> {
     let spec = TrackSpec::new(
         TrackId::new(1),
-        timescale(),
+        test_harness::values::timescale(MEDIA_TIMESCALE),
         CodecConfig::Data {
             identity: DataIdentity::Ts {
                 stream_type: dvb_si::tables::pmt::StreamType::PesPrivateData.to_u8(),
@@ -51,7 +46,7 @@ fn build_ts(packets: &[Vec<u8>]) -> Vec<u8> {
             Sample::timed(packet.clone(), dts, dts, None)
         })
         .collect();
-    let media = Media::new(vec![Track::new(spec, samples)], timescale());
+    let media = Media::new(vec![Track::new(spec, samples)], test_harness::values::timescale(MEDIA_TIMESCALE));
     let mut stage = TsMuxStage::new(None, u64::MAX, test_harness::limits::ts_max_pcr_fill());
     let outputs = drive(&mut stage, &media, Instant::ZERO).expect("mux the data track");
     let mut ts = Vec::new();

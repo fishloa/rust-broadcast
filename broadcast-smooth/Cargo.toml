@@ -23,6 +23,7 @@ thiserror = { version = "2", default-features = false }
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
+test-harness = { path = "../test-harness" }
 
 [features]
 default = ["std", "manifest"]
