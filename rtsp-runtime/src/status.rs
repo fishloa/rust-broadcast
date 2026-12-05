@@ -432,7 +432,10 @@ mod tests {
             );
         }
         for code in [99, 1000] {
-            assert_eq!(StatusCode::from_code(code), Err(InvalidStatusCode::new(code)));
+            assert_eq!(
+                StatusCode::from_code(code),
+                Err(InvalidStatusCode::new(code))
+            );
             assert_eq!(
                 StatusCode::from_wire(rtsp_types::StatusCode::from(code)),
                 None

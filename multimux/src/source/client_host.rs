@@ -275,7 +275,10 @@ impl SessionStep {
         if let Some(credentials) = credentials {
             session.set_credentials(credentials, now).map_err(|e| {
                 MultimuxError::Auth(broadcast_auth::Error::ChallengeParse(
-                    broadcast_auth::HttpAuthError::new(format!("{labels}: {e}", labels = labels.what)),
+                    broadcast_auth::HttpAuthError::new(format!(
+                        "{labels}: {e}",
+                        labels = labels.what
+                    )),
                 ))
             })?;
         }

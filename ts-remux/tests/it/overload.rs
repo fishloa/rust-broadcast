@@ -99,7 +99,10 @@ fn a_batch_larger_than_the_whole_queue_can_never_be_accepted() {
         },
         Instant::ZERO,
     );
-    assert_eq!(err, Err(Error::BatchExceedsQueue(InputId::new(0), QUEUE + 1)));
+    assert_eq!(
+        err,
+        Err(Error::BatchExceedsQueue(InputId::new(0), QUEUE + 1))
+    );
 }
 
 #[test]
@@ -176,8 +179,9 @@ fn disconnect_removes_the_input_and_its_programmes_leave() {
         }
     }
     assert!(
-        run.events
-            .contains(&Event::InputDisconnected { input: InputId::new(0) }),
+        run.events.contains(&Event::InputDisconnected {
+            input: InputId::new(0)
+        }),
         "{:?}",
         run.events
     );

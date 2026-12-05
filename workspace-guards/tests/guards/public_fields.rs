@@ -137,7 +137,10 @@ fn table_names_are_workspace_members() {
             members.iter().any(|m| m == name),
             "public_fields: `{name}` is not a workspace member"
         );
-        assert!(!reason.is_empty(), "public_fields: missing reason for `{name}`");
+        assert!(
+            !reason.is_empty(),
+            "public_fields: missing reason for `{name}`"
+        );
     }
     for name in UNPUBLISHED {
         assert!(
@@ -161,10 +164,7 @@ fn detector_bites() {
     )];
     let found = scan("synthetic", &files, true);
     assert_eq!(found.len(), 3, "{found:?}");
-    assert!(
-        found[0].contains("public field in `Bad`"),
-        "{found:?}"
-    );
+    assert!(found[0].contains("public field in `Bad`"), "{found:?}");
     assert!(
         found[1].contains("public tuple field in `Tuple`"),
         "{found:?}"

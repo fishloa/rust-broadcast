@@ -397,9 +397,10 @@ mod tests {
         assert_eq!(s.len(), MAX_SESSIONS);
 
         let out = s
-            .on_spdu(&open(ResourceId::new(0x0100_0000 + MAX_SESSIONS as u32)), |_| {
-                true
-            })
+            .on_spdu(
+                &open(ResourceId::new(0x0100_0000 + MAX_SESSIONS as u32)),
+                |_| true,
+            )
             .unwrap();
         assert!(
             out.opened.is_empty(),
