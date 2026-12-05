@@ -41,6 +41,7 @@ const fn family(name: &'static str, crates: &'static [&'static str]) -> Purpose 
 pub const PURPOSES: &[Purpose] = &[
     one("date/time", &["jiff"]),
     one("XML", &["quick-xml"]),
+    one("MISB ST 0601 packets", &["motion-imagery-metadata"]),
     one("error derive", &["thiserror"]),
     one("logging/tracing", &["tracing"]),
     one("tracing subscriber", &["tracing-subscriber"]),
@@ -179,6 +180,10 @@ pub const BANNED: &[Banned] = &[
     ban("libc", "rustix"),
     ban("nix", "rustix"),
     ban("mio", "tokio"),
+    ban(
+        "misb",
+        "motion-imagery-metadata, which wraps it and never exposes a `misb` type",
+    ),
     ban("md5", "md-5"),
     ban("sha1_smol", "sha1"),
     ban("num_enum", "a hand-written TryFrom"),

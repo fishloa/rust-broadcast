@@ -2,6 +2,10 @@
 //! like `on_hint`, so a regressed first delivery is not stamped as an old one and excluded as silent.
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 /// A 27 MHz tick count as a validated clock position.
 fn clock27(ticks: u64) -> Clock27 {
     Clock27::from_27mhz(ticks % PCR_WRAP_27MHZ).expect("a reduced count is on the clock")
@@ -11,6 +15,7 @@ const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use broadcast_common::clock33::Clock27;
+use broadcast_core::stage::Instant;
 use buffering_runtime::{BufferController, ControllerConfig, Event, PolicyConfig};
 use core::time::Duration;
 
@@ -26,24 +31,24 @@ const TICKS_PER_US: u64 = 27;
 
 fn run(with_b: bool, regress_b_us: Duration) -> bool {
     let d = crate::support::controller_config();
-    let mut p = PolicyConfig::DEFAULT;
+    let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = FILL_US;
     let cfg =
         ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap();
     let mut c = BufferController::new(cfg, None).unwrap();
-    c.on_track_media(T0, A, clock27(0));
+    c.on_track_media(as_instant(T0), A, clock27(0));
     if with_b {
-        c.on_track_media(T0 + STEP_US - regress_b_us, B, clock27(0));
+        c.on_track_media(as_instant(T0 + STEP_US - regress_b_us), B, clock27(0));
     }
     for k in 1..=STEPS {
         let now = T0 + Duration::from_micros(k * STEP_US.as_micros() as u64);
-        c.on_chunk(now, CHUNK_BYTES, None);
+        c.on_chunk(as_instant(now), CHUNK_BYTES, None);
         c.on_track_media(
-            now,
+            as_instant(now),
             A,
             clock27(k * STEP_US.as_micros() as u64 * TICKS_PER_US),
         );
-        c.on_tick(now, None);
+        c.on_tick(as_instant(now), None);
     }
     std::iter::from_fn(|| c.poll_event()).any(|e| matches!(e, Event::StartPlaying { .. }))
 }

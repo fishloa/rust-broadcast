@@ -49,7 +49,7 @@
 //! let bitrate = Bitrate::bps(38_000_000).expect("within the slot clock");
 //! let config = RemuxConfig::new(0x0001, bitrate, Pacing::Free, range, limits);
 //! let mut remux = Remux::new(config)?;
-//! remux.add_input(InputId(0), InputConfig::new(Selection::All, Overflow::Backpressure))?;
+//! remux.add_input(InputId::new(0), InputConfig::new(Selection::All, Overflow::Backpressure))?;
 //!
 //! let mut file = File::open("../fixtures/ts/h264-aac-40s.ts")?;
 //! let mut chunk = vec![0u8; 64 * 188];
@@ -67,9 +67,9 @@
 //!     let read = file.read(&mut chunk)?;
 //!     let whole = read - read % 188;
 //!     if whole == 0 || fed >= 4000 * 188 {
-//!         remux.finish_input(InputId(0));
+//!         remux.finish_input(InputId::new(0));
 //!     } else {
-//!         remux.feed(Fed { input: InputId(0), bytes: &chunk[..whole] }, Instant::ZERO)?;
+//!         remux.feed(Fed { input: InputId::new(0), bytes: &chunk[..whole] }, Instant::ZERO)?;
 //!         fed += whole;
 //!     }
 //! }

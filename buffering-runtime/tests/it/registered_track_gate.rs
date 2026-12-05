@@ -12,12 +12,17 @@
 //! controller says to start/resume/hold, so a pause here is the controller's
 //! own decision. Wall clock is far from 0 (`T0` = 50 s) as in a real client.
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 use broadcast_common::clock33::{PCR_EXT_MODULUS, PCR_HZ};
+use broadcast_core::stage::Instant;
 use buffering_runtime::{BufferController, ControllerConfig, Event, PolicyConfig};
 use core::time::Duration;
 
@@ -50,7 +55,7 @@ const fn us(v: u64) -> Duration {
 
 fn cfg() -> ControllerConfig {
     let d = crate::support::controller_config();
-    let mut p = PolicyConfig::DEFAULT;
+    let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = us(300_000);
     ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap()
 }
@@ -76,8 +81,8 @@ fn run(registration: &[u32], audio_delivers: bool, secs: u64) -> Out {
         events: Vec::new(),
     };
     // video join point: zero-length first report; audio withheld until later
-    c.on_chunk(T0, 1000, Some(at(0)));
-    c.on_track_media(T0, VIDEO, at(0));
+    c.on_chunk(as_instant(T0), 1000, Some(at(0)));
+    c.on_track_media(as_instant(T0), VIDEO, at(0));
     let (mut clock, mut t_set, mut running) = (at(0), T0, false);
     let t0_us = T0.as_micros() as u64;
     let mut next_audio = t0_us + AUDIO_LAG_US.as_micros() as u64;
@@ -87,14 +92,18 @@ fn run(registration: &[u32], audio_delivers: bool, secs: u64) -> Out {
         now_us += TICK_US.as_micros() as u64;
         if now_us >= next_chunk {
             let i = (next_chunk - t0_us) / 100_000;
-            c.on_chunk(dur(next_chunk), 1000, Some(at(i * 100_000)));
-            c.on_track_media(dur(next_chunk), VIDEO, at(i * 100_000 + 900_000));
+            c.on_chunk(as_instant(dur(next_chunk)), 1000, Some(at(i * 100_000)));
+            c.on_track_media(
+                as_instant(dur(next_chunk)),
+                VIDEO,
+                at(i * 100_000 + 900_000),
+            );
             if audio_delivers && next_chunk >= next_audio {
                 // audio ends trail video by ~0.7 s, one report per 0.3 s chunk
                 let end = (next_chunk - t0_us).saturating_sub(
                     AUDIO_LAG_US.as_micros() as u64 - AUDIO_STEP_US.as_micros() as u64,
                 );
-                c.on_track_media(dur(next_chunk), AUDIO, at(end));
+                c.on_track_media(as_instant(dur(next_chunk)), AUDIO, at(end));
                 next_audio = next_chunk + AUDIO_STEP_US.as_micros() as u64;
             }
             next_chunk += 100_000;
@@ -105,7 +114,7 @@ fn run(registration: &[u32], audio_delivers: bool, secs: u64) -> Out {
         } else {
             clock
         };
-        c.on_tick(t, Some(pos));
+        c.on_tick(as_instant(t), Some(pos));
         while let Some(e) = c.poll_event() {
             out.events.push((t - T0, format!("{e:?}")));
             match e {

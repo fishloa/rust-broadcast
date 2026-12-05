@@ -74,6 +74,10 @@ rtmp-runtime = { path = "../rtmp-runtime", version = "0.13.0", default-features 
 # stride) and mid-packet captures; `container-probe` is the crate built to
 # replace exactly that. Optional so the `no_std` library build stays free of it.
 container-probe = { path = "../container-probe", version = "0.7.0", default-features = false, optional = true }
+# Typed MISB ST 0601 packets (`Sample::misb`): the framing, the checksum
+# verdict, the items in wire order and the telemetry getters live in that
+# crate; this one only hands it the bytes. `no_std` + alloc.
+motion-imagery-metadata = { version = "0.4", default-features = false, optional = true }
 # The codec seam (`codec` feature): the `Decoder`/`Encoder` traits and the raw
 # frame types a `TranscodeStage` maps `Sample`s to and back. It holds no codec,
 # and this crate gains no dependency on a codec implementation.
@@ -144,6 +148,10 @@ cli    = ["dep:clap", "dep:container-probe", "std", "flv", "rtp", "ps", "matrosk
 # caller supplies the boxed decoder and encoder (`Registry::decoder` /
 # `Registry::encoder`), typically from an adapter crate outside this workspace.
 codec  = ["dep:broadcast-codec"]
+# `motion-imagery-metadata` adds `Sample::misb()`, this sample's bytes read as
+# an MISB ST 0601 UAS Datalink Local Set packet. Off by default: the container
+# paths never decode the payload.
+motion-imagery-metadata = ["dep:motion-imagery-metadata", "broadcast-common/std"]
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }

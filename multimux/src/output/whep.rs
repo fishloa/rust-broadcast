@@ -119,7 +119,7 @@ use webrtc_runtime::whep::viewer::{
     timer_error,
 };
 
-use crate::config::{DEFAULT_SIGNALLING_LIMITS, SignallingLimits};
+use crate::config::SignallingLimits;
 use crate::webrtc_session::{ResourceGuard, ResourceTable, SessionControl, ensure_connect_info};
 
 use crate::error::{MultimuxError, Result};
@@ -191,7 +191,7 @@ impl WhepRoute {
             listen: listen.into(),
             max_sessions: DEFAULT_WHEP_MAX_SESSIONS,
             media_sockets_per_ip: crate::config::DEFAULT_WHEP_MEDIA_SOCKETS_PER_IP,
-            signalling: DEFAULT_SIGNALLING_LIMITS,
+            signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(None)),
         }
     }
@@ -214,7 +214,7 @@ impl WhepRoute {
             listen,
             max_sessions,
             media_sockets_per_ip: crate::config::DEFAULT_WHEP_MEDIA_SOCKETS_PER_IP,
-            signalling: DEFAULT_SIGNALLING_LIMITS,
+            signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(Some(listener))),
         }
     }
@@ -533,7 +533,7 @@ impl WhepServeState {
             resources: ResourceTable::new(),
             sockets: Arc::default(),
             packets: Arc::default(),
-            signalling: DEFAULT_SIGNALLING_LIMITS,
+            signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
         }
     }
 }
@@ -642,7 +642,7 @@ async fn whep_post(
     peer: axum::extract::ConnectInfo<std::net::SocketAddr>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
-    let local = ext.0.map(|l| l.0);
+    let local = ext.0.map(crate::origin::LocalAddr::get);
     match whep_post_inner(state, peer.0, local, &body).await {
         Ok(resp) => resp,
         Err(e) => {
@@ -898,7 +898,7 @@ pub async fn serve_whep_for_test_with_trunk(
         resources: ResourceTable::new(),
         sockets: Arc::default(),
         packets: Arc::default(),
-        signalling: DEFAULT_SIGNALLING_LIMITS,
+        signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
     });
     (whep_router(state, verifier), CancellationToken::new())
 }
@@ -990,7 +990,7 @@ pub async fn serve_whep_run_probed_with_sockets_for_test(
                 WhepLimits {
                     max_sessions,
                     media_sockets_per_ip,
-                    signalling: DEFAULT_SIGNALLING_LIMITS,
+                    signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
                 },
                 tokio_util::task::TaskTracker::new(),
                 probes,
@@ -1526,7 +1526,7 @@ pub async fn run_whep_on_probed(
         WhepLimits {
             max_sessions,
             media_sockets_per_ip: crate::config::DEFAULT_WHEP_MEDIA_SOCKETS_PER_IP,
-            signalling: DEFAULT_SIGNALLING_LIMITS,
+            signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
         },
         sessions,
         probes,
@@ -1881,7 +1881,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             resources: ResourceTable::new(),
             sockets: Arc::default(),
             packets: Arc::default(),
-            signalling: DEFAULT_SIGNALLING_LIMITS,
+            signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
         });
         (whep_router(state, verifier), active, rx)
     }
@@ -2551,7 +2551,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                 resources: ResourceTable::new(),
                 sockets: Arc::default(),
                 packets: Arc::default(),
-                signalling: DEFAULT_SIGNALLING_LIMITS,
+                signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
             });
             let cancel = CancellationToken::new();
             let serve_cancel = cancel.clone();

@@ -17,6 +17,8 @@ mod owned_spec_numbers;
 mod pcr_fixture;
 #[cfg(feature = "cli")]
 mod plugin_payload;
+#[cfg(all(feature = "cli", feature = "motion-imagery-metadata"))]
+mod plugin_payload_misb;
 mod pts_fixture;
 mod scte35_fixture;
 #[cfg(feature = "cli")]

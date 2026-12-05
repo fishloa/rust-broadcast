@@ -8,6 +8,9 @@
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 
 /// A 27 MHz tick count as a validated clock position.
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
 fn clock27(ticks: u64) -> Clock27 {
     Clock27::from_27mhz(ticks % PCR_WRAP_27MHZ).expect("a reduced count is on the clock")
 }
@@ -16,14 +19,15 @@ const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use broadcast_common::clock33::Clock27;
+use broadcast_core::stage::Instant;
 use buffering_runtime::{BufferController, ControllerConfig, Event, Hint, State};
 use core::time::Duration;
 use std::path::Path;
 
 pub fn controller_config() -> buffering_runtime::ControllerConfig {
     buffering_runtime::ControllerConfig::new(
-        buffering_runtime::JitterConfig::DEFAULT,
-        buffering_runtime::PolicyConfig::DEFAULT,
+        buffering_runtime::JitterConfig::for_profile(broadcast_core::Profile::Server),
+        buffering_runtime::PolicyConfig::for_profile(broadcast_core::Profile::Server),
         core::time::Duration::from_millis(20),
         core::time::Duration::from_millis(200),
         16,
@@ -228,7 +232,7 @@ impl Session {
             .r
             .set
             .then(|| shift27(self.r.pos(now), self.o.clock_err_ticks));
-        self.c.on_tick(now.us(), reported.map(clock27));
+        self.c.on_tick(as_instant(now.us()), reported.map(clock27));
         drain(&mut self.c, &mut self.r, now, &mut self.log);
         if self.c.state() == State::Playing {
             let l = self.c.stats().lead.as_micros() as i64;
@@ -240,21 +244,25 @@ impl Session {
     pub fn feed(&mut self, ch: &Chunk) {
         let a = ch.arrival_us;
         if self.seen && a - self.last_arrival >= self.o.reconnect_gap_us && self.o.send_hints {
-            self.c.on_hint(self.last_arrival.us(), Hint::SourceEnded);
+            self.c
+                .on_hint(as_instant(self.last_arrival.us()), Hint::SourceEnded);
             drain(&mut self.c, &mut self.r, self.last_arrival, &mut self.log);
-            self.c.on_hint(a.us(), Hint::Reconnected);
+            self.c.on_hint(as_instant(a.us()), Hint::Reconnected);
             drain(&mut self.c, &mut self.r, a, &mut self.log);
         }
         while self.next_tick <= a {
             self.tick(self.next_tick);
             self.next_tick += self.o.tick_us;
         }
-        self.c.on_chunk(a.us(), ch.bytes, ch.pcr.map(clock27));
+        self.c
+            .on_chunk(as_instant(a.us()), ch.bytes, ch.pcr.map(clock27));
         drain(&mut self.c, &mut self.r, a, &mut self.log);
         if let Some(pcr) = ch.pcr {
             self.targets.push(self.c.target());
-            self.c
-                .on_media(a.us(), clock27(shift27(pcr, -self.o.offset_ticks)));
+            self.c.on_media(
+                as_instant(a.us()),
+                clock27(shift27(pcr, -self.o.offset_ticks)),
+            );
         }
         self.tick(a);
         self.last_arrival = a;

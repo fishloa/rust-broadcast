@@ -3198,7 +3198,7 @@ mod adapter_tests {
     /// The caller-side settings a test connection runs with.
     fn test_params(read_idle: Duration) -> CallerParams {
         CallerParams::new(
-            HandshakeConfig::default(),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
             2,
             0,
             LinkTimers {
@@ -3402,7 +3402,10 @@ mod adapter_tests {
         src: std::net::SocketAddr,
         caller_socket_id: u32,
     ) -> Vec<u8> {
-        let mut caller = CallerHandshake::new(caller_socket_id, HandshakeConfig::default());
+        let mut caller = CallerHandshake::new(
+            caller_socket_id,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         let induction = caller.start().expect("caller induction");
         core.handle_datagram(src, &induction)
             .expect("the listener answers an induction");
@@ -3763,7 +3766,7 @@ mod adapter_tests {
         let mut listener = SrtListener::bind(
             "127.0.0.1:0",
             SrtSocketConfig::new(
-                HandshakeConfig::default(),
+                HandshakeConfig::for_profile(broadcast_core::Profile::Server),
                 crate::test_support::io_config(),
                 UdpOptions::new(),
             ),
@@ -3778,7 +3781,7 @@ mod adapter_tests {
             "0.0.0.0:0".parse().expect("address"),
             &candidates[..],
             SrtSocketConfig::new(
-                HandshakeConfig::default(),
+                HandshakeConfig::for_profile(broadcast_core::Profile::Server),
                 crate::test_support::io_config(),
                 UdpOptions::new(),
             ),
@@ -3835,7 +3838,10 @@ mod adapter_tests {
     #[tokio::test(start_paused = true)]
     async fn recent_accepts_stop_at_the_callers_small_cap() {
         const CAP: usize = 3;
-        let mut core = test_core(HandshakeConfig::default()).await;
+        let mut core = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         core.io.listener.max_pending = CAP;
         for i in 0..32u32 {
             let addr = format!("127.0.0.1:{}", 10_000 + i).parse().unwrap();
@@ -3855,7 +3861,10 @@ mod adapter_tests {
     /// under a flood of accepted addresses.
     #[tokio::test(start_paused = true)]
     async fn recent_accepts_stop_at_the_cap_under_a_flood() {
-        let mut core = test_core(HandshakeConfig::default()).await;
+        let mut core = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         for i in 0..u32::try_from(crate::test_support::DEFAULT_MAX_PENDING).unwrap() + 64 {
             let addr = format!("127.0.0.1:{}", 10_000 + i).parse().unwrap();
             core.remember_accept(
@@ -3930,7 +3939,7 @@ mod adapter_tests {
         let err = SrtSocket::connect(
             hole.local_addr().unwrap(),
             SrtSocketConfig::new(
-                HandshakeConfig::default(),
+                HandshakeConfig::for_profile(broadcast_core::Profile::Server),
                 crate::test_support::io_config(),
                 UdpOptions::new(),
             )
@@ -4141,7 +4150,10 @@ mod adapter_tests {
 
     #[tokio::test]
     async fn the_listener_deadline_exists_only_while_a_handshake_is_pending() {
-        let mut core = test_core(HandshakeConfig::default()).await;
+        let mut core = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         assert_eq!(core.poll_timeout(), None, "an idle listener has no timer");
         core.handle_datagram(peer_addr(), &induction_bytes(7))
             .expect("induction");
@@ -4175,7 +4187,7 @@ mod adapter_tests {
         let config = HandshakeConfig {
             retransmit_after: Duration::from_millis(1),
             max_retries: 5,
-            ..HandshakeConfig::default()
+            ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
         let mut core = test_core(config).await;
         let src = peer_addr();
@@ -4204,7 +4216,10 @@ mod adapter_tests {
     /// one-minute bucket.
     #[tokio::test(start_paused = true)]
     async fn a_conclusion_cookie_survives_a_key_rotation_and_a_bucket_boundary() {
-        let mut core = test_core(HandshakeConfig::default()).await;
+        let mut core = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         let src = peer_addr();
         let bucket = unix_time_bucket();
         let old_secret = core.cookie_keys.current();
@@ -4239,7 +4254,10 @@ mod adapter_tests {
     /// the accept queue that finished connections depend on.
     #[tokio::test]
     async fn a_flood_of_send_errors_does_not_displace_completed_connections() {
-        let (core, _tx, mut accepted) = test_core_with_channels(HandshakeConfig::default()).await;
+        let (core, _tx, mut accepted) = test_core_with_channels(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         for _ in 0..(crate::test_support::ACCEPT_CAPACITY.get() * 20) {
             core.count_send_error(Err(Error::Io {
                 kind: std::io::ErrorKind::HostUnreachable,
@@ -4333,7 +4351,7 @@ mod adapter_tests {
         let mut setup = test_setup(8192, true, 0);
         setup.params.latency = Duration::from_millis(LATENCY_MS);
         let params = CallerParams::new(
-            HandshakeConfig::default(),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
             2,
             SEQ_NUMBER_MASK - 1,
             crate::link::TEST_TIMERS,
@@ -4983,7 +5001,10 @@ mod adapter_tests {
 
     #[tokio::test]
     async fn listener_pending_is_capped_under_a_source_flood() {
-        let mut listener = test_core(HandshakeConfig::default()).await;
+        let mut listener = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
 
         for i in 0..5000u32 {
             let src = std::net::SocketAddr::from(([198, 18, (i >> 8) as u8, i as u8], 40_000));
@@ -5004,7 +5025,10 @@ mod adapter_tests {
 
     #[tokio::test]
     async fn stray_conclusions_do_not_hold_listener_handshake_slots() {
-        let mut listener = test_core(HandshakeConfig::default()).await;
+        let mut listener = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         // Cookie 0 is never issued (`derive_cookie` forces the low bit), so a
         // CONCLUSION carrying it must allocate nothing.
         let stray = conclusion_bytes(5, 0);
@@ -5034,7 +5058,7 @@ mod adapter_tests {
         let config = HandshakeConfig {
             retransmit_after: Duration::from_millis(1),
             max_retries: 2,
-            ..HandshakeConfig::default()
+            ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
         let mut listener = test_core(config).await;
 
@@ -5102,7 +5126,7 @@ mod adapter_tests {
         let mut listener = SrtListener::bind(
             "127.0.0.1:0",
             SrtSocketConfig::new(
-                HandshakeConfig::default(),
+                HandshakeConfig::for_profile(broadcast_core::Profile::Server),
                 crate::test_support::io_config(),
                 UdpOptions::new(),
             ),
@@ -5118,7 +5142,7 @@ mod adapter_tests {
         let caller = SrtSocket::connect(
             listener_addr,
             SrtSocketConfig::new(
-                HandshakeConfig::default(),
+                HandshakeConfig::for_profile(broadcast_core::Profile::Server),
                 crate::test_support::io_config(),
                 UdpOptions::new(),
             ),
@@ -5169,7 +5193,7 @@ mod adapter_tests {
         const DELIVERY_BOUND: Duration = Duration::from_secs(10);
         let config = || {
             SrtSocketConfig::new(
-                HandshakeConfig::default().with_latency(LATENCY),
+                HandshakeConfig::for_profile(broadcast_core::Profile::Server).with_latency(LATENCY),
                 crate::test_support::io_config(),
                 UdpOptions::new(),
             )
@@ -5220,7 +5244,7 @@ mod adapter_tests {
 
     fn short_idle_config() -> SrtSocketConfig {
         SrtSocketConfig::new(
-            HandshakeConfig::default(),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
             crate::test_support::io_config()
                 .with_timeouts(crate::test_support::SRT_TIMEOUTS.with_read_idle(SHORT_IDLE)),
             UdpOptions::new(),
@@ -5747,7 +5771,10 @@ mod adapter_tests {
     /// the underlying codec error, not flattened to a generic invalid field.
     #[tokio::test]
     async fn listener_parse_failure_keeps_its_stage_and_cause() {
-        let mut listener = test_core(HandshakeConfig::default()).await;
+        let mut listener = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         let err = listener
             .handle_datagram(peer_addr(), &[0u8; 4])
             .expect_err("a 4-byte datagram is not an SRT packet");
@@ -5769,7 +5796,10 @@ mod adapter_tests {
     /// own out-of-sequence error, wrapped with its stage.
     #[tokio::test]
     async fn listener_feed_failure_is_wrapped_with_the_engine_error() {
-        let mut listener = test_core(HandshakeConfig::default()).await;
+        let mut listener = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         let src = peer_addr();
         let conclusion = listener_conclusion(&mut listener, src, 7);
         listener
@@ -6047,7 +6077,7 @@ mod adapter_tests {
         for step in [Duration::ZERO, Duration::from_micros(1), Duration::MAX] {
             let config = HandshakeConfig {
                 retransmit_after: step,
-                ..HandshakeConfig::default()
+                ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
             };
             // Nobody answers; the point is only that it neither panics nor
             // fails immediately.
@@ -6170,7 +6200,10 @@ mod adapter_tests {
     /// key, in decimal or hex.
     #[tokio::test]
     async fn listener_debug_never_prints_the_cookie_key() {
-        let listener = test_core(HandshakeConfig::default()).await;
+        let listener = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         let key = listener.cookie_keys.current();
         assert!(
             key > u128::from(u64::MAX),
@@ -6211,7 +6244,10 @@ mod adapter_tests {
     /// differ from those before for the same peer.
     #[tokio::test]
     async fn the_cookie_key_rotates_every_minute() {
-        let mut listener = test_core(HandshakeConfig::default()).await;
+        let mut listener = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         let t0 = listener.cookie_keys.drawn_at;
         let first = listener.cookie_keys.current();
 
@@ -6250,9 +6286,15 @@ mod adapter_tests {
     #[tokio::test]
     async fn a_handshake_begun_before_a_rotation_still_completes() {
         use crate::caller::CallerHandshake;
-        let mut listener = test_core(HandshakeConfig::default()).await;
+        let mut listener = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         let src = peer_addr();
-        let mut caller = CallerHandshake::new(0x0000_0777, HandshakeConfig::default());
+        let mut caller = CallerHandshake::new(
+            0x0000_0777,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         let induction = caller.start().expect("start");
         listener
             .handle_datagram(src, &induction)
@@ -6353,7 +6395,10 @@ mod adapter_tests {
     /// a CONCLUSION replayed from another port validates nothing.
     #[tokio::test]
     async fn cookie_replay_from_another_source_is_not_accepted() {
-        let mut core = test_core(HandshakeConfig::default()).await;
+        let mut core = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         let src_a: std::net::SocketAddr = "127.0.0.1:40001".parse().unwrap();
         let src_b: std::net::SocketAddr = "127.0.0.1:40002".parse().unwrap();
         let conclusion = listener_conclusion(&mut core, src_a, 7);
@@ -6382,7 +6427,10 @@ mod adapter_tests {
     /// well-formed REJ_UNSECURE handshake packet.
     #[tokio::test]
     async fn listener_refuses_an_encrypted_request_with_a_rejection_packet() {
-        let mut core = test_core(HandshakeConfig::default()).await;
+        let mut core = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         let src = peer_addr();
         let caller_id = 0x0000_0777;
         core.handle_datagram(
@@ -6417,7 +6465,10 @@ mod adapter_tests {
     #[tokio::test]
     async fn listener_refuses_a_kmreq_flag_on_a_conclusion() {
         use crate::packet::handshake::HS_EXT_FLAG_KMREQ;
-        let mut core = test_core(HandshakeConfig::default()).await;
+        let mut core = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         let src = peer_addr();
         let caller_id = 0x0000_0778;
         core.handle_datagram(
@@ -6451,7 +6502,10 @@ mod adapter_tests {
     /// exactly the recent-accept TTL.
     #[tokio::test(start_paused = true)]
     async fn remembered_conclusion_answer_expires_at_the_ttl() {
-        let mut core = test_core(HandshakeConfig::default()).await;
+        let mut core = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         let src = peer_addr();
         let response = alloc::vec![1u8, 2, 3, 4];
         core.remember_accept(
@@ -6488,7 +6542,7 @@ mod adapter_tests {
         let config = HandshakeConfig {
             retransmit_after: Duration::from_millis(10),
             max_retries: 5,
-            ..HandshakeConfig::default()
+            ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
         let mut core = test_core(config.clone()).await;
         let src = peer_addr();
@@ -6527,7 +6581,10 @@ mod adapter_tests {
 
     #[tokio::test(start_paused = true)]
     async fn tick_pending_reaps_expired_recent_accepts() {
-        let mut core = test_core(HandshakeConfig::default()).await;
+        let mut core = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         let stale = peer_addr();
         let fresh: std::net::SocketAddr = "10.0.0.2:9999".parse().unwrap();
         core.recent_accepts.insert(
@@ -6553,7 +6610,10 @@ mod adapter_tests {
 
     #[tokio::test(start_paused = true)]
     async fn remember_accept_reaps_expired_entries() {
-        let mut core = test_core(HandshakeConfig::default()).await;
+        let mut core = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         let stale = peer_addr();
         core.recent_accepts.insert(
             stale,
@@ -6579,7 +6639,10 @@ mod adapter_tests {
     /// `flush_all` actually drains every queued per-peer datagram.
     #[tokio::test]
     async fn flush_all_sends_every_queued_datagram() {
-        let (mut core, _tx, _accepted) = test_core_with_channels(HandshakeConfig::default()).await;
+        let (mut core, _tx, _accepted) = test_core_with_channels(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let peer_addr = peer.local_addr().unwrap();
         core.outbound_queue
@@ -6601,7 +6664,10 @@ mod adapter_tests {
     #[tokio::test]
     async fn drain_completed_skips_an_entry_without_parameters() {
         let life = test_life();
-        let (mut core, _tx, _accepted) = test_core_with_channels(HandshakeConfig::default()).await;
+        let (mut core, _tx, _accepted) = test_core_with_channels(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         core.life = Arc::downgrade(&life);
         let src = peer_addr();
         let conclusion = listener_conclusion(&mut core, src, 7);
@@ -6637,7 +6703,10 @@ mod adapter_tests {
 
     #[tokio::test]
     async fn local_crypto_enabled_reflects_the_configuration() {
-        let mut core = test_core(HandshakeConfig::default()).await;
+        let mut core = test_core(HandshakeConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ))
+        .await;
         assert!(!core.local_crypto_enabled());
         #[cfg(feature = "crypto")]
         {
@@ -6652,11 +6721,11 @@ mod adapter_tests {
 
     #[test]
     fn with_handshake_stores_the_config() {
-        let config = HandshakeConfig::default()
+        let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server)
             .with_srt_version(0x0105_0001)
             .with_max_retries(4);
         let socket_config = SrtSocketConfig::new(
-            HandshakeConfig::default(),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
             crate::test_support::io_config(),
             UdpOptions::new(),
         )
@@ -6668,7 +6737,7 @@ mod adapter_tests {
     /// config untouched; `SrtSocketConfig::new` is its equivalent.
     #[test]
     fn socket_config_new_keeps_the_callers_io() {
-        let config = HandshakeConfig::default().with_mtu(1400);
+        let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server).with_mtu(1400);
         let socket_config = SrtSocketConfig::new(
             config.clone(),
             crate::test_support::io_config(),

@@ -8,12 +8,12 @@ const CBR: u64 = 38_000_000;
 fn two_inputs() -> Vec<(InputId, ts_remux::InputConfig, Vec<u8>)> {
     vec![
         (
-            InputId(0),
+            InputId::new(0),
             input(Selection::All),
             fx::read("ts/france-tnt-pcr.ts"),
         ),
         (
-            InputId(1),
+            InputId::new(1),
             input(Selection::All),
             fx::read("ts/gulli-opengop.ts"),
         ),

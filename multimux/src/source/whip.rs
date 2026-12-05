@@ -108,7 +108,7 @@ use transmux::{RtpStreamDepacketiser, RtpStreamTrack};
 
 use webrtc_runtime::media::{Datagram, MediaEvent, MediaTransport, MediaTransportConfig};
 
-use crate::config::{DEFAULT_SIGNALLING_LIMITS, SignallingLimits};
+use crate::config::SignallingLimits;
 use crate::error::{MultimuxError, Result};
 use crate::route::RouteHandle;
 #[cfg(feature = "test-hooks")]
@@ -121,26 +121,6 @@ use webrtc_runtime::sdp::{
     session_answer,
 };
 use webrtc_runtime::whip::server::{Event as WhipEvent, WhipSession};
-
-/// Loss signals the depacketiser keeps between two `feed` calls; the session drains them after
-/// every packet, so this only bounds one packet's worth.
-const MAX_PENDING_LOSS_EVENTS: std::num::NonZeroUsize =
-    match std::num::NonZeroUsize::new(MAX_PENDING_LOSS_EVENTS_COUNT) {
-        Some(count) => count,
-        None => std::num::NonZeroUsize::MIN,
-    };
-const MAX_PENDING_LOSS_EVENTS_COUNT: usize = 64;
-
-/// The depacketiser bounds of a WHIP input: a 4 MiB access-unit buffer, a
-/// 256-unit reorder window, a 16-packet reorder depth, and
-/// [`MAX_PENDING_LOSS_EVENTS`] pending loss signals.
-const RTP_LIMITS: transmux::RtpStreamLimits = transmux::RtpStreamLimits::new(
-    4 * 1024 * 1024,
-    256,
-    16,
-    MAX_PENDING_LOSS_EVENTS,
-    core::time::Duration::from_secs(3600),
-);
 
 /// The `avcC` record's `lengthSizeMinusOne` for the AVCC-style 4-byte NAL
 /// length prefix [`RtpStreamDepacketiser::push`] emits
@@ -314,7 +294,7 @@ impl WhipRoute {
             prebound: Mutex::new(None),
             timeouts: crate::source::default_timeouts(),
             max_sessions: DEFAULT_WHIP_MAX_SESSIONS,
-            signalling: DEFAULT_SIGNALLING_LIMITS,
+            signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
             infra: OnceCell::new(),
         }
     }
@@ -337,7 +317,7 @@ impl WhipRoute {
             prebound: Mutex::new(Some(listener)),
             timeouts: crate::source::default_timeouts(),
             max_sessions,
-            signalling: DEFAULT_SIGNALLING_LIMITS,
+            signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
             infra: OnceCell::new(),
         }
     }
@@ -950,7 +930,7 @@ pub fn whip_router_for_test(max_sessions: usize, max_pending: usize) -> axum::Ro
         max_sessions,
         admit_notify: Arc::new(Notify::new()),
         resources: ResourceTable::new(),
-        signalling: DEFAULT_SIGNALLING_LIMITS,
+        signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
     });
     whip_router_with_cap(state, max_pending)
 }
@@ -984,7 +964,7 @@ async fn whip_post(
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
-    let local = ext.0.map(|l| l.0);
+    let local = ext.0.map(crate::origin::LocalAddr::get);
     match whip_post_inner(state, peer, local, &body).await {
         Ok(resp) => resp,
         Err(e) => {
@@ -1232,7 +1212,7 @@ impl WhipIngestSession {
                 spec.config.clone(),
                 spec.timescale,
             )],
-            RTP_LIMITS,
+            transmux::RtpStreamLimits::for_profile(broadcast_core::Profile::Server),
         );
         let control = SessionControl::new();
         WhipIngestSession {
@@ -1318,7 +1298,10 @@ impl WhipIngestSession {
         WhipIngestSession {
             socket: admitted.socket,
             media: parking_lot::Mutex::new(Some(admitted.media)),
-            depacketiser: RtpStreamDepacketiser::new(tracks, RTP_LIMITS),
+            depacketiser: RtpStreamDepacketiser::new(
+                tracks,
+                transmux::RtpStreamLimits::for_profile(broadcast_core::Profile::Server),
+            ),
             pt_to_track,
             clock_rate_by_track,
             captured,
@@ -2759,7 +2742,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             max_sessions,
             admit_notify: Arc::new(Notify::new()),
             resources: ResourceTable::new(),
-            signalling: DEFAULT_SIGNALLING_LIMITS,
+            signalling: SignallingLimits::for_profile(broadcast_core::Profile::Server),
         });
         let cancel = tokio_util::sync::CancellationToken::new();
         let serve_cancel = cancel.clone();
@@ -2922,7 +2905,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
                 resources: ResourceTable::new(),
                 signalling: SignallingLimits {
                     max_body_bytes: CAP,
-                    ..DEFAULT_SIGNALLING_LIMITS
+                    ..SignallingLimits::for_profile(broadcast_core::Profile::Server)
                 },
             });
             let request = axum::http::Request::post("/whip")

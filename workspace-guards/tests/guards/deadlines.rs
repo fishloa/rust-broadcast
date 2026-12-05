@@ -29,6 +29,22 @@ pub struct Crate {
     pub allow: &'static [(&'static str, usize, &'static str, &'static str)],
 }
 
+/// A crate checked for host-clock reads. Sans-IO code takes the clock from its
+/// caller; only application glue (a blocking driver or a CLI) may read one.
+pub struct ClockCrate {
+    pub name: &'static str,
+    /// `(path suffix, line number, needle, reason)` — reviewed, line-pinned
+    /// exceptions for that glue.
+    pub allow: &'static [(&'static str, usize, &'static str, &'static str)],
+}
+
+const CLOCK_NEEDLES: &[&str] = &[
+    "Instant::now",
+    "SystemTime::now",
+    "Timestamp::now",
+    ".elapsed()",
+];
+
 /// The needles, and for each the shape of operand that makes it a deadline.
 const SATURATING_ADD: &str = "saturating_add";
 
@@ -210,6 +226,87 @@ fn scanner_catches_deadline_shapes_and_skips_test_code_and_plain_counters() {
     ] {
         assert!(!saturates_a_deadline(&code_line(line)), "{line}");
     }
+}
+
+fn clock_problems_in(c: &ClockCrate, files: &[(String, String)]) -> Vec<String> {
+    let mut hits = Vec::new();
+    let mut used = vec![false; c.allow.len()];
+    for (rel, text) in files {
+        for (no, line) in code_lines(text) {
+            let Some(needle) = CLOCK_NEEDLES.iter().find(|n| line.contains(**n)) else {
+                continue;
+            };
+            if let Some(i) = c
+                .allow
+                .iter()
+                .position(|(s, l, n, _)| rel.ends_with(s) && *l == no && *n == *needle)
+            {
+                used[i] = true;
+            } else {
+                hits.push(format!(
+                    "{}: {rel}:{no}: host clock read: {}",
+                    c.name,
+                    line.trim()
+                ));
+            }
+        }
+    }
+    for (a, u) in c.allow.iter().zip(&used) {
+        if !*u {
+            hits.push(format!(
+                "{}: stale CLOCK ALLOW entry: ({}, {})",
+                c.name, a.0, a.1
+            ));
+        }
+    }
+    hits
+}
+
+#[test]
+fn no_unreviewed_host_clock_read_in_src() {
+    let mut hits = Vec::new();
+    for c in crate::deadlines_data::CLOCK_TABLE {
+        let files = src_files(c.name);
+        assert!(!files.is_empty(), "{}: no source files under src/", c.name);
+        hits.extend(clock_problems_in(c, &files));
+    }
+    assert!(
+        hits.is_empty(),
+        "host clock read(s) (pass the clock from the caller, or add a reasoned line-pinned CLOCK ALLOW entry in deadlines_data.rs):\n{}",
+        hits.join("\n")
+    );
+}
+
+#[test]
+fn clock_table_names_are_workspace_members() {
+    let names: Vec<&str> = crate::deadlines_data::CLOCK_TABLE
+        .iter()
+        .map(|c| c.name)
+        .collect();
+    crate::common::assert_names_are_members("clock reads", &names);
+}
+
+#[test]
+fn clock_scanner_catches_reads_and_skips_test_code() {
+    let src = vec![(
+        "src/x.rs".to_string(),
+        "fn f() { let _ = Instant::now(); }\n".to_string(),
+    )];
+    let c = ClockCrate {
+        name: "synthetic",
+        allow: &[],
+    };
+    assert_eq!(clock_problems_in(&c, &src).len(), 1);
+    let pinned = ClockCrate {
+        name: "synthetic",
+        allow: &[("src/x.rs", 1, "Instant::now", "reason")],
+    };
+    assert!(clock_problems_in(&pinned, &src).is_empty());
+    let test_only = vec![(
+        "src/x.rs".to_string(),
+        "#[cfg(test)]\nmod tests {\n    fn f() { let _ = Instant::now(); }\n}\n".to_string(),
+    )];
+    assert!(clock_problems_in(&c, &test_only).is_empty());
 }
 
 #[test]

@@ -183,7 +183,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let writer = trunk.writer().expect("the single sample writer");
     writer.set_tracks(session.tracks.clone());
     let program = media_plane::ingress::ProgramId::new(PROGRAM);
-    let (mut segmenter, _events) = ProgramSegmenter::try_new(&trunk, config());
+    let (mut segmenter, _events) =
+        ProgramSegmenter::try_new(&trunk, config(), broadcast_core::stage::Instant::ZERO);
     let Some(segmenter) = segmenter.as_mut() else {
         return Err("the capture announced no muxable track".into());
     };
@@ -192,9 +193,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for (track_id, sample) in batch {
             writer.publish(*track_id, RetentionClass::Timed, sample.clone());
         }
-        segmenter.pump(program, &trunk, &mut events, &());
+        segmenter.pump(
+            program,
+            &trunk,
+            &mut events,
+            &(),
+            broadcast_core::stage::Instant::ZERO,
+        );
     }
-    let counts = segmenter.flush();
+    let counts = segmenter.flush(broadcast_core::stage::Instant::ZERO);
     let closed = trunk.last_closed_segment();
     println!(
         "cut {} parts and {} segments; last closed {closed:?}",

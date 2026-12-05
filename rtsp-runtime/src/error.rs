@@ -467,7 +467,7 @@ mod tests {
             },
             Error::from(io()),
             Error::Auth(broadcast_auth::Error::ChallengeParse(
-                broadcast_auth::HttpAuthError("bad".into()),
+                broadcast_auth::HttpAuthError::new("bad".into()),
             )),
         ];
         let tail = [

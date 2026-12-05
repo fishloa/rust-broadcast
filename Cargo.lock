@@ -2397,6 +2397,7 @@ dependencies = [
  "media-doctor",
  "metrics",
  "metrics-exporter-prometheus",
+ "motion-imagery-metadata",
  "mpeg-pes",
  "mpeg-ts",
  "scte35-splice",
@@ -2535,6 +2536,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "misb"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d696c0de8f9fcdaa3545b02749fa617c2e756e8e812e2d57c0b68d334aaf6367"
+
+[[package]]
+name = "motion-imagery-metadata"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e9216344fdedc49b3dd618bd2cac69b2a414be47fe6bfca04139ff2509d10c3"
+dependencies = [
+ "broadcast-core",
+ "jiff",
+ "misb",
+]
+
+[[package]]
 name = "mp4-emsg"
 version = "0.10.0"
 
@@ -2593,7 +2611,6 @@ dependencies = [
  "broadcast-matroska",
  "broadcast-net",
  "broadcast-smooth",
- "buffering-runtime",
  "bytes",
  "container-probe",
  "dash-runtime",
@@ -4549,6 +4566,7 @@ dependencies = [
  "dvb-vbi",
  "isobmff",
  "jiff",
+ "motion-imagery-metadata",
  "mpeg-pes",
  "mpeg-ps",
  "mpeg-ts",

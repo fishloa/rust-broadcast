@@ -1,5 +1,9 @@
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 /// A 27 MHz tick count as a validated clock position.
 fn clock27(ticks: u64) -> Clock27 {
     Clock27::from_27mhz(ticks % PCR_WRAP_27MHZ).expect("a reduced count is on the clock")
@@ -9,6 +13,7 @@ const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use broadcast_common::clock33::Clock27;
+use broadcast_core::stage::Instant;
 use buffering_runtime::input_log::{ConfigKey, Input, InputLog, InputLogError, Reason};
 use buffering_runtime::{
     BufferController, ControllerConfig, Event, Hint, PolicyConfig, StallMemorySnapshot,
@@ -26,39 +31,39 @@ fn t(v: u64) -> Clock27 {
 fn every_variant() -> Vec<Input> {
     let mut v = vec![
         Input::Chunk {
-            now_us: us(1),
+            now: as_instant(us(1)),
             bytes: 1316,
             pcr: Some(t(27_000_000)),
         },
         Input::Chunk {
-            now_us: us(2),
+            now: as_instant(us(2)),
             bytes: 0,
             pcr: None,
         },
         Input::TrackMedia {
-            now_us: us(3),
+            now: as_instant(us(3)),
             track: 7,
             end: t(u64::MAX),
         },
         Input::Tick {
-            now_us: us(4),
+            now: as_instant(us(4)),
             pts: Some(t(0)),
         },
         Input::Tick {
-            now_us: us(5),
+            now: as_instant(us(5)),
             pts: None,
         },
         Input::Register {
-            now_us: us(6),
+            now: as_instant(us(6)),
             track: u32::MAX,
         },
         Input::Unregister {
-            now_us: us(7),
+            now: as_instant(us(7)),
             track: 1,
         },
     ];
     v.extend((1..).map_while(Hint::from_code).map(|hint| Input::Hint {
-        now_us: us(8),
+        now: as_instant(us(8)),
         hint,
     }));
     v
@@ -84,7 +89,7 @@ fn every_input_round_trips_through_its_row() {
 fn rows_match_the_documented_shapes() {
     assert_eq!(
         row(&Input::Chunk {
-            now_us: us(9),
+            now: as_instant(us(9)),
             bytes: 188,
             pcr: None
         }),
@@ -92,14 +97,14 @@ fn rows_match_the_documented_shapes() {
     );
     assert_eq!(
         row(&Input::Tick {
-            now_us: us(9),
+            now: as_instant(us(9)),
             pts: None
         }),
         "tick,9,0,"
     );
     assert_eq!(
         row(&Input::TrackMedia {
-            now_us: us(9),
+            now: as_instant(us(9)),
             track: 2,
             end: t(5)
         }),
@@ -107,7 +112,7 @@ fn rows_match_the_documented_shapes() {
     );
     assert_eq!(
         row(&Input::Hint {
-            now_us: us(9),
+            now: as_instant(us(9)),
             hint: Hint::Reconnected
         }),
         "hint,9,reconnected,"
@@ -119,7 +124,7 @@ fn a_logged_instant_truncates_to_the_microsecond_it_is_in() {
     let at = Duration::from_nanos(1_500);
     assert_eq!(
         row(&Input::Chunk {
-            now_us: at,
+            now: as_instant(at),
             bytes: 188,
             pcr: None
         }),
@@ -128,9 +133,9 @@ fn a_logged_instant_truncates_to_the_microsecond_it_is_in() {
     );
     let back = Input::parse_row("chunk,1,188,").expect("a written row parses");
     assert!(
-        back.now_us() <= at,
+        back.now() <= as_instant(at),
         "{:?} is not after {at:?}",
-        back.now_us()
+        back.now()
     );
 }
 
@@ -159,7 +164,7 @@ fn malformed_rows_are_typed_errors_carrying_the_line() {
 
 fn custom_config() -> ControllerConfig {
     let mut c = crate::support::controller_config();
-    let mut p = PolicyConfig::DEFAULT;
+    let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = us(500_000);
     c.policy = p;
     c.track_granularity = false;
@@ -300,7 +305,7 @@ fn replay_matches_driving_a_controller_directly() {
     let mut media = 0u64;
     live.register_track(1);
     inputs.push(Input::Register {
-        now_us: us(0),
+        now: as_instant(us(0)),
         track: 1,
     });
     for k in 0..400u64 {
@@ -308,24 +313,24 @@ fn replay_matches_driving_a_controller_directly() {
         media += 20_000 * 27;
         let step = [
             Input::Chunk {
-                now_us: us(at),
+                now: as_instant(us(at)),
                 bytes: 1316,
                 pcr: Some(t(media)),
             },
             Input::TrackMedia {
-                now_us: us(at),
+                now: as_instant(us(at)),
                 track: 1,
                 end: t(media),
             },
             Input::Tick {
-                now_us: us(at),
+                now: as_instant(us(at)),
                 pts: (k > 60).then_some(t(media.saturating_sub(300_000 * 27))),
             },
         ];
         for i in step {
             i.apply(&mut live);
             while let Some(e) = live.poll_event() {
-                expected.push((i.now_us(), e));
+                expected.push((i.now().since_epoch(), e));
             }
             inputs.push(i);
         }

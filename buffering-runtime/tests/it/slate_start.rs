@@ -1,6 +1,6 @@
 //! Sparse still-image slate start (zenith-tv Apple TV pipeline log) and the
 //! rai-gulp 600 s clean baseline, replayed verbatim through the current
-//! controller (`PolicyConfig::DEFAULT`, `initial_us` 500 ms, no seed; format
+//! controller (`PolicyConfig::for_profile(broadcast_core::Profile::Server)`, `initial_us` 500 ms, no seed; format
 //! `kind,now_us,a,b` as in `apple_tv_input_logs.rs`; fixtures in
 //! `private/fixtures/logs/buffering/`, see PROVENANCE.md).
 //!
@@ -19,6 +19,10 @@
 //! already open.
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 /// A 27 MHz tick count as a validated clock position.
 fn clock27(ticks: u64) -> Clock27 {
     Clock27::from_27mhz(ticks % PCR_WRAP_27MHZ).expect("a reduced count is on the clock")
@@ -28,6 +32,7 @@ const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use broadcast_common::clock33::Clock27;
+use broadcast_core::stage::Instant;
 use buffering_runtime::{BufferController, ControllerConfig, Event, Hint, PolicyConfig};
 use core::time::Duration;
 
@@ -68,7 +73,7 @@ impl Replay {
 
 fn config(f: impl FnOnce(ControllerConfig) -> ControllerConfig) -> ControllerConfig {
     let d = crate::support::controller_config();
-    let mut p = PolicyConfig::DEFAULT;
+    let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = dur(500_000);
     f(ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap())
 }
@@ -96,18 +101,25 @@ fn replay(name: &str, cfg: ControllerConfig, unregister_audio_at_hint: bool) -> 
         let now = raw - *t0.get_or_insert(raw);
         match kind {
             "chunk" => c.on_chunk(
-                dur(now),
+                as_instant(dur(now)),
                 a.parse().unwrap(),
                 (!b.is_empty()).then(|| clock27(b.parse().unwrap())),
             ),
-            "media" => c.on_track_media(dur(now), a.parse().unwrap(), clock27(b.parse().unwrap())),
-            "tick" => c.on_tick(dur(now), (a == "1").then(|| clock27(b.parse().unwrap()))),
+            "media" => c.on_track_media(
+                as_instant(dur(now)),
+                a.parse().unwrap(),
+                clock27(b.parse().unwrap()),
+            ),
+            "tick" => c.on_tick(
+                as_instant(dur(now)),
+                (a == "1").then(|| clock27(b.parse().unwrap())),
+            ),
             "register" => c.register_track(a.parse().unwrap()),
             "unregister" => c.unregister_track(a.parse().unwrap()),
             "hint" => {
                 assert_eq!(a, "4", "only PcrDiscontinuity occurs in these logs");
                 r.hint_at = Some(dur(now));
-                c.on_hint(dur(now), Hint::PcrDiscontinuity);
+                c.on_hint(as_instant(dur(now)), Hint::PcrDiscontinuity);
                 if unregister_audio_at_hint {
                     c.unregister_track(AUDIO);
                 }
@@ -181,15 +193,23 @@ fn sparse_slate_with_registered_silent_audio_resumes_at_the_silence_timeout() {
     let mut clock = (clock27(0), Duration::ZERO);
     while now < dur(6_000_000) {
         if now.as_micros().is_multiple_of(100_000) {
-            c.on_chunk(now, 2_000, Some(clock27(now.as_micros() as u64 * 27)));
+            c.on_chunk(
+                as_instant(now),
+                2_000,
+                Some(clock27(now.as_micros() as u64 * 27)),
+            );
             let v = clock27((now.as_micros() as u64 + 900_000) * 27);
             if now.is_zero() {
-                c.on_track_media(now, 1, clock27(0));
-                c.on_track_media(now, AUDIO, clock27(0));
+                c.on_track_media(as_instant(now), 1, clock27(0));
+                c.on_track_media(as_instant(now), AUDIO, clock27(0));
             }
-            c.on_track_media(now, 1, v);
+            c.on_track_media(as_instant(now), 1, v);
             if now.as_micros().is_multiple_of(300_000) {
-                c.on_track_media(now, AUDIO, clock27(now.as_micros() as u64 * 27 + 300 * MS));
+                c.on_track_media(
+                    as_instant(now),
+                    AUDIO,
+                    clock27(now.as_micros() as u64 * 27 + 300 * MS),
+                );
             }
         }
         if played {
@@ -197,7 +217,7 @@ fn sparse_slate_with_registered_silent_audio_resumes_at_the_silence_timeout() {
                 (clock.0.ticks() + (now - clock.1).as_micros() as u64 * 27) % PCR_WRAP_27MHZ,
             );
         }
-        c.on_tick(now, played.then_some(pos));
+        c.on_tick(as_instant(now), played.then_some(pos));
         while let Some(e) = c.poll_event() {
             if let Event::StartPlaying { media_27mhz, .. } = e {
                 played = true;
@@ -208,7 +228,7 @@ fn sparse_slate_with_registered_silent_audio_resumes_at_the_silence_timeout() {
     }
     assert!(played, "the programme starts");
     let hint = now;
-    c.on_hint(hint, Hint::PcrDiscontinuity);
+    c.on_hint(as_instant(hint), Hint::PcrDiscontinuity);
     while c.poll_event().is_some() {}
     let first = hint + dur(1_000_000);
     let mut end: Clock27 = clock27(90_000_000_000);
@@ -220,7 +240,7 @@ fn sparse_slate_with_registered_silent_audio_resumes_at_the_silence_timeout() {
             // the slate picture arrives as ~50 KB of chunks every 100 ms of
             // its 2.29 s cadence slot, the PCR clock running in real time
             c.on_chunk(
-                now,
+                as_instant(now),
                 2_300,
                 Some(clock27(
                     (90_000_000_000 + (now - first).as_micros() as u64 * 27) % PCR_WRAP_27MHZ,
@@ -229,13 +249,13 @@ fn sparse_slate_with_registered_silent_audio_resumes_at_the_silence_timeout() {
         }
         if now >= next {
             if next == first {
-                c.on_track_media(now, 1, end);
+                c.on_track_media(as_instant(now), 1, end);
             }
             end = clock27((end.ticks() + STEP.as_micros() as u64 * 27) % PCR_WRAP_27MHZ);
-            c.on_track_media(now, 1, end);
+            c.on_track_media(as_instant(now), 1, end);
             next += STEP;
         }
-        c.on_tick(now, None);
+        c.on_tick(as_instant(now), None);
         while let Some(e) = c.poll_event() {
             if matches!(e, Event::Resume { .. }) {
                 resume = Some(now - first);

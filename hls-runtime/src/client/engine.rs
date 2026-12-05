@@ -5,7 +5,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use broadcast_core::ids::TrackId;
 use container_probe::segment;
-use core::num::NonZeroUsize;
+use core::num::{NonZeroU32, NonZeroUsize};
 use core::time::Duration;
 use mpeg_ts::ts::TS_SYNC_BYTE;
 
@@ -31,6 +31,7 @@ use super::url;
 use broadcast_core::stage::Instant;
 use broadcast_core::units::MILLIS_PER_SEC;
 use broadcast_net::abr;
+use broadcast_net::backoff::RetryLimit;
 use broadcast_net::failures::{Attempts, Failure, FailureCounter, Verdict, verdict};
 use broadcast_net::weighted_queue::WeightedQueue;
 
@@ -170,13 +171,29 @@ const CLIENT_MAX_SEGMENT_FAILURES_SERVER: u32 = 8;
 const CLIENT_MAX_SEGMENT_FAILURES_HEADEND: u32 = 16;
 
 /// Embedded: a short playlist retry budget. Provisional until measured on armv7/wasm32 (#4766).
-const CLIENT_MAX_PLAYLIST_FAILURES_EMBEDDED: u32 = 2;
+const CLIENT_MAX_PLAYLIST_FAILURES_EMBEDDED: RetryLimit =
+    RetryLimit::AtMost(match NonZeroU32::new(2) {
+        Some(value) => value,
+        None => NonZeroU32::MIN,
+    });
 /// Device: one service's playlist retry budget.
-const CLIENT_MAX_PLAYLIST_FAILURES_DEVICE: u32 = 4;
+const CLIENT_MAX_PLAYLIST_FAILURES_DEVICE: RetryLimit =
+    RetryLimit::AtMost(match NonZeroU32::new(4) {
+        Some(value) => value,
+        None => NonZeroU32::MIN,
+    });
 /// Server: a live origin's playlist retry budget.
-const CLIENT_MAX_PLAYLIST_FAILURES_SERVER: u32 = 8;
+const CLIENT_MAX_PLAYLIST_FAILURES_SERVER: RetryLimit =
+    RetryLimit::AtMost(match NonZeroU32::new(8) {
+        Some(value) => value,
+        None => NonZeroU32::MIN,
+    });
 /// Headend: the production playlist retry budget.
-const CLIENT_MAX_PLAYLIST_FAILURES_HEADEND: u32 = 16;
+const CLIENT_MAX_PLAYLIST_FAILURES_HEADEND: RetryLimit =
+    RetryLimit::AtMost(match NonZeroU32::new(16) {
+        Some(value) => value,
+        None => NonZeroU32::MIN,
+    });
 
 /// The memory and pacing bounds of one [`HlsClient`], all the caller's: the
 /// library supplies no number, so there is no `Default`.
@@ -225,9 +242,10 @@ pub struct ClientBounds {
     /// retries forever.
     pub max_segment_failures: u32,
     /// Consecutive failures of the Media Playlist reload after which the
-    /// client gives up on the stream. `0` makes the first failure final;
-    /// `u32::MAX` retries forever.
-    pub max_playlist_failures: u32,
+    /// client gives up on the stream: [`RetryLimit::Forever`] keeps a live
+    /// pull retrying for as long as it runs, [`RetryLimit::AtMost`] gives up
+    /// once that many reloads in a row have failed.
+    pub max_playlist_failures: RetryLimit,
 }
 
 impl ClientBounds {
@@ -378,7 +396,7 @@ impl ClientBounds {
 
     /// Replace [`Self::max_playlist_failures`].
     #[must_use]
-    pub fn with_max_playlist_failures(mut self, max_playlist_failures: u32) -> Self {
+    pub fn with_max_playlist_failures(mut self, max_playlist_failures: RetryLimit) -> Self {
         self.max_playlist_failures = max_playlist_failures;
         self
     }
@@ -2736,7 +2754,7 @@ impl HlsClient {
             FailedFetch::Playlist => {
                 self.on_abandoned(None);
                 let attempt = self.playlist_failures.bump();
-                if verdict(attempt, self.bounds.max_playlist_failures) == Verdict::GiveUp {
+                if self.bounds.max_playlist_failures.exhausted(attempt) {
                     self.playlist_failures.reset();
                     return Ok(FailureVerdict::GiveUp { last: failure });
                 }
@@ -4276,7 +4294,7 @@ mod tests {
             demux_feed_bytes: NonZeroUsize::MIN.saturating_add(64 * 1024 - 1),
             max_outstanding_resource_fetches: NonZeroUsize::MAX,
             max_segment_failures: u32::MAX,
-            max_playlist_failures: u32::MAX,
+            max_playlist_failures: RetryLimit::Forever,
         }
     }
 

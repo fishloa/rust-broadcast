@@ -28,7 +28,11 @@ fn driver_bounds() -> DriverBounds {
 }
 
 fn main() -> std::io::Result<()> {
-    let mut driver = Driver::new(MockCaDevice::new([]), driver_bounds());
+    let mut driver = Driver::new(
+        MockCaDevice::new([]),
+        driver_bounds(),
+        std::sync::Arc::new(|| None),
+    );
     driver.init()?;
 
     let mut seen = Vec::new();

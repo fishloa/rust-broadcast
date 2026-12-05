@@ -159,3 +159,27 @@ fn test_only_modules_are_left_out_of_the_guarded_source() {
     );
     assert!(names.contains(&"src/tshttp/policy.rs"), "{names:?}");
 }
+
+const DUPLICATE_TEST_HELPERS: &[(&str, &str)] = &[
+    ("make_pes_packet", "src/diagnostics/codec_common.rs"),
+    ("build_pat_pmt_ts", "src/diagnostics/codec_common.rs"),
+    ("build_pmt_ts_on_pid", "src/diagnostics/codec_common.rs"),
+];
+
+#[test]
+fn duplicated_test_helpers_have_one_home() {
+    let mut problems = Vec::new();
+    for (helper, home) in DUPLICATE_TEST_HELPERS {
+        let declarations: Vec<_> = workspace_guards::src_files("media-doctor")
+            .iter()
+            .filter(|(_, text)| text.contains(&format!("fn {helper}(")))
+            .map(|(path, _)| path.clone())
+            .collect();
+        if declarations.len() != 1 || !declarations[0].ends_with(home) {
+            problems.push(format!(
+                "{helper} must be declared once in {home}, found {declarations:?}"
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}

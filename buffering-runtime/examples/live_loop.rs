@@ -10,6 +10,7 @@
 //! cargo run -p buffering-runtime --example live_loop
 //! ```
 
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 
 use broadcast_common::clock33::Clock27;
@@ -65,8 +66,8 @@ impl MockRenderer {
 
 fn controller_config() -> ControllerConfig {
     ControllerConfig::new(
-        JitterConfig::DEFAULT,
-        PolicyConfig::DEFAULT,
+        JitterConfig::for_profile(broadcast_core::Profile::Server),
+        PolicyConfig::for_profile(broadcast_core::Profile::Server),
         Duration::from_millis(20),
         Duration::from_millis(200),
         16,
@@ -104,7 +105,7 @@ fn main() {
         while next_tick.as_micros() as u64 <= arrival {
             let started = Clock27::from_27mhz(0).expect("zero is on the clock");
             let p = (r.running || r.clock != started).then(|| r.position(next_tick));
-            c.on_tick(next_tick, p);
+            c.on_tick(Instant::after_epoch(next_tick), p);
             while let Some(ev) = c.poll_event() {
                 println!("{:7.3}s {ev:?}", next_tick.as_secs_f64());
                 r.apply(ev, next_tick);
@@ -115,9 +116,9 @@ fn main() {
             .expect("a reduced 27 MHz value is on the clock");
         let pts = (media_us * 90 / 1000).saturating_sub(pts_offset_90k) + 90_000;
         let arrival = micros_as_duration(arrival);
-        c.on_chunk(arrival, 1316, Some(pcr));
+        c.on_chunk(Instant::after_epoch(arrival), 1316, Some(pcr));
         let end = pts90k_to_clock27(pts).expect("a 33-bit PTS is on the 27 MHz clock");
-        c.on_media(arrival, end);
+        c.on_media(Instant::after_epoch(arrival), end);
         r.queued_until = end;
     }
     let s = c.stats();

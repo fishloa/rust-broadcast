@@ -83,8 +83,9 @@ async fn rtmp_push_wire_bodies_match_the_recorded_golden() {
 
     let server = tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.expect("accept");
-        let mut session =
-            ServerSession::new(multimux::client_defaults::rtmp_server_session_config());
+        let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ));
         let mut flv_bytes: Vec<u8> = Vec::new();
         let mut buf = vec![0u8; 65536];
         loop {

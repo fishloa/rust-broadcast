@@ -48,11 +48,11 @@ fn eit_actual_is_rewritten_other_is_dropped_and_the_time_tables_pass_verbatim() 
     cfg.limits.pre_resolve_packets = 60_000;
     cfg.limits.max_si_queue_packets = nz(1 << 20);
     cfg.limits.max_pending_reports = nz(1 << 20);
-    cfg.time_source = Some(InputId(0));
+    cfg.time_source = Some(InputId::new(0));
     cfg.transport_stream_id = 0x0777;
     let run = run_free(
         cfg,
-        vec![(InputId(0), input(Selection::All), bytes.clone())],
+        vec![(InputId::new(0), input(Selection::All), bytes.clone())],
     );
 
     let input_eit = sections(&bytes, EIT_PID);
@@ -111,6 +111,6 @@ fn without_a_time_source_no_time_table_is_forwarded() {
     let mut cfg = config(CBR);
     cfg.limits.max_queued_packets_per_input = nz(60_000);
     cfg.limits.pre_resolve_packets = 60_000;
-    let run = run_free(cfg, vec![(InputId(0), input(Selection::All), bytes)]);
+    let run = run_free(cfg, vec![(InputId::new(0), input(Selection::All), bytes)]);
     assert!(sections(&run.bytes, TIME_PID).is_empty());
 }

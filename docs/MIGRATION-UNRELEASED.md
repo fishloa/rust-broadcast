@@ -139,7 +139,7 @@ bounds)` takes the parser `Limits` and a `ClientBounds`;
 `DashConfig` and `PullLimits` built as literals; `media-plane`'s
 `TrunkConfig::new(TrunkLimits { .. })` takes six named ring capacities. Each
 crate's changelog names the new fields and the number the old constant held,
-which is what `multimux::client_defaults` now passes.
+which is what each crate's `for_profile(Profile::Server)` preset now carries.
 
 ### SRT and UDP socket options
 
@@ -344,8 +344,10 @@ Inside the muxing hub:
   imported from `broadcast_bitstream`.
 - The RTP payload formats are `rtp_packet::payload`; the SDP media model is
   `broadcast_common::sdp::SdpMedia`.
-- The MISB ST 0601 decoder and the `motion-imagery-metadata` feature are
-  removed from `transmux` and `media-doctor`.
+- The MISB ST 0601 decoder returns in `transmux`'s optional
+  `motion-imagery-metadata` feature as `Sample::misb()`, a lazy typed view over
+  a KLV sample; `media-doctor`'s `motion-imagery-metadata` feature re-enables
+  `check --plugin motion-imagery-metadata` (#4266).
 - Muxers that cannot carry protected media refuse a protected track or sample
   with `Error::ProtectionNotCarried`; decrypt first (`CencDecryptStage`).
 

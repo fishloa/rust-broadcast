@@ -142,7 +142,11 @@ mod imp {
     /// Open a recording driver for `adapter`/`ca`.
     fn open(adapter: u32, ca: u32) -> io::Result<Driver<Dev>> {
         let dev = RecordingCaDevice::new(LinuxCaDevice::open(adapter, ca, CXD2099_RESET_SETTLE)?);
-        Ok(Driver::new(dev, DRIVER_BOUNDS))
+        Ok(Driver::new(
+            dev,
+            DRIVER_BOUNDS,
+            std::sync::Arc::new(|| Some(jiff::Timestamp::now())),
+        ))
     }
 
     fn dump_trace(driver: &Driver<Dev>, enabled: bool) {

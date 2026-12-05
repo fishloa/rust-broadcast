@@ -2,6 +2,10 @@
 //! dependency): no panic on any input, and a fixed invariant set.
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 /// A 27 MHz tick count as a validated clock position.
 fn clock27(ticks: u64) -> Clock27 {
     Clock27::from_27mhz(ticks % PCR_WRAP_27MHZ).expect("a reduced count is on the clock")
@@ -12,6 +16,7 @@ const fn dur(us: u64) -> Duration {
 }
 use crate::support::Rng;
 use broadcast_common::clock33::Clock27;
+use broadcast_core::stage::Instant;
 use buffering_runtime::{BufferController, Event, Hint, State};
 use core::time::Duration;
 
@@ -67,15 +72,15 @@ fn run(seed: u64, steps: u32, hostile: bool) -> u64 {
                     media
                 };
                 c.on_chunk(
-                    us(t_in),
+                    as_instant(us(t_in)),
                     u32::try_from(rng.below(1 << 20)).unwrap(),
                     (rng.below(8) != 0).then_some(clock27(pcr)),
                 );
                 media = media.wrapping_add(35_000 * 27);
-                c.on_media(us(t_in), clock27(media));
+                c.on_media(as_instant(us(t_in)), clock27(media));
             }
             3 | 4 => c.on_tick(
-                us(t_in),
+                as_instant(us(t_in)),
                 (rng.below(5) != 0).then(|| clock27(pick_u64(&mut rng))),
             ),
             _ => {
@@ -88,7 +93,7 @@ fn run(seed: u64, steps: u32, hostile: bool) -> u64 {
                     Hint::SourceError,
                     Hint::Reconnected,
                 ][rng.below(7) as usize];
-                c.on_hint(us(t_in), h);
+                c.on_hint(as_instant(us(t_in)), h);
             }
         }
         if t_in >= now && t_in != u64::MAX {

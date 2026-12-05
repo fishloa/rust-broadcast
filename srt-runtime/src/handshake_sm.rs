@@ -1074,19 +1074,6 @@ pub(crate) fn negotiate_latency(local: Duration, peer_msg: &HsExtMessage) -> Dur
 }
 
 #[cfg(test)]
-impl Default for HandshakeConfig {
-    fn default() -> Self {
-        HandshakeConfig::new(
-            Duration::from_millis(120),
-            1500,
-            8192,
-            Duration::from_micros(83_333),
-            12,
-        )
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1235,7 +1222,7 @@ mod tests {
     fn crypto_config_debug_never_shows_secret_bytes() {
         let config = HandshakeConfig {
             crypto: Some(secret_config()),
-            ..HandshakeConfig::default()
+            ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
         for dump in [
             alloc::format!("{:?}", secret_config()),
@@ -1340,7 +1327,7 @@ mod tests {
     fn config_builders_store_each_field() {
         use crate::packet::HandshakeExtensionMessageFlags;
         let flags = HandshakeExtensionMessageFlags::new(0x0000_0023);
-        let config = HandshakeConfig::default()
+        let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server)
             .with_srt_version(0x0105_0003)
             .with_flags(flags)
             .with_local_ip([1, 2, 3, 4])
@@ -1389,7 +1376,7 @@ mod tests {
 
     #[test]
     fn arm_fresh_resets_the_retry_budget_and_the_silence() {
-        let config = HandshakeConfig::default();
+        let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server);
         let mut retransmit = Retransmit::default();
         retransmit.arm_fresh(b"packet");
         assert!(matches!(

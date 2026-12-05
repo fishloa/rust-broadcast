@@ -28,7 +28,7 @@ fn link(own: u32, peer: u32) -> Link {
         salt: None,
     };
     let caller = CallerParams::new(
-        HandshakeConfig::default(),
+        HandshakeConfig::for_profile(broadcast_core::Profile::Server),
         own,
         0,
         TEST_TIMERS,

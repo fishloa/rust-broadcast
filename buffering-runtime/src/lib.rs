@@ -17,11 +17,29 @@
 //! plain-data C ABI ([`EventRecord`], [`ABI_VERSION`]). `broadcast-client`
 //! drives it for TS over HTTP.
 //!
+//! # Choosing limits
+//!
+//! No limit struct here has a `Default`. Each one offers
+//! `for_profile(broadcast_core::Profile)`, a complete preset whose every
+//! number is a documented constant, and a typed `with_*` setter per field:
+//!
+//! | Profile | Sized for |
+//! |---|---|
+//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values provisional until measured, #4766) |
+//! | `Device` | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
+//! | `Server` | a live origin or HLS server carrying several programs |
+//! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
+//!
+//! The presets: [`config::JitterConfig`], [`config::PolicyConfig`] and
+//! [`config::ControllerConfig`]. A preset delivers a damaged unit flagged;
+//! dropping it is the caller's opt-in.
+//!
 //! # Quickstart
 //!
 //! Feed chunks and media positions until the controller says to start:
 //!
 //! ```rust
+//! use broadcast_core::stage::Instant;
 //! use core::time::Duration;
 //!
 //! use broadcast_common::clock33::Clock27;
@@ -29,8 +47,8 @@
 //!
 //! // The queue and track caps (the last two numbers) are yours; the library supplies none.
 //! let config = ControllerConfig::new(
-//!     JitterConfig::DEFAULT,
-//!     PolicyConfig::DEFAULT,
+//!     JitterConfig::for_profile(broadcast_core::Profile::Server),
+//!     PolicyConfig::for_profile(broadcast_core::Profile::Server),
 //!     Duration::from_millis(20),
 //!     Duration::from_millis(200),
 //!     16,
@@ -38,7 +56,7 @@
 //! )
 //! .unwrap();
 //! let mut c = BufferController::new(config, None).unwrap();
-//! let mut now = Duration::ZERO; // your monotonic clock
+//! let mut now = Duration::ZERO; // your monotonic clock, as a span since its origin
 //! let mut pcr = Clock27::from_27mhz(1_000_000).unwrap(); // 27 MHz tick count, from the TS
 //! let mut pts = 90_000u64; // 90 kHz, from the demuxed video
 //! let mut started = false;
@@ -46,9 +64,9 @@
 //!     now += Duration::from_millis(35);
 //!     pcr = Clock27::from_27mhz((pcr.ticks() + 35_000 * 27) % broadcast_common::clock33::PCR_WRAP_27MHZ).unwrap();
 //!     pts += 35 * 90;
-//!     c.on_chunk(now, 1316, Some(pcr));
-//!     c.on_media(now, pts90k_to_clock27(pts).unwrap());
-//!     c.on_tick(now, None); // renderer not running yet
+//!     c.on_chunk(Instant::after_epoch(now), 1316, Some(pcr));
+//!     c.on_media(Instant::after_epoch(now), pts90k_to_clock27(pts).unwrap());
+//!     c.on_tick(Instant::after_epoch(now), None); // renderer not running yet
 //!     while let Some(ev) = c.poll_event() {
 //!         if let Event::StartPlaying { media_27mhz, .. } = ev {
 //!             // set the renderer clock to media_27mhz and rate 1
@@ -126,6 +144,7 @@ pub mod histogram;
 pub mod input_log;
 pub mod jitter;
 pub mod policy;
+pub mod presets;
 pub mod stall_memory;
 pub mod time;
 pub mod tracks;

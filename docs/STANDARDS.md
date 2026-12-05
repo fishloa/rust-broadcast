@@ -124,7 +124,7 @@ paths; every one of them is private-only now.
 | EBU Tech 3342 | Loudness range | November 2023 | `broadcast-loudness` | Full | `private/specs-verified/loudness/broadcast-loudness/tech3342-lra.md` | |
 | VSF TR-06-1 | RIST Simple Profile | 2020 | `rist-runtime` | Partial | `private/specs-verified/vsf/rist-runtime/tr-06-1-simple-profile.md` | RTCP messages and ARQ engine; no socket layer. |
 | VSF TR-06-2 | RIST Main Profile | 2024 | — | Not implemented | `private/specs-verified/vsf/rist-runtime/tr-06-2-main-profile-timing.md` | Transcription only. |
-| MISB ST 0601 | UAS datalink local set | 0601.19 (02 March 2023) | — (`media-doctor` reads it through the third-party `misb` crate) | Reference | `private/specs-verified/misc/misb/st0601-tag-table.md` | No workspace implementation: `media-doctor`'s payload plug-in maps the `misb` crate's decode onto its read-out. |
+| MISB ST 0601 | UAS datalink local set | 0601.19 (02 March 2023) | `transmux` (`motion-imagery-metadata` feature) | Partial | `private/specs-verified/misc/misb/st0601-tag-table.md` | Typed reads through the optional `motion-imagery-metadata` crate: `Sample::misb()` and `media-doctor`'s payload plug-in. No encoder. |
 
 ## IETF
 

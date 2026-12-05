@@ -67,12 +67,11 @@ use core::time::Duration;
 
 use crate::config::TICKS_PER_US;
 use crate::stall_memory::MaxHold;
-use crate::time::{
-    duration_add, duration_between, instant_micros, micros_as_duration, window_micros,
-};
+use crate::time::{instant_micros, micros_as_duration, window_micros};
 use alloc::vec::Vec;
 use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::pcr_signed_distance;
+use broadcast_core::stage::Instant;
 
 /// The track `BufferController::on_media` reports as.
 pub const DEFAULT_TRACK: u32 = 0;
@@ -96,10 +95,10 @@ fn before(a: Clock27, b: Clock27) -> bool {
 struct Step {
     /// End as of the previous distinct delivery instant, and that instant.
     prev_end: Clock27,
-    prev_at: Duration,
+    prev_at: Instant,
     /// End as of the current delivery instant, and that instant.
     cur_end: Clock27,
-    cur_at: Duration,
+    cur_at: Instant,
     /// Chunk counter of the current delivery window.
     cur_epoch: u64,
     /// The window holds calls not yet folded into the memory.
@@ -114,7 +113,7 @@ pub(crate) struct StepRules {
     /// Allowance of media advance over the arrival interval (`nodata_after`): more is a catch-up or a jump, not a cadence.
     pub(crate) max_excess: Duration,
     /// Arrival time of the chunk that ended the latest global data gap.
-    pub(crate) gap_end_at: Option<Duration>,
+    pub(crate) gap_end_at: Option<Instant>,
     /// Number of `on_chunk` calls so far: the delivery-window counter. 0 means
     /// the caller does not use chunk calls (time-based coalescing applies).
     pub(crate) epoch: u64,
@@ -126,10 +125,10 @@ struct Track {
     registered: bool,
     end: Option<Clock27>,
     /// Arrival time of the last delivery, or of the registration while none.
-    seen_at: Duration,
+    seen_at: Instant,
     step: Option<Step>,
     /// Arrival time of the first delivery since the slot was (re)started.
-    first_at: Duration,
+    first_at: Instant,
     /// Delivery windows closed so far (deliveries seen, minus the open one).
     windows: u32,
     /// Largest delivery step (microseconds) with hold and decay.
@@ -160,7 +159,7 @@ impl Track {
         s.prev_end = cur_end;
         s.prev_at = cur_at;
         let advance = pcr_signed_distance(prev_end.ticks(), cur_end.ticks());
-        let interval = duration_between(prev_at, cur_at);
+        let interval = cur_at.saturating_duration_since(prev_at);
         if advance <= 0 || interval.is_zero() || interval >= rules.max_interval {
             return;
         }
@@ -171,15 +170,15 @@ impl Track {
         if step > instant_micros(interval).saturating_add(instant_micros(rules.max_excess)) {
             return;
         }
-        self.gran.observe(instant_micros(cur_at), step);
+        self.gran.observe(cur_at, step);
     }
 
     /// Fold one delivery into its delivery window; a call that does not belong
     /// to the open window closes it first.
-    fn observe_step(&mut self, now: Duration, end: Clock27, rules: StepRules) {
+    fn observe_step(&mut self, now: Instant, end: Clock27, rules: StepRules) {
         let same_window = self.step.as_ref().is_some_and(|s| {
             s.cur_epoch == rules.epoch
-                && (rules.epoch > 0 || duration_between(s.cur_at, now) < COALESCE)
+                && (rules.epoch > 0 || now.saturating_duration_since(s.cur_at) < COALESCE)
         });
         if !same_window {
             self.commit_window(rules);
@@ -214,12 +213,12 @@ pub(crate) struct TrackSet {
     max_tracks: usize,
     /// Arrival time of the most recent delivery on any track; the clock the
     /// silence rule measures against. `None` until a delivery.
-    last_delivery: Option<Duration>,
+    last_delivery: Option<Instant>,
     /// Arrival time of the first delivery on any track since the set was
     /// cleared or rebaselined: where a never-delivered track's silence clock
     /// starts (a registration made before any media carries a clock that has
     /// not started, so it cannot be the origin).
-    first_delivery: Option<Duration>,
+    first_delivery: Option<Instant>,
 }
 
 impl TrackSet {
@@ -244,7 +243,7 @@ impl TrackSet {
         self.first_delivery = None;
     }
 
-    fn slot(&mut self, id: u32, now: Duration) -> Option<&mut Track> {
+    fn slot(&mut self, id: u32, now: Instant) -> Option<&mut Track> {
         let i = match self.v.iter().position(|t| t.id == id) {
             Some(i) => i,
             None => {
@@ -270,7 +269,7 @@ impl TrackSet {
         self.v.get_mut(i)
     }
 
-    pub(crate) fn register(&mut self, id: u32, now: Duration) {
+    pub(crate) fn register(&mut self, id: u32, now: Instant) {
         if let Some(t) = self.slot(id, now) {
             t.registered = true;
         }
@@ -286,7 +285,7 @@ impl TrackSet {
     pub(crate) fn deliver(
         &mut self,
         id: u32,
-        now: Duration,
+        now: Instant,
         end: Clock27,
         rules: StepRules,
     ) -> Option<bool> {
@@ -320,30 +319,25 @@ impl TrackSet {
     /// excluded only at the first delivery that landed `silence_us` after the
     /// first one, up to a whole step late), while a global gap still moves the
     /// clock by no more than one expected step, so it excludes nobody.
-    fn silence_clock(&self, now: Duration) -> Option<Duration> {
+    fn silence_clock(&self, now: Instant) -> Option<Instant> {
         let last = self.last_delivery?;
-        let step = self
-            .v
-            .iter()
-            .map(|t| t.gran.value(instant_micros(now)))
-            .max()
-            .unwrap_or(0);
-        Some(last.max(now.min(duration_add(last, micros_as_duration(step)))))
+        let step = self.v.iter().map(|t| t.gran.value(now)).max().unwrap_or(0);
+        Some(last.max(now.min(last.saturating_add(micros_as_duration(step)))))
     }
 
     /// Silent relative to the (expected) most recent delivery on any track.
-    fn is_silent(&self, t: &Track, silence: &Duration, clock: Option<Duration>) -> bool {
+    fn is_silent(&self, t: &Track, silence: &Duration, clock: Option<Instant>) -> bool {
         // a track that never delivered has been waited for since the first
         // delivery on any track at the earliest, whenever it was registered
         let since = match (t.end, self.first_delivery) {
             (None, Some(f)) => t.seen_at.max(f),
             _ => t.seen_at,
         };
-        clock.is_some_and(|l| duration_between(since, l) >= *silence)
+        clock.is_some_and(|l| l.saturating_duration_since(since) >= *silence)
     }
 
     /// Is `id` known and not excluded by the relative-silence rule at `now`?
-    pub(crate) fn is_live(&self, id: u32, now: Duration, silence: Duration) -> bool {
+    pub(crate) fn is_live(&self, id: u32, now: Instant, silence: Duration) -> bool {
         let clock = self.silence_clock(now);
         self.v
             .iter()
@@ -351,12 +345,12 @@ impl TrackSet {
     }
 
     /// Largest held delivery step over the non-excluded tracks at `now`.
-    pub(crate) fn granularity(&self, now: Duration, silence: Duration) -> Duration {
+    pub(crate) fn granularity(&self, now: Instant, silence: Duration) -> Duration {
         let clock = self.silence_clock(now);
         self.v
             .iter()
             .filter(|t| !self.is_silent(t, &silence, clock))
-            .map(|t| micros_as_duration(t.gran.value(instant_micros(now))))
+            .map(|t| micros_as_duration(t.gran.value(now)))
             .max()
             .unwrap_or(Duration::ZERO)
     }
@@ -367,7 +361,7 @@ impl TrackSet {
     /// forever)? A start before this would be granted blind to the cadence.
     pub(crate) fn granularity_known(
         &self,
-        now: Duration,
+        now: Instant,
         silence: Duration,
         max_wait: Duration,
     ) -> bool {
@@ -375,12 +369,14 @@ impl TrackSet {
         self.v
             .iter()
             .filter(|t| t.end.is_some() && !self.is_silent(t, &silence, clock))
-            .all(|t| t.windows > LEARN_STEPS || duration_between(t.first_at, now) >= max_wait)
+            .all(|t| {
+                t.windows > LEARN_STEPS || now.saturating_duration_since(t.first_at) >= max_wait
+            })
     }
 
     /// Forget every end (a discontinuity); registrations survive and wait
     /// again from `now`.
-    pub(crate) fn rebaseline(&mut self, now: Duration) {
+    pub(crate) fn rebaseline(&mut self, now: Instant) {
         self.v.retain(|t| t.registered);
         self.last_delivery = None;
         self.first_delivery = None;
@@ -398,7 +394,7 @@ impl TrackSet {
     /// starvation check while playing).
     pub(crate) fn effective(
         &self,
-        now: Duration,
+        now: Instant,
         silence: Duration,
         pending_blocks: bool,
     ) -> Option<Effective> {
@@ -430,6 +426,7 @@ impl TrackSet {
 mod tests {
     use super::{StepRules, TrackSet};
     use broadcast_common::clock33::Clock27;
+    use broadcast_core::stage::Instant;
     use core::time::Duration;
 
     fn set() -> TrackSet {
@@ -445,7 +442,7 @@ mod tests {
         StepRules {
             max_interval,
             max_excess,
-            gap_end_at: gap,
+            gap_end_at: gap.map(Instant::after_epoch),
             epoch,
         }
     }
@@ -471,10 +468,10 @@ mod tests {
     fn equal_ends_keep_the_first_track_as_the_limiting_one() {
         let mut s = set();
         let r = short(0, None);
-        assert_eq!(s.deliver(0, Duration::ZERO, clock(5), r), Some(true));
-        assert_eq!(s.deliver(1, Duration::ZERO, clock(5), r), Some(true));
+        assert_eq!(s.deliver(0, Instant::ZERO, clock(5), r), Some(true));
+        assert_eq!(s.deliver(1, Instant::ZERO, clock(5), r), Some(true));
         let e = s
-            .effective(Duration::ZERO, Duration::from_secs(3), true)
+            .effective(Instant::ZERO, Duration::from_secs(3), true)
             .expect("both tracks delivered");
         assert_eq!(e.limiting, 0);
         assert_eq!(e.end, clock(5));
@@ -484,12 +481,12 @@ mod tests {
     fn a_zero_length_delivery_interval_is_not_a_step() {
         let mut s = set();
         let r = short(1, None);
-        s.deliver(0, Duration::ZERO, ticks(0), r);
+        s.deliver(0, Instant::ZERO, ticks(0), r);
         s.close_windows(r);
-        s.deliver(0, Duration::ZERO, ticks(540_000), r);
+        s.deliver(0, Instant::ZERO, ticks(540_000), r);
         s.close_windows(r);
         assert_eq!(
-            s.granularity(Duration::ZERO, Duration::from_secs(3)),
+            s.granularity(Instant::ZERO, Duration::from_secs(3)),
             Duration::ZERO
         );
     }
@@ -498,12 +495,20 @@ mod tests {
     fn a_delivery_interval_at_the_silence_timeout_is_not_a_step() {
         let mut s = set();
         let r = short(1, None);
-        s.deliver(0, Duration::ZERO, ticks(0), r);
+        s.deliver(0, Instant::ZERO, ticks(0), r);
         s.close_windows(r);
-        s.deliver(0, Duration::from_secs(3), ticks(540_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_secs(3)),
+            ticks(540_000),
+            r,
+        );
         s.close_windows(r);
         assert_eq!(
-            s.granularity(Duration::from_secs(3), Duration::from_secs(3)),
+            s.granularity(
+                Instant::after_epoch(Duration::from_secs(3)),
+                Duration::from_secs(3)
+            ),
             Duration::ZERO
         );
     }
@@ -512,12 +517,20 @@ mod tests {
     fn a_gap_after_the_delivery_interval_suppresses_the_step() {
         let mut s = set();
         let r = short(1, Some(Duration::from_secs(1)));
-        s.deliver(0, Duration::ZERO, ticks(0), r);
+        s.deliver(0, Instant::ZERO, ticks(0), r);
         s.close_windows(r);
-        s.deliver(0, Duration::from_secs(1), ticks(540_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_secs(1)),
+            ticks(540_000),
+            r,
+        );
         s.close_windows(r);
         assert_eq!(
-            s.granularity(Duration::from_secs(1), Duration::from_secs(3)),
+            s.granularity(
+                Instant::after_epoch(Duration::from_secs(1)),
+                Duration::from_secs(3)
+            ),
             Duration::ZERO
         );
     }
@@ -526,12 +539,20 @@ mod tests {
     fn a_gap_at_the_previous_delivery_instant_is_not_inside_the_interval() {
         let mut s = set();
         let r = short(1, Some(Duration::ZERO));
-        s.deliver(0, Duration::ZERO, ticks(0), r);
+        s.deliver(0, Instant::ZERO, ticks(0), r);
         s.close_windows(r);
-        s.deliver(0, Duration::from_secs(1), ticks(540_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_secs(1)),
+            ticks(540_000),
+            r,
+        );
         s.close_windows(r);
         assert_eq!(
-            s.granularity(Duration::from_secs(1), Duration::from_secs(3)),
+            s.granularity(
+                Instant::after_epoch(Duration::from_secs(1)),
+                Duration::from_secs(3)
+            ),
             Duration::from_millis(20)
         );
     }
@@ -540,12 +561,20 @@ mod tests {
     fn a_step_exactly_at_the_interval_plus_allowance_is_recorded() {
         let mut s = set();
         let r = short(1, None);
-        s.deliver(0, Duration::ZERO, ticks(0), r);
+        s.deliver(0, Instant::ZERO, ticks(0), r);
         s.close_windows(r);
-        s.deliver(0, Duration::from_secs(1), ticks(32_400_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_secs(1)),
+            ticks(32_400_000),
+            r,
+        );
         s.close_windows(r);
         assert_eq!(
-            s.granularity(Duration::from_secs(1), Duration::from_secs(3)),
+            s.granularity(
+                Instant::after_epoch(Duration::from_secs(1)),
+                Duration::from_secs(3)
+            ),
             Duration::from_millis(1_200)
         );
     }
@@ -554,12 +583,27 @@ mod tests {
     fn deliveries_in_one_chunk_epoch_are_one_window_however_far_apart() {
         let mut s = set();
         let r = short(1, None);
-        s.deliver(0, Duration::ZERO, ticks(0), r);
-        s.deliver(0, Duration::from_millis(2), ticks(540_000), r);
-        s.deliver(0, Duration::from_millis(4), ticks(1_080_000), r);
-        s.deliver(0, Duration::from_millis(6), ticks(1_620_000), r);
+        s.deliver(0, Instant::ZERO, ticks(0), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(2)),
+            ticks(540_000),
+            r,
+        );
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(4)),
+            ticks(1_080_000),
+            r,
+        );
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(6)),
+            ticks(1_620_000),
+            r,
+        );
         assert!(!s.granularity_known(
-            Duration::from_millis(6),
+            Instant::after_epoch(Duration::from_millis(6)),
             Duration::from_secs(3),
             Duration::MAX
         ));
@@ -569,12 +613,27 @@ mod tests {
     fn deliveries_exactly_one_coalescing_window_apart_are_separate_windows() {
         let mut s = set();
         let r = short(0, None);
-        s.deliver(0, Duration::ZERO, ticks(0), r);
-        s.deliver(0, Duration::from_millis(1), ticks(540_000), r);
-        s.deliver(0, Duration::from_millis(3), ticks(1_080_000), r);
-        s.deliver(0, Duration::from_millis(5), ticks(1_620_000), r);
+        s.deliver(0, Instant::ZERO, ticks(0), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(1)),
+            ticks(540_000),
+            r,
+        );
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(3)),
+            ticks(1_080_000),
+            r,
+        );
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(5)),
+            ticks(1_620_000),
+            r,
+        );
         assert!(s.granularity_known(
-            Duration::from_millis(5),
+            Instant::after_epoch(Duration::from_millis(5)),
             Duration::from_secs(3),
             Duration::MAX
         ));
@@ -584,18 +643,18 @@ mod tests {
     fn clearing_the_set_forgets_every_track_and_delivery() {
         let mut s = set();
         let r = short(0, None);
-        s.deliver(0, Duration::ZERO, clock(1), r);
-        s.register(7, Duration::ZERO);
+        s.deliver(0, Instant::ZERO, clock(1), r);
+        s.register(7, Instant::ZERO);
         assert_eq!(s.len(), 2);
         s.clear();
         assert_eq!(s.len(), 0);
         assert_eq!(
-            s.effective(Duration::ZERO, Duration::from_secs(3), true),
+            s.effective(Instant::ZERO, Duration::from_secs(3), true),
             None
         );
-        assert!(!s.is_live(0, Duration::ZERO, Duration::from_secs(3)));
+        assert!(!s.is_live(0, Instant::ZERO, Duration::from_secs(3)));
         assert_eq!(
-            s.granularity(Duration::ZERO, Duration::from_secs(3)),
+            s.granularity(Instant::ZERO, Duration::from_secs(3)),
             Duration::ZERO
         );
     }
@@ -605,31 +664,56 @@ mod tests {
         let mut s = set();
         let r = short(0, None);
         let silence = Duration::from_secs(3);
-        s.deliver(1, Duration::ZERO, clock(0), r);
-        assert!(s.is_live(1, Duration::ZERO, silence));
-        assert!(!s.is_live(9, Duration::ZERO, silence));
-        s.deliver(2, Duration::ZERO, clock(0), r);
-        s.deliver(2, Duration::from_secs(20), clock(20), r);
-        assert!(!s.is_live(1, Duration::from_secs(20), silence));
-        s.deliver(1, Duration::from_secs(20), clock(20), r);
-        assert!(s.is_live(1, Duration::from_secs(20), silence));
+        s.deliver(1, Instant::ZERO, clock(0), r);
+        assert!(s.is_live(1, Instant::ZERO, silence));
+        assert!(!s.is_live(9, Instant::ZERO, silence));
+        s.deliver(2, Instant::ZERO, clock(0), r);
+        s.deliver(
+            2,
+            Instant::after_epoch(Duration::from_secs(20)),
+            clock(20),
+            r,
+        );
+        assert!(!s.is_live(1, Instant::after_epoch(Duration::from_secs(20)), silence));
+        s.deliver(
+            1,
+            Instant::after_epoch(Duration::from_secs(20)),
+            clock(20),
+            r,
+        );
+        assert!(s.is_live(1, Instant::after_epoch(Duration::from_secs(20)), silence));
     }
 
     #[test]
     fn a_track_that_never_delivered_does_not_block_the_granularity_gate() {
         let mut s = set();
         let r = short(1, None);
-        s.register(1, Duration::ZERO);
-        s.deliver(0, Duration::ZERO, ticks(0), r);
+        s.register(1, Instant::ZERO);
+        s.deliver(0, Instant::ZERO, ticks(0), r);
         s.close_windows(r);
-        s.deliver(0, Duration::from_millis(1), ticks(540_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(1)),
+            ticks(540_000),
+            r,
+        );
         s.close_windows(r);
-        s.deliver(0, Duration::from_millis(2), ticks(1_080_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(2)),
+            ticks(1_080_000),
+            r,
+        );
         s.close_windows(r);
-        s.deliver(0, Duration::from_millis(3), ticks(1_620_000), r);
+        s.deliver(
+            0,
+            Instant::after_epoch(Duration::from_millis(3)),
+            ticks(1_620_000),
+            r,
+        );
         s.close_windows(r);
         assert!(s.granularity_known(
-            Duration::from_millis(3),
+            Instant::after_epoch(Duration::from_millis(3)),
             Duration::from_secs(3),
             Duration::MAX
         ));

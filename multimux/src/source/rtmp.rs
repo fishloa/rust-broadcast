@@ -414,11 +414,11 @@ impl RtmpRoute {
             return Ok(infra);
         }
         let config = RtmpServerConfig::new(
-            crate::client_defaults::rtmp_server_session_config(),
+            rtmp_runtime::server::RtmpServerConfig::for_profile(broadcast_core::Profile::Server),
             crate::source::default_timeouts(),
         )
         .with_session(
-            crate::client_defaults::rtmp_server_session_config()
+            rtmp_runtime::server::RtmpServerConfig::for_profile(broadcast_core::Profile::Server)
                 .with_expected_stream_key(self.stream_key.clone()),
         );
         let prebound = self.prebound.lock().take();
@@ -619,7 +619,9 @@ impl RtmpIngestSession {
         RtmpIngestSession {
             conn: Mutex::new(Some(conn)),
             app,
-            demux: StreamingFlvDemux::new(crate::client_defaults::RTMP_FLV_LIMITS),
+            demux: StreamingFlvDemux::new(transmux::FlvDemuxLimits::for_profile(
+                broadcast_core::Profile::Server,
+            )),
             events: FlvEvents::default(),
         }
     }
@@ -1067,7 +1069,9 @@ mod tests {
     /// empirically (not hand-picked) so this stays correct if the fixture is
     /// ever swapped for a different capture.
     fn fixture_offset_after_publish_before_any_media(fixture: &[u8]) -> usize {
-        let mut session = ServerSession::new(crate::client_defaults::rtmp_server_session_config());
+        let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ));
         for (i, byte) in fixture.iter().enumerate() {
             let (_, events) = session
                 .handle_data(std::slice::from_ref(byte))
@@ -1088,8 +1092,12 @@ mod tests {
     /// and then stays connected has published real media and is still live —
     /// it never reaches the capture's own close.
     fn fixture_offset_after_first_sample_with_both_tracks(fixture: &[u8]) -> usize {
-        let mut session = ServerSession::new(crate::client_defaults::rtmp_server_session_config());
-        let mut demux = StreamingFlvDemux::new(crate::client_defaults::RTMP_FLV_LIMITS);
+        let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ));
+        let mut demux = StreamingFlvDemux::new(transmux::FlvDemuxLimits::for_profile(
+            broadcast_core::Profile::Server,
+        ));
         let mut tracks = 0usize;
         for (i, byte) in fixture.iter().enumerate() {
             let (_, events) = session
@@ -1593,8 +1601,12 @@ mod tests {
         // `DemuxEvent::TrackAdded` fires, and the offset for the SECOND.
         let (first_track_offset, _second_track_offset) = {
             let mut session =
-                ServerSession::new(crate::client_defaults::rtmp_server_session_config());
-            let mut demux = StreamingFlvDemux::new(crate::client_defaults::RTMP_FLV_LIMITS);
+                ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(
+                    broadcast_core::Profile::Server,
+                ));
+            let mut demux = StreamingFlvDemux::new(transmux::FlvDemuxLimits::for_profile(
+                broadcast_core::Profile::Server,
+            ));
             let mut offsets = Vec::new();
             for (i, byte) in fixture.iter().enumerate() {
                 let (_, events) = session
@@ -1800,7 +1812,9 @@ mod tests {
             let conn = RtmpConnection::from_stream(
                 server,
                 RtmpServerConfig::new(
-                    crate::client_defaults::rtmp_server_session_config(),
+                    rtmp_runtime::server::RtmpServerConfig::for_profile(
+                        broadcast_core::Profile::Server,
+                    ),
                     crate::source::default_timeouts(),
                 ),
             );
@@ -1930,7 +1944,9 @@ mod tests {
         let conn = RtmpConnection::from_stream(
             server,
             RtmpServerConfig::new(
-                crate::client_defaults::rtmp_server_session_config(),
+                rtmp_runtime::server::RtmpServerConfig::for_profile(
+                    broadcast_core::Profile::Server,
+                ),
                 crate::source::default_timeouts(),
             ),
         );
@@ -1977,7 +1993,9 @@ mod tests {
         let conn = RtmpConnection::from_stream(
             server,
             RtmpServerConfig::new(
-                crate::client_defaults::rtmp_server_session_config(),
+                rtmp_runtime::server::RtmpServerConfig::for_profile(
+                    broadcast_core::Profile::Server,
+                ),
                 crate::source::default_timeouts(),
             ),
         );
@@ -2002,7 +2020,9 @@ mod tests {
     /// Every demux event a committed real FLV publish produces.
     fn real_demux_events() -> Vec<DemuxEvent> {
         let flv = test_fixtures::read("flv/av.flv");
-        let mut demux = StreamingFlvDemux::new(crate::client_defaults::RTMP_FLV_LIMITS);
+        let mut demux = StreamingFlvDemux::new(transmux::FlvDemuxLimits::for_profile(
+            broadcast_core::Profile::Server,
+        ));
         demux.feed(&flv).expect("feed the FLV fixture");
         std::iter::from_fn(|| demux.poll_event()).collect()
     }
@@ -2068,7 +2088,9 @@ mod tests {
         let conn = RtmpConnection::from_stream(
             server,
             RtmpServerConfig::new(
-                crate::client_defaults::rtmp_server_session_config(),
+                rtmp_runtime::server::RtmpServerConfig::for_profile(
+                    broadcast_core::Profile::Server,
+                ),
                 crate::source::default_timeouts(),
             ),
         );
@@ -2100,7 +2122,9 @@ mod tests {
         let conn = RtmpConnection::from_stream(
             server,
             RtmpServerConfig::new(
-                crate::client_defaults::rtmp_server_session_config(),
+                rtmp_runtime::server::RtmpServerConfig::for_profile(
+                    broadcast_core::Profile::Server,
+                ),
                 crate::source::default_timeouts(),
             ),
         );

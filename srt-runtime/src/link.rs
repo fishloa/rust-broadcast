@@ -2195,7 +2195,7 @@ mod caller_link_tests {
 
     fn params() -> CallerParams {
         CallerParams::new(
-            HandshakeConfig::default(),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
             0,
             0,
             TEST_TIMERS,
@@ -2332,8 +2332,11 @@ mod caller_link_tests {
             "the next retransmit is one period away"
         );
 
-        let mut listener =
-            ListenerHandshake::new(0x1234_5678, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut listener = ListenerHandshake::new(
+            0x1234_5678,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         listener.set_elapsed(Duration::from_micros(STALL_US));
         let response = handshake_send(
             &listener
@@ -2369,8 +2372,11 @@ mod caller_link_tests {
         let mut caller = CallerLink::new(params, alloc::vec![7; KEY_LEN], 0);
         caller.connect(Instant::ZERO);
         let induction = caller.take_sent().into_iter().next().expect("induction");
-        let mut listener =
-            ListenerHandshake::new(0x1234_5678, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut listener = ListenerHandshake::new(
+            0x1234_5678,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         listener.set_elapsed(Duration::ZERO);
         let response =
             handshake_send(&listener.feed_bytes(&induction).expect("induction response"));
@@ -2490,7 +2496,8 @@ mod caller_link_tests {
     #[test]
     fn a_rejection_ends_the_attempt_with_its_reason() {
         let params = CallerParams::new(
-            HandshakeConfig::default().with_encryption_field(EncryptionField::Aes128),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server)
+                .with_encryption_field(EncryptionField::Aes128),
             0,
             0,
             TEST_TIMERS,
@@ -2624,7 +2631,7 @@ mod link_key_tests {
             Instant::ZERO,
             &LinkSetup::new(params, 0, 0),
             &CallerParams::new(
-                HandshakeConfig::default(),
+                HandshakeConfig::for_profile(broadcast_core::Profile::Server),
                 0,
                 0,
                 timers,

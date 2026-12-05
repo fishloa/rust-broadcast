@@ -4,12 +4,17 @@
 //! 12 frames, per chunk; the first integration reported per frame and the floor
 //! never engaged).
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 use broadcast_common::clock33::{PCR_EXT_MODULUS, PCR_HZ};
+use broadcast_core::stage::Instant;
 use buffering_runtime::{BufferController, ControllerConfig, Event, PolicyConfig};
 use core::time::Duration;
 
@@ -33,7 +38,7 @@ fn at(offset_us: u64) -> Clock27 {
 
 fn cfg() -> ControllerConfig {
     let d = crate::support::controller_config();
-    let mut p = PolicyConfig::DEFAULT;
+    let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = p.min;
     ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap()
 }
@@ -49,21 +54,25 @@ fn pes_run(per_frame: bool, between_us: u64) -> Run {
     let mut log = Vec::new();
     let mut targets = Vec::new();
     let t0 = dur(1_000_000);
-    c.on_chunk(t0, 1000, Some(at(0)));
-    c.on_track_media(t0, AUDIO, at(0));
-    c.on_track_media(t0, VIDEO, at(0));
+    c.on_chunk(as_instant(t0), 1000, Some(at(0)));
+    c.on_track_media(as_instant(t0), AUDIO, at(0));
+    c.on_track_media(as_instant(t0), VIDEO, at(0));
     let (mut audio, mut clock, mut t_set, mut running) = (0u64, at(0), t0, false);
     for i in 1..=600u64 {
         let t = t0 + dur(i * 100_000);
-        c.on_chunk(t, 1000, Some(at(i * 100_000)));
-        c.on_track_media(t, VIDEO, at(i * 100_000 + 900_000));
+        c.on_chunk(as_instant(t), 1000, Some(at(i * 100_000)));
+        c.on_track_media(as_instant(t), VIDEO, at(i * 100_000 + 900_000));
         if i % 3 == 0 {
             if per_frame {
                 for f in 1..=12u64 {
-                    c.on_track_media(t + dur((f - 1) * between_us), AUDIO, at(audio + f * 25_000));
+                    c.on_track_media(
+                        as_instant(t + dur((f - 1) * between_us)),
+                        AUDIO,
+                        at(audio + f * 25_000),
+                    );
                 }
             } else {
-                c.on_track_media(t, AUDIO, at(audio + 300_000));
+                c.on_track_media(as_instant(t), AUDIO, at(audio + 300_000));
             }
             audio += 300_000;
         }
@@ -74,7 +83,7 @@ fn pes_run(per_frame: bool, between_us: u64) -> Run {
         } else {
             clock
         };
-        c.on_tick(t, Some(pos));
+        c.on_tick(as_instant(t), Some(pos));
         while let Some(e) = c.poll_event() {
             match e {
                 Event::StartPlaying { media_27mhz, .. } | Event::Resume { media_27mhz, .. } => {
@@ -123,19 +132,19 @@ fn chunkless_callers_coalesce_within_a_millisecond() {
     let run = |frame_gap_us: u64, floor: bool| {
         // PDV term at its minimum so only the floor can lift the target
         let d = crate::support::controller_config();
-        let mut p = PolicyConfig::DEFAULT;
+        let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
         p.k1_q8 = 1;
         let cfg = ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16)
             .unwrap()
             .with_track_granularity(floor);
         let mut c = BufferController::new(cfg, None).unwrap();
         let mut t = dur(1_000_000);
-        c.on_track_media(t, AUDIO, at(0));
+        c.on_track_media(as_instant(t), AUDIO, at(0));
         for k in 0..40u64 {
             t += dur(300_000);
             for f in 1..=12u64 {
                 c.on_track_media(
-                    t + dur((f - 1) * frame_gap_us),
+                    as_instant(t + dur((f - 1) * frame_gap_us)),
                     AUDIO,
                     at(k * 300_000 + f * 25_000),
                 );

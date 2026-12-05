@@ -21,7 +21,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
@@ -133,8 +133,9 @@ pub struct AudioFollower {
     pub source_track_id: TrackId,
     seg: LlHlsSegmenter,
     writer: SegmentWriter,
+    now: stage::Instant,
     pending: VecDeque<PendingPublish>,
-    pending_since: Option<Instant>,
+    pending_since: Option<stage::Instant>,
     held: VecDeque<Sample>,
     origin: Option<(i64, broadcast_core::timescale::Timescale)>,
     timescale: broadcast_core::timescale::Timescale,
@@ -172,6 +173,10 @@ fn part_target_for_frame_ms(
 }
 
 impl AudioFollower {
+    pub(crate) fn set_now(&mut self, now: stage::Instant) {
+        self.now = now;
+    }
+
     /// Build a follower for `spec` that publishes into the sibling `trunk`; `None`
     /// when the trunk's segment writer is already taken or the segmenter cannot be built.
     pub fn try_new(
@@ -180,6 +185,7 @@ impl AudioFollower {
         target_duration: Duration,
         part_target: Duration,
         limits: AudioFollowerLimits,
+        now: stage::Instant,
     ) -> Option<Self> {
         let writer = trunk.segment_writer()?;
         let next_seq = writer.next_sequence_number().value();
@@ -209,6 +215,7 @@ impl AudioFollower {
             source_track_id: spec.track_id,
             seg,
             writer,
+            now,
             pending: VecDeque::new(),
             pending_since: None,
             held: VecDeque::new(),
@@ -460,6 +467,7 @@ impl AudioFollower {
             &mut self.pending,
             &mut self.pending_since,
             self.limits.publish,
+            self.now,
         );
     }
 }
@@ -542,6 +550,7 @@ mod follower_tests {
             Duration::from_secs(4),
             Duration::from_millis(500),
             test_limits(),
+            stage::Instant::ZERO,
         )
         .expect("follower");
         let mut leaders = LeaderDurations::new();
@@ -567,6 +576,7 @@ mod follower_tests {
             Duration::from_secs(4),
             Duration::from_millis(500),
             test_limits(),
+            stage::Instant::ZERO,
         )
         .expect("follower");
         assert!(follower.take_init().is_some_and(|init| !init.is_empty()));
@@ -577,7 +587,8 @@ mod follower_tests {
                 &trunk,
                 Duration::from_secs(4),
                 Duration::from_millis(500),
-                test_limits()
+                test_limits(),
+                stage::Instant::ZERO
             )
             .is_none()
         );
@@ -612,6 +623,7 @@ mod follower_tests {
             Duration::from_secs(1),
             Duration::from_millis(250),
             test_limits(),
+            stage::Instant::ZERO,
         )
         .expect("follower");
         (trunk, follower)
@@ -961,6 +973,7 @@ mod follower_tests {
             Duration::from_secs(4),
             Duration::from_millis(500),
             test_limits(),
+            stage::Instant::ZERO,
         );
         assert!(follower.is_some());
         assert_eq!(trunk.segment_len(), 0);

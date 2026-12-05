@@ -1,5 +1,5 @@
-//! Time on the public surface: a span is a [`Duration`], a position is a
-//! [`broadcast_common::clock33::Clock27`].
+//! Time on the public surface: a reading is a [`broadcast_core::stage::Instant`], a span is a
+//! [`Duration`], a position is a [`broadcast_common::clock33::Clock27`].
 //!
 //! The controller keeps **two clocks**: the host's monotonic clock (arrival
 //! instants, ticks, timeouts) and the playback (PTS) domain (27 MHz tick
@@ -9,14 +9,14 @@
 //! [`broadcast_common::clock33::Clock27`], the validated 27 MHz clock value
 //! that cannot hold a PCR extension or a wrap outside the clock. The
 //! controller itself computes host spans in whole microseconds, so it converts
-//! at its edge with [`instant_micros`] (or [`window_micros`] for a configured
+//! readings with [`broadcast_core::stage::Instant::as_micros`] (or [`window_micros`] for a configured
 //! window) and back with [`micros_as_duration`].
 //!
 //! # Rounding
 //!
-//! One placeholder. A *reading* (a clock instant) or a *difference* of two is
-//! truncated to the microsecond it is in ([`instant_micros`]): rounding a
-//! reading up makes a logged "now" replay a microsecond in the future, and
+//! A *reading* (a clock instant) or a *difference* of two is truncated to the
+//! microsecond it is in ([`broadcast_core::stage::Instant::as_micros`]): rounding a reading up makes
+//! a logged "now" replay a microsecond in the future, and
 //! makes `ceil(a) - ceil(b)` disagree with `ceil(a - b)` by
 //! [`MAX_DIFFERENCE_ERROR`]. A *configured* window that must not become zero
 //! (a jitter window, a hold, a bucket) rounds up ([`window_micros`]), so a
@@ -28,8 +28,8 @@ use core::time::Duration;
 
 use broadcast_core::units::NANOS_PER_MICRO;
 
-/// The microsecond an instant names, truncated: the whole microsecond it falls
-/// in. A span too long for the microsecond range clamps to [`u64::MAX`].
+/// The microsecond a span covers, truncated. A span too long for the
+/// microsecond range clamps to [`u64::MAX`].
 #[must_use]
 pub fn instant_micros(span: Duration) -> u64 {
     let micros = span.as_nanos() / u128::from(NANOS_PER_MICRO);

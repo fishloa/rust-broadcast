@@ -72,7 +72,7 @@ fn encode_with_layout_boundaries() {
 
 #[test]
 fn resource_id_accessors_and_labels() {
-    let id = ResourceId(0x0041_08C5);
+    let id = ResourceId::new(0x0041_08C5);
     assert_eq!(id.resource_class(), 0x41);
     assert_eq!(id.resource_type(), 0x23);
     assert_eq!(id.resource_version(), 5);
@@ -88,7 +88,7 @@ fn resource_id_accessors_and_labels() {
     ];
     for (id, label) in table {
         assert_eq!(id.name(), label);
-        assert_eq!(format!("{id}"), format!("{label}(0x{:08X})", id.0));
+        assert_eq!(format!("{id}"), format!("{label}(0x{:08X})", id.get()));
     }
 }
 

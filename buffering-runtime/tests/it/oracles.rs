@@ -5,6 +5,10 @@
 //! No test compares a component to itself.
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 /// A 27 MHz tick count as a validated clock position.
 fn clock27(ticks: u64) -> Clock27 {
     Clock27::from_27mhz(ticks % PCR_WRAP_27MHZ).expect("a reduced count is on the clock")
@@ -15,6 +19,7 @@ const fn dur(us: u64) -> Duration {
 }
 use crate::support::*;
 use broadcast_common::clock33::Clock27;
+use broadcast_core::stage::Instant;
 use buffering_runtime::histogram::ForgettingHistogram;
 use buffering_runtime::window::MinWindow;
 use buffering_runtime::{DeliveryJitter, JitterConfig, SampleOutcome, StallMemorySnapshot};
@@ -220,7 +225,8 @@ impl RefJitterInt {
 }
 
 fn run_j(transits_us: &[i64]) -> (u64, f64) {
-    let mut dj = DeliveryJitter::new(JitterConfig::DEFAULT).unwrap();
+    let mut dj =
+        DeliveryJitter::new(JitterConfig::for_profile(broadcast_core::Profile::Server)).unwrap();
     let (mut rf, mut ri) = (
         RefJitter {
             transit: None,
@@ -241,7 +247,7 @@ fn run_j(transits_us: &[i64]) -> (u64, f64) {
         // the estimator sees the clamped arrival; reference uses the same
         let media_27 = t(shift27(0, media_us * 27));
         assert!(!matches!(
-            dj.on_chunk(dur(arrival as u64), media_27, 0),
+            dj.on_chunk(as_instant(dur(arrival as u64)), media_27, 0),
             SampleOutcome::NonMonotonicArrival | SampleOutcome::Duplicate
         ));
         rf.feed(arrival, media_us);
@@ -297,7 +303,7 @@ fn rfc3550_a8_random_transit_tracks_both_references() {
 
 #[test]
 fn pdv_equals_d_minus_the_windowed_minimum_on_a_long_random_trace() {
-    let cfg = JitterConfig::DEFAULT;
+    let cfg = JitterConfig::for_profile(broadcast_core::Profile::Server);
     let mut dj = DeliveryJitter::new(cfg).unwrap();
     let mut rng = Rng(2024);
     // a PCR stream that crosses the 27 MHz wrap, 35 ms spacing, random delay
@@ -316,7 +322,7 @@ fn pdv_equals_d_minus_the_windowed_minimum_on_a_long_random_trace() {
         let arrival = (media_us + delay).max(hist.last().map_or(0, |h| h.0));
         let pcr = (pcr0 + media_us * 27) % broadcast_common::clock33::PCR_WRAP_27MHZ;
         assert_eq!(
-            dj.on_chunk(dur(arrival), t(pcr), 1316),
+            dj.on_chunk(as_instant(dur(arrival)), t(pcr), 1316),
             SampleOutcome::Accepted
         );
         let d = arrival as i64 - media_us as i64;
@@ -334,7 +340,7 @@ fn pdv_equals_d_minus_the_windowed_minimum_on_a_long_random_trace() {
         }
         let (at, p) = *max_hold.last().unwrap();
         assert_eq!(
-            dj.stall_peak_at(dur(arrival)),
+            dj.stall_peak_at(as_instant(dur(arrival))),
             dur(decayed(p, arrival - at, &cfg)),
             "peak at {k}"
         );
@@ -350,14 +356,14 @@ fn pdv_equals_d_minus_the_windowed_minimum_on_a_long_random_trace() {
         cfg.hold.as_micros() as u64 + cfg.decay.as_micros() as u64 * 3,
     ] {
         assert_eq!(
-            dj.stall_peak_at(dur(end + later)),
+            dj.stall_peak_at(as_instant(dur(end + later))),
             dur(decayed(p, end + later - at, &cfg))
         );
     }
     assert_eq!(
-        dj.stall_peak_at(dur(at
+        dj.stall_peak_at(as_instant(dur(at
             + cfg.hold.as_micros() as u64
-            + cfg.decay.as_micros() as u64)),
+            + cfg.decay.as_micros() as u64))),
         Duration::ZERO
     );
 }
@@ -377,17 +383,21 @@ fn decayed(peak: u64, age: u64, cfg: &JitterConfig) -> u64 {
 
 #[test]
 fn stall_memory_snapshot_ages_across_a_restore() {
-    let cfg = JitterConfig::DEFAULT;
+    let cfg = JitterConfig::for_profile(broadcast_core::Profile::Server);
     let mut a = DeliveryJitter::new(cfg).unwrap();
     // a 1.4 s outlier at t = 10 s after steady chunks
     let mut t = 0u64;
     for k in 0..400u64 {
         t = k * 35_000;
-        a.on_chunk(dur(t), clock27(shift27(1000, (k * 35_000 * 27) as i64)), 0);
+        a.on_chunk(
+            as_instant(dur(t)),
+            clock27(shift27(1000, (k * 35_000 * 27) as i64)),
+            0,
+        );
     }
     let late = t + 1_400_000;
     a.on_chunk(
-        dur(late),
+        as_instant(dur(late)),
         clock27(shift27(1000, (400 * 35_000 * 27) as i64)),
         0,
     );
@@ -396,29 +406,39 @@ fn stall_memory_snapshot_ages_across_a_restore() {
     // restore 30 s later: still within the hold; 90 s later: half decayed
     let mut b = DeliveryJitter::new(cfg).unwrap();
     b.restore(snap.aged(dur(30_000_000)));
-    assert_eq!(b.stall_peak_at(Duration::ZERO), snap.peak);
+    assert_eq!(b.stall_peak_at(as_instant(Duration::ZERO)), snap.peak);
     let mut c = DeliveryJitter::new(cfg).unwrap();
     c.restore(snap.aged(dur(90_000_000)));
     assert_eq!(
-        c.stall_peak_at(Duration::ZERO),
+        c.stall_peak_at(as_instant(Duration::ZERO)),
         dur(snap.peak.as_micros() as u64 / 2)
     );
     let mut d = DeliveryJitter::new(cfg).unwrap();
     d.restore(snap.aged(dur(200_000_000)));
-    assert_eq!(d.stall_peak_at(Duration::ZERO), Duration::ZERO);
+    assert_eq!(d.stall_peak_at(as_instant(Duration::ZERO)), Duration::ZERO);
     // anchored at the first clock reading: no extra age from the restore itself
     d.restore(StallMemorySnapshot::new(dur(1_000_000), Duration::ZERO));
-    d.on_chunk(dur(77_000_000), clock27(5), 0);
-    assert!(d.stall_peak_at(dur(77_000_000 + cfg.hold.as_micros() as u64)) >= dur(1_000_000));
+    d.on_chunk(as_instant(dur(77_000_000)), clock27(5), 0);
+    assert!(
+        d.stall_peak_at(as_instant(dur(77_000_000 + cfg.hold.as_micros() as u64)))
+            >= dur(1_000_000)
+    );
 }
 
 #[test]
 fn duplicate_and_non_monotonic_samples_are_ignored_not_fed() {
-    let mut dj = DeliveryJitter::new(JitterConfig::DEFAULT).unwrap();
-    assert_eq!(dj.on_chunk(dur(1000), t(100), 0), SampleOutcome::Accepted);
-    assert_eq!(dj.on_chunk(dur(1010), t(100), 0), SampleOutcome::Duplicate);
+    let mut dj =
+        DeliveryJitter::new(JitterConfig::for_profile(broadcast_core::Profile::Server)).unwrap();
     assert_eq!(
-        dj.on_chunk(dur(900), t(200), 0),
+        dj.on_chunk(as_instant(dur(1000)), t(100), 0),
+        SampleOutcome::Accepted
+    );
+    assert_eq!(
+        dj.on_chunk(as_instant(dur(1010)), t(100), 0),
+        SampleOutcome::Duplicate
+    );
+    assert_eq!(
+        dj.on_chunk(as_instant(dur(900)), t(200), 0),
         SampleOutcome::NonMonotonicArrival
     );
     assert_eq!(dj.estimate().samples, 1);
@@ -426,26 +446,37 @@ fn duplicate_and_non_monotonic_samples_are_ignored_not_fed() {
 
 #[test]
 fn media_forward_jump_beyond_the_threshold_is_a_discontinuity_but_late_data_is_not() {
-    let cfg = JitterConfig::DEFAULT;
+    let cfg = JitterConfig::for_profile(broadcast_core::Profile::Server);
     let mut dj = DeliveryJitter::new(cfg).unwrap();
     for k in 0..100u64 {
-        dj.on_chunk(dur(k * 35_000), t(27_000 + k * 35_000 * 27), 0);
+        dj.on_chunk(as_instant(dur(k * 35_000)), t(27_000 + k * 35_000 * 27), 0);
     }
     // the tf-1 shape: arrival advances 1.43 s, media 35 ms -> a gap, NOT a jump
     let base = 99 * 35_000;
     assert_eq!(
-        dj.on_chunk(dur(base + 1_433_000), t(27_000 + 100 * 35_000 * 27), 0),
+        dj.on_chunk(
+            as_instant(dur(base + 1_433_000)),
+            t(27_000 + 100 * 35_000 * 27),
+            0
+        ),
         SampleOutcome::Accepted
     );
     // the servustv shape: media +1.3 s ahead of arrival -> discontinuity
     let a = base + 1_433_000 + 35_000;
     let m = 27_000 + (101 * 35_000 + 1_300_000) * 27;
-    assert_eq!(dj.on_chunk(dur(a), t(m), 0), SampleOutcome::Discontinuity);
+    assert_eq!(
+        dj.on_chunk(as_instant(dur(a)), t(m), 0),
+        SampleOutcome::Discontinuity
+    );
     // media running backwards by more than the threshold -> discontinuity
     assert_eq!(
-        dj.on_chunk(dur(a + 35_000), t(shift27(m, -(5_000_000 * 27))), 0),
+        dj.on_chunk(
+            as_instant(dur(a + 35_000)),
+            t(shift27(m, -(5_000_000 * 27))),
+            0
+        ),
         SampleOutcome::Discontinuity
     );
     // the stall memory survived the resets
-    assert!(dj.stall_peak_at(dur(a + 35_000)) >= dur(1_300_000));
+    assert!(dj.stall_peak_at(as_instant(dur(a + 35_000))) >= dur(1_300_000));
 }

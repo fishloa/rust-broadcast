@@ -98,7 +98,7 @@ fn big_inputs_remux_under_a_fixed_budget() {
     for id in 0..sources.len() {
         remux
             .add_input(
-                InputId(id as u16),
+                InputId::new(id as u16),
                 InputConfig::new(Selection::All, Overflow::Backpressure),
             )
             .expect("input");
@@ -123,7 +123,7 @@ fn big_inputs_remux_under_a_fixed_budget() {
             continue;
         }
         for id in want {
-            let (_, source) = &mut sources[usize::from(id.0)];
+            let (_, source) = &mut sources[usize::from(id.get())];
             if source.done {
                 remux.finish_input(id);
                 continue;

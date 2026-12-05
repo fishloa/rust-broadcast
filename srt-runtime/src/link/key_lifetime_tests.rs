@@ -25,7 +25,7 @@ fn link(limit: u64) -> Link {
         salt: None,
     };
     let caller = CallerParams::new(
-        HandshakeConfig::default(),
+        HandshakeConfig::for_profile(broadcast_core::Profile::Server),
         0,
         0,
         TEST_TIMERS,

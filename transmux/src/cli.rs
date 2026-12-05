@@ -111,9 +111,9 @@ fn flv_limits() -> crate::FlvDemuxLimits {
     crate::FlvDemuxLimits::for_profile(PROFILE)
 }
 
-/// The CLI's Transport Stream bounds, with its own PES unit ceiling.
+/// The CLI's Transport Stream bounds.
 fn ts_demux_limits() -> TsDemuxLimits {
-    TsDemuxLimits::for_profile(PROFILE).with_max_pes_unit_bytes(CLI_TS_MAX_PES_UNIT_BYTES)
+    TsDemuxLimits::for_profile(PROFILE)
 }
 
 /// The CLI's Program Stream bounds.
@@ -2134,14 +2134,6 @@ const DEFAULT_MOVIE_TIMESCALE_TS: Timescale = broadcast_core::timescale!(DEFAULT
 /// Bytes read from an input to answer one container probe step.
 const PROBE_STEP_BYTES: usize = 4096;
 
-/// The CLI's PES unit ceiling for a Transport Stream: 64 MiB, the figure the
-/// Program Stream path already holds one access unit to.
-const CLI_TS_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
-    match core::num::NonZeroUsize::new(64 << 20) {
-        Some(bytes) => bytes,
-        None => core::num::NonZeroUsize::MIN,
-    };
-
 /// `SegmentTemplate@tolerance` when absent: the percentage of `@duration` a
 /// segment's MPD start time may differ from its presentation time (ISO/IEC
 /// 23009-1:2026 Table 19).
@@ -3795,7 +3787,7 @@ mod headend_preset_pins {
             ts_demux_limits(),
             TsDemuxLimits::new(
                 nz(64 * MIB),
-                4 * MIB,
+                64 * MIB,
                 64 * MIB,
                 4 * MIB,
                 1 << 20,

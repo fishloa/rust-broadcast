@@ -44,7 +44,7 @@ Nothing here is a wire format, so `Parse`/`Serialize` do not apply. The columns 
 
 ## Defaults
 
-All in `JitterConfig::DEFAULT` and `PolicyConfig::DEFAULT` (the owner-approved policy values; `ControllerConfig::new` takes them with your starvation and no-data thresholds and your two caps (`event_queue_cap` and `max_tracks`, both 16 in examples but supplied by you; no library constants): initial target **1.8 s** (owner-approved 2026-10-17), floor 300 ms, cap 3 s, 2 s sliding minimum, 500 ms interval maxima, 10 ms x 400 histogram, q99, forgetting 0.98, 500 ms outlier split, 60 s hold + 60 s decay, resume at 1.25 x the stall depth, target fall limited to 100 ms/s, starvation at 20 ms.
+All in `JitterConfig::for_profile(Profile::Server)` and `PolicyConfig::for_profile(Profile::Server)` (the owner-approved policy values; `ControllerConfig::new` takes them with your starvation and no-data thresholds and your two caps (`event_queue_cap` and `max_tracks`, both 16 in examples but supplied by you; no library constants): initial target **1.8 s** (owner-approved 2026-10-17), floor 300 ms, cap 3 s, 2 s sliding minimum, 500 ms interval maxima, 10 ms x 400 histogram, q99, forgetting 0.98, 500 ms outlier split, 60 s hold + 60 s decay, resume at 1.25 x the stall depth, target fall limited to 100 ms/s, starvation at 20 ms.
 
 ## Feature flags
 
@@ -61,6 +61,7 @@ buffering-runtime = "0.6"
 ```
 
 ```rust
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 
 use broadcast_common::clock33::Clock27;
@@ -68,8 +69,8 @@ use buffering_runtime::{BufferController, ControllerConfig, Event, JitterConfig,
 
 // The queue and track caps (the last two numbers) are yours; the library supplies none.
 let config = ControllerConfig::new(
-    JitterConfig::DEFAULT,
-    PolicyConfig::DEFAULT,
+    JitterConfig::for_profile(broadcast_core::Profile::Server),
+    PolicyConfig::for_profile(broadcast_core::Profile::Server),
     Duration::from_millis(20),
     Duration::from_millis(200),
     16,
@@ -77,7 +78,7 @@ let config = ControllerConfig::new(
 )
 .unwrap();
 let mut c = BufferController::new(config, None).unwrap();
-let mut now = Duration::ZERO; // your monotonic clock
+let mut now = Duration::ZERO; // your monotonic clock, as a span since its origin
 let mut pcr = Clock27::from_27mhz(1_000_000).unwrap(); // 27 MHz tick count, from the TS
 let mut pts = 90_000u64; // 90 kHz, from the demuxed video
 let mut started = false;
@@ -85,9 +86,9 @@ while !started {
     now += Duration::from_millis(35);
     pcr = Clock27::from_27mhz((pcr.ticks() + 35_000 * 27) % broadcast_common::clock33::PCR_WRAP_27MHZ).unwrap();
     pts += 35 * 90;
-    c.on_chunk(now, 1316, Some(pcr));
-    c.on_media(now, pts90k_to_clock27(pts).unwrap());
-    c.on_tick(now, None); // renderer not running yet
+    c.on_chunk(Instant::after_epoch(now), 1316, Some(pcr));
+    c.on_media(Instant::after_epoch(now), pts90k_to_clock27(pts).unwrap());
+    c.on_tick(Instant::after_epoch(now), None); // renderer not running yet
     while let Some(ev) = c.poll_event() {
         if let Event::StartPlaying { media_27mhz, .. } = ev {
             // set the renderer clock to media_27mhz and rate 1
@@ -107,7 +108,7 @@ assert!(c.target() <= config.policy.max);
 - **`StartPlaying` and `Resume` are both "go".** After a `Hint::PcrDiscontinuity` (also `SyncLoss`/`Reconnected`) while playing, the controller emits `Pause` then `Resume`, never a new `StartPlaying` (that fires once until `reset`). So `Resume` can be the first "go" after a re-baseline; handle the two identically.
 - `unregister_track(track)` drops a replaced or dead track from the per-track minimum so it cannot hold back the lead (unknown track: no-op; no tracks left: no effective end until one delivers).
 - `StallMemorySnapshot` is `#[non_exhaustive]`: build it from FFI/other crates with the `const fn StallMemorySnapshot::new(peak, age)` (`Default` and the public fields stay); `aged(elapsed)` moves it in time.
-- Two shared types, one per concept: a host *span* (now, interval, target, timeout) is `core::time::Duration`, and a playback-domain *position* is `broadcast_common::clock33::Clock27` (the workspace's validated 27 MHz clock value), so `on_chunk(now, bytes, pcr)` and `on_media(now, media_end)` cannot be given each other's argument and a PCR value cannot be built off the clock.
+- Two shared types, one per concept: a host *reading* is `broadcast_core::stage::Instant`, a host *span* (interval, target, timeout) is `core::time::Duration`, and a playback-domain *position* is `broadcast_common::clock33::Clock27` (the workspace's validated 27 MHz clock value), so `on_chunk(now, bytes, pcr)` and `on_media(now, media_end)` cannot be given each other's argument and a PCR value cannot be built off the clock.
 - Persist the stall memory as its `peak`/`age` spans: the JSON from `serde` keeps the field names and writes each span as seconds and nanoseconds. A position serializes as its 27 MHz tick count.
 - Send `Hint::SourceEnded`/`SourceError` when a connection drops and `Hint::Reconnected` **before** feeding the first chunk of the new one (re-baselines, keeps the stall memory, resumes at the target, not the post-stall threshold).
 - Persist `snapshot_memory()` for the app session; on the next zap call `StallMemorySnapshot::aged(elapsed)` and pass it as the seed.

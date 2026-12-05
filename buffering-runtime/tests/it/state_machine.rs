@@ -2,6 +2,10 @@
 //! DESIGN.md section 2.4: every state x input cell is asserted.
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 /// A 27 MHz tick count as a validated clock position.
 fn clock27(ticks: u64) -> Clock27 {
     Clock27::from_27mhz(ticks % PCR_WRAP_27MHZ).expect("a reduced count is on the clock")
@@ -12,6 +16,7 @@ const fn dur(us: u64) -> Duration {
 }
 use crate::support::*;
 use broadcast_common::clock33::Clock27;
+use broadcast_core::stage::Instant;
 use buffering_runtime::policy::Policy;
 use buffering_runtime::{
     BufferController, ConfigField, ControllerConfig, Error, Event, Hint, JitterConfig,
@@ -89,14 +94,18 @@ impl Rig {
         for _ in 0..n {
             self.now += us(STEP_US);
             self.media += STEP_TICKS;
+            self.c.on_chunk(
+                as_instant(self.now),
+                1316,
+                Some(t(self.media % PCR_WRAP_27MHZ)),
+            );
             self.c
-                .on_chunk(self.now, 1316, Some(t(self.media % PCR_WRAP_27MHZ)));
-            self.c.on_media(self.now, t(self.media % PCR_WRAP_27MHZ));
+                .on_media(as_instant(self.now), t(self.media % PCR_WRAP_27MHZ));
         }
     }
     fn tick(&mut self) -> Vec<Event> {
         let p = (self.running || self.clock != 0).then(|| t(self.pos()));
-        self.c.on_tick(self.now, p);
+        self.c.on_tick(as_instant(self.now), p);
         self.drain()
     }
     fn advance(&mut self, by: u64) {
@@ -136,7 +145,7 @@ impl Rig {
     }
     fn buffering_discontinuity() -> Self {
         let mut r = Self::playing();
-        r.c.on_hint(r.now, Hint::Reconnected);
+        r.c.on_hint(as_instant(r.now), Hint::Reconnected);
         r.drain();
         assert_eq!(r.c.state(), State::Buffering);
         assert_eq!(r.c.stats().reason, Reason::Discontinuity);
@@ -163,13 +172,22 @@ fn kinds(ev: &[Event]) -> Vec<&'static str> {
 
 #[test]
 fn initial_target_default_is_the_owner_approved_1800_ms() {
-    assert_eq!(PolicyConfig::DEFAULT.initial, us(1_800_000));
+    assert_eq!(
+        PolicyConfig::for_profile(broadcast_core::Profile::Server).initial,
+        us(1_800_000)
+    );
     assert_eq!(
         crate::support::controller_config(),
         crate::support::controller_config()
     );
-    assert_eq!(PolicyConfig::DEFAULT, PolicyConfig::DEFAULT);
-    assert_eq!(JitterConfig::DEFAULT, JitterConfig::DEFAULT);
+    assert_eq!(
+        PolicyConfig::for_profile(broadcast_core::Profile::Server),
+        PolicyConfig::for_profile(broadcast_core::Profile::Server)
+    );
+    assert_eq!(
+        JitterConfig::for_profile(broadcast_core::Profile::Server),
+        JitterConfig::for_profile(broadcast_core::Profile::Server)
+    );
 }
 
 // ------------------------------------------------- transition table, every cell
@@ -201,13 +219,13 @@ fn table_buffering_startup() {
         Hint::SourceError,
     ] {
         let mut r = Rig::buffering_startup();
-        r.c.on_hint(r.now, h);
+        r.c.on_hint(as_instant(r.now), h);
         assert_eq!(r.c.state(), State::Buffering, "{h}");
         assert!(r.drain().is_empty(), "{h}");
     }
     for h in [Hint::Reconnected, Hint::SyncLoss, Hint::PcrDiscontinuity] {
         let mut r = Rig::buffering_startup();
-        r.c.on_hint(r.now, h);
+        r.c.on_hint(as_instant(r.now), h);
         let ev = r.drain();
         assert_eq!(
             kinds(&ev),
@@ -234,7 +252,7 @@ fn table_playing() {
     let media_end = t(r.media % PCR_WRAP_27MHZ);
     let ev = {
         r.c.on_tick(
-            r.now + us(5_000),
+            as_instant(r.now + us(5_000)),
             Some(clock27(media_end.ticks() - 10_000 * TICKS_PER_US)),
         );
         r.drain()
@@ -263,7 +281,7 @@ fn table_playing() {
     let mut r = Rig::playing();
     r.advance(300_000);
     let p = t(r.media % PCR_WRAP_27MHZ);
-    r.c.on_tick(r.now, Some(p));
+    r.c.on_tick(as_instant(r.now), Some(p));
     match r.drain()[..] {
         [Event::Pause { reason, .. }] => assert_eq!(reason, Reason::NoData),
         ref e => panic!("{e:?}"),
@@ -272,7 +290,7 @@ fn table_playing() {
     let mut r = Rig::playing();
     r.advance(400_000);
     let ahead = t((r.media + 5_000_000 * TICKS_PER_US) % PCR_WRAP_27MHZ);
-    r.c.on_tick(r.now, Some(ahead));
+    r.c.on_tick(as_instant(r.now), Some(ahead));
     match r.drain()[..] {
         [
             Event::Pause {
@@ -309,7 +327,7 @@ fn table_playing() {
         Hint::SourceError,
     ] {
         let mut r = Rig::playing();
-        r.c.on_hint(r.now, h);
+        r.c.on_hint(as_instant(r.now), h);
         assert_eq!(r.c.state(), State::Playing, "{h} must not change state");
         assert!(r.drain().is_empty(), "{h}");
         assert!(r.tick().is_empty());
@@ -320,7 +338,7 @@ fn table_playing() {
         r.advance(100_000);
         let clock_now = t(r.pos());
         r.tick();
-        r.c.on_hint(r.now, h);
+        r.c.on_hint(as_instant(r.now), h);
         let ev = r.drain();
         assert_eq!(kinds(&ev), ["pause", "rebaselined"], "{h}");
         match ev[0] {
@@ -377,14 +395,14 @@ fn table_starved() {
         Hint::SourceError,
     ] {
         let mut r = Rig::starved();
-        r.c.on_hint(r.now, h);
+        r.c.on_hint(as_instant(r.now), h);
         assert_eq!(r.c.state(), State::Starved, "{h}");
         assert!(r.drain().is_empty(), "{h}");
     }
     // authoritative: -> Buffering(Discontinuity), already paused so no second Pause
     for h in [Hint::Reconnected, Hint::SyncLoss, Hint::PcrDiscontinuity] {
         let mut r = Rig::starved();
-        r.c.on_hint(r.now, h);
+        r.c.on_hint(as_instant(r.now), h);
         assert_eq!(kinds(&r.drain()), ["rebaselined"], "{h}");
         assert_eq!(r.c.state(), State::Buffering);
         assert_eq!(r.c.stats().reason, Reason::Discontinuity);
@@ -398,7 +416,7 @@ fn table_buffering_discontinuity() {
     r.advance(50_000);
     assert!(r.tick().is_empty());
     // more hints: stay, another Rebaselined only
-    r.c.on_hint(r.now, Hint::SyncLoss);
+    r.c.on_hint(as_instant(r.now), Hint::SyncLoss);
     assert_eq!(kinds(&r.drain()), ["rebaselined"]);
     // refill at the TARGET (not after_rebuffer): Resume at the new timeline's first media
     r.media += 99_000_000 * TICKS_PER_US; // new timeline, far away
@@ -635,12 +653,12 @@ fn reconnect_without_the_hint_is_still_caught_by_the_forward_jump_rule() {
 #[test]
 fn input_degraded_is_recorded_but_never_authoritative() {
     let mut r = Rig::playing();
-    r.c.on_hint(r.now, Hint::InputDegraded);
+    r.c.on_hint(as_instant(r.now), Hint::InputDegraded);
     assert!(r.c.stats().input_degraded);
     r.feed(2);
     assert!(r.tick().is_empty());
     assert_eq!(r.c.state(), State::Playing);
-    r.c.on_hint(r.now, Hint::InputRecovered);
+    r.c.on_hint(as_instant(r.now), Hint::InputRecovered);
     assert!(!r.c.stats().input_degraded);
     assert_eq!(r.c.stats().hints_seen, 2);
 }
@@ -648,11 +666,11 @@ fn input_degraded_is_recorded_but_never_authoritative() {
 #[test]
 fn source_ended_turns_a_later_pause_into_no_data() {
     let mut r = Rig::playing();
-    r.c.on_hint(r.now, Hint::SourceEnded);
+    r.c.on_hint(as_instant(r.now), Hint::SourceEnded);
     // chunks keep arriving (reason would be DataArriving) but the clock overruns
     r.feed(1);
     let p = t(r.media % PCR_WRAP_27MHZ);
-    r.c.on_tick(r.now + us(1_000), Some(p));
+    r.c.on_tick(as_instant(r.now + us(1_000)), Some(p));
     match r.drain()[..] {
         [Event::Pause { reason, .. }] => assert_eq!(reason, Reason::NoData),
         ref e => panic!("{e:?}"),
@@ -704,7 +722,7 @@ fn voluntary_reprime_is_off_by_default_and_works_when_enabled() {
 
 #[test]
 fn policy_follower_matches_a_brute_force_reference_and_never_falls_faster_than_the_slew() {
-    let cfg = PolicyConfig::DEFAULT;
+    let cfg = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     let mut p = Policy::new(cfg);
     let mut rng = Rng(11);
     let mut target = i128::from(cfg.min.as_micros() as u64);
@@ -718,7 +736,7 @@ fn policy_follower_matches_a_brute_force_reference_and_never_falls_faster_than_t
             rng.below(500_000)
         };
         let raw = i128::from(need.clamp(cfg.min.as_micros() as u64, cfg.max.as_micros() as u64));
-        let got = p.follow(need, now);
+        let got = p.follow(need, Instant::from_micros(now));
         // reference: rise at once, fall at most `step` per second (no fall on the first call)
         let fall = prev_t.map_or(0, |t| {
             i128::from(cfg.max_step_down_per_s.as_micros() as u64) * i128::from(now - t) / 1_000_000
@@ -738,7 +756,7 @@ fn policy_follower_matches_a_brute_force_reference_and_never_falls_faster_than_t
 
 #[test]
 fn policy_need_start_and_resume_formulas() {
-    let c = PolicyConfig::DEFAULT;
+    let c = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     let p = Policy::new(c);
     // need = max(k1*base + margin, k2*peak) in Q8, in whole microseconds
     assert_eq!(p.need_us(20_000, 0), 40_000 + 100_000);
@@ -751,7 +769,7 @@ fn policy_need_start_and_resume_formulas() {
 
 #[test]
 fn max_us_is_a_hard_cap_everywhere() {
-    let c = PolicyConfig::DEFAULT;
+    let c = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     let mut p = Policy::new(c);
     for v in [
         us(0),
@@ -764,8 +782,8 @@ fn max_us_is_a_hard_cap_everywhere() {
         assert!(p.clamp(v.as_micros() as u64) <= c.max.as_micros() as u64);
         assert!(p.resume(v) <= c.max);
         let t = p.follow(
-            p.need_us(v.as_micros() as u64, v.as_micros() as u64),
-            v.as_micros() as u64 / 1000,
+            p.need_us(v.as_micros() as u64, 0),
+            Instant::from_micros(v.as_micros() as u64 / 1000),
         );
         assert!(t <= c.max.as_micros() as u64 && t >= c.min.as_micros() as u64);
         p.raise(v.as_micros() as u64);
@@ -787,7 +805,7 @@ fn over_max_is_reported_once_per_excursion_and_the_target_stays_capped() {
     let mut o = Opts::new(500_000);
     o.send_hints = false; // a long silence here is a stall, not a reconnect
     let r = replay(&s.generate(), &o);
-    let max = PolicyConfig::DEFAULT.max;
+    let max = PolicyConfig::for_profile(broadcast_core::Profile::Server).max;
     assert!(r.targets.iter().all(|&t| t <= max));
     let overs: Vec<_> = r
         .events
@@ -1028,9 +1046,13 @@ fn event_queue_drops_non_critical_events_first_and_reports_the_loss() {
     let chunks = s.generate();
     let mut c = BufferController::new(crate::support::controller_config(), None).unwrap();
     for ch in &chunks {
-        c.on_chunk(dur(ch.arrival_us), ch.bytes, ch.pcr.map(clock27));
-        c.on_media(dur(ch.arrival_us), clock27(ch.pcr.unwrap()));
-        c.on_tick(dur(ch.arrival_us), None);
+        c.on_chunk(
+            as_instant(dur(ch.arrival_us)),
+            ch.bytes,
+            ch.pcr.map(clock27),
+        );
+        c.on_media(as_instant(dur(ch.arrival_us)), clock27(ch.pcr.unwrap()));
+        c.on_tick(as_instant(dur(ch.arrival_us)), None);
     }
     let dropped = c.stats().events_dropped;
     assert!(dropped > 0, "the ramp overflowed the 16-entry queue");
@@ -1062,7 +1084,10 @@ fn reset_keeps_or_drops_the_stall_memory() {
         r.ctl.target().as_micros()
     );
     r.ctl.reset(false);
-    assert_eq!(r.ctl.target(), PolicyConfig::DEFAULT.min);
+    assert_eq!(
+        r.ctl.target(),
+        PolicyConfig::for_profile(broadcast_core::Profile::Server).min
+    );
     assert_eq!(r.ctl.snapshot_memory(), StallMemorySnapshot::default());
 }
 
@@ -1080,7 +1105,7 @@ fn seeded_memory_raises_the_start_target_for_the_hold_and_decay() {
     assert_eq!(c.target(), cfg.policy.min);
     // snapshot round trip through a live controller
     let mut c = BufferController::new(cfg, Some(snap)).unwrap();
-    c.on_chunk(us(1_000), 1316, Some(t(1)));
+    c.on_chunk(as_instant(us(1_000)), 1316, Some(t(1)));
     let s2 = c.snapshot_memory();
     assert_eq!(s2.peak, us(1_450_000));
 }
@@ -1108,9 +1133,14 @@ fn restored_stall_memory_keeps_its_age_when_the_clock_starts_small() {
     let mut c = BufferController::new(crate::support::controller_config(), Some(seed)).unwrap();
     // anchored at the first clock reading (1 s) as 60 s old; 30 s later it is
     // 90 s old: 30 s into the 60 s decay
-    c.on_chunk(us(1_000_000), 1316, Some(t(0)));
-    c.on_chunk(us(31_000_000), 1316, Some(t(30_000_000 * TICKS_PER_US)));
+    c.on_chunk(as_instant(us(1_000_000)), 1316, Some(t(0)));
+    c.on_chunk(
+        as_instant(us(31_000_000)),
+        1316,
+        Some(t(30_000_000 * TICKS_PER_US)),
+    );
     let held = c.stats().est.stall_peak;
+    eprintln!("DEBUG est={:?}", c.stats().est);
     assert_eq!(
         held,
         us(peak.as_micros() as u64 / 2),
@@ -1130,9 +1160,13 @@ fn the_event_queue_cap_is_the_callers() {
     cfg.event_queue_cap = 4;
     let mut c = BufferController::new(cfg, None).unwrap();
     for ch in &chunks {
-        c.on_chunk(dur(ch.arrival_us), ch.bytes, ch.pcr.map(clock27));
-        c.on_media(dur(ch.arrival_us), clock27(ch.pcr.unwrap()));
-        c.on_tick(dur(ch.arrival_us), None);
+        c.on_chunk(
+            as_instant(dur(ch.arrival_us)),
+            ch.bytes,
+            ch.pcr.map(clock27),
+        );
+        c.on_media(as_instant(dur(ch.arrival_us)), clock27(ch.pcr.unwrap()));
+        c.on_tick(as_instant(dur(ch.arrival_us)), None);
     }
     let mut held = 0;
     while c.poll_event().is_some() {

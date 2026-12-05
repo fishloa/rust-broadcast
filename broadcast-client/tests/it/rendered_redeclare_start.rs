@@ -273,11 +273,11 @@ fn rendered_set_rows_carry_the_session_time_of_the_call() {
         rows,
         vec![
             BufferInput::Unregister {
-                now_us: micros_as_duration(t),
+                now: Instant::after_epoch(micros_as_duration(t)),
                 track: audio
             },
             BufferInput::Register {
-                now_us: micros_as_duration(t),
+                now: Instant::after_epoch(micros_as_duration(t)),
                 track: audio
             },
         ]

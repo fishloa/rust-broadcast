@@ -9,6 +9,10 @@
 //! for the inputs it was given.
 use broadcast_common::clock33::{PCR_EXT_MODULUS, PCR_WRAP_27MHZ};
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 /// A 27 MHz tick count as a validated clock position.
 fn clock27(ticks: u64) -> Clock27 {
     Clock27::from_27mhz(ticks % PCR_WRAP_27MHZ).expect("a reduced count is on the clock")
@@ -18,6 +22,7 @@ const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use broadcast_common::clock33::Clock27;
+use broadcast_core::stage::Instant;
 use buffering_runtime::input_log::{Input, InputLog};
 use buffering_runtime::{BufferController, ControllerConfig, Event, PolicyConfig};
 use core::time::Duration;
@@ -48,7 +53,7 @@ const fn us(v: u64) -> Duration {
 
 fn controller() -> BufferController {
     let d = crate::support::controller_config();
-    let mut p = PolicyConfig::DEFAULT;
+    let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = us(500_000);
     let cfg =
         ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap();
@@ -67,13 +72,21 @@ fn run(churn: Option<bool>) -> Option<(Duration, Duration)> {
     let mut t = 0u64;
     while t < RUN_US.as_micros() as u64 {
         let now = T0 + dur(t);
-        c.on_chunk(now, 1000, None);
+        c.on_chunk(as_instant(now), 1000, None);
         if t == 0 {
-            c.on_track_media(now, VIDEO, at(0));
+            c.on_track_media(as_instant(now), VIDEO, at(0));
         }
-        c.on_track_media(now, VIDEO, at(t + VIDEO_AHEAD_US.as_micros() as u64));
+        c.on_track_media(
+            as_instant(now),
+            VIDEO,
+            at(t + VIDEO_AHEAD_US.as_micros() as u64),
+        );
         if t >= AUDIO_FIRST_AT_US.as_micros() as u64 {
-            c.on_track_media(now, AUDIO, at(t - AUDIO_FIRST_AT_US.as_micros() as u64 / 2));
+            c.on_track_media(
+                as_instant(now),
+                AUDIO,
+                at(t - AUDIO_FIRST_AT_US.as_micros() as u64 / 2),
+            );
         }
         if let Some(tick_between) = churn
             && !churned
@@ -82,11 +95,11 @@ fn run(churn: Option<bool>) -> Option<(Duration, Duration)> {
             churned = true;
             c.unregister_track(AUDIO);
             if tick_between {
-                c.on_tick(now, None);
+                c.on_tick(as_instant(now), None);
             }
             c.register_track(AUDIO);
         }
-        c.on_tick(now, None);
+        c.on_tick(as_instant(now), None);
         while let Some(e) = c.poll_event() {
             if let Event::StartPlaying { lead, .. } = e {
                 return Some((dur(t), lead));
@@ -144,7 +157,7 @@ fn first_start(log: &InputLog) -> (usize, Duration, Duration) {
         input.apply(&mut c);
         while let Some(e) = c.poll_event() {
             if let Event::StartPlaying { lead, .. } = e {
-                return (i, input.now_us(), lead);
+                return (i, input.now().since_epoch(), lead);
             }
         }
     }

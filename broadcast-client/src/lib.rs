@@ -16,9 +16,26 @@
 //! [`Event`]s: tracks, samples, status, buffer events, authentication prompts,
 //! damage reports and errors. Every limit and timing is the caller's: a
 //! [`Config`] is built from the plain groups in [`bounds`], none of which has a
-//! `Default` (`multimux::client_defaults::config()` is a worked set). Reading
+//! `Default`, or from [`Config::for_profile`] with a
+//! [`broadcast_core::Profile`] and a [`SourceKind`]. Reading
 //! is best effort: what the reader skips or repairs is reported as
 //! [`Event::Damage`] and playback goes on.
+//!
+//! # Choosing limits
+//!
+//! No limit struct here has a `Default`. Each one offers
+//! `for_profile(broadcast_core::Profile)`, a complete preset whose every
+//! number is a documented constant, and a typed `with_*` setter per field:
+//!
+//! | Profile | Sized for |
+//! |---|---|
+//! | `Embedded` | one program, a few hundred MB of memory, 32-bit or wasm32, few elementary streams (values provisional until measured, #4766) |
+//! | `Device` | single-service playback on a phone, tablet, TV or desktop, about 30 s of read-ahead |
+//! | `Server` | a live origin or HLS server carrying several programs |
+//! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
+//!
+//! [`Config::for_profile`] builds every group at once and validates the result.
+//! A preset delivers a damaged unit flagged; dropping it is the caller's opt-in.
 //!
 //! # Quickstart
 //!
@@ -137,6 +154,7 @@ pub mod identity;
 mod join;
 pub mod mp4_range;
 pub mod playout;
+pub mod presets;
 mod queue;
 mod read_ahead;
 pub(crate) mod redirect;

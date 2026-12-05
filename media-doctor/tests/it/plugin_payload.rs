@@ -146,7 +146,8 @@ fn an_unknown_plugin_is_a_usage_error_when_none_is_compiled_in() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("no plug-ins are compiled into this build"),
-        "the error says no plug-in is compiled in: {stderr}"
+        stderr.contains("no plug-ins are compiled into this build")
+            || stderr.contains("compiled-in plug-ins: motion-imagery-metadata"),
+        "the error lists the compiled-in plug-ins: {stderr}"
     );
 }

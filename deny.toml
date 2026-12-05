@@ -77,6 +77,9 @@ deny = [
     { crate = "openssl", reason = "rustls with the ring provider is the only TLS stack" },
     { crate = "native-tls", reason = "rustls with the ring provider is the only TLS stack" },
     { crate = "xml-rs", reason = "quick-xml is the workspace XML crate" },
+    { crate = "misb", reason = "the third-party MISB decoder is reached only through motion-imagery-metadata, never named by rust-broadcast", wrappers = [
+        "motion-imagery-metadata",
+    ] },
     { crate = "time", reason = "jiff is the workspace date/time crate; time is tolerated only under these upstream parents", wrappers = [
         "asn1-rs",
         "cookie",

@@ -42,7 +42,9 @@ pub fn client(playlist: Url) -> HlsClient {
             demux_feed_bytes: NonZeroUsize::MIN.saturating_add(65_535),
             max_outstanding_resource_fetches: NonZeroUsize::MIN.saturating_add(31),
             max_segment_failures: 3,
-            max_playlist_failures: 3,
+            max_playlist_failures: broadcast_net::backoff::RetryLimit::AtMost(
+                core::num::NonZeroU32::new(3).unwrap(),
+            ),
         },
         isobmff::Limits {
             max_depth: 16,

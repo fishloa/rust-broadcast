@@ -6,6 +6,7 @@
 //! (`on_media`, the old behaviour), the other gets both tracks
 //! (`on_track_media`). Run: `cargo run -p buffering-runtime --example multi_track`.
 
+use broadcast_core::stage::Instant;
 use core::time::Duration;
 
 use broadcast_common::clock33::Clock27;
@@ -36,8 +37,8 @@ fn started(c: &mut BufferController) -> bool {
 
 fn controller_config() -> ControllerConfig {
     ControllerConfig::new(
-        JitterConfig::DEFAULT,
-        PolicyConfig::DEFAULT,
+        JitterConfig::for_profile(broadcast_core::Profile::Server),
+        PolicyConfig::for_profile(broadcast_core::Profile::Server),
         Duration::from_millis(20),
         Duration::from_millis(200),
         16,
@@ -51,20 +52,20 @@ fn main() {
     let mut video_only = BufferController::new(cfg, None).expect("default config is valid");
     let mut per_track = BufferController::new(cfg, None).expect("default config is valid");
     let (mut vo, mut pt) = (None, None);
-    video_only.on_media(Duration::ZERO, pos(0));
+    video_only.on_media(Instant::ZERO, pos(0));
     per_track.register_track(AUDIO);
     per_track.register_track(VIDEO);
-    per_track.on_track_media(Duration::ZERO, AUDIO, pos(0));
-    per_track.on_track_media(Duration::ZERO, VIDEO, pos(0));
+    per_track.on_track_media(Instant::ZERO, AUDIO, pos(0));
+    per_track.on_track_media(Instant::ZERO, VIDEO, pos(0));
     let mut now = 0;
     while now < 5_000_000 && (vo.is_none() || pt.is_none()) {
         now += STEP_US;
         let at = micros_as_duration(now);
-        video_only.on_media(at, pos(now + VIDEO_AHEAD_US));
-        per_track.on_track_media(at, AUDIO, pos(now));
-        per_track.on_track_media(at, VIDEO, pos(now + VIDEO_AHEAD_US));
-        video_only.on_tick(at, None);
-        per_track.on_tick(at, None);
+        video_only.on_media(Instant::after_epoch(at), pos(now + VIDEO_AHEAD_US));
+        per_track.on_track_media(Instant::after_epoch(at), AUDIO, pos(now));
+        per_track.on_track_media(Instant::after_epoch(at), VIDEO, pos(now + VIDEO_AHEAD_US));
+        video_only.on_tick(Instant::after_epoch(at), None);
+        per_track.on_tick(Instant::after_epoch(at), None);
         if vo.is_none() && started(&mut video_only) {
             vo = Some(now);
         }

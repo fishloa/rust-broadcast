@@ -57,16 +57,16 @@ fn scrambled_programmes_keep_their_payload_and_scrambling_bits_with_ecm_and_emm_
     let run = run_free(
         cfg,
         vec![
-            (InputId(0), first, hotbird.clone()),
-            (InputId(1), input(Selection::All), gulli),
+            (InputId::new(0), first, hotbird.clone()),
+            (InputId::new(1), input(Selection::All), gulli),
         ],
     );
     assert_clean_except(&run.bytes, CBR, &["Continuity_count_error"]);
     check_pcr(&run.bytes, CBR);
-    assert_es_identity(&hotbird, &run, InputId(0));
+    assert_es_identity(&hotbird, &run, InputId::new(0));
     let cc_in = cc_by_pid(&hotbird);
     let cc_out = cc_by_pid(&run.bytes);
-    for (from, to) in mapped(&run, InputId(0)) {
+    for (from, to) in mapped(&run, InputId::new(0)) {
         if let Some(seq) = cc_in.get(&from) {
             assert_eq!(
                 Some(seq),
@@ -75,7 +75,7 @@ fn scrambled_programmes_keep_their_payload_and_scrambling_bits_with_ecm_and_emm_
             );
         }
     }
-    let map = mapped(&run, InputId(0));
+    let map = mapped(&run, InputId::new(0));
     assert_eq!(map.get(&2601), Some(&0x0400));
     assert_eq!(map.get(&2600), Some(&0x0402));
     let seen = pids(&run.bytes);
