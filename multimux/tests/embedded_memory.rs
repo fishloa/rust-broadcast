@@ -231,8 +231,10 @@ fn dash_pull() -> usize {
         dash_runtime::client::DashTimings::for_profile(Profile::Embedded),
         dash_runtime::client::DashBounds::for_profile(Profile::Embedded),
     );
-    let mut opts = test_harness::dash::loopback::Drive::default();
-    opts.dash = config;
+    let mut opts = test_harness::dash::loopback::Drive {
+        dash: config,
+        ..test_harness::dash::loopback::Drive::default()
+    };
     let run = test_harness::dash::loopback::drive(
         &format!("http://{}/manifest.mpd", test_harness::dash::loopback::HOST),
         dash_runtime::client::PullLimits::for_profile(Profile::Embedded),
