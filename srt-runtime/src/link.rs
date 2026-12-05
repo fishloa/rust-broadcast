@@ -447,7 +447,7 @@ pub struct Delivered {
 }
 
 impl Delivered {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "tokio"))]
     pub(crate) fn from_items(items: Vec<DeliveredItem>) -> Self {
         Self { items }
     }
@@ -956,7 +956,8 @@ impl Link {
         self.outbound_data.len() + self.outbound_control.len()
     }
 
-    /// How many DATA packets are buffered, acknowledged or not.
+    /// How many sent DATA packets are still unacknowledged. A closing sender drains these before
+    /// sending SHUTDOWN so the tail of a stream is not lost to an unheard retransmission.
     #[must_use]
     pub fn buffered_count(&self) -> usize {
         self.sender.buffered_count()

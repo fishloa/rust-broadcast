@@ -194,8 +194,20 @@ impl PushTransport for SrtTransport {
     }
 
     fn close(&mut self) {
-        // Dropping the owned SrtSocket handle aborts its driver task.
         self.socket = None;
+    }
+
+    async fn close_gracefully(&mut self) -> Result<(), Self::Error> {
+        if let Some(mut socket) = self.socket.take()
+            && let Some(damage) = socket.close().await?
+        {
+            tracing::warn!(
+                kind = damage.kind().name(),
+                what = damage.what(),
+                "SRT push close linger expired; unacknowledged tail reported as damage"
+            );
+        }
+        Ok(())
     }
 }
 
