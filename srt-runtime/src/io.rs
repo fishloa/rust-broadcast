@@ -1216,6 +1216,7 @@ impl SrtSocket {
         let epoch = p.epoch;
         let mut driver = Driver::new(epoch, p, deliver);
         driver.close_rx = close_rx;
+        driver.close_keepalive = Some(close_tx.clone());
         driver.close_damage = Arc::clone(&close_damage);
         let handle = tokio::spawn(driver.run(app_out));
 
@@ -1419,6 +1420,8 @@ struct Driver {
     close_linger: CloseTimings,
     /// A close request from the handle, independent of payload backpressure.
     close_rx: mpsc::Receiver<()>,
+    /// Keeps the request channel open: a closed channel would masquerade as a close request.
+    close_keepalive: Option<mpsc::Sender<()>>,
     /// Set when the linger expires with packets still unacknowledged.
     close_damage: Arc<std::sync::Mutex<Option<Damage>>>,
     /// [`LinkCadence::keepalive`]: how long the run loop may sleep when the link names no deadline.
@@ -1469,6 +1472,7 @@ impl Driver {
                     .unwrap_or(u64::MAX),
             ),
         ));
+        let (close_tx, close_rx) = mpsc::channel(1);
         Driver {
             udp: p.udp,
             peer_addr: p.peer_addr,
@@ -1485,7 +1489,8 @@ impl Driver {
             read_idle: p.read_idle,
             write_timeout: p.write,
             close_linger: p.close,
-            close_rx: mpsc::channel(1).1,
+            close_rx,
+            close_keepalive: Some(close_tx),
             close_damage: Arc::new(std::sync::Mutex::new(None)),
             keepalive: p.cadence.keepalive,
             #[cfg(test)]
@@ -1550,11 +1555,13 @@ impl Driver {
                         }
                     }
                 }
-                _ = self.close_rx.recv() => {
-                    app_open = false;
-                    close_deadline.get_or_insert(
-                        Instant::now() + self.close_linger.linger,
-                    );
+                maybe = self.close_rx.recv() => {
+                    if maybe.is_some() {
+                        app_open = false;
+                        close_deadline.get_or_insert(
+                            Instant::now() + self.close_linger.linger,
+                        );
+                    }
                 }
                 maybe = self.rx.recv() => {
                     match maybe {
@@ -3239,6 +3246,7 @@ mod adapter_tests {
         let (datagram_tx, datagram_rx) =
             mpsc::channel(crate::test_support::RX_CHANNEL_CAPACITY.get());
         let epoch = Instant::now();
+        let (close_tx, close_rx) = mpsc::channel(1);
         let driver = Driver {
             udp,
             peer_addr: peer_addr(),
@@ -3260,7 +3268,8 @@ mod adapter_tests {
             write_timeout: crate::test_support::io_config().timeouts.write,
             keepalive: crate::test_support::DEFAULT_CADENCE.keepalive,
             close_linger: CloseTimings::for_profile(broadcast_core::Profile::Server),
-            close_rx: mpsc::channel(1).1,
+            close_rx,
+            close_keepalive: Some(close_tx),
             close_damage: Arc::new(std::sync::Mutex::new(None)),
             #[cfg(test)]
             tick_counter: None,

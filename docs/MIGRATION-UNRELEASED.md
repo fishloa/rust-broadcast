@@ -634,3 +634,26 @@ let cfg = EmsgConfig::new(ts, PresentationTime::Absolute(ticks), None, value, id
 `emsg_to_v0` still converts other schemes but refuses SCTE 35 boxes with
 `Error::Scte35EmsgVersionZeroConversion`; re-time a received v0 box with
 `emsg_to_v1` before re-emitting it.
+
+## 17. SRT close drains before SHUTDOWN (#4819)
+
+`srt-runtime`: `io::IoConfig::new` takes a final `io::CloseTimings` argument
+(`CloseTimings::for_profile(Profile)` is an equal-value preset on all four
+profiles). Dropping an `SrtSocket` no longer aborts its driver or sends
+SHUTDOWN ahead of a tail that has not been acknowledged: the sender waits until
+every sent packet is ACKed or the bound expires, and reports the expiry as
+`SrtEvent::Damage`. `SrtSocket::close().await` joins that drain and returns the
+damage report.
+
+```rust
+// before
+let io = IoConfig::new(1500, timeouts, cadence, listener, arq, channels, max_bw)?;
+// after
+let io = IoConfig::new(
+    1500, timeouts, cadence, listener, arq, channels, max_bw,
+    CloseTimings::for_profile(Profile::Server),
+)?;
+```
+
+`multimux`: `PushTransport::close_gracefully().await` is the new drain path;
+the synchronous `close()` stays as the immediate teardown.
