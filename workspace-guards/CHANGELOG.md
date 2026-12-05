@@ -5,8 +5,10 @@ private workspace helper and is never published.
 
 ## [Unreleased]
 
-### Changed
+### Added
 
+- The test-module guard checks that duplicated small test helpers have one home (#4795).
+### Changed
 - `public_fields` checks every published crate for public tuple fields, with a reasoned allowlist for wire newtypes (#4800).
 
 ### Fixed

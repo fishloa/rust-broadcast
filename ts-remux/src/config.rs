@@ -270,7 +270,6 @@ impl RemuxLimits {
             ),
         }
     }
-
     /// Replace `max_queued_packets_per_input`.
     #[must_use]
     pub fn with_max_queued_packets_per_input(mut self, value: NonZeroUsize) -> Self {
