@@ -395,7 +395,7 @@ pub(crate) fn router_with_budget(state: Arc<AppState>, budget: limit::BudgetLimi
 
 /// A real [`router`] over a one-stream (`cam1`) state with `ordinary`
 /// concurrent ordinary-request permits and a `queue` wait — the harness
-/// `multimux/tests/it/limit_budgets.rs` drives to hold a permit in an unread response
+/// `multimux/src/seam_tests/limit_budgets.rs` drives to hold a permit in an unread response
 /// body and prove the shared pool sheds a cross-route request.
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub fn limit_budget_test_app(ordinary: usize, queue: Duration) -> Router {

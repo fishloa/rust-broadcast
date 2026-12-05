@@ -267,7 +267,7 @@ tokio            = { version = "1", features = ["test-util"] }
 # tower-http/compression-gzip (async-compression -> flate2), so no new entry.
 flate2            = "1"
 # Adds `reqwest`'s `json` feature (`Response::json`/`RequestBuilder::json`)
-# for test-only use (`tests/it/admin_api.rs`, issue #749) — Cargo unifies this
+# for test-only use (`multimux/src/seam_tests/admin_api.rs`, issue #749) — Cargo unifies this
 # into the one `reqwest` dependency only for test builds, never for the
 # library target itself.
 reqwest          = { version = "0.13", default-features = false, features = ["json", "http2"] }
@@ -277,7 +277,7 @@ reqwest          = { version = "0.13", default-features = false, features = ["js
 # (issue #1083, E).
 scte35-splice    = { path = "../scte35-splice", version = "9.0.0" }
 # `rtp-packet` (default-features off, matching the `whep` optional dep) so
-# `tests/it/whip_whep_timers.rs` can build the RTP packet a loopback WebRTC
+# `multimux/src/seam_tests/whip_whep_timers.rs` can build the RTP packet a loopback WebRTC
 # peer encrypts and sends — the only honest way to drive a WHIP session to a
 # decrypted `Events` feed (the reap path the idle-clock-leak test pins).
 rtp-packet       = { path = "../rtp-packet", version = "0.10.0", default-features = false }

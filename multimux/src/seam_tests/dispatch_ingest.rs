@@ -332,7 +332,7 @@ async fn ts_http_dispatch_serves_real_media_end_to_end() {
 /// its full 20 s hang guard elapses (confirmed: rebuilt with the stub in
 /// place, ran `cargo test -p multimux --test dispatch_ingest
 /// rtmp_dispatch_serves_real_media_end_to_end`, saw that exact panic at
-/// `multimux/tests/it/dispatch_ingest.rs:141`, then reverted). This test proves
+/// `multimux/src/seam_tests/dispatch_ingest.rs:141`, then reverted). This test proves
 /// the *dispatch wiring* (`InputSpec::Rtmp` -> `run_rtmp` -> a real HTTP
 /// response); `multimux/src/source/rtmp.rs`'s own tests separately
 /// mutation-verify the concurrency fix and the first-sample-not-dropped
@@ -597,7 +597,7 @@ mod custom_dispatch_driver_backed {
     /// `poll_until_extinf`'s 20 s hang guard elapses and its own
     /// `panic!("no #EXTINF: line appeared ... dispatched ingest never
     /// produced a closed segment")` fires at
-    /// `multimux/tests/it/dispatch_ingest.rs:157:13` -- the session demuxes and
+    /// `multimux/src/seam_tests/dispatch_ingest.rs:157:13` -- the session demuxes and
     /// segments the real fixture correctly (nothing else changed), but every
     /// HTTP request resolves `ProgramResolution::NotYetAnnounced` forever
     /// since nothing ever published `SPTS_PROGRAM_ID` into the registry, so

@@ -735,7 +735,7 @@ mod tests {
 
     /// A route whose input run ends in a failure — the end a route's
     /// `damage_policy` gives an input at a refused report, proven end to end
-    /// in `tests/it/damage_policy.rs` — is restarted by the supervisor, and
+    /// in `multimux/src/seam_tests/damage_policy.rs` — is restarted by the supervisor, and
     /// the route goes back to `Live` when a later attempt succeeds. The
     /// supervisor owns one route, so nothing else on the origin is touched.
     #[tokio::test]

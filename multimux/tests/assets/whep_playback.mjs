@@ -1,5 +1,5 @@
 // Headless-Chrome WHIP-publish + WHEP-playback harness for multimux issue
-// #743 (multimux/tests/whep_egress.rs). Not published; test-only.
+// #743 (multimux/src/seam_tests/whep_egress.rs). Not published; test-only.
 //
 // Drives TWO real `RTCPeerConnection`s in one headless browser page: one
 // publishes a fake-video-device H.264 capture into multimux over WHIP

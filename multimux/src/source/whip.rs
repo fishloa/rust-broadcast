@@ -684,7 +684,7 @@ async fn serve_read_load_inner(
 }
 
 /// test hook: parse a WHIP offer's ICE credentials (media
-/// level first, session level fallback) so `multimux/tests/it/whip_whep_sdp.rs` can pin
+/// level first, session level fallback) so `multimux/src/seam_tests/whip_whep_sdp.rs` can pin
 /// the media-first decision.
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn parse_offer_for_test(offer: &str) -> (String, String) {
@@ -694,7 +694,7 @@ pub(crate) fn parse_offer_for_test(offer: &str) -> (String, String) {
 
 /// test hook: render a WHIP SDP answer deterministically —
 /// the offer, local address, ICE credentials, fingerprint and candidate lines
-/// are all caller-supplied, so `multimux/tests/it/whip_whep_sdp_documents.rs`
+/// are all caller-supplied, so `multimux/src/seam_tests/whip_whep_sdp_documents.rs`
 /// can pin the document without the random cert/candidate values.
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) fn render_answer_for_test(

@@ -869,7 +869,7 @@ catchup.rs `mod tests` (666-1571, 25 tests): `merge_segments_*` 719-798 and `app
 `the_index_cache_is_bounded_*` 1496/1544 to dvr-runtime fs tests; `parse_index_recovers_the_complete_entries_of_a_torn_sidecar`
 1401 is replaced by `torn_tail_every_byte` (3.7); `dropping_a_route_cache_releases_its_indices` 1478 is deleted with
 the global cache (an `FsArchive` drop test replaces it); `render_playlist_*` 1098-1379 stay in multimux.
-output/catchup.rs tests (599-1609) and `tests/it/catchup_e2e.rs` stay in multimux, re-pointed at the new format and
+output/catchup.rs tests (599-1609) and `multimux/src/seam_tests/catchup_e2e.rs` stay in multimux, re-pointed at the new format and
 init URL; `two_runs_with_different_inits_validate_with_mediastreamvalidator` (1390) keeps validating the served
 catch-up playlist.
 

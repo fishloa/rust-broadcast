@@ -171,7 +171,7 @@ session builder moved into `rtsp_runtime::sdp`), so the move can be checked byte
   `s=multimux push`, `c=IN IP4 0.0.0.0`). The push's whole ANNOUNCE body is already pinned by
   `rtsp-announce.sdp` above and is asserted byte-identical to the media-section golden's host.
 
-Pinned by `multimux/tests/it/sdp_session.rs`, which can reach both builders (`multimux` depends
+Pinned by `multimux/src/seam_tests/sdp_session.rs`, which can reach both builders (`multimux` depends
 on `rtsp-runtime`, never the reverse, and a dev-dependency back on `multimux` would make the
 publish-graph a cycle). Regenerate:
 
@@ -197,7 +197,7 @@ that move: never regenerate it.
 - Recorded against rtsp-runtime's own sans-IO `ServerSession` behind a loopback TCP listener
   that keeps each request's raw bytes (`AsyncRtspServer` returns parsed events, not bytes).
 
-Pinned by `multimux/tests/it/push_rtsp_wire.rs`:
+Pinned by `multimux/src/seam_tests/push_rtsp_wire.rs`:
 
 ```bash
 cargo test -p multimux --all-features --locked --test it push_rtsp_wire
