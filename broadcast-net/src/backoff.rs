@@ -432,6 +432,51 @@ impl RetrySchedule {
         })
     }
 
+    /// An exponential schedule whose bounds the caller already holds valid
+    /// (the presets, pinned by their tests), so nothing is checked here.
+    pub(crate) fn exponential_valid(min: Duration, max: Duration, factor: f64, seed: u64) -> Self {
+        Self {
+            kind: Kind::Exponential { min, factor },
+            max,
+            terms: jitter_terms(seed),
+            cursor: Cell::new(FIRST_TERM + 1),
+        }
+    }
+
+    /// The same series drawing its jitter from `seed` instead.
+    #[must_use]
+    pub fn with_seed(mut self, seed: u64) -> Self {
+        self.terms = jitter_terms(seed);
+        self.cursor = Cell::new(FIRST_TERM + 1);
+        self
+    }
+
+    /// The same series saturating at `max` instead.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidBackoff::FloorAboveCeiling`] for a `max` above [`MAX_FLOOR`]
+    /// and [`InvalidBackoff::CapBelowFloor`] for one under an exponential
+    /// series' first delay; the schedule is never repaired.
+    pub fn with_max(mut self, max: Duration) -> Result<Self, InvalidBackoff> {
+        if max > MAX_FLOOR {
+            return Err(InvalidBackoff::FloorAboveCeiling {
+                floor: max,
+                ceiling: MAX_FLOOR,
+            });
+        }
+        if let Kind::Exponential { min, .. } = self.kind
+            && max < min
+        {
+            return Err(InvalidBackoff::CapBelowFloor {
+                floor: min,
+                cap: max,
+            });
+        }
+        self.max = max;
+        Ok(self)
+    }
+
     /// The same schedule with the retry that has been cancelled starting at
     /// `offset` of its jitter sequence instead of at the top.
     ///
@@ -641,6 +686,13 @@ impl ReconnectPolicy {
     #[must_use]
     pub fn new(backoff: BackoffSteps, limit: RetryLimit) -> Self {
         Self { backoff, limit }
+    }
+
+    /// The same policy with `backoff`.
+    #[must_use]
+    pub fn with_backoff(mut self, backoff: BackoffSteps) -> Self {
+        self.backoff = backoff;
+        self
     }
 
     /// The same policy with `limit`.

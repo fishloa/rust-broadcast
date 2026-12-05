@@ -86,7 +86,11 @@ pub(crate) async fn run_rtsp_with(
     tls: TlsHost,
 ) -> MultimuxError {
     let timeouts = route.target.timeouts;
-    let mut config = crate::client_defaults::config().into_relay();
+    let mut config = broadcast_client::Config::for_profile(
+        broadcast_core::Profile::Server,
+        broadcast_client::SourceKind::Auto,
+    )
+    .into_relay();
     config.kind = SourceKind::Rtsp;
     config.max_queued_bytes = route.target.limits.live_event_queue_bytes;
     let mut config = config.with_timeouts(timeouts);

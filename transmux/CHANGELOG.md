@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `TimelineJumpConfig::for_profile(broadcast_core::Profile)` with typed `with_*` setters: every profile carries the 1 s backward and 5 s forward-slack thresholds `transmux` always applied (#4766, #4775).
 - `for_profile(Profile)` presets and a typed `with_*` setter per field on `TsDemuxLimits`, `PendingLimits`, `TsHlsTimings`, `FlvDemuxLimits`, `InterleaveLimits`, `PsDemuxLimits` and `RtpStreamLimits`. Every preset number is a documented constant; a preset delivers a damaged unit flagged (`UnitLossPolicy::DeliverFlagged`) and dropping it stays the caller's opt-in (#4766).
 - `SegmentSummary::duration()` returns the segment's duration as a `Duration` (`None` for a zero timescale), converted exactly from ticks with no float (#4770).
 - `DiscontinuityKind::TimelineReanchored` carries a `TimelineStep` (signed ticks plus timescale) and the `DamageKind::TimelineRepaired` report beside it states the same step: its media time range runs from where the timeline stood to where it landed, so `end - start` is the signed step, negative for a step back (#4771).
@@ -27,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `TsDemuxLimits::for_profile` accepts real 4K and contribution media on every profile: a per-unit cap is a ceiling, not an allocation, so it is the same on all four. `max_pes_unit_bytes` is 64 MiB everywhere (was Embedded 2 MiB, Device 4 MiB, Server 4 MiB, Headend 4 MiB); `max_probe_backlog_bytes` is 64 MiB everywhere (was 1, 4, 4 and 4 MiB); `max_probe_backlog_total_bytes` is 64 MiB everywhere (was 4, 16, 64 and 64 MiB); `max_pes_total_bytes` holds one unit, Embedded 8 MiB to 64 MiB and Device 32 MiB to 64 MiB. The `transmux` binary's own 64 MiB PES unit ceiling is deleted, since the preset now carries it; its per-PID probe backlog rises from 4 MiB to 64 MiB (#4775).
 - `DiscontinuityKind::TimelineReanchored` is a struct variant `TimelineReanchored { step }`; match it with `{ .. }` (#4771).
 
 ## [0.34.0] - 2026-12-04

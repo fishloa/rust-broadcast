@@ -597,7 +597,19 @@ fn word_at(flat: &str, at: usize, len: usize) -> bool {
 }
 
 /// Suffixes of the types whose `for_profile` builds a preset.
-const PRESET_TYPE_SUFFIXES: &[&str] = &["Limits", "Bounds", "Timings", "Config"];
+const PRESET_TYPE_SUFFIXES: &[&str] = &[
+    "Limits",
+    "Bounds",
+    "Timings",
+    "Config",
+    "Schedule",
+    "Timeouts",
+    "Policy",
+    "Tuning",
+    "Leads",
+    "Cadence",
+    "Capacities",
+];
 
 /// The body of every `fn for_profile(` defined directly in an inherent
 /// `impl <Name> {` block of a `*Limits` / `*Bounds` / `*Timings` / `*Config`

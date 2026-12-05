@@ -163,13 +163,22 @@ fn kinds(ev: &[Event]) -> Vec<&'static str> {
 
 #[test]
 fn initial_target_default_is_the_owner_approved_1800_ms() {
-    assert_eq!(PolicyConfig::DEFAULT.initial, us(1_800_000));
+    assert_eq!(
+        PolicyConfig::for_profile(broadcast_core::Profile::Server).initial,
+        us(1_800_000)
+    );
     assert_eq!(
         crate::support::controller_config(),
         crate::support::controller_config()
     );
-    assert_eq!(PolicyConfig::DEFAULT, PolicyConfig::DEFAULT);
-    assert_eq!(JitterConfig::DEFAULT, JitterConfig::DEFAULT);
+    assert_eq!(
+        PolicyConfig::for_profile(broadcast_core::Profile::Server),
+        PolicyConfig::for_profile(broadcast_core::Profile::Server)
+    );
+    assert_eq!(
+        JitterConfig::for_profile(broadcast_core::Profile::Server),
+        JitterConfig::for_profile(broadcast_core::Profile::Server)
+    );
 }
 
 // ------------------------------------------------- transition table, every cell
@@ -704,7 +713,7 @@ fn voluntary_reprime_is_off_by_default_and_works_when_enabled() {
 
 #[test]
 fn policy_follower_matches_a_brute_force_reference_and_never_falls_faster_than_the_slew() {
-    let cfg = PolicyConfig::DEFAULT;
+    let cfg = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     let mut p = Policy::new(cfg);
     let mut rng = Rng(11);
     let mut target = i128::from(cfg.min.as_micros() as u64);
@@ -738,7 +747,7 @@ fn policy_follower_matches_a_brute_force_reference_and_never_falls_faster_than_t
 
 #[test]
 fn policy_need_start_and_resume_formulas() {
-    let c = PolicyConfig::DEFAULT;
+    let c = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     let p = Policy::new(c);
     // need = max(k1*base + margin, k2*peak) in Q8, in whole microseconds
     assert_eq!(p.need_us(20_000, 0), 40_000 + 100_000);
@@ -751,7 +760,7 @@ fn policy_need_start_and_resume_formulas() {
 
 #[test]
 fn max_us_is_a_hard_cap_everywhere() {
-    let c = PolicyConfig::DEFAULT;
+    let c = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     let mut p = Policy::new(c);
     for v in [
         us(0),
@@ -787,7 +796,7 @@ fn over_max_is_reported_once_per_excursion_and_the_target_stays_capped() {
     let mut o = Opts::new(500_000);
     o.send_hints = false; // a long silence here is a stall, not a reconnect
     let r = replay(&s.generate(), &o);
-    let max = PolicyConfig::DEFAULT.max;
+    let max = PolicyConfig::for_profile(broadcast_core::Profile::Server).max;
     assert!(r.targets.iter().all(|&t| t <= max));
     let overs: Vec<_> = r
         .events
@@ -1062,7 +1071,10 @@ fn reset_keeps_or_drops_the_stall_memory() {
         r.ctl.target().as_micros()
     );
     r.ctl.reset(false);
-    assert_eq!(r.ctl.target(), PolicyConfig::DEFAULT.min);
+    assert_eq!(
+        r.ctl.target(),
+        PolicyConfig::for_profile(broadcast_core::Profile::Server).min
+    );
     assert_eq!(r.ctl.snapshot_memory(), StallMemorySnapshot::default());
 }
 

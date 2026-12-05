@@ -50,7 +50,7 @@ fuzz_target!(|data: &[u8]| {
             demux_feed_bytes: core::num::NonZeroUsize::MIN.saturating_add(4095),
             max_outstanding_resource_fetches: core::num::NonZeroUsize::MIN.saturating_add(31),
             max_segment_failures: 8,
-            max_playlist_failures: 8,
+            max_playlist_failures: broadcast_net::backoff::RetryLimit::AtMost(core::num::NonZeroU32::new(8).unwrap()),
         },
         isobmff_limits::base(),
     ));

@@ -159,7 +159,7 @@ fn malformed_rows_are_typed_errors_carrying_the_line() {
 
 fn custom_config() -> ControllerConfig {
     let mut c = crate::support::controller_config();
-    let mut p = PolicyConfig::DEFAULT;
+    let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = us(500_000);
     c.policy = p;
     c.track_granularity = false;

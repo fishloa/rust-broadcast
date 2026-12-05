@@ -44,7 +44,7 @@ Nothing here is a wire format, so `Parse`/`Serialize` do not apply. The columns 
 
 ## Defaults
 
-All in `JitterConfig::DEFAULT` and `PolicyConfig::DEFAULT` (the owner-approved policy values; `ControllerConfig::new` takes them with your starvation and no-data thresholds and your two caps (`event_queue_cap` and `max_tracks`, both 16 in examples but supplied by you; no library constants): initial target **1.8 s** (owner-approved 2026-10-17), floor 300 ms, cap 3 s, 2 s sliding minimum, 500 ms interval maxima, 10 ms x 400 histogram, q99, forgetting 0.98, 500 ms outlier split, 60 s hold + 60 s decay, resume at 1.25 x the stall depth, target fall limited to 100 ms/s, starvation at 20 ms.
+All in `JitterConfig::for_profile(Profile::Server)` and `PolicyConfig::for_profile(Profile::Server)` (the owner-approved policy values; `ControllerConfig::new` takes them with your starvation and no-data thresholds and your two caps (`event_queue_cap` and `max_tracks`, both 16 in examples but supplied by you; no library constants): initial target **1.8 s** (owner-approved 2026-10-17), floor 300 ms, cap 3 s, 2 s sliding minimum, 500 ms interval maxima, 10 ms x 400 histogram, q99, forgetting 0.98, 500 ms outlier split, 60 s hold + 60 s decay, resume at 1.25 x the stall depth, target fall limited to 100 ms/s, starvation at 20 ms.
 
 ## Feature flags
 
@@ -68,8 +68,8 @@ use buffering_runtime::{BufferController, ControllerConfig, Event, JitterConfig,
 
 // The queue and track caps (the last two numbers) are yours; the library supplies none.
 let config = ControllerConfig::new(
-    JitterConfig::DEFAULT,
-    PolicyConfig::DEFAULT,
+    JitterConfig::for_profile(broadcast_core::Profile::Server),
+    PolicyConfig::for_profile(broadcast_core::Profile::Server),
     Duration::from_millis(20),
     Duration::from_millis(200),
     16,

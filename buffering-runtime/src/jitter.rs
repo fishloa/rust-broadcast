@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn the_relative_transit_difference_is_the_pdv() {
-        let mut j = jitter(JitterConfig::DEFAULT);
+        let mut j = jitter(JitterConfig::for_profile(broadcast_core::Profile::Server));
         let arrivals = [0u64, 20_000, 40_000, 65_000, 80_000];
         let media = [0u64, 20_000, 40_000, 60_000, 80_000];
         let pdv = [0u64, 0, 0, 5_000, 0];
@@ -369,7 +369,7 @@ mod tests {
 
     #[test]
     fn a_media_step_back_exactly_the_discontinuity_is_still_a_sample() {
-        let mut j = jitter(JitterConfig::DEFAULT);
+        let mut j = jitter(JitterConfig::for_profile(broadcast_core::Profile::Server));
         assert_eq!(
             j.on_chunk(Duration::ZERO, ticks(0), 0),
             SampleOutcome::Accepted
@@ -384,7 +384,7 @@ mod tests {
 
     #[test]
     fn an_interval_maximum_exactly_at_the_outlier_still_feeds_the_baseline() {
-        let mut j = jitter(JitterConfig::DEFAULT);
+        let mut j = jitter(JitterConfig::for_profile(broadcast_core::Profile::Server));
         assert_eq!(
             j.on_chunk(Duration::ZERO, ticks(0), 0),
             SampleOutcome::Accepted
@@ -404,7 +404,7 @@ mod tests {
     fn exceeding_the_minimum_window_cap_drops_and_counts_entries() {
         let mut j = jitter(JitterConfig {
             max_samples: 8,
-            ..JitterConfig::DEFAULT
+            ..JitterConfig::for_profile(broadcast_core::Profile::Server)
         });
         for i in 0..10u64 {
             assert_eq!(
@@ -418,7 +418,7 @@ mod tests {
 
     #[test]
     fn an_anchored_stall_memory_ages_from_the_reading_it_was_restored_at() {
-        let mut j = jitter(JitterConfig::DEFAULT);
+        let mut j = jitter(JitterConfig::for_profile(broadcast_core::Profile::Server));
         j.restore(StallMemorySnapshot::new(
             Duration::from_millis(500),
             Duration::ZERO,

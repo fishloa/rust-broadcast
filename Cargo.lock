@@ -2593,7 +2593,6 @@ dependencies = [
  "broadcast-matroska",
  "broadcast-net",
  "broadcast-smooth",
- "buffering-runtime",
  "bytes",
  "container-probe",
  "dash-runtime",

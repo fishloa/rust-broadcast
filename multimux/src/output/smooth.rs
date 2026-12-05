@@ -266,7 +266,7 @@ impl SmoothServing {
                     .map(|tracks| tracks.track_specs())
                     .unwrap_or_default()
             }),
-            crate::source::file_reader::ISOBMFF_LIMITS,
+            isobmff::Limits::for_profile(broadcast_core::Profile::Server),
             SMOOTH_BITRATE_ESTIMATE,
         ));
         Self {

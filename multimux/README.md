@@ -36,7 +36,7 @@ assert!(matches!(config.routes[0].input, InputSpec::Rtsp { .. }));
 
 ## Modules
 
-Configuration and startup: `config`, `client_defaults`, `dvr`, `origin`.
+Configuration and startup: `config`, `dvr`, `origin`.
 Data plane: `source`, `route`, `output`, `push`.
 Support: `error`, `registry`, `prometheus`, `redact`.
 

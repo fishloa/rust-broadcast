@@ -41,8 +41,9 @@ enum AfterPublish {
 fn spawn_peer(listener: TcpListener, after: AfterPublish) -> tokio::task::JoinHandle<Vec<u8>> {
     tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.expect("accept");
-        let mut session =
-            ServerSession::new(multimux::client_defaults::rtmp_server_session_config());
+        let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ));
         let mut raw = Vec::new();
         let mut buf = vec![0u8; 65536];
         loop {
@@ -73,19 +74,27 @@ fn captured_tc_url(raw: &[u8]) -> String {
     );
     // The client announces its own chunk size (SetChunkSize) before `connect`
     // and frames everything after it with that size.
-    let messages = ChunkAssembler::new(multimux::client_defaults::RTMP_CHUNK_LIMITS)
-        .with_chunk_size(
-            rtmp_runtime::ChunkSize::new(multimux::client_defaults::RTMP_CHUNK_SIZE)
-                .expect("the default client chunk size is valid"),
+    let messages = ChunkAssembler::new(rtmp_runtime::chunk::ChunkLimits::for_profile(
+        broadcast_core::Profile::Server,
+    ))
+    .with_chunk_size(
+        rtmp_runtime::ChunkSize::new(
+            rtmp_runtime::client::RtmpClientConfig::for_profile(broadcast_core::Profile::Server)
+                .chunk_size,
         )
-        .push(&raw[HANDSHAKE_PREFIX..])
-        .expect("the client's chunk stream decodes");
+        .expect("the default client chunk size is valid"),
+    )
+    .push(&raw[HANDSHAKE_PREFIX..])
+    .expect("the client's chunk stream decodes");
     for m in messages
         .iter()
         .filter(|m| m.message_type_id == MSG_COMMAND_AMF0)
     {
-        let cmd = Command::parse_with(&m.payload, &multimux::client_defaults::RTMP_AMF0_LIMITS)
-            .expect("amf0 command");
+        let cmd = Command::parse_with(
+            &m.payload,
+            &rtmp_runtime::amf0::Amf0Limits::for_profile(broadcast_core::Profile::Server),
+        )
+        .expect("amf0 command");
         if cmd.name != "connect" {
             continue;
         }
