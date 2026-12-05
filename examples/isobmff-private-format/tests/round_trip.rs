@@ -5,7 +5,6 @@
 
 use std::path::PathBuf;
 
-
 use broadcast_core::ids::TrackId;
 use isobmff::box_support::OpaqueBox;
 use isobmff::plan::{MovieShell, OwnedPlan, PlanBuilder, PlanSample};

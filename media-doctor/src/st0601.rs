@@ -112,8 +112,8 @@ fn timestamp_scalar(micros: i64) -> PayloadScalar {
 
 #[cfg(test)]
 mod tests {
-    use test_harness::values::timescale;
     use broadcast_core::ids::TrackId;
+    use test_harness::values::timescale;
     use transmux::ir::DataIdentity;
 
     use super::*;

@@ -72,10 +72,7 @@ pub fn scan(root: &Path) -> Vec<String> {
             if !is_helper || trimmed.contains("self") {
                 continue;
             }
-            if ALLOW
-                .iter()
-                .any(|e| e.path == rel && e.line == trimmed)
-            {
+            if ALLOW.iter().any(|e| e.path == rel && e.line == trimmed) {
                 continue;
             }
             bad.push(format!("{rel}: {trimmed}"));
@@ -118,13 +115,14 @@ fn every_allowed_line_still_matches() {
     for entry in ALLOW {
         let text = fs::read_to_string(root.join(entry.path)).expect("allowlisted file exists");
         if !text.lines().any(|line| line.trim() == entry.line) {
-            stale.push(format!(
-                "{}: {} ({})",
-                entry.path, entry.line, entry.reason
-            ));
+            stale.push(format!("{}: {} ({})", entry.path, entry.line, entry.reason));
         }
     }
-    assert!(stale.is_empty(), "stale allowlist entries:\n{}", stale.join("\n"));
+    assert!(
+        stale.is_empty(),
+        "stale allowlist entries:\n{}",
+        stale.join("\n")
+    );
 }
 
 #[test]

@@ -154,7 +154,6 @@ pub fn apply_overrides(
 
 #[cfg(test)]
 mod tests {
-    use test_harness::values::timescale;
     use super::*;
     use crate::ir::{CodecConfig, DataCarriage, DataIdentity};
     use broadcast_bitstream::MpegAudioLayer;
@@ -162,6 +161,7 @@ mod tests {
     use isobmff::{
         DecoderConfigDescriptor, DecoderSpecificInfo, ESDescriptor, EsdsBox, SLConfigDescriptor,
     };
+    use test_harness::values::timescale;
 
     fn ids(ids: &[u32]) -> impl Iterator<Item = TrackId> + '_ {
         ids.iter().map(|&i| TrackId::new(i))

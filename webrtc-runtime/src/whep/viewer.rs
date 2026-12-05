@@ -229,9 +229,9 @@ pub fn timer_error(events: &[MediaEvent]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use test_harness::values::timescale;
     use super::*;
     use bytes::Bytes;
+    use test_harness::values::timescale;
 
     /// A minimal RFC 3550 §5.1 packet: `[0x80, 96]`, sequence 1, timestamp
     /// 1000, SSRC 0xDEADBEEF, two payload bytes.

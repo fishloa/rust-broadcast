@@ -135,10 +135,10 @@ impl PayloadRegistry {
 
 #[cfg(test)]
 mod tests {
-    use test_harness::values::timescale;
     use super::*;
     use crate::ir::{CodecConfig, DataIdentity};
     use bytes::Bytes;
+    use test_harness::values::timescale;
 
     struct NeverClaims;
 

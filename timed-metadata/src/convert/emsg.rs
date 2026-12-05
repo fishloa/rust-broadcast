@@ -106,9 +106,9 @@ pub fn emsg_to_scte35(emsg_bytes: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use test_harness::values::timescale;
     use super::*;
     use alloc::string::ToString;
+    use test_harness::values::timescale;
 
     fn splice_2002() -> alloc::vec::Vec<u8> {
         test_fixtures::read("scte35/splice-insert-2002.bin")

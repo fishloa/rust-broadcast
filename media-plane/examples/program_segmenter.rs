@@ -1,8 +1,8 @@
 //! Cut a real MPEG-2 capture into parts and segments with `ProgramSegmenter`.
 
 use std::convert::Infallible;
-use std::num::NonZeroUsize;
 use std::io::Read;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 

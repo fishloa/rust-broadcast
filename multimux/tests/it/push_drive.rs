@@ -130,7 +130,7 @@ impl PushTransport for ScriptedTransport {
 fn data_spec() -> TrackSpec {
     TrackSpec::new(
         TrackId::new(TRACK),
-        test_harness::values::timescale(90_000),
+        timescale(90_000),
         CodecConfig::Data {
             identity: DataIdentity::Ts {
                 stream_type: 0x06,

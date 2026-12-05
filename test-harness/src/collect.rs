@@ -1781,9 +1781,9 @@ pub fn isobmff_limits() -> isobmff::Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use test_harness::values::timescale;
     use broadcast_core::ids::TrackId;
     use broadcast_core::stage::Instant;
+    use test_harness::values::timescale;
     use transmux::TrackSpec;
     use transmux::ir::{CodecConfig, DataCarriage, DataIdentity, SampleFlags};
     use transmux::mux_stage::{MuxInput, MuxOutput};
@@ -1930,11 +1930,11 @@ mod tests {
 #[cfg(test)]
 mod equality_tests {
     use super::*;
-    use test_harness::values::timescale;
     use broadcast_core::ids::TrackId;
     use mpeg_ts::pid::Pid;
     use mpeg_ts::ts::Pcr;
     use std::sync::Arc;
+    use test_harness::values::timescale;
     use transmux::ir::{
         CodecConfig, DataCarriage, DataIdentity, DegradationRecord, DisplayInfo, EventProvenance,
         InputDegradation, Provenance, SampleFlags, SampleProtection, SampleTiming,
