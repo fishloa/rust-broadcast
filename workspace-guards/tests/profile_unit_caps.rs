@@ -124,6 +124,9 @@ fn document_and_media_unit_caps_are_equal_and_4k_safe() {
     equal_caps("dash utc body", |p| {
         dash_runtime::client::DashBounds::for_profile(p).utc_max_body_bytes
     });
+    caps("dash ingest object", |p| {
+        dash_runtime::ingest::DashifIngestLimits::for_profile(p).max_buffered_object_bytes
+    });
     caps("carousel module", |p| {
         dvb_si::carousel::ReassemblerLimits::for_profile(p).max_module_size as usize
     });

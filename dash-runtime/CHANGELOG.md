@@ -279,3 +279,7 @@ All notable changes to dash-runtime will be documented in this file.
 - With `cross_origin_urls` off, an MPD `<Location>` and the redirect `final_url` the host reports (live refresh and static open alike) are no longer followed or adopted when they leave the MPD's origin (scheme, host, port); a hostile MPD could otherwise steer every refresh to `http://169.254.169.254/...`. A `Location` or `final_url` whose scheme is not `http`/`https` (`file:`, `data:`, `ftp:`) is never used, with the pin on or off. A refused value falls back to the original MPD URL.
 - Init, index and media URLs with a scheme other than `http`/`https` are dropped when the Representation is built: `file:` and the like as `DropCause::UnusableUrl`, `data:` as `DropCause::Unsupported(Unsupported::DataUrl)`.
 - With `cross_origin_urls` off, BaseURL alternates on a foreign origin are removed from the candidate list, so a pinned client is not made fatal (`UnsupportedAddressing { reason: "cross_origin" }`) by failing over onto one; a foreign alternate ranked first no longer hides a same-origin one.
+
+### Changed
+
+- `DashifIngestLimits::max_buffered_object_bytes` is 64 MiB on every profile (was 4/16/64/256 MiB), so one 4K media object fits on Embedded (#4809).
