@@ -6,6 +6,7 @@
 
 - RTMP push transports receive a parsed `RtmpTarget` through `RtmpTransportConfig::new`; the transport no longer splits the configured URL a second time. `RtmpTransportConfig::default`, `with_app` and `with_stream_key` are removed, and the `test-seams` `tc_url_for_test` uses the shared parser (#4783).
 - RTMP push outputs take `app` and stream key from `RtmpTarget::parse`: the URL's query stays on the key (`key?token=abc`) and percent-encoded path text is decoded (`a%20b` becomes `a b`). The first path segment is the app and every later non-empty segment is part of the key, so `rtmp://h/app/inst/key` publishes to app `app` with key `inst/key`; a URL with only an app keeps that app with the configured default key, and the defaults apply only when the URL names no app (#4783).
+- File pacing and segmenter clocks now follow the caller-supplied `broadcast_core::stage::Instant` that already flows through ingest: the file reader converts `next_due` back to a wall deadline for `tokio::time::sleep`, and segmenters read the driver's latest stage instant rather than a host clock (#4801).
 - The trunk, ingest, segmenter, pending, publish-queue, audio-follower, pre-programme hold and push-interleave bounds come from the `Profile::Server` presets of `media-plane` and `transmux`; the private `BASE_TRUNK_LIMITS`, `PENDING_LIMITS`, `SEGMENTER_LIMITS` and `PUBLISH_QUEUE_LIMITS` constants are deleted. The values are unchanged (#4766).
 
 ### Fixed

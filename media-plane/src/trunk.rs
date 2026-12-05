@@ -2787,6 +2787,11 @@ impl SegmentWriter {
     /// `StallIngest` path — a waiter is woken only after the entry has
     /// actually landed, never merely because a pin released.
     ///
+    /// This is the crate's one deliberately blocking publish API: it reads the
+    /// host clock for its bounded `StallIngest` wait because it has no caller
+    /// clock argument (the non-blocking path is
+    /// [`SegmentWriter::try_publish_segment`]; its caller supplies the clock).
+    ///
     /// # Errors
     ///
     /// Rejects (before touching anything else) a `sequence_number` that is

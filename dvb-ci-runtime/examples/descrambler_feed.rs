@@ -43,7 +43,11 @@ fn packet(pid: u16) -> [u8; TS_PACKET_SIZE] {
 }
 
 fn main() -> std::io::Result<()> {
-    let driver = Driver::new(MockCaDevice::new([]), driver_bounds());
+    let driver = Driver::new(
+        MockCaDevice::new([]),
+        driver_bounds(),
+        std::sync::Arc::new(|| None),
+    );
     let module_output = packet(CAT_PID).to_vec();
     let data = MockCiDataDevice::new([module_output]);
     let mut descrambler = CaDescrambler::new(driver, data, MAX_STALLED_WRITES);

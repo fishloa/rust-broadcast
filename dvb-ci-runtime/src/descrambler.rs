@@ -50,6 +50,7 @@ use dvb_si::tables::pmt::PmtSection;
 use crate::dataplane::{CiDataDevice, partial_write_progress};
 use crate::device::CaDevice;
 use crate::driver::Driver;
+
 use crate::event::Notification;
 use crate::managed::CaError;
 use mpeg_ts::ts::TS_PACKET_SIZE;
@@ -330,6 +331,7 @@ mod tests {
     use crate::test_support::*;
     use broadcast_core::Parse;
     use mpeg_ts::pid::well_known::CAT as CAT_PID;
+    use std::sync::Arc;
 
     fn packet(pid: Pid, fill: u8) -> Vec<u8> {
         let mut p = vec![fill; TS_PACKET_SIZE];
@@ -790,7 +792,7 @@ mod tests {
 
     #[test]
     fn add_service_delegates() {
-        let d = Driver::new(MockCaDevice::new([]), DRIVER);
+        let d = Driver::new(MockCaDevice::new([]), DRIVER, Arc::new(|| None));
         let mut descrambler = descrambler_with(d, []);
 
         let pmt_bytes = build_clear_pmt_fixture(999);
