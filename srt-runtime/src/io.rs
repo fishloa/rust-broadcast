@@ -1524,6 +1524,34 @@ impl Driver {
         )
     }
 
+    /// Hand every payload the application already queued to the link before a close arms its
+    /// deadline. `SrtSocket::send` returns once a payload is in that queue, so dropping any of
+    /// them here would lose a tail the caller was told had been sent.
+    fn drain_app_out(&mut self, app_out: &mut mpsc::Receiver<Outgoing>) {
+        while let Ok(outgoing) = app_out.try_recv() {
+            let handed_over_at = self.link_now(outgoing.handed_over_at);
+            self.link.send(&outgoing.payload, handed_over_at);
+        }
+    }
+
+    /// Report packets left unacknowledged when a close ends for any reason.
+    fn report_close_damage(&mut self) {
+        let unacked = self.link.buffered_count();
+        if unacked == 0 {
+            return;
+        }
+        let damage = crate::damage::dropped_before_delivery(
+            "SRT close left packets unacknowledged",
+            u64::try_from(unacked).unwrap_or(u64::MAX),
+        );
+        if let Ok(mut slot) = self.close_damage.lock() {
+            *slot = Some(damage.clone());
+        }
+        self.deliver(crate::link::Delivered::from_items(vec![
+            crate::link::DeliveredItem::Damage(damage),
+        ]));
+    }
+
     /// The select loop: socket RX, application-send, and a periodic engine
     /// tick — the tick arm is what keeps retransmit/ACK/NAK progressing when
     /// neither peer is actively sending application data.
@@ -1548,6 +1576,7 @@ impl Driver {
                         }
                         None => {
                             app_open = false;
+                            self.drain_app_out(&mut app_out);
                             close_deadline.get_or_insert(
                                 Instant::now() + self.close_linger.linger,
                             );
@@ -1557,6 +1586,7 @@ impl Driver {
                 maybe = self.close_rx.recv() => {
                     if maybe.is_some() {
                         app_open = false;
+                        self.drain_app_out(&mut app_out);
                         close_deadline.get_or_insert(
                             Instant::now() + self.close_linger.linger,
                         );
@@ -5451,15 +5481,89 @@ mod adapter_tests {
         bytes
     }
 
-    /// Injected loss on the final ACK: a close must wait for the retransmission instead of
-    /// sending SHUTDOWN while the sender still holds the stream's tail.
+    fn nak_for(seq: u32) -> Vec<u8> {
+        use crate::packet::number::SeqNo;
+        use crate::packet::{LossListEntry, NakPacket};
+        let nak = ControlPacket::Nak(NakPacket {
+            timestamp: crate::packet::SrtTimestamp::ZERO,
+            dest_socket_id: crate::packet::SocketId::from_wire(1),
+            entries: alloc::vec![LossListEntry::Single(
+                SeqNo::try_new(seq).expect("fits 31 bits")
+            )],
+        });
+        let mut bytes = alloc::vec![0u8; nak.serialized_len()];
+        nak.serialize_into(&mut bytes).expect("serialize nak");
+        bytes
+    }
+
+    fn data_seqs(sink: &UdpSocket, buf: &mut [u8]) -> Vec<u32> {
+        let mut seqs = Vec::new();
+        while let Ok(n) = sink.try_recv(buf) {
+            if let Ok(SrtPacket::Data(data)) = SrtPacket::parse(&buf[..n]) {
+                if !data.retransmitted {
+                    seqs.push(data.seq_number);
+                }
+            }
+        }
+        seqs
+    }
+
+    /// `send` returns once a payload is in the hand-off queue: a close request must not overtake
+    /// payloads the caller was told were sent.
     #[tokio::test(start_paused = true)]
-    async fn a_close_drains_packets_left_unacknowledged_by_a_lossy_link() {
+    async fn a_close_sends_every_payload_already_queued() {
+        const PAYLOADS: u32 = 6;
         let (mut driver, _rx, datagrams) = test_driver_with_ingress(8192).await;
-        let sink = UdpSocket::bind("127.0.0.1:0").await.expect("SHUTDOWN sink");
+        let sink = UdpSocket::bind("127.0.0.1:0").await.expect("sink bind");
+        driver.peer_addr = sink.local_addr().expect("sink addr");
+        let (close_tx, close_rx) = mpsc::channel(1);
+        driver.close_rx = close_rx;
+        let (app_tx, app_rx) =
+            mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY.get());
+        for _ in 0..PAYLOADS {
+            app_tx
+                .try_send(Outgoing {
+                    payload: Bytes::from_static(b"tail"),
+                    handed_over_at: Instant::now(),
+                })
+                .expect("queue payload");
+        }
+        close_tx.send(()).await.expect("close request");
+        let handle = tokio::spawn(driver.run(app_rx));
+        for _ in 0..20 {
+            tokio::time::advance(Duration::from_millis(10)).await;
+            tokio::task::yield_now().await;
+        }
+        let mut buf = [0u8; 2048];
+        let seqs = data_seqs(&sink, &mut buf);
+        assert_eq!(
+            seqs,
+            (0..PAYLOADS).collect::<Vec<_>>(),
+            "every payload handed to `send` before the close must reach the link"
+        );
+        datagrams
+            .send(Bytes::copy_from_slice(&light_ack(PAYLOADS)))
+            .await
+            .expect("ACK for every queued payload");
+        for _ in 0..5 {
+            tokio::time::advance(Duration::from_millis(10)).await;
+            tokio::task::yield_now().await;
+        }
+        tokio::time::timeout(Duration::from_secs(1), handle)
+            .await
+            .expect("close must finish")
+            .expect("driver task");
+    }
+
+    /// A tail DATA packet is dropped, then NAKed twice inside the retransmit rate-limit window.
+    /// No further ingress arrives: the drain must wake on the link's own keepalive/retransmit
+    /// deadline, recover the packet, and only then send SHUTDOWN.
+    #[tokio::test(start_paused = true)]
+    async fn a_close_keeps_the_link_deadlines_while_draining_a_dropped_tail() {
+        let (mut driver, _rx, datagrams) = test_driver_with_ingress(8192).await;
+        let sink = UdpSocket::bind("127.0.0.1:0").await.expect("sink bind");
         driver.peer_addr = sink.local_addr().expect("sink addr");
         driver.close_linger = CloseTimings::new(Duration::from_secs(5));
-        let damage = Arc::clone(&driver.close_damage);
         let (close_tx, close_rx) = mpsc::channel(1);
         driver.close_rx = close_rx;
         let (app_tx, app_rx) =
