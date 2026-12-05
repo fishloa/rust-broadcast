@@ -14,7 +14,7 @@ fn driver_bounds() -> DriverBounds {
 
 fn main() -> std::io::Result<()> {
     let dev = RecordingCaDevice::new(MockCaDevice::new([vec![tags::C_T_C_REPLY, 0x01, 0x01]]));
-    let mut driver = Driver::new(dev, driver_bounds());
+    let mut driver = Driver::new(dev, driver_bounds(), std::sync::Arc::new(|| None));
     driver.init()?;
     for _ in 0..3 {
         driver.pump(Duration::from_millis(100))?;

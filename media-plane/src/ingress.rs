@@ -938,6 +938,9 @@ pub struct IngestDriver<S: IngestSession> {
     /// what lets an admitted-session driver tell "the publisher spoke" from
     /// "the session merely woke" without the caller having to.
     touched: bool,
+    /// Latest caller-supplied stage instant; downstream segmenters and
+    /// publishing gates pace from this instead of reading a clock.
+    last_now: stage::Instant,
 }
 
 impl<S: IngestSession> IngestDriver<S> {
@@ -962,6 +965,7 @@ impl<S: IngestSession> IngestDriver<S> {
             damage: Box::default(),
             health: HealthState::Establishing,
             touched: false,
+            last_now: stage::Instant::ZERO,
         }
     }
 
@@ -983,6 +987,12 @@ impl<S: IngestSession> IngestDriver<S> {
     /// Monotonically increasing; never resets.
     pub fn refused_program_count(&self) -> u64 {
         self.refused_programs
+    }
+
+    /// The caller's most recent stage instant, for downstream stages that
+    /// need a clock but have no feed of their own.
+    pub fn now(&self) -> stage::Instant {
+        self.last_now
     }
 
     /// How many damage reports this session has produced — see
@@ -1009,6 +1019,7 @@ impl<S: IngestSession> IngestDriver<S> {
     /// A no-op once the session has reached a terminal state — it is never
     /// fed again.
     pub fn feed(&mut self, input: S::In<'_>, now: stage::Instant) {
+        self.last_now = now;
         self.touched = self.health.is_running();
         if !self.health.is_running() {
             return;
@@ -1040,6 +1051,7 @@ impl<S: IngestSession> IngestDriver<S> {
     /// it queued are dispatched, as in [`Self::feed`]. A no-op once
     /// terminated, matching [`Self::feed`].
     pub fn on_deadline(&mut self, now: stage::Instant) {
+        self.last_now = now;
         if !self.health.is_running() {
             return;
         }
@@ -2714,6 +2726,20 @@ mod tests {
             HealthState::Failed(FakeError(reason)) => assert_eq!(*reason, "bad continuity"),
             other => panic!("expected Failed(\"bad continuity\"), got {other:?}"),
         }
+    }
+
+    #[test]
+    fn on_deadline_advances_the_clock_downstream_stages_read() {
+        let session = ScriptedSession::new(vec![]);
+        let mut driver = IngestDriver::new(
+            session,
+            IngestConfig::for_test(handshake())
+                .with_trunk(trunk_config())
+                .with_max_programs(max_programs()),
+        );
+        let now = stage::Instant::from_millis(20);
+        driver.on_deadline(now);
+        assert_eq!(driver.now(), now);
     }
 
     #[test]

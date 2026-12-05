@@ -96,6 +96,7 @@ pub(super) fn build_followers(
     route: &RouteHandle,
     trunk: &Trunk,
     tracks: &[TrackSpec],
+    now: broadcast_core::stage::Instant,
 ) -> Vec<SubtitleFollower> {
     let (pairs, damage) = resolve(route, trunk, tracks);
     let mut followers: Vec<SubtitleFollower> = pairs
@@ -109,6 +110,7 @@ pub(super) fn build_followers(
                 media_plane::publish_queue::PublishQueueLimits::for_profile(
                     broadcast_core::Profile::Server,
                 ),
+                now,
             )
         })
         .collect();
@@ -266,7 +268,12 @@ mod tests {
         };
         let entries = fixture_entries(&base);
         let (route, trunk) = rig();
-        let followers = build_followers(&route, &trunk, &[with_entries(&base, entries)]);
+        let followers = build_followers(
+            &route,
+            &trunk,
+            &[with_entries(&base, entries)],
+            broadcast_core::stage::Instant::ZERO,
+        );
         assert_eq!(followers.len(), 2, "both fixture pages yield followers");
         for follower in &followers {
             assert_eq!(
@@ -286,8 +293,12 @@ mod tests {
         let entries = fixture_entries(&base);
         let (route, trunk) = rig();
         let tracks = vec![with_entries(&base, entries)];
-        let followers =
-            <&RouteHandle as SiblingTrunks>::build_subtitle_followers(&&route, &trunk, &tracks);
+        let followers = <&RouteHandle as SiblingTrunks>::build_subtitle_followers(
+            &&route,
+            &trunk,
+            &tracks,
+            broadcast_core::stage::Instant::ZERO,
+        );
         assert_eq!(
             followers.len(),
             2,
