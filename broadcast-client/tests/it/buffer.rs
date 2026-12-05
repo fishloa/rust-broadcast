@@ -550,30 +550,25 @@ impl Oracle {
                 self.on_sample(track_id, sample, &mut zero, &mut ends);
             }
         }
-        self.ctl.on_chunk(
-            micros_as_duration(now),
-            bytes.len() as u32,
-            pcr.map(clock27),
-        );
+        self.ctl
+            .on_chunk(ts(now), bytes.len() as u32, pcr.map(clock27));
         self.inputs.push(BufferInput::Chunk {
-            now_us: micros_as_duration(now),
+            now: ts(now),
             bytes: bytes.len() as u32,
             pcr: pcr.map(clock27),
         });
         if let Some((t, end)) = zero {
-            self.ctl
-                .on_track_media(micros_as_duration(now), t.value(), clock27(end));
+            self.ctl.on_track_media(ts(now), t.value(), clock27(end));
             self.inputs.push(BufferInput::TrackMedia {
-                now_us: micros_as_duration(now),
+                now: ts(now),
                 track: t.value(),
                 end: clock27(end),
             });
         }
         for (t, end) in ends {
-            self.ctl
-                .on_track_media(micros_as_duration(now), t.value(), clock27(end));
+            self.ctl.on_track_media(ts(now), t.value(), clock27(end));
             self.inputs.push(BufferInput::TrackMedia {
-                now_us: micros_as_duration(now),
+                now: ts(now),
                 track: t.value(),
                 end: clock27(end),
             });
@@ -586,9 +581,9 @@ impl Oracle {
             return;
         }
         let p = self.clock.position(now);
-        self.ctl.on_tick(micros_as_duration(now), p);
+        self.ctl.on_tick(ts(now), p);
         self.inputs.push(BufferInput::Tick {
-            now_us: micros_as_duration(now),
+            now: ts(now),
             pts: p,
         });
         self.drain_events(now);
@@ -1172,8 +1167,8 @@ fn playback_position_none_until_started_then_some() {
         .log()
         .iter()
         .filter_map(|l| match l {
-            BufferInput::Tick { now_us, pts } => {
-                Some((instant_micros(*now_us), pts.map(|p| p.ticks())))
+            BufferInput::Tick { now, pts } => {
+                Some((instant_micros(now.since_epoch()), pts.map(|p| p.ticks())))
             }
             _ => None,
         })

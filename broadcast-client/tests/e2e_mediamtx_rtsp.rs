@@ -934,15 +934,11 @@ fn print_lead_series(label: &str, session: &Session) {
             BufferInput::Unregister { track: t, .. } => {
                 eprintln!("LEAD[{label}] unregister track {t}")
             }
-            BufferInput::TrackMedia {
-                now_us,
-                track,
-                end: e,
-            } => {
+            BufferInput::TrackMedia { now, track, end: e } => {
                 origin = origin.or(Some(*e));
                 end.insert(*track, *e);
-                if buffering_runtime::instant_micros(*now_us) >= next_print {
-                    next_print = buffering_runtime::instant_micros(*now_us) + 250_000;
+                if buffering_runtime::instant_micros(now.since_epoch()) >= next_print {
+                    next_print = buffering_runtime::instant_micros(now.since_epoch()) + 250_000;
                     let o = origin.map_or(0, |o| o.ticks());
                     let per: Vec<String> = end
                         .iter()
@@ -956,7 +952,7 @@ fn print_lead_series(label: &str, session: &Session) {
                         .map_or(0, |m| (m.ticks() as i128 - o as i128) / 27_000);
                     eprintln!(
                         "LEAD[{label}] at={}ms {} min_lead={}ms",
-                        buffering_runtime::instant_micros(*now_us) / 1000,
+                        buffering_runtime::instant_micros(now.since_epoch()) / 1000,
                         per.join(" "),
                         lead
                     );

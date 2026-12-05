@@ -1,6 +1,7 @@
 #![no_main]
 
 use broadcast_common::clock33::Clock27;
+use broadcast_core::stage::Instant;
 use buffering_runtime::{BufferController, Event, Hint, StallMemorySnapshot, micros_as_duration};
 use libfuzzer_sys::fuzz_target;
 
@@ -37,22 +38,22 @@ fuzz_target!(|data: &[u8]| {
         match op[0] % 10 {
             7 => {
                 if let Some(p) = position(wide) {
-                    c.on_track_media(micros_as_duration(now), u32::from(op[1] >> 1) % 20, p);
+                    c.on_track_media(Instant::from_micros(now), u32::from(op[1] >> 1) % 20, p);
                 }
             }
             8 => c.register_track(u32::from(op[1] >> 1) % 20),
             9 => c.unregister_track(u32::from(op[1] >> 1) % 20),
-            0 => c.on_chunk(micros_as_duration(now), b as u32, position(wide)),
-            1 => c.on_chunk(micros_as_duration(now), b as u32, None),
+            0 => c.on_chunk(Instant::from_micros(now), b as u32, position(wide)),
+            1 => c.on_chunk(Instant::from_micros(now), b as u32, None),
             2 => {
                 if let Some(p) = position(wide) {
-                    c.on_media(micros_as_duration(now), p);
+                    c.on_media(Instant::from_micros(now), p);
                 }
             }
-            3 => c.on_tick(micros_as_duration(now), position(wide)),
-            4 => c.on_tick(micros_as_duration(now), None),
+            3 => c.on_tick(Instant::from_micros(now), position(wide)),
+            4 => c.on_tick(Instant::from_micros(now), None),
             5 => c.on_hint(
-                micros_as_duration(now),
+                Instant::from_micros(now),
                 Hint::from_code(u32::from(op[1] >> 1) % 8).unwrap_or(Hint::SourceEnded),
             ),
             _ => {

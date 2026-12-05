@@ -400,7 +400,7 @@ impl Feeder {
             rec!(
                 self,
                 Input::Register {
-                    now_us: self.log.last_now(),
+                    now: broadcast_core::stage::Instant::after_epoch(self.log.last_now()),
                     track: PENDING_TRACK_KEY
                 }
             );
@@ -409,7 +409,7 @@ impl Feeder {
             rec!(
                 self,
                 Input::Unregister {
-                    now_us: self.log.last_now(),
+                    now: broadcast_core::stage::Instant::after_epoch(self.log.last_now()),
                     track: PENDING_TRACK_KEY
                 }
             );
@@ -462,7 +462,7 @@ impl Feeder {
             rec!(
                 self,
                 Input::Unregister {
-                    now_us: self.log.last_now(),
+                    now: broadcast_core::stage::Instant::after_epoch(self.log.last_now()),
                     track: t.value()
                 }
             );
@@ -539,7 +539,7 @@ impl Feeder {
                 rec!(
                     self,
                     Input::Register {
-                        now_us: self.log.last_now(),
+                        now: broadcast_core::stage::Instant::after_epoch(self.log.last_now()),
                         track: t.value()
                     }
                 );
@@ -563,7 +563,7 @@ impl Feeder {
             rec!(
                 self,
                 Input::Unregister {
-                    now_us: self.log.last_now(),
+                    now: broadcast_core::stage::Instant::after_epoch(self.log.last_now()),
                     track: t.value()
                 }
             );
@@ -778,7 +778,7 @@ impl Feeder {
                 rec!(
                     self,
                     Input::Register {
-                        now_us: self.log.last_now(),
+                        now: broadcast_core::stage::Instant::after_epoch(self.log.last_now()),
                         track: t.value()
                     }
                 );
@@ -808,11 +808,15 @@ impl Feeder {
         self.first_media_us.get_or_insert(now_us);
         self.sync_pending(now_us);
         if let Some(c) = &mut self.controller {
-            c.on_track_media(micros_as_duration(now_us), t.value(), clock27(end));
+            c.on_track_media(
+                broadcast_core::stage::Instant::from_micros(now_us),
+                t.value(),
+                clock27(end),
+            );
             rec!(
                 self,
                 Input::TrackMedia {
-                    now_us: micros_as_duration(now_us),
+                    now: broadcast_core::stage::Instant::from_micros(now_us),
                     track: t.value(),
                     end: clock27(end)
                 }
@@ -834,11 +838,15 @@ impl Feeder {
             return;
         };
         let len = u32::try_from(bytes).unwrap_or(u32::MAX);
-        c.on_chunk(micros_as_duration(now_us), len, pcr.map(clock27));
+        c.on_chunk(
+            broadcast_core::stage::Instant::from_micros(now_us),
+            len,
+            pcr.map(clock27),
+        );
         rec!(
             self,
             Input::Chunk {
-                now_us: micros_as_duration(now_us),
+                now: broadcast_core::stage::Instant::from_micros(now_us),
                 bytes: len,
                 pcr: pcr.map(clock27)
             }
@@ -858,11 +866,11 @@ impl Feeder {
         self.log.now(now_us);
         self.ensure_controller();
         if let Some(c) = &mut self.controller {
-            c.on_hint(micros_as_duration(now_us), h);
+            c.on_hint(broadcast_core::stage::Instant::from_micros(now_us), h);
             rec!(
                 self,
                 Input::Hint {
-                    now_us: micros_as_duration(now_us),
+                    now: broadcast_core::stage::Instant::from_micros(now_us),
                     hint: h
                 }
             );
@@ -876,11 +884,14 @@ impl Feeder {
         self.sync_pending(now_us);
         self.expire_held(now_us);
         if let Some(c) = &mut self.controller {
-            c.on_tick(micros_as_duration(now_us), pts.map(clock27));
+            c.on_tick(
+                broadcast_core::stage::Instant::from_micros(now_us),
+                pts.map(clock27),
+            );
             rec!(
                 self,
                 Input::Tick {
-                    now_us: micros_as_duration(now_us),
+                    now: broadcast_core::stage::Instant::from_micros(now_us),
                     pts: pts.map(clock27)
                 }
             );

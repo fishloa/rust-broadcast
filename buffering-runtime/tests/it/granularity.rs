@@ -10,12 +10,17 @@
 //! `t + 0.9 s` every 40 ms, audio end advancing in `burst_us` steps every
 //! `burst_us`. Each scenario is mutation-checked (see the comments).
 
+fn as_instant(span: Duration) -> Instant {
+    Instant::from_nanos(span.as_nanos().try_into().unwrap_or(u64::MAX))
+}
+
 const fn dur(us: u64) -> Duration {
     Duration::from_micros(us)
 }
 use broadcast_common::clock33::Clock27;
 use broadcast_common::clock33::PCR_WRAP_27MHZ;
 use broadcast_common::clock33::{PCR_EXT_MODULUS, PCR_HZ};
+use broadcast_core::stage::Instant;
 use buffering_runtime::{
     BufferController, ConfigField, ControllerConfig, Error, Event, PolicyConfig, State,
 };
@@ -76,9 +81,9 @@ impl Sim {
     fn new(cfg: ControllerConfig, burst_us: u64) -> Self {
         let mut c = BufferController::new(cfg, None).unwrap();
         let t = 1_000_000;
-        c.on_chunk(us(t), 1000, Some(at(0)));
-        c.on_track_media(us(t), AUDIO, at(0));
-        c.on_track_media(us(t), VIDEO, at(0));
+        c.on_chunk(as_instant(us(t)), 1000, Some(at(0)));
+        c.on_track_media(as_instant(us(t)), AUDIO, at(0));
+        c.on_track_media(as_instant(us(t)), VIDEO, at(0));
         Self {
             c,
             t,
@@ -123,22 +128,25 @@ impl Sim {
         self.t += STEP_US;
         let rel = self.t - 1_000_000;
         if rel.is_multiple_of(20_000) {
-            self.c.on_chunk(us(self.t), 1000, Some(at(rel)));
+            self.c.on_chunk(as_instant(us(self.t)), 1000, Some(at(rel)));
         }
         if rel.is_multiple_of(40_000) {
-            self.c.on_track_media(us(self.t), VIDEO, at(rel + 900_000));
+            self.c
+                .on_track_media(as_instant(us(self.t)), VIDEO, at(rel + 900_000));
         }
         if self.burst_us == 0 {
             if rel.is_multiple_of(20_000) {
-                self.c.on_track_media(us(self.t), AUDIO, at(rel));
+                self.c
+                    .on_track_media(as_instant(us(self.t)), AUDIO, at(rel));
             }
         } else if self.t >= self.next_burst {
             self.next_burst += self.period_us;
             self.audio_us += self.burst_us;
-            self.c.on_track_media(us(self.t), AUDIO, at(self.audio_us));
+            self.c
+                .on_track_media(as_instant(us(self.t)), AUDIO, at(self.audio_us));
         }
         let p = Some(self.pos());
-        self.c.on_tick(us(self.t), p);
+        self.c.on_tick(as_instant(us(self.t)), p);
         self.drain();
     }
     fn run(&mut self, dur_us: u64) {
@@ -281,32 +289,32 @@ fn a_global_data_gap_is_not_delivery_granularity() {
     let mut c = BufferController::new(crate::support::controller_config(), None).unwrap();
     let mut t = 1_000_000u64;
     let mut rel = 0u64;
-    c.on_chunk(us(t), 1, Some(at(0)));
-    c.on_track_media(us(t), AUDIO, at(0));
+    c.on_chunk(as_instant(us(t)), 1, Some(at(0)));
+    c.on_track_media(as_instant(us(t)), AUDIO, at(0));
     for _ in 0..200 {
         t += 20_000;
         rel += 20_000;
-        c.on_chunk(us(t), 1, Some(at(rel)));
-        c.on_track_media(us(t), AUDIO, at(rel));
+        c.on_chunk(as_instant(us(t)), 1, Some(at(rel)));
+        c.on_track_media(as_instant(us(t)), AUDIO, at(rel));
     }
     assert_eq!(c.target(), us(300_000));
     t += 1_200_000;
     rel += 1_200_000;
-    c.on_chunk(us(t), 1, Some(at(rel)));
-    c.on_track_media(us(t), AUDIO, at(rel));
+    c.on_chunk(as_instant(us(t)), 1, Some(at(rel)));
+    c.on_track_media(as_instant(us(t)), AUDIO, at(rel));
     assert!(c.target() < us(1_000_000), "target {:?}", c.target());
 
     let mut c2 = BufferController::new(crate::support::controller_config(), None).unwrap();
     let mut t2 = 1_000_000u64;
-    c2.on_chunk(us(t2), 1, Some(at(0)));
-    c2.on_track_media(us(t2), AUDIO, at(0));
+    c2.on_chunk(as_instant(us(t2)), 1, Some(at(0)));
+    c2.on_track_media(as_instant(us(t2)), AUDIO, at(0));
     for i in 1..=12u64 {
         t2 += 100_000;
-        c2.on_chunk(us(t2), 1, Some(at(i * 100_000)));
+        c2.on_chunk(as_instant(us(t2)), 1, Some(at(i * 100_000)));
     }
-    c2.on_track_media(us(t2), AUDIO, at(1_200_000));
+    c2.on_track_media(as_instant(us(t2)), AUDIO, at(1_200_000));
     // the delivery is folded in at the chunk boundary that ends it
-    c2.on_chunk(us(t2), 1, Some(at(1_200_000)));
+    c2.on_chunk(as_instant(us(t2)), 1, Some(at(1_200_000)));
     assert!(c2.target() >= us(1_300_000), "target {:?}", c2.target());
 }
 
@@ -316,16 +324,16 @@ fn a_global_data_gap_is_not_delivery_granularity() {
 fn a_forward_jump_is_not_delivery_granularity() {
     let mut c = BufferController::new(crate::support::controller_config(), None).unwrap();
     let mut t = 1_000_000u64;
-    c.on_chunk(us(t), 1, Some(at(0)));
-    c.on_track_media(us(t), AUDIO, at(0));
+    c.on_chunk(as_instant(us(t)), 1, Some(at(0)));
+    c.on_track_media(as_instant(us(t)), AUDIO, at(0));
     for i in 1..=10u64 {
         t += 20_000;
-        c.on_chunk(us(t), 1, Some(at(i * 20_000)));
-        c.on_track_media(us(t), AUDIO, at(i * 20_000));
+        c.on_chunk(as_instant(us(t)), 1, Some(at(i * 20_000)));
+        c.on_track_media(as_instant(us(t)), AUDIO, at(i * 20_000));
     }
     t += 20_000;
-    c.on_chunk(us(t), 1, Some(at(220_000)));
-    c.on_track_media(us(t), AUDIO, at(220_000 + 2_500_000));
+    c.on_chunk(as_instant(us(t)), 1, Some(at(220_000)));
+    c.on_track_media(as_instant(us(t)), AUDIO, at(220_000 + 2_500_000));
     assert_eq!(c.target(), us(300_000));
 }
 
