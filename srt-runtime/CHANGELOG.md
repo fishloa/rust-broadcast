@@ -6,6 +6,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-05
 ### Added
 
 - `arq::ArqBounds`, `arq::ReceiverBounds`, `arq::SenderBounds`, `io::ListenerLimits` and `handshake_sm::HandshakeConfig` carry `for_profile(broadcast_core::Profile)` presets with typed `with_*` setters; the test-only `HandshakeConfig::default` is deleted (#4766, #4775). `link::LinkCadence`, `io::ChannelCapacities` and `io::IoConfig` carry presets too; `IoConfig::for_profile(Profile::Server)` is the adapter configuration `multimux` always ran with, and every preset advertises a 1500-byte MTU.

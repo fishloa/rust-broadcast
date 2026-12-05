@@ -6,6 +6,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-05
 ### Breaking
 
 - `InvalidStatusCode` keeps its number private: build it with `new` and read it with `get` (#4800).

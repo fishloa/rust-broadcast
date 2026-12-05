@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [9.1.0] - 2026-12-05
 ### Changed
 - Embedded preset values are measured where the harness exercises them and reasoned elsewhere; see `docs/presets/EMBEDDED-MEASUREMENTS.md` (#4834).
 

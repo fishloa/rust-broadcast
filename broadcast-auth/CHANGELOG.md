@@ -6,6 +6,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-05
 ### Breaking
 
 - `HttpAuthError` keeps its diagnostic string private: build it with `HttpAuthError::new` and read it with `get` (#4800).

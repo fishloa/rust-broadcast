@@ -6,6 +6,7 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-05
 ### Breaking
 
 - `RetentionLimits::unset()` is replaced by `RetentionLimits::unlimited()`: the two `Option` fields become `RetentionCap::{Limited, Unlimited}`, so an unlimited axis is an explicit variant rather than an absent value. `RetentionLimits` and `fs::CacheLimits` gain `for_profile` and typed `with_*` setters (#4766).

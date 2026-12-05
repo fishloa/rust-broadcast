@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-05
 ### Breaking
 
 - The buffered-input replay path passes `broadcast_core::stage::Instant` to `buffering-runtime` instead of a `Duration` since the host origin; the session's own clock inputs are unchanged (#4802).

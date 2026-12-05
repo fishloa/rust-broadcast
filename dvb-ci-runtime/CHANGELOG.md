@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-05
 ### Breaking
 - Callers of `dvb_ci::ResourceId` and `dvb_ci::tpdu::SbValue` use `new`/`from_byte` and `get` instead of tuple literals and `.0` (#4800).
 

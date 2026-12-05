@@ -1,6 +1,6 @@
 [package]
 name         = "broadcast-common"
-version      = "15.0.0"
+version      = "15.1.0"
 edition      = "2024"
 description  = "Foundation for the rust-broadcast crates: CRC-32/MPEG-2, BCD + MJD time codecs, hex and base64 codecs, 33-bit/PCR clock arithmetic, wrap-safe modular counters, SDP media sections and the bounded XML reader. no_std + alloc."
 license      = "MIT OR Apache-2.0"
@@ -39,7 +39,7 @@ base64 = ["dep:base64"]
 
 
 [dependencies]
-broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 # Default build stays lean — consumers of broadcast_common pay for nothing they aren't
 # already paying for downstream.
 # Hex codec backing `hex::hex_encode` (SP5). `alloc` only: the crate stays no_std.

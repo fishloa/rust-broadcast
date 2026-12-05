@@ -17,13 +17,13 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 rmt-flute         = { path = "../rmt-flute",         version = "0.12.0", default-features = false }
 thiserror         = { version = "2", default-features = false }
 serde             = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }
 
 [dev-dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.0.0",   default-features = false, features = ["std"] }
+broadcast-common = { path = "../broadcast-common", version = "15.1.0",   default-features = false, features = ["std"] }
 test-fixtures = { path = "../test-fixtures" }
 
 [features]

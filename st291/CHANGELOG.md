@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-05
 ### Breaking
 
 - `rtp::ExtendedSequenceNumber` keeps its high half private: build it with `new` and read it with `value` (#4800).

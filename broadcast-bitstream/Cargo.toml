@@ -1,6 +1,6 @@
 [package]
 name         = "broadcast-bitstream"
-version      = "0.1.0"
+version      = "0.1.1"
 edition      = "2024"
 description  = "Codec bitstream parsers for rust-broadcast: the exp-Golomb/RBSP bit reader, NAL classification, SPS/slice/interlace facts, HDR metadata, AAC AudioSpecificConfig and ADTS, AC-3/E-AC-3, AC-4, DTS core, MHAS framing, the MPEG-2 video sequence header and the MPEG-1/2/2.5 audio frame header, plus the AFD and bar data the video codecs carry. Parses facts only; holds no decoder. no_std + alloc."
 license      = "MIT OR Apache-2.0"
@@ -16,7 +16,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 thiserror  = { version = "2", default-features = false }
 # Start-code scan (`annexb::find_start_code_prefix`): find each `01` byte
 # instead of testing every offset. no_std without its `std` feature.
@@ -25,7 +25,7 @@ serde      = { version = "1", default-features = false, features = ["derive", "a
 # The ISOBMFF decoder-configuration-record wrappers (`avcC` parameter sets) live
 # behind this optional feature, so a consumer that only splits Annex B never
 # pulls the box layer in.
-isobmff    = { path = "../isobmff", version = "0.1.0", default-features = false, optional = true }
+isobmff    = { path = "../isobmff", version = "0.1.1", default-features = false, optional = true }
 
 [features]
 default = ["std", "h264", "hevc", "vvc", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio"]

@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-05
 ### Fixed
 
 - The Annex B access-unit scanner advances past a start code by its named prefix length (#4774).

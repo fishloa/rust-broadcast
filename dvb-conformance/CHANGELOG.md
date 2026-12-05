@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [17.1.0] - 2026-12-05
 ### Added
 
 - `Config::for_profile` and `ConformanceMonitor::for_profile` size the tracked-SI-key cap by `broadcast_core::Profile` (Headend: the production 1024 keys); every TR 101 290 timing keeps the specification's value, and a typed `with_*` setter replaces any field (#4766).

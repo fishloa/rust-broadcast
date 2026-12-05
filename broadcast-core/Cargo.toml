@@ -1,6 +1,6 @@
 [package]
 name         = "broadcast-core"
-version      = "0.1.0"
+version      = "0.1.1"
 edition      = "2024"
 description  = "Frozen wire-format contract for the rust-broadcast crates: symmetric Parse/Serialize traits, checked field-width helpers, MSB-first bit I/O, reserved-bit fields, media timescales, the shared error kinds and the CENC scheme identity. no_std + alloc."
 license      = "MIT OR Apache-2.0"

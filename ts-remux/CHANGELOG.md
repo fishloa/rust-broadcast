@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-05
 ### Changed
 
 - Copied `nz` and `timescale` test helpers now use `test_harness::values`; the `one_test_helper_home` guard pins the one home (#4794).

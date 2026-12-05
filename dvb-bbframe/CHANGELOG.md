@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [17.1.0] - 2026-12-05
+
+### Changed
+- Dependency/epoch bump only (follows broadcast-common, broadcast-core); no functional change.
+
 ## [17.0.0] - 2026-12-04
 ### Breaking
 

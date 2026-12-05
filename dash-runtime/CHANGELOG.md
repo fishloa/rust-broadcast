@@ -4,6 +4,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-05
 ### Breaking
 
 - `PeriodDocument::new` is no longer `const` and returns `Result<Self, DurationError>`: it refuses a zero target duration or part target with `DurationError::ZeroDuration` instead of letting the MPD renderer panic in debug builds or emit `PT0S` in release. Its fields are private behind accessors, so no caller can reintroduce a zero after construction. `xs_duration_secs_checked` is deleted (#4786).

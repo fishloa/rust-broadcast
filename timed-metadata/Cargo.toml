@@ -1,6 +1,6 @@
 [package]
 name         = "timed-metadata"
-version      = "0.13.0"
+version      = "0.13.1"
 edition      = "2024"
 license      = "MIT OR Apache-2.0"
 repository   = "https://github.com/fishloa/rust-broadcast"
@@ -15,14 +15,14 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-scte35-splice = { path = "../scte35-splice", version = "9.0.0", default-features = false }
-isobmff       = { path = "../isobmff",       version = "0.1.0", default-features = false }
-broadcast-common    = { path = "../broadcast-common",    version = "15.0.0", default-features = false }
-broadcast-core = { path = "../broadcast-core", version = "0.1.0", default-features = false }
+scte35-splice = { path = "../scte35-splice", version = "9.1.0", default-features = false }
+isobmff       = { path = "../isobmff",       version = "0.1.1", default-features = false }
+broadcast-common    = { path = "../broadcast-common",    version = "15.1.0", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
 # The shared HLS attribute-list tokenizer/renderer (issue #1140 T12):
 # `daterange.rs` used to carry its own copy of the quoted-comma splitter and
 # hand-format `,NAME="VALUE"` with no validation of interpolated content.
-broadcast-hls = { path = "../broadcast-hls", version = "0.10.0", default-features = false }
+broadcast-hls = { path = "../broadcast-hls", version = "0.10.1", default-features = false }
 thiserror     = { version = "2", default-features = false }
 # RFC 3339 formatting for the wall-clock anchor (SP5); `alloc` only so the crate stays no_std (`jiff/std` rides the `std` feature).
 jiff          = { version = "1", default-features = false, features = ["alloc"] }
