@@ -1532,6 +1532,24 @@ impl Driver {
         }
     }
 
+    /// Arm a close from a request already taken from the channel or one still queued on it, so
+    /// an exit chosen by another select arm cannot lose the tail.
+    fn arm_close(
+        &mut self,
+        app_out: &mut mpsc::Receiver<Outgoing>,
+        app_open: &mut bool,
+        close_deadline: &mut Option<Instant>,
+        request_seen: bool,
+    ) -> bool {
+        if !request_seen && self.close_rx.try_recv().is_err() {
+            return false;
+        }
+        *app_open = false;
+        self.drain_app_out(app_out);
+        close_deadline.get_or_insert(Instant::now() + self.close_linger.linger);
+        true
+    }
+
     /// Report packets left unacknowledged when a close ends for any reason.
     fn report_close_damage(&mut self) {
         let unacked = self.link.buffered_count();
@@ -1565,6 +1583,17 @@ impl Driver {
                 app_open && close_deadline.is_none() && self.link.send_window_open();
 
             tokio::select! {
+                biased;
+                maybe = self.close_rx.recv() => {
+                    if maybe.is_some() {
+                        self.arm_close(
+                            &mut app_out,
+                            &mut app_open,
+                            &mut close_deadline,
+                            true,
+                        );
+                    }
+                }
                 maybe = app_out.recv(), if accept_app_data => {
                     match maybe {
                         Some(outgoing) => {
@@ -1572,27 +1601,25 @@ impl Driver {
                             self.link.send(&outgoing.payload, handed_over_at);
                         }
                         None => {
-                            app_open = false;
-                            self.drain_app_out(&mut app_out);
-                            close_deadline.get_or_insert(
-                                Instant::now() + self.close_linger.linger,
+                            self.arm_close(
+                                &mut app_out,
+                                &mut app_open,
+                                &mut close_deadline,
+                                true,
                             );
                         }
-                    }
-                }
-                maybe = self.close_rx.recv() => {
-                    if maybe.is_some() {
-                        app_open = false;
-                        self.drain_app_out(&mut app_out);
-                        close_deadline.get_or_insert(
-                            Instant::now() + self.close_linger.linger,
-                        );
                     }
                 }
                 maybe = self.rx.recv() => {
                     match maybe {
                         Some(bytes) => self.ingress(bytes),
                         None => {
+                            self.arm_close(
+                                &mut app_out,
+                                &mut app_open,
+                                &mut close_deadline,
+                                false,
+                            );
                             if close_deadline.is_some() {
                                 self.report_close_damage();
                             }
@@ -1612,12 +1639,14 @@ impl Driver {
                 counter.fetch_add(1, Ordering::Relaxed);
             }
             if self.flush_outbound(sent).await.is_err() {
+                self.arm_close(&mut app_out, &mut app_open, &mut close_deadline, false);
                 if close_deadline.is_some() {
                     self.report_close_damage();
                 }
                 break;
             }
             if self.peer_idle(Instant::now()) {
+                self.arm_close(&mut app_out, &mut app_open, &mut close_deadline, false);
                 if close_deadline.is_some() {
                     self.report_close_damage();
                 }
@@ -1630,6 +1659,7 @@ impl Driver {
                 break;
             }
             if self.link.is_ended() || self.stopped {
+                self.arm_close(&mut app_out, &mut app_open, &mut close_deadline, false);
                 if close_deadline.is_some() {
                     self.report_close_damage();
                 }
@@ -5519,16 +5549,52 @@ mod adapter_tests {
         bytes
     }
 
-    fn data_seqs(sink: &UdpSocket, buf: &mut [u8]) -> Vec<u32> {
+    async fn recv_one(sink: &UdpSocket, buf: &mut [u8], deadline: tokio::time::Instant) -> Vec<u8> {
+        const RECV_STEP: Duration = Duration::from_millis(10);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            assert!(!remaining.is_zero(), "timed out waiting for a datagram");
+            let wait = remaining.min(RECV_STEP);
+            match tokio::time::timeout(wait, sink.recv(buf)).await {
+                Ok(result) => {
+                    let n = result.expect("UDP receive");
+                    return buf[..n].to_vec();
+                }
+                Err(_) if remaining > wait => tokio::time::advance(wait).await,
+                Err(_) => panic!("timed out waiting for a datagram"),
+            }
+        }
+    }
+
+    async fn data_seqs(sink: &UdpSocket, buf: &mut [u8], expected: usize) -> Vec<u32> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
         let mut seqs = Vec::new();
-        while let Ok(n) = sink.try_recv(buf) {
-            if let Ok(SrtPacket::Data(data)) = SrtPacket::parse(&buf[..n])
+        while seqs.len() < expected {
+            let bytes = recv_one(sink, buf, deadline).await;
+            if let Ok(SrtPacket::Data(data)) = SrtPacket::parse(&bytes)
                 && !data.retransmitted
             {
                 seqs.push(data.seq_number);
             }
         }
         seqs
+    }
+
+    async fn recv_until(
+        sink: &UdpSocket,
+        buf: &mut [u8],
+        mut found: impl FnMut(&[u8]) -> bool,
+    ) -> Vec<Vec<u8>> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        let mut packets = Vec::new();
+        loop {
+            let bytes = recv_one(sink, buf, deadline).await;
+            let done = found(&bytes);
+            packets.push(bytes);
+            if done {
+                return packets;
+            }
+        }
     }
 
     /// `send` returns once a payload is in the hand-off queue: a close request must not overtake
@@ -5560,7 +5626,12 @@ mod adapter_tests {
                 tokio::task::yield_now().await;
             }
             let mut buf = [0u8; 2048];
-            let seqs = data_seqs(&sink, &mut buf);
+            let seqs = data_seqs(
+                &sink,
+                &mut buf,
+                usize::try_from(PAYLOADS).expect("payload count"),
+            )
+            .await;
             assert_eq!(
                 seqs,
                 (0..PAYLOADS).collect::<Vec<_>>(),
@@ -5608,7 +5679,7 @@ mod adapter_tests {
             tokio::task::yield_now().await;
         }
         let mut buf = [0u8; 2048];
-        let first = data_seqs(&sink, &mut buf);
+        let first = data_seqs(&sink, &mut buf, 2).await;
         assert_eq!(first, vec![0, 1], "the tail DATA was sent once");
 
         datagrams
@@ -5630,10 +5701,13 @@ mod adapter_tests {
             tokio::time::advance(Duration::from_millis(10)).await;
             tokio::task::yield_now().await;
         }
-        assert!(
-            sink.try_recv(&mut buf).is_ok(),
-            "the first retransmit is in flight when the close begins"
-        );
+        recv_until(&sink, &mut buf, |bytes| {
+            matches!(
+                SrtPacket::parse(bytes),
+                Ok(SrtPacket::Data(data)) if data.retransmitted && data.seq_number == 1
+            )
+        })
+        .await;
 
         for _ in 0..150 {
             tokio::time::advance(Duration::from_millis(10)).await;
@@ -5641,17 +5715,22 @@ mod adapter_tests {
         }
         let mut recovered = false;
         let mut shutdown = false;
-        while let Ok(n) = sink.try_recv(&mut buf) {
-            match SrtPacket::parse(&buf[..n]) {
+        let packets = recv_until(&sink, &mut buf, |bytes| {
+            match SrtPacket::parse(bytes) {
                 Ok(SrtPacket::Data(data)) if data.retransmitted && data.seq_number == 1 => {
                     recovered = true;
                 }
                 Ok(SrtPacket::Control(ControlPacket::Shutdown(_))) => shutdown = true,
                 _ => {}
             }
-        }
+            recovered || shutdown
+        })
+        .await;
         assert!(
-            recovered,
+            packets.iter().any(|bytes| matches!(
+                SrtPacket::parse(bytes),
+                Ok(SrtPacket::Data(data)) if data.retransmitted && data.seq_number == 1
+            )),
             "the dropped tail must be retransmitted during the drain"
         );
         assert!(!shutdown, "SHUTDOWN must wait for the recovered tail's ACK");
@@ -5665,16 +5744,13 @@ mod adapter_tests {
             .await
             .expect("close must finish after the recovered tail is ACKed")
             .expect("driver task");
-        let mut shutdown = false;
-        while let Ok(n) = sink.try_recv(&mut buf) {
-            if matches!(
-                SrtPacket::parse(&buf[..n]),
+        recv_until(&sink, &mut buf, |bytes| {
+            matches!(
+                SrtPacket::parse(bytes),
                 Ok(SrtPacket::Control(ControlPacket::Shutdown(_)))
-            ) {
-                shutdown = true;
-            }
-        }
-        assert!(shutdown, "SHUTDOWN follows the ACK of the recovered tail");
+            )
+        })
+        .await;
     }
 
     /// An exit during a drain is damage, not a silent truncation.
@@ -5759,6 +5835,50 @@ mod adapter_tests {
             broadcast_core::damage::DamageKind::MediaUnitDropped
         );
         assert!(report.what().contains("unacknowledged"), "{report:?}");
+    }
+
+    /// A close request pending when the peer-idle exit is chosen must still arm the drain: the
+    /// unacknowledged tail is reported and the peer receives SHUTDOWN.
+    #[tokio::test(start_paused = true)]
+    async fn a_close_pending_at_peer_idle_reports_damage_and_shuts_down() {
+        const IDLE: Duration = Duration::from_millis(10);
+        const ROUNDS: u32 = 20;
+        for round in 0..ROUNDS {
+            let (mut driver, _rx, _datagrams) = test_driver_with_flags(8192, true, 0, IDLE).await;
+            let sink = UdpSocket::bind("127.0.0.1:0").await.expect("sink bind");
+            driver.peer_addr = sink.local_addr().expect("sink addr");
+            driver.close_linger = CloseTimings::new(Duration::from_secs(5));
+            let report_slot = Arc::clone(&driver.close_damage);
+            let (close_tx, close_rx) = mpsc::channel(1);
+            driver.close_rx = close_rx;
+            let (app_tx, app_rx) =
+                mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY.get());
+            app_tx
+                .try_send(Outgoing {
+                    payload: Bytes::from_static(b"tail"),
+                    handed_over_at: Instant::now(),
+                })
+                .expect("queue payload");
+            close_tx.send(()).await.expect("close request");
+            let handle = tokio::spawn(driver.run(app_rx));
+            tokio::time::advance(IDLE * 2).await;
+            tokio::time::timeout(Duration::from_secs(1), handle)
+                .await
+                .expect("close must finish")
+                .expect("driver task");
+            assert!(
+                report_slot.lock().expect("damage slot").is_some(),
+                "round {round}: pending close lost the unacknowledged tail"
+            );
+            let mut buf = [0u8; 2048];
+            recv_until(&sink, &mut buf, |bytes| {
+                matches!(
+                    SrtPacket::parse(bytes),
+                    Ok(SrtPacket::Control(ControlPacket::Shutdown(_)))
+                )
+            })
+            .await;
+        }
     }
 
     // -----------------------------------------------------------------------

@@ -85,6 +85,18 @@ slow-timeout = { period = "60s", terminate-after = 6 }
 filter = 'package(multimux) & test(/seam_tests::mp4_file_memory::/)'
 slow-timeout = { period = "60s", terminate-after = 6 }
 
+# transmux ts_demux_hostile_memory::thousands_of_pids_each_announcing_a_large_pes_stay_under_the_total
+# drives thousands of PIDs each announcing a large PES to prove the total cap
+# holds: 40-56 s on an idle machine, past the default 90 s cap when other lanes
+# share the cores. It is CPU-bound, so contention stretches it. Own cap: 6 x 60 s.
+[[profile.default.overrides]]
+filter = 'package(transmux) & binary(ts_demux_hostile_memory)'
+slow-timeout = { period = "60s", terminate-after = 6 }
+
+[[profile.ci.overrides]]
+filter = 'package(transmux) & binary(ts_demux_hostile_memory)'
+slow-timeout = { period = "60s", terminate-after = 6 }
+
 # Nightly: the full-length soak tests (RUST_BROADCAST_SOAK=1) legitimately run
 # for minutes, so the 90 s PR cap does not apply; a per-test hang is still
 # terminated, after 1 h.
