@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The held-media preset is one `UNIT_BYTES_4K` value, not a select over four equal values (#4809).
+
+### Changed
+
 - `SegmenterLimits::for_profile` IDR hold is 64 MiB on every profile (was 4/16/32/64 MiB) and `FileStreamLimits::for_profile` start window is 64 MiB (was 4/16/16/16 MiB), so a 4K file stream never stalls on a small profile (#4809).
 
 ### Breaking

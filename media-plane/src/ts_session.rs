@@ -2275,14 +2275,8 @@ const HELD_SAMPLES_DEVICE: core::num::NonZeroUsize = crate::preset_units::non_ze
 const HELD_SAMPLES_SERVER: core::num::NonZeroUsize = crate::preset_units::non_zero(65_536);
 /// Headend: 65 536 samples.
 const HELD_SAMPLES_HEADEND: core::num::NonZeroUsize = crate::preset_units::non_zero(65_536);
-/// Embedded: 8 MiB held before the programme is announced. Provisional until measured on armv7/wasm32 (#4766).
-const HELD_BYTES_EMBEDDED: usize = 64 * crate::preset_units::BYTES_PER_MIB;
-/// Device: 32 MiB held.
-const HELD_BYTES_DEVICE: usize = 64 * crate::preset_units::BYTES_PER_MIB;
-/// Server: 64 MiB, the origin's value.
-const HELD_BYTES_SERVER: usize = 64 * crate::preset_units::BYTES_PER_MIB;
-/// Headend: 64 MiB.
-const HELD_BYTES_HEADEND: usize = 64 * crate::preset_units::BYTES_PER_MIB;
+/// Every profile: the shared 4K unit ceiling before the programme is announced (#4809).
+const HELD_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 
 impl HeldLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
@@ -2296,12 +2290,7 @@ impl HeldLimits {
                 HELD_SAMPLES_SERVER,
                 HELD_SAMPLES_HEADEND,
             ),
-            bytes: profile.select(
-                HELD_BYTES_EMBEDDED,
-                HELD_BYTES_DEVICE,
-                HELD_BYTES_SERVER,
-                HELD_BYTES_HEADEND,
-            ),
+            bytes: HELD_BYTES,
         }
     }
 
@@ -2330,22 +2319,22 @@ mod held_limits_presets {
         {
             let limits = HeldLimits::for_profile(Profile::Embedded);
             assert_eq!(limits.samples, HELD_SAMPLES_EMBEDDED, "samples");
-            assert_eq!(limits.bytes, HELD_BYTES_EMBEDDED, "bytes");
+            assert_eq!(limits.bytes, HELD_BYTES, "bytes");
         }
         {
             let limits = HeldLimits::for_profile(Profile::Device);
             assert_eq!(limits.samples, HELD_SAMPLES_DEVICE, "samples");
-            assert_eq!(limits.bytes, HELD_BYTES_DEVICE, "bytes");
+            assert_eq!(limits.bytes, HELD_BYTES, "bytes");
         }
         {
             let limits = HeldLimits::for_profile(Profile::Server);
             assert_eq!(limits.samples, HELD_SAMPLES_SERVER, "samples");
-            assert_eq!(limits.bytes, HELD_BYTES_SERVER, "bytes");
+            assert_eq!(limits.bytes, HELD_BYTES, "bytes");
         }
         {
             let limits = HeldLimits::for_profile(Profile::Headend);
             assert_eq!(limits.samples, HELD_SAMPLES_HEADEND, "samples");
-            assert_eq!(limits.bytes, HELD_BYTES_HEADEND, "bytes");
+            assert_eq!(limits.bytes, HELD_BYTES, "bytes");
         }
     }
 

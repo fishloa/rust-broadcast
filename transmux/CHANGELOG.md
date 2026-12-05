@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Media-unit presets now name `broadcast_core::units::UNIT_BYTES_4K` instead of restating 64 MiB (#4809).
+
+### Changed
+
 - Per-unit caps now 64 MiB on all profiles: RTP access unit was 1/4/4/4 MiB, Program Stream unit was 4/16/64/64 MiB and TS unattributed PES unit was 1/4/4/4 MiB (#4809). Real 4K TS and MP4 fixtures demux under `Profile::Embedded`.
 
 ### Fixed

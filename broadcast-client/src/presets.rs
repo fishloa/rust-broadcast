@@ -43,7 +43,7 @@ const SESSION_MAX_REDIRECTS_HEADEND: u32 = 8;
 /// Every profile: the old Headend manifest ceiling, 16 MiB, a hostile-input bound (#4809).
 const SESSION_MAX_MANIFEST_BYTES: usize = 16 << 20;
 /// Every profile: 64 MiB, a ceiling not an allocation, so a 10 s 4K segment at 50 Mbit/s is never refused.
-const SESSION_MAX_SEGMENT_BYTES: usize = 64 << 20;
+const SESSION_MAX_SEGMENT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Every profile: 4 KiB, far above a 16-byte AES-128 key response.
 const SESSION_MAX_KEY_BYTES: usize = 4096;
 /// Embedded: 2 segment or part requests in flight, one ahead of playback. Provisional until measured on armv7/wasm32 (#4766).
@@ -756,7 +756,7 @@ const SMOOTH_MAX_HELD_BYTES_SERVER: usize = 64 << 20;
 /// Headend: 128 MiB held until every stream has its track id.
 const SMOOTH_MAX_HELD_BYTES_HEADEND: usize = 128 << 20;
 /// Every profile: 64 MiB, a ceiling not an allocation, so a 4K or contribution-rate fragment is never refused.
-const SMOOTH_MAX_FRAGMENT_BYTES: usize = 64 << 20;
+const SMOOTH_MAX_FRAGMENT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Embedded: 2500 chunks per stream plan. Provisional until measured on armv7/wasm32 (#4766).
 const SMOOTH_MAX_PLAN_LEN_EMBEDDED: usize = 2500;
 /// Device: 5000 chunks per stream plan.

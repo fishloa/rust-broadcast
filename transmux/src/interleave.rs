@@ -453,7 +453,7 @@ const INTERLEAVE_MAX_HELD_SAMPLES_HEADEND: core::num::NonZeroUsize =
     crate::units::non_zero(1 << 16);
 /// Every profile: the shared 4K unit ceiling, so one 4K access unit can be held (#4809).
 const INTERLEAVE_MAX_HELD_BYTES: core::num::NonZeroUsize =
-    crate::units::non_zero(64 * crate::units::BYTES_PER_MIB);
+    crate::units::non_zero(broadcast_core::units::UNIT_BYTES_4K);
 
 impl InterleaveLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of

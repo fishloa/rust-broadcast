@@ -19263,11 +19263,11 @@ pub(crate) mod tests {
 
 /// Every profile: 64 MiB, a ceiling not an allocation, so one 4K or contribution-rate intra access unit is never dropped.
 const TS_DEMUX_MAX_PES_UNIT_BYTES: core::num::NonZeroUsize =
-    crate::units::non_zero(64 * crate::units::BYTES_PER_MIB);
+    crate::units::non_zero(broadcast_core::units::UNIT_BYTES_4K);
 /// Every profile: 64 MiB, so one largest access unit is held while its codec config resolves.
-const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES: usize = 64 * crate::units::BYTES_PER_MIB;
+const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Every profile: 64 MiB across all PIDs, room for one largest access unit while a PMT naming many PIDs cannot multiply the per-PID bound.
-const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES: usize = 64 * crate::units::BYTES_PER_MIB;
+const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Every profile: the shared 4K-safe per-unit unattributed PES unit ceiling (#4809).
 const TS_DEMUX_MAX_UNATTRIBUTED_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Embedded: 1024 queued degradation events between drains. Provisional until measured on armv7/wasm32 (#4766).

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Segment and fragment caps now name `broadcast_core::units::UNIT_BYTES_4K` (#4809).
+
+### Changed
+
 - `Config::for_profile` manifest and Smooth manifest caps are 16 MiB on every profile (was 4/4/4/16 MiB); HLS init bytes 64 MiB (was 4/16/64/64 MiB); auth header caps are 32 KiB cookie, 8 KiB path and 256 KiB header (was 4/4/4/16 KiB, 1/1/1/4 KiB and 16/16/16/64 KiB) (#4809). Counts, timings and held capacities still scale.
 
 ### Breaking
