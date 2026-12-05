@@ -28,6 +28,7 @@ fn caps(name: &str, value: impl Fn(Profile) -> usize) {
 
 #[test]
 fn document_and_media_unit_caps_are_equal_and_4k_safe() {
+    assert_eq!(broadcast_core::units::UNIT_BYTES_4K, 64 << 20);
     equal_caps("xml document", |p| {
         broadcast_common::xml_chars::XmlLimits::for_profile(p).max_bytes
     });

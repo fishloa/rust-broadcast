@@ -21,9 +21,6 @@
 /// Bytes in one mebibyte, for the preset byte caps.
 const BYTES_PER_MIB: u64 = 1 << 20;
 
-/// [`BYTES_PER_MIB`] for the 32-bit caps.
-const BYTES_PER_MIB_U32: u32 = 1 << 20;
-
 /// Hostile-input caps for the reader and writer.
 ///
 /// Every field is a number the caller chooses: the crate supplies none, so
@@ -143,11 +140,11 @@ const PRESET_MAX_SAMPLES_PER_TRACK_SERVER: u32 = 50_000_000;
 /// Headend: fifty million samples, the packager's value.
 const PRESET_MAX_SAMPLES_PER_TRACK_HEADEND: u32 = 50_000_000;
 /// Every profile: the shared 4K-safe per-unit sample ceiling (#4809).
-const PRESET_MAX_SAMPLE_BYTES: u32 = 64 * BYTES_PER_MIB_U32;
+const PRESET_MAX_SAMPLE_BYTES: u32 = broadcast_core::units::UNIT_BYTES_4K as u32;
 /// Every profile: the shared 4K-safe per-unit fragment ceiling (#4809).
-const PRESET_MAX_FRAGMENT_BYTES: u64 = 64 * broadcast_core::units::MIB;
+const PRESET_MAX_FRAGMENT_BYTES: u64 = broadcast_core::units::UNIT_BYTES_4K as u64;
 /// Every profile: the shared 4K-safe per-unit metadata item ceiling (#4809).
-const PRESET_MAX_METADATA_ITEM_BYTES: u64 = 64 * broadcast_core::units::MIB;
+const PRESET_MAX_METADATA_ITEM_BYTES: u64 = broadcast_core::units::UNIT_BYTES_4K as u64;
 /// Embedded: 1024 items, a gridded still image. Provisional until measured on armv7/wasm32 (#4766).
 const PRESET_MAX_ITEMS_EMBEDDED: u32 = 1024;
 /// Device: 65 536 items, a large HEIF burst or tiled image.

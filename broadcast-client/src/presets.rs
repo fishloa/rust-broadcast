@@ -577,7 +577,7 @@ const HLS_MAX_INIT_SLOTS_SERVER: usize = 64;
 /// Headend: 256 init segments kept.
 const HLS_MAX_INIT_SLOTS_HEADEND: usize = 256;
 /// Every profile: the shared 4K-safe per-unit init segment ceiling (#4809).
-const HLS_MAX_INIT_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+const HLS_MAX_INIT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Embedded: 1024 diagnostics reported. Provisional until measured on armv7/wasm32 (#4766).
 const HLS_MAX_REPORTED_DIAGNOSTICS_EMBEDDED: usize = 1024;
 /// Device: 2048 diagnostics reported.

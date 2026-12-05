@@ -8,6 +8,10 @@ All notable changes to this crate are documented here. The format follows
 
 ### Changed
 
+- The duplicate `MEDIA_UNIT_MAX_BYTES` is deleted; segment caps name `broadcast_core::units::UNIT_BYTES_4K` (#4809).
+
+### Changed
+
 - `CacheLimits::for_profile` playlist cap is 64 MiB on every profile (was 1/4/16/64 MiB) (#4809).
 ### Changed
 

@@ -117,8 +117,6 @@ pub struct DashConfig {
     pub forced_resync_min_gap: Duration,
 }
 
-/// One media segment's byte ceiling on every profile: a 4K segment must fit on Embedded too, and a ceiling allocates nothing, so profiles differ in counts and concurrency only (#4766).
-const MEDIA_UNIT_MAX_BYTES: usize = 64 << 20;
 
 /// Embedded: the MPD reader bounds for that deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const PULL_MPD_LIMITS_EMBEDDED: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
@@ -736,7 +734,7 @@ impl PullLimits {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_segment_bytes: MEDIA_UNIT_MAX_BYTES,
+            max_segment_bytes: broadcast_core::units::UNIT_BYTES_4K,
             max_inflight_segments: profile.select(
                 PULL_MAX_INFLIGHT_SEGMENTS_EMBEDDED,
                 PULL_MAX_INFLIGHT_SEGMENTS_DEVICE,

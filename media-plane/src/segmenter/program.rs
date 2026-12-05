@@ -6803,7 +6803,7 @@ mod transform_property_tests {
     }
 }
 /// Every profile: the shared 4K-safe per-unit IDR hold ceiling (#4809).
-const SEGMENTER_IDR_HOLD_MAX_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+const SEGMENTER_IDR_HOLD_MAX_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Embedded: 600 video samples, 10 s at 60 fps, before the gate opens anyway. Provisional until measured on armv7/wasm32 (#4766).
 const SEGMENTER_START_GATE_MAX_VIDEO_DROPPED_EMBEDDED: u64 = 600;
 /// Device: 1800 video samples, 30 s at 60 fps.

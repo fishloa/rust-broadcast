@@ -2801,7 +2801,7 @@ const PS_DEMUX_MAX_STREAMS_SERVER: usize = 256;
 /// Headend: 256 elementary streams, the packager's value.
 const PS_DEMUX_MAX_STREAMS_HEADEND: usize = 256;
 /// Every profile: the shared 4K-safe per-unit PES unit ceiling (#4809).
-const PS_DEMUX_MAX_UNIT_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+const PS_DEMUX_MAX_UNIT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Every profile: 3600 ticks of 90 kHz, a 25 frames per second picture.
 const PS_DEMUX_FALLBACK_FRAME_DURATION: u32 = 3600;
 /// Every profile holds the largest PES a 16-bit `PES_packet_length` describes.

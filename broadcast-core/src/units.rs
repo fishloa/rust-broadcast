@@ -24,6 +24,10 @@ pub const BITS_PER_BYTE: u32 = u8::BITS;
 pub const KIB: u64 = 1 << 10;
 /// Bytes in a mebibyte.
 pub const MIB: u64 = KIB << 10;
+/// The one 64 MiB ceiling for one media unit (PES, access unit, sample,
+/// segment or object): a ceiling, not an allocation, so every deployment
+/// profile accepts real 4K media (#4809).
+pub const UNIT_BYTES_4K: usize = 64 * MIB as usize;
 
 /// Greatest common divisor of two values, never below 1 so a caller can always divide by it.
 pub fn gcd(mut a: u64, mut b: u64) -> u64 {

@@ -130,10 +130,8 @@ pub struct DashifIngestConfig {
     pub mpd_limits: broadcast_dash::limits::Limits,
 }
 
-/// One ingested media object's byte ceiling on every profile: a 4K object must fit on Embedded too, and a ceiling allocates nothing (#4766).
-const MEDIA_UNIT_MAX_BYTES: usize = 64 << 20;
 /// Every profile: one 4K media object is a ceiling, not an allocation (#4809).
-const INGEST_MAX_BUFFERED_OBJECT_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+const INGEST_MAX_BUFFERED_OBJECT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 
 /// Embedded: the total buffered object bytes for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const INGEST_BUFFERED_BUDGET_BYTES_EMBEDDED: usize = 16 << 20;
@@ -182,7 +180,7 @@ impl DashifIngestLimits {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_object_bytes: MEDIA_UNIT_MAX_BYTES,
+            max_object_bytes: broadcast_core::units::UNIT_BYTES_4K,
             max_buffered_object_bytes: INGEST_MAX_BUFFERED_OBJECT_BYTES,
             buffered_budget_bytes: profile.select(
                 INGEST_BUFFERED_BUDGET_BYTES_EMBEDDED,

@@ -4,6 +4,10 @@
 
 ### Changed
 
+- The temporary `unit_caps` module is deleted: import `broadcast_core::units::UNIT_BYTES_4K` instead (#4809).
+
+### Changed
+
 - `XmlLimits::for_profile` document cap is 128 MiB on every profile (was 256 KiB/4 MiB/32 MiB/128 MiB) and attribute cap is 4 MiB (was 4 KiB/64 KiB/1 MiB/4 MiB). The new `unit_caps::UNIT_BYTES_4K` is the one 4K-safe per-unit ceiling (#4809).
 
 ### Added

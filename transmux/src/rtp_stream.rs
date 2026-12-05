@@ -2596,7 +2596,7 @@ mod tests {
     }
 }
 /// Every profile: the shared 4K-safe per-unit access unit ceiling (#4809).
-const RTP_STREAM_MAX_AU_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+const RTP_STREAM_MAX_AU_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Embedded: 64 access units awaiting presentation order. Provisional until measured on armv7/wasm32 (#4766).
 const RTP_STREAM_MAX_REORDER_WINDOW_EMBEDDED: usize = 64;
 /// Device: 256 access units, the depacketiser's former value.

@@ -19269,7 +19269,7 @@ const TS_DEMUX_MAX_PROBE_BACKLOG_BYTES: usize = 64 * crate::units::BYTES_PER_MIB
 /// Every profile: 64 MiB across all PIDs, room for one largest access unit while a PMT naming many PIDs cannot multiply the per-PID bound.
 const TS_DEMUX_MAX_PROBE_BACKLOG_TOTAL_BYTES: usize = 64 * crate::units::BYTES_PER_MIB;
 /// Every profile: the shared 4K-safe per-unit unattributed PES unit ceiling (#4809).
-const TS_DEMUX_MAX_UNATTRIBUTED_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+const TS_DEMUX_MAX_UNATTRIBUTED_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Embedded: 1024 queued degradation events between drains. Provisional until measured on armv7/wasm32 (#4766).
 const TS_DEMUX_MAX_DEGRADED_EVENTS_EMBEDDED: usize = 1024;
 /// Device: 65 536 queued degradation events between drains.

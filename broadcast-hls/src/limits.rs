@@ -34,7 +34,7 @@ const HLS_MAX_SEGMENTS_SERVER: usize = 1_000_000;
 /// Headend: 4 000 000 segments, the backstop under the playlist byte cap.
 const HLS_MAX_SEGMENTS_HEADEND: usize = 4_000_000;
 /// Every profile: 64 MiB, a ceiling not an allocation, so a 10 s 4K segment at 50 Mbit/s is never refused.
-const HLS_MAX_SEGMENT_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+const HLS_MAX_SEGMENT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 
 impl Limits {
     /// The [`broadcast_core::Profile`] preset, replaceable through its `with_*`

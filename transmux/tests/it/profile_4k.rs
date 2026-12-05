@@ -82,7 +82,7 @@ fn embedded_ts_profile_demuxes_the_real_4k_fixture() {
     assert!(track.spec.dovi.is_some(), "Dolby Vision record");
     assert_eq!(
         transmux::RtpStreamLimits::for_profile(Profile::Embedded).max_au_bytes,
-        broadcast_common::unit_caps::UNIT_BYTES_4K
+        broadcast_core::units::UNIT_BYTES_4K
     );
 }
 
@@ -101,6 +101,6 @@ fn embedded_mp4_profile_demuxes_the_real_4k_fixture() {
     assert!(track.spec.dovi.is_some(), "Dolby Vision record");
     assert_eq!(
         isobmff::Limits::for_profile(Profile::Embedded).max_sample_bytes as usize,
-        broadcast_common::unit_caps::UNIT_BYTES_4K
+        broadcast_core::units::UNIT_BYTES_4K
     );
 }

@@ -6,6 +6,10 @@ All notable changes to dash-runtime will be documented in this file.
 
 ### Changed
 
+- The duplicate `MEDIA_UNIT_MAX_BYTES` constants are deleted; the segment, object and pending-unit caps name `broadcast_core::units::UNIT_BYTES_4K` (#4809).
+
+### Changed
+
 - `DashBounds::for_profile` UTC response cap is 16 KiB on every profile (was 1/4/4/16 KiB); `PullLimits::for_profile` reads a 64 MiB MPD with 1 MiB attributes on every profile (was 1/4/16/64 MiB and 16/64/256/1024 KiB) (#4809).
 ### Changed
 

@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The duplicate `MEDIA_UNIT_MAX_BYTES` is deleted; pending media caps name `broadcast_core::units::UNIT_BYTES_4K` (#4809).
+
 ### Breaking
 
 - `ClientBounds::max_playlist_failures` is a `broadcast_net::backoff::RetryLimit` instead of a `u32`: `RetryLimit::Forever` replaces the `u32::MAX` that meant retry forever, and `RetryLimit::AtMost(n)` replaces a count `n` (a count of `0` becomes `AtMost(1)`, which gives up on the same first failure) (#4775).

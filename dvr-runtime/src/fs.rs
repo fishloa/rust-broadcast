@@ -37,8 +37,6 @@ use crate::{
     ArchiveConfig, ArchiveContainer, ArchiveError, ArchiveName, ConfigError, PeriodNum, WriterEvent,
 };
 
-/// One media segment's byte ceiling on every profile: a 4K segment must fit on Embedded too, and a ceiling allocates nothing (#4766).
-const MEDIA_UNIT_MAX_BYTES: usize = 64 << 20;
 
 /// Embedded: a few playlists on a small device. Provisional until measured on armv7/wasm32 (#4766).
 const CACHE_ENTRIES_EMBEDDED: usize = 8;
@@ -58,7 +56,7 @@ const CACHE_SEGMENTS_SERVER: usize = 64 << 10;
 /// Headend: a whole multiplex's segments.
 const CACHE_SEGMENTS_HEADEND: usize = 1 << 20;
 /// Every profile: the shared 4K-safe per-unit playlist ceiling (#4809).
-const CACHE_PLAYLIST_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+const CACHE_PLAYLIST_BYTES: usize = 64 << 20;
 
 /// Embedded: few segments in a small playlist. Provisional until measured on armv7/wasm32 (#4766).
 const CACHE_PLAYLIST_SEGMENTS_EMBEDDED: usize = 4096;
@@ -108,7 +106,7 @@ impl CacheLimits {
                     CACHE_PLAYLIST_SEGMENTS_SERVER,
                     CACHE_PLAYLIST_SEGMENTS_HEADEND,
                 ),
-                max_segment_bytes: MEDIA_UNIT_MAX_BYTES,
+                max_segment_bytes: broadcast_core::units::UNIT_BYTES_4K,
             },
         }
     }

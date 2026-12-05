@@ -1059,7 +1059,7 @@ const FILE_STREAM_INTERLEAVE_SKEW: core::time::Duration = core::time::Duration::
 /// Every profile waits 10 s of media for every track to appear, the origin's file value.
 const FILE_STREAM_START_WINDOW: core::time::Duration = core::time::Duration::from_secs(10);
 /// Every profile: the shared 4K-safe per-unit file start window ceiling (#4809).
-const FILE_STREAM_START_WINDOW_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+const FILE_STREAM_START_WINDOW_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Every profile keeps 64 presentation times, above the deepest decoder reorder (16 frames).
 const FILE_STREAM_PTS_WINDOW: usize = 64;
 /// Embedded: 64 samples per drain, short slices on a small core. Provisional until measured on armv7/wasm32 (#4766).
