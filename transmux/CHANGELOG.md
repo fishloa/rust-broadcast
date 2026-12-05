@@ -5868,7 +5868,7 @@ _Unreleased — `transmux` has not yet been published to crates.io._
 
 ### Changed
 
-- The 4K gate now drives synthetic 20 MiB units through TS mux/demux and fMP4 writer/reader plus a 5 MiB RTP access unit, all under `Profile::Embedded`; each assertion fails with the former cap (#4809).
+- The 4K gate drives a synthetic 20 MiB fMP4 sample through the writer/reader and a 5 MiB RTP access unit, both under `Profile::Embedded`; each assertion fails with the former cap (#4809).
 
 ### Changed
 

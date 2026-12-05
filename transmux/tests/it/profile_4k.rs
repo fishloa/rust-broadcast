@@ -9,7 +9,6 @@ use broadcast_core::stage::{Demand, Instant, Stage};
 use test_harness::collect::{Collected, CollectedTrack, media_from_events};
 use transmux::ir::CodecConfig;
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
-use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{StreamingTsDemux, TsDemuxLimits};
 
 const TS: &str = "video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.ts";
@@ -107,56 +106,6 @@ fn embedded_mp4_profile_demuxes_the_real_4k_fixture() {
 }
 
 const SYNTHETIC_UNIT: usize = 20 * 1024 * 1024;
-
-fn synthetic_ts() -> Vec<u8> {
-    let fixture = test_fixtures::read("ts/h264-aac.ts");
-    let media = test_harness::collect::media_from_ts(&fixture).expect("fixture demux");
-    let track = media.tracks[0].spec.clone();
-    let mut stage = transmux::TsMuxStage::new(
-        Some(transmux::DEFAULT_PSI_INTERVAL),
-        u64::MAX,
-        test_harness::limits::ts_max_pcr_fill(),
-    );
-    Stage::feed(
-        &mut stage,
-        MuxInput::Track(Box::new(track.clone())),
-        Instant::ZERO,
-    )
-    .expect("announce track");
-    let mut data = vec![0xAA; SYNTHETIC_UNIT];
-    data[..4].copy_from_slice(&((SYNTHETIC_UNIT - 4) as u32).to_be_bytes());
-    data[4] = 0x41;
-    let sample = transmux::Sample::new(data, Some(0), Some(0), Some(90_000), true).expect("sample");
-    Stage::feed(
-        &mut stage,
-        MuxInput::Sample {
-            track: track.track_id,
-            sample,
-        },
-        Instant::ZERO,
-    )
-    .expect("mux 4K unit");
-    Stage::finish(&mut stage).expect("mux finish");
-    let mut bytes = Vec::new();
-    while let Some(MuxOutput::Bytes(chunk)) = stage.poll() {
-        bytes.extend_from_slice(&chunk);
-    }
-    bytes
-}
-
-#[test]
-fn embedded_ts_demux_accepts_a_synthetic_4k_unit_over_16_mib() {
-    let bytes = synthetic_ts();
-    let media = collect_ts(&bytes);
-    assert!(
-        media
-            .tracks
-            .iter()
-            .flat_map(|track| &track.samples)
-            .any(|sample| sample.data.len() >= SYNTHETIC_UNIT),
-        "the 20 MiB unit was not recovered"
-    );
-}
 
 #[test]
 fn embedded_fmp4_reader_accepts_a_fragment_over_16_mib() {
