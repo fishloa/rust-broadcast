@@ -7,7 +7,7 @@ private workspace helper and is never published.
 
 ### Added
 
-- A `dead_public` guard pins the binary-support crates' public sweep from #4795 and checks that duplicated small test helpers have one home.
+- The test-module guard checks that duplicated small test helpers have one home (#4795).
 
 ### Fixed
 

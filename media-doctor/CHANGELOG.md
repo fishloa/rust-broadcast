@@ -1,11 +1,9 @@
 # Changelog
 
 ## [Unreleased]
-### Breaking
-
-- Unused public setters `WatchLimits::{with_si_gate_capacity,with_conformance_keys,with_scte35}` and `MetricsServerConfig::{with_max_conns,with_io_timeout,with_accept_error_backoff}` are deleted; replace fields in their public literals instead. `payload::PLUGINS` and `st0601::St0601Decoder` are now crate-private, and the duplicated TS-PES test packet helper has one home (#4795).
-
 ### Changed
+
+- `payload::PLUGINS` and `st0601::St0601Decoder` are crate-private, and the duplicated TS-PES test packet helper has one home. Every limit and config preset keeps its typed `with_*` setter (#4795).
 
 - The HLS oracle test fails when `REQUIRE_MSV=1` and `mediastreamvalidator` is absent, so CI's macOS job cannot pass by skipping every case (#4793).
 

@@ -76,7 +76,7 @@ pub struct MetricsServerConfig {
 
 impl MetricsServerConfig {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
-    /// this module, replaceable in the returned literal.
+    /// this module, replaceable through its `with_*` setter.
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
@@ -99,6 +99,27 @@ impl MetricsServerConfig {
                 METRICS_ACCEPT_BACKOFF_HEADEND,
             ),
         }
+    }
+
+    /// Replace [`Self::max_conns`].
+    #[must_use]
+    pub fn with_max_conns(mut self, max_conns: usize) -> Self {
+        self.max_conns = max_conns;
+        self
+    }
+
+    /// Replace [`Self::io_timeout`].
+    #[must_use]
+    pub fn with_io_timeout(mut self, io_timeout: Duration) -> Self {
+        self.io_timeout = io_timeout;
+        self
+    }
+
+    /// Replace [`Self::accept_error_backoff`].
+    #[must_use]
+    pub fn with_accept_error_backoff(mut self, accept_error_backoff: Duration) -> Self {
+        self.accept_error_backoff = accept_error_backoff;
+        self
     }
 
     /// A config with the given connection cap, per-connection deadline and

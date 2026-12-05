@@ -205,6 +205,26 @@ impl WatchLimits {
             },
         }
     }
+    /// Replace [`Self::si_gate_capacity`].
+    #[must_use]
+    pub fn with_si_gate_capacity(mut self, si_gate_capacity: core::num::NonZeroUsize) -> Self {
+        self.si_gate_capacity = si_gate_capacity;
+        self
+    }
+
+    /// Replace [`Self::conformance_keys`].
+    #[must_use]
+    pub fn with_conformance_keys(mut self, conformance_keys: core::num::NonZeroUsize) -> Self {
+        self.conformance_keys = conformance_keys;
+        self
+    }
+
+    /// Replace [`Self::scte35`].
+    #[must_use]
+    pub fn with_scte35(mut self, scte35: scte35_splice::TrackerLimits) -> Self {
+        self.scte35 = scte35;
+        self
+    }
 }
 
 /// Lock after five consecutive sync bytes at a 188-, 192- or 204-byte stride
