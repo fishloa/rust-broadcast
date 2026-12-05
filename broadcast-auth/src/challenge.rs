@@ -176,7 +176,7 @@ pub fn parse_challenges(lines: &[&str], max_challenges: usize) -> ParsedChalleng
                 return out;
             }
             match item
-                .map_err(|e| Error::ChallengeParse(HttpAuthError(e.to_string())))
+                .map_err(|e| Error::ChallengeParse(HttpAuthError::new(e.to_string())))
                 .and_then(convert)
             {
                 Ok(c) => out.challenges.push(c),

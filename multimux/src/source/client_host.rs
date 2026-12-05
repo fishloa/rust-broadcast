@@ -238,9 +238,9 @@ pub(crate) struct SessionStep {
     stalled_seen: bool,
     finite: bool,
     transport_error: Option<String>,
-    #[cfg(all(feature = "test-seams", test))]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     injected_events: std::collections::VecDeque<Event>,
-    #[cfg(all(feature = "test-seams", test))]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     events_drained: usize,
 }
 
@@ -275,7 +275,10 @@ impl SessionStep {
         if let Some(credentials) = credentials {
             session.set_credentials(credentials, now).map_err(|e| {
                 MultimuxError::Auth(broadcast_auth::Error::ChallengeParse(
-                    broadcast_auth::HttpAuthError(format!("{labels}: {e}", labels = labels.what)),
+                    broadcast_auth::HttpAuthError::new(format!(
+                        "{labels}: {e}",
+                        labels = labels.what
+                    )),
                 ))
             })?;
         }
@@ -305,9 +308,9 @@ impl SessionStep {
             stalled_seen: false,
             finite: false,
             transport_error: None,
-            #[cfg(all(feature = "test-seams", test))]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             injected_events: std::collections::VecDeque::new(),
-            #[cfg(all(feature = "test-seams", test))]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             events_drained: 0,
         };
         step.anchor_wall_clock();
@@ -530,14 +533,14 @@ impl SessionStep {
     }
 
     fn next_event(&mut self) -> Option<Event> {
-        #[cfg(all(feature = "test-seams", test))]
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
         if let Some(event) = self.injected_events.pop_front() {
             return Some(event);
         }
         self.session.next_event()
     }
 
-    #[cfg(all(feature = "test-seams", test))]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) fn inject_events(&mut self, events: impl IntoIterator<Item = Event>) {
         self.injected_events.extend(events);
     }
@@ -548,7 +551,7 @@ impl SessionStep {
         let mut drained = 0usize;
         while let Some(event) = self.next_event() {
             drained += 1;
-            #[cfg(all(feature = "test-seams", test))]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             {
                 self.events_drained = drained;
             }
@@ -582,7 +585,7 @@ impl SessionStep {
         let what = self.labels.what;
         let auth = |detail: String| {
             MultimuxError::Auth(broadcast_auth::Error::ChallengeParse(
-                broadcast_auth::HttpAuthError(format!("{what}: {detail}")),
+                broadcast_auth::HttpAuthError::new(format!("{what}: {detail}")),
             ))
         };
         match class {
@@ -621,7 +624,7 @@ impl SessionStep {
     fn http_error(&self, status: http::StatusCode) -> MultimuxError {
         if status == http::StatusCode::UNAUTHORIZED {
             MultimuxError::Auth(broadcast_auth::Error::ChallengeParse(
-                broadcast_auth::HttpAuthError(format!("{}: {status}", self.labels.what)),
+                broadcast_auth::HttpAuthError::new(format!("{}: {status}", self.labels.what)),
             ))
         } else {
             MultimuxError::Connect {
@@ -1025,7 +1028,7 @@ impl TlsHost {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use crate::route::RouteConfig;
@@ -1319,7 +1322,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "test-seams")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[tokio::test]
     async fn a_truncated_finite_body_ending_the_connection_is_a_failure() {
         let mut step = open_step(false);
@@ -1336,7 +1339,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "test-seams")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[tokio::test]
     async fn a_reconnect_is_terminal_without_session_retries_and_retried_with_them() {
         let mut driver = test_driver();
@@ -1365,7 +1368,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "test-seams")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[tokio::test]
     async fn a_not_found_answer_is_terminal_without_session_retries_only() {
         let mut driver = test_driver();
@@ -1385,7 +1388,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "test-seams")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[tokio::test]
     async fn a_forbidden_answer_is_auth_with_retries_and_connect_without() {
         let mut driver = test_driver();
@@ -1409,7 +1412,7 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "test-seams")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[tokio::test]
     async fn a_server_refusal_is_terminal_without_session_retries_only() {
         let mut driver = test_driver();
@@ -1437,7 +1440,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "test-seams")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[tokio::test]
     async fn a_connection_ending_error_fails_the_attempt_and_a_recoverable_one_does_not() {
         let mut driver = test_driver();
@@ -1463,7 +1466,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "test-seams")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[tokio::test]
     async fn a_permanent_error_fails_a_retrying_attempt_and_a_recoverable_one_does_not() {
         let mut driver = test_driver();
@@ -1500,7 +1503,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "test-seams")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[tokio::test]
     async fn the_drain_counter_counts_every_event() {
         let mut step = open_step(false);
@@ -1529,7 +1532,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "test-seams")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[tokio::test]
     async fn a_failed_connection_records_the_transport_error_the_reconnect_reports() {
         let mut step = open_step(false);

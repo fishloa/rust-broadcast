@@ -81,7 +81,6 @@ const RETRY_AFTER: axum::http::HeaderValue = axum::http::HeaderValue::from_stati
 const OPS_PATHS: [&str; 2] = ["/healthz", "/readyz"];
 
 /// Which pool a request draws from.
-#[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Budget {
@@ -108,7 +107,6 @@ impl Budget {
 /// are exempt; a request carrying an `_HLS_msn`/`_HLS_part` query KEY (typed
 /// form parse, never a substring scan) is a blocking reload; the rest are
 /// ordinary. Allocation-free when there is no query string.
-#[doc(hidden)]
 pub fn classify(uri: &Uri) -> Budget {
     if OPS_PATHS.contains(&uri.path()) {
         return Budget::Exempt;
@@ -191,7 +189,7 @@ impl BudgetLimitLayer {
         }
     }
 
-    #[cfg(any(test, feature = "test-seams"))]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     /// Override [`IDLE_WRITE_TIMEOUT`] — the longest a response body may make
     /// no progress before it is failed and its connection closed.
     #[must_use]
@@ -209,7 +207,7 @@ impl BudgetLimitLayer {
     }
 
     /// Free ordinary permits (test-only diagnostic).
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) fn ordinary_available(&self) -> usize {
         self.ordinary.available_permits()
     }
@@ -459,7 +457,7 @@ where
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};

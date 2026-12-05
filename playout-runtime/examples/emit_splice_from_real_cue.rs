@@ -74,7 +74,7 @@ fn main() {
             kind: EntryKind::Programme,
             planned_start: 0,
             source_start_pts: 0,
-            codec_config: CodecConfigId(1),
+            codec_config: CodecConfigId::new(1),
         })
         .unwrap();
     schedule
@@ -83,7 +83,7 @@ fn main() {
             kind: EntryKind::Ad,
             planned_start: NEAREST_KEYFRAME_PTS,
             source_start_pts: 0,
-            codec_config: CodecConfigId(2),
+            codec_config: CodecConfigId::new(2),
         })
         .unwrap();
 

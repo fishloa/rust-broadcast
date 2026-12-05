@@ -2635,7 +2635,6 @@ dependencies = [
  "metrics-exporter-prometheus",
  "mpeg-ps",
  "mpeg-ts",
- "multimux",
  "parking_lot",
  "quick-xml",
  "reqwest",

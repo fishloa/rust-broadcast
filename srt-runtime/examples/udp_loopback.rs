@@ -79,6 +79,7 @@ fn io_config() -> Result<IoConfig, srt_runtime::Error> {
         1000,
         channels,
         MaxBwConfig::Set(125_000_000),
+        srt_runtime::io::CloseTimings::for_profile(broadcast_core::Profile::Server),
     )
 }
 

@@ -1,7 +1,7 @@
 //! The observable counters and per-route limits of one running WHEP route.
 //!
 //! The module is private in a normal build; `output::whep` re-exports the
-//! types under the `test-hooks` feature, which is how a soak test reads them.
+//! types under the crate-private test surface, which is how a soak test reads them.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize};
@@ -34,8 +34,8 @@ pub struct WhepProbes {
 
 impl WhepProbes {
     /// Live session resources (`/whep/session/<id>`); 0 before the route runs.
-    #[cfg(feature = "test-hooks")]
-    pub fn live_resources(&self) -> usize {
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    pub(crate) fn live_resources(&self) -> usize {
         self.resources.get().map_or(0, |r| r.len())
     }
 }

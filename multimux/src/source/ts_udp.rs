@@ -231,7 +231,7 @@ pub async fn run_ts_udp(
 
 const WHAT: &str = "ts/udp";
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use crate::route::RouteConfig;

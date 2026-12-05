@@ -48,7 +48,7 @@ pub async fn load_sdp(spec: &str) -> Result<Vec<u8>> {
     .map_err(read_err)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
 

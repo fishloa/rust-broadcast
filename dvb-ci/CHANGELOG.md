@@ -6,6 +6,10 @@ versioning.
 
 ## [Unreleased]
 
+### Breaking
+
+- `ResourceId` keeps its four octets private: build it with `new` and read it with `get`. `SbValue` keeps its raw octet private: build it with `from_byte` and read it with `get` (#4800).
+
 ## [0.15.0] - 2026-12-04
 ### Breaking
 

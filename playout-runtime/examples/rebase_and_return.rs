@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             kind,
             planned_start,
             source_start_pts,
-            codec_config: CodecConfigId(config),
+            codec_config: CodecConfigId::new(config),
         })?;
     }
     let entries = schedule.entries();

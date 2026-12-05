@@ -1,0 +1,431 @@
+//! RTSP push wire golden (issue #2368): the exact requests and interleaved
+//! RTP packets `RtspTransport` puts on the wire, recorded once against
+//! rtsp-runtime's own sans-IO `ServerSession` and never regenerated.
+//!
+//! The recording pins the whole push choreography — `OPTIONS`, `ANNOUNCE`
+//! (RFC 2326 §10.3) with its SDP body, `SETUP` (§10.4) on the `trackID=0`
+//! control URL with `mode=record`, `RECORD` (§10.11) and every interleaved
+//! `$`-framed RTP packet (§10.12) — so moving the RTP header, the RFC 2250 §2
+//! MP2T packing and the RECORD flow into `rtp-packet`, `transmux` and
+//! `rtsp-runtime` cannot change a single byte a real server sees.
+//!
+//! # Why a relay, and why `ServerSession` rather than `AsyncRtspServer`
+//!
+//! `AsyncRtspServer::next_request` returns parsed events, not the request
+//! bytes a recording must pin. So the push talks to a loopback `TcpListener`
+//! that reads every complete RTSP request off the socket, keeps its raw bytes,
+//! hands them to a real `ServerSession` (which answers them) and writes that
+//! response back; interleaved `$` frames pass straight through to it and are
+//! recorded as they are. Both the requests and the payloads in the golden are
+//! therefore the bytes that crossed the socket, produced by the real client.
+//!
+//! The SSRC and the 90 kHz clock origin are injected
+//! (`RtspTransportConfig::test_wire`), so the RTP timestamps are
+//! deterministic: both batches are pushed inside the instant the connection
+//! is made and share timestamp zero, and the second batch exercises the
+//! sequence-number increment.
+//!
+//! `GOLDEN_BLESS=<dir>` writes the recording instead of comparing it.
+
+use std::time::{Duration, Instant};
+
+use crate::push::rtsp::RtpWireState;
+use crate::push::{PushTransport, RtspTransport, RtspTransportConfig};
+use crate::support::shared_it::fixture_path;
+use rtsp_runtime::{RtspServerConfig, ServerSession, SessionIdSource};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+/// Seconds to wait after RECORD, so its response is read before the first
+/// media packet and every frame lands under the right request.
+/// Mux a whole `Media` through one TS muxer stage.
+#[tokio::test]
+async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
+    use crate::push::rtsp::RTCP_SENDER_REPORT_INTERVAL;
+    use broadcast_core::Parse as _;
+    use rtp_packet::RtpPacket;
+    use rtp_packet::rtcp::SenderReport;
+
+    const MARGIN: Duration = Duration::from_millis(300);
+    const RTP_CLOCK_HZ: i128 = 90_000;
+    const NTP_RTP_TOLERANCE_TICKS: i128 = RTP_CLOCK_HZ / 10;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (sock, _) = listener.accept().await.unwrap();
+        serve(sock).await
+    });
+    let url = format!("rtsp://{addr}/live/key");
+    let cfg = RtspTransportConfig::default().with_test_wire(RtpWireState {
+        ssrc: GOLDEN_SSRC,
+        started: Instant::now(),
+    });
+    let mut transport = tokio::time::timeout(GUARD, RtspTransport::connect(&url, &cfg))
+        .await
+        .expect("connect")
+        .expect("connect");
+    tokio::time::timeout(GUARD, transport.setup(&[]))
+        .await
+        .expect("setup")
+        .expect("setup");
+
+    let batch = ts_batch();
+    for message in &batch {
+        tokio::time::timeout(GUARD, transport.send(message))
+            .await
+            .expect("send")
+            .expect("send");
+    }
+    tokio::time::sleep(RTCP_SENDER_REPORT_INTERVAL + MARGIN).await;
+    for message in batch.iter().take(1) {
+        tokio::time::timeout(GUARD, transport.send(message))
+            .await
+            .expect("send after the report interval")
+            .expect("send after the report interval");
+    }
+    transport.close();
+    let recorded = tokio::time::timeout(GUARD, server)
+        .await
+        .expect("server")
+        .expect("server task");
+    let frames: Vec<(u8, Vec<u8>)> = recorded
+        .into_iter()
+        .flat_map(|entity| entity.frames)
+        .collect();
+
+    let first_report_at = frames
+        .iter()
+        .position(|(channel, _)| *channel == 1)
+        .expect("a sender report on interleaved channel 1");
+    assert!(
+        frames[..first_report_at]
+            .iter()
+            .all(|(channel, _)| *channel != 0),
+        "the sender report must precede the first RTP packet"
+    );
+
+    let mut packet_count = 0u32;
+    let mut octet_count = 0u32;
+    let mut reports = Vec::new();
+    for (channel, payload) in &frames {
+        match channel {
+            0 => {
+                let packet = RtpPacket::parse(payload).expect("RTP packet");
+                assert_eq!(packet.ssrc.get(), GOLDEN_SSRC, "RTP SSRC");
+                packet_count = packet_count.saturating_add(1);
+                octet_count = octet_count.saturating_add(packet.payload.len() as u32);
+            }
+            1 => {
+                let report = SenderReport::parse(payload).expect("RTCP sender report");
+                assert_eq!(report.ssrc.get(), GOLDEN_SSRC, "sender report SSRC");
+                if reports.is_empty() {
+                    assert_eq!(report.packet_count, 0, "first report packet count");
+                    assert_eq!(report.octet_count, 0, "first report octet count");
+                } else {
+                    assert_eq!(report.packet_count, packet_count, "report packet count");
+                    assert_eq!(report.octet_count, octet_count, "report octet count");
+                }
+                reports.push(report);
+            }
+            other => panic!("unexpected interleaved channel {other}"),
+        }
+    }
+    assert!(reports.len() >= 2, "want an initial and a periodic report");
+
+    let first = &reports[0];
+    let last = reports.last().expect("at least one report");
+    let ntp_fixed =
+        |report: &SenderReport| (i128::from(report.ntp_msw) << 32) | i128::from(report.ntp_lsw);
+    let ntp_delta = ntp_fixed(last) - ntp_fixed(first);
+    let rtp_delta = i128::from(last.rtp_timestamp) - i128::from(first.rtp_timestamp);
+    let ntp_ticks = (ntp_delta * RTP_CLOCK_HZ) >> 32;
+    assert!(
+        (ntp_ticks - rtp_delta).abs() <= NTP_RTP_TOLERANCE_TICKS,
+        "NTP/RTP pair drifted: {ntp_ticks} vs {rtp_delta}"
+    );
+}
+
+fn mux_ts(media: &test_harness::collect::Collected) -> Vec<u8> {
+    let mut stage = transmux::TsMuxStage::new(
+        Some(transmux::DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
+    let out = test_harness::collect::drive(&mut stage, media, broadcast_core::stage::Instant::ZERO)
+        .expect("mux to TS");
+    let mut bytes = Vec::new();
+    for output in out {
+        if let transmux::mux_stage::MuxOutput::Bytes(chunk) = output {
+            bytes.extend_from_slice(&chunk);
+        }
+    }
+    bytes
+}
+
+const BEFORE_MEDIA: Duration = Duration::from_millis(100);
+
+/// Boundary between two recorded requests.
+const REQUEST_SEPARATOR: &str = "\n===\n";
+/// The separator before one interleaved payload.
+const FRAME_SEPARATOR: &str = "\n--- frame ";
+
+/// Stands in for the loopback address in the golden, so the recording keeps
+/// its exact bytes without pinning an ephemeral port.
+const DEST_PLACEHOLDER: &str = "<loopback>";
+
+/// Placeholder for the interleaved RTP timestamp (RFC 3550 §5.1), the one
+/// field a wall-clock read still sets: it is the elapsed time since the
+/// connection, so only its presence is pinned, never a value in it.
+const RTP_TIMESTAMP_PLACEHOLDER: &str = "xxxx";
+/// Placeholder for the NTP timestamp of an RTCP sender report (bytes 8..16).
+const NTP_TIMESTAMP_PLACEHOLDER: &str = "nnnnnnnnnnnnnnnn";
+/// Byte range of the NTP timestamp after an SR's common header.
+const RTCP_NTP_AT: std::ops::Range<usize> = 8..16;
+/// Byte range of the RTP timestamp after an SR's common header.
+const RTCP_RTP_AT: std::ops::Range<usize> = 16..20;
+
+/// The bytes of the RTP fixed header up to the timestamp, and of one field.
+const RTP_HEADER_BEFORE_TIMESTAMP: usize = 4;
+const RTP_FIELD_LEN: usize = 4;
+
+/// The pinned SSRC and clock origin (see the module doc).
+const GOLDEN_SSRC: u32 = 0x5EED_2368;
+
+/// Bound on the whole loopback exchange, so a wiring bug fails rather than
+/// hangs.
+const GUARD: Duration = Duration::from_secs(20);
+
+/// RFC 2326 §10.12: the `$` byte that starts an interleaved frame, whose
+/// next byte is the channel and the two after it the payload length.
+const INTERLEAVED_PREFIX: u8 = b'$';
+/// Bytes of a frame between its `$` and its payload.
+const INTERLEAVED_HEADER_LEN: usize = 4;
+
+/// The response `session` answers `request` with, or `None` when the session
+/// rejects it outright.
+fn answer(session: &mut ServerSession, request: &[u8]) -> Option<Vec<u8>> {
+    session
+        .handle_request(request)
+        .ok()
+        .map(|(response, _)| response)
+}
+
+/// The recorded media batch: one second of `fixtures/ts/h264-aac.ts`, so the
+/// packetiser covers whole seven-packet RTP packets and a final partial one.
+fn ts_batch() -> Vec<bytes::Bytes> {
+    let ts = std::fs::read(fixture_path("ts/h264-aac.ts")).expect("h264-aac.ts fixture");
+    let media = test_harness::collect::media_from_ts(&ts).expect("demux h264-aac.ts");
+    let mut second = media.clone();
+    for track in &mut second.tracks {
+        track.samples.retain(|sample| {
+            sample
+                .timing
+                .and_then(|t| t.pts())
+                .is_some_and(|pts| u64::try_from(pts).is_ok_and(|p| p < SECOND))
+        });
+    }
+    let bytes = mux_ts(&second);
+    vec![bytes.into()]
+}
+
+/// One second on the fixture's 90 kHz clock.
+const SECOND: u64 = 90_000;
+
+/// Masks the RTP timestamp of an interleaved payload's hex rendering.
+fn mask_timestamp(hex: &str) -> String {
+    let start = RTP_HEADER_BEFORE_TIMESTAMP * 2;
+    let end = start + RTP_FIELD_LEN * 2;
+    match hex.get(..start).zip(hex.get(end..)) {
+        Some((before, after)) => format!("{before}{RTP_TIMESTAMP_PLACEHOLDER}{after}"),
+        None => hex.to_string(),
+    }
+}
+
+/// Masks the NTP timestamp of a sender report's hex rendering.
+fn mask_sender_report(hex: &str) -> String {
+    let ntp_start = RTCP_NTP_AT.start * 2;
+    let rtp_end = RTCP_RTP_AT.end * 2;
+    match hex.get(..ntp_start).zip(hex.get(rtp_end..)) {
+        Some((before, after)) => {
+            format!("{before}{NTP_TIMESTAMP_PLACEHOLDER}{RTP_TIMESTAMP_PLACEHOLDER}{after}")
+        }
+        None => hex.to_string(),
+    }
+}
+
+/// Lowercase hex with no separators.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// One recorded request with the interleaved payloads that followed it.
+#[derive(Default)]
+struct Recorded {
+    head: String,
+    frames: Vec<(u8, Vec<u8>)>,
+}
+
+impl Recorded {
+    /// Appends this request's head and payloads to `out`.
+    fn render(&self, out: &mut String) {
+        out.push_str(&self.head);
+        for (channel, payload) in &self.frames {
+            out.push_str(FRAME_SEPARATOR);
+            let hex = if *channel == 1 {
+                mask_sender_report(&hex(payload))
+            } else {
+                mask_timestamp(&hex(payload))
+            };
+            out.push_str(&format!("channel {channel} === {hex}\n"));
+        }
+        out.push_str(REQUEST_SEPARATOR);
+    }
+}
+
+/// Replaces CRLF with LF and drops a trailing blank line, so the golden is
+/// diff-friendly; the request bytes themselves are unchanged otherwise.
+fn flatten(head: &[u8]) -> String {
+    String::from_utf8_lossy(head)
+        .replace("\r\n", "\n")
+        .trim_end()
+        .to_string()
+}
+
+/// Serves one push connection until the client closes it, returning every
+/// request with the interleaved payloads that followed it.
+async fn serve(mut sock: tokio::net::TcpStream) -> Vec<Recorded> {
+    let mut session = ServerSession::new(
+        RtspServerConfig::new(
+            rtsp_runtime::RtspLimits {
+                max_head_bytes: 64 * 1024,
+                max_message_bytes: 2 * 1024 * 1024,
+                max_inbound_bytes: 1024 * 1024,
+                max_pending_requests: 64,
+                max_session_warnings: 16,
+                min_keepalive_interval: std::time::Duration::from_secs(1),
+                max_pending_media_frames: 1024,
+                max_drain_items: 64,
+                max_auth_retries: 3,
+                max_auth_challenges: 16,
+            },
+            broadcast_net::timeouts::Timeouts::new(
+                std::time::Duration::from_secs(10),
+                std::time::Duration::from_secs(10),
+                std::time::Duration::from_secs(30),
+                std::time::Duration::from_secs(10),
+            ),
+        )
+        .with_session_ids(SessionIdSource::counter(1)),
+    )
+    .expect("a server session");
+    let mut recorded: Vec<Recorded> = Vec::new();
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = vec![0u8; 8192];
+    loop {
+        let n = match sock.read(&mut chunk).await {
+            Ok(0) | Err(_) => return recorded,
+            Ok(n) => n,
+        };
+        buf.extend_from_slice(&chunk[..n]);
+        loop {
+            if buf.first() == Some(&INTERLEAVED_PREFIX) {
+                if buf.len() < INTERLEAVED_HEADER_LEN {
+                    break;
+                }
+                let channel = buf[1];
+                let len = usize::from(buf[2]) << 8 | usize::from(buf[3]);
+                if buf.len() < INTERLEAVED_HEADER_LEN + len {
+                    break;
+                }
+                let payload = buf[INTERLEAVED_HEADER_LEN..INTERLEAVED_HEADER_LEN + len].to_vec();
+                buf.drain(..INTERLEAVED_HEADER_LEN + len);
+                if let Some(last) = recorded.last_mut() {
+                    last.frames.push((channel, payload));
+                }
+                continue;
+            }
+            let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                break;
+            };
+            let head_len = end + 4;
+            let headers = String::from_utf8_lossy(&buf[..head_len]).into_owned();
+            let body_len = headers
+                .lines()
+                .find_map(|l| {
+                    let (name, value) = l.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())?
+                })
+                .unwrap_or(0);
+            if buf.len() < head_len + body_len {
+                break;
+            }
+            let request: Vec<u8> = buf.drain(..head_len + body_len).collect();
+            recorded.push(Recorded {
+                head: flatten(&request),
+                frames: Vec::new(),
+            });
+            let Some(response) = answer(&mut session, &request) else {
+                return recorded;
+            };
+            if sock.write_all(&response).await.is_err() {
+                return recorded;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn push_wire_matches_the_recorded_golden() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (sock, _) = listener.accept().await.unwrap();
+        serve(sock).await
+    });
+
+    let url = format!("rtsp://{addr}/live/key");
+    let cfg = RtspTransportConfig::default().with_test_wire(RtpWireState {
+        ssrc: GOLDEN_SSRC,
+        started: Instant::now(),
+    });
+    let mut transport = tokio::time::timeout(GUARD, RtspTransport::connect(&url, &cfg))
+        .await
+        .expect("connect must not hang")
+        .expect("connect");
+    tokio::time::timeout(GUARD, transport.setup(&[]))
+        .await
+        .expect("setup must not hang")
+        .expect("setup");
+
+    tokio::time::sleep(BEFORE_MEDIA).await;
+
+    let batch = ts_batch();
+    for _ in 0..2 {
+        for message in &batch {
+            tokio::time::timeout(GUARD, transport.send(message))
+                .await
+                .expect("send must not hang")
+                .expect("send");
+        }
+    }
+    transport.close();
+    let recorded = tokio::time::timeout(GUARD, server)
+        .await
+        .expect("server must finish")
+        .expect("server task");
+    let mut rendered = String::new();
+    for entity in &recorded {
+        entity.render(&mut rendered);
+    }
+
+    let file = "golden/rtsp/push-wire.golden";
+    if let Ok(dir) = std::env::var("GOLDEN_BLESS") {
+        std::fs::create_dir_all(&dir).expect("create golden dir");
+        std::fs::write(std::path::Path::new(&dir).join(file), &rendered).expect("write");
+        return;
+    }
+    let recorded = rendered.replace(&addr.to_string(), DEST_PLACEHOLDER);
+    let expected = std::fs::read_to_string(test_fixtures::path(file)).expect("read golden");
+    assert_eq!(recorded, expected, "{file} differs from the recorded wire");
+}

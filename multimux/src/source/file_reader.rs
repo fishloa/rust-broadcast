@@ -1031,7 +1031,7 @@ impl media_plane::ingress::IngestSession for StreamingFileIngest {
 }
 
 /// Unit tests for the file route's reader task.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod playout_tests {
     use super::*;
 

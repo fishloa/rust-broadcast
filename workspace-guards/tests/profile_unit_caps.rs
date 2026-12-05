@@ -371,6 +371,7 @@ fn check_protocol_runtimes(run: &mut Run) {
     run.all(srt_runtime::link::LinkCadence::for_profile);
     run.all(srt_runtime::io::ChannelCapacities::for_profile);
     run.all(srt_runtime::io::IoConfig::for_profile);
+    run.all(srt_runtime::io::CloseTimings::for_profile);
 }
 
 fn check_client(run: &mut Run) {

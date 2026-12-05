@@ -108,8 +108,8 @@ pub fn run_free(cfg: RemuxConfig, inputs: Vec<(InputId, InputConfig, Vec<u8>)>) 
             ) {
                 panic!(
                     "{e} queued {:?}/{:?} want {want:?} events {:?}",
-                    r.queued(InputId(0)),
-                    r.queued(InputId(1)),
+                    r.queued(InputId::new(0)),
+                    r.queued(InputId::new(1)),
                     run.events.iter().rev().take(6).collect::<Vec<_>>()
                 );
             }

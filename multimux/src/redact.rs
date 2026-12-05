@@ -189,7 +189,7 @@ pub(crate) fn scrub_destination_secrets(text: &str, url: &str) -> String {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
 

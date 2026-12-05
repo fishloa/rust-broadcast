@@ -52,7 +52,7 @@
 //! same single-segment `/:file` shape `crate::origin::resource`'s shared
 //! catch-all owns.
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use broadcast_core::ids::TrackId;
 use std::sync::Arc;
 use std::time::Duration;
@@ -874,7 +874,7 @@ fn parse_seg_filename(file: &str, ext: &str) -> Option<u32> {
     broadcast_net::canonical::decimal(file.strip_prefix("seg-")?.strip_suffix(&suffix)?)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
 

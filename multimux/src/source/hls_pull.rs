@@ -154,7 +154,7 @@ pub async fn run_hls_pull(
     crate::source::finish_vod(route_handle, result)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use crate::route::RouteConfig;
 

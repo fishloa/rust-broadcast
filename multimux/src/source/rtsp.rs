@@ -124,7 +124,7 @@ pub(crate) async fn run_rtsp_with(
     .await
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use crate::error::{Phase, ProtocolFailure};

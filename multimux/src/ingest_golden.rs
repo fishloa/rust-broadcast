@@ -9,7 +9,7 @@
 //! trait, exactly where the two loops diverge today and where the shared
 //! driver will sit — rather than at the transport, which is already shared.
 //!
-//! `test-seams` only: it exists for tests, never for a served route.
+//! test-only: it exists for tests, never for a served route.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -34,11 +34,6 @@ pub struct Recorded {
 }
 
 impl Recorded {
-    /// This event, rendered as one golden line.
-    pub fn event(&self) -> &str {
-        &self.event
-    }
-
     fn of(event: &SessionEvent) -> Self {
         let event = match event {
             SessionEvent::Established => "Established".to_string(),
@@ -230,22 +225,6 @@ impl Recorder {
         let log = self.log.lock();
         log.iter().map(|r| r.event.clone()).collect()
     }
-
-    /// How many events have been recorded.
-    pub fn len(&self) -> usize {
-        let log = self.log.lock();
-        log.len()
-    }
-
-    /// Whether no event has been recorded yet.
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// How many sessions the driver has accepted.
-    pub fn accepted(&self) -> usize {
-        self.accepted.load(Ordering::SeqCst)
-    }
 }
 
 /// Build a [`ListenDriver`] over the sessions in `pending`, recording into a
@@ -324,7 +303,7 @@ pub fn render_health<S: IngestSession>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
 

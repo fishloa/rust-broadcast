@@ -263,7 +263,7 @@ fn spawn_upkeep_with(
     }))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
 

@@ -7,8 +7,7 @@
 # Exclude just that test module; every production function stays in scope.
 exclude_re = ["tests::gate_edge"]
 #
-# The `multimux` WHIP/WHEP lane must enable `test-hooks` (or use
-# `--all-features`): the HTTP and session-resource integration tests are
-# `#![cfg(... feature = "test-hooks")]`, so a lane that passes only
-# `--features whip,whep` skips them and reports survivors that the tests
-# would kill (audit 23 finding 238).
+# The `multimux` WHIP/WHEP lane must run with `--all-features`: the HTTP and
+# session-resource tests are compiled only when both web codecs are enabled,
+# so a narrow lane skips them and reports survivors those tests would kill
+# (audit 23 finding 238).

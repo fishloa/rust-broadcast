@@ -65,8 +65,14 @@ fn spawn_libsrt_listener(
     (KillOnDrop(child), port)
 }
 
-async fn recv_at_least(discard: &TokioUdpSocket, want_len: usize, timeout: Duration) -> Vec<u8> {
+async fn recv_at_least(
+    discard: &TokioUdpSocket,
+    want_len: usize,
+    timeout: Duration,
+    expected: impl Fn(&[u8]) -> bool,
+) -> Vec<u8> {
     let mut out = Vec::new();
+    let mut source: Option<SocketAddr> = None;
     let mut buf = vec![0u8; 65536];
     let deadline = tokio::time::Instant::now() + timeout;
     while out.len() < want_len {
@@ -74,8 +80,15 @@ async fn recv_at_least(discard: &TokioUdpSocket, want_len: usize, timeout: Durat
         if remaining.is_zero() {
             break;
         }
-        match tokio::time::timeout(remaining, discard.recv(&mut buf)).await {
-            Ok(Ok(n)) => out.extend_from_slice(&buf[..n]),
+        match tokio::time::timeout(remaining, discard.recv_from(&mut buf)).await {
+            Ok(Ok((n, from))) => {
+                if !expected(&buf[..n]) || source.is_some_and(|seen| seen != from) {
+                    eprintln!("discard refused datagram from {from}, {n} bytes");
+                    continue;
+                }
+                source = Some(from);
+                out.extend_from_slice(&buf[..n]);
+            }
             _ => break,
         }
     }
@@ -176,8 +189,13 @@ async fn our_caller_completes_real_handshake_and_data_with_libsrt_listener() {
 
         let first_burst = pattern(PAYLOAD_LEN * 10, 0);
         send_burst(&mut caller, &first_burst).await;
-        let received_first =
-            recv_at_least(&discard, first_burst.len(), Duration::from_secs(10)).await;
+        let received_first = recv_at_least(
+            &discard,
+            first_burst.len(),
+            Duration::from_secs(10),
+            |bytes| first_burst.chunks(PAYLOAD_LEN).any(|chunk| chunk == bytes),
+        )
+        .await;
         assert_eq!(
             received_first, first_burst,
             "first burst must be forwarded byte-identical by the real libsrt listener"
@@ -189,8 +207,13 @@ async fn our_caller_completes_real_handshake_and_data_with_libsrt_listener() {
 
         let second_burst = pattern(PAYLOAD_LEN * 5, 100);
         send_burst(&mut caller, &second_burst).await;
-        let received_second =
-            recv_at_least(&discard, second_burst.len(), Duration::from_secs(10)).await;
+        let received_second = recv_at_least(
+            &discard,
+            second_burst.len(),
+            Duration::from_secs(10),
+            |bytes| second_burst.chunks(PAYLOAD_LEN).any(|chunk| chunk == bytes),
+        )
+        .await;
         assert_eq!(
             received_second, second_burst,
             "second burst (after the idle window) must still arrive byte-identical"
@@ -323,9 +346,13 @@ async fn libsrt_closes_promptly_when_our_socket_is_dropped() {
         .expect("connect timed out")
         .expect("connect");
         // Prove the connection is live, so libsrt is not simply idle.
-        caller.send(&pattern(PAYLOAD_LEN, 3)).await.unwrap();
-        let got = recv_at_least(&discard, PAYLOAD_LEN, Duration::from_secs(10)).await;
-        assert_eq!(got.len(), PAYLOAD_LEN);
+        let expected_payload = pattern(PAYLOAD_LEN, 3);
+        caller.send(&expected_payload).await.unwrap();
+        let got = recv_at_least(&discard, PAYLOAD_LEN, Duration::from_secs(10), |bytes| {
+            bytes == expected_payload
+        })
+        .await;
+        assert_eq!(got, expected_payload);
 
         drop(caller);
 

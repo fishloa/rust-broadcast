@@ -88,18 +88,24 @@ impl tracing::Subscriber for CaptureEvents {
     fn exit(&self, _: &tracing::span::Id) {}
 }
 
+#[doc = "Test-only item."]
 pub const HANG_GUARD: Duration = Duration::from_secs(20);
+#[doc = "Test-only item."]
 pub const OBSERVE_CEILING: Duration = Duration::from_secs(30);
 
+#[doc = "Test-only item."]
 pub use test_harness::values::nz;
+#[doc = "Test-only item."]
 pub fn fixture_path(name: &str) -> PathBuf {
     test_fixtures::path(name)
 }
 
+#[doc = "Test-only item."]
 pub fn fixture_string(name: &str) -> String {
     fixture_path(name).to_string_lossy().into_owned()
 }
 
+#[doc = "Test-only item."]
 pub async fn poll_until_extinf(client: &reqwest::Client, playlist_url: &str) -> String {
     let deadline = tokio::time::Instant::now() + HANG_GUARD;
     loop {
@@ -117,6 +123,7 @@ pub async fn poll_until_extinf(client: &reqwest::Client, playlist_url: &str) -> 
     }
 }
 
+#[doc = "Test-only item."]
 pub async fn poll_until_extinf_yield(client: &reqwest::Client, playlist_url: &str) -> String {
     let deadline = tokio::time::Instant::now() + HANG_GUARD;
     loop {
@@ -134,6 +141,7 @@ pub async fn poll_until_extinf_yield(client: &reqwest::Client, playlist_url: &st
     }
 }
 
+#[doc = "Test-only item."]
 pub async fn observe_extinf(client: &reqwest::Client, playlist_url: &str) -> Option<String> {
     let deadline = tokio::time::Instant::now() + OBSERVE_CEILING;
     let mut tick = tokio::time::interval(Duration::from_millis(50));

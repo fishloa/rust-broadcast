@@ -296,7 +296,10 @@ fn rs_files(dir: &Path, out: &mut Vec<(String, String)>) {
         let path = entry.expect("dir entry").path();
         if path.is_dir() {
             rs_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "rs") {
+        } else if path.extension().is_some_and(|e| e == "rs")
+            && !path.to_string_lossy().contains("/seam_tests/")
+            && !path.to_string_lossy().ends_with("/test_support.rs")
+        {
             out.push((
                 path.display().to_string(),
                 fs::read_to_string(&path).expect("read source"),
@@ -366,11 +369,15 @@ fn match_cfg_test_mod(b: &[u8], from: usize) -> Option<CfgTestMod> {
     while j < n && (b[j] == b' ' || b[j] == b'\t') {
         j += 1;
     }
-    if j + 12 > n || &b[j..j + 12] != b"#[cfg(test)]" {
+    let attr_end = if b[j..].starts_with(b"#[cfg(test)]") {
+        j + 12
+    } else if b[j..].starts_with(b"#[cfg(all(test,") {
+        matching_bracket(b, j + 1)? + 1
+    } else {
         return None;
-    }
+    };
     let attr_start = j;
-    let mut k = j + 12;
+    let mut k = attr_end;
     loop {
         while k < n && matches!(b[k], b' ' | b'\t' | b'\r' | b'\n') {
             k += 1;
