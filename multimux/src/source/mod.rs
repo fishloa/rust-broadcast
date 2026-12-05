@@ -1214,7 +1214,7 @@ mod server_preset_pins {
 
         let segmenter =
             media_plane::segmenter::program::SegmenterLimits::for_profile(Profile::Server);
-        assert_eq!(segmenter.idr_hold_max_bytes, 32 * MIB);
+        assert_eq!(segmenter.idr_hold_max_bytes, 64 * MIB);
         assert_eq!(segmenter.start_gate_max_video_dropped, 1800);
         assert_eq!(segmenter.caption_scan_window, Duration::from_secs(10));
         assert_eq!(segmenter.pump_batch_items, nz(512));
@@ -1233,7 +1233,7 @@ mod server_preset_pins {
         let interleave = transmux::mux_stage::InterleaveLimits::for_profile(Profile::Server);
         assert_eq!(
             (interleave.max_held_samples, interleave.max_held_bytes),
-            (nz(512), nz(16 * MIB))
+            (nz(512), nz(64 * MIB))
         );
     }
 }

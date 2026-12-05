@@ -184,6 +184,7 @@ mod pps_real_capture;
 mod presentation_size;
 #[cfg(feature = "hls")]
 mod presentation_span_overflow;
+mod profile_4k;
 mod progressive;
 mod progressive_demux;
 mod progressive_plan;

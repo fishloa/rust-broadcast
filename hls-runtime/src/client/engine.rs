@@ -56,9 +56,6 @@ const TS_MOVIE_TIMESCALE: Timescale = transmux::VIDEO_CLOCK_TIMESCALE;
 /// durations from the end of the Playlist file").
 const LIVE_EDGE_TARGET_DURATIONS: f64 = 3.0;
 
-/// One media body's byte ceiling on every profile: a body over the window is refused, so a 4K segment must fit on Embedded too, and a ceiling allocates nothing (#4766).
-const MEDIA_UNIT_MAX_BYTES: usize = 64 << 20;
-
 /// One init segment's byte ceiling on every profile: init boxes stay far under it, and a ceiling allocates nothing (#4766).
 const INIT_MAX_BYTES: usize = 16 << 20;
 
@@ -254,8 +251,8 @@ impl ClientBounds {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_pending_keyed_bytes: MEDIA_UNIT_MAX_BYTES,
-            max_pending_demux_bytes: MEDIA_UNIT_MAX_BYTES,
+            max_pending_keyed_bytes: broadcast_core::units::UNIT_BYTES_4K,
+            max_pending_demux_bytes: broadcast_core::units::UNIT_BYTES_4K,
             max_pending_errors: profile.select(
                 CLIENT_MAX_PENDING_ERRORS_EMBEDDED,
                 CLIENT_MAX_PENDING_ERRORS_DEVICE,

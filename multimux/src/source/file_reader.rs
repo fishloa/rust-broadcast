@@ -571,7 +571,7 @@ fn looping(loop_file: bool, max_loops: Option<u32>) -> Looping {
     }
 }
 
-const FILE_PS_MAX_ACCESS_UNIT_BYTES: usize = 64 * BYTES_PER_MIB;
+const FILE_PS_MAX_ACCESS_UNIT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Duration, in 90 kHz ticks, of a Program Stream video frame whose spacing
 /// cannot be measured (25 frames per second).
 const FILE_PS_FALLBACK_FRAME_DURATION: u32 = 3600;

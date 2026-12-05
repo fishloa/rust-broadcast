@@ -400,6 +400,7 @@ units::MILLIS_PER_SEC | pub const MILLIS_PER_SEC: u64 = 1_000
 units::NANOS_PER_MICRO | pub const NANOS_PER_MICRO: u64 = 1_000
 units::NANOS_PER_MILLI | pub const NANOS_PER_MILLI: u64 = NANOS_PER_MICRO * MICROS_PER_MILLI
 units::NANOS_PER_SEC | pub const NANOS_PER_SEC: u64 = NANOS_PER_MILLI * MILLIS_PER_SEC
+units::UNIT_BYTES_4K | pub const UNIT_BYTES_4K: usize = 64 * MIB as usize
 units::gcd | pub fn gcd(mut a: u64, mut b: u64) -> u64
 use | pub use profile::Profile
 use | pub use traits::{Parse, ParsePrefix, ParseWith, Serialize}

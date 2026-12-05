@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Every media-unit cap accepts real 4K media on every profile, at no profile below its old value: `RtpStreamLimits::max_au_bytes` 64 MiB (was 1/4/4/4 MiB), `PsDemuxLimits::max_unit_bytes` 64 MiB (was 4/16/64/64 MiB), `TsDemuxLimits::max_unattributed_bytes` 64 MiB (was 1/4/4/4 MiB) and `InterleaveLimits::max_held_bytes` 64 MiB (was 4/16/16/16 MiB). Each names `broadcast_core::units::UNIT_BYTES_4K` (#4809).
+- `PendingLimits::max_bytes` is 512 MiB on every profile (was 32/128/512/512 MiB) and `PsDemuxLimits::max_total_held_bytes` is 512 MiB (was 16/128/512/512 MiB), the old maxima (#4809).
+- `PsDemuxLimits::max_held_bytes` is 64 MiB on Embedded (was 8 MiB), enough to hold one 4K access unit while a track is announced; Device 64 MiB, Server and Headend 256 MiB are unchanged (#4809).
 - The FLV demuxer skips a video info/command frame (FrameType 5) before parsing an AVC packet header, so a legal short command frame is no longer reported as a dropped media unit (#4789-review).
 - The FLV demuxer reports a truncated AVC or AAC tag body as `DamageKind::MediaUnitDropped` at that tag's offset instead of skipping it silently; non-AVC/non-AAC tags stay out of scope (#4792).
 - PMT `ES_info` merging stops at the first malformed inherited descriptor and drops its incomplete tail before appending synthesized descriptors, so the emitted loop is framed correctly and codec-identifying descriptors are no longer swallowed by a declared-but-missing body. The dropped tail is reported through `TsMuxStage::take_damage()` as `DamageKind::MetadataSkipped` (#4789).

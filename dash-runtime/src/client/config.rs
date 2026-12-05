@@ -117,15 +117,12 @@ pub struct DashConfig {
     pub forced_resync_min_gap: Duration,
 }
 
-/// One media segment's byte ceiling on every profile: a 4K segment must fit on Embedded too, and a ceiling allocates nothing, so profiles differ in counts and concurrency only (#4766).
-const MEDIA_UNIT_MAX_BYTES: usize = 64 << 20;
-
 /// Embedded: the MPD reader bounds for that deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const PULL_MPD_LIMITS_EMBEDDED: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
-    max_bytes: 1 << 20,
+    max_bytes: 64 << 20,
     max_depth: 16,
     max_elements: 1 << 14,
-    max_attribute_bytes: 1 << 14,
+    max_attribute_bytes: 1 << 20,
     max_attributes: 32,
     max_periods: 64,
     max_adaptation_sets: 256,
@@ -137,10 +134,10 @@ const PULL_MPD_LIMITS_EMBEDDED: broadcast_dash::limits::Limits = broadcast_dash:
 
 /// Device: the MPD reader bounds for that deployment class.
 const PULL_MPD_LIMITS_DEVICE: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
-    max_bytes: 4 << 20,
+    max_bytes: 64 << 20,
     max_depth: 32,
     max_elements: 100_000,
-    max_attribute_bytes: 64 << 10,
+    max_attribute_bytes: 1 << 20,
     max_attributes: 128,
     max_periods: 256,
     max_adaptation_sets: 1024,
@@ -152,10 +149,10 @@ const PULL_MPD_LIMITS_DEVICE: broadcast_dash::limits::Limits = broadcast_dash::l
 
 /// Server: the MPD reader bounds for that deployment class.
 const PULL_MPD_LIMITS_SERVER: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
-    max_bytes: 16 << 20,
+    max_bytes: 64 << 20,
     max_depth: 64,
     max_elements: 400_000,
-    max_attribute_bytes: 256 << 10,
+    max_attribute_bytes: 1 << 20,
     max_attributes: 512,
     max_periods: 1024,
     max_adaptation_sets: 4096,
@@ -313,15 +310,8 @@ const DASH_BOUNDS_MAX_REMEMBERED_DONE_DEVICE: usize = 1024;
 const DASH_BOUNDS_MAX_REMEMBERED_DONE_SERVER: usize = 4096;
 /// Headend: the remembered completed segment ids for this deployment class.
 const DASH_BOUNDS_MAX_REMEMBERED_DONE_HEADEND: usize = 16 << 10;
-
-/// Embedded: the UTC timing response body cap for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
-const DASH_BOUNDS_UTC_MAX_BODY_BYTES_EMBEDDED: usize = 1024;
-/// Device: the UTC timing response body cap for this deployment class.
-const DASH_BOUNDS_UTC_MAX_BODY_BYTES_DEVICE: usize = 4096;
-/// Server: the UTC timing response body cap for this deployment class.
-const DASH_BOUNDS_UTC_MAX_BODY_BYTES_SERVER: usize = 4096;
-/// Headend: the UTC timing response body cap for this deployment class.
-const DASH_BOUNDS_UTC_MAX_BODY_BYTES_HEADEND: usize = 16 << 10;
+/// Every profile: the old Headend UTC response ceiling, 16 KiB, a hostile-input bound (#4809).
+const DASH_BOUNDS_UTC_MAX_BODY_BYTES: usize = 16 << 10;
 
 /// Embedded: the outstanding segment fetches for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const PULL_MAX_INFLIGHT_SEGMENTS_EMBEDDED: usize = 1;
@@ -591,12 +581,7 @@ impl DashBounds {
                 DASH_BOUNDS_MAX_REMEMBERED_DONE_SERVER,
                 DASH_BOUNDS_MAX_REMEMBERED_DONE_HEADEND,
             ),
-            utc_max_body_bytes: profile.select(
-                DASH_BOUNDS_UTC_MAX_BODY_BYTES_EMBEDDED,
-                DASH_BOUNDS_UTC_MAX_BODY_BYTES_DEVICE,
-                DASH_BOUNDS_UTC_MAX_BODY_BYTES_SERVER,
-                DASH_BOUNDS_UTC_MAX_BODY_BYTES_HEADEND,
-            ),
+            utc_max_body_bytes: DASH_BOUNDS_UTC_MAX_BODY_BYTES,
             address: crate::limits::AddressBounds::for_profile(profile),
         }
     }
@@ -748,7 +733,7 @@ impl PullLimits {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_segment_bytes: MEDIA_UNIT_MAX_BYTES,
+            max_segment_bytes: broadcast_core::units::UNIT_BYTES_4K,
             max_inflight_segments: profile.select(
                 PULL_MAX_INFLIGHT_SEGMENTS_EMBEDDED,
                 PULL_MAX_INFLIGHT_SEGMENTS_DEVICE,
@@ -914,7 +899,7 @@ mod dash_client_presets {
         assert_eq!(b.max_remembered_done, 4096);
         assert_eq!(b.address.max_timeline_segments, 1_000_000);
         assert_eq!(b.address.max_base_candidates, 64);
-        assert_eq!(b.utc_max_body_bytes, 4096);
+        assert_eq!(b.utc_max_body_bytes, 16 << 10);
     }
 
     #[test]
@@ -924,7 +909,7 @@ mod dash_client_presets {
         assert_eq!(b.max_remembered_done, 16 * 1024);
         assert_eq!(b.address.max_timeline_segments, 4_000_000);
         assert_eq!(b.address.max_base_candidates, 256);
-        assert_eq!(b.utc_max_body_bytes, 16 * 1024);
+        assert_eq!(b.utc_max_body_bytes, 16 << 10);
     }
 
     #[test]
@@ -933,10 +918,10 @@ mod dash_client_presets {
         assert_eq!(
             l.limits,
             broadcast_dash::limits::Limits {
-                max_bytes: 16 * 1024 * 1024,
+                max_bytes: 64 * 1024 * 1024,
                 max_depth: 64,
                 max_elements: 400_000,
-                max_attribute_bytes: 256 * 1024,
+                max_attribute_bytes: 1024 * 1024,
                 max_attributes: 512,
                 max_periods: 1024,
                 max_adaptation_sets: 4096,

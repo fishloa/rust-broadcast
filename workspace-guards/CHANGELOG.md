@@ -10,6 +10,7 @@ private workspace helper and is never published.
 - The test-module guard checks that duplicated small test helpers have one home (#4795).
 ### Changed
 - `public_fields` checks every published crate for public tuple fields, with a reasoned allowlist for wire newtypes (#4800).
+- The preset test enumerates every `for_profile` type against `git grep`, builds each public preset for `Profile::Embedded`, and asserts media caps equal and at least the 4K ceiling while non-media caps stay equal at their own values (#4809).
 
 ### Fixed
 - A new guard rejects `#[doc(hidden)] pub` items and test-feature-gated public seams in `multimux/src` (#4799).

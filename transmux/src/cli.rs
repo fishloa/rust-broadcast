@@ -3770,7 +3770,7 @@ mod headend_preset_pins {
             interleave_limits(),
             InterleaveLimits {
                 max_held_samples: nz(1 << 16),
-                max_held_bytes: nz(16 * MIB),
+                max_held_bytes: nz(64 * MIB),
             }
         );
         assert_eq!(
@@ -3789,7 +3789,7 @@ mod headend_preset_pins {
                 nz(64 * MIB),
                 64 * MIB,
                 64 * MIB,
-                4 * MIB,
+                64 * MIB,
                 1 << 20,
                 512,
                 2048,

@@ -12,15 +12,8 @@ use crate::parse_challenges;
 use crate::{Authenticator, Credentials};
 
 use crate::cookies::CookieJar;
-
-/// Embedded: the RFC 6265 §6.1 minimum jar, one challenge. Provisional until measured on armv7/wasm32 (#4766).
-const AUTH_MAX_COOKIE_BYTES_EMBEDDED: usize = 4 << 10;
-/// Device: a normal user agent's jar.
-const AUTH_MAX_COOKIE_BYTES_DEVICE: usize = 8 << 10;
-/// Server: cookies carrying a signed session token.
-const AUTH_MAX_COOKIE_BYTES_SERVER: usize = 16 << 10;
-/// Headend: the widest cookie a proxied origin sees.
-const AUTH_MAX_COOKIE_BYTES_HEADEND: usize = 32 << 10;
+/// Every profile: the old Headend cookie ceiling, 32 KiB, a hostile-input bound (#4809).
+const AUTH_MAX_COOKIE_BYTES: usize = 32 << 10;
 
 /// Embedded: the RFC 6265 §6.1 minimum 50 cookies. Provisional until measured on armv7/wasm32 (#4766).
 const AUTH_MAX_COOKIES_EMBEDDED: usize = 50;
@@ -30,24 +23,10 @@ const AUTH_MAX_COOKIES_DEVICE: usize = 100;
 const AUTH_MAX_COOKIES_SERVER: usize = 256;
 /// Headend: many proxied callers' sessions.
 const AUTH_MAX_COOKIES_HEADEND: usize = 1024;
-
-/// Embedded: a short cookie path. Provisional until measured on armv7/wasm32 (#4766).
-const AUTH_MAX_PATH_BYTES_EMBEDDED: usize = 512;
-/// Device: a typical path.
-const AUTH_MAX_PATH_BYTES_DEVICE: usize = 1 << 10;
-/// Server: a long tenant-scoped path.
-const AUTH_MAX_PATH_BYTES_SERVER: usize = 4 << 10;
-/// Headend: the longest path a proxy carries.
-const AUTH_MAX_PATH_BYTES_HEADEND: usize = 8 << 10;
-
-/// Embedded: a small Cookie header. Provisional until measured on armv7/wasm32 (#4766).
-const AUTH_MAX_HEADER_BYTES_EMBEDDED: usize = 8 << 10;
-/// Device: a normal browser header.
-const AUTH_MAX_HEADER_BYTES_DEVICE: usize = 16 << 10;
-/// Server: a session-heavy request.
-const AUTH_MAX_HEADER_BYTES_SERVER: usize = 64 << 10;
-/// Headend: the largest header a proxy admits.
-const AUTH_MAX_HEADER_BYTES_HEADEND: usize = 256 << 10;
+/// Every profile: the old Headend cookie-path ceiling, 8 KiB, a hostile-input bound (#4809).
+const AUTH_MAX_PATH_BYTES: usize = 8 << 10;
+/// Every profile: the old Headend `Cookie` header ceiling, 256 KiB, a hostile-input bound (#4809).
+const AUTH_MAX_HEADER_BYTES: usize = 256 << 10;
 
 /// Embedded: four challenges, room for Basic and Digest variants. Provisional until measured on armv7/wasm32 (#4766).
 const AUTH_MAX_CHALLENGES_EMBEDDED: usize = 4;
@@ -82,30 +61,15 @@ impl AuthLimits {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_cookie_bytes: profile.select(
-                AUTH_MAX_COOKIE_BYTES_EMBEDDED,
-                AUTH_MAX_COOKIE_BYTES_DEVICE,
-                AUTH_MAX_COOKIE_BYTES_SERVER,
-                AUTH_MAX_COOKIE_BYTES_HEADEND,
-            ),
+            max_cookie_bytes: AUTH_MAX_COOKIE_BYTES,
             max_cookies: profile.select(
                 AUTH_MAX_COOKIES_EMBEDDED,
                 AUTH_MAX_COOKIES_DEVICE,
                 AUTH_MAX_COOKIES_SERVER,
                 AUTH_MAX_COOKIES_HEADEND,
             ),
-            max_path_bytes: profile.select(
-                AUTH_MAX_PATH_BYTES_EMBEDDED,
-                AUTH_MAX_PATH_BYTES_DEVICE,
-                AUTH_MAX_PATH_BYTES_SERVER,
-                AUTH_MAX_PATH_BYTES_HEADEND,
-            ),
-            max_header_bytes: profile.select(
-                AUTH_MAX_HEADER_BYTES_EMBEDDED,
-                AUTH_MAX_HEADER_BYTES_DEVICE,
-                AUTH_MAX_HEADER_BYTES_SERVER,
-                AUTH_MAX_HEADER_BYTES_HEADEND,
-            ),
+            max_path_bytes: AUTH_MAX_PATH_BYTES,
+            max_header_bytes: AUTH_MAX_HEADER_BYTES,
             max_challenges: profile.select(
                 AUTH_MAX_CHALLENGES_EMBEDDED,
                 AUTH_MAX_CHALLENGES_DEVICE,
@@ -715,10 +679,10 @@ mod tests {
     fn auth_presets_pin_every_server_field_as_a_literal() {
         use broadcast_core::Profile;
         let l = AuthLimits::for_profile(Profile::Server);
-        assert_eq!(l.max_cookie_bytes, 16 * 1024);
+        assert_eq!(l.max_cookie_bytes, 32 * 1024);
         assert_eq!(l.max_cookies, 256);
-        assert_eq!(l.max_path_bytes, 4 * 1024);
-        assert_eq!(l.max_header_bytes, 64 * 1024);
+        assert_eq!(l.max_path_bytes, 8 * 1024);
+        assert_eq!(l.max_header_bytes, 256 * 1024);
         assert_eq!(l.max_challenges, 16);
     }
 

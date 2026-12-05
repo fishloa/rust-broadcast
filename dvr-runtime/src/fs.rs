@@ -37,9 +37,6 @@ use crate::{
     ArchiveConfig, ArchiveContainer, ArchiveError, ArchiveName, ConfigError, PeriodNum, WriterEvent,
 };
 
-/// One media segment's byte ceiling on every profile: a 4K segment must fit on Embedded too, and a ceiling allocates nothing (#4766).
-const MEDIA_UNIT_MAX_BYTES: usize = 64 << 20;
-
 /// Embedded: a few playlists on a small device. Provisional until measured on armv7/wasm32 (#4766).
 const CACHE_ENTRIES_EMBEDDED: usize = 8;
 /// Device: one service's recent periods.
@@ -57,15 +54,8 @@ const CACHE_SEGMENTS_DEVICE: usize = 16 << 10;
 const CACHE_SEGMENTS_SERVER: usize = 64 << 10;
 /// Headend: a whole multiplex's segments.
 const CACHE_SEGMENTS_HEADEND: usize = 1 << 20;
-
-/// Embedded: a small playlist. Provisional until measured on armv7/wasm32 (#4766).
-const CACHE_PLAYLIST_BYTES_EMBEDDED: usize = 1 << 20;
-/// Device: one service's playlist.
-const CACHE_PLAYLIST_BYTES_DEVICE: usize = 4 << 20;
-/// Server: a long DVR playlist.
-const CACHE_PLAYLIST_BYTES_SERVER: usize = 16 << 20;
-/// Headend: the longest playlist carried.
-const CACHE_PLAYLIST_BYTES_HEADEND: usize = 64 << 20;
+/// Every profile: the old Headend playlist ceiling, 64 MiB, a non-media hostile-input bound (#4809).
+const CACHE_PLAYLIST_BYTES: usize = 64 << 20;
 
 /// Embedded: few segments in a small playlist. Provisional until measured on armv7/wasm32 (#4766).
 const CACHE_PLAYLIST_SEGMENTS_EMBEDDED: usize = 4096;
@@ -108,19 +98,14 @@ impl CacheLimits {
                 CACHE_SEGMENTS_HEADEND,
             ),
             playlist: broadcast_hls::limits::Limits {
-                max_playlist_bytes: profile.select(
-                    CACHE_PLAYLIST_BYTES_EMBEDDED,
-                    CACHE_PLAYLIST_BYTES_DEVICE,
-                    CACHE_PLAYLIST_BYTES_SERVER,
-                    CACHE_PLAYLIST_BYTES_HEADEND,
-                ),
+                max_playlist_bytes: CACHE_PLAYLIST_BYTES,
                 max_segments: profile.select(
                     CACHE_PLAYLIST_SEGMENTS_EMBEDDED,
                     CACHE_PLAYLIST_SEGMENTS_DEVICE,
                     CACHE_PLAYLIST_SEGMENTS_SERVER,
                     CACHE_PLAYLIST_SEGMENTS_HEADEND,
                 ),
-                max_segment_bytes: MEDIA_UNIT_MAX_BYTES,
+                max_segment_bytes: broadcast_core::units::UNIT_BYTES_4K,
             },
         }
     }
@@ -2497,7 +2482,7 @@ mod tests {
         let server = CacheLimits::for_profile(Profile::Server);
         assert_eq!(server.entries, 256);
         assert_eq!(server.segments, 64 << 10);
-        assert_eq!(server.playlist.max_playlist_bytes, 16 << 20);
+        assert_eq!(server.playlist.max_playlist_bytes, 64 << 20);
         let headend = CacheLimits::for_profile(Profile::Headend);
         assert_eq!(headend.entries, 1024);
         assert_eq!(headend.playlist.max_segment_bytes, 64 << 20);

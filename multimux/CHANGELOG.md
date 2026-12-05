@@ -19,6 +19,8 @@
 
 ### Changed
 
+- The Program Stream access-unit cap names `broadcast_core::units::UNIT_BYTES_4K` (#4809).
+- Server presets inherited from #4809, no value lower than before: `media-plane` IDR hold 32 MiB to 64 MiB, file start window 16 MiB to 64 MiB, push interleave hold 16 MiB to 64 MiB, RTP access unit 4 MiB to 64 MiB, TS unattributed PES 4 MiB to 64 MiB, RTSP head/message/inbound 128 KiB/4 MiB/4 MiB to 512 KiB/16 MiB/16 MiB, XML documents 32 MiB to 128 MiB (#4809).
 - RTMP push transports receive a parsed `RtmpTarget` through `RtmpTransportConfig::new`; the transport no longer splits the configured URL a second time. `RtmpTransportConfig::default`, `with_app` and `with_stream_key` are removed, and the `test-seams` `tc_url_for_test` uses the shared parser (#4783).
 - RTMP push outputs take `app` and stream key from `RtmpTarget::parse`: the URL's query stays on the key (`key?token=abc`) and percent-encoded path text is decoded (`a%20b` becomes `a b`). The first path segment is the app and every later non-empty segment is part of the key, so `rtmp://h/app/inst/key` publishes to app `app` with key `inst/key`; a URL with only an app keeps that app with the configured default key, and the defaults apply only when the URL names no app (#4783).
 - File pacing and segmenter clocks now follow the caller-supplied `broadcast_core::stage::Instant` that already flows through ingest: the file reader converts `next_due` back to a wall deadline for `tokio::time::sleep`, and segmenters read the driver's latest stage instant rather than a host clock (#4801).

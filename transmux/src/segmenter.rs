@@ -847,17 +847,8 @@ const PENDING_MAX_SAMPLES_DEVICE: core::num::NonZeroUsize = crate::units::non_ze
 const PENDING_MAX_SAMPLES_SERVER: core::num::NonZeroUsize = crate::units::non_zero(7200);
 /// Headend: 7200 samples, the production headend value.
 const PENDING_MAX_SAMPLES_HEADEND: core::num::NonZeroUsize = crate::units::non_zero(7200);
-/// Embedded: 32 MiB of coded data waiting for a sync sample. Provisional until measured on armv7/wasm32 (#4766).
-const PENDING_MAX_BYTES_EMBEDDED: core::num::NonZeroUsize =
-    crate::units::non_zero(32 * crate::units::BYTES_PER_MIB);
-/// Device: 128 MiB of coded data waiting for a sync sample.
-const PENDING_MAX_BYTES_DEVICE: core::num::NonZeroUsize =
-    crate::units::non_zero(128 * crate::units::BYTES_PER_MIB);
-/// Server: 512 MiB, the origin's un-cut bound per track.
-const PENDING_MAX_BYTES_SERVER: core::num::NonZeroUsize =
-    crate::units::non_zero(512 * crate::units::BYTES_PER_MIB);
-/// Headend: 512 MiB, the packager's un-cut bound per track.
-const PENDING_MAX_BYTES_HEADEND: core::num::NonZeroUsize =
+/// Every profile: the old maximum un-cut bound per track, 512 MiB (#4809).
+const PENDING_MAX_BYTES: core::num::NonZeroUsize =
     crate::units::non_zero(512 * crate::units::BYTES_PER_MIB);
 
 impl PendingLimits {
@@ -872,12 +863,7 @@ impl PendingLimits {
                 PENDING_MAX_SAMPLES_SERVER,
                 PENDING_MAX_SAMPLES_HEADEND,
             ),
-            max_bytes: profile.select(
-                PENDING_MAX_BYTES_EMBEDDED,
-                PENDING_MAX_BYTES_DEVICE,
-                PENDING_MAX_BYTES_SERVER,
-                PENDING_MAX_BYTES_HEADEND,
-            ),
+            max_bytes: PENDING_MAX_BYTES,
         }
     }
 
@@ -909,7 +895,7 @@ mod pending_limits_presets {
                 limits.max_samples, PENDING_MAX_SAMPLES_EMBEDDED,
                 "max_samples"
             );
-            assert_eq!(limits.max_bytes, PENDING_MAX_BYTES_EMBEDDED, "max_bytes");
+            assert_eq!(limits.max_bytes, PENDING_MAX_BYTES, "max_bytes");
         }
         {
             let limits = PendingLimits::for_profile(Profile::Device);
@@ -917,7 +903,7 @@ mod pending_limits_presets {
                 limits.max_samples, PENDING_MAX_SAMPLES_DEVICE,
                 "max_samples"
             );
-            assert_eq!(limits.max_bytes, PENDING_MAX_BYTES_DEVICE, "max_bytes");
+            assert_eq!(limits.max_bytes, PENDING_MAX_BYTES, "max_bytes");
         }
         {
             let limits = PendingLimits::for_profile(Profile::Server);
@@ -925,7 +911,7 @@ mod pending_limits_presets {
                 limits.max_samples, PENDING_MAX_SAMPLES_SERVER,
                 "max_samples"
             );
-            assert_eq!(limits.max_bytes, PENDING_MAX_BYTES_SERVER, "max_bytes");
+            assert_eq!(limits.max_bytes, PENDING_MAX_BYTES, "max_bytes");
         }
         {
             let limits = PendingLimits::for_profile(Profile::Headend);
@@ -933,7 +919,7 @@ mod pending_limits_presets {
                 limits.max_samples, PENDING_MAX_SAMPLES_HEADEND,
                 "max_samples"
             );
-            assert_eq!(limits.max_bytes, PENDING_MAX_BYTES_HEADEND, "max_bytes");
+            assert_eq!(limits.max_bytes, PENDING_MAX_BYTES, "max_bytes");
         }
     }
 

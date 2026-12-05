@@ -23,14 +23,8 @@ pub struct Limits {
     pub max_segment_bytes: usize,
 }
 
-/// Embedded: 4 MiB, the largest real VOD playlist, so no real document is refused. Provisional until measured on armv7/wasm32 (#4766).
-const HLS_MAX_PLAYLIST_BYTES_EMBEDDED: usize = 4 << 20;
-/// Device: 4 MiB, the largest real VOD playlist a player meets.
-const HLS_MAX_PLAYLIST_BYTES_DEVICE: usize = 4 << 20;
-/// Server: 4 MiB, the value the origin always used.
-const HLS_MAX_PLAYLIST_BYTES_SERVER: usize = 4 << 20;
-/// Headend: 16 MiB, a long event playlist with per-segment tags.
-const HLS_MAX_PLAYLIST_BYTES_HEADEND: usize = 16 << 20;
+/// Every profile: the old Headend playlist ceiling, 16 MiB, a hostile-input bound (#4809).
+const HLS_MAX_PLAYLIST_BYTES: usize = 16 << 20;
 /// Embedded: 100 000 segments, the backstop under the playlist byte cap. Provisional until measured on armv7/wasm32 (#4766).
 const HLS_MAX_SEGMENTS_EMBEDDED: usize = 100_000;
 /// Device: 500 000 segments, the backstop under the playlist byte cap.
@@ -40,7 +34,7 @@ const HLS_MAX_SEGMENTS_SERVER: usize = 1_000_000;
 /// Headend: 4 000 000 segments, the backstop under the playlist byte cap.
 const HLS_MAX_SEGMENTS_HEADEND: usize = 4_000_000;
 /// Every profile: 64 MiB, a ceiling not an allocation, so a 10 s 4K segment at 50 Mbit/s is never refused.
-const HLS_MAX_SEGMENT_BYTES: usize = 64 << 20;
+const HLS_MAX_SEGMENT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 
 impl Limits {
     /// The [`broadcast_core::Profile`] preset, replaceable through its `with_*`
@@ -48,12 +42,7 @@ impl Limits {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_playlist_bytes: profile.select(
-                HLS_MAX_PLAYLIST_BYTES_EMBEDDED,
-                HLS_MAX_PLAYLIST_BYTES_DEVICE,
-                HLS_MAX_PLAYLIST_BYTES_SERVER,
-                HLS_MAX_PLAYLIST_BYTES_HEADEND,
-            ),
+            max_playlist_bytes: HLS_MAX_PLAYLIST_BYTES,
             max_segments: profile.select(
                 HLS_MAX_SEGMENTS_EMBEDDED,
                 HLS_MAX_SEGMENTS_DEVICE,
@@ -94,7 +83,7 @@ mod preset_tests {
     #[test]
     fn server_and_headend_literals_are_pinned() {
         let server = Limits::for_profile(Profile::Server);
-        assert_eq!(server.max_playlist_bytes, 4 << 20);
+        assert_eq!(server.max_playlist_bytes, 16 << 20);
         assert_eq!(server.max_segments, 1_000_000);
         assert_eq!(server.max_segment_bytes, 64 << 20);
         let headend = Limits::for_profile(Profile::Headend);

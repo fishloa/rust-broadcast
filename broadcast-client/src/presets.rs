@@ -40,16 +40,10 @@ const SESSION_MAX_REDIRECTS_DEVICE: u32 = 5;
 const SESSION_MAX_REDIRECTS_SERVER: u32 = 5;
 /// Headend: 8 redirects through a chain of edge and origin CDNs.
 const SESSION_MAX_REDIRECTS_HEADEND: u32 = 8;
-/// Embedded: 4 MiB, the largest real VOD playlist or MPD, so no real document is refused. Provisional until measured on armv7/wasm32 (#4766).
-const SESSION_MAX_MANIFEST_BYTES_EMBEDDED: usize = 4 << 20;
-/// Device: 4 MiB, the largest real VOD playlist or MPD a player meets.
-const SESSION_MAX_MANIFEST_BYTES_DEVICE: usize = 4 << 20;
-/// Server: 4 MiB, the value the origin always used.
-const SESSION_MAX_MANIFEST_BYTES_SERVER: usize = 4 << 20;
-/// Headend: 16 MiB, a manifest describing many programmes.
-const SESSION_MAX_MANIFEST_BYTES_HEADEND: usize = 16 << 20;
+/// Every profile: the old Headend manifest ceiling, 16 MiB, a hostile-input bound (#4809).
+const SESSION_MAX_MANIFEST_BYTES: usize = 16 << 20;
 /// Every profile: 64 MiB, a ceiling not an allocation, so a 10 s 4K segment at 50 Mbit/s is never refused.
-const SESSION_MAX_SEGMENT_BYTES: usize = 64 << 20;
+const SESSION_MAX_SEGMENT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Every profile: 4 KiB, far above a 16-byte AES-128 key response.
 const SESSION_MAX_KEY_BYTES: usize = 4096;
 /// Embedded: 2 segment or part requests in flight, one ahead of playback. Provisional until measured on armv7/wasm32 (#4766).
@@ -527,15 +521,8 @@ const PLAYOUT_LIVE_START_LEAD_SERVER: Duration = Duration::from_secs(6);
 const PLAYOUT_LIVE_START_LEAD_HEADEND: Duration = Duration::from_secs(6);
 /// Every profile: a started gate pauses only when nothing is buffered.
 const PLAYOUT_PAUSE_LEAD: Duration = Duration::ZERO;
-
-/// Embedded: 4096 bytes, the cookie size RFC 6265 section 6.1 asks every user agent to accept. Provisional until measured on armv7/wasm32 (#4766).
-const AUTH_MAX_COOKIE_BYTES_EMBEDDED: usize = 4096;
-/// Device: 4096 bytes, RFC 6265 section 6.1.
-const AUTH_MAX_COOKIE_BYTES_DEVICE: usize = 4096;
-/// Server: 4096 bytes, RFC 6265 section 6.1, the value the origin always used.
-const AUTH_MAX_COOKIE_BYTES_SERVER: usize = 4096;
-/// Headend: 16 KiB per cookie.
-const AUTH_MAX_COOKIE_BYTES_HEADEND: usize = 16_384;
+/// Every profile: the old Headend cookie ceiling, 16 KiB, a hostile-input bound (#4809).
+const AUTH_MAX_COOKIE_BYTES: usize = 16 << 10;
 /// Embedded: 50 cookies, the count RFC 6265 section 6.1 asks every user agent to accept. Provisional until measured on armv7/wasm32 (#4766).
 const AUTH_MAX_COOKIES_EMBEDDED: usize = 50;
 /// Device: 50 cookies, RFC 6265 section 6.1.
@@ -544,22 +531,10 @@ const AUTH_MAX_COOKIES_DEVICE: usize = 50;
 const AUTH_MAX_COOKIES_SERVER: usize = 50;
 /// Headend: 200 cookies.
 const AUTH_MAX_COOKIES_HEADEND: usize = 200;
-/// Embedded: 1024-byte cookie path. Provisional until measured on armv7/wasm32 (#4766).
-const AUTH_MAX_PATH_BYTES_EMBEDDED: usize = 1024;
-/// Device: 1024-byte cookie path.
-const AUTH_MAX_PATH_BYTES_DEVICE: usize = 1024;
-/// Server: 1024 bytes, the value the origin always used.
-const AUTH_MAX_PATH_BYTES_SERVER: usize = 1024;
-/// Headend: 4096-byte cookie path.
-const AUTH_MAX_PATH_BYTES_HEADEND: usize = 4096;
-/// Embedded: 16 KiB Cookie header. Provisional until measured on armv7/wasm32 (#4766).
-const AUTH_MAX_HEADER_BYTES_EMBEDDED: usize = 16_384;
-/// Device: 16 KiB Cookie header.
-const AUTH_MAX_HEADER_BYTES_DEVICE: usize = 16_384;
-/// Server: 16 KiB, the value the origin always used.
-const AUTH_MAX_HEADER_BYTES_SERVER: usize = 16_384;
-/// Headend: 64 KiB Cookie header.
-const AUTH_MAX_HEADER_BYTES_HEADEND: usize = 65_536;
+/// Every profile: the old Headend cookie-path ceiling, 4 KiB, a hostile-input bound (#4809).
+const AUTH_MAX_PATH_BYTES: usize = 4 << 10;
+/// Every profile: the old Headend `Cookie` header ceiling, 64 KiB, a hostile-input bound (#4809).
+const AUTH_MAX_HEADER_BYTES: usize = 64 << 10;
 /// Embedded: 16 challenges per response. Provisional until measured on armv7/wasm32 (#4766).
 const AUTH_MAX_CHALLENGES_EMBEDDED: usize = 16;
 /// Device: 16 challenges per response.
@@ -601,14 +576,8 @@ const HLS_MAX_INIT_SLOTS_DEVICE: usize = 32;
 const HLS_MAX_INIT_SLOTS_SERVER: usize = 64;
 /// Headend: 256 init segments kept.
 const HLS_MAX_INIT_SLOTS_HEADEND: usize = 256;
-/// Embedded: 4 MiB of init segments. Provisional until measured on armv7/wasm32 (#4766).
-const HLS_MAX_INIT_BYTES_EMBEDDED: usize = 4 << 20;
-/// Device: 16 MiB of init segments.
-const HLS_MAX_INIT_BYTES_DEVICE: usize = 16 << 20;
-/// Server: 64 MiB, the value the origin always used.
-const HLS_MAX_INIT_BYTES_SERVER: usize = 64 << 20;
-/// Headend: 64 MiB of init segments.
-const HLS_MAX_INIT_BYTES_HEADEND: usize = 64 << 20;
+/// Every profile: the shared 4K unit ceiling for one init segment, 64 MiB (#4809).
+const HLS_MAX_INIT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Embedded: 1024 diagnostics reported. Provisional until measured on armv7/wasm32 (#4766).
 const HLS_MAX_REPORTED_DIAGNOSTICS_EMBEDDED: usize = 1024;
 /// Device: 2048 diagnostics reported.
@@ -720,15 +689,8 @@ const DASH_MAX_BASE_CANDIDATES_DEVICE: usize = 32;
 const DASH_MAX_BASE_CANDIDATES_SERVER: usize = 64;
 /// Headend: 256 BaseURL candidates.
 const DASH_MAX_BASE_CANDIDATES_HEADEND: usize = 256;
-
-/// Embedded: 4 MiB Smooth manifest, so no real document is refused. Provisional until measured on armv7/wasm32 (#4766).
-const SMOOTH_MAX_MANIFEST_BYTES_EMBEDDED: usize = 4 << 20;
-/// Device: 4 MiB Smooth manifest.
-const SMOOTH_MAX_MANIFEST_BYTES_DEVICE: usize = 4 << 20;
-/// Server: 4 MiB, the value the origin always used.
-const SMOOTH_MAX_MANIFEST_BYTES_SERVER: usize = 4 << 20;
-/// Headend: 16 MiB Smooth manifest.
-const SMOOTH_MAX_MANIFEST_BYTES_HEADEND: usize = 16 << 20;
+/// Every profile: the old Headend Smooth manifest ceiling, 16 MiB, a hostile-input bound (#4809).
+const SMOOTH_MAX_MANIFEST_BYTES: usize = 16 << 20;
 /// Embedded: 16 levels, several times a Smooth manifest's nesting. Provisional until measured on armv7/wasm32 (#4766).
 const SMOOTH_MAX_DEPTH_EMBEDDED: usize = 16;
 /// Device: 32 levels.
@@ -794,7 +756,7 @@ const SMOOTH_MAX_HELD_BYTES_SERVER: usize = 64 << 20;
 /// Headend: 128 MiB held until every stream has its track id.
 const SMOOTH_MAX_HELD_BYTES_HEADEND: usize = 128 << 20;
 /// Every profile: 64 MiB, a ceiling not an allocation, so a 4K or contribution-rate fragment is never refused.
-const SMOOTH_MAX_FRAGMENT_BYTES: usize = 64 << 20;
+const SMOOTH_MAX_FRAGMENT_BYTES: usize = broadcast_core::units::UNIT_BYTES_4K;
 /// Embedded: 2500 chunks per stream plan. Provisional until measured on armv7/wasm32 (#4766).
 const SMOOTH_MAX_PLAN_LEN_EMBEDDED: usize = 2500;
 /// Device: 5000 chunks per stream plan.
@@ -819,12 +781,7 @@ impl SessionLimits {
                 SESSION_MAX_REDIRECTS_SERVER,
                 SESSION_MAX_REDIRECTS_HEADEND,
             ),
-            max_manifest_bytes: profile.select(
-                SESSION_MAX_MANIFEST_BYTES_EMBEDDED,
-                SESSION_MAX_MANIFEST_BYTES_DEVICE,
-                SESSION_MAX_MANIFEST_BYTES_SERVER,
-                SESSION_MAX_MANIFEST_BYTES_HEADEND,
-            ),
+            max_manifest_bytes: SESSION_MAX_MANIFEST_BYTES,
             max_segment_bytes: SESSION_MAX_SEGMENT_BYTES,
             max_key_bytes: SESSION_MAX_KEY_BYTES,
             max_inflight_segments: profile.select(
@@ -1765,30 +1722,15 @@ impl EngineBounds {
     pub fn for_profile(profile: Profile) -> Self {
         Self {
             auth_limits: broadcast_auth::AuthLimits {
-                max_cookie_bytes: profile.select(
-                    AUTH_MAX_COOKIE_BYTES_EMBEDDED,
-                    AUTH_MAX_COOKIE_BYTES_DEVICE,
-                    AUTH_MAX_COOKIE_BYTES_SERVER,
-                    AUTH_MAX_COOKIE_BYTES_HEADEND,
-                ),
+                max_cookie_bytes: AUTH_MAX_COOKIE_BYTES,
                 max_cookies: profile.select(
                     AUTH_MAX_COOKIES_EMBEDDED,
                     AUTH_MAX_COOKIES_DEVICE,
                     AUTH_MAX_COOKIES_SERVER,
                     AUTH_MAX_COOKIES_HEADEND,
                 ),
-                max_path_bytes: profile.select(
-                    AUTH_MAX_PATH_BYTES_EMBEDDED,
-                    AUTH_MAX_PATH_BYTES_DEVICE,
-                    AUTH_MAX_PATH_BYTES_SERVER,
-                    AUTH_MAX_PATH_BYTES_HEADEND,
-                ),
-                max_header_bytes: profile.select(
-                    AUTH_MAX_HEADER_BYTES_EMBEDDED,
-                    AUTH_MAX_HEADER_BYTES_DEVICE,
-                    AUTH_MAX_HEADER_BYTES_SERVER,
-                    AUTH_MAX_HEADER_BYTES_HEADEND,
-                ),
+                max_path_bytes: AUTH_MAX_PATH_BYTES,
+                max_header_bytes: AUTH_MAX_HEADER_BYTES,
                 max_challenges: profile.select(
                     AUTH_MAX_CHALLENGES_EMBEDDED,
                     AUTH_MAX_CHALLENGES_DEVICE,
@@ -1823,12 +1765,7 @@ impl EngineBounds {
                     HLS_MAX_INIT_SLOTS_SERVER,
                     HLS_MAX_INIT_SLOTS_HEADEND,
                 ),
-                max_init_bytes: profile.select(
-                    HLS_MAX_INIT_BYTES_EMBEDDED,
-                    HLS_MAX_INIT_BYTES_DEVICE,
-                    HLS_MAX_INIT_BYTES_SERVER,
-                    HLS_MAX_INIT_BYTES_HEADEND,
-                ),
+                max_init_bytes: HLS_MAX_INIT_BYTES,
                 max_reported_diagnostics: profile.select(
                     HLS_MAX_REPORTED_DIAGNOSTICS_EMBEDDED,
                     HLS_MAX_REPORTED_DIAGNOSTICS_DEVICE,
@@ -2019,12 +1956,7 @@ impl SourceTuning {
             smooth: smooth_runtime::SmoothTuning {
                 manifest: broadcast_smooth::SmoothLimits {
                     xml: broadcast_common::xml_chars::XmlLimits {
-                        max_bytes: profile.select(
-                            SMOOTH_MAX_MANIFEST_BYTES_EMBEDDED,
-                            SMOOTH_MAX_MANIFEST_BYTES_DEVICE,
-                            SMOOTH_MAX_MANIFEST_BYTES_SERVER,
-                            SMOOTH_MAX_MANIFEST_BYTES_HEADEND,
-                        ),
+                        max_bytes: SMOOTH_MAX_MANIFEST_BYTES,
                         max_depth: profile.select(
                             SMOOTH_MAX_DEPTH_EMBEDDED,
                             SMOOTH_MAX_DEPTH_DEVICE,
@@ -2208,7 +2140,7 @@ mod tests {
         assert_eq!(config.ts_http.read_ahead_slice, Duration::from_millis(80));
         assert_eq!(config.ts_http.max_read_ahead_slices, 2048);
         assert_eq!(config.max_redirects, 5);
-        assert_eq!(config.max_manifest_bytes, 4 << 20);
+        assert_eq!(config.max_manifest_bytes, 16 << 20);
         assert_eq!(config.max_segment_bytes, 64 << 20);
         assert_eq!(config.max_inflight_segments, 4);
         assert_eq!(config.max_queued_events, 16_384);
@@ -2239,7 +2171,7 @@ mod tests {
         );
         assert_eq!(config.hls_bounds.max_pending_demux_bytes, 64 << 20);
         assert_eq!(config.hls_limits.max_segment_bytes, 64 << 20);
-        assert_eq!(config.auth_limits.max_cookie_bytes, 4096);
+        assert_eq!(config.auth_limits.max_cookie_bytes, 16 << 10);
         assert_eq!(config.auth_limits.max_cookies, 50);
         assert_eq!(config.udp.reorder_packets, 64);
         assert_eq!(config.srt.latency, Duration::from_millis(120));
@@ -2257,7 +2189,7 @@ mod tests {
         assert_eq!(config.ts_http.min_span, Duration::from_millis(1));
         assert_eq!(config.ts_http.max_reconnect_attempts, RetryLimit::Forever);
         assert_eq!(config.max_redirects, 5);
-        assert_eq!(config.max_manifest_bytes, 4 << 20);
+        assert_eq!(config.max_manifest_bytes, 16 << 20);
         assert_eq!(config.max_segment_bytes, 64 << 20);
         assert_eq!(config.max_queued_events, 100_000);
         assert_eq!(config.max_queued_bytes, 256 << 20);
@@ -2279,7 +2211,7 @@ mod tests {
         assert_eq!(config.srt.drift_window.get(), 1000);
         assert_eq!(config.rtmp_play.play_buffer, Duration::from_secs(3));
         assert_eq!(config.rtmp_play.flv_max_resync_bytes.get(), 1 << 20);
-        assert_eq!(config.rtsp_limits.max_message_bytes, 4 << 20);
+        assert_eq!(config.rtsp_limits.max_message_bytes, 16 << 20);
         assert_eq!(config.playout.live_start_lead, Duration::from_secs(6));
         assert_eq!(config.buffer.event_queue_cap, 16);
     }

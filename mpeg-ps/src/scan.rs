@@ -63,28 +63,16 @@ const PACK_STUFFING_LENGTH_MASK: u8 = 0x07;
 /// Trailing bytes retained when searching for a start code across feed
 /// boundaries: a `00 00 01` prefix is three bytes.
 const START_CODE_PREFIX_LEN: usize = crate::PACKET_START_CODE_PREFIX.len();
-
-/// Embedded: one PES is held at a time, so the 16-bit `PES_packet_length` maximum keeps every conformant packet acceptable.
-const PES_CAP_EMBEDDED: usize = MAX_PES_BYTES;
-/// Device: the same single-PES maximum; a smaller cap would reject valid long packets.
-const PES_CAP_DEVICE: usize = MAX_PES_BYTES;
-/// Server: the same single-PES maximum, independent of the number of programs.
-const PES_CAP_SERVER: usize = MAX_PES_BYTES;
-/// Headend: the 16-bit `PES_packet_length` maximum, a whole conformant packet.
-const PES_CAP_HEADEND: usize = MAX_PES_BYTES;
+/// Every profile: one PES is held at a time, so the 16-bit `PES_packet_length` maximum keeps every conformant packet acceptable.
+const PES_CAP: usize = MAX_PES_BYTES;
 
 impl PsLimits {
     /// The [`broadcast_core::Profile`] preset; replace the field with
     /// [`with_max_pes_bytes`](Self::with_max_pes_bytes).
     #[must_use]
-    pub fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub fn for_profile(_profile: broadcast_core::Profile) -> Self {
         Self {
-            max_pes_bytes: profile.select(
-                PES_CAP_EMBEDDED,
-                PES_CAP_DEVICE,
-                PES_CAP_SERVER,
-                PES_CAP_HEADEND,
-            ),
+            max_pes_bytes: PES_CAP,
         }
     }
 

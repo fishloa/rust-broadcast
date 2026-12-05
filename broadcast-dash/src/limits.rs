@@ -50,14 +50,8 @@ impl Limits {
     }
 }
 
-/// Embedded: 4 MiB, the largest real VOD MPD, so no real document is refused. Provisional until measured on armv7/wasm32 (#4766).
-const DASH_MAX_BYTES_EMBEDDED: usize = 4 << 20;
-/// Device: 4 MiB, the largest real VOD MPD a player meets.
-const DASH_MAX_BYTES_DEVICE: usize = 4 << 20;
-/// Server: 4 MiB, the value the origin always used.
-const DASH_MAX_BYTES_SERVER: usize = 4 << 20;
-/// Headend: 16 MiB, an MPD describing many programmes.
-const DASH_MAX_BYTES_HEADEND: usize = 16 << 20;
+/// Every profile: the old Headend MPD ceiling, 16 MiB, a hostile-input bound (#4809).
+const DASH_MAX_BYTES: usize = 16 << 20;
 /// Embedded: 16 levels, twice the deepest MPD schema path. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_MAX_DEPTH_EMBEDDED: usize = 16;
 /// Device: 32 levels, four times the deepest MPD schema path.
@@ -74,14 +68,8 @@ const DASH_MAX_ELEMENTS_DEVICE: usize = 50_000;
 const DASH_MAX_ELEMENTS_SERVER: usize = 100_000;
 /// Headend: 400 000 elements across many programmes.
 const DASH_MAX_ELEMENTS_HEADEND: usize = 400_000;
-/// Embedded: 8 KiB, room for a long PSSH attribute, so no real MPD is refused. Provisional until measured on armv7/wasm32 (#4766).
-const DASH_MAX_ATTRIBUTE_BYTES_EMBEDDED: usize = 8192;
-/// Device: 8 KiB, room for a long PSSH attribute.
-const DASH_MAX_ATTRIBUTE_BYTES_DEVICE: usize = 8192;
-/// Server: 8 KiB, the value the origin always used.
-const DASH_MAX_ATTRIBUTE_BYTES_SERVER: usize = 8192;
-/// Headend: 32 KiB for vendor attributes carrying whole PSSH sets.
-const DASH_MAX_ATTRIBUTE_BYTES_HEADEND: usize = 32_768;
+/// Every profile: the old Headend MPD attribute ceiling, 32 KiB, a hostile-input bound (#4809).
+const DASH_MAX_ATTRIBUTE_BYTES: usize = 32 << 10;
 /// Embedded: 64 attributes on one element, several times the schema's widest. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_MAX_ATTRIBUTES_EMBEDDED: usize = 64;
 /// Device: 128 attributes on one element.
@@ -145,12 +133,7 @@ impl Limits {
     #[must_use]
     pub fn for_profile(profile: broadcast_core::Profile) -> Self {
         Self {
-            max_bytes: profile.select(
-                DASH_MAX_BYTES_EMBEDDED,
-                DASH_MAX_BYTES_DEVICE,
-                DASH_MAX_BYTES_SERVER,
-                DASH_MAX_BYTES_HEADEND,
-            ),
+            max_bytes: DASH_MAX_BYTES,
             max_depth: profile.select(
                 DASH_MAX_DEPTH_EMBEDDED,
                 DASH_MAX_DEPTH_DEVICE,
@@ -163,12 +146,7 @@ impl Limits {
                 DASH_MAX_ELEMENTS_SERVER,
                 DASH_MAX_ELEMENTS_HEADEND,
             ),
-            max_attribute_bytes: profile.select(
-                DASH_MAX_ATTRIBUTE_BYTES_EMBEDDED,
-                DASH_MAX_ATTRIBUTE_BYTES_DEVICE,
-                DASH_MAX_ATTRIBUTE_BYTES_SERVER,
-                DASH_MAX_ATTRIBUTE_BYTES_HEADEND,
-            ),
+            max_attribute_bytes: DASH_MAX_ATTRIBUTE_BYTES,
             max_attributes: profile.select(
                 DASH_MAX_ATTRIBUTES_EMBEDDED,
                 DASH_MAX_ATTRIBUTES_DEVICE,
@@ -303,10 +281,10 @@ mod preset_tests {
         assert_eq!(
             server,
             Limits {
-                max_bytes: 4 << 20,
+                max_bytes: 16 << 20,
                 max_depth: 32,
                 max_elements: 100_000,
-                max_attribute_bytes: 8192,
+                max_attribute_bytes: 32 << 10,
                 max_attributes: 256,
                 max_periods: 1000,
                 max_adaptation_sets: 1000,
@@ -357,6 +335,6 @@ mod preset_tests {
     fn setters_replace_one_field() {
         let limits = Limits::for_profile(Profile::Device).with_max_segment_urls(7);
         assert_eq!(limits.max_segment_urls, 7);
-        assert_eq!(limits.max_bytes, 4 << 20);
+        assert_eq!(limits.max_bytes, 16 << 20);
     }
 }

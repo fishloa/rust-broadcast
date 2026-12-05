@@ -13,6 +13,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The duplicate `MEDIA_UNIT_MAX_BYTES` is deleted; pending media caps name `broadcast_core::units::UNIT_BYTES_4K` (#4809).
 - `ClientBounds::for_profile` sets `max_pending_keyed_bytes` and `max_pending_demux_bytes` (a body over either is refused) to 64 MiB, and `max_init_bytes` to 16 MiB, on every profile, so a 4K segment is accepted on Embedded too. Counts, capacities and retention still scale with the profile (#4766).
 
 ### Fixed

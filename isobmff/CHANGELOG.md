@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `HEVCDecoderConfigurationRecord` gains the typed reserved field `reserved: HvcCReserved`; a record written as a struct literal adds `reserved: HvcCReserved::default()` (the clause's all-ones value) (#4788).
 - The hint statistics boxes (`trpy`, `nump`, `tpyl`, `totl`, `npck`, `tpay`, `maxr`, `dmed`, `dimm`, `drep`, `tmin`, `tmax`, `pmax`, `dmax`) and `PaytBox` carry their trailing bytes, so they are no longer `Copy` and their `new` is no longer `const` (#4790).
 
+### Changed
+
+- `Limits::for_profile` per-unit media ceilings are equal on every profile and never below their old maximum: `max_moov_bytes` 256 MiB (was 16/64/256/256 MiB), `max_sample_bytes` 64 MiB (was 16/64/64/64 MiB) and `max_fragment_bytes` 64 MiB (was 16/64/64/64 MiB); the sample and fragment ceilings name `broadcast_core::units::UNIT_BYTES_4K` (#4809).
+- `Limits::for_profile` `max_metadata_item_bytes` is 16 MiB on every profile (was 4/16/16/16 MiB), its old maximum (#4809).
+
 ### Fixed
 
 - `SampleEntryInfo` finds an entry's child boxes (`btrt`, `rinf`, `sinf`, ...) where that entry's own fixed part ends: `SampleEntryVariant::fixed_len` measures every typed entry from what was parsed, so a QuickTime version 1 or 2 sound description (`lpcm`, `twos`, `sowt`, `in24`, `alac`, `samr`, ...), an entry with string fields (`stpp`, `metx`, `mett`, `sbtt`), `tx3g`, `tmcd`, the hint entries and `3gvo` are read correctly, `rgan` is measured as the metadata entry it is, and an untyped `encv`/`enca` keeps its wrapped class (#4785).
