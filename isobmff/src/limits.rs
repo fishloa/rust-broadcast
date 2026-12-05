@@ -145,7 +145,7 @@ const PRESET_MAX_SAMPLE_BYTES: u32 = broadcast_core::units::UNIT_BYTES_4K as u32
 const PRESET_MAX_FRAGMENT_BYTES: u64 = broadcast_core::units::UNIT_BYTES_4K as u64;
 /// Every profile: the old maximum metadata item ceiling, 16 MiB, a non-media bound (#4809).
 const PRESET_MAX_METADATA_ITEM_BYTES: u64 = 16 * BYTES_PER_MIB;
-/// Embedded: 1024 items, a gridded still image. Measured (#4834): exercised on a real fixture by the Embedded harness.
+/// Embedded: 1024 items, a gridded still image; provisional until measured (#4834): only the still-image `ItemReader` reads it, which no Embedded harness path drives yet.
 const PRESET_MAX_ITEMS_EMBEDDED: u32 = 1024;
 /// Device: 65 536 items, a large HEIF burst or tiled image.
 const PRESET_MAX_ITEMS_DEVICE: u32 = 65_536;
@@ -153,7 +153,7 @@ const PRESET_MAX_ITEMS_DEVICE: u32 = 65_536;
 const PRESET_MAX_ITEMS_SERVER: u32 = 1 << 20;
 /// Headend: 16 777 216 items, finite in place of the packager's former unlimited count.
 const PRESET_MAX_ITEMS_HEADEND: u32 = 1 << 24;
-/// Embedded: 1024 item properties. Measured (#4834): exercised on a real fixture by the Embedded harness.
+/// Embedded: 1024 item properties; provisional until measured (#4834): only the still-image `ItemReader` reads it, which no Embedded harness path drives yet.
 const PRESET_MAX_PROPERTIES_EMBEDDED: u32 = 1024;
 /// Device: 65 536 item properties.
 const PRESET_MAX_PROPERTIES_DEVICE: u32 = 65_536;
@@ -161,7 +161,7 @@ const PRESET_MAX_PROPERTIES_DEVICE: u32 = 65_536;
 const PRESET_MAX_PROPERTIES_SERVER: u32 = 1 << 20;
 /// Headend: 16 777 216 item properties, finite in place of the former unlimited count.
 const PRESET_MAX_PROPERTIES_HEADEND: u32 = 1 << 24;
-/// Embedded: 1024 item references. Measured (#4834): exercised on a real fixture by the Embedded harness.
+/// Embedded: 1024 item references; provisional until measured (#4834): only the still-image `ItemReader` reads it, which no Embedded harness path drives yet.
 const PRESET_MAX_REFERENCES_EMBEDDED: u32 = 1024;
 /// Device: 65 536 item references.
 const PRESET_MAX_REFERENCES_DEVICE: u32 = 65_536;
@@ -177,7 +177,7 @@ const PRESET_MAX_FRAGMENT_SAMPLES_DEVICE: u64 = 1 << 20;
 const PRESET_MAX_FRAGMENT_SAMPLES_SERVER: u64 = 1 << 24;
 /// Headend: 2^30 decoded trun samples, finite in place of the former unlimited count.
 const PRESET_MAX_FRAGMENT_SAMPLES_HEADEND: u64 = 1 << 30;
-/// Embedded: 4096 item data ranges. Measured (#4834): exercised on a real fixture by the Embedded harness.
+/// Embedded: 4096 item data ranges; provisional until measured (#4834): only the still-image `ItemReader` reads it, which no Embedded harness path drives yet.
 const PRESET_MAX_ITEM_RANGES_EMBEDDED: u64 = 1 << 12;
 /// Device: 65 536 item data ranges.
 const PRESET_MAX_ITEM_RANGES_DEVICE: u64 = 1 << 16;
@@ -225,7 +225,7 @@ const PRESET_MAX_MDAT_RANGES_PER_FRAGMENT_DEVICE: u32 = 1 << 16;
 const PRESET_MAX_MDAT_RANGES_PER_FRAGMENT_SERVER: u32 = 1 << 16;
 /// Headend: 65 536 mdat ranges, the packager's value.
 const PRESET_MAX_MDAT_RANGES_PER_FRAGMENT_HEADEND: u32 = 1 << 16;
-/// Embedded: 4096 top-level boxes recorded for a re-emit. Measured (#4834): exercised on a real fixture by the Embedded harness.
+/// Embedded: 4096 top-level boxes recorded for a re-emit; provisional until measured (#4834): only the still-image `ItemReader` reads it, which no Embedded harness path drives yet.
 const PRESET_MAX_TOP_LEVEL_BOXES_EMBEDDED: u64 = 4096;
 /// Device: 1 048 576 top-level boxes.
 const PRESET_MAX_TOP_LEVEL_BOXES_DEVICE: u64 = 1 << 20;

@@ -27,6 +27,7 @@ const BUDGET: usize = 256 << 20;
 /// Public 1080p TS capture.
 const TS_1080P: &str = "ts/h264-aac-40s.ts";
 /// Private 4K Dolby Vision captures.
+const SI_CAPTURE: &str = "ts/france-tnt-uhf32-si-audio.ts";
 const TS_4K: &str = "video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.ts";
 const MP4_4K: &str = "video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.mp4";
 /// Feed size matching a bounded network read, not a whole-file read.
@@ -217,13 +218,20 @@ fn si_epg(bytes: &[u8]) -> usize {
         for packet in piece.chunks(188) {
             for event in demux.feed(packet) {
                 sections += 1;
-                if event.table_id() == 0x4e {
+                if (dvb_si::tables::eit::TABLE_ID_PF_ACTUAL
+                    ..=dvb_si::tables::eit::TABLE_ID_SCHEDULE_OTHER_LAST)
+                    .contains(&event.table_id())
+                {
                     let _ = store.feed_with_pid(Some(event.pid()), event.bytes());
                 }
             }
         }
     }
-    sections + store.events_evicted_for_capacity() as usize
+    assert!(
+        store.event_count() > 0,
+        "the Embedded EPG store collected no event"
+    );
+    sections + store.event_count()
 }
 
 fn dash_pull() -> usize {
@@ -278,9 +286,17 @@ async fn srt_receive(bytes: &[u8]) -> usize {
             sender.send(packet).await.expect("send SRT payload");
         }
         let mut delivered = 0usize;
-        for _ in 0..packets.len() {
-            let got = receiver.recv().await.expect("receive SRT payload");
-            assert!(got.is_some(), "SRT stream ended early");
+        for (index, sent) in packets.iter().enumerate() {
+            let got = receiver
+                .recv()
+                .await
+                .expect("receive SRT payload")
+                .expect("SRT stream ended early");
+            assert_eq!(
+                got.as_ref(),
+                *sent,
+                "SRT payload {index} differs from what was sent"
+            );
             delivered += 1;
         }
         delivered
@@ -425,6 +441,7 @@ async fn embedded_paths_stay_under_the_256_mib_budget() {
     let ts_1080 = test_fixtures::read(TS_1080P);
     let ts_4k = test_fixtures::require_bytes(TS_4K, "embedded_memory");
     let mp4_4k = test_fixtures::require_bytes(MP4_4K, "embedded_memory");
+    let si_capture = test_fixtures::require_bytes(SI_CAPTURE, "embedded_memory");
 
     measure("ts-1080p-demux", || {
         assert!(ts_samples(&ts_1080) > 0, "no samples from the 1080p TS");
@@ -466,8 +483,9 @@ async fn embedded_paths_stay_under_the_256_mib_budget() {
     });
 
     measure("si-epg-dvb-capture", || {
-        let bytes = test_fixtures::read("ts/france2.ts");
-        assert!(si_epg(&bytes) > 0, "no SI sections from the DVB capture");
+        if let Some(bytes) = si_capture.as_deref() {
+            assert!(si_epg(bytes) > 0, "no SI sections from the DVB capture");
+        }
     });
 
     measure("dash-client-fixture", || {

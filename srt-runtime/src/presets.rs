@@ -224,7 +224,7 @@ mod io_values {
     pub(super) const CHANNEL_RX_SERVER: NonZeroUsize = non_zero(4096);
     /// Headend: 16 384 inbound datagrams queued per connection.
     pub(super) const CHANNEL_RX_HEADEND: NonZeroUsize = non_zero(16_384);
-    /// Embedded: 128 unrouted datagrams queued. Measured (#4834): exercised on a real fixture by the Embedded harness.
+    /// Embedded: 128 unrouted datagrams queued; provisional until measured (#4834): only `SrtListener::bind` reads it; the Embedded harness drives a rendezvous, not a listener.
     pub(super) const CHANNEL_UNROUTED_EMBEDDED: NonZeroUsize = non_zero(128);
     /// Device: 256 unrouted datagrams queued.
     pub(super) const CHANNEL_UNROUTED_DEVICE: NonZeroUsize = non_zero(256);
@@ -248,7 +248,7 @@ mod io_values {
     pub(super) const CHANNEL_DELIVER_SERVER: NonZeroUsize = non_zero(4096);
     /// Headend: 16 384 delivered items awaiting the application.
     pub(super) const CHANNEL_DELIVER_HEADEND: NonZeroUsize = non_zero(16_384);
-    /// Embedded: 8 finished handshakes awaiting `accept`. Measured (#4834): exercised on a real fixture by the Embedded harness.
+    /// Embedded: 8 finished handshakes awaiting `accept`; provisional until measured (#4834): only `SrtListener::bind` reads it; the Embedded harness drives a rendezvous, not a listener.
     pub(super) const CHANNEL_ACCEPT_EMBEDDED: NonZeroUsize = non_zero(8);
     /// Device: 16 finished handshakes awaiting `accept`.
     pub(super) const CHANNEL_ACCEPT_DEVICE: NonZeroUsize = non_zero(16);

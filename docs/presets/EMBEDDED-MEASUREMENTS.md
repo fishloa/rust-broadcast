@@ -19,9 +19,9 @@ budget in `multimux/tests/embedded_memory.rs`.
 | TS-HLS -> trunk, 1080p | `fixtures/ts/h264-aac-40s.ts` | 1,080,966 B | not run: media-plane | not run |
 | `hls-runtime` client, fMP4 | `fixtures/mp4/h264-aac-frag.mp4` | 317,407 B | 1,597,396 B (TS segment) | not run |
 | `broadcast_client::Config::for_profile(Embedded, Hls)` | generated playlist | 24,321 B | not run | not run |
-| DVB-SI demux + EPG | `fixtures/ts/france2.ts` | 3,011,247 B | not run | not run |
+| DVB-SI demux + EPG (every EIT table) | `private/fixtures/ts/france-tnt-uhf32-si-audio.ts` | 64,312 B | not run | not run |
 | `dash-runtime` client pull, Embedded `DashConfig` | `fixtures/dash/manifest.mpd` | 242,966 B | not run | not run |
-| SRT loopback rendezvous, 512 packets from 1080p capture | `fixtures/ts/h264-aac-40s.ts` | 1,183,850 B | not run | not run |
+| SRT loopback rendezvous, 512 packets from 1080p capture | `fixtures/ts/h264-aac-40s.ts` | ~1.18 MB (varies by a few hundred bytes run to run) | not run | not run |
 | RTMP ingest, Embedded client/server | `fixtures/flv/av.flv` | 383,406 B | not run | not run |
 | FLV demux | `fixtures/flv/av.flv` | 360,530 B | not run | not run |
 | PS demux | `fixtures/ps/h264-ac3.ps` | 399,717 B | not run | not run |
@@ -37,19 +37,20 @@ TS-HLS output (`OutputFailed(Hevc)`), so the segmenter row uses the 1080p AVC ca
 `Measured (#4834)` is used only where a harness path calls `for_profile(Profile::Embedded)`,
 uses that value to process fixture bytes, and asserts real work. The exact covered set is:
 `broadcast-dash/src/limits.rs`, `broadcast-hls/src/limits.rs`, `dash-runtime` client config and
-limits, `dvb-si` demux/EPG/EIT key presets, `hls-runtime` client bounds, `isobmff/src/limits.rs`,
+limits, `dvb-si` demux/EPG/EIT key presets, `hls-runtime` client bounds, `isobmff/src/limits.rs` (except the still-image item limits),
 `media-plane` trunk/publish-queue/program-segmenter presets, `rtmp-runtime` presets,
-`srt-runtime` presets, and `transmux` TS/FLV/PS/interleave/segmenter presets. The SRT row is a
+`srt-runtime` presets (except the listener-only unrouted and accept queues), and `transmux` TS/FLV/PS/interleave/segmenter presets. The SRT row is a
 real tokio rendezvous over loopback UDP: the sender and receiver both use Embedded handshake
 and `IoConfig`, deliver 512 payload packets cut from the 1080p TS capture, and assert every
-packet arrived.
+packet arrived byte for byte. The EPG row feeds every EIT table of the France TNT capture and asserts
+the store holds events.
 
 Every other memory value is marked `Provisional until measured (#4834)` and names the missing
 path: `broadcast-auth` cookies/challenges; all `broadcast-client` source tuning;
 `buffering-runtime`; `broadcast-common` XML limits; `broadcast-smooth`; caption conversion;
 `dvb-conformance`; `dvb-si` carousel, collector, mux and services; `dvb-t2mi`; DVR; HLS origin;
 media-doctor; `media-plane` audio/ingress/TS-session/file-stream; MPEG-PS; RTSP; SCTE-35;
-SSAI; `isobmff` GPMF; `transmux` RTP; ts-remux; TTML; WebRTC. Timing, retry, interval and rate
+SSAI; `isobmff` GPMF and still-image item limits (`ItemReader`); `srt-runtime` listener queues; `transmux` RTP; ts-remux; TTML; WebRTC. Timing, retry, interval and rate
 values carry a one-line reason instead of a measurement claim.
 
 ## Commands
