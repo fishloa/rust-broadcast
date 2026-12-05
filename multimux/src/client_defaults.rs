@@ -330,6 +330,10 @@ pub const MAX_REFUSED_REASON_BYTES: usize = 256;
 /// LiveCC `MAXBW` of every SRT connection the origin runs, 1 Gbit/s.
 pub const SRT_MAX_BW: srt_runtime::livecc::MaxBwConfig =
     srt_runtime::livecc::MaxBwConfig::Set(125_000_000);
+/// How long an SRT close waits for ACKs of already-sent packets before reporting the tail as
+/// damage. The caller's preset; equal on every deployment profile.
+pub const SRT_CLOSE: srt_runtime::io::CloseTimings =
+    srt_runtime::io::CloseTimings::for_profile(broadcast_core::Profile::Server);
 
 const SRT_MTU: u32 = 1500;
 const SRT_FLOW_WINDOW: u32 = 8192;

@@ -157,6 +157,7 @@ fn srt_io_config() -> srt_runtime::io::IoConfig {
         multimux::client_defaults::SRT_DRIFT_SAMPLE_COUNT,
         multimux::client_defaults::SRT_CHANNELS,
         srt_runtime::livecc::MaxBwConfig::Set(125_000_000),
+        srt_runtime::io::CloseTimings::for_profile(broadcast_core::Profile::Server),
     )
     .expect("valid config")
 }

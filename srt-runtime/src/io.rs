@@ -214,8 +214,50 @@ pub struct IoConfig {
     pub drift_sample_count: u32,
     /// The capacity of every bounded channel the adapter owns.
     pub channels: ChannelCapacities,
+    /// How long a closing sender waits for ACKs of its unacknowledged packets. The caller's;
+    /// expiry is reported as damage rather than silently dropping the tail.
+    pub close: CloseTimings,
     /// The LiveCC bandwidth cap each connection paces its DATA packets to.
     pub max_bw: MaxBwConfig,
+}
+
+/// The bound on a closing sender's wait for ACKs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CloseTimings {
+    /// Longest wait from the close request to SHUTDOWN.
+    pub linger: Duration,
+}
+
+/// One bound, equal on every deployment profile: a close is a close, whatever the program size.
+const CLOSE_LINGER_EMBEDDED: Duration = Duration::from_secs(3);
+const CLOSE_LINGER_DEVICE: Duration = Duration::from_secs(3);
+const CLOSE_LINGER_SERVER: Duration = Duration::from_secs(3);
+const CLOSE_LINGER_HEADEND: Duration = Duration::from_secs(3);
+
+impl CloseTimings {
+    /// A caller-supplied linger bound.
+    #[must_use]
+    pub const fn new(linger: Duration) -> Self {
+        Self { linger }
+    }
+
+    /// A complete preset, equal on all four profiles.
+    #[must_use]
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self::new(profile.select(
+            CLOSE_LINGER_EMBEDDED,
+            CLOSE_LINGER_DEVICE,
+            CLOSE_LINGER_SERVER,
+            CLOSE_LINGER_HEADEND,
+        ))
+    }
+
+    /// Replace the linger bound.
+    #[must_use]
+    pub const fn with_linger(mut self, linger: Duration) -> Self {
+        self.linger = linger;
+        self
+    }
 }
 
 impl IoConfig {
@@ -235,6 +277,7 @@ impl IoConfig {
         drift_sample_count: u32,
         channels: ChannelCapacities,
         max_bw: MaxBwConfig,
+        close: CloseTimings,
     ) -> Result<Self> {
         let config = IoConfig {
             max_datagram,
@@ -247,6 +290,7 @@ impl IoConfig {
             drift_sample_count,
             channels,
             max_bw,
+            close,
         };
         config.validate()?;
         Ok(config)
@@ -660,6 +704,7 @@ struct ConnParams {
     /// KM Refresh thresholds (§6.1.6, key rotation packet counts).
     crypto_thresholds: crate::km_refresh::KmRefreshThresholds,
     cadence: LinkCadence,
+    close: CloseTimings,
     arq: crate::arq::ArqBounds,
     drift_window: NonZeroU32,
     send_channel_capacity: NonZeroUsize,
@@ -691,12 +736,12 @@ pub struct SrtSocket {
     /// The driver task; aborted on drop.
     driver: Option<tokio::task::JoinHandle<()>>,
     stats: Arc<Counters>,
-    /// The connection's socket, kept to send the SHUTDOWN from `Drop`.
+    /// The connection's socket, for the receive-buffer query.
     udp: Arc<UdpSocket>,
-    /// The peer's SRT Socket ID — the SHUTDOWN's Destination Socket ID.
-    peer_socket_id: u32,
-    /// The connection epoch, for the SHUTDOWN's wire timestamp.
-    epoch: Instant,
+    /// Signals the graceful close, independent of the data channel's backpressure.
+    close_tx: mpsc::Sender<()>,
+    /// Set by the driver when a close linger expires with packets still unacknowledged.
+    close_damage: Arc<std::sync::Mutex<Option<Damage>>>,
     /// Keeps a listener's background tasks alive while this accepted
     /// connection is; `None` for a [`connect`](Self::connect)ed caller.
     /// Declared last so it drops after the SHUTDOWN in `Drop`.
@@ -962,6 +1007,7 @@ impl SrtSocket {
             damage_policy,
             crypto_thresholds: io.km_refresh_thresholds,
             cadence: io.cadence,
+            close: io.close,
             arq: io.arq,
             drift_window: NonZeroU32::new(io.drift_sample_count)
                 .ok_or_else(|| Error::invalid_config("drift_sample_count", "must be at least 1"))?,
@@ -1160,13 +1206,17 @@ impl SrtSocket {
     fn spawn(p: ConnParams) -> Self {
         let (to_driver, app_out) = mpsc::channel::<Outgoing>(p.send_channel_capacity.get());
         let (deliver, from_driver) = mpsc::channel::<Delivered>(p.deliver_channel_capacity.get());
+        let (close_tx, close_rx) = mpsc::channel::<()>(1);
 
         let udp = Arc::clone(&p.udp);
-        let (peer_addr, peer_socket_id) = (p.peer_addr, p.peer_socket_id);
+        let (peer_addr, _) = (p.peer_addr, p.peer_socket_id);
         let stats = Arc::clone(&p.stats);
         let life = p.life.clone();
+        let close_damage = Arc::new(std::sync::Mutex::new(None));
         let epoch = p.epoch;
-        let driver = Driver::new(epoch, p, deliver);
+        let mut driver = Driver::new(epoch, p, deliver);
+        driver.close_rx = close_rx;
+        driver.close_damage = Arc::clone(&close_damage);
         let handle = tokio::spawn(driver.run(app_out));
 
         SrtSocket {
@@ -1177,8 +1227,8 @@ impl SrtSocket {
             driver: Some(handle),
             stats,
             udp,
-            peer_socket_id,
-            epoch,
+            close_tx,
+            close_damage,
             _life: life,
         }
     }
@@ -1207,6 +1257,29 @@ impl SrtSocket {
             kind: std::io::ErrorKind::BrokenPipe,
             context: "send",
         })
+    }
+
+    /// Close this connection after every handed-over packet has been acknowledged, or the
+    /// caller's [`CloseTimings`] bound has expired. Returns the damage report when the linger
+    /// expired with packets still unacknowledged; the same report travels through
+    /// [`Self::recv_event`]. Sending SHUTDOWN and ending the driver are waited for before this
+    /// returns.
+    ///
+    /// # Errors
+    /// [`Error::Io`] when the driver task can no longer be reached or it failed.
+    pub async fn close(&mut self) -> Result<Option<Damage>> {
+        if let Some(handle) = self.driver.take() {
+            let _ = self.close_tx.send(()).await;
+            handle
+                .await
+                .map_err(|_| Error::io(std::io::ErrorKind::Other, "srt close"))?;
+        }
+        let damage = self
+            .close_damage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        Ok(damage)
     }
 
     /// The peer's socket address.
@@ -1274,32 +1347,9 @@ impl SrtSocket {
 
 impl Drop for SrtSocket {
     fn drop(&mut self) {
-        if let Some(handle) = self.driver.take() {
-            // Tell a still-connected peer we are leaving (§3.2.7) so it can
-            // close at once instead of waiting out its idle timeout. Not when
-            // the driver already ended: the peer shut down (or went silent)
-            // and has nothing left to be told.
-            if !handle.is_finished() {
-                let timestamp = Instant::now().saturating_duration_since(self.epoch);
-                send_shutdown(&self.udp, self.peer_addr, self.peer_socket_id, timestamp);
-            }
-            handle.abort();
+        if self.driver.is_some() {
+            let _ = self.close_tx.try_send(());
         }
-    }
-}
-
-/// Best-effort, non-blocking SHUTDOWN (§3.2.7) to `peer`, for `Drop`, where
-/// nothing can be awaited. A failure (socket buffer full, peer unreachable, or
-/// a socket that was never polled for writability) is ignored: the peer's idle
-/// timeout is the fallback.
-fn send_shutdown(
-    udp: &UdpSocket,
-    peer: std::net::SocketAddr,
-    peer_socket_id: u32,
-    timestamp: Duration,
-) {
-    if let Some(buf) = shutdown_datagram(peer_socket_id, timestamp) {
-        let _ = udp.try_send_to(&buf, peer);
     }
 }
 
@@ -1365,6 +1415,12 @@ struct Driver {
     read_idle: Duration,
     /// Longest a single `send_to` may take ([`IoConfig::write`]).
     write_timeout: Duration,
+    /// How long a close drains unacknowledged packets before reporting damage.
+    close_linger: CloseTimings,
+    /// A close request from the handle, independent of payload backpressure.
+    close_rx: mpsc::Receiver<()>,
+    /// Set when the linger expires with packets still unacknowledged.
+    close_damage: Arc<std::sync::Mutex<Option<Damage>>>,
     /// [`LinkCadence::keepalive`]: how long the run loop may sleep when the link names no deadline.
     keepalive: Duration,
 
@@ -1428,6 +1484,9 @@ impl Driver {
             stopped: false,
             read_idle: p.read_idle,
             write_timeout: p.write,
+            close_linger: p.close,
+            close_rx: mpsc::channel(1).1,
+            close_damage: Arc::new(std::sync::Mutex::new(None)),
             keepalive: p.cadence.keepalive,
             #[cfg(test)]
             tick_counter: None,
@@ -1466,30 +1525,17 @@ impl Driver {
     /// neither peer is actively sending application data.
     async fn run(mut self, mut app_out: mpsc::Receiver<Outgoing>) {
         let mut app_open = true;
-
-        // Set when the application handle is gone (its `to_driver` sender was
-        // dropped): the loop makes one final flush pass and then exits, so a
-        // dropped [`SrtSocket`] does not leave a driver task parked forever on
-        // the socket/timer arms — which would keep a current-thread runtime
-        // from shutting down. (`SrtSocket::Drop` also aborts the task; this is
-        // the cooperative path that does not rely on abort-during-shutdown.)
-        let mut shutting_down = false;
+        let mut close_deadline: Option<Instant> = None;
 
         loop {
-            // The next instant this connection must act on its own (ACK/NAK,
-            // TSBPD release, keep-alive, peer idle, pacing slot): the loop
-            // sleeps until then or until an event, never on a fixed tick.
-            let wake_at = self
-                .poll_timeout()
-                .unwrap_or_else(|| Instant::now() + self.keepalive);
-            // Stop taking application payloads while a full flow window of
-            // packets is still unacknowledged: the hand-off channel then
-            // fills and `SrtSocket::send` waits, instead of the send buffer
-            // growing without bound behind a stalled or dead peer.
-            let accept_app_data = app_open && self.link.send_window_open();
+            let now = Instant::now();
+            let wake_at = close_deadline
+                .or_else(|| self.poll_timeout())
+                .unwrap_or(now + self.keepalive);
+            let accept_app_data =
+                app_open && close_deadline.is_none() && self.link.send_window_open();
 
             tokio::select! {
-                // Application handed us a payload to send.
                 maybe = app_out.recv(), if accept_app_data => {
                     match maybe {
                         Some(outgoing) => {
@@ -1497,32 +1543,28 @@ impl Driver {
                             self.link.send(&outgoing.payload, handed_over_at);
                         }
                         None => {
-                            // Handle dropped its sender — no more app data
-                            // will ever arrive. Stop polling this (now
-                            // permanently `Ready(None)`) arm and tear down.
                             app_open = false;
-                            shutting_down = true;
+                            close_deadline.get_or_insert(
+                                Instant::now() + self.close_linger.linger,
+                            );
                         }
                     }
                 }
-                // A datagram for this connection, already demultiplexed by
-                // the upstream forwarder/router (issue #1029) — never a
-                // shared `udp.recv_from` racing another task for the same
-                // socket.
+                _ = self.close_rx.recv() => {
+                    app_open = false;
+                    close_deadline.get_or_insert(
+                        Instant::now() + self.close_linger.linger,
+                    );
+                }
                 maybe = self.rx.recv() => {
                     match maybe {
                         Some(bytes) => self.ingress(bytes),
-                        None => break, // upstream demux/forwarder is gone.
+                        None => break,
                     }
                 }
-                // Deadline: retransmit, ACK, NAK, TSBPD release, keep-alive
-                // and the pacing slot are all folded into `poll_timeout`.
                 _ = tokio::time::sleep_until(wake_at) => {}
             }
 
-            // Timer-driven engine work runs after EVERY wake-up: it is a pure
-            // function of `now`, so an inbound packet also gets its
-            // ACK/NAK/TSBPD release without waiting for a tick.
             let now = self.link_now(Instant::now());
             let mut sent = Vec::new();
             let delivered = self.link.poll_io(now, &mut sent);
@@ -1535,20 +1577,31 @@ impl Driver {
                 break;
             }
             if self.peer_idle(Instant::now()) {
-                // libsrt's default `SRTO_PEERIDLETIMEO`: no packet at all
-                // (not just DATA) from the peer for this long means the
-                // connection is broken, not merely quiet — a live SRT peer
-                // always sends at least periodic Keep-Alives.
                 break;
             }
-            if self.link.is_ended() || shutting_down || self.stopped {
+            if let Some(deadline) = close_deadline {
+                let unacked = self.link.unacknowledged_count();
+                if unacked == 0 || Instant::now() >= deadline {
+                    if unacked > 0 {
+                        let damage = crate::damage::dropped_before_delivery(
+                            "SRT close linger expired",
+                            u64::try_from(unacked).unwrap_or(u64::MAX),
+                        );
+                        if let Ok(mut slot) = self.close_damage.lock() {
+                            *slot = Some(damage.clone());
+                        }
+                        self.deliver(crate::link::Delivered::from_items(vec![
+                            crate::link::DeliveredItem::Damage(damage),
+                        ]));
+                    }
+                    break;
+                }
+            }
+            if self.link.is_ended() || self.stopped {
                 break;
             }
         }
-        // A cooperative exit because *we* are leaving (not the peer's
-        // SHUTDOWN, nor an idle peer, nor a socket error) tells the peer
-        // (§3.2.7); `SrtSocket::drop` does the same for the abort path.
-        if shutting_down
+        if close_deadline.is_some()
             && !self.link.is_ended()
             && let Some(buf) = shutdown_datagram(
                 self.peer_socket_id,
@@ -2533,6 +2586,7 @@ impl ListenerCore {
             damage_policy: self.damage_policy.clone(),
             crypto_thresholds: self.io.km_refresh_thresholds,
             cadence: self.io.cadence,
+            close: self.io.close,
             arq: self.io.arq,
             drift_window,
             send_channel_capacity: self.io.channels.send,
@@ -3205,6 +3259,9 @@ mod adapter_tests {
             read_idle,
             write_timeout: crate::test_support::io_config().timeouts.write,
             keepalive: crate::test_support::DEFAULT_CADENCE.keepalive,
+            close_linger: CloseTimings::for_profile(broadcast_core::Profile::Server),
+            close_rx: mpsc::channel(1).1,
+            close_damage: Arc::new(std::sync::Mutex::new(None)),
             #[cfg(test)]
             tick_counter: None,
         };
@@ -3393,6 +3450,7 @@ mod adapter_tests {
                 drift,
                 t::CHANNELS,
                 crate::livecc::MaxBwConfig::Set(125_000_000),
+                CloseTimings::for_profile(broadcast_core::Profile::Server),
             )
         };
         let listener = t::DEFAULT_LISTENER_LIMITS;
@@ -5369,6 +5427,159 @@ mod adapter_tests {
             "the driver must stop draining at one flow window"
         );
         handle.abort();
+    }
+
+    fn light_ack(last_ack: u32) -> Vec<u8> {
+        let ack = ControlPacket::Ack(AckPacket {
+            ack_number: crate::packet::AckNumber::ZERO,
+            timestamp: crate::packet::SrtTimestamp::ZERO,
+            dest_socket_id: crate::packet::SocketId::from_wire(1),
+            cif: AckCif::Light {
+                last_ack_seq: crate::packet::SeqNo::from_wire_masked(last_ack),
+            },
+        });
+        let mut bytes = alloc::vec![0u8; ack.serialized_len()];
+        ack.serialize_into(&mut bytes).expect("serialize ack");
+        bytes
+    }
+
+    /// Injected loss on the final ACK: a close must wait for the retransmission instead of
+    /// sending SHUTDOWN while the sender still holds the stream's tail.
+    #[tokio::test(start_paused = true)]
+    async fn a_close_drains_packets_left_unacknowledged_by_a_lossy_link() {
+        let (mut driver, _rx, datagrams) = test_driver_with_ingress(8192).await;
+        let sink = UdpSocket::bind("127.0.0.1:0").await.expect("SHUTDOWN sink");
+        driver.peer_addr = sink.local_addr().expect("sink addr");
+        driver.close_linger = CloseTimings::new(Duration::from_secs(5));
+        let damage = Arc::clone(&driver.close_damage);
+        let (close_tx, close_rx) = mpsc::channel(1);
+        driver.close_rx = close_rx;
+        let (app_tx, app_rx) =
+            mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY.get());
+        for payload in [b"first".as_slice(), b"tail".as_slice()] {
+            app_tx
+                .try_send(Outgoing {
+                    payload: Bytes::copy_from_slice(payload),
+                    handed_over_at: Instant::now(),
+                })
+                .expect("queue payload");
+        }
+        let handle = tokio::spawn(driver.run(app_rx));
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        datagrams
+            .send(Bytes::copy_from_slice(&light_ack(1)))
+            .await
+            .expect("ACK for first packet");
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        close_tx.send(()).await.expect("close request");
+
+        let mut buf = [0u8; 2048];
+        tokio::time::advance(Duration::from_millis(2)).await;
+        tokio::task::yield_now().await;
+        while let Ok(n) = sink.try_recv(&mut buf) {
+            assert!(
+                !matches!(
+                    SrtPacket::parse(&buf[..n]),
+                    Ok(SrtPacket::Control(ControlPacket::Shutdown(_)))
+                ),
+                "SHUTDOWN must wait for the ACK"
+            );
+        }
+        tokio::time::advance(Duration::from_millis(100)).await;
+        tokio::task::yield_now().await;
+        assert!(
+            !handle.is_finished(),
+            "unacknowledged tail must hold the close"
+        );
+        while let Ok(n) = sink.try_recv(&mut buf) {
+            assert!(
+                !matches!(
+                    SrtPacket::parse(&buf[..n]),
+                    Ok(SrtPacket::Control(ControlPacket::Shutdown(_)))
+                ),
+                "SHUTDOWN must not leave before the tail is ACKed"
+            );
+        }
+        assert!(
+            damage.lock().expect("damage slot").is_none(),
+            "no damage while the linger is still running"
+        );
+
+        datagrams
+            .send(Bytes::copy_from_slice(&light_ack(2)))
+            .await
+            .expect("ACK for tail packet");
+        tokio::time::advance(Duration::from_millis(10)).await;
+        tokio::time::timeout(Duration::from_secs(1), handle)
+            .await
+            .expect("close must finish once the tail is ACKed")
+            .expect("driver task");
+        let mut shutdown = false;
+        while let Ok(n) = sink.try_recv(&mut buf) {
+            if matches!(
+                SrtPacket::parse(&buf[..n]),
+                Ok(SrtPacket::Control(ControlPacket::Shutdown(_)))
+            ) {
+                shutdown = true;
+            }
+        }
+        assert!(shutdown, "SHUTDOWN must follow the ACK of the tail");
+        assert!(
+            damage.lock().expect("damage slot").is_none(),
+            "an ACKed tail is not damage"
+        );
+    }
+
+    /// The caller's linger bound is final: after it expires the close sends SHUTDOWN and reports
+    /// the unacknowledged packets as damage instead of losing them silently.
+    #[tokio::test(start_paused = true)]
+    async fn a_close_that_expires_reports_damage() {
+        let (mut driver, _rx, _datagrams) = test_driver_with_ingress(8192).await;
+        driver.peer_addr = "127.0.0.1:1".parse().unwrap();
+        let linger = Duration::from_millis(100);
+        driver.close_linger = CloseTimings::new(linger);
+        let damage = Arc::clone(&driver.close_damage);
+        let (close_tx, close_rx) = mpsc::channel(1);
+        driver.close_rx = close_rx;
+        let (app_tx, app_rx) =
+            mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY.get());
+        app_tx
+            .try_send(Outgoing {
+                payload: Bytes::from_static(b"tail"),
+                handed_over_at: Instant::now(),
+            })
+            .expect("queue payload");
+        let handle = tokio::spawn(driver.run(app_rx));
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        close_tx.send(()).await.expect("close request");
+
+        tokio::time::advance(linger / 2).await;
+        tokio::task::yield_now().await;
+        assert!(!handle.is_finished(), "the bound has not expired yet");
+
+        tokio::time::advance(linger).await;
+        tokio::task::yield_now().await;
+        assert!(handle.is_finished(), "the linger bound must end the close");
+        tokio::time::timeout(Duration::from_secs(1), handle)
+            .await
+            .expect("expiry must end the close")
+            .expect("driver task");
+        let report = damage
+            .lock()
+            .expect("damage slot")
+            .take()
+            .expect("expiry is reported as damage");
+        assert_eq!(
+            report.kind(),
+            broadcast_core::damage::DamageKind::MediaUnitDropped
+        );
+        assert!(report.what().contains("close linger"), "{report:?}");
     }
 
     // -----------------------------------------------------------------------

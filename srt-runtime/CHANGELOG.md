@@ -6,9 +6,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `io::IoConfig::new` takes `io::CloseTimings` as its final argument (new public field `io::IoConfig::close`); `CloseTimings::for_profile(Profile)` is an equal-value preset on all four profiles. A socket close now drains every sent-but-unacknowledged packet until the ACK arrives or the caller's linger expires, then sends SHUTDOWN; the expiry is a `Damage` on the event channel and from `SrtSocket::close`. Dropping the handle no longer aborts the driver or sends SHUTDOWN ahead of the tail (#4819).
+- `SrtSocket::close(&mut self) -> Result<Option<Damage>>` and `link::Link::unacknowledged_count()` are added.
+
 ### Fixed
 
 - `link::Link::next_ack` returns no deadline when the clock domain plus the receiver deadline overflows, instead of saturating into a past deadline (#4774).
+- A close no longer sends SHUTDOWN while the sender still holds unacknowledged packets, so an injected loss of the final ACK cannot truncate the tail (#4819).
 
 ## [0.13.0] - 2026-12-04
 ### Breaking

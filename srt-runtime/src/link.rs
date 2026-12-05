@@ -447,7 +447,6 @@ pub struct Delivered {
 }
 
 impl Delivered {
-    #[cfg(test)]
     pub(crate) fn from_items(items: Vec<DeliveredItem>) -> Self {
         Self { items }
     }
@@ -881,6 +880,13 @@ impl Link {
     #[must_use]
     pub fn is_ended(&self) -> bool {
         self.ended
+    }
+
+    /// Packets sent but not yet acknowledged by the peer. A closing sender drains these before
+    /// sending SHUTDOWN so the tail of a stream is not lost to an unheard retransmission.
+    #[must_use]
+    pub fn unacknowledged_count(&self) -> usize {
+        self.sender.buffered_count()
     }
 
     /// Room in the send window: fewer than a full flow window of packets are buffered

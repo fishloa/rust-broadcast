@@ -356,6 +356,13 @@ pub trait PushTransport: Send + 'static {
 
     /// Tear this transport down (free the handle/abort its driver task).
     fn close(&mut self);
+
+    /// Drain and tear down. Transports that can acknowledge a tail override this; the default
+    /// uses the synchronous close.
+    async fn close_gracefully(&mut self) -> Result<(), Self::Error> {
+        self.close();
+        Ok(())
+    }
 }
 
 /// The reconnect state machine shared by every push transport, over
@@ -563,15 +570,19 @@ fn log_partial_selection(url: &str, carried: usize, proposed: usize) {
     }
 }
 
-fn close_connected<T: PushTransport>(session: &mut PushSession<PushTransportEgress<T>>) {
-    if let Some(egress) = session.egress_mut() {
-        egress.transport_mut().close();
+async fn close_connected<T: PushTransport>(session: &mut PushSession<PushTransportEgress<T>>) {
+    if let Some(egress) = session.egress_mut()
+        && let Err(error) = egress.transport_mut().close_gracefully().await
+    {
+        tracing::warn!(%error, "push close failed");
     }
 }
 
-fn retire_egress<T: PushTransport>(mut egress: PushTransportEgress<T>, written: &mut u64) {
+async fn retire_egress<T: PushTransport>(mut egress: PushTransportEgress<T>, written: &mut u64) {
     *written = written.saturating_add(egress.bytes_sent());
-    egress.transport_mut().close();
+    if let Err(error) = egress.transport_mut().close_gracefully().await {
+        tracing::warn!(%error, "push close failed");
+    }
 }
 
 fn flush_result(outcome: &FlushOutcome) -> FlushResult {
@@ -658,7 +669,7 @@ pub async fn drive_push<T: PushTransport>(
         #[cfg(test)]
         DRIVE_PUSH_TURNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if cancel.is_cancelled() {
-            close_connected(&mut session);
+            close_connected(&mut session).await;
             return publish_metrics(metrics, &mut session, written_bytes);
         }
 
@@ -669,7 +680,7 @@ pub async fn drive_push<T: PushTransport>(
         // promptly rather than after the next tick (defect 5).
         tokio::select! {
             () = cancel.cancelled() => {
-                close_connected(&mut session);
+                close_connected(&mut session).await;
                 return publish_metrics(metrics, &mut session, written_bytes);
             }
             () = async {
@@ -720,7 +731,7 @@ pub async fn drive_push<T: PushTransport>(
                         }
                         _ => {}
                     }
-                    retire_egress(egress, &mut written_bytes);
+                    retire_egress(egress, &mut written_bytes).await;
                     engine.on_disconnect();
                 }
                 _ => {}
@@ -732,7 +743,7 @@ pub async fn drive_push<T: PushTransport>(
             if let PushDecision::Stop { egress } = session.on_give_up()
                 && let Some(egress) = egress
             {
-                retire_egress(egress, &mut written_bytes);
+                retire_egress(egress, &mut written_bytes).await;
             }
             return publish_metrics(metrics, &mut session, written_bytes);
         }
@@ -746,7 +757,7 @@ pub async fn drive_push<T: PushTransport>(
                 () = cancel.cancelled() => {
                     // Cancelled mid-connect (defect 5): do not wait out a
                     // transport connect that may block for its own timeout.
-                    close_connected(&mut session);
+                    close_connected(&mut session).await;
                     return publish_metrics(metrics, &mut session, written_bytes);
                 }
                 result = T::connect(&url, &config) => result,
@@ -781,7 +792,7 @@ pub async fn drive_push<T: PushTransport>(
                                     if let PushDecision::Reconnect { egress, .. } =
                                         session.on_setup(false)
                                     {
-                                        retire_egress(egress, &mut written_bytes);
+                                        retire_egress(egress, &mut written_bytes).await;
                                         engine.on_disconnect();
                                     }
                                 }
@@ -792,11 +803,11 @@ pub async fn drive_push<T: PushTransport>(
                             if let Some(err) = cause {
                                 tracing::warn!(url = %log_url, error = %scrub(&err), "push negotiate failed; backing off");
                             }
-                            retire_egress(egress, &mut written_bytes);
+                            retire_egress(egress, &mut written_bytes).await;
                             engine.on_disconnect();
                         }
                         PushDecision::Redundant { egress } => {
-                            retire_egress(egress, &mut written_bytes);
+                            retire_egress(egress, &mut written_bytes).await;
                         }
                         _ => {}
                     }
@@ -832,12 +843,12 @@ pub async fn drive_push<T: PushTransport>(
             }
             match session.on_flush(flush_result(&outcome)) {
                 PushDecision::Reconnect { egress, .. } => {
-                    retire_egress(egress, &mut written_bytes);
+                    retire_egress(egress, &mut written_bytes).await;
                     engine.on_disconnect();
                 }
                 PushDecision::Stop { egress } => {
                     if let Some(egress) = egress {
-                        retire_egress(egress, &mut written_bytes);
+                        retire_egress(egress, &mut written_bytes).await;
                     }
                     return publish_metrics(metrics, &mut session, written_bytes);
                 }
@@ -850,7 +861,7 @@ pub async fn drive_push<T: PushTransport>(
                 // must return promptly, not sit out the whole retry interval.
                 tokio::select! {
                     () = cancel.cancelled() => {
-                        close_connected(&mut session);
+                        close_connected(&mut session).await;
                         return publish_metrics(metrics, &mut session, written_bytes);
                     }
                     () = sleep(wait) => {}

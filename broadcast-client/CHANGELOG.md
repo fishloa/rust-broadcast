@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- SRT wire tests pass the caller's `io::CloseTimings` preset to `IoConfig::new` (#4819).
+
 ## [0.9.0] - 2026-12-04
 ### Breaking
 

@@ -111,6 +111,7 @@ pub(crate) fn io_config() -> IoConfig {
         crate::client_defaults::SRT_DRIFT_SAMPLE_COUNT,
         crate::client_defaults::SRT_CHANNELS,
         crate::client_defaults::SRT_MAX_BW,
+        crate::client_defaults::SRT_CLOSE,
     )
     .expect("the origin's SRT constants are valid")
 }
