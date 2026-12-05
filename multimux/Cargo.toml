@@ -227,19 +227,6 @@ tls         = ["rtsp-runtime/tls"]
 # The workspace MSRV is now 1.95.0 (issue #949), so that gap is gone and the
 # feature is opt-in purely on dependency weight.
 whip        = ["dep:webrtc-runtime", "webrtc-runtime/media"]
-# Dependency-free test seams (`Config::prebound`, the `PreboundListeners`
-# hand-in entry points): a caller binds `127.0.0.1:0` and hands the live
-# listener in instead of reserving a port and racing to re-bind it. Deliberately
-# split out of `test-hooks` so a test that needs only a pre-bound socket (e.g.
-# the TS-UDP / Smooth / TS-HLS end-to-end binaries) does not drag in
-# `webrtc-runtime`'s whole ICE/DTLS-SRTP tree. `test-hooks` implies it.
-test-seams  = []
-# WebRTC fault injection (`WhipRouteShared::force_next_timer_error`) that stages
-# a fatal transport timer error, plus the WHIP signalling seams `test_seam`
-# re-exports. Non-default; implies `test-seams`, `whip` (the seams it exposes
-# live in `source::whip`, which only compiles with that feature) and
-# `webrtc-runtime/test-seams`. `tests/it/whip_whep_timers.rs` requires it.
-test-hooks  = ["test-seams", "whip", "dep:webrtc-runtime", "webrtc-runtime/test-seams"]
 # WHEP (draft-ietf-wish-whep) egress (issue #743): accepts a viewer's HTTP
 # `POST` + SDP offer, negotiates ICE/DTLS-SRTP, and pushes the route's
 # `Trunk` samples out as SRTP RTP — the mirror image of `whip` (see
@@ -257,14 +244,6 @@ name = "serve_rtsp"
 [[example]]
 name = "custom_scheme"
 
-[[test]]
-name = "whip_ingest"
-required-features = ["whip", "test-hooks"]
-
-[[test]]
-name = "whep_egress"
-required-features = ["whip", "whep", "test-hooks"]
-
 [dev-dependencies]
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.1.0", default-features = false, features = ["h264", "hevc", "isobmff"] }
 quick-xml         = { workspace = true }
@@ -276,8 +255,8 @@ workspace-guards = { path = "../workspace-guards" }
 test-harness = { path = "../test-harness" }
 test-alloc   = { path = "../test-alloc" }
 transmux = { path = "../transmux", version = "0.34.0", features = ["sample-aes"] }
-# `test-seams`: webrtc-runtime's hidden fault-injection hooks (inert without
-# `media`, so this pulls nothing extra into builds that do not enable whip/whep).
+# webrtc-runtime's fault-injection hooks for this crate's unit tests (inert
+# without `media`, so this pulls nothing extra into builds without whip/whep).
 webrtc-runtime   = { path = "../webrtc-runtime", version = "0.11.0", default-features = false, features = ["test-seams"] }
 # Builds the STUN connectivity checks the WHEP shared-socket tests send.
 rtc-stun         = "0.21"
@@ -288,7 +267,7 @@ tokio            = { version = "1", features = ["test-util"] }
 # tower-http/compression-gzip (async-compression -> flate2), so no new entry.
 flate2            = "1"
 # Adds `reqwest`'s `json` feature (`Response::json`/`RequestBuilder::json`)
-# for test-only use (`tests/it/admin_api.rs`, issue #749) — Cargo unifies this
+# for test-only use (`multimux/src/seam_tests/admin_api.rs`, issue #749) — Cargo unifies this
 # into the one `reqwest` dependency only for test builds, never for the
 # library target itself.
 reqwest          = { version = "0.13", default-features = false, features = ["json", "http2"] }
@@ -298,7 +277,7 @@ reqwest          = { version = "0.13", default-features = false, features = ["js
 # (issue #1083, E).
 scte35-splice    = { path = "../scte35-splice", version = "9.0.0" }
 # `rtp-packet` (default-features off, matching the `whep` optional dep) so
-# `tests/it/whip_whep_timers.rs` can build the RTP packet a loopback WebRTC
+# `multimux/src/seam_tests/whip_whep_timers.rs` can build the RTP packet a loopback WebRTC
 # peer encrypts and sends — the only honest way to drive a WHIP session to a
 # decrypted `Events` feed (the reap path the idle-clock-leak test pins).
 rtp-packet       = { path = "../rtp-packet", version = "0.10.0", default-features = false }
@@ -316,14 +295,6 @@ rtc-dtls         = "0.21"
 media-doctor     = { path = "../media-doctor", version = "0.19.0", default-features = false, features = ["std"] }
 
 dvb-conformance  = { path = "../dvb-conformance", version = "17.0.0", default-features = false, features = ["std"] }
-# A dependency on ourselves, enabling the tiny `test-seams` feature for every
-# test build. Without it a plain `cargo test -p multimux` (default features)
-# would fail to compile any test that uses `Config::prebound`, silently
-# excluding the TS-UDP/Smooth/TS-HLS end-to-end binaries from a lean run (the
-# `required-features` entries alone only SKIP a target, they do not enable the
-# feature). This is the standard self-dev-dependency pattern (Cargo allows a
-# crate to dev-depend on itself); it adds no new package to the lock.
-multimux         = { path = ".", features = ["test-seams"] }
 # `socket2` sockets in the test hosts (`SockRef::recv_buffer_size` so
 # `udp_bind.rs` can prove the requested `SO_RCVBUF` was APPLIED, `SockRef` for
 # the rtmp read-failure harness, `Socket::new` for the RTSP push bounds).

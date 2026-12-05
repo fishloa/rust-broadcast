@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use crate::registry::SchemeRegistry;
 
-#[cfg(feature = "test-seams")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use super::PreboundListeners;
 use super::serve_with_registry_impl;
 
@@ -17,13 +17,13 @@ use super::serve_with_registry_impl;
 /// working), then set the registry and the pre-bound listeners and hand it to
 /// [`crate::Server::new`]. A pre-bound listener pair can only come from a
 /// caller that bound `127.0.0.1:0` itself and read the live address back
-/// (`test-seams` only): no production caller has a listener before it serves.
+/// (test-only): no production caller has a listener before it serves.
 #[derive(Default)]
 pub struct ServeRequest {
     config: crate::config::Config,
     registry: SchemeRegistry,
     config_path: Option<PathBuf>,
-    #[cfg(feature = "test-seams")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     prebound: Option<PreboundListeners>,
 }
 
@@ -67,13 +67,12 @@ impl ServeRequest {
     }
 
     /// Serve over `media` plus `admin` listeners the caller bound and passed
-    /// in (`test-seams` only, SP7.1): a test binds `127.0.0.1:0`, reads the
+    /// in (test-only, SP7.1): a test binds `127.0.0.1:0`, reads the
     /// live address and passes the listener in, so no test reserves a port and
     /// then races to re-bind it.
-    #[cfg(feature = "test-seams")]
-    #[doc(hidden)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[must_use]
-    pub fn with_prebound_listeners(
+    pub(crate) fn with_prebound_listeners(
         mut self,
         media: tokio::net::TcpListener,
         admin: tokio::net::TcpListener,
@@ -86,37 +85,35 @@ impl ServeRequest {
     }
 
     /// Serve over a `media` listener the caller bound and passed in
-    /// (`test-seams` only, SP7.1); the admin path needs
+    /// (test-only, SP7.1); the admin path needs
     /// [`Self::with_prebound_listeners`].
-    #[cfg(feature = "test-seams")]
-    #[doc(hidden)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[must_use]
-    pub fn with_prebound_media(mut self, media: tokio::net::TcpListener) -> Self {
+    pub(crate) fn with_prebound_media(mut self, media: tokio::net::TcpListener) -> Self {
         self.prebound = Some(PreboundListeners { media, admin: None });
         self
     }
 
     /// Splice caller-bound route sockets into the config loaded from the file
-    /// (`test-seams` only, SP7.1). A config file cannot carry
+    /// (test-only, SP7.1). A config file cannot carry
     /// [`crate::config::Config::prebound`] (it is `serde(skip)`), so a test
     /// that serves a *file-defined* route and still wants to hand a pre-bound
     /// listener/socket in uses this setter: the binds are spliced into the
     /// config before it is served.
-    #[cfg(feature = "test-seams")]
-    #[doc(hidden)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[must_use]
-    pub fn with_prebound_binds(mut self, prebound: crate::config::PreboundBinds) -> Self {
+    pub(crate) fn with_prebound_binds(mut self, prebound: crate::config::PreboundBinds) -> Self {
         self.config.prebound = prebound;
         self
     }
 
     pub(crate) async fn serve(self) -> crate::Result<()> {
         serve_with_registry_impl(self.config, self.registry, self.config_path, {
-            #[cfg(feature = "test-seams")]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             {
                 self.prebound
             }
-            #[cfg(not(feature = "test-seams"))]
+            #[cfg(not(all(test, feature = "whip", feature = "whep")))]
             {
                 None
             }

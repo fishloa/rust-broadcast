@@ -32,12 +32,16 @@ const READ: Duration = Duration::from_secs(30);
 /// and preload-hint prefetches (a part GET for the url the previous playlist's
 /// `#EXT-X-PRELOAD-HINT` named).
 #[derive(Debug, Default, Clone, Copy)]
+#[doc = "Test-only item."]
 pub struct Activity {
+    #[doc = "Test-only item."]
     pub blocking_reloads: u64,
+    #[doc = "Test-only item."]
     pub preload_hint_resource_fetches: u64,
 }
 
 #[derive(Default)]
+#[doc = "Test-only item."]
 pub struct Probe {
     blocking_reloads: AtomicU64,
     preload_hint_resource_fetches: AtomicU64,
@@ -45,6 +49,7 @@ pub struct Probe {
 }
 
 impl Probe {
+    #[doc = "Test-only item."]
     pub fn activity(&self) -> Activity {
         Activity {
             blocking_reloads: self.blocking_reloads.load(Ordering::SeqCst),
@@ -100,8 +105,11 @@ pub fn observed(app: Router, probe: Arc<Probe>) -> Router {
     app.layer(middleware::from_fn_with_state(probe, observe))
 }
 
+#[doc = "Test-only item."]
 pub struct Pulled {
+    #[doc = "Test-only item."]
     pub specs: Vec<TrackSpec>,
+    #[doc = "Test-only item."]
     pub samples: usize,
 }
 

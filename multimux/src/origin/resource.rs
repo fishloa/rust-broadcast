@@ -506,7 +506,7 @@ struct PartCursor {
     pending_first: Option<bytes::Bytes>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use crate::route::RouteConfig;
     use std::time::Duration;
@@ -1402,7 +1402,7 @@ mod tests {
         );
     }
 
-    /// Parse every `emsg` box in `bytes` (a small `#[cfg(test)]` helper so the
+    /// Parse every `emsg` box in `bytes` (a small `#[cfg(all(test, feature = "whip", feature = "whep"))]` helper so the
     /// ids can be asserted literally without re-decoding by hand).
     fn parse_emsg_boxes(bytes: &[u8]) -> Vec<EmsgBox<'_>> {
         let mut out = Vec::new();

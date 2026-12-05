@@ -134,7 +134,7 @@ pub(crate) async fn run_with_clock(
     crate::source::finish_vod(route_handle, result)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use crate::route::RouteConfig;

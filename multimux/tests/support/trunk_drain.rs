@@ -15,6 +15,7 @@ use media_plane::{SampleCursor, SampleCursorItem};
 /// What one cursor saw: the timed samples it read, and every loss the ring
 /// reported in place of a sample it could not deliver.
 #[derive(Debug, Default)]
+#[doc = "Test-only item."]
 pub struct Drained {
     delivered: u64,
     missed: u64,

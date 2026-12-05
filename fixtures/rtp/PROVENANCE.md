@@ -484,7 +484,7 @@ A real, plaintext RTCP compound packet sent by a real Chromium
 `RTCPeerConnection` (WHEP video viewer) to `multimux`, captured 2026-09-26
 during a run of `multimux`'s own real-browser interop test
 (`cargo test -p multimux --all-features --locked --test whep_egress --
---nocapture`, see `multimux/tests/whep_egress.rs`) — not synthetic, not
+--nocapture`, see `multimux/src/seam_tests/whep_egress.rs`) — not synthetic, not
 generated from a tool. Captured by a temporary one-line `eprintln!` of the
 decrypted SRTCP plaintext in `webrtc-runtime/src/media/transport.rs`
 (`decrypt_srtp`), removed again immediately after (see PR history for

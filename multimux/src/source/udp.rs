@@ -174,7 +174,7 @@ pub async fn bind_udp(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use broadcast_net::net::MulticastInterface;

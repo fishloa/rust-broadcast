@@ -106,7 +106,7 @@ pub async fn run_ts_http(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use crate::error::MultimuxError;

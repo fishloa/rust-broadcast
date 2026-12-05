@@ -22,7 +22,7 @@ use tokio::net::TcpStream;
 use transmux::CodecConfig;
 use transmux::RtmpMuxStage;
 use transmux::flv_track_kind;
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use transmux::ir::DataIdentity;
 use transmux::ir::TrackSpec;
 use transmux::mux_stage::{
@@ -392,16 +392,15 @@ pub enum RtmpProtocolError {
     Encode(#[from] std::io::Error),
 }
 
-/// `test-seams` hook: the `tcUrl` the shared URL parser gives the transport.
-#[cfg(feature = "test-seams")]
-#[doc(hidden)]
-pub fn tc_url_for_test(url: &str) -> Result<String, String> {
+/// test hook: the `tcUrl` the shared URL parser gives the transport.
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) fn tc_url_for_test(url: &str) -> Result<String, String> {
     RtmpTarget::parse(url)
         .map(|target| target.tc_url().to_owned())
         .map_err(|err| err.to_string())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use tokio::io::AsyncReadExt;

@@ -295,7 +295,6 @@ two registration points, via `register_output`/`register_auth`.
 | `tls` | on | `rtsps://` sources (rustls via `rtsp-runtime`) |
 | `whip` | off | WHIP ingest; pulls the ICE/DTLS-SRTP tree (`webrtc-runtime` `media`) |
 | `whep` | off | WHEP viewer egress (independent of `whip`) |
-| `test-seams` / `test-hooks` | off | pre-bound listeners / WebRTC fault injection; not public API |
 
 The crate is `std`-only — there is no `no_std` build. Default features are
 enough for HTTP outputs; add `whip`/`whep` only if those transports are

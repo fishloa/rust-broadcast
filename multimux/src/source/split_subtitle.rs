@@ -120,7 +120,7 @@ pub(super) fn build_followers(
     followers
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use crate::route::RouteConfig;

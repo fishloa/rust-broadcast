@@ -367,7 +367,7 @@ impl<T: PushTransport> PushEgress for PushTransportEgress<T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use async_trait::async_trait;
