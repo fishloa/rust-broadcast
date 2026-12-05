@@ -113,9 +113,8 @@ fn parse_srt_url(url: &str) -> Result<(String, SrtUrl), srt_runtime::Error> {
     Ok((parsed.dial_addr(), parsed))
 }
 
-#[cfg(any(test, feature = "test-seams"))]
-#[doc(hidden)]
-pub fn parse_srt_url_for_test(url: &str) -> Result<(String, SrtUrl), srt_runtime::Error> {
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) fn parse_srt_url_for_test(url: &str) -> Result<(String, SrtUrl), srt_runtime::Error> {
     parse_srt_url(url)
 }
 
@@ -194,15 +193,27 @@ impl PushTransport for SrtTransport {
     }
 
     fn close(&mut self) {
-        // Dropping the owned SrtSocket handle aborts its driver task.
         self.socket = None;
+    }
+
+    async fn close_gracefully(&mut self) -> Result<(), Self::Error> {
+        if let Some(mut socket) = self.socket.take()
+            && let Some(damage) = socket.close().await?
+        {
+            tracing::warn!(
+                kind = damage.kind().name(),
+                what = damage.what(),
+                "SRT push close linger expired; unacknowledged tail reported as damage"
+            );
+        }
+        Ok(())
     }
 }
 
-#[cfg(all(test, feature = "test-seams"))]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod seam_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
 

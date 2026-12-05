@@ -44,6 +44,7 @@ mod panic_idioms;
 mod panic_idioms_data;
 mod public_fields;
 mod public_fields_data;
+mod public_test_seams;
 mod scan_self_tests;
 mod scratch;
 mod scratch_data;

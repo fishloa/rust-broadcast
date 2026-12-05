@@ -149,7 +149,7 @@ fn next_instance_token() -> u64 {
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use broadcast_core::ids::TrackId;
 
 use broadcast_core::stage;
@@ -384,7 +384,7 @@ pub(crate) struct ProgramServing {
     /// runs on the blocking pool, shared by every egress of the route.
     warms: Arc<tokio::sync::Semaphore>,
     /// Test probe: MPD renders actually performed (cache misses).
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) mpd_renders: std::sync::atomic::AtomicUsize,
     /// Whether the program has muxable media now. Cleared when the source
     /// drops every muxable track; the specs and segments already published
@@ -395,19 +395,19 @@ pub(crate) struct ProgramServing {
     route_name: String,
     /// Test-only (I1): when set, the next `poll_dvr_blocking` persist panics,
     /// so the fail-closed path can be exercised without a real DVR bug.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     panic_on_persist: std::sync::atomic::AtomicBool,
     /// Test-only: runs once inside the next `poll_dvr_blocking`, right after
     /// it read the queued init generations, to interleave a `set_init_from`.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     after_init_snapshot: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Test-only: how many of the next polls fail before touching the
     /// recorder, as a failed store would.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     fail_next_polls: std::sync::atomic::AtomicU32,
     /// Test-only: how many of the next recorder creates are refused as if the
     /// archive directory were locked.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     refuse_next_starts: std::sync::atomic::AtomicU32,
     /// The id the route registers this program under.
     program: ProgramId,
@@ -572,7 +572,7 @@ impl ProgramServing {
             self.ll_hls.render_epoch(),
         );
         self.dash.cached_mpd(&stamp, flavour, || {
-            #[cfg(test)]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             self.mpd_renders
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             render()
@@ -765,7 +765,7 @@ impl ProgramServing {
 
         Ok(Arc::new(ProgramServing {
             warms,
-            #[cfg(test)]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             mpd_renders: std::sync::atomic::AtomicUsize::new(0),
             trunk,
             ll_hls,
@@ -779,13 +779,13 @@ impl ProgramServing {
             program_number,
             archive: Mutex::new(archive),
             dvr_moving: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             panic_on_persist: std::sync::atomic::AtomicBool::new(false),
-            #[cfg(test)]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             after_init_snapshot: Mutex::new(None),
-            #[cfg(test)]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             fail_next_polls: std::sync::atomic::AtomicU32::new(0),
-            #[cfg(test)]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             refuse_next_starts: std::sync::atomic::AtomicU32::new(0),
             dvr_recording: std::sync::atomic::AtomicBool::new(slot.is_some()),
             dvr_feed,
@@ -847,12 +847,12 @@ impl ProgramServing {
     }
 
     /// Hold this program's recorder slot as an archive poll does.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) fn hold_recorder(&self) -> parking_lot::MutexGuard<'_, Option<RecorderSlot>> {
         self.dvr.lock()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     fn init_log_len(&self) -> usize {
         self.dvr_feed
             .as_ref()
@@ -922,7 +922,7 @@ impl ProgramServing {
     }
 
     /// How many of `slot`'s final polls a test made fail.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     fn injected_failures(&self, slot: &RecorderSlot) -> u8 {
         let waiting = slot.retry_at().is_some();
         let take = |counter: &std::sync::atomic::AtomicU32| {
@@ -939,7 +939,7 @@ impl ProgramServing {
         failed
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(all(test, feature = "whip", feature = "whep")))]
     fn injected_failures(&self, _slot: &RecorderSlot) -> u8 {
         0
     }
@@ -1395,7 +1395,7 @@ impl ProgramServing {
         let Some(slot) = dvr_guard.as_mut() else {
             return;
         };
-        #[cfg(test)]
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
         if self
             .fail_next_polls
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
@@ -1403,7 +1403,7 @@ impl ProgramServing {
         {
             return;
         }
-        #[cfg(test)]
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
         if slot.retry_at().is_some()
             && self
                 .refuse_next_starts
@@ -1412,12 +1412,12 @@ impl ProgramServing {
         {
             return;
         }
-        #[cfg(test)]
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
         if let Some(hook) = self.after_init_snapshot.lock().take() {
             hook();
         }
         let now = self.dvr_now();
-        #[cfg(test)]
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
         let before = || {
             if self
                 .panic_on_persist
@@ -1426,7 +1426,7 @@ impl ProgramServing {
                 panic!("injected DVR persist panic (test)");
             }
         };
-        #[cfg(not(test))]
+        #[cfg(not(all(test, feature = "whip", feature = "whep")))]
         let before = || {};
         let report = slot.poll_guarded(now, Some(jiff::Timestamp::now()), before);
         if report.verdict == dvr_runtime::lifecycle::Verdict::Stop {
@@ -2627,7 +2627,7 @@ impl RouteHandle {
     }
 
     /// Test-only: how many archive readers [`Self::catchup_archive`] built.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) fn catchup_archive_count(&self) -> usize {
         self.catchup_archives.lock().len()
     }
@@ -2873,7 +2873,7 @@ impl RouteHandle {
 
     /// Test-only: how many programs currently hold an `active_publisher`
     /// slot (M1's assertion that every scaffold exit path releases it).
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) fn active_publisher_len(&self) -> usize {
         self.active_publisher.read().len()
     }
@@ -2881,7 +2881,7 @@ impl RouteHandle {
     /// Test-only: whether a fresh publisher for `program` would be accepted
     /// (i.e. the `active_publisher` slot is free) — the reconnect check I-E
     /// asserts.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) fn publish_program_is_free_for_test(&self, program: ProgramId) -> bool {
         !self.active_publisher.read().contains_key(&program)
     }
@@ -2927,16 +2927,6 @@ impl RouteHandle {
             .iter()
             .min_by_key(|(id, _)| **id)
             .map(|(_, serving)| serving.trunk())
-    }
-
-    /// `test-seams` hook over [`Self::first_trunk`]: an integration test that
-    /// drives [`crate::source::hls_pull::run_hls_pull`] itself reads back what
-    /// the route published, exactly as egress would.
-    #[doc(hidden)]
-    #[cfg(any(test, feature = "test-seams"))]
-    #[must_use]
-    pub fn first_trunk_for_test(&self) -> Option<Arc<Trunk>> {
-        self.first_trunk()
     }
 
     /// Wait until at least one program is published on this route, then return
@@ -3015,7 +3005,7 @@ impl RouteHandle {
 
     /// Test-only: as [`Self::publish_new_program`], for a program whose
     /// tracks were declared under `program_number` (an MPTS service).
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) fn publish_new_service(
         &self,
         program: ProgramId,
@@ -3054,13 +3044,13 @@ impl RouteHandle {
         }
     }
 
-    /// `program`'s sans-IO LL-HLS origin, if registered — `#[cfg(test)]` only:
+    /// `program`'s sans-IO LL-HLS origin, if registered — `#[cfg(all(test, feature = "whip", feature = "whep"))]` only:
     /// used directly by this crate's own tests (e.g. `crate::source::segment`'s
     /// `render_playlist` helper); every HTTP-facing egress call site instead
     /// resolves the whole [`ProgramServing`] bundle via
     /// `crate::http::resolve_route_program` (trunk + `ll_hls` together,
     /// atomically, from one registry read), so this has no production caller.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) fn ll_hls(&self, program: ProgramId) -> Option<Arc<HlsOrigin>> {
         self.serving(program).map(|s| s.ll_hls())
     }
@@ -3449,7 +3439,7 @@ impl AsRef<RouteHandle> for RouteHandle {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod program_registry_tests {
     //! Coverage for `RouteHandle::publish_program`/`resolve_program` (issue
     //! #805 task 1) and the per-program `ProgramServing` bundle (issue #805
@@ -6334,7 +6324,7 @@ mod program_registry_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod instance_token_tests {
     use super::next_instance_token;
 

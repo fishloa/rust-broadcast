@@ -78,7 +78,7 @@
 //! split RTMP draws between `RtmpConnection::next_events` (I/O) and
 //! `RtmpIngestSession::feed` (sans-IO translation).
 
-#[cfg(feature = "test-hooks")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use crate::route::RouteConfig;
 use broadcast_core::ids::TrackId;
 use parking_lot::Mutex;
@@ -111,7 +111,7 @@ use webrtc_runtime::media::{Datagram, MediaEvent, MediaTransport, MediaTransport
 use crate::config::SignallingLimits;
 use crate::error::{MultimuxError, Result};
 use crate::route::RouteHandle;
-#[cfg(feature = "test-hooks")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 use crate::source::handshake_policy;
 use crate::source::{DriverProgress, Source, Timeouts};
 use crate::webrtc_session::{ResourceGuard, ResourceTable, SessionControl, ensure_connect_info};
@@ -141,23 +141,23 @@ pub const DEFAULT_WHIP_MAX_SESSIONS: usize = 16;
 
 /// Target duration, part target and window of the harness route a
 /// test-hooks load driver runs.
-#[cfg(feature = "test-hooks")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_TARGET_DURATION: Duration = Duration::from_secs(1);
-#[cfg(feature = "test-hooks")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_PART_TARGET: Duration = Duration::from_millis(500);
-#[cfg(feature = "test-hooks")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_WINDOW_SEGMENTS: usize = 8;
 
 /// Ring slots of the harness `Trunk`.
-#[cfg(feature = "test-hooks")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_TIMED_SLOTS: usize = 64;
-#[cfg(feature = "test-hooks")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_SPARSE_SLOTS: usize = 16;
-#[cfg(feature = "test-hooks")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_SEGMENT_SLOTS: usize = 8;
-#[cfg(feature = "test-hooks")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_EVENT_SLOTS: usize = 8;
-#[cfg(feature = "test-hooks")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const HARNESS_PART_SLOTS: usize = 8;
 
 /// Bound on the accept-pump task's channel — see
@@ -167,7 +167,7 @@ const ACCEPT_QUEUE_CAPACITY: usize = 32;
 /// The handshake budget the test harnesses start a session under when they do
 /// not exercise it: a session offered at harness start is long established
 /// before it elapses.
-#[cfg(feature = "test-hooks")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const NEVER_DUE_BUDGET: Duration = Duration::from_secs(600);
 
 /// Max UDP datagram this source reads in one `recv` — matches
@@ -206,7 +206,7 @@ struct WhipInfra {
     accept_rx: Arc<Mutex<mpsc::Receiver<AdmittedWhip>>>,
     /// The live session resources (`/whip/session/<id>`), shared with the
     /// signalling handlers.
-    #[cfg(feature = "test-hooks")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     resources: Arc<ResourceTable<WhipSession>>,
     /// Remote candidates a `PATCH` trickled in that the read loop has handed
     /// to a session's transport (test observable).
@@ -247,7 +247,7 @@ struct WhipInfra {
     /// next `on_deadline` drive of a freshly-admitted session's transport
     /// (finding N3's session-end test seam — a real ICE/DTLS timer failure is
     /// not stageable through the public API). Consumed once by `run_whip`.
-    #[cfg(feature = "test-hooks")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     force_timer_error: Arc<Mutex<Option<String>>>,
 }
 
@@ -391,7 +391,7 @@ impl WhipRoute {
                 });
                 Ok::<Arc<WhipInfra>, MultimuxError>(Arc::new(WhipInfra {
                     accept_rx: Arc::new(Mutex::new(rx)),
-                    #[cfg(feature = "test-hooks")]
+                    #[cfg(all(test, feature = "whip", feature = "whep"))]
                     resources,
                     trickled_candidates: Arc::new(AtomicU64::new(0)),
                     ice_restarts: Arc::new(AtomicU64::new(0)),
@@ -404,7 +404,7 @@ impl WhipRoute {
                     admit_notify,
                     admitted_total: Arc::new(AtomicUsize::new(0)),
                     admit_count_notify: Arc::new(Notify::new()),
-                    #[cfg(feature = "test-hooks")]
+                    #[cfg(all(test, feature = "whip", feature = "whep"))]
                     force_timer_error: Arc::new(Mutex::new(None)),
                 }))
             })
@@ -415,13 +415,12 @@ impl WhipRoute {
 
 /// Test handle over a running `WhipRoute`: the live session count and the
 /// transport-timer fire counter, for bounded condition waits.
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub struct WhipRouteShared {
     infra: Arc<WhipInfra>,
 }
 
-#[cfg(feature = "test-hooks")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 impl WhipRouteShared {
     /// The live admitted-session count: every slot `handle_whip_connection`
     /// reserved (issue r07-C11) that has not yet been released — which is a
@@ -432,7 +431,7 @@ impl WhipRouteShared {
     }
 
     /// The number of live session resources (`/whip/session/<id>`).
-    pub fn live_resources(&self) -> usize {
+    pub(crate) fn live_resources(&self) -> usize {
         self.infra.resources.len()
     }
 
@@ -461,7 +460,7 @@ impl WhipRouteShared {
     /// Waits until the transport-deadline timer has fired at least `n` times
     /// (or forever if it never does — the caller bounds it). Registers the
     /// `Notified` BEFORE re-checking the counter.
-    #[cfg(any(test, feature = "test-hooks"))]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub async fn wait_timer_fire(&self, n: u64) {
         loop {
             let notified = self.infra.timer_notify.notified();
@@ -509,7 +508,7 @@ impl WhipRouteShared {
     /// Stage a [`MediaEvent::TimerError`] to be surfaced by the next admitted
     /// session's transport (test seam): `run_whip` consumes it when the
     /// session is admitted, ending that session on its next timer drive.
-    #[cfg(feature = "test-hooks")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub fn force_next_timer_error(&self, err: impl Into<String>) {
         *self.infra.force_timer_error.lock() = Some(err.into());
     }
@@ -518,9 +517,8 @@ impl WhipRouteShared {
 /// Test harness: bind an ephemeral listener, start the WHIP signalling
 /// server over it, and return the bound address + a shared handle + the
 /// cancel token.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub async fn serve_for_test() -> (
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) async fn serve_for_test() -> (
     std::net::SocketAddr,
     WhipRouteShared,
     tokio_util::sync::CancellationToken,
@@ -534,9 +532,8 @@ pub async fn serve_for_test() -> (
 ///
 /// When the ephemeral bind or the route's own server start fails — a
 /// harness fatal, which every check is run for.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub async fn serve_for_test_with_read_timeout(
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) async fn serve_for_test_with_read_timeout(
     read: Duration,
 ) -> (
     std::net::SocketAddr,
@@ -563,9 +560,8 @@ pub async fn serve_for_test_with_read_timeout(
 /// steady read" needs the read loop running). Returns the signalling address,
 /// the shared handle and a cancel token that stops both the server and the
 /// forever-looping `run_whip` task.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub async fn serve_for_test_with_read_load() -> (
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) async fn serve_for_test_with_read_load() -> (
     std::net::SocketAddr,
     WhipRouteShared,
     tokio_util::sync::CancellationToken,
@@ -577,9 +573,8 @@ pub async fn serve_for_test_with_read_load() -> (
 /// (test-only): a short timeout lets a test observe an idle session being
 /// reaped — and its `last_datagram` entry dropped — without waiting out the
 /// default.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub async fn serve_for_test_with_read_load_and_timeout(
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) async fn serve_for_test_with_read_load_and_timeout(
     read: Duration,
 ) -> (
     std::net::SocketAddr,
@@ -596,9 +591,8 @@ pub async fn serve_for_test_with_read_load_and_timeout(
 /// session through the `Events` path — a datagram feed advancing past the
 /// deadline turns the session terminal and drops its `last_datagram` entry —
 /// rather than through the read-timeout path.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub async fn serve_for_test_with_read_load_timeout_and_policy(
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) async fn serve_for_test_with_read_load_timeout_and_policy(
     read: Duration,
     handshake_timeout: Duration,
 ) -> (
@@ -612,9 +606,8 @@ pub async fn serve_for_test_with_read_load_timeout_and_policy(
 /// [`serve_for_test_with_read_load`] with an explicit concurrent-session cap
 /// (test-only): a cap of 1 lets a test prove a `DELETE`d session's capacity
 /// slot is reusable.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub async fn serve_for_test_with_read_load_and_max_sessions(
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) async fn serve_for_test_with_read_load_and_max_sessions(
     max_sessions: usize,
 ) -> (
     std::net::SocketAddr,
@@ -637,7 +630,7 @@ pub async fn serve_for_test_with_read_load_and_max_sessions(
 ///
 /// When the ephemeral bind or the route's own server start fails — a
 /// harness fatal, which every check is run for.
-#[cfg(feature = "test-hooks")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 async fn serve_read_load_inner(
     read: Duration,
     handshake_timeout: Duration,
@@ -690,23 +683,21 @@ async fn serve_read_load_inner(
     (addr, shared, token)
 }
 
-/// `#[doc(hidden)]` test hook: parse a WHIP offer's ICE credentials (media
-/// level first, session level fallback) so `multimux/tests/it/whip_whep_sdp.rs` can pin
+/// test hook: parse a WHIP offer's ICE credentials (media
+/// level first, session level fallback) so `multimux/src/seam_tests/whip_whep_sdp.rs` can pin
 /// the media-first decision.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub fn parse_offer_for_test(offer: &str) -> (String, String) {
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) fn parse_offer_for_test(offer: &str) -> (String, String) {
     let parsed = parse_whip_offer(offer).expect("parse offer");
     (parsed.remote_ufrag, parsed.remote_pwd)
 }
 
-/// `#[doc(hidden)]` test hook: render a WHIP SDP answer deterministically —
+/// test hook: render a WHIP SDP answer deterministically —
 /// the offer, local address, ICE credentials, fingerprint and candidate lines
-/// are all caller-supplied, so `multimux/tests/it/whip_whep_sdp_documents.rs`
+/// are all caller-supplied, so `multimux/src/seam_tests/whip_whep_sdp_documents.rs`
 /// can pin the document without the random cert/candidate values.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub fn render_answer_for_test(
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) fn render_answer_for_test(
     offer: &str,
     local_addr: std::net::SocketAddr,
     local_ice_ufrag: &str,
@@ -920,9 +911,8 @@ fn whip_router_with_cap(state: Arc<WhipServeState>, max_pending: usize) -> axum:
 /// hand-build a `Router` with `GlobalConcurrencyLimitLayer` (N2b). `max_pending`
 /// overrides [`whip_router_with_cap`]'s concurrency cap so the test can dial it
 /// low and observe the shared pool.
-#[doc(hidden)]
-#[cfg(feature = "test-hooks")]
-pub fn whip_router_for_test(max_sessions: usize, max_pending: usize) -> axum::Router {
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) fn whip_router_for_test(max_sessions: usize, max_pending: usize) -> axum::Router {
     let (tx, _rx) = mpsc::channel(ACCEPT_QUEUE_CAPACITY);
     let state = Arc::new(WhipServeState {
         tx,
@@ -1197,14 +1187,14 @@ pub struct WhipIngestSession {
     _resource: ResourceGuard<WhipSession>,
 }
 
-#[cfg(feature = "test-seams")]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 impl WhipIngestSession {
     /// Build the session a just-admitted WHIP connection produces for a
     /// publisher whose `avcC` the offer resolved up front (its SDP names the
     /// encoder config) rather than one captured from in-band parameter sets
-    /// — `test-seams` only, so a golden can drive a real session from real
+    /// — test-only, so a golden can drive a real session from real
     /// captured access units without a browser handshake.
-    pub fn from_spec(spec: TrackSpec, payload_type: u8) -> Self {
+    pub(crate) fn from_spec(spec: TrackSpec, payload_type: u8) -> Self {
         let depacketiser = RtpStreamDepacketiser::new(
             vec![RtpStreamTrack::new(
                 spec.track_id,
@@ -2003,9 +1993,9 @@ pub(crate) async fn run_whip_with_clock(
             // Test seam: a staged fatal timer error is applied to the
             // freshly-admitted transport so its next `on_deadline` ends the
             // session (finding N3).
-            #[cfg(feature = "test-hooks")]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             let mut media = media;
-            #[cfg(feature = "test-hooks")]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             {
                 if let Some(err) = infra.force_timer_error.lock().take() {
                     media.force_next_timer_error(err);
@@ -2030,9 +2020,9 @@ pub(crate) async fn run_whip_with_clock(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
-    #[cfg(feature = "test-seams")]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[tokio::test]
     async fn the_session_drains_the_depacketisers_loss_events_after_every_packet() {
         use broadcast_core::Serialize as _;

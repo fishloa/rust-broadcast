@@ -12,7 +12,7 @@
 # ONE feature being off is invisible to every other lane (multimux built
 # `--features whip` with an unused `RouteConfig` import, #4083). A feature that
 # genuinely needs another declares it in [features] rather than being skipped
-# here (multimux's `test-hooks` implies `whip`, whose seams it re-exports).
+# here (a feature that implies another declares that in [features]).
 #
 # Usage: tools/check-bare-features.sh [--shard I/N] [--dry-run] [crate...]
 #   (default: every member, all in this one invocation)

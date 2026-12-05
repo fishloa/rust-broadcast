@@ -480,7 +480,7 @@ pub(crate) fn range_response(headers: &HeaderMap, bytes: Bytes, content_type: &s
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use media_plane::TrunkConfig;

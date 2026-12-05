@@ -1,7 +1,7 @@
 # PROVENANCE
 
 Behaviour goldens for the ingest session drive loop (issue #2373), produced by
-`multimux/tests/it/ingest_drive_golden.rs`. Each file is the ordered
+`multimux/src/seam_tests/ingest_drive_golden.rs`. Each file is the ordered
 `SessionEvent` sequence one real publish produces at the session boundary,
 followed by the program and track specs it lands and the session's final
 health. The shared drive loop both `run_whip` and `run_rtmp` use must keep

@@ -23,19 +23,30 @@ use multimux::route::{RouteConfig, RouteHandle};
 
 use crate::support::shared;
 
+#[doc = "Test-only item."]
 pub const TARGET_DURATION: Duration = Duration::from_secs(1);
+#[doc = "Test-only item."]
 pub const PART_TARGET_MS: u32 = 200;
+#[doc = "Test-only item."]
 pub const WINDOW_SEGMENTS: usize = 64;
+#[doc = "Test-only item."]
 pub const RING: usize = 1 << 16;
+#[doc = "Test-only item."]
 pub const PUMP_EVERY: usize = 64;
+#[doc = "Test-only item."]
 pub const STREAM: &str = "cam";
+#[doc = "Test-only item."]
 pub const DECLARED_BPS: u64 = 4_000_000;
 
+#[doc = "Test-only item."]
 pub struct Source {
+    #[doc = "Test-only item."]
     pub spec: TrackSpec,
+    #[doc = "Test-only item."]
     pub samples: Vec<Sample>,
 }
 
+#[doc = "Test-only item."]
 pub fn load(fixture: &str) -> Vec<Source> {
     let bytes = test_fixtures::require_bytes(fixture, "hevc_route").expect("fixture");
     let media = test_harness::collect::media_from_ts(&bytes).expect("demux fixture");
@@ -60,6 +71,7 @@ pub fn load(fixture: &str) -> Vec<Source> {
         .collect()
 }
 
+#[doc = "Test-only item."]
 pub fn new_trunk() -> Arc<Trunk> {
     let nz = |n: usize| NonZeroUsize::new(n).expect("non-zero");
     Trunk::new(
@@ -88,10 +100,12 @@ pub fn route_app(fixture: &str) -> Router {
     .clone()
 }
 
+#[doc = "Test-only item."]
 pub fn route_app_from(sources: Vec<Source>) -> Router {
     route_app_with_profiles(sources, Vec::new())
 }
 
+#[doc = "Test-only item."]
 pub fn route_app_with_profiles(
     sources: Vec<Source>,
     profiles: Vec<transmux::audio_profile::AudioProfileOverride>,
@@ -172,6 +186,7 @@ pub fn route_app_with_profiles(
     router(Arc::new(AppState::new(streams)))
 }
 
+#[doc = "Test-only item."]
 pub async fn get(app: &Router, path: &str) -> (StatusCode, Vec<u8>) {
     let resp = app
         .clone()
@@ -191,16 +206,19 @@ pub async fn get(app: &Router, path: &str) -> (StatusCode, Vec<u8>) {
     (status, body)
 }
 
+#[doc = "Test-only item."]
 pub async fn ok(app: &Router, path: &str) -> Vec<u8> {
     let (status, body) = get(app, path).await;
     assert_eq!(status, StatusCode::OK, "GET {path}");
     body
 }
 
+#[doc = "Test-only item."]
 pub async fn master_text(app: &Router) -> String {
     String::from_utf8(ok(app, "master.m3u8").await).expect("utf8")
 }
 
+#[doc = "Test-only item."]
 pub async fn dump_route(app: &Router, dir: &std::path::Path) {
     std::fs::create_dir_all(dir).unwrap();
     for name in ["master.m3u8", "media.m3u8", "iframe.m3u8"] {
@@ -232,10 +250,12 @@ pub async fn dump_route(app: &Router, dir: &std::path::Path) {
     }
 }
 
+#[doc = "Test-only item."]
 pub fn scratch(name: &str) -> test_fixtures::process::Scratch {
     test_fixtures::process::scratch_dir(name)
 }
 
+#[doc = "Test-only item."]
 pub fn attribute(text: &str, name: &str) -> Option<String> {
     let line = text.lines().find(|l| l.starts_with("#EXT-X-STREAM-INF:"))?;
     let key = format!("{name}=");
@@ -256,6 +276,7 @@ pub fn attribute(text: &str, name: &str) -> Option<String> {
     None
 }
 
+#[doc = "Test-only item."]
 pub fn video_codec(master: &str) -> String {
     attribute(master, "CODECS")
         .expect("CODECS")
@@ -265,6 +286,7 @@ pub fn video_codec(master: &str) -> String {
         .to_string()
 }
 
+#[doc = "Test-only item."]
 pub async fn joined_mp4(app: &Router, dir: &std::path::Path) -> std::path::PathBuf {
     dump_route(app, dir).await;
     let media = std::fs::read_to_string(dir.join("media.m3u8")).unwrap();
@@ -283,6 +305,7 @@ pub async fn joined_mp4(app: &Router, dir: &std::path::Path) -> std::path::PathB
     file
 }
 
+#[doc = "Test-only item."]
 pub async fn validator_comments(app: Router, name: &str) -> Vec<String> {
     let dir = scratch(name);
     dump_route(&app, &dir).await;
@@ -290,6 +313,7 @@ pub async fn validator_comments(app: Router, name: &str) -> Vec<String> {
     msv::error_comments(&report)
 }
 
+#[doc = "Test-only item."]
 pub async fn init_bytes(app: &Router) -> Vec<u8> {
     let text = String::from_utf8(ok(app, "media.m3u8").await).expect("utf8");
     let playlist = MediaPlaylist::parse(&text, &test_harness::limits::hls())
@@ -303,6 +327,7 @@ pub async fn init_bytes(app: &Router) -> Vec<u8> {
     ok(app, &map).await
 }
 
+#[doc = "Test-only item."]
 pub fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }

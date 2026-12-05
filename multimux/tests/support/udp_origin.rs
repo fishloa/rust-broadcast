@@ -15,10 +15,15 @@ use super::listener::bind_tcp;
 const TS_PACKET_SIZE: usize = 188;
 const DATAGRAM_TS_PACKETS: usize = 7;
 
+#[doc = "Test-only item."]
 pub struct UdpTsOrigin {
+    #[doc = "Test-only item."]
     pub bind_addr: SocketAddr,
+    #[doc = "Test-only item."]
     pub server: tokio::task::JoinHandle<Result<(), MultimuxError>>,
+    #[doc = "Test-only item."]
     pub stop: Arc<AtomicBool>,
+    #[doc = "Test-only item."]
     pub sender: tokio::task::JoinHandle<()>,
 }
 

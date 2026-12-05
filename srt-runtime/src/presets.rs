@@ -7,7 +7,7 @@ use core::time::Duration;
 use crate::arq::{ArqBounds, ReceiverBounds, SenderBounds};
 use crate::handshake_sm::HandshakeConfig;
 #[cfg(feature = "tokio")]
-use crate::io::{ChannelCapacities, IoConfig, ListenerLimits};
+use crate::io::{ChannelCapacities, CloseTimings, IoConfig, ListenerLimits};
 #[cfg(feature = "link")]
 use crate::link::LinkCadence;
 use broadcast_core::Profile;
@@ -646,7 +646,6 @@ impl IoConfig {
                     IO_WRITE_TIMEOUT_HEADEND,
                 ),
             ),
-            #[cfg(feature = "crypto")]
             km_refresh_thresholds: crate::km_refresh::KmRefreshThresholds::RECOMMENDED,
             cadence: LinkCadence::for_profile(profile),
             listener: ListenerLimits::for_profile(profile),
@@ -659,6 +658,7 @@ impl IoConfig {
             ),
             channels: ChannelCapacities::for_profile(profile),
             max_bw: IO_MAX_BW,
+            close: CloseTimings::for_profile(profile),
         }
     }
 }

@@ -66,8 +66,6 @@
 //!
 //! - `tls` (default): TLS for `rtsps://` sources through `rtsp-runtime`.
 //! - `whip`: WHIP ingest via `webrtc-runtime`'s ICE/DTLS-SRTP media stack.
-//! - `test-seams`: dependency-free pre-bound listener and test hooks; keep in dev builds.
-//! - `test-hooks`: WHIP fault-injection and signalling seams; implies `test-seams` and `whip`.
 //!
 //! # Spec citations
 //!
@@ -79,15 +77,17 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
+#[cfg(test)]
+extern crate self as multimux;
+
 pub(crate) mod clock;
 pub mod config;
 pub(crate) mod defaults;
 pub mod dvr;
 pub mod error;
 mod http;
-#[cfg(feature = "test-seams")]
-#[doc(hidden)]
-pub mod ingest_golden;
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+mod ingest_golden;
 pub mod origin;
 pub mod output;
 pub mod prometheus;
@@ -97,42 +97,10 @@ pub mod registry;
 pub mod route;
 mod secure_random;
 pub mod source;
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) mod testutil;
 #[cfg(any(feature = "whip", feature = "whep"))]
 mod webrtc_session;
-#[cfg(any(feature = "test-seams", feature = "test-hooks"))]
-#[doc(hidden)]
-pub mod test_seam {
-    #[cfg(feature = "test-seams")]
-    #[doc(hidden)]
-    pub use crate::source::rtmp::serve_for_test_with_read_load as serve_rtmp_for_test_with_read_load;
-    #[cfg(feature = "test-hooks")]
-    #[doc(hidden)]
-    pub use crate::source::whip::{
-        parse_offer_for_test, render_answer_for_test, serve_for_test as serve_whip_for_test,
-        serve_for_test_with_read_load as serve_whip_for_test_with_read_load,
-        serve_for_test_with_read_load_and_max_sessions, serve_for_test_with_read_load_and_timeout,
-        serve_for_test_with_read_load_timeout_and_policy, serve_for_test_with_read_timeout,
-        whip_router_for_test,
-    };
-    #[cfg(all(any(feature = "whip", feature = "whep"), feature = "test-hooks"))]
-    #[doc(hidden)]
-    pub use crate::webrtc_session::restart_fragment_for_test;
-
-    #[cfg(feature = "whep")]
-    #[doc(hidden)]
-    pub use crate::output::whep;
-    #[cfg(feature = "test-seams")]
-    #[doc(hidden)]
-    pub use crate::push::rtmp::tc_url_for_test;
-    #[cfg(feature = "test-seams")]
-    #[doc(hidden)]
-    pub use crate::push::rtsp::{control_url_for_test, push_media_for_test, push_sdp_for_test};
-    #[cfg(feature = "test-seams")]
-    #[doc(hidden)]
-    pub use crate::push::srt::parse_srt_url_for_test;
-}
 
 pub use error::{ConfigField, MultimuxError, Result};
 /// What [`Server::new`] takes: the config, the registry, and (test-only)
@@ -155,3 +123,12 @@ pub use registry::{
 };
 pub use route::{AddSegmentError, HealthState, RouteConfig, RouteHandle};
 pub use source::Source;
+
+#[cfg(test)]
+#[doc = "Seam tests."]
+pub mod seam_tests;
+#[cfg(test)]
+#[doc = "Test support."]
+pub mod test_support;
+#[cfg(test)]
+pub use test_support as support;

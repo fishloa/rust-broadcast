@@ -292,7 +292,7 @@ pub(crate) struct RouteRegistry {
     /// `X`'s lock alone, never the registry-wide one. Always taken in sorted
     /// name order and before `mutation_lock`.
     name_locks: parking_lot::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     hooks: TestHooks,
     inner: parking_lot::RwLock<HashMap<String, RouteRuntime>>,
     /// The currently-active media [`Router`], rebuilt whole on every
@@ -319,7 +319,7 @@ impl RouteRegistry {
             mutation_lock: tokio::sync::Mutex::new(()),
             next_generation: std::sync::atomic::AtomicU64::new(0),
             name_locks: parking_lot::Mutex::new(HashMap::new()),
-            #[cfg(test)]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             hooks: TestHooks::default(),
             inner: parking_lot::RwLock::new(HashMap::new()),
             router_slot: arc_swap::ArcSwap::from_pointee(LiveRouter {
@@ -354,7 +354,7 @@ impl RouteRegistry {
         held
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     fn name_lock_count(&self) -> usize {
         self.name_locks.lock().len()
     }
@@ -364,10 +364,10 @@ impl RouteRegistry {
     /// an error: numbering from `0` over an archive that may hold higher
     /// sequences would collide with archived segments.
     async fn archive_floor(&self, route: &Route) -> crate::Result<crate::dvr::ArchiveFloors> {
-        #[cfg(test)]
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
         self.hooks.wait_floor_gate(&route.name).await;
         let floor = archive_floor_of(route).await?;
-        #[cfg(test)]
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
         self.hooks.log(format!("floor:{}", route.name));
         Ok(floor)
     }
@@ -659,7 +659,7 @@ impl RouteRegistry {
         // The registry-wide lock is released; the name lock is held until the
         // drain finishes, so an add of this name cannot read the archive floor
         // while the old runtime can still write to the archive.
-        #[cfg(test)]
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
         self.hooks.wait_drain_gate(name).await;
         let store = Arc::clone(&runtime.store);
         drain_route(runtime).await;
@@ -667,7 +667,7 @@ impl RouteRegistry {
         // After the drain: the supervisor's own last gauge update cannot race
         // this one back to `1` (audit r07-O5).
         super::supervisor::record_route_removed(name);
-        #[cfg(test)]
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
         self.hooks.log(format!("drained:{name}"));
         Ok(())
     }
@@ -1027,7 +1027,7 @@ impl ReloadPlan {
 
 /// Test-only gates and an event log, so a test can hold a route's archive scan
 /// or drain open and observe the order the registry did things in.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 #[derive(Default)]
 struct TestHooks {
     floor_gates: parking_lot::Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
@@ -1035,7 +1035,7 @@ struct TestHooks {
     log: parking_lot::Mutex<Vec<String>>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 impl TestHooks {
     fn gate(
         map: &parking_lot::Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
@@ -1434,7 +1434,7 @@ where
                 let live = registry.live_router();
                 let mut router = live.router.clone();
                 attempts += 1;
-                #[cfg(test)]
+                #[cfg(all(test, feature = "whip", feature = "whep"))]
                 registry.hooks.log(format!("attempt:{attempts}"));
                 let token = match (&replay, attempts <= MAX_REDISPATCHES) {
                     (Some(_), true) => live.retire.get(&name).cloned(),
@@ -1631,7 +1631,7 @@ pub(super) async fn archive_floor_of(route: &Route) -> crate::Result<crate::dvr:
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use crate::config::InputSpec;

@@ -148,7 +148,8 @@ already kept.
 Reported: a packet TSBPD delivered too late (or the `TLPKTDROP` sequence it
 walks past), a sender `DROPREQ` range, a peer `PeerError`, a packet outside the
 flow window, an encrypted packet with no key installed (or an AES-CTR failure),
-and a negotiated latency raised to the protocol floor.
+and a negotiated latency raised to the protocol floor, and packets still
+unacknowledged when the caller's close-linger bound expires.
 
 A handshake rejection or a handshake that never completes stays an error: the
 peer cannot be connected to.

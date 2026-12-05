@@ -356,6 +356,13 @@ pub trait PushTransport: Send + 'static {
 
     /// Tear this transport down (free the handle/abort its driver task).
     fn close(&mut self);
+
+    /// Drain and tear down. Transports that can acknowledge a tail override this; the default
+    /// uses the synchronous close.
+    async fn close_gracefully(&mut self) -> Result<(), Self::Error> {
+        self.close();
+        Ok(())
+    }
 }
 
 /// The reconnect state machine shared by every push transport, over
@@ -563,15 +570,29 @@ fn log_partial_selection(url: &str, carried: usize, proposed: usize) {
     }
 }
 
-fn close_connected<T: PushTransport>(session: &mut PushSession<PushTransportEgress<T>>) {
-    if let Some(egress) = session.egress_mut() {
-        egress.transport_mut().close();
+async fn close_connected<T: PushTransport>(session: &mut PushSession<PushTransportEgress<T>>) {
+    if let Some(egress) = session.egress_mut()
+        && let Err(error) = egress.transport_mut().close_gracefully().await
+    {
+        tracing::warn!(%error, "push close failed");
     }
 }
 
-fn retire_egress<T: PushTransport>(mut egress: PushTransportEgress<T>, written: &mut u64) {
+async fn retire_egress<T: PushTransport>(
+    mut egress: PushTransportEgress<T>,
+    written: &mut u64,
+    graceful: bool,
+) {
     *written = written.saturating_add(egress.bytes_sent());
-    egress.transport_mut().close();
+    let result = if graceful {
+        egress.transport_mut().close_gracefully().await
+    } else {
+        egress.transport_mut().close();
+        Ok(())
+    };
+    if let Err(error) = result {
+        tracing::warn!(%error, "push close failed");
+    }
 }
 
 fn flush_result(outcome: &FlushOutcome) -> FlushResult {
@@ -618,7 +639,7 @@ fn publish_metrics<T: PushTransport>(
 /// Returns the [`PushMetrics`] accumulated for the lifetime of this task.
 /// Cancellation is cooperative via `cancel` — the loop checks it between
 /// drain steps (never mid-`send`).
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 static DRIVE_PUSH_TURNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Drives one push task from a trunk to its destination until cancellation, returning its accumulated metrics.
@@ -655,10 +676,10 @@ pub async fn drive_push<T: PushTransport>(
     let _ = _format;
 
     loop {
-        #[cfg(test)]
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
         DRIVE_PUSH_TURNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if cancel.is_cancelled() {
-            close_connected(&mut session);
+            close_connected(&mut session).await;
             return publish_metrics(metrics, &mut session, written_bytes);
         }
 
@@ -669,7 +690,7 @@ pub async fn drive_push<T: PushTransport>(
         // promptly rather than after the next tick (defect 5).
         tokio::select! {
             () = cancel.cancelled() => {
-                close_connected(&mut session);
+                close_connected(&mut session).await;
                 return publish_metrics(metrics, &mut session, written_bytes);
             }
             () = async {
@@ -720,7 +741,7 @@ pub async fn drive_push<T: PushTransport>(
                         }
                         _ => {}
                     }
-                    retire_egress(egress, &mut written_bytes);
+                    retire_egress(egress, &mut written_bytes, false).await;
                     engine.on_disconnect();
                 }
                 _ => {}
@@ -732,7 +753,7 @@ pub async fn drive_push<T: PushTransport>(
             if let PushDecision::Stop { egress } = session.on_give_up()
                 && let Some(egress) = egress
             {
-                retire_egress(egress, &mut written_bytes);
+                retire_egress(egress, &mut written_bytes, false).await;
             }
             return publish_metrics(metrics, &mut session, written_bytes);
         }
@@ -746,7 +767,7 @@ pub async fn drive_push<T: PushTransport>(
                 () = cancel.cancelled() => {
                     // Cancelled mid-connect (defect 5): do not wait out a
                     // transport connect that may block for its own timeout.
-                    close_connected(&mut session);
+                    close_connected(&mut session).await;
                     return publish_metrics(metrics, &mut session, written_bytes);
                 }
                 result = T::connect(&url, &config) => result,
@@ -781,7 +802,7 @@ pub async fn drive_push<T: PushTransport>(
                                     if let PushDecision::Reconnect { egress, .. } =
                                         session.on_setup(false)
                                     {
-                                        retire_egress(egress, &mut written_bytes);
+                                        retire_egress(egress, &mut written_bytes, false).await;
                                         engine.on_disconnect();
                                     }
                                 }
@@ -792,11 +813,11 @@ pub async fn drive_push<T: PushTransport>(
                             if let Some(err) = cause {
                                 tracing::warn!(url = %log_url, error = %scrub(&err), "push negotiate failed; backing off");
                             }
-                            retire_egress(egress, &mut written_bytes);
+                            retire_egress(egress, &mut written_bytes, false).await;
                             engine.on_disconnect();
                         }
                         PushDecision::Redundant { egress } => {
-                            retire_egress(egress, &mut written_bytes);
+                            retire_egress(egress, &mut written_bytes, false).await;
                         }
                         _ => {}
                     }
@@ -832,12 +853,12 @@ pub async fn drive_push<T: PushTransport>(
             }
             match session.on_flush(flush_result(&outcome)) {
                 PushDecision::Reconnect { egress, .. } => {
-                    retire_egress(egress, &mut written_bytes);
+                    retire_egress(egress, &mut written_bytes, false).await;
                     engine.on_disconnect();
                 }
                 PushDecision::Stop { egress } => {
                     if let Some(egress) = egress {
-                        retire_egress(egress, &mut written_bytes);
+                        retire_egress(egress, &mut written_bytes, true).await;
                     }
                     return publish_metrics(metrics, &mut session, written_bytes);
                 }
@@ -850,7 +871,7 @@ pub async fn drive_push<T: PushTransport>(
                 // must return promptly, not sit out the whole retry interval.
                 tokio::select! {
                     () = cancel.cancelled() => {
-                        close_connected(&mut session);
+                        close_connected(&mut session).await;
                         return publish_metrics(metrics, &mut session, written_bytes);
                     }
                     () = sleep(wait) => {}
@@ -860,10 +881,11 @@ pub async fn drive_push<T: PushTransport>(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use broadcast_net::backoff::ReconnectPolicy;
+    use std::sync::atomic::{AtomicBool, AtomicU32};
 
     fn policy(max_attempts: Option<std::num::NonZeroU32>) -> ReconnectPolicy {
         let mut policy = crate::config::default_push_reconnect();
@@ -871,6 +893,87 @@ mod tests {
             policy = policy.with_limit(broadcast_net::backoff::RetryLimit::AtMost(max));
         }
         policy
+    }
+
+    struct SetupFailsTransport {
+        immediate: Arc<AtomicBool>,
+        closes: Arc<AtomicU32>,
+    }
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("setup always fails")]
+    struct SetupFailsError;
+
+    #[async_trait::async_trait]
+    impl PushTransport for SetupFailsTransport {
+        type Config = (Arc<AtomicBool>, Arc<AtomicU32>);
+        type Error = SetupFailsError;
+
+        async fn connect(_url: &str, config: &Self::Config) -> Result<Self, Self::Error> {
+            Ok(Self {
+                immediate: Arc::clone(&config.0),
+                closes: Arc::clone(&config.1),
+            })
+        }
+
+        async fn setup(&mut self, _tracks: &[transmux::TrackSpec]) -> Result<(), Self::Error> {
+            Err(SetupFailsError)
+        }
+
+        async fn send(&mut self, _data: &[u8]) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn close(&mut self) {
+            self.immediate.store(true, Ordering::Relaxed);
+            self.closes.fetch_add(1, Ordering::Relaxed);
+        }
+
+        async fn close_gracefully(&mut self) -> Result<(), Self::Error> {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            self.immediate.store(false, Ordering::Relaxed);
+            self.closes.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn failure_driven_retirement_uses_immediate_close() {
+        let immediate = Arc::new(AtomicBool::new(false));
+        let closes = Arc::new(AtomicU32::new(0));
+        let trunk = Trunk::new(crate::source::base_trunk_config());
+        let reconnect = ReconnectPolicy::doubling(
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+            broadcast_net::backoff::RetryLimit::AtMost(2.try_into().expect("two attempts")),
+        );
+        let start = std::time::Instant::now();
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            drive_push::<SetupFailsTransport>(
+                trunk,
+                "push://unreachable/live".to_string(),
+                (Arc::clone(&immediate), Arc::clone(&closes)),
+                PushFormat::Ts,
+                reconnect,
+                CancellationToken::new(),
+            ),
+        )
+        .await
+        .expect("both failed reconnects and final give-up must return inside the linger");
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "a failed push must not wait out the linger against a dead peer"
+        );
+        assert_eq!(
+            closes.load(Ordering::Relaxed),
+            2,
+            "both attempts retire their egress"
+        );
+        assert!(
+            immediate.load(Ordering::Relaxed),
+            "both the failed reconnect and exhausted reconnects must close immediately"
+        );
     }
 
     /// A [`PushTransport`] whose `connect` always fails immediately (no real

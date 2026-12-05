@@ -62,9 +62,9 @@ pub(crate) struct SharedSocket {
     next_key: AtomicU64,
     /// Set when the receive loop ends; the next `socket_for` rebinds.
     dead: Arc<AtomicBool>,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     dropped: Arc<AtomicU64>,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     handled: Arc<AtomicU64>,
     task: JoinHandle<()>,
 }
@@ -101,9 +101,9 @@ impl SharedSocket {
             router,
             next_key: AtomicU64::new(0),
             dead,
-            #[cfg(test)]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             dropped,
-            #[cfg(test)]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             handled,
             task,
         })
@@ -120,13 +120,13 @@ impl SharedSocket {
     }
 
     /// Datagrams dropped because a viewer's queue was full.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
     }
 
     /// Datagrams the receive loop has finished with: classified, and queued or dropped.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     fn handled(&self) -> u64 {
         self.handled.load(Ordering::Acquire)
     }
@@ -306,13 +306,13 @@ impl SharedSockets {
     }
 
     /// How many sockets are bound.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     pub(crate) fn len(&self) -> usize {
         self.sockets.lock().values().map(|ip| ip.shards.len()).sum()
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
     use rtc_stun::attributes::ATTR_USERNAME;

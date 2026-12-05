@@ -71,18 +71,18 @@ slow-timeout = { period = "60s", terminate-after = 6 }
 filter = 'test(garbled_fixtures_never_yield_unserializable_configs)'
 slow-timeout = { period = "60s", terminate-after = 6 }
 
-# multimux::mp4_file_memory writes and plays three 8 GiB MP4 files and then
+# multimux seam_tests::mp4_file_memory writes and plays three 8 GiB MP4 files and then
 # serves one as LL-HLS: 22 s on an idle machine, 68 s with other lanes
 # running, 122-168 s with twelve copies sharing the cores. It is disk- and
 # CPU-bound, so contention stretches it past the default 90 s cap and the cap
 # kills a test that was merely slow (the retry then reports it flaky). Own cap:
 # 6 x 60 s.
 [[profile.default.overrides]]
-filter = 'binary(mp4_file_memory)'
+filter = 'package(multimux) & test(/seam_tests::mp4_file_memory::/)'
 slow-timeout = { period = "60s", terminate-after = 6 }
 
 [[profile.ci.overrides]]
-filter = 'binary(mp4_file_memory)'
+filter = 'package(multimux) & test(/seam_tests::mp4_file_memory::/)'
 slow-timeout = { period = "60s", terminate-after = 6 }
 
 # Nightly: the full-length soak tests (RUST_BROADCAST_SOAK=1) legitimately run

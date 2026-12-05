@@ -1,5 +1,5 @@
 // Headless-Chrome WHIP publish harness for multimux issue #740
-// (multimux/tests/whip_ingest.rs). Not published; test-only.
+// (multimux/src/seam_tests/whip_ingest.rs). Not published; test-only.
 //
 // Drives a real `RTCPeerConnection` (fake video capture device, forced to
 // H.264 so it stays within `multimux::source::whip`'s documented "video
