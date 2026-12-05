@@ -1,0 +1,16 @@
+[package]
+name = "embedded-wasm-harness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+broadcast-core = { path = "../../broadcast-core" }
+broadcast-hls = { path = "../../broadcast-hls", default-features = false }
+hls-runtime = { path = "../../hls-runtime", default-features = false, features = ["std"] }
+isobmff = { path = "../../isobmff", default-features = false, features = ["std"] }
+test-alloc = { path = "../../test-alloc" }
+transmux = { path = "../../transmux", default-features = false, features = ["std"] }
+url = "2"
