@@ -32,6 +32,7 @@ The standards table, input x output matrix and codec matrix are in [`docs/COVERA
 | `captions` | yes | Caption presence detection (`caption_detect`): the `cc_data()` triplet walk and the CEA-608/708 service decoders from `cc-data`. |
 | `sample-aes` | no | HLS Sample-AES and whole-segment AES-128; implies `cenc` and `hls`. |
 | `codec` | no | The codec seam in the pipeline: `TranscodeStage` over `broadcast-codec`'s `Decoder`/`Encoder` traits, and the `TrackSpec` <-> `CodecParameters` conversions. Adds a dependency on that crate only — never on a codec. Not implied by `cli` or any other feature. |
+| `motion-imagery-metadata` | no | `Sample::misb()`, a lazy typed MISB ST 0601 view of a KLV sample through the `motion-imagery-metadata` crate. Off by default: no container path decodes a payload unless the caller asks. |
 | `cli` | no | The `transmux` binary (`clap`, `container-probe`; implies `std` and every container spoke). |
 
 Every container spoke is a feature, so a consumer that repackages fMP4 or TS only

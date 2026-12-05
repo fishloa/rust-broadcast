@@ -9,6 +9,10 @@
 
 - `WatchLimits::for_profile` and `MetricsServerConfig::for_profile` replace the hand-picked watch and metrics numbers; `watch` now uses the `Headend` preset, raising the conformance and SCTE-35 key caps from 1024 to 2048 while keeping the 65 536 SI gate capacity, and the metrics endpoint takes 128 connections, a 10 s deadline and a 100 ms accept pause when the two flags are absent. MP4 reads use the `isobmff` Headend preset instead of unbounded count fields, and the HLS parse bounds are finite (#4560, #4766).
 
+### Added
+
+- The `motion-imagery-metadata` feature restores `check --plugin motion-imagery-metadata` and the `st0601` plug-in. It reads each data-track sample through transmux's lazy `Sample::misb()` typed view, so the workspace no longer depends on the third-party `misb` crate directly (#4266).
+
 ## [0.19.0] - 2026-12-04
 ### Changed
 

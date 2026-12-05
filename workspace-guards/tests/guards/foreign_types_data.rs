@@ -54,6 +54,7 @@ macro_rules! plain {
         Crate {
             name: $name,
             allow: &[],
+            type_allow: &[],
             facade: &[],
         }
     };
@@ -68,6 +69,7 @@ pub const TABLE: &[Crate] = &[
             "quick-xml",
             "`xml_chars` is the one place `quick-xml` reader and event types are shared, so the XML-reading crates (`dvb-mabr`, `ttml-subtitle`, `broadcast-dash`, `broadcast-smooth`, `transmux`) read the same events; it is `std` + feature `xml` only. OPEN: audit-26 #4566 (hide the reader behind an own event vocabulary)",
         )],
+        type_allow: &[],
         facade: &[],
     },
     plain!("broadcast-net"),
@@ -80,6 +82,7 @@ pub const TABLE: &[Crate] = &[
             "yoke",
             "the optional `yoke` feature is the integration: `Owned<Y>` is generic over `yoke::Yokeable` by definition",
         )],
+        type_allow: &[],
         facade: &[],
     },
     plain!("dvb-t2mi"),
@@ -119,6 +122,7 @@ pub const TABLE: &[Crate] = &[
                 "pub fields of the `test-seams` listener table; removed with the test-seam item of audit-26 #4566",
             ),
         ],
+        type_allow: &[],
         facade: &[],
     },
     plain!("multimux-cli"),
@@ -135,6 +139,7 @@ pub const TABLE: &[Crate] = &[
                 "`TsDecoder` is a `tokio_util::codec::Decoder`: the crate is the tokio adapter layer; 0.7 pre-1.0, OPEN: audit-26 #4566",
             ),
         ],
+        type_allow: &[],
         facade: &[],
     },
     plain!("mpeg-pes"),
@@ -153,7 +158,16 @@ pub const TABLE: &[Crate] = &[
     plain!("mpeg-ts"),
     plain!("ts-fix"),
     plain!("ts-remux"),
-    plain!("transmux"),
+    Crate {
+        name: "transmux",
+        allow: &[],
+        type_allow: &[(
+            "motion-imagery-metadata",
+            "St0601Packet",
+            "the owner-decided `Sample::misb()` read-out (#4266) is this packet borrowing the sample's bytes; no other type from that crate is allowed in this API",
+        )],
+        facade: &[],
+    },
     plain!("rtsp-runtime"),
     plain!("rtmp-runtime"),
     Crate {
@@ -162,6 +176,7 @@ pub const TABLE: &[Crate] = &[
             "zeroize",
             "`Zeroize`/`ZeroizeOnDrop`/`Zeroizing` are the ecosystem contract for wiping key material; 1.x",
         )],
+        type_allow: &[],
         facade: &[],
     },
     plain!("rtp-packet"),
@@ -189,6 +204,7 @@ pub const TABLE: &[Crate] = &[
             "rtc-dtls",
             "the `test-seams` feature (`#[doc(hidden)]`) takes a DTLS certificate; removed with the test-seam item of audit-26 #4566",
         )],
+        type_allow: &[],
         facade: &[],
     },
     plain!("caption-convert"),

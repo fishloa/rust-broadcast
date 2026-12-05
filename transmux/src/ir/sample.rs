@@ -251,6 +251,19 @@ impl SampleTiming {
     }
 }
 
+/// A Local Set value begins with tag 2 (Precision Time Stamp): a one-byte
+/// BER-OID tag and its 8-byte value length (MISB ST 0601 §7 Table 1).
+#[cfg(feature = "motion-imagery-metadata")]
+const MISB_LOCAL_SET_VALUE_PREFIX: [u8; 2] = [0x02, 0x08];
+
+/// The tagged Precision Time Stamp item a Local Set value must frame.
+#[cfg(feature = "motion-imagery-metadata")]
+const MISB_TIMESTAMP_ITEM_LEN: usize = 10;
+
+/// The structure named in a KLV framing report.
+#[cfg(feature = "motion-imagery-metadata")]
+const MISB_DAMAGE_WHAT: &str = "MISB ST 0601 Local Set";
+
 /// A single coded sample (access unit) fed to [`crate::pipeline::build_media_segment`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -496,6 +509,56 @@ impl Sample {
             None if self.protection.is_none() => false,
             _ => self.flags.is_sync,
         }
+    }
+
+    /// This sample read as an MISB ST 0601 UAS Datalink Local Set packet, when
+    /// it carries one (feature `motion-imagery-metadata`).
+    ///
+    /// The bytes are either a KLV stream that carries an ST 0601 packet (the
+    /// packet need not be the first unit) or a Local Set value alone, as a
+    /// track that strips the packet header leaves them. `None` when no unit
+    /// is an ST 0601 Local Set, so a VMTI or other MISB set is never claimed.
+    /// A packet with the ST 0601 key that cannot be framed yields a
+    /// [`Damage`](broadcast_core::damage::Damage) instead of an error. Nothing
+    /// is decoded until this is called; a bad checksum is the packet's verdict.
+    #[cfg(feature = "motion-imagery-metadata")]
+    #[must_use]
+    pub fn misb(
+        &self,
+    ) -> Option<Result<motion_imagery_metadata::St0601Packet<'_>, broadcast_core::damage::Damage>>
+    {
+        use broadcast_common::klv::{KlvItem, UNIVERSAL_LABEL_LEN};
+        use broadcast_core::ParsePrefix;
+        use motion_imagery_metadata::{St0601Packet, St0601PacketError};
+
+        let bytes = self.readable_prefix();
+        if let Some(packet) = value_only_misb(bytes) {
+            return Some(Ok(packet));
+        }
+        let mut offset = 0usize;
+        while offset < bytes.len() {
+            let Ok((_, consumed)) = KlvItem::parse_prefix(&bytes[offset..]) else {
+                return match St0601Packet::parse(&bytes[offset..]) {
+                    Err(St0601PacketError::WrongKey) => None,
+                    Err(_) if bytes.len() - offset >= UNIVERSAL_LABEL_LEN => {
+                        Some(Err(misb_damage("malformed KLV")))
+                    }
+                    _ => None,
+                };
+            };
+            let end = offset + consumed;
+            match St0601Packet::parse(&bytes[offset..end]) {
+                Err(St0601PacketError::WrongKey) => offset = end,
+                other => {
+                    return Some(
+                        other
+                            .map(|(packet, _)| packet)
+                            .map_err(|error| misb_damage(error.name())),
+                    );
+                }
+            }
+        }
+        None
     }
 
     /// Refuse a sample that names a `seig` key group, for a stage that cannot
@@ -864,6 +927,36 @@ impl<'a> FragmentTrackData<'a> {
     }
 }
 
+#[cfg(feature = "motion-imagery-metadata")]
+fn misb_damage(reason: &'static str) -> broadcast_core::damage::Damage {
+    use broadcast_core::damage::{Damage, DamageKind, Severity};
+    use broadcast_core::error::{InvalidValue, WireError};
+
+    Damage::new(
+        DamageKind::MetadataUninterpreted,
+        Severity::Degraded,
+        MISB_DAMAGE_WHAT,
+    )
+    .with_cause(WireError::InvalidValue(InvalidValue::new(
+        "KLV packet",
+        0,
+        reason,
+    )))
+}
+
+#[cfg(feature = "motion-imagery-metadata")]
+fn value_only_misb(bytes: &[u8]) -> Option<motion_imagery_metadata::St0601Packet<'_>> {
+    if !bytes.starts_with(&MISB_LOCAL_SET_VALUE_PREFIX) || bytes.len() < MISB_TIMESTAMP_ITEM_LEN {
+        return None;
+    }
+    let packet = motion_imagery_metadata::St0601Packet::from_value(bytes);
+    let mut items = packet.items();
+    let first = items.next()?;
+    (first.ok()?.tag() == u32::from(MISB_LOCAL_SET_VALUE_PREFIX[0])
+        && items.all(|item| item.is_ok()))
+    .then_some(packet)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -927,5 +1020,109 @@ mod tests {
             .rescale_timescale(from, to)
             .expect("a representable span");
         assert_eq!(rescaled.timing.and_then(|t| t.duration()), Some(1_000));
+    }
+}
+
+#[cfg(all(test, feature = "motion-imagery-metadata"))]
+mod misb_tests {
+    use broadcast_core::damage::DamageKind;
+    use bytes::Bytes;
+
+    use super::Sample;
+
+    const MISB_0601_KEY: [u8; 16] = [
+        0x06, 0x0E, 0x2B, 0x34, 0x02, 0x0B, 0x01, 0x01, 0x0E, 0x01, 0x03, 0x01, 0x01, 0x00, 0x00,
+        0x00,
+    ];
+
+    const KEY_VERSION_INDEX: usize = 7;
+    const KEY_REGISTRY_INDEX: usize = 12;
+
+    const OTHER_KEY: [u8; 16] = [
+        0x06, 0x0E, 0x2B, 0x34, 0x02, 0x0B, 0x01, 0x01, 0x0E, 0x01, 0x03, 0x02, 0x01, 0x00, 0x00,
+        0x00,
+    ];
+
+    fn timed(bytes: Vec<u8>) -> Sample {
+        Sample::timed(Bytes::from(bytes), 0, 0, None)
+    }
+
+    fn local_set_value() -> Vec<u8> {
+        let mut value = vec![0x02, 0x08];
+        value.extend_from_slice(&1_245_257_585_099_653u64.to_be_bytes());
+        value.extend_from_slice(&[0x03, 0x04, b'T', b'E', b'S', b'T']);
+        value
+    }
+
+    fn klv(key: &[u8; 16], value: &[u8]) -> Vec<u8> {
+        let mut packet = key.to_vec();
+        packet.push(u8::try_from(value.len()).expect("a short test value"));
+        packet.extend_from_slice(value);
+        packet
+    }
+
+    #[test]
+    fn other_payloads_are_not_claimed() {
+        assert!(timed(vec![0u8; 32]).misb().is_none());
+        assert!(timed(klv(&OTHER_KEY, &local_set_value())).misb().is_none());
+    }
+
+    #[test]
+    fn a_different_version_of_the_st0601_key_is_still_claimed() {
+        let mut key = MISB_0601_KEY;
+        key[KEY_VERSION_INDEX] = 0x02;
+        let sample = timed(klv(&key, &local_set_value()));
+        assert!(matches!(sample.misb(), Some(Ok(_))));
+    }
+
+    /// Only the version byte is free: any other key difference is another
+    /// Local Set, not claimed and not damage.
+    #[test]
+    fn a_change_to_any_other_key_byte_is_not_claimed() {
+        let mut key = MISB_0601_KEY;
+        key[KEY_REGISTRY_INDEX] = 0x02;
+        assert!(timed(klv(&key, &local_set_value())).misb().is_none());
+    }
+
+    #[test]
+    fn a_preceding_unit_with_a_wide_length_form_is_skipped() {
+        let mut stream = OTHER_KEY.to_vec();
+        stream.extend_from_slice(&[0x85, 0, 0, 0, 0, 0x02, 0xAA, 0xBB]);
+        stream.extend_from_slice(&klv(&MISB_0601_KEY, &local_set_value()));
+        assert!(matches!(timed(stream).misb(), Some(Ok(_))));
+    }
+
+    #[test]
+    fn a_framed_local_set_value_is_claimed() {
+        let sample = timed(local_set_value());
+        let result = sample.misb();
+        assert!(matches!(result, Some(Ok(_))));
+    }
+
+    #[test]
+    fn a_fake_value_prefix_that_does_not_frame_is_not_claimed() {
+        assert!(timed(vec![0x02, 0x08, 0, 0, 0]).misb().is_none());
+        let mut truncated = local_set_value();
+        truncated.truncate(super::MISB_TIMESTAMP_ITEM_LEN + 1);
+        assert!(timed(truncated).misb().is_none());
+    }
+
+    #[test]
+    fn an_unframeable_st0601_packet_is_damage_not_a_panic() {
+        let mut packet = klv(&MISB_0601_KEY, &local_set_value());
+        packet[16] = 0x40;
+        let sample = timed(packet);
+        let result = sample.misb();
+        assert!(
+            matches!(result, Some(Err(ref damage)) if damage.kind() == DamageKind::MetadataUninterpreted),
+            "the ST 0601 key was found but its length was not: {result:?}"
+        );
+    }
+
+    #[test]
+    fn the_st0601_packet_is_found_after_another_klv_unit() {
+        let mut packet = klv(&OTHER_KEY, b"X");
+        packet.extend_from_slice(&klv(&MISB_0601_KEY, &local_set_value()));
+        assert!(matches!(timed(packet).misb(), Some(Ok(_))));
     }
 }

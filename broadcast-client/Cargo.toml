@@ -70,6 +70,8 @@ reqwest = { version = "0.13", default-features = false, features = ["blocking"] 
 
 [features]
 serde = ["dep:serde", "broadcast-common/serde", "broadcast-net/serde", "broadcast-core/serde", "transmux/serde", "buffering-runtime/serde"]
+# Typed MISB ST 0601 reads on KLV samples, through transmux.
+motion-imagery-metadata = ["transmux/motion-imagery-metadata"]
 
 test-seams = []
 

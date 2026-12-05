@@ -44,6 +44,9 @@ dvb-conformance  = { path = "../dvb-conformance", version = "17.0.0", default-fe
 scte35-splice    = { path = "../scte35-splice", version = "9.0.0", default-features = false }
 transmux         = { path = "../transmux", version = "0.34.0", default-features = false }
 isobmff          = { path = "../isobmff", version = "0.1.0", default-features = false }
+# The typed ST 0601 packet and item values the plug-in maps onto its own
+# read-out (`src/st0601.rs`); reached through transmux's `Sample::misb`.
+motion-imagery-metadata = { version = "0.4", default-features = false, optional = true }
 # The opaque sample bytes a plug-in reports back (the same crate `transmux`
 # uses for them).
 bytes            = { version = "1", default-features = false }
@@ -82,6 +85,9 @@ std     = ["broadcast-common/std", "broadcast-net/std", "broadcast-core/std", "m
 # #2340), which is `std`-only, so this feature implies `std`.
 dash    = ["dep:broadcast-dash", "std"]
 serde   = ["dep:serde", "dep:serde_json"]
+# Typed MISB ST 0601 reads through transmux's `Sample::misb()`, used by the
+# `st0601` payload plug-in.
+motion-imagery-metadata = ["dep:motion-imagery-metadata", "transmux/motion-imagery-metadata"]
 # STD-ONLY features (not no_std, not built by the CI thumbv7em step): `metrics`
 # (metrics facade + Prometheus exporter), `net` (tokio + hyper + socket2 HTTP
 # endpoint) and `cli` (clap binary) all imply `std`.

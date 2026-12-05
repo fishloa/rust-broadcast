@@ -143,6 +143,10 @@ pub mod mp4_stream;
 #[cfg(feature = "std")]
 pub mod payload;
 mod report;
+/// The MISB ST 0601 payload plug-in: a data-track sample rendered as the UAS
+/// Datalink Local Set's values.
+#[cfg(feature = "motion-imagery-metadata")]
+pub mod st0601;
 #[cfg(feature = "net")]
 pub mod udp;
 mod watch;
