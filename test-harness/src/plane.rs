@@ -1,3 +1,4 @@
+use crate::values::nz;
 use core::num::NonZeroUsize;
 use core::time::Duration;
 
@@ -14,10 +15,6 @@ const PROGRAMS: usize = 64;
 const HANDOVERS: usize = 32;
 const TRACK_CHANGES: usize = 1024;
 const STALL_WAIT: Duration = Duration::from_secs(2);
-
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).unwrap_or(NonZeroUsize::MIN)
-}
 
 pub fn trunk_limits() -> TrunkLimits {
     TrunkLimits {

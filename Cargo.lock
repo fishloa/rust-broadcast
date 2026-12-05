@@ -452,6 +452,7 @@ name = "broadcast-codec"
 version = "0.1.0"
 dependencies = [
  "broadcast-core",
+ "test-harness",
 ]
 
 [[package]]
@@ -489,6 +490,7 @@ dependencies = [
  "jiff",
  "quick-xml",
  "test-fixtures",
+ "test-harness",
  "thiserror 2.0.21",
 ]
 
@@ -551,6 +553,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "test-fixtures",
+ "test-harness",
  "thiserror 2.0.21",
 ]
 
@@ -2117,6 +2120,7 @@ version = "0.1.0"
 dependencies = [
  "broadcast-core",
  "isobmff",
+ "test-harness",
 ]
 
 [[package]]
@@ -4328,6 +4332,7 @@ dependencies = [
  "scte35-splice",
  "serde",
  "test-fixtures",
+ "test-harness",
  "thiserror 2.0.21",
 ]
 
@@ -4895,6 +4900,7 @@ dependencies = [
  "sha2 0.11.1",
  "subtle",
  "test-fixtures",
+ "test-harness",
  "thiserror 2.0.21",
  "tokio",
  "url",

@@ -540,7 +540,7 @@ A publish-disabled workspace member that extends `isobmff` without editing it: a
 - **Version (in-tree):** 0.1.0 · **Status:** internal, `publish = false` · **`no_std` proven in CI:** no · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core), [`isobmff`](#isobmff)
 - **Used by (workspace):** none
-- **Links:** [README](../examples/isobmff-private-format/README.md)
+- **Links:** [README](../examples/isobmff-private-format/README.md) · [CHANGELOG](../examples/isobmff-private-format/CHANGELOG.md)
 
 #### isobmff-tokio
 
@@ -1036,6 +1036,7 @@ One copy of the DASH loopback simulator (world/synth/capture/loopback), the RTMP
 - **Version (in-tree):** 0.1.0 · **Status:** internal, `publish = false` · **`no_std` proven in CI:** no · **Layer:** 9
 - **Depends on (workspace):** [`broadcast-auth`](#broadcast-auth), [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-client`](#broadcast-client), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-dash`](#broadcast-dash), [`broadcast-hls`](#broadcast-hls), [`broadcast-matroska`](#broadcast-matroska), [`broadcast-net`](#broadcast-net), [`broadcast-smooth`](#broadcast-smooth), [`buffering-runtime`](#buffering-runtime), [`container-probe`](#container-probe), [`dash-runtime`](#dash-runtime), [`hls-runtime`](#hls-runtime), [`isobmff`](#isobmff), [`media-plane`](#media-plane), [`mpeg-pes`](#mpeg-pes), [`mpeg-ps`](#mpeg-ps), [`rtmp-runtime`](#rtmp-runtime), [`rtsp-runtime`](#rtsp-runtime), [`smooth-runtime`](#smooth-runtime), [`srt-runtime`](#srt-runtime), [`test-fixtures`](#test-fixtures), [`transmux`](#transmux)
 - **Used by (workspace):** none
+- **Links:** [CHANGELOG](../test-harness/CHANGELOG.md)
 
 ### Dependency layers
 

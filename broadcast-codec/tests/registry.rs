@@ -1,15 +1,14 @@
 //! The selection rule, one test per clause, over two fake providers.
 
 use std::cell::RefCell;
-use std::num::NonZeroU32;
 use std::rc::Rc;
+use test_harness::values::timescale;
 
 use broadcast_codec::{
     CodecDescriptor, CodecError, CodecId, CodecParameters, CodecProfile, CodecProvider, Decoder,
     Direction, Encoder, EncoderConfig, Fallback, Frame, Packet, Preference, ProviderInfo, Registry,
     RegistryError, SampleFormat,
 };
-use broadcast_core::timescale::Timescale;
 
 /// Sample rate the fake requests use.
 const SAMPLE_RATE: u32 = 48_000;
@@ -221,22 +220,18 @@ fn names(descriptors: &[CodecDescriptor]) -> Vec<String> {
         .collect()
 }
 
-fn timescale() -> Timescale {
-    Timescale::from_nonzero(NonZeroU32::new(SAMPLE_RATE).expect("non-zero sample rate"))
-}
-
 fn parameter(codec: CodecId) -> CodecParameters {
-    CodecParameters::new(codec, timescale())
+    CodecParameters::new(codec, timescale(SAMPLE_RATE))
 }
 
 fn profiled(profile: CodecProfile) -> CodecParameters {
-    CodecParameters::new(CodecId::H264, timescale())
+    CodecParameters::new(CodecId::H264, timescale(SAMPLE_RATE))
         .with_profile(profile)
         .expect("an H.264 profile")
 }
 
 fn config(codec: CodecId) -> EncoderConfig {
-    EncoderConfig::new(codec, timescale())
+    EncoderConfig::new(codec, timescale(SAMPLE_RATE))
 }
 
 fn unsupported_message(error: &CodecError) -> String {

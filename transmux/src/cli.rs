@@ -3721,14 +3721,10 @@ mod key_redaction_tests {
 #[cfg(test)]
 mod headend_preset_pins {
     use super::*;
-    use core::num::NonZeroUsize;
+    use test_harness::values::nz;
 
     const MIB: usize = 1 << 20;
     const MIB_U64: u64 = 1 << 20;
-
-    fn nz(n: usize) -> NonZeroUsize {
-        NonZeroUsize::new(n).expect("non-zero pin")
-    }
 
     #[test]
     fn the_binary_runs_under_these_headend_values() {

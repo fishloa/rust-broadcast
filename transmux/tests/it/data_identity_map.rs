@@ -107,10 +107,6 @@ fn gpmd_ts_identity() -> DataIdentity {
     }
 }
 
-fn timescale() -> broadcast_core::timescale::Timescale {
-    broadcast_core::timescale::Timescale::try_new(1_000).expect("non-zero timescale")
-}
-
 fn sample(dts: i64) -> Sample {
     Sample::new(vec![0xA5u8; 4], Some(dts), Some(dts), Some(1), true).expect("valid timing")
 }
@@ -125,14 +121,14 @@ fn data_identity_stage_rewrites_only_mapped_data_tracks() {
     };
     let data_spec = TrackSpec::new(
         TrackId::new(1),
-        timescale(),
+        test_harness::values::timescale(1_000),
         CodecConfig::Data {
             identity: mp4.clone(),
         },
     );
     let typed_spec = TrackSpec::new(
         TrackId::new(2),
-        timescale(),
+        test_harness::values::timescale(1_000),
         CodecConfig::Vp8 {
             config: transmux::matroska_demux::webm_vpcc(),
             width: 640,
@@ -323,7 +319,7 @@ fn gopro_gpmd_mp4_ts_mp4_round_trip() {
 fn unmapped_mp4_data_track_is_refused_by_ts_mux() {
     let spec = TrackSpec::new(
         TrackId::new(1),
-        timescale(),
+        test_harness::values::timescale(1_000),
         CodecConfig::Data {
             identity: DataIdentity::Mp4 {
                 handler: GPMD_HANDLER,
@@ -353,7 +349,7 @@ fn matroska_data_identity_round_trips_through_mkv_mux() {
     let codec_private = b"\x01\x02\x03";
     let spec = TrackSpec::new(
         TrackId::new(1),
-        timescale(),
+        test_harness::values::timescale(1_000),
         CodecConfig::Data {
             identity: DataIdentity::Matroska {
                 codec_id: codec_id.clone(),

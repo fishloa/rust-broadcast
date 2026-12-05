@@ -113,7 +113,7 @@ fn timestamp_scalar(micros: i64) -> PayloadScalar {
 #[cfg(test)]
 mod tests {
     use broadcast_core::ids::TrackId;
-    use broadcast_core::timescale::Timescale;
+    use test_harness::values::timescale;
     use transmux::ir::DataIdentity;
 
     use super::*;
@@ -138,14 +138,10 @@ mod tests {
     /// The Precision Time Stamp's value width in bytes.
     const PRECISION_TIMESTAMP_LEN: usize = 8;
 
-    fn timescale() -> Timescale {
-        Timescale::try_new(90_000).expect("90 kHz")
-    }
-
     fn data_spec() -> TrackSpec {
         TrackSpec::new(
             TrackId::new(1),
-            timescale(),
+            timescale(90_000),
             CodecConfig::Data {
                 identity: DataIdentity::Mp4 {
                     handler: *b"meta",
@@ -269,7 +265,7 @@ mod tests {
         ));
         let video = TrackSpec::new(
             TrackId::new(2),
-            timescale(),
+            timescale(90_000),
             CodecConfig::Vorbis {
                 codec_private: Vec::new(),
                 channels: 2,

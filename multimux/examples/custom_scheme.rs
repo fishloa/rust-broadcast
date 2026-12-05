@@ -62,7 +62,6 @@
 use broadcast_core::ids::TrackId;
 use std::collections::VecDeque;
 use std::convert::Infallible;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -205,10 +204,6 @@ impl Dialer for DemoDialer {
     }
 }
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("non-zero capacity")
-}
-
 /// One dial-through-disconnect attempt for the `"demo"` scheme — the closure
 /// [`multimux::supervise_driver`] retries with backoff. Mirrors every
 /// in-tree `run_*` (e.g. `multimux::source::ts_udp::run_ts_udp`) exactly:
@@ -229,14 +224,14 @@ async fn run_demo(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
     // hands you (unlike a built-in source's own tuned constants) — sized
     // generously for this trivial demo.
     let trunk_config = TrunkConfig::new(TrunkLimits {
-        timed_capacity: nz(64),
-        sparse_capacity: nz(16),
-        segment_capacity: nz(8),
-        event_capacity: nz(64),
-        part_capacity: nz(64),
-        waiter_capacity: nz(1024),
-        handover_log_capacity: nz(32),
-        track_change_log_capacity: nz(1024),
+        timed_capacity: test_harness::values::nz(64),
+        sparse_capacity: test_harness::values::nz(16),
+        segment_capacity: test_harness::values::nz(8),
+        event_capacity: test_harness::values::nz(64),
+        part_capacity: test_harness::values::nz(64),
+        waiter_capacity: test_harness::values::nz(1024),
+        handover_log_capacity: test_harness::values::nz(32),
+        track_change_log_capacity: test_harness::values::nz(1024),
         stall_ingest_max_wait: std::time::Duration::from_secs(30),
     });
     // A generous handshake bound; a real scheme would derive this from its
@@ -244,7 +239,7 @@ async fn run_demo(route_handle: Arc<RouteHandle>) -> multimux::Result<()> {
     let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
     let mut driver: IngestDriver<DemoSession> = IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(handshake, trunk_config, nz(4)),
+        media_plane::IngestConfig::new(handshake, trunk_config, test_harness::values::nz(4)),
     );
 
     let mut progress = DriverProgress::new();

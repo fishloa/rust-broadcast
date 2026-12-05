@@ -15,7 +15,6 @@
 //! cargo run --features server --example origin_playlist -p hls-runtime
 //! ```
 
-use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use broadcast_core::stage::Instant;
@@ -36,10 +35,6 @@ const PART_TARGET: Duration = Duration::from_millis(500);
 /// rendered playlist.
 const WINDOW_SEGMENTS: usize = 4;
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("example capacity must be non-zero")
-}
-
 /// Every call in this example is a plain, non-blocking `resolve` — no
 /// request here ever needs to wait, so `now`/`await_policy` are nominal
 /// zero values throughout.
@@ -53,14 +48,14 @@ fn resolve(origin: &HlsOrigin, request: HlsRequest) -> EgressResponse<HlsBody> {
 
 fn main() {
     let trunk = Trunk::new(TrunkConfig::new(TrunkLimits {
-        timed_capacity: nz(16),
-        sparse_capacity: nz(4),
-        segment_capacity: nz(8),
-        event_capacity: nz(4),
-        part_capacity: nz(16),
-        waiter_capacity: nz(1024),
-        handover_log_capacity: nz(32),
-        track_change_log_capacity: nz(1024),
+        timed_capacity: test_harness::values::nz(16),
+        sparse_capacity: test_harness::values::nz(4),
+        segment_capacity: test_harness::values::nz(8),
+        event_capacity: test_harness::values::nz(4),
+        part_capacity: test_harness::values::nz(16),
+        waiter_capacity: test_harness::values::nz(1024),
+        handover_log_capacity: test_harness::values::nz(32),
+        track_change_log_capacity: test_harness::values::nz(1024),
         stall_ingest_max_wait: std::time::Duration::from_secs(30),
     }));
     let writer = trunk
@@ -70,7 +65,7 @@ fn main() {
         HlsOriginConfig::new(
             std::sync::Arc::clone(&trunk),
             TARGET_DURATION,
-            nz(WINDOW_SEGMENTS),
+            test_harness::values::nz(WINDOW_SEGMENTS),
             7,
             16,
             isobmff_limits(),

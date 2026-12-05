@@ -88,20 +88,16 @@ impl CaptureSession {
     }
 }
 
-fn nz(value: usize) -> NonZeroUsize {
-    NonZeroUsize::new(value).expect("literal bounds are non-zero")
-}
-
 fn trunk_limits() -> TrunkLimits {
     TrunkLimits {
-        timed_capacity: nz(CAPACITY),
-        sparse_capacity: nz(CAPACITY),
-        segment_capacity: nz(CAPACITY),
-        event_capacity: nz(CAPACITY),
-        part_capacity: nz(CAPACITY),
-        waiter_capacity: nz(CAPACITY),
-        handover_log_capacity: nz(CAPACITY),
-        track_change_log_capacity: nz(CAPACITY),
+        timed_capacity: test_harness::values::nz(CAPACITY),
+        sparse_capacity: test_harness::values::nz(CAPACITY),
+        segment_capacity: test_harness::values::nz(CAPACITY),
+        event_capacity: test_harness::values::nz(CAPACITY),
+        part_capacity: test_harness::values::nz(CAPACITY),
+        waiter_capacity: test_harness::values::nz(CAPACITY),
+        handover_log_capacity: test_harness::values::nz(CAPACITY),
+        track_change_log_capacity: test_harness::values::nz(CAPACITY),
         stall_ingest_max_wait: Duration::from_secs(STALL_WAIT_SECS),
     }
 }
@@ -111,14 +107,14 @@ fn config() -> SegmenterConfig {
         idr_hold_max_bytes: MIB,
         start_gate_max_video_dropped: CAPACITY as u64,
         caption_scan_window: Duration::from_secs(CAPTION_SCAN_SECS),
-        pump_batch_items: nz(PUMP_BATCH_ITEMS),
+        pump_batch_items: test_harness::values::nz(PUMP_BATCH_ITEMS),
         publish: media_plane::publish_queue::PublishQueueLimits {
             max_queued_segments: PUBLISH_QUEUE_SEGMENTS,
             max_wait: Duration::from_secs(PUBLISH_WAIT_SECS),
         },
         pending: transmux::segmenter::PendingLimits {
-            max_samples: nz(PENDING_SAMPLES),
-            max_bytes: nz(PENDING_BYTES),
+            max_samples: test_harness::values::nz(PENDING_SAMPLES),
+            max_bytes: test_harness::values::nz(PENDING_BYTES),
         },
         ts_max_pcr_fill: Duration::from_secs(PCR_FILL_SECS),
         ts_catch_up_hold: Duration::from_secs(CATCH_UP_SECS),
@@ -128,7 +124,7 @@ fn config() -> SegmenterConfig {
     let targets = SegmenterTargets {
         target_duration: Duration::from_secs(TARGET_DURATION_SECS),
         part_target: Duration::from_millis(PART_TARGET_MILLIS),
-        window_segments_cap: nz(WINDOW_SEGMENTS),
+        window_segments_cap: test_harness::values::nz(WINDOW_SEGMENTS),
         ts_idr_fallback: TsHlsIdrFallback::Never(IdrWaitBound {
             targets: IDR_TARGETS,
             floor: Duration::from_secs(IDR_FLOOR_SECS),

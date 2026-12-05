@@ -231,10 +231,7 @@ pub fn timer_error(events: &[MediaEvent]) -> Option<String> {
 mod tests {
     use super::*;
     use bytes::Bytes;
-
-    fn timescale(value: u32) -> broadcast_core::timescale::Timescale {
-        broadcast_core::timescale::Timescale::try_new(value).expect("a non-zero timescale")
-    }
+    use test_harness::values::timescale;
 
     /// A minimal RFC 3550 §5.1 packet: `[0x80, 96]`, sequence 1, timestamp
     /// 1000, SSRC 0xDEADBEEF, two payload bytes.

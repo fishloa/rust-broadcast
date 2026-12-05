@@ -120,11 +120,8 @@ fn validate_timescale(emsg: Option<Timescale>, timing: Timescale) -> Result<()> 
 
 #[cfg(test)]
 mod tests {
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
-
     use super::*;
+    use test_harness::values::timescale;
 
     #[test]
     fn v0_to_v1_ept_plus_delta_overflow_is_error_not_wrap() {

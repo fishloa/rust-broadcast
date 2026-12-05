@@ -8,6 +8,7 @@ use broadcast_core::ids::TrackId;
 use isobmff::movie_fragment::MovieFragmentBox;
 use isobmff::writer::{SampleEntry, SampleMeta, TrackSetup, Writer};
 use libfuzzer_sys::fuzz_target;
+use test_harness::values::timescale;
 
 /// Bounded track and sample counts: the writer must round-trip what it wrote,
 /// and the fuzz input must not make the target allocate without limit.
@@ -18,10 +19,6 @@ const MAX_SAMPLES_PER_TRACK: usize = 8;
 /// segment is assembled from caller-supplied bytes exactly as a private track
 /// would be.
 const RAW_ENTRY: [u8; 8] = [0, 0, 0, 8, b'a', b'v', b'c', b'1'];
-
-fn timescale() -> broadcast_core::timescale::Timescale {
-    broadcast_core::timescale::Timescale::try_new(1000).expect("a non-zero timescale")
-}
 
 fuzz_target!(|data: &[u8]| {
     let Some((&track_count, rest)) = data.split_first() else {
@@ -34,7 +31,7 @@ fuzz_target!(|data: &[u8]| {
             TrackId::new(u32::try_from(i + 1).expect("small track id")),
             *b"vide",
             b"VideoHandler\0".to_vec(),
-            timescale(),
+            timescale(1000),
             SampleEntry::Raw {
                 fourcc: *b"avc1",
                 body: RAW_ENTRY.to_vec(),
@@ -42,7 +39,7 @@ fuzz_target!(|data: &[u8]| {
         ));
     }
     let mut writer =
-        Writer::fragmented(setups, timescale(), isobmff_limits::base()).expect("writer");
+        Writer::fragmented(setups, timescale(1000), isobmff_limits::base()).expect("writer");
     let init = writer.init().expect("init segment");
     let moov = isobmff::init_segment::MovieBox::parse_with(
         isobmff::box_types::find_box(&init, b"moov").expect("moov"),
@@ -195,7 +192,7 @@ fn progressive_arm(data: &[u8]) {
         TrackId::new(1),
         *b"vide",
         b"VideoHandler\0".to_vec(),
-        timescale(),
+        timescale(1000),
         SampleEntry::Raw {
             fourcc: *b"avc1",
             body: RAW_ENTRY.to_vec(),
@@ -243,7 +240,7 @@ fn progressive_arm(data: &[u8]) {
         plan,
         layout,
         isobmff::writer::FileType::fragmented(),
-        isobmff::writer::MovieHeader::new(timescale()),
+        isobmff::writer::MovieHeader::new(timescale(1000)),
         isobmff_limits::base(),
     )
     .expect("progressive writer");

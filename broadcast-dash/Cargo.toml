@@ -25,6 +25,7 @@ thiserror        = "2"
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
+test-harness = { path = "../test-harness" }
 
 [lints]
 workspace = true
