@@ -20,7 +20,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::convert::Infallible;
 use std::fs::File;
 use std::io::{self, BufReader, Read};
-use std::num::NonZeroUsize;
 
 use broadcast_core::stage::{Demand, Instant, Stage};
 use media_plane::{
@@ -124,10 +123,6 @@ impl IngestSession for TsIngestSession {
     type Request = bytes::Bytes;
 }
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).expect("literal capacity is non-zero")
-}
-
 fn main() {
     let path = test_fixtures::path(FIXTURE);
     let file = File::open(&path).unwrap_or_else(|e| {
@@ -144,14 +139,14 @@ fn main() {
         pending: VecDeque::new(),
     };
     let trunk_config = TrunkConfig::new(TrunkLimits {
-        timed_capacity: nz(1024),
-        sparse_capacity: nz(64),
-        segment_capacity: nz(32),
-        event_capacity: nz(32),
-        part_capacity: nz(16),
-        waiter_capacity: nz(1024),
-        handover_log_capacity: nz(32),
-        track_change_log_capacity: nz(1024),
+        timed_capacity: test_harness::values::nz(1024),
+        sparse_capacity: test_harness::values::nz(64),
+        segment_capacity: test_harness::values::nz(32),
+        event_capacity: test_harness::values::nz(32),
+        part_capacity: test_harness::values::nz(16),
+        waiter_capacity: test_harness::values::nz(1024),
+        handover_log_capacity: test_harness::values::nz(32),
+        track_change_log_capacity: test_harness::values::nz(1024),
         stall_ingest_max_wait: std::time::Duration::from_secs(30),
     });
     let handshake = HandshakePolicy::establish_by(Instant::from_nanos(u64::MAX));
@@ -160,7 +155,7 @@ fn main() {
     // announces one program, so a small ceiling is ample here.
     let mut driver = IngestDriver::new(
         session,
-        media_plane::IngestConfig::new(handshake, trunk_config, nz(4)),
+        media_plane::IngestConfig::new(handshake, trunk_config, test_harness::values::nz(4)),
     );
 
     // Feed the capture in bounded chunks, subscribing a `SampleCursor` the

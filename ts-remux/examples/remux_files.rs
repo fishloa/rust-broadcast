@@ -11,7 +11,6 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
-use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use broadcast_core::stage::{Instant, Stage};
@@ -27,22 +26,18 @@ const READ_PACKETS: usize = 64;
 const BITRATE_BPS: u64 = 38_000_000;
 const NULL_PID: u16 = 0x1FFF;
 
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).unwrap_or(NonZeroUsize::MIN)
-}
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let limits = RemuxLimits {
-        max_queued_packets_per_input: nz(8192),
+        max_queued_packets_per_input: test_harness::values::nz(8192),
         max_displacement: Duration::from_millis(200),
         startup_wait: Duration::ZERO,
         pre_resolve_packets: 8192,
-        max_burst_packets: nz(256),
-        max_programmes: nz(16),
-        si_gate_capacity: nz(1024),
-        max_si_queue_packets: nz(1024),
+        max_burst_packets: test_harness::values::nz(256),
+        max_programmes: test_harness::values::nz(16),
+        si_gate_capacity: test_harness::values::nz(1024),
+        max_si_queue_packets: test_harness::values::nz(1024),
         pcr_max_interval: Duration::from_millis(100),
-        max_pending_reports: nz(1024),
+        max_pending_reports: test_harness::values::nz(1024),
         max_report_keys: 256,
     };
     let range = PidAllocator::new(Pid::try_new(0x0100)?, Pid::try_new(0x1EFF)?)?;

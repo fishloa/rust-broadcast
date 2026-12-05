@@ -1,6 +1,6 @@
 #![no_main]
 
-use std::num::NonZeroUsize;
+use test_harness::values::nz;
 use std::time::Duration;
 
 use broadcast_core::stage::{Instant, Stage};
@@ -17,10 +17,6 @@ const QUEUE: usize = 64;
 const MAX_ROUNDS: usize = 256;
 const BITRATES: [u64; 4] = [1_000_000, 9_999_999, 38_000_000, 200_000_000];
 const STEP_MICROS: u64 = 5_000;
-
-fn nz(n: usize) -> NonZeroUsize {
-    NonZeroUsize::new(n).unwrap_or(NonZeroUsize::MIN)
-}
 
 fn limits() -> RemuxLimits {
     RemuxLimits {

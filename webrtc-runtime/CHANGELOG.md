@@ -4,6 +4,10 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Copied `nz` and `timescale` test helpers now use `test_harness::values`; the `one_test_helper_home` guard pins the one home (#4794).
+
 ### Added
 
 - `AuthBounds::for_profile` and `MediaTransportBounds::for_profile` size the replay and transport caps for the four deployment profiles; the latter takes the caller's clock epoch as its one non-limit argument (#4766).

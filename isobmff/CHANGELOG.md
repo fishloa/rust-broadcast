@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Copied `nz` and `timescale` test helpers now use `test_harness::values`; the `one_test_helper_home` guard pins the one home (#4794).
+
 ### Breaking
 
 - `ProtectionSchemeInfoBox` is `#[non_exhaustive]` and carries the wire order of its children privately; build one with `ProtectionSchemeInfoBox::new` (#4787).

@@ -613,7 +613,6 @@ pub mod test_support {
     use broadcast_core::ids::TrackId;
 
     use broadcast_core::stage::Instant;
-    #[cfg(test)]
     use broadcast_core::timescale::Timescale;
     use std::num::NonZeroUsize;
     use transmux::TsMuxStage;
@@ -621,6 +620,11 @@ pub mod test_support {
 
     fn nz(n: usize) -> NonZeroUsize {
         NonZeroUsize::new(n).expect("test capacity must be non-zero")
+    }
+
+    /// Builds a timescale for a test fixture, where zero is invalid input.
+    pub fn timescale(value: u32) -> Timescale {
+        Timescale::try_new(value).expect("a non-zero timescale")
     }
 
     /// The samples a test's [`super::HeldLimits`] allows.
@@ -693,12 +697,6 @@ pub mod test_support {
 
     /// NAL header of an IDR slice, which marks a sync sample.
     const IDR_NAL_HEADER: u8 = 0x65;
-
-    /// Builds a timescale for a test fixture, where zero is invalid input.
-    #[cfg(test)]
-    pub fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
 
     /// A small `TrunkConfig`.
     pub fn trunk_config() -> TrunkConfig {

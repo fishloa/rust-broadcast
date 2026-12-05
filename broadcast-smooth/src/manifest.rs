@@ -1433,6 +1433,7 @@ fn write_stream_index(
 
 #[cfg(test)]
 mod tests {
+    use test_harness::values::timescale;
     const TEST_MAX_CHUNK_RUN: usize = 100_000;
     const TEST_MAX_HEX_LEN: usize = 65_536;
 
@@ -1453,10 +1454,6 @@ mod tests {
     use super::*;
     use alloc::format;
     use broadcast_common::xml_chars::XmlLimit;
-
-    fn timescale(value: u32) -> Timescale {
-        Timescale::try_new(value).expect("a non-zero timescale")
-    }
 
     /// Character data inside a skipped subtree (e.g. `<Protection>`) or between
     /// elements is validated like modelled text.

@@ -52,10 +52,6 @@ const ONE_SECOND_US: u64 = 1_000_000;
 /// Ten seconds in the same unit.
 const TEN_SECONDS_US: u64 = 10 * ONE_SECOND_US;
 
-fn timescale(value: u32) -> broadcast_core::timescale::Timescale {
-    broadcast_core::timescale::Timescale::try_new(value).expect("a non-zero timescale")
-}
-
 /// One viewer's stamping, encrypted by its transport and decrypted by the
 /// peer: the peer sees this viewer's own SSRC, payload type, sequence number
 /// and 90 kHz timestamp, and the payload byte for byte.
@@ -66,7 +62,7 @@ fn a_stamped_packet_reaches_the_peer_as_this_viewers_stream() {
     let identity = ViewerIdentity::new(0x0BAD_CAFE, 97);
     let mut session = WhepSession::new(identity, 1000);
     // Two seconds of media: 1000 ticks on a 500 Hz track clock.
-    let timestamp = WhepSession::timestamp_at(1000, timescale(500));
+    let timestamp = WhepSession::timestamp_at(1000, test_harness::values::timescale(500));
     assert_eq!(
         timestamp,
         VIDEO_CLOCK_RATE * 2,

@@ -1,7 +1,6 @@
 //! Publish segments into a `Trunk`, serve them through egress traits, and hand
 //! evicted segments to a retention sink. All inputs are synthetic.
 
-use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
 use broadcast_core::stage::Instant;
@@ -24,20 +23,16 @@ const COLD_WINDOW_SECS: u64 = 5;
 const MAX_COLD_WINDOW_SECS: u64 = 10;
 const REQUEST: u32 = 2;
 
-fn nz(value: usize) -> NonZeroUsize {
-    NonZeroUsize::new(value).expect("literal capacities are non-zero")
-}
-
 fn config() -> TrunkConfig {
     TrunkConfig::new(TrunkLimits {
-        timed_capacity: nz(CAPACITY),
-        sparse_capacity: nz(CAPACITY),
-        segment_capacity: nz(CAPACITY),
-        event_capacity: nz(CAPACITY),
-        part_capacity: nz(CAPACITY),
-        waiter_capacity: nz(CAPACITY),
-        handover_log_capacity: nz(CAPACITY),
-        track_change_log_capacity: nz(CAPACITY),
+        timed_capacity: test_harness::values::nz(CAPACITY),
+        sparse_capacity: test_harness::values::nz(CAPACITY),
+        segment_capacity: test_harness::values::nz(CAPACITY),
+        event_capacity: test_harness::values::nz(CAPACITY),
+        part_capacity: test_harness::values::nz(CAPACITY),
+        waiter_capacity: test_harness::values::nz(CAPACITY),
+        handover_log_capacity: test_harness::values::nz(CAPACITY),
+        track_change_log_capacity: test_harness::values::nz(CAPACITY),
         stall_ingest_max_wait: std::time::Duration::from_secs(STALL_WAIT_SECS),
     })
 }

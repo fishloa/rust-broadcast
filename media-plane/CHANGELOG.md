@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Copied `nz` and `timescale` test helpers now use `test_harness::values`; the `one_test_helper_home` guard pins the one home (#4794).
+
 ### Breaking
 
 - Pacing, publish-queue and segmenter-timeline clocks come from the caller's `broadcast_core::stage::Instant`: `StreamingFileSession` uses the `Stage::feed` now, `IngestDriver::now` carries it to segmenters, and `next_due` returns a stage instant. `WallClock` is deleted. A new `deadlines` guard rejects unreviewed host-clock reads in this crate and `dvb-ci-runtime`; the one blocking `SegmentWriter::publish_segment` wait is documented and allowlisted (#4801).

@@ -961,20 +961,17 @@ fn value_only_misb(bytes: &[u8]) -> Option<motion_imagery_metadata::St0601Packet
 mod tests {
     use super::*;
     use broadcast_core::timescale::Timescale;
-
-    fn nz(value: u32) -> NonZeroU32 {
-        NonZeroU32::new(value).expect("a positive span")
-    }
+    use test_harness::values::nz32;
 
     /// A span is a positive tick count: setting one always states exactly
     /// that span, and an unknown span is expressed by not setting one.
     #[test]
     fn with_duration_states_a_positive_span_and_nothing_else() {
-        let timing = SampleTiming::timed(5, 6).with_duration(nz(3));
+        let timing = SampleTiming::timed(5, 6).with_duration(nz32(3));
         assert_eq!(timing.duration(), Some(3));
         let duration_only = SampleTiming::duration_only(7)
             .expect("a positive span")
-            .with_duration(nz(9));
+            .with_duration(nz32(9));
         assert_eq!(duration_only.duration(), Some(9));
     }
 
