@@ -10,7 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Smooth fragment probes treat a byte run with no `moof` as undetermined rather than clear (#4791).
-- A 4K Dolby Vision HEVC TS capture is a TS-HLS fixture gate: segments cut on IRAP pictures, every `.ts` segment re-demuxes to the source's HEVC sample count, the CODECS value equals `broadcast_bitstream::rfc6381::rfc6381_hvc1` for the stream's SPS, and Apple's validator is asked when installed (#4837).
 
 ### Added
 
