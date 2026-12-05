@@ -12,7 +12,7 @@
 //! whole file. Other containers are not demuxed by `media-doctor` today, so
 //! they yield no payload output.
 //!
-//! The one plug-in compiled in is [`crate::st0601::St0601Decoder`], MISB ST
+//! The one plug-in compiled in is the `st0601` decoder, MISB ST
 //! 0601 (feature `motion-imagery-metadata`), reached through transmux's
 //! `Sample::misb`. A caller may register its own
 //! [`transmux::payload::PayloadDecoder`] with [`PayloadRegistry::register`].

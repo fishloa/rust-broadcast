@@ -34,10 +34,6 @@ pub const DEAD: &[Dead] = &[
         crates: &["ts-remux"],
     },
     Dead {
-        declaration: "pub fn with_si_gate_capacity(",
-        crates: &["ts-remux"],
-    },
-    Dead {
         declaration: "pub fn with_max_si_queue_packets(",
         crates: &["ts-remux"],
     },
@@ -66,11 +62,15 @@ pub const DEAD: &[Dead] = &[
         crates: &["media-doctor"],
     },
     Dead {
-        declaration: "pub fn with_conformance_keys(",
+        declaration: "pub const PLUGINS:",
         crates: &["media-doctor"],
     },
     Dead {
-        declaration: "pub const PLUGINS:",
+        declaration: "pub fn with_si_gate_capacity(",
+        crates: &["media-doctor"],
+    },
+    Dead {
+        declaration: "pub fn with_scte35(",
         crates: &["media-doctor"],
     },
     Dead {

@@ -3,7 +3,7 @@
 ## [Unreleased]
 ### Breaking
 
-- Unused public setters `WatchLimits::with_conformance_keys` and `MetricsServerConfig::{with_max_conns,with_io_timeout,with_accept_error_backoff}` are deleted; replace fields in their public literals instead. `payload::PLUGINS` and `st0601::St0601Decoder` are now crate-private, and the duplicated TS-PES test packet helper has one home (#4795).
+- Unused public setters `WatchLimits::{with_si_gate_capacity,with_conformance_keys,with_scte35}` and `MetricsServerConfig::{with_max_conns,with_io_timeout,with_accept_error_backoff}` are deleted; replace fields in their public literals instead. `payload::PLUGINS` and `st0601::St0601Decoder` are now crate-private, and the duplicated TS-PES test packet helper has one home (#4795).
 
 ### Changed
 
