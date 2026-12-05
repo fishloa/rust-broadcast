@@ -13,6 +13,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A close forwards every payload already handed to `send` before arming its linger, keeps the link's own retransmit/keepalive deadlines while draining, and reports unacknowledged packets as damage on every drain exit, not just linger expiry (#4819). The duplicate `Link::unacknowledged_count` accessor is deleted in favour of `buffered_count`.
 - `link::Link::next_ack` returns no deadline when the clock domain plus the receiver deadline overflows, instead of saturating into a past deadline (#4774).
 - A close no longer sends SHUTDOWN while the sender still holds unacknowledged packets, so an injected loss of the final ACK cannot truncate the tail (#4819).
 
