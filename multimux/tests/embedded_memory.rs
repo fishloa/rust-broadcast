@@ -36,11 +36,6 @@ const PLAYLIST_URL: &str = "http://fixture.invalid/index.m3u8";
 /// Steps a host loop may take before the client is declared stuck.
 const MAX_STEPS: usize = 4096;
 
-fn private(rel: &str) -> Option<Vec<u8>> {
-    let path = test_fixtures::private(rel)?;
-    Some(std::fs::read(&path).unwrap_or_else(|e| panic!("private fixture {}: {e}", path.display())))
-}
-
 fn measure(name: &str, f: impl FnOnce()) -> usize {
     let (peak, ()) = ALLOC.peak_during(f);
     eprintln!("EMBEDDED_PEAK {name} {peak} bytes");
@@ -163,27 +158,188 @@ fn segmenter_config() -> media_plane::segmenter::SegmenterConfig {
 }
 
 fn segment_ts(bytes: &[u8]) -> usize {
-    let collected = test_harness::collect::media_from_ts(bytes).expect("collect the TS fixture");
+    let mut demux = StreamingTsDemux::new(transmux::TsDemuxLimits::for_profile(Profile::Embedded));
     let trunk = trunk();
     let writer = trunk.writer().expect("a fresh trunk has a writer");
-    let specs: Vec<_> = collected.tracks.iter().map(|t| t.spec.clone()).collect();
-    writer.set_tracks(specs);
-    let mut published = 0usize;
-    for track in &collected.tracks {
-        for sample in &track.samples {
-            writer.publish(track.spec.track_id, RetentionClass::Timed, sample.clone());
-            published += 1;
+    let mut tracks = Vec::new();
+    let mut segmenter = None;
+    let mut events = Vec::new();
+    for piece in bytes.chunks(FEED_BYTES) {
+        demux.feed(piece).expect("fixture TS demux");
+        while let Some(event) = demux.poll_event() {
+            match event {
+                DemuxEvent::TrackAdded(spec) => {
+                    tracks.push(spec);
+                    writer.set_tracks(tracks.clone());
+                }
+                DemuxEvent::Sample {
+                    track_id, sample, ..
+                } => {
+                    writer.publish(track_id, RetentionClass::Timed, sample);
+                }
+                _ => {}
+            }
+        }
+        if segmenter.is_none() && !tracks.is_empty() {
+            segmenter = media_plane::segmenter::ProgramSegmenter::try_new(
+                &trunk,
+                segmenter_config(),
+                Instant::ZERO,
+            )
+            .0;
+        }
+        if let Some(stage) = segmenter.as_mut() {
+            stage.pump(ProgramId::new(0), &trunk, &mut events, &(), Instant::ZERO);
         }
     }
-    let (made, _startup) = media_plane::segmenter::ProgramSegmenter::try_new(
-        &trunk,
-        segmenter_config(),
-        Instant::ZERO,
+    let produced = segmenter.map_or(0, |stage| stage.segments_produced());
+    assert!(produced > 0, "the TS-HLS stage cut no segments");
+    produced
+}
+
+fn si_epg(bytes: &[u8]) -> usize {
+    let mut demux =
+        dvb_si::demux::SiDemux::new(dvb_si::demux::SiDemuxConfig::for_profile(Profile::Embedded));
+    let mut store =
+        dvb_si::epg::EpgStore::new(dvb_si::epg::EpgLimits::for_profile(Profile::Embedded));
+    let mut sections = 0usize;
+    for piece in bytes.chunks(FEED_BYTES) {
+        for packet in piece.chunks(188) {
+            for event in demux.feed(packet) {
+                sections += 1;
+                if event.table_id() == 0x4e {
+                    let _ = store.feed_with_pid(Some(event.pid()), event.bytes());
+                }
+            }
+        }
+    }
+    sections + store.events_evicted_for_capacity() as usize
+}
+
+fn dash_pull() -> usize {
+    let _config = dash_runtime::client::DashConfig::new(
+        dash_runtime::client::DashTimings::for_profile(Profile::Embedded),
+        dash_runtime::client::DashBounds::for_profile(Profile::Embedded),
     );
-    let mut segmenter = made.expect("a segmenter over the published tracks");
-    let mut events = Vec::new();
-    segmenter.pump(ProgramId::new(0), &trunk, &mut events, &(), Instant::ZERO);
-    published + segmenter.segments_produced()
+    let run = test_harness::dash::loopback::play(
+        "manifest.mpd",
+        dash_runtime::client::PullLimits::for_profile(Profile::Embedded),
+    );
+    run.samples().values().map(Vec::len).sum()
+}
+
+fn srt_receive(bytes: &[u8]) -> usize {
+    let handshake = srt_runtime::HandshakeConfig::for_profile(Profile::Embedded);
+    let _arq = srt_runtime::arq::ArqBounds::for_profile(Profile::Embedded);
+    let _io = srt_runtime::io::IoConfig::for_profile(Profile::Embedded);
+    let _channels = srt_runtime::io::ChannelCapacities::for_profile(Profile::Embedded);
+    let mut receiver = srt_runtime::arq::Receiver::new(
+        1,
+        1,
+        handshake.max_flow_window_size,
+        handshake.mtu,
+        srt_runtime::arq::ReceiverBounds::for_profile(Profile::Embedded),
+    );
+    let mut fed = 0usize;
+    for piece in bytes.chunks(FEED_BYTES) {
+        for (offset, _) in piece.iter().enumerate() {
+            let sequence = u32::try_from(offset).expect("a feed offset fits a sequence number");
+            receiver.feed_data(sequence, Instant::ZERO);
+            fed += 1;
+        }
+    }
+    fed + usize::try_from(receiver.ack_point()).expect("an ack point fits")
+}
+
+fn rtmp_ingest(bytes: &[u8]) -> usize {
+    let mut config = rtmp_runtime::client::RtmpClientConfig::for_profile(Profile::Embedded);
+    config.app = "live".into();
+    config.stream_key = "embedded".into();
+    config.tc_url = Some("rtmp://fixture.invalid/live".into());
+    let mut client = rtmp_runtime::client::ClientSession::new(config);
+    let mut server = rtmp_runtime::server::ServerSession::new(
+        rtmp_runtime::server::RtmpServerConfig::for_profile(Profile::Embedded),
+    );
+    let mut to_server = client.start();
+    for _ in 0..MAX_STEPS {
+        if client.is_publishing() {
+            break;
+        }
+        let (reply, _) = server.handle_data(&to_server).expect("server handshake");
+        to_server = client.handle_data(&reply).expect("client handshake").0;
+    }
+    assert!(client.is_publishing(), "the RTMP client never published");
+    let timestamp = rtmp_runtime::ids::Timestamp::ZERO;
+    for piece in bytes.chunks(FEED_BYTES) {
+        let _ = server
+            .handle_data(&client.send_video(timestamp, piece).expect("video message"))
+            .expect("server ingest");
+    }
+    bytes.len()
+}
+
+fn flv_demux(bytes: &[u8]) -> usize {
+    let mut demux =
+        transmux::StreamingFlvDemux::new(transmux::FlvDemuxLimits::for_profile(Profile::Embedded));
+    let mut samples = 0usize;
+    for piece in bytes.chunks(FEED_BYTES) {
+        demux.feed(piece).expect("fixture FLV demux");
+        while let Some(event) = demux.poll() {
+            if matches!(event, DemuxEvent::Sample { .. }) {
+                samples += 1;
+            }
+        }
+    }
+    samples
+}
+
+fn ps_demux(bytes: &[u8]) -> usize {
+    let mut demux =
+        transmux::StreamingPsDemux::new(transmux::PsDemuxLimits::for_profile(Profile::Embedded));
+    let mut samples = 0usize;
+    for piece in bytes.chunks(FEED_BYTES) {
+        demux.feed(piece, Instant::ZERO).expect("fixture PS demux");
+        while let Some(event) = demux.poll() {
+            if matches!(event, DemuxEvent::Sample { .. }) {
+                samples += 1;
+            }
+        }
+    }
+    samples
+}
+
+fn interleave(bytes: &[u8]) -> usize {
+    let media = test_harness::collect::media_from_flv(bytes).expect("collect the FLV fixture");
+    let mut stage = transmux::mux_stage::InterleaveStage::new(
+        transmux::mux_stage::InterleaveLimits::for_profile(Profile::Embedded),
+        transmux::mux_stage::InterleaveOrder::Arrival,
+    );
+    for track in &media.tracks {
+        stage
+            .feed(
+                transmux::mux_stage::MuxInput::Track(Box::new(track.spec.clone())),
+                Instant::ZERO,
+            )
+            .expect("announce track");
+    }
+    let mut out = 0usize;
+    for track in &media.tracks {
+        for sample in &track.samples {
+            stage
+                .feed(
+                    transmux::mux_stage::MuxInput::Sample {
+                        track: track.spec.track_id,
+                        sample: sample.clone(),
+                    },
+                    Instant::ZERO,
+                )
+                .expect("interleave sample");
+            while stage.poll().is_some() {
+                out += 1;
+            }
+        }
+    }
+    out
 }
 
 fn broadcast_client(config: Config, playlist: &[u8]) -> usize {
@@ -223,8 +379,8 @@ fn broadcast_client(config: Config, playlist: &[u8]) -> usize {
 #[test]
 fn embedded_paths_stay_under_the_256_mib_budget() {
     let ts_1080 = test_fixtures::read(TS_1080P);
-    let ts_4k = private(TS_4K);
-    let mp4_4k = private(MP4_4K);
+    let ts_4k = test_fixtures::require_bytes(TS_4K, "embedded_memory");
+    let mp4_4k = test_fixtures::require_bytes(MP4_4K, "embedded_memory");
 
     measure("ts-1080p-demux", || {
         assert!(ts_samples(&ts_1080) > 0, "no samples from the 1080p TS");
@@ -263,6 +419,42 @@ fn embedded_paths_stay_under_the_256_mib_budget() {
             split.segments.first().expect("one segment"),
         );
         assert!(samples > 0, "the HLS client delivered no sample");
+    });
+
+    measure("si-epg-dvb-capture", || {
+        let bytes = test_fixtures::read("ts/france2.ts");
+        assert!(si_epg(&bytes) > 0, "no SI sections from the DVB capture");
+    });
+
+    measure("dash-client-fixture", || {
+        assert!(dash_pull() > 0, "the DASH client delivered no sample");
+    });
+
+    measure("srt-receive-loopback", || {
+        assert!(srt_receive(&ts_1080) > 0, "the SRT receiver fed no packet");
+    });
+
+    measure("rtmp-ingest-sans-io", || {
+        let bytes = test_fixtures::read("flv/av.flv");
+        assert!(rtmp_ingest(&bytes) > 0, "the RTMP server ingested no media");
+    });
+
+    measure("flv-demux", || {
+        let bytes = test_fixtures::read("flv/av.flv");
+        assert!(flv_demux(&bytes) > 0, "no samples from the FLV fixture");
+    });
+
+    measure("ps-demux", || {
+        let bytes = test_fixtures::read("ps/h264-ac3.ps");
+        assert!(ps_demux(&bytes) > 0, "no samples from the PS fixture");
+    });
+
+    measure("interleave", || {
+        let bytes = test_fixtures::read("flv/av.flv");
+        assert!(
+            interleave(&bytes) > 0,
+            "the interleave stage emitted nothing"
+        );
     });
 
     measure("broadcast-client-embedded", || {
