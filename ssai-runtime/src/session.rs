@@ -63,8 +63,8 @@ const SSAI_MAX_DECISION_ITEMS_DEVICE: usize = 32;
 const SSAI_MAX_DECISION_ITEMS_SERVER: usize = 128;
 /// Headend: the widest decision carried.
 const SSAI_MAX_DECISION_ITEMS_HEADEND: usize = 512;
-/// Every profile: the shared 4K-safe per-unit decision document ceiling (#4809).
-const SSAI_MAX_DECISION_TEXT_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend decision-document ceiling, 256 KiB, a hostile-input bound (#4809).
+const SSAI_MAX_DECISION_TEXT_BYTES: usize = 256 << 10;
 
 /// The bounds a [`SessionStore`] holds, all chosen by the caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -455,7 +455,7 @@ mod tests {
         let server = SessionLimits::for_profile(Profile::Server);
         assert_eq!(server.max_sessions, 512);
         assert_eq!(server.max_decision_items, 128);
-        assert_eq!(server.max_decision_text_bytes, 64 << 20);
+        assert_eq!(server.max_decision_text_bytes, 256 << 10);
         let headend = SessionLimits::for_profile(Profile::Headend);
         assert_eq!(headend.max_sessions, 2048);
         assert_eq!(headend.max_decision_items, 512);

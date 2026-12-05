@@ -344,8 +344,8 @@ const SMOOTH_MAX_CHUNK_RUN_DEVICE: usize = 8192;
 const SMOOTH_MAX_CHUNK_RUN_SERVER: usize = 65_536;
 /// Headend: many programs' manifests.
 const SMOOTH_MAX_CHUNK_RUN_HEADEND: usize = 1 << 20;
-/// Every profile: the shared 4K-safe per-unit codec private data attribute ceiling (#4809).
-const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend codec-private-data ceiling, 256 KiB, a hostile-input bound (#4809).
+const SMOOTH_MAX_CODEC_PRIVATE_DATA_HEX_LEN: usize = 256 << 10;
 
 /// The caller's bounds on a Manifest's hostile input: the document bounds
 /// ([`XmlLimits`]) and the two this crate adds. The crate chooses no number.
@@ -2048,10 +2048,10 @@ mod tests {
         use broadcast_core::Profile;
         let server = SmoothLimits::for_profile(Profile::Server);
         assert_eq!(server.max_chunk_run, 65_536);
-        assert_eq!(server.max_codec_private_data_hex_len, 64 << 20);
+        assert_eq!(server.max_codec_private_data_hex_len, 256 << 10);
         let headend = SmoothLimits::for_profile(Profile::Headend);
         assert_eq!(headend.max_chunk_run, 1 << 20);
-        assert_eq!(headend.max_codec_private_data_hex_len, 64 << 20);
+        assert_eq!(headend.max_codec_private_data_hex_len, 256 << 10);
     }
 
     #[test]

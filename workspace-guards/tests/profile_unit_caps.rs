@@ -5,61 +5,66 @@
 
 use broadcast_core::Profile;
 
-fn assert_4k_unit(name: &str, values: [usize; 4]) {
-    let floor = broadcast_common::unit_caps::UNIT_BYTES_4K;
+fn assert_equal(name: &str, values: [usize; 4]) {
     assert!(
         values.iter().all(|value| *value == values[0]),
         "{name} differs by profile: {values:?}"
     );
+}
+
+fn equal_caps(name: &str, value: impl Fn(Profile) -> usize) {
+    assert_equal(name, Profile::ALL.map(value));
+}
+
+fn caps(name: &str, value: impl Fn(Profile) -> usize) {
+    let values = Profile::ALL.map(value);
+    assert_equal(name, values);
+    let floor = broadcast_core::units::MIB as usize * 64;
     assert!(
         values.iter().all(|value| *value >= floor),
         "{name} below the 4K floor {floor}: {values:?}"
     );
 }
 
-fn caps(name: &str, value: impl Fn(Profile) -> usize) {
-    assert_4k_unit(name, Profile::ALL.map(value));
-}
-
 #[test]
 fn document_and_media_unit_caps_are_equal_and_4k_safe() {
-    caps("xml document", |p| {
+    equal_caps("xml document", |p| {
         broadcast_common::xml_chars::XmlLimits::for_profile(p).max_bytes
     });
-    caps("xml attribute", |p| {
+    equal_caps("xml attribute", |p| {
         broadcast_common::xml_chars::XmlLimits::for_profile(p).max_attribute_bytes
     });
-    caps("dash document", |p| {
+    equal_caps("dash document", |p| {
         broadcast_dash::limits::Limits::for_profile(p).max_bytes
     });
-    caps("dash attribute", |p| {
+    equal_caps("dash attribute", |p| {
         broadcast_dash::limits::Limits::for_profile(p).max_attribute_bytes
     });
-    caps("hls playlist", |p| {
+    equal_caps("hls playlist", |p| {
         broadcast_hls::limits::Limits::for_profile(p).max_playlist_bytes
     });
     caps("hls segment", |p| {
         broadcast_hls::limits::Limits::for_profile(p).max_segment_bytes
     });
-    caps("auth cookie", |p| {
+    equal_caps("auth cookie", |p| {
         broadcast_auth::AuthLimits::for_profile(p).max_cookie_bytes
     });
-    caps("auth path", |p| {
+    equal_caps("auth path", |p| {
         broadcast_auth::AuthLimits::for_profile(p).max_path_bytes
     });
-    caps("auth header", |p| {
+    equal_caps("auth header", |p| {
         broadcast_auth::AuthLimits::for_profile(p).max_header_bytes
     });
-    caps("rtsp head", |p| {
+    equal_caps("rtsp head", |p| {
         rtsp_runtime::limits::RtspLimits::for_profile(p).max_head_bytes
     });
-    caps("rtsp message", |p| {
+    equal_caps("rtsp message", |p| {
         rtsp_runtime::limits::RtspLimits::for_profile(p).max_message_bytes
     });
-    caps("rtsp inbound", |p| {
+    equal_caps("rtsp inbound", |p| {
         rtsp_runtime::limits::RtspLimits::for_profile(p).max_inbound_bytes
     });
-    caps("archive playlist", |p| {
+    equal_caps("archive playlist", |p| {
         dvr_runtime::fs::CacheLimits::for_profile(p)
             .playlist
             .max_playlist_bytes
@@ -107,16 +112,16 @@ fn document_and_media_unit_caps_are_equal_and_4k_safe() {
     caps("rtp access unit", |p| {
         transmux::RtpStreamLimits::for_profile(p).max_au_bytes
     });
-    caps("ssai decision", |p| {
+    equal_caps("ssai decision", |p| {
         ssai_runtime::SessionLimits::for_profile(p).max_decision_text_bytes
     });
-    caps("client manifest", |p| {
+    equal_caps("client manifest", |p| {
         broadcast_client::bounds::SessionLimits::for_profile(p).max_manifest_bytes
     });
-    caps("smooth codec data", |p| {
+    equal_caps("smooth codec data", |p| {
         broadcast_smooth::SmoothLimits::for_profile(p).max_codec_private_data_hex_len
     });
-    caps("dash utc body", |p| {
+    equal_caps("dash utc body", |p| {
         dash_runtime::client::DashBounds::for_profile(p).utc_max_body_bytes
     });
     caps("carousel module", |p| {

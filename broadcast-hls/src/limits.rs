@@ -23,8 +23,8 @@ pub struct Limits {
     pub max_segment_bytes: usize,
 }
 
-/// Every profile: the shared 4K-safe per-unit document ceiling (#4809).
-const HLS_MAX_PLAYLIST_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend playlist ceiling, 16 MiB, a hostile-input bound (#4809).
+const HLS_MAX_PLAYLIST_BYTES: usize = 16 << 20;
 /// Embedded: 100 000 segments, the backstop under the playlist byte cap. Provisional until measured on armv7/wasm32 (#4766).
 const HLS_MAX_SEGMENTS_EMBEDDED: usize = 100_000;
 /// Device: 500 000 segments, the backstop under the playlist byte cap.
@@ -83,13 +83,13 @@ mod preset_tests {
     #[test]
     fn server_and_headend_literals_are_pinned() {
         let server = Limits::for_profile(Profile::Server);
-        assert_eq!(server.max_playlist_bytes, 64 << 20);
+        assert_eq!(server.max_playlist_bytes, 16 << 20);
         assert_eq!(server.max_segments, 1_000_000);
         assert_eq!(server.max_segment_bytes, 64 << 20);
         let headend = Limits::for_profile(Profile::Headend);
         assert_eq!(headend.max_segments, 4_000_000);
         assert_eq!(headend.max_segment_bytes, 64 << 20);
-        assert_eq!(headend.max_playlist_bytes, 64 << 20);
+        assert_eq!(headend.max_playlist_bytes, 16 << 20);
     }
 
     #[test]

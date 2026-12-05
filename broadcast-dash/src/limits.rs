@@ -50,8 +50,8 @@ impl Limits {
     }
 }
 
-/// Every profile: the shared 4K-safe per-unit document ceiling (#4809).
-const DASH_MAX_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend MPD ceiling, 16 MiB, a hostile-input bound (#4809).
+const DASH_MAX_BYTES: usize = 16 << 20;
 /// Embedded: 16 levels, twice the deepest MPD schema path. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_MAX_DEPTH_EMBEDDED: usize = 16;
 /// Device: 32 levels, four times the deepest MPD schema path.
@@ -68,8 +68,8 @@ const DASH_MAX_ELEMENTS_DEVICE: usize = 50_000;
 const DASH_MAX_ELEMENTS_SERVER: usize = 100_000;
 /// Headend: 400 000 elements across many programmes.
 const DASH_MAX_ELEMENTS_HEADEND: usize = 400_000;
-/// Every profile: the shared 4K-safe per-unit attribute ceiling (#4809).
-const DASH_MAX_ATTRIBUTE_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend MPD attribute ceiling, 32 KiB, a hostile-input bound (#4809).
+const DASH_MAX_ATTRIBUTE_BYTES: usize = 32 << 10;
 /// Embedded: 64 attributes on one element, several times the schema's widest. Provisional until measured on armv7/wasm32 (#4766).
 const DASH_MAX_ATTRIBUTES_EMBEDDED: usize = 64;
 /// Device: 128 attributes on one element.
@@ -281,10 +281,10 @@ mod preset_tests {
         assert_eq!(
             server,
             Limits {
-                max_bytes: 64 << 20,
+                max_bytes: 16 << 20,
                 max_depth: 32,
                 max_elements: 100_000,
-                max_attribute_bytes: 64 << 20,
+                max_attribute_bytes: 32 << 10,
                 max_attributes: 256,
                 max_periods: 1000,
                 max_adaptation_sets: 1000,
@@ -295,7 +295,7 @@ mod preset_tests {
             }
         );
         let headend = Limits::for_profile(Profile::Headend);
-        assert_eq!(headend.max_bytes, 64 << 20);
+        assert_eq!(headend.max_bytes, 16 << 20);
         assert_eq!(headend.max_timeline_entries, 400_000);
         assert_eq!(headend.max_periods, 4096);
     }
@@ -335,6 +335,6 @@ mod preset_tests {
     fn setters_replace_one_field() {
         let limits = Limits::for_profile(Profile::Device).with_max_segment_urls(7);
         assert_eq!(limits.max_segment_urls, 7);
-        assert_eq!(limits.max_bytes, 64 << 20);
+        assert_eq!(limits.max_bytes, 16 << 20);
     }
 }

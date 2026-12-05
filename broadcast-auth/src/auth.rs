@@ -12,8 +12,8 @@ use crate::parse_challenges;
 use crate::{Authenticator, Credentials};
 
 use crate::cookies::CookieJar;
-/// Every profile: the shared 4K-safe per-unit cookie ceiling (#4809).
-const AUTH_MAX_COOKIE_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend cookie ceiling, 32 KiB, a hostile-input bound (#4809).
+const AUTH_MAX_COOKIE_BYTES: usize = 32 << 10;
 
 /// Embedded: the RFC 6265 §6.1 minimum 50 cookies. Provisional until measured on armv7/wasm32 (#4766).
 const AUTH_MAX_COOKIES_EMBEDDED: usize = 50;
@@ -23,10 +23,10 @@ const AUTH_MAX_COOKIES_DEVICE: usize = 100;
 const AUTH_MAX_COOKIES_SERVER: usize = 256;
 /// Headend: many proxied callers' sessions.
 const AUTH_MAX_COOKIES_HEADEND: usize = 1024;
-/// Every profile: the shared 4K-safe per-unit path ceiling (#4809).
-const AUTH_MAX_PATH_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
-/// Every profile: the shared 4K-safe per-unit header ceiling (#4809).
-const AUTH_MAX_HEADER_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend cookie-path ceiling, 8 KiB, a hostile-input bound (#4809).
+const AUTH_MAX_PATH_BYTES: usize = 8 << 10;
+/// Every profile: the old Headend `Cookie` header ceiling, 256 KiB, a hostile-input bound (#4809).
+const AUTH_MAX_HEADER_BYTES: usize = 256 << 10;
 
 /// Embedded: four challenges, room for Basic and Digest variants. Provisional until measured on armv7/wasm32 (#4766).
 const AUTH_MAX_CHALLENGES_EMBEDDED: usize = 4;
@@ -679,10 +679,10 @@ mod tests {
     fn auth_presets_pin_every_server_field_as_a_literal() {
         use broadcast_core::Profile;
         let l = AuthLimits::for_profile(Profile::Server);
-        assert_eq!(l.max_cookie_bytes, 64 * 1024 * 1024);
+        assert_eq!(l.max_cookie_bytes, 32 * 1024);
         assert_eq!(l.max_cookies, 256);
-        assert_eq!(l.max_path_bytes, 64 * 1024 * 1024);
-        assert_eq!(l.max_header_bytes, 64 * 1024 * 1024);
+        assert_eq!(l.max_path_bytes, 8 * 1024);
+        assert_eq!(l.max_header_bytes, 256 * 1024);
         assert_eq!(l.max_challenges, 16);
     }
 
@@ -690,10 +690,10 @@ mod tests {
     fn auth_presets_pin_every_headend_field_as_a_literal() {
         use broadcast_core::Profile;
         let l = AuthLimits::for_profile(Profile::Headend);
-        assert_eq!(l.max_cookie_bytes, 64 * 1024 * 1024);
+        assert_eq!(l.max_cookie_bytes, 32 * 1024);
         assert_eq!(l.max_cookies, 1024);
-        assert_eq!(l.max_path_bytes, 64 * 1024 * 1024);
-        assert_eq!(l.max_header_bytes, 64 * 1024 * 1024);
+        assert_eq!(l.max_path_bytes, 8 * 1024);
+        assert_eq!(l.max_header_bytes, 256 * 1024);
         assert_eq!(l.max_challenges, 32);
     }
 

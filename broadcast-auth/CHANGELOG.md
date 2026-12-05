@@ -8,7 +8,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- `AuthLimits::for_profile` per-header caps are 64 MiB on every profile: cookie 4/8/16/32 KiB, path 512 B/1/4/8 KiB and header 8/16/64/256 KiB before (#4809). Counts still scale by profile.
+- `AuthLimits::for_profile` per-header caps are their old Headend values on every profile: cookie 32 KiB, path 8 KiB, header 256 KiB (was 4/8/16/32 KiB, 512 B/1/4/8 KiB and 8/16/64/256 KiB) (#4809). Counts still scale by profile.
 
 ### Added
 

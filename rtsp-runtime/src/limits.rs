@@ -4,12 +4,12 @@
 use core::time::Duration;
 
 use crate::error::Error;
-/// Every profile: the shared 4K-safe per-unit header ceiling (#4809).
-const RTSP_MAX_HEAD_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
-/// Every profile: the shared 4K-safe per-unit message ceiling (#4809).
-const RTSP_MAX_MESSAGE_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
-/// Every profile: the shared 4K-safe per-unit inbound frame ceiling (#4809).
-const RTSP_MAX_INBOUND_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend RTSP head ceiling, 512 KiB, a hostile-input bound (#4809).
+const RTSP_MAX_HEAD_BYTES: usize = 512 << 10;
+/// Every profile: the old Headend RTSP message ceiling, 16 MiB, a hostile-input bound (#4809).
+const RTSP_MAX_MESSAGE_BYTES: usize = 16 << 20;
+/// Every profile: the old Headend interleaved-frame ceiling, 16 MiB, a hostile-input bound (#4809).
+const RTSP_MAX_INBOUND_BYTES: usize = 16 << 20;
 
 /// Embedded: one request at a time. Provisional until measured on armv7/wasm32 (#4766).
 const RTSP_MAX_PENDING_REQUESTS_EMBEDDED: usize = 4;
@@ -266,9 +266,9 @@ mod presets {
     #[test]
     fn presets_pin_every_server_field_as_a_literal() {
         let server = RtspLimits::for_profile(Profile::Server);
-        assert_eq!(server.max_head_bytes, 64 * 1024 * 1024);
-        assert_eq!(server.max_message_bytes, 64 * 1024 * 1024);
-        assert_eq!(server.max_inbound_bytes, 64 * 1024 * 1024);
+        assert_eq!(server.max_head_bytes, 512 * 1024);
+        assert_eq!(server.max_message_bytes, 16 * 1024 * 1024);
+        assert_eq!(server.max_inbound_bytes, 16 * 1024 * 1024);
         assert_eq!(server.max_pending_requests, 64);
         assert_eq!(server.max_session_warnings, 128);
         assert_eq!(server.min_keepalive_interval, Duration::from_secs(1));
@@ -281,9 +281,9 @@ mod presets {
     #[test]
     fn presets_pin_every_headend_field_as_a_literal() {
         let headend = RtspLimits::for_profile(Profile::Headend);
-        assert_eq!(headend.max_head_bytes, 64 * 1024 * 1024);
-        assert_eq!(headend.max_message_bytes, 64 * 1024 * 1024);
-        assert_eq!(headend.max_inbound_bytes, 64 * 1024 * 1024);
+        assert_eq!(headend.max_head_bytes, 512 * 1024);
+        assert_eq!(headend.max_message_bytes, 16 * 1024 * 1024);
+        assert_eq!(headend.max_inbound_bytes, 16 * 1024 * 1024);
         assert_eq!(headend.max_pending_requests, 256);
         assert_eq!(headend.max_session_warnings, 512);
         assert_eq!(headend.min_keepalive_interval, Duration::from_secs(1));

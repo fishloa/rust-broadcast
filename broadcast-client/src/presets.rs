@@ -40,8 +40,8 @@ const SESSION_MAX_REDIRECTS_DEVICE: u32 = 5;
 const SESSION_MAX_REDIRECTS_SERVER: u32 = 5;
 /// Headend: 8 redirects through a chain of edge and origin CDNs.
 const SESSION_MAX_REDIRECTS_HEADEND: u32 = 8;
-/// Every profile: the shared 4K-safe per-unit manifest ceiling (#4809).
-const SESSION_MAX_MANIFEST_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend manifest ceiling, 16 MiB, a hostile-input bound (#4809).
+const SESSION_MAX_MANIFEST_BYTES: usize = 16 << 20;
 /// Every profile: 64 MiB, a ceiling not an allocation, so a 10 s 4K segment at 50 Mbit/s is never refused.
 const SESSION_MAX_SEGMENT_BYTES: usize = 64 << 20;
 /// Every profile: 4 KiB, far above a 16-byte AES-128 key response.
@@ -521,8 +521,8 @@ const PLAYOUT_LIVE_START_LEAD_SERVER: Duration = Duration::from_secs(6);
 const PLAYOUT_LIVE_START_LEAD_HEADEND: Duration = Duration::from_secs(6);
 /// Every profile: a started gate pauses only when nothing is buffered.
 const PLAYOUT_PAUSE_LEAD: Duration = Duration::ZERO;
-/// Every profile: the shared 4K-safe per-unit cookie ceiling (#4809).
-const AUTH_MAX_COOKIE_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend cookie ceiling, 32 KiB, a hostile-input bound (#4809).
+const AUTH_MAX_COOKIE_BYTES: usize = 32 << 10;
 /// Embedded: 50 cookies, the count RFC 6265 section 6.1 asks every user agent to accept. Provisional until measured on armv7/wasm32 (#4766).
 const AUTH_MAX_COOKIES_EMBEDDED: usize = 50;
 /// Device: 50 cookies, RFC 6265 section 6.1.
@@ -531,10 +531,10 @@ const AUTH_MAX_COOKIES_DEVICE: usize = 50;
 const AUTH_MAX_COOKIES_SERVER: usize = 50;
 /// Headend: 200 cookies.
 const AUTH_MAX_COOKIES_HEADEND: usize = 200;
-/// Every profile: the shared 4K-safe per-unit cookie path ceiling (#4809).
-const AUTH_MAX_PATH_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
-/// Every profile: the shared 4K-safe per-unit cookie header ceiling (#4809).
-const AUTH_MAX_HEADER_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend cookie-path ceiling, 8 KiB, a hostile-input bound (#4809).
+const AUTH_MAX_PATH_BYTES: usize = 8 << 10;
+/// Every profile: the old Headend `Cookie` header ceiling, 256 KiB, a hostile-input bound (#4809).
+const AUTH_MAX_HEADER_BYTES: usize = 256 << 10;
 /// Embedded: 16 challenges per response. Provisional until measured on armv7/wasm32 (#4766).
 const AUTH_MAX_CHALLENGES_EMBEDDED: usize = 16;
 /// Device: 16 challenges per response.
@@ -689,8 +689,8 @@ const DASH_MAX_BASE_CANDIDATES_DEVICE: usize = 32;
 const DASH_MAX_BASE_CANDIDATES_SERVER: usize = 64;
 /// Headend: 256 BaseURL candidates.
 const DASH_MAX_BASE_CANDIDATES_HEADEND: usize = 256;
-/// Every profile: the shared 4K-safe per-unit manifest ceiling (#4809).
-const SMOOTH_MAX_MANIFEST_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend Smooth manifest ceiling, 16 MiB, a hostile-input bound (#4809).
+const SMOOTH_MAX_MANIFEST_BYTES: usize = 16 << 20;
 /// Embedded: 16 levels, several times a Smooth manifest's nesting. Provisional until measured on armv7/wasm32 (#4766).
 const SMOOTH_MAX_DEPTH_EMBEDDED: usize = 16;
 /// Device: 32 levels.
@@ -2140,7 +2140,7 @@ mod tests {
         assert_eq!(config.ts_http.read_ahead_slice, Duration::from_millis(80));
         assert_eq!(config.ts_http.max_read_ahead_slices, 2048);
         assert_eq!(config.max_redirects, 5);
-        assert_eq!(config.max_manifest_bytes, 64 << 20);
+        assert_eq!(config.max_manifest_bytes, 16 << 20);
         assert_eq!(config.max_segment_bytes, 64 << 20);
         assert_eq!(config.max_inflight_segments, 4);
         assert_eq!(config.max_queued_events, 16_384);
@@ -2171,7 +2171,7 @@ mod tests {
         );
         assert_eq!(config.hls_bounds.max_pending_demux_bytes, 64 << 20);
         assert_eq!(config.hls_limits.max_segment_bytes, 64 << 20);
-        assert_eq!(config.auth_limits.max_cookie_bytes, 64 << 20);
+        assert_eq!(config.auth_limits.max_cookie_bytes, 32 << 10);
         assert_eq!(config.auth_limits.max_cookies, 50);
         assert_eq!(config.udp.reorder_packets, 64);
         assert_eq!(config.srt.latency, Duration::from_millis(120));
@@ -2189,7 +2189,7 @@ mod tests {
         assert_eq!(config.ts_http.min_span, Duration::from_millis(1));
         assert_eq!(config.ts_http.max_reconnect_attempts, RetryLimit::Forever);
         assert_eq!(config.max_redirects, 5);
-        assert_eq!(config.max_manifest_bytes, 64 << 20);
+        assert_eq!(config.max_manifest_bytes, 16 << 20);
         assert_eq!(config.max_segment_bytes, 64 << 20);
         assert_eq!(config.max_queued_events, 100_000);
         assert_eq!(config.max_queued_bytes, 256 << 20);
@@ -2211,7 +2211,7 @@ mod tests {
         assert_eq!(config.srt.drift_window.get(), 1000);
         assert_eq!(config.rtmp_play.play_buffer, Duration::from_secs(3));
         assert_eq!(config.rtmp_play.flv_max_resync_bytes.get(), 1 << 20);
-        assert_eq!(config.rtsp_limits.max_message_bytes, 64 << 20);
+        assert_eq!(config.rtsp_limits.max_message_bytes, 16 << 20);
         assert_eq!(config.playout.live_start_lead, Duration::from_secs(6));
         assert_eq!(config.buffer.event_queue_cap, 16);
     }

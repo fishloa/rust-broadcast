@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `limits::Limits::for_profile` accepts a 64 MiB playlist on every profile (was 4/4/4/16 MiB); the segment cap stays 64 MiB but now comes from the shared 4K unit ceiling (#4809).
+- `limits::Limits::for_profile` accepts a 16 MiB playlist on every profile (was 4/4/4/16 MiB); the segment cap stays 64 MiB but now comes from the shared 4K unit ceiling (#4809).
 
 ### Added
 

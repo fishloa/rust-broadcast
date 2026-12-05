@@ -122,10 +122,10 @@ const MEDIA_UNIT_MAX_BYTES: usize = 64 << 20;
 
 /// Embedded: the MPD reader bounds for that deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const PULL_MPD_LIMITS_EMBEDDED: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
-    max_bytes: broadcast_common::unit_caps::UNIT_BYTES_4K,
+    max_bytes: 64 << 20,
     max_depth: 16,
     max_elements: 1 << 14,
-    max_attribute_bytes: broadcast_common::unit_caps::UNIT_BYTES_4K,
+    max_attribute_bytes: 1 << 20,
     max_attributes: 32,
     max_periods: 64,
     max_adaptation_sets: 256,
@@ -137,10 +137,10 @@ const PULL_MPD_LIMITS_EMBEDDED: broadcast_dash::limits::Limits = broadcast_dash:
 
 /// Device: the MPD reader bounds for that deployment class.
 const PULL_MPD_LIMITS_DEVICE: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
-    max_bytes: broadcast_common::unit_caps::UNIT_BYTES_4K,
+    max_bytes: 64 << 20,
     max_depth: 32,
     max_elements: 100_000,
-    max_attribute_bytes: broadcast_common::unit_caps::UNIT_BYTES_4K,
+    max_attribute_bytes: 1 << 20,
     max_attributes: 128,
     max_periods: 256,
     max_adaptation_sets: 1024,
@@ -152,10 +152,10 @@ const PULL_MPD_LIMITS_DEVICE: broadcast_dash::limits::Limits = broadcast_dash::l
 
 /// Server: the MPD reader bounds for that deployment class.
 const PULL_MPD_LIMITS_SERVER: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
-    max_bytes: broadcast_common::unit_caps::UNIT_BYTES_4K,
+    max_bytes: 64 << 20,
     max_depth: 64,
     max_elements: 400_000,
-    max_attribute_bytes: broadcast_common::unit_caps::UNIT_BYTES_4K,
+    max_attribute_bytes: 1 << 20,
     max_attributes: 512,
     max_periods: 1024,
     max_adaptation_sets: 4096,
@@ -167,10 +167,10 @@ const PULL_MPD_LIMITS_SERVER: broadcast_dash::limits::Limits = broadcast_dash::l
 
 /// Headend: the MPD reader bounds for that deployment class.
 const PULL_MPD_LIMITS_HEADEND: broadcast_dash::limits::Limits = broadcast_dash::limits::Limits {
-    max_bytes: broadcast_common::unit_caps::UNIT_BYTES_4K,
+    max_bytes: 64 << 20,
     max_depth: 128,
     max_elements: 2 << 20,
-    max_attribute_bytes: broadcast_common::unit_caps::UNIT_BYTES_4K,
+    max_attribute_bytes: 1 << 20,
     max_attributes: 2048,
     max_periods: 4096,
     max_adaptation_sets: 16 << 10,
@@ -313,8 +313,8 @@ const DASH_BOUNDS_MAX_REMEMBERED_DONE_DEVICE: usize = 1024;
 const DASH_BOUNDS_MAX_REMEMBERED_DONE_SERVER: usize = 4096;
 /// Headend: the remembered completed segment ids for this deployment class.
 const DASH_BOUNDS_MAX_REMEMBERED_DONE_HEADEND: usize = 16 << 10;
-/// Every profile: the shared 4K-safe per-unit UTC timing response body ceiling (#4809).
-const DASH_BOUNDS_UTC_MAX_BODY_BYTES: usize = broadcast_common::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend UTC response ceiling, 16 KiB, a hostile-input bound (#4809).
+const DASH_BOUNDS_UTC_MAX_BODY_BYTES: usize = 16 << 10;
 
 /// Embedded: the outstanding segment fetches for this deployment class. Provisional until measured on armv7/wasm32 (#4766).
 const PULL_MAX_INFLIGHT_SEGMENTS_EMBEDDED: usize = 1;
@@ -902,7 +902,7 @@ mod dash_client_presets {
         assert_eq!(b.max_remembered_done, 4096);
         assert_eq!(b.address.max_timeline_segments, 1_000_000);
         assert_eq!(b.address.max_base_candidates, 64);
-        assert_eq!(b.utc_max_body_bytes, 64 << 20);
+        assert_eq!(b.utc_max_body_bytes, 16 << 10);
     }
 
     #[test]
@@ -912,7 +912,7 @@ mod dash_client_presets {
         assert_eq!(b.max_remembered_done, 16 * 1024);
         assert_eq!(b.address.max_timeline_segments, 4_000_000);
         assert_eq!(b.address.max_base_candidates, 256);
-        assert_eq!(b.utc_max_body_bytes, 64 << 20);
+        assert_eq!(b.utc_max_body_bytes, 16 << 10);
     }
 
     #[test]
@@ -924,7 +924,7 @@ mod dash_client_presets {
                 max_bytes: 64 * 1024 * 1024,
                 max_depth: 64,
                 max_elements: 400_000,
-                max_attribute_bytes: 64 * 1024 * 1024,
+                max_attribute_bytes: 1024 * 1024,
                 max_attributes: 512,
                 max_periods: 1024,
                 max_adaptation_sets: 4096,
@@ -955,7 +955,7 @@ mod dash_client_presets {
                 max_bytes: 64 * 1024 * 1024,
                 max_depth: 128,
                 max_elements: 2 * 1024 * 1024,
-                max_attribute_bytes: 64 * 1024 * 1024,
+                max_attribute_bytes: 1024 * 1024,
                 max_attributes: 2048,
                 max_periods: 4096,
                 max_adaptation_sets: 16 * 1024,

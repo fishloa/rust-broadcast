@@ -242,8 +242,8 @@ const XML_MAX_ELEMENTS_SERVER: usize = 1 << 20;
 /// Headend: a whole multiplex's EPG.
 const XML_MAX_ELEMENTS_HEADEND: usize = 4 << 20;
 
-/// Every profile: the shared 4K-safe per-unit attribute ceiling (#4809).
-const XML_MAX_ATTRIBUTE_BYTES: usize = crate::unit_caps::UNIT_BYTES_4K;
+/// Every profile: the old Headend attribute ceiling, 4 MiB, a hostile-input bound (#4809).
+const XML_MAX_ATTRIBUTE_BYTES: usize = 4 << 20;
 
 /// Embedded: a small attribute set. Provisional until measured on armv7/wasm32 (#4766).
 const XML_MAX_ATTRIBUTES_EMBEDDED: usize = 16;
@@ -916,11 +916,11 @@ mod tests {
     #[test]
     fn xml_presets_pin_the_server_and_headend_values() {
         let server = XmlLimits::for_profile(broadcast_core::Profile::Server);
-        assert_eq!(server.max_bytes, 64 << 20);
+        assert_eq!(server.max_bytes, 128 << 20);
         assert_eq!(server.max_depth, 64);
         assert_eq!(server.max_elements, 1 << 20);
         let headend = XmlLimits::for_profile(broadcast_core::Profile::Headend);
-        assert_eq!(headend.max_bytes, 64 << 20);
+        assert_eq!(headend.max_bytes, 128 << 20);
         assert_eq!(headend.max_depth, 128);
     }
 

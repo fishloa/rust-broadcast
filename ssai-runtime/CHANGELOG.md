@@ -6,7 +6,7 @@ All notable changes to this crate. Format: [Keep a Changelog](https://keepachang
 
 ### Changed
 
-- `SessionLimits::for_profile` decision document cap is 64 MiB on every profile (was 4/16/64/256 KiB) (#4809). Session counts still scale.
+- `SessionLimits::for_profile` decision document cap is 256 KiB on every profile (was 4/16/64/256 KiB) (#4809). Session counts still scale.
 
 ### Added
 
