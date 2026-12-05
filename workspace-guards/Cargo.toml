@@ -15,6 +15,37 @@ syn         = { version = "3.0.10", default-features = false, features = ["full"
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
 broadcast-core = { path = "../broadcast-core", version = "0.1.0" }
+test-harness = { path = "../test-harness" }
+broadcast-common = { path = "../broadcast-common", version = "15.0.0", features = ["xml"] }
+broadcast-auth = { path = "../broadcast-auth", version = "0.10.0" }
+broadcast-dash = { path = "../broadcast-dash", version = "0.4.0" }
+broadcast-hls = { path = "../broadcast-hls", version = "0.10.0" }
+broadcast-smooth = { path = "../broadcast-smooth", version = "0.4.0" }
+broadcast-client = { path = "../broadcast-client", version = "0.9.0" }
+broadcast-net = { path = "../broadcast-net", version = "0.1.0" }
+buffering-runtime = { path = "../buffering-runtime", version = "0.6.0" }
+caption-convert = { path = "../caption-convert", version = "0.9.0" }
+compliance-probe = { path = "../compliance-probe", version = "0.12.0" }
+dash-runtime = { path = "../dash-runtime", version = "0.8.0", features = ["server"] }
+dvb-conformance = { path = "../dvb-conformance", version = "17.0.0" }
+dvb-si = { path = "../dvb-si", version = "17.0.0" }
+dvb-t2mi = { path = "../dvb-t2mi", version = "17.0.0" }
+dvr-runtime = { path = "../dvr-runtime", version = "0.2.0", features = ["fs"] }
+hls-runtime = { path = "../hls-runtime", version = "0.17.0" }
+isobmff = { path = "../isobmff", version = "0.1.0" }
+media-doctor = { path = "../media-doctor", version = "0.19.0" }
+media-plane = { path = "../media-plane", version = "0.15.0", features = ["std"] }
+mpeg-ps = { path = "../mpeg-ps", version = "0.11.0" }
+multimux = { path = "../multimux", version = "0.22.0" }
+rtmp-runtime = { path = "../rtmp-runtime", version = "0.13.0" }
+rtsp-runtime = { path = "../rtsp-runtime", version = "0.15.0" }
+scte35-splice = { path = "../scte35-splice", version = "9.0.0" }
+srt-runtime = { path = "../srt-runtime", version = "0.13.0" }
+ssai-runtime = { path = "../ssai-runtime", version = "0.9.0" }
+transmux = { path = "../transmux", version = "0.34.0" }
+ts-remux = { path = "../ts-remux", version = "0.1.0" }
+ttml-subtitle = { path = "../ttml-subtitle", version = "0.10.0" }
+webrtc-runtime = { path = "../webrtc-runtime", version = "0.11.0" }
 serde_json = { workspace = true }
 
 [lints]

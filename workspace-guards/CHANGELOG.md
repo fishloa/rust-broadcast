@@ -7,7 +7,7 @@ private workspace helper and is never published.
 
 ### Changed
 
-- The per-unit cap test is a source guard: every four-profile `*_BYTES*` constant group must be equal unless it is a named aggregate hold, read chunk, scan budget or rewrite switch (#4809).
+- The preset test enumerates every `for_profile` type against `git grep`, builds each public preset for `Profile::Embedded`, and asserts media caps equal and at least the 4K ceiling while non-media caps stay equal at their own values (#4809).
 
 ### Fixed
 
