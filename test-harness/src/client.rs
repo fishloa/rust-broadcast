@@ -62,7 +62,7 @@ pub const DEFAULT_HLS_BOUNDS: hls_runtime::client::ClientBounds =
         max_outstanding_resource_fetches: core::num::NonZeroUsize::MIN
             .saturating_add(HLS_MAX_OUTSTANDING_FETCHES - 1),
         max_segment_failures: 8,
-        max_playlist_failures: u32::MAX,
+        max_playlist_failures: broadcast_net::backoff::RetryLimit::Forever,
     };
 /// The ISO BMFF reader caps `config` carries for fMP4 init and segment bodies.
 pub const DEFAULT_ISOBMFF_LIMITS: isobmff::Limits = isobmff::Limits {
@@ -464,8 +464,8 @@ pub fn config() -> Config {
 
 pub fn controller_config() -> buffering_runtime::ControllerConfig {
     buffering_runtime::ControllerConfig::new(
-        buffering_runtime::JitterConfig::DEFAULT,
-        buffering_runtime::PolicyConfig::DEFAULT,
+        buffering_runtime::JitterConfig::for_profile(broadcast_core::Profile::Server),
+        buffering_runtime::PolicyConfig::for_profile(broadcast_core::Profile::Server),
         Duration::from_millis(20),
         Duration::from_millis(200),
         16,

@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use broadcast_common::clock33::{WRAP_33BIT, unwrap_delta};
 use broadcast_core::ids::TrackId;
@@ -463,6 +463,8 @@ pub struct StreamingFileSession {
     looping: Looping,
     pace: bool,
     limits: FileStreamLimits,
+    /// Latest caller-supplied stage instant, used for pacing.
+    now: stage::Instant,
     demux: Option<Demux>,
     phase: Phase,
     established: bool,
@@ -481,8 +483,8 @@ pub struct StreamingFileSession {
     bytes_fed: usize,
     tracks_resolved: bool,
     start_closed: bool,
-    pass_wall_start: Option<Instant>,
-    next_pass_wall_start: Option<Instant>,
+    pass_wall_start: Option<stage::Instant>,
+    next_pass_wall_start: Option<stage::Instant>,
     pass_first_due: Option<f64>,
     drained_this_feed: usize,
     /// Reports the reader published, waiting to be handed out in order.
@@ -494,7 +496,7 @@ pub struct StreamingFileSession {
 
 impl StreamingFileSession {
     /// Build a session for `container`, replaying it as `looping` says and
-    /// pacing against the wall clock when `pace` is set.
+    /// pacing against the stage clock's `now` when `pace` is set.
     pub fn new(
         container: StreamContainer,
         program: ProgramId,
@@ -509,6 +511,7 @@ impl StreamingFileSession {
             looping,
             pace,
             limits,
+            now: stage::Instant::ZERO,
             demux: Some(demux),
             phase: Phase::Streaming,
             established: false,
@@ -530,6 +533,12 @@ impl StreamingFileSession {
             loop_next: false,
             done: false,
         }
+    }
+
+    /// Advance the caller's stage clock without feeding bytes. A host whose
+    /// pacing wait completes with no new input calls this before polling again.
+    pub fn on_stage_now(&mut self, now: stage::Instant) {
+        self.now = now;
     }
 
     /// What the caller should do next.
@@ -576,9 +585,10 @@ impl StreamingFileSession {
         }
     }
 
-    /// The wall-clock instant the next merge front is due, for the caller to
-    /// sleep until. `None` when nothing is queued or pacing is off.
-    pub fn next_due(&self) -> Option<Instant> {
+    /// The caller-clock instant the next merge front is due, for the caller to
+    /// sleep until. `None` when nothing is queued, pacing is off, or the
+    /// deadline does not fit the clock.
+    pub fn next_due(&self) -> Option<stage::Instant> {
         if !self.pace {
             return None;
         }
@@ -588,7 +598,6 @@ impl StreamingFileSession {
         let relative = (front.due - first).max(0.0);
         let wait = secs_to_duration(relative).ok()?;
         base.checked_add(wait)
-            .or_else(|| Instant::now().checked_sub(Duration::ZERO))
     }
 
     /// `true` once the session has finished and nothing further will be
@@ -925,13 +934,13 @@ impl StreamingFileSession {
             if self.pass_first_due.is_none() {
                 self.pass_first_due = Some(due);
                 if self.pass_wall_start.is_none() {
-                    self.pass_wall_start = Some(Instant::now());
+                    self.pass_wall_start = Some(self.now);
                 }
             }
             let base = self.pass_wall_start?;
             let first = self.pass_first_due?;
             let wait = secs_to_duration((due - first).max(0.0)).ok()?;
-            if base.elapsed() < wait {
+            if self.now.saturating_duration_since(base) < wait {
                 return None;
             }
         }
@@ -966,7 +975,8 @@ impl Stage for StreamingFileSession {
     type Out = SessionEvent;
     type Error = FileReaderError;
 
-    fn feed(&mut self, input: Self::In<'_>, _now: stage::Instant) -> Result<(), Self::Error> {
+    fn feed(&mut self, input: Self::In<'_>, now: stage::Instant) -> Result<(), Self::Error> {
+        self.now = now;
         self.drained_this_feed = 0;
         if self.phase == Phase::Rewinding {
             self.phase = Phase::Streaming;

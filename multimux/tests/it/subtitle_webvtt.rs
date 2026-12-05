@@ -167,10 +167,14 @@ fn start_rig_on(
     writer.set_tracks(media.tracks.iter().map(|t| t.spec.clone()).collect());
     route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
     route.set_track_specs(ProgramId::new(0), trunk.tracks().to_vec());
-    let mut segmenter =
-        ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), route.as_ref())
-            .0
-            .expect("segmenter");
+    let mut segmenter = ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        route.as_ref(),
+        broadcast_core::stage::Instant::ZERO,
+    )
+    .0
+    .expect("segmenter");
     if reconnect {
         segmenter.continue_after_reconnect(
             route
@@ -248,6 +252,7 @@ impl Driver {
                 ProgramId::new(0),
                 &self.trunk,
                 &self.route,
+                broadcast_core::stage::Instant::ZERO,
             );
         }
     }
@@ -259,8 +264,9 @@ impl Driver {
             ProgramId::new(0),
             &self.trunk,
             &self.route,
+            broadcast_core::stage::Instant::ZERO,
         );
-        self.segmenter.flush();
+        self.segmenter.flush(broadcast_core::stage::Instant::ZERO);
         self.rig
     }
 }

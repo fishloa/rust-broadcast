@@ -47,8 +47,12 @@ fn default_ingest() -> DashifIngestConfig {
             max_buffered_samples: DEFAULT_MAX_BUFFERED_SAMPLES,
             max_read_bytes: DEFAULT_MAX_READ_BYTES,
         },
-        crate::source::file_reader::ISOBMFF_LIMITS,
-        crate::client_defaults::DEFAULT_MPD_LIMITS,
+        isobmff::Limits::for_profile(broadcast_core::Profile::Server),
+        broadcast_client::Config::for_profile(
+            broadcast_core::Profile::Server,
+            broadcast_client::SourceKind::Auto,
+        )
+        .dash_limits,
     )
 }
 

@@ -5,7 +5,7 @@
 //! `media` (a = track 1 video / 2 audio, b = media end 27 MHz), `tick`
 //! (a = has_pos, b = playback 27 MHz), `register` (a = track), `hint`
 //! (a = hint token). The logs are parsed by `buffering_runtime::input_log` and replayed verbatim through the CURRENT controller
-//! (`PolicyConfig::DEFAULT` with `initial_us` 500 ms, no seed), so unlike the
+//! (`PolicyConfig::for_profile(broadcast_core::Profile::Server)` with `initial_us` 500 ms, no seed), so unlike the
 //! per-chunk traces no renderer model is needed: the logged ticks ARE the
 //! renderer. The controller's decisions are therefore not what the device saw
 //! (the playback positions follow the old controller's decisions); the goldens
@@ -76,7 +76,7 @@ fn config() -> ControllerConfig {
 
 fn config_with(f: impl FnOnce(ControllerConfig) -> ControllerConfig) -> ControllerConfig {
     let d = crate::support::controller_config();
-    let mut p = PolicyConfig::DEFAULT;
+    let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = INITIAL_US;
     f(ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap())
 }

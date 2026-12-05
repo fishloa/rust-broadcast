@@ -98,8 +98,8 @@ fn synthetic() -> Vec<(u64, u32, Option<u64>)> {
 
 fn controller_config() -> ControllerConfig {
     ControllerConfig::new(
-        JitterConfig::DEFAULT,
-        PolicyConfig::DEFAULT,
+        JitterConfig::for_profile(broadcast_core::Profile::Server),
+        PolicyConfig::for_profile(broadcast_core::Profile::Server),
         Duration::from_millis(20),
         Duration::from_millis(200),
         16,

@@ -27,7 +27,8 @@ fn fatal_playlist_errors(events: &[Event]) -> Vec<Option<u16>> {
 #[test]
 fn a_playlist_that_keeps_failing_ends_the_session_at_the_callers_limit() {
     let mut config = hls_config();
-    config.hls_bounds.max_playlist_failures = LIMIT;
+    config.hls_bounds.max_playlist_failures =
+        broadcast_net::backoff::RetryLimit::AtMost(core::num::NonZeroU32::new(LIMIT).unwrap());
     let mut h = Host::new(TS_PLAYLIST_URL, config);
     h.route(
         TS_PLAYLIST_URL,
@@ -51,7 +52,7 @@ fn a_playlist_that_keeps_failing_ends_the_session_at_the_callers_limit() {
 #[test]
 fn an_unlimited_playlist_bound_retries_past_the_limit() {
     let mut config = hls_config();
-    config.hls_bounds.max_playlist_failures = u32::MAX;
+    config.hls_bounds.max_playlist_failures = broadcast_net::backoff::RetryLimit::Forever;
     let mut h = Host::new(TS_PLAYLIST_URL, config);
     h.route(
         TS_PLAYLIST_URL,
@@ -70,7 +71,8 @@ fn an_unlimited_playlist_bound_retries_past_the_limit() {
 #[test]
 fn a_good_playlist_between_failures_restarts_the_count() {
     let mut config = hls_config();
-    config.hls_bounds.max_playlist_failures = 2;
+    config.hls_bounds.max_playlist_failures =
+        broadcast_net::backoff::RetryLimit::AtMost(core::num::NonZeroU32::new(2).unwrap());
     let mut h = Host::new(TS_PLAYLIST_URL, config);
     let good = Reply::Ok(support::hls_host::ts_playlist());
     h.route(

@@ -81,9 +81,9 @@ pub fn non_test_source(src: &str) -> String {
 
 /// Whether an attribute compiles its item only for tests: `#[test]`, or a
 /// `cfg` predicate that implies `test` (`test`, an `all(..)` with a term that
-/// implies it, or an `any(..)` whose every term implies it). `not(..)` never
-/// does, so `#[cfg(any(test, feature = "x"))]` and `#[cfg(not(test))]` code is
-/// compiled outside `cargo test` and stays scanned. Takes the attribute
+/// implies it, or an `any(..)` whose every term implies it). One `not(..)`
+/// never does and two cancel, so `#[cfg(not(test))]` stays scanned and
+/// `#[cfg(not(not(test)))]` is test-only. Takes the attribute
 /// (`#[cfg(test)]`, `#![cfg(test)]`) or its body (`cfg(test)`).
 pub fn test_only_attribute(attr: &str) -> bool {
     let attr = attr.trim();
@@ -114,22 +114,33 @@ fn test_only_meta(meta: &Meta) -> bool {
 }
 
 fn implies_test(predicate: &Meta) -> bool {
+    implies_test_negated(predicate, false)
+}
+
+fn implies_test_negated(predicate: &Meta, negated: bool) -> bool {
     match predicate {
-        Meta::Path(path) => path.is_ident("test"),
-        Meta::List(list) => {
+        Meta::Path(path) => !negated && path.is_ident("test"),
+        Meta::List(list) if list.path.is_ident("not") => {
+            let Ok(terms) = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            else {
+                return false;
+            };
+            terms.len() == 1 && implies_test_negated(&terms[0], !negated)
+        }
+        Meta::List(list) if !negated => {
             let Ok(terms) = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
             else {
                 return false;
             };
             if list.path.is_ident("all") {
-                terms.iter().any(implies_test)
+                terms.iter().any(|term| implies_test_negated(term, false))
             } else if list.path.is_ident("any") {
-                !terms.is_empty() && terms.iter().all(implies_test)
+                !terms.is_empty() && terms.iter().all(|term| implies_test_negated(term, false))
             } else {
                 false
             }
         }
-        Meta::NameValue(_) => false,
+        Meta::List(_) | Meta::NameValue(_) => false,
     }
 }
 

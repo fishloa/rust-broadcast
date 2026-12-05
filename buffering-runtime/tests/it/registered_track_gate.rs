@@ -50,7 +50,7 @@ const fn us(v: u64) -> Duration {
 
 fn cfg() -> ControllerConfig {
     let d = crate::support::controller_config();
-    let mut p = PolicyConfig::DEFAULT;
+    let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = us(300_000);
     ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap()
 }

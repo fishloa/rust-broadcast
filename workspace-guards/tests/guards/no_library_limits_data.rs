@@ -62,7 +62,8 @@ const SENTINEL: &str =
     "sentinel or width clamp: names an unknown or saturated value and bounds nothing";
 const OPTIONAL_ATTRIBUTE: &str = "optional filter or specification attribute whose absence is the document's own state, not a growth bound";
 const PROTOCOL_VALUE: &str = "protocol-derived value; the specification citation is in the crate or module docs rather than on the item";
-const OWNER_APPROVED_POLICY: &str = "implementation-defined timing policy of the controller, approved by the owner (docs/buffering-runtime/DESIGN.md); the numbers stay library defaults until the owner revisits them";
+const SERIALISED_CONFIG_FALLBACK: &str =
+    "value used only when a serialised config omits a field (#4560); every preset states it";
 const DEVICE_FACT: &str = "device fact named by a per-device constructor, not a deployment limit: EN 50221 §A.4 fixes no poll, grace, retry or settle value; the CXD2099 settle came from a manual live test, not from the driver measuring the bridge (#4766, #4560)";
 
 const fn library(name: &'static str) -> Crate {
@@ -703,78 +704,18 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/config.rs",
-                "min_window: Duration::from_secs(2),",
-                OWNER_APPROVED_POLICY,
+                "const SERDE_TRACK_SILENCE_TIMEOUT: Duration = Duration::from_secs(3);",
+                SERIALISED_CONFIG_FALLBACK,
             ),
             (
                 "src/config.rs",
-                "interval: Duration::from_millis(500),",
-                OWNER_APPROVED_POLICY,
+                "const SERDE_GRANULARITY_HOLD: Duration = Duration::from_secs(30);",
+                SERIALISED_CONFIG_FALLBACK,
             ),
             (
                 "src/config.rs",
-                "outlier: Duration::from_millis(500),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "bucket: Duration::from_millis(10),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "hold: Duration::from_secs(60),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "decay: Duration::from_secs(60),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "min: Duration::from_millis(300),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "initial: Duration::from_millis(1_800),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "max: Duration::from_secs(3),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "margin: Duration::from_millis(100),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "max_step_down_per_s: Duration::from_millis(100),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "reprime_hold: Duration::from_secs(2),",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "pub const DEFAULT_TRACK_SILENCE_TIMEOUT: Duration = Duration::from_secs(3);",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "pub const DEFAULT_GRANULARITY_HOLD: Duration = Duration::from_secs(30);",
-                OWNER_APPROVED_POLICY,
-            ),
-            (
-                "src/config.rs",
-                "pub const DEFAULT_GRANULARITY_DECAY: Duration = Duration::from_secs(30);",
-                OWNER_APPROVED_POLICY,
+                "const SERDE_GRANULARITY_DECAY: Duration = Duration::from_secs(30);",
+                SERIALISED_CONFIG_FALLBACK,
             ),
             ("src/events.rs", "pub const OVER_MAX: u32 = 5;", WIRE_FIELD),
             (
@@ -1011,61 +952,6 @@ pub const TABLE: &[Crate] = &[
 /// reason)`. Later phases of #4766 shrink the list; it never grows.
 pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
     (
-        "broadcast-client",
-        "RtmpPlayBounds",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "SessionLimits",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "TsHttpTimings",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "TsHttpBounds",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "UdpReorderLimits",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "SrtTimings",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "SessionTimings",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "RetryBounds",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-client",
-        "EngineBounds",
-        "#4766 phase 2: broadcast-client Config::for_profile builds every client bound",
-    ),
-    (
-        "broadcast-dash",
-        "Limits",
-        "#4766 phase 2: manifest syntax limits get a preset with the DASH runtime",
-    ),
-    (
-        "broadcast-hls",
-        "Limits",
-        "#4766 phase 2: playlist syntax limits get a preset with the HLS runtime",
-    ),
-    (
         "broadcast-matroska",
         "Limits",
         "#4766 phase 2: Matroska limits get a preset; FileStreamLimits takes the stage config until then",
@@ -1089,46 +975,6 @@ pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
         "dvb-ci-runtime",
         "TransportBounds",
         "device facts, not deployment sizes: named per-device constructors exempt it from Profile presets (#4766, #4560)",
-    ),
-    (
-        "rtmp-runtime",
-        "Amf0Limits",
-        "#4766 phase 2: RTMP limits get a preset; FlvDemuxLimits states it until then",
-    ),
-    (
-        "rtmp-runtime",
-        "ChunkLimits",
-        "#4766 phase 2: RTMP session limits get a preset with the client crates",
-    ),
-    (
-        "rtmp-runtime",
-        "ClientLimits",
-        "#4766 phase 2: RTMP session limits get a preset with the client crates",
-    ),
-    (
-        "rtmp-runtime",
-        "ServerLimits",
-        "#4766 phase 2: RTMP session limits get a preset with the client crates",
-    ),
-    (
-        "srt-runtime",
-        "ArqBounds",
-        "#4766 phase 2: SRT bounds get a preset with the client crates",
-    ),
-    (
-        "srt-runtime",
-        "ReceiverBounds",
-        "#4766 phase 2: SRT bounds get a preset with the client crates",
-    ),
-    (
-        "srt-runtime",
-        "SenderBounds",
-        "#4766 phase 2: SRT bounds get a preset with the client crates",
-    ),
-    (
-        "srt-runtime",
-        "ListenerLimits",
-        "#4766 phase 2: SRT bounds get a preset with the client crates",
     ),
 ];
 

@@ -65,7 +65,6 @@ dash-runtime      = { path = "../dash-runtime", version = "0.8.0", features = ["
 # TS-over-HTTP pull policy core (`source::ts_http`): finite/VOD detection and
 # the post-establishment stall decision; the demuxer stays `ts_program`.
 broadcast-client  = { path = "../broadcast-client", version = "0.9.0" }
-buffering-runtime = { path = "../buffering-runtime", version = "0.6.0", default-features = false, features = ["std"] }
 # Needed directly (not just via hls-runtime/transmux) by `source::hls_pull`
 # to recover `TrackSpec`s from a pulled stream's init segment via
 # `Mp4Demux::unpackage` (the `Unpackage` trait) — issue #663 P3c.

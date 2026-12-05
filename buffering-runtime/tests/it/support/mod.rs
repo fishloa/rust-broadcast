@@ -22,8 +22,8 @@ use std::path::Path;
 
 pub fn controller_config() -> buffering_runtime::ControllerConfig {
     buffering_runtime::ControllerConfig::new(
-        buffering_runtime::JitterConfig::DEFAULT,
-        buffering_runtime::PolicyConfig::DEFAULT,
+        buffering_runtime::JitterConfig::for_profile(broadcast_core::Profile::Server),
+        buffering_runtime::PolicyConfig::for_profile(broadcast_core::Profile::Server),
         core::time::Duration::from_millis(20),
         core::time::Duration::from_millis(200),
         16,

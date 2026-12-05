@@ -173,10 +173,14 @@ fn build_with(
     );
     route.publish_program(ProgramId::new(0), Arc::clone(&trunk));
     route.set_track_specs(ProgramId::new(0), trunk.tracks().to_vec());
-    let mut segmenter =
-        ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), route.as_ref())
-            .0
-            .expect("segmenter");
+    let mut segmenter = ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        route.as_ref(),
+        broadcast_core::stage::Instant::ZERO,
+    )
+    .0
+    .expect("segmenter");
     if let Some(init) = segmenter.init_segment() {
         route.set_init(ProgramId::new(0), init);
     }
@@ -211,11 +215,18 @@ fn build_with(
                 ProgramId::new(0),
                 &trunk,
                 &route,
+                broadcast_core::stage::Instant::ZERO,
             );
         }
     }
-    multimux::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
-    segmenter.flush();
+    multimux::source::segment::pump_segmenter(
+        &mut segmenter,
+        ProgramId::new(0),
+        &trunk,
+        &route,
+        broadcast_core::stage::Instant::ZERO,
+    );
+    segmenter.flush(broadcast_core::stage::Instant::ZERO);
 
     let mut streams = HashMap::new();
     streams.insert(

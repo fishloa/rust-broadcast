@@ -51,7 +51,7 @@ fn cfg() -> ControllerConfig {
 
 fn cfg_with(f: impl FnOnce(&mut PolicyConfig)) -> ControllerConfig {
     let d = crate::support::controller_config();
-    let mut p = PolicyConfig::DEFAULT;
+    let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = p.min;
     f(&mut p);
     ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap()

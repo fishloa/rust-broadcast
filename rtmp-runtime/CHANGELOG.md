@@ -18,6 +18,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `flv::PublishTarget` is deleted. Parse publish URLs with `target::RtmpTarget::parse` (the one URL split, with the query and percent-decoded path); callers that need app/key separately use `RtmpTarget::from_parts` (#4783).
 
+### Added
+
+- `ChunkLimits`, `Amf0Limits`, `ClientLimits`, `ServerLimits`, `server::RtmpServerConfig` and `client::RtmpClientConfig` carry `for_profile(broadcast_core::Profile)` presets with typed `with_*` setters (#4766, #4775). Every profile accepts any Set Chunk Size up to 16 MiB, a 16 MiB message and a 64 KiB command body: a per-unit cap is a ceiling, not an allocation, so it is the same on all four and a 4K keyframe is never dropped.
+
 ## [0.13.0] - 2026-12-04
 ### Breaking
 

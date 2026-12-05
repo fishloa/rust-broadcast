@@ -120,6 +120,7 @@ impl Rig {
             &trunk,
             route.segmenter_config(),
             route.as_ref(),
+            broadcast_core::stage::Instant::ZERO,
         )
         .0
         .expect("TS-HLS segmenter builds");
@@ -155,6 +156,7 @@ impl Rig {
             ProgramId::new(0),
             &self.trunk,
             &self.route,
+            broadcast_core::stage::Instant::ZERO,
         );
     }
 

@@ -445,7 +445,11 @@ mod tests {
 
     #[test]
     fn induction_response_wire_values_match_draft_4_3_1_1() {
-        let mut l = ListenerHandshake::new(0x9999, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            0x9999,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         let outputs = l.feed(&caller_induction(0x1234)).unwrap();
         assert_eq!(outputs.len(), 1);
         let bytes = match &outputs[0] {
@@ -505,7 +509,11 @@ mod tests {
 
     #[test]
     fn conclusion_bad_cookie_is_rejected() {
-        let mut l = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            1,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         l.feed(&caller_induction(2)).unwrap();
         let outputs = l.feed(&caller_conclusion(2, 1, 0xBAD_C00C, 120)).unwrap();
         assert_eq!(outputs.len(), 2);
@@ -531,7 +539,11 @@ mod tests {
 
     #[test]
     fn conclusion_version_mismatch_is_rejected() {
-        let mut l = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            1,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         l.feed(&caller_induction(2)).unwrap();
         let mut bad = caller_conclusion(2, 1, 0xC0FF_EE00, 120);
         if let ControlPacket::Handshake(hp) = &mut bad {
@@ -547,7 +559,11 @@ mod tests {
 
     #[test]
     fn conclusion_malformed_extension_is_rejected_not_panicking() {
-        let mut l = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            1,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         l.feed(&caller_induction(2)).unwrap();
         // An extension block whose contents are not a Handshake Extension
         // Message — must reject cleanly, not panic.
@@ -577,7 +593,11 @@ mod tests {
 
     #[test]
     fn successful_conclusion_reaches_connected() {
-        let mut l = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            1,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         l.feed(&caller_induction(2)).unwrap();
         let outputs = l.feed(&caller_conclusion(2, 1, 0xC0FF_EE00, 120)).unwrap();
         assert_eq!(outputs.len(), 2);
@@ -589,7 +609,11 @@ mod tests {
 
     #[test]
     fn feed_before_induction_seen_still_requires_induction_first() {
-        let mut l = ListenerHandshake::new(1, 1, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            1,
+            1,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         let outputs = l.feed(&caller_induction(2));
         assert!(outputs.is_ok());
     }
@@ -605,7 +629,11 @@ mod tests {
     /// response was lost) is answered with the identical response bytes.
     #[test]
     fn duplicate_conclusion_after_connected_is_reanswered() {
-        let mut l = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            1,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         l.feed(&caller_induction(2)).unwrap();
         let first = l.feed(&caller_conclusion(2, 1, 0xC0FF_EE00, 120)).unwrap();
         let original = conclusion_response_bytes(&first);
@@ -624,7 +652,11 @@ mod tests {
     /// out-of-sequence — never an oracle for the response bytes.
     #[test]
     fn conclusion_from_a_stranger_after_connected_is_not_answered() {
-        let mut l = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            1,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         l.feed(&caller_induction(2)).unwrap();
         l.feed(&caller_conclusion(2, 1, 0xC0FF_EE00, 120)).unwrap();
         // A different Caller Socket ID.
@@ -650,7 +682,11 @@ mod tests {
     /// the Caller as Rogue and abandoning the handshake.
     #[test]
     fn repeated_induction_while_awaiting_conclusion_is_reanswered() {
-        let mut l = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            1,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         let first = l.feed(&caller_induction(2)).unwrap();
         let again = l.feed(&caller_induction(2)).unwrap();
         assert_eq!(again, first);
@@ -686,7 +722,11 @@ mod tests {
             (9000, 65_536, 1500, 8192),
             (1500, 64, 1500, 64),
         ] {
-            let mut l = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+            let mut l = ListenerHandshake::new(
+                1,
+                0xC0FF_EE00,
+                HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            );
             l.feed(&caller_induction(2)).unwrap();
             l.feed(&with_limits(
                 caller_conclusion(2, 1, 0xC0FF_EE00, 120),
@@ -704,7 +744,11 @@ mod tests {
     /// (it would seed `next_expected` out of range and stall forever).
     #[test]
     fn an_isn_wider_than_31_bits_is_rejected() {
-        let mut l = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            1,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         let out = l
             .feed(&with_limits(caller_induction(2), 1500, 8192, 0x8000_0000))
             .unwrap();
@@ -714,7 +758,11 @@ mod tests {
         ));
         assert_eq!(l.state(), ListenerHandshakeState::Rejected);
 
-        let mut l = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            1,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         l.feed(&caller_induction(2)).unwrap();
         let out = l
             .feed(&with_limits(
@@ -729,7 +777,11 @@ mod tests {
             Some(HandshakeOutput::Rejected(RejectionReason::Rogue))
         ));
         // The largest legal ISN is fine.
-        let mut l = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            1,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         let out = l
             .feed(&with_limits(caller_induction(2), 1500, 8192, 0x7FFF_FFFF))
             .unwrap();
@@ -740,7 +792,11 @@ mod tests {
     /// legal and connects, one more is rogue.
     #[test]
     fn conclusion_isn_boundary_is_the_31_bit_mask() {
-        let mut l = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            1,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         l.feed(&caller_induction(2)).unwrap();
         let out = l
             .feed(&with_limits(
@@ -757,7 +813,11 @@ mod tests {
         );
         assert_eq!(l.state(), ListenerHandshakeState::Connected);
 
-        let mut l = ListenerHandshake::new(1, 0xC0FF_EE00, HandshakeConfig::default());
+        let mut l = ListenerHandshake::new(
+            1,
+            0xC0FF_EE00,
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        );
         l.feed(&caller_induction(2)).unwrap();
         let out = l
             .feed(&with_limits(

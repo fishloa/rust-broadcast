@@ -220,7 +220,8 @@ impl RefJitterInt {
 }
 
 fn run_j(transits_us: &[i64]) -> (u64, f64) {
-    let mut dj = DeliveryJitter::new(JitterConfig::DEFAULT).unwrap();
+    let mut dj =
+        DeliveryJitter::new(JitterConfig::for_profile(broadcast_core::Profile::Server)).unwrap();
     let (mut rf, mut ri) = (
         RefJitter {
             transit: None,
@@ -297,7 +298,7 @@ fn rfc3550_a8_random_transit_tracks_both_references() {
 
 #[test]
 fn pdv_equals_d_minus_the_windowed_minimum_on_a_long_random_trace() {
-    let cfg = JitterConfig::DEFAULT;
+    let cfg = JitterConfig::for_profile(broadcast_core::Profile::Server);
     let mut dj = DeliveryJitter::new(cfg).unwrap();
     let mut rng = Rng(2024);
     // a PCR stream that crosses the 27 MHz wrap, 35 ms spacing, random delay
@@ -377,7 +378,7 @@ fn decayed(peak: u64, age: u64, cfg: &JitterConfig) -> u64 {
 
 #[test]
 fn stall_memory_snapshot_ages_across_a_restore() {
-    let cfg = JitterConfig::DEFAULT;
+    let cfg = JitterConfig::for_profile(broadcast_core::Profile::Server);
     let mut a = DeliveryJitter::new(cfg).unwrap();
     // a 1.4 s outlier at t = 10 s after steady chunks
     let mut t = 0u64;
@@ -414,7 +415,8 @@ fn stall_memory_snapshot_ages_across_a_restore() {
 
 #[test]
 fn duplicate_and_non_monotonic_samples_are_ignored_not_fed() {
-    let mut dj = DeliveryJitter::new(JitterConfig::DEFAULT).unwrap();
+    let mut dj =
+        DeliveryJitter::new(JitterConfig::for_profile(broadcast_core::Profile::Server)).unwrap();
     assert_eq!(dj.on_chunk(dur(1000), t(100), 0), SampleOutcome::Accepted);
     assert_eq!(dj.on_chunk(dur(1010), t(100), 0), SampleOutcome::Duplicate);
     assert_eq!(
@@ -426,7 +428,7 @@ fn duplicate_and_non_monotonic_samples_are_ignored_not_fed() {
 
 #[test]
 fn media_forward_jump_beyond_the_threshold_is_a_discontinuity_but_late_data_is_not() {
-    let cfg = JitterConfig::DEFAULT;
+    let cfg = JitterConfig::for_profile(broadcast_core::Profile::Server);
     let mut dj = DeliveryJitter::new(cfg).unwrap();
     for k in 0..100u64 {
         dj.on_chunk(dur(k * 35_000), t(27_000 + k * 35_000 * 27), 0);

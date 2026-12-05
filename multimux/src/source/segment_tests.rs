@@ -1445,14 +1445,24 @@ fn program_segmenter_notes_each_segments_start_media_time() {
             .with_part_target(Duration::from_millis(250))
             .with_window_segments(8),
     );
-    let (segmenter, _) =
-        ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), &route);
+    let (segmenter, _) = ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        &route,
+        broadcast_core::stage::Instant::ZERO,
+    );
     let mut segmenter = segmenter.expect("segmenter builds");
     // `pump_segmenter` drains the backlog cursor and publishes whatever
     // segments that produced, applying the returned events to the route —
     // the production path.
-    crate::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
-    let (parts, segments) = segmenter.flush();
+    crate::source::segment::pump_segmenter(
+        &mut segmenter,
+        ProgramId::new(0),
+        &trunk,
+        &route,
+        broadcast_core::stage::Instant::ZERO,
+    );
+    let (parts, segments) = segmenter.flush(broadcast_core::stage::Instant::ZERO);
     assert!(
         parts + segments > 0,
         "the production path must have published something"
@@ -1654,8 +1664,12 @@ fn jump_source_starts(jump: i64) -> Vec<Option<u64>> {
             .with_part_target(Duration::from_millis(250))
             .with_window_segments(8),
     );
-    let (segmenter, _) =
-        ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), &route);
+    let (segmenter, _) = ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        &route,
+        broadcast_core::stage::Instant::ZERO,
+    );
     let mut segmenter = segmenter.expect("segmenter");
     for i in 0..120u32 {
         let base = if i < 60 { i } else { i + 2 };
@@ -1671,9 +1685,15 @@ fn jump_source_starts(jump: i64) -> Vec<Option<u64>> {
             media_plane::trunk::RetentionClass::Timed,
             sample,
         );
-        crate::source::segment::pump_segmenter(&mut segmenter, ProgramId::new(0), &trunk, &route);
+        crate::source::segment::pump_segmenter(
+            &mut segmenter,
+            ProgramId::new(0),
+            &trunk,
+            &route,
+            broadcast_core::stage::Instant::ZERO,
+        );
     }
-    segmenter.flush();
+    segmenter.flush(broadcast_core::stage::Instant::ZERO);
     (1..=3)
         .map(|seq| {
             trunk
@@ -1760,6 +1780,7 @@ fn sibling_trunk_built_by_the_host_carries_the_routes_trunk_config() {
         &mapped,
         Duration::from_secs(1),
         Duration::from_millis(250),
+        broadcast_core::stage::Instant::ZERO,
     );
     assert_eq!(followers.len(), 1, "one audio rendition, one follower");
     let servings = route.audio_servings(ProgramId::new(0));
@@ -1789,8 +1810,12 @@ fn route_segments_without_any_output_auth() {
             .with_window_segments(8),
     );
     let trunk = media_plane::trunk::Trunk::new(trunk_config());
-    let (segmenter, events) =
-        ProgramSegmenter::try_new_with_siblings(&trunk, route.segmenter_config(), &route);
+    let (segmenter, events) = ProgramSegmenter::try_new_with_siblings(
+        &trunk,
+        route.segmenter_config(),
+        &route,
+        broadcast_core::stage::Instant::ZERO,
+    );
     assert!(events.is_empty(), "an empty trunk builds no segmenter");
     assert!(segmenter.is_none(), "an empty trunk builds no segmenter");
 }

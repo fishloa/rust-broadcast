@@ -33,7 +33,7 @@ fn at(offset_us: u64) -> Clock27 {
 
 fn cfg() -> ControllerConfig {
     let d = crate::support::controller_config();
-    let mut p = PolicyConfig::DEFAULT;
+    let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
     p.initial = p.min;
     ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16).unwrap()
 }
@@ -123,7 +123,7 @@ fn chunkless_callers_coalesce_within_a_millisecond() {
     let run = |frame_gap_us: u64, floor: bool| {
         // PDV term at its minimum so only the floor can lift the target
         let d = crate::support::controller_config();
-        let mut p = PolicyConfig::DEFAULT;
+        let mut p = PolicyConfig::for_profile(broadcast_core::Profile::Server);
         p.k1_q8 = 1;
         let cfg = ControllerConfig::new(d.jitter, p, d.starve_threshold, d.nodata_after, 16, 16)
             .unwrap()
