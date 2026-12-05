@@ -1595,6 +1595,12 @@ impl Driver {
                     match maybe {
                         Some(bytes) => self.ingress(bytes),
                         None => {
+                            if self.close_rx.try_recv().is_ok() {
+                                self.drain_app_out(&mut app_out);
+                                close_deadline.get_or_insert(
+                                    Instant::now() + self.close_linger.linger,
+                                );
+                            }
                             if close_deadline.is_some() {
                                 self.report_close_damage();
                             }
@@ -5668,13 +5674,20 @@ mod adapter_tests {
             .expect("close must finish after the recovered tail is ACKed")
             .expect("driver task");
         let mut shutdown = false;
-        while let Ok(n) = sink.try_recv(&mut buf) {
-            if matches!(
-                SrtPacket::parse(&buf[..n]),
-                Ok(SrtPacket::Control(ControlPacket::Shutdown(_)))
-            ) {
-                shutdown = true;
+        for _ in 0..50 {
+            while let Ok(n) = sink.try_recv(&mut buf) {
+                if matches!(
+                    SrtPacket::parse(&buf[..n]),
+                    Ok(SrtPacket::Control(ControlPacket::Shutdown(_)))
+                ) {
+                    shutdown = true;
+                }
             }
+            if shutdown {
+                break;
+            }
+            tokio::time::advance(Duration::from_millis(10)).await;
+            tokio::task::yield_now().await;
         }
         assert!(shutdown, "SHUTDOWN follows the ACK of the recovered tail");
     }
