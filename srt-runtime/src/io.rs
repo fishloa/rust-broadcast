@@ -1594,7 +1594,12 @@ impl Driver {
                 maybe = self.rx.recv() => {
                     match maybe {
                         Some(bytes) => self.ingress(bytes),
-                        None => break,
+                        None => {
+                            if close_deadline.is_some() {
+                                self.report_close_damage();
+                            }
+                            break;
+                        }
                     }
                 }
                 _ = tokio::time::sleep_until(wake_at) => {}
@@ -1609,30 +1614,27 @@ impl Driver {
                 counter.fetch_add(1, Ordering::Relaxed);
             }
             if self.flush_outbound(sent).await.is_err() {
+                if close_deadline.is_some() {
+                    self.report_close_damage();
+                }
                 break;
             }
             if self.peer_idle(Instant::now()) {
+                if close_deadline.is_some() {
+                    self.report_close_damage();
+                }
                 break;
             }
             if let Some(deadline) = close_deadline {
-                let unacked = self.link.unacknowledged_count();
-                if unacked == 0 || Instant::now() >= deadline {
-                    if unacked > 0 {
-                        let damage = crate::damage::dropped_before_delivery(
-                            "SRT close linger expired",
-                            u64::try_from(unacked).unwrap_or(u64::MAX),
-                        );
-                        if let Ok(mut slot) = self.close_damage.lock() {
-                            *slot = Some(damage.clone());
-                        }
-                        self.deliver(crate::link::Delivered::from_items(vec![
-                            crate::link::DeliveredItem::Damage(damage),
-                        ]));
-                    }
+                if self.link.buffered_count() == 0 || Instant::now() >= deadline {
+                    self.report_close_damage();
                     break;
                 }
             }
             if self.link.is_ended() || self.stopped {
+                if close_deadline.is_some() {
+                    self.report_close_damage();
+                }
                 break;
             }
         }
@@ -5591,48 +5593,49 @@ mod adapter_tests {
         for _ in 0..5 {
             tokio::task::yield_now().await;
         }
+        for _ in 0..2 {
+            datagrams
+                .send(Bytes::from(nak_for(1)))
+                .await
+                .expect("NAK for dropped tail");
+            tokio::task::yield_now().await;
+        }
         close_tx.send(()).await.expect("close request");
+        for _ in 0..20 {
+            tokio::time::advance(Duration::from_millis(10)).await;
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            sink.try_recv(&mut buf).is_ok(),
+            "the first retransmit is in flight when the close begins"
+        );
 
-        let mut buf = [0u8; 2048];
-        tokio::time::advance(Duration::from_millis(2)).await;
-        tokio::task::yield_now().await;
-        while let Ok(n) = sink.try_recv(&mut buf) {
-            assert!(
-                !matches!(
-                    SrtPacket::parse(&buf[..n]),
-                    Ok(SrtPacket::Control(ControlPacket::Shutdown(_)))
-                ),
-                "SHUTDOWN must wait for the ACK"
-            );
+        for _ in 0..150 {
+            tokio::time::advance(Duration::from_millis(10)).await;
+            tokio::task::yield_now().await;
         }
-        tokio::time::advance(Duration::from_millis(100)).await;
-        tokio::task::yield_now().await;
-        assert!(
-            !handle.is_finished(),
-            "unacknowledged tail must hold the close"
-        );
+        let mut recovered = false;
+        let mut shutdown = false;
         while let Ok(n) = sink.try_recv(&mut buf) {
-            assert!(
-                !matches!(
-                    SrtPacket::parse(&buf[..n]),
-                    Ok(SrtPacket::Control(ControlPacket::Shutdown(_)))
-                ),
-                "SHUTDOWN must not leave before the tail is ACKed"
-            );
+            match SrtPacket::parse(&buf[..n]) {
+                Ok(SrtPacket::Data(data)) if data.retransmitted && data.seq_number == 1 => {
+                    recovered = true;
+                }
+                Ok(SrtPacket::Control(ControlPacket::Shutdown(_))) => shutdown = true,
+                _ => {}
+            }
         }
-        assert!(
-            damage.lock().expect("damage slot").is_none(),
-            "no damage while the linger is still running"
-        );
+        assert!(recovered, "the dropped tail must be retransmitted during the drain");
+        assert!(!shutdown, "SHUTDOWN must wait for the recovered tail's ACK");
 
         datagrams
             .send(Bytes::copy_from_slice(&light_ack(2)))
             .await
-            .expect("ACK for tail packet");
+            .expect("ACK for recovered tail");
         tokio::time::advance(Duration::from_millis(10)).await;
         tokio::time::timeout(Duration::from_secs(1), handle)
             .await
-            .expect("close must finish once the tail is ACKed")
+            .expect("close must finish after the recovered tail is ACKed")
             .expect("driver task");
         let mut shutdown = false;
         while let Ok(n) = sink.try_recv(&mut buf) {
@@ -5643,11 +5646,43 @@ mod adapter_tests {
                 shutdown = true;
             }
         }
-        assert!(shutdown, "SHUTDOWN must follow the ACK of the tail");
-        assert!(
-            damage.lock().expect("damage slot").is_none(),
-            "an ACKed tail is not damage"
-        );
+        assert!(shutdown, "SHUTDOWN follows the ACK of the recovered tail");
+    }
+
+    /// An exit during a drain is damage, not a silent truncation.
+    #[tokio::test(start_paused = true)]
+    async fn a_close_that_loses_ingress_reports_the_unacknowledged_tail() {
+        let (mut driver, _rx, datagrams) = test_driver_with_ingress(8192).await;
+        driver.peer_addr = "127.0.0.1:1".parse().unwrap();
+        driver.close_linger = CloseTimings::new(Duration::from_secs(5));
+        let damage = Arc::clone(&driver.close_damage);
+        let (close_tx, close_rx) = mpsc::channel(1);
+        driver.close_rx = close_rx;
+        let (app_tx, app_rx) =
+            mpsc::channel::<Outgoing>(crate::test_support::SEND_CHANNEL_CAPACITY.get());
+        app_tx
+            .try_send(Outgoing {
+                payload: Bytes::from_static(b"tail"),
+                handed_over_at: Instant::now(),
+            })
+            .expect("queue payload");
+        let handle = tokio::spawn(driver.run(app_rx));
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        close_tx.send(()).await.expect("close request");
+        drop(datagrams);
+        tokio::time::advance(Duration::from_millis(10)).await;
+        tokio::time::timeout(Duration::from_secs(1), handle)
+            .await
+            .expect("lost ingress must end the close")
+            .expect("driver task");
+        let report = damage
+            .lock()
+            .expect("damage slot")
+            .take()
+            .expect("lost ingress during a close is reported as damage");
+        assert!(report.what().contains("unacknowledged"), "{report:?}");
     }
 
     /// The caller's linger bound is final: after it expires the close sends SHUTDOWN and reports
@@ -5695,7 +5730,10 @@ mod adapter_tests {
             report.kind(),
             broadcast_core::damage::DamageKind::MediaUnitDropped
         );
-        assert!(report.what().contains("close linger"), "{report:?}");
+        assert!(
+            report.what().contains("unacknowledged"),
+            "{report:?}"
+        );
     }
 
     // -----------------------------------------------------------------------
