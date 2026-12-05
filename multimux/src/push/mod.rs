@@ -885,7 +885,7 @@ pub async fn drive_push<T: PushTransport>(
 mod tests {
     use super::*;
     use broadcast_net::backoff::ReconnectPolicy;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, AtomicU32};
 
     fn policy(max_attempts: Option<std::num::NonZeroU32>) -> ReconnectPolicy {
         let mut policy = crate::config::default_push_reconnect();
@@ -895,17 +895,29 @@ mod tests {
         policy
     }
 
-    struct CloseKindTransport {
+    struct SetupFailsTransport {
         immediate: Arc<AtomicBool>,
+        closes: Arc<AtomicU32>,
     }
 
-    #[async_trait::async_trait]
-    impl PushTransport for CloseKindTransport {
-        type Config = ();
-        type Error = AlwaysFailsError;
+    #[derive(Debug, thiserror::Error)]
+    #[error("setup always fails")]
+    struct SetupFailsError;
 
-        async fn connect(_url: &str, _config: &Self::Config) -> Result<Self, Self::Error> {
-            Err(AlwaysFailsError)
+    #[async_trait::async_trait]
+    impl PushTransport for SetupFailsTransport {
+        type Config = (Arc<AtomicBool>, Arc<AtomicU32>);
+        type Error = SetupFailsError;
+
+        async fn connect(_url: &str, config: &Self::Config) -> Result<Self, Self::Error> {
+            Ok(Self {
+                immediate: Arc::clone(&config.0),
+                closes: Arc::clone(&config.1),
+            })
+        }
+
+        async fn setup(&mut self, _tracks: &[transmux::TrackSpec]) -> Result<(), Self::Error> {
+            Err(SetupFailsError)
         }
 
         async fn send(&mut self, _data: &[u8]) -> Result<(), Self::Error> {
@@ -914,10 +926,13 @@ mod tests {
 
         fn close(&mut self) {
             self.immediate.store(true, Ordering::Relaxed);
+            self.closes.fetch_add(1, Ordering::Relaxed);
         }
 
         async fn close_gracefully(&mut self) -> Result<(), Self::Error> {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             self.immediate.store(false, Ordering::Relaxed);
+            self.closes.fetch_add(1, Ordering::Relaxed);
             Ok(())
         }
     }
@@ -925,14 +940,35 @@ mod tests {
     #[tokio::test]
     async fn failure_driven_retirement_uses_immediate_close() {
         let immediate = Arc::new(AtomicBool::new(false));
-        let egress = PushTransportEgress::new(CloseKindTransport {
-            immediate: Arc::clone(&immediate),
-        });
-        let mut written = 0;
-        retire_egress(egress, &mut written, false).await;
+        let closes = Arc::new(AtomicU32::new(0));
+        let trunk = Trunk::new(crate::source::base_trunk_config());
+        let reconnect = ReconnectPolicy::doubling(
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+            broadcast_net::backoff::RetryLimit::AtMost(2.try_into().expect("two attempts")),
+        );
+        let start = std::time::Instant::now();
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            drive_push::<SetupFailsTransport>(
+                trunk,
+                "push://unreachable/live".to_string(),
+                (Arc::clone(&immediate), Arc::clone(&closes)),
+                PushFormat::Ts,
+                reconnect,
+                CancellationToken::new(),
+            ),
+        )
+        .await
+        .expect("both failed reconnects and final give-up must return inside the linger");
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "a failed push must not wait out the linger against a dead peer"
+        );
+        assert_eq!(closes.load(Ordering::Relaxed), 2, "both attempts retire their egress");
         assert!(
             immediate.load(Ordering::Relaxed),
-            "a failed push must not wait out the linger against a dead peer"
+            "both the failed reconnect and exhausted reconnects must close immediately"
         );
     }
 
