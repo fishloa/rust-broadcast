@@ -753,7 +753,7 @@ pub async fn drive_push<T: PushTransport>(
             if let PushDecision::Stop { egress } = session.on_give_up()
                 && let Some(egress) = egress
             {
-                retire_egress(egress, &mut written_bytes, true).await;
+                retire_egress(egress, &mut written_bytes, false).await;
             }
             return publish_metrics(metrics, &mut session, written_bytes);
         }
